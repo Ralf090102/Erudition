@@ -8,7 +8,7 @@ This README covers what Erudition does and how to install it. For the reasoning 
 
 ## What it is
 
-- **An MCP server.** Works with Claude Code, Claude Desktop, or any other MCP-compatible client, exposing eight tools (see [Tools](#tools) below).
+- **An MCP server.** Works with Claude Code, Claude Desktop, or any other MCP-compatible client, exposing nine tools (see [Tools](#tools) below).
 - **A markdown vault, not a database.** Every memory is a `.md` file with YAML frontmatter, in a folder you fully control. No proprietary format, no service to run, no account to create. Obsidian is a good viewer/editor for it, but Erudition doesn't require Obsidian. Any plain-text editor works.
 - **A taxonomy, not a junk drawer.** Memories are typed (`user` / `feedback` / `project` / `reference` by default), so an agent (and you) can tell "a fact about how I like to work" apart from "a fact about this specific project" at a glance.
 
@@ -57,7 +57,9 @@ For Claude Code, add it to your MCP server config:
 }
 ```
 
-Restart your client. You should see all eight tools below available.
+Restart your client. You should see all nine tools below available.
+
+Erudition keeps a small search index at `{vault}/.erudition/`. It's a rebuildable cache, not real content, so add `.erudition/` to the vault's own `.gitignore`.
 
 ## Tools
 
@@ -65,12 +67,13 @@ Restart your client. You should see all eight tools below available.
 |---|---|
 | `read_note(path)` | Read a note's contents. |
 | `list_notes(folder="")` | List markdown notes in a folder, recursively (empty string lists the whole vault). |
-| `search_notes(query, folder="")` | Case-insensitive line search across notes. A plain linear scan, on purpose (no FTS index yet, see Status); if a scan crosses ~300ms, the result includes a one-line note suggesting it might be time to revisit that. |
+| `search_notes(query, folder="")` | Search note contents, backed by a rebuildable SQLite FTS5 index rather than a linear scan. This makes matching token-based, not raw substring: `wid*` matches "widgets," a bare `idget` doesn't the way a plain substring scan would. Supports FTS5 phrase (`"exact phrase"`) and boolean (`AND` / `OR` / `NOT`) syntax. Falls back automatically to a plain linear scan if the local `sqlite3` build lacks FTS5. Returns matching file paths and the lines that matched; if a query is still slow despite the index, the result includes a one-line note suggesting the staleness check itself might be worth revisiting. |
 | `write_note(path, content, overwrite=False, dry_run=False)` | Write a note; refuses to clobber an existing one unless `overwrite=True`. `dry_run=True` writes nothing and returns a preview (new content, or a diff against what's there) instead. |
 | `append_to_note(path, content, dry_run=False)` | Append to a note, creating it (and any parent folders) if it doesn't exist yet. |
 | `list_memory_types()` | List the vault's configured taxonomy: valid `type` values for `save_memory`, and what each is for. |
 | `save_memory(type, name, description, content, overwrite=False, dry_run=False)` | Save a typed memory (validated against the taxonomy), with standard frontmatter, indexed in `MEMORY.md`. |
 | `sync_memory()` | Mirror the vault's memory folder out to a configured local memory directory. |
+| `rebuild_search_index()` | Force a full rebuild of the search index from scratch. Rarely needed, since `search_notes` already self-heals from a cheap per-search staleness check; mostly a manual escape hatch for recovery or peace of mind after a large batch of external edits. |
 
 ## The taxonomy
 
@@ -110,6 +113,44 @@ If you run more than one agent session against the same vault at the same time, 
 
 Separately from durability, `write_note`, `append_to_note`, and `save_memory` all accept `dry_run=True`: nothing gets written, and you get back a preview instead, either the full content for a brand-new note, or a unified diff against what's already there for an overwrite. Useful for checking what a change would actually do before committing to it, especially with `overwrite=True`.
 
+## Optional: Claude Code hook integration
+
+This is Claude-Code-specific and entirely optional — it's a companion to the core MCP server above, not a change to it, and it doesn't do anything with other MCP clients. If you don't use Claude Code, skip this section.
+
+Two problems this solves: remembering to read a "where we left off" note at the start of every session, and remembering to call `sync_memory()` after making changes. Claude Code has its own hook system (separate from MCP) for exactly this: `SessionStart` can inject context automatically when a session begins, and `Stop` runs after every turn.
+
+Add this to your project's `.claude/settings.json`:
+
+```json
+{
+  "hooks": {
+    "SessionStart": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "erudition hook session-start"
+          }
+        ]
+      }
+    ],
+    "Stop": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "erudition hook stop"
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+`erudition hook session-start` reads the note at `session_start_note` (defaults to `Memory/CURRENT.md`; see [Configuration](#configuration)) and injects its contents as session context. `erudition hook stop` calls `sync_memory()`. Both are best-effort: a missing note or an unconfigured `sync_memory` is a silent no-op, never an error that could block a session or a turn.
+
 ## Configuration
 
 | Setting | Env var | `erudition.toml` key | Default |
@@ -119,6 +160,7 @@ Separately from durability, `write_note`, `append_to_note`, and `save_memory` al
 | Memory taxonomy | — | `[taxonomy.*]` | the four types above |
 | Memory folder | `ERUDITION_MEMORY_FOLDER` | `memory_folder` | `Memory` |
 | Local memory mirror (for `sync_memory`) | `ERUDITION_LOCAL_MEMORY_DIR` | `local_memory_dir` | unset |
+| Session-start note (for the optional hook) | `ERUDITION_SESSION_START_NOTE` | `session_start_note` | `Memory/CURRENT.md` |
 | Config file location | `ERUDITION_CONFIG` | — | `./erudition.toml` if present |
 
 An env var always wins over the config file for the setting it covers. Full example with every option: [`erudition.example.toml`](./erudition.example.toml).
@@ -132,7 +174,7 @@ pytest
 
 ## Status
 
-Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`), and a real, repo-tracked test suite are all done. Better search is deliberately not built yet; see the note on `search_notes` above. Not yet on PyPI. Expect breaking changes before a 1.0 release.
+Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Not yet on PyPI. Expect breaking changes before a 1.0 release.
 
 ## License
 

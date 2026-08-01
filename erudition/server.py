@@ -16,8 +16,10 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
+from erudition import search_index
 from erudition.config import EruditionConfigError, load_config
 from erudition.git_utils import commit_write
+from erudition.search_index import SearchIndexUnavailable
 
 try:
     _config = load_config()
@@ -110,6 +112,7 @@ def _write_vault_file(
 
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
+    search_index.update_file(VAULT_PATH, path, content, target.stat().st_mtime)
 
     result = f"Written: {path}"
     if _config.auto_commit:
@@ -184,8 +187,8 @@ def list_notes(folder: str = "") -> str:
         return f"Folder not found: {folder}"
 
     notes = sorted(base.rglob("*.md"))
-    # Exclude .obsidian internals
-    notes = [n for n in notes if ".obsidian" not in n.parts]
+    # Exclude .obsidian internals and Erudition's own derived search cache
+    notes = [n for n in notes if ".obsidian" not in n.parts and ".erudition" not in n.parts]
 
     if not notes:
         return "No notes found."
@@ -194,11 +197,83 @@ def list_notes(folder: str = "") -> str:
     return "\n".join(lines)
 
 
+def _line_matches(note_path: Path, query_lower: str) -> list[str]:
+    """Literal-substring line highlighting for the linear-scan fallback path,
+    where the query is matched exactly the way it's typed.
+    """
+    try:
+        content = note_path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return [
+        f"  L{i+1}: {line.strip()}"
+        for i, line in enumerate(content.splitlines())
+        if query_lower in line.lower()
+    ]
+
+
+_FTS_SPECIAL_CHARS = str.maketrans({"*": " ", '"': " "})
+_FTS_BOOLEAN_KEYWORDS = {"and", "or", "not"}
+
+
+def _extract_search_terms(query: str) -> list[str]:
+    """Best-effort plain-text terms pulled out of an FTS5 query, for the
+    secondary line-level highlight pass. This is deliberately not a full
+    FTS5 query parser: it strips prefix (*) and phrase (") markers and
+    boolean keywords, then splits into words. Good enough to highlight a
+    relevant line for most queries; if it can't find one, the file is still
+    shown as a result, just without a specific line singled out, rather than
+    silently dropped the way it would be under a literal-substring recheck.
+    """
+    stripped = query.translate(_FTS_SPECIAL_CHARS)
+    return [w.lower() for w in stripped.split() if w.lower() not in _FTS_BOOLEAN_KEYWORDS]
+
+
+def _line_matches_any(note_path: Path, terms: list[str]) -> list[str]:
+    """Line highlighting for the FTS-backed path: a line counts as a match
+    if it contains any of the query's extracted terms. Deliberately more
+    permissive than the FTS5 match itself (e.g. for a phrase or NOT query),
+    since this step is just picking a line to show, not deciding whether the
+    file is a match at all — the index already decided that.
+    """
+    if not terms:
+        return []
+    try:
+        content = note_path.read_text(encoding="utf-8")
+    except OSError:
+        return []
+    return [
+        f"  L{i+1}: {line.strip()}"
+        for i, line in enumerate(content.splitlines())
+        if any(term in line.lower() for term in terms)
+    ]
+
+
+def _search_notes_linear_scan(base: Path, query_lower: str) -> tuple[list[str], int]:
+    """The original full linear scan, kept as the fallback for when the FTS5
+    index isn't available (e.g. a sqlite3 build without FTS5 compiled in).
+    """
+    results = []
+    note_count = 0
+    for note_path in sorted(base.rglob("*.md")):
+        if ".obsidian" in note_path.parts or ".erudition" in note_path.parts:
+            continue
+        note_count += 1
+        matches = _line_matches(note_path, query_lower)
+        if matches:
+            results.append(f"{_note_to_vault_path(note_path)}\n" + "\n".join(matches))
+    return results, note_count
+
+
 @mcp.tool()
 def search_notes(query: str, folder: str = "") -> str:
     """
-    Search note contents for a query string (case-insensitive).
-    Returns matching file paths and the lines that matched.
+    Search note contents for a query string (case-insensitive). Backed by a
+    rebuildable SQLite FTS5 index, so it's token-based, not raw substring
+    matching: "wid*" matches "widgets", a bare "idget" does not the way a
+    plain substring scan would. Supports FTS5 phrase ("exact phrase") and
+    boolean (AND/OR/NOT) syntax. Returns matching file paths and the lines
+    that matched.
 
     Args:
         query: Text to search for
@@ -208,28 +283,27 @@ def search_notes(query: str, folder: str = "") -> str:
     if not base.exists():
         return f"Folder not found: {folder}"
 
-    start = time.perf_counter()
-    results = []
-    note_count = 0
     query_lower = query.lower()
+    start = time.perf_counter()
 
-    for note_path in sorted(base.rglob("*.md")):
-        if ".obsidian" in note_path.parts:
-            continue
-        note_count += 1
-        try:
-            content = note_path.read_text(encoding="utf-8")
-        except Exception:
-            continue
-
-        matches = [
-            f"  L{i+1}: {line.strip()}"
-            for i, line in enumerate(content.splitlines())
-            if query_lower in line.lower()
-        ]
-        if matches:
-            vault_rel = _note_to_vault_path(note_path)
-            results.append(f"{vault_rel}\n" + "\n".join(matches))
+    try:
+        matched_paths, note_count = search_index.search(VAULT_PATH, query)
+        terms = _extract_search_terms(query)
+        results = []
+        for rel_path in matched_paths:
+            note_path = VAULT_PATH / rel_path
+            if not note_path.is_relative_to(base):
+                continue
+            matches = _line_matches_any(note_path, terms)
+            if matches:
+                results.append(f"{rel_path}\n" + "\n".join(matches))
+            else:
+                # The index confirmed this file matches (e.g. a phrase or NOT
+                # query the line-highlight heuristic can't pinpoint) — show it
+                # rather than silently dropping a real match.
+                results.append(f"{rel_path}\n  (matched by the search index; no single line to highlight)")
+    except SearchIndexUnavailable:
+        results, note_count = _search_notes_linear_scan(base, query_lower)
 
     elapsed = time.perf_counter() - start
 
@@ -240,11 +314,27 @@ def search_notes(query: str, folder: str = "") -> str:
 
     if elapsed >= _SLOW_SEARCH_THRESHOLD_SECONDS:
         output += (
-            f"\n\n(Scanned {note_count} notes in {elapsed * 1000:.0f}ms. search_notes' linear "
-            "scan is starting to show; may be worth revisiting Phase 4's FTS index. See Overview.md.)"
+            f"\n\n(Took {elapsed * 1000:.0f}ms across {note_count} note(s), even backed by "
+            "the FTS index. If this keeps happening, the per-search staleness check may be "
+            "worth revisiting.)"
         )
 
     return output
+
+
+@mcp.tool()
+def rebuild_search_index() -> str:
+    """
+    Force a full rebuild of the search index from scratch. search_notes
+    already self-heals from a cheap per-search staleness check, so this is
+    mostly a manual escape hatch: recovery after something unexpected, or
+    just peace of mind after a large batch of external edits.
+    """
+    try:
+        changed = search_index.rebuild_index(VAULT_PATH)
+    except SearchIndexUnavailable as exc:
+        return f"Search index unavailable: {exc}"
+    return f"Rebuilt search index: {changed} note(s) indexed."
 
 
 @mcp.tool()
@@ -391,6 +481,12 @@ def sync_memory() -> str:
 
 
 def main() -> None:
+    import sys
+
+    if len(sys.argv) > 1 and sys.argv[1] == "hook":
+        from erudition.hooks import run_hook_cli
+
+        raise SystemExit(run_hook_cli(sys.argv[1:]))
     mcp.run()
 
 

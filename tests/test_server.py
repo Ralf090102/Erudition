@@ -69,14 +69,43 @@ def test_search_notes_appends_hint_once_threshold_crossed(server, monkeypatch):
     server.write_note("notes.md", "widgets\n")
     monkeypatch.setattr(server, "_SLOW_SEARCH_THRESHOLD_SECONDS", -1)
     result = server.search_notes("widgets")
-    assert "Scanned 1 notes in" in result
-    assert "Phase 4" in result
+    assert "Took" in result and "across 1 note(s)" in result
 
 
 def test_search_notes_no_hint_under_threshold(server):
     server.write_note("notes.md", "widgets\n")
     result = server.search_notes("widgets")  # default threshold, real scan is instant
-    assert "Phase 4" not in result
+    assert "Took" not in result
+
+
+def test_search_notes_supports_fts_prefix_queries(server):
+    server.write_note("notes.md", "talking about widgetry today\n")
+    result = server.search_notes("widget*")
+    assert "Found 1 note(s)" in result and "notes.md" in result
+
+
+def test_search_notes_written_note_is_immediately_searchable(server):
+    # Regression check for the hybrid FTS + line-highlight design: a file the
+    # index confirms as a match must never be silently dropped because the
+    # line-highlight heuristic doesn't find a line for it.
+    server.write_note("notes.md", "widgets and gadgets\n")
+    result = server.search_notes("widgets AND gadgets")
+    assert "Found 1 note(s)" in result
+    assert "notes.md" in result
+
+
+def test_search_notes_excludes_erudition_cache_folder(server):
+    server.write_note("notes.md", "widgets\n")
+    server.search_notes("widgets")  # forces the .erudition/ index to be created
+    result = server.search_notes("widgets")
+    assert ".erudition" not in result
+
+
+def test_rebuild_search_index_reports_count(server):
+    server.write_note("a.md", "hello\n")
+    server.write_note("b.md", "world\n")
+    result = server.rebuild_search_index()
+    assert "Rebuilt search index: 2 note(s) indexed." == result
 
 
 # ---------------------------------------------------------------------------

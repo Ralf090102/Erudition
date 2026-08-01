@@ -6,10 +6,11 @@
 # in a file instead of env vars, or want to override the default taxonomy.
 #
 # Resolution order (env var always wins where one exists):
-#   vault_path        ERUDITION_VAULT_PATH        >  vault_path below
-#   auto_commit       ERUDITION_AUTO_COMMIT       >  auto_commit below  >  false
-#   memory_folder     ERUDITION_MEMORY_FOLDER     >  memory_folder below  >  "Memory"
-#   local_memory_dir  ERUDITION_LOCAL_MEMORY_DIR  >  local_memory_dir below  >  unset
+#   vault_path          ERUDITION_VAULT_PATH          >  vault_path below
+#   auto_commit         ERUDITION_AUTO_COMMIT         >  auto_commit below  >  false
+#   memory_folder       ERUDITION_MEMORY_FOLDER       >  memory_folder below  >  "Memory"
+#   local_memory_dir    ERUDITION_LOCAL_MEMORY_DIR    >  local_memory_dir below  >  unset
+#   session_start_note  ERUDITION_SESSION_START_NOTE  >  session_start_note below  >  "Memory/CURRENT.md"
 
 vault_path = "/path/to/your/vault"
 
@@ -26,6 +27,12 @@ memory_folder = "Memory"
 # own local/per-project memory directory. Leave unset (or omit this line) if
 # you don't use sync_memory; it errors clearly instead of doing nothing silently.
 # local_memory_dir = "/path/to/local/memory/dir"
+
+# Only used by the optional `erudition hook session-start` CLI subcommand (see
+# README's "Optional: Claude Code hook integration" section). Vault-relative
+# path to the note injected as session context. Defaults to "Memory/CURRENT.md"
+# if omitted; a missing note is a silent no-op, not an error.
+# session_start_note = "Memory/CURRENT.md"
 
 # Optional — omit this whole section to keep Erudition's default four-type
 # taxonomy (user / feedback / project / reference). Defining any [taxonomy.*]
