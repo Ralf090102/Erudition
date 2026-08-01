@@ -3,9 +3,11 @@
 Replaces eru-mcp's hardcoded `VAULT_PATH` with env var / config file resolution,
 per Erudition's Phase 1 milestone. Resolution order:
 
-    vault_path   ERUDITION_VAULT_PATH env var  >  `vault_path` in erudition.toml
-    auto_commit  ERUDITION_AUTO_COMMIT env var >  `auto_commit` in erudition.toml  >  False
-    taxonomy     `[taxonomy.*]` in erudition.toml  >  DEFAULT_TAXONOMY
+    vault_path       ERUDITION_VAULT_PATH env var       >  `vault_path` in erudition.toml
+    auto_commit      ERUDITION_AUTO_COMMIT env var       >  `auto_commit` in erudition.toml  >  False
+    taxonomy         `[taxonomy.*]` in erudition.toml    >  DEFAULT_TAXONOMY
+    memory_folder    ERUDITION_MEMORY_FOLDER env var     >  `memory_folder` in erudition.toml  >  "Memory"
+    local_memory_dir ERUDITION_LOCAL_MEMORY_DIR env var  >  `local_memory_dir` in erudition.toml  >  None
 
 The config file itself is located via ERUDITION_CONFIG (explicit path), or
 `erudition.toml` in the current working directory if present. Neither is
@@ -32,6 +34,8 @@ class EruditionConfig:
     vault_path: Path
     auto_commit: bool
     taxonomy: dict[str, MemoryType]
+    memory_folder: str
+    local_memory_dir: Path | None
 
 
 def _find_config_file() -> Path | None:
@@ -84,4 +88,21 @@ def load_config() -> EruditionConfig:
 
     taxonomy = load_taxonomy(file_data.get("taxonomy"))
 
-    return EruditionConfig(vault_path=vault_path, auto_commit=auto_commit, taxonomy=taxonomy)
+    memory_folder = os.environ.get("ERUDITION_MEMORY_FOLDER") or file_data.get(
+        "memory_folder", "Memory"
+    )
+
+    local_memory_dir_raw = os.environ.get("ERUDITION_LOCAL_MEMORY_DIR") or file_data.get(
+        "local_memory_dir"
+    )
+    local_memory_dir = (
+        Path(local_memory_dir_raw).expanduser().resolve() if local_memory_dir_raw else None
+    )
+
+    return EruditionConfig(
+        vault_path=vault_path,
+        auto_commit=auto_commit,
+        taxonomy=taxonomy,
+        memory_folder=memory_folder,
+        local_memory_dir=local_memory_dir,
+    )

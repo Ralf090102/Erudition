@@ -8,6 +8,8 @@ memory-type taxonomy, and write durability are config-driven instead of
 baked into this file. See erudition/config.py for resolution order.
 """
 
+import re
+import shutil
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
@@ -36,6 +38,63 @@ def _resolve(path: str) -> Path:
 def _note_to_vault_path(full_path: Path) -> str:
     """Convert absolute path to vault-relative string."""
     return str(full_path.relative_to(VAULT_PATH)).replace("\\", "/")
+
+
+def _slugify(name: str) -> str:
+    """Lowercase, hyphenate, and strip a name down to a filename-safe slug."""
+    slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower())
+    return slug.strip("-") or "untitled"
+
+
+def _write_vault_file(path: str, content: str, overwrite: bool, action: str) -> str:
+    """Shared write path for anything that writes a whole file to the vault:
+    resolves the path, enforces the overwrite guard, writes, and applies the
+    optional commit-after-write toggle. Returns the tool's result message.
+    """
+    target = _resolve(path)
+    if not path.endswith(".md"):
+        return "Error: path must end with .md"
+
+    existed = target.exists()
+    if existed and not overwrite:
+        return f"Note already exists: {path}. Pass overwrite=True to replace it."
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(content, encoding="utf-8")
+
+    result = f"Written: {path}"
+    if _config.auto_commit:
+        warning = commit_write(VAULT_PATH, path, action)
+        if warning:
+            result += f" ({warning})"
+    return result
+
+
+def _append_index_entry(index_path: str, title: str, link_target: str, description: str) -> None:
+    """Add a one-line pointer to a MEMORY.md-style index, unless one for this
+    file already exists. Never refuses on an existing index — it's an append
+    target, not a create-once note.
+    """
+    target = _resolve(index_path)
+    existing = target.read_text(encoding="utf-8") if target.exists() else ""
+
+    if f"({link_target})" in existing:
+        return  # already indexed
+
+    hook = description.strip().splitlines()[0] if description.strip() else ""
+    line = f"- [{title}]({link_target})"
+    if hook:
+        line += f": {hook}"
+
+    if existing and not existing.endswith("\n"):
+        existing += "\n"
+    updated = existing + line + "\n"
+
+    target.parent.mkdir(parents=True, exist_ok=True)
+    target.write_text(updated, encoding="utf-8")
+
+    if _config.auto_commit:
+        commit_write(VAULT_PATH, index_path, "update index")
 
 
 # ---------------------------------------------------------------------------
@@ -132,24 +191,118 @@ def write_note(path: str, content: str, overwrite: bool = False) -> str:
         content: Full markdown content to write
         overwrite: If False (default), refuses to overwrite an existing note
     """
-    target = _resolve(path)
+    action = "overwrite" if _resolve(path).exists() else "write"
+    return _write_vault_file(path, content, overwrite, action)
+
+
+@mcp.tool()
+def append_to_note(path: str, content: str) -> str:
+    """
+    Append content to the end of a note, creating it (and any parent folders)
+    if it doesn't exist yet. A single blank line is inserted between existing
+    content and the appended content.
+
+    Args:
+        path: Vault-relative path, e.g. "Memory/CURRENT.md"
+        content: Markdown content to append
+    """
     if not path.endswith(".md"):
         return "Error: path must end with .md"
 
-    existed = target.exists()
-    if existed and not overwrite:
-        return f"Note already exists: {path}. Pass overwrite=True to replace it."
+    target = _resolve(path)
+    existing = target.read_text(encoding="utf-8") if target.exists() else ""
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
+    if existing:
+        if not existing.endswith("\n"):
+            existing += "\n"
+        if not existing.endswith("\n\n"):
+            existing += "\n"
 
-    result = f"Written: {path}"
-    if _config.auto_commit:
-        action = "overwrite" if existed else "write"
-        warning = commit_write(VAULT_PATH, path, action)
-        if warning:
-            result += f" ({warning})"
+    return _write_vault_file(path, existing + content, overwrite=True, action="append")
+
+
+@mcp.tool()
+def list_memory_types() -> str:
+    """
+    List the vault's configured memory taxonomy: the valid `type` values for
+    save_memory, and what each one is for.
+    """
+    types = sorted(_config.taxonomy.values(), key=lambda t: t.name)
+    return "\n".join(f"{t.name}: {t.description}" for t in types)
+
+
+@mcp.tool()
+def save_memory(type: str, name: str, description: str, content: str, overwrite: bool = False) -> str:
+    """
+    Save a typed memory to the vault, enforcing the configured taxonomy
+    instead of freeform write_note. Writes "{memory_folder}/{type}_{slug}.md"
+    with standard memory frontmatter (name, description, metadata.type), then
+    adds a one-line pointer to "{memory_folder}/MEMORY.md" if one isn't
+    already there for this file.
+
+    Args:
+        type: Must be one of the vault's configured taxonomy types (see the
+            list_memory_types tool, or the erudition.toml [taxonomy.*] tables).
+        name: Short, descriptive title for this memory (used to derive the filename).
+        description: One-line summary — becomes the MEMORY.md index entry's hook.
+        content: The memory's body content (markdown).
+        overwrite: If False (default), refuses to overwrite an existing memory file.
+    """
+    if type not in _config.taxonomy:
+        valid = ", ".join(sorted(_config.taxonomy))
+        return f"Unknown memory type '{type}'. Valid types: {valid}."
+
+    slug = _slugify(name)
+    filename = f"{type}_{slug}.md"
+    memory_path = f"{_config.memory_folder}/{filename}"
+
+    frontmatter = (
+        "---\n"
+        f"name: {slug}\n"
+        f"description: {description}\n"
+        "metadata:\n"
+        f"  type: {type}\n"
+        "---\n\n"
+    )
+    result = _write_vault_file(memory_path, frontmatter + content, overwrite, action="save memory")
+
+    if result.startswith("Written:"):
+        index_path = f"{_config.memory_folder}/MEMORY.md"
+        _append_index_entry(index_path, name, filename, description)
+        result += f"; indexed in {index_path}"
     return result
+
+
+@mcp.tool()
+def sync_memory() -> str:
+    """
+    Mirror every file in the vault's memory folder out to a local memory
+    directory (e.g. Claude Code's own per-project memory folder), so writing
+    a memory once in the vault doesn't also require a manual second write
+    elsewhere. One-way: vault to local, since the vault is the source of
+    truth. Requires local_memory_dir to be configured (env var or
+    erudition.toml) — see erudition.example.toml.
+    """
+    if _config.local_memory_dir is None:
+        return (
+            "sync_memory is not configured. Set the ERUDITION_LOCAL_MEMORY_DIR "
+            'environment variable, or add `local_memory_dir = "..."` to erudition.toml.'
+        )
+
+    memory_dir = _resolve(_config.memory_folder)
+    if not memory_dir.exists():
+        return f"No memory folder found at {_config.memory_folder}, nothing to sync."
+
+    destination = _config.local_memory_dir
+    destination.mkdir(parents=True, exist_ok=True)
+
+    files = sorted(memory_dir.glob("*.md"))
+    for note_path in files:
+        shutil.copyfile(note_path, destination / note_path.name)
+
+    if not files:
+        return f"No memory files found in {_config.memory_folder}, nothing to sync."
+    return f"Synced {len(files)} memory file(s) from {_config.memory_folder} to {destination}."
 
 
 # ---------------------------------------------------------------------------

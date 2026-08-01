@@ -6,8 +6,10 @@
 # in a file instead of env vars, or want to override the default taxonomy.
 #
 # Resolution order (env var always wins where one exists):
-#   vault_path   ERUDITION_VAULT_PATH  >  vault_path below
-#   auto_commit  ERUDITION_AUTO_COMMIT >  auto_commit below  >  false
+#   vault_path        ERUDITION_VAULT_PATH        >  vault_path below
+#   auto_commit       ERUDITION_AUTO_COMMIT       >  auto_commit below  >  false
+#   memory_folder     ERUDITION_MEMORY_FOLDER     >  memory_folder below  >  "Memory"
+#   local_memory_dir  ERUDITION_LOCAL_MEMORY_DIR  >  local_memory_dir below  >  unset
 
 vault_path = "/path/to/your/vault"
 
@@ -15,6 +17,15 @@ vault_path = "/path/to/your/vault"
 # tagged git commit (`erudition: write <path>`) — durability, not locking. See
 # Overview.md Section 4, "Write safety & concurrency," for the full reasoning.
 auto_commit = false
+
+# Where save_memory/sync_memory look for and write memory files, relative to
+# the vault root. Defaults to "Memory" if omitted.
+memory_folder = "Memory"
+
+# Optional. Where sync_memory mirrors the memory folder to — e.g. an agent's
+# own local/per-project memory directory. Leave unset (or omit this line) if
+# you don't use sync_memory; it errors clearly instead of doing nothing silently.
+# local_memory_dir = "/path/to/local/memory/dir"
 
 # Optional — omit this whole section to keep Erudition's default four-type
 # taxonomy (user / feedback / project / reference). Defining any [taxonomy.*]

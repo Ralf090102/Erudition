@@ -5,7 +5,7 @@ build-backend = "setuptools.build_meta"
 [project]
 name = "erudition-mcp"
 version = "0.1.0"
-description = "Portable, typed, git-friendly memory for AI agents — an MCP server over a markdown vault."
+description = "Portable, typed, git-friendly memory for AI agents: an MCP server over a markdown vault."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"

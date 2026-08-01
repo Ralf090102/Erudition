@@ -21,7 +21,7 @@ DEFAULT_TAXONOMY: dict[str, MemoryType] = {
     "user": MemoryType(
         name="user",
         description=(
-            "Information about the user's role, goals, responsibilities, and knowledge — "
+            "Information about the user's role, goals, responsibilities, and knowledge, "
             "used to tailor future behavior to who the user is."
         ),
     ),
@@ -29,20 +29,20 @@ DEFAULT_TAXONOMY: dict[str, MemoryType] = {
         name="feedback",
         description=(
             "Guidance the user has given about how to approach work, both corrections and "
-            "confirmed approaches — used to avoid repeating mistakes or re-litigating settled calls."
+            "confirmed approaches, used to avoid repeating mistakes or re-litigating settled calls."
         ),
     ),
     "project": MemoryType(
         name="project",
         description=(
             "Ongoing work, goals, decisions, and context within a project that isn't otherwise "
-            "derivable from the code or git history — used to understand the motivation behind requests."
+            "derivable from the code or git history, used to understand the motivation behind requests."
         ),
     ),
     "reference": MemoryType(
         name="reference",
         description=(
-            "Pointers to where information lives in external systems — used to know where to "
+            "Pointers to where information lives in external systems, used to know where to "
             "look for up-to-date information outside the vault."
         ),
     ),

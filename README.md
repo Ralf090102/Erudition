@@ -6,7 +6,7 @@ Claude Code's built-in memory is local-only and opaque. It lives inside Claude C
 
 ## What it is
 
-- **An MCP server.** Works with Claude Code, Claude Desktop, or any other MCP-compatible client, exposing four tools: `read_note`, `list_notes`, `search_notes`, `write_note`.
+- **An MCP server.** Works with Claude Code, Claude Desktop, or any other MCP-compatible client, exposing eight tools (see [Tools](#tools) below).
 - **A markdown vault, not a database.** Every memory is a `.md` file with YAML frontmatter, in a folder you fully control. No proprietary format, no service to run, no account to create. Obsidian is a good viewer/editor for it, but Erudition doesn't require Obsidian. Any plain-text editor works.
 - **A taxonomy, not a junk drawer.** Memories are typed (`user` / `feedback` / `project` / `reference` by default), so an agent (and you) can tell "a fact about how I like to work" apart from "a fact about this specific project" at a glance.
 
@@ -55,7 +55,20 @@ For Claude Code, add it to your MCP server config:
 }
 ```
 
-Restart your client. You should see `read_note`, `list_notes`, `search_notes`, and `write_note` available as tools.
+Restart your client. You should see all eight tools below available.
+
+## Tools
+
+| Tool | What it does |
+|---|---|
+| `read_note(path)` | Read a note's contents. |
+| `list_notes(folder="")` | List markdown notes in a folder, recursively (empty string lists the whole vault). |
+| `search_notes(query, folder="")` | Case-insensitive line search across notes. |
+| `write_note(path, content, overwrite=False)` | Write a note; refuses to clobber an existing one unless `overwrite=True`. |
+| `append_to_note(path, content)` | Append to a note, creating it (and any parent folders) if it doesn't exist yet. |
+| `list_memory_types()` | List the vault's configured taxonomy: valid `type` values for `save_memory`, and what each is for. |
+| `save_memory(type, name, description, content, overwrite=False)` | Save a typed memory (validated against the taxonomy), with standard frontmatter, indexed in `MEMORY.md`. |
+| `sync_memory()` | Mirror the vault's memory folder out to a configured local memory directory. |
 
 ## The taxonomy
 
@@ -69,6 +82,21 @@ Erudition's default memory types, and what each is for:
 | `reference` | Pointers to where information actually lives, e.g. "bugs are tracked in Linear project X," not a copy of the bugs themselves. |
 
 This is a starting point, not a fixed schema. Define your own types under `[taxonomy.*]` in `erudition.toml` if your vault needs a different shape. See `erudition.example.toml`.
+
+## Saving and syncing memories
+
+Beyond generic `write_note`, Erudition understands the taxonomy. `save_memory` validates the `type` you pass against the vault's configured types, writes the memory to `Memory/{type}_{slug}.md` with standard frontmatter, and keeps `Memory/MEMORY.md` as a lightweight index, one line per memory:
+
+```python
+save_memory(
+    type="feedback",
+    name="Prefers terse commit messages",
+    description="User wants one-line commit messages, no bullet lists.",
+    content="Confirmed after three separate corrections. Applies to this repo only.",
+)
+```
+
+If your agent also keeps its own local memory folder (Claude Code does), `sync_memory()` mirrors everything under the vault's memory folder out to it, so writing a memory once in the vault doesn't also require a manual second write elsewhere. Configure the destination via `local_memory_dir` (see Configuration below). `sync_memory()` errors clearly if it isn't set, rather than silently doing nothing.
 
 ## Write safety: a permanent design choice, not a limitation
 
@@ -85,13 +113,15 @@ If you run more than one agent session against the same vault at the same time, 
 | Vault path | `ERUDITION_VAULT_PATH` | `vault_path` | *(required, one or the other)* |
 | Auto-commit on write | `ERUDITION_AUTO_COMMIT` | `auto_commit` | `false` |
 | Memory taxonomy | — | `[taxonomy.*]` | the four types above |
+| Memory folder | `ERUDITION_MEMORY_FOLDER` | `memory_folder` | `Memory` |
+| Local memory mirror (for `sync_memory`) | `ERUDITION_LOCAL_MEMORY_DIR` | `local_memory_dir` | unset |
 | Config file location | `ERUDITION_CONFIG` | — | `./erudition.toml` if present |
 
 An env var always wins over the config file for the setting it covers. Full example with every option: [`erudition.example.toml`](./erudition.example.toml).
 
 ## Status
 
-Early stage. Config-driven vault path, generalized taxonomy, and the write-safety toggle are done; this README and PyPI packaging are the current milestone. Taxonomy-aware tools (`save_memory`, `sync_memory`), better search, and test coverage are still ahead. Expect breaking changes before a 1.0 release.
+Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle, and the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`) are all done. Better search and a real, repo-tracked test suite are still ahead. Not yet on PyPI. Expect breaking changes before a 1.0 release.
 
 ## License
 
