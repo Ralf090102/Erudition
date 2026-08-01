@@ -4,6 +4,8 @@ Portable, typed, git-friendly memory for AI agents.
 
 Claude Code's built-in memory is local-only and opaque. It lives inside Claude Code itself, isn't portable across machines, and isn't something you can casually read, diff, or edit by hand. Erudition is an [MCP](https://modelcontextprotocol.io) server that gives an agent read/write access to a memory store that's none of those things: a plain folder of markdown files, organized around a real taxonomy instead of a junk drawer, editable in whatever notes app you already use, and portable across every machine you own via git.
 
+This README covers what Erudition does and how to install it. For the reasoning behind why it's built this way, and just as importantly, why it isn't built several other, more obvious ways, see [WHY.md](./WHY.md).
+
 ## What it is
 
 - **An MCP server.** Works with Claude Code, Claude Desktop, or any other MCP-compatible client, exposing eight tools (see [Tools](#tools) below).
