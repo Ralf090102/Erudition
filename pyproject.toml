@@ -3,15 +3,34 @@ requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [project]
-name = "erudition"
+name = "erudition-mcp"
 version = "0.1.0"
 description = "Portable, typed, git-friendly memory for AI agents — an MCP server over a markdown vault."
 readme = "README.md"
 license = { text = "MIT" }
 requires-python = ">=3.11"
-dependencies = [
-    "mcp>=1.0.0",
+authors = [
+    { name = "Ralf090102" },
 ]
+keywords = ["mcp", "model-context-protocol", "claude", "agent-memory", "markdown", "obsidian"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Intended Audience :: Developers",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Software Development :: Libraries",
+]
+dependencies = [
+    "mcp>=1.0.0,<2.0.0",
+]
+
+[project.urls]
+Homepage = "https://github.com/Ralf090102/Erudition"
+Repository = "https://github.com/Ralf090102/Erudition"
+Issues = "https://github.com/Ralf090102/Erudition/issues"
 
 [project.scripts]
 erudition = "erudition.server:main"
