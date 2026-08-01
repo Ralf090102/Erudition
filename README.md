@@ -64,10 +64,10 @@ Restart your client. You should see all eight tools below available.
 | `read_note(path)` | Read a note's contents. |
 | `list_notes(folder="")` | List markdown notes in a folder, recursively (empty string lists the whole vault). |
 | `search_notes(query, folder="")` | Case-insensitive line search across notes. A plain linear scan, on purpose (no FTS index yet, see Status); if a scan crosses ~300ms, the result includes a one-line note suggesting it might be time to revisit that. |
-| `write_note(path, content, overwrite=False)` | Write a note; refuses to clobber an existing one unless `overwrite=True`. |
-| `append_to_note(path, content)` | Append to a note, creating it (and any parent folders) if it doesn't exist yet. |
+| `write_note(path, content, overwrite=False, dry_run=False)` | Write a note; refuses to clobber an existing one unless `overwrite=True`. `dry_run=True` writes nothing and returns a preview (new content, or a diff against what's there) instead. |
+| `append_to_note(path, content, dry_run=False)` | Append to a note, creating it (and any parent folders) if it doesn't exist yet. |
 | `list_memory_types()` | List the vault's configured taxonomy: valid `type` values for `save_memory`, and what each is for. |
-| `save_memory(type, name, description, content, overwrite=False)` | Save a typed memory (validated against the taxonomy), with standard frontmatter, indexed in `MEMORY.md`. |
+| `save_memory(type, name, description, content, overwrite=False, dry_run=False)` | Save a typed memory (validated against the taxonomy), with standard frontmatter, indexed in `MEMORY.md`. |
 | `sync_memory()` | Mirror the vault's memory folder out to a configured local memory directory. |
 
 ## The taxonomy
@@ -106,6 +106,8 @@ This is deliberate, not an oversight. Closing that gap completely would mean row
 
 If you run more than one agent session against the same vault at the same time, that's exactly the scenario this boundary is about. Treat "one writer at a time" as a real constraint, the same way you would with any file two processes might edit concurrently.
 
+Separately from durability, `write_note`, `append_to_note`, and `save_memory` all accept `dry_run=True`: nothing gets written, and you get back a preview instead, either the full content for a brand-new note, or a unified diff against what's already there for an overwrite. Useful for checking what a change would actually do before committing to it, especially with `overwrite=True`.
+
 ## Configuration
 
 | Setting | Env var | `erudition.toml` key | Default |
@@ -119,9 +121,16 @@ If you run more than one agent session against the same vault at the same time, 
 
 An env var always wins over the config file for the setting it covers. Full example with every option: [`erudition.example.toml`](./erudition.example.toml).
 
+## Development
+
+```bash
+pip install -e ".[dev]"
+pytest
+```
+
 ## Status
 
-Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle, and the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`) are all done. Better search and a real, repo-tracked test suite are still ahead. Not yet on PyPI. Expect breaking changes before a 1.0 release.
+Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`), and a real, repo-tracked test suite are all done. Better search is deliberately not built yet; see the note on `search_notes` above. Not yet on PyPI. Expect breaking changes before a 1.0 release.
 
 ## License
 

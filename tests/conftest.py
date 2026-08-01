@@ -1,0 +1,59 @@
+"""Shared pytest fixtures for Erudition's test suite.
+
+erudition/server.py resolves its config at *import* time (VAULT_PATH,
+_config, and every @mcp.tool() are all module-level), which is what makes it
+simple as an MCP entry point — but it means a test needs a fresh reload of
+the module, with the right env vars set first, to get a server bound to a
+throwaway vault instead of whatever's on the real machine.
+"""
+
+from __future__ import annotations
+
+import importlib
+
+import pytest
+
+_ENV_VARS = (
+    "ERUDITION_VAULT_PATH",
+    "ERUDITION_CONFIG",
+    "ERUDITION_AUTO_COMMIT",
+    "ERUDITION_MEMORY_FOLDER",
+    "ERUDITION_LOCAL_MEMORY_DIR",
+)
+
+
+@pytest.fixture
+def vault_path(tmp_path):
+    """An empty temp directory standing in for a vault. Never Eru."""
+    return tmp_path
+
+
+@pytest.fixture
+def reload_server(vault_path, monkeypatch):
+    """Factory fixture: reload_server(**extra_env) reloads erudition.server
+    bound to vault_path, plus any extra env vars given (e.g.
+    ERUDITION_AUTO_COMMIT="true"). Every Erudition env var is cleared first
+    so a test never accidentally inherits config from the real environment.
+    """
+
+    def _reload(**extra_env):
+        for name in _ENV_VARS:
+            monkeypatch.delenv(name, raising=False)
+        monkeypatch.setenv("ERUDITION_VAULT_PATH", str(vault_path))
+        for key, value in extra_env.items():
+            monkeypatch.setenv(key, value)
+
+        import erudition.server as server_module
+
+        importlib.reload(server_module)
+        return server_module
+
+    return _reload
+
+
+@pytest.fixture
+def server(reload_server):
+    """A fresh erudition.server module, reloaded and bound to vault_path,
+    with default config (no auto-commit, default taxonomy/memory folder).
+    """
+    return reload_server()

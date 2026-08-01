@@ -8,6 +8,7 @@ memory-type taxonomy, and write durability are config-driven instead of
 baked into this file. See erudition/config.py for resolution order.
 """
 
+import difflib
 import re
 import shutil
 import time
@@ -35,6 +36,10 @@ mcp = FastMCP("erudition")
 # internal tripwire, not a feature. See Overview.md Section 5, Phase 4.
 _SLOW_SEARCH_THRESHOLD_SECONDS = 0.3
 
+# Cap on unified-diff output in write previews/confirmations, so overwriting a
+# large note doesn't flood the tool response. Phase 5's dry-run/diff feature.
+_MAX_DIFF_LINES = 50
+
 
 def _resolve(path: str) -> Path:
     """Resolve a vault-relative path and ensure it stays inside the vault."""
@@ -55,18 +60,53 @@ def _slugify(name: str) -> str:
     return slug.strip("-") or "untitled"
 
 
-def _write_vault_file(path: str, content: str, overwrite: bool, action: str) -> str:
+def _diff_preview(old: str, new: str, path: str) -> str:
+    """Unified diff between old and new content, capped so a large note can't
+    flood a tool response. Returns "(no changes)" if they're identical.
+    """
+    if old == new:
+        return "(no changes)"
+    diff_lines = list(
+        difflib.unified_diff(
+            old.splitlines(keepends=True),
+            new.splitlines(keepends=True),
+            fromfile=f"{path} (current)",
+            tofile=f"{path} (new)",
+        )
+    )
+    if not diff_lines:
+        return "(no changes)"
+    truncated = len(diff_lines) > _MAX_DIFF_LINES
+    text = "".join(diff_lines[:_MAX_DIFF_LINES])
+    if truncated:
+        text += f"\n... diff truncated ({len(diff_lines) - _MAX_DIFF_LINES} more line(s))\n"
+    return text
+
+
+def _write_vault_file(
+    path: str, content: str, overwrite: bool, action: str, dry_run: bool = False
+) -> str:
     """Shared write path for anything that writes a whole file to the vault:
-    resolves the path, enforces the overwrite guard, writes, and applies the
-    optional commit-after-write toggle. Returns the tool's result message.
+    resolves the path, enforces the overwrite guard, previews or writes, and
+    applies the optional commit-after-write toggle. Returns the tool's result
+    message. In dry_run mode, nothing is written — the return value describes
+    what would happen instead.
     """
     target = _resolve(path)
     if not path.endswith(".md"):
         return "Error: path must end with .md"
 
     existed = target.exists()
+    old_content = target.read_text(encoding="utf-8") if existed else ""
+
     if existed and not overwrite:
         return f"Note already exists: {path}. Pass overwrite=True to replace it."
+
+    if dry_run:
+        if not existed:
+            preview = content if len(content) <= 2000 else content[:2000] + "\n... (truncated)"
+            return f"Dry run: would create {path}\n\n{preview}"
+        return f"Dry run: would overwrite {path}\n\n{_diff_preview(old_content, content, path)}"
 
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
@@ -76,6 +116,10 @@ def _write_vault_file(path: str, content: str, overwrite: bool, action: str) -> 
         warning = commit_write(VAULT_PATH, path, action)
         if warning:
             result += f" ({warning})"
+    if existed:
+        diff = _diff_preview(old_content, content, path)
+        if diff != "(no changes)":
+            result += f"\n\n{diff}"
     return result
 
 
@@ -204,7 +248,7 @@ def search_notes(query: str, folder: str = "") -> str:
 
 
 @mcp.tool()
-def write_note(path: str, content: str, overwrite: bool = False) -> str:
+def write_note(path: str, content: str, overwrite: bool = False, dry_run: bool = False) -> str:
     """
     Write a note to the vault.
 
@@ -212,13 +256,15 @@ def write_note(path: str, content: str, overwrite: bool = False) -> str:
         path: Vault-relative path, e.g. "00-Inbox/my-idea.md"
         content: Full markdown content to write
         overwrite: If False (default), refuses to overwrite an existing note
+        dry_run: If True, write nothing and return a preview instead: the new
+            content for a brand-new note, or a diff against the existing one.
     """
     action = "overwrite" if _resolve(path).exists() else "write"
-    return _write_vault_file(path, content, overwrite, action)
+    return _write_vault_file(path, content, overwrite, action, dry_run=dry_run)
 
 
 @mcp.tool()
-def append_to_note(path: str, content: str) -> str:
+def append_to_note(path: str, content: str, dry_run: bool = False) -> str:
     """
     Append content to the end of a note, creating it (and any parent folders)
     if it doesn't exist yet. A single blank line is inserted between existing
@@ -227,6 +273,7 @@ def append_to_note(path: str, content: str) -> str:
     Args:
         path: Vault-relative path, e.g. "Memory/CURRENT.md"
         content: Markdown content to append
+        dry_run: If True, write nothing and return a preview (diff) instead.
     """
     if not path.endswith(".md"):
         return "Error: path must end with .md"
@@ -240,7 +287,7 @@ def append_to_note(path: str, content: str) -> str:
         if not existing.endswith("\n\n"):
             existing += "\n"
 
-    return _write_vault_file(path, existing + content, overwrite=True, action="append")
+    return _write_vault_file(path, existing + content, overwrite=True, action="append", dry_run=dry_run)
 
 
 @mcp.tool()
@@ -254,7 +301,14 @@ def list_memory_types() -> str:
 
 
 @mcp.tool()
-def save_memory(type: str, name: str, description: str, content: str, overwrite: bool = False) -> str:
+def save_memory(
+    type: str,
+    name: str,
+    description: str,
+    content: str,
+    overwrite: bool = False,
+    dry_run: bool = False,
+) -> str:
     """
     Save a typed memory to the vault, enforcing the configured taxonomy
     instead of freeform write_note. Writes "{memory_folder}/{type}_{slug}.md"
@@ -269,6 +323,8 @@ def save_memory(type: str, name: str, description: str, content: str, overwrite:
         description: One-line summary — becomes the MEMORY.md index entry's hook.
         content: The memory's body content (markdown).
         overwrite: If False (default), refuses to overwrite an existing memory file.
+        dry_run: If True, write nothing (and don't touch the index) — return a
+            preview instead.
     """
     if type not in _config.taxonomy:
         valid = ", ".join(sorted(_config.taxonomy))
@@ -286,7 +342,9 @@ def save_memory(type: str, name: str, description: str, content: str, overwrite:
         f"  type: {type}\n"
         "---\n\n"
     )
-    result = _write_vault_file(memory_path, frontmatter + content, overwrite, action="save memory")
+    result = _write_vault_file(
+        memory_path, frontmatter + content, overwrite, action="save memory", dry_run=dry_run
+    )
 
     if result.startswith("Written:"):
         index_path = f"{_config.memory_folder}/MEMORY.md"

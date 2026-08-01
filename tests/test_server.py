@@ -1,0 +1,275 @@
+"""Integration-style tests for erudition/server.py's tools, run against a
+throwaway temp vault via the `server` / `reload_server` fixtures.
+"""
+
+import subprocess
+
+import pytest
+
+
+# ---------------------------------------------------------------------------
+# Path resolution / traversal guard
+# ---------------------------------------------------------------------------
+
+
+def test_resolve_rejects_paths_that_escape_the_vault(server):
+    with pytest.raises(ValueError, match="escapes vault"):
+        server._resolve("../outside.md")
+
+
+def test_resolve_rejects_absolute_paths_outside_the_vault(server, tmp_path):
+    outside = tmp_path.parent / "outside.md"
+    with pytest.raises(ValueError, match="escapes vault"):
+        server._resolve(str(outside))
+
+
+def test_resolve_allows_a_normal_nested_path(server):
+    resolved = server._resolve("00-Inbox/idea.md")
+    assert resolved.is_relative_to(server.VAULT_PATH)
+
+
+# ---------------------------------------------------------------------------
+# read_note / list_notes / search_notes
+# ---------------------------------------------------------------------------
+
+
+def test_read_note_reports_missing_note(server):
+    assert "not found" in server.read_note("nope.md")
+
+
+def test_read_note_rejects_non_markdown(server, vault_path):
+    (vault_path / "data.txt").write_text("x", encoding="utf-8")
+    assert "Not a markdown file" in server.read_note("data.txt")
+
+
+def test_list_notes_empty_vault(server):
+    assert server.list_notes() == "No notes found."
+
+
+def test_list_notes_excludes_obsidian_internals(server, vault_path):
+    (vault_path / ".obsidian").mkdir()
+    (vault_path / ".obsidian" / "config.md").write_text("x", encoding="utf-8")
+    (vault_path / "real.md").write_text("x", encoding="utf-8")
+    assert server.list_notes() == "real.md"
+
+
+def test_search_notes_finds_a_matching_line(server):
+    server.write_note("notes.md", "# Title\nSomething about widgets.\n")
+    result = server.search_notes("widgets")
+    assert "Found 1 note(s)" in result
+    assert "notes.md" in result
+
+
+def test_search_notes_no_matches(server):
+    server.write_note("notes.md", "# Title\nNothing relevant.\n")
+    assert "No matches found for: zzz" in server.search_notes("zzz")
+
+
+def test_search_notes_appends_hint_once_threshold_crossed(server, monkeypatch):
+    server.write_note("notes.md", "widgets\n")
+    monkeypatch.setattr(server, "_SLOW_SEARCH_THRESHOLD_SECONDS", -1)
+    result = server.search_notes("widgets")
+    assert "Scanned 1 notes in" in result
+    assert "Phase 4" in result
+
+
+def test_search_notes_no_hint_under_threshold(server):
+    server.write_note("notes.md", "widgets\n")
+    result = server.search_notes("widgets")  # default threshold, real scan is instant
+    assert "Phase 4" not in result
+
+
+# ---------------------------------------------------------------------------
+# write_note
+# ---------------------------------------------------------------------------
+
+
+def test_write_note_creates_a_new_note(server):
+    result = server.write_note("idea.md", "# Idea\n")
+    assert result == "Written: idea.md"
+    assert server.read_note("idea.md") == "# Idea\n"
+
+
+def test_write_note_requires_md_extension(server):
+    assert "must end with .md" in server.write_note("idea.txt", "content")
+
+
+def test_write_note_refuses_to_overwrite_by_default(server):
+    server.write_note("idea.md", "v1")
+    result = server.write_note("idea.md", "v2")
+    assert "already exists" in result
+    assert server.read_note("idea.md") == "v1"  # unchanged
+
+
+def test_write_note_overwrites_when_told_to(server):
+    server.write_note("idea.md", "v1")
+    result = server.write_note("idea.md", "v2", overwrite=True)
+    assert result.startswith("Written: idea.md")
+    assert server.read_note("idea.md") == "v2"
+
+
+def test_write_note_overwrite_confirmation_includes_a_diff(server):
+    server.write_note("idea.md", "line1\nline2\n")
+    result = server.write_note("idea.md", "line1\nCHANGED\n", overwrite=True)
+    assert "-line2" in result
+    assert "+CHANGED" in result
+
+
+def test_write_note_dry_run_on_new_note_writes_nothing(server):
+    result = server.write_note("idea.md", "# Idea\n", dry_run=True)
+    assert "Dry run" in result
+    assert server.list_notes() == "No notes found."
+
+
+def test_write_note_dry_run_overwrite_shows_diff_and_writes_nothing(server):
+    server.write_note("idea.md", "line1\nline2\n")
+    result = server.write_note("idea.md", "line1\nCHANGED\n", overwrite=True, dry_run=True)
+    assert "Dry run" in result
+    assert "-line2" in result and "+CHANGED" in result
+    assert server.read_note("idea.md") == "line1\nline2\n"  # unchanged
+
+
+def test_write_note_dry_run_still_respects_overwrite_false(server):
+    server.write_note("idea.md", "v1")
+    result = server.write_note("idea.md", "v2", dry_run=True)
+    assert "already exists" in result
+
+
+# ---------------------------------------------------------------------------
+# append_to_note
+# ---------------------------------------------------------------------------
+
+
+def test_append_to_note_creates_when_missing(server):
+    result = server.append_to_note("log.md", "First entry.")
+    assert result.startswith("Written: log.md")
+    assert server.read_note("log.md") == "First entry."
+
+
+def test_append_to_note_separates_with_one_blank_line(server):
+    server.append_to_note("log.md", "First entry.")
+    server.append_to_note("log.md", "Second entry.")
+    assert server.read_note("log.md") == "First entry.\n\nSecond entry."
+
+
+def test_append_to_note_dry_run_writes_nothing(server):
+    server.append_to_note("log.md", "First entry.")
+    result = server.append_to_note("log.md", "Second entry.", dry_run=True)
+    assert "Dry run" in result
+    assert server.read_note("log.md") == "First entry."
+
+
+# ---------------------------------------------------------------------------
+# list_memory_types / save_memory
+# ---------------------------------------------------------------------------
+
+
+def test_list_memory_types_returns_default_taxonomy(server):
+    result = server.list_memory_types()
+    for name in ("user", "feedback", "project", "reference"):
+        assert name in result
+
+
+def test_save_memory_writes_note_and_index_entry(server):
+    result = server.save_memory("feedback", "Testing preference", "Short hook.", "Body.")
+    assert "Written: Memory/feedback_testing-preference.md" in result
+    assert "indexed in Memory/MEMORY.md" in result
+
+    note = server.read_note("Memory/feedback_testing-preference.md")
+    assert "name: testing-preference" in note
+    assert "type: feedback" in note
+    assert "Body." in note
+
+    index = server.read_note("Memory/MEMORY.md")
+    assert "[Testing preference](feedback_testing-preference.md)" in index
+    assert "Short hook." in index
+
+
+def test_save_memory_rejects_unknown_type(server):
+    result = server.save_memory("nonsense", "x", "y", "z")
+    assert "Unknown memory type 'nonsense'" in result
+    assert "user" in result and "feedback" in result
+
+
+def test_save_memory_refuses_overwrite_by_default(server):
+    server.save_memory("feedback", "Testing preference", "v1", "body v1")
+    result = server.save_memory("feedback", "Testing preference", "v2", "body v2")
+    assert "already exists" in result
+
+
+def test_save_memory_overwrite_does_not_duplicate_index_entry(server):
+    server.save_memory("feedback", "Testing preference", "v1", "body v1")
+    server.save_memory("feedback", "Testing preference", "v2", "body v2", overwrite=True)
+
+    index = server.read_note("Memory/MEMORY.md")
+    assert index.count("feedback_testing-preference.md") == 1
+    assert "body v2" in server.read_note("Memory/feedback_testing-preference.md")
+
+
+def test_save_memory_dry_run_does_not_touch_index(server):
+    result = server.save_memory("user", "Test memory", "desc", "body", dry_run=True)
+    assert "Dry run" in result
+    assert "Note not found" in server.read_note("Memory/MEMORY.md")
+
+
+# ---------------------------------------------------------------------------
+# sync_memory
+# ---------------------------------------------------------------------------
+
+
+def test_sync_memory_errors_when_unconfigured(server):
+    assert "not configured" in server.sync_memory()
+
+
+def test_sync_memory_copies_files_to_local_dir(reload_server, vault_path, tmp_path):
+    local_mem = tmp_path / "local-mem"
+    server = reload_server(ERUDITION_LOCAL_MEMORY_DIR=str(local_mem))
+
+    server.save_memory("user", "Test memory", "desc", "body content")
+    result = server.sync_memory()
+
+    assert "Synced 2 memory file(s)" in result  # the memory note + MEMORY.md
+    synced = sorted(p.name for p in local_mem.glob("*.md"))
+    assert synced == ["MEMORY.md", "user_test-memory.md"]
+    assert "body content" in (local_mem / "user_test-memory.md").read_text(encoding="utf-8")
+
+
+def test_sync_memory_reports_when_memory_folder_is_empty(reload_server, tmp_path):
+    local_mem = tmp_path / "local-mem"
+    server = reload_server(ERUDITION_LOCAL_MEMORY_DIR=str(local_mem))
+    assert "nothing to sync" in server.sync_memory()
+
+
+# ---------------------------------------------------------------------------
+# auto_commit toggle (Phase 1's write-safety mechanism, reused across tools)
+# ---------------------------------------------------------------------------
+
+
+def _init_repo(path):
+    subprocess.run(["git", "init", "-q"], cwd=path, check=True)
+    subprocess.run(["git", "config", "user.email", "test@example.com"], cwd=path, check=True)
+    subprocess.run(["git", "config", "user.name", "Test"], cwd=path, check=True)
+
+
+def test_write_note_auto_commit_produces_a_tagged_commit(reload_server, vault_path):
+    _init_repo(vault_path)
+    server = reload_server(ERUDITION_AUTO_COMMIT="true")
+
+    server.write_note("idea.md", "# Idea\n")
+
+    log = subprocess.run(
+        ["git", "log", "--oneline", "-1"], cwd=vault_path, capture_output=True, text=True
+    ).stdout
+    assert "erudition: write idea.md" in log
+
+
+def test_auto_commit_off_by_default_makes_no_commit(reload_server, vault_path):
+    _init_repo(vault_path)
+    server = reload_server()  # no ERUDITION_AUTO_COMMIT
+
+    server.write_note("idea.md", "# Idea\n")
+
+    log = subprocess.run(
+        ["git", "log", "--oneline"], cwd=vault_path, capture_output=True, text=True
+    ).stdout
+    assert log.strip() == ""  # initial repo has no commits, and write_note added none
