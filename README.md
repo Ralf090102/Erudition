@@ -6,7 +6,7 @@ Claude Code's built-in memory is local-only and opaque. Erudition is an MCP serv
 
 ## Status
 
-Pre-implementation. This repo currently has a license and this README; the roadmap and design decisions exist, the code doesn't yet. Not installable.
+Phase 1 (Config & Portability) in progress. The MCP server exists and runs against any vault via `ERUDITION_VAULT_PATH` (or `erudition.toml` — see `erudition.example.toml`) instead of a hardcoded path, with a configurable memory-type taxonomy and an optional git-commit-on-write. Not yet packaged for distribution — clone the repo and `pip install -e .` to try it; PyPI publishing is Phase 2.
 
 ## License
 

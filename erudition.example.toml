@@ -1,0 +1,32 @@
+# Example Erudition config file.
+#
+# None of this is required — ERUDITION_VAULT_PATH alone is a valid setup.
+# Copy this to `erudition.toml` (in the directory you launch the server from,
+# or point ERUDITION_CONFIG at it) if you want vault_path/auto_commit/taxonomy
+# in a file instead of env vars, or want to override the default taxonomy.
+#
+# Resolution order (env var always wins where one exists):
+#   vault_path   ERUDITION_VAULT_PATH  >  vault_path below
+#   auto_commit  ERUDITION_AUTO_COMMIT >  auto_commit below  >  false
+
+vault_path = "/path/to/your/vault"
+
+# Off by default. When on, every write is followed by a best-effort, distinctly
+# tagged git commit (`erudition: write <path>`) — durability, not locking. See
+# Overview.md Section 4, "Write safety & concurrency," for the full reasoning.
+auto_commit = false
+
+# Optional — omit this whole section to keep Erudition's default four-type
+# taxonomy (user / feedback / project / reference). Defining any [taxonomy.*]
+# table here replaces the default entirely, so list every type you want.
+[taxonomy.user]
+description = "Information about the user's role, goals, and knowledge."
+
+[taxonomy.feedback]
+description = "Corrections and confirmed approaches to how work should be done."
+
+[taxonomy.project]
+description = "Ongoing project context not derivable from code or git history."
+
+[taxonomy.reference]
+description = "Pointers to where information lives in external systems."
