@@ -5,9 +5,8 @@ results the same way ".obsidian" already is, and any file changed outside
 Erudition (hand-edited, git checkout) is caught on the next search via a
 cheap mtime comparison and reindexed automatically.
 
-See Overview.md Section 4, "Search: from a measured gate to an actual index,"
-for why this got built now rather than waiting for the original vibes-free
-threshold to fire.
+See WHY.md's "Search: an index, kept honest about its trade-offs" section
+for the reasoning and the token-based-matching trade-off worth knowing about.
 """
 
 from __future__ import annotations

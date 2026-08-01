@@ -16,7 +16,7 @@ vault_path = "/path/to/your/vault"
 
 # Off by default. When on, every write is followed by a best-effort, distinctly
 # tagged git commit (`erudition: write <path>`) — durability, not locking. See
-# Overview.md Section 4, "Write safety & concurrency," for the full reasoning.
+# WHY.md's "Write safety: durability, not locking" section for the full reasoning.
 auto_commit = false
 
 # Where save_memory/sync_memory look for and write memory files, relative to

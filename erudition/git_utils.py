@@ -5,7 +5,8 @@ distinctly-tagged commit — never a blocking or transactional one. A failed
 commit (git not installed, vault isn't a repo, index-lock contention with
 another auto-committer such as obsidian-git) must never fail or roll back
 the write itself; it's surfaced as a warning string appended to the tool's
-return value instead. See Overview.md Section 4, "Write safety & concurrency."
+return value instead. See WHY.md's "Write safety: durability, not locking"
+section for the full reasoning.
 """
 
 from __future__ import annotations

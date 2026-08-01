@@ -30,12 +30,11 @@ VAULT_PATH = _config.vault_path
 
 mcp = FastMCP("erudition")
 
-# Phase 4 ("Better Search") is deliberately gated on "the linear scan in
-# search_notes actually gets slow," not built preemptively — but a feeling-based
-# gate is easy to miss until it's already annoying. This makes it measurable:
-# once a scan crosses this threshold, search_notes appends a one-line nudge
-# instead of staying silent about it. Not a config option on purpose — it's an
-# internal tripwire, not a feature. See Overview.md Section 5, Phase 4.
+# search_notes is FTS5-backed, but self-times anyway: if a query is still
+# slow despite the index (e.g. the FTS5-unavailable linear-scan fallback, or
+# an unexpectedly huge vault), search_notes appends a one-line nudge instead
+# of staying silently slow. Not a config option on purpose — an internal
+# tripwire, not a feature.
 _SLOW_SEARCH_THRESHOLD_SECONDS = 0.3
 
 # Cap on unified-diff output in write previews/confirmations, so overwriting a

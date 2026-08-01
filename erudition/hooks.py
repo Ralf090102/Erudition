@@ -7,9 +7,10 @@ under that name is Claude Code's own separate hook system (SessionStart,
 Stop), wired up as a companion to their MCP server, not a capability of MCP
 itself. This module is Erudition's equivalent: two pure payload builders
 (easy to unit test without a running hook), plus a small CLI dispatcher
-wired into `erudition hook <subcommand>` via server.py's main(). See
-Overview.md Section 4, "Claude Code hook integration," for the full
-reasoning, including why Stop was chosen over SessionEnd.
+wired into `erudition hook <subcommand>` via server.py's main(). Stop was
+chosen over SessionEnd because Stop fires after every turn, keeping a
+configured local memory mirror current promptly rather than only at clean
+session termination.
 
 This is deliberately Claude-Code-specific and optional, layered on top of
 the core MCP server, not a change to the client-agnostic MCP surface. See
