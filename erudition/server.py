@@ -10,6 +10,7 @@ baked into this file. See erudition/config.py for resolution order.
 
 import re
 import shutil
+import time
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
@@ -25,6 +26,14 @@ except EruditionConfigError as exc:
 VAULT_PATH = _config.vault_path
 
 mcp = FastMCP("erudition")
+
+# Phase 4 ("Better Search") is deliberately gated on "the linear scan in
+# search_notes actually gets slow," not built preemptively — but a feeling-based
+# gate is easy to miss until it's already annoying. This makes it measurable:
+# once a scan crosses this threshold, search_notes appends a one-line nudge
+# instead of staying silent about it. Not a config option on purpose — it's an
+# internal tripwire, not a feature. See Overview.md Section 5, Phase 4.
+_SLOW_SEARCH_THRESHOLD_SECONDS = 0.3
 
 
 def _resolve(path: str) -> Path:
@@ -155,12 +164,15 @@ def search_notes(query: str, folder: str = "") -> str:
     if not base.exists():
         return f"Folder not found: {folder}"
 
+    start = time.perf_counter()
     results = []
+    note_count = 0
     query_lower = query.lower()
 
     for note_path in sorted(base.rglob("*.md")):
         if ".obsidian" in note_path.parts:
             continue
+        note_count += 1
         try:
             content = note_path.read_text(encoding="utf-8")
         except Exception:
@@ -175,10 +187,20 @@ def search_notes(query: str, folder: str = "") -> str:
             vault_rel = _note_to_vault_path(note_path)
             results.append(f"{vault_rel}\n" + "\n".join(matches))
 
-    if not results:
-        return f"No matches found for: {query}"
+    elapsed = time.perf_counter() - start
 
-    return f"Found {len(results)} note(s) matching '{query}':\n\n" + "\n\n".join(results)
+    if not results:
+        output = f"No matches found for: {query}"
+    else:
+        output = f"Found {len(results)} note(s) matching '{query}':\n\n" + "\n\n".join(results)
+
+    if elapsed >= _SLOW_SEARCH_THRESHOLD_SECONDS:
+        output += (
+            f"\n\n(Scanned {note_count} notes in {elapsed * 1000:.0f}ms. search_notes' linear "
+            "scan is starting to show; may be worth revisiting Phase 4's FTS index. See Overview.md.)"
+        )
+
+    return output
 
 
 @mcp.tool()

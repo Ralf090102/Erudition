@@ -63,7 +63,7 @@ Restart your client. You should see all eight tools below available.
 |---|---|
 | `read_note(path)` | Read a note's contents. |
 | `list_notes(folder="")` | List markdown notes in a folder, recursively (empty string lists the whole vault). |
-| `search_notes(query, folder="")` | Case-insensitive line search across notes. |
+| `search_notes(query, folder="")` | Case-insensitive line search across notes. A plain linear scan, on purpose (no FTS index yet, see Status); if a scan crosses ~300ms, the result includes a one-line note suggesting it might be time to revisit that. |
 | `write_note(path, content, overwrite=False)` | Write a note; refuses to clobber an existing one unless `overwrite=True`. |
 | `append_to_note(path, content)` | Append to a note, creating it (and any parent folders) if it doesn't exist yet. |
 | `list_memory_types()` | List the vault's configured taxonomy: valid `type` values for `save_memory`, and what each is for. |
