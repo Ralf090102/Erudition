@@ -8,6 +8,7 @@ memory-type taxonomy, and write durability are config-driven instead of
 baked into this file. See erudition/config.py for resolution order.
 """
 
+import datetime
 import difflib
 import re
 import shutil
@@ -40,6 +41,13 @@ _SLOW_SEARCH_THRESHOLD_SECONDS = 0.3
 # Cap on unified-diff output in write previews/confirmations, so overwriting a
 # large note doesn't flood the tool response. Phase 5's dry-run/diff feature.
 _MAX_DIFF_LINES = 50
+
+# Matches a GFM task-list line checked off with `[x]`/`[X]`, e.g.
+# "- [x] Do the thing" or "  - [X] ~~stale~~ resolved". Vault-wide convention
+# (Dashboard.md's Dataview queries) is Dataview's own `taskCompletionUseEmojiShorthand`
+# format, `✅ yyyy-MM-dd` — see _stamp_completed_tasks.
+_TASK_CHECKED_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s*\[[xX]\]")
+_COMPLETION_STAMP_RE = re.compile(r"✅\s*\d{4}-\d{2}-\d{2}")
 
 
 def _resolve(path: str) -> Path:
@@ -84,6 +92,37 @@ def _diff_preview(old: str, new: str, path: str) -> str:
     return text
 
 
+def _stamp_completed_tasks(old_content: str, new_content: str) -> str:
+    """Auto-append a `✅ yyyy-MM-dd` completion date to any checked task-list
+    line that's new or changed in this write and doesn't already carry a
+    stamp. A live checkbox click in Obsidian's own UI fires an event Dataview
+    listens for to record a completion date; a programmatic file write (the
+    only kind this MCP server or a direct Claude Code edit ever does) never
+    fires that event, so an unstamped `[x]` silently never shows up in
+    Dashboard.md's "Recently completed" query. This closes that gap at the
+    one choke point every vault write passes through, regardless of which
+    project's Claude Code session called it.
+
+    Only lines absent from old_content are touched — a write that happens to
+    carry along a pre-existing, already-unstamped checked box (e.g. an
+    unrelated append elsewhere in the same file) is left alone rather than
+    retroactively back-dated to today.
+    """
+    old_lines = set(old_content.split("\n"))
+    today = datetime.date.today().isoformat()
+
+    def stamp(line: str) -> str:
+        if (
+            line not in old_lines
+            and _TASK_CHECKED_RE.match(line)
+            and not _COMPLETION_STAMP_RE.search(line)
+        ):
+            return f"{line} ✅ {today}"
+        return line
+
+    return "\n".join(stamp(line) for line in new_content.split("\n"))
+
+
 def _write_vault_file(
     path: str, content: str, overwrite: bool, action: str, dry_run: bool = False
 ) -> str:
@@ -99,6 +138,7 @@ def _write_vault_file(
 
     existed = target.exists()
     old_content = target.read_text(encoding="utf-8") if existed else ""
+    content = _stamp_completed_tasks(old_content, content)
 
     if existed and not overwrite:
         return f"Note already exists: {path}. Pass overwrite=True to replace it."

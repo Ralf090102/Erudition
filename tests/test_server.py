@@ -2,9 +2,14 @@
 throwaway temp vault via the `server` / `reload_server` fixtures.
 """
 
+import datetime
 import subprocess
 
 import pytest
+
+
+def _today() -> str:
+    return datetime.date.today().isoformat()
 
 
 # ---------------------------------------------------------------------------
@@ -162,6 +167,68 @@ def test_write_note_dry_run_still_respects_overwrite_false(server):
     server.write_note("idea.md", "v1")
     result = server.write_note("idea.md", "v2", dry_run=True)
     assert "already exists" in result
+
+
+# ---------------------------------------------------------------------------
+# task completion stamping
+# ---------------------------------------------------------------------------
+#
+# Dataview only records a completion date when a checkbox is toggled by a
+# live click in Obsidian's own UI; a programmatic write never fires that
+# event. write_note/append_to_note auto-stamp a checked task line with
+# `✅ yyyy-MM-dd` so it isn't silently invisible to Dashboard.md's "Recently
+# completed" query, regardless of which project's Claude Code session wrote
+# it.
+
+
+def test_write_note_stamps_a_new_checked_task(server):
+    server.write_note("todo.md", "- [x] Done thing\n")
+    assert server.read_note("todo.md") == f"- [x] Done thing ✅ {_today()}\n"
+
+
+def test_write_note_leaves_unchecked_tasks_alone(server):
+    server.write_note("todo.md", "- [ ] Not done yet\n")
+    assert server.read_note("todo.md") == "- [ ] Not done yet\n"
+
+
+def test_write_note_does_not_double_stamp_an_already_stamped_task(server):
+    line = "- [x] Done thing ✅ 2020-01-01\n"
+    server.write_note("todo.md", line)
+    assert server.read_note("todo.md") == line
+
+
+def test_write_note_does_not_backdate_a_preexisting_unstamped_checkbox(server, vault_path):
+    # Simulates a legacy checked box that predates this feature (written
+    # directly, bypassing write_note's stamping): an unrelated later edit to
+    # the same file must not retroactively back-date it to today.
+    (vault_path / "todo.md").write_text("- [x] Old completed item\nline2\n", encoding="utf-8")
+    server.write_note("todo.md", "- [x] Old completed item\nline2 changed\n", overwrite=True)
+    lines = server.read_note("todo.md").split("\n")
+    assert lines[0] == "- [x] Old completed item"
+    assert lines[1] == "line2 changed"
+
+
+def test_write_note_overwrite_only_stamps_the_line_that_actually_changed(server, vault_path):
+    (vault_path / "todo.md").write_text(
+        "- [x] Already done\n- [ ] Still pending\n", encoding="utf-8"
+    )
+    server.write_note(
+        "todo.md", "- [x] Already done\n- [x] Still pending\n", overwrite=True
+    )
+    lines = server.read_note("todo.md").split("\n")
+    assert lines[0] == "- [x] Already done"
+    assert lines[1] == f"- [x] Still pending ✅ {_today()}"
+
+
+def test_write_note_dry_run_previews_the_stamp_without_writing(server):
+    result = server.write_note("todo.md", "- [x] Done thing\n", dry_run=True)
+    assert f"✅ {_today()}" in result
+    assert server.list_notes() == "No notes found."
+
+
+def test_append_to_note_stamps_a_newly_checked_task(server):
+    server.append_to_note("todo.md", "- [x] Freshly checked")
+    assert server.read_note("todo.md") == f"- [x] Freshly checked ✅ {_today()}"
 
 
 # ---------------------------------------------------------------------------
