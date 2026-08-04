@@ -269,6 +269,55 @@ def test_sync_memory_reports_when_memory_folder_is_empty(reload_server, tmp_path
     assert "nothing to sync" in server.sync_memory()
 
 
+def test_sync_memory_recurses_into_subfolders(reload_server, vault_path, tmp_path):
+    local_mem = tmp_path / "local-mem"
+    server = reload_server(ERUDITION_LOCAL_MEMORY_DIR=str(local_mem))
+
+    subfolder = vault_path / "Memory" / "Orion"
+    subfolder.mkdir(parents=True)
+    (subfolder / "note.md").write_text("orion note", encoding="utf-8")
+
+    result = server.sync_memory()
+
+    assert "Synced 1 memory file(s)" in result
+    synced_note = local_mem / "Orion" / "note.md"
+    assert synced_note.exists()
+    assert synced_note.read_text(encoding="utf-8") == "orion note"
+
+
+def test_sync_memory_removes_orphaned_local_files(reload_server, vault_path, tmp_path):
+    local_mem = tmp_path / "local-mem"
+    server = reload_server(ERUDITION_LOCAL_MEMORY_DIR=str(local_mem))
+
+    (vault_path / "Memory").mkdir()
+    (vault_path / "Memory" / "keep.md").write_text("keep me", encoding="utf-8")
+
+    (local_mem / "Orion").mkdir(parents=True)
+    (local_mem / "stale.md").write_text("stale", encoding="utf-8")
+    (local_mem / "Orion" / "stale2.md").write_text("stale2", encoding="utf-8")
+
+    server.sync_memory()
+
+    assert not (local_mem / "stale.md").exists()
+    assert not (local_mem / "Orion" / "stale2.md").exists()
+    assert (local_mem / "keep.md").exists()
+
+
+def test_sync_memory_leaves_non_markdown_files_alone(reload_server, vault_path, tmp_path):
+    local_mem = tmp_path / "local-mem"
+    server = reload_server(ERUDITION_LOCAL_MEMORY_DIR=str(local_mem))
+
+    (vault_path / "Memory").mkdir()
+    (vault_path / "Memory" / "keep.md").write_text("keep me", encoding="utf-8")
+
+    local_mem.mkdir(parents=True)
+    (local_mem / "notes.txt").write_text("unrelated", encoding="utf-8")
+
+    server.sync_memory()
+
+    assert (local_mem / "notes.txt").exists()
+
+
 # ---------------------------------------------------------------------------
 # auto_commit toggle (Phase 1's write-safety mechanism, reused across tools)
 # ---------------------------------------------------------------------------

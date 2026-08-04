@@ -445,11 +445,13 @@ def save_memory(
 @mcp.tool()
 def sync_memory() -> str:
     """
-    Mirror every file in the vault's memory folder out to a local memory
-    directory (e.g. Claude Code's own per-project memory folder), so writing
-    a memory once in the vault doesn't also require a manual second write
-    elsewhere. One-way: vault to local, since the vault is the source of
-    truth. Requires local_memory_dir to be configured (env var or
+    Mirror every file (including subfolders) in the vault's memory folder out
+    to a local memory directory (e.g. Claude Code's own per-project memory
+    folder), so writing a memory once in the vault doesn't also require a
+    manual second write elsewhere. One-way: vault to local, since the vault
+    is the source of truth — local files with no vault-side counterpart are
+    deleted so the local folder stays a true mirror rather than only ever
+    growing. Requires local_memory_dir to be configured (env var or
     erudition.toml) — see erudition.example.toml.
     """
     if _config.local_memory_dir is None:
@@ -465,9 +467,16 @@ def sync_memory() -> str:
     destination = _config.local_memory_dir
     destination.mkdir(parents=True, exist_ok=True)
 
-    files = sorted(memory_dir.glob("*.md"))
+    files = sorted(memory_dir.rglob("*.md"))
+    vault_rel_paths = {note_path.relative_to(memory_dir) for note_path in files}
     for note_path in files:
-        shutil.copyfile(note_path, destination / note_path.name)
+        dest_path = destination / note_path.relative_to(memory_dir)
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        shutil.copyfile(note_path, dest_path)
+
+    for local_path in destination.rglob("*.md"):
+        if local_path.relative_to(destination) not in vault_rel_paths:
+            local_path.unlink()
 
     if not files:
         return f"No memory files found in {_config.memory_folder}, nothing to sync."
