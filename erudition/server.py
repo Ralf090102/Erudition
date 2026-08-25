@@ -420,6 +420,48 @@ def append_to_note(path: str, content: str, dry_run: bool = False) -> str:
 
 
 @mcp.tool()
+def str_replace_in_note(
+    path: str, old_string: str, new_string: str, dry_run: bool = False
+) -> str:
+    """
+    Replace one exact, uniquely-matching string within an existing note, in
+    place. Unlike append_to_note (adds to the end) or write_note (replaces
+    the whole file), this edits just the matched span — for a small
+    correction to one part of a note without disturbing the rest. Refuses
+    rather than guessing when old_string doesn't appear exactly once: a
+    silent first-match or replace-all here could quietly corrupt content
+    nobody meant to touch, which cuts against the same durability-over-
+    cleverness posture the rest of this module follows (see write_note's
+    overwrite guard).
+
+    Args:
+        path: Vault-relative path to an existing .md note.
+        old_string: The exact text to find. Must appear exactly once in the
+            note, or the call is refused.
+        new_string: The text to replace it with.
+        dry_run: If True, write nothing and return a preview (diff) instead.
+    """
+    target = _resolve(path)
+    if not path.endswith(".md"):
+        return "Error: path must end with .md"
+    if not target.exists():
+        return f"Note not found: {path}"
+
+    old_content = target.read_text(encoding="utf-8")
+    count = old_content.count(old_string)
+    if count == 0:
+        return f"No match found for the given string in {path}."
+    if count > 1:
+        return (
+            f"Ambiguous: found {count} matches for the given string in {path}. "
+            "Include more surrounding context so it matches exactly once."
+        )
+
+    new_content = old_content.replace(old_string, new_string, 1)
+    return _write_vault_file(path, new_content, overwrite=True, action="edit", dry_run=dry_run)
+
+
+@mcp.tool()
 def list_memory_types() -> str:
     """
     List the vault's configured memory taxonomy: the valid `type` values for

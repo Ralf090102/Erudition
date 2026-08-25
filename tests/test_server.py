@@ -256,6 +256,70 @@ def test_append_to_note_dry_run_writes_nothing(server):
 
 
 # ---------------------------------------------------------------------------
+# str_replace_in_note
+# ---------------------------------------------------------------------------
+
+
+def test_str_replace_in_note_replaces_the_unique_match(server):
+    server.write_note("idea.md", "line1\nline2\nline3\n")
+    result = server.str_replace_in_note("idea.md", "line2", "CHANGED")
+    assert result.startswith("Written: idea.md")
+    assert server.read_note("idea.md") == "line1\nCHANGED\nline3\n"
+
+
+def test_str_replace_in_note_confirmation_includes_a_diff(server):
+    server.write_note("idea.md", "line1\nline2\n")
+    result = server.str_replace_in_note("idea.md", "line2", "CHANGED")
+    assert "-line2" in result
+    assert "+CHANGED" in result
+
+
+def test_str_replace_in_note_refuses_when_no_match(server):
+    server.write_note("idea.md", "line1\nline2\n")
+    result = server.str_replace_in_note("idea.md", "nonexistent", "X")
+    assert "No match found" in result
+    assert server.read_note("idea.md") == "line1\nline2\n"  # unchanged
+
+
+def test_str_replace_in_note_refuses_when_ambiguous(server):
+    server.write_note("idea.md", "dup\ndup\n")
+    result = server.str_replace_in_note("idea.md", "dup", "X")
+    assert "Ambiguous" in result
+    assert "2 matches" in result
+    assert server.read_note("idea.md") == "dup\ndup\n"  # unchanged
+
+
+def test_str_replace_in_note_errors_on_missing_note(server):
+    result = server.str_replace_in_note("missing.md", "a", "b")
+    assert "Note not found: missing.md" == result
+
+
+def test_str_replace_in_note_requires_md_extension(server):
+    assert "must end with .md" in server.str_replace_in_note("idea.txt", "a", "b")
+
+
+def test_str_replace_in_note_dry_run_shows_diff_and_writes_nothing(server):
+    server.write_note("idea.md", "line1\nline2\n")
+    result = server.str_replace_in_note("idea.md", "line2", "CHANGED", dry_run=True)
+    assert "Dry run" in result
+    assert "-line2" in result and "+CHANGED" in result
+    assert server.read_note("idea.md") == "line1\nline2\n"  # unchanged
+
+
+def test_str_replace_in_note_dry_run_still_refuses_when_ambiguous(server):
+    server.write_note("idea.md", "dup\ndup\n")
+    result = server.str_replace_in_note("idea.md", "dup", "X", dry_run=True)
+    assert "Ambiguous" in result
+    assert server.read_note("idea.md") == "dup\ndup\n"
+
+
+def test_str_replace_in_note_stamps_a_newly_checked_task(server):
+    server.write_note("todo.md", "- [ ] Not done\n")
+    server.str_replace_in_note("todo.md", "- [ ] Not done", "- [x] Not done")
+    assert server.read_note("todo.md") == f"- [x] Not done ✅ {_today()}\n"
+
+
+# ---------------------------------------------------------------------------
 # list_memory_types / save_memory
 # ---------------------------------------------------------------------------
 
@@ -406,6 +470,19 @@ def test_write_note_auto_commit_produces_a_tagged_commit(reload_server, vault_pa
         ["git", "log", "--oneline", "-1"], cwd=vault_path, capture_output=True, text=True
     ).stdout
     assert "erudition: write idea.md" in log
+
+
+def test_str_replace_in_note_auto_commit_produces_a_tagged_commit(reload_server, vault_path):
+    _init_repo(vault_path)
+    server = reload_server(ERUDITION_AUTO_COMMIT="true")
+    server.write_note("idea.md", "line1\nline2\n")
+
+    server.str_replace_in_note("idea.md", "line2", "CHANGED")
+
+    log = subprocess.run(
+        ["git", "log", "--oneline", "-1"], cwd=vault_path, capture_output=True, text=True
+    ).stdout
+    assert "erudition: edit idea.md" in log
 
 
 def test_auto_commit_off_by_default_makes_no_commit(reload_server, vault_path):
