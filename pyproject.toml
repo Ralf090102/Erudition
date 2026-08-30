@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "erudition-mcp"
-version = "0.1.0"
+dynamic = ["version"]
 description = "Portable, typed, git-friendly memory for AI agents: an MCP server over a markdown vault."
 readme = "README.md"
 license = { text = "MIT" }
@@ -40,6 +40,9 @@ erudition = "erudition.server:main"
 
 [tool.setuptools]
 packages = ["erudition"]
+
+[tool.setuptools.dynamic]
+version = { attr = "erudition.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
