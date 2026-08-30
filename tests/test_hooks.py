@@ -3,6 +3,7 @@ and CLI dispatcher.
 """
 
 import json
+import sys
 
 from erudition import hooks
 
@@ -34,7 +35,7 @@ def test_session_start_payload_missing_note_returns_empty(tmp_path):
 
 def test_stop_payload_calls_sync_memory():
     calls = []
-    payload = hooks.stop_payload(lambda: calls.append(1) or "Synced 1 file(s).")
+    payload = hooks.stop_payload(lambda: calls.append(1) or (True, "Synced 1 file(s)."))
     assert calls == [1]
     assert payload == {}
 
@@ -45,6 +46,15 @@ def test_stop_payload_swallows_sync_memory_errors():
 
     payload = hooks.stop_payload(_broken)  # must not raise
     assert payload == {}
+
+
+def test_stop_payload_prints_a_warning_to_stderr_when_sync_reports_a_problem(capsys):
+    payload = hooks.stop_payload(lambda: (False, "sync_memory is not configured."))
+
+    assert payload == {}
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "sync_memory is not configured" in captured.err
 
 
 # ---------------------------------------------------------------------------
@@ -64,13 +74,17 @@ def test_run_hook_cli_session_start_prints_context(reload_server, vault_path, ca
     assert output["hookSpecificOutput"]["additionalContext"] == "Checkpoint.\n"
 
 
-def test_run_hook_cli_stop_is_a_noop_when_sync_memory_unconfigured(reload_server, capsys):
+def test_run_hook_cli_stop_prints_warning_to_stderr_when_sync_memory_unconfigured(
+    reload_server, capsys
+):
     reload_server()  # no ERUDITION_LOCAL_MEMORY_DIR set
 
     exit_code = hooks.run_hook_cli(["hook", "stop"])
 
+    captured = capsys.readouterr()
     assert exit_code == 0
-    assert json.loads(capsys.readouterr().out) == {}
+    assert json.loads(captured.out) == {}
+    assert "sync_memory is not configured" in captured.err
 
 
 def test_run_hook_cli_unknown_subcommand_returns_empty_payload(reload_server, capsys):
@@ -80,3 +94,39 @@ def test_run_hook_cli_unknown_subcommand_returns_empty_payload(reload_server, ca
 
     assert exit_code == 0
     assert json.loads(capsys.readouterr().out) == {}
+
+
+def test_run_hook_cli_survives_a_broken_vault_config(monkeypatch, tmp_path, capsys):
+    # erudition.server resolves its config at import time and raises
+    # SystemExit if that fails — a plain `from erudition import server`
+    # would just return whatever's already cached from an earlier test,
+    # since `from package import submodule` is satisfied by a cached
+    # attribute on the already-imported `erudition` package object without
+    # re-importing, even after evicting sys.modules["erudition.server"]
+    # alone. Both the sys.modules entry and the package attribute have to be
+    # cleared to force load_config() to actually re-run against this broken
+    # config.
+    import erudition
+
+    for name in (
+        "ERUDITION_VAULT_PATH",
+        "ERUDITION_CONFIG",
+        "ERUDITION_AUTO_COMMIT",
+        "ERUDITION_MEMORY_FOLDER",
+        "ERUDITION_LOCAL_MEMORY_DIR",
+        "ERUDITION_SESSION_START_NOTE",
+    ):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(tmp_path / "does-not-exist"))
+    monkeypatch.delitem(sys.modules, "erudition.server", raising=False)
+    monkeypatch.delattr(erudition, "server", raising=False)
+
+    exit_code = hooks.run_hook_cli(["hook", "session-start"])
+
+    captured = capsys.readouterr()
+    assert exit_code == 0
+    assert json.loads(captured.out) == {}
+    assert "failed" in captured.err
+    # No cleanup needed: every other test imports erudition.server via the
+    # reload_server/server fixtures, which set a valid ERUDITION_VAULT_PATH
+    # and (re)import it fresh regardless of whether it's already cached.

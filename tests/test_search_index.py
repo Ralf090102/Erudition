@@ -135,6 +135,41 @@ def test_update_file_makes_a_write_immediately_searchable(tmp_path):
     assert matched == ["new.md"]
 
 
+def test_update_file_returns_a_warning_and_does_not_raise_when_locked(tmp_path, monkeypatch):
+    # By the time update_file() runs, the note write to disk has already
+    # succeeded (see _write_vault_file in server.py) — a locked database
+    # (e.g. a concurrent writer) must degrade to a warning, mirroring
+    # commit_write()'s best-effort pattern in git_utils.py, never propagate
+    # and turn an already-successful write into an unhandled exception.
+    note = tmp_path / "a.md"
+    note.write_text("hello", encoding="utf-8")
+
+    def _raise_locked(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(search_index, "_upsert_file", _raise_locked)
+
+    warning = search_index.update_file(tmp_path, "a.md", "hello", note.stat().st_mtime)
+
+    assert warning is not None
+    assert "search index update skipped" in warning
+
+
+def test_search_degrades_gracefully_when_sync_index_is_locked(tmp_path, monkeypatch):
+    (tmp_path / "a.md").write_text("something about widgets\n", encoding="utf-8")
+
+    def _raise_locked(*args, **kwargs):
+        raise sqlite3.OperationalError("database is locked")
+
+    monkeypatch.setattr(search_index, "sync_index", _raise_locked)
+
+    # Must not raise — search() should fall back to whatever's already
+    # indexed rather than let lock contention turn a read into an error.
+    matched, count = search_index.search(tmp_path, "widgets")
+    assert isinstance(matched, list)
+    assert isinstance(count, int)
+
+
 def test_rebuild_index_reindexes_everything(tmp_path):
     (tmp_path / "a.md").write_text("hello\n", encoding="utf-8")
     (tmp_path / "b.md").write_text("world\n", encoding="utf-8")

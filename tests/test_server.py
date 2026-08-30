@@ -33,6 +33,20 @@ def test_resolve_allows_a_normal_nested_path(server):
     assert resolved.is_relative_to(server.VAULT_PATH)
 
 
+def test_resolve_rejects_a_sibling_directory_sharing_a_name_prefix(server, vault_path):
+    # A real sibling whose name has the vault's own name as a string prefix
+    # (e.g. vault "xyz", sibling "xyz-secrets"). The old
+    # str(...).startswith(...) check in _resolve() let paths under a sibling
+    # like this through, since the *string* "xyz-secrets" starts with "xyz"
+    # even though it's a completely different directory.
+    sibling = vault_path.parent / (vault_path.name + "-secrets")
+    sibling.mkdir()
+    (sibling / "file.md").write_text("secret", encoding="utf-8")
+
+    with pytest.raises(ValueError, match="escapes vault"):
+        server._resolve(str(sibling / "file.md"))
+
+
 # ---------------------------------------------------------------------------
 # read_note / list_notes / search_notes
 # ---------------------------------------------------------------------------
@@ -126,6 +140,20 @@ def test_write_note_creates_a_new_note(server):
 
 def test_write_note_requires_md_extension(server):
     assert "must end with .md" in server.write_note("idea.txt", "content")
+
+
+def test_write_note_surfaces_index_warning_but_still_succeeds(server, monkeypatch):
+    # The note write to disk must succeed regardless of a search-index
+    # hiccup (e.g. lock contention from a concurrent writer) — the warning
+    # rides along in the result message instead of the call failing.
+    monkeypatch.setattr(
+        server.search_index, "update_file", lambda *a, **kw: "search index update skipped: locked"
+    )
+
+    result = server.write_note("idea.md", "# Idea\n")
+
+    assert result == "Written: idea.md (search index update skipped: locked)"
+    assert server.read_note("idea.md") == "# Idea\n"
 
 
 def test_write_note_refuses_to_overwrite_by_default(server):

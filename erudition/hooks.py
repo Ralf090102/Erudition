@@ -48,18 +48,29 @@ def session_start_payload(vault_path: Path, session_start_note: str) -> dict:
     }
 
 
-def stop_payload(sync_memory_fn: Callable[[], str]) -> dict:
+def stop_payload(sync_memory_fn: Callable[[], tuple[bool, str]]) -> dict:
     """Run sync_memory as a side effect of every turn ending, best-effort.
 
     Stop fires after every turn, not just at clean session end, so this
     keeps a configured local memory mirror current without anyone having to
     remember to call sync_memory manually. Deliberately never raises or
-    blocks: a sync failure (e.g. local_memory_dir not configured) should
-    never be disruptive, matching the same best-effort philosophy as the
+    blocks: an exception from sync_memory_fn itself (e.g. a filesystem error)
+    is fully swallowed, matching the same best-effort philosophy as the
     auto_commit git durability toggle.
+
+    sync_memory_fn returns (ok, message) rather than a bare string
+    specifically so a real problem — currently, local_memory_dir not being
+    configured at all — doesn't go completely unobserved the way a bare
+    "call it and discard the result" would: that exact silence is what let a
+    real sync-memory misconfiguration run unnoticed for weeks in the past
+    (see the project's own history). ok=False messages are printed to
+    stderr, never stdout — stdout must stay the clean JSON envelope Claude
+    Code's hook protocol parses.
     """
     try:
-        sync_memory_fn()
+        ok, message = sync_memory_fn()
+        if not ok:
+            print(message, file=sys.stderr)
     except Exception:
         pass
     return {}
@@ -71,8 +82,18 @@ def run_hook_cli(argv: list[str]) -> int:
     should never block a session or a turn.
 
     argv is the subcommand tail, e.g. ["hook", "session-start"].
+
+    `from erudition import server` can trigger server.py's own module-level
+    `raise SystemExit(...)` if config resolution fails (e.g. a bad
+    ERUDITION_VAULT_PATH). SystemExit subclasses BaseException, not
+    Exception, so it's caught explicitly alongside Exception here — the
+    "always returns 0" contract above is unconditional, not just for the two
+    failure modes this function already knows about by name. The failure is
+    still printed to stderr rather than silently vanishing, for the same
+    observability reason as stop_payload above.
     """
     subcommand = argv[1] if len(argv) > 1 else None
+    payload: dict = {}
 
     try:
         from erudition import server
@@ -80,10 +101,9 @@ def run_hook_cli(argv: list[str]) -> int:
         if subcommand == "session-start":
             payload = session_start_payload(server.VAULT_PATH, server._config.session_start_note)
         elif subcommand == "stop":
-            payload = stop_payload(server.sync_memory)
-        else:
-            payload = {}
-    except Exception:
+            payload = stop_payload(server._sync_memory_impl)
+    except (Exception, SystemExit) as exc:
+        print(f"erudition hook {subcommand or '<none>'} failed: {exc}", file=sys.stderr)
         payload = {}
 
     print(json.dumps(payload))

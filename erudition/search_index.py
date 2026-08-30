@@ -73,18 +73,32 @@ def _remove_file(conn: sqlite3.Connection, rel_path: str) -> None:
     conn.execute("DELETE FROM file_meta WHERE path = ?", (rel_path,))
 
 
-def update_file(vault_path: Path, rel_path: str, content: str, mtime: float) -> None:
+def update_file(vault_path: Path, rel_path: str, content: str, mtime: float) -> str | None:
     """Update a single file's index entry immediately after Erudition writes
     it, so writes made through the tool don't have to wait for the next
     search's staleness pass to become searchable.
+
+    By the time this runs, the note write to disk has already succeeded (see
+    _write_vault_file in server.py) — so this has to be best-effort past the
+    FTS5-availability check too: a locked database (e.g. a concurrent writer,
+    the same class of contention git_utils.py's commit_write already guards
+    against for git's own lock file) must degrade to a warning, never
+    propagate and turn an already-successful write into an unhandled
+    exception. Returns None on success (or when the index is unavailable at
+    all — search_notes falls back to a linear scan regardless), or a short
+    warning string on lock-contention failure, the same shape as
+    commit_write()'s return value in git_utils.py.
     """
     try:
         conn = open_index(vault_path)
     except SearchIndexUnavailable:
-        return  # search_notes will fall back to a linear scan regardless
+        return None
     try:
         _upsert_file(conn, rel_path, content, mtime)
         conn.commit()
+        return None
+    except sqlite3.OperationalError as exc:
+        return f"search index update skipped: {exc}"
     finally:
         conn.close()
 
@@ -149,7 +163,15 @@ def search(vault_path: Path, query: str) -> tuple[list[str], int]:
     """
     conn = open_index(vault_path)
     try:
-        sync_index(conn, vault_path)
+        try:
+            sync_index(conn, vault_path)
+        except sqlite3.OperationalError:
+            # Best-effort: search against whatever's already indexed rather
+            # than let lock contention (a concurrent writer) turn a
+            # read-only search into an error. Deliberately a separate
+            # try/except from the query retry below, which is about FTS5
+            # syntax, not lock contention.
+            pass
         note_count = conn.execute("SELECT COUNT(*) FROM file_meta").fetchone()[0]
         try:
             rows = conn.execute(

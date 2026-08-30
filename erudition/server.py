@@ -53,7 +53,7 @@ _COMPLETION_STAMP_RE = re.compile(r"✅\s*\d{4}-\d{2}-\d{2}")
 def _resolve(path: str) -> Path:
     """Resolve a vault-relative path and ensure it stays inside the vault."""
     resolved = (VAULT_PATH / path).resolve()
-    if not str(resolved).startswith(str(VAULT_PATH.resolve())):
+    if not resolved.is_relative_to(VAULT_PATH.resolve()):
         raise ValueError(f"Path escapes vault: {path}")
     return resolved
 
@@ -151,9 +151,11 @@ def _write_vault_file(
 
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(content, encoding="utf-8")
-    search_index.update_file(VAULT_PATH, path, content, target.stat().st_mtime)
+    index_warning = search_index.update_file(VAULT_PATH, path, content, target.stat().st_mtime)
 
     result = f"Written: {path}"
+    if index_warning:
+        result += f" ({index_warning})"
     if _config.auto_commit:
         warning = commit_write(VAULT_PATH, path, action)
         if warning:
@@ -524,27 +526,23 @@ def save_memory(
     return result
 
 
-@mcp.tool()
-def sync_memory() -> str:
-    """
-    Mirror every file (including subfolders) in the vault's memory folder out
-    to a local memory directory (e.g. Claude Code's own per-project memory
-    folder), so writing a memory once in the vault doesn't also require a
-    manual second write elsewhere. One-way: vault to local, since the vault
-    is the source of truth — local files with no vault-side counterpart are
-    deleted so the local folder stays a true mirror rather than only ever
-    growing. Requires local_memory_dir to be configured (env var or
-    erudition.toml) — see erudition.example.toml.
+def _sync_memory_impl() -> tuple[bool, str]:
+    """Implementation behind the sync_memory tool, returning (ok, message) so
+    a caller that actually cares about success/failure (the Stop hook, see
+    hooks.py) doesn't have to string-sniff the human-readable message.
+    ok=False only for the "not configured" case — the one outcome that means
+    the feature silently never ran at all. Every other outcome (nothing to
+    sync, N files synced) is normal and ok=True.
     """
     if _config.local_memory_dir is None:
-        return (
+        return False, (
             "sync_memory is not configured. Set the ERUDITION_LOCAL_MEMORY_DIR "
             'environment variable, or add `local_memory_dir = "..."` to erudition.toml.'
         )
 
     memory_dir = _resolve(_config.memory_folder)
     if not memory_dir.exists():
-        return f"No memory folder found at {_config.memory_folder}, nothing to sync."
+        return True, f"No memory folder found at {_config.memory_folder}, nothing to sync."
 
     destination = _config.local_memory_dir
     destination.mkdir(parents=True, exist_ok=True)
@@ -561,8 +559,24 @@ def sync_memory() -> str:
             local_path.unlink()
 
     if not files:
-        return f"No memory files found in {_config.memory_folder}, nothing to sync."
-    return f"Synced {len(files)} memory file(s) from {_config.memory_folder} to {destination}."
+        return True, f"No memory files found in {_config.memory_folder}, nothing to sync."
+    return True, f"Synced {len(files)} memory file(s) from {_config.memory_folder} to {destination}."
+
+
+@mcp.tool()
+def sync_memory() -> str:
+    """
+    Mirror every file (including subfolders) in the vault's memory folder out
+    to a local memory directory (e.g. Claude Code's own per-project memory
+    folder), so writing a memory once in the vault doesn't also require a
+    manual second write elsewhere. One-way: vault to local, since the vault
+    is the source of truth — local files with no vault-side counterpart are
+    deleted so the local folder stays a true mirror rather than only ever
+    growing. Requires local_memory_dir to be configured (env var or
+    erudition.toml) — see erudition.example.toml.
+    """
+    _, message = _sync_memory_impl()
+    return message
 
 
 # ---------------------------------------------------------------------------
