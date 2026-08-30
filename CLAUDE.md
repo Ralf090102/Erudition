@@ -4,7 +4,7 @@ This file orients a fresh Claude Code session working in this repository.
 
 ## What this repo is
 
-Erudition is a from-scratch generalization of a personal MCP server pattern (`eru-mcp`) into a real, installable, documented open-source tool for portable AI-agent memory. Phases 0-5 of the original roadmap are complete, plus a Claude Code hook integration added outside that roadmap — nine MCP tools, an FTS5 search index, a real pytest suite, and full README/WHY.md documentation. Not yet published to PyPI. See `01-Projects/Erudition/Overview.md` in the Eru vault for the authoritative current state.
+Erudition is a from-scratch generalization of a personal MCP server pattern (`eru-mcp`) into a real, installable, documented open-source tool for portable AI-agent memory. Phases 0-5 of the original roadmap are complete, plus a Claude Code hook integration added outside that roadmap — ten MCP tools, an FTS5 search index, a real pytest suite, and full README/WHY.md documentation. Published to PyPI as `erudition-mcp` since 2026-08-10. See `01-Projects/Erudition/Overview.md` in the Eru vault for the authoritative current state.
 
 ## Where the real context lives
 
