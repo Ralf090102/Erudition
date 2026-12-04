@@ -1,0 +1,139 @@
+"""Unit tests for erudition/manifest.py: the per-vault machine manifest and host keys."""
+
+import pytest
+
+from erudition import manifest as manifest_module
+from erudition.manifest import ManifestError, host_key, load_manifest
+
+
+@pytest.fixture(autouse=True)
+def _no_host_override(monkeypatch):
+    monkeypatch.delenv("ERUDITION_HOST", raising=False)
+
+
+@pytest.mark.parametrize(
+    ("hostname", "expected"),
+    [
+        ("WinGOAT11", "wingoat11"),
+        ("Tuncarp001s-MacBook-Air.local", "tuncarp001s-macbook-air"),
+        ("build-box.example.com", "build-box"),
+    ],
+)
+def test_host_key_is_short_lowercase_hostname(monkeypatch, hostname, expected):
+    monkeypatch.setattr(manifest_module.socket, "gethostname", lambda: hostname)
+    assert host_key() == expected
+
+
+def test_host_key_override_wins(monkeypatch):
+    monkeypatch.setattr(manifest_module.socket, "gethostname", lambda: "WinGOAT11")
+    monkeypatch.setenv("ERUDITION_HOST", "Laptop")
+    assert host_key() == "laptop"
+
+
+def test_missing_manifest_gives_defaults_with_nothing_enabled(tmp_path):
+    manifest = load_manifest(tmp_path)
+
+    assert manifest.erudition_version is None
+    assert manifest.hosts == {}
+    assert manifest.git_sync_enabled is False
+    assert manifest.bootstrap.mcp is False
+    assert manifest.bootstrap.claude_md_import is None
+    assert manifest.ticket_gate_exempt == []
+    assert manifest.check_commands == {}
+    assert manifest.check_skills == {}
+
+
+FULL_MANIFEST = r"""
+erudition_version = "0.3.0"
+
+[hosts.workpc]
+projects_root = 'D:\Code'
+files_dir = 'C:\Users\me\OneDrive\Files'
+
+[hosts.laptop]
+files_dir = "/Users/me/OneDrive/Files"
+
+[bootstrap]
+mcp = true
+claude_md_import = "System/Setup/CLAUDE.md"
+skills_dir = "System/Setup/skills"
+settings_fragment = "System/Setup/settings.fragment.json"
+
+[git_sync]
+enabled = true
+
+[ticket_gate]
+exempt = ["OldProject", "notes"]
+
+[checks]
+untracked = ["Dashboard.md", ".obsidian/workspace.json"]
+
+[checks.commands]
+git = "https://git-scm.com/downloads"
+uv = "winget install astral-sh.uv"
+
+[checks.skills]
+tdd = "npx skills add someone/skills --skill tdd"
+"""
+
+
+def _write_manifest(vault, body, rel="System/machines.toml"):
+    path = vault / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
+    return path
+
+
+def test_full_manifest_parses_into_typed_fields(tmp_path):
+    _write_manifest(tmp_path, FULL_MANIFEST)
+
+    manifest = load_manifest(tmp_path)
+
+    assert manifest.erudition_version == "0.3.0"
+    assert manifest.hosts == {
+        "workpc": {"projects_root": "D:\\Code", "files_dir": "C:\\Users\\me\\OneDrive\\Files"},
+        "laptop": {"files_dir": "/Users/me/OneDrive/Files"},
+    }
+    assert manifest.bootstrap.mcp is True
+    assert manifest.bootstrap.claude_md_import == "System/Setup/CLAUDE.md"
+    assert manifest.bootstrap.skills_dir == "System/Setup/skills"
+    assert manifest.bootstrap.settings_fragment == "System/Setup/settings.fragment.json"
+    assert manifest.git_sync_enabled is True
+    assert manifest.ticket_gate_exempt == ["OldProject", "notes"]
+    assert manifest.check_commands == {
+        "git": "https://git-scm.com/downloads",
+        "uv": "winget install astral-sh.uv",
+    }
+    assert manifest.check_skills == {"tdd": "npx skills add someone/skills --skill tdd"}
+    assert manifest.check_untracked == ["Dashboard.md", ".obsidian/workspace.json"]
+
+
+def test_malformed_manifest_error_names_the_file(tmp_path):
+    _write_manifest(tmp_path, "erudition_version = \n")
+
+    with pytest.raises(ManifestError, match="machines.toml"):
+        load_manifest(tmp_path)
+
+
+def test_host_returns_known_section_or_none(tmp_path):
+    _write_manifest(tmp_path, FULL_MANIFEST)
+    manifest = load_manifest(tmp_path)
+
+    assert manifest.host("laptop") == {"files_dir": "/Users/me/OneDrive/Files"}
+    assert manifest.host("stranger") is None
+
+
+def test_current_host_uses_this_machines_key(tmp_path, monkeypatch):
+    _write_manifest(tmp_path, FULL_MANIFEST)
+    monkeypatch.setenv("ERUDITION_HOST", "WorkPC")
+
+    key, section = load_manifest(tmp_path).current_host()
+
+    assert key == "workpc"
+    assert section == {"projects_root": "D:\\Code", "files_dir": "C:\\Users\\me\\OneDrive\\Files"}
+
+
+def test_custom_manifest_path(tmp_path):
+    _write_manifest(tmp_path, 'erudition_version = "9.9.9"\n', rel="machines.toml")
+
+    assert load_manifest(tmp_path, "machines.toml").erudition_version == "9.9.9"

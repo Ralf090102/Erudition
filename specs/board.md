@@ -4,7 +4,7 @@
 
 | # | Ticket | Status | Depends on |
 |---|---|---|---|
-| 01 | [config](v1/tickets/01-config/prd.md) | ready | – |
+| 01 | [config](v1/tickets/01-config/prd.md) | done (local; CI matrix confirms in 07) | – |
 | 02 | [session-hooks](v1/tickets/02-session-hooks/prd.md) | ready | 01 |
 | 03 | [git-sync](v1/tickets/03-git-sync/prd.md) | ready | 02 |
 | 04 | [gate-guard-hooks](v1/tickets/04-gate-guard-hooks/prd.md) | ready | 01 |

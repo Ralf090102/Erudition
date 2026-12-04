@@ -11,7 +11,7 @@ Every Erudition entry point (MCP server, hooks, `bootstrap`, `doctor`) finds the
    - `bootstrap: {mcp: bool, claude_md_import: str | None, skills_dir: str | None, settings_fragment: str | None}` (vault-relative paths)
    - `git_sync: {enabled: bool}` (default false)
    - `ticket_gate: {exempt: list[str]}`
-   - `checks: {commands: list[str], skills: dict[name, install_hint]}`
+   - `checks: {commands: dict[name, install_hint], skills: dict[name, install_hint], untracked: list[str]}` (clarified 2026-12-04 while building: commands need a hint each for bootstrap/doctor, and doctor's P31 check needs the `untracked` list)
 
    A missing manifest is valid: everything defaults, nothing is enabled.
 4. **Host key:** `ERUDITION_HOST` if set, else `socket.gethostname()` → cut at the first `.` → lowercase. `current_host()` returns the key and that host's section, or `None`.

@@ -1,16 +1,19 @@
 # Example Erudition config file.
 #
 # None of this is required — ERUDITION_VAULT_PATH alone is a valid setup.
-# Copy this to `erudition.toml` (in the directory you launch the server from,
-# or point ERUDITION_CONFIG at it) if you want vault_path/auto_commit/taxonomy
-# in a file instead of env vars, or want to override the default taxonomy.
+# Erudition reads the first config file it finds of:
+#   1. the file ERUDITION_CONFIG points at
+#   2. `erudition.toml` in the directory you launch it from
+#   3. the user-level file ~/.config/erudition/erudition.toml (same path on
+#      every OS), which `erudition bootstrap` writes
 #
 # Resolution order (env var always wins where one exists):
-#   vault_path          ERUDITION_VAULT_PATH          >  vault_path below
+#   vault_path          ERUDITION_VAULT_PATH  >  the project dir (hooks only)  >  vault_path below
 #   auto_commit         ERUDITION_AUTO_COMMIT         >  auto_commit below  >  false
 #   memory_folder       ERUDITION_MEMORY_FOLDER       >  memory_folder below  >  "Memory"
 #   local_memory_dir    ERUDITION_LOCAL_MEMORY_DIR    >  local_memory_dir below  >  unset
 #   session_start_note  ERUDITION_SESSION_START_NOTE  >  session_start_note below  >  "Memory/CURRENT.md"
+#   manifest_path       manifest_path below  >  "System/machines.toml"
 
 vault_path = "/path/to/your/vault"
 
@@ -33,6 +36,11 @@ memory_folder = "Memory"
 # path to the note injected as session context. Defaults to "Memory/CURRENT.md"
 # if omitted; a missing note is a silent no-op, not an error.
 # session_start_note = "Memory/CURRENT.md"
+
+# Optional. Vault-relative path to the vault's machine manifest: the pinned
+# Erudition version, one [hosts.<name>] section of per-machine values, and
+# what `erudition bootstrap` sets up and `erudition doctor` checks.
+# manifest_path = "System/machines.toml"
 
 # Optional — omit this whole section to keep Erudition's default four-type
 # taxonomy (user / feedback / project / reference). Defining any [taxonomy.*]

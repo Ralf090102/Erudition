@@ -10,6 +10,8 @@ _ENV_VARS = (
     "ERUDITION_AUTO_COMMIT",
     "ERUDITION_MEMORY_FOLDER",
     "ERUDITION_LOCAL_MEMORY_DIR",
+    "ERUDITION_SESSION_START_NOTE",
+    "ERUDITION_HOST",
 )
 
 
@@ -23,6 +25,13 @@ def _clean_env_and_cwd(tmp_path, monkeypatch):
     for name in _ENV_VARS:
         monkeypatch.delenv(name, raising=False)
     monkeypatch.chdir(tmp_path)
+    # Redirect the home folder so a real user-level config file
+    # (~/.config/erudition/erudition.toml, written by `erudition bootstrap`)
+    # can never leak into a test.
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
 
 
 def test_raises_clear_error_with_no_vault_path_configured():
@@ -152,3 +161,85 @@ def test_taxonomy_loaded_from_config_file(tmp_path, monkeypatch):
     config = load_config()
     assert set(config.taxonomy) == {"decision"}
     assert config.taxonomy["decision"].description == "A one-off architectural decision."
+
+
+def _write_user_config(tmp_path, body: str):
+    user_config = tmp_path / "home" / ".config" / "erudition" / "erudition.toml"
+    user_config.parent.mkdir(parents=True)
+    user_config.write_text(body, encoding="utf-8")
+    return user_config
+
+
+def test_resolves_vault_path_from_user_level_config_file(tmp_path):
+    vault = tmp_path / "vault"
+    vault.mkdir()
+    _write_user_config(tmp_path, f'vault_path = "{vault.as_posix()}"\n')
+
+    assert load_config().vault_path == vault.resolve()
+
+
+def test_cwd_config_file_wins_over_user_level_config_file(tmp_path):
+    cwd_vault = tmp_path / "from-cwd"
+    user_vault = tmp_path / "from-user"
+    cwd_vault.mkdir()
+    user_vault.mkdir()
+    (tmp_path / "erudition.toml").write_text(
+        f'vault_path = "{cwd_vault.as_posix()}"\n', encoding="utf-8"
+    )
+    _write_user_config(tmp_path, f'vault_path = "{user_vault.as_posix()}"\n')
+
+    assert load_config().vault_path == cwd_vault.resolve()
+
+
+def test_project_dir_wins_over_config_files(tmp_path, monkeypatch):
+    project = tmp_path / "project"
+    file_vault = tmp_path / "from-file"
+    project.mkdir()
+    file_vault.mkdir()
+    config_file = tmp_path / "explicit.toml"
+    config_file.write_text(f'vault_path = "{file_vault.as_posix()}"\n', encoding="utf-8")
+    monkeypatch.setenv("ERUDITION_CONFIG", str(config_file))
+
+    assert load_config(project_dir=project).vault_path == project.resolve()
+
+
+def test_env_var_wins_over_project_dir(tmp_path, monkeypatch):
+    env_vault = tmp_path / "from-env"
+    project = tmp_path / "project"
+    env_vault.mkdir()
+    project.mkdir()
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(env_vault))
+
+    assert load_config(project_dir=project).vault_path == env_vault.resolve()
+
+
+def test_no_vault_error_points_at_bootstrap():
+    with pytest.raises(EruditionConfigError, match="erudition bootstrap"):
+        load_config()
+
+
+def test_explicit_config_file_wins_over_cwd_config_file(tmp_path, monkeypatch):
+    explicit_vault = tmp_path / "from-explicit"
+    cwd_vault = tmp_path / "from-cwd"
+    explicit_vault.mkdir()
+    cwd_vault.mkdir()
+    explicit = tmp_path / "explicit.toml"
+    explicit.write_text(f'vault_path = "{explicit_vault.as_posix()}"\n', encoding="utf-8")
+    (tmp_path / "erudition.toml").write_text(
+        f'vault_path = "{cwd_vault.as_posix()}"\n', encoding="utf-8"
+    )
+    monkeypatch.setenv("ERUDITION_CONFIG", str(explicit))
+
+    assert load_config().vault_path == explicit_vault.resolve()
+
+
+def test_manifest_path_defaults_to_system_machines_toml(tmp_path, monkeypatch):
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(tmp_path))
+    assert load_config().manifest_path == "System/machines.toml"
+
+
+def test_manifest_path_from_config_file(tmp_path):
+    _write_user_config(
+        tmp_path, f'vault_path = "{tmp_path.as_posix()}"\nmanifest_path = "machines.toml"\n'
+    )
+    assert load_config().manifest_path == "machines.toml"

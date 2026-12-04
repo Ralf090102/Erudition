@@ -20,6 +20,7 @@ _ENV_VARS = (
     "ERUDITION_MEMORY_FOLDER",
     "ERUDITION_LOCAL_MEMORY_DIR",
     "ERUDITION_SESSION_START_NOTE",
+    "ERUDITION_HOST",
 )
 
 
@@ -40,6 +41,11 @@ def reload_server(vault_path, monkeypatch):
     def _reload(**extra_env):
         for name in _ENV_VARS:
             monkeypatch.delenv(name, raising=False)
+        # Keep a real ~/.config/erudition/erudition.toml out of every test.
+        home = vault_path.parent / f"{vault_path.name}-home"
+        home.mkdir(exist_ok=True)
+        monkeypatch.setenv("HOME", str(home))
+        monkeypatch.setenv("USERPROFILE", str(home))
         monkeypatch.setenv("ERUDITION_VAULT_PATH", str(vault_path))
         for key, value in extra_env.items():
             monkeypatch.setenv(key, value)
