@@ -36,7 +36,7 @@ Repository = "https://github.com/Ralf090102/Erudition"
 Issues = "https://github.com/Ralf090102/Erudition/issues"
 
 [project.scripts]
-erudition = "erudition.server:main"
+erudition = "erudition.cli:main"
 
 [tool.setuptools]
 packages = ["erudition"]

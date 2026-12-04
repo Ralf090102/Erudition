@@ -40,12 +40,15 @@ def test_stop_payload_calls_sync_memory():
     assert payload == {}
 
 
-def test_stop_payload_swallows_sync_memory_errors():
+def test_stop_payload_swallows_sync_memory_errors_but_reports_them(capsys):
     def _broken():
         raise RuntimeError("sync_memory blew up")
 
     payload = hooks.stop_payload(_broken)  # must not raise
     assert payload == {}
+    captured = capsys.readouterr()
+    assert captured.out == ""
+    assert "sync_memory blew up" in captured.err
 
 
 def test_stop_payload_prints_a_warning_to_stderr_when_sync_reports_a_problem(capsys):
@@ -74,17 +77,23 @@ def test_run_hook_cli_session_start_prints_context(reload_server, vault_path, ca
     assert output["hookSpecificOutput"]["additionalContext"] == "Checkpoint.\n"
 
 
-def test_run_hook_cli_stop_prints_warning_to_stderr_when_sync_memory_unconfigured(
-    reload_server, capsys
+def test_run_hook_cli_stop_refuses_when_the_vault_has_no_memory_folder(
+    reload_server, capsys, tmp_path
 ):
-    reload_server()  # no ERUDITION_LOCAL_MEMORY_DIR set
+    # v1 (ticket 02) replaced "not configured" with a destination fallback, so
+    # the remaining Stop failure worth surfacing is a missing source folder.
+    local_mem = tmp_path / "local-mem"
+    local_mem.mkdir()
+    (local_mem / "keep.md").write_text("still here", encoding="utf-8")
+    reload_server(ERUDITION_LOCAL_MEMORY_DIR=str(local_mem))
 
-    exit_code = hooks.run_hook_cli(["hook", "stop"])
+    exit_code = hooks.run_hook_cli(["hook", "stop"], stdin_text="")
 
     captured = capsys.readouterr()
     assert exit_code == 0
     assert json.loads(captured.out) == {}
-    assert "sync_memory is not configured" in captured.err
+    assert "sync refused" in captured.err
+    assert (local_mem / "keep.md").read_text(encoding="utf-8") == "still here"
 
 
 def test_run_hook_cli_unknown_subcommand_returns_empty_payload(reload_server, capsys):

@@ -21,24 +21,34 @@ ready-to-copy settings.json snippet.
 from __future__ import annotations
 
 import json
+import os
 import sys
 from pathlib import Path
 from typing import Callable
 
 
-def session_start_payload(vault_path: Path, session_start_note: str) -> dict:
+def session_start_payload(
+    vault_path: Path, session_start_note: str, warnings: list[str] | None = None
+) -> dict:
     """Build the SessionStart hook envelope: injects session_start_note's
     content as additionalContext so an agent doesn't have to manually read
-    it (e.g. Memory/CURRENT.md) at the start of every session.
+    it (e.g. Memory/CURRENT.md) at the start of every session. Warnings
+    (one line each) are appended after it, so the agent sees them too.
 
     A missing note returns an empty envelope rather than an error — a
     session should never fail to start because a checkpoint note doesn't
-    exist yet (e.g. a brand-new vault).
+    exist yet (e.g. a brand-new vault). Warnings still go out on their own.
     """
     note_path = vault_path / session_start_note
     try:
         content = note_path.read_text(encoding="utf-8")
     except OSError:
+        content = ""
+    if warnings:
+        if content and not content.endswith("\n"):
+            content += "\n"
+        content += "".join(f"\n⚠️ {line}" for line in warnings) + "\n"
+    if not content:
         return {}
     return {
         "hookSpecificOutput": {
@@ -52,56 +62,131 @@ def stop_payload(sync_memory_fn: Callable[[], tuple[bool, str]]) -> dict:
     """Run sync_memory as a side effect of every turn ending, best-effort.
 
     Stop fires after every turn, not just at clean session end, so this
-    keeps a configured local memory mirror current without anyone having to
-    remember to call sync_memory manually. Deliberately never raises or
-    blocks: an exception from sync_memory_fn itself (e.g. a filesystem error)
-    is fully swallowed, matching the same best-effort philosophy as the
-    auto_commit git durability toggle.
+    keeps the local memory mirror current without anyone having to remember
+    to call sync_memory manually. Deliberately never raises or blocks: an
+    exception from sync_memory_fn itself (e.g. a filesystem error) is caught,
+    matching the same best-effort philosophy as the auto_commit git
+    durability toggle.
 
-    sync_memory_fn returns (ok, message) rather than a bare string
-    specifically so a real problem — currently, local_memory_dir not being
-    configured at all — doesn't go completely unobserved the way a bare
-    "call it and discard the result" would: that exact silence is what let a
-    real sync-memory misconfiguration run unnoticed for weeks in the past
-    (see the project's own history). ok=False messages are printed to
-    stderr, never stdout — stdout must stay the clean JSON envelope Claude
-    Code's hook protocol parses.
+    Problems are never silent, though: a refusal (ok=False, e.g. the vault's
+    memory folder is missing) or an exception is printed to stderr. That
+    exact silence once let a real sync-memory misconfiguration run unnoticed
+    for weeks (see the project's own history). stderr only, never stdout:
+    stdout must stay the clean JSON envelope Claude Code's hook protocol
+    parses.
     """
     try:
         ok, message = sync_memory_fn()
         if not ok:
             print(message, file=sys.stderr)
-    except Exception:
-        pass
+    except Exception as exc:
+        print(f"memory sync failed: {exc}", file=sys.stderr)
     return {}
 
 
-def run_hook_cli(argv: list[str]) -> int:
+def _read_stdin() -> str:
+    """The hook JSON Claude Code sends on stdin, or "" when there is none
+    (a terminal, a closed pipe, or pytest's stdin, which raises on read).
+    """
+    try:
+        if sys.stdin is None or sys.stdin.isatty():
+            return ""
+        return sys.stdin.read()
+    except (OSError, ValueError):
+        return ""
+
+
+def _parse_hook_input(stdin_text: str) -> dict:
+    try:
+        data = json.loads(stdin_text) if stdin_text.strip() else {}
+    except ValueError:
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def _hook_config():
+    """Config as a hook sees it: Claude Code's $CLAUDE_PROJECT_DIR is the
+    vault unless ERUDITION_VAULT_PATH says otherwise, so a vault's own
+    settings.json needs no env block.
+    """
+    from erudition.config import load_config
+
+    return load_config(project_dir=os.environ.get("CLAUDE_PROJECT_DIR") or None)
+
+
+def _sync_vault_memory(config, transcript_path: str | None) -> tuple[bool, str]:
+    """The Stop hook's memory sync: the configured local folder, else the
+    `memory` folder beside this session's transcript.
+    """
+    from erudition import memory_sync
+
+    target = memory_sync.destination(config.local_memory_dir, transcript_path, config.vault_path)
+    memory_dir = config.vault_path / config.memory_folder
+    return memory_sync.mirror(memory_dir, target, config.memory_folder)
+
+
+def _session_warnings(config) -> list[str]:
+    """One-line problems worth showing at session start, from the vault's
+    manifest. Never raises: a broken manifest becomes a warning itself.
+    """
+    import erudition
+    from erudition.manifest import ManifestError, load_manifest
+
+    try:
+        manifest = load_manifest(config.vault_path, config.manifest_path)
+    except ManifestError as exc:
+        return [str(exc)]
+
+    warnings = []
+    pinned = manifest.erudition_version
+    if pinned and pinned != erudition.__version__:
+        warnings.append(
+            f"Erudition {erudition.__version__} is installed but this vault pins {pinned}: "
+            f"run uv tool install erudition-mcp=={pinned}"
+        )
+    key, section = manifest.current_host()
+    # Only a manifest that lists hosts can be missing one; a vault with no
+    # [hosts.*] at all (or no manifest) shouldn't nag on every session.
+    if manifest.hosts and section is None:
+        warnings.append(
+            f"Host {key} is not in {config.manifest_path}: run erudition bootstrap"
+        )
+    return warnings
+
+
+def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     """Dispatch `erudition hook <subcommand>`, print the resulting JSON
     envelope to stdout, and always return 0 — a hook that fails to run
     should never block a session or a turn.
 
     argv is the subcommand tail, e.g. ["hook", "session-start"].
 
-    `from erudition import server` can trigger server.py's own module-level
-    `raise SystemExit(...)` if config resolution fails (e.g. a bad
-    ERUDITION_VAULT_PATH). SystemExit subclasses BaseException, not
-    Exception, so it's caught explicitly alongside Exception here — the
-    "always returns 0" contract above is unconditional, not just for the two
-    failure modes this function already knows about by name. The failure is
-    still printed to stderr rather than silently vanishing, for the same
-    observability reason as stop_payload above.
+    stdin_text is the hook JSON Claude Code sends (session_id,
+    transcript_path, cwd, …); None means read it from stdin.
+
+    Hooks resolve config themselves (with $CLAUDE_PROJECT_DIR) instead of
+    importing erudition.server, whose import-time config can't see the
+    project folder. SystemExit is still caught alongside Exception: the
+    "always returns 0" contract is unconditional, not just for the failure
+    modes this function already knows about by name. The failure is printed
+    to stderr rather than silently vanishing, for the same observability
+    reason as stop_payload above.
     """
     subcommand = argv[1] if len(argv) > 1 else None
     payload: dict = {}
 
     try:
-        from erudition import server
-
         if subcommand == "session-start":
-            payload = session_start_payload(server.VAULT_PATH, server._config.session_start_note)
+            config = _hook_config()
+            payload = session_start_payload(
+                config.vault_path, config.session_start_note, _session_warnings(config)
+            )
         elif subcommand == "stop":
-            payload = stop_payload(server._sync_memory_impl)
+            config = _hook_config()
+            hook_input = _parse_hook_input(_read_stdin() if stdin_text is None else stdin_text)
+            payload = stop_payload(
+                lambda: _sync_vault_memory(config, hook_input.get("transcript_path"))
+            )
     except (Exception, SystemExit) as exc:
         print(f"erudition hook {subcommand or '<none>'} failed: {exc}", file=sys.stderr)
         payload = {}

@@ -11,9 +11,15 @@
 6. The `sync_memory` MCP tool uses the same destination rule (minus `transcript_path`) and the same guard.
 7. **Fail open:** any exception or `SystemExit` → message on stderr, `{}` on stdout, exit 0.
 
+## Clarifications while building (2026-12-04)
+- The unknown-host warning fires only when the manifest lists at least one host, so a vault with no manifest (any public user) never sees it.
+- A broken manifest becomes a SessionStart warning line instead of failing the hook.
+- New entry point `erudition/cli.py` (+ `python -m erudition`): `erudition hook …` must not import `erudition.server` first, because its import-time config can't see `$CLAUDE_PROJECT_DIR`. Found by the live check. `python -m erudition.server hook …` keeps working for env-based setups.
+- The sync logic moved to `erudition/memory_sync.py`, shared by the Stop hook and the `sync_memory` tool.
+
 ## Non-goals
 No prompts in hooks. No blocking on a version mismatch. No change to which note is injected (rendering `CURRENT.md` is v2).
 
 ## Files
-May touch: `erudition/hooks.py`, `erudition/server.py` (`_sync_memory_impl`, `main`), `tests/test_hooks.py`, `tests/test_server.py`.
+May touch: `erudition/hooks.py`, `erudition/server.py` (`_sync_memory_impl`, `main`), new `erudition/memory_sync.py`, new `erudition/cli.py` + `erudition/__main__.py`, `pyproject.toml` (console script), `tests/test_hooks.py`, `tests/test_server.py`, new `tests/test_portable_hooks.py`.
 Must not touch: the behavior of the other MCP tools.

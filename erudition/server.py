@@ -11,13 +11,12 @@ baked into this file. See erudition/config.py for resolution order.
 import datetime
 import difflib
 import re
-import shutil
 import time
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from erudition import search_index
+from erudition import memory_sync, search_index
 from erudition.config import EruditionConfigError, load_config
 from erudition.git_utils import commit_write
 from erudition.search_index import SearchIndexUnavailable
@@ -527,40 +526,13 @@ def save_memory(
 
 
 def _sync_memory_impl() -> tuple[bool, str]:
-    """Implementation behind the sync_memory tool, returning (ok, message) so
-    a caller that actually cares about success/failure (the Stop hook, see
-    hooks.py) doesn't have to string-sniff the human-readable message.
-    ok=False only for the "not configured" case — the one outcome that means
-    the feature silently never ran at all. Every other outcome (nothing to
-    sync, N files synced) is normal and ok=True.
+    """Implementation behind the sync_memory tool, returning (ok, message).
+    ok=False only when the sync refused (the vault's memory folder is
+    missing). The destination is local_memory_dir if configured, else Claude
+    Code's per-project memory folder for this vault (see memory_sync).
     """
-    if _config.local_memory_dir is None:
-        return False, (
-            "sync_memory is not configured. Set the ERUDITION_LOCAL_MEMORY_DIR "
-            'environment variable, or add `local_memory_dir = "..."` to erudition.toml.'
-        )
-
-    memory_dir = _resolve(_config.memory_folder)
-    if not memory_dir.exists():
-        return True, f"No memory folder found at {_config.memory_folder}, nothing to sync."
-
-    destination = _config.local_memory_dir
-    destination.mkdir(parents=True, exist_ok=True)
-
-    files = sorted(memory_dir.rglob("*.md"))
-    vault_rel_paths = {note_path.relative_to(memory_dir) for note_path in files}
-    for note_path in files:
-        dest_path = destination / note_path.relative_to(memory_dir)
-        dest_path.parent.mkdir(parents=True, exist_ok=True)
-        shutil.copyfile(note_path, dest_path)
-
-    for local_path in destination.rglob("*.md"):
-        if local_path.relative_to(destination) not in vault_rel_paths:
-            local_path.unlink()
-
-    if not files:
-        return True, f"No memory files found in {_config.memory_folder}, nothing to sync."
-    return True, f"Synced {len(files)} memory file(s) from {_config.memory_folder} to {destination}."
+    target = memory_sync.destination(_config.local_memory_dir, None, VAULT_PATH)
+    return memory_sync.mirror(_resolve(_config.memory_folder), target, _config.memory_folder)
 
 
 @mcp.tool()
@@ -572,8 +544,9 @@ def sync_memory() -> str:
     manual second write elsewhere. One-way: vault to local, since the vault
     is the source of truth — local files with no vault-side counterpart are
     deleted so the local folder stays a true mirror rather than only ever
-    growing. Requires local_memory_dir to be configured (env var or
-    erudition.toml) — see erudition.example.toml.
+    growing. Goes to local_memory_dir if configured (env var or
+    erudition.toml), else Claude Code's per-project memory folder for this
+    vault. Refuses, changing nothing, if the vault's memory folder is missing.
     """
     _, message = _sync_memory_impl()
     return message

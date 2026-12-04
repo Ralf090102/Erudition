@@ -405,8 +405,21 @@ def test_save_memory_dry_run_does_not_touch_index(server):
 # ---------------------------------------------------------------------------
 
 
-def test_sync_memory_errors_when_unconfigured(server):
-    assert "not configured" in server.sync_memory()
+def test_sync_memory_unconfigured_mirrors_into_the_project_slug_folder(
+    reload_server, vault_path
+):
+    from erudition.memory_sync import claude_project_slug
+
+    server = reload_server()  # no ERUDITION_LOCAL_MEMORY_DIR
+    (vault_path / "Memory").mkdir()
+    (vault_path / "Memory" / "note.md").write_text("hi", encoding="utf-8")
+
+    result = server.sync_memory()
+
+    home = vault_path.parent / f"{vault_path.name}-home"
+    target = home / ".claude" / "projects" / claude_project_slug(vault_path.resolve()) / "memory"
+    assert "Synced 1 memory file(s)" in result
+    assert (target / "note.md").read_text(encoding="utf-8") == "hi"
 
 
 def test_sync_memory_copies_files_to_local_dir(reload_server, vault_path, tmp_path):
@@ -422,7 +435,18 @@ def test_sync_memory_copies_files_to_local_dir(reload_server, vault_path, tmp_pa
     assert "body content" in (local_mem / "user_test-memory.md").read_text(encoding="utf-8")
 
 
-def test_sync_memory_reports_when_memory_folder_is_empty(reload_server, tmp_path):
+def test_sync_memory_refuses_when_the_memory_folder_is_missing(reload_server, tmp_path):
+    local_mem = tmp_path / "local-mem"
+    local_mem.mkdir()
+    (local_mem / "keep.md").write_text("still here", encoding="utf-8")
+    server = reload_server(ERUDITION_LOCAL_MEMORY_DIR=str(local_mem))
+
+    assert "sync refused" in server.sync_memory()
+    assert (local_mem / "keep.md").exists()
+
+
+def test_sync_memory_reports_when_memory_folder_is_empty(reload_server, vault_path, tmp_path):
+    (vault_path / "Memory").mkdir()
     local_mem = tmp_path / "local-mem"
     server = reload_server(ERUDITION_LOCAL_MEMORY_DIR=str(local_mem))
     assert "nothing to sync" in server.sync_memory()
