@@ -13,6 +13,16 @@ The user's vault (Eru) and this machine (`WinGOAT11`) move to the new setup. All
 8. **README:** `System/Global-Claude-Setup/README.md` shrinks from 12 steps to: install prerequisites, `uv tool install erudition-mcp==<pin>`, clone, `erudition bootstrap`, `erudition doctor`.
 9. **Global `CLAUDE.md`** (the vault copy, now the only real copy via the import): drop the "this file is mirrored" and "mirror custom skills" rules (the import and the links make both automatic); update the `ticket-gate` mention.
 
+## Clarifications while building (2026-12-05)
+- **No Mac host section written.** Bootstrap asks for host values only when the section is missing, so a partial `[hosts.tuncarp001s-macbook-air]` would have left `projects_root` unset with no prompt. The Mac's bootstrap asks for every key instead.
+- **New host key `vault_rule`** (`//d/GitHub/Eru` here): Claude Code's absolute-path permission rules need the `//d/...` form, which `{vault_path}` (`D:/GitHub/Eru`) can't give. The fragment uses `Read({vault_rule}/**)` / `Edit({vault_rule}/**)`.
+- **Project-scope `eru` entries removed** (Eru, Orion, Erudition, Job-Application-Tracker in `~/.claude.json`): identical copies of the old user entry (`python -m erudition.server` + env). They took precedence over the user entry and would have broken once the system-Python install was gone.
+- **Live `settings.json` pre-cleaned before the merge**: `hooks`, `autoMode` and `permissions.additionalDirectories` removed (backup `settings.json.bak-precutover-*`). The list-union merge would otherwise have kept the old hook commands and the backslash vault paths next to the new ones.
+- Installed from PyPI (`uv tool install erudition-mcp==0.3.0`), not `-e`, since 07 had shipped. A stale editable `erudition` 0.1.0 (the pre-rename package name) was also removed from the system Python.
+- `~/.claude/hooks/` moved to `hooks.bak-precutover-20261205` rather than deleted.
+- The second-clone test passes every check except `required skills` (14 ❌), as expected in an empty home: public skills are installed by hand (backlog). Doctor must run outside the real vault folder for this test, because a manifest in the current folder wins over the home's user config.
+- **Orion's per-project memory retired** (user's call, 2026-12-05): uninstalling the system-Python Erudition broke Orion's `python -m erudition.server` hooks, so the non-goal "Orion keeps working" no longer held. Orion's hooks were removed (Orion 44b6bfa), its gitignored `Memory/` archived to Eru `04-Archive/Orion/Project-Memory/`, and the local mirror deleted. The Orion backlog item is dropped. Eru is now the only vault with Erudition hooks.
+
 ## Non-goals
 Orion's hooks (backlog); the Mac (Eru Phase 10); any other Phase 7 moves.
 
