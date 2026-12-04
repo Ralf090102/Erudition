@@ -12,6 +12,12 @@ Two PreToolUse hooks move into Erudition as `erudition hook ticket-gate` and `er
 
 Both: bad stdin → exit 0 (they never block because of their own failure). The vault holding the manifest is found per ticket 01 through the user config, not `CLAUDE_PROJECT_DIR`, since these hooks run in every project.
 
+## Clarifications while building (2026-12-04)
+- PreToolUse hooks return their own exit code from `run_hook_cli` and print nothing to stdout; session hooks still always exit 0.
+- No vault configured on the machine → the gate allows everything (same as no `projects_root`).
+- Block messages name the project with the case from the path; the old script printed it lowercased on Windows.
+- Parity check against the live `~/.claude/hooks` scripts (real exempt list, root `D:\GitHub`): 9 guard commands and 8 gate paths, exit codes identical, guard messages identical.
+
 ## Non-goals
 - No new gate rules or guard patterns.
 - The guard matches the whole command text, so a heredoc whose content mentions a blocked phrase is blocked too (seen 2026-12-04 while writing these specs). Kept as is: same behavior as today. Use the Write tool for such content.

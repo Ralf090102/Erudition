@@ -1,0 +1,186 @@
+"""`erudition hook ticket-gate` (ticket v1/04): a port of ~/.claude/hooks/ticket-gate.py
+that takes its projects root and exempt list from the vault's machine manifest.
+"""
+
+import json
+
+import pytest
+
+from erudition import hooks
+
+_ENV_VARS = (
+    "ERUDITION_VAULT_PATH",
+    "ERUDITION_CONFIG",
+    "ERUDITION_HOST",
+    "CLAUDE_PROJECT_DIR",
+)
+
+
+@pytest.fixture
+def machine(tmp_path, monkeypatch):
+    """A set-up machine: the user config points at a vault whose manifest gives
+    this host a projects root. Returns the projects root.
+    """
+    for name in _ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    home = tmp_path / "home"
+    vault = tmp_path / "vault"
+    projects = tmp_path / "Code"
+    for folder in (home / ".config" / "erudition", vault / "System", projects):
+        folder.mkdir(parents=True)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("ERUDITION_HOST", "thisbox")
+    monkeypatch.chdir(tmp_path)
+    (home / ".config" / "erudition" / "erudition.toml").write_text(
+        f'vault_path = "{vault.as_posix()}"\n', encoding="utf-8"
+    )
+    (vault / "System" / "machines.toml").write_text(
+        f"[hosts.thisbox]\nprojects_root = '{projects}'\n\n"
+        '[ticket_gate]\nexempt = ["OldApp"]\n',
+        encoding="utf-8",
+    )
+    return projects
+
+
+def _project(root, name, plans=None):
+    """A project folder; plans maps version -> status, e.g. {"v1": "building"}."""
+    project = root / name
+    project.mkdir(parents=True, exist_ok=True)
+    for version, status in (plans or {}).items():
+        plan = project / "specs" / version / "plan.md"
+        plan.parent.mkdir(parents=True, exist_ok=True)
+        plan.write_text(f"---\nversion: {version}\nstatus: {status}\n---\n", encoding="utf-8")
+    return project
+
+
+def _gate(capsys, path, tool="Edit"):
+    key = "notebook_path" if tool == "NotebookEdit" else "file_path"
+    stdin = json.dumps({"tool_name": tool, "tool_input": {key: str(path)}})
+    exit_code = hooks.run_hook_cli(["hook", "ticket-gate"], stdin_text=stdin)
+    return exit_code, capsys.readouterr().err
+
+
+def test_paths_outside_the_projects_root_pass(machine, capsys, tmp_path):
+    assert _gate(capsys, tmp_path / "elsewhere" / "x.py") == (0, "")
+
+
+def test_no_projects_root_for_this_machine_gates_nothing(machine, capsys, monkeypatch):
+    monkeypatch.setenv("ERUDITION_HOST", "otherbox")
+    project = _project(machine, "NewApp")
+
+    assert _gate(capsys, project / "app.py") == (0, "")
+
+
+def test_no_vault_configured_gates_nothing(machine, capsys, tmp_path, monkeypatch):
+    monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "empty-home"))
+    project = _project(machine, "NewApp")
+
+    exit_code, _ = _gate(capsys, project / "app.py")
+
+    assert exit_code == 0
+
+
+def test_exempt_project_without_specs_passes(machine, capsys):
+    project = _project(machine, "OldApp")
+
+    assert _gate(capsys, project / "app.py") == (0, "")
+
+
+def test_exempt_project_with_specs_is_gated_again(machine, capsys):
+    project = _project(machine, "OldApp", {"v1": "planning"})
+
+    exit_code, err = _gate(capsys, project / "app.py")
+
+    assert exit_code == 2
+    assert "OldApp v1 is still planning." in err
+
+
+@pytest.mark.parametrize(
+    "rel", ["specs/v1/plan.md", ".claude/settings.json", "docs/x.md", "CLAUDE.md", "AGENTS.md", "CONTEXT.md"]
+)
+def test_planning_files_are_always_editable(machine, capsys, rel):
+    project = _project(machine, "NewApp")
+
+    assert _gate(capsys, project / rel) == (0, "")
+
+
+@pytest.mark.parametrize("status", ["building", "maintenance"])
+def test_an_open_plan_allows_edits(machine, capsys, status):
+    project = _project(machine, "App", {"v1": "done", "v2": status})
+
+    assert _gate(capsys, project / "app.py") == (0, "")
+
+
+def test_a_plan_still_being_planned_blocks(machine, capsys):
+    project = _project(machine, "App", {"v1": "planning"})
+
+    exit_code, err = _gate(capsys, project / "app.py", tool="Write")
+
+    assert exit_code == 2
+    assert err.startswith("TICKET GATE: App v1 is still planning. Code edits wait")
+    assert "[ticket_gate] exempt in" in err and "machines.toml" in err
+
+
+def test_done_version_allows_polish_to_existing_files(machine, capsys):
+    project = _project(machine, "App", {"v1": "done"})
+    (project / "app.py").write_text("x = 1\n", encoding="utf-8")
+
+    assert _gate(capsys, project / "app.py") == (0, "")
+
+
+def test_done_version_blocks_new_files(machine, capsys):
+    project = _project(machine, "App", {"v1": "done"})
+
+    exit_code, err = _gate(capsys, project / "feature.py", tool="Write")
+
+    assert exit_code == 2
+    assert err.startswith(
+        "TICKET GATE: App v1 is done, and this creates a new file (feature.py)."
+    )
+
+
+def test_v10_is_newer_than_v2(machine, capsys):
+    project = _project(machine, "App", {"v2": "building", "v10": "done"})
+    # v10 is the latest and done, but v2 is still open, so edits pass.
+    assert _gate(capsys, project / "new.py") == (0, "")
+    project = _project(machine, "App2", {"v2": "done", "v10": "planning"})
+    exit_code, err = _gate(capsys, project / "new.py")
+    assert exit_code == 2 and "App2 v10 is still planning." in err
+
+
+def test_notebook_edits_are_gated_too(machine, capsys):
+    project = _project(machine, "NewApp")
+
+    exit_code, _ = _gate(capsys, project / "nb.ipynb", tool="NotebookEdit")
+
+    assert exit_code == 2
+
+
+@pytest.mark.parametrize("raw", ["", "not json", '{"tool_input": "x"}', '{"tool_input": {}}'])
+def test_never_blocks_on_its_own_bad_input(machine, capsys, raw):
+    exit_code = hooks.run_hook_cli(["hook", "ticket-gate"], stdin_text=raw)
+
+    assert exit_code == 0
+
+
+@pytest.mark.skipif(not __import__("sys").platform.startswith("win"), reason="Windows paths")
+def test_windows_paths_match_the_root_in_any_case(machine, capsys):
+    project = _project(machine, "NewApp")
+    shouted = str(project / "Specs" / "v1" / "plan.md").upper()
+
+    assert _gate(capsys, str(project / "app.py").lower())[0] == 2
+    assert _gate(capsys, shouted) == (0, "")
+
+
+def test_blocks_code_edits_in_a_project_with_no_plan(machine, capsys):
+    project = _project(machine, "NewApp")
+
+    exit_code, err = _gate(capsys, project / "app.py")
+
+    assert exit_code == 2
+    assert err.startswith(
+        "TICKET GATE: NewApp has no version plan yet. Code edits wait until the version's "
+        "plan is signed off. Invoke the `ticket` skill to plan it."
+    )

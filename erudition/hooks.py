@@ -178,6 +178,37 @@ def _session_lines(config) -> list[str]:
     return lines
 
 
+def _git_guard(hook_input: dict) -> tuple[int, str]:
+    from erudition import guard
+
+    return guard.check(hook_input)
+
+
+def _ticket_gate(hook_input: dict) -> tuple[int, str]:
+    from erudition import gate
+
+    return gate.check(hook_input)
+
+
+_PRE_TOOL_USE_HOOKS = {"git-guard": _git_guard, "ticket-gate": _ticket_gate}
+
+
+def _run_pre_tool_use(subcommand: str, stdin_text: str | None) -> int:
+    """PreToolUse hooks speak in exit codes: 0 allows the tool call, 2 blocks
+    it and shows stderr to Claude. Their own failures always allow: a broken
+    guard must never stop work. Nothing goes to stdout.
+    """
+    try:
+        hook_input = _parse_hook_input(_read_stdin() if stdin_text is None else stdin_text)
+        exit_code, message = _PRE_TOOL_USE_HOOKS[subcommand](hook_input)
+    except (Exception, SystemExit) as exc:
+        print(f"erudition hook {subcommand} failed (allowing): {exc}", file=sys.stderr)
+        return 0
+    if message:
+        print(message, file=sys.stderr)
+    return exit_code
+
+
 def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     """Dispatch `erudition hook <subcommand>`, print the resulting JSON
     envelope to stdout, and always return 0 — a hook that fails to run
@@ -197,6 +228,8 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     reason as stop_payload above.
     """
     subcommand = argv[1] if len(argv) > 1 else None
+    if subcommand in _PRE_TOOL_USE_HOOKS:
+        return _run_pre_tool_use(subcommand, stdin_text)
     payload: dict = {}
 
     try:
