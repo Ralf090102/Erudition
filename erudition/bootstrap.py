@@ -203,11 +203,8 @@ def step_claude_md(run: Run, vault: Path, manifest: Manifest) -> None:
     if not (vault / rel).is_file():
         run.fail("CLAUDE.md", f"{rel} is not in the vault", "add it or fix [bootstrap] claude_md_import")
         return
-    claude_dir = run.home / ".claude"
-    target = f"@{vault.as_posix()}/{rel}\n"
-    if (claude_dir / "RTK.md").is_file():
-        target += "@RTK.md\n"
-    path = claude_dir / "CLAUDE.md"
+    target = claude_md_text(run.home, vault, rel)
+    path = run.home / ".claude" / "CLAUDE.md"
     if _read(path) == target:
         run.same("CLAUDE.md", "already imports the vault's CLAUDE.md")
     elif run.dry_run:
@@ -215,6 +212,16 @@ def step_claude_md(run: Run, vault: Path, manifest: Manifest) -> None:
     else:
         run.write(path, target)
         run.done("CLAUDE.md", f"imports {rel}")
+
+
+def claude_md_text(home: Path, vault: Path, rel: str) -> str:
+    """What <home>/.claude/CLAUDE.md should hold: an import of the vault's
+    file, plus @RTK.md when RTK has installed one next to it.
+    """
+    text = f"@{vault.as_posix()}/{rel}\n"
+    if (home / ".claude" / "RTK.md").is_file():
+        text += "@RTK.md\n"
+    return text
 
 
 def step_skills(run: Run, vault: Path, manifest: Manifest) -> None:
@@ -278,23 +285,10 @@ def step_settings(run: Run, vault: Path, manifest: Manifest, host: dict[str, str
         run.same("settings", "not enabled in the manifest")
         return
     try:
-        fragment = json.loads((vault / rel).read_text(encoding="utf-8"))
-    except OSError:
-        run.fail("settings", f"{rel} is not in the vault", "add it or fix [bootstrap] settings_fragment")
+        fragment = filled_fragment(run.home, vault, rel, host)
+    except FragmentError as exc:
+        run.fail("settings", exc.reason, exc.fix)
         return
-    except ValueError as exc:
-        run.fail("settings", f"{rel} isn't valid JSON ({exc})", f"fix {rel}")
-        return
-
-    values = {key: str(value).replace("\\", "/") for key, value in host.items()}
-    values.update(vault_path=vault.as_posix(), home=run.home.as_posix())
-    undefined = sorted(_placeholders(fragment) - values.keys())
-    if undefined:
-        names = ", ".join("{" + name + "}" for name in undefined)
-        run.fail("settings", f"{names} not defined for host {host_key()}",
-                 f"add it to [hosts.{host_key()}] in {DEFAULT_MANIFEST_PATH}")
-        return
-    fragment = _fill(fragment, values)
 
     path = run.home / ".claude" / "settings.json"
     current_text = _read(path)
@@ -311,6 +305,38 @@ def step_settings(run: Run, vault: Path, manifest: Manifest, host: dict[str, str
     else:
         run.write(path, json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
         run.done("settings", f"merged {rel}")
+
+
+class FragmentError(Exception):
+    """The settings fragment can't be used: `reason`, and the `fix` to print."""
+
+    def __init__(self, reason: str, fix: str):
+        super().__init__(reason)
+        self.reason, self.fix = reason, fix
+
+
+def filled_fragment(home: Path, vault: Path, rel: str, host: dict[str, str]) -> dict:
+    """The vault's settings fragment with its placeholders filled for this machine."""
+    try:
+        fragment = json.loads((vault / rel).read_text(encoding="utf-8"))
+    except OSError:
+        raise FragmentError(f"{rel} is not in the vault", "add it or fix [bootstrap] settings_fragment")
+    except ValueError as exc:
+        raise FragmentError(f"{rel} isn't valid JSON ({exc})", f"fix {rel}")
+
+    values = {key: str(value).replace("\\", "/") for key, value in host.items()}
+    values.update(vault_path=vault.as_posix(), home=home.as_posix())
+    undefined = sorted(_placeholders(fragment) - values.keys())
+    if undefined:
+        names = ", ".join("{" + name + "}" for name in undefined)
+        raise FragmentError(f"{names} not defined for host {host_key()}",
+                            f"add it to [hosts.{host_key()}] in {DEFAULT_MANIFEST_PATH}")
+    return _fill(fragment, values)
+
+
+def settings_include(current: dict, fragment: dict) -> bool:
+    """True when merging the fragment into the settings would change nothing."""
+    return _merge(current, fragment) == current
 
 
 def _placeholders(value) -> set[str]:

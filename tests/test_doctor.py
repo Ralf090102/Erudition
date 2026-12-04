@@ -1,0 +1,354 @@
+"""`erudition doctor` (ticket v1/06). Each test bootstraps a fixture vault into
+--home tmp_path (the healthy baseline), breaks one thing, and reads the report.
+"""
+
+import json
+import os
+import subprocess
+import sys
+import textwrap
+
+import pytest
+
+import erudition
+from erudition import bootstrap, doctor
+from test_bootstrap import _snapshot, setup  # noqa: F401  (setup is a fixture)
+
+# A fake `claude` whose `mcp get` only reads, like the real one.
+FAKE_CLAUDE = textwrap.dedent(
+    """
+    import json, os, sys
+    args = sys.argv[1:]
+    home = os.environ.get("USERPROFILE") if os.name == "nt" else os.environ["HOME"]
+    path = os.path.join(home, ".claude.json")
+    data = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
+    servers = data.get("mcpServers", {})
+    if args[:2] == ["mcp", "get"]:
+        entry = servers.get(args[2])
+        if entry is None:
+            print(f"No MCP server found with name: {args[2]}", file=sys.stderr)
+            sys.exit(1)
+        scope = entry.get("_scope", "User config (available in all your projects)")
+        print(f"{args[2]}:")
+        print(f"  Scope: {scope}")
+        print("  Status: Connected")
+        print(f"  Type: {entry['type']}")
+        print(f"  Command: {entry['command']}")
+        print(f"  Args: {' '.join(entry.get('args', []))}")
+        sys.exit(0)
+    if args[:4] == ["mcp", "add", "-s", "user"]:
+        name, cmd = args[4], args[6:]
+        servers[name] = {"type": "stdio", "command": cmd[0], "args": cmd[1:], "env": {}}
+    data["mcpServers"] = servers
+    json.dump(data, open(path, "w", encoding="utf-8"))
+    """
+)
+
+
+def _executable(bin_dir, name, body_py):
+    """A command `name` on PATH that runs the Python file `body_py`."""
+    if os.name == "nt":
+        (bin_dir / f"{name}.cmd").write_text(f'@"{sys.executable}" "{body_py}" %*\n', encoding="utf-8")
+    else:
+        script = bin_dir / name
+        script.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{body_py}" "$@"\n')
+        script.chmod(0o755)
+
+
+def _git(cwd, *args):
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True)
+
+
+@pytest.fixture
+def healthy(setup, capsys):  # noqa: F811
+    """The bootstrap fixture, extended with what doctor also checks, then set up for real."""
+    vault, tmp = setup["vault"], setup["tmp"]
+    bin_dir = tmp / "bin"
+    (bin_dir / "fake_claude.py").write_text(FAKE_CLAUDE, encoding="utf-8")
+    (bin_dir / "fake_erudition.py").write_text("", encoding="utf-8")
+    _executable(bin_dir, "erudition", bin_dir / "fake_erudition.py")
+
+    manifest = vault / "System" / "machines.toml"
+    manifest.write_text(
+        f'erudition_version = "{erudition.__version__}"\n'
+        + manifest.read_text(encoding="utf-8")
+        + '\n[checks.skills]\ntdd = "erudition bootstrap"\n'
+        + 'pdf = "claude plugin install pdf"\n'
+        + '\n[checks]\nuntracked = [".obsidian/workspace.json"]\n',
+        encoding="utf-8",
+    )
+    # pdf comes from outside the vault: a real folder, as a marketplace install leaves it.
+    (setup["home"] / ".claude" / "skills" / "pdf").mkdir(parents=True)
+
+    _git(vault, "init", "-q")
+    _git(vault, "add", "System")
+    _git(vault, "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "init")
+    (vault / ".obsidian").mkdir()
+    (vault / ".obsidian" / "workspace.json").write_text("{}", encoding="utf-8")
+
+    assert bootstrap.run(["--vault", str(vault), "--home", str(setup["home"]), "--yes"]) == 0
+    capsys.readouterr()
+    return setup
+
+
+def _doctor(setup, capsys, *extra):
+    code = doctor.run(["--vault", str(setup["vault"]), "--home", str(setup["home"]), *extra])
+    return code, capsys.readouterr().out
+
+
+def _line(out, check):
+    """The report line for one check (asserts there is exactly one)."""
+    lines = [l for l in out.splitlines() if l.split(" ", 1)[-1].startswith(f"{check}:")]
+    assert len(lines) == 1, out
+    return lines[0]
+
+
+CHECKS = ["commands", "version", "user config", "host", "mcp", "CLAUDE.md",
+          "skills", "required skills", "settings", "untracked"]
+
+
+def test_a_freshly_bootstrapped_machine_passes_every_check(healthy, capsys):
+    code, out = _doctor(healthy, capsys)
+
+    for check in CHECKS:
+        assert _line(out, check).startswith("✅"), out
+    assert code == 0
+
+
+def test_doctor_writes_nothing(healthy, capsys):
+    before = _snapshot(healthy["home"], healthy["vault"])
+
+    _doctor(healthy, capsys)
+
+    assert _snapshot(healthy["home"], healthy["vault"]) == before
+
+
+def test_doctor_writes_nothing_on_a_broken_machine(healthy, capsys):
+    (healthy["home"] / ".claude" / "settings.json").unlink()
+    (healthy["home"] / ".claude.json").unlink()
+    before = _snapshot(healthy["home"], healthy["vault"])
+
+    code, _ = _doctor(healthy, capsys)
+
+    assert code == 1
+    assert _snapshot(healthy["home"], healthy["vault"]) == before
+
+
+def _append_manifest(setup, text):
+    path = setup["vault"] / "System" / "machines.toml"
+    path.write_text(path.read_text(encoding="utf-8") + text, encoding="utf-8")
+
+
+def _set_manifest(setup, old, new):
+    path = setup["vault"] / "System" / "machines.toml"
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def test_missing_command_fails_with_its_install_hint(healthy, capsys):
+    _set_manifest(healthy, "[checks.commands]\n", '[checks.commands]\nno-such-tool-xyz = "https://example.com/x"\n')
+
+    code, out = _doctor(healthy, capsys)
+
+    assert code == 1
+    assert "❌ commands: no-such-tool-xyz not found → install it: https://example.com/x" in out
+
+
+def test_no_version_pin_warns(healthy, capsys):
+    _set_manifest(healthy, f'erudition_version = "{erudition.__version__}"\n', "")
+
+    code, out = _doctor(healthy, capsys)
+
+    assert _line(out, "version").startswith("⚠️")
+    assert code == 0
+
+
+def test_a_different_version_pin_fails_with_the_install_command(healthy, capsys):
+    _set_manifest(healthy, f'erudition_version = "{erudition.__version__}"', 'erudition_version = "9.9.9"')
+
+    code, out = _doctor(healthy, capsys)
+
+    assert code == 1
+    line = _line(out, "version")
+    assert line.startswith("❌") and line.endswith("→ uv tool install erudition-mcp==9.9.9")
+
+
+def test_missing_user_config_fails(healthy, capsys):
+    (healthy["home"] / ".config" / "erudition" / "erudition.toml").unlink()
+
+    code, out = _doctor(healthy, capsys)
+
+    assert code == 1
+    assert _line(out, "user config").startswith("❌")
+    assert _line(out, "user config").endswith("→ erudition bootstrap")
+
+
+def test_user_config_pointing_elsewhere_fails(healthy, capsys):
+    other = healthy["tmp"] / "other-vault"
+    other.mkdir()
+    (healthy["home"] / ".config" / "erudition" / "erudition.toml").write_text(
+        f"vault_path = '{other.as_posix()}'\n", encoding="utf-8"
+    )
+
+    code, out = _doctor(healthy, capsys)
+
+    assert code == 1
+    assert _line(out, "user config").startswith("❌")
+
+
+def test_unknown_host_fails(healthy, capsys, monkeypatch):
+    monkeypatch.setenv("ERUDITION_HOST", "newbox")
+
+    code, out = _doctor(healthy, capsys)
+
+    assert code == 1
+    assert _line(out, "host") == f"❌ host: newbox has no [hosts.newbox] section → erudition bootstrap"
+
+
+def test_missing_mcp_entry_fails(healthy, capsys):
+    (healthy["home"] / ".claude.json").unlink()
+
+    code, out = _doctor(healthy, capsys)
+
+    assert code == 1
+    assert _line(out, "mcp").startswith("❌") and _line(out, "mcp").endswith("→ erudition bootstrap")
+
+
+def test_mcp_entry_in_the_wrong_scope_fails(healthy, capsys):
+    path = healthy["home"] / ".claude.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["mcpServers"]["eru"]["_scope"] = "Local config (private to you in this project)"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    code, out = _doctor(healthy, capsys)
+
+    assert code == 1
+    assert "Local config" in _line(out, "mcp") and _line(out, "mcp").startswith("❌")
+
+
+def test_mcp_command_not_on_path_fails(healthy, capsys):
+    path = healthy["home"] / ".claude.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["mcpServers"]["eru"]["command"] = "no-such-server-xyz"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    code, out = _doctor(healthy, capsys)
+
+    assert code == 1
+    assert "no-such-server-xyz" in _line(out, "mcp") and _line(out, "mcp").startswith("❌")
+
+
+def test_claude_missing_from_path_fails_the_mcp_check(healthy, capsys, monkeypatch):
+    monkeypatch.setenv("PATH", str(healthy["tmp"] / "empty"))
+
+    code, out = _doctor(healthy, capsys)
+
+    assert code == 1
+    assert _line(out, "mcp").startswith("❌ mcp: claude not found")
+
+
+def test_a_changed_claude_md_fails(healthy, capsys):
+    (healthy["home"] / ".claude" / "CLAUDE.md").write_text("# my own rules\n", encoding="utf-8")
+
+    code, out = _doctor(healthy, capsys)
+
+    assert code == 1
+    assert _line(out, "CLAUDE.md").startswith("❌") and _line(out, "CLAUDE.md").endswith("→ erudition bootstrap")
+
+
+def test_a_real_skill_folder_warns(healthy, capsys):
+    link = healthy["home"] / ".claude" / "skills" / "ticket"
+    bootstrap._remove_link(link)
+    link.mkdir()
+
+    code, out = _doctor(healthy, capsys)
+
+    line = _line(out, "skills")
+    assert line.startswith("⚠️") and "ticket" in line
+    assert code == 0
+
+
+def test_a_skill_linked_elsewhere_warns(healthy, capsys):
+    elsewhere = healthy["tmp"] / "old-skills" / "ticket"
+    elsewhere.mkdir(parents=True)
+    link = healthy["home"] / ".claude" / "skills" / "ticket"
+    bootstrap._remove_link(link)
+    bootstrap._make_link(link, elsewhere)
+
+    code, out = _doctor(healthy, capsys)
+
+    assert _line(out, "skills").startswith("⚠️")
+    assert code == 0
+
+
+def test_a_missing_skill_link_fails(healthy, capsys):
+    bootstrap._remove_link(healthy["home"] / ".claude" / "skills" / "ticket")
+
+    code, out = _doctor(healthy, capsys)
+
+    assert code == 1
+    assert _line(out, "skills").startswith("❌") and "ticket" in _line(out, "skills")
+
+
+def test_a_missing_required_skill_fails_with_its_hint(healthy, capsys):
+    (healthy["home"] / ".claude" / "skills" / "pdf").rmdir()
+
+    code, out = _doctor(healthy, capsys)
+
+    assert code == 1
+    assert "❌ required skills: pdf not found → claude plugin install pdf" in out
+
+
+def test_settings_missing_a_fragment_value_fail(healthy, capsys):
+    path = healthy["home"] / ".claude" / "settings.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["attribution"]["commit"] = "Co-Authored-By: Claude"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    code, out = _doctor(healthy, capsys)
+
+    assert code == 1
+    assert _line(out, "settings").startswith("❌") and _line(out, "settings").endswith("→ erudition bootstrap")
+
+
+def test_settings_with_extra_entries_pass(healthy, capsys):
+    path = healthy["home"] / ".claude" / "settings.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["model"] = "opus"
+    data["permissions"]["allow"].insert(0, "Bash(ls:*)")
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+    code, out = _doctor(healthy, capsys)
+
+    assert _line(out, "settings").startswith("✅")
+    assert code == 0
+
+
+def test_a_tracked_derived_path_fails_with_the_untrack_command(healthy, capsys):
+    _git(healthy["vault"], "add", ".obsidian/workspace.json")
+
+    code, out = _doctor(healthy, capsys)
+
+    assert code == 1
+    assert "❌ untracked: .obsidian/workspace.json is tracked → git rm --cached .obsidian/workspace.json" in out
+
+
+def test_vault_comes_from_the_user_config_when_not_given(healthy, capsys):
+    code = doctor.run(["--home", str(healthy["home"])])
+
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert _line(out, "user config").startswith("✅")
+
+
+def test_the_erudition_command_runs_doctor(healthy):
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
+    result = subprocess.run(
+        [sys.executable, "-m", "erudition", "doctor",
+         "--vault", str(healthy["vault"]), "--home", str(healthy["home"])],
+        capture_output=True, text=True, encoding="utf-8", env=env,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "✅ settings:" in result.stdout
