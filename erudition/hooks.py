@@ -28,26 +28,27 @@ from typing import Callable
 
 
 def session_start_payload(
-    vault_path: Path, session_start_note: str, warnings: list[str] | None = None
+    vault_path: Path, session_start_note: str, lines: list[str] | None = None
 ) -> dict:
     """Build the SessionStart hook envelope: injects session_start_note's
     content as additionalContext so an agent doesn't have to manually read
-    it (e.g. Memory/CURRENT.md) at the start of every session. Warnings
-    (one line each) are appended after it, so the agent sees them too.
+    it (e.g. Memory/CURRENT.md) at the start of every session. Extra lines
+    (status and ⚠️ warnings, one each) are appended after it, so the agent
+    sees them too.
 
     A missing note returns an empty envelope rather than an error — a
     session should never fail to start because a checkpoint note doesn't
-    exist yet (e.g. a brand-new vault). Warnings still go out on their own.
+    exist yet (e.g. a brand-new vault). Extra lines still go out on their own.
     """
     note_path = vault_path / session_start_note
     try:
         content = note_path.read_text(encoding="utf-8")
     except OSError:
         content = ""
-    if warnings:
+    if lines:
         if content and not content.endswith("\n"):
             content += "\n"
-        content += "".join(f"\n⚠️ {line}" for line in warnings) + "\n"
+        content += "".join(f"\n{line}" for line in lines) + "\n"
     if not content:
         return {}
     return {
@@ -125,33 +126,56 @@ def _sync_vault_memory(config, transcript_path: str | None) -> tuple[bool, str]:
     return memory_sync.mirror(memory_dir, target, config.memory_folder)
 
 
-def _session_warnings(config) -> list[str]:
-    """One-line problems worth showing at session start, from the vault's
-    manifest. Never raises: a broken manifest becomes a warning itself.
+def _git_sync_at_stop(config) -> None:
+    """After the memory sync: commit and push the turn's changes when the
+    vault's manifest turns git sync on. Warnings go to stderr only.
     """
-    import erudition
+    from erudition.git_utils import is_git_repo, sync_at_stop
     from erudition.manifest import ManifestError, load_manifest
 
     try:
         manifest = load_manifest(config.vault_path, config.manifest_path)
     except ManifestError as exc:
-        return [str(exc)]
+        print(f"git sync skipped: {exc}", file=sys.stderr)
+        return
+    if manifest.git_sync_enabled and is_git_repo(config.vault_path):
+        for warning in sync_at_stop(config.vault_path):
+            print(warning, file=sys.stderr)
 
-    warnings = []
+
+def _session_lines(config) -> list[str]:
+    """Lines to append after the session-start note, from the vault's
+    manifest: the git sync result, then ⚠️ warnings (version pin, unknown
+    host). Never raises: a broken manifest becomes a warning itself.
+    """
+    import erudition
+    from erudition.git_utils import is_git_repo, sync_at_session_start
+    from erudition.manifest import ManifestError, load_manifest
+
+    try:
+        manifest = load_manifest(config.vault_path, config.manifest_path)
+    except ManifestError as exc:
+        return [f"⚠️ {exc}"]
+
+    lines = []
+    if manifest.git_sync_enabled and is_git_repo(config.vault_path):
+        # First, so the note injected below is the freshly pulled one.
+        lines.extend(sync_at_session_start(config.vault_path))
+
     pinned = manifest.erudition_version
     if pinned and pinned != erudition.__version__:
-        warnings.append(
-            f"Erudition {erudition.__version__} is installed but this vault pins {pinned}: "
+        lines.append(
+            f"⚠️ Erudition {erudition.__version__} is installed but this vault pins {pinned}: "
             f"run uv tool install erudition-mcp=={pinned}"
         )
     key, section = manifest.current_host()
     # Only a manifest that lists hosts can be missing one; a vault with no
     # [hosts.*] at all (or no manifest) shouldn't nag on every session.
     if manifest.hosts and section is None:
-        warnings.append(
-            f"Host {key} is not in {config.manifest_path}: run erudition bootstrap"
+        lines.append(
+            f"⚠️ Host {key} is not in {config.manifest_path}: run erudition bootstrap"
         )
-    return warnings
+    return lines
 
 
 def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
@@ -178,15 +202,15 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     try:
         if subcommand == "session-start":
             config = _hook_config()
-            payload = session_start_payload(
-                config.vault_path, config.session_start_note, _session_warnings(config)
-            )
+            lines = _session_lines(config)  # may pull, so before the note is read
+            payload = session_start_payload(config.vault_path, config.session_start_note, lines)
         elif subcommand == "stop":
             config = _hook_config()
             hook_input = _parse_hook_input(_read_stdin() if stdin_text is None else stdin_text)
             payload = stop_payload(
                 lambda: _sync_vault_memory(config, hook_input.get("transcript_path"))
             )
+            _git_sync_at_stop(config)
     except (Exception, SystemExit) as exc:
         print(f"erudition hook {subcommand or '<none>'} failed: {exc}", file=sys.stderr)
         payload = {}

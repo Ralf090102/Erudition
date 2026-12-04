@@ -16,6 +16,13 @@ Runs only when the manifest has `[git_sync] enabled = true` and the vault is a g
 
 Everything fails open (stderr, then continue) and relies on the vault's own `.gitattributes` (union merge on `Daily/**`).
 
+## Clarifications while building (2026-12-04)
+- Conflict markers: only `<<<<<<< ` and `>>>>>>> ` lines count. A bare `=======` line is also a Markdown setext heading underline, so matching it would block sync on ordinary notes.
+- The marker check also covers new, untracked (not ignored) files: Stop's `add -A` would otherwise commit a conflicted new file.
+- The lock retry wraps `add` as well as `commit` (both take `index.lock`); a lock that never clears is a stderr warning.
+- A vault that isn't a git repo is skipped silently, even with sync enabled.
+- Warnings quote git's first stderr line (the `fatal:` line), not its trailing hint.
+
 ## Non-goals
 No rebase, no stash, no automatic conflict resolution, no push at SessionStart, no syncing of non-vault projects.
 

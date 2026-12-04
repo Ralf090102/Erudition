@@ -1,0 +1,287 @@
+"""Git sync in the session hooks (ticket v1/03), against throwaway repos: a
+bare "remote" and two clones standing in for two machines.
+"""
+
+import json
+import subprocess
+import threading
+
+import pytest
+
+from erudition import hooks
+
+_ENV_VARS = (
+    "ERUDITION_VAULT_PATH",
+    "ERUDITION_CONFIG",
+    "ERUDITION_LOCAL_MEMORY_DIR",
+    "ERUDITION_SESSION_START_NOTE",
+    "ERUDITION_MEMORY_FOLDER",
+    "ERUDITION_HOST",
+)
+
+SYNC_ON = "[git_sync]\nenabled = true\n"
+
+
+def git(repo, *args, check=True):
+    return subprocess.run(
+        ["git", "-C", str(repo), *args], capture_output=True, text=True, check=check
+    )
+
+
+def _configure(repo):
+    git(repo, "config", "user.name", "Test")
+    git(repo, "config", "user.email", "test@example.com")
+    git(repo, "config", "commit.gpgsign", "false")
+    git(repo, "config", "core.autocrlf", "false")
+
+
+def _commit_all(repo, message):
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", message)
+
+
+def _write(repo, rel, text):
+    path = repo / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def machines(tmp_path, monkeypatch):
+    """(a, b, remote): two clones of one vault. CLAUDE_PROJECT_DIR is `a`."""
+    for name in _ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    seed = tmp_path / "seed"
+    subprocess.run(["git", "init", "-q", "-b", "main", str(seed)], check=True)
+    _configure(seed)
+    _write(seed, "Memory/CURRENT.md", "Checkpoint.\n")
+    _write(seed, "System/machines.toml", SYNC_ON)
+    _write(seed, ".gitattributes", "Daily/** merge=union\n")
+    _commit_all(seed, "seed")
+    git(seed, "remote", "add", "origin", str(remote))
+    git(seed, "push", "-q", "-u", "origin", "main")
+
+    clones = []
+    for name in ("a", "b"):
+        clone = tmp_path / name
+        subprocess.run(["git", "clone", "-q", str(remote), str(clone)], check=True)
+        _configure(clone)
+        clones.append(clone)
+    a, b = clones
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(a))
+    return a, b, remote
+
+
+def _run(capsys, subcommand, stdin=""):
+    exit_code = hooks.run_hook_cli(["hook", subcommand], stdin_text=stdin)
+    captured = capsys.readouterr()
+    return exit_code, json.loads(captured.out), captured.err
+
+
+def _context(payload):
+    return payload["hookSpecificOutput"]["additionalContext"]
+
+
+def _push_change_from(b, rel, text, message="from b"):
+    _write(b, rel, text)
+    _commit_all(b, message)
+    git(b, "push", "-q")
+
+
+def test_session_start_pulls_when_behind(machines, capsys):
+    a, b, _ = machines
+    _push_change_from(b, "Notes/new.md", "made on b\n")
+
+    exit_code, payload, _ = _run(capsys, "session-start")
+
+    assert exit_code == 0
+    assert (a / "Notes" / "new.md").read_text(encoding="utf-8") == "made on b\n"
+    assert "Pulled 1 commit" in _context(payload)
+
+
+def test_nothing_happens_when_sync_is_off(machines, capsys):
+    a, b, _ = machines
+    _write(a, "System/machines.toml", "[git_sync]\nenabled = false\n")
+    _push_change_from(b, "Notes/new.md", "made on b\n")
+
+    _, payload, _ = _run(capsys, "session-start")
+
+    assert not (a / "Notes" / "new.md").exists()
+    assert _context(payload) == "Checkpoint.\n"
+
+
+def test_up_to_date_vault_adds_no_lines(machines, capsys):
+    _, payload, _ = _run(capsys, "session-start")
+
+    assert _context(payload) == "Checkpoint.\n"
+
+
+def test_conflicting_pull_is_aborted_and_reported(machines, capsys):
+    a, b, _ = machines
+    _push_change_from(b, "Notes/shared.md", "b's version\n")
+    _write(a, "Notes/shared.md", "a's version\n")
+    _commit_all(a, "from a")
+
+    _, payload, _ = _run(capsys, "session-start")
+
+    assert "Pull conflicted and was aborted" in _context(payload)
+    assert git(a, "status", "--porcelain").stdout == ""
+    assert (a / "Notes" / "shared.md").read_text(encoding="utf-8") == "a's version\n"
+
+
+def test_daily_notes_union_merge_keeps_both_machines_lines(machines, capsys):
+    a, b, _ = machines
+    _write(a, "Daily/2026-12-04.md", "## Log\n")
+    _commit_all(a, "daily")
+    git(a, "push", "-q")
+    git(b, "pull", "-q")
+    _write(b, "Daily/2026-12-04.md", "## Log\n- from b\n")
+    _commit_all(b, "b log")
+    git(b, "push", "-q")
+    _write(a, "Daily/2026-12-04.md", "## Log\n- from a\n")
+    _commit_all(a, "a log")
+
+    _, payload, _ = _run(capsys, "session-start")
+
+    merged = (a / "Daily" / "2026-12-04.md").read_text(encoding="utf-8")
+    assert "- from a" in merged and "- from b" in merged
+    assert "Pulled" in _context(payload)
+
+
+CONFLICTED = "<<<<<<< HEAD\nmine\n=======\ntheirs\n>>>>>>> other\n"
+
+
+def test_conflict_markers_skip_the_pull(machines, capsys):
+    a, b, _ = machines
+    _write(a, "Notes/broken.md", CONFLICTED)
+    _commit_all(a, "left a conflict in")
+    _push_change_from(b, "Notes/new.md", "made on b\n")
+
+    _, payload, _ = _run(capsys, "session-start")
+
+    assert not (a / "Notes" / "new.md").exists()
+    assert "Conflict markers in Notes/broken.md: git sync skipped" in _context(payload)
+
+
+def _log(repo, ref="HEAD"):
+    return git(repo, "log", "--format=%s", ref).stdout.splitlines()
+
+
+def test_stop_commits_and_pushes_the_turns_changes(machines, capsys):
+    a, _, remote = machines
+    _write(a, "Daily/2026-12-04.md", "- did a thing\n")
+
+    exit_code, payload, err = _run(capsys, "stop")
+
+    assert (exit_code, payload) == (0, {})
+    subject = _log(remote, "main")[0]
+    assert subject.startswith("erudition: stop ")
+    assert git(a, "status", "--porcelain").stdout == ""
+
+
+def test_stop_without_changes_makes_no_commit(machines, capsys):
+    a, _, _ = machines
+    before = _log(a)
+
+    _run(capsys, "stop")
+
+    assert _log(a) == before
+
+
+def test_stop_skips_when_conflict_markers_exist(machines, capsys):
+    a, _, _ = machines
+    _write(a, "Notes/broken.md", CONFLICTED)
+    before = _log(a)
+
+    exit_code, payload, err = _run(capsys, "stop")
+
+    assert (exit_code, payload) == (0, {})
+    assert _log(a) == before
+    assert "Conflict markers in Notes/broken.md: git sync skipped" in err
+
+
+def test_stop_commits_but_warns_when_the_push_is_rejected(machines, capsys):
+    a, b, remote = machines
+    _push_change_from(b, "Notes/new.md", "made on b\n")  # remote moves ahead
+    _write(a, "Notes/mine.md", "made on a\n")
+
+    exit_code, payload, err = _run(capsys, "stop")
+
+    assert (exit_code, payload) == (0, {})
+    assert _log(a)[0].startswith("erudition: stop ")
+    assert "git push failed" in err
+
+
+def test_stop_retries_past_a_briefly_held_index_lock(machines, capsys):
+    a, _, remote = machines
+    _write(a, "Notes/mine.md", "made on a\n")
+    lock = a / ".git" / "index.lock"
+    lock.write_text("", encoding="utf-8")  # another git process (e.g. obsidian-git)
+    timer = threading.Timer(0.8, lock.unlink)
+    timer.start()
+    try:
+        exit_code, _, err = _run(capsys, "stop")
+    finally:
+        timer.join()
+
+    assert exit_code == 0
+    assert _log(remote, "main")[0].startswith("erudition: stop "), err
+
+
+def test_stop_warns_when_the_index_lock_never_clears(machines, capsys):
+    a, _, _ = machines
+    _write(a, "Notes/mine.md", "made on a\n")
+    (a / ".git" / "index.lock").write_text("", encoding="utf-8")
+
+    exit_code, payload, err = _run(capsys, "stop")
+
+    assert (exit_code, payload) == (0, {})
+    assert "index.lock" in err
+
+
+def test_stop_commits_and_warns_without_a_remote(machines, capsys):
+    a, _, _ = machines
+    git(a, "remote", "remove", "origin")
+    _write(a, "Notes/mine.md", "made on a\n")
+
+    exit_code, payload, err = _run(capsys, "stop")
+
+    assert (exit_code, payload) == (0, {})
+    assert _log(a)[0].startswith("erudition: stop ")
+    assert "git push failed" in err
+
+
+def test_a_vault_that_is_not_a_git_repo_is_left_alone(tmp_path, monkeypatch, capsys):
+    for name in _ENV_VARS:
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    vault = tmp_path / "plain-vault"
+    _write(vault, "Memory/CURRENT.md", "Checkpoint.\n")
+    _write(vault, "System/machines.toml", SYNC_ON)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
+    monkeypatch.setenv("GIT_CEILING_DIRECTORIES", str(tmp_path))
+
+    _, payload, _ = _run(capsys, "session-start")
+    _, _, err = _run(capsys, "stop")
+
+    assert _context(payload) == "Checkpoint.\n"
+    assert "git" not in err
+
+
+def test_failed_fetch_warns_and_the_session_still_starts(machines, capsys):
+    a, _, _ = machines
+    git(a, "remote", "set-url", "origin", str(a.parent / "gone.git"))
+
+    exit_code, payload, _ = _run(capsys, "session-start")
+
+    assert exit_code == 0
+    assert _context(payload).startswith("Checkpoint.\n")
+    assert "git fetch failed" in _context(payload)

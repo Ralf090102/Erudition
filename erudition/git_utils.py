@@ -11,7 +11,9 @@ section for the full reasoning.
 
 from __future__ import annotations
 
+import datetime
 import subprocess
+import time
 from pathlib import Path
 
 _GIT_TIMEOUT_SECONDS = 10
@@ -50,3 +52,130 @@ def commit_write(vault_path: Path, vault_relative_path: str, action: str) -> str
         return "auto-commit skipped: git command timed out (possible lock contention)"
     except OSError as exc:
         return f"auto-commit skipped: {exc}"
+
+
+# ---------------------------------------------------------------------------
+# Session git sync (pull at SessionStart, commit + push at Stop)
+# ---------------------------------------------------------------------------
+
+_FETCH_TIMEOUT_SECONDS = 10
+_PULL_PUSH_TIMEOUT_SECONDS = 20
+
+
+def _git(vault_path: Path, *args: str, timeout: int = _GIT_TIMEOUT_SECONDS):
+    return subprocess.run(
+        ["git", "-C", str(vault_path), *args],
+        capture_output=True,
+        text=True,
+        timeout=timeout,
+    )
+
+
+_LOCK_RETRIES = 3
+_LOCK_RETRY_DELAY_SECONDS = 0.5
+
+
+def _git_retrying_lock(vault_path: Path, *args: str):
+    """Run a git command that takes the index lock, retrying while another
+    git process (obsidian-git commits every minute) holds `index.lock`.
+    """
+    result = _git(vault_path, *args)
+    for _ in range(_LOCK_RETRIES):
+        if result.returncode == 0 or "index.lock" not in result.stderr:
+            break
+        time.sleep(_LOCK_RETRY_DELAY_SECONDS)
+        result = _git(vault_path, *args)
+    return result
+
+
+def _reason(result) -> str:
+    # git leads with the `fatal:`/`error:` line; later lines are hints.
+    return (result.stderr.strip() or result.stdout.strip() or "unknown error").splitlines()[0]
+
+
+def conflicted_files(vault_path: Path) -> list[str]:
+    """Files holding merge-conflict markers: tracked ones plus new, not
+    ignored ones (Stop's `add -A` would commit those too). Only the
+    `<<<<<<< ` and `>>>>>>> ` lines count: a bare `=======` line is also a
+    Markdown heading underline, so matching it would flag ordinary notes.
+    """
+    result = _git(
+        vault_path, "grep", "--untracked", "-l", "-E", "-e", "^<<<<<<< ", "-e", "^>>>>>>> "
+    )
+    return result.stdout.splitlines() if result.returncode == 0 else []
+
+
+def is_git_repo(vault_path: Path) -> bool:
+    try:
+        result = _git(vault_path, "rev-parse", "--is-inside-work-tree")
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return result.returncode == 0 and result.stdout.strip() == "true"
+
+
+def _markers_warning(files: list[str]) -> str:
+    return f"⚠️ Conflict markers in {', '.join(files)}: git sync skipped"
+
+
+def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list[str]:
+    """Commit everything the turn changed and push it. Returns warnings
+    (for stderr); an empty list means done or nothing to do. Never raises.
+    """
+    try:
+        conflicted = conflicted_files(vault_path)
+        if conflicted:
+            return [_markers_warning(conflicted)]
+
+        add = _git_retrying_lock(vault_path, "add", "-A")
+        if add.returncode != 0:
+            return [f"⚠️ git add failed: {_reason(add)}"]
+        staged = _git(vault_path, "diff", "--cached", "--quiet")
+        if staged.returncode == 0:
+            return []
+
+        stamp = (now or datetime.datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
+        commit = _git_retrying_lock(vault_path, "commit", "--quiet", "-m", f"erudition: stop {stamp}")
+        if commit.returncode != 0:
+            return [f"⚠️ git commit failed: {_reason(commit)}"]
+
+        push = _git(vault_path, "push", "--quiet", timeout=_PULL_PUSH_TIMEOUT_SECONDS)
+        if push.returncode != 0:
+            return [f"⚠️ git push failed: {_reason(push)}"]
+        return []
+    except FileNotFoundError:
+        return ["⚠️ git sync skipped: git is not installed or not on PATH"]
+    except subprocess.TimeoutExpired:
+        return ["⚠️ git sync skipped: a git command timed out"]
+    except OSError as exc:
+        return [f"⚠️ git sync skipped: {exc}"]
+
+
+def sync_at_session_start(vault_path: Path) -> list[str]:
+    """Bring the vault up to date before the session reads it. Returns the
+    lines to show the agent; warnings start with ⚠️. Never raises.
+    """
+    try:
+        conflicted = conflicted_files(vault_path)
+        if conflicted:
+            return [_markers_warning(conflicted)]
+
+        fetch = _git(vault_path, "fetch", "--quiet", timeout=_FETCH_TIMEOUT_SECONDS)
+        if fetch.returncode != 0:
+            return [f"⚠️ git fetch failed: {_reason(fetch)}"]
+
+        behind = _git(vault_path, "rev-list", "--count", "HEAD..@{u}")
+        count = int(behind.stdout.strip() or 0) if behind.returncode == 0 else 0
+        if count == 0:
+            return []
+
+        pull = _git(vault_path, "pull", "--no-rebase", "--quiet", timeout=_PULL_PUSH_TIMEOUT_SECONDS)
+        if pull.returncode != 0:
+            _git(vault_path, "merge", "--abort")
+            return ["⚠️ Pull conflicted and was aborted; resolve by hand"]
+        return [f"Pulled {count} commit{'s' if count != 1 else ''}"]
+    except FileNotFoundError:
+        return ["⚠️ git sync skipped: git is not installed or not on PATH"]
+    except subprocess.TimeoutExpired:
+        return ["⚠️ git sync skipped: a git command timed out"]
+    except OSError as exc:
+        return [f"⚠️ git sync skipped: {exc}"]
