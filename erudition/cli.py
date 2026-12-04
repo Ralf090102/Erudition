@@ -1,7 +1,8 @@
 """The `erudition` command.
 
-`erudition hook <name>` runs a Claude Code hook; anything else starts the MCP
-server. Hooks are dispatched before erudition.server is imported, because
+`erudition hook <name>` runs a Claude Code hook, `erudition bootstrap` sets
+up this machine from a vault; anything else starts the MCP server. These are
+dispatched before erudition.server is imported, because
 that module resolves its config at import time and can't see the hook's
 project folder ($CLAUDE_PROJECT_DIR): importing it first would make a hook
 fail on a machine where the vault comes only from that folder.
@@ -12,12 +13,28 @@ from __future__ import annotations
 import sys
 
 
+def _utf8_output() -> None:
+    """Piped output defaults to the ANSI code page on Windows (cp1252), which
+    can't encode the ✅/↷/⚠️ these commands print. Claude Code always reads
+    hooks through a pipe, so without this a warning would crash the hook.
+    """
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
+
+
 def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
+    if args and args[0] in ("hook", "bootstrap"):
+        _utf8_output()
     if args and args[0] == "hook":
         from erudition.hooks import run_hook_cli
 
         raise SystemExit(run_hook_cli(args))
+    if args and args[0] == "bootstrap":
+        from erudition import bootstrap
+
+        raise SystemExit(bootstrap.run(args[1:]))
 
     from erudition import server
 

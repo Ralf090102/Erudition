@@ -156,7 +156,38 @@ Add this to your project's `.claude/settings.json`:
 }
 ```
 
-`erudition hook session-start` reads the note at `session_start_note` (defaults to `Memory/CURRENT.md`; see [Configuration](#configuration)) and injects its contents as session context. `erudition hook stop` calls `sync_memory()`. Both are best-effort: a missing note or an unconfigured `sync_memory` is a silent no-op, never an error that could block a session or a turn.
+`erudition hook session-start` reads the note at `session_start_note` (defaults to `Memory/CURRENT.md`; see [Configuration](#configuration)) and injects its contents as session context. `erudition hook stop` mirrors the vault's memory folder into the `memory` folder next to the session transcript, which is where Claude Code reads memory from. Hooks find the vault from the project folder, so a vault opened as a Claude Code project needs no environment variables. Both are best-effort: problems go to stderr, never an error that could block a session or a turn.
+
+Two more hooks guard the rest of your work: `erudition hook git-guard` (a `PreToolUse` hook on `Bash`) blocks destructive git commands, and `erudition hook ticket-gate` (on `Edit|Write|NotebookEdit`) holds code edits in a project until its version plan is signed off. Both read their settings from the vault's machine manifest, described next.
+
+## Setting up a machine from a vault
+
+A vault can carry a machine manifest, `System/machines.toml`, that describes the Claude Code setup it expects. `erudition bootstrap` reads it and sets up the current machine:
+
+```bash
+cd path/to/vault
+erudition bootstrap --dry-run   # show the plan, change nothing
+erudition bootstrap
+```
+
+It checks the commands listed under `[checks.commands]`, adds a `[hosts.<this machine>]` section if there isn't one (asking for each value the other hosts define), points `~/.config/erudition/erudition.toml` at the vault, registers the `eru` MCP server, and, when `[bootstrap]` asks for them, writes `~/.claude/CLAUDE.md` as an import of the vault's copy, links the vault's skill folders into `~/.claude/skills/`, and merges a settings fragment into `~/.claude/settings.json` (placeholders: `{vault_path}`, `{home}`, and any key of the host's section). Every file it replaces is backed up first, and running it again on a set-up machine changes nothing. `--yes` never prompts; `--home <dir>` sets up a different home folder.
+
+```toml
+erudition_version = "0.3.0"
+
+[hosts.my-laptop]
+projects_root = "/Users/me/Code"
+
+[bootstrap]
+mcp = true
+claude_md_import = "System/Claude/CLAUDE.md"
+skills_dir = "System/Claude/skills"
+settings_fragment = "System/Claude/settings.fragment.json"
+
+[checks.commands]
+git = "https://git-scm.com/downloads"
+uv = "https://docs.astral.sh/uv/"
+```
 
 ## Configuration
 

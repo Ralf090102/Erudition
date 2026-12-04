@@ -1,0 +1,489 @@
+"""`erudition bootstrap`: turn a fresh clone of a vault into a working Claude
+Code setup on this machine, driven by the vault's manifest
+(`System/machines.toml`, see erudition/manifest.py).
+
+Each step prints one line: `✅` changed something, `↷` nothing to change,
+`❌ <reason> → <fix>` failed (the run goes on and exits 1). Under --dry-run a
+step prints `• … would …` instead of acting. Every file replaced is backed up
+first, and a second run on a set-up machine changes nothing.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime
+import json
+import os
+import re
+import shutil
+import subprocess
+from pathlib import Path
+from typing import Callable
+
+from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, load_manifest
+
+
+class Run:
+    """One bootstrap run: options, output, and what changed."""
+
+    def __init__(self, home: Path, dry_run: bool, yes: bool, ask: Callable[[str], str]):
+        self.home = home
+        self.home_overridden = False
+        self.dry_run = dry_run
+        self.yes = yes
+        self.ask = ask
+        self.failed = False
+        self.changed: list[str] = []
+        self.backups: list[Path] = []
+        self.stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+
+    def done(self, step: str, detail: str) -> None:
+        print(f"✅ {step}: {detail}")
+        self.changed.append(step)
+
+    def same(self, step: str, detail: str) -> None:
+        print(f"↷ {step}: {detail}")
+
+    def fail(self, step: str, reason: str, fix: str) -> None:
+        print(f"❌ {step}: {reason} → {fix}")
+        self.failed = True
+
+    def plan(self, step: str, detail: str) -> None:
+        print(f"• {step}: would {detail}")
+
+    def backup(self, path: Path) -> None:
+        """Copy an existing file aside as <name>.bak-<stamp> before it's replaced."""
+        target = path.with_name(f"{path.name}.bak-{self.stamp}")
+        shutil.copy2(path, target)
+        self.backups.append(target)
+
+    def claude(self, executable: str, *args: str):
+        """Run the claude CLI; with --home it writes its config there."""
+        env = dict(os.environ)
+        if self.home_overridden:
+            env["HOME"] = env["USERPROFILE"] = str(self.home)
+        return subprocess.run(
+            [executable, *args], capture_output=True, text=True, env=env, timeout=60
+        )
+
+    def write(self, path: Path, text: str) -> None:
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if path.exists():
+            self.backup(path)
+        path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def _read(path: Path) -> str | None:
+    try:
+        return path.read_text(encoding="utf-8")
+    except OSError:
+        return None
+
+
+# ---------------------------------------------------------------------------
+# Steps
+# ---------------------------------------------------------------------------
+
+
+def step_prerequisites(run: Run, manifest: Manifest) -> None:
+    missing = [(cmd, hint) for cmd, hint in manifest.check_commands.items() if not shutil.which(cmd)]
+    if not manifest.check_commands:
+        run.same("prerequisites", "none listed")
+    elif missing:
+        for cmd, hint in missing:
+            run.fail("prerequisites", f"{cmd} not found", f"install it: {hint}")
+    else:
+        run.same("prerequisites", "all found: " + ", ".join(manifest.check_commands))
+
+
+def step_host(run: Run, vault: Path, manifest: Manifest) -> Manifest:
+    """Make sure this machine has a [hosts.<key>] section: ask for each key the
+    other hosts define and append one. Returns the (re)loaded manifest.
+    """
+    key, section = manifest.current_host()
+    if section is not None:
+        run.same("host", f"{key} is in {DEFAULT_MANIFEST_PATH}")
+        return manifest
+    if not manifest.hosts:
+        run.same("host", f"{DEFAULT_MANIFEST_PATH} lists no hosts")
+        return manifest
+    fields = sorted({field for values in manifest.hosts.values() for field in values})
+    if run.yes:
+        run.fail("host", f"{key} is not in {DEFAULT_MANIFEST_PATH}",
+                 "run erudition bootstrap without --yes, or add the section by hand")
+        return manifest
+    if run.dry_run:
+        run.plan("host", f"ask for {', '.join(fields)} and add [hosts.{key}] to {DEFAULT_MANIFEST_PATH}")
+        return manifest
+
+    lines = [f"[hosts.{_toml_key(key)}]"]
+    for field in fields:
+        answer = run.ask(f"{field} for {key}: ").strip()
+        if answer:
+            lines.append(f"{field} = {_toml_string(answer)}")
+    path = vault / DEFAULT_MANIFEST_PATH
+    text = path.read_text(encoding="utf-8")
+    if text and not text.endswith("\n"):
+        text += "\n"
+    path.write_text(text + "\n" + "\n".join(lines) + "\n", encoding="utf-8", newline="\n")
+    run.done("host", f"added [hosts.{key}] to {DEFAULT_MANIFEST_PATH}")
+    return load_manifest(vault)
+
+
+def _toml_key(key: str) -> str:
+    return key if re.fullmatch(r"[A-Za-z0-9_-]+", key) else _toml_string(key)
+
+
+def step_user_config(run: Run, vault: Path) -> None:
+    """<home>/.config/erudition/erudition.toml gets `vault_path`; any other
+    keys already in it are kept.
+    """
+    path = run.home / ".config" / "erudition" / "erudition.toml"
+    line = f"vault_path = {_toml_string(vault.as_posix())}"
+    current = _read(path)
+    if current is None:
+        new = line + "\n"
+    elif re.search(r"^vault_path\s*=.*$", current, re.MULTILINE):
+        new = re.sub(r"^vault_path\s*=.*$", lambda _: line, current, count=1, flags=re.MULTILINE)
+    else:
+        new = line + "\n" + current
+    if new == current:
+        run.same("user config", f"{path} already points at the vault")
+    elif run.dry_run:
+        run.plan("user config", f"write vault_path to {path}")
+    else:
+        run.write(path, new)
+        run.done("user config", f"{path} points at {vault}")
+
+
+MCP_NAME = "eru"
+MCP_COMMAND = ["erudition"]
+
+
+def step_mcp(run: Run, manifest: Manifest) -> None:
+    """Register Erudition as the user-scope MCP server `eru`, with no env
+    block: the server finds the vault through the user config.
+    """
+    if not manifest.bootstrap.mcp:
+        run.same("mcp", "not enabled in the manifest")
+        return
+    entry = _mcp_entry(run.home)
+    command = [entry.get("command"), *(entry.get("args") or [])] if entry is not None else None
+    if command == MCP_COMMAND and not entry.get("env"):
+        run.same("mcp", f"{MCP_NAME} already runs {' '.join(MCP_COMMAND)}")
+        return
+    claude = shutil.which("claude")
+    if claude is None:
+        run.fail("mcp", "claude not found", "install Claude Code, then run erudition bootstrap again")
+        return
+    action = "replace the old eru entry" if entry is not None else "add eru"
+    if run.dry_run:
+        run.plan("mcp", f"{action}: claude mcp add -s user {MCP_NAME} -- {' '.join(MCP_COMMAND)}")
+        return
+    if entry is not None:
+        removed = run.claude(claude, "mcp", "remove", "-s", "user", MCP_NAME)
+        if removed.returncode != 0:
+            run.fail("mcp", f"claude mcp remove failed: {_first_line(removed)}", "remove eru by hand")
+            return
+    added = run.claude(claude, "mcp", "add", "-s", "user", MCP_NAME, "--", *MCP_COMMAND)
+    if added.returncode != 0:
+        run.fail("mcp", f"claude mcp add failed: {_first_line(added)}", "add it by hand")
+        return
+    run.done("mcp", "added eru" if entry is None else "replaced the old eru entry")
+
+
+def step_claude_md(run: Run, vault: Path, manifest: Manifest) -> None:
+    """<home>/.claude/CLAUDE.md becomes an import of the vault's global
+    CLAUDE.md (plus @RTK.md when RTK has installed one next to it).
+    """
+    rel = manifest.bootstrap.claude_md_import
+    if not rel:
+        run.same("CLAUDE.md", "not enabled in the manifest")
+        return
+    if not (vault / rel).is_file():
+        run.fail("CLAUDE.md", f"{rel} is not in the vault", "add it or fix [bootstrap] claude_md_import")
+        return
+    claude_dir = run.home / ".claude"
+    target = f"@{vault.as_posix()}/{rel}\n"
+    if (claude_dir / "RTK.md").is_file():
+        target += "@RTK.md\n"
+    path = claude_dir / "CLAUDE.md"
+    if _read(path) == target:
+        run.same("CLAUDE.md", "already imports the vault's CLAUDE.md")
+    elif run.dry_run:
+        run.plan("CLAUDE.md", f"{'back up and ' if path.exists() else ''}write {path} as an import of {rel}")
+    else:
+        run.write(path, target)
+        run.done("CLAUDE.md", f"imports {rel}")
+
+
+def step_skills(run: Run, vault: Path, manifest: Manifest) -> None:
+    """Link <home>/.claude/skills/<name> to each skill folder in the vault, so
+    skills keep their bare names (no plugin prefix). A real folder already
+    there is moved to skills/.bak/<name>-<stamp> first; skills that aren't in
+    the vault are never touched.
+    """
+    rel = manifest.bootstrap.skills_dir
+    if not rel:
+        run.same("skills", "not enabled in the manifest")
+        return
+    source = vault / rel
+    if not source.is_dir():
+        run.fail("skills", f"{rel} is not in the vault", "add it or fix [bootstrap] skills_dir")
+        return
+    skills_home = run.home / ".claude" / "skills"
+    linked, kept, moved = [], [], []
+    for folder in sorted(p for p in source.iterdir() if p.is_dir()):
+        link = skills_home / folder.name
+        if _points_at(link, folder):
+            kept.append(folder.name)
+            continue
+        if run.dry_run:
+            linked.append(folder.name)
+            continue
+        try:
+            skills_home.mkdir(parents=True, exist_ok=True)
+            if _is_link(link):
+                _remove_link(link)
+            elif link.exists():
+                aside = skills_home / ".bak" / f"{folder.name}-{run.stamp}"
+                aside.parent.mkdir(exist_ok=True)
+                shutil.move(str(link), str(aside))
+                moved.append(aside)
+            _make_link(link, folder)
+        except OSError as exc:
+            run.fail("skills", f"can't link {folder.name}: {exc}", f"link {link} → {folder} by hand")
+            return
+        linked.append(folder.name)
+    run.backups.extend(moved)
+    if not linked:
+        run.same("skills", f"{len(kept)} already linked")
+    elif run.dry_run:
+        run.plan("skills", "link " + ", ".join(linked))
+    else:
+        run.done("skills", "linked " + ", ".join(linked))
+
+
+_PLACEHOLDER = re.compile(r"\{([a-z][a-z0-9_]*)\}")
+
+
+def step_settings(run: Run, vault: Path, manifest: Manifest, host: dict[str, str]) -> None:
+    """Deep-merge the vault's settings fragment into <home>/.claude/settings.json.
+
+    Placeholders are `{vault_path}`, `{home}`, and any key of this host's
+    manifest section (e.g. `{projects_root}`), all with forward slashes.
+    """
+    rel = manifest.bootstrap.settings_fragment
+    if not rel:
+        run.same("settings", "not enabled in the manifest")
+        return
+    try:
+        fragment = json.loads((vault / rel).read_text(encoding="utf-8"))
+    except OSError:
+        run.fail("settings", f"{rel} is not in the vault", "add it or fix [bootstrap] settings_fragment")
+        return
+    except ValueError as exc:
+        run.fail("settings", f"{rel} isn't valid JSON ({exc})", f"fix {rel}")
+        return
+
+    values = {key: str(value).replace("\\", "/") for key, value in host.items()}
+    values.update(vault_path=vault.as_posix(), home=run.home.as_posix())
+    undefined = sorted(_placeholders(fragment) - values.keys())
+    if undefined:
+        names = ", ".join("{" + name + "}" for name in undefined)
+        run.fail("settings", f"{names} not defined for host {host_key()}",
+                 f"add it to [hosts.{host_key()}] in {DEFAULT_MANIFEST_PATH}")
+        return
+    fragment = _fill(fragment, values)
+
+    path = run.home / ".claude" / "settings.json"
+    current_text = _read(path)
+    try:
+        current = json.loads(current_text) if current_text else {}
+    except ValueError as exc:
+        run.fail("settings", f"{path} isn't valid JSON ({exc})", "fix it by hand, then run again")
+        return
+    merged = _merge(current, fragment)
+    if merged == current:
+        run.same("settings", "already include the vault's fragment")
+    elif run.dry_run:
+        run.plan("settings", f"{'back up and ' if path.exists() else ''}merge {rel} into {path}")
+    else:
+        run.write(path, json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
+        run.done("settings", f"merged {rel}")
+
+
+def _placeholders(value) -> set[str]:
+    if isinstance(value, str):
+        return set(_PLACEHOLDER.findall(value))
+    if isinstance(value, dict):
+        items = list(value.keys()) + list(value.values())
+    elif isinstance(value, list):
+        items = value
+    else:
+        return set()
+    return set().union(*(_placeholders(item) for item in items)) if items else set()
+
+
+def _fill(value, values: dict[str, str]):
+    if isinstance(value, str):
+        return _PLACEHOLDER.sub(lambda m: values[m.group(1)], value)
+    if isinstance(value, dict):
+        return {_fill(k, values): _fill(v, values) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_fill(item, values) for item in value]
+    return value
+
+
+def _merge(base, extra):
+    """Objects merge recursively, the fragment's scalars win, lists union."""
+    if isinstance(base, dict) and isinstance(extra, dict):
+        out = dict(base)
+        for key, value in extra.items():
+            out[key] = _merge(base[key], value) if key in base else value
+        return out
+    if isinstance(base, list) and isinstance(extra, list):
+        return _merge_list(base, extra)
+    return extra
+
+
+def _merge_list(base: list, extra: list) -> list:
+    """Union, in order. Hook groups ({matcher, hooks: [...]}) with the same
+    matcher merge their hook lists; a hook whose `command` is already there
+    isn't added again.
+    """
+    out = list(base)
+    for item in extra:
+        if item in out:
+            continue
+        if isinstance(item, dict) and isinstance(item.get("hooks"), list):
+            index = next(
+                (i for i, o in enumerate(out)
+                 if isinstance(o, dict) and isinstance(o.get("hooks"), list)
+                 and o.get("matcher") == item.get("matcher")),
+                None,
+            )
+            if index is not None:
+                out[index] = dict(out[index], hooks=_merge_list(out[index]["hooks"], item["hooks"]))
+                continue
+        if isinstance(item, dict) and "command" in item and any(
+            isinstance(o, dict) and o.get("command") == item["command"] for o in out
+        ):
+            continue
+        out.append(item)
+    return out
+
+
+def _is_link(path: Path) -> bool:
+    """A symlink or (on Windows) a directory junction."""
+    return os.path.lexists(path) and os.path.realpath(path) != os.path.abspath(path)
+
+
+def _points_at(link: Path, target: Path) -> bool:
+    return _is_link(link) and os.path.realpath(link) == os.path.realpath(target)
+
+
+def _make_link(link: Path, target: Path) -> None:
+    """A directory junction on Windows (no admin or developer mode needed),
+    a symlink elsewhere.
+    """
+    if os.name == "nt":
+        result = subprocess.run(
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, text=True
+        )
+        if result.returncode != 0:
+            raise OSError(_first_line(result))
+    else:
+        os.symlink(target, link, target_is_directory=True)
+
+
+def _remove_link(link: Path) -> None:
+    """Remove the link itself, never what it points at."""
+    try:
+        os.unlink(link)
+    except (IsADirectoryError, PermissionError):
+        os.rmdir(link)  # a Windows junction
+
+
+def _mcp_entry(home: Path) -> dict | None:
+    """The user-scope `eru` entry from <home>/.claude.json, where Claude Code keeps it."""
+    try:
+        data = json.loads((home / ".claude.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    entry = (data.get("mcpServers") or {}).get(MCP_NAME) if isinstance(data, dict) else None
+    return entry if isinstance(entry, dict) else None
+
+
+def _first_line(result) -> str:
+    return ((result.stderr or result.stdout or "").strip().splitlines() or ["unknown error"])[0]
+
+
+def _toml_string(value: str) -> str:
+    if "'" not in value and "\n" not in value:
+        return f"'{value}'"
+    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+
+
+# ---------------------------------------------------------------------------
+# Entry point
+# ---------------------------------------------------------------------------
+
+
+def _find_vault(args, run: Run) -> Path | None:
+    if args.vault:
+        return Path(args.vault).resolve()
+    if (Path.cwd() / DEFAULT_MANIFEST_PATH).is_file():
+        return Path.cwd().resolve()
+    if run.yes:
+        return None
+    answer = run.ask("Vault path: ").strip()
+    return Path(answer).expanduser().resolve() if answer else None
+
+
+def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
+    parser = argparse.ArgumentParser(prog="erudition bootstrap")
+    parser.add_argument("--vault", help="the vault to set up (default: the current folder)")
+    parser.add_argument("--dry-run", action="store_true", help="print the plan, change nothing")
+    parser.add_argument("--yes", action="store_true", help="never prompt")
+    parser.add_argument("--home", help="use this folder instead of the home folder")
+    args = parser.parse_args(argv)
+
+    home = Path(args.home).resolve() if args.home else Path.home()
+    r = Run(home, args.dry_run, args.yes, ask)
+    r.home_overridden = bool(args.home)
+
+    vault = _find_vault(args, r)
+    if vault is None or not vault.is_dir():
+        r.fail("vault", "no vault found", "pass --vault <path> or run from the vault folder")
+        return 1
+    try:
+        manifest = load_manifest(vault)
+    except ManifestError as exc:
+        r.fail("vault", str(exc), f"fix {DEFAULT_MANIFEST_PATH}")
+        return 1
+    r.same("vault", str(vault))
+
+    step_prerequisites(r, manifest)
+    manifest = step_host(r, vault, manifest)
+    step_user_config(r, vault)
+    step_mcp(r, manifest)
+    step_claude_md(r, vault, manifest)
+    step_skills(r, vault, manifest)
+    step_settings(r, vault, manifest, manifest.current_host()[1] or {})
+
+    _summary(r)
+    return 1 if r.failed else 0
+
+
+def _summary(run: Run) -> None:
+    print()
+    if run.dry_run:
+        print("Dry run: nothing was changed.")
+    elif run.changed:
+        print("Changed: " + ", ".join(run.changed) + ".")
+    else:
+        print("Nothing to change: this machine is already set up.")
+    for path in run.backups:
+        print(f"Backup: {path}")
+    print("Next: run `erudition doctor`.")

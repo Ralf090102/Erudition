@@ -285,3 +285,23 @@ def test_failed_fetch_warns_and_the_session_still_starts(machines, capsys):
     assert exit_code == 0
     assert _context(payload).startswith("Checkpoint.\n")
     assert "git fetch failed" in _context(payload)
+
+
+def test_the_real_command_can_print_a_warning_to_a_pipe(machines):
+    """Hooks run with piped stderr in the platform's default encoding
+    (cp1252 on Windows); the ⚠️ warning must come through, not crash.
+    """
+    import os
+    import sys
+
+    a, _, _ = machines
+    _write(a, "Notes/broken.md", CONFLICTED)
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
+
+    result = subprocess.run(
+        [sys.executable, "-m", "erudition", "hook", "stop"],
+        input="{}", capture_output=True, text=True, encoding="utf-8", env=env,
+    )
+
+    assert result.returncode == 0
+    assert "⚠️ Conflict markers in Notes/broken.md" in result.stderr

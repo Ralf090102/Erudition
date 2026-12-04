@@ -21,6 +21,17 @@ Steps, in order:
 
 Re-running on a set-up machine changes nothing and prints only `↷` lines.
 
+## Clarifications while building (2026-12-04)
+- Steps that only check (vault, prerequisites, a known host) print `↷` when fine, so a second run is all `↷`; `--dry-run` prints `• <step>: would …`.
+- "Already set" for MCP is read from `<home>/.claude.json` (`mcpServers.eru`, where Claude Code keeps user-scope servers): command `erudition`, no args, no env.
+- `CLAUDE.md` import target missing from the vault is a ❌ and nothing is written.
+- The user config keeps any other keys already in it; only `vault_path` is set.
+- Placeholders are `{vault_path}`, `{home}`, and any key of this host's section, filled inside parsed JSON strings (never raw text) with forward slashes. Only lowercase `{name}` counts, so `${HOME}` in a hook command is left alone.
+- Hook groups with the same `matcher` merge their hook lists (dedupe by `command`).
+- A link pointing somewhere else is repointed (the old target is untouched); links are detected by `realpath`, which sees junctions too.
+- Dispatch lives in `erudition/cli.py` (ticket 02's entry point), not `server.main`.
+- Found by the live dry run: piped output on Windows is cp1252 and crashed on ✅/⚠️. `erudition hook …` and `erudition bootstrap` now write UTF-8. This also fixes ticket 03's stderr warnings, which would have crashed the Stop hook. README's hook section updated for tickets 02 to 04.
+
 ## Non-goals
 No installing system packages, third-party skills, or Obsidian (backlog). No uninstall command. No editing of Obsidian config.
 
