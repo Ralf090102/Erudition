@@ -1,6 +1,6 @@
 ---
 version: v1
-status: building
+status: done
 ---
 
 # v1: portability
