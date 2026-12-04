@@ -37,6 +37,7 @@ def test_missing_manifest_gives_defaults_with_nothing_enabled(tmp_path):
     assert manifest.hosts == {}
     assert manifest.git_sync_enabled is False
     assert manifest.bootstrap.mcp is False
+    assert manifest.bootstrap.mcp_name == "erudition"
     assert manifest.bootstrap.claude_md_import is None
     assert manifest.ticket_gate_exempt == []
     assert manifest.check_commands == {}
@@ -55,6 +56,7 @@ files_dir = "/Users/me/OneDrive/Files"
 
 [bootstrap]
 mcp = true
+mcp_name = "notes"
 claude_md_import = "System/Setup/CLAUDE.md"
 skills_dir = "System/Setup/skills"
 settings_fragment = "System/Setup/settings.fragment.json"
@@ -95,6 +97,7 @@ def test_full_manifest_parses_into_typed_fields(tmp_path):
         "laptop": {"files_dir": "/Users/me/OneDrive/Files"},
     }
     assert manifest.bootstrap.mcp is True
+    assert manifest.bootstrap.mcp_name == "notes"
     assert manifest.bootstrap.claude_md_import == "System/Setup/CLAUDE.md"
     assert manifest.bootstrap.skills_dir == "System/Setup/skills"
     assert manifest.bootstrap.settings_fragment == "System/Setup/settings.fragment.json"

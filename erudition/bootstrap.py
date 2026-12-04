@@ -156,40 +156,41 @@ def step_user_config(run: Run, vault: Path) -> None:
         run.done("user config", f"{path} points at {vault}")
 
 
-MCP_NAME = "eru"
 MCP_COMMAND = ["erudition"]
 
 
 def step_mcp(run: Run, manifest: Manifest) -> None:
-    """Register Erudition as the user-scope MCP server `eru`, with no env
-    block: the server finds the vault through the user config.
+    """Register Erudition as a user-scope MCP server named `[bootstrap]
+    mcp_name` (default `erudition`), with no env block: the server finds the
+    vault through the user config.
     """
     if not manifest.bootstrap.mcp:
         run.same("mcp", "not enabled in the manifest")
         return
-    entry = _mcp_entry(run.home)
+    name = manifest.bootstrap.mcp_name
+    entry = _mcp_entry(run.home, name)
     command = [entry.get("command"), *(entry.get("args") or [])] if entry is not None else None
     if command == MCP_COMMAND and not entry.get("env"):
-        run.same("mcp", f"{MCP_NAME} already runs {' '.join(MCP_COMMAND)}")
+        run.same("mcp", f"{name} already runs {' '.join(MCP_COMMAND)}")
         return
     claude = shutil.which("claude")
     if claude is None:
         run.fail("mcp", "claude not found", "install Claude Code, then run erudition bootstrap again")
         return
-    action = "replace the old eru entry" if entry is not None else "add eru"
+    action = f"replace the old {name} entry" if entry is not None else f"add {name}"
     if run.dry_run:
-        run.plan("mcp", f"{action}: claude mcp add -s user {MCP_NAME} -- {' '.join(MCP_COMMAND)}")
+        run.plan("mcp", f"{action}: claude mcp add -s user {name} -- {' '.join(MCP_COMMAND)}")
         return
     if entry is not None:
-        removed = run.claude(claude, "mcp", "remove", "-s", "user", MCP_NAME)
+        removed = run.claude(claude, "mcp", "remove", "-s", "user", name)
         if removed.returncode != 0:
-            run.fail("mcp", f"claude mcp remove failed: {_first_line(removed)}", "remove eru by hand")
+            run.fail("mcp", f"claude mcp remove failed: {_first_line(removed)}", f"remove {name} by hand")
             return
-    added = run.claude(claude, "mcp", "add", "-s", "user", MCP_NAME, "--", *MCP_COMMAND)
+    added = run.claude(claude, "mcp", "add", "-s", "user", name, "--", *MCP_COMMAND)
     if added.returncode != 0:
         run.fail("mcp", f"claude mcp add failed: {_first_line(added)}", "add it by hand")
         return
-    run.done("mcp", "added eru" if entry is None else "replaced the old eru entry")
+    run.done("mcp", f"added {name}" if entry is None else f"replaced the old {name} entry")
 
 
 def step_claude_md(run: Run, vault: Path, manifest: Manifest) -> None:
@@ -431,13 +432,13 @@ def _remove_link(link: Path) -> None:
         os.rmdir(link)  # a Windows junction
 
 
-def _mcp_entry(home: Path) -> dict | None:
-    """The user-scope `eru` entry from <home>/.claude.json, where Claude Code keeps it."""
+def _mcp_entry(home: Path, name: str) -> dict | None:
+    """The user-scope entry `name` from <home>/.claude.json, where Claude Code keeps it."""
     try:
         data = json.loads((home / ".claude.json").read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
-    entry = (data.get("mcpServers") or {}).get(MCP_NAME) if isinstance(data, dict) else None
+    entry = (data.get("mcpServers") or {}).get(name) if isinstance(data, dict) else None
     return entry if isinstance(entry, dict) else None
 
 

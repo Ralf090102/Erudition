@@ -41,7 +41,7 @@ Either way, this installs the `erudition` command (the PyPI distribution is name
 Erudition needs to know which folder is your vault:
 
 ```bash
-export ERUDITION_VAULT_PATH="/path/to/my-notes"
+export ERUDITION_VAULT_PATH="/path/to/my-vault"
 ```
 
 That's a complete, valid setup on its own. If you want the auto-commit toggle or a custom taxonomy, write an `erudition.toml` instead (or alongside). Copy [`erudition.example.toml`](./erudition.example.toml) and see the [Configuration](#configuration) table below for every option.
@@ -56,7 +56,7 @@ For Claude Code, add it to your MCP server config:
     "erudition": {
       "command": "erudition",
       "env": {
-        "ERUDITION_VAULT_PATH": "/path/to/my-notes"
+        "ERUDITION_VAULT_PATH": "/path/to/my-vault"
       }
     }
   }
@@ -120,74 +120,91 @@ If you run more than one agent session against the same vault at the same time, 
 
 Separately from durability, `write_note`, `append_to_note`, and `save_memory` all accept `dry_run=True`: nothing gets written, and you get back a preview instead, either the full content for a brand-new note, or a unified diff against what's already there for an overwrite. Useful for checking what a change would actually do before committing to it, especially with `overwrite=True`.
 
-## Optional: Claude Code hook integration
+## Hooks
 
-This is Claude-Code-specific and entirely optional — it's a companion to the core MCP server above, not a change to it, and it doesn't do anything with other MCP clients. If you don't use Claude Code, skip this section.
+Claude-Code-specific and optional: a companion to the MCP server, not a change to it. If you don't use Claude Code, skip this section.
 
-Two problems this solves: remembering to read a "where we left off" note at the start of every session, and remembering to call `sync_memory()` after making changes. Claude Code has its own hook system (separate from MCP) for exactly this: `SessionStart` can inject context automatically when a session begins, and `Stop` runs after every turn.
-
-Add this to your project's `.claude/settings.json`:
+Two problems this solves: remembering to read a "where we left off" note at the start of every session, and remembering to call `sync_memory()` after making changes. Claude Code's own hook system (separate from MCP) covers both: `SessionStart` injects context when a session begins, and `Stop` runs after every turn. The hooks are subcommands of the `erudition` command, so the same settings work on every OS. Add this to `~/.claude/settings.json` (or let `erudition bootstrap` merge it in, see below):
 
 ```json
 {
   "hooks": {
     "SessionStart": [
-      {
-        "matcher": "*",
-        "hooks": [
-          {
-            "type": "command",
-            "command": "erudition hook session-start"
-          }
-        ]
-      }
+      { "matcher": "*", "hooks": [{ "type": "command", "command": "erudition hook session-start" }] }
     ],
     "Stop": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "erudition hook stop"
-          }
-        ]
-      }
+      { "hooks": [{ "type": "command", "command": "erudition hook stop" }] }
+    ],
+    "PreToolUse": [
+      { "matcher": "Bash", "hooks": [{ "type": "command", "command": "erudition hook git-guard" }] },
+      { "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "erudition hook ticket-gate" }] }
     ]
   }
 }
 ```
 
-`erudition hook session-start` reads the note at `session_start_note` (defaults to `Memory/CURRENT.md`; see [Configuration](#configuration)) and injects its contents as session context. `erudition hook stop` mirrors the vault's memory folder into the `memory` folder next to the session transcript, which is where Claude Code reads memory from. Hooks find the vault from the project folder, so a vault opened as a Claude Code project needs no environment variables. Both are best-effort: problems go to stderr, never an error that could block a session or a turn.
+- `session-start` injects the note at `session_start_note` (default `Memory/CURRENT.md`) as session context, and warns when the installed Erudition differs from the version the vault pins.
+- `stop` mirrors the vault's memory folder into the `memory` folder next to the session transcript, which is where Claude Code reads memory from.
+- `git-guard` blocks destructive git commands, such as pushes, hard resets, and forced branch deletes.
+- `ticket-gate` holds code edits in a project until its version plan (`specs/vN/plan.md`) says `status: building`.
 
-Two more hooks guard the rest of your work: `erudition hook git-guard` (a `PreToolUse` hook on `Bash`) blocks destructive git commands, and `erudition hook ticket-gate` (on `Edit|Write|NotebookEdit`) holds code edits in a project until its version plan is signed off. Both read their settings from the vault's machine manifest, described next.
+Hooks find the vault from the project folder, so a vault opened as a Claude Code project needs no environment variables. When the manifest turns on `[git_sync]`, `session-start` also pulls the vault and `stop` commits and pushes it (both skip while conflict markers exist). Hooks never block a session: a problem goes to stderr and the session carries on.
 
-## Setting up a machine from a vault
+## Machine manifest
 
-A vault can carry a machine manifest, `System/machines.toml`, that describes the Claude Code setup it expects. `erudition bootstrap` reads it and sets up the current machine:
-
-```bash
-cd path/to/vault
-erudition bootstrap --dry-run   # show the plan, change nothing
-erudition bootstrap
-```
-
-It checks the commands listed under `[checks.commands]`, adds a `[hosts.<this machine>]` section if there isn't one (asking for each value the other hosts define), points `~/.config/erudition/erudition.toml` at the vault, registers the `eru` MCP server, and, when `[bootstrap]` asks for them, writes `~/.claude/CLAUDE.md` as an import of the vault's copy, links the vault's skill folders into `~/.claude/skills/`, and merges a settings fragment into `~/.claude/settings.json` (placeholders: `{vault_path}`, `{home}`, and any key of the host's section). Every file it replaces is backed up first, and running it again on a set-up machine changes nothing. `--yes` never prompts; `--home <dir>` sets up a different home folder.
+A vault can carry `System/machines.toml`, which describes the Claude Code setup it expects on every machine that uses it. Every part is optional; a vault without one gets defaults and nothing enabled.
 
 ```toml
-erudition_version = "0.3.0"
+erudition_version = "0.3.0"        # the version hooks and doctor expect
 
-[hosts.my-laptop]
-projects_root = "/Users/me/Code"
+[hosts.my-laptop]                   # one section per machine: its short hostname, lowercased
+projects_root = "/Users/me/Code"    # any key here becomes a {placeholder} in the settings fragment
 
 [bootstrap]
-mcp = true
+mcp = true                          # register Erudition as a user-scope MCP server
+mcp_name = "erudition"              # the server's name (default "erudition")
 claude_md_import = "System/Claude/CLAUDE.md"
 skills_dir = "System/Claude/skills"
 settings_fragment = "System/Claude/settings.fragment.json"
 
-[checks.commands]
+[git_sync]
+enabled = false                     # pull at session start, commit and push at Stop
+
+[ticket_gate]
+exempt = ["notes"]                  # project folders the gate never blocks
+
+[checks]
+untracked = [".erudition/"]         # derived paths the vault should never track
+
+[checks.commands]                   # command = install hint
 git = "https://git-scm.com/downloads"
 uv = "https://docs.astral.sh/uv/"
+
+[checks.skills]                     # skills that come from elsewhere: name = install hint
+pdf = "claude plugin install pdf"
 ```
+
+The host key is the machine's hostname up to its first dot, lowercased; set `ERUDITION_HOST` to override it. A vault-relative path other than `System/machines.toml` goes in `manifest_path` in the config file.
+
+## Bootstrap and doctor
+
+`erudition bootstrap` turns a fresh clone of a vault into a working setup on the current machine:
+
+```bash
+cd path/to/my-vault
+erudition bootstrap --dry-run   # show the plan, change nothing
+erudition bootstrap
+erudition doctor
+```
+
+Bootstrap checks the commands under `[checks.commands]` and adds a `[hosts.<this machine>]` section if there isn't one, asking for each value the other hosts define. It points `~/.config/erudition/erudition.toml` at the vault and registers the MCP server. When `[bootstrap]` asks for them, it also:
+- writes `~/.claude/CLAUDE.md` as an import of the vault's copy
+- links each vault skill folder into `~/.claude/skills/` (a junction on Windows, a symlink elsewhere)
+- merges the settings fragment into `~/.claude/settings.json` (placeholders: `{vault_path}`, `{home}`, and any key of the host's section; objects merge, lists union).
+
+Every file it replaces is backed up first, and running it again on a set-up machine changes nothing. It never installs system packages; it prints where to get them. `--yes` never prompts; `--home <dir>` sets up a different home folder.
+
+`erudition doctor` checks the same things without changing anything and prints one line per check: `✅` fine, `⚠️` works but has drifted, `❌ <problem> → <fix>`. It exits 1 if anything is `❌`. Run it after bootstrap, after pulling manifest changes, or whenever a session behaves oddly.
 
 ## Configuration
 
@@ -199,9 +216,11 @@ uv = "https://docs.astral.sh/uv/"
 | Memory folder | `ERUDITION_MEMORY_FOLDER` | `memory_folder` | `Memory` |
 | Local memory mirror (for `sync_memory`) | `ERUDITION_LOCAL_MEMORY_DIR` | `local_memory_dir` | unset |
 | Session-start note (for the optional hook) | `ERUDITION_SESSION_START_NOTE` | `session_start_note` | `Memory/CURRENT.md` |
-| Config file location | `ERUDITION_CONFIG` | — | `./erudition.toml` if present |
+| Config file location | `ERUDITION_CONFIG` | — | `./erudition.toml` if present, else `~/.config/erudition/erudition.toml` |
+| Machine manifest | — | `manifest_path` | `System/machines.toml` |
+| Host key | `ERUDITION_HOST` | — | short hostname, lowercased |
 
-An env var always wins over the config file for the setting it covers. Full example with every option: [`erudition.example.toml`](./erudition.example.toml).
+An env var always wins over the config file for the setting it covers. Hooks also take the vault from the Claude Code project folder, after `ERUDITION_VAULT_PATH` and before the config file. Full example with every option: [`erudition.example.toml`](./erudition.example.toml).
 
 ## Development
 
@@ -212,7 +231,7 @@ pytest
 
 ## Status
 
-Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
+Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
 
 ## License
 

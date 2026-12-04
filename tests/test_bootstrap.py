@@ -125,12 +125,12 @@ def test_fresh_home_writes_the_user_config(setup, capsys):
 def test_fresh_home_registers_the_mcp_server(setup, capsys):
     _run(setup, capsys)
 
-    assert _claude_calls(setup) == [["mcp", "add", "-s", "user", "eru", "--", "erudition"]]
+    assert _claude_calls(setup) == [["mcp", "add", "-s", "user", "erudition", "--", "erudition"]]
 
 
 def test_an_old_eru_entry_is_replaced(setup, capsys):
     (setup["home"] / ".claude.json").write_text(
-        json.dumps({"mcpServers": {"eru": {"type": "stdio", "command": "python",
+        json.dumps({"mcpServers": {"erudition": {"type": "stdio", "command": "python",
                                            "args": ["-m", "erudition.server"],
                                            "env": {"ERUDITION_VAULT_PATH": "x"}}}}),
         encoding="utf-8",
@@ -139,15 +139,15 @@ def test_an_old_eru_entry_is_replaced(setup, capsys):
     _, out = _run(setup, capsys)
 
     assert _claude_calls(setup) == [
-        ["mcp", "remove", "-s", "user", "eru"],
-        ["mcp", "add", "-s", "user", "eru", "--", "erudition"],
+        ["mcp", "remove", "-s", "user", "erudition"],
+        ["mcp", "add", "-s", "user", "erudition", "--", "erudition"],
     ]
     assert "✅ mcp" in out
 
 
 def test_a_matching_eru_entry_is_left_alone(setup, capsys):
     (setup["home"] / ".claude.json").write_text(
-        json.dumps({"mcpServers": {"eru": {"type": "stdio", "command": "erudition", "args": [], "env": {}}}}),
+        json.dumps({"mcpServers": {"erudition": {"type": "stdio", "command": "erudition", "args": [], "env": {}}}}),
         encoding="utf-8",
     )
 
@@ -155,6 +155,18 @@ def test_a_matching_eru_entry_is_left_alone(setup, capsys):
 
     assert _claude_calls(setup) == []
     assert "↷ mcp" in out
+
+
+def test_the_mcp_name_comes_from_the_manifest(setup, capsys):
+    manifest = setup["vault"] / "System" / "machines.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace("mcp = true\n", 'mcp = true\nmcp_name = "notes"\n'),
+        encoding="utf-8",
+    )
+
+    _run(setup, capsys)
+
+    assert _claude_calls(setup) == [["mcp", "add", "-s", "user", "notes", "--", "erudition"]]
 
 
 def test_missing_claude_cli_fails_the_mcp_step_and_the_run_goes_on(setup, capsys, monkeypatch):

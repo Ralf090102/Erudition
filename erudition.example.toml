@@ -15,7 +15,7 @@
 #   session_start_note  ERUDITION_SESSION_START_NOTE  >  session_start_note below  >  "Memory/CURRENT.md"
 #   manifest_path       manifest_path below  >  "System/machines.toml"
 
-vault_path = "/path/to/your/vault"
+vault_path = "/path/to/my-vault"
 
 # Off by default. When on, every write is followed by a best-effort, distinctly
 # tagged git commit (`erudition: write <path>`) — durability, not locking. See
@@ -32,7 +32,7 @@ memory_folder = "Memory"
 # local_memory_dir = "/path/to/local/memory/dir"
 
 # Only used by the optional `erudition hook session-start` CLI subcommand (see
-# README's "Optional: Claude Code hook integration" section). Vault-relative
+# README's "Hooks" section). Vault-relative
 # path to the note injected as session context. Defaults to "Memory/CURRENT.md"
 # if omitted; a missing note is a silent no-op, not an error.
 # session_start_note = "Memory/CURRENT.md"

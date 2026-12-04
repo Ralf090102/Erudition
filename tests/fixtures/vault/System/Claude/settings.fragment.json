@@ -1,0 +1,13 @@
+{
+  "permissions": {
+    "allow": ["Read({vault_path}/**)"]
+  },
+  "env": {
+    "PROJECTS_ROOT": "{projects_root}"
+  },
+  "hooks": {
+    "Stop": [
+      { "hooks": [{ "type": "command", "command": "erudition hook stop" }] }
+    ]
+  }
+}

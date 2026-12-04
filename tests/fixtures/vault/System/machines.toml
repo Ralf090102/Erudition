@@ -1,0 +1,17 @@
+# Machine manifest for the CI bootstrap smoke job (.github/workflows/tests.yml).
+# The job sets ERUDITION_HOST=ci, so [hosts.ci] is "this machine".
+
+[hosts.ci]
+projects_root = "/tmp/code"
+
+[bootstrap]
+mcp = true
+claude_md_import = "System/Claude/global-instructions.md"
+skills_dir = "System/Claude/skills"
+settings_fragment = "System/Claude/settings.fragment.json"
+
+[checks]
+untracked = [".erudition/"]
+
+[checks.commands]
+git = "https://git-scm.com/downloads"

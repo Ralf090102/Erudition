@@ -8,11 +8,12 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
       matrix:
-        python-version: ["3.11", "3.12", "3.13"]
+        os: [windows-latest, macos-latest, ubuntu-latest]
+        python-version: ["3.11", "3.13"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -20,3 +21,47 @@ jobs:
           python-version: ${{ matrix.python-version }}
       - run: pip install -e ".[dev]"
       - run: pytest
+
+  bootstrap-smoke:
+    # A real install, then bootstrap and doctor against tests/fixtures/vault
+    # with a throwaway home folder and a fake `claude` CLI.
+    runs-on: ubuntu-latest
+    env:
+      ERUDITION_HOST: ci
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install .
+      - name: Fake claude CLI
+        run: |
+          mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/home"
+          cat > "$RUNNER_TEMP/bin/claude" <<'PY'
+          #!/usr/bin/env python3
+          """Just enough of `claude mcp add/remove/get` for bootstrap and doctor."""
+          import json, os, sys
+          args = sys.argv[1:]
+          path = os.path.join(os.environ["HOME"], ".claude.json")
+          data = json.load(open(path)) if os.path.exists(path) else {}
+          servers = data.setdefault("mcpServers", {})
+          if args[:2] == ["mcp", "get"]:
+              entry = servers.get(args[2])
+              if entry is None:
+                  sys.exit(f"No MCP server found with name: {args[2]}")
+              print(f"{args[2]}:\n  Scope: User config (available in all your projects)")
+              print(f"  Type: stdio\n  Command: {entry['command']}\n  Args: {' '.join(entry['args'])}")
+              sys.exit(0)
+          if args[:4] == ["mcp", "add", "-s", "user"]:
+              servers[args[4]] = {"type": "stdio", "command": args[6], "args": args[7:], "env": {}}
+          elif args[:4] == ["mcp", "remove", "-s", "user"]:
+              servers.pop(args[4], None)
+          json.dump(data, open(path, "w"))
+          PY
+          chmod +x "$RUNNER_TEMP/bin/claude"
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - run: erudition bootstrap --yes --home "$RUNNER_TEMP/home" --vault tests/fixtures/vault
+      - name: Doctor finds the vault through the user config bootstrap wrote
+        run: erudition doctor --home "$RUNNER_TEMP/home"
+      - name: A second bootstrap changes nothing
+        run: erudition bootstrap --yes --home "$RUNNER_TEMP/home" --vault tests/fixtures/vault | tee out.txt && grep -q "Nothing to change" out.txt

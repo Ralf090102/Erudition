@@ -46,4 +46,4 @@ Ships as Erudition **0.3.0**. Source of the scope: Eru `00-Inbox/Eru-v2/Roadmap.
 
 ## Amendments
 
-(none)
+- 2026-12-05 (ticket 07): the MCP server's name is no longer hardcoded as `eru`. New `[bootstrap] mcp_name` (default `erudition`) is used by bootstrap and doctor, so the public package carries no vault name. Eru's manifest sets `mcp_name = "eru"` at the cutover (08), keeping the `mcp__eru__*` tool names its skills and CLAUDE.md use.

@@ -95,6 +95,7 @@ def check_mcp(r: Report, manifest: Manifest) -> None:
     if not manifest.bootstrap.mcp:
         r.ok("mcp", "not set up by this manifest")
         return
+    name = manifest.bootstrap.mcp_name
     claude = shutil.which("claude")
     if claude is None:
         r.fail("mcp", "claude not found", "install Claude Code")
@@ -104,24 +105,24 @@ def check_mcp(r: Report, manifest: Manifest) -> None:
         env["HOME"] = env["USERPROFILE"] = str(r.home)
     try:
         result = subprocess.run(
-            [claude, "mcp", "get", bootstrap.MCP_NAME],
+            [claude, "mcp", "get", name],
             capture_output=True, text=True, encoding="utf-8", errors="replace",
             env=env, cwd=r.home, timeout=60,
         )
     except (OSError, subprocess.TimeoutExpired) as exc:
-        r.fail("mcp", f"claude mcp get failed: {exc}", "run claude mcp get eru by hand")
+        r.fail("mcp", f"claude mcp get failed: {exc}", f"run claude mcp get {name} by hand")
         return
     if result.returncode != 0:
-        r.fail("mcp", f"no {bootstrap.MCP_NAME} server ({bootstrap._first_line(result)})", BOOTSTRAP)
+        r.fail("mcp", f"no {name} server ({bootstrap._first_line(result)})", BOOTSTRAP)
         return
     fields = _fields(result.stdout)
     scope, command = fields.get("scope", ""), fields.get("command", "")
     if not scope.lower().startswith("user"):
-        r.fail("mcp", f"{bootstrap.MCP_NAME} comes from {scope or 'an unknown scope'}, not user scope", BOOTSTRAP)
+        r.fail("mcp", f"{name} comes from {scope or 'an unknown scope'}, not user scope", BOOTSTRAP)
     elif not command or not shutil.which(command):
         r.fail("mcp", f"its command {command or '(none)'} is not on PATH", BOOTSTRAP)
     else:
-        r.ok("mcp", f"{bootstrap.MCP_NAME} runs {command} (user scope)")
+        r.ok("mcp", f"{name} runs {command} (user scope)")
 
 
 def check_claude_md(r: Report, vault: Path, manifest: Manifest) -> None:

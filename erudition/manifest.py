@@ -27,6 +27,7 @@ class BootstrapSpec:
     """What `erudition bootstrap` sets up. Paths are vault-relative."""
 
     mcp: bool = False
+    mcp_name: str = "erudition"
     claude_md_import: str | None = None
     skills_dir: str | None = None
     settings_fragment: str | None = None
@@ -71,6 +72,7 @@ def load_manifest(vault_path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) 
         hosts={key: dict(values) for key, values in data.get("hosts", {}).items()},
         bootstrap=BootstrapSpec(
             mcp=bool(boot.get("mcp", False)),
+            mcp_name=str(boot.get("mcp_name") or "erudition"),
             claude_md_import=boot.get("claude_md_import"),
             skills_dir=boot.get("skills_dir"),
             settings_fragment=boot.get("settings_fragment"),

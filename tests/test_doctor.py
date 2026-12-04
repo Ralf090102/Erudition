@@ -215,10 +215,19 @@ def test_missing_mcp_entry_fails(healthy, capsys):
     assert _line(out, "mcp").startswith("❌") and _line(out, "mcp").endswith("→ erudition bootstrap")
 
 
+def test_mcp_check_looks_up_the_manifests_name(healthy, capsys):
+    _set_manifest(healthy, "mcp = true\n", 'mcp = true\nmcp_name = "notes"\n')
+
+    code, out = _doctor(healthy, capsys)
+
+    assert code == 1  # bootstrap registered "erudition", the manifest now wants "notes"
+    assert "notes" in _line(out, "mcp") and _line(out, "mcp").startswith("❌")
+
+
 def test_mcp_entry_in_the_wrong_scope_fails(healthy, capsys):
     path = healthy["home"] / ".claude.json"
     data = json.loads(path.read_text(encoding="utf-8"))
-    data["mcpServers"]["eru"]["_scope"] = "Local config (private to you in this project)"
+    data["mcpServers"]["erudition"]["_scope"] = "Local config (private to you in this project)"
     path.write_text(json.dumps(data), encoding="utf-8")
 
     code, out = _doctor(healthy, capsys)
@@ -230,7 +239,7 @@ def test_mcp_entry_in_the_wrong_scope_fails(healthy, capsys):
 def test_mcp_command_not_on_path_fails(healthy, capsys):
     path = healthy["home"] / ".claude.json"
     data = json.loads(path.read_text(encoding="utf-8"))
-    data["mcpServers"]["eru"]["command"] = "no-such-server-xyz"
+    data["mcpServers"]["erudition"]["command"] = "no-such-server-xyz"
     path.write_text(json.dumps(data), encoding="utf-8")
 
     code, out = _doctor(healthy, capsys)
