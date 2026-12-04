@@ -1,0 +1,14 @@
+# Board
+
+## v1: portability (Erudition 0.3.0, Eru v2 Phase 2)
+
+| # | Ticket | Status | Depends on |
+|---|---|---|---|
+| 01 | [config](v1/tickets/01-config/prd.md) | ready | – |
+| 02 | [session-hooks](v1/tickets/02-session-hooks/prd.md) | ready | 01 |
+| 03 | [git-sync](v1/tickets/03-git-sync/prd.md) | ready | 02 |
+| 04 | [gate-guard-hooks](v1/tickets/04-gate-guard-hooks/prd.md) | ready | 01 |
+| 05 | [bootstrap](v1/tickets/05-bootstrap/prd.md) | ready | 01, 04 |
+| 06 | [doctor](v1/tickets/06-doctor/prd.md) | ready | 05 |
+| 07 | [ci-release](v1/tickets/07-ci-release/prd.md) | ready | 01–06 |
+| 08 | [eru-cutover](v1/tickets/08-eru-cutover/prd.md) | ready | 07 |
