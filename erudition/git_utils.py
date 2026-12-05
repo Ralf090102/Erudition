@@ -120,6 +120,42 @@ def _markers_warning(files: list[str]) -> str:
     return f"⚠️ Conflict markers in {', '.join(files)}: git sync skipped"
 
 
+def unsafe_daily_lines(vault_path: Path, interface, deny_terms=()) -> list[str]:
+    """Automated Log lines (`(auto:...)`) added to Daily notes since the last
+    commit that trip a redaction rule: one "<file>: line(s) match <rules>"
+    per file, never the matched text. Hand-written lines are left alone."""
+    from erudition.redact import scan
+
+    status = _git(vault_path, "status", "--porcelain", "-uall", "--no-renames")
+    if status.returncode != 0:
+        return []
+    problems = []
+    for entry in status.stdout.splitlines():
+        if len(entry) < 4:
+            continue
+        code, rel = entry[:2], entry[3:].strip().strip('"')
+        if interface.daily_date(rel) is None or "D" in code:
+            continue
+        if code == "??":
+            try:
+                added = (vault_path / rel).read_text(encoding="utf-8", errors="replace").splitlines()
+            except OSError:
+                continue
+        else:
+            diff = _git(vault_path, "diff", "-U0", "HEAD", "--", rel)
+            added = [l[1:] for l in diff.stdout.splitlines() if l.startswith("+") and not l.startswith("+++")]
+        rules: list[str] = []
+        for line in added:
+            if "(auto:" not in line:
+                continue
+            for rule in scan(line, deny_terms):
+                if rule not in rules:
+                    rules.append(rule)
+        if rules:
+            problems.append(f"{rel}: line(s) match {', '.join(rules)}")
+    return problems
+
+
 def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list[str]:
     """Commit everything the turn changed and push it. Returns warnings
     (for stderr); an empty list means done or nothing to do. Never raises.

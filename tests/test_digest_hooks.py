@@ -1,0 +1,247 @@
+"""Tests for the v3 hook wiring (ticket 08): global session-end, the vault's
+session-start backfill + nudges, and the Stop-time Daily scan."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import subprocess
+import sys
+
+import pytest
+
+from erudition import hooks, pending, state
+from erudition.interface import load_interface
+from erudition.logline import Draft
+from erudition.manifest import Manifest
+
+INTERFACE = """\
+[folders]
+daily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"
+daily_template = "Templates/Daily.md"
+
+[log]
+sources = ["manual", "auto:session@*", "auto:git"]
+"""
+
+_ENV = ("ERUDITION_VAULT_PATH", "ERUDITION_CONFIG", "ERUDITION_HOST", "ERU_AUTOMATION", "CLAUDE_PROJECT_DIR")
+
+
+def write(path, text):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True)
+
+
+@pytest.fixture
+def vault(tmp_path, monkeypatch):
+    for name in _ENV:
+        monkeypatch.delenv(name, raising=False)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.chdir(tmp_path)
+    v = tmp_path / "vault"
+    write(v / "System/note-interface.toml", INTERFACE)
+    write(v / "Templates/Daily.md", "---\ntype: daily\n---\n\n## Log\n-\n\n## Notes\n")
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(v))
+    return v
+
+
+def manifest(vault, enabled=True, sync=False, deny=()):
+    write(
+        vault / "System/machines.toml",
+        '[notes]\ninterface = "System/note-interface.toml"\n'
+        + ("[git_sync]\nenabled = true\n" if sync else "")
+        + f"[automation]\nenabled = {'true' if enabled else 'false'}\ndeny_terms = {json.dumps(list(deny))}\n"
+        + '[automation.projects]\nWidget = "Widget"\n',
+    )
+
+
+@pytest.fixture
+def launches(monkeypatch):
+    calls = []
+    monkeypatch.setattr(hooks, "_launch", lambda argv, vault: calls.append((argv, vault)))
+    return calls
+
+
+def run(capsys, subcommand, stdin=""):
+    code = hooks.run_hook_cli(["hook", subcommand], stdin_text=stdin)
+    out = capsys.readouterr()
+    return code, json.loads(out.out), out.err
+
+
+END = json.dumps({"session_id": "s-1", "transcript_path": "/t/s-1.jsonl", "cwd": "/somewhere/Widget",
+                  "hook_event_name": "SessionEnd", "reason": "prompt_input_exit"})
+
+
+def test_session_end_launches_one_digest(vault, launches, capsys):
+    manifest(vault)
+    code, payload, _ = run(capsys, "session-end", END)
+    assert code == 0 and payload == {}
+    assert len(launches) == 1
+    argv, where = launches[0]
+    assert argv[:4] == [sys.executable, "-m", "erudition", "digest"]
+    assert argv[4:] == ["--session", "s-1", "--transcript", "/t/s-1.jsonl", "--then-backfill"]
+    assert where == vault.resolve()
+
+
+def test_session_end_ignores_project_dir(vault, launches, capsys, monkeypatch, tmp_path):
+    manifest(vault)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))  # some other repo
+    run(capsys, "session-end", END)
+    assert launches and launches[0][1] == vault.resolve()
+
+
+@pytest.mark.parametrize("case", ["off", "vault-cwd", "automation-env", "no-id"])
+def test_session_end_does_nothing(vault, launches, capsys, monkeypatch, case):
+    manifest(vault, enabled=case != "off")
+    stdin = END
+    if case == "vault-cwd":
+        stdin = json.dumps({"session_id": "s-1", "cwd": str(vault / "Daily")})
+    if case == "automation-env":
+        monkeypatch.setenv("ERU_AUTOMATION", "1")
+    if case == "no-id":
+        stdin = json.dumps({"cwd": "/x"})
+    code, payload, _ = run(capsys, "session-end", stdin)
+    assert code == 0 and payload == {} and launches == []
+
+
+def test_session_end_fails_open(vault, capsys, monkeypatch):
+    manifest(vault)
+
+    def boom(argv, vault):
+        raise OSError("no spawn")
+
+    monkeypatch.setattr(hooks, "_launch", boom)
+    code, payload, err = run(capsys, "session-end", END)
+    assert code == 0 and payload == {} and "no spawn" in err
+
+
+# --- session start ----------------------------------------------------------------
+
+
+def _interface(vault):
+    return load_interface(vault, Manifest(notes_interface="System/note-interface.toml"))
+
+
+def test_session_start_backfills_and_nudges(vault, launches, capsys, monkeypatch):
+    manifest(vault)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
+    today = dt.date.today()
+    pending.add_pending(vault, _interface(vault), Draft("Widget", "Did a", "", "auto:session@win", "a1", today.isoformat()))
+    pending.add_pending(vault, _interface(vault), Draft("Widget", "Did b", "", "auto:session@win", "b2", today.isoformat()))
+    code, payload, _ = run(capsys, "session-start")
+    context = payload["hookSpecificOutput"]["additionalContext"]
+    assert f"📝 2 pending Log lines ({today.isoformat()})" in context
+    assert [argv[4:] for argv, _ in launches] == [["--backfill"]]
+
+
+def test_yesterday_empty_nudge(vault, launches):
+    manifest(vault)
+    from erudition.config import load_config
+
+    config = load_config(project_dir=vault)
+    monday = dt.date(2026, 12, 7)
+    friday_noon = dt.datetime(2026, 12, 4, 12, 0).astimezone()
+    sunday_noon = dt.datetime(2026, 12, 6, 12, 0).astimezone()
+
+    # Active on Sunday, Log empty: weekend, no nudge.
+    with state.editing(vault) as data:
+        data["sessions"]["x"] = {"status": "pending", "last_seen": sunday_noon.isoformat()}
+    lines: list[str] = []
+    hooks._automation_at_start(config, lines, today=monday)
+    assert not any("Yesterday" in l for l in lines)
+
+    # Active on Friday, Friday's Log empty: the Saturday session nudges (yesterday was a weekday).
+    saturday = dt.date(2026, 12, 5)
+    with state.editing(vault) as data:
+        data["sessions"]["y"] = {"status": "pending", "last_seen": friday_noon.isoformat()}
+    lines = []
+    hooks._automation_at_start(config, lines, today=saturday)
+    assert "📝 Yesterday's Log is empty." in lines
+
+    # Friday's Log has a line: no nudge.
+    write(vault / "Daily/2026-12/2026-12-04.md", "## Log\n- [[Widget]] did (manual)\n")
+    lines = []
+    hooks._automation_at_start(config, lines, today=saturday)
+    assert not any("Yesterday" in l for l in lines)
+
+
+def test_session_start_without_automation_adds_nothing(vault, launches, capsys, monkeypatch):
+    manifest(vault, enabled=False)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
+    run(capsys, "session-start")
+    assert launches == []
+
+
+# --- stop scan ---------------------------------------------------------------------
+
+
+@pytest.fixture
+def repo_vault(vault, tmp_path):
+    remote = tmp_path / "remote.git"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    git(vault, "init", "-q", "-b", "main")
+    git(vault, "config", "user.email", "t@example.com")
+    git(vault, "config", "user.name", "T")
+    git(vault, "config", "commit.gpgsign", "false")
+    git(vault, "remote", "add", "origin", str(remote))
+    manifest(vault, sync=True, deny=["AcmeCorp"])
+    write(vault / "Daily/2026-12/2026-12-05.md", "## Log\n- [[Widget]] old (manual)\n")
+    git(vault, "add", "-A")
+    git(vault, "commit", "-q", "-m", "seed")
+    git(vault, "push", "-q", "-u", "origin", "main")
+    return vault
+
+
+def _head(vault):
+    return git(vault, "rev-parse", "HEAD").stdout.strip()
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        "- [[Widget]] Rotated sk-ant-api03-" + "Fa1KeFa1Ke" * 4 + " (auto:session@win) ^a1",
+        "- [[Widget]] Shipped the AcmeCorp thing (auto:session@win) ^a2",
+    ],
+)
+def test_stop_refuses_unsafe_automated_line(repo_vault, capsys, monkeypatch, line):
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo_vault))
+    before = _head(repo_vault)
+    daily = repo_vault / "Daily/2026-12/2026-12-05.md"
+    daily.write_text(daily.read_text(encoding="utf-8") + line + "\n", encoding="utf-8")
+    code, payload, err = run(capsys, "stop")
+    assert code == 0
+    assert _head(repo_vault) == before
+    assert "Daily/2026-12/2026-12-05.md: line(s) match" in payload["systemMessage"]
+    assert "Fa1KeFa1Ke" not in payload["systemMessage"] + err and "AcmeCorp" not in payload["systemMessage"]
+
+
+def test_stop_scans_untracked_daily_too(repo_vault, capsys, monkeypatch):
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo_vault))
+    write(repo_vault / "Daily/2026-12/2026-12-06.md", "## Log\n- [[Widget]] mail me@example.com (auto:session@win) ^a3\n")
+    before = _head(repo_vault)
+    _, payload, _ = run(capsys, "stop")
+    assert _head(repo_vault) == before
+    assert "2026-12-06.md: line(s) match email" in payload["systemMessage"]
+
+
+def test_stop_commits_clean_and_manual_lines(repo_vault, capsys, monkeypatch):
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo_vault))
+    before = _head(repo_vault)
+    daily = repo_vault / "Daily/2026-12/2026-12-05.md"
+    daily.write_text(
+        daily.read_text(encoding="utf-8")
+        + "- [[Widget]] Fixed the widget (auto:session@win) ^a4\n"
+        + "- [[Widget]] emailed bob@example.com by hand (manual)\n",
+        encoding="utf-8",
+    )
+    _, payload, _ = run(capsys, "stop")
+    assert _head(repo_vault) != before
+    assert "systemMessage" not in payload

@@ -126,9 +126,11 @@ def _sync_vault_memory(config, transcript_path: str | None) -> tuple[bool, str]:
     return memory_sync.mirror(memory_dir, target, config.memory_folder)
 
 
-def _git_sync_at_stop(config) -> None:
+def _git_sync_at_stop(config) -> str | None:
     """After the memory sync: commit and push the turn's changes when the
-    vault's manifest turns git sync on. Warnings go to stderr only.
+    vault's manifest turns git sync on. Warnings go to stderr. With the
+    transcript digest on, automated lines added to Daily notes are scanned
+    first; a hit skips the commit and returns a message for the user.
     """
     from erudition.git_utils import is_git_repo, sync_at_stop
     from erudition.manifest import ManifestError, load_manifest
@@ -137,10 +139,27 @@ def _git_sync_at_stop(config) -> None:
         manifest = load_manifest(config.vault_path, config.manifest_path)
     except ManifestError as exc:
         print(f"git sync skipped: {exc}", file=sys.stderr)
-        return
-    if manifest.git_sync_enabled and is_git_repo(config.vault_path):
-        for warning in sync_at_stop(config.vault_path):
-            print(warning, file=sys.stderr)
+        return None
+    if not (manifest.git_sync_enabled and is_git_repo(config.vault_path)):
+        return None
+    if manifest.automation.enabled:
+        try:
+            from erudition.git_utils import unsafe_daily_lines
+
+            interface = _load_interface(config)
+            problems = unsafe_daily_lines(config.vault_path, interface, manifest.automation.deny_terms) if interface else []
+        except Exception as exc:
+            print(f"daily scan skipped: {exc}", file=sys.stderr)
+            problems = []
+        if problems:
+            message = "\n".join(
+                f"⚠️ {problem}; not committed. Fix the line, the next Stop commits it." for problem in problems
+            )
+            print(message, file=sys.stderr)
+            return message
+    for warning in sync_at_stop(config.vault_path):
+        print(warning, file=sys.stderr)
+    return None
 
 
 def _load_interface(config):
@@ -258,6 +277,109 @@ def _session_lines(config) -> list[str]:
     return lines
 
 
+def _inside(child: str, parent: Path) -> bool:
+    try:
+        return Path(child).resolve().is_relative_to(Path(parent).resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def _launch(argv: list[str], vault: Path) -> None:
+    """Start a detached digest. A module attribute so tests can swap it."""
+    from erudition.launch import launch_detached
+
+    launch_detached(argv, vault)
+
+
+def _session_end(hook_input: dict) -> None:
+    """Global SessionEnd: launch the digest for the session that just ended,
+    then the backfill, detached. Config from the user-level file, never
+    $CLAUDE_PROJECT_DIR (this fires in every repo)."""
+    if os.environ.get("ERU_AUTOMATION") == "1":
+        return
+    from erudition.config import load_config
+    from erudition.launch import digest_command
+    from erudition.manifest import load_manifest
+
+    config = load_config()
+    manifest = load_manifest(config.vault_path, config.manifest_path)
+    if not manifest.automation.enabled:
+        return
+    cwd = hook_input.get("cwd") or ""
+    if cwd and _inside(cwd, config.vault_path):
+        return
+    session_id = hook_input.get("session_id")
+    if not session_id:
+        return
+    args = ["--session", str(session_id), "--then-backfill"]
+    if hook_input.get("transcript_path"):
+        args[2:2] = ["--transcript", str(hook_input["transcript_path"])]
+    _launch(digest_command(*args), config.vault_path)
+
+
+def _automation_at_start(config, lines: list[str], today=None) -> None:
+    """Vault SessionStart with the digest on: launch the backfill and add
+    nudge lines for pending drafts and an empty Log yesterday."""
+    if os.environ.get("ERU_AUTOMATION") == "1":
+        return
+    import datetime as dt
+
+    from erudition.manifest import load_manifest
+
+    try:
+        manifest = load_manifest(config.vault_path, config.manifest_path)
+        if not manifest.automation.enabled:
+            return
+        interface = _load_interface(config)
+    except Exception as exc:
+        lines.append(f"⚠️ digest skipped: {exc}")
+        return
+    if interface is None:
+        return
+    try:
+        from erudition.launch import digest_command
+
+        _launch(digest_command("--backfill"), config.vault_path)
+    except Exception as exc:
+        lines.append(f"⚠️ digest backfill not started: {exc}")
+    from erudition import pending, state
+
+    today = today or dt.date.today()
+    items, _ = pending.list_pending(config.vault_path, interface, 14, today)
+    if items:
+        dates = sorted({item.date for item in items})
+        lines.append(
+            f"📝 {len(items)} pending Log line{'s' if len(items) != 1 else ''} ({', '.join(dates)}): "
+            "review with list_pending / resolve_pending, or in the session-end routine."
+        )
+    yesterday = today - dt.timedelta(days=1)
+    if yesterday.weekday() >= 5:
+        return
+    active = False
+    for entry in state.load(config.vault_path)["sessions"].values():
+        seen = state._parse(entry.get("last_seen")) if isinstance(entry, dict) else None
+        if seen and seen.astimezone().date() == yesterday:
+            active = True
+            break
+    if active and not _has_log_lines(config.vault_path / interface.daily_path(yesterday)):
+        lines.append("📝 Yesterday's Log is empty.")
+
+
+def _has_log_lines(path: Path) -> bool:
+    try:
+        text = path.read_text(encoding="utf-8")
+    except OSError:
+        return False
+    in_log = False
+    for line in text.splitlines():
+        if line.startswith("#"):
+            in_log = line.strip() == "## Log"
+            continue
+        if in_log and line.strip() not in ("", "-"):
+            return True
+    return False
+
+
 def _upgrade_hint(version: str) -> str:
     """How to install `version`. On Windows a running `erudition` (every open
     Claude session holds one) locks its .exe, and the install fails halfway."""
@@ -325,7 +447,11 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
             config = _hook_config()
             lines = _session_lines(config)  # may pull, so before the note is read
             note = _render_session_note(config, lines)
+            _automation_at_start(config, lines)
             payload = session_start_payload(config.vault_path, note, lines)
+        elif subcommand == "session-end":
+            hook_input = _parse_hook_input(_read_stdin() if stdin_text is None else stdin_text)
+            _session_end(hook_input)
         elif subcommand == "stop":
             config = _hook_config()
             hook_input = _parse_hook_input(_read_stdin() if stdin_text is None else stdin_text)
@@ -336,7 +462,9 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
             if message:
                 payload["systemMessage"] = message
             _dashboard_at_stop(config)
-            _git_sync_at_stop(config)
+            scan_message = _git_sync_at_stop(config)
+            if scan_message:
+                payload["systemMessage"] = "\n".join(x for x in (payload.get("systemMessage"), scan_message) if x)
     except (Exception, SystemExit) as exc:
         print(f"erudition hook {subcommand or '<none>'} failed: {exc}", file=sys.stderr)
         payload = {}

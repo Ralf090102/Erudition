@@ -1,0 +1,64 @@
+"""Start `erudition digest` in the background, detached from the hook.
+
+SessionEnd must return quickly, and the summariser takes seconds per
+session, so the hooks only launch the digest and leave. The child outlives
+the hook (and the Claude Code process): on Windows it gets no console, its
+own process group, and breaks away from the hook's job object when the job
+allows it; on POSIX it starts a new session. Its output is appended to
+`.erudition/digest.log` in the vault, trimmed to the last 200 lines.
+"""
+
+from __future__ import annotations
+
+import subprocess
+import sys
+from pathlib import Path
+
+LOG_NAME = "digest.log"
+_KEEP_LINES = 200
+
+
+def _trim(log: Path) -> None:
+    try:
+        lines = log.read_text(encoding="utf-8", errors="replace").splitlines(keepends=True)
+    except OSError:
+        return
+    if len(lines) > _KEEP_LINES:
+        log.write_text("".join(lines[-_KEEP_LINES:]), encoding="utf-8")
+
+
+def digest_command(*args: str) -> list[str]:
+    """`python -m erudition digest ...` with this interpreter: the same
+    install the hook runs from, whatever is on PATH."""
+    return [sys.executable, "-m", "erudition", "digest", *args]
+
+
+def launch_detached(argv: list[str], vault: Path) -> None:
+    log = Path(vault) / ".erudition" / LOG_NAME
+    log.parent.mkdir(parents=True, exist_ok=True)
+    _trim(log)
+    out = log.open("a", encoding="utf-8")
+    try:
+        kwargs: dict = {
+            "stdin": subprocess.DEVNULL,
+            "stdout": out,
+            "stderr": subprocess.STDOUT,
+            "close_fds": True,
+            "env": None,
+        }
+        if sys.platform == "win32":
+            flags = (
+                subprocess.DETACHED_PROCESS
+                | subprocess.CREATE_NEW_PROCESS_GROUP
+                | subprocess.CREATE_NO_WINDOW
+            )
+            try:
+                subprocess.Popen(argv, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kwargs)
+                return
+            except OSError:
+                # The hook's job doesn't allow breakaway: still detached.
+                subprocess.Popen(argv, creationflags=flags, **kwargs)
+                return
+        subprocess.Popen(argv, start_new_session=True, **kwargs)
+    finally:
+        out.close()
