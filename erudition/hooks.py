@@ -186,14 +186,38 @@ def _render_session_note(config, lines: list[str]) -> str:
     target = interface.render.current
     try:
         manifest = load_manifest(config.vault_path, config.manifest_path)
-        render.write_current(config.vault_path, interface, manifest, host_key())
-        return target
+        model = render.build_model(config.vault_path, interface, manifest)
+        render.write_current(config.vault_path, interface, manifest, host_key(), model)
     except Exception as exc:
         if (config.vault_path / target).is_file():
             lines.append(f"⚠️ {target} render failed ({exc}); this is the last render.")
             return target
         lines.append(f"⚠️ {target} render failed ({exc}); showing open threads only.")
         return interface.folders.threads
+    try:
+        render.write_dashboard(config.vault_path, interface, manifest, host_key(), model)
+    except Exception as exc:
+        lines.append(f"⚠️ {interface.render.dashboard} render failed ({exc}).")
+    return target
+
+
+def _dashboard_at_stop(config) -> None:
+    """Re-render the Dashboard when a note changed since the last render.
+    Failures go to stderr."""
+    try:
+        interface = _load_interface(config)
+        if interface is None:
+            return
+        from erudition import render
+
+        if not render.dashboard_is_stale(config.vault_path, interface):
+            return
+        from erudition.manifest import host_key, load_manifest
+
+        manifest = load_manifest(config.vault_path, config.manifest_path)
+        render.write_dashboard(config.vault_path, interface, manifest, host_key())
+    except Exception as exc:
+        print(f"dashboard render skipped: {exc}", file=sys.stderr)
 
 
 def _session_lines(config) -> list[str]:
@@ -300,6 +324,7 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
             message = _lint_at_stop(config)
             if message:
                 payload["systemMessage"] = message
+            _dashboard_at_stop(config)
             _git_sync_at_stop(config)
     except (Exception, SystemExit) as exc:
         print(f"erudition hook {subcommand or '<none>'} failed: {exc}", file=sys.stderr)

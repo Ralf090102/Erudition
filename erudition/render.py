@@ -21,6 +21,8 @@ Daily note per day with a `## Log`, all as the vault's interface places them.
 from __future__ import annotations
 
 import datetime as dt
+import json
+import os
 import re
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -28,6 +30,7 @@ from pathlib import Path
 from erudition import lint
 from erudition.interface import Interface
 from erudition.lint import Note, VaultScan, parse_frontmatter, scan_vault
+from erudition.git_utils import hot_spots
 from erudition.manifest import Manifest
 
 _TASK_RE = re.compile(r"^\s*[-*+]\s+\[(?P<mark>.)\]\s*(?P<text>.*)$")
@@ -71,6 +74,7 @@ class Entry:
     # doesn't have.
     board: Board | None = None
     repo_missing: bool = False
+    repo_path: Path | None = None  # the repo folder, when this host has it
 
     @property
     def open_tasks(self) -> list[Task]:
@@ -91,6 +95,13 @@ class Entry:
             return self.board.open
         return len(self.open_tasks)
 
+    def done_since(self, since: dt.date) -> int:
+        return sum(1 for t in self.tasks if t.done and t.done_on is not None and t.done_on >= since)
+
+    @property
+    def has_active_objectives(self) -> bool:
+        return any(t.bucket in ("Now", "Later") for t in self.open_tasks)
+
     @property
     def parked(self) -> bool:
         """Only Someday objectives open (nothing at all open counts too)."""
@@ -103,6 +114,14 @@ class LogLine:
     text: str  # without the leading "- "
     targets: list[str]  # link targets, as written
 
+    @property
+    def subject(self) -> str | None:
+        """The note a well-formed line is about: its leading `[[link]]`.
+        Lines that don't start with one never count as activity (W3)."""
+        if not self.text.startswith("[[") or not self.targets:
+            return None
+        return self.targets[0]
+
 
 @dataclass
 class VaultModel:
@@ -112,8 +131,11 @@ class VaultModel:
     log: list[LogLine]  # oldest first; within a day, in file order
     scan: VaultScan
 
+    def lines_about(self, name: str) -> list[LogLine]:
+        return [line for line in self.log if line.subject and _names(line.subject, name)]
+
     def last_log(self, name: str) -> dt.date | None:
-        days = [line.day for line in self.log if any(_names(t, name) for t in line.targets)]
+        days = [line.day for line in self.lines_about(name)]
         return max(days) if days else None
 
 
@@ -228,6 +250,7 @@ def _attach_board(entry: Entry, projects_root: str | None) -> None:
     if not path.is_dir():
         entry.repo_missing = True
         return
+    entry.repo_path = path
     board_file = path / "specs" / "board.md"
     if board_file.is_file():
         try:
@@ -429,12 +452,201 @@ def _lint_count_line(vault: Path) -> str | None:
     )
 
 
-def write_current(vault: Path, interface: Interface, manifest: Manifest, host: str) -> Path:
-    """Render CURRENT.md and write it (atomically) where the interface says."""
-    text = render_current(vault, interface, manifest, dt.datetime.now(), host)
-    target = Path(vault) / interface.render.current
+def _write(target: Path, text: str) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".tmp")
     tmp.write_text(text, encoding="utf-8")
     tmp.replace(target)
+
+
+def write_current(vault: Path, interface: Interface, manifest: Manifest, host: str, model: VaultModel | None = None) -> Path:
+    """Render CURRENT.md and write it (atomically) where the interface says."""
+    text = render_current(vault, interface, manifest, dt.datetime.now(), host, model)
+    target = Path(vault) / interface.render.current
+    _write(target, text)
     return target
+
+
+def write_dashboard(vault: Path, interface: Interface, manifest: Manifest, host: str, model: VaultModel | None = None) -> Path:
+    text = render_dashboard(vault, interface, manifest, dt.datetime.now(), host, model)
+    target = Path(vault) / interface.render.dashboard
+    _write(target, text)
+    return target
+
+
+# ---------------------------------------------------------------------------
+# Dashboard.md
+# ---------------------------------------------------------------------------
+
+HOTSPOTS_FILE = ".erudition/hotspots.json"
+_STALE_DAYS = 14
+
+
+def render_dashboard(
+    vault: Path,
+    interface: Interface,
+    manifest: Manifest,
+    now: dt.datetime,
+    host: str,
+    model: VaultModel | None = None,
+    hot_spot_fn=hot_spots,
+) -> str:
+    """The hub: one row per project and area, then hot spots per repo."""
+    model = model or build_model(vault, interface, manifest)
+    today = now.date()
+    caution = {
+        f.path for f in lint.size_findings(model.scan, interface)
+    }
+
+    rows = []
+    for kind, entries in (("project", model.projects), ("area", model.areas)):
+        for entry in entries:
+            rows.append(_dashboard_row(entry, kind, model, today, entry.rel in caution))
+    rows.sort(key=lambda r: r["sort"])
+
+    out = [
+        f"# Dashboard (rendered {now:%Y-%m-%d %H:%M}, {host})",
+        "",
+        "Rendered by Erudition from the project and area notes; edits here are overwritten.",
+        "",
+        "| Name | Status | Next | Open | Done (30d) | Milestones | Blocked | Last activity | Log (7d) |",
+        "|---|---|---|---|---|---|---|---|---|",
+    ]
+    out += [r["line"] for r in rows] or ["| – | | | | | | | | |"]
+    if model.not_migrated:
+        out += ["", f"Not migrated: {', '.join(model.not_migrated)}"]
+
+    spots = _hot_spots(vault, [p for p in model.projects if p.repo_path is not None], today, hot_spot_fn)
+    if spots:
+        out += ["", "## Hot spots (30 days)"]
+        for name, files in spots:
+            if files is None:
+                out.append(f"- [[{name}]]: –")
+            elif not files:
+                out.append(f"- [[{name}]]: no changes")
+            else:
+                out.append(f"- [[{name}]]: " + ", ".join(f"`{path}` ({n})" for path, n in files))
+    return "\n".join(out) + "\n"
+
+
+def _dashboard_row(entry: Entry, kind: str, model: VaultModel, today: dt.date, over_caution: bool) -> dict:
+    last = model.last_log(entry.name)
+    week = sum(1 for line in model.lines_about(entry.name) if line.day >= today - dt.timedelta(days=6))
+    parked = kind == "area" and entry.parked
+    status = ("parked" if parked else "area") if kind == "area" else (entry.status or "–")
+    stale = (
+        not parked
+        and not entry.blocked
+        and entry.status != "done"
+        and entry.has_active_objectives
+        and (last is None or (today - last).days >= _STALE_DAYS)
+    )
+    if entry.blocked:
+        group = 0
+    elif parked:
+        group = 3
+    elif stale:
+        group = 1
+    else:
+        group = 2
+    # Newest activity first; never-logged last within the group.
+    recency = -(last.toordinal()) if last else 0
+
+    open_count = entry.open_count
+    if entry.board is not None or entry.repo_missing:
+        done = "–"
+    else:
+        done = str(entry.done_since(today - dt.timedelta(days=29)))
+    checked = sum(1 for m in entry.milestones if m.done)
+    milestones = f"{checked}/{len(entry.milestones)}" if entry.milestones else "–"
+    name = f"[[{entry.name}]]" + (" ⚠" if over_caution else "")
+    if stale:
+        name += " (stale)"
+    cells = [
+        name,
+        status,
+        _cell(_short(entry.next)) if entry.next else "–",
+        "–" if open_count is None else str(open_count),
+        done,
+        milestones,
+        _cell(entry.blocked) or "",
+        last.isoformat() if last else "–",
+        str(week),
+    ]
+    return {"sort": (group, recency, entry.name.lower()), "line": "| " + " | ".join(cells) + " |"}
+
+
+def _cell(text: str) -> str:
+    return text.replace("|", "\\|").replace("\n", " ")
+
+
+def _hot_spots(vault: Path, projects: list[Entry], today: dt.date, fn) -> list[tuple[str, list | None]]:
+    """Per project: its repo's hot spots, from a cache kept for the day."""
+    if not projects:
+        return []
+    cache_path = Path(vault) / HOTSPOTS_FILE
+    try:
+        cache = json.loads(cache_path.read_text(encoding="utf-8"))
+        if cache.get("date") != today.isoformat():
+            cache = None
+    except (OSError, ValueError, AttributeError):
+        cache = None
+    repos = dict(cache.get("repos", {})) if cache else {}
+    missing = sorted({str(p.repo_path) for p in projects} - set(repos))
+    if missing:
+        # One git process per repo, side by side: a cold cache is the slow
+        # part of the first SessionStart of the day.
+        from concurrent.futures import ThreadPoolExecutor
+
+        with ThreadPoolExecutor(max_workers=min(8, len(missing))) as pool:
+            for key, files in zip(missing, pool.map(lambda k: _safe(fn, Path(k)), missing)):
+                repos[key] = files
+    changed = bool(missing)
+    out = []
+    for project in projects:
+        files = repos[str(project.repo_path)]
+        out.append((project.name, [tuple(f) for f in files] if files is not None else None))
+    if changed:
+        try:
+            _write(cache_path, json.dumps({"date": today.isoformat(), "repos": repos}))
+        except OSError:
+            pass
+    return out
+
+
+def _safe(fn, repo: Path):
+    try:
+        return fn(repo)
+    except Exception:
+        return None
+
+
+def dashboard_is_stale(vault: Path, interface: Interface) -> bool:
+    """True when a vault `.md` outside `.erudition/`, the archive and the
+    rendered files is newer than the Dashboard (or there is none yet)."""
+    vault = Path(vault)
+    target = vault / interface.render.dashboard
+    try:
+        rendered = target.stat().st_mtime
+    except OSError:
+        return True
+    skip = {interface.render.current, interface.render.dashboard, interface.render.installed}
+    archive = interface.folders.archive.strip("/")
+    for dirpath, dirnames, filenames in os.walk(vault):
+        rel_dir = Path(dirpath).relative_to(vault).as_posix()
+        dirnames[:] = [
+            d for d in dirnames
+            if not d.startswith(".") and (f"{rel_dir}/{d}" if rel_dir != "." else d) != archive
+        ]
+        for name in filenames:
+            if not name.endswith(".md"):
+                continue
+            rel = name if rel_dir == "." else f"{rel_dir}/{name}"
+            if rel in skip:
+                continue
+            try:
+                if os.stat(os.path.join(dirpath, name)).st_mtime > rendered:
+                    return True
+            except OSError:
+                continue
+    return False

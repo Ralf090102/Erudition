@@ -6,6 +6,6 @@
 - [x] Action-tier file → ⚠ line at the top; lint count line from `lint.json`.
 - [x] Render raising → previous file injected + ⚠; no previous file → threads alone.
 - [x] No interface → hook behaves exactly as 0.3.1 (injects `session_start_note`).
-- [ ] Render on Eru < 1 s including the Dashboard (ticket 06). (CURRENT.md alone: ~165 ms; recheck in 06.)
+- [x] Render on Eru < 1 s including the Dashboard (ticket 06): 312 ms cold, 166 ms warm (2026-12-05).
 
 **Done when** every box passes on the CI matrix.

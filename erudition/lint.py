@@ -232,6 +232,21 @@ class Resolver:
         return None
 
 
+def file_mtimes(vault: Path) -> dict[str, float]:
+    """Every file's mtime, skipping dot folders: a stat-only walk."""
+    vault = Path(vault)
+    out: dict[str, float] = {}
+    for dirpath, dirnames, filenames in os.walk(vault):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        rel_dir = Path(dirpath).relative_to(vault).as_posix()
+        for name in filenames:
+            try:
+                out[name if rel_dir == "." else f"{rel_dir}/{name}"] = os.stat(os.path.join(dirpath, name)).st_mtime
+            except OSError:
+                continue
+    return out
+
+
 def scan_vault(vault: Path) -> VaultScan:
     """Read every file in the vault once, skipping dot folders."""
     vault = Path(vault)
@@ -579,10 +594,10 @@ def stop_check(vault: Path, interface: Interface) -> str | None:
     """Lint when something changed since the last run; return a message
     naming findings that are new in changed files, else None. The first run
     is a silent baseline."""
-    scan = scan_vault(vault)
     previous = read_state(vault)
-    if previous is not None and previous.get("mtimes") == scan.files:
+    if previous is not None and previous.get("mtimes") == file_mtimes(vault):
         return None
+    scan = scan_vault(vault)
     findings = lint_vault(vault, interface, scan)
     write_state(vault, findings, scan.files)
     if previous is None:

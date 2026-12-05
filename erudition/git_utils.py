@@ -182,3 +182,30 @@ def sync_at_session_start(vault_path: Path) -> list[str]:
         return ["⚠️ git sync skipped: a git command timed out"]
     except OSError as exc:
         return [f"⚠️ git sync skipped: {exc}"]
+
+
+def hot_spots(repo: Path, days: int = 30, limit: int = 5) -> list[tuple[str, int]] | None:
+    """The files changed in the most commits over the last `days`, most first:
+    (repo-relative path, commit count). Files under `specs/` and files git
+    no longer tracks (deleted, or untracked since) are left out. None when git is missing or fails."""
+    try:
+        result = _git(repo, "log", f"--since={days}.days", "--name-only", "--format=", "--no-renames")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    counts: dict[str, int] = {}
+    for line in result.stdout.splitlines():
+        path = line.strip()
+        if path and not path.startswith("specs/"):
+            counts[path] = counts.get(path, 0) + 1
+    try:
+        tracked = _git(repo, "ls-files", "-z")
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if tracked.returncode != 0:
+        return None
+    in_tree = set(tracked.stdout.split("\0"))
+    present = [(p, n) for p, n in counts.items() if p in in_tree]
+    present.sort(key=lambda item: (-item[1], item[0]))
+    return present[:limit]
