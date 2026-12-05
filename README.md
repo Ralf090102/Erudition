@@ -8,7 +8,7 @@ This README covers what Erudition does and how to install it. For the reasoning 
 
 ## What it is
 
-- **An MCP server.** Works with Claude Code, Claude Desktop, or any other MCP-compatible client, exposing ten tools (see [Tools](#tools) below).
+- **An MCP server.** Works with Claude Code, Claude Desktop, or any other MCP-compatible client, exposing eleven tools (see [Tools](#tools) below).
 - **A markdown vault, not a database.** Every memory is a `.md` file with YAML frontmatter, in a folder you fully control. No proprietary format, no service to run, no account to create. Obsidian is a good viewer/editor for it, but Erudition doesn't require Obsidian. Any plain-text editor works.
 - **A taxonomy, not a junk drawer.** Memories are typed (`user` / `feedback` / `project` / `reference` by default), so an agent (and you) can tell "a fact about how I like to work" apart from "a fact about this specific project" at a glance.
 
@@ -69,7 +69,7 @@ For Claude Code, add it to your MCP server config:
 }
 ```
 
-Restart your client. You should see all ten tools below available.
+Restart your client. You should see all eleven tools below available.
 
 Erudition keeps a small search index at `{vault}/.erudition/`. It's a rebuildable cache, not real content, so add `.erudition/` to the vault's own `.gitignore`.
 
@@ -79,12 +79,13 @@ Erudition keeps a small search index at `{vault}/.erudition/`. It's a rebuildabl
 |---|---|
 | `read_note(path)` | Read a note's contents. |
 | `list_notes(folder="")` | List markdown notes in a folder, recursively (empty string lists the whole vault). |
-| `search_notes(query, folder="")` | Search note contents, backed by a rebuildable SQLite FTS5 index rather than a linear scan. This makes matching token-based, not raw substring: `wid*` matches "widgets," a bare `idget` doesn't the way a plain substring scan would. Supports FTS5 phrase (`"exact phrase"`) and boolean (`AND` / `OR` / `NOT`) syntax. Falls back automatically to a plain linear scan if the local `sqlite3` build lacks FTS5. Returns matching file paths and the lines that matched; if a query is still slow despite the index, the result includes a one-line note suggesting the staleness check itself might be worth revisiting. |
+| `search_notes(query, folder="", include_archive=False)` | Search note contents, backed by a rebuildable SQLite FTS5 index rather than a linear scan. This makes matching token-based, not raw substring: `wid*` matches "widgets," a bare `idget` doesn't the way a plain substring scan would. Supports FTS5 phrase (`"exact phrase"`) and boolean (`AND` / `OR` / `NOT`) syntax. Falls back automatically to a plain linear scan if the local `sqlite3` build lacks FTS5. Notes in the archive folder named by the vault's [note interface](#note-interface) are left out unless `include_archive=True` (or `folder` is inside the archive). Returns matching file paths and the lines that matched; if a query is still slow despite the index, the result includes a one-line note suggesting the staleness check itself might be worth revisiting. |
 | `write_note(path, content, overwrite=False, dry_run=False)` | Write a note; refuses to clobber an existing one unless `overwrite=True`. `dry_run=True` writes nothing and returns a preview (new content, or a diff against what's there) instead. |
 | `append_to_note(path, content, dry_run=False)` | Append to a note, creating it (and any parent folders) if it doesn't exist yet. |
 | `str_replace_in_note(path, old_string, new_string, dry_run=False)` | Replace one exact, uniquely-matching string within an existing note, in place — for a small correction to one part of a note without rewriting the rest. Refuses if `old_string` doesn't match exactly once (zero matches, or more than one), rather than guessing which occurrence you meant. |
 | `list_memory_types()` | List the vault's configured taxonomy: valid `type` values for `save_memory`, and what each is for. |
-| `save_memory(type, name, description, content, overwrite=False, dry_run=False)` | Save a typed memory (validated against the taxonomy), with standard frontmatter, indexed in `MEMORY.md`. |
+| `save_memory(type, name, description, content, sessions="", overwrite=False, dry_run=False)` | Save a typed memory (validated against the taxonomy), with standard frontmatter, indexed in `MEMORY.md`. A note interface can require `sessions` and provenance tags; see [below](#save_memory-requirements). |
+| `append_log_line(project, what, outcome="", source="manual", id="", date="")` | Append one event line to a Daily note's `## Log`. Needs a [note interface](#note-interface). |
 | `sync_memory()` | Mirror the vault's memory folder out to a configured local memory directory. |
 | `rebuild_search_index()` | Force a full rebuild of the search index from scratch. Rarely needed, since `search_notes` already self-heals from a cheap per-search staleness check; mostly a manual escape hatch for recovery or peace of mind after a large batch of external edits. |
 
@@ -110,9 +111,12 @@ save_memory(
     type="feedback",
     name="Prefers terse commit messages",
     description="User wants one-line commit messages, no bullet lists.",
-    content="Confirmed after three separate corrections. Applies to this repo only.",
+    content="One-line commit messages, no bullet lists (stated 2026-06-02).",
+    sessions="2026-06-02",
 )
 ```
+
+The frontmatter gets `sessions` (when given) and `updated: <today>`. A vault with a note interface can make both `sessions` and the provenance tag mandatory; see [save_memory requirements](#save_memory-requirements).
 
 If your agent also keeps its own local memory folder (Claude Code does), `sync_memory()` mirrors everything under the vault's memory folder out to it, so writing a memory once in the vault doesn't also require a manual second write elsewhere. Configure the destination via `local_memory_dir` (see Configuration below). `sync_memory()` errors clearly if it isn't set, rather than silently doing nothing.
 
@@ -149,8 +153,8 @@ Two problems this solves: remembering to read a "where we left off" note at the 
 }
 ```
 
-- `session-start` injects the note at `session_start_note` (default `Memory/CURRENT.md`) as session context, and warns when the installed Erudition differs from the version the vault pins.
-- `stop` mirrors the vault's memory folder into the `memory` folder next to the session transcript, which is where Claude Code reads memory from.
+- `session-start` injects the note at `session_start_note` (default `Memory/CURRENT.md`) as session context, and warns when the installed Erudition differs from the version the vault pins. With a [note interface](#note-interface), it first renders `CURRENT.md`, `Dashboard.md` and `Installed.md`, and injects the fresh `CURRENT.md` instead.
+- `stop` mirrors the vault's memory folder into the `memory` folder next to the session transcript, which is where Claude Code reads memory from. With a note interface, it also lints the vault (showing only findings that are new in files that changed) and re-renders `Dashboard.md` when a note changed.
 - `git-guard` blocks destructive git commands, such as pushes, hard resets, and forced branch deletes.
 - `ticket-gate` holds code edits in a project until its version plan (`specs/vN/plan.md`) says `status: building`.
 
@@ -161,7 +165,10 @@ Hooks find the vault from the project folder, so a vault opened as a Claude Code
 A vault can carry `System/machines.toml`, which describes the Claude Code setup it expects on every machine that uses it. Every part is optional; a vault without one gets defaults and nothing enabled.
 
 ```toml
-erudition_version = "0.3.0"        # the version hooks and doctor expect
+erudition_version = "0.4.0"        # the version hooks and doctor expect
+
+[notes]
+interface = "System/note-interface.toml"   # turns on lint, rendered views, append_log_line
 
 [hosts.my-laptop]                   # one section per machine: its short hostname, lowercased
 projects_root = "/Users/me/Code"    # any key here becomes a {placeholder} in the settings fragment
@@ -211,6 +218,116 @@ Bootstrap checks the commands under `[checks.commands]` and adds a `[hosts.<this
 Every file it replaces is backed up first, and running it again on a set-up machine changes nothing. It never installs system packages; it prints where to get them. `--yes` never prompts; `--home <dir>` sets up a different home folder.
 
 `erudition doctor` checks the same things without changing anything and prints one line per check: `✅` fine, `⚠️` works but has drifted, `❌ <problem> → <fix>`. It exits 1 if anything is `❌`. Run it after bootstrap, after pulling manifest changes, or whenever a session behaves oddly.
+
+## Note interface
+
+Lint, the rendered views, `append_log_line` and the `save_memory` checks all read one file: the vault's note interface, a TOML file the manifest names under `[notes] interface`. It says where things live, which note type each location holds, what each type must contain, and how big a note may grow. Every table is optional and falls back to the defaults below; a vault without `[notes] interface` has these features off.
+
+```toml
+[folders]
+projects = "01-Projects"            # project notes: 01-Projects/<P>/<P>.md
+areas = "02-Areas"                  # area notes:    02-Areas/<A>/<A>.md
+daily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"
+daily_template = "Templates/Daily.md"
+memory = "Memory"
+archive = "04-Archive"              # search and lint skip it
+threads = "Memory/threads.md"       # open threads, injected at session start
+attachments = "Attachments"
+
+[locations]                         # glob -> note type; {folder} is the note's own folder name
+"01-Projects/*/{folder}.md" = "project"
+"02-Areas/*/{folder}.md" = "area"
+"Notes/**/*.md" = "resource"
+
+[types.project]
+required = ["type", "status", "blocked"]
+enums = { status = ["building", "paused", "done"] }
+sections = ["Why", "State", "Objectives", "Decisions", "Links"]
+optional_sections = ["Milestones"]
+tier = "note"
+
+[types.resource]
+required = ["type"]
+
+[tiers.note]                        # size in KB: target, warning, flag for the user
+ideal = 4
+caution = 8
+action = 12
+
+[tiers.memory]
+ideal = 2
+caution = 3
+action = 4
+
+[exempt]
+paths = ["Inbox/", "Templates/"]    # never linted
+
+[log]
+sources = ["manual", "auto:git"]    # allowed Log-line sources (fnmatch patterns)
+
+[memory]
+require_sessions = true
+require_provenance = true
+types = ["user", "feedback"]        # allowed memory types for lint; empty = any
+
+[render]
+current = "CURRENT.md"
+dashboard = "Dashboard.md"
+installed = "System/Installed.md"
+```
+
+A malformed interface never stops a session: the features that need it switch off and say why.
+
+### `erudition lint`
+
+```bash
+erudition lint                  # the whole vault
+erudition lint Notes/ a.md      # report on these paths only
+```
+
+Reports, never fixes. One line per finding, `level path: rule message`; exits 1 when there is an error.
+
+| Rule | Checks | Level |
+|---|---|---|
+| L1  | type, required frontmatter, enum values, `repo:` not absolute | error / warn |
+| L2  | `##` sections in the type's order | warn |
+| L3  | size past the tier's caution / action | warn / error |
+| L4  | a Log line that doesn't start with `- [[` | warn |
+| L5  | a Log line with no source tag, or `auto:` with no `^id` | warn |
+| L6  | two notes share a basename | error |
+| L7  | a wikilink or embed that points at nothing | warn |
+| L8  | a resource nothing links to | warn |
+| L9  | a non-image in attachments, or an image nothing embeds | warn |
+| L10 | memory: index length, provenance tags, memory type | warn |
+| L11 | the threads file over 5 lines | warn |
+| L12 | `### Now` with more than 5 open items | warn |
+| L13 | a project folder without `<P>.md` | warn |
+
+The Stop hook runs the same checks when anything changed, keeps the result in `.erudition/lint.json`, and only speaks up about findings that are new in files that changed.
+
+### Rendered views
+
+Three files are rendered, never edited by hand (each is overwritten on the next render), so the vault only tracks what people write:
+
+- **`CURRENT.md`**, at session start: open threads, projects in progress (blocked first), areas, the last 7 days of Log lines, and a lint count. If a render fails, the last one is injected with a warning.
+- **`Dashboard.md`**, at session start and at Stop when a note changed: one row per project and area (status, next step, open and recently done objectives, milestones, blocker, last activity), plus each project repo's most-changed files over 30 days. A project with `repo:` pointing at a `/ticket`-style repo takes its open count and next step from that repo's `specs/board.md`.
+- **`Installed.md`**, at session start: this machine's Claude Code skills (vault-linked, public or broken), user-scope MCP servers (command and args only, never `env` or headers), plugins, hooks, and the `--version` of each `[checks.commands]` entry.
+
+`Installed.md` describes one machine; add it to `[checks] untracked` if more than one machine shares the vault.
+
+### `append_log_line`
+
+The Daily note's `## Log` is the vault's event store, one line per event:
+
+```
+- [[Project]] what happened → what it led to (manual) ^id
+```
+
+`append_log_line` creates the Daily note from `daily_template` if needed, adds `## Log` if it's missing, and refuses a source not allowed by `[log] sources`. Automated sources (`auto:*`) must pass an `id`, and an id already in that Daily note means the event is already logged, so nothing is written twice. A project name that matches no note is still written, with a warning.
+
+### save_memory requirements
+
+With `[memory] require_sessions`, `save_memory` refuses a memory without `sessions`. With `require_provenance`, it refuses a body with no `(stated YYYY-MM-DD)` or `(adopted YYYY-MM-DD)` tag, so every rule says where it came from. Both default to on and switch off in the interface. A memory past the memory size tier is still written, and the result says by how much.
 
 ## Configuration
 
