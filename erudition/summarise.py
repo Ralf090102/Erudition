@@ -18,6 +18,7 @@ import os
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
@@ -134,19 +135,7 @@ def summarise(
     cwd = os.path.join(tempfile.gettempdir(), "erudition-summarise")
     os.makedirs(cwd, exist_ok=True)
     try:
-        result = subprocess.run(
-            argv,
-            input=prompt,
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=timeout,
-            cwd=cwd,
-            env=env,
-            # Never a visible window, even when the caller has no console.
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
+        result = _run(argv, prompt, timeout, cwd, env)
     except subprocess.TimeoutExpired:
         return fallback(title, first_prompt, "summarizer timed out", deny_terms)
     except OSError as exc:
@@ -163,3 +152,54 @@ def summarise(
     if hits:
         return SummaryRefused(hits)
     return Summary(cut(what, WHAT_LIMIT), cut(outcome, OUTCOME_LIMIT), "llm")
+
+
+def _run(argv: list[str], prompt: str, timeout: float, cwd: str, env: dict) -> subprocess.CompletedProcess:
+    """Run the summarizer; on timeout kill it with every process it started,
+    then raise TimeoutExpired. Killing only the top process (cmd.exe, when
+    `claude` is an npm .cmd shim) leaves node running, and a child that keeps
+    the output pipe open would stall the wait until it exits on its own."""
+    windows = sys.platform == "win32"
+    proc = subprocess.Popen(
+        argv,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+        text=True,
+        encoding="utf-8",
+        errors="replace",
+        cwd=cwd,
+        env=env,
+        # Never a visible window, even when the caller has no console.
+        creationflags=subprocess.CREATE_NO_WINDOW if windows else 0,
+        start_new_session=not windows,  # its own process group, killable as one
+    )
+    try:
+        stdout, stderr = proc.communicate(prompt, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        _kill_tree(proc)
+        try:
+            proc.communicate(timeout=5)
+        except subprocess.TimeoutExpired:
+            pass
+        raise
+    return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
+
+
+def _kill_tree(proc: subprocess.Popen) -> None:
+    try:
+        if sys.platform == "win32":
+            subprocess.run(
+                ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
+                capture_output=True,
+                timeout=15,
+                creationflags=subprocess.CREATE_NO_WINDOW,
+            )
+        else:
+            os.killpg(proc.pid, signal.SIGKILL)
+    except (OSError, subprocess.SubprocessError):
+        pass
+    try:
+        proc.kill()
+    except OSError:
+        pass

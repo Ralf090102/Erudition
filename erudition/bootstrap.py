@@ -546,7 +546,8 @@ def _toml_string(value: str) -> str:
 def _find_vault(args, run: Run) -> Path | None:
     if args.vault:
         return Path(args.vault).resolve()
-    if (Path.cwd() / DEFAULT_MANIFEST_PATH).is_file():
+    # The same test as the vault check: a manifest, or an Obsidian vault.
+    if not_a_vault(Path.cwd(), configured_manifest_path(run.home)) is None:
         return Path.cwd().resolve()
     if run.yes:
         return None

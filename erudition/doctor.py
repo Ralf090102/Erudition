@@ -248,12 +248,14 @@ def _same_path(a: str | Path, b: str | Path) -> bool:
 
 
 def _find_vault(arg: str | None, home: Path, home_given: bool = False) -> Path | None:
-    """--vault; else the current folder if it holds a manifest, else the user
-    config's vault_path. With --home, that home's user config comes before the
-    current folder: checking another home means checking its vault."""
+    """--vault; else the current folder if it is a vault (manifest or
+    .obsidian/), else the user config's vault_path. With --home, that home's
+    user config comes before the current folder: checking another home means
+    checking its vault."""
     if arg:
         return Path(arg).resolve()
-    here = Path.cwd().resolve() if (Path.cwd() / DEFAULT_MANIFEST_PATH).is_file() else None
+    in_vault = bootstrap.not_a_vault(Path.cwd(), bootstrap.configured_manifest_path(home)) is None
+    here = Path.cwd().resolve() if in_vault else None
     if here is not None and not home_given:
         return here
     try:
