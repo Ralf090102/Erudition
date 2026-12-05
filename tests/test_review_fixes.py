@@ -334,3 +334,28 @@ def test_doctor_flags_config_pointing_at_non_vault(tmp_path, monkeypatch, capsys
     monkeypatch.chdir(home)
     assert doctor.run(["--home", str(home)]) == 1
     assert "not a vault" in capsys.readouterr().out
+
+
+# --- the detached digest opens no window on Windows ---------------------------------
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows console behaviour")
+def test_launch_has_a_hidden_console(tmp_path):
+    """A console-less process (DETACHED_PROCESS) makes Windows open a visible
+    window for each console program it starts; the digest must instead own a
+    console that is hidden, which its claude and git children share."""
+    out = tmp_path / "console.txt"
+    vault = tmp_path / "v"
+    vault.mkdir()
+    code = (
+        # GetConsoleCP is 0 with no console attached; a hidden console has no
+        # visible window (GetConsoleWindow may even be NULL for it).
+        "import ctypes; k=ctypes.windll.kernel32; u=ctypes.windll.user32; h=k.GetConsoleWindow(); "
+        f"open(r'{out}', 'w').write(f'{{k.GetConsoleCP() != 0}} {{bool(h and u.IsWindowVisible(h))}}')"
+    )
+    launch.launch_detached([sys.executable, "-c", code], vault)
+    for _ in range(100):
+        if out.exists() and out.read_text():
+            break
+        time.sleep(0.1)
+    assert out.read_text() == "True False"

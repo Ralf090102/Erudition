@@ -2,7 +2,8 @@
 
 SessionEnd must return quickly, and the summariser takes seconds per
 session, so the hooks only launch the digest and leave. The child outlives
-the hook (and the Claude Code process): on Windows it gets no console, its
+the hook (and the Claude Code process): on Windows it gets a hidden console
+(shared by the claude and git processes it starts, so no window opens), its
 own process group, and breaks away from the hook's job object when the job
 allows it; on POSIX it starts a new session. Its output is appended to
 `.erudition/digest.log` in the vault, trimmed to the last 200 lines.
@@ -52,11 +53,10 @@ def launch_detached(argv: list[str], vault: Path) -> None:
             "env": {**os.environ, "ERUDITION_VAULT_PATH": str(vault)},
         }
         if sys.platform == "win32":
-            flags = (
-                subprocess.DETACHED_PROCESS
-                | subprocess.CREATE_NEW_PROCESS_GROUP
-                | subprocess.CREATE_NO_WINDOW
-            )
+            # A hidden console, not DETACHED_PROCESS: a process with no
+            # console makes Windows open a new, visible one for every console
+            # program it starts (claude, git), which flashed up on screen.
+            flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
             try:
                 subprocess.Popen(argv, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kwargs)
                 return

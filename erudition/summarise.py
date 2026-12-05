@@ -144,6 +144,8 @@ def summarise(
             timeout=timeout,
             cwd=cwd,
             env=env,
+            # Never a visible window, even when the caller has no console.
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
     except subprocess.TimeoutExpired:
         return fallback(title, first_prompt, "summarizer timed out", deny_terms)
