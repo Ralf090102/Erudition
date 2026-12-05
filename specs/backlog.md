@@ -22,3 +22,7 @@ Report: vault note `01-Projects/Erudition/Erudition-Architecture-Review.md`. Bug
 - **`session_start_note` default** is `Memory/CURRENT.md` while the render target defaults to `CURRENT.md`; aligning it is a breaking change for vaults relying on the old default.
 - **Pending lines without `^id`** (hand-added to `## Log (pending)`) are invisible to `list_pending` and keep the section alive; decide whether to support them or lint them.
 - **Lock tests are single-process only:** add a multi-process test of the log lock and the digest run lock.
+
+## Project brief at session start in code repos (raised 2026-12-05)
+
+Today a session in a code repo (terminal or T3 Code) gets nothing from SessionStart (`hook session-start` prints `{}` outside the vault); the project's Eru note reaches it only through `/eru-catchup` or an `eru` tool call the model decides to make. Candidate: for a repo in `[automation.projects]`, inject a ~1 KB brief from `<P>.md` (Objectives Now, last 3 Decisions, the repo's next ready ticket from `specs/board.md`) plus that project's last 5 Log lines. Measure before and after: does the session pick up open work without being told? Eru v2.2 candidate; needs the user's go.
