@@ -26,3 +26,9 @@ Report: vault note `01-Projects/Erudition/Erudition-Architecture-Review.md`. Bug
 ## Project brief at session start in code repos (raised 2026-12-05)
 
 Today a session in a code repo (terminal or T3 Code) gets nothing from SessionStart (`hook session-start` prints `{}` outside the vault); the project's Eru note reaches it only through `/eru-catchup` or an `eru` tool call the model decides to make. Candidate: for a repo in `[automation.projects]`, inject a ~1 KB brief from `<P>.md` (Objectives Now, last 3 Decisions, the repo's next ready ticket from `specs/board.md`) plus that project's last 5 Log lines. Measure before and after: does the session pick up open work without being told? Eru v2.2 candidate; needs the user's go.
+
+## From the 2026-12-05 council on archive and one-shot work (user approved)
+
+Not before the Eru v2.1 4-week test reads out.
+- **Correction mining:** have the digest flag correction rounds in a session ("user corrected X") and propose the matching `CLAUDE.md` rule or skill edit. Only if tagging correction rounds by cause shows a repeating pattern.
+- **`search_notes` with the archive:** an optional switch to include `04-Archive/` (ranked below live notes). Only after a real search misses something that sat in the archive.
