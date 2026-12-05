@@ -27,4 +27,4 @@
 | 08 | [save-memory-checks](v2/tickets/08-save-memory-checks/prd.md) | done (local; CI in 10) | 01 |
 | 09 | [upgrade-fixes](v2/tickets/09-upgrade-fixes/prd.md) | done (local; CI in 10) | – |
 | 10 | [release](v2/tickets/10-release/prd.md) | done (CI green on 3 OSes; 0.4.0 on PyPI, clean install verified) | 01–09 |
-| 11 | [eru-cutover](v2/tickets/11-eru-cutover/prd.md) | ready | 10 |
+| 11 | [eru-cutover](v2/tickets/11-eru-cutover/prd.md) | done (wingoat11 + Mac doctor all ✅ on 0.4.2; renders live) | 10 |
