@@ -73,5 +73,6 @@ Planned 2026-12-05 without a live grilling: the user asked for a one-shot ("make
   - B13 a failed hot-spot lookup was cached for the day; it now retries.
   - B15 review edits are neutralised (no `[[`, `→`, `^id` inside); `erudition pending list <bad DAYS>` is a usage error; rendered views are written with LF on every OS.
   - Docs: README tool count (13), the no-recursion claim, `hooks.py` / `cli.py` docstrings, and the repo `CLAUDE.md` (it pointed at vault notes deleted in the Eru v2 compaction).
+- 2026-12-05 (user's `erudition doctor` output): `bootstrap` accepted `D:\GitHub` (the projects root, no manifest) as the vault and wrote it to the user config; `doctor` then checked that folder and passed, since a missing manifest is valid. Both now refuse a folder with neither `System/machines.toml` nor `.obsidian/` (`bootstrap.not_a_vault`). `erudition pending list <bad DAYS>` is now rejected before the config loads (its test had depended on the real user config).
 
 ## Post-release

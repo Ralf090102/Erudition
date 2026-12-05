@@ -272,8 +272,12 @@ def run(argv: list[str]) -> int:
     home = Path(args.home).resolve() if args.home else Path.home()
     r = Report(home, bool(args.home))
     vault = _find_vault(args.vault, home, bool(args.home))
-    if vault is None or not vault.is_dir():
+    if vault is None:
         r.fail("vault", "no vault found", f"pass --vault <path>, or run {BOOTSTRAP}")
+        return 1
+    why = bootstrap.not_a_vault(vault)
+    if why:
+        r.fail("vault", why, f"run {BOOTSTRAP} --vault <your vault> (it rewrites the user config's vault_path)")
         return 1
     try:
         manifest = load_manifest(vault)

@@ -314,7 +314,8 @@ def run(args: list[str]) -> int:
     if action in ("-h", "--help"):
         print(_USAGE)
         return 0
-    if action not in ("list", "approve", "discard") or (action != "list" and not rest):
+    bad_days = action == "list" and rest and not rest[0].isdigit()
+    if action not in ("list", "approve", "discard") or (action != "list" and not rest) or bad_days:
         print(_USAGE)
         return 2
     try:
@@ -328,9 +329,6 @@ def run(args: list[str]) -> int:
         print("pending is off: the vault declares no note interface ([notes] interface in its manifest)")
         return 1
     if action == "list":
-        if rest and not rest[0].isdigit():
-            print(_USAGE)
-            return 2
         days = int(rest[0]) if rest else 14
         print(format_list(*list_pending(config.vault_path, interface, days)))
         return 0

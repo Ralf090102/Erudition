@@ -300,3 +300,37 @@ def test_workdir_ignores_itself(tmp_path):
 def test_state_save_creates_ignored_workdir(tmp_path):
     state.save(tmp_path, {"last_run": None, "sessions": {}})
     assert (tmp_path / ".erudition" / ".gitignore").exists()
+
+
+# --- bootstrap / doctor refuse a folder that isn't a vault --------------------------
+
+
+def test_not_a_vault(tmp_path):
+    from erudition.bootstrap import not_a_vault
+
+    assert "not a vault" in not_a_vault(tmp_path)
+    (tmp_path / ".obsidian").mkdir()
+    assert not_a_vault(tmp_path) is None
+    other = tmp_path / "m"
+    write(other / "System/machines.toml", "")
+    assert not_a_vault(other) is None
+
+
+def test_bootstrap_refuses_parent_folder(tmp_path, capsys):
+    from erudition import bootstrap
+
+    home = tmp_path / "home"
+    home.mkdir()
+    code = bootstrap.run(["--vault", str(tmp_path), "--home", str(home), "--yes"])
+    assert code == 1 and "not a vault" in capsys.readouterr().out
+    assert not (home / ".config").exists()
+
+
+def test_doctor_flags_config_pointing_at_non_vault(tmp_path, monkeypatch, capsys):
+    from erudition import doctor
+
+    home = tmp_path / "home"
+    write(home / ".config/erudition/erudition.toml", f"vault_path = '{tmp_path.as_posix()}'\n")
+    monkeypatch.chdir(home)
+    assert doctor.run(["--home", str(home)]) == 1
+    assert "not a vault" in capsys.readouterr().out

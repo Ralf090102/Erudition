@@ -553,6 +553,19 @@ def _find_vault(args, run: Run) -> Path | None:
     return Path(answer).expanduser().resolve() if answer else None
 
 
+def not_a_vault(path: Path) -> str | None:
+    """Why `path` can't be a vault, or None. A vault holds the manifest or an
+    Obsidian `.obsidian/` folder; this catches a parent folder typed by
+    mistake (say the projects root), which would otherwise be written to the
+    user config and pass every check, since a missing manifest is valid."""
+    path = Path(path)
+    if not path.is_dir():
+        return f"{path} is not a folder"
+    if (path / DEFAULT_MANIFEST_PATH).is_file() or (path / ".obsidian").is_dir():
+        return None
+    return f"{path} has neither {DEFAULT_MANIFEST_PATH} nor .obsidian/: not a vault"
+
+
 def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
     parser = argparse.ArgumentParser(prog="erudition bootstrap")
     parser.add_argument("--vault", help="the vault to set up (default: the current folder)")
@@ -566,8 +579,12 @@ def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
     r.home_overridden = bool(args.home)
 
     vault = _find_vault(args, r)
-    if vault is None or not vault.is_dir():
+    if vault is None:
         r.fail("vault", "no vault found", "pass --vault <path> or run from the vault folder")
+        return 1
+    why = not_a_vault(vault)
+    if why:
+        r.fail("vault", why, "pass --vault <path> or run from the vault folder")
         return 1
     try:
         manifest = load_manifest(vault)
