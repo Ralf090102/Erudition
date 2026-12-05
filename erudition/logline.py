@@ -1,0 +1,244 @@
+"""Append one event line to a Daily note's `## Log`.
+
+The Daily note's Log is the vault's only event store. Each line reads
+
+    - [[project]] what → outcome (source) ^id
+
+with `→ outcome` and `^id` only when given. Automated writers pass an id (a
+session id or commit sha) so the same event is never logged twice, even
+after two machines merge their Daily notes.
+
+`append_log_line` does the read-modify-write under a per-machine lock in
+`.erudition/`, so two writers on one machine never lose a line. It returns
+what happened; the MCP tool in erudition.server adds the search-index update
+and the optional commit.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import os
+import re
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass
+from pathlib import Path
+
+from erudition.interface import Interface
+
+LOCK_NAME = "log.lock"
+# A lock older than this is left over from a crashed writer: take it over.
+_STALE_LOCK_SECONDS = 30.0
+_LOCK_TIMEOUT_SECONDS = 10.0
+
+_ID_RE = re.compile(r"^[A-Za-z0-9-]+$")
+_HEADING_RE = re.compile(r"^#{1,2}\s")
+_PLACEHOLDER_RE = re.compile(r"\{\{\s*(date|title)(?::([^}]*))?\s*\}\}")
+
+
+@dataclass(frozen=True)
+class LogResult:
+    # "written", "duplicate" or "refused".
+    status: str
+    message: str
+    path: str = ""
+    content: str = ""
+
+
+def format_line(project: str, what: str, outcome: str = "", source: str = "manual", id: str = "") -> str:
+    line = f"- [[{project}]] {what}"
+    if outcome:
+        line += f" → {outcome}"
+    line += f" ({source})"
+    if id:
+        line += f" ^{id}"
+    return line
+
+
+def append_log_line(
+    vault: Path,
+    interface: Interface,
+    project: str,
+    what: str,
+    outcome: str = "",
+    source: str = "manual",
+    id: str = "",
+    date: str = "",
+) -> LogResult:
+    project, what, outcome = _one_line(project), _one_line(what), _one_line(outcome)
+    source, id = source.strip(), id.strip()
+
+    refusal = _check(interface, project, what, source, id)
+    if refusal:
+        return LogResult("refused", f"Refused: {refusal}. Nothing written.")
+    try:
+        day = dt.date.fromisoformat(date) if date else dt.date.today()
+    except ValueError:
+        return LogResult("refused", f"Refused: date {date!r} is not YYYY-MM-DD. Nothing written.")
+
+    rel = interface.daily_path(day)
+    target = Path(vault) / rel
+    line = format_line(project, what, outcome, source, id)
+
+    with _lock(Path(vault) / ".erudition" / LOCK_NAME):
+        existed = target.is_file()
+        if existed:
+            with target.open(encoding="utf-8", newline="") as f:
+                raw = f.read()
+        else:
+            raw = _from_template(Path(vault), interface, day, target.stem)
+        newline = "\r\n" if "\r\n" in raw else "\n"
+        text = raw.replace("\r\n", "\n")
+
+        if id and re.search(rf"\^{re.escape(id)}(?=\s|$)", text, re.MULTILINE):
+            return LogResult("duplicate", f"Already logged: ^{id} is in {rel}. Nothing written.", rel)
+
+        updated = insert_log_line(text, line).replace("\n", newline)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        with target.open("w", encoding="utf-8", newline="") as f:
+            f.write(updated)
+
+    message = f"Logged to {rel}{'' if existed else ' (created)'}: {line}"
+    if not _resolves(Path(vault), project):
+        message += f"\n⚠️ [[{project}]] links to no note in the vault."
+    return LogResult("written", message, rel, updated)
+
+
+def insert_log_line(text: str, line: str) -> str:
+    """`text` with `line` at the end of its `## Log` section; the section is
+    added after `## Goals` (else at the end) when missing, and a lone `-`
+    placeholder in it is replaced."""
+    lines = text.split("\n")
+    start = _find_heading(lines, "Log")
+    if start is None:
+        lines, start = _add_log_section(lines)
+
+    end = start + 1
+    while end < len(lines) and not _HEADING_RE.match(lines[end]):
+        end += 1
+
+    body = [i for i in range(start + 1, end) if lines[i].strip()]
+    if len(body) == 1 and lines[body[0]].strip() == "-":
+        lines[body[0]] = line
+    else:
+        at = (body[-1] + 1) if body else start + 1
+        lines.insert(at, line)
+    return "\n".join(lines)
+
+
+def _check(interface: Interface, project: str, what: str, source: str, id: str) -> str | None:
+    if not project:
+        return "project is empty"
+    if not what:
+        return "what is empty"
+    if not interface.log.allows(source):
+        allowed = ", ".join(interface.log.sources)
+        return f"source {source!r} is not one of the vault's log sources ({allowed})"
+    if source.startswith("auto:") and not id:
+        return f"an automated line ({source}) needs an id"
+    if id and not _ID_RE.match(id):
+        return f"id {id!r} may hold only letters, digits and hyphens"
+    return None
+
+
+def _one_line(text: str) -> str:
+    return " ".join(text.split())
+
+
+def _find_heading(lines: list[str], name: str) -> int | None:
+    for i, text in enumerate(lines):
+        if text.strip() == f"## {name}":
+            return i
+    return None
+
+
+def _add_log_section(lines: list[str]) -> tuple[list[str], int]:
+    goals = _find_heading(lines, "Goals")
+    if goals is None:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines += ["", "## Log", ""]
+        return lines, len(lines) - 2
+    at = goals + 1
+    while at < len(lines) and not _HEADING_RE.match(lines[at]):
+        at += 1
+    if at == len(lines):
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines += ["", "## Log", ""]
+        return lines, len(lines) - 2
+    # Before the heading that follows Goals, keeping a blank line between.
+    lines[at:at] = ["## Log", ""]
+    return lines, at
+
+
+def _from_template(vault: Path, interface: Interface, day: dt.date, title: str) -> str:
+    template = vault / interface.folders.daily_template
+    try:
+        text = template.read_text(encoding="utf-8")
+    except OSError:
+        text = f"---\ntype: daily\ndate: {{{{date:YYYY-MM-DD}}}}\n---\n\n# {{{{date:YYYY-MM-DD}}}}\n\n## Log\n"
+
+    def fill(match: re.Match[str]) -> str:
+        if match.group(1) == "title":
+            return title
+        fmt = (match.group(2) or "YYYY-MM-DD").strip()
+        return (
+            fmt.replace("YYYY", f"{day.year:04d}")
+            .replace("MM", f"{day.month:02d}")
+            .replace("DD", f"{day.day:02d}")
+        )
+
+    return _PLACEHOLDER_RE.sub(fill, text)
+
+
+def _resolves(vault: Path, link: str) -> bool:
+    """Whether an Obsidian link target names a note: a vault path, or a
+    basename anywhere in the vault."""
+    target = link.split("|", 1)[0].split("#", 1)[0].strip()
+    if not target:
+        return False
+    name = target if target.endswith(".md") else f"{target}.md"
+    if "/" in target and (vault / name).is_file():
+        return True
+    basename = Path(name).name
+    for path in vault.rglob(basename):
+        if ".obsidian" not in path.parts and ".erudition" not in path.parts:
+            return True
+    return False
+
+
+@contextmanager
+def _lock(path: Path):
+    """An exclusive lock file: created with O_EXCL, retried until free,
+    taken over when stale."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    deadline = time.monotonic() + _LOCK_TIMEOUT_SECONDS
+    while True:
+        try:
+            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            break
+        except FileExistsError:
+            try:
+                if time.time() - path.stat().st_mtime > _STALE_LOCK_SECONDS:
+                    path.unlink(missing_ok=True)
+                    continue
+            except OSError:
+                pass
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"Log lock {path} held for over {_LOCK_TIMEOUT_SECONDS:.0f}s")
+            time.sleep(0.01)
+        except PermissionError:
+            # Windows: the file is being deleted by the previous holder.
+            if time.monotonic() > deadline:
+                raise
+            time.sleep(0.01)
+    try:
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+        yield
+    finally:
+        try:
+            path.unlink()
+        except OSError:
+            pass

@@ -16,7 +16,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from erudition import memory_sync, search_index
+from erudition import logline, memory_sync, search_index
 from erudition.config import EruditionConfigError, load_config
 from erudition.git_utils import commit_write
 from erudition.interface import Interface, InterfaceError, load_interface
@@ -497,6 +497,59 @@ def str_replace_in_note(
 
     new_content = old_content.replace(old_string, new_string, 1)
     return _write_vault_file(path, new_content, overwrite=True, action="edit", dry_run=dry_run)
+
+
+@mcp.tool()
+def append_log_line(
+    project: str,
+    what: str,
+    outcome: str = "",
+    source: str = "manual",
+    id: str = "",
+    date: str = "",
+) -> str:
+    """
+    Log one event to a Daily note's `## Log` as
+    `- [[project]] what → outcome (source) ^id`. Creates the Daily note from
+    the vault's template if it doesn't exist and adds a `## Log` section if
+    it's missing. Needs the vault's note interface (`[notes] interface` in
+    its manifest).
+
+    Args:
+        project: The project or area note the event belongs to, as a link
+            target (e.g. "Erudition"). A name that matches no note is still
+            written, with a warning.
+        what: What happened, one line.
+        outcome: What it led to (optional), written after "→".
+        source: "manual" for a line written in a live session (default), or
+            one of the vault's automated sources such as "auto:git".
+        id: A session id or commit sha. Required for automated sources; an id
+            already in that Daily note means the event is already logged and
+            nothing is written.
+        date: YYYY-MM-DD of the Daily note to write to (default: today).
+    """
+    interface, warning = _vault_interface()
+    if interface is None:
+        reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
+        return f"append_log_line is off: {reason}"
+
+    try:
+        result = logline.append_log_line(VAULT_PATH, interface, project, what, outcome, source, id, date)
+    except TimeoutError as exc:
+        return f"Not logged: {exc}. Try again."
+    if result.status != "written":
+        return result.message
+
+    message = result.message
+    target = VAULT_PATH / result.path
+    index_warning = search_index.update_file(VAULT_PATH, result.path, result.content, target.stat().st_mtime)
+    if index_warning:
+        message += f" ({index_warning})"
+    if _config.auto_commit:
+        commit_warning = commit_write(VAULT_PATH, result.path, "log")
+        if commit_warning:
+            message += f" ({commit_warning})"
+    return message
 
 
 @mcp.tool()

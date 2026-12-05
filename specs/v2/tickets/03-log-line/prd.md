@@ -13,6 +13,8 @@ MCP tool `append_log_line(project, what, outcome="", source="manual", id="", dat
 - `[[project]]` resolving to no note → writes, and the result carries a ⚠.
 - A per-machine file lock in `.erudition/` around read-modify-write; the search index is updated like other writes.
 
+As built (clarified 2026-12-05): newlines in `project`/`what`/`outcome` fold to spaces; also refused: an `id` with characters other than letters, digits and `-` (Obsidian block ids), and a `date` that isn't `YYYY-MM-DD`. No template file → a minimal Daily (`type`, `date`, `## Log`). Template placeholders: `{{date}}`, `{{date:FMT}}` (YYYY/MM/DD), `{{title}}`. A file's CRLF line endings are kept. The lock (`.erudition/log.lock`) is taken over after 30 s and gives up after 10 s with "Not logged: …".
+
 ## Non-goals
 Redaction (v2.1). Rewriting skills to call it (Eru Phase 6). Editing or deleting Log lines.
 
