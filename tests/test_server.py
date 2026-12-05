@@ -547,3 +547,66 @@ def test_auto_commit_off_by_default_makes_no_commit(reload_server, vault_path):
         ["git", "log", "--oneline"], cwd=vault_path, capture_output=True, text=True
     ).stdout
     assert log.strip() == ""  # initial repo has no commits, and write_note added none
+
+
+# ---------------------------------------------------------------------------
+# search_notes: the archive (v2 ticket 02)
+# ---------------------------------------------------------------------------
+
+
+def _with_interface(vault_path, body='[folders]\narchive = "04-Archive"\n'):
+    (vault_path / "System").mkdir(exist_ok=True)
+    (vault_path / "System" / "machines.toml").write_text(
+        '[notes]\ninterface = "System/note-interface.toml"\n', encoding="utf-8"
+    )
+    (vault_path / "System" / "note-interface.toml").write_text(body, encoding="utf-8")
+
+
+def _archive_vault(server, vault_path):
+    _with_interface(vault_path)
+    server.write_note("04-Archive/Old/old.md", "the zanzibar plan")
+    server.write_note("01-Projects/Live/Live.md", "nothing to see")
+
+
+def _force_linear_scan(server, monkeypatch):
+    def unavailable(*args, **kwargs):
+        raise server.SearchIndexUnavailable("no fts5")
+
+    monkeypatch.setattr(server.search_index, "search", unavailable)
+
+
+@pytest.mark.parametrize("linear", [False, True], ids=["index", "linear-scan"])
+def test_search_notes_skips_the_archive_by_default(server, vault_path, monkeypatch, linear):
+    _archive_vault(server, vault_path)
+    if linear:
+        _force_linear_scan(server, monkeypatch)
+
+    assert "No matches" in server.search_notes("zanzibar")
+    assert "04-Archive/Old/old.md" in server.search_notes("zanzibar", include_archive=True)
+    assert "04-Archive/Old/old.md" in server.search_notes("zanzibar", folder="04-Archive")
+    assert "04-Archive/Old/old.md" in server.search_notes("zanzibar", folder="04-Archive/Old")
+
+
+def test_search_notes_archive_prefix_does_not_hide_lookalike_folders(server, vault_path):
+    _archive_vault(server, vault_path)
+    server.write_note("04-Archive-notes/x.md", "zanzibar again")
+
+    result = server.search_notes("zanzibar")
+    assert "04-Archive-notes/x.md" in result
+    assert "04-Archive/Old" not in result
+
+
+@pytest.mark.parametrize("linear", [False, True], ids=["index", "linear-scan"])
+def test_search_notes_without_interface_returns_archived_hits(server, vault_path, monkeypatch, linear):
+    server.write_note("04-Archive/Old/old.md", "the zanzibar plan")
+    if linear:
+        _force_linear_scan(server, monkeypatch)
+
+    assert "04-Archive/Old/old.md" in server.search_notes("zanzibar")
+
+
+def test_search_notes_with_a_broken_interface_does_not_filter(server, vault_path):
+    _with_interface(vault_path, body="[folders\n")
+    server.write_note("04-Archive/Old/old.md", "the zanzibar plan")
+
+    assert "04-Archive/Old/old.md" in server.search_notes("zanzibar")

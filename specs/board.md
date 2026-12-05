@@ -18,7 +18,7 @@
 | # | Ticket | Status | Depends on |
 |---|---|---|---|
 | 01 | [interface](v2/tickets/01-interface/prd.md) | done (local, 288 pass; CI matrix in 10) | – |
-| 02 | [search-archive](v2/tickets/02-search-archive/prd.md) | ready | 01 |
+| 02 | [search-archive](v2/tickets/02-search-archive/prd.md) | done (local; CI in 10) | 01 |
 | 03 | [log-line](v2/tickets/03-log-line/prd.md) | ready | 01 |
 | 04 | [lint](v2/tickets/04-lint/prd.md) | ready | 01 |
 | 05 | [render-current](v2/tickets/05-render-current/prd.md) | ready | 01, 04 |

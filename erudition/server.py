@@ -19,6 +19,8 @@ from mcp.server.fastmcp import FastMCP
 from erudition import memory_sync, search_index
 from erudition.config import EruditionConfigError, load_config
 from erudition.git_utils import commit_write
+from erudition.interface import Interface, InterfaceError, load_interface
+from erudition.manifest import ManifestError, load_manifest
 from erudition.search_index import SearchIndexUnavailable
 
 try:
@@ -55,6 +57,24 @@ def _resolve(path: str) -> Path:
     if not resolved.is_relative_to(VAULT_PATH.resolve()):
         raise ValueError(f"Path escapes vault: {path}")
     return resolved
+
+
+def _vault_interface() -> tuple[Interface | None, str | None]:
+    """The vault's note interface, read fresh each call (the file is small
+    and may change mid-session), plus a one-line warning when the manifest
+    or the interface can't be read. (None, None): the vault declares none.
+    """
+    try:
+        manifest = load_manifest(VAULT_PATH, _config.manifest_path)
+        return load_interface(VAULT_PATH, manifest), None
+    except (ManifestError, InterfaceError) as exc:
+        return None, f"⚠️ {exc}"
+
+
+def _under(rel_path: str, folder: str) -> bool:
+    """Whether a vault-relative path is `folder` or inside it."""
+    rel_path, folder = rel_path.replace("\\", "/").strip("/"), folder.replace("\\", "/").strip("/")
+    return bool(folder) and (rel_path == folder or rel_path.startswith(folder + "/"))
 
 
 def _note_to_vault_path(full_path: Path) -> str:
@@ -289,7 +309,9 @@ def _line_matches_any(note_path: Path, terms: list[str]) -> list[str]:
     ]
 
 
-def _search_notes_linear_scan(base: Path, query_lower: str) -> tuple[list[str], int]:
+def _search_notes_linear_scan(
+    base: Path, query_lower: str, skip_folder: str | None = None
+) -> tuple[list[str], int]:
     """The original full linear scan, kept as the fallback for when the FTS5
     index isn't available (e.g. a sqlite3 build without FTS5 compiled in).
     """
@@ -297,6 +319,8 @@ def _search_notes_linear_scan(base: Path, query_lower: str) -> tuple[list[str], 
     note_count = 0
     for note_path in sorted(base.rglob("*.md")):
         if ".obsidian" in note_path.parts or ".erudition" in note_path.parts:
+            continue
+        if skip_folder and _under(_note_to_vault_path(note_path), skip_folder):
             continue
         note_count += 1
         matches = _line_matches(note_path, query_lower)
@@ -306,7 +330,7 @@ def _search_notes_linear_scan(base: Path, query_lower: str) -> tuple[list[str], 
 
 
 @mcp.tool()
-def search_notes(query: str, folder: str = "") -> str:
+def search_notes(query: str, folder: str = "", include_archive: bool = False) -> str:
     """
     Search note contents for a query string (case-insensitive). Backed by a
     rebuildable SQLite FTS5 index, so it's token-based, not raw substring
@@ -318,10 +342,21 @@ def search_notes(query: str, folder: str = "") -> str:
     Args:
         query: Text to search for
         folder: Limit search to this vault-relative folder (optional)
+        include_archive: If False (default), notes in the vault's archive
+            folder (from its note interface) are left out, unless `folder`
+            itself is inside the archive.
     """
     base = _resolve(folder) if folder else VAULT_PATH
     if not base.exists():
         return f"Folder not found: {folder}"
+
+    skip_archive = None
+    if not include_archive:
+        interface, _ = _vault_interface()
+        archive = interface.folders.archive if interface else ""
+        rel_base = _note_to_vault_path(base) if folder else ""
+        if archive and not _under(rel_base, archive):
+            skip_archive = archive
 
     query_lower = query.lower()
     start = time.perf_counter()
@@ -334,6 +369,8 @@ def search_notes(query: str, folder: str = "") -> str:
             note_path = VAULT_PATH / rel_path
             if not note_path.is_relative_to(base):
                 continue
+            if skip_archive and _under(rel_path, skip_archive):
+                continue
             matches = _line_matches_any(note_path, terms)
             if matches:
                 results.append(f"{rel_path}\n" + "\n".join(matches))
@@ -343,7 +380,7 @@ def search_notes(query: str, folder: str = "") -> str:
                 # rather than silently dropping a real match.
                 results.append(f"{rel_path}\n  (matched by the search index; no single line to highlight)")
     except SearchIndexUnavailable:
-        results, note_count = _search_notes_linear_scan(base, query_lower)
+        results, note_count = _search_notes_linear_scan(base, query_lower, skip_archive)
 
     elapsed = time.perf_counter() - start
 
