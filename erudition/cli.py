@@ -1,7 +1,7 @@
 """The `erudition` command.
 
 `erudition hook <name>` runs a Claude Code hook, `erudition bootstrap` sets
-up this machine from a vault; anything else starts the MCP server. These are
+up this machine from a vault, `erudition lint` checks its notes; anything else starts the MCP server. These are
 dispatched before erudition.server is imported, because
 that module resolves its config at import time and can't see the hook's
 project folder ($CLAUDE_PROJECT_DIR): importing it first would make a hook
@@ -25,7 +25,7 @@ def _utf8_output() -> None:
 
 def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
-    if args and args[0] in ("hook", "bootstrap", "doctor"):
+    if args and args[0] in ("hook", "bootstrap", "doctor", "lint"):
         _utf8_output()
     if args and args[0] == "hook":
         from erudition.hooks import run_hook_cli
@@ -39,6 +39,11 @@ def main(argv: list[str] | None = None) -> None:
         from erudition import doctor
 
         raise SystemExit(doctor.run(args[1:]))
+
+    if args and args[0] == "lint":
+        from erudition import lint
+
+        raise SystemExit(lint.run(args[1:]))
 
     from erudition import server
 

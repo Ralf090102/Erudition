@@ -1,0 +1,667 @@
+"""Tests for erudition/lint.py: rules L1–L13, the CLI and the Stop check."""
+
+import json
+import os
+
+import pytest
+
+from erudition import hooks, lint
+from erudition.interface import load_interface
+from erudition.lint import lint_vault, parse_frontmatter, stop_check
+from erudition.manifest import Manifest
+
+INTERFACE = """\
+[folders]
+projects = "01-Projects"
+areas = "02-Areas"
+archive = "04-Archive"
+memory = "Memory"
+threads = "Memory/threads.md"
+attachments = "Attachments"
+
+[locations]
+"01-Projects/*/{folder}.md" = "project"
+"02-Areas/*/{folder}.md" = "area"
+"03-Resources/**/*.md" = "resource"
+"Daily/*/*.md" = "daily"
+
+[types.project]
+required = ["type", "status", "blocked"]
+enums = { status = ["building", "paused", "done"] }
+sections = ["Why", "State", "Objectives", "Decisions", "Links"]
+optional_sections = ["Milestones", "Gotchas"]
+tier = "note"
+
+[types.resource]
+required = ["type"]
+sections = ["Summary", "Details", "Related"]
+tier = "resource"
+
+[types.daily]
+required = ["type", "date"]
+
+[tiers.note]
+ideal = 4
+caution = 8
+action = 12
+
+[tiers.resource]
+ideal = 1
+caution = 2
+action = 3
+
+[tiers.memory]
+ideal = 2
+caution = 3
+action = 4
+
+[tiers."CLAUDE.md"]
+ideal = 1
+caution = 2
+action = 3
+
+[exempt]
+paths = ["00-Inbox/", "Templates/", "Memory/"]
+
+[log]
+sources = ["manual", "auto:session@*", "auto:git"]
+
+[memory]
+types = ["user", "feedback"]
+"""
+
+PROJECT = """\
+---
+type: project
+status: {status}
+blocked:
+repo: {repo}
+---
+
+# {name}
+
+## Why
+Because.
+
+## State
+Fine.
+
+## Objectives
+### Later
+- [ ] Something
+### Someday
+- [ ] A dream
+
+## Milestones
+- [x] 0.1 shipped ✅ 2026-11-01
+
+## Decisions
+- 2026-11-01: Chose A. Beat: B.
+
+## Gotchas
+- Watch out for C.
+
+## Links
+- [[{name}#Why|why]]
+"""
+
+
+def _project(name="Alpha", status="building", repo="Alpha", pad=0):
+    return PROJECT.format(name=name, status=status, repo=repo) + ("\n" + "x" * pad + "\n" if pad else "")
+
+
+def _write(vault, rel, body):
+    path = vault / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if isinstance(body, bytes):
+        path.write_bytes(body)
+    else:
+        path.write_text(body, encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def vault(tmp_path):
+    root = tmp_path / "vault"
+    _write(root, "System/note-interface.toml", INTERFACE)
+    _write(root, "System/machines.toml", '[notes]\ninterface = "System/note-interface.toml"\n')
+    _write(root, "01-Projects/Alpha/Alpha.md", _project())
+    return root
+
+
+def _interface(vault):
+    return load_interface(vault, Manifest(notes_interface="System/note-interface.toml"))
+
+
+def _lint(vault):
+    return lint_vault(vault, _interface(vault))
+
+
+def _for(vault, path, rule=None):
+    return [f for f in _lint(vault) if f.path == path and (rule is None or f.rule == rule)]
+
+
+def test_a_clean_project_has_no_findings(vault):
+    assert _lint(vault) == []
+
+
+# --- frontmatter ------------------------------------------------------------------
+
+
+def test_frontmatter_subset():
+    text = "---\ntype: project\nblocked:\nrepo: 'D:\\x'\ntags: [a, b]\nlist:\n  - one\n  - two\nmetadata:\n  type: user\n---\nbody"
+    data, start = parse_frontmatter(text)
+    assert data == {
+        "type": "project",
+        "blocked": "",
+        "repo": "D:\\x",
+        "tags": ["a", "b"],
+        "list": ["one", "two"],
+        "metadata": {"type": "user"},
+    }
+    assert text.split("\n")[start] == "body"
+    assert parse_frontmatter("no frontmatter") == ({}, 0)
+    assert parse_frontmatter("---\nunclosed: yes\n") == ({}, 0)
+
+
+# --- L1 ---------------------------------------------------------------------------
+
+
+def test_l1_missing_required_field_is_an_error(vault):
+    _write(vault, "01-Projects/Beta/Beta.md", _project("Beta").replace("blocked:\n", ""))
+    found = _for(vault, "01-Projects/Beta/Beta.md", "L1")
+    assert [(f.level, f.message) for f in found] == [("error", "frontmatter has no 'blocked' (project)")]
+
+
+def test_l1_bad_enum_is_an_error(vault):
+    _write(vault, "01-Projects/Beta/Beta.md", _project("Beta", status="dreaming"))
+    (finding,) = _for(vault, "01-Projects/Beta/Beta.md", "L1")
+    assert finding.level == "error" and "status is 'dreaming'" in finding.message
+
+
+def test_l1_absolute_repo_is_a_warning(vault):
+    for repo in ("D:\\GitHub\\Beta", "/home/me/code/Beta", "~/code/Beta"):
+        _write(vault, "01-Projects/Beta/Beta.md", _project("Beta", repo=repo))
+        (finding,) = _for(vault, "01-Projects/Beta/Beta.md", "L1")
+        assert finding.level == "warn" and "absolute path" in finding.message
+
+
+def test_l1_repo_url_is_fine(vault):
+    _write(vault, "01-Projects/Beta/Beta.md", _project("Beta", repo="https://github.com/me/beta"))
+    assert _for(vault, "01-Projects/Beta/Beta.md") == []
+
+
+def test_l1_untyped_note_in_a_mapped_location_warns_once_and_nothing_else(vault):
+    _write(vault, "01-Projects/Beta/Beta.md", "# Beta\n\n## Whatever\n" + "x" * 20000)
+    found = _for(vault, "01-Projects/Beta/Beta.md")
+    assert [(f.rule, f.level) for f in found] == [("L1", "warn")]
+    assert "no type" in found[0].message
+
+
+def test_l1_wrong_type_warns(vault):
+    _write(vault, "01-Projects/Beta/Beta.md", _project("Beta").replace("type: project", "type: resource"))
+    (finding,) = _for(vault, "01-Projects/Beta/Beta.md")
+    assert finding.level == "warn" and "type is 'resource'" in finding.message
+
+
+def test_l1_typed_note_outside_mapped_locations_is_checked(vault):
+    _write(vault, "Elsewhere/Gamma.md", "---\ntype: project\n---\n")
+    rules = {f.rule for f in _for(vault, "Elsewhere/Gamma.md")}
+    assert "L1" in rules
+
+
+# --- L2 ---------------------------------------------------------------------------
+
+
+def test_l2_missing_section(vault):
+    _write(vault, "01-Projects/Beta/Beta.md", _project("Beta").replace("## State\nFine.\n\n", ""))
+    (finding,) = _for(vault, "01-Projects/Beta/Beta.md", "L2")
+    assert "missing section(s): State" in finding.message
+
+
+def test_l2_out_of_order(vault):
+    text = _project("Beta").replace("## Why\nBecause.\n\n## State\nFine.\n", "## State\nFine.\n\n## Why\nBecause.\n")
+    _write(vault, "01-Projects/Beta/Beta.md", text)
+    assert any("out of order" in f.message for f in _for(vault, "01-Projects/Beta/Beta.md", "L2"))
+
+
+def test_l2_extra_section_before_the_last_required_warns(vault):
+    _write(vault, "01-Projects/Beta/Beta.md", _project("Beta").replace("## Decisions", "## Random\n\n## Decisions"))
+    (finding,) = _for(vault, "01-Projects/Beta/Beta.md", "L2")
+    assert "unexpected section(s) before Links: Random" in finding.message
+
+
+def test_l2_extras_after_the_last_required_and_optional_sections_are_fine(vault):
+    text = _project("Beta").replace("## Milestones\n- [x] 0.1 shipped ✅ 2026-11-01\n\n", "")
+    _write(vault, "01-Projects/Beta/Beta.md", text + "\n## Appendix\nmore\n")
+    assert _for(vault, "01-Projects/Beta/Beta.md") == []
+
+
+def test_l2_ignores_headings_in_code_and_frontmatter(vault):
+    text = _project("Beta").replace("## Links", "```\n## Fake\n```\n\n## Links")
+    _write(vault, "01-Projects/Beta/Beta.md", text)
+    assert _for(vault, "01-Projects/Beta/Beta.md") == []
+
+
+# --- L3 ---------------------------------------------------------------------------
+
+
+def test_l3_caution_warns_and_action_errors(vault):
+    _write(vault, "01-Projects/Beta/Beta.md", _project("Beta", pad=8 * 1024))
+    _write(vault, "01-Projects/Gamma/Gamma.md", _project("Gamma", pad=12 * 1024))
+    (caution,) = _for(vault, "01-Projects/Beta/Beta.md", "L3")
+    (action,) = _for(vault, "01-Projects/Gamma/Gamma.md", "L3")
+    assert caution.level == "warn" and "caution size (8 KB)" in caution.message
+    assert action.level == "error" and "action size (12 KB)" in action.message
+
+
+def test_l3_claude_md_has_its_own_tier(vault):
+    _write(vault, "CLAUDE.md", "x" * 2100)
+    (finding,) = _for(vault, "CLAUDE.md", "L3")
+    assert finding.level == "warn" and "CLAUDE.md caution" in finding.message
+
+
+def test_pilot_shaped_notes(vault):
+    """Shaped like the vault's two compacted pilot projects: a paused one at
+    8.7 KB with Milestones and Gotchas, and a building one near 4 KB."""
+    paused = _project("Paused", status="paused", repo="Paused")
+    _write(vault, "01-Projects/Paused/Paused.md", paused + "\n" + "y" * (int(8.7 * 1024) - len(paused.encode())))
+    building = _project("Built", repo="Built")
+    _write(vault, "01-Projects/Built/Built.md", building + "\n" + "z" * (4100 - len(building.encode())))
+
+    found = [f for f in _lint(vault) if f.path.startswith(("01-Projects/Paused", "01-Projects/Built"))]
+    assert [(f.path, f.rule, f.level) for f in found] == [("01-Projects/Paused/Paused.md", "L3", "warn")]
+
+
+# --- L4 / L5 ----------------------------------------------------------------------
+
+
+DAILY = """\
+---
+type: daily
+date: 2026-12-05
+---
+
+## Goals
+-
+
+## Log
+{lines}
+
+## Notes
+- not a log line
+"""
+
+
+def test_log_lines(vault):
+    lines = "\n".join(
+        [
+            "-",
+            "- [[Alpha]] good → fine (manual)",
+            "- [[Alpha]] synced (auto:session@win) ^abc123",
+            "    - indented detail is not a log line",
+            "- plain text (manual)",
+            "- [[Alpha]] no tag",
+            "- [[Alpha]] committed (auto:git)",
+            "- [[Alpha]] odd source (auto:cron) ^x1",
+            "`- [[Alpha]] in code`",
+        ]
+    )
+    _write(vault, "Daily/2026-12/2026-12-05.md", DAILY.format(lines=lines))
+    found = sorted((f.rule, f.message.split(": ", 1)[1]) for f in _for(vault, "Daily/2026-12/2026-12-05.md"))
+    # The placeholder, the indented detail, Notes' bullet and the line in
+    # inline code are not Log lines.
+    assert found == [
+        ("L4", "- plain text (manual)"),
+        ("L5", "- [[Alpha]] committed (auto:git)"),
+        ("L5", "- [[Alpha]] no tag"),
+        ("L5", "- [[Alpha]] odd source (auto:cron) ^x1"),
+    ]
+
+
+def test_clean_daily_has_no_findings(vault):
+    _write(vault, "Daily/2026-12/2026-12-05.md", DAILY.format(lines="- [[Alpha]] ok (manual)"))
+    assert _for(vault, "Daily/2026-12/2026-12-05.md") == []
+
+
+# --- L6 ---------------------------------------------------------------------------
+
+
+def test_l6_shared_basename_is_an_error_on_both(vault):
+    _write(vault, "03-Resources/A/Note.md", "---\ntype: resource\n---\n## Summary\n## Details\n## Related\n[[B/Note]]")
+    _write(vault, "03-Resources/B/Note.md", "---\ntype: resource\n---\n## Summary\n## Details\n## Related\n[[A/Note]]")
+    l6 = [f for f in _lint(vault) if f.rule == "L6"]
+    assert {(f.path, f.level) for f in l6} == {("03-Resources/A/Note.md", "error"), ("03-Resources/B/Note.md", "error")}
+
+
+def test_l6_ignores_readme_archive_and_exempt_copies(vault):
+    _write(vault, "x/README.md", "a")
+    _write(vault, "y/README.md", "b")
+    _write(vault, "04-Archive/Alpha/Alpha.md", "old")
+    _write(vault, "00-Inbox/Alpha.md", "scratch")
+    assert [f for f in _lint(vault) if f.rule == "L6"] == []
+
+
+# --- L7 ---------------------------------------------------------------------------
+
+
+def test_l7_link_forms(vault):
+    _write(vault, "Attachments/pic.png", b"\x89PNG")
+    _write(vault, "04-Archive/Old/Gone.md", "archived")
+    body = "\n".join(
+        [
+            "[[Alpha#Why]]",
+            "[[Alpha|the alpha]]",
+            "![[Alpha]]",
+            "![[pic.png]]",
+            "[[Gone]]",
+            "[[01-Projects/Alpha/Alpha]]",
+            "[[Alpha/Alpha.md]]",
+            "[[#Local heading]]",
+            "| [[Alpha\\|table alias]] |",
+            "`[[Inline Missing]]`",
+            "```",
+            "[[Fenced Missing]]",
+            "```",
+            "[[Missing Note]]",
+            "![[missing.png]]",
+        ]
+    )
+    _write(vault, "Notes/Links.md", body)
+    found = [f.message for f in _for(vault, "Notes/Links.md", "L7")]
+    assert found == ["embed [[missing.png]] points at no note", "link [[Missing Note]] points at no note"]
+
+
+# --- L8 ---------------------------------------------------------------------------
+
+
+RESOURCE = "---\ntype: resource\n---\n## Summary\n## Details\n## Related\n"
+
+
+def test_l8_resource_without_inbound_links(vault):
+    _write(vault, "03-Resources/Lonely.md", RESOURCE + "[[Lonely]] links itself")
+    _write(vault, "03-Resources/Liked.md", RESOURCE)
+    _write(vault, "03-Resources/Remembered.md", RESOURCE)
+    _write(vault, "Notes/Hub.md", "[[Liked]]")
+    _write(vault, "04-Archive/Old.md", "[[Remembered]]")
+    l8 = [f.path for f in _lint(vault) if f.rule == "L8"]
+    assert l8 == ["03-Resources/Lonely.md"]
+
+
+# --- L9 ---------------------------------------------------------------------------
+
+
+def test_l9_attachments(vault):
+    _write(vault, "Attachments/doc.pdf", b"%PDF")
+    _write(vault, "Attachments/Images/used.png", b"\x89PNG")
+    _write(vault, "Attachments/Images/used by md link.png", b"\x89PNG")
+    _write(vault, "Attachments/Images/orphan.jpg", b"\xff\xd8")
+    _write(vault, "Notes/Page.md", "![[used.png]]\n![shot](Attachments/Images/used%20by%20md%20link.png)\n")
+    l9 = sorted((f.path, f.message) for f in _lint(vault) if f.rule == "L9")
+    assert l9 == [
+        ("Attachments/Images/orphan.jpg", "no note embeds this image"),
+        ("Attachments/doc.pdf", "not an image; Attachments/ holds images only"),
+    ]
+
+
+# --- L10 / L11 ----------------------------------------------------------------------
+
+
+def test_l10_memory_rules(vault):
+    _write(vault, "Memory/MEMORY.md", "\n".join(f"- [m{i}](m{i}.md)" for i in range(9)))
+    _write(vault, "Memory/good.md", "---\nname: good\nmetadata:\n  type: feedback\n---\nDo X (stated 2026-12-01).\n")
+    _write(vault, "Memory/untagged.md", "---\nname: untagged\ntype: user\n---\nDo Y.\n")
+    _write(vault, "Memory/wrongtype.md", "---\nname: w\ntype: project\n---\nDo Z (adopted 2026-12-01).\n")
+    l10 = sorted((f.path, f.message) for f in _lint(vault) if f.rule == "L10")
+    assert l10 == [
+        ("Memory/MEMORY.md", "9 lines; keep the memory index to 8"),
+        ("Memory/untagged.md", "no rule carries a (stated YYYY-MM-DD) or (adopted YYYY-MM-DD) tag"),
+        ("Memory/wrongtype.md", "memory type is 'project'; expected one of user, feedback"),
+    ]
+
+
+def test_l10_provenance_switch(vault):
+    _write(vault, "System/note-interface.toml", INTERFACE.replace('[memory]\n', "[memory]\nrequire_provenance = false\n"))
+    _write(vault, "Memory/untagged.md", "---\ntype: user\n---\nDo Y.\n")
+    assert [f for f in _lint(vault) if f.rule == "L10"] == []
+
+
+def test_l10_memory_file_size_tier(vault):
+    _write(vault, "Memory/big.md", "---\ntype: user\n---\n(stated 2026-01-01)\n" + "x" * 4200)
+    (finding,) = [f for f in _lint(vault) if f.rule == "L3"]
+    assert finding.path == "Memory/big.md" and finding.level == "error"
+
+
+def test_l11_threads(vault):
+    _write(vault, "Memory/threads.md", "---\nname: threads\n---\n\n" + "\n".join(f"- t{i}" for i in range(5)))
+    assert [f for f in _lint(vault) if f.rule == "L11"] == []
+    _write(vault, "Memory/threads.md", "\n".join(f"- t{i}" for i in range(6)))
+    (finding,) = [f for f in _lint(vault) if f.rule == "L11"]
+    assert finding.message == "6 lines; keep open threads to 5"
+
+
+# --- L12 / L13 ----------------------------------------------------------------------
+
+
+def test_l12_now_items(vault):
+    five = "### Now\n" + "\n".join(f"- [ ] task {i}" for i in range(5)) + "\n- [x] done ✅ 2026-12-01\n"
+    _write(vault, "01-Projects/Alpha/Alpha.md", _project().replace("### Later", five + "### Later"))
+    assert _for(vault, "01-Projects/Alpha/Alpha.md", "L12") == []
+
+    six = "### Now\n" + "\n".join(f"- [ ] task {i}" for i in range(6)) + "\n"
+    _write(vault, "01-Projects/Alpha/Alpha.md", _project().replace("### Later", six + "### Later"))
+    (finding,) = _for(vault, "01-Projects/Alpha/Alpha.md", "L12")
+    assert "6 open items" in finding.message
+
+
+def test_l13_project_folder_without_its_note(vault):
+    _write(vault, "01-Projects/Legacy/Overview.md", "old style")
+    _write(vault, "01-Projects/loose-file.md", "not a folder")
+    l13 = [(f.path, f.message) for f in _lint(vault) if f.rule == "L13"]
+    assert l13 == [("01-Projects/Legacy/", "project folder has no Legacy.md")]
+
+
+# --- scope --------------------------------------------------------------------------
+
+
+def test_archive_exempt_and_rendered_files_produce_nothing(vault):
+    broken = "---\ntype: project\nstatus: nope\n---\n[[Nowhere]]\n" + "x" * 20000
+    for rel in ("04-Archive/Old/Old.md", "00-Inbox/Idea.md", "Templates/Project.md", "CURRENT.md", "Dashboard.md"):
+        _write(vault, rel, broken)
+    assert _lint(vault) == []
+
+
+def test_lint_leaves_the_vault_byte_identical(vault):
+    _write(vault, "Notes/x.md", "[[Missing]]")
+
+    def snapshot():
+        return {
+            p.relative_to(vault).as_posix(): (p.read_bytes(), p.stat().st_mtime_ns)
+            for p in vault.rglob("*")
+            if p.is_file() and ".erudition" not in p.parts
+        }
+
+    before = snapshot()
+    _lint(vault)
+    stop_check(vault, _interface(vault))
+    assert snapshot() == before
+
+
+# --- CLI ------------------------------------------------------------------------------
+
+
+def test_cli_warnings_only_exit_0(vault, capsys):
+    _write(vault, "Notes/x.md", "[[Missing]]")
+    assert lint.run(["--vault", str(vault)]) == 0
+    out = capsys.readouterr().out.splitlines()
+    assert out == ["warn Notes/x.md: L7 link [[Missing]] points at no note", "0 errors, 1 warning"]
+
+
+def test_cli_error_exit_1(vault, capsys):
+    _write(vault, "01-Projects/Beta/Beta.md", _project("Beta", status="nope"))
+    assert lint.run(["--vault", str(vault)]) == 1
+    assert capsys.readouterr().out.splitlines()[-1] == "1 error, 0 warnings"
+
+
+def test_cli_paths_limit_the_report(vault, capsys):
+    _write(vault, "Notes/x.md", "[[Missing]]")
+    _write(vault, "Other/y.md", "[[Missing]]")
+    assert lint.run(["--vault", str(vault), "Other", str(vault / "Notes" / "x.md")]) == 0
+    out = capsys.readouterr().out
+    assert "Other/y.md" in out and "Notes/x.md" in out
+    lint.run(["--vault", str(vault), "Other"])
+    assert "Notes/x.md" not in capsys.readouterr().out
+
+
+def test_cli_without_interface_is_off(tmp_path, capsys):
+    assert lint.run(["--vault", str(tmp_path)]) == 0
+    assert capsys.readouterr().out.startswith("Lint is off")
+
+
+def test_cli_with_a_broken_interface_exits_2(vault, capsys):
+    _write(vault, "System/note-interface.toml", "[types\n")
+    assert lint.run(["--vault", str(vault)]) == 2
+    assert "note-interface.toml" in capsys.readouterr().err
+
+
+def test_cli_entry_point_dispatches_lint(vault, capsys):
+    from erudition import cli
+
+    with pytest.raises(SystemExit) as excinfo:
+        cli.main(["lint", "--vault", str(vault)])
+    assert excinfo.value.code == 0
+
+
+# --- Stop -----------------------------------------------------------------------------
+
+
+def _touch(path, text, bump=10):
+    path.write_text(text, encoding="utf-8")
+    stat = path.stat()
+    os.utime(path, (stat.st_atime, stat.st_mtime + bump))
+
+
+def test_stop_first_run_is_a_silent_baseline(vault):
+    _write(vault, "Notes/x.md", "[[Missing]]")
+    assert stop_check(vault, _interface(vault)) is None
+    state = json.loads((vault / ".erudition" / "lint.json").read_text(encoding="utf-8"))
+    assert state["warnings"] == 1 and state["errors"] == 0
+    assert state["findings"][0]["path"] == "Notes/x.md"
+
+
+def test_stop_reports_a_new_finding_in_a_changed_file(vault):
+    old = _write(vault, "Notes/old.md", "[[Missing Old]]")
+    new = _write(vault, "Notes/new.md", "fine")
+    interface = _interface(vault)
+    stop_check(vault, interface)
+
+    _touch(new, "[[Missing New]]")
+    message = stop_check(vault, interface)
+
+    assert message.startswith("Lint: 1 new finding")
+    assert "Notes/new.md: L7 link [[Missing New]]" in message
+    assert "Missing Old" not in message
+    assert old.exists()
+
+
+def test_stop_is_silent_for_an_unchanged_files_old_finding(vault):
+    _write(vault, "Notes/old.md", "[[Missing Old]]")
+    other = _write(vault, "Notes/other.md", "fine")
+    interface = _interface(vault)
+    stop_check(vault, interface)
+
+    _touch(other, "still fine")
+    assert stop_check(vault, interface) is None
+
+
+def test_stop_is_silent_for_an_old_finding_in_a_changed_file(vault):
+    note = _write(vault, "Notes/old.md", "[[Missing Old]]")
+    interface = _interface(vault)
+    stop_check(vault, interface)
+
+    _touch(note, "[[Missing Old]] and more text")
+    assert stop_check(vault, interface) is None
+
+
+def test_stop_size_growth_is_not_new(vault):
+    note = _write(vault, "01-Projects/Alpha/Alpha.md", _project(pad=8 * 1024))
+    interface = _interface(vault)
+    stop_check(vault, interface)
+
+    _touch(note, _project(pad=9 * 1024))
+    assert stop_check(vault, interface) is None
+
+
+def test_stop_does_nothing_when_nothing_changed(vault, monkeypatch):
+    interface = _interface(vault)
+    stop_check(vault, interface)
+    monkeypatch.setattr(lint, "lint_vault", lambda *a, **k: pytest.fail("re-linted an unchanged vault"))
+    assert stop_check(vault, interface) is None
+
+
+def test_stop_caps_the_message(vault):
+    note = _write(vault, "Notes/x.md", "fine")
+    interface = _interface(vault)
+    stop_check(vault, interface)
+
+    _touch(note, "\n".join(f"[[Missing {i}]]" for i in range(8)))
+    message = stop_check(vault, interface)
+    assert message.splitlines()[0] == "Lint: 8 new findings (erudition lint)"
+    assert message.splitlines()[-1] == "+3 more"
+    assert len(message.splitlines()) == 7
+
+
+def test_stop_project_folder_finding_counts_as_changed(vault):
+    interface = _interface(vault)
+    stop_check(vault, interface)
+    _write(vault, "01-Projects/Fresh/notes.md", "x")
+    assert "L13" in stop_check(vault, interface)
+
+
+# --- the Stop hook ----------------------------------------------------------------------
+
+
+@pytest.fixture
+def hook_vault(vault, tmp_path, monkeypatch):
+    for name in ("ERUDITION_VAULT_PATH", "ERUDITION_CONFIG", "ERUDITION_LOCAL_MEMORY_DIR", "ERUDITION_HOST"):
+        monkeypatch.delenv(name, raising=False)
+    home = tmp_path / "home"
+    home.mkdir()
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
+    (vault / "Memory").mkdir(exist_ok=True)
+    return vault
+
+
+def _stop(capsys):
+    assert hooks.run_hook_cli(["hook", "stop"], stdin_text="") == 0
+    captured = capsys.readouterr()
+    return json.loads(captured.out), captured.err
+
+
+def test_stop_hook_carries_a_system_message_for_new_findings(hook_vault, capsys):
+    _stop(capsys)
+    _write(hook_vault, "Notes/x.md", "[[Missing]]")
+
+    payload, _ = _stop(capsys)
+
+    assert "Notes/x.md: L7" in payload["systemMessage"]
+
+
+def test_stop_hook_lint_crash_goes_to_stderr(hook_vault, capsys, monkeypatch):
+    def boom(*args):
+        raise RuntimeError("kaboom")
+
+    monkeypatch.setattr(lint, "stop_check", boom)
+    payload, err = _stop(capsys)
+    assert "systemMessage" not in payload
+    assert "lint skipped: kaboom" in err
+
+
+def test_stop_hook_without_interface_does_not_lint(hook_vault, capsys):
+    (hook_vault / "System" / "machines.toml").write_text("", encoding="utf-8")
+    payload, _ = _stop(capsys)
+    assert "systemMessage" not in payload
+    assert not (hook_vault / ".erudition" / "lint.json").exists()

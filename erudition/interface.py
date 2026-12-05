@@ -43,6 +43,7 @@ class Folders:
     memory: str = "Memory"
     archive: str = "04-Archive"
     threads: str = "Memory/threads.md"
+    attachments: str = "Attachments"
 
 
 @dataclass(frozen=True)
@@ -79,6 +80,8 @@ class LogSpec:
 class MemorySpec:
     require_sessions: bool = True
     require_provenance: bool = True
+    # Allowed memory `type` values; empty means any.
+    types: tuple[str, ...] = ()
 
 
 @dataclass(frozen=True)
@@ -221,6 +224,7 @@ def _parse(path: Path, data: dict[str, Any]) -> Interface:
         memory=MemorySpec(
             require_sessions=_bool(memory.get("require_sessions", defaults_memory.require_sessions), "memory.require_sessions"),
             require_provenance=_bool(memory.get("require_provenance", defaults_memory.require_provenance), "memory.require_provenance"),
+            types=_strs(memory.get("types", []), "memory.types"),
         ),
         render=RenderSpec(
             **{

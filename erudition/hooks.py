@@ -143,6 +143,30 @@ def _git_sync_at_stop(config) -> None:
             print(warning, file=sys.stderr)
 
 
+def _load_interface(config):
+    """The vault's note interface, or None when it declares none. Raises
+    ManifestError / InterfaceError for the caller to report."""
+    from erudition.interface import load_interface
+    from erudition.manifest import load_manifest
+
+    return load_interface(config.vault_path, load_manifest(config.vault_path, config.manifest_path))
+
+
+def _lint_at_stop(config) -> str | None:
+    """Lint the vault when it changed; a message for new findings in changed
+    files, else None. Every failure goes to stderr and yields None."""
+    try:
+        interface = _load_interface(config)
+        if interface is None:
+            return None
+        from erudition.lint import stop_check
+
+        return stop_check(config.vault_path, interface)
+    except Exception as exc:
+        print(f"lint skipped: {exc}", file=sys.stderr)
+        return None
+
+
 def _session_lines(config) -> list[str]:
     """Lines to append after the session-start note, from the vault's
     manifest: the git sync result, then ⚠️ warnings (version pin, unknown
@@ -243,6 +267,9 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
             payload = stop_payload(
                 lambda: _sync_vault_memory(config, hook_input.get("transcript_path"))
             )
+            message = _lint_at_stop(config)
+            if message:
+                payload["systemMessage"] = message
             _git_sync_at_stop(config)
     except (Exception, SystemExit) as exc:
         print(f"erudition hook {subcommand or '<none>'} failed: {exc}", file=sys.stderr)

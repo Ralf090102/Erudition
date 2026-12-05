@@ -47,3 +47,5 @@ Ships as Erudition **0.4.0**. Source of the scope: Eru `00-Inbox/Eru-v2/Roadmap.
 - Windows pin warning: "close all Claude sessions, then `uv tool install --force erudition-mcp==X`"; README gets the `uv pip install --python …` fallback.
 
 ## Amendments
+
+- 2026-12-05 (ticket 04): the interface gains `folders.attachments` (default `Attachments`, for L9) and `memory.types` (allowed memory `type` values for L10; empty = any). Both were implied by L9/L10 but missing from ticket 01's key list.
