@@ -47,3 +47,7 @@ Ships as Erudition **0.3.0**. Source of the scope: Eru `00-Inbox/Eru-v2/Roadmap.
 ## Amendments
 
 - 2026-12-05 (ticket 07): the MCP server's name is no longer hardcoded as `eru`. New `[bootstrap] mcp_name` (default `erudition`) is used by bootstrap and doctor, so the public package carries no vault name. Eru's manifest sets `mcp_name = "eru"` at the cutover (08), keeping the `mcp__eru__*` tool names its skills and CLAUDE.md use.
+
+## Post-release
+
+- 2026-12-05: the conflict-marker check skips `.obsidian/plugins/`. obsidian-git's bundled `main.js` holds example markers in a help string, so on a real Obsidian vault both SessionStart and Stop skipped git sync every time. Test: `test_markers_inside_obsidian_plugin_bundles_are_ignored`.

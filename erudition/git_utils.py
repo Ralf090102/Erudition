@@ -98,9 +98,12 @@ def conflicted_files(vault_path: Path) -> list[str]:
     ignored ones (Stop's `add -A` would commit those too). Only the
     `<<<<<<< ` and `>>>>>>> ` lines count: a bare `=======` line is also a
     Markdown heading underline, so matching it would flag ordinary notes.
+    Installed Obsidian plugins are skipped: nobody hand-merges a bundle, and
+    obsidian-git's own `main.js` ships example markers in a help string.
     """
     result = _git(
-        vault_path, "grep", "--untracked", "-l", "-E", "-e", "^<<<<<<< ", "-e", "^>>>>>>> "
+        vault_path, "grep", "--untracked", "-l", "-E", "-e", "^<<<<<<< ", "-e", "^>>>>>>> ",
+        "--", ".", ":(exclude).obsidian/plugins/",
     )
     return result.stdout.splitlines() if result.returncode == 0 else []
 

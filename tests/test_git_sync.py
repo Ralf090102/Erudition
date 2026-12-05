@@ -207,6 +207,21 @@ def test_stop_skips_when_conflict_markers_exist(machines, capsys):
     assert "Conflict markers in Notes/broken.md: git sync skipped" in err
 
 
+def test_markers_inside_obsidian_plugin_bundles_are_ignored(machines, capsys):
+    """obsidian-git's own bundle ships example markers in a help string;
+    installed plugins are never hand-merged, so they don't block sync."""
+    a, _, remote = machines
+    _write(a, ".obsidian/plugins/obsidian-git/main.js", "x=`\n" + CONFLICTED + "`;\n")
+    _commit_all(a, "install a plugin")
+    _write(a, "Notes/mine.md", "made on a\n")
+
+    exit_code, _, err = _run(capsys, "stop")
+
+    assert exit_code == 0
+    assert "Conflict markers" not in err
+    assert _log(remote, "main")[0].startswith("erudition: stop ")
+
+
 def test_stop_commits_but_warns_when_the_push_is_rejected(machines, capsys):
     a, b, remote = machines
     _push_change_from(b, "Notes/new.md", "made on b\n")  # remote moves ahead
