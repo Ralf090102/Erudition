@@ -17,3 +17,9 @@ Installing or fixing anything (bootstrap/doctor own that); per-project `.mcp.jso
 ## Files
 May touch: `erudition/render.py` (or new `erudition/installed.py`), `erudition/hooks.py`, new `tests/test_render_installed.py`.
 Must not touch: anything under `~/.claude`.
+
+## Decisions made while building
+- New module `erudition/installed.py`; `render.py` stays the vault-model renderer.
+- Tables, one per section; "none found" for an empty or unreadable source.
+- Remote (http/sse) MCP servers show type + URL with userinfo, query and fragment stripped, since tokens hide there.
+- CLI `--version` probes run in parallel and write to a temp file, not a pipe: a killed Windows `.cmd` shim leaves its child holding a pipe open.

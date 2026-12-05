@@ -198,6 +198,12 @@ def _render_session_note(config, lines: list[str]) -> str:
         render.write_dashboard(config.vault_path, interface, manifest, host_key(), model)
     except Exception as exc:
         lines.append(f"⚠️ {interface.render.dashboard} render failed ({exc}).")
+    try:
+        from erudition.installed import write_installed
+
+        write_installed(config.vault_path, interface, manifest, host_key())
+    except Exception as exc:
+        lines.append(f"⚠️ {interface.render.installed} render failed ({exc}).")
     return target
 
 
