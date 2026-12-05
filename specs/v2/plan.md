@@ -50,3 +50,4 @@ Ships as Erudition **0.4.0**. Source of the scope: Eru `00-Inbox/Eru-v2/Roadmap.
 
 - 2026-12-05 (ticket 04): the interface gains `folders.attachments` (default `Attachments`, for L9) and `memory.types` (allowed memory `type` values for L10; empty = any). Both were implied by L9/L10 but missing from ticket 01's key list.
 - 2026-12-05 (ticket 11): Eru's `CLAUDE.md` and `eru-session-end` step 2/3 stop pointing at `Memory/CURRENT.md` (read it; hand-edit it). A Phase 6 skill change pulled forward because deleting the file would otherwise leave the skill recreating a stale copy every session end.
+- 2026-12-05 (user, after 10): git-guard lets plain pushes through and blocks only history-losing ones (force, `+refspec`, deletes, `--mirror`, `--prune`); it now parses each git invocation, so `git -C <path> …` no longer slips past every rule (it did for push, branch -D, clean, checkout). Ships as 0.4.1; ticket 11 installs 0.4.1 instead of 0.4.0.
