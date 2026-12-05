@@ -16,7 +16,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from erudition import logline, memory_sync, search_index
+from erudition import logline, memory_sync, pending, search_index
 from erudition.config import EruditionConfigError, load_config
 from erudition.git_utils import commit_write
 from erudition.interface import Interface, InterfaceError, load_interface
@@ -550,6 +550,59 @@ def append_log_line(
         commit_warning = commit_write(VAULT_PATH, result.path, "log")
         if commit_warning:
             message += f" ({commit_warning})"
+    return message
+
+
+@mcp.tool()
+def list_pending(days: int = 14) -> str:
+    """
+    List draft Log lines waiting for review: the `## Log (pending)` sections
+    of the last `days` days' Daily notes, newest first. The transcript digest
+    writes one per work session; approve, edit or discard them with
+    resolve_pending.
+    """
+    interface, warning = _vault_interface()
+    if interface is None:
+        reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
+        return f"list_pending is off: {reason}"
+    return pending.format_list(*pending.list_pending(VAULT_PATH, interface, days))
+
+
+@mcp.tool()
+def resolve_pending(
+    approve: list[str] | None = None,
+    discard: list[str] | None = None,
+    edits: dict[str, str] | None = None,
+) -> str:
+    """
+    Review draft Log lines by id (the `^id` at the end of each line from
+    list_pending). Approving moves a line to the end of its Daily's `## Log`;
+    discarding deletes it, and the digest never writes it again.
+
+    Args:
+        approve: Ids to approve, or ["all"].
+        discard: Ids to discard, or ["all"].
+        edits: {id: "what → outcome"} to approve with new text; start the
+            value with "[[Project]] " to change the project too.
+    """
+    interface, warning = _vault_interface()
+    if interface is None:
+        reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
+        return f"resolve_pending is off: {reason}"
+    try:
+        report = pending.resolve_pending(VAULT_PATH, interface, approve or [], discard or [], edits or {})
+    except TimeoutError as exc:
+        return f"Nothing changed: {exc}. Try again."
+    message = report.message()
+    for rel in report.paths:
+        target = VAULT_PATH / rel
+        index_warning = search_index.update_file(VAULT_PATH, rel, report.contents[rel], target.stat().st_mtime)
+        if index_warning:
+            message += f" ({index_warning})"
+        if _config.auto_commit:
+            commit_warning = commit_write(VAULT_PATH, rel, "review")
+            if commit_warning:
+                message += f" ({commit_warning})"
     return message
 
 

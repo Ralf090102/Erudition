@@ -25,7 +25,7 @@ def _utf8_output() -> None:
 
 def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
-    if args and args[0] in ("hook", "bootstrap", "doctor", "lint"):
+    if args and args[0] in ("hook", "bootstrap", "doctor", "lint", "digest", "pending"):
         _utf8_output()
     if args and args[0] == "hook":
         from erudition.hooks import run_hook_cli
@@ -44,6 +44,11 @@ def main(argv: list[str] | None = None) -> None:
         from erudition import lint
 
         raise SystemExit(lint.run(args[1:]))
+
+    if args and args[0] == "pending":
+        from erudition import pending
+
+        raise SystemExit(pending.run(args[1:]))
 
     from erudition import server
 

@@ -1,0 +1,216 @@
+"""Tests for erudition/pending.py and the pending MCP tools / CLI (v3 ticket 05)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+
+import pytest
+
+from erudition import pending, state
+from erudition.interface import load_interface
+from erudition.logline import Draft, _find_heading
+from erudition.manifest import Manifest
+
+INTERFACE = """[folders]
+daily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"
+daily_template = "Templates/Daily.md"
+
+[log]
+sources = ["manual", "auto:session@*", "auto:git"]
+"""
+
+TEMPLATE = """---
+type: daily
+date: {{date:YYYY-MM-DD}}
+---
+
+# {{date:YYYY-MM-DD}}
+
+## Goals
+-
+
+## Log
+-
+
+## AI News
+-
+
+## Notes
+"""
+
+DAY = "2026-12-05"
+DAILY = "Daily/2026-12/2026-12-05.md"
+
+
+def _write(vault, rel, body):
+    path = vault / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(body, encoding="utf-8")
+    return path
+
+TODAY = dt.date(2026, 12, 5)
+
+
+@pytest.fixture
+def vault(tmp_path):
+    _write(tmp_path, "System/note-interface.toml", INTERFACE)
+    _write(tmp_path, "Templates/Daily.md", TEMPLATE)
+    _write(tmp_path, "01-Projects/Alpha/Alpha.md", "---\ntype: project\n---\n")
+    return tmp_path
+
+
+@pytest.fixture
+def interface(vault):
+    return load_interface(vault, Manifest(notes_interface="System/note-interface.toml"))
+
+
+def draft(id="aaaaaaaaaaaa", what="Fixed login", outcome="tests pass", date=DAY, project="Alpha"):
+    return Draft(project, what, outcome, "auto:session@win", id, date)
+
+
+def daily(vault, rel=DAILY):
+    return (vault / rel).read_text(encoding="utf-8")
+
+
+def test_add_creates_daily_with_pending_after_log(vault, interface):
+    result = pending.add_pending(vault, interface, draft())
+    assert result.status == "written"
+    text = daily(vault)
+    assert "## Log\n-\n\n## Log (pending)\n- [[Alpha]] Fixed login → tests pass (auto:session@win) ^aaaaaaaaaaaa\n\n## AI News" in text
+
+
+def test_add_to_daily_without_log_section(vault, interface):
+    _write(vault, DAILY, "---\ntype: daily\n---\n\n# x\n\n## Notes\nhi\n")
+    pending.add_pending(vault, interface, draft())
+    text = daily(vault)
+    assert text.index("## Log\n") < text.index("## Log (pending)")
+    assert "^aaaaaaaaaaaa" in text
+
+
+def test_same_id_pending_is_replaced_and_logged_is_duplicate(vault, interface):
+    pending.add_pending(vault, interface, draft())
+    again = pending.add_pending(vault, interface, draft(what="Fixed login and logout"))
+    assert again.status == "updated"
+    assert daily(vault).count("^aaaaaaaaaaaa") == 1
+    assert "Fixed login and logout" in daily(vault)
+    assert pending.add_pending(vault, interface, draft(what="Fixed login and logout")).status == "duplicate"
+
+    pending.resolve_pending(vault, interface, approve=["aaaaaaaaaaaa"], today=TODAY)
+    assert pending.add_pending(vault, interface, draft(what="new text")).status == "duplicate"
+
+
+def test_refusals(vault, interface):
+    assert pending.add_pending(vault, interface, Draft("Alpha", "x", source="auto:session@win")).status == "refused"
+    assert pending.add_pending(vault, interface, Draft("Alpha", "x", source="bogus", id="a1")).status == "refused"
+    assert pending.add_pending(vault, interface, draft(date="2026-13-01")).status == "refused"
+
+
+def test_list_newest_first_across_dailies(vault, interface):
+    pending.add_pending(vault, interface, draft(id="a1", date="2026-12-03"))
+    pending.add_pending(vault, interface, draft(id="b2", date="2026-12-05"))
+    pending.add_pending(vault, interface, draft(id="c3", date="2026-12-05"))
+    pending.add_pending(vault, interface, draft(id="d4", date="2026-11-01"))  # outside 14 days
+    items, errors = pending.list_pending(vault, interface, days=14, today=TODAY)
+    assert [i.id for i in items] == ["b2", "c3", "a1"]
+    assert errors == []
+    text = pending.format_list(items, errors)
+    assert text.startswith("2026-12-05 (Daily/2026-12/2026-12-05.md):")
+
+
+def test_list_empty_and_overflow(vault, interface):
+    assert pending.format_list(*pending.list_pending(vault, interface, today=TODAY)) == "No pending Log lines."
+    items = [pending.Pending(DAY, f"id{i}", f"- line {i}", DAILY) for i in range(55)]
+    assert pending.format_list(items, []).endswith("… and 5 more")
+
+
+def test_approve_edit_discard(vault, interface):
+    for id in ("a1", "b2", "c3", "d4"):
+        pending.add_pending(vault, interface, draft(id=id, what=f"thing {id}"))
+    report = pending.resolve_pending(
+        vault,
+        interface,
+        approve=["a1"],
+        discard=["c3", "zz"],
+        edits={"b2": "Rewrote it → shipped", "d4": "[[Beta]] moved project"},
+        today=TODAY,
+    )
+    assert report.approved == ["a1", "b2", "d4"]
+    assert report.discarded == ["c3"]
+    assert report.unknown == ["zz"]
+    text = daily(vault)
+    assert "## Log (pending)" not in text
+    log = text.split("## Log\n", 1)[1].split("\n## ", 1)[0]
+    assert log.strip().split("\n") == [
+        "- [[Alpha]] thing a1 → tests pass (auto:session@win) ^a1",
+        "- [[Alpha]] Rewrote it → shipped (auto:session@win) ^b2",
+        "- [[Beta]] moved project (auto:session@win) ^d4",
+    ]
+    assert "\n\n## AI News" in text and "\n\n\n" not in text
+    sessions = state.load(vault)["sessions"]
+    assert sessions["c3"]["status"] == "discarded"
+    assert sessions["a1"]["status"] == "approved"
+
+
+def test_approve_all(vault, interface):
+    pending.add_pending(vault, interface, draft(id="a1"))
+    pending.add_pending(vault, interface, draft(id="b2", date="2026-12-04"))
+    report = pending.resolve_pending(vault, interface, approve=["all"], today=TODAY)
+    assert sorted(report.approved) == ["a1", "b2"]
+    assert pending.list_pending(vault, interface, today=TODAY)[0] == []
+
+
+def test_crlf_preserved(vault, interface):
+    _write(vault, DAILY, "")
+    (vault / DAILY).write_bytes(b"# x\r\n\r\n## Log\r\n- [[Alpha]] a (manual)\r\n\r\n## Notes\r\n")
+    pending.add_pending(vault, interface, draft())
+    raw = (vault / DAILY).read_bytes()
+    assert b"\r\n## Log (pending)\r\n" in raw and b"\n" not in raw.replace(b"\r\n", b"")
+    pending.resolve_pending(vault, interface, approve=["all"], today=TODAY)
+    raw = (vault / DAILY).read_bytes()
+    assert raw == b"# x\r\n\r\n## Log\r\n- [[Alpha]] a (manual)\r\n- [[Alpha]] Fixed login \xe2\x86\x92 tests pass (auto:session@win) ^aaaaaaaaaaaa\r\n\r\n## Notes\r\n"
+
+
+def test_find_heading_is_exact():
+    assert _find_heading(["## Log (pending)", "## Log"], "Log") == 1
+
+
+# --- surfaces -----------------------------------------------------------------
+
+
+def _manifest(vault):
+    _write(vault, "System/machines.toml", '[notes]\ninterface = "System/note-interface.toml"\n')
+
+
+def test_mcp_tools(vault, interface, reload_server):
+    _manifest(vault)
+    pending.add_pending(vault, interface, draft(date=dt.date.today().isoformat()))
+    server = reload_server()
+    listed = server.list_pending()
+    assert "^aaaaaaaaaaaa" in listed
+    out = server.resolve_pending(approve=["aaaaaaaaaaaa"])
+    assert out.startswith("Approved 1")
+    assert server.list_pending() == "No pending Log lines."
+
+
+def test_mcp_tools_off_without_interface(reload_server):
+    server = reload_server()
+    assert server.list_pending().startswith("list_pending is off")
+
+
+def test_cli(vault, interface, monkeypatch, capsys):
+    _manifest(vault)
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(vault))
+    pending.add_pending(vault, interface, draft(date=dt.date.today().isoformat()))
+    from erudition.cli import main
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["pending", "list"])
+    assert exit_info.value.code == 0
+    assert "^aaaaaaaaaaaa" in capsys.readouterr().out
+    with pytest.raises(SystemExit):
+        main(["pending", "discard", "aaaaaaaaaaaa"])
+    assert "Discarded 1" in capsys.readouterr().out
+    with pytest.raises(SystemExit) as exit_info:
+        main(["pending", "approve"])
+    assert exit_info.value.code == 2
