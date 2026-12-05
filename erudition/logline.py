@@ -45,6 +45,29 @@ class LogResult:
     content: str = ""
 
 
+@dataclass(frozen=True)
+class Draft:
+    """One Log line before it is written: what the digest's sources produce."""
+
+    project: str
+    what: str
+    outcome: str = ""
+    source: str = "manual"
+    id: str = ""
+    date: str = ""  # YYYY-MM-DD
+
+    def line(self) -> str:
+        return format_line(self.project, self.what, self.outcome, self.source, self.id)
+
+
+def neutralise(text: str) -> str:
+    """Text that can't break a Log line's shape: no wikilink brackets, no
+    arrow, no `^id`, one line."""
+    text = " ".join(text.split())
+    text = text.replace("[[", "[").replace("]]", "]").replace("→", "->")
+    return re.sub(r"(^|\s)\^(?=\S)", lambda m: m.group(1), text)
+
+
 def format_line(project: str, what: str, outcome: str = "", source: str = "manual", id: str = "") -> str:
     line = f"- [[{project}]] {what}"
     if outcome:

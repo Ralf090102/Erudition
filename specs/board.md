@@ -36,7 +36,7 @@
 | 01 | [automation-config](v3/tickets/01-automation-config/prd.md) | done (21 manifest tests) | – |
 | 02 | [redact](v3/tickets/02-redact/prd.md) | done (31 tests; calibrated on real transcripts) | – |
 | 03 | [transcript](v3/tickets/03-transcript/prd.md) | done (21 tests; 62 real transcripts in 0.7 s) | 01 |
-| 04 | [git-source](v3/tickets/04-git-source/prd.md) | ready | 01, 02 |
+| 04 | [git-source](v3/tickets/04-git-source/prd.md) | done (7 tests, real temp repos) | 01, 02 |
 | 05 | [pending](v3/tickets/05-pending/prd.md) | ready | 01 |
 | 06 | [summarise](v3/tickets/06-summarise/prd.md) | ready | 01, 02, 03 |
 | 07 | [digest](v3/tickets/07-digest/prd.md) | ready | 02–06 |
