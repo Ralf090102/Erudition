@@ -12,3 +12,13 @@
 - Weekly/monthly synthesis from Logs: Council 5 "later".
 - Codex sessions as a source: only once Codex is in use and its storage is verified.
 - Baseline counter (`erudition digest --stats`: log-type requests and empty-Log days from transcripts): the success test can be counted by hand once; build it if it's needed twice.
+
+## From the 2026-12-05 architecture review (needs the user)
+
+Report: vault note `01-Projects/Erudition/Erudition-Architecture-Review.md`. Bugs it found are fixed (v3 Amendments); these are the decisions left.
+
+- **Deepening candidates, pick one to grill for v4:** a `DailyNote` module (top recommendation: one section rule, lock, newline handling and atomic write for every Daily reader and writer), a `VaultContext` (config → manifest → interface loaded once; one rule for which vault a command binds to), a `SessionLedger` for digest state, per-step isolation across all hooks, and promoting the private helpers five modules share.
+- **Atomic writes for authored Daily notes:** renders and state use temp + replace; `append_log_line` / pending truncate and rewrite in place. Replace is safer against a crash mid-write but changes the file identity Obsidian has open; needs a decision (and a Windows check with the note open).
+- **`session_start_note` default** is `Memory/CURRENT.md` while the render target defaults to `CURRENT.md`; aligning it is a breaking change for vaults relying on the old default.
+- **Pending lines without `^id`** (hand-added to `## Log (pending)`) are invisible to `list_pending` and keep the section alive; decide whether to support them or lint them.
+- **Lock tests are single-process only:** add a multi-process test of the log lock and the digest run lock.
