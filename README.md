@@ -86,6 +86,8 @@ Erudition keeps a small search index at `{vault}/.erudition/`. It's a rebuildabl
 | `list_memory_types()` | List the vault's configured taxonomy: valid `type` values for `save_memory`, and what each is for. |
 | `save_memory(type, name, description, content, sessions="", overwrite=False, dry_run=False)` | Save a typed memory (validated against the taxonomy), with standard frontmatter, indexed in `MEMORY.md`. A note interface can require `sessions` and provenance tags; see [below](#save_memory-requirements). |
 | `append_log_line(project, what, outcome="", source="manual", id="", date="")` | Append one event line to a Daily note's `## Log`. Needs a [note interface](#note-interface). |
+| `list_pending(days=14)` | List draft Log lines waiting for review (the [transcript digest](#transcript-digest)'s `## Log (pending)` sections), newest first. |
+| `resolve_pending(approve=[], discard=[], edits={})` | Approve (move into `## Log`, optionally with new text), or discard draft Log lines by id; `["all"]` takes every one. |
 | `sync_memory()` | Mirror the vault's memory folder out to a configured local memory directory. |
 | `rebuild_search_index()` | Force a full rebuild of the search index from scratch. Rarely needed, since `search_notes` already self-heals from a cheap per-search staleness check; mostly a manual escape hatch for recovery or peace of mind after a large batch of external edits. |
 
@@ -145,6 +147,9 @@ Two problems this solves: remembering to read a "where we left off" note at the 
     "Stop": [
       { "hooks": [{ "type": "command", "command": "erudition hook stop" }] }
     ],
+    "SessionEnd": [
+      { "hooks": [{ "type": "command", "command": "erudition hook session-end" }] }
+    ],
     "PreToolUse": [
       { "matcher": "Bash", "hooks": [{ "type": "command", "command": "erudition hook git-guard" }] },
       { "matcher": "Edit|Write|NotebookEdit", "hooks": [{ "type": "command", "command": "erudition hook ticket-gate" }] }
@@ -155,6 +160,7 @@ Two problems this solves: remembering to read a "where we left off" note at the 
 
 - `session-start` injects the note at `session_start_note` (default `Memory/CURRENT.md`) as session context, and warns when the installed Erudition differs from the version the vault pins. With a [note interface](#note-interface), it first renders `CURRENT.md`, `Dashboard.md` and `Installed.md`, and injects the fresh `CURRENT.md` instead.
 - `stop` mirrors the vault's memory folder into the `memory` folder next to the session transcript, which is where Claude Code reads memory from. With a note interface, it also lints the vault (showing only findings that are new in files that changed) and re-renders `Dashboard.md` when a note changed.
+- `session-end` starts the [transcript digest](#transcript-digest) for the session that just ended, in the background, when the vault turns it on. It belongs in the user-level settings, since work happens in every repo; it reads the vault from the user-level config, not the project folder.
 - `git-guard` blocks git commands that destroy work: force pushes (`--force`, `-f`, `--force-with-lease`, `+refspec`), remote branch deletes, `--mirror` and `--prune` pushes, hard resets, `clean -f`, forced branch deletes, and `checkout .` / `restore .`. A plain push only fast-forwards, so it goes through. Global options such as `git -C <path>` don't hide a command.
 - `ticket-gate` holds code edits in a project until its version plan (`specs/vN/plan.md`) says `status: building`.
 
@@ -329,6 +335,48 @@ The Daily note's `## Log` is the vault's event store, one line per event:
 
 With `[memory] require_sessions`, `save_memory` refuses a memory without `sessions`. With `require_provenance`, it refuses a body with no `(stated YYYY-MM-DD)` or `(adopted YYYY-MM-DD)` tag, so every rule says where it came from. Both default to on and switch off in the interface. A memory past the memory size tier is still written, and the result says by how much.
 
+## Transcript digest
+
+Optional, off by default, Claude-Code-specific. Work already leaves traces: every Claude Code session is a transcript on disk, and every commit is in git. The digest turns both into [Log lines](#append_log_line), so nobody has to ask for "log this".
+
+- **Commits** in allowlisted repos by this machine's git user become one line per project per day, written straight into `## Log` and updated as the day goes on: `- [[Project]] 4 commits → latest: Add export button (auto:git) ^git-20261205-project`.
+- **Sessions** in allowlisted repos become one draft line each, summarised by a headless `claude -p` call, written to the Daily's `## Log (pending)` section: `- [[Project]] Fixed the login redirect → tests pass (auto:session@win) ^6a889e0fe621`. Drafts wait for review with `list_pending` / `resolve_pending` (or `erudition pending`); approving moves a line into `## Log`, discarding deletes it for good.
+
+Turn it on in the manifest:
+
+```toml
+[automation]
+enabled = true
+deny_terms = ["ClientCo"]          # words a written line may never contain (client names)
+# summarizer = "claude -p --model haiku --no-session-persistence"   (default)
+# transcripts_dir = "~/.claude/projects"                            (default; a host section may override)
+# backfill_days = 2                (first run looks this far back)
+# quiet_minutes = 15               (the backfill skips transcripts this fresh: probably still open)
+
+[automation.projects]              # allowlist: folder under projects_root = project note
+"my-app" = "MyApp"
+"api-server" = "API"
+```
+
+The note interface must allow the sources (`[log] sources = [..., "auto:session@*", "auto:git"]`) and can list `"Log (pending)"` in the daily type's `optional_sections`. Each host section needs `projects_root`.
+
+**When it runs:** the `session-end` hook digests the session that just ended, then runs the backfill; the vault's `session-start` runs the backfill too and adds a line when drafts are waiting or yesterday's Log is empty. The backfill covers every transcript changed since the last run, which catches sessions whose terminal was killed before `SessionEnd` fired. Everything runs detached, logging to `.erudition/digest.log`. By hand:
+
+```
+erudition digest --backfill [--dry-run] [--json]
+erudition digest --session <id> [--transcript <path>]
+erudition pending [list [DAYS] | approve (--all | ID...) | discard (--all | ID...)]
+```
+
+**Safety:**
+
+- *Allowlist:* a session or repo not listed under `[automation.projects]` is dropped. Sessions run inside the vault are always dropped.
+- *Redaction, twice:* the session record is redacted before the summariser sees it (API keys and tokens, private keys, JWTs, bearer tokens, credentials in URLs, `*_KEY=` / `*_TOKEN=` / `password:` style assignments, email addresses, phone numbers, and `deny_terms`), and the summariser's reply is scanned again; a reply that still matches is not written.
+- *Drafts first:* a session line is never written into `## Log` without review.
+- *Stop check:* with git sync on, `stop` refuses to commit a Daily note whose newly added automated lines match a redaction rule, and says which file and rule (never the matched text).
+- *No recursion:* the summariser runs with every tool disallowed, `ERU_AUTOMATION=1` (every Erudition hook and the digest itself do nothing under it), and no saved session.
+- *State* (`.erudition/digest-state.json`) is per machine and untracked: which sessions were drafted, approved or discarded, and when the last run was.
+
 ## Configuration
 
 | Setting | Env var | `erudition.toml` key | Default |
@@ -354,7 +402,7 @@ pytest
 
 ## Status
 
-Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
+Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 adds the optional transcript digest. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
 
 ## License
 
