@@ -247,17 +247,20 @@ def _same_path(a: str | Path, b: str | Path) -> bool:
 # ---------------------------------------------------------------------------
 
 
-def _find_vault(arg: str | None, home: Path) -> Path | None:
-    """--vault, else the current folder if it holds a manifest, else the user config's vault_path."""
+def _find_vault(arg: str | None, home: Path, home_given: bool = False) -> Path | None:
+    """--vault; else the current folder if it holds a manifest, else the user
+    config's vault_path. With --home, that home's user config comes before the
+    current folder: checking another home means checking its vault."""
     if arg:
         return Path(arg).resolve()
-    if (Path.cwd() / DEFAULT_MANIFEST_PATH).is_file():
-        return Path.cwd().resolve()
+    here = Path.cwd().resolve() if (Path.cwd() / DEFAULT_MANIFEST_PATH).is_file() else None
+    if here is not None and not home_given:
+        return here
     try:
         data = tomllib.loads((home / ".config" / "erudition" / "erudition.toml").read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError):
-        return None
-    return Path(data["vault_path"]).expanduser() if data.get("vault_path") else None
+        return here
+    return Path(data["vault_path"]).expanduser() if data.get("vault_path") else here
 
 
 def run(argv: list[str]) -> int:
@@ -268,7 +271,7 @@ def run(argv: list[str]) -> int:
 
     home = Path(args.home).resolve() if args.home else Path.home()
     r = Report(home, bool(args.home))
-    vault = _find_vault(args.vault, home)
+    vault = _find_vault(args.vault, home, bool(args.home))
     if vault is None or not vault.is_dir():
         r.fail("vault", "no vault found", f"pass --vault <path>, or run {BOOTSTRAP}")
         return 1

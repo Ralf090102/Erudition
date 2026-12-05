@@ -351,6 +351,29 @@ def test_vault_comes_from_the_user_config_when_not_given(healthy, capsys):
     assert _line(out, "user config").startswith("✅")
 
 
+def _other_vault(tmp_path):
+    other = tmp_path / "other-vault"
+    (other / "System").mkdir(parents=True)
+    (other / "System" / "machines.toml").write_text("", encoding="utf-8")
+    return other
+
+
+def test_home_given_checks_its_vault_even_from_inside_another_vault(healthy, capsys, tmp_path, monkeypatch):
+    monkeypatch.chdir(_other_vault(tmp_path))
+
+    code = doctor.run(["--home", str(healthy["home"])])
+
+    out = capsys.readouterr().out
+    assert code == 0, out
+    assert f"Vault: {healthy['vault']}" in out
+
+
+def test_without_home_the_current_vault_wins(healthy, tmp_path, monkeypatch):
+    other = _other_vault(tmp_path)
+    monkeypatch.chdir(other)
+    assert doctor._find_vault(None, healthy["home"]) == other.resolve()
+
+
 def test_the_erudition_command_runs_doctor(healthy):
     env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8")}
     result = subprocess.run(

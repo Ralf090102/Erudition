@@ -73,6 +73,7 @@ def test_session_start_warns_when_the_installed_version_differs_from_the_pin(
     vault, capsys, monkeypatch
 ):
     monkeypatch.setattr("erudition.__version__", "0.2.0")
+    monkeypatch.setattr("sys.platform", "linux")
     _write_manifest(vault, 'erudition_version = "0.3.0"\n')
 
     _, payload, _ = _run(capsys, "session-start")
@@ -81,6 +82,19 @@ def test_session_start_warns_when_the_installed_version_differs_from_the_pin(
     assert (
         "Erudition 0.2.0 is installed but this vault pins 0.3.0: "
         "run uv tool install erudition-mcp==0.3.0"
+    ) in _context(payload)
+
+
+def test_session_start_pin_warning_on_windows_says_close_sessions_and_force(vault, capsys, monkeypatch):
+    monkeypatch.setattr("erudition.__version__", "0.2.0")
+    monkeypatch.setattr("sys.platform", "win32")
+    _write_manifest(vault, 'erudition_version = "0.3.0"\n')
+
+    _, payload, _ = _run(capsys, "session-start")
+
+    assert (
+        "Erudition 0.2.0 is installed but this vault pins 0.3.0: "
+        "close all Claude sessions, then run uv tool install --force erudition-mcp==0.3.0"
     ) in _context(payload)
 
 

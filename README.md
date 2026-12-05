@@ -36,6 +36,12 @@ pip install -e .
 
 Either way, this installs the `erudition` command (the PyPI distribution is named `erudition-mcp`; the import path and CLI command stay `erudition`).
 
+**Upgrading on Windows.** Every open Claude Code session runs `erudition`, and Windows locks a running `.exe`, so close all Claude sessions first, then `uv tool install --force erudition-mcp==X`. If an upgrade was interrupted halfway and `erudition` no longer starts, install straight into the tool's own environment:
+
+```powershell
+uv pip install --python "$(uv tool dir)\erudition-mcp\Scripts\python.exe" erudition-mcp==X
+```
+
 ### 2. Point it at a vault
 
 Erudition needs to know which folder is your vault:

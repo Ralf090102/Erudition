@@ -247,10 +247,7 @@ def _session_lines(config) -> list[str]:
 
     pinned = manifest.erudition_version
     if pinned and pinned != erudition.__version__:
-        lines.append(
-            f"⚠️ Erudition {erudition.__version__} is installed but this vault pins {pinned}: "
-            f"run uv tool install erudition-mcp=={pinned}"
-        )
+        lines.append(f"⚠️ Erudition {erudition.__version__} is installed but this vault pins {pinned}: {_upgrade_hint(pinned)}")
     key, section = manifest.current_host()
     # Only a manifest that lists hosts can be missing one; a vault with no
     # [hosts.*] at all (or no manifest) shouldn't nag on every session.
@@ -259,6 +256,14 @@ def _session_lines(config) -> list[str]:
             f"⚠️ Host {key} is not in {config.manifest_path}: run erudition bootstrap"
         )
     return lines
+
+
+def _upgrade_hint(version: str) -> str:
+    """How to install `version`. On Windows a running `erudition` (every open
+    Claude session holds one) locks its .exe, and the install fails halfway."""
+    if sys.platform == "win32":
+        return f"close all Claude sessions, then run uv tool install --force erudition-mcp=={version}"
+    return f"run uv tool install erudition-mcp=={version}"
 
 
 def _git_guard(hook_input: dict) -> tuple[int, str]:

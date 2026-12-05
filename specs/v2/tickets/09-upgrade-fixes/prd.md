@@ -9,3 +9,7 @@ Doctor detecting a broken install (it can't import).
 
 ## Files
 May touch: `erudition/hooks.py`, `erudition/doctor.py`, README, their tests.
+
+## Decisions made while building
+- README had no upgrade section; the Windows note and fallback went under Quickstart → Install.
+- With `--home` but no user config there, doctor still falls back to a manifest in the current folder.
