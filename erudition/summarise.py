@@ -1,0 +1,163 @@
+"""Compress one redacted session record into a Log line's `what → outcome`.
+
+The summariser is a headless Claude Code call (`claude -p`, by default on
+Haiku with no session saved), so it uses the login the machine already has
+and needs no API key. It runs with every tool disallowed, `ERU_AUTOMATION=1`
+(so the vault's own hooks skip it) and one fixed temp folder as its cwd (outside
+any allowlisted repo). It only ever sees text the caller already redacted;
+its reply is scanned again, and a reply that trips a rule is refused.
+
+When the call fails in any way, a deterministic line stands in: the
+session's title, else its first prompt.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shlex
+import shutil
+import subprocess
+import sys
+import tempfile
+from dataclasses import dataclass
+from typing import Iterable
+
+from erudition.logline import neutralise
+from erudition.redact import redact, scan
+
+TIMEOUT_SECONDS = 60
+WHAT_LIMIT = 90
+OUTCOME_LIMIT = 60
+FALLBACK_LIMIT = 80
+_DISALLOWED = ["Bash", "PowerShell", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "NotebookEdit", "Agent"]
+
+PROMPT = """You turn a record of one coding session into one line for a work log.
+
+Reply with exactly one JSON object and nothing else:
+{{"what": "...", "outcome": "..."}}
+
+Rules:
+- "what": what was done, past tense, at most {what} characters, starting with a verb ("Added", "Fixed", "Planned").
+- "outcome": the result, at most {outcome} characters, or "" when there is none.
+- Plain text only: no markdown, no links, no quotes from files.
+- Never include names of people or companies, credentials, email addresses, or anything marked [REDACTED].
+- Describe the work at the level of features and decisions, not individual files.
+
+Project: {project}
+
+Session record:
+{record}
+"""
+
+
+@dataclass(frozen=True)
+class Summary:
+    what: str
+    outcome: str
+    by: str  # "llm" or "fallback"
+    reason: str = ""  # why the fallback was used
+
+
+@dataclass(frozen=True)
+class SummaryRefused:
+    rules: list[str]
+
+
+def cut(text: str, limit: int) -> str:
+    """One line, at most `limit` characters, cut at a word with `…`."""
+    text = " ".join(text.split())
+    if len(text) <= limit:
+        return text
+    head = text[: limit - 1]
+    if " " in head:
+        head = head.rsplit(" ", 1)[0]
+    return head.rstrip(" ,;:-") + "…"
+
+
+def _command(summarizer: str) -> list[str] | None:
+    try:
+        argv = shlex.split(summarizer, posix=sys.platform != "win32")
+    except ValueError:
+        return None
+    if not argv:
+        return None
+    argv = [a.strip('"') if sys.platform == "win32" else a for a in argv]
+    exe = shutil.which(argv[0])
+    if exe is None:
+        return None
+    argv[0] = exe
+    if os.path.basename(exe).lower().split(".")[0] == "claude":
+        argv += ["--output-format", "text", "--disallowedTools", *_DISALLOWED]
+    return argv
+
+
+def _parse_reply(stdout: str) -> tuple[str, str] | None:
+    match = re.search(r"\{[\s\S]*?\}", stdout)
+    if not match:
+        return None
+    try:
+        data = json.loads(match.group(0))
+    except ValueError:
+        return None
+    if not isinstance(data, dict) or not isinstance(data.get("what"), str):
+        return None
+    outcome = data.get("outcome") if isinstance(data.get("outcome"), str) else ""
+    return data["what"], outcome
+
+
+def fallback(title: str, first_prompt: str, reason: str, deny_terms: Iterable[str] = ()) -> Summary:
+    base = title.strip() or first_prompt.strip() or "Worked in this project"
+    text = neutralise(redact(base, deny_terms).text)
+    return Summary(cut(text, FALLBACK_LIMIT), "", "fallback", reason)
+
+
+def summarise(
+    record_text: str,
+    project: str,
+    summarizer: str,
+    title: str = "",
+    first_prompt: str = "",
+    deny_terms: Iterable[str] = (),
+    timeout: float = TIMEOUT_SECONDS,
+) -> Summary | SummaryRefused:
+    """`record_text` must already be redacted."""
+    deny_terms = list(deny_terms)
+    argv = _command(summarizer)
+    if argv is None:
+        return fallback(title, first_prompt, "summarizer not found", deny_terms)
+    prompt = PROMPT.format(what=WHAT_LIMIT, outcome=OUTCOME_LIMIT, project=project, record=record_text)
+    env = {**os.environ, "ERU_AUTOMATION": "1"}
+    # One fixed folder, not a fresh one per call: Claude Code creates a
+    # project folder under ~/.claude/projects for every new cwd it runs in.
+    cwd = os.path.join(tempfile.gettempdir(), "erudition-summarise")
+    os.makedirs(cwd, exist_ok=True)
+    try:
+        result = subprocess.run(
+            argv,
+            input=prompt,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            cwd=cwd,
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        return fallback(title, first_prompt, "summarizer timed out", deny_terms)
+    except OSError as exc:
+        return fallback(title, first_prompt, f"summarizer failed to start ({exc.__class__.__name__})", deny_terms)
+    if result.returncode != 0:
+        return fallback(title, first_prompt, f"summarizer exited {result.returncode}", deny_terms)
+    parsed = _parse_reply(result.stdout)
+    if parsed is None:
+        return fallback(title, first_prompt, "summarizer reply unreadable", deny_terms)
+    what, outcome = (neutralise(x) for x in parsed)
+    if not what:
+        return fallback(title, first_prompt, "summarizer reply empty", deny_terms)
+    hits = scan(f"{what}\n{outcome}", deny_terms)
+    if hits:
+        return SummaryRefused(hits)
+    return Summary(cut(what, WHAT_LIMIT), cut(outcome, OUTCOME_LIMIT), "llm")

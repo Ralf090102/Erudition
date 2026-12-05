@@ -38,7 +38,7 @@
 | 03 | [transcript](v3/tickets/03-transcript/prd.md) | done (21 tests; 62 real transcripts in 0.7 s) | 01 |
 | 04 | [git-source](v3/tickets/04-git-source/prd.md) | done (7 tests, real temp repos) | 01, 02 |
 | 05 | [pending](v3/tickets/05-pending/prd.md) | done (13 tests; MCP + CLI) | 01 |
-| 06 | [summarise](v3/tickets/06-summarise/prd.md) | ready | 01, 02, 03 |
+| 06 | [summarise](v3/tickets/06-summarise/prd.md) | done (10 tests; live Haiku spike) | 01, 02, 03 |
 | 07 | [digest](v3/tickets/07-digest/prd.md) | ready | 02–06 |
 | 08 | [hooks](v3/tickets/08-hooks/prd.md) | ready | 07 |
 | 09 | [release-prep](v3/tickets/09-release-prep/prd.md) | ready | 01–08 |
