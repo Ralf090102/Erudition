@@ -49,3 +49,4 @@ Ships as Erudition **0.4.0**. Source of the scope: Eru `00-Inbox/Eru-v2/Roadmap.
 ## Amendments
 
 - 2026-12-05 (ticket 04): the interface gains `folders.attachments` (default `Attachments`, for L9) and `memory.types` (allowed memory `type` values for L10; empty = any). Both were implied by L9/L10 but missing from ticket 01's key list.
+- 2026-12-05 (ticket 11): Eru's `CLAUDE.md` and `eru-session-end` step 2/3 stop pointing at `Memory/CURRENT.md` (read it; hand-edit it). A Phase 6 skill change pulled forward because deleting the file would otherwise leave the skill recreating a stale copy every session end.
