@@ -1,6 +1,6 @@
 ---
 version: v2
-status: building
+status: done
 ---
 
 # v2: generator + lint
