@@ -400,6 +400,76 @@ def test_save_memory_dry_run_does_not_touch_index(server):
     assert "Note not found" in server.read_note("Memory/MEMORY.md")
 
 
+def _memory_interface(vault_path, memory="", tier=True):
+    tiers = "[tiers.memory]\nideal = 2\ncaution = 3\naction = 4\n" if tier else ""
+    _with_interface(vault_path, body=f"[memory]\n{memory}\n{tiers}")
+
+
+TAGGED = "Prefers small diffs (stated 2026-12-05)."
+
+
+def test_save_memory_without_interface_adds_updated(server):
+    server.save_memory("feedback", "Plain", "d", "No tag here.")
+    note = server.read_note("Memory/feedback_plain.md")
+    assert f"updated: {_today()}\n" in note
+    assert "sessions:" not in note
+
+
+def test_save_memory_requires_sessions(server, vault_path):
+    _memory_interface(vault_path)
+    result = server.save_memory("feedback", "Diffs", "d", TAGGED)
+    assert result.startswith("Not saved:") and "sessions" in result
+    assert "Note not found" in server.read_note("Memory/feedback_diffs.md")
+
+
+def test_save_memory_requires_a_provenance_tag(server, vault_path):
+    _memory_interface(vault_path)
+    result = server.save_memory("feedback", "Diffs", "d", "Prefers small diffs.", sessions="2026-12-05")
+    assert result.startswith("Not saved:") and "(stated YYYY-MM-DD)" in result
+    assert "Note not found" in server.read_note("Memory/feedback_diffs.md")
+
+
+def test_save_memory_with_both_writes_sessions_and_updated(server, vault_path):
+    _memory_interface(vault_path)
+    result = server.save_memory("feedback", "Diffs", "d", TAGGED, sessions="2026-12-05")
+    assert result.startswith("Written:") and "⚠" not in result
+    note = server.read_note("Memory/feedback_diffs.md")
+    assert note.startswith(
+        "---\nname: diffs\ndescription: d\nmetadata:\n  type: feedback\n"
+        f"sessions: 2026-12-05\nupdated: {_today()}\n---\n\n"
+    )
+
+
+def test_save_memory_requirements_off(server, vault_path):
+    _memory_interface(vault_path, memory="require_sessions = false\nrequire_provenance = false")
+    result = server.save_memory("feedback", "Diffs", "d", "Untagged.")
+    assert result.startswith("Written:")
+    assert "sessions:" not in server.read_note("Memory/feedback_diffs.md")
+
+
+@pytest.mark.parametrize("kb, label", [(3.5, "caution"), (4.5, "action")])
+def test_save_memory_over_the_tier_writes_and_warns(server, vault_path, kb, label):
+    _memory_interface(vault_path)
+    body = TAGGED + "\n" + "x" * int(kb * 1024)
+    result = server.save_memory("feedback", "Big", "d", body, sessions="s1")
+    assert result.startswith("Written:")
+    assert f"KB past {label} (" in result
+
+
+def test_save_memory_dry_run_previews_the_frontmatter(server, vault_path):
+    _memory_interface(vault_path)
+    result = server.save_memory("feedback", "Diffs", "d", TAGGED, sessions="s1", dry_run=True)
+    assert result.startswith("Dry run")
+    assert "sessions: s1" in result and f"updated: {_today()}" in result
+    assert "Note not found" in server.read_note("Memory/feedback_diffs.md")
+
+
+def test_save_memory_broken_interface_writes_with_a_warning(server, vault_path):
+    _with_interface(vault_path, body="[memory\n")
+    result = server.save_memory("feedback", "Diffs", "d", "Untagged.")
+    assert result.startswith("Written:") and "(memory checks off)" in result
+
+
 # ---------------------------------------------------------------------------
 # sync_memory
 # ---------------------------------------------------------------------------

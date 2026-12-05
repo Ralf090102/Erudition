@@ -15,3 +15,9 @@ Narrowing a vault's taxonomy (config, Eru Phase 8); checking `MEMORY.md` size (l
 ## Files
 May touch: `erudition/server.py`, `tests/test_server.py`.
 Must not touch: `taxonomy.py` defaults.
+
+## Decisions made while building
+- Provenance uses lint's own L10 regex, so `save_memory` and `erudition lint` can't disagree.
+- Size is measured on the whole file (frontmatter + body), in KiB, as lint measures it; the warning also shows on a dry run.
+- A manifest or interface that fails to load doesn't block the write: checks are off and the result carries the warning.
+- `memory.types` is not enforced here (lint L10 warns); narrowing the taxonomy stays a non-goal.

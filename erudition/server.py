@@ -20,6 +20,7 @@ from erudition import logline, memory_sync, search_index
 from erudition.config import EruditionConfigError, load_config
 from erudition.git_utils import commit_write
 from erudition.interface import Interface, InterfaceError, load_interface
+from erudition.lint import _PROVENANCE_RE as PROVENANCE_RE
 from erudition.manifest import ManifestError, load_manifest
 from erudition.search_index import SearchIndexUnavailable
 
@@ -568,22 +569,31 @@ def save_memory(
     name: str,
     description: str,
     content: str,
+    sessions: str = "",
     overwrite: bool = False,
     dry_run: bool = False,
 ) -> str:
     """
     Save a typed memory to the vault, enforcing the configured taxonomy
     instead of freeform write_note. Writes "{memory_folder}/{type}_{slug}.md"
-    with standard memory frontmatter (name, description, metadata.type), then
-    adds a one-line pointer to "{memory_folder}/MEMORY.md" if one isn't
-    already there for this file.
+    with standard memory frontmatter (name, description, metadata.type, plus
+    sessions and updated), then adds a one-line pointer to
+    "{memory_folder}/MEMORY.md" if one isn't already there for this file.
+
+    When the vault declares a note interface, its [memory] table can require
+    `sessions` and a provenance tag in the body; a memory missing either is
+    refused. A file past the memory size tier is still written, with a warning.
 
     Args:
         type: Must be one of the vault's configured taxonomy types (see the
             list_memory_types tool, or the erudition.toml [taxonomy.*] tables).
         name: Short, descriptive title for this memory (used to derive the filename).
         description: One-line summary — becomes the MEMORY.md index entry's hook.
-        content: The memory's body content (markdown).
+        content: The memory's body content (markdown). Each rule should carry
+            where it came from: "(stated YYYY-MM-DD)" for something the user
+            said, "(adopted YYYY-MM-DD)" for something agreed in a session.
+        sessions: The sessions this memory came from (e.g. dates or session
+            ids), written to the frontmatter.
         overwrite: If False (default), refuses to overwrite an existing memory file.
         dry_run: If True, write nothing (and don't touch the index) — return a
             preview instead.
@@ -591,6 +601,21 @@ def save_memory(
     if type not in _config.taxonomy:
         valid = ", ".join(sorted(_config.taxonomy))
         return f"Unknown memory type '{type}'. Valid types: {valid}."
+
+    interface, warning = _vault_interface()
+    sessions = sessions.strip()
+    if interface is not None:
+        if interface.memory.require_sessions and not sessions:
+            return (
+                "Not saved: this vault requires `sessions` on every memory "
+                "(the sessions it came from, e.g. 2026-12-05)."
+            )
+        if interface.memory.require_provenance and not PROVENANCE_RE.search(content):
+            return (
+                "Not saved: this vault requires a provenance tag in the body: "
+                "(stated YYYY-MM-DD) for something the user said, or "
+                "(adopted YYYY-MM-DD) for something agreed in a session."
+            )
 
     slug = _slugify(name)
     filename = f"{type}_{slug}.md"
@@ -602,17 +627,36 @@ def save_memory(
         f"description: {description}\n"
         "metadata:\n"
         f"  type: {type}\n"
+        + (f"sessions: {sessions}\n" if sessions else "")
+        + f"updated: {datetime.date.today().isoformat()}\n"
         "---\n\n"
     )
-    result = _write_vault_file(
-        memory_path, frontmatter + content, overwrite, action="save memory", dry_run=dry_run
-    )
+    text = frontmatter + content
+    result = _write_vault_file(memory_path, text, overwrite, action="save memory", dry_run=dry_run)
 
     if result.startswith("Written:"):
         index_path = f"{_config.memory_folder}/MEMORY.md"
         _append_index_entry(index_path, name, filename, description)
         result += f"; indexed in {index_path}"
+    if interface is not None and result.startswith(("Written:", "Dry run")):
+        size_warning = _memory_size_warning(interface, text)
+        if size_warning:
+            result += f"\n{size_warning}"
+    if warning:
+        result += f"\n{warning} (memory checks off)"
     return result
+
+
+def _memory_size_warning(interface: Interface, text: str) -> str | None:
+    """`⚠ N KB past caution|action` against the memory size tier, else None."""
+    tier = interface.tier_for("memory")
+    if tier is None:
+        return None
+    kb = len(text.encode("utf-8")) / 1024
+    for label, limit in (("action", tier.action), ("caution", tier.caution)):
+        if kb > limit:
+            return f"⚠ {kb:.1f} KB past {label} ({limit:g} KB): split it or trim it"
+    return None
 
 
 def _sync_memory_impl() -> tuple[bool, str]:
