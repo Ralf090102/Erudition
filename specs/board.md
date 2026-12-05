@@ -42,4 +42,4 @@
 | 07 | [digest](v3/tickets/07-digest/prd.md) | done (12 tests; live dry run on the real vault, see Amendments) | 02–06 |
 | 08 | [hooks](v3/tickets/08-hooks/prd.md) | done (14 tests; live detached launch on Windows; real SessionEnd in 10) | 07 |
 | 09 | [release-prep](v3/tickets/09-release-prep/prd.md) | done (596 pass on Windows, uv build OK; tag + PyPI publish are the user's) | 01–08 |
-| 10 | [eru-cutover](v3/tickets/10-eru-cutover/prd.md) | ready (pin 0.5.0, interface, fragment, skills, docs done; automation still off) | 09 + user publishes 0.5.0 |
+| 10 | [eru-cutover](v3/tickets/10-eru-cutover/prd.md) | ready (all applied 2026-12-05, automation on, first backfill 4 drafts + 3 git lines; done after a real SessionEnd digest) | 09 + user publishes 0.5.0 |
