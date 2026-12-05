@@ -225,6 +225,8 @@ Every file it replaces is backed up first, and running it again on a set-up mach
 
 `erudition doctor` checks the same things without changing anything and prints one line per check: `✅` fine, `⚠️` works but has drifted, `❌ <problem> → <fix>`. It exits 1 if anything is `❌`. Run it after bootstrap, after pulling manifest changes, or whenever a session behaves oddly.
 
+Both refuse a folder that holds neither the manifest (`System/machines.toml`, or the config's `manifest_path`) nor an Obsidian `.obsidian/` folder, so a parent folder typed by mistake never becomes the vault.
+
 ## Note interface
 
 Lint, the rendered views, `append_log_line` and the `save_memory` checks all read one file: the vault's note interface, a TOML file the manifest names under `[notes] interface`. It says where things live, which note type each location holds, what each type must contain, and how big a note may grow. Every table is optional and falls back to the defaults below; a vault without `[notes] interface` has these features off.

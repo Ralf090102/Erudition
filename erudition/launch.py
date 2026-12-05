@@ -61,7 +61,9 @@ def launch_detached(argv: list[str], vault: Path) -> None:
                 subprocess.Popen(argv, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kwargs)
                 return
             except OSError:
-                # The hook's job doesn't allow breakaway: still detached.
+                # The hook's job doesn't allow breakaway: still in its own
+                # hidden console and process group, but inside the hook's
+                # job, so a job that kills on close ends the digest too.
                 subprocess.Popen(argv, creationflags=flags, **kwargs)
                 return
         subprocess.Popen(argv, start_new_session=True, **kwargs)

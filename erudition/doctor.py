@@ -275,7 +275,7 @@ def run(argv: list[str]) -> int:
     if vault is None:
         r.fail("vault", "no vault found", f"pass --vault <path>, or run {BOOTSTRAP}")
         return 1
-    why = bootstrap.not_a_vault(vault)
+    why = bootstrap.not_a_vault(vault, bootstrap.configured_manifest_path(home))
     if why:
         r.fail("vault", why, f"run {BOOTSTRAP} --vault <your vault> (it rewrites the user config's vault_path)")
         return 1

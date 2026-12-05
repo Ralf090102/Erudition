@@ -17,6 +17,7 @@ import os
 import re
 import shutil
 import subprocess
+import tomllib
 from pathlib import Path
 from typing import Callable
 
@@ -553,17 +554,31 @@ def _find_vault(args, run: Run) -> Path | None:
     return Path(answer).expanduser().resolve() if answer else None
 
 
-def not_a_vault(path: Path) -> str | None:
-    """Why `path` can't be a vault, or None. A vault holds the manifest or an
-    Obsidian `.obsidian/` folder; this catches a parent folder typed by
-    mistake (say the projects root), which would otherwise be written to the
-    user config and pass every check, since a missing manifest is valid."""
+def configured_manifest_path(home: Path) -> str:
+    """`manifest_path` from <home>'s user config, else the default."""
+    try:
+        data = tomllib.loads((home / ".config" / "erudition" / "erudition.toml").read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError):
+        return DEFAULT_MANIFEST_PATH
+    value = data.get("manifest_path")
+    return value if isinstance(value, str) and value else DEFAULT_MANIFEST_PATH
+
+
+def not_a_vault(path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) -> str | None:
+    """Why `path` can't be a vault, or None. A vault holds the manifest (at
+    `manifest_path` or the default path) or an Obsidian `.obsidian/` folder;
+    this catches a parent folder typed by mistake (say the projects root),
+    which would otherwise be written to the user config and pass every
+    check, since a missing manifest is valid."""
     path = Path(path)
     if not path.is_dir():
         return f"{path} is not a folder"
-    if (path / DEFAULT_MANIFEST_PATH).is_file() or (path / ".obsidian").is_dir():
+    for rel in {manifest_path, DEFAULT_MANIFEST_PATH}:
+        if (path / rel).is_file():
+            return None
+    if (path / ".obsidian").is_dir():
         return None
-    return f"{path} has neither {DEFAULT_MANIFEST_PATH} nor .obsidian/: not a vault"
+    return f"{path} has neither {manifest_path} nor .obsidian/: not a vault"
 
 
 def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
@@ -582,7 +597,7 @@ def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
     if vault is None:
         r.fail("vault", "no vault found", "pass --vault <path> or run from the vault folder")
         return 1
-    why = not_a_vault(vault)
+    why = not_a_vault(vault, configured_manifest_path(home))
     if why:
         r.fail("vault", why, "pass --vault <path> or run from the vault folder")
         return 1

@@ -314,7 +314,8 @@ def run(args: list[str]) -> int:
     if action in ("-h", "--help"):
         print(_USAGE)
         return 0
-    bad_days = action == "list" and rest and not rest[0].isdigit()
+    # isdecimal, not isdigit: "²" is a digit that int() rejects.
+    bad_days = action == "list" and rest and not rest[0].isdecimal()
     if action not in ("list", "approve", "discard") or (action != "list" and not rest) or bad_days:
         print(_USAGE)
         return 2

@@ -32,3 +32,8 @@ Today a session in a code repo (terminal or T3 Code) gets nothing from SessionSt
 Not before the Eru v2.1 4-week test reads out.
 - **Correction mining:** have the digest flag correction rounds in a session ("user corrected X") and propose the matching `CLAUDE.md` rule or skill edit. Only if tagging correction rounds by cause shows a repeating pattern.
 - **`search_notes` with the archive:** an optional switch to include `04-Archive/` (ranked below live notes). Only after a real search misses something that sat in the archive.
+
+## Open from the v3 pre-close sweep (2026-12-05)
+
+- **Current-folder detection:** `bootstrap` / `doctor` pick the current folder only when it holds the manifest; an Obsidian vault without one needs `--vault` (`bootstrap.py:546`). Using `not_a_vault` for detection changes which folder they pick, so it needs the user's call.
+- **Summariser timeout leaves a process:** a timed-out `claude` started through an npm `.cmd` shim kills `cmd.exe` but leaves `node.exe` running hidden (`summarise.py:136`). Kill the process tree on timeout.

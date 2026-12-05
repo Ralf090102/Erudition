@@ -143,6 +143,7 @@ def test_edit_is_neutralised(vault, interface):
 
 def test_pending_list_bad_days_is_usage(capsys):
     assert pending.run(["list", "abc"]) == 2
+    assert pending.run(["list", "²"]) == 2  # a digit int() rejects
 
 
 # --- B6: ### sub-headings and #tags stay inside ## Log -----------------------------
@@ -314,6 +315,10 @@ def test_not_a_vault(tmp_path):
     other = tmp_path / "m"
     write(other / "System/machines.toml", "")
     assert not_a_vault(other) is None
+    custom = tmp_path / "c"
+    write(custom / "vault.toml", "")
+    assert "not a vault" in not_a_vault(custom)
+    assert not_a_vault(custom, "vault.toml") is None
 
 
 def test_bootstrap_refuses_parent_folder(tmp_path, capsys):
@@ -351,9 +356,9 @@ def test_launch_has_a_hidden_console(tmp_path):
         # GetConsoleCP is 0 with no console attached; a hidden console has no
         # visible window (GetConsoleWindow may even be NULL for it).
         "import ctypes; k=ctypes.windll.kernel32; u=ctypes.windll.user32; h=k.GetConsoleWindow(); "
-        f"open(r'{out}', 'w').write(f'{{k.GetConsoleCP() != 0}} {{bool(h and u.IsWindowVisible(h))}}')"
+        "import sys; open(sys.argv[1], 'w').write(f'{k.GetConsoleCP() != 0} {bool(h and u.IsWindowVisible(h))}')"
     )
-    launch.launch_detached([sys.executable, "-c", code], vault)
+    launch.launch_detached([sys.executable, "-c", code, str(out)], vault)
     for _ in range(100):
         if out.exists() and out.read_text():
             break

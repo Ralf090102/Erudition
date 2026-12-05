@@ -1,6 +1,6 @@
 ---
 version: v3
-status: building
+status: done
 ---
 
 # v3: transcript digest (Eru v2.1 automation)
@@ -75,5 +75,6 @@ Planned 2026-12-05 without a live grilling: the user asked for a one-shot ("make
   - Docs: README tool count (13), the no-recursion claim, `hooks.py` / `cli.py` docstrings, and the repo `CLAUDE.md` (it pointed at vault notes deleted in the Eru v2 compaction).
 - 2026-12-05 (user's `erudition doctor` output): `bootstrap` accepted `D:\GitHub` (the projects root, no manifest) as the vault and wrote it to the user config; `doctor` then checked that folder and passed, since a missing manifest is valid. Both now refuse a folder with neither `System/machines.toml` nor `.obsidian/` (`bootstrap.not_a_vault`). `erudition pending list <bad DAYS>` is now rejected before the config loads (its test had depended on the real user config).
 - 2026-12-05 (user, first T3 Code session): the digest worked from T3 (transcript `entrypoint: t3-code`, SessionEnd fired, draft `^5f6859b6adf8` written), but a console window flashed up. `launch_detached` combined `DETACHED_PROCESS` with `CREATE_NO_WINDOW`; the digest ended up with a visible console. It now starts with a hidden console only (`CREATE_NEW_PROCESS_GROUP | CREATE_NO_WINDOW`), shared by the `claude` and `git` processes it runs, and `summarise` passes `CREATE_NO_WINDOW` too. A Windows-only test checks the launched process has a console and no visible window (it fails on the old flags). Released as 0.5.1.
+- 2026-12-05 (pre-close bug sweep, `/code-review high` over a862d5c..1085094): 7 findings, 5 fixed (`not_a_vault` honours a custom `manifest_path` from the user config; `pending list` DAYS uses `isdecimal`; the launch fallback comment says the digest stays in the hook's job; the hidden-console test passes its path as argv; README states the vault requirement). 2 left in `backlog.md` (current-folder detection, summariser process tree on timeout). 633 tests pass. Version closed (user).
 
 ## Post-release
