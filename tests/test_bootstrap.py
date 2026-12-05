@@ -340,11 +340,113 @@ def test_an_undefined_placeholder_fails_and_leaves_settings_alone(setup, capsys)
     )
     _write_settings(setup, {"model": "opus"})
 
-    exit_code, out = _run(setup, capsys)
+    exit_code, out = _run(setup, capsys, "--yes")
 
     assert exit_code == 1
+    assert "❌ host: [hosts.thisbox] lacks eru_files" in out
     assert "❌ settings:" in out and "{eru_files}" in out
     assert _settings(setup) == {"model": "opus"}
+
+
+# --- host values the fragment needs (0.4.2) -------------------------------------
+
+
+def _manifest_text(setup):
+    return (setup["vault"] / "System" / "machines.toml").read_text(encoding="utf-8")
+
+
+def _use_fragment(setup, **env):
+    (setup["vault"] / "System" / "Claude" / "settings.fragment.json").write_text(
+        json.dumps(dict(FRAGMENT, env=env)), encoding="utf-8"
+    )
+
+
+@pytest.mark.parametrize(
+    ("path", "windows", "rule"),
+    [
+        ("D:\\GitHub\\Eru", True, "//d/GitHub/Eru"),
+        ("C:/Users/me/My Vault", True, "//c/Users/me/My Vault"),
+        ("/Users/me/GitHub/Eru", False, "//Users/me/GitHub/Eru"),
+        ("/home/me/eru", False, "//home/me/eru"),
+    ],
+)
+def test_vault_rule_per_os(path, windows, rule):
+    assert bootstrap.vault_rule(path, windows=windows) == rule
+
+
+def test_vault_rule_is_built_in(setup, capsys):
+    """The Mac case: a host section without vault_rule still fills it."""
+    _use_fragment(setup, RULE="{vault_rule}")
+
+    exit_code, out = _run(setup, capsys)
+
+    assert exit_code == 0, out
+    assert _settings(setup)["env"]["RULE"] == bootstrap.vault_rule(setup["vault"])
+    assert "vault_rule" not in tomllib.loads(_manifest_text(setup))["hosts"]["thisbox"]
+
+
+def test_a_host_vault_rule_wins(setup, capsys):
+    _use_fragment(setup, RULE="{vault_rule}")
+    text = _manifest_text(setup).replace("[hosts.thisbox]\n", "[hosts.thisbox]\nvault_rule = '//x/custom'\n")
+    (setup["vault"] / "System" / "machines.toml").write_text(text, encoding="utf-8")
+
+    _run(setup, capsys)
+
+    assert _settings(setup)["env"]["RULE"] == "//x/custom"
+
+
+def test_a_known_host_is_asked_for_a_missing_key_and_it_goes_in_its_section(setup, capsys):
+    _use_fragment(setup, FILES="{eru_files}")
+    text = _manifest_text(setup).replace("[hosts.otherbox]", "# other machine\n[hosts.otherbox]")
+    (setup["vault"] / "System" / "machines.toml").write_text(text, encoding="utf-8")
+    questions = []
+
+    def ask(question):
+        questions.append(question)
+        return "/data/files"
+
+    exit_code, out = _run(setup, capsys, ask=ask)
+
+    assert exit_code == 0, out
+    assert questions == ["eru_files for thisbox (e.g. otherbox: /Users/me/Files), required by the settings fragment: "]
+    manifest = tomllib.loads(_manifest_text(setup))
+    assert manifest["hosts"]["thisbox"]["eru_files"] == "/data/files"
+    assert manifest["hosts"]["otherbox"] == {"projects_root": "/Users/me/Code", "eru_files": "/Users/me/Files"}
+    assert "eru_files = '/data/files'\n\n# other machine\n[hosts.otherbox]" in _manifest_text(setup)
+    assert _settings(setup)["env"]["FILES"] == "/data/files"
+    assert "✅ host: added eru_files to [hosts.thisbox]" in out
+
+
+def test_a_required_key_left_blank_twice_fails_and_writes_nothing(setup, capsys):
+    _use_fragment(setup, FILES="{eru_files}")
+    before = _manifest_text(setup)
+    asked = []
+
+    exit_code, out = _run(setup, capsys, ask=lambda q: asked.append(q) or "  ")
+
+    assert exit_code == 1
+    assert len(asked) == 2
+    assert "❌ host: no value for eru_files, which the settings fragment needs" in out
+    assert _manifest_text(setup) == before
+
+
+def test_a_new_host_is_not_asked_for_built_ins(setup, capsys, monkeypatch):
+    monkeypatch.setenv("ERUDITION_HOST", "newbox")
+    _use_fragment(setup, RULE="{vault_rule}", CODE="{projects_root}")
+    text = _manifest_text(setup).replace("[hosts.otherbox]\n", "[hosts.otherbox]\nvault_rule = '//Users/me/Eru'\n")
+    (setup["vault"] / "System" / "machines.toml").write_text(text, encoding="utf-8")
+    asked = []
+
+    def ask(question):
+        asked.append(question.split(" ")[0])
+        return "" if question.startswith("eru_files") else "/code"
+
+    exit_code, out = _run(setup, capsys, ask=ask)
+
+    assert exit_code == 0, out
+    assert asked == ["eru_files", "projects_root"]
+    assert tomllib.loads(_manifest_text(setup))["hosts"]["newbox"] == {"projects_root": "/code"}
+    assert _settings(setup)["env"]["RULE"] == bootstrap.vault_rule(setup["vault"])
 
 
 def test_unknown_host_is_asked_for_and_appended(setup, capsys, monkeypatch):

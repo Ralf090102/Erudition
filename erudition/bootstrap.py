@@ -97,37 +97,93 @@ def step_prerequisites(run: Run, manifest: Manifest) -> None:
 
 
 def step_host(run: Run, vault: Path, manifest: Manifest) -> Manifest:
-    """Make sure this machine has a [hosts.<key>] section: ask for each key the
-    other hosts define and append one. Returns the (re)loaded manifest.
+    """Make sure this machine has a [hosts.<key>] section holding every key the
+    settings fragment needs. A new machine is asked for each key the other
+    hosts define (blank skips one the fragment doesn't use); a known machine
+    is asked only for the fragment keys it lacks, written into its section.
+    Built-in placeholders are never asked for. Returns the (re)loaded manifest.
     """
     key, section = manifest.current_host()
-    if section is not None:
-        run.same("host", f"{key} is in {DEFAULT_MANIFEST_PATH}")
-        return manifest
-    if not manifest.hosts:
-        run.same("host", f"{DEFAULT_MANIFEST_PATH} lists no hosts")
-        return manifest
-    fields = sorted({field for values in manifest.hosts.values() for field in values})
+    needed = fragment_keys(vault, manifest) - set(BUILTIN_PLACEHOLDERS)
+    if section is None:
+        fields = sorted(({f for values in manifest.hosts.values() for f in values} | needed) - set(BUILTIN_PLACEHOLDERS))
+        if not manifest.hosts and not fields:
+            run.same("host", f"{DEFAULT_MANIFEST_PATH} lists no hosts")
+            return manifest
+        problem, action = f"{key} is not in {DEFAULT_MANIFEST_PATH}", f"add [hosts.{key}] to {DEFAULT_MANIFEST_PATH}"
+    else:
+        fields = sorted(needed - section.keys())
+        if not fields:
+            run.same("host", f"{key} is in {DEFAULT_MANIFEST_PATH}")
+            return manifest
+        names = ", ".join(fields)
+        problem = f"[hosts.{key}] lacks {names}, which the settings fragment needs"
+        action = f"add {names} to [hosts.{key}]"
     if run.yes:
-        run.fail("host", f"{key} is not in {DEFAULT_MANIFEST_PATH}",
-                 "run erudition bootstrap without --yes, or add the section by hand")
+        run.fail("host", problem, "run erudition bootstrap without --yes, or add it by hand")
         return manifest
     if run.dry_run:
-        run.plan("host", f"ask for {', '.join(fields)} and add [hosts.{key}] to {DEFAULT_MANIFEST_PATH}")
+        run.plan("host", f"ask for {', '.join(fields)} and {action}")
         return manifest
 
-    lines = [f"[hosts.{_toml_key(key)}]"]
+    answers = {}
     for field in fields:
-        answer = run.ask(f"{field} for {key}: ").strip()
+        answer = _ask_field(run, manifest, key, field, required=field in needed)
+        if answer is None:
+            run.fail("host", f"no value for {field}, which the settings fragment needs",
+                     "run erudition bootstrap again and give one")
+            return manifest
         if answer:
-            lines.append(f"{field} = {_toml_string(answer)}")
+            answers[field] = answer
+    lines = [f"{field} = {_toml_string(value)}" for field, value in answers.items()]
     path = vault / DEFAULT_MANIFEST_PATH
     text = path.read_text(encoding="utf-8")
-    if text and not text.endswith("\n"):
-        text += "\n"
-    path.write_text(text + "\n" + "\n".join(lines) + "\n", encoding="utf-8", newline="\n")
-    run.done("host", f"added [hosts.{key}] to {DEFAULT_MANIFEST_PATH}")
+    if section is None:
+        if text and not text.endswith("\n"):
+            text += "\n"
+        new = text + "\n" + "\n".join([f"[hosts.{_toml_key(key)}]", *lines]) + "\n"
+    else:
+        new = _insert_into_section(text, key, lines)
+        if new is None:
+            run.fail("host", f"can't find the [hosts.{key}] header to add {', '.join(answers)}",
+                     f"add them to [hosts.{key}] in {DEFAULT_MANIFEST_PATH} by hand")
+            return manifest
+    path.write_text(new, encoding="utf-8", newline="\n")
+    run.done("host", f"{action.replace('add', 'added', 1)}")
     return load_manifest(vault)
+
+
+def _ask_field(run: Run, manifest: Manifest, key: str, field: str, required: bool) -> str | None:
+    """Ask for one host value, showing another host's as an example. A blank
+    answer is "" when the key is optional; a required key is asked twice,
+    then None."""
+    example = next(
+        (f" (e.g. {other}: {values[field]})" for other, values in sorted(manifest.hosts.items())
+         if other != key and values.get(field)),
+        "",
+    )
+    note = ", required by the settings fragment" if required else ""
+    for _ in range(2 if required else 1):
+        answer = run.ask(f"{field} for {key}{example}{note}: ").strip()
+        if answer or not required:
+            return answer
+    return None
+
+
+def _insert_into_section(text: str, key: str, lines: list[str]) -> str | None:
+    """`lines` added at the end of the [hosts.<key>] table, or None when its
+    header can't be found (e.g. it is written as a dotted key)."""
+    quoted = re.escape(key)
+    header = re.compile(rf"""^\s*\[\s*hosts\s*\.\s*(?:{quoted}|"{quoted}"|'{quoted}')\s*\]\s*(?:#.*)?$""")
+    rows = text.split("\n")
+    start = next((i for i, row in enumerate(rows) if header.match(row)), None)
+    if start is None:
+        return None
+    end = next((i for i in range(start + 1, len(rows)) if rows[i].lstrip().startswith("[")), len(rows))
+    # Blank lines and comments just above the next header belong to it.
+    while end > start + 1 and (not rows[end - 1].strip() or rows[end - 1].lstrip().startswith("#")):
+        end -= 1
+    return "\n".join(rows[:end] + lines + rows[end:])
 
 
 def _toml_key(key: str) -> str:
@@ -326,13 +382,42 @@ def filled_fragment(home: Path, vault: Path, rel: str, host: dict[str, str]) -> 
         raise FragmentError(f"{rel} isn't valid JSON ({exc})", f"fix {rel}")
 
     values = {key: str(value).replace("\\", "/") for key, value in host.items()}
+    values.setdefault("vault_rule", vault_rule(vault))
     values.update(vault_path=vault.as_posix(), home=home.as_posix())
     undefined = sorted(_placeholders(fragment) - values.keys())
     if undefined:
         names = ", ".join("{" + name + "}" for name in undefined)
         raise FragmentError(f"{names} not defined for host {host_key()}",
-                            f"add it to [hosts.{host_key()}] in {DEFAULT_MANIFEST_PATH}")
+                            f"run erudition bootstrap (it asks), or add it to [hosts.{host_key()}] in {DEFAULT_MANIFEST_PATH}")
     return _fill(fragment, values)
+
+
+# Placeholders bootstrap fills itself; a host section may still set vault_rule.
+BUILTIN_PLACEHOLDERS = ("vault_path", "home", "vault_rule")
+
+
+def vault_rule(vault: Path | str, windows: bool | None = None) -> str:
+    """The vault in Claude Code's permission-rule form: an absolute path
+    written `//path`, with a Windows drive as a lowercase first segment
+    (`D:\\GitHub\\Eru` → `//d/GitHub/Eru`, `/Users/me/Eru` → `//Users/me/Eru`)."""
+    windows = os.name == "nt" if windows is None else windows
+    path = str(vault).replace("\\", "/") if windows else Path(vault).as_posix()
+    drive = re.match(r"^([A-Za-z]):(/|$)", path)
+    if windows and drive:
+        path = f"/{drive.group(1).lower()}/{path[3:]}".rstrip("/") or "/"
+    return "/" + path
+
+
+def fragment_keys(vault: Path, manifest: Manifest) -> set[str]:
+    """The placeholders the vault's settings fragment uses; empty when it has
+    none or can't be read (the settings step reports that)."""
+    rel = manifest.bootstrap.settings_fragment
+    if not rel:
+        return set()
+    try:
+        return _placeholders(json.loads((vault / rel).read_text(encoding="utf-8")))
+    except (OSError, ValueError):
+        return set()
 
 
 def settings_include(current: dict, fragment: dict) -> bool:
