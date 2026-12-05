@@ -52,3 +52,7 @@ Ships as Erudition **0.4.0**. Source of the scope: Eru `00-Inbox/Eru-v2/Roadmap.
 - 2026-12-05 (ticket 11): Eru's `CLAUDE.md` and `eru-session-end` step 2/3 stop pointing at `Memory/CURRENT.md` (read it; hand-edit it). A Phase 6 skill change pulled forward because deleting the file would otherwise leave the skill recreating a stale copy every session end.
 - 2026-12-05 (user, after 10): git-guard lets plain pushes through and blocks only history-losing ones (force, `+refspec`, deletes, `--mirror`, `--prune`); it now parses each git invocation, so `git -C <path> …` no longer slips past every rule (it did for push, branch -D, clean, checkout). Ships as 0.4.1; ticket 11 installs 0.4.1 instead of 0.4.0.
 - 2026-12-05 (user override, after the Mac setup failed on `{vault_rule}`): 0.4.2. Bootstrap fills `{vault_rule}` itself (permission-rule form of the vault path, per OS; a host value still wins), asks a known host for fragment keys it lacks and writes them into its section, shows another host's value as an example, and refuses a blank for a key the fragment needs.
+
+## Post-release
+
+- 2026-12-05 (polish, Eru v2 Phase 9): `CURRENT.md` Recent shows up to 5 Log lines (was 10), each cut at a word to 120 characters with `…`; the full line stays in its Daily. Eru's render was 4.6 KB against its 3 KB tier, Recent 2.5 KB of it.

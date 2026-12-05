@@ -160,11 +160,6 @@ Parked: Piano
 - 12-05 [[Building]] step 6 (auto:git)
 - 12-05 [[Building]] step 5 (auto:git)
 - 12-05 [[Building]] step 4 (auto:git)
-- 12-05 [[Building]] step 3 (auto:git)
-- 12-05 [[Building]] step 2 (auto:git)
-- 12-05 [[Building]] step 1 (auto:git)
-- 12-05 [[Building]] step 0 (auto:git)
-- 12-03 [[02-Areas/Japanese/Japanese|JP]] studied → 20 cards (manual)
 """
 
 
@@ -181,6 +176,18 @@ def test_recent_keeps_seven_days_newest_first(vault):
         "- 11-30 [[Building]] five days back (manual)",
         "- 11-29 [[Building]] six days back (manual)",
     ]
+
+
+def test_recent_cuts_long_lines_at_a_word(vault):
+    words = " ".join(f"word{i}" for i in range(40))
+    _write(vault, "Daily/2026-12/2026-12-05.md", f"## Log\n- [[Building]] {words} (manual)\n- [[Building]] short (manual)\n")
+    recent = _render(vault).split("## Recent (7 days)\n", 1)[1].splitlines()
+    long_line = recent[1]
+    assert recent[0] == "- 12-05 [[Building]] short (manual)"
+    assert long_line.startswith("- 12-05 [[Building]] word0 word1")
+    assert long_line.endswith("…")
+    assert len(long_line.removeprefix("- 12-05 ")) <= 120
+    assert long_line.removesuffix("…").split()[-1].startswith("word")
 
 
 def test_not_migrated_line_is_omitted_when_empty(vault):

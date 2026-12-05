@@ -4,7 +4,6 @@
 - Automatic install of third-party skills from the manifest. Deferred from v1: `doctor` lists missing ones with their install command; installing other people's code unattended needs its own review.
 - Obsidian install/verification in `bootstrap`. Deferred from v1: done twice per machine lifetime, by hand.
 - Redaction module (credentials, client names, personal info; Eru P28). Deferred from v2 to v2.1: in v2 every Log line is written live as `(manual)`; its only caller is the v2.1 transcript digest, and its fixtures need real transcripts.
-- `CURRENT.md` Recent section: cap it (line count or per-line length). Eru's rendered `CURRENT.md` is 4.6 KB against its 3 KB target, and Recent (7 days, 10 long Log lines) is 2.5 KB of it (Eru v2 Phase 9, 2026-12-05).
 
 ## v3 candidate: Eru v2.1 automation (transcript digest)
 

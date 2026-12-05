@@ -15,7 +15,7 @@ Daily note per day with a `## Log`, all as the vault's interface places them.
     ## Open threads
     ## Projects        building/paused, blocked first; `Not migrated:` line
     ## Areas           `Parked:` line for areas with only Someday open
-    ## Recent (7 days) up to 10 Log lines, newest first
+    ## Recent (7 days) up to 5 Log lines, newest first, each cut to 120 chars
 """
 
 from __future__ import annotations
@@ -37,6 +37,10 @@ _TASK_RE = re.compile(r"^\s*[-*+]\s+\[(?P<mark>.)\]\s*(?P<text>.*)$")
 _DUE_RE = re.compile(r"📅\s*\d{4}-(\d{2}-\d{2})")
 _DONE_RE = re.compile(r"✅\s*(\d{4}-\d{2}-\d{2})")
 _BLOCK_ID_RE = re.compile(r"\s+\^[A-Za-z0-9-]+\s*$")
+# CURRENT.md's Recent section: how many Log lines, and how long each may be
+# (the full line stays in its Daily note). Keeps the render near its 3 KB tier.
+RECENT_LINES = 5
+RECENT_WIDTH = 120
 _URL_RE = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 _STATUS_ORDER = {"building": 1, "paused": 2}
 
@@ -358,8 +362,8 @@ def render_current(
     out += ["", "## Recent (7 days)"]
     since = today - dt.timedelta(days=6)
     recent = [line for line in model.log if since <= line.day <= today]
-    recent = list(reversed(recent))[:10]
-    out += [f"- {line.day:%m-%d} {_BLOCK_ID_RE.sub('', line.text)}" for line in recent] or ["- nothing logged"]
+    recent = list(reversed(recent))[:RECENT_LINES]
+    out += [f"- {line.day:%m-%d} {_cut(_BLOCK_ID_RE.sub('', line.text))}" for line in recent] or ["- nothing logged"]
 
     text = "\n".join(out) + "\n"
     tier = interface.tier_for("CURRENT.md")
@@ -393,6 +397,16 @@ def _area_line(a: Entry, last: dt.date | None, today: dt.date) -> str:
         days = (today - last).days
         parts.append("last log today" if days <= 0 else f"last log {days}d ago")
     return f"- [[{a.name}]] " + " · ".join(parts)
+
+
+def _cut(text: str, limit: int = RECENT_WIDTH) -> str:
+    """`text` cut at the last word that fits in `limit` characters, with an ellipsis."""
+    if len(text) <= limit:
+        return text
+    head = text[: limit - 1]
+    if " " in head:
+        head = head.rsplit(" ", 1)[0]
+    return head.rstrip() + "…"
 
 
 def _short(text: str) -> str:
