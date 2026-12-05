@@ -53,5 +53,6 @@ Planned 2026-12-05 without a live grilling: the user asked for a one-shot ("make
 
 - 2026-12-05 (sign-off): the user's request ("make a ticket and really make everything clear and then I'll leave it all to you") taken as sign-off; status set to building without a review of the coverage table. Tickets 01–09 built autonomously; 10 waits for the user's 0.5.0 publish.
 - 2026-12-05 (ticket 02 calibration): the rules ran over every top-level transcript on wingoat11 (1,404 user prompts and assistant replies, 922 K chars): 4 hits, all real email addresses (true positives), no false positives, no other rule fired. Fake secrets in tests are generated at run time so the repo never holds a string a push-protection scanner would flag.
+- 2026-12-05 (ticket 03 spike): `parse` over all 62 top-level transcripts on wingoat11 (134 MB): no exception, 0.7 s. Prompt shapes surveyed: besides plain text, `task-notification`, `bash-input/stdout`, `command-message`, `pasted_content` blocks occur; all but slash commands are dropped.
 
 ## Post-release

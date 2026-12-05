@@ -1,0 +1,276 @@
+"""Read one Claude Code session transcript (JSONL) into a Session.
+
+Claude Code writes one JSONL file per session under
+`~/.claude/projects/<slug>/<session-id>.jsonl`. The format is not a public
+contract and gains record types between versions, so this module reads only
+fields verified against real transcripts (2026-12-05, Claude Code 2.1):
+`type`, `isMeta`, `isSidechain`, `message.content`, `cwd`, `timestamp`,
+`aiTitle`, `sessionId`. Everything else is ignored, and a line that doesn't
+parse is skipped.
+
+Only what the user and the main agent did counts: subagent (sidechain)
+records, tool results, thinking and attachments never reach a Session.
+"""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import re
+import shlex
+import sys
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath, PureWindowsPath
+
+from erudition.manifest import AutomationSpec
+
+_EDIT_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit"}
+_SHELL_TOOLS = {"Bash", "PowerShell"}
+# Blocks the harness injects into a user turn; none of them is the user talking.
+_DROP_BLOCKS = re.compile(
+    r"<(system-reminder|local-command-stdout|local-command-stderr|local-command-caveat|"
+    r"task-notification|bash-stdout|bash-stderr|bash-input|pasted_content|command-message)\b[^>]*>"
+    r"[\s\S]*?</\1>",
+)
+_COMMAND_NAME = re.compile(r"<command-name>\s*([^<]*?)\s*</command-name>")
+_COMMAND_ARGS = re.compile(r"<command-args>([\s\S]*?)</command-args>")
+_ANY_TAG = re.compile(r"</?[a-z][a-z0-9_-]*(?:\s[^>]*)?>")
+
+
+@dataclass
+class Session:
+    session_id: str
+    path: Path
+    cwd: str = ""
+    started: dt.datetime | None = None
+    ended: dt.datetime | None = None
+    title: str = ""
+    prompts: list[str] = field(default_factory=list)
+    files: list[str] = field(default_factory=list)
+    commits: list[str] = field(default_factory=list)
+    final: str = ""
+
+    @property
+    def short_id(self) -> str:
+        """The Log-line id: the session id's hex, first 12 characters."""
+        return self.session_id.replace("-", "")[:12]
+
+
+def parse(path: str | Path) -> Session | None:
+    """The session in `path`, or None when it holds no prompt from the user."""
+    path = Path(path)
+    session = Session(session_id=path.stem, path=path)
+    try:
+        handle = path.open(encoding="utf-8", errors="replace")
+    except OSError:
+        return None
+    with handle:
+        for raw in handle:
+            try:
+                record = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(record, dict):
+                _take(session, record)
+    return session if session.prompts else None
+
+
+def _take(session: Session, record: dict) -> None:
+    kind = record.get("type")
+    if kind == "ai-title" and isinstance(record.get("aiTitle"), str):
+        session.title = record["aiTitle"].strip()
+        return
+    if record.get("isSidechain"):
+        return
+    if kind not in ("user", "assistant"):
+        return
+    stamp = _timestamp(record.get("timestamp"))
+    if stamp:
+        session.started = session.started or stamp
+        session.ended = stamp
+    if not session.cwd and isinstance(record.get("cwd"), str):
+        session.cwd = record["cwd"]
+    message = record.get("message")
+    if not isinstance(message, dict):
+        return
+    content = message.get("content")
+    if kind == "user":
+        if record.get("isMeta"):
+            return
+        prompt = _prompt_text(content)
+        if prompt:
+            session.prompts.append(prompt)
+        return
+    if not isinstance(content, list):
+        return
+    for block in content:
+        if not isinstance(block, dict):
+            continue
+        if block.get("type") == "text" and isinstance(block.get("text"), str) and block["text"].strip():
+            session.final = block["text"].strip()
+        elif block.get("type") == "tool_use":
+            _tool_use(session, block.get("name"), block.get("input") or {})
+
+
+def _prompt_text(content) -> str:
+    if isinstance(content, list):
+        if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+            return ""
+        content = "\n".join(
+            b.get("text", "") for b in content if isinstance(b, dict) and b.get("type") == "text"
+        )
+    if not isinstance(content, str):
+        return ""
+    command = _COMMAND_NAME.search(content)
+    if command:
+        args = _COMMAND_ARGS.search(content)
+        text = f"{command.group(1)} {args.group(1).strip() if args else ''}".strip()
+        return text
+    text = _DROP_BLOCKS.sub("", content)
+    text = _ANY_TAG.sub("", text)
+    return text.strip()
+
+
+def _tool_use(session: Session, name, tool_input: dict) -> None:
+    if not isinstance(tool_input, dict):
+        return
+    if name in _EDIT_TOOLS:
+        target = tool_input.get("file_path") or tool_input.get("notebook_path")
+        if isinstance(target, str) and target not in session.files:
+            session.files.append(target)
+    elif name in _SHELL_TOOLS and isinstance(tool_input.get("command"), str):
+        session.commits.extend(commit_messages(tool_input["command"]))
+
+
+def commit_messages(command: str) -> list[str]:
+    """The first line of each `git commit -m` message in a shell command."""
+    out = []
+    for match in re.finditer(r"\bgit\b(?:\s+-[Cc]\s+\S+)*\s+commit\b([^\n]*?)(?=&&|\|\||;|\n|$)", command):
+        rest = match.group(1)
+        heredoc = None
+        if "<<" in rest:
+            heredoc = re.match(
+                r"[^\n]*?<<\s*['\"]?(\w+)['\"]?[^\n]*\n([\s\S]*?)\n\s*\1", command[match.start(1):]
+            )
+        if heredoc:
+            first = next((l.strip() for l in heredoc.group(2).splitlines() if l.strip()), "")
+            if first:
+                out.append(first)
+            continue
+        try:
+            words = shlex.split(rest.split("\n", 1)[0].split("&&", 1)[0], posix=True)
+        except ValueError:
+            continue
+        for i, word in enumerate(words):
+            if word in ("-m", "--message") and i + 1 < len(words):
+                first = words[i + 1].strip().splitlines()
+                if first and first[0].strip():
+                    out.append(first[0].strip())
+                break
+            if word.startswith("--message="):
+                out.append(word.split("=", 1)[1].strip().splitlines()[0])
+                break
+            if word.startswith("-m") and len(word) > 2 and not word.startswith("--"):
+                out.append(word[2:].strip().splitlines()[0])
+                break
+    return out
+
+
+def _timestamp(value) -> dt.datetime | None:
+    if not isinstance(value, str):
+        return None
+    try:
+        stamp = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return stamp if stamp.tzinfo else stamp.replace(tzinfo=dt.timezone.utc)
+
+
+# --- where a session belongs -------------------------------------------------
+
+
+def _pure(path: str):
+    return PureWindowsPath(path) if re.match(r"^[A-Za-z]:[\\/]|^\\\\", path) else PurePosixPath(path)
+
+
+def _parts(path: str) -> list[str]:
+    parts = list(_pure(path).parts)
+    if sys.platform.startswith("linux"):
+        return parts
+    return [p.casefold().rstrip("\\/") for p in parts]
+
+
+def _inside(child: str, parent: str) -> list[str] | None:
+    """The parts of `child` below `parent`, or None when it isn't inside."""
+    c, p = _parts(child), _parts(parent)
+    if len(c) < len(p) or c[: len(p)] != p:
+        return None
+    return list(_pure(child).parts)[len(p):]
+
+
+def project_for(
+    session: Session, projects_root: str | Path, spec: AutomationSpec, vault_path: str | Path
+) -> str | None:
+    """The project note a session's work belongs to, or None when it must be
+    dropped: cwd in the vault, outside projects_root, or not allowlisted."""
+    if not session.cwd:
+        return None
+    if _inside(session.cwd, str(vault_path)) is not None:
+        return None
+    below = _inside(session.cwd, str(projects_root))
+    if not below:
+        return None
+    if _inside(str(vault_path), str(Path(projects_root) / below[0])) is not None:
+        return None
+    return spec.project_for(below[0])
+
+
+def repo_folder(session: Session, projects_root: str | Path) -> str | None:
+    below = _inside(session.cwd, str(projects_root)) if session.cwd else None
+    return below[0] if below else None
+
+
+def find_transcripts(transcripts_dir: str | Path) -> list[Path]:
+    """Every session file: `<dir>/<project slug>/<id>.jsonl`, top level only
+    (subagent transcripts live in nested folders)."""
+    root = Path(transcripts_dir)
+    if not root.is_dir():
+        return []
+    return sorted(root.glob("*/*.jsonl"))
+
+
+# --- what the summariser sees ------------------------------------------------
+
+
+def _cut(text: str, limit: int) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def record_for_llm(session: Session, projects_root: str | Path | None = None, limit: int = 6000) -> str:
+    """The text the summariser gets for one session. Not redacted: the caller
+    redacts it before it goes anywhere."""
+    prompts = session.prompts
+    if len(prompts) > 15:
+        prompts = prompts[:12] + ["…"] + prompts[-3:]
+    lines = []
+    if session.title:
+        lines.append(f"Title: {_cut(session.title, 200)}")
+    lines.append("User prompts:")
+    lines += [f"- {_cut(p, 300)}" for p in prompts]
+    if session.files:
+        lines.append("Files changed:")
+        for f in session.files[:30]:
+            rel = f
+            if projects_root and session.cwd:
+                below = _inside(f, str(Path(projects_root)))
+                if below and len(below) > 1:
+                    rel = "/".join(below[1:])
+            lines.append(f"- {rel}")
+    if session.commits:
+        lines.append("Commits:")
+        lines += [f"- {_cut(c, 200)}" for c in session.commits[:20]]
+    if session.final:
+        lines.append(f"Final reply: {_cut(session.final, 1000)}")
+    text = "\n".join(lines)
+    return text if len(text) <= limit else text[: limit - 1] + "…"

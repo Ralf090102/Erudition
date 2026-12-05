@@ -1,0 +1,164 @@
+"""Tests for erudition/transcript.py (v3 ticket 03).
+
+Fixture transcripts are built here from the record shapes verified against
+real Claude Code JSONL (2026-12-05); no real transcript content is stored.
+"""
+
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+import pytest
+
+from erudition.manifest import AutomationSpec
+from erudition.transcript import (
+    Session,
+    commit_messages,
+    find_transcripts,
+    parse,
+    project_for,
+    record_for_llm,
+)
+
+SID = "6a889e0f-e621-4c91-9b82-0e4767110536"
+CWD = r"D:\Code\Widget"
+
+
+def user(text, ts="2026-12-05T08:00:00.000Z", **extra):
+    return {"type": "user", "sessionId": SID, "cwd": CWD, "timestamp": ts,
+            "message": {"role": "user", "content": text}, **extra}
+
+
+def assistant(blocks, ts="2026-12-05T08:01:00.000Z", **extra):
+    return {"type": "assistant", "sessionId": SID, "cwd": CWD, "timestamp": ts,
+            "message": {"role": "assistant", "content": blocks}, **extra}
+
+
+def tool(name, **inp):
+    return {"type": "tool_use", "id": "toolu_1", "name": name, "input": inp}
+
+
+def write_jsonl(path: Path, records) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("w", encoding="utf-8") as f:
+        for r in records:
+            f.write(r if isinstance(r, str) else json.dumps(r))
+            f.write("\n")
+    return path
+
+
+@pytest.fixture
+def session_file(tmp_path):
+    return write_jsonl(
+        tmp_path / "projects" / "D--Code-Widget" / f"{SID}.jsonl",
+        [
+            {"type": "permission-mode", "permissionMode": "auto", "sessionId": SID},
+            user("<command-message>ticket</command-message>\n<command-name>/ticket</command-name>\n<command-args>plan v2</command-args>"),
+            user("Caveat", isMeta=True),
+            user("fix the login bug\n<system-reminder>ignore me</system-reminder>", ts="2026-12-05T08:02:00.000Z"),
+            user([{"type": "tool_result", "tool_use_id": "toolu_1", "content": "ok"}]),
+            user("<task-notification>\n<task-id>x</task-id>\n</task-notification>"),
+            user([{"type": "text", "text": "and add a test"}], ts="2026-12-05T08:05:00.000Z"),
+            user("subagent prompt", isSidechain=True, ts="2026-12-06T00:00:00.000Z"),
+            "{not json",
+            assistant([{"type": "thinking", "thinking": "secret thoughts"},
+                       tool("Edit", file_path=r"D:\Code\Widget\src\login.py", old_string="a", new_string="b"),
+                       tool("Write", file_path=r"D:\Code\Widget\tests\test_login.py", content="x"),
+                       tool("Edit", file_path=r"D:\Code\Widget\src\login.py", old_string="c", new_string="d")]),
+            assistant([tool("Bash", command='git add -A && git commit -m "Fix login redirect" && git push')]),
+            assistant([tool("Bash", command="git commit -m \"$(cat <<'EOF'\nAdd login test\n\nBody text\nEOF\n)\"")]),
+            assistant([{"type": "text", "text": "Fixed and tested."}], ts="2026-12-05T09:30:00.000Z"),
+            {"type": "ai-title", "aiTitle": "Old title", "sessionId": SID},
+            {"type": "ai-title", "aiTitle": "Fix login bug", "sessionId": SID},
+        ],
+    )
+
+
+def test_parse_extracts_the_session(session_file):
+    s = parse(session_file)
+    assert s.session_id == SID
+    assert s.short_id == "6a889e0fe621"
+    assert s.cwd == CWD
+    assert s.title == "Fix login bug"
+    assert s.prompts == ["/ticket plan v2", "fix the login bug", "and add a test"]
+    assert s.files == [r"D:\Code\Widget\src\login.py", r"D:\Code\Widget\tests\test_login.py"]
+    assert s.commits == ["Fix login redirect", "Add login test"]
+    assert s.final == "Fixed and tested."
+    assert s.started.isoformat() == "2026-12-05T08:00:00+00:00"
+    assert s.ended.isoformat() == "2026-12-05T09:30:00+00:00"  # sidechain record ignored
+
+
+def test_promptless_file_is_none(tmp_path):
+    path = write_jsonl(tmp_path / "p" / "x.jsonl", [user("Caveat", isMeta=True), assistant([{"type": "text", "text": "hi"}])])
+    assert parse(path) is None
+    assert parse(tmp_path / "missing.jsonl") is None
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ('git commit -m "One"', ["One"]),
+        ("git -C D:/x commit -am 'Two words'", []),  # -am combined flag: not -m
+        ("git commit -m 'Three' -m 'body'", ["Three"]),
+        ('git commit --message="Four"', ["Four"]),
+        ('git commit --message "Five"', ["Five"]),
+        ('git status && git commit -m "Six" && git commit -m "Seven"', ["Six", "Seven"]),
+        ("echo git committed", []),
+    ],
+)
+def test_commit_messages(command, expected):
+    assert commit_messages(command) == expected
+
+
+ROOT = r"D:\Code"
+VAULT = r"D:\Code\Notes"
+SPEC = AutomationSpec(enabled=True, projects={"Widget": "WidgetApp", "Notes": "Notes"})
+
+
+@pytest.mark.parametrize(
+    ("cwd", "expected"),
+    [
+        (r"D:\Code\Widget", "WidgetApp"),
+        (r"D:\Code\Widget\src\deep", "WidgetApp"),
+        (r"D:\Code\Notes", None),  # the vault, even when allowlisted
+        (r"D:\Code\Notes\Daily", None),
+        (r"D:\Code\Other", None),
+        (r"C:\Users\me", None),
+        (r"D:\Code", None),
+        ("", None),
+    ],
+)
+def test_project_for(cwd, expected):
+    assert project_for(Session(SID, Path("x"), cwd=cwd), ROOT, SPEC, VAULT) == expected
+
+
+@pytest.mark.skipif(sys.platform.startswith("linux"), reason="case-insensitive filesystems only")
+def test_project_for_ignores_case_on_windows_and_mac():
+    assert project_for(Session(SID, Path("x"), cwd=r"d:\code\widget"), ROOT, SPEC, VAULT) == "WidgetApp"
+
+
+def test_project_for_posix_paths():
+    spec = AutomationSpec(enabled=True, projects={"Widget": "WidgetApp"})
+    s = Session(SID, Path("x"), cwd="/Users/me/GitHub/Widget/app")
+    assert project_for(s, "/Users/me/GitHub", spec, "/Users/me/Vault") == "WidgetApp"
+
+
+def test_find_transcripts_top_level_only(tmp_path, session_file):
+    root = tmp_path / "projects"
+    write_jsonl(root / "D--Code-Widget" / SID / "subagents" / "agent-1.jsonl", [user("x")])
+    assert find_transcripts(root) == [session_file]
+    assert find_transcripts(tmp_path / "nope") == []
+
+
+def test_record_for_llm_limits(session_file):
+    s = parse(session_file)
+    s.prompts = [f"prompt {i} " + "x" * 400 for i in range(20)]
+    text = record_for_llm(s, ROOT)
+    assert text.startswith("Title: Fix login bug")
+    assert "prompt 11" in text and "prompt 12 " not in text and "prompt 19" in text
+    assert "- Widget/src/login.py" not in text and "- src/login.py" in text
+    assert all(len(line) <= 302 for line in text.splitlines() if line.startswith("- prompt"))
+    assert "Final reply: Fixed and tested." in text
+    assert len(record_for_llm(s, ROOT, limit=500)) <= 500
