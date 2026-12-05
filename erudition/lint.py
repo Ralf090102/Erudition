@@ -296,9 +296,6 @@ def lint_vault(vault: Path, interface: Interface, scan: VaultScan | None = None)
         findings += _frontmatter(note, interface, expected, effective)
         if effective in interface.types:
             findings += _sections(note, interface, effective)
-            findings += _size(note, interface.tier_for(effective), effective)
-        if PurePosixPath(rel).name == "CLAUDE.md":
-            findings += _size(note, interface.tier_for("CLAUDE.md"), "CLAUDE.md")
         if effective == "daily" or interface.daily_date(rel) is not None:
             findings += _log_lines(note, interface)
         findings += _links(note, scan.resolver)
@@ -306,6 +303,7 @@ def lint_vault(vault: Path, interface: Interface, scan: VaultScan | None = None)
             findings.append(Finding("warn", rel, "L8", "no note links to this resource"))
         findings += _now_items(note)
 
+    findings += size_findings(scan, interface)
     findings += _duplicate_names(scan, interface)
     findings += _attachments(scan, interface, inbound)
     findings += _memory(scan, interface)
@@ -364,6 +362,33 @@ def _sections(note: Note, interface: Interface, type_name: str) -> list[Finding]
             out.append(
                 Finding("warn", note.rel, "L2", f"unexpected section(s) before {actual[last_required]}: {', '.join(extras)}")
             )
+    return out
+
+
+def size_kind(note: Note, interface: Interface) -> str | None:
+    """Which tier a file is measured against: a memory-folder kind, a
+    `CLAUDE.md`, or its note type; None when it isn't measured."""
+    rel = note.rel
+    memory = interface.folders.memory.strip("/")
+    if _under(rel, memory):
+        if rel == interface.folders.threads:
+            return None
+        return "MEMORY.md" if rel == f"{memory}/MEMORY.md" else "memory"
+    if not is_linted(rel, interface):
+        return None
+    if PurePosixPath(rel).name == "CLAUDE.md":
+        return "CLAUDE.md"
+    _, effective = note_type(note, interface)
+    return effective if effective in interface.types else None
+
+
+def size_findings(scan: VaultScan, interface: Interface) -> list[Finding]:
+    """L3 for every measured file."""
+    out = []
+    for note in scan.notes.values():
+        kind = size_kind(note, interface)
+        if kind:
+            out += _size(note, interface.tier_for(kind), kind)
     return out
 
 
@@ -482,9 +507,7 @@ def _memory(scan: VaultScan, interface: Interface) -> list[Finding]:
         if rel == index:
             if len(body) > 8:
                 out.append(Finding("warn", rel, "L10", f"{len(body)} lines; keep the memory index to 8"))
-            out += _size(note, interface.tier_for("MEMORY.md"), "MEMORY.md")
             continue
-        out += _size(note, interface.tier_for("memory"), "memory")
         body_text = "\n".join(body)
         if interface.memory.require_provenance and not _PROVENANCE_RE.search(body_text):
             out.append(Finding("warn", rel, "L10", "no rule carries a (stated YYYY-MM-DD) or (adopted YYYY-MM-DD) tag"))

@@ -21,7 +21,7 @@
 | 02 | [search-archive](v2/tickets/02-search-archive/prd.md) | done (local; CI in 10) | 01 |
 | 03 | [log-line](v2/tickets/03-log-line/prd.md) | done (local; CI in 10) | 01 |
 | 04 | [lint](v2/tickets/04-lint/prd.md) | done (local, Eru 185 ms; CI in 10) | 01 |
-| 05 | [render-current](v2/tickets/05-render-current/prd.md) | ready | 01, 04 |
+| 05 | [render-current](v2/tickets/05-render-current/prd.md) | done (local; perf box closes with 06; CI in 10) | 01, 04 |
 | 06 | [render-dashboard](v2/tickets/06-render-dashboard/prd.md) | ready | 05 |
 | 07 | [render-installed](v2/tickets/07-render-installed/prd.md) | ready | 01 |
 | 08 | [save-memory-checks](v2/tickets/08-save-memory-checks/prd.md) | ready | 01 |

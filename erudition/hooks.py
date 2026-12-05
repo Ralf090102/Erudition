@@ -167,6 +167,35 @@ def _lint_at_stop(config) -> str | None:
         return None
 
 
+def _render_session_note(config, lines: list[str]) -> str:
+    """The note SessionStart injects. With a note interface: render
+    CURRENT.md and inject it; if the render fails, the last render with a
+    warning, else the threads file alone. Without one: session_start_note,
+    as before. Warnings are appended to `lines`."""
+    try:
+        interface = _load_interface(config)
+    except Exception as exc:
+        lines.append(f"⚠️ {exc}")
+        return config.session_start_note
+    if interface is None:
+        return config.session_start_note
+
+    from erudition import render
+    from erudition.manifest import host_key, load_manifest
+
+    target = interface.render.current
+    try:
+        manifest = load_manifest(config.vault_path, config.manifest_path)
+        render.write_current(config.vault_path, interface, manifest, host_key())
+        return target
+    except Exception as exc:
+        if (config.vault_path / target).is_file():
+            lines.append(f"⚠️ {target} render failed ({exc}); this is the last render.")
+            return target
+        lines.append(f"⚠️ {target} render failed ({exc}); showing open threads only.")
+        return interface.folders.threads
+
+
 def _session_lines(config) -> list[str]:
     """Lines to append after the session-start note, from the vault's
     manifest: the git sync result, then ⚠️ warnings (version pin, unknown
@@ -260,7 +289,8 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
         if subcommand == "session-start":
             config = _hook_config()
             lines = _session_lines(config)  # may pull, so before the note is read
-            payload = session_start_payload(config.vault_path, config.session_start_note, lines)
+            note = _render_session_note(config, lines)
+            payload = session_start_payload(config.vault_path, note, lines)
         elif subcommand == "stop":
             config = _hook_config()
             hook_input = _parse_hook_input(_read_stdin() if stdin_text is None else stdin_text)

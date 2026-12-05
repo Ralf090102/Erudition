@@ -30,6 +30,15 @@ Parked: X, Y
 - Fallback (P23): any render exception → keep the existing file (last render) and inject it with a ⚠ line; no existing file → inject the threads file alone.
 - If the render itself is past the `CURRENT.md` action tier, that is the first ⚠ line.
 
+As built (clarified 2026-12-05):
+- A blocked project shows only its status and `blocked:`; others show `next:` (the first open `### Now` item, `📅 YYYY-MM-DD` shortened to `📅 MM-DD`, omitted when none) and `N open`. Sorting within a group is by name; an unknown status sorts after paused.
+- `repo:` names a folder under this host's `projects_root`; an absolute path that exists is accepted too (lint warns on it). A repo folder with `specs/board.md` makes the project a `/ticket` project: Next is the first open ticket (`02 search`), Open the count of rows whose status doesn't start with "done", from the last `##` section that has a ticket table. A repo folder this host lacks shows `– open` (Objectives' Next still shows); a URL uses Objectives.
+- An area's line: `next:` as above, then `last log Nd ago` / `last log today` / `no log yet`, matching Log lines whose link target is the area's name or path. Areas without a typed `<A>.md` aren't listed.
+- Recent: today and the 6 days before; `^id` dropped from the shown line.
+- Action lines come from lint's L3 rule (shared `size_findings`); `spill <largest ## section>` is offered for projects and areas only.
+- Fallback warnings are appended after the injected note (the hook's existing warning lines), not placed at its top.
+- Render on Eru without the Dashboard: ~165 ms, 2.4 KB (2026-12-05).
+
 ## Non-goals
 Editing threads; trimming anything; rendering at Stop.
 
