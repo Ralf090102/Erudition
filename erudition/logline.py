@@ -127,6 +127,38 @@ def append_log_line(
     return LogResult("written", message, rel, updated)
 
 
+def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogResult:
+    """Like append_log_line, but a line already carrying the draft's `^id` is
+    replaced instead of skipped: for automated lines that grow during a day.
+    Status "written", "updated" or "duplicate" (identical line present)."""
+    if not draft.id:
+        return LogResult("refused", "Refused: upsert needs an id. Nothing written.")
+    try:
+        day = dt.date.fromisoformat(draft.date) if draft.date else dt.date.today()
+    except ValueError:
+        return LogResult("refused", f"Refused: date {draft.date!r} is not YYYY-MM-DD. Nothing written.")
+    rel = interface.daily_path(day)
+    target = Path(vault) / rel
+    line = format_line(_one_line(draft.project), _one_line(draft.what), _one_line(draft.outcome), draft.source, draft.id)
+    pattern = re.compile(rf"^(\s*)- .*\^{re.escape(draft.id)}\s*$")
+    with _lock(Path(vault) / ".erudition" / LOCK_NAME):
+        if target.is_file():
+            with target.open(encoding="utf-8", newline="") as f:
+                raw = f.read()
+            newline = "\r\n" if "\r\n" in raw else "\n"
+            lines = raw.replace("\r\n", "\n").split("\n")
+            for i, existing in enumerate(lines):
+                if pattern.match(existing):
+                    if existing.strip() == line:
+                        return LogResult("duplicate", f"Unchanged: ^{draft.id} in {rel}.", rel)
+                    lines[i] = line
+                    updated = "\n".join(lines)
+                    with target.open("w", encoding="utf-8", newline="") as f:
+                        f.write(updated.replace("\n", newline))
+                    return LogResult("updated", f"Updated in {rel}: {line}", rel, updated)
+    return append_log_line(vault, interface, draft.project, draft.what, draft.outcome, draft.source, draft.id, draft.date)
+
+
 def insert_log_line(text: str, line: str) -> str:
     """`text` with `line` at the end of its `## Log` section; the section is
     added after `## Goals` (else at the end) when missing, and a lone `-`

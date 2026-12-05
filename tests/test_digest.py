@@ -1,0 +1,283 @@
+"""End-to-end tests for erudition/digest.py (v3 ticket 07): a temp vault, fixture
+transcripts, a temp git repo and a fake summarizer."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from erudition import digest, pending, state
+from erudition.digest import Context, run_digest
+from erudition.interface import load_interface
+from erudition.manifest import AutomationSpec, Manifest
+
+INTERFACE = """\
+[folders]
+daily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"
+daily_template = "Templates/Daily.md"
+
+[log]
+sources = ["manual", "auto:session@*", "auto:git"]
+"""
+
+TEMPLATE = "---\ntype: daily\n---\n\n## Goals\n-\n\n## Log\n-\n\n## Notes\n"
+
+FAKE = r'''
+import sys
+record = sys.stdin.read()
+what = "Fixed the widget fully" if "and more" in record else "Fixed the widget"
+print('{"what": "%s", "outcome": "tests pass"}' % what)
+'''
+
+WIDGET_SID = "11111111-2222-3333-4444-555555555555"
+OTHER_SID = "99999999-8888-7777-6666-555555555555"
+VAULT_SID = "aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"
+ME = "me@example.com"
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+def transcript(dir: Path, sid: str, cwd: str, ended: str, prompts=("fix the widget",), title="Fix widget") -> Path:
+    records = [
+        {"type": "user", "sessionId": sid, "cwd": cwd, "timestamp": "2026-12-05T01:00:00Z",
+         "message": {"role": "user", "content": p}} for p in prompts
+    ]
+    records.append({"type": "assistant", "sessionId": sid, "cwd": cwd, "timestamp": ended,
+                    "message": {"role": "assistant", "content": [{"type": "text", "text": "Done."}]}})
+    records.append({"type": "ai-title", "aiTitle": title, "sessionId": sid})
+    path = dir / "slug" / f"{sid}.jsonl"
+    write(path, "\n".join(json.dumps(r) for r in records) + "\n")
+    old = dt.datetime(2026, 12, 5, 2, 0, tzinfo=dt.timezone.utc).timestamp()
+    os.utime(path, (old, old))
+    return path
+
+
+def git(repo, *args, env=None):
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True,
+                          env={**os.environ, **(env or {})})
+
+
+@pytest.fixture
+def world(tmp_path):
+    vault = tmp_path / "Code" / "Notes"
+    write(vault / "System/note-interface.toml", INTERFACE)
+    write(vault / "Templates/Daily.md", TEMPLATE)
+    write(vault / "01-Projects/WidgetApp/WidgetApp.md", "---\ntype: project\n---\n")
+    root = tmp_path / "Code"
+    repo = root / "Widget"
+    repo.mkdir(parents=True)
+    git(repo, "init", "-q", "-b", "main")
+    git(repo, "config", "user.email", ME)
+    git(repo, "config", "user.name", "Me")
+    git(repo, "config", "commit.gpgsign", "false")
+    for n in (1, 2):
+        (repo / f"f{n}.txt").write_text(str(n))
+        git(repo, "add", "-A")
+        when = f"2026-12-05T0{n}:00:00+00:00"
+        git(repo, "commit", "-q", "-m", f"Widget commit {n}", env={"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when})
+    tdir = tmp_path / "transcripts"
+    script = write(tmp_path / "fake.py", FAKE)
+    spec = AutomationSpec(
+        enabled=True,
+        projects={"Widget": "WidgetApp", "Notes": "Notes"},
+        summarizer=f'"{sys.executable}" "{script}"',
+    )
+    interface = load_interface(vault, Manifest(notes_interface="System/note-interface.toml"))
+    now = dt.datetime(2026, 12, 5, 12, 0, tzinfo=dt.timezone.utc)
+
+    def ctx(**kw):
+        return Context(vault=vault, interface=interface, spec=spec, projects_root=root,
+                       transcripts_dir=tdir, now=kw.pop("now", now), **kw)
+
+    class W:
+        pass
+
+    w = W()
+    w.vault, w.root, w.repo, w.tdir, w.ctx, w.interface, w.spec = vault, root, repo, tdir, ctx, interface, spec
+    w.widget = transcript(tdir, WIDGET_SID, str(repo), "2026-12-05T03:00:00Z")
+    transcript(tdir, OTHER_SID, str(root / "Elsewhere"), "2026-12-05T03:00:00Z")
+    transcript(tdir, VAULT_SID, str(vault), "2026-12-05T03:00:00Z")
+    return w
+
+
+def daily_text(w, day="2026-12-05"):
+    return (w.vault / f"Daily/{day[:7]}/{day}.md").read_text(encoding="utf-8")
+
+
+def test_backfill_end_to_end(world):
+    report = run_digest(world.ctx(), backfill=True)
+    assert report.pending == ["111111112222"]
+    assert report.skipped == {"not allowlisted": 2}
+    assert report.git_written == 1
+    assert report.llm == 1
+    local_day = dt.datetime(2026, 12, 5, 3, tzinfo=dt.timezone.utc).astimezone().date().isoformat()
+    text = daily_text(world, local_day)
+    assert f"- [[WidgetApp]] Fixed the widget → tests pass (auto:session@{digest.os_tag()}) ^111111112222" in text
+    assert text.count("(auto:git)") == 1
+    assert "- [[WidgetApp]] 2 commits → latest: Widget commit 2 (auto:git) ^git-" in text
+    pending_part = text.split("## Log (pending)")[1]
+    assert "(auto:git)" not in pending_part
+    data = state.load(world.vault)
+    assert data["last_run"] == "2026-12-05T12:00:00+00:00"
+    assert data["sessions"]["111111112222"]["status"] == "pending"
+    assert "sessions: 1 pending" in report.text()
+
+
+def test_rerun_resume_approve_discard(world):
+    run_digest(world.ctx(), backfill=True)
+    again = run_digest(world.ctx(), session_id=WIDGET_SID)
+    assert again.skipped == {"unchanged": 1} and again.pending == []
+
+    # Resumed: more records, later end -> pending line rewritten in place.
+    transcript(world.tdir, WIDGET_SID, str(world.repo), "2026-12-05T04:00:00Z", prompts=("fix", "and more"))
+    resumed = run_digest(world.ctx(), session_id=WIDGET_SID)
+    assert resumed.updated == ["111111112222"]
+
+    pending.resolve_pending(world.vault, world.interface, discard=["111111112222"], today=dt.date(2026, 12, 5))
+    transcript(world.tdir, WIDGET_SID, str(world.repo), "2026-12-05T05:00:00Z", prompts=("fix", "more", "most"))
+    after = run_digest(world.ctx(), session_id=WIDGET_SID)
+    assert after.skipped == {"reviewed": 1}
+    assert "^111111112222" not in daily_text(world)
+
+
+def test_approved_is_never_rewritten(world):
+    run_digest(world.ctx(), session_id=WIDGET_SID)
+    pending.resolve_pending(world.vault, world.interface, approve=["all"], today=dt.date(2026, 12, 5))
+    transcript(world.tdir, WIDGET_SID, str(world.repo), "2026-12-05T06:00:00Z", prompts=("x", "y"))
+    out = run_digest(world.ctx(), session_id=WIDGET_SID)
+    assert out.skipped == {"reviewed": 1}
+    assert daily_text(world).count("^111111112222") == 1
+
+
+def test_dry_run_writes_nothing(world):
+    report = run_digest(world.ctx(dry_run=True), backfill=True)
+    assert any("pending: - [[WidgetApp]] Fixed the widget" in l for l in report.would_write)
+    assert sum("log: " in l for l in report.would_write) == 1
+    assert not (world.vault / "Daily").exists()
+    assert not state.state_path(world.vault).exists()
+
+
+def test_backfill_skips_quiet_window_and_advances(world):
+    fresh = transcript(world.tdir, "12121212-3434-5656-7878-909090909090", str(world.repo), "2026-12-05T11:58:00Z")
+    near = dt.datetime(2026, 12, 5, 11, 55, tzinfo=dt.timezone.utc).timestamp()
+    os.utime(fresh, (near, near))
+    report = run_digest(world.ctx(), backfill=True)
+    assert report.pending == ["111111112222"]
+    second = run_digest(world.ctx(now=dt.datetime(2026, 12, 5, 13, 0, tzinfo=dt.timezone.utc)), backfill=True)
+    assert second.pending == ["121212123434"]
+
+
+def test_refused_summary_is_not_written(world, tmp_path):
+    script = write(tmp_path / "leak.py", "import sys; sys.stdin.read(); print('{\"what\": \"Mailed me@example.com\"}')")
+    world.ctx  # noqa
+    ctx = world.ctx()
+    ctx.spec = AutomationSpec(enabled=True, projects={"Widget": "WidgetApp"}, summarizer=f'"{sys.executable}" "{script}"')
+    report = run_digest(ctx, session_id=WIDGET_SID)
+    assert report.refused == ["111111112222 (email)"]
+    assert not (world.vault / "Daily").exists()
+
+
+def test_redacts_before_the_summariser(world, tmp_path):
+    seen = tmp_path / "seen.txt"
+    script = write(tmp_path / "spy.py", f"import sys; open(r'{seen}','w',encoding='utf-8').write(sys.stdin.read()); print('{{\"what\": \"Did it\"}}')")
+    transcript(world.tdir, WIDGET_SID, str(world.repo), "2026-12-05T03:00:00Z",
+               prompts=("my key is sk-ant-api03-" + "Fa1KeFa1Ke" * 4 + " and the AcmeCorp deal",))
+    ctx = world.ctx()
+    ctx.spec = AutomationSpec(enabled=True, projects={"Widget": "WidgetApp"}, deny_terms=("AcmeCorp",),
+                              summarizer=f'"{sys.executable}" "{script}"')
+    run_digest(ctx, session_id=WIDGET_SID)
+    text = seen.read_text(encoding="utf-8")
+    assert "[REDACTED:anthropic-key]" in text and "[REDACTED:deny-term]" in text
+    assert "Fa1KeFa1Ke" not in text and "AcmeCorp" not in text
+
+
+# --- the command's guards -------------------------------------------------------
+
+
+@pytest.fixture
+def cli_env(world, tmp_path, monkeypatch):
+    home = tmp_path / "home"
+    home.mkdir()
+    for name in ("ERUDITION_VAULT_PATH", "ERUDITION_CONFIG", "ERU_AUTOMATION", "ERUDITION_HOST"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(world.vault))
+    monkeypatch.setenv("ERUDITION_HOST", "box")
+    monkeypatch.chdir(tmp_path)
+
+    def manifest(automation: str):
+        write(world.vault / "System/machines.toml", f"""
+[notes]
+interface = "System/note-interface.toml"
+
+[hosts.box]
+projects_root = '{world.root}'
+transcripts_dir = '{world.tdir}'
+
+{automation}
+""")
+
+    return manifest
+
+
+def test_cli_off_and_automation_env(cli_env, world, capsys, monkeypatch):
+    cli_env("")
+    assert digest.run(["--backfill"]) == 0
+    assert "automation is off" in capsys.readouterr().out
+    monkeypatch.setenv("ERU_AUTOMATION", "1")
+    assert digest.run(["--backfill"]) == 0
+    assert capsys.readouterr().out == ""
+
+
+def test_cli_runs_and_json(cli_env, world, capsys):
+    cli_env(f"""[automation]
+enabled = true
+summarizer = '"{sys.executable}" "{world.tdir.parent / 'fake.py'}"'
+quiet_minutes = 0
+backfill_days = 400
+
+[automation.projects]
+Widget = "WidgetApp"
+""")
+    assert digest.run(["--backfill", "--json"]) == 0
+    out = json.loads(capsys.readouterr().out)
+    assert out["pending"] == ["111111112222"] and out["git_written"] == 1
+
+
+def test_cli_lock_held(cli_env, world, capsys):
+    cli_env("[automation]\nenabled = true\n[automation.projects]\nWidget = \"WidgetApp\"\n")
+    lock = world.vault / ".erudition" / digest.LOCK_NAME
+    write(lock, "123")
+    assert digest.run(["--backfill"]) == 0
+    assert "already running" in capsys.readouterr().out
+
+
+def test_cli_usage(capsys):
+    assert digest.run([]) == 2
+
+
+def test_git_line_grows_in_place(world):
+    run_digest(world.ctx(), backfill=True)
+    (world.repo / "f3.txt").write_text("3")
+    git(world.repo, "add", "-A")
+    when = "2026-12-05T03:30:00+00:00"
+    git(world.repo, "commit", "-q", "-m", "Widget commit 3", env={"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when})
+    later = run_digest(world.ctx(now=dt.datetime(2026, 12, 5, 13, 0, tzinfo=dt.timezone.utc)), backfill=True)
+    assert later.git_written == 1
+    local_day = dt.datetime(2026, 12, 5, 3, tzinfo=dt.timezone.utc).astimezone().date().isoformat()
+    text = daily_text(world, local_day)
+    assert text.count("(auto:git)") == 1
+    assert "3 commits → latest: Widget commit 3" in text
+    again = run_digest(world.ctx(now=dt.datetime(2026, 12, 5, 14, 0, tzinfo=dt.timezone.utc)), backfill=True)
+    assert again.git_written == 0 and again.git_duplicate == 1

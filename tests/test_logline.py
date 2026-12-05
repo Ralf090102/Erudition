@@ -313,3 +313,19 @@ def test_tool_reports_lock_timeout(server, vault_path, monkeypatch):
     monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 0.05)
 
     assert server.append_log_line("Alpha", "x", date=DAY).startswith("Not logged:")
+
+
+def test_upsert_replaces_by_id_and_keeps_crlf(vault, interface):
+    from erudition.logline import Draft, upsert_log_line
+
+    first = upsert_log_line(vault, interface, Draft("Alpha", "1 commit", "latest: a", "auto:git", "git-20261205-alpha", DAY))
+    assert first.status == "written"
+    raw = (vault / DAILY).read_bytes().replace(b"\n", b"\r\n")
+    (vault / DAILY).write_bytes(raw)
+    second = upsert_log_line(vault, interface, Draft("Alpha", "2 commits", "latest: b", "auto:git", "git-20261205-alpha", DAY))
+    assert second.status == "updated"
+    data = (vault / DAILY).read_bytes()
+    assert data.count(b"^git-20261205-alpha") == 1
+    assert "2 commits → latest: b".encode() in data and b"\r\n" in data and b"\n" not in data.replace(b"\r\n", b"")
+    same = upsert_log_line(vault, interface, Draft("Alpha", "2 commits", "latest: b", "auto:git", "git-20261205-alpha", DAY))
+    assert same.status == "duplicate"

@@ -8,7 +8,7 @@ import subprocess
 
 import pytest
 
-from erudition.gitsource import commits, git_lines
+from erudition.gitsource import commits, git_lines, rollup_id
 from erudition.logline import neutralise
 from erudition.manifest import AutomationSpec
 
@@ -75,27 +75,41 @@ def test_since_is_honoured_and_dates_are_local(tmp_path):
 def test_git_lines_skips_what_it_must(tmp_path):
     root = tmp_path / "Code"
     widget = make_repo(root / "Widget")
-    sha = commit(widget, "Add [[thing]] → done ^abc with " + "ghp_" + "Fake0Token" * 4)
+    commit(widget, "First of the day", when="2026-12-05T09:00:00+00:00")
+    commit(widget, "Add [[thing]] → done ^abc with " + "ghp_" + "Fake0Token" * 4, when="2026-12-05T10:00:00+00:00")
     make_repo(root / "Unlisted")
     commit(root / "Unlisted", "Hidden")
     (root / "Plain").mkdir()
     vault = make_repo(root / "Notes")
     commit(vault, "Vault commit")
-    noemail = make_repo(root / "NoMail", email="")
+    make_repo(root / "NoMail", email="")
     spec = AutomationSpec(
         enabled=True,
-        projects={"Widget": "WidgetApp", "Plain": "Plain", "Missing": "Missing", "Notes": "Notes", "NoMail": "NoMail"},
+        projects={"Widget": "Widget App", "Plain": "Plain", "Missing": "Missing", "Notes": "Notes", "NoMail": "NoMail"},
     )
-    report = git_lines(root, spec, SINCE, vault)
+    # `since` mid-day: the day is still counted whole.
+    report = git_lines(root, spec, dt.datetime(2026, 12, 5, 9, 30, tzinfo=dt.timezone.utc), vault)
     assert len(report.drafts) == 1
     d = report.drafts[0]
-    assert d.project == "WidgetApp"
+    day = dt.datetime(2026, 12, 5, 10, tzinfo=dt.timezone.utc).astimezone().date()
+    assert d.project == "Widget App"
     assert d.source == "auto:git"
-    assert d.id == sha[:12] and re.fullmatch(r"[0-9a-f]{12}", d.id)
-    assert "[[" not in d.what and "→" not in d.what and "^abc" not in d.what
-    assert "[REDACTED:github-token]" in d.what
-    assert d.line().endswith(f"(auto:git) ^{sha[:12]}")
+    assert d.what == "2 commits"
+    assert d.id == f"git-{day:%Y%m%d}-widgetapp" and rollup_id(day, "Widget App") == d.id
+    assert d.outcome.startswith("latest: Add [thing] -> done abc with [REDACTED:github-token]")
+    assert "[[" not in d.line().split("]] ", 1)[1]
+    assert d.line().endswith(f"(auto:git) ^{d.id}")
     assert report.skipped == {"Plain": "not a git repo", "Missing": "missing", "Notes": "vault", "NoMail": "no user.email"}
+
+
+def test_one_line_per_day(tmp_path):
+    root = tmp_path / "Code"
+    widget = make_repo(root / "Widget")
+    commit(widget, "Day one", when="2026-12-03T12:00:00+00:00")
+    commit(widget, "Day two", when="2026-12-04T12:00:00+00:00")
+    spec = AutomationSpec(enabled=True, projects={"Widget": "Widget"})
+    drafts = git_lines(root, spec, SINCE, tmp_path / "vault").drafts
+    assert [(d.what, d.outcome) for d in drafts] == [("1 commit", "latest: Day one"), ("1 commit", "latest: Day two")]
 
 
 @pytest.mark.parametrize(

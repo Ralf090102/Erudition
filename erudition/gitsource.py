@@ -1,15 +1,18 @@
 """Commits as Log lines: the digest's factual source.
 
 For each allowlisted repo under projects_root, the commits this machine's git
-user authored (the repo's own `user.email`), merges skipped, become
-`- [[Project]] <subject> (auto:git) ^<sha12>` drafts. `append_log_line`'s `^id`
-dedup makes reruns and two machines safe. A repo that is missing, isn't a
+user authored (the repo's own `user.email`), merges skipped, become one line
+per project per day: `- [[Project]] N commits → latest: <subject> (auto:git)
+^git-<yyyymmdd>-<project>`. One line, not one per commit: a busy day has
+dozens of commits, which would bury the session lines. The digest rewrites
+the line in place as the day's count grows. A repo that is missing, isn't a
 repo, has no user.email, or is the vault itself gives nothing.
 """
 
 from __future__ import annotations
 
 import datetime as dt
+import re
 import subprocess
 from dataclasses import dataclass
 from pathlib import Path
@@ -18,6 +21,7 @@ from typing import Iterable
 from erudition.logline import Draft, neutralise
 from erudition.manifest import AutomationSpec
 from erudition.redact import redact
+from erudition.summarise import cut
 
 _TIMEOUT = 10
 _SEP = "\x1f"
@@ -82,6 +86,12 @@ class GitReport:
     skipped: dict[str, str]  # folder -> reason
 
 
+def rollup_id(day: dt.date, project: str) -> str:
+    """The stable id of a project's commit line for one day."""
+    slug = re.sub(r"[^A-Za-z0-9]+", "", project).lower()[:24] or "repo"
+    return f"git-{day:%Y%m%d}-{slug}"
+
+
 def git_lines(
     projects_root: str | Path,
     spec: AutomationSpec,
@@ -89,10 +99,16 @@ def git_lines(
     vault_path: str | Path,
     deny_terms: Iterable[str] = (),
 ) -> GitReport:
+    """One draft per allowlisted project per local day with commits since
+    `since`: `N commits → latest: <subject>`. Each day is counted whole
+    (from its local midnight), so a rerun rewrites the line with the full
+    count instead of a partial one."""
     root = Path(projects_root)
     vault = Path(vault_path).resolve()
     drafts: list[Draft] = []
     skipped: dict[str, str] = {}
+    local_since = since.astimezone()
+    midnight = dt.datetime.combine(local_since.date(), dt.time.min, tzinfo=local_since.tzinfo)
     for folder, project in spec.projects.items():
         repo = root / folder
         if not repo.is_dir():
@@ -108,11 +124,21 @@ def git_lines(
         if not email:
             skipped[folder] = "no user.email"
             continue
-        for commit in commits(repo, since, email=email):
-            subject = neutralise(redact(commit.subject, deny_terms).text)
-            if not subject:
-                continue
+        by_day: dict[dt.date, list[Commit]] = {}
+        for commit in commits(repo, midnight, email=email):
+            by_day.setdefault(commit.date, []).append(commit)
+        for day in sorted(by_day):
+            day_commits = by_day[day]
+            latest = neutralise(redact(day_commits[-1].subject, deny_terms).text)
+            n = len(day_commits)
             drafts.append(
-                Draft(project, subject, source="auto:git", id=commit.sha[:12], date=commit.date.isoformat())
+                Draft(
+                    project,
+                    f"{n} commit{'s' if n != 1 else ''}",
+                    cut(f"latest: {latest}", 100) if latest else "",
+                    source="auto:git",
+                    id=rollup_id(day, project),
+                    date=day.isoformat(),
+                )
             )
     return GitReport(drafts, skipped)

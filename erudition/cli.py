@@ -45,6 +45,11 @@ def main(argv: list[str] | None = None) -> None:
 
         raise SystemExit(lint.run(args[1:]))
 
+    if args and args[0] == "digest":
+        from erudition import digest
+
+        raise SystemExit(digest.run(args[1:]))
+
     if args and args[0] == "pending":
         from erudition import pending
 

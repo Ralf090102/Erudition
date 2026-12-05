@@ -4,6 +4,6 @@
 - [ ] `since` honoured; dates are local.
 - [ ] Unlisted folder, missing folder, non-repo, the vault itself: no lines.
 - [ ] Subject with a fake secret → redacted; `[[`/`→` neutralised.
-- [ ] ids are 12 hex chars and pass `append_log_line`'s id check.
+- [ ] One draft per project per day, counted over the whole day; ids `git-<yyyymmdd>-<slug>` pass `append_log_line`'s id check; `upsert_log_line` rewrites by id.
 
 **Done when** `tests/test_gitsource.py` passes.

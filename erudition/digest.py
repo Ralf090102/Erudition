@@ -1,0 +1,347 @@
+"""`erudition digest`: work sessions and commits into Daily Log lines.
+
+    erudition digest --session ID [--transcript PATH] [--then-backfill]
+    erudition digest --backfill
+    (either) [--dry-run] [--json]
+
+A session in an allowlisted repo becomes one draft line in its Daily's
+`## Log (pending)`: its transcript is parsed, redacted, summarised (see
+erudition.summarise) and written by erudition.pending. Commits in allowlisted
+repos become `auto:git` lines straight in `## Log`. The backfill digests
+every transcript changed since the last run (skipping ones still being
+written) plus the commits since then, which is how sessions whose SessionEnd
+never fired get logged.
+
+Nothing runs unless the manifest's `[automation] enabled = true`, and an
+`ERU_AUTOMATION=1` environment (the summariser's own child) makes it a
+silent no-op. Config always comes from the user-level file or env, never
+from $CLAUDE_PROJECT_DIR: SessionEnd fires in other repos.
+"""
+
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import os
+import sys
+import time
+from contextlib import contextmanager
+from dataclasses import asdict, dataclass, field
+from pathlib import Path
+from typing import Iterator
+
+from erudition import logline, pending, state
+from erudition.gitsource import git_lines
+from erudition.interface import Interface
+from erudition.logline import Draft
+from erudition.manifest import AutomationSpec, Manifest
+from erudition.redact import redact
+from erudition.summarise import Summary, summarise
+from erudition.transcript import Session, find_transcripts, parse, project_for, record_for_llm
+
+LOCK_NAME = "digest.lock"
+_STALE_LOCK_SECONDS = 600
+_GIT_OVERLAP = dt.timedelta(days=1)
+
+
+def os_tag() -> str:
+    if sys.platform == "win32":
+        return "win"
+    if sys.platform == "darwin":
+        return "mac"
+    return "linux"
+
+
+@dataclass
+class Report:
+    pending: list[str] = field(default_factory=list)
+    updated: list[str] = field(default_factory=list)
+    skipped: dict[str, int] = field(default_factory=dict)
+    refused: list[str] = field(default_factory=list)
+    errors: list[str] = field(default_factory=list)
+    git_written: int = 0
+    git_duplicate: int = 0
+    git_skipped: dict[str, str] = field(default_factory=dict)
+    llm: int = 0
+    fallback: dict[str, int] = field(default_factory=dict)
+    would_write: list[str] = field(default_factory=list)
+    since: str = ""
+
+    def skip(self, reason: str) -> None:
+        self.skipped[reason] = self.skipped.get(reason, 0) + 1
+
+    def text(self) -> str:
+        sessions = sum(len(x) for x in (self.pending, self.updated, self.refused)) + sum(self.skipped.values())
+        if not sessions and not (self.git_written or self.git_duplicate or self.would_write or self.errors):
+            return f"Nothing to digest since {self.since or 'the last run'}."
+        skipped = ", ".join(f"{n} {why}" for why, n in sorted(self.skipped.items()))
+        fallback = ", ".join(f"{n} {why}" for why, n in sorted(self.fallback.items()))
+        lines = [
+            f"sessions: {len(self.pending)} pending, {len(self.updated)} updated, "
+            f"{sum(self.skipped.values())} skipped{f' ({skipped})' if skipped else ''}, {len(self.refused)} refused",
+            f"git: {self.git_written} written, {self.git_duplicate} duplicate",
+            f"summariser: {self.llm} llm, {sum(self.fallback.values())} fallback{f' ({fallback})' if fallback else ''}",
+        ]
+        if self.git_skipped:
+            lines.append("git repos skipped: " + ", ".join(f"{k} ({v})" for k, v in sorted(self.git_skipped.items())))
+        lines += [f"would write: {line}" for line in self.would_write]
+        lines += [f"⚠️ {e}" for e in self.errors]
+        return "\n".join(lines)
+
+
+@dataclass
+class Context:
+    vault: Path
+    interface: Interface
+    spec: AutomationSpec
+    projects_root: Path
+    transcripts_dir: Path
+    dry_run: bool = False
+    now: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.timezone.utc))
+
+
+def _iso(stamp: dt.datetime) -> str:
+    return stamp.astimezone(dt.timezone.utc).isoformat()
+
+
+def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None:
+    """One transcript into one pending line. `data` is the loaded state,
+    updated in place."""
+    session = parse(path)
+    if session is None:
+        report.skip("no prompts")
+        return
+    project = project_for(session, ctx.projects_root, ctx.spec, ctx.vault)
+    if project is None:
+        report.skip("not allowlisted")
+        return
+    key = session.short_id
+    entry = data["sessions"].get(key, {})
+    if entry.get("status") in ("discarded", "approved"):
+        report.skip("reviewed")
+        return
+    ended = _iso(session.ended) if session.ended else ""
+    seen = state._parse(entry.get("last_seen"))
+    if seen and session.ended and seen >= session.ended and entry.get("status") in ("pending", "refused"):
+        report.skip("unchanged")
+        return
+
+    deny = ctx.spec.deny_terms
+    record = redact(record_for_llm(session, ctx.projects_root), deny).text
+    summary = summarise(
+        record,
+        project,
+        ctx.spec.summarizer,
+        title=session.title,
+        first_prompt=session.prompts[0],
+        deny_terms=deny,
+    )
+    if not isinstance(summary, Summary):
+        report.refused.append(f"{key} ({', '.join(summary.rules)})")
+        if not ctx.dry_run:
+            data["sessions"][key] = {"status": "refused", "last_seen": ended}
+        return
+    if summary.by == "llm":
+        report.llm += 1
+    else:
+        report.fallback[summary.reason] = report.fallback.get(summary.reason, 0) + 1
+
+    day = (session.ended or ctx.now).astimezone().date().isoformat()
+    draft = Draft(project, summary.what, summary.outcome, f"auto:session@{os_tag()}", key, day)
+    if ctx.dry_run:
+        report.would_write.append(f"{day} pending: {draft.line()}")
+        return
+    result = pending.add_pending(ctx.vault, ctx.interface, draft)
+    if result.status == "written":
+        report.pending.append(key)
+        data["sessions"][key] = {"status": "pending", "last_seen": ended}
+    elif result.status == "updated":
+        report.updated.append(key)
+        data["sessions"][key] = {"status": "pending", "last_seen": ended}
+    elif result.status == "duplicate":
+        if "Already logged" in result.message:
+            data["sessions"][key] = {"status": "approved", "last_seen": ended}
+            report.skip("reviewed")
+        else:
+            data["sessions"][key] = {"status": "pending", "last_seen": ended}
+            report.skip("unchanged")
+    else:
+        report.errors.append(f"{key}: {result.message}")
+
+
+def digest_git(ctx: Context, since: dt.datetime, report: Report) -> None:
+    found = git_lines(ctx.projects_root, ctx.spec, since - _GIT_OVERLAP, ctx.vault, ctx.spec.deny_terms)
+    report.git_skipped.update(found.skipped)
+    for draft in found.drafts:
+        if ctx.dry_run:
+            report.would_write.append(f"{draft.date} log: {draft.line()}")
+            continue
+        result = logline.upsert_log_line(ctx.vault, ctx.interface, draft)
+        if result.status in ("written", "updated"):
+            report.git_written += 1
+        elif result.status == "duplicate":
+            report.git_duplicate += 1
+        else:
+            report.errors.append(f"git {draft.id}: {result.message}")
+
+
+def backfill_candidates(ctx: Context, since: dt.datetime) -> list[Path]:
+    window = dt.timedelta(minutes=ctx.spec.quiet_minutes)
+    quiet = ctx.now - window
+    # A transcript still quiet-skipped by the last run is older than
+    # last_run by up to `window`: reach back that far (state skips repeats).
+    since = since - window
+    out = []
+    for path in find_transcripts(ctx.transcripts_dir):
+        try:
+            mtime = dt.datetime.fromtimestamp(path.stat().st_mtime, dt.timezone.utc)
+        except OSError:
+            continue
+        if since < mtime <= quiet:
+            out.append(path)
+    return out
+
+
+def run_digest(
+    ctx: Context,
+    session_id: str | None = None,
+    transcript: Path | None = None,
+    backfill: bool = False,
+) -> Report:
+    report = Report()
+    data = state.load(ctx.vault)
+    if session_id or transcript:
+        path = transcript
+        if path is None:
+            path = next((p for p in find_transcripts(ctx.transcripts_dir) if p.stem == session_id), None)
+        if path is None or not Path(path).is_file():
+            report.errors.append(f"no transcript for session {session_id}")
+        else:
+            _guarded(digest_session, ctx, Path(path), report, data)
+    if backfill:
+        last = state._parse(data.get("last_run"))
+        since = last or (ctx.now - dt.timedelta(days=ctx.spec.backfill_days))
+        report.since = _iso(since)
+        for path in backfill_candidates(ctx, since):
+            _guarded(digest_session, ctx, path, report, data)
+        try:
+            digest_git(ctx, since, report)
+        except Exception as exc:  # one bad repo must not lose the sessions
+            report.errors.append(f"git: {exc}")
+        data["last_run"] = _iso(ctx.now)
+    if not ctx.dry_run:
+        with state.editing(ctx.vault) as live:
+            # Merge: a resolve_pending that ran meanwhile wins for its ids.
+            for key, entry in data["sessions"].items():
+                current = live["sessions"].get(key, {})
+                if current.get("status") in ("discarded", "approved"):
+                    continue
+                live["sessions"][key] = entry
+            if backfill:
+                live["last_run"] = data["last_run"]
+    return report
+
+
+def _guarded(fn, ctx, path, report, data) -> None:
+    try:
+        fn(ctx, path, report, data)
+    except Exception as exc:
+        report.errors.append(f"{path.name}: {exc.__class__.__name__}: {exc}")
+
+
+@contextmanager
+def _run_lock(vault: Path) -> Iterator[bool]:
+    path = Path(vault) / ".erudition" / LOCK_NAME
+    path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        if path.exists() and time.time() - path.stat().st_mtime > _STALE_LOCK_SECONDS:
+            path.unlink(missing_ok=True)
+        fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except (FileExistsError, PermissionError):
+        yield False
+        return
+    try:
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+        yield True
+    finally:
+        try:
+            path.unlink()
+        except OSError:
+            pass
+
+
+def load_context(dry_run: bool = False) -> tuple[Context | None, str]:
+    """The digest's context from the user-level config, or (None, why not)."""
+    from erudition.config import load_config
+    from erudition.interface import load_interface
+    from erudition.manifest import load_manifest
+
+    config = load_config()
+    manifest: Manifest = load_manifest(config.vault_path, config.manifest_path)
+    spec = manifest.automation
+    if not spec.enabled:
+        return None, "automation is off ([automation] enabled = true in the manifest turns it on)"
+    interface = load_interface(config.vault_path, manifest)
+    if interface is None:
+        return None, "the vault declares no note interface ([notes] interface in its manifest)"
+    key, host = manifest.current_host()
+    root = (host or {}).get("projects_root")
+    if not root:
+        return None, f"no projects_root for host {key} in the manifest"
+    if not spec.projects:
+        return None, "no allowlisted projects ([automation.projects])"
+    return (
+        Context(
+            vault=config.vault_path,
+            interface=interface,
+            spec=spec,
+            projects_root=Path(root).expanduser(),
+            transcripts_dir=spec.transcripts_path(host),
+            dry_run=dry_run,
+        ),
+        "",
+    )
+
+
+def run(args: list[str]) -> int:
+    if os.environ.get("ERU_AUTOMATION") == "1":
+        return 0
+    parser = argparse.ArgumentParser(prog="erudition digest", description="Digest Claude Code sessions and commits into Daily Log lines.")
+    parser.add_argument("--session", help="session id to digest")
+    parser.add_argument("--transcript", help="the session's transcript path (found by id when omitted)")
+    parser.add_argument("--backfill", action="store_true", help="every session and commit since the last run")
+    parser.add_argument("--then-backfill", action="store_true", help="after --session, run the backfill too")
+    parser.add_argument("--dry-run", action="store_true", help="print what would be written; write nothing")
+    parser.add_argument("--json", action="store_true", help="print the report as JSON")
+    opts = parser.parse_args(args)
+    if not (opts.session or opts.transcript or opts.backfill):
+        parser.print_usage()
+        return 2
+
+    from erudition.config import EruditionConfigError
+    from erudition.interface import InterfaceError
+    from erudition.manifest import ManifestError
+
+    try:
+        ctx, why = load_context(opts.dry_run)
+    except (EruditionConfigError, ManifestError, InterfaceError) as exc:
+        print(f"⚠️ digest: {exc}")
+        return 1
+    if ctx is None:
+        print(f"digest: {why}")
+        return 0
+    with _run_lock(ctx.vault) as held:
+        if not held:
+            print("digest: already running")
+            return 0
+        report = run_digest(
+            ctx,
+            session_id=opts.session,
+            transcript=Path(opts.transcript) if opts.transcript else None,
+            backfill=opts.backfill or opts.then_backfill,
+        )
+    stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
+    print(json.dumps(asdict(report)) if opts.json else f"[{stamp}] {report.text()}")
+    return 0
