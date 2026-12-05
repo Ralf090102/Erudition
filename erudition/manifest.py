@@ -3,7 +3,8 @@
 A vault can carry one TOML file (default `System/machines.toml`) that says
 which Erudition version it expects, holds per-machine values (one section
 per host), and lists what `erudition bootstrap` sets up and what
-`erudition doctor` checks. Every part is optional: a vault with no manifest
+`erudition doctor` checks, and where the vault's note interface lives
+(`[notes] interface`, read by `erudition.interface`). Every part is optional: a vault with no manifest
 gets defaults and nothing is enabled.
 """
 
@@ -43,6 +44,7 @@ class Manifest:
     check_commands: dict[str, str] = field(default_factory=dict)
     check_skills: dict[str, str] = field(default_factory=dict)
     check_untracked: list[str] = field(default_factory=list)
+    notes_interface: str | None = None
 
     def host(self, key: str) -> dict[str, str] | None:
         """The [hosts.<key>] section, or None for a machine the manifest doesn't know."""
@@ -82,6 +84,7 @@ def load_manifest(vault_path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) 
         check_commands=dict(checks.get("commands", {})),
         check_skills=dict(checks.get("skills", {})),
         check_untracked=list(checks.get("untracked", [])),
+        notes_interface=data.get("notes", {}).get("interface") or None,
     )
 
 

@@ -14,6 +14,8 @@ The manifest gains `[notes] interface = "<vault-relative path>"`. A new `eruditi
 
 `load_interface(vault, manifest)` returns `None` when the key is absent, raises `InterfaceError` with a one-line message when the file is missing or malformed. Callers turn that into a ⚠ line and carry on (fail open).
 
+Format as built (clarified 2026-12-05): `[locations]` keys are globs, first match in file order wins; a segment's `{folder}` is the name of the folder holding it and `**` spans folders. `[exempt] paths = [...]`; a trailing `/` covers the folder and everything in it. `log.sources` are fnmatch patterns (`auto:session@*`). A type's `tier` names a `[tiers.*]` entry; `tier_for(kind)` falls back to a tier named like the kind. Wrong-shaped values also raise `InterfaceError`. Helpers for later tickets: `is_exempt`, `tier_for`, `daily_path(date)`, `daily_date(path)`, `log.allows(source)`.
+
 ## Non-goals
 Configurable rule severities or per-rule toggles; a GUI; validating the human `.md` spec.
 

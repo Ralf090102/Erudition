@@ -1,0 +1,66 @@
+# Note interface for the test fixture vault: a "projects + areas + daily log"
+# layout. Format: erudition/interface.py.
+
+[folders]
+projects = "01-Projects"
+areas = "02-Areas"
+daily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"
+daily_template = "Templates/Daily.md"
+# memory, archive and threads are left out on purpose: the defaults fill them.
+
+# Glob -> type; the first match wins.
+[locations]
+"01-Projects/*/{folder}.md" = "project"
+"02-Areas/*/{folder}.md" = "area"
+"03-Resources/**/*.md" = "resource"
+"System/*.md" = "resource"
+"Daily/*/*.md" = "daily"
+
+[types.project]
+required = ["type", "status", "blocked"]
+enums = { status = ["building", "paused", "done"] }
+sections = ["Why", "State", "Objectives", "Decisions", "Links"]
+optional_sections = ["Milestones", "Gotchas"]
+tier = "note"
+
+[types.area]
+required = ["type"]
+sections = ["Why", "Objectives", "Milestones", "Practice", "Decisions", "Links"]
+tier = "note"
+
+[types.resource]
+required = ["type"]
+sections = ["Summary", "Details", "Related"]
+
+[types.daily]
+required = ["type", "date"]
+sections = ["Goals", "Log", "AI News", "Notes"]
+
+[tiers.note]
+ideal = 4
+caution = 8
+action = 12
+
+[tiers.resource]
+ideal = 8
+caution = 12
+action = 16
+
+[tiers."CLAUDE.md"]
+ideal = 6
+caution = 8
+action = 10
+
+[exempt]
+paths = ["00-Inbox/", "Templates/", "System/Setup/", "Memory/"]
+
+[log]
+sources = ["manual", "auto:session@*", "auto:git", "auto:trim"]
+
+[memory]
+require_provenance = false
+# require_sessions left out: defaults to true.
+
+[render]
+current = "CURRENT.md"
+# dashboard and installed left out: the defaults fill them.
