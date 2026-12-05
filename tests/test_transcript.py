@@ -100,7 +100,7 @@ def test_promptless_file_is_none(tmp_path):
     ("command", "expected"),
     [
         ('git commit -m "One"', ["One"]),
-        ("git -C D:/x commit -am 'Two words'", []),  # -am combined flag: not -m
+        ("git -C D:/x commit -am 'Two words'", ["Two words"]),
         ("git commit -m 'Three' -m 'body'", ["Three"]),
         ('git commit --message="Four"', ["Four"]),
         ('git commit --message "Five"', ["Five"]),

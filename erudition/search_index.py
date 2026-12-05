@@ -14,6 +14,8 @@ from __future__ import annotations
 import sqlite3
 from pathlib import Path
 
+from erudition.workdir import ensure as ensure_workdir
+
 
 class SearchIndexUnavailable(RuntimeError):
     """Raised when the sqlite3 build in use doesn't have FTS5 compiled in."""
@@ -44,7 +46,7 @@ def open_index(vault_path: Path) -> sqlite3.Connection:
     plain linear scan rather than let the server crash over it.
     """
     db_path = _index_path(vault_path)
-    db_path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_workdir(db_path.parent)
     conn = sqlite3.connect(db_path)
     try:
         conn.execute(_SCHEMA)

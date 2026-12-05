@@ -4,23 +4,19 @@ This file orients a fresh Claude Code session working in this repository.
 
 ## What this repo is
 
-Erudition is a from-scratch generalization of a personal MCP server pattern (`eru-mcp`) into a real, installable, documented open-source tool for portable AI-agent memory. Phases 0-5 of the original roadmap are complete, plus a Claude Code hook integration added outside that roadmap — ten MCP tools, an FTS5 search index, a real pytest suite, and full README/WHY.md documentation. Published to PyPI as `erudition-mcp` since 2026-08-10. See `01-Projects/Erudition/Overview.md` in the Eru vault for the authoritative current state.
+Erudition (`erudition-mcp` on PyPI, MIT) is an MCP server and CLI that gives an agent typed, git-portable, human-readable memory in a plain markdown vault. Beyond the MCP tools it ships Claude Code hooks (`erudition hook …`), `bootstrap`/`doctor` driven by a vault's machine manifest, `lint` and rendered views driven by a vault's note interface, and (0.5.0) an optional transcript digest. `README.md` is the user-facing reference; `WHY.md` holds the architecture reasoning.
 
-## Where the real context lives
+## Where the context lives
 
-All planning, roadmap, and decision history for this project live in a private Obsidian vault called Eru, accessible via the `eru` MCP server (already configured for this project — tools are `mcp__eru__read_note`, `list_notes`, `search_notes`, `write_note`). At the start of a session, read:
-
-- `01-Projects/Erudition/Overview.md` — full roadmap, architecture decisions, phased plan
-- `01-Projects/Erudition/Competitor-Landscape.md` — research behind the architecture and naming decisions
-- `Memory/CURRENT.md` — rolling "where we left off" checkpoint, updated each session
+- **Versions are planned with `/ticket`:** `specs/board.md` (every version's tickets and status), `specs/vN/plan.md` (goal, scope, decisions, amendments), `specs/vN/tickets/*/{prd,eval}.md`, `specs/backlog.md` (deferred work). Read the newest `plan.md` before changing code; the ticket gate blocks edits unless it says `building` (or the change is polish on a `done` version).
+- **Project state and history** live in the user's private vault, reached through the `eru` MCP server: `01-Projects/Erudition/Erudition.md` (one note: Why, State, Objectives, Decisions, Links). Events go to that day's Daily `## Log`, not into this repo.
 
 ## Naming
 
-This project was originally named "Mnemos," renamed to "Erudition" on 2026-08-01 after a Phase 0 name-availability check found severe collisions on PyPI/GitHub (multiple near-identical `mnemos`-named agent-memory projects, plus the bare PyPI name already taken). Full reasoning in the Overview note above.
-
-**Important:** "Erudition" and the private vault "Eru" are related on purpose — "Eru" is short for "Erudition" — but they are not the same thing. Eru is the private, personal vault this tool currently dogfoods against. Never use "Eru" as the example/demo vault name in this project's public-facing docs (README, etc.) — a stranger reading them has no context to disambiguate the two names. Use a generic example vault name instead.
+Originally "Mnemos", renamed to "Erudition" on 2026-08-01 after a name check found severe PyPI/GitHub collisions. "Eru" (the private vault this tool dogfoods against) is short for "Erudition" on purpose, but they are different things. Never use "Eru" as the example vault in public docs (README, WHY, docstrings, tests): a stranger can't tell the two apart. Use a generic name (`my-notes`, `my-vault`).
 
 ## Conventions
 
-- Write access to the Eru vault via `mcp__eru__write_note` should follow the vault's own taxonomy and write discipline — see `01-Projects/Erudition/Overview.md` Section 1 for the memory taxonomy this project is built around.
-- When making significant progress or decisions in this repo, update `Memory/CURRENT.md` in the Eru vault via the `eru` MCP tools so the next session can resume from context, not from scratch.
+- Tests: `uv run pytest -q` (Windows, macOS and Linux in CI). Tests never touch a real vault: fixtures build temp vaults, and fake secrets are generated at run time, never stored.
+- Hooks fail open: a hook problem goes to stderr and the session carries on.
+- Anything derived (search index, renders, digest state) lives under the vault's `.erudition/` or is rendered and untracked; the vault tracks only authored files.

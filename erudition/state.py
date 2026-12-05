@@ -16,6 +16,7 @@ from pathlib import Path
 from typing import Iterator
 
 from erudition.logline import _lock
+from erudition.workdir import ensure as ensure_workdir
 
 STATE_NAME = "digest-state.json"
 _PRUNE_DAYS = 60
@@ -48,7 +49,7 @@ def save(vault: Path, data: dict, now: dt.datetime | None = None) -> None:
             sessions[key] = entry
     data = {**data, "sessions": sessions}
     path = state_path(vault)
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_workdir(path.parent)
     tmp = path.with_suffix(".tmp")
     tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
     os.replace(tmp, path)

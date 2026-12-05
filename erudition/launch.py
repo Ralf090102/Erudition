@@ -10,9 +10,12 @@ allows it; on POSIX it starts a new session. Its output is appended to
 
 from __future__ import annotations
 
+import os
 import subprocess
 import sys
 from pathlib import Path
+
+from erudition.workdir import ensure as ensure_workdir
 
 LOG_NAME = "digest.log"
 _KEEP_LINES = 200
@@ -35,7 +38,7 @@ def digest_command(*args: str) -> list[str]:
 
 def launch_detached(argv: list[str], vault: Path) -> None:
     log = Path(vault) / ".erudition" / LOG_NAME
-    log.parent.mkdir(parents=True, exist_ok=True)
+    ensure_workdir(log.parent)
     _trim(log)
     out = log.open("a", encoding="utf-8")
     try:
@@ -44,7 +47,9 @@ def launch_detached(argv: list[str], vault: Path) -> None:
             "stdout": out,
             "stderr": subprocess.STDOUT,
             "close_fds": True,
-            "env": None,
+            # The vault the hook resolved (maybe from $CLAUDE_PROJECT_DIR),
+            # so the digest can't fall back to a different one, or none.
+            "env": {**os.environ, "ERUDITION_VAULT_PATH": str(vault)},
         }
         if sys.platform == "win32":
             flags = (

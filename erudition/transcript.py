@@ -145,35 +145,57 @@ def _tool_use(session: Session, name, tool_input: dict) -> None:
 def commit_messages(command: str) -> list[str]:
     """The first line of each `git commit -m` message in a shell command."""
     out = []
-    for match in re.finditer(r"\bgit\b(?:\s+-[Cc]\s+\S+)*\s+commit\b([^\n]*?)(?=&&|\|\||;|\n|$)", command):
-        rest = match.group(1)
-        heredoc = None
-        if "<<" in rest:
-            heredoc = re.match(
-                r"[^\n]*?<<\s*['\"]?(\w+)['\"]?[^\n]*\n([\s\S]*?)\n\s*\1", command[match.start(1):]
-            )
-        if heredoc:
-            first = next((l.strip() for l in heredoc.group(2).splitlines() if l.strip()), "")
-            if first:
-                out.append(first)
-            continue
-        try:
-            words = shlex.split(rest.split("\n", 1)[0].split("&&", 1)[0], posix=True)
-        except ValueError:
-            continue
-        for i, word in enumerate(words):
-            if word in ("-m", "--message") and i + 1 < len(words):
-                first = words[i + 1].strip().splitlines()
-                if first and first[0].strip():
-                    out.append(first[0].strip())
-                break
-            if word.startswith("--message="):
-                out.append(word.split("=", 1)[1].strip().splitlines()[0])
-                break
-            if word.startswith("-m") and len(word) > 2 and not word.startswith("--"):
-                out.append(word[2:].strip().splitlines()[0])
-                break
+    for match in re.finditer(r"\bgit\b(?:\s+-[Cc]\s+\S+)*\s+commit\b", command):
+        rest = command[match.end():]
+        first = _heredoc_message(rest) or _argument_message(rest)
+        if first:
+            out.append(first)
     return out
+
+
+def _first_line(text: str) -> str:
+    return next((l.strip() for l in text.splitlines() if l.strip()), "")
+
+
+def _heredoc_message(rest: str) -> str:
+    """A message given as a bash heredoc (`-m "$(cat <<'EOF' … EOF)"`) or a
+    PowerShell here-string (`-m @' … '@`), when the first one on this
+    command's line is one of those."""
+    line = rest.split("\n", 1)[0]
+    here = re.match(r"[^\n]*?(?:-m|--message)\s+@(['\"])[ \t]*\r?\n([\s\S]*?)\r?\n\1@", rest)
+    if here and "@" + here.group(1) in line:
+        return _first_line(here.group(2))
+    if "<<" in line:
+        heredoc = re.match(r"[^\n]*?<<-?\s*['\"]?(\w+)['\"]?[^\n]*\n([\s\S]*?)\n\s*\1\b", rest)
+        if heredoc:
+            return _first_line(heredoc.group(2))
+    return ""
+
+
+def _argument_message(rest: str) -> str:
+    """The `-m` / `--message` value among the arguments up to the next shell
+    operator (`;`, `&&`, `||`, `|`) outside quotes."""
+    lexer = shlex.shlex(rest.split("\n", 1)[0], posix=True, punctuation_chars=";&|")
+    lexer.whitespace_split = True
+    words: list[str] = []
+    try:
+        for token in lexer:
+            if token and set(token) <= set(";&|"):
+                break
+            words.append(token)
+    except ValueError:  # unbalanced quotes: take what was read
+        pass
+    for i, word in enumerate(words):
+        nxt = words[i + 1] if i + 1 < len(words) else ""
+        if word in ("-m", "--message"):
+            return _first_line(nxt)
+        if word.startswith("--message="):
+            return _first_line(word.split("=", 1)[1])
+        if re.fullmatch(r"-[a-zA-Z]*m", word):  # -m, -am, -qam
+            return _first_line(nxt)
+        if word.startswith("-m") and not word.startswith("--"):
+            return _first_line(word[2:])
+    return ""
 
 
 def _timestamp(value) -> dt.datetime | None:

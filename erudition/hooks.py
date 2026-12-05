@@ -5,12 +5,22 @@ client-server connection handshake, nothing for "a session started" or "the
 user submitted a prompt." What competitors like ncz-os/mnemos actually ship
 under that name is Claude Code's own separate hook system (SessionStart,
 Stop), wired up as a companion to their MCP server, not a capability of MCP
-itself. This module is Erudition's equivalent: two pure payload builders
-(easy to unit test without a running hook), plus a small CLI dispatcher
-wired into `erudition hook <subcommand>` via server.py's main(). Stop was
-chosen over SessionEnd because Stop fires after every turn, keeping a
-configured local memory mirror current promptly rather than only at clean
-session termination.
+itself. This module is Erudition's equivalent, dispatched by
+`erudition hook <subcommand>`:
+
+- `session-start` (the vault's own settings): pull, render CURRENT.md /
+  Dashboard.md / Installed.md, inject CURRENT.md, and with the transcript
+  digest on, launch its backfill and add nudge lines.
+- `stop` (vault): mirror memory, lint, re-render the Dashboard, scan new
+  automated Daily lines, commit and push. Stop, not SessionEnd, carries the
+  memory mirror because it fires after every turn.
+- `session-end` (user level, every repo): launch the digest for the session
+  that just ended.
+- `git-guard`, `ticket-gate` (PreToolUse): block destructive git commands
+  and code edits in unplanned versions.
+
+Every session hook is a no-op under ERU_AUTOMATION=1 (the digest's own
+`claude -p` child); the PreToolUse guards stay on.
 
 This is deliberately Claude-Code-specific and optional, layered on top of
 the core MCP server, not a change to the client-agnostic MCP surface. See
@@ -32,7 +42,7 @@ def session_start_payload(
 ) -> dict:
     """Build the SessionStart hook envelope: injects session_start_note's
     content as additionalContext so an agent doesn't have to manually read
-    it (e.g. Memory/CURRENT.md) at the start of every session. Extra lines
+    it (e.g. CURRENT.md) at the start of every session. Extra lines
     (status and ⚠️ warnings, one each) are appended after it, so the agent
     sees them too.
 
@@ -342,10 +352,19 @@ def _automation_at_start(config, lines: list[str], today=None) -> None:
         _launch(digest_command("--backfill"), config.vault_path)
     except Exception as exc:
         lines.append(f"⚠️ digest backfill not started: {exc}")
+    try:
+        _nudges(config, interface, lines, today or dt.date.today())
+    except Exception as exc:  # a nudge must never cost the session its context
+        lines.append(f"⚠️ digest nudges skipped: {exc}")
+
+
+def _nudges(config, interface, lines: list[str], today) -> None:
+    import datetime as dt
+
     from erudition import pending, state
 
-    today = today or dt.date.today()
-    items, _ = pending.list_pending(config.vault_path, interface, 14, today)
+    items, errors = pending.list_pending(config.vault_path, interface, 14, today)
+    lines.extend(errors)
     if items:
         dates = sorted({item.date for item in items})
         lines.append(
@@ -366,18 +385,22 @@ def _automation_at_start(config, lines: list[str], today=None) -> None:
 
 
 def _has_log_lines(path: Path) -> bool:
+    """Whether a Daily's `## Log` holds a real line. The section ends at the
+    next `#`/`##` heading, as in the writers; `###` sub-headings and
+    `#tags` stay inside it."""
+    from erudition.pending import _section
+
     try:
-        text = path.read_text(encoding="utf-8")
+        lines = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n")
     except OSError:
         return False
-    in_log = False
-    for line in text.splitlines():
-        if line.startswith("#"):
-            in_log = line.strip() == "## Log"
-            continue
-        if in_log and line.strip() not in ("", "-"):
-            return True
-    return False
+    bounds = _section(lines, "Log")
+    if bounds is None:
+        return False
+    return any(
+        line.strip() not in ("", "-") and not line.lstrip().startswith("###")
+        for line in lines[bounds[0] + 1 : bounds[1]]
+    )
 
 
 def _upgrade_hint(version: str) -> str:
@@ -439,8 +462,14 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     """
     subcommand = argv[1] if len(argv) > 1 else None
     if subcommand in _PRE_TOOL_USE_HOOKS:
+        # Guards stay on even in automation runs.
         return _run_pre_tool_use(subcommand, stdin_text)
     payload: dict = {}
+    if os.environ.get("ERU_AUTOMATION") == "1":
+        # The digest's own `claude -p` child: no render, sync, pull or
+        # commit, whatever settings level installed the hook.
+        print(json.dumps(payload))
+        return 0
 
     try:
         if subcommand == "session-start":

@@ -39,8 +39,11 @@ from erudition.manifest import AutomationSpec, Manifest
 from erudition.redact import redact
 from erudition.summarise import Summary, summarise
 from erudition.transcript import Session, find_transcripts, parse, project_for, record_for_llm
+from erudition.workdir import ensure as ensure_workdir
 
 LOCK_NAME = "digest.lock"
+# The running digest touches its lock before each session (a summary can take
+# up to a minute), so only a lock untouched this long is a crashed run's.
 _STALE_LOCK_SECONDS = 600
 _GIT_OVERLAP = dt.timedelta(days=1)
 
@@ -99,6 +102,14 @@ class Context:
     transcripts_dir: Path
     dry_run: bool = False
     now: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.timezone.utc))
+    lock_path: Path | None = None  # touched before each session: the run is alive
+
+    def heartbeat(self) -> None:
+        if self.lock_path is not None:
+            try:
+                os.utime(self.lock_path)
+            except OSError:
+                pass
 
 
 def _iso(stamp: dt.datetime) -> str:
@@ -147,7 +158,9 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None
     else:
         report.fallback[summary.reason] = report.fallback.get(summary.reason, 0) + 1
 
-    day = (session.ended or ctx.now).astimezone().date().isoformat()
+    # A session keeps the Daily it was first drafted in: one resumed after
+    # midnight must update that line, not start a second one elsewhere.
+    day = entry.get("date") or (session.ended or ctx.now).astimezone().date().isoformat()
     draft = Draft(project, summary.what, summary.outcome, f"auto:session@{os_tag()}", key, day)
     if ctx.dry_run:
         report.would_write.append(f"{day} pending: {draft.line()}")
@@ -155,16 +168,16 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None
     result = pending.add_pending(ctx.vault, ctx.interface, draft)
     if result.status == "written":
         report.pending.append(key)
-        data["sessions"][key] = {"status": "pending", "last_seen": ended}
+        data["sessions"][key] = {"status": "pending", "last_seen": ended, "date": day}
     elif result.status == "updated":
         report.updated.append(key)
-        data["sessions"][key] = {"status": "pending", "last_seen": ended}
+        data["sessions"][key] = {"status": "pending", "last_seen": ended, "date": day}
     elif result.status == "duplicate":
         if "Already logged" in result.message:
-            data["sessions"][key] = {"status": "approved", "last_seen": ended}
+            data["sessions"][key] = {"status": "approved", "last_seen": ended, "date": day}
             report.skip("reviewed")
         else:
-            data["sessions"][key] = {"status": "pending", "last_seen": ended}
+            data["sessions"][key] = {"status": "pending", "last_seen": ended, "date": day}
             report.skip("unchanged")
     else:
         report.errors.append(f"{key}: {result.message}")
@@ -244,6 +257,7 @@ def run_digest(
 
 
 def _guarded(fn, ctx, path, report, data) -> None:
+    ctx.heartbeat()
     try:
         fn(ctx, path, report, data)
     except Exception as exc:
@@ -253,7 +267,7 @@ def _guarded(fn, ctx, path, report, data) -> None:
 @contextmanager
 def _run_lock(vault: Path) -> Iterator[bool]:
     path = Path(vault) / ".erudition" / LOCK_NAME
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_workdir(path.parent)
     try:
         if path.exists() and time.time() - path.stat().st_mtime > _STALE_LOCK_SECONDS:
             path.unlink(missing_ok=True)
@@ -261,13 +275,17 @@ def _run_lock(vault: Path) -> Iterator[bool]:
     except (FileExistsError, PermissionError):
         yield False
         return
+    mine = f"{os.getpid()}-{time.time_ns()}"
     try:
-        os.write(fd, str(os.getpid()).encode())
+        os.write(fd, mine.encode())
         os.close(fd)
         yield True
     finally:
+        # Remove only our own lock: if another run took over a lock it
+        # thought stale, deleting theirs would let a third one start.
         try:
-            path.unlink()
+            if path.read_text(encoding="utf-8") == mine:
+                path.unlink()
         except OSError:
             pass
 
@@ -336,6 +354,7 @@ def run(args: list[str]) -> int:
         if not held:
             print("digest: already running")
             return 0
+        ctx.lock_path = Path(ctx.vault) / ".erudition" / LOCK_NAME
         report = run_digest(
             ctx,
             session_id=opts.session,

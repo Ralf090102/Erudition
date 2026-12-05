@@ -8,7 +8,7 @@ This README covers what Erudition does and how to install it. For the reasoning 
 
 ## What it is
 
-- **An MCP server.** Works with Claude Code, Claude Desktop, or any other MCP-compatible client, exposing eleven tools (see [Tools](#tools) below).
+- **An MCP server.** Works with Claude Code, Claude Desktop, or any other MCP-compatible client, exposing thirteen tools (see [Tools](#tools) below).
 - **A markdown vault, not a database.** Every memory is a `.md` file with YAML frontmatter, in a folder you fully control. No proprietary format, no service to run, no account to create. Obsidian is a good viewer/editor for it, but Erudition doesn't require Obsidian. Any plain-text editor works.
 - **A taxonomy, not a junk drawer.** Memories are typed (`user` / `feedback` / `project` / `reference` by default), so an agent (and you) can tell "a fact about how I like to work" apart from "a fact about this specific project" at a glance.
 
@@ -69,7 +69,7 @@ For Claude Code, add it to your MCP server config:
 }
 ```
 
-Restart your client. You should see all eleven tools below available.
+Restart your client. You should see all thirteen tools below available.
 
 Erudition keeps a small search index at `{vault}/.erudition/`. It's a rebuildable cache, not real content, so add `.erudition/` to the vault's own `.gitignore`.
 
@@ -374,7 +374,7 @@ erudition pending [list [DAYS] | approve (--all | ID...) | discard (--all | ID..
 - *Redaction, twice:* the session record is redacted before the summariser sees it (API keys and tokens, private keys, JWTs, bearer tokens, credentials in URLs, `*_KEY=` / `*_TOKEN=` / `password:` style assignments, email addresses, phone numbers, and `deny_terms`), and the summariser's reply is scanned again; a reply that still matches is not written.
 - *Drafts first:* a session line is never written into `## Log` without review.
 - *Stop check:* with git sync on, `stop` refuses to commit a Daily note whose newly added automated lines match a redaction rule, and says which file and rule (never the matched text).
-- *No recursion:* the summariser runs with every tool disallowed, `ERU_AUTOMATION=1` (every Erudition hook and the digest itself do nothing under it), and no saved session.
+- *No recursion:* the summariser runs with every tool disallowed, `ERU_AUTOMATION=1` (the session hooks `session-start`, `stop` and `session-end`, and the digest itself, do nothing under it; the `git-guard` and `ticket-gate` guards stay on), and no saved session. The background digest is handed the vault its hook resolved, and Erudition's per-machine folder `.erudition/` carries its own `.gitignore`, so its state is never committed.
 - *State* (`.erudition/digest-state.json`) is per machine and untracked: which sessions were drafted, approved or discarded, and when the last run was.
 
 ## Configuration

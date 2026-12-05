@@ -19,12 +19,14 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+import threading
 import time
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
 from erudition.interface import Interface
+from erudition.workdir import ensure as ensure_workdir
 
 LOCK_NAME = "log.lock"
 # A lock older than this is left over from a crashed writer: take it over.
@@ -133,6 +135,9 @@ def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogRes
     Status "written", "updated" or "duplicate" (identical line present)."""
     if not draft.id:
         return LogResult("refused", "Refused: upsert needs an id. Nothing written.")
+    refusal = _check(interface, _one_line(draft.project), _one_line(draft.what), draft.source.strip(), draft.id.strip())
+    if refusal:
+        return LogResult("refused", f"Refused: {refusal}. Nothing written.")
     try:
         day = dt.date.fromisoformat(draft.date) if draft.date else dt.date.today()
     except ValueError:
@@ -156,7 +161,11 @@ def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogRes
                     with target.open("w", encoding="utf-8", newline="") as f:
                         f.write(updated.replace("\n", newline))
                     return LogResult("updated", f"Updated in {rel}: {line}", rel, updated)
-    return append_log_line(vault, interface, draft.project, draft.what, draft.outcome, draft.source, draft.id, draft.date)
+        # Still under the lock (re-entrant): no writer can slip in between
+        # the search above and the append.
+        return append_log_line(
+            vault, interface, draft.project, draft.what, draft.outcome, draft.source, draft.id, draft.date
+        )
 
 
 def insert_log_line(text: str, line: str) -> str:
@@ -263,11 +272,43 @@ def _resolves(vault: Path, link: str) -> bool:
     return False
 
 
+_held = threading.local()
+
+
+def _take_over_stale(path: Path) -> None:
+    """Remove a stale lock without removing a fresh one a racing waiter just
+    created: move it aside first, and put it back if it turns out fresh."""
+    aside = path.with_name(f"{path.name}.stale-{os.getpid()}-{threading.get_ident()}")
+    try:
+        os.replace(path, aside)
+    except OSError:
+        return
+    try:
+        fresh = time.time() - aside.stat().st_mtime <= _STALE_LOCK_SECONDS
+    except OSError:
+        fresh = False
+    if fresh:
+        try:
+            os.rename(aside, path)  # fails if a third writer got in: theirs stands
+            return
+        except OSError:
+            pass
+    aside.unlink(missing_ok=True)
+
+
 @contextmanager
 def _lock(path: Path):
     """An exclusive lock file: created with O_EXCL, retried until free,
-    taken over when stale."""
-    path.parent.mkdir(parents=True, exist_ok=True)
+    taken over when stale. Re-entrant within one thread, so a writer that
+    already holds it can call another writer (upsert → append)."""
+    held = getattr(_held, "paths", None)
+    if held is None:
+        held = _held.paths = set()
+    key = str(path)
+    if key in held:
+        yield
+        return
+    ensure_workdir(path.parent)
     deadline = time.monotonic() + _LOCK_TIMEOUT_SECONDS
     while True:
         try:
@@ -276,7 +317,7 @@ def _lock(path: Path):
         except FileExistsError:
             try:
                 if time.time() - path.stat().st_mtime > _STALE_LOCK_SECONDS:
-                    path.unlink(missing_ok=True)
+                    _take_over_stale(path)
                     continue
             except OSError:
                 pass
@@ -288,11 +329,13 @@ def _lock(path: Path):
             if time.monotonic() > deadline:
                 raise
             time.sleep(0.01)
+    held.add(key)
     try:
         os.write(fd, str(os.getpid()).encode())
         os.close(fd)
         yield
     finally:
+        held.discard(key)
         try:
             path.unlink()
         except OSError:

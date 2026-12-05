@@ -67,6 +67,11 @@ def _git(vault_path: Path, *args: str, timeout: int = _GIT_TIMEOUT_SECONDS):
         ["git", "-C", str(vault_path), *args],
         capture_output=True,
         text=True,
+        # git speaks UTF-8; the locale default (cp1252 on Windows) fails on
+        # emoji in diffs and non-ASCII paths, which once let the Stop-time
+        # redaction scan fail open.
+        encoding="utf-8",
+        errors="replace",
         timeout=timeout,
     )
 
@@ -209,8 +214,13 @@ def sync_at_session_start(vault_path: Path) -> list[str]:
 
         pull = _git(vault_path, "pull", "--no-rebase", "--quiet", timeout=_PULL_PUSH_TIMEOUT_SECONDS)
         if pull.returncode != 0:
-            _git(vault_path, "merge", "--abort")
-            return ["⚠️ Pull conflicted and was aborted; resolve by hand"]
+            # Only a merge in progress is a conflict; an auth, network or
+            # "local changes would be overwritten" failure leaves none.
+            merging = _git(vault_path, "rev-parse", "-q", "--verify", "MERGE_HEAD")
+            if merging.returncode == 0:
+                _git(vault_path, "merge", "--abort")
+                return ["⚠️ Pull conflicted and was aborted; resolve by hand"]
+            return [f"⚠️ git pull failed: {_reason(pull)}"]
         return [f"Pulled {count} commit{'s' if count != 1 else ''}"]
     except FileNotFoundError:
         return ["⚠️ git sync skipped: git is not installed or not on PATH"]

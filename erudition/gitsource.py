@@ -56,11 +56,14 @@ def user_email(repo: Path) -> str | None:
 
 
 def commits(repo: Path, since: dt.datetime, until: dt.datetime | None = None, email: str | None = None) -> list[Commit]:
-    """This user's non-merge commits in `repo` since `since`, oldest first."""
+    """This user's non-merge commits in `repo` since `since`, oldest first,
+    dated by committer date: the date `--since` filters on, so a rebase or
+    amend today counts today instead of rewriting an old day's total with a
+    partial count."""
     email = email or user_email(repo)
     if not email:
         return []
-    args = ["log", "--no-merges", f"--since={since.isoformat()}", f"--format=%H{_SEP}%ae{_SEP}%aI{_SEP}%s"]
+    args = ["log", "--no-merges", f"--since={since.isoformat()}", f"--format=%H{_SEP}%ae{_SEP}%cI{_SEP}%s"]
     if until:
         args.append(f"--until={until.isoformat()}")
     result = _git(repo, *args)

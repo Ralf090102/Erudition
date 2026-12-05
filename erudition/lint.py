@@ -38,6 +38,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
 from erudition.interface import Interface
+from erudition.workdir import ensure as ensure_workdir
 
 STATE_FILE = ".erudition/lint.json"
 _STATE_VERSION = 1
@@ -574,7 +575,7 @@ def read_state(vault: Path) -> dict | None:
 def write_state(vault: Path, findings: list[Finding], mtimes: dict[str, float]) -> None:
     errors, warnings = counts(findings)
     path = Path(vault) / STATE_FILE
-    path.parent.mkdir(parents=True, exist_ok=True)
+    ensure_workdir(path.parent)
     data = {
         "version": _STATE_VERSION,
         "errors": errors,

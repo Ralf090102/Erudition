@@ -1,11 +1,13 @@
 """The `erudition` command.
 
-`erudition hook <name>` runs a Claude Code hook, `erudition bootstrap` sets
-up this machine from a vault, `erudition lint` checks its notes; anything else starts the MCP server. These are
-dispatched before erudition.server is imported, because
-that module resolves its config at import time and can't see the hook's
-project folder ($CLAUDE_PROJECT_DIR): importing it first would make a hook
-fail on a machine where the vault comes only from that folder.
+Subcommands: `hook <name>` (a Claude Code hook), `bootstrap` (set up this
+machine from a vault), `doctor` (check it), `lint` (check the vault's
+notes), `digest` (transcripts and commits into Log lines), `pending` (review
+draft Log lines). Anything else starts the MCP server. Subcommands are
+dispatched before erudition.server is imported, because that module resolves
+its config at import time and can't see the hook's project folder
+($CLAUDE_PROJECT_DIR): importing it first would make a hook fail on a
+machine where the vault comes only from that folder.
 """
 
 from __future__ import annotations

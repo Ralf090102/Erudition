@@ -43,9 +43,12 @@ class ResolveReport:
     unknown: list[str] = field(default_factory=list)
     paths: list[str] = field(default_factory=list)
     contents: dict[str, str] = field(default_factory=dict)
+    unreadable: list[str] = field(default_factory=list)
 
     def message(self) -> str:
         parts = []
+        if self.unreadable:
+            parts.append(f"⚠️ Could not read, nothing changed there: {', '.join(self.unreadable)}")
         if self.approved:
             parts.append(f"Approved {len(self.approved)}: {', '.join(self.approved)}")
         if self.discarded:
@@ -185,7 +188,7 @@ def list_pending(
     for day, rel in _recent_dailies(vault, interface, days, today):
         try:
             text, _ = _read(Path(vault) / rel)
-        except OSError as exc:
+        except (OSError, ValueError) as exc:  # ValueError: not UTF-8
             errors.append(f"⚠️ {rel}: {exc}")
             continue
         lines = text.split("\n")
@@ -224,9 +227,13 @@ def _edited(original: str, edit: str) -> str | None:
     if lead:
         project, edit = lead.group(1), lead.group(2)
     what, _, outcome = edit.partition("→")
-    if not what.strip():
+    # The user's text must not break the line's shape: no wikilinks, arrows
+    # or `^id` inside it.
+    what, outcome = logline.neutralise(what), logline.neutralise(outcome)
+    project = project.replace("[", "").replace("]", "").replace("|", "").strip()
+    if not what or not project:
         return None
-    return logline.format_line(project.strip(), what.strip(), outcome.strip(), m.group("source"), m.group("id") or "")
+    return logline.format_line(project, what, outcome, m.group("source"), m.group("id") or "")
 
 
 def resolve_pending(
@@ -257,7 +264,11 @@ def resolve_pending(
     with logline._lock(Path(vault) / ".erudition" / logline.LOCK_NAME):
         for rel in paths:
             target = Path(vault) / rel
-            text, newline = _read(target)
+            try:
+                text, newline = _read(target)
+            except (OSError, ValueError) as exc:
+                report.unreadable.append(f"{rel} ({exc.__class__.__name__})")
+                continue
             lines = text.split("\n")
             for id in [i for i in want_approve if i in by_id and by_id[i].path == rel]:
                 at = _has_id(lines, _section(lines, PENDING), id)
@@ -317,7 +328,10 @@ def run(args: list[str]) -> int:
         print("pending is off: the vault declares no note interface ([notes] interface in its manifest)")
         return 1
     if action == "list":
-        days = int(rest[0]) if rest and rest[0].isdigit() else 14
+        if rest and not rest[0].isdigit():
+            print(_USAGE)
+            return 2
+        days = int(rest[0]) if rest else 14
         print(format_list(*list_pending(config.vault_path, interface, days)))
         return 0
     ids = ["all"] if rest == ["--all"] else rest

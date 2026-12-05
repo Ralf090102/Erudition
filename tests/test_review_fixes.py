@@ -1,0 +1,302 @@
+"""Regression tests for the bugs found in the 2026-12-05 architecture review
+(B-numbers refer to the review log in the user's vault)."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from erudition import digest, hooks, launch, logline, pending, state
+from erudition.interface import load_interface
+from erudition.logline import Draft
+from erudition.manifest import AutomationSpec, Manifest
+from erudition.transcript import commit_messages
+
+INTERFACE = """\
+[folders]
+daily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"
+daily_template = "Templates/Daily.md"
+
+[log]
+sources = ["manual", "auto:session@*", "auto:git"]
+"""
+
+
+def write(path: Path, text: str) -> Path:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+    return path
+
+
+@pytest.fixture
+def vault(tmp_path):
+    write(tmp_path / "System/note-interface.toml", INTERFACE)
+    write(tmp_path / "Templates/Daily.md", "---\ntype: daily\n---\n\n## Log\n-\n\n## Notes\n")
+    return tmp_path
+
+
+@pytest.fixture
+def interface(vault):
+    return load_interface(vault, Manifest(notes_interface="System/note-interface.toml"))
+
+
+# --- B3: commit messages from PowerShell and quoted operators ----------------------
+
+
+@pytest.mark.parametrize(
+    ("command", "expected"),
+    [
+        ("git commit -m @'\nAdd thing\n\nBody\n'@", ["Add thing"]),
+        ('git commit -m @"\nPS double\n"@ ; git push', ["PS double"]),
+        ('git commit -m "fix; tidy"', ["fix; tidy"]),
+        ('git commit -m "a && b" && git push', ["a && b"]),
+        ('git add -A; git commit -m "one"; git commit -m "two"', ["one", "two"]),
+        ('git commit -qam "clustered"', ["clustered"]),
+        ("git commit --amend --no-edit", []),
+        ('git commit -m "unbalanced', []),  # never ran: the shell rejects it
+    ],
+)
+def test_commit_messages_shells(command, expected):
+    assert commit_messages(command) == expected
+
+
+# --- B1: the Stop scan survives emoji on Windows ------------------------------------
+
+
+def git(repo, *args):
+    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True)
+
+
+def test_unsafe_daily_lines_reads_emoji(vault, interface):
+    from erudition.git_utils import unsafe_daily_lines
+
+    git(vault, "init", "-q", "-b", "main")
+    git(vault, "config", "user.email", "t@example.com")
+    git(vault, "config", "user.name", "T")
+    git(vault, "config", "commit.gpgsign", "false")
+    daily = write(vault / "Daily/2026-12/2026-12-05.md", "## Log\n- [[A]] ⚠️ 📝 old (manual)\n")
+    git(vault, "add", "-A")
+    git(vault, "commit", "-q", "-m", "seed")
+    daily.write_text(
+        daily.read_text(encoding="utf-8") + "- [[A]] 📝 mailed me@example.com ⚠️ (auto:session@win) ^a1\n",
+        encoding="utf-8",
+    )
+    assert unsafe_daily_lines(vault, interface) == ["Daily/2026-12/2026-12-05.md: line(s) match email"]
+
+
+# --- B2: an unreadable Daily never costs the session its context --------------------
+
+
+def test_list_pending_reports_non_utf8_daily(vault, interface):
+    (vault / "Daily/2026-12").mkdir(parents=True)
+    (vault / "Daily/2026-12/2026-12-05.md").write_bytes(b"## Log (pending)\n- caf\xe9\n")
+    items, errors = pending.list_pending(vault, interface, today=dt.date(2026, 12, 5))
+    assert items == [] and len(errors) == 1 and "2026-12-05.md" in errors[0]
+
+
+def test_session_start_keeps_context_with_a_broken_daily(vault, monkeypatch, capsys):
+    for name in ("ERUDITION_VAULT_PATH", "ERUDITION_CONFIG", "ERU_AUTOMATION"):
+        monkeypatch.delenv(name, raising=False)
+    write(vault / "System/machines.toml", '[notes]\ninterface = "System/note-interface.toml"\n[automation]\nenabled = true\n')
+    write(vault / "Memory/threads.md", "- a thread\n")
+    today = dt.date.today()
+    rel = f"Daily/{today:%Y-%m}/{today:%Y-%m-%d}.md"
+    (vault / rel).parent.mkdir(parents=True, exist_ok=True)
+    (vault / rel).write_bytes(b"## Log (pending)\n- caf\xe9\n")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
+    monkeypatch.setattr(hooks, "_launch", lambda argv, v: None)
+    hooks.run_hook_cli(["hook", "session-start"], stdin_text="")
+    payload = json.loads(capsys.readouterr().out)
+    context = payload["hookSpecificOutput"]["additionalContext"]
+    assert f"⚠️ {rel}" in context
+
+
+def test_resolve_skips_unreadable_daily(vault, interface):
+    pending.add_pending(vault, interface, Draft("A", "did", "", "auto:session@win", "a1", "2026-12-05"))
+    target = vault / "Daily/2026-12/2026-12-05.md"
+    broken = target.read_bytes().replace(b"did", b"d\xe9d")  # Latin-1 byte: not UTF-8
+    target.write_bytes(broken)
+    report = pending.resolve_pending(vault, interface, approve=["a1"], today=dt.date(2026, 12, 5))
+    assert report.approved == [] and report.unknown == ["a1"]
+    assert target.read_bytes() == broken
+
+
+# --- B15: edits can't break the line shape; bad DAYS is a usage error --------------
+
+
+def test_edit_is_neutralised(vault, interface):
+    pending.add_pending(vault, interface, Draft("A", "did", "", "auto:session@win", "a1", "2026-12-05"))
+    pending.resolve_pending(
+        vault, interface, edits={"a1": "[[B|alias]] used [[X]] and ^ref → done → twice"}, today=dt.date(2026, 12, 5)
+    )
+    text = (vault / "Daily/2026-12/2026-12-05.md").read_text(encoding="utf-8")
+    assert "- [[Balias]] used [X] and ref → done -> twice (auto:session@win) ^a1" in text
+
+
+def test_pending_list_bad_days_is_usage(capsys):
+    assert pending.run(["list", "abc"]) == 2
+
+
+# --- B6: ### sub-headings and #tags stay inside ## Log -----------------------------
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ("## Log\n### Morning\n- [[A]] did (manual)\n## Notes\n", True),
+        ("## Log\n#tag line\n## Notes\n", True),
+        ("## Log\n-\n\n## Notes\n- note\n", False),
+        ("## Log\n### Morning\n\n## Notes\n", False),
+        ("## Logbook\n- x\n", False),
+    ],
+)
+def test_has_log_lines(tmp_path, body, expected):
+    assert hooks._has_log_lines(write(tmp_path / "d.md", body)) is expected
+
+
+# --- B9: every session hook is a no-op under ERU_AUTOMATION ------------------------
+
+
+@pytest.mark.parametrize("sub", ["session-start", "stop", "session-end"])
+def test_session_hooks_do_nothing_in_automation(monkeypatch, capsys, sub):
+    monkeypatch.setenv("ERU_AUTOMATION", "1")
+    monkeypatch.setattr(hooks, "_hook_config", lambda: (_ for _ in ()).throw(AssertionError("config loaded")))
+    assert hooks.run_hook_cli(["hook", sub], stdin_text="{}") == 0
+    out = capsys.readouterr()
+    assert json.loads(out.out) == {} and out.err == ""
+
+
+def test_guards_stay_on_in_automation(monkeypatch, capsys):
+    monkeypatch.setenv("ERU_AUTOMATION", "1")
+    stdin = json.dumps({"tool_name": "Bash", "tool_input": {"command": "git push --force"}})
+    assert hooks.run_hook_cli(["hook", "git-guard"], stdin_text=stdin) == 2
+
+
+# --- B4: a session resumed after midnight keeps its Daily --------------------------
+
+
+def test_resumed_session_keeps_its_first_day(tmp_path, vault, interface):
+    root = tmp_path.parent / f"{tmp_path.name}-code"  # outside the vault
+    (root / "Widget").mkdir(parents=True)
+    script = write(tmp_path / "fake.py", "import sys; r=sys.stdin.read(); print('{\"what\": \"Did %d things\"}' % r.count('- p'))")
+    spec = AutomationSpec(enabled=True, projects={"Widget": "Widget"}, summarizer=f'"{sys.executable}" "{script}"')
+    tdir = tmp_path / "t"
+
+    def transcript(ended, n):
+        recs = [{"type": "user", "cwd": str(root / "Widget"), "timestamp": "2026-12-05T10:00:00Z",
+                 "message": {"content": f"p{i}"}} for i in range(n)]
+        recs.append({"type": "assistant", "cwd": str(root / "Widget"), "timestamp": ended,
+                     "message": {"content": [{"type": "text", "text": "ok"}]}})
+        write(tdir / "s" / "abcdefab-1111-2222-3333-444444444444.jsonl", "\n".join(json.dumps(r) for r in recs))
+
+    ctx = digest.Context(vault=vault, interface=interface, spec=spec, projects_root=root, transcripts_dir=tdir)
+    first_end = dt.datetime(2026, 12, 5, 12, 0).astimezone()
+    transcript(first_end.isoformat(), 1)
+    digest.run_digest(ctx, session_id="abcdefab-1111-2222-3333-444444444444")
+    next_day = first_end + dt.timedelta(days=1)
+    transcript(next_day.isoformat(), 2)
+    report = digest.run_digest(ctx, session_id="abcdefab-1111-2222-3333-444444444444")
+    assert report.updated == ["abcdefab1111"]
+    first = vault / f"Daily/{first_end:%Y-%m}/{first_end:%Y-%m-%d}.md"
+    assert "Did 2 things" in first.read_text(encoding="utf-8")
+    assert not (vault / f"Daily/{next_day:%Y-%m}/{next_day:%Y-%m-%d}.md").exists()
+
+
+# --- B7: the digest lock: kept alive, and only its owner removes it ----------------
+
+
+def test_run_lock_never_removes_another_runs_lock(tmp_path):
+    lock = tmp_path / ".erudition" / digest.LOCK_NAME
+    with digest._run_lock(tmp_path) as held:
+        assert held
+        lock.write_text("someone-else", encoding="utf-8")  # a takeover happened
+    assert lock.read_text(encoding="utf-8") == "someone-else"
+    lock.unlink()
+    with digest._run_lock(tmp_path) as held:
+        assert held
+    assert not lock.exists()
+
+
+def test_heartbeat_touches_lock(tmp_path):
+    lock = write(tmp_path / "l", "x")
+    old = time.time() - 1000
+    os.utime(lock, (old, old))
+    ctx = digest.Context(vault=tmp_path, interface=None, spec=AutomationSpec(), projects_root=tmp_path,
+                         transcripts_dir=tmp_path, lock_path=lock)
+    ctx.heartbeat()
+    assert time.time() - lock.stat().st_mtime < 60
+
+
+# --- B14 / B8: the log lock is re-entrant and survives a stale takeover -------------
+
+
+def test_log_lock_is_reentrant(tmp_path):
+    path = tmp_path / "x.lock"
+    with logline._lock(path):
+        with logline._lock(path):
+            assert path.exists()
+        assert path.exists()
+    assert not path.exists()
+
+
+def test_stale_lock_is_taken_over(tmp_path):
+    path = write(tmp_path / "x.lock", "999999")
+    old = time.time() - 3600
+    os.utime(path, (old, old))
+    with logline._lock(path):
+        assert path.read_text() != "999999"
+    assert not path.exists() and list(tmp_path.iterdir()) == []
+
+
+def test_upsert_validates(vault, interface):
+    bad = logline.upsert_log_line(vault, interface, Draft("A", "x", "", "nope", "git-1", "2026-12-05"))
+    assert bad.status == "refused"
+
+
+# --- B11: the detached digest gets the hook's vault ---------------------------------
+
+
+def test_launch_passes_the_vault(tmp_path):
+    out = tmp_path / "seen.txt"
+    vault = tmp_path / "v"
+    vault.mkdir()
+    code = f"import os; open(r'{out}', 'w').write(os.environ.get('ERUDITION_VAULT_PATH', ''))"
+    launch.launch_detached([sys.executable, "-c", code], vault)
+    for _ in range(100):
+        if out.exists() and out.read_text():
+            break
+        time.sleep(0.1)
+    assert out.read_text() == str(vault)
+    assert (vault / ".erudition" / launch.LOG_NAME).exists()
+
+
+def test_trim_keeps_last_lines(tmp_path):
+    log = write(tmp_path / "digest.log", "".join(f"{i}\n" for i in range(500)))
+    launch._trim(log)
+    lines = log.read_text().splitlines()
+    assert len(lines) == 200 and lines[-1] == "499"
+
+
+# --- B10: .erudition/ ignores itself ------------------------------------------------
+
+
+def test_workdir_ignores_itself(tmp_path):
+    from erudition.workdir import ensure
+
+    ensure(tmp_path / ".erudition")
+    assert (tmp_path / ".erudition" / ".gitignore").read_text(encoding="utf-8").splitlines()[-1] == "*"
+    ensure(tmp_path / "other")
+    assert not (tmp_path / "other" / ".gitignore").exists()
+
+
+def test_state_save_creates_ignored_workdir(tmp_path):
+    state.save(tmp_path, {"last_run": None, "sessions": {}})
+    assert (tmp_path / ".erudition" / ".gitignore").exists()

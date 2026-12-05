@@ -469,7 +469,7 @@ def _lint_count_line(vault: Path) -> str | None:
 def _write(target: Path, text: str) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8")
+    tmp.write_text(text, encoding="utf-8", newline="")  # LF on every OS
     tmp.replace(target)
 
 
@@ -622,7 +622,10 @@ def _hot_spots(vault: Path, projects: list[Entry], today: dt.date, fn) -> list[t
         out.append((project.name, [tuple(f) for f in files] if files is not None else None))
     if changed:
         try:
-            _write(cache_path, json.dumps({"date": today.isoformat(), "repos": repos}))
+            # A failed lookup (None) is not cached: it retries next render
+            # instead of showing "–" for the rest of the day.
+            ok = {key: files for key, files in repos.items() if files is not None}
+            _write(cache_path, json.dumps({"date": today.isoformat(), "repos": ok}))
         except OSError:
             pass
     return out
