@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import os
 import socket
+import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -34,6 +35,40 @@ class BootstrapSpec:
     settings_fragment: str | None = None
 
 
+DEFAULT_SUMMARIZER = "claude -p --model haiku --no-session-persistence"
+
+
+@dataclass(frozen=True)
+class AutomationSpec:
+    """The transcript digest's settings (`[automation]`). Off unless enabled."""
+
+    enabled: bool = False
+    projects: dict[str, str] = field(default_factory=dict)
+    deny_terms: tuple[str, ...] = ()
+    summarizer: str = DEFAULT_SUMMARIZER
+    transcripts_dir: str = "~/.claude/projects"
+    backfill_days: int = 2
+    quiet_minutes: int = 15
+
+    def project_for(self, folder: str) -> str | None:
+        """The project note for a folder under projects_root, or None when it
+        isn't allowlisted. Case-insensitive where the filesystem is (Windows,
+        macOS)."""
+        if folder in self.projects:
+            return self.projects[folder]
+        if sys.platform.startswith("linux"):
+            return None
+        lowered = folder.casefold()
+        for name, note in self.projects.items():
+            if name.casefold() == lowered:
+                return note
+        return None
+
+    def transcripts_path(self, host_section: dict[str, str] | None) -> Path:
+        raw = (host_section or {}).get("transcripts_dir") or self.transcripts_dir
+        return Path(raw).expanduser()
+
+
 @dataclass(frozen=True)
 class Manifest:
     erudition_version: str | None = None
@@ -45,6 +80,7 @@ class Manifest:
     check_skills: dict[str, str] = field(default_factory=dict)
     check_untracked: list[str] = field(default_factory=list)
     notes_interface: str | None = None
+    automation: AutomationSpec = field(default_factory=AutomationSpec)
 
     def host(self, key: str) -> dict[str, str] | None:
         """The [hosts.<key>] section, or None for a machine the manifest doesn't know."""
@@ -85,6 +121,37 @@ def load_manifest(vault_path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) 
         check_skills=dict(checks.get("skills", {})),
         check_untracked=list(checks.get("untracked", [])),
         notes_interface=data.get("notes", {}).get("interface") or None,
+        automation=_automation(data.get("automation", {})),
+    )
+
+
+def _automation(raw: object) -> AutomationSpec:
+    if not isinstance(raw, dict):
+        raise ManifestError("automation must be a table")
+    defaults = AutomationSpec()
+
+    def typed(key: str, kind: type, default):
+        value = raw.get(key, default)
+        if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
+            raise ManifestError(f"automation.{key} must be a {kind.__name__}, got {value!r}")
+        return value
+
+    projects = raw.get("projects", {})
+    if not isinstance(projects, dict) or not all(
+        isinstance(k, str) and isinstance(v, str) for k, v in projects.items()
+    ):
+        raise ManifestError("automation.projects must be a table of folder = \"Note\" strings")
+    deny = raw.get("deny_terms", [])
+    if not isinstance(deny, list) or not all(isinstance(t, str) for t in deny):
+        raise ManifestError("automation.deny_terms must be a list of strings")
+    return AutomationSpec(
+        enabled=typed("enabled", bool, False),
+        projects=dict(projects),
+        deny_terms=tuple(t for t in deny if t.strip()),
+        summarizer=typed("summarizer", str, defaults.summarizer),
+        transcripts_dir=typed("transcripts_dir", str, defaults.transcripts_dir),
+        backfill_days=typed("backfill_days", int, defaults.backfill_days),
+        quiet_minutes=typed("quiet_minutes", int, defaults.quiet_minutes),
     )
 
 

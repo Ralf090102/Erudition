@@ -140,3 +140,92 @@ def test_custom_manifest_path(tmp_path):
     _write_manifest(tmp_path, 'erudition_version = "9.9.9"\n', rel="machines.toml")
 
     assert load_manifest(tmp_path, "machines.toml").erudition_version == "9.9.9"
+
+
+# --- v3 ticket 01: [automation] ---
+
+import sys
+from pathlib import Path
+
+from erudition.manifest import AutomationSpec
+
+
+def _automation_manifest(tmp_path, text):
+    (tmp_path / "System").mkdir(exist_ok=True)
+    (tmp_path / "System" / "machines.toml").write_text(text, encoding="utf-8")
+    return load_manifest(tmp_path)
+
+
+def test_no_automation_table_means_off_with_defaults(tmp_path):
+    spec = load_manifest(tmp_path).automation
+    assert spec.enabled is False
+    assert spec.projects == {}
+    assert spec.deny_terms == ()
+    assert spec.summarizer == "claude -p --model haiku --no-session-persistence"
+    assert spec.transcripts_dir == "~/.claude/projects"
+    assert spec.backfill_days == 2
+    assert spec.quiet_minutes == 15
+
+
+def test_full_automation_table_parses(tmp_path):
+    manifest = _automation_manifest(
+        tmp_path,
+        """
+[automation]
+enabled = true
+summarizer = "fake --x"
+deny_terms = ["AcmeCorp", "Falcon"]
+backfill_days = 5
+quiet_minutes = 3
+
+[automation.projects]
+"Job-Application-Tracker" = "JAT"
+"Erudition" = "Erudition"
+""",
+    )
+    spec = manifest.automation
+    assert spec.enabled is True
+    assert spec.summarizer == "fake --x"
+    assert spec.deny_terms == ("AcmeCorp", "Falcon")
+    assert spec.backfill_days == 5
+    assert spec.quiet_minutes == 3
+    assert spec.project_for("Job-Application-Tracker") == "JAT"
+    assert spec.project_for("Unlisted") is None
+
+
+def test_project_for_case_follows_the_filesystem():
+    spec = AutomationSpec(enabled=True, projects={"Job-Application-Tracker": "JAT"})
+    expected = None if sys.platform.startswith("linux") else "JAT"
+    assert spec.project_for("job-application-tracker") == expected
+
+
+@pytest.mark.parametrize(
+    ("body", "key"),
+    [
+        ('enabled = "yes"', "automation.enabled"),
+        ("projects = 3", "automation.projects"),
+        ('deny_terms = "Acme"', "automation.deny_terms"),
+        ("deny_terms = [1]", "automation.deny_terms"),
+        ("backfill_days = \"2\"", "automation.backfill_days"),
+        ("summarizer = 4", "automation.summarizer"),
+        ("[automation.projects]\nX = 1", "automation.projects"),
+    ],
+)
+def test_wrong_automation_types_name_the_key(tmp_path, body, key):
+    with pytest.raises(ManifestError, match=key.replace(".", r"\.")):
+        _automation_manifest(tmp_path, "[automation]\n" + body + "\n")
+
+
+def test_host_transcripts_dir_overrides_and_expands(tmp_path):
+    manifest = _automation_manifest(
+        tmp_path,
+        """
+[automation]
+transcripts_dir = "/srv/t"
+
+[hosts.box]
+transcripts_dir = "~/elsewhere"
+""",
+    )
+    assert manifest.automation.transcripts_path(manifest.host("box")) == Path("~/elsewhere").expanduser()
+    assert manifest.automation.transcripts_path(None) == Path("/srv/t")
