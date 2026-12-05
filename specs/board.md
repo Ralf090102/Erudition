@@ -28,3 +28,18 @@
 | 09 | [upgrade-fixes](v2/tickets/09-upgrade-fixes/prd.md) | done (local; CI in 10) | – |
 | 10 | [release](v2/tickets/10-release/prd.md) | done (CI green on 3 OSes; 0.4.0 on PyPI, clean install verified) | 01–09 |
 | 11 | [eru-cutover](v2/tickets/11-eru-cutover/prd.md) | done (wingoat11 + Mac doctor all ✅ on 0.4.2; renders live) | 10 |
+
+## v3: transcript digest (Erudition 0.5.0, Eru v2.1)
+
+| # | Ticket | Status | Depends on |
+|---|---|---|---|
+| 01 | [automation-config](v3/tickets/01-automation-config/prd.md) | ready | – |
+| 02 | [redact](v3/tickets/02-redact/prd.md) | ready | – |
+| 03 | [transcript](v3/tickets/03-transcript/prd.md) | ready | 01 |
+| 04 | [git-source](v3/tickets/04-git-source/prd.md) | ready | 01, 02 |
+| 05 | [pending](v3/tickets/05-pending/prd.md) | ready | 01 |
+| 06 | [summarise](v3/tickets/06-summarise/prd.md) | ready | 01, 02, 03 |
+| 07 | [digest](v3/tickets/07-digest/prd.md) | ready | 02–06 |
+| 08 | [hooks](v3/tickets/08-hooks/prd.md) | ready | 07 |
+| 09 | [release-prep](v3/tickets/09-release-prep/prd.md) | ready | 01–08 |
+| 10 | [eru-cutover](v3/tickets/10-eru-cutover/prd.md) | ready | 09 + user publishes 0.5.0 |

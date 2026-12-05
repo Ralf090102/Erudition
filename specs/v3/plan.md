@@ -1,0 +1,56 @@
+---
+version: v3
+status: building
+---
+
+# v3: transcript digest (Eru v2.1 automation)
+
+**Goal:** a work session or a commit in an allowlisted repo turns into a Daily Log line without anyone asking: commits are logged as facts, sessions arrive as redacted one-line drafts in `## Log (pending)` that the user approves, edits or discards in one reply.
+
+Ships as Erudition **0.5.0**. Source of the scope: `specs/backlog.md` "v3 candidate: Eru v2.1 automation" and Eru `04-Archive/Eru-v2/Council-Verdict-Structure.md` "Council 5: Automations" (with Council 6's change: no OS scheduler, catch-up at SessionStart, `@win`/`@mac` tags).
+
+Planned 2026-12-05 without a live grilling: the user asked for a one-shot ("make a ticket and really make everything clear, then I'll leave it all to you"). Every open branch below was decided by Claude from the council verdict and the code; each decision names what it beat so the user can overturn it on return.
+
+## In scope (dependency order)
+
+1. **automation-config:** `[automation]` in the vault manifest (off by default), read by everything below.
+2. **redact:** the redaction + work-line scan module, with fixtures.
+3. **transcript:** parse one Claude Code JSONL into a session record; map its `cwd` to a project through the allowlist.
+4. **git-source:** commits by this machine's git user in allowlisted repos, as `auto:git` lines.
+5. **pending:** the `## Log (pending)` section: write, list, approve/edit/discard (library, CLI, two MCP tools).
+6. **summarise:** `claude -p` compresses one redacted session record into `what → outcome`; deterministic fallback.
+7. **digest:** `erudition digest`: one session or a backfill since `last_run`; per-machine state; writes git lines and pending lines.
+8. **hooks:** global `erudition hook session-end`; the vault's SessionStart launches the backfill and nudges about pending lines; Stop refuses to commit a Daily that fails the scan.
+9. **release-prep:** 0.5.0 version, README, example config. The tag/PyPI publish is the user's.
+10. **eru-cutover:** Eru's manifest, interface, settings fragment and the two skills; applied after the user publishes 0.5.0.
+
+## Non-goals
+
+- An OS scheduler or a nightly job (Council 6: catch-up runs at SessionStart instead).
+- Nightly lint report, weekly stale-project report, weekly/monthly synthesis: backlog.
+- Codex or T3 sources beyond what already lands in Claude Code's JSONL (T3's Claude sessions do).
+- Auto-Journal, auto-Goals, a scheduled morning Daily (Council 5 traps; never).
+- Writing session lines straight into `## Log`: a session line is always a draft first.
+- Any LLM call on unredacted text.
+- Any vault name in public docs.
+
+## Decisions (Claude, 2026-12-05, from Council 5/6; each overturnable)
+
+- **Off by default.** Nothing runs unless the manifest has `[automation] enabled = true`. Beat: on whenever a manifest exists (a stranger's vault would start getting LLM calls on upgrade).
+- **Allowlist is a table** `[automation.projects]` mapping a folder name under `projects_root` to a project note name (`"Job-Application-Tracker" = "JAT"`). Not listed = dropped, sessions and commits alike. Beat: a plain list of folder names (Eru's note names differ from folder names).
+- **The vault's own sessions are excluded** (cwd inside the vault), and so is any cwd outside `projects_root`.
+- **One pending line per session**, dated by the session's last message (local time), id = first 12 hex chars of the session id, source `auto:session@win|mac|linux`. A resumed session whose line is still pending gets its line rewritten; once approved or discarded it is left alone. Beat: one line per day per session (noisy); per-project rollups (lose the id dedup).
+- **Git lines are written straight to `## Log`**, `- [[P]] <subject> (auto:git) ^<sha12>`, only commits whose author email equals that repo's `git config user.email`, merges skipped. Beat: drafting them too (they are facts; the council ruled direct).
+- **Redact twice:** the record before the LLM sees it, the LLM output before it is written; a line that still trips the scan is not written (a counter in the state file says so). Beat: redacting only the input (the model can echo or reconstruct).
+- **Summariser** = `claude -p --model haiku --no-session-persistence` with tools disallowed, `ERU_AUTOMATION=1`, cwd = a temp dir, prompt on stdin, 60 s timeout; command overridable in `[automation] summarizer`. Spiked 2026-12-05: 4 s, returns the JSON asked for, no transcript saved. Fallback when it fails: the session's `ai-title` (else its first prompt, cut to 80 chars) as `what`, empty outcome.
+- **Triggers:** global SessionEnd hook launches `erudition digest --session <id>` detached (SessionEnd must return fast) and then the backfill; the vault's SessionStart launches the backfill detached and adds a nudge line. No scheduler.
+- **State is per machine** in `.erudition/digest-state.json` in the vault (untracked): `last_run`, and per session `{last_seen, status}`. Discarded ids are remembered there, so a backfill never resurrects them. Beat: tracked state (merge conflicts between machines, P31).
+- **Backfill window:** sessions whose transcript changed since `last_run` (first run: 2 days back), skipping any transcript modified in the last 15 minutes (likely still open; its SessionEnd will catch it).
+- **Pending review** goes through two MCP tools, `list_pending` and `resolve_pending`, plus `erudition pending` on the CLI. `resolve_pending` approves (optionally with new text), discards, in one call over many ids.
+- **Stop scan:** before `sync_at_stop` commits, added lines in changed Daily notes are scanned; a hit skips the commit and warns with file + rule (never the matched text). obsidian-git's own commits are out of reach; the write-time redaction is the real guard.
+
+## Amendments
+
+- 2026-12-05 (sign-off): the user's request ("make a ticket and really make everything clear and then I'll leave it all to you") taken as sign-off; status set to building without a review of the coverage table. Tickets 01–09 built autonomously; 10 waits for the user's 0.5.0 publish.
+
+## Post-release

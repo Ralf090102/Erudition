@@ -4,15 +4,12 @@
 - Automatic install of third-party skills from the manifest. Deferred from v1: `doctor` lists missing ones with their install command; installing other people's code unattended needs its own review.
 - Obsidian install/verification in `bootstrap`. Deferred from v1: done twice per machine lifetime, by hand.
 - Redaction module (credentials, client names, personal info; Eru P28). Deferred from v2 to v2.1: in v2 every Log line is written live as `(manual)`; its only caller is the v2.1 transcript digest, and its fixtures need real transcripts.
+- Redaction module: planned into v3 (ticket 02).
 
-## v3 candidate: Eru v2.1 automation (transcript digest)
+## From v3 (deferred 2026-12-05)
 
-From Eru v2 (design: Eru `04-Archive/Eru-v2/Council-Verdict-Structure.md`, "Council 5: Automations"). Plan with `/ticket` before Eru's Phase 10 (Mac onboarding).
-
-- **Triggers:** SessionEnd hook (primary) + catch-up backfill at SessionStart keyed on `last_run`. No OS scheduler.
-- **Sources:** each machine's Claude Code JSONL (includes T3 Code's Claude sessions, verified 2026-12-04) + `git log` across allowlisted repos (incl. the work org repo); Codex later if used.
-- **Processing:** deterministic `erudition digest` (parse, redact, group); the LLM only compresses the redacted digest.
-- **Output:** git lines written directly (`auto:git ^sha`); session lines go to `## Log (pending)`, approved/edited/discarded at the next SessionStart or `/eru-session-end`.
-- **Safety:** work-line rule (no client names, credentials, personal info) enforced by a scan before commit; redaction module + fixtures from real transcripts (above); `ERU_AUTOMATION=1` re-entrancy guard; Eru's own sessions excluded; `^id` dedup across machines.
-- **Also:** SessionStart nudge for pending/empty Logs, pre-filled `/eru-session-end`, nightly lint report, weekly stale-project report. Later: weekly/monthly synthesis. Never: auto-Journal, auto-Goals, scheduled morning Daily.
-- **Success test (4 weeks):** manual log requests −80%, ≥ 90% of active days logged, < 20% of drafts discarded, zero redaction failures; rework or kill if > 40% discarded. Needs a Mac baseline (work happens there).
+- Nightly lint + size-budget report (Council 5 rank 4): Stop-time lint already surfaces new findings; revisit after 4 weeks of v3.
+- Weekly stale-project report (rank 5): needs the digest's git data to settle first.
+- Weekly/monthly synthesis from Logs: Council 5 "later".
+- Codex sessions as a source: only once Codex is in use and its storage is verified.
+- Baseline counter (`erudition digest --stats`: log-type requests and empty-Log days from transcripts): the success test can be counted by hand once; build it if it's needed twice.
