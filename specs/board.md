@@ -12,3 +12,19 @@
 | 06 | [doctor](v1/tickets/06-doctor/prd.md) | done (local + live read-only run; CI in 07) | 05 |
 | 07 | [ci-release](v1/tickets/07-ci-release/prd.md) | done (7 CI jobs green; 0.3.0 on PyPI, clean install verified) | 01–06 |
 | 08 | [eru-cutover](v1/tickets/08-eru-cutover/prd.md) | done (doctor all ✅ live; second-clone test passes but for public skills) | 07 |
+
+## v2: generator + lint (Erudition 0.4.0, Eru v2 Phase 5)
+
+| # | Ticket | Status | Depends on |
+|---|---|---|---|
+| 01 | [interface](v2/tickets/01-interface/prd.md) | ready | – |
+| 02 | [search-archive](v2/tickets/02-search-archive/prd.md) | ready | 01 |
+| 03 | [log-line](v2/tickets/03-log-line/prd.md) | ready | 01 |
+| 04 | [lint](v2/tickets/04-lint/prd.md) | ready | 01 |
+| 05 | [render-current](v2/tickets/05-render-current/prd.md) | ready | 01, 04 |
+| 06 | [render-dashboard](v2/tickets/06-render-dashboard/prd.md) | ready | 05 |
+| 07 | [render-installed](v2/tickets/07-render-installed/prd.md) | ready | 01 |
+| 08 | [save-memory-checks](v2/tickets/08-save-memory-checks/prd.md) | ready | 01 |
+| 09 | [upgrade-fixes](v2/tickets/09-upgrade-fixes/prd.md) | ready | – |
+| 10 | [release](v2/tickets/10-release/prd.md) | ready | 01–09 |
+| 11 | [eru-cutover](v2/tickets/11-eru-cutover/prd.md) | ready | 10 |
