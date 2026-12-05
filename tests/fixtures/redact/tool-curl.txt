@@ -1,0 +1,4 @@
+$ curl -s https://api.example.com/v1/items -H "Authorization: Bearer {{BEARER}}" -H 'Content-Type: application/json'
+{"error": "forbidden", "request_id": "req_8f3a2b1c", "commit": "0c12c9d4e5f6a7b8c9d0e1f2a3b4c5d6e7f8a9b0"}
+session 6a889e0f-e621-4c91-9b82-0e4767110536 ended ^6a889e0fe621
+{"slack": "{{SLACK}}", "jwt": "{{JWT}}"}

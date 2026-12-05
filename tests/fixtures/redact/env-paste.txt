@@ -1,0 +1,11 @@
+can you check why the app won't start? here's my .env:
+
+DATABASE_URL=postgres://app_user:{{PASSWORD}}@db.internal:5432/app
+ANTHROPIC_API_KEY={{ANTHROPIC}}
+OPENAI_API_KEY={{OPENAI}}
+GITHUB_TOKEN={{GITHUB}}
+AWS_ACCESS_KEY_ID={{AWS}}
+SESSION_SECRET={{SECRET}}
+MAX_TOKENS=4096
+DEBUG=true
+API_KEY=your-key-here

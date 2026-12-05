@@ -1,0 +1,5 @@
+Draft a reply to [REDACTED:email] and cc [REDACTED:email].
+Her number is [REDACTED:phone], office [REDACTED:phone]. Meeting 2026-12-05 16:58, build 1.2.3, host 192.168.1.10.
+The [REDACTED:deny-term] rollout and [REDACTED:deny-term]'s dashboard are blocked; Acmecorporation is unrelated.
+[REDACTED:private-key]
+done

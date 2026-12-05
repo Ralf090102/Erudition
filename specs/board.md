@@ -33,8 +33,8 @@
 
 | # | Ticket | Status | Depends on |
 |---|---|---|---|
-| 01 | [automation-config](v3/tickets/01-automation-config/prd.md) | ready | – |
-| 02 | [redact](v3/tickets/02-redact/prd.md) | ready | – |
+| 01 | [automation-config](v3/tickets/01-automation-config/prd.md) | done (21 manifest tests) | – |
+| 02 | [redact](v3/tickets/02-redact/prd.md) | done (31 tests; calibrated on real transcripts) | – |
 | 03 | [transcript](v3/tickets/03-transcript/prd.md) | ready | 01 |
 | 04 | [git-source](v3/tickets/04-git-source/prd.md) | ready | 01, 02 |
 | 05 | [pending](v3/tickets/05-pending/prd.md) | ready | 01 |
