@@ -680,3 +680,33 @@ def test_search_notes_with_a_broken_interface_does_not_filter(server, vault_path
     server.write_note("04-Archive/Old/old.md", "the zanzibar plan")
 
     assert "04-Archive/Old/old.md" in server.search_notes("zanzibar")
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
+def test_edits_keep_the_notes_line_endings(server, vault_path, newline):
+    note = vault_path / "03-Resources" / "Endings.md"
+    note.parent.mkdir(parents=True)
+    note.write_bytes(newline.join([b"# Endings", b"", b"one", b"two", b""]))
+
+    server.str_replace_in_note("03-Resources/Endings.md", "one", "uno")
+    server.append_to_note("03-Resources/Endings.md", "three")
+
+    raw = note.read_bytes()
+    assert b"uno" in raw and b"three" in raw
+    lf_only = raw.replace(b"\r\n", b"")
+    if newline == b"\n":
+        assert b"\r" not in raw, raw
+    else:
+        assert b"\n" not in lf_only and b"\r" not in lf_only, raw
+
+
+def test_the_memory_index_keeps_its_line_endings(server, vault_path):
+    index = vault_path / "Memory" / "MEMORY.md"
+    index.parent.mkdir(parents=True)
+    index.write_bytes(b"- [Old](old.md): kept\n")
+
+    result = server.save_memory("user", "New fact", "a new fact", "Body.")
+
+    assert "indexed in" in result, result
+    raw = index.read_bytes()
+    assert b"New fact" in raw and b"\r" not in raw, raw

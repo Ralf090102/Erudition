@@ -7,6 +7,7 @@ the same note during the pause, and checks no acknowledged write was lost.
 
 from __future__ import annotations
 
+import os
 import threading
 import time
 
@@ -138,3 +139,45 @@ def test_vault_lock_is_reentrant_across_writers(tmp_path):
         with logline.vault_lock(tmp_path):
             assert (tmp_path / ".erudition" / logline.LOCK_NAME).exists()
     assert not (tmp_path / ".erudition" / logline.LOCK_NAME).exists()
+
+
+def test_a_held_lock_is_refreshed_so_it_never_turns_stale(tmp_path, monkeypatch):
+    """A writer that holds the lock past the stale age keeps it: a second
+    writer waits and times out instead of taking it over."""
+    monkeypatch.setattr(logline, "_STALE_LOCK_SECONDS", 0.6)
+    monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 1.5)
+    held, release = threading.Event(), threading.Event()
+
+    def holder():
+        with logline.vault_lock(tmp_path):
+            held.set()
+            release.wait(5)
+
+    thread = threading.Thread(target=holder, daemon=True)
+    thread.start()
+    assert held.wait(5)
+    try:
+        with pytest.raises(TimeoutError):
+            with logline.vault_lock(tmp_path):
+                pass
+    finally:
+        release.set()
+        thread.join(5)
+    assert not (tmp_path / ".erudition" / logline.LOCK_NAME).exists()
+
+
+def test_stale_takeover_puts_back_a_lock_that_turned_out_fresh(tmp_path):
+    lock = tmp_path / "log.lock"
+    lock.write_text("123", encoding="utf-8")
+    logline._take_over_stale(lock)
+    assert lock.read_text(encoding="utf-8") == "123"
+    assert list(tmp_path.iterdir()) == [lock]
+
+
+def test_stale_takeover_removes_a_stale_lock(tmp_path):
+    lock = tmp_path / "log.lock"
+    lock.write_text("123", encoding="utf-8")
+    old = time.time() - logline._STALE_LOCK_SECONDS - 5
+    os.utime(lock, (old, old))
+    logline._take_over_stale(lock)
+    assert list(tmp_path.iterdir()) == []
