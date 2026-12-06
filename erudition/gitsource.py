@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from erudition.git_utils import run_git
 from erudition.logline import Draft, neutralise
 from erudition.manifest import AutomationSpec
 from erudition.redact import redact
@@ -36,14 +37,7 @@ class Commit:
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess | None:
     try:
-        return subprocess.run(
-            ["git", "-C", str(repo), *args],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_TIMEOUT,
-        )
+        return run_git(repo, *args, timeout=_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
         return None
 

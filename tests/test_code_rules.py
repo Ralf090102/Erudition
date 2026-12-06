@@ -1,0 +1,248 @@
+"""Code rules over erudition/*.py, from Erudition's own bug history (v4/05).
+
+Each rule turns a bug class that shipped once into a failing test:
+R1 a subprocess without a timeout hung a hook; R2 an unchecked return code
+hid a failed git step; R3 git calls scattered over modules each grew their own
+encoding and timeout bugs; R4 `text=True` without `encoding=` decoded git's
+UTF-8 as cp1252 on Windows and let the redaction scan fail open.
+
+A failure names the rule, file:line and the fix.
+"""
+
+from __future__ import annotations
+
+import ast
+from pathlib import Path
+
+PACKAGE = Path(__file__).resolve().parent.parent / "erudition"
+
+SUBPROCESS_CALLS = {"run", "check_output", "Popen"}
+POPEN_ALLOWED = {"launch.py", "summarise.py", "installed.py"}
+DETACHED_POPEN = {"launch.py"}
+GIT_MODULE = "git_utils.py"
+
+
+def _modules(package: Path = PACKAGE) -> list[tuple[str, ast.Module]]:
+    return [(p.name, ast.parse(p.read_text(encoding="utf-8"), filename=str(p))) for p in sorted(package.glob("*.py"))]
+
+
+def _subprocess_name(call: ast.Call) -> str | None:
+    """`run`, `check_output` or `Popen` for a `subprocess.<name>(...)` call."""
+    func = call.func
+    if (
+        isinstance(func, ast.Attribute)
+        and func.attr in SUBPROCESS_CALLS
+        and isinstance(func.value, ast.Name)
+        and func.value.id == "subprocess"
+    ):
+        return func.attr
+    return None
+
+
+def _keyword(call: ast.Call, name: str) -> ast.keyword | None:
+    return next((k for k in call.keywords if k.arg == name), None)
+
+
+def _is_true(node: ast.expr | None) -> bool:
+    return isinstance(node, ast.Constant) and node.value is True
+
+
+def _functions(tree: ast.Module):
+    """Every function, plus the module body as a pseudo-function."""
+    yield tree
+    for node in ast.walk(tree):
+        if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            yield node
+
+
+def _own_nodes(scope: ast.AST):
+    """Nodes inside `scope` but not inside a nested function."""
+    stack = list(ast.iter_child_nodes(scope))
+    while stack:
+        node = stack.pop()
+        yield node
+        if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.Lambda, ast.ClassDef)):
+            stack.extend(ast.iter_child_nodes(node))
+
+
+def _bounds_popen(scope: ast.AST) -> bool:
+    """Whether the function waits on its process with a timeout."""
+    for node in _own_nodes(scope):
+        if (
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and node.func.attr in ("wait", "communicate")
+            and _keyword(node, "timeout") is not None
+        ):
+            return True
+    return False
+
+
+def r1_timeout(modules) -> list[str]:
+    problems = []
+    for name, tree in modules:
+        for scope in _functions(tree):
+            for node in _own_nodes(scope):
+                if not isinstance(node, ast.Call):
+                    continue
+                kind = _subprocess_name(node)
+                if kind in ("run", "check_output") and _keyword(node, "timeout") is None:
+                    problems.append(
+                        f"R1 {name}:{node.lineno}: subprocess.{kind} without timeout=; "
+                        "pass timeout= so a stuck child can't hang a hook"
+                    )
+                elif kind == "Popen":
+                    if name not in POPEN_ALLOWED:
+                        problems.append(
+                            f"R1 {name}:{node.lineno}: subprocess.Popen outside "
+                            f"{', '.join(sorted(POPEN_ALLOWED))}; use subprocess.run with timeout="
+                        )
+                    elif name not in DETACHED_POPEN and not _bounds_popen(scope):
+                        problems.append(
+                            f"R1 {name}:{node.lineno}: subprocess.Popen never waited on with a timeout; "
+                            "call .wait(timeout=) or .communicate(timeout=) in the same function"
+                        )
+    return problems
+
+
+def r2_returncode(modules) -> list[str]:
+    problems = []
+    for name, tree in modules:
+        for scope in _functions(tree):
+            own = list(_own_nodes(scope))
+            returned = {id(n.value) for n in own if isinstance(n, ast.Return) and n.value is not None}
+            returned_names = {
+                n.value.id for n in own if isinstance(n, ast.Return) and isinstance(n.value, ast.Name)
+            }
+            read = {
+                n.value.id
+                for n in own
+                if isinstance(n, ast.Attribute) and n.attr == "returncode" and isinstance(n.value, ast.Name)
+            }
+            assigned = {}
+            for n in own:
+                if isinstance(n, ast.Assign) and len(n.targets) == 1 and isinstance(n.targets[0], ast.Name):
+                    assigned[id(n.value)] = n.targets[0].id
+            for node in own:
+                if not isinstance(node, ast.Call) or _subprocess_name(node) != "run":
+                    continue
+                if _is_true(getattr(_keyword(node, "check"), "value", None)) or id(node) in returned:
+                    continue
+                target = assigned.get(id(node))
+                if target is not None and (target in read or target in returned_names):
+                    continue
+                problems.append(
+                    f"R2 {name}:{node.lineno}: subprocess.run result never checked; "
+                    "pass check=True, read .returncode in this function, or return the result"
+                )
+    return problems
+
+
+def r3_one_git_module(modules) -> list[str]:
+    problems = []
+    for name, tree in modules:
+        if name == GIT_MODULE:
+            continue
+        for node in ast.walk(tree):
+            if (
+                isinstance(node, ast.List)
+                and node.elts
+                and isinstance(node.elts[0], ast.Constant)
+                and node.elts[0].value == "git"
+            ):
+                problems.append(
+                    f"R3 {name}:{node.lineno}: a git argv outside {GIT_MODULE}; "
+                    "call git_utils.run_git(repo, *args, timeout=...)"
+                )
+    return problems
+
+
+def r4_encoding(modules) -> list[str]:
+    problems = []
+    for name, tree in modules:
+        for node in ast.walk(tree):
+            if not isinstance(node, ast.Call) or _subprocess_name(node) is None:
+                continue
+            text = _keyword(node, "text") or _keyword(node, "universal_newlines")
+            if text is not None and _is_true(text.value) and _keyword(node, "encoding") is None:
+                problems.append(
+                    f"R4 {name}:{node.lineno}: text=True without encoding=; "
+                    'pass encoding="utf-8", errors="replace" (the locale default is cp1252 on Windows)'
+                )
+    return problems
+
+
+def _report(problems: list[str]) -> str:
+    return "\n" + "\n".join(problems)
+
+
+def test_r1_every_subprocess_has_a_timeout():
+    problems = r1_timeout(_modules())
+    assert not problems, _report(problems)
+
+
+def test_r2_every_subprocess_run_result_is_checked():
+    problems = r2_returncode(_modules())
+    assert not problems, _report(problems)
+
+
+def test_r3_git_runs_only_through_git_utils():
+    problems = r3_one_git_module(_modules())
+    assert not problems, _report(problems)
+
+
+def test_r4_text_mode_names_its_encoding():
+    problems = r4_encoding(_modules())
+    assert not problems, _report(problems)
+
+
+# The rules themselves, against code that breaks them.
+
+BROKEN = '''
+import subprocess
+
+def status():
+    subprocess.run(["git", "status"], capture_output=True, text=True)
+
+def spawn():
+    subprocess.Popen(["claude"])
+'''
+
+FINE = '''
+import subprocess
+
+def checked():
+    result = subprocess.run(["claude"], capture_output=True, text=True, encoding="utf-8", timeout=5)
+    return result.stdout if result.returncode == 0 else ""
+
+def returned():
+    return subprocess.run(["claude"], timeout=5)
+
+def strict():
+    subprocess.run(["claude"], timeout=5, check=True)
+'''
+
+
+def _parsed(source: str, name: str = "render.py"):
+    return [(name, ast.parse(source))]
+
+
+def test_each_rule_flags_its_bug_class():
+    broken = _parsed(BROKEN)
+    assert [p.split(":")[0] for p in r1_timeout(broken)] == ["R1 render.py", "R1 render.py"]
+    assert len(r2_returncode(broken)) == 1
+    assert len(r3_one_git_module(broken)) == 1
+    assert len(r4_encoding(broken)) == 1
+
+
+def test_rules_pass_code_that_follows_them():
+    fine = _parsed(FINE)
+    assert r1_timeout(fine) == r2_returncode(fine) == r3_one_git_module(fine) == r4_encoding(fine) == []
+
+
+def test_popen_in_an_allowed_module_must_still_be_bounded():
+    unbounded = _parsed("import subprocess\ndef f():\n    p = subprocess.Popen(['x'])\n    p.wait()\n", "summarise.py")
+    bounded = _parsed("import subprocess\ndef f():\n    p = subprocess.Popen(['x'])\n    p.wait(timeout=3)\n", "summarise.py")
+    detached = _parsed("import subprocess\ndef f():\n    subprocess.Popen(['x'])\n", "launch.py")
+    assert len(r1_timeout(unbounded)) == 1
+    assert r1_timeout(bounded) == r1_timeout(detached) == []
