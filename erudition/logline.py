@@ -27,6 +27,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from erudition import dailynote
 from erudition.interface import Interface
 from erudition.workdir import ensure as ensure_workdir
 
@@ -110,20 +111,17 @@ def append_log_line(
     with vault_lock(vault):
         existed = target.is_file()
         if existed:
-            with target.open(encoding="utf-8", newline="") as f:
-                raw = f.read()
+            text, newline = dailynote.read(target)
         else:
             raw = _from_template(Path(vault), interface, day, target.stem)
-        newline = "\r\n" if "\r\n" in raw else "\n"
-        text = raw.replace("\r\n", "\n")
+            newline = "\r\n" if "\r\n" in raw else "\n"
+            text = raw.replace("\r\n", "\n")
 
         if id and re.search(rf"\^{re.escape(id)}(?=\s|$)", text, re.MULTILINE):
             return LogResult("duplicate", f"Already logged: ^{id} is in {rel}. Nothing written.", rel)
 
         updated = insert_log_line(text, line).replace("\n", newline)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("w", encoding="utf-8", newline="") as f:
-            f.write(updated)
+        dailynote.write_atomic(target, updated, newline="")
 
     message = f"Logged to {rel}{'' if existed else ' (created)'}: {line}"
     if not _resolves(Path(vault), project):
@@ -150,18 +148,15 @@ def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogRes
     pattern = re.compile(rf"^(\s*)- .*\^{re.escape(draft.id)}\s*$")
     with vault_lock(vault):
         if target.is_file():
-            with target.open(encoding="utf-8", newline="") as f:
-                raw = f.read()
-            newline = "\r\n" if "\r\n" in raw else "\n"
-            lines = raw.replace("\r\n", "\n").split("\n")
+            text, newline = dailynote.read(target)
+            lines = text.split("\n")
             for i, existing in enumerate(lines):
                 if pattern.match(existing):
                     if existing.strip() == line:
                         return LogResult("duplicate", f"Unchanged: ^{draft.id} in {rel}.", rel)
                     lines[i] = line
                     updated = "\n".join(lines)
-                    with target.open("w", encoding="utf-8", newline="") as f:
-                        f.write(updated.replace("\n", newline))
+                    dailynote.write_atomic(target, updated.replace("\n", newline), newline="")
                     return LogResult("updated", f"Updated in {rel}: {line}", rel, updated)
         # Still under the lock (re-entrant): no writer can slip in between
         # the search above and the append.

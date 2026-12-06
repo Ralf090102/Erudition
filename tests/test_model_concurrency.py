@@ -212,7 +212,11 @@ class Writers(RuleBasedStateMachine):
             start.wait(10)
             whole_file_replaced = "write_note" in kinds
             while not done.is_set():
-                text = self.server.read_note(DAILY)
+                try:
+                    text = self.server.read_note(DAILY)
+                except Exception as exc:  # noqa: BLE001 - a failed read is the step's failure
+                    torn.append(f"read_note raised {exc!r}")
+                    return
                 if not text.startswith("---\n") or "\n## Log\n" not in text or MARKER not in text:
                     torn.append(text[:200])
                 elif not whole_file_replaced:
