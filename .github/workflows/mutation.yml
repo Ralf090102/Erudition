@@ -1,0 +1,49 @@
+name: Mutation score
+
+# One-off measurement (v4/07): how many injected bugs the suite catches in the
+# write paths. Recorded in specs/v4/plan.md, never a gate. Linux only: mutmut
+# forks per mutant.
+on:
+  workflow_dispatch:
+
+jobs:
+  mutmut:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[dev]" "mutmut==3.10.0"
+      - name: Configure git for the tests' throwaway repos
+        run: |
+          git config --global user.name ci
+          git config --global user.email ci@example.com
+      - run: mutmut run --max-children 4 || true
+      - name: Score per module
+        run: |
+          mutmut results --all true > results.txt
+          mutmut export-cicd-stats
+          python - <<'PY'
+          import collections, re
+          counts = collections.defaultdict(collections.Counter)
+          for line in open("results.txt", encoding="utf-8"):
+              m = re.match(r"\s*erudition\.(\w+)\.\S+: (.+)$", line)
+              if m:
+                  counts[m.group(1)][m.group(2).strip()] += 1
+          with open("score.md", "w", encoding="utf-8") as out:
+              out.write("| module | killed | survived | timeout | other |\n|---|---|---|---|---|\n")
+              for module, c in sorted(counts.items()):
+                  other = sum(n for k, n in c.items() if k not in ("killed", "survived", "timeout"))
+                  out.write(f"| {module} | {c['killed']} | {c['survived']} | {c['timeout']} | {other} |\n")
+          print(open("score.md", encoding="utf-8").read())
+          PY
+          cat score.md >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mutmut-results
+          path: |
+            results.txt
+            score.md
+            mutants/mutmut-cicd-stats.json

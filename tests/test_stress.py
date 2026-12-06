@@ -165,6 +165,7 @@ def _kill_while_holding_the_lock(victim: subprocess.Popen) -> None:
     victim.communicate(timeout=10)
 
 
+@pytest.mark.stress
 def test_real_processes_lose_nothing(world):
     vault, remote, env, stop_flag = world
     start = time.monotonic()
