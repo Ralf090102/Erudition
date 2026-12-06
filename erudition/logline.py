@@ -302,6 +302,17 @@ def vault_lock(vault: Path):
     return file_lock(Path(vault) / ".erudition" / LOCK_NAME)
 
 
+def _refresh_while_held(path: Path, released: threading.Event) -> None:
+    """Touch a held lock every third of the stale age, so a holder that runs
+    long (many Dailies, renames retried while a reader has a file open) is
+    never taken for a crashed one. A crashed holder stops touching it."""
+    while not released.wait(_STALE_LOCK_SECONDS / 3):
+        try:
+            os.utime(path)
+        except OSError:
+            return
+
+
 @contextmanager
 def file_lock(path: Path) -> Iterator[None]:
     """An exclusive lock file: created with O_EXCL, retried until free,
@@ -336,11 +347,17 @@ def file_lock(path: Path) -> Iterator[None]:
                 raise
             time.sleep(0.01)
     held.add(key)
+    released = threading.Event()
+    heartbeat = threading.Thread(target=_refresh_while_held, args=(path, released), daemon=True)
     try:
         os.write(fd, str(os.getpid()).encode())
         os.close(fd)
+        heartbeat.start()
         yield
     finally:
+        released.set()
+        if heartbeat.is_alive():
+            heartbeat.join(timeout=1)
         held.discard(key)
         try:
             path.unlink()

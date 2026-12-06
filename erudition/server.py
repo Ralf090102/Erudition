@@ -194,7 +194,7 @@ def _write_vault_file(
     try:
         with contextlib.nullcontext() if dry_run else logline.vault_lock(VAULT_PATH):
             existed = target.exists()
-            old_content = target.read_text(encoding="utf-8") if existed else ""
+            old_content, newline = dailynote.read(target) if existed else ("", None)
             try:
                 new_content = content(old_content if existed else None) if callable(content) else content
             except _Refused as refusal:
@@ -210,7 +210,7 @@ def _write_vault_file(
                     return f"Dry run: would create {path}\n\n{preview}"
                 return f"Dry run: would overwrite {path}\n\n{_diff_preview(old_content, new_content, path)}"
 
-            dailynote.write_atomic(VAULT_PATH, target, new_content)
+            _write_keeping_newline(target, new_content, newline)
     except TimeoutError:
         return _locked_message(path)
     except PermissionError as exc:
@@ -240,7 +240,7 @@ def _append_index_entry(index_path: str, title: str, link_target: str, descripti
     """
     target = _resolve(index_path)
     with logline.vault_lock(VAULT_PATH):
-        existing = target.read_text(encoding="utf-8") if target.exists() else ""
+        existing, newline = dailynote.read(target) if target.exists() else ("", None)
 
         if f"({link_target})" in existing:
             return
@@ -254,10 +254,20 @@ def _append_index_entry(index_path: str, title: str, link_target: str, descripti
             existing += "\n"
         updated = existing + line + "\n"
 
-        dailynote.write_atomic(VAULT_PATH, target, updated)
+        _write_keeping_newline(target, updated, newline)
 
     if _config.auto_commit:
         commit_write(VAULT_PATH, index_path, "update index")
+
+
+def _write_keeping_newline(target: Path, text: str, newline: str | None) -> None:
+    """Write `text` (`\\n` newlines) with the newline the note already used,
+    or the platform's for a new note, so an edit never rewrites every line."""
+    text = text.replace("\r\n", "\n")
+    if newline is None:
+        dailynote.write_atomic(VAULT_PATH, target, text)
+    else:
+        dailynote.write_atomic(VAULT_PATH, target, text.replace("\n", newline), newline="")
 
 
 

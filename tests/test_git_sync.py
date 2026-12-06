@@ -382,3 +382,29 @@ def test_stop_retries_past_a_briefly_held_ref_lock(machines, capsys):
     assert exit_code == 0
     assert "failed" not in err, err
     assert _log(remote, "main")[0].startswith("erudition: stop ")
+
+
+def test_stop_does_not_rerun_a_commit_a_hook_rejected(machines, capsys):
+    """Only a commit another git process got in ahead of is retried; a
+    pre-commit hook's rejection is reported after one run."""
+    a, _, _ = machines
+    hook = a / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\necho run >> .git/hook-runs\necho 'rejected by hook' >&2\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    _write(a, "Notes/mine.md", "made on a\n")
+
+    exit_code, payload, err = _run(capsys, "stop")
+
+    assert (exit_code, payload) == (0, {})
+    assert "git commit failed: rejected by hook" in err
+    assert (a / ".git" / "hook-runs").read_text(encoding="utf-8").count("run") == 1
+
+
+def test_session_start_counts_the_commits_it_pulled(machines, capsys):
+    a, b, _ = machines
+    _push_change_from(b, "Notes/one.md", "1\n", "one")
+    _push_change_from(b, "Notes/two.md", "2\n", "two")
+
+    _, payload, _ = _run(capsys, "session-start")
+
+    assert "Pulled 2 commits" in _context(payload)

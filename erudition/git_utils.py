@@ -162,6 +162,18 @@ def _nothing_staged(vault_path: Path) -> bool:
     return run_git(vault_path, "diff", "--cached", "--quiet").returncode == 0
 
 
+_RACED_COMMIT = ("nothing to commit", "nothing added to commit", "no changes added to commit", *_LOCK_HELD)
+
+
+def _another_git_got_in_first(commit) -> bool:
+    """Whether a failed commit lost a race with another git process (it
+    committed the index, or still holds a lock), so a retry can succeed.
+    Any other failure (a hook's rejection, signing, identity) would fail
+    the same way again."""
+    output = commit.stdout + commit.stderr
+    return any(marker in output for marker in _RACED_COMMIT)
+
+
 def _ahead_of_upstream(vault_path: Path) -> bool:
     """Whether HEAD has commits its upstream lacks: another git process
     (obsidian-git) committed the turn's changes, or an earlier push failed.
@@ -191,6 +203,8 @@ def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list
                 commit = _git_retrying_lock(vault_path, "commit", "--quiet", "-m", f"erudition: stop {stamp}")
                 if commit.returncode == 0 or _nothing_staged(vault_path):
                     break
+                if not _another_git_got_in_first(commit):
+                    return [f"⚠️ git commit failed: {_reason(commit)}"]
             else:
                 return [f"⚠️ git commit failed: {_reason(commit)}"]
 
