@@ -258,7 +258,10 @@ def _dashboard_at_stop(config) -> None:
 def _session_lines(config) -> list[str]:
     """Lines to append after the session-start note, from the vault's
     manifest: the git sync result, then ⚠️ warnings (version pin, unknown
-    host). Never raises: a broken manifest becomes a warning itself.
+    host). The pull runs first, so the note injected after it is the pulled
+    one. Only a manifest that lists hosts can be missing this one: a vault
+    with no [hosts.*] doesn't nag every session. Never raises: a broken
+    manifest becomes a warning itself.
     """
     import erudition
     from erudition.git_utils import is_git_repo, sync_at_session_start
@@ -271,15 +274,12 @@ def _session_lines(config) -> list[str]:
 
     lines = []
     if manifest.git_sync_enabled and is_git_repo(config.vault_path):
-        # First, so the note injected below is the freshly pulled one.
         lines.extend(sync_at_session_start(config.vault_path))
 
     pinned = manifest.erudition_version
     if pinned and pinned != erudition.__version__:
         lines.append(f"⚠️ Erudition {erudition.__version__} is installed but this vault pins {pinned}: {_upgrade_hint(pinned)}")
     key, section = manifest.current_host()
-    # Only a manifest that lists hosts can be missing one; a vault with no
-    # [hosts.*] at all (or no manifest) shouldn't nag on every session.
     if manifest.hosts and section is None:
         lines.append(
             f"⚠️ Host {key} is not in {config.manifest_path}: run erudition bootstrap"
@@ -354,7 +354,7 @@ def _automation_at_start(config, lines: list[str], today=None) -> None:
         lines.append(f"⚠️ digest backfill not started: {exc}")
     try:
         _nudges(config, interface, lines, today or dt.date.today())
-    except Exception as exc:  # a nudge must never cost the session its context  # noqa: BLE001
+    except Exception as exc:  # noqa: BLE001 - a nudge must never cost the session its context
         lines.append(f"⚠️ digest nudges skipped: {exc}")
 
 
@@ -449,6 +449,11 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
 
     argv is the subcommand tail, e.g. ["hook", "session-start"].
 
+    The guards run even in automation runs. Every other hook does nothing
+    in the digest's own `claude -p` child (ERU_AUTOMATION=1): no render,
+    sync, pull or commit, whatever settings level installed the hook. The
+    session-start lines come before the note, since they may pull.
+
     stdin_text is the hook JSON Claude Code sends (session_id,
     transcript_path, cwd, …); None means read it from stdin.
 
@@ -462,19 +467,16 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     """
     subcommand = argv[1] if len(argv) > 1 else None
     if subcommand in _PRE_TOOL_USE_HOOKS:
-        # Guards stay on even in automation runs.
         return _run_pre_tool_use(subcommand, stdin_text)
     payload: dict = {}
     if os.environ.get("ERU_AUTOMATION") == "1":
-        # The digest's own `claude -p` child: no render, sync, pull or
-        # commit, whatever settings level installed the hook.
         print(json.dumps(payload))
         return 0
 
     try:
         if subcommand == "session-start":
             config = _hook_config()
-            lines = _session_lines(config)  # may pull, so before the note is read
+            lines = _session_lines(config)
             note = _render_session_note(config, lines)
             _automation_at_start(config, lines)
             payload = session_start_payload(config.vault_path, note, lines)

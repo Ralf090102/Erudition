@@ -261,6 +261,29 @@ def test_stop_warns_when_the_index_lock_never_clears(machines, capsys):
     assert "index.lock" in err
 
 
+def test_stop_pushes_commits_another_git_process_made_with_nothing_left_to_stage(machines, capsys):
+    """obsidian-git (or a Stop whose push failed offline) committed the
+    turn's changes without pushing them; Stop finds a clean tree and still
+    pushes."""
+    a, _, remote = machines
+    _write(a, "Daily/2026-12-04.md", "- committed by obsidian-git\n")
+    _commit_all(a, "vault backup")
+
+    exit_code, payload, err = _run(capsys, "stop")
+
+    assert (exit_code, payload, err) == (0, {}, "")
+    assert git(a, "rev-parse", "HEAD").stdout == git(remote, "rev-parse", "main").stdout
+
+
+def test_stop_with_a_clean_tree_and_no_upstream_stays_quiet(machines, capsys):
+    a, _, _ = machines
+    git(a, "remote", "remove", "origin")
+
+    exit_code, payload, err = _run(capsys, "stop")
+
+    assert (exit_code, payload, err) == (0, {}, "")
+
+
 def test_stop_commits_and_warns_without_a_remote(machines, capsys):
     a, _, _ = machines
     git(a, "remote", "remove", "origin")
@@ -320,3 +343,68 @@ def test_the_real_command_can_print_a_warning_to_a_pipe(machines):
 
     assert result.returncode == 0
     assert "⚠️ Conflict markers in Notes/broken.md" in result.stderr
+
+
+def test_stop_counts_changes_another_git_process_committed_first(machines, capsys, monkeypatch):
+    """obsidian-git commits what Stop just staged, between Stop's staged-check
+    and its own commit: the changes are committed, so Stop says nothing."""
+    from erudition import git_utils
+
+    a, _, remote = machines
+    _write(a, "Notes/mine.md", "made on a\n")
+    real = git_utils.run_git
+
+    def racing(repo, *args, **kwargs):
+        if args[:1] == ("commit",):
+            git(a, "commit", "-q", "-m", "obsidian-git")
+        return real(repo, *args, **kwargs)
+
+    monkeypatch.setattr(git_utils, "run_git", racing)
+    exit_code, _, err = _run(capsys, "stop")
+
+    assert exit_code == 0
+    assert "failed" not in err, err
+    assert _log(remote, "main")[0] == "obsidian-git"
+
+
+def test_stop_retries_past_a_briefly_held_ref_lock(machines, capsys):
+    a, _, remote = machines
+    _write(a, "Notes/mine.md", "made on a\n")
+    lock = a / ".git" / "refs" / "heads" / "main.lock"
+    lock.write_text("", encoding="utf-8")  # another git process updating main
+    timer = threading.Timer(0.8, lock.unlink)
+    timer.start()
+    try:
+        exit_code, _, err = _run(capsys, "stop")
+    finally:
+        timer.join()
+
+    assert exit_code == 0
+    assert "failed" not in err, err
+    assert _log(remote, "main")[0].startswith("erudition: stop ")
+
+
+def test_stop_does_not_rerun_a_commit_a_hook_rejected(machines, capsys):
+    """Only a commit another git process got in ahead of is retried; a
+    pre-commit hook's rejection is reported after one run."""
+    a, _, _ = machines
+    hook = a / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\necho run >> .git/hook-runs\necho 'rejected by hook' >&2\nexit 1\n", encoding="utf-8")
+    hook.chmod(0o755)
+    _write(a, "Notes/mine.md", "made on a\n")
+
+    exit_code, payload, err = _run(capsys, "stop")
+
+    assert (exit_code, payload) == (0, {})
+    assert "git commit failed: rejected by hook" in err
+    assert (a / ".git" / "hook-runs").read_text(encoding="utf-8").count("run") == 1
+
+
+def test_session_start_counts_the_commits_it_pulled(machines, capsys):
+    a, b, _ = machines
+    _push_change_from(b, "Notes/one.md", "1\n", "one")
+    _push_change_from(b, "Notes/two.md", "2\n", "two")
+
+    _, payload, _ = _run(capsys, "session-start")
+
+    assert "Pulled 2 commits" in _context(payload)

@@ -15,7 +15,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
-from erudition.logline import _lock
+from erudition.logline import file_lock
 from erudition.workdir import ensure as ensure_workdir
 
 STATE_NAME = "digest-state.json"
@@ -58,7 +58,7 @@ def save(vault: Path, data: dict, now: dt.datetime | None = None) -> None:
 @contextmanager
 def editing(vault: Path) -> Iterator[dict]:
     """Load, let the caller change, save: all under the state lock."""
-    with _lock(Path(vault) / ".erudition" / "state.lock"):
+    with file_lock(Path(vault) / ".erudition" / "state.lock"):
         data = load(vault)
         yield data
         save(vault, data)

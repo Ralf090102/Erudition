@@ -64,7 +64,8 @@ class Run:
         if self.home_overridden:
             env["HOME"] = env["USERPROFILE"] = str(self.home)
         return subprocess.run(
-            [executable, *args], capture_output=True, text=True, env=env, timeout=60
+            [executable, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=env, timeout=60,
         )
 
     def write(self, path: Path, text: str) -> None:
@@ -81,9 +82,6 @@ def _read(path: Path) -> str | None:
         return None
 
 
-# ---------------------------------------------------------------------------
-# Steps
-# ---------------------------------------------------------------------------
 
 
 def step_prerequisites(run: Run, manifest: Manifest) -> None:
@@ -102,7 +100,9 @@ def step_host(run: Run, vault: Path, manifest: Manifest) -> Manifest:
     settings fragment needs. A new machine is asked for each key the other
     hosts define (blank skips one the fragment doesn't use); a known machine
     is asked only for the fragment keys it lacks, written into its section.
-    Built-in placeholders are never asked for. Returns the (re)loaded manifest.
+    Built-in placeholders (BUILTIN_PLACEHOLDERS: bootstrap fills them, though a
+    host section may still set vault_rule) are never asked for. Returns the
+    (re)loaded manifest.
     """
     key, section = manifest.current_host()
     needed = fragment_keys(vault, manifest) - set(BUILTIN_PLACEHOLDERS)
@@ -172,6 +172,11 @@ def _ask_field(run: Run, manifest: Manifest, key: str, field: str, required: boo
     return None
 
 
+def _leads_next_header(row: str) -> bool:
+    """A blank or comment line just above a TOML header belongs to that header."""
+    return not row.strip() or row.lstrip().startswith("#")
+
+
 def _insert_into_section(text: str, key: str, lines: list[str]) -> str | None:
     """`lines` added at the end of the [hosts.<key>] table, or None when its
     header can't be found (e.g. it is written as a dotted key)."""
@@ -182,8 +187,7 @@ def _insert_into_section(text: str, key: str, lines: list[str]) -> str | None:
     if start is None:
         return None
     end = next((i for i in range(start + 1, len(rows)) if rows[i].lstrip().startswith("[")), len(rows))
-    # Blank lines and comments just above the next header belong to it.
-    while end > start + 1 and (not rows[end - 1].strip() or rows[end - 1].lstrip().startswith("#")):
+    while end > start + 1 and _leads_next_header(rows[end - 1]):
         end -= 1
     return "\n".join(rows[:end] + lines + rows[end:])
 
@@ -394,7 +398,6 @@ def filled_fragment(home: Path, vault: Path, rel: str, host: dict[str, str]) -> 
     return _fill(fragment, values)
 
 
-# Placeholders bootstrap fills itself; a host section may still set vault_rule.
 BUILTIN_PLACEHOLDERS = ("vault_path", "home", "vault_rule")
 
 
@@ -502,9 +505,13 @@ def _make_link(link: Path, target: Path) -> None:
     a symlink elsewhere.
     """
     if os.name == "nt":
-        result = subprocess.run(
-            ["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, text=True
-        )
+        try:
+            result = subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise OSError(f"mklink /J timed out after {exc.timeout:.0f}s") from exc
         if result.returncode != 0:
             raise OSError(_first_line(result))
     else:
@@ -516,7 +523,7 @@ def _remove_link(link: Path) -> None:
     try:
         os.unlink(link)
     except (IsADirectoryError, PermissionError):
-        os.rmdir(link)  # a Windows junction
+        os.rmdir(link)  # platform: os.unlink can't remove a Windows junction; os.rmdir removes the link only
 
 
 def _mcp_entry(home: Path, name: str) -> dict | None:
@@ -539,15 +546,13 @@ def _toml_string(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
 
 
 def _find_vault(args, run: Run) -> Path | None:
+    """--vault, else the current folder when it passes the same test as the
+    vault check (a manifest, or an Obsidian vault), else ask."""
     if args.vault:
         return Path(args.vault).resolve()
-    # The same test as the vault check: a manifest, or an Obsidian vault.
     if not_a_vault(Path.cwd(), configured_manifest_path(run.home)) is None:
         return Path.cwd().resolve()
     if run.yes:

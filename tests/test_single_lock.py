@@ -1,0 +1,183 @@
+"""v4/02: every Erudition writer to a vault note takes the one per-vault lock.
+
+Each interleaving test pauses `append_log_line` between its read and its write
+of the Daily note (the monkeypatched `insert_log_line`), runs an MCP writer on
+the same note during the pause, and checks no acknowledged write was lost.
+"""
+
+from __future__ import annotations
+
+import os
+import threading
+import time
+
+import pytest
+
+from erudition import logline
+
+INTERFACE = """\
+[folders]
+daily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"
+daily_template = "Templates/Daily.md"
+
+[log]
+sources = ["manual"]
+"""
+DAY = "2026-12-05"
+DAILY = "Daily/2026-12/2026-12-05.md"
+BODY = "---\ntype: daily\n---\n\n# 2026-12-05\n\n## Log\n- [[Alpha]] first (manual)\n\n## Notes\nmarker\n"
+LOCKED = f"Nothing written: {DAILY} is locked by another Erudition writer (.erudition/log.lock). Try again."
+
+
+def _write(vault, rel, text):
+    path = vault / rel
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(text, encoding="utf-8")
+
+
+@pytest.fixture
+def daily_server(server, vault_path):
+    _write(vault_path, "System/machines.toml", '[notes]\ninterface = "System/note-interface.toml"\n')
+    _write(vault_path, "System/note-interface.toml", INTERFACE)
+    _write(vault_path, "01-Projects/Alpha/Alpha.md", "---\ntype: project\n---\n")
+    _write(vault_path, DAILY, BODY)
+    return server
+
+
+def _daily(vault_path) -> str:
+    return (vault_path / DAILY).read_text(encoding="utf-8")
+
+
+def _during_paused_log(server, monkeypatch, writer):
+    """Start append_log_line("paused line"), run `writer` while it sits
+    between its read and its write, return (log result, writer result)."""
+    real_insert = logline.insert_log_line
+    reading_done = threading.Event()
+
+    def slow_insert(text, line):
+        reading_done.set()
+        time.sleep(0.4)
+        return real_insert(text, line)
+
+    monkeypatch.setattr(logline, "insert_log_line", slow_insert)
+    results = {}
+    log = threading.Thread(target=lambda: results.setdefault("log", server.append_log_line("Alpha", "paused line", date=DAY)))
+    log.start()
+    assert reading_done.wait(5)
+    results["writer"] = writer()
+    log.join(10)
+    return results["log"], results["writer"]
+
+
+def test_append_to_note_and_log_line_both_survive(daily_server, vault_path, monkeypatch):
+    log, wrote = _during_paused_log(daily_server, monkeypatch, lambda: daily_server.append_to_note(DAILY, "appended text\n"))
+
+    assert log.startswith("Logged") and wrote.startswith("Written")
+    text = _daily(vault_path)
+    assert "paused line" in text and "appended text" in text
+
+
+def test_str_replace_and_log_line_both_survive(daily_server, vault_path, monkeypatch):
+    log, wrote = _during_paused_log(
+        daily_server, monkeypatch, lambda: daily_server.str_replace_in_note(DAILY, "marker", "replaced marker")
+    )
+
+    assert log.startswith("Logged") and wrote.startswith("Written")
+    text = _daily(vault_path)
+    assert "paused line" in text and "replaced marker" in text
+
+
+def test_write_note_result_is_a_serial_order(daily_server, vault_path, monkeypatch):
+    new = "---\ntype: daily\n---\n\n# 2026-12-05\n\n## Log\n- [[Alpha]] rewritten (manual)\n"
+    log, wrote = _during_paused_log(daily_server, monkeypatch, lambda: daily_server.write_note(DAILY, new, overwrite=True))
+
+    assert log.startswith("Logged") and wrote.startswith("Written")
+    after_log = logline.insert_log_line(new, logline.format_line("Alpha", "paused line"))
+    assert _daily(vault_path) in (new, after_log)
+
+
+@pytest.fixture
+def held_lock(vault_path, monkeypatch):
+    lock = vault_path / ".erudition" / logline.LOCK_NAME
+    lock.parent.mkdir(exist_ok=True)
+    lock.write_text("999")
+    monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 0.05)
+    return lock
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        lambda s: s.write_note(DAILY, "new\n", overwrite=True),
+        lambda s: s.append_to_note(DAILY, "more\n"),
+        lambda s: s.str_replace_in_note(DAILY, "marker", "other"),
+    ],
+    ids=["write_note", "append_to_note", "str_replace_in_note"],
+)
+def test_a_held_lock_writes_nothing_and_says_so(daily_server, vault_path, held_lock, call):
+    assert call(daily_server) == LOCKED
+    assert _daily(vault_path) == BODY
+
+
+def test_dry_run_takes_no_lock(daily_server, held_lock):
+    assert daily_server.append_to_note(DAILY, "more\n", dry_run=True).startswith("Dry run")
+
+
+def test_memory_index_append_waits_for_the_lock(server, vault_path, monkeypatch):
+    lock = vault_path / ".erudition" / logline.LOCK_NAME
+    lock.parent.mkdir(exist_ok=True)
+    lock.write_text("999")
+    monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 0.05)
+
+    with pytest.raises(TimeoutError):
+        server._append_index_entry("Memory/MEMORY.md", "Title", "user_x.md", "hook")
+    assert not (vault_path / "Memory/MEMORY.md").exists()
+
+
+def test_vault_lock_is_reentrant_across_writers(tmp_path):
+    with logline.vault_lock(tmp_path):
+        with logline.vault_lock(tmp_path):
+            assert (tmp_path / ".erudition" / logline.LOCK_NAME).exists()
+    assert not (tmp_path / ".erudition" / logline.LOCK_NAME).exists()
+
+
+def test_a_held_lock_is_refreshed_so_it_never_turns_stale(tmp_path, monkeypatch):
+    """A writer that holds the lock past the stale age keeps it: a second
+    writer waits and times out instead of taking it over."""
+    monkeypatch.setattr(logline, "_STALE_LOCK_SECONDS", 0.6)
+    monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 1.5)
+    held, release = threading.Event(), threading.Event()
+
+    def holder():
+        with logline.vault_lock(tmp_path):
+            held.set()
+            release.wait(5)
+
+    thread = threading.Thread(target=holder, daemon=True)
+    thread.start()
+    assert held.wait(5)
+    try:
+        with pytest.raises(TimeoutError):
+            with logline.vault_lock(tmp_path):
+                pass
+    finally:
+        release.set()
+        thread.join(5)
+    assert not (tmp_path / ".erudition" / logline.LOCK_NAME).exists()
+
+
+def test_stale_takeover_puts_back_a_lock_that_turned_out_fresh(tmp_path):
+    lock = tmp_path / "log.lock"
+    lock.write_text("123", encoding="utf-8")
+    logline._take_over_stale(lock)
+    assert lock.read_text(encoding="utf-8") == "123"
+    assert list(tmp_path.iterdir()) == [lock]
+
+
+def test_stale_takeover_removes_a_stale_lock(tmp_path):
+    lock = tmp_path / "log.lock"
+    lock.write_text("123", encoding="utf-8")
+    old = time.time() - logline._STALE_LOCK_SECONDS - 5
+    os.utime(lock, (old, old))
+    logline._take_over_stale(lock)
+    assert list(tmp_path.iterdir()) == []

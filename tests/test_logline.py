@@ -329,3 +329,24 @@ def test_upsert_replaces_by_id_and_keeps_crlf(vault, interface):
     assert "2 commits → latest: b".encode() in data and b"\r\n" in data and b"\n" not in data.replace(b"\r\n", b"")
     same = upsert_log_line(vault, interface, Draft("Alpha", "2 commits", "latest: b", "auto:git", "git-20261205-alpha", DAY))
     assert same.status == "duplicate"
+
+
+@pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
+def test_append_keeps_the_dailys_line_endings(vault, interface, newline):
+    path = vault / DAILY
+    path.parent.mkdir(parents=True)
+    path.write_bytes(newline.join([b"# x", b"", b"## Log", b"- [[Alpha]] old (manual)", b"", b"## Notes", b""]))
+    assert _log(vault, interface).status == "written"
+    raw = path.read_bytes()
+    assert b"did a thing" in raw
+    if newline == b"\n":
+        assert b"\r" not in raw, raw
+    else:
+        assert b"\n" not in raw.replace(b"\r\n", b""), raw
+
+
+def test_a_project_note_only_under_obsidian_or_erudition_does_not_resolve(vault, interface):
+    _write(vault, ".obsidian/Hidden.md", "x")
+    _write(vault, ".erudition/Cache.md", "x")
+    assert "⚠️ [[Hidden]] links to no note" in _log(vault, interface, project="Hidden").message
+    assert "⚠️ [[Cache]] links to no note" in _log(vault, interface, project="Cache").message

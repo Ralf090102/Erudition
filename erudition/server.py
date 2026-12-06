@@ -6,17 +6,25 @@ Claude Desktop, or any other MCP client).
 Generalizes eru-mcp's hardcoded-to-one-vault pattern: the vault path, the
 memory-type taxonomy, and write durability are config-driven instead of
 baked into this file. See erudition/config.py for resolution order.
+
+search_notes times itself even though it is FTS5-backed: a query slower
+than _SLOW_SEARCH_THRESHOLD_SECONDS (the linear-scan fallback, a huge
+vault) gets a one-line nudge instead of staying silently slow. Write
+previews cap their diff at _MAX_DIFF_LINES so overwriting a large note
+can't flood the tool response.
 """
 
+import contextlib
 import datetime
 import difflib
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from erudition import logline, memory_sync, pending, search_index
+from erudition import dailynote, logline, memory_sync, pending, search_index
 from erudition.config import EruditionConfigError, load_config
 from erudition.git_utils import commit_write
 from erudition.interface import Interface, InterfaceError, load_interface
@@ -33,21 +41,11 @@ VAULT_PATH = _config.vault_path
 
 mcp = FastMCP("erudition")
 
-# search_notes is FTS5-backed, but self-times anyway: if a query is still
-# slow despite the index (e.g. the FTS5-unavailable linear-scan fallback, or
-# an unexpectedly huge vault), search_notes appends a one-line nudge instead
-# of staying silently slow. Not a config option on purpose — an internal
-# tripwire, not a feature.
 _SLOW_SEARCH_THRESHOLD_SECONDS = 0.3
 
-# Cap on unified-diff output in write previews/confirmations, so overwriting a
-# large note doesn't flood the tool response. Phase 5's dry-run/diff feature.
 _MAX_DIFF_LINES = 50
 
-# Matches a GFM task-list line checked off with `[x]`/`[X]`, e.g.
-# "- [x] Do the thing" or "  - [X] ~~stale~~ resolved". Vault-wide convention
-# (Dashboard.md's Dataview queries) is Dataview's own `taskCompletionUseEmojiShorthand`
-# format, `✅ yyyy-MM-dd` — see _stamp_completed_tasks.
+# platform: Dataview's taskCompletionUseEmojiShorthand stamps a checked GFM task `✅ yyyy-MM-dd`.
 _TASK_CHECKED_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s*\[[xX]\]")
 _COMPLETION_STAMP_RE = re.compile(r"✅\s*\d{4}-\d{2}-\d{2}")
 
@@ -143,35 +141,82 @@ def _stamp_completed_tasks(old_content: str, new_content: str) -> str:
     return "\n".join(stamp(line) for line in new_content.split("\n"))
 
 
+class _Refused(Exception):
+    """A write refused after reading the note: the message is the tool's result."""
+
+
+def _locked_message(path: str) -> str:
+    return (
+        f"Nothing written: {path} is locked by another Erudition writer "
+        f"(.erudition/{logline.LOCK_NAME}). Try again."
+    )
+
+
+def _index_written(rel: str) -> str | None:
+    """Update the search index for a note Erudition just wrote, after the
+    writer lock is released. The mtime is taken before the text is read: a
+    write landing in between leaves the index with newer text under an older
+    mtime, which the next search's mtime scan re-reads, never older text
+    under the newest mtime, which it would trust."""
+    target = VAULT_PATH / rel
+    try:
+        mtime = target.stat().st_mtime
+        text = dailynote.read_text(target)
+    except OSError:
+        return None
+    return search_index.update_file(VAULT_PATH, rel, text, mtime)
+
+
 def _write_vault_file(
-    path: str, content: str, overwrite: bool, action: str, dry_run: bool = False
+    path: str,
+    content: str | Callable[[str | None], str],
+    overwrite: bool,
+    action: str,
+    dry_run: bool = False,
 ) -> str:
     """Shared write path for anything that writes a whole file to the vault:
     resolves the path, enforces the overwrite guard, previews or writes, and
     applies the optional commit-after-write toggle. Returns the tool's result
     message. In dry_run mode, nothing is written — the return value describes
     what would happen instead.
+
+    `content` is the new text, or a function from the current text (None when
+    the note doesn't exist) to the new text, which may raise _Refused. The
+    read, that function and the write all run under the vault's writer lock,
+    so no other Erudition writer's update lands in between; the search-index
+    update and the git commit run after the lock is released. A dry run takes
+    no lock.
     """
     target = _resolve(path)
     if not path.endswith(".md"):
         return "Error: path must end with .md"
 
-    existed = target.exists()
-    old_content = target.read_text(encoding="utf-8") if existed else ""
-    content = _stamp_completed_tasks(old_content, content)
+    try:
+        with contextlib.nullcontext() if dry_run else logline.vault_lock(VAULT_PATH):
+            existed = target.exists()
+            old_content, newline = dailynote.read(target) if existed else ("", None)
+            try:
+                new_content = content(old_content if existed else None) if callable(content) else content
+            except _Refused as refusal:
+                return str(refusal)
+            new_content = _stamp_completed_tasks(old_content, new_content)
 
-    if existed and not overwrite:
-        return f"Note already exists: {path}. Pass overwrite=True to replace it."
+            if existed and not overwrite:
+                return f"Note already exists: {path}. Pass overwrite=True to replace it."
 
-    if dry_run:
-        if not existed:
-            preview = content if len(content) <= 2000 else content[:2000] + "\n... (truncated)"
-            return f"Dry run: would create {path}\n\n{preview}"
-        return f"Dry run: would overwrite {path}\n\n{_diff_preview(old_content, content, path)}"
+            if dry_run:
+                if not existed:
+                    preview = new_content if len(new_content) <= 2000 else new_content[:2000] + "\n... (truncated)"
+                    return f"Dry run: would create {path}\n\n{preview}"
+                return f"Dry run: would overwrite {path}\n\n{_diff_preview(old_content, new_content, path)}"
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
-    index_warning = search_index.update_file(VAULT_PATH, path, content, target.stat().st_mtime)
+            _write_keeping_newline(target, new_content, newline)
+    except TimeoutError:
+        return _locked_message(path)
+    except PermissionError as exc:
+        return f"Nothing written: {path}: {exc}"
+
+    index_warning = _index_written(path)
 
     result = f"Written: {path}"
     if index_warning:
@@ -181,7 +226,7 @@ def _write_vault_file(
         if warning:
             result += f" ({warning})"
     if existed:
-        diff = _diff_preview(old_content, content, path)
+        diff = _diff_preview(old_content, new_content, path)
         if diff != "(no changes)":
             result += f"\n\n{diff}"
     return result
@@ -190,33 +235,41 @@ def _write_vault_file(
 def _append_index_entry(index_path: str, title: str, link_target: str, description: str) -> None:
     """Add a one-line pointer to a MEMORY.md-style index, unless one for this
     file already exists. Never refuses on an existing index — it's an append
-    target, not a create-once note.
+    target, not a create-once note. Raises TimeoutError when another writer
+    holds the vault's writer lock past its timeout.
     """
     target = _resolve(index_path)
-    existing = target.read_text(encoding="utf-8") if target.exists() else ""
+    with logline.vault_lock(VAULT_PATH):
+        existing, newline = dailynote.read(target) if target.exists() else ("", None)
 
-    if f"({link_target})" in existing:
-        return  # already indexed
+        if f"({link_target})" in existing:
+            return
 
-    hook = description.strip().splitlines()[0] if description.strip() else ""
-    line = f"- [{title}]({link_target})"
-    if hook:
-        line += f": {hook}"
+        hook = description.strip().splitlines()[0] if description.strip() else ""
+        line = f"- [{title}]({link_target})"
+        if hook:
+            line += f": {hook}"
 
-    if existing and not existing.endswith("\n"):
-        existing += "\n"
-    updated = existing + line + "\n"
+        if existing and not existing.endswith("\n"):
+            existing += "\n"
+        updated = existing + line + "\n"
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(updated, encoding="utf-8")
+        _write_keeping_newline(target, updated, newline)
 
     if _config.auto_commit:
         commit_write(VAULT_PATH, index_path, "update index")
 
 
-# ---------------------------------------------------------------------------
-# Tools
-# ---------------------------------------------------------------------------
+def _write_keeping_newline(target: Path, text: str, newline: str | None) -> None:
+    """Write `text` (`\\n` newlines) with the newline the note already used,
+    or the platform's for a new note, so an edit never rewrites every line."""
+    text = text.replace("\r\n", "\n")
+    if newline is None:
+        dailynote.write_atomic(VAULT_PATH, target, text)
+    else:
+        dailynote.write_atomic(VAULT_PATH, target, text.replace("\n", newline), newline="")
+
+
 
 
 @mcp.tool()
@@ -232,7 +285,7 @@ def read_note(path: str) -> str:
         return f"Note not found: {path}"
     if not target.suffix == ".md":
         return f"Not a markdown file: {path}"
-    return target.read_text(encoding="utf-8")
+    return dailynote.read_text(target)
 
 
 @mcp.tool()
@@ -248,7 +301,6 @@ def list_notes(folder: str = "") -> str:
         return f"Folder not found: {folder}"
 
     notes = sorted(base.rglob("*.md"))
-    # Exclude .obsidian internals and Erudition's own derived search cache
     notes = [n for n in notes if ".obsidian" not in n.parts and ".erudition" not in n.parts]
 
     if not notes:
@@ -308,6 +360,12 @@ def _line_matches_any(note_path: Path, terms: list[str]) -> list[str]:
         for i, line in enumerate(content.splitlines())
         if any(term in line.lower() for term in terms)
     ]
+
+
+def _index_only_match(rel_path: str) -> str:
+    """A result the index confirmed but no line shows (a phrase or NOT query
+    the line highlighter can't pinpoint): listed, never silently dropped."""
+    return f"{rel_path}\n  (matched by the search index; no single line to highlight)"
 
 
 def _search_notes_linear_scan(
@@ -376,10 +434,7 @@ def search_notes(query: str, folder: str = "", include_archive: bool = False) ->
             if matches:
                 results.append(f"{rel_path}\n" + "\n".join(matches))
             else:
-                # The index confirmed this file matches (e.g. a phrase or NOT
-                # query the line-highlight heuristic can't pinpoint) — show it
-                # rather than silently dropping a real match.
-                results.append(f"{rel_path}\n  (matched by the search index; no single line to highlight)")
+                results.append(_index_only_match(rel_path))
     except SearchIndexUnavailable:
         results, note_count = _search_notes_linear_scan(base, query_lower, skip_archive)
 
@@ -446,16 +501,16 @@ def append_to_note(path: str, content: str, dry_run: bool = False) -> str:
     if not path.endswith(".md"):
         return "Error: path must end with .md"
 
-    target = _resolve(path)
-    existing = target.read_text(encoding="utf-8") if target.exists() else ""
+    def appended(existing: str | None) -> str:
+        existing = existing or ""
+        if existing:
+            if not existing.endswith("\n"):
+                existing += "\n"
+            if not existing.endswith("\n\n"):
+                existing += "\n"
+        return existing + content
 
-    if existing:
-        if not existing.endswith("\n"):
-            existing += "\n"
-        if not existing.endswith("\n\n"):
-            existing += "\n"
-
-    return _write_vault_file(path, existing + content, overwrite=True, action="append", dry_run=dry_run)
+    return _write_vault_file(path, appended, overwrite=True, action="append", dry_run=dry_run)
 
 
 @mcp.tool()
@@ -480,24 +535,20 @@ def str_replace_in_note(
         new_string: The text to replace it with.
         dry_run: If True, write nothing and return a preview (diff) instead.
     """
-    target = _resolve(path)
-    if not path.endswith(".md"):
-        return "Error: path must end with .md"
-    if not target.exists():
-        return f"Note not found: {path}"
+    def replaced(old_content: str | None) -> str:
+        if old_content is None:
+            raise _Refused(f"Note not found: {path}")
+        count = old_content.count(old_string)
+        if count == 0:
+            raise _Refused(f"No match found for the given string in {path}.")
+        if count > 1:
+            raise _Refused(
+                f"Ambiguous: found {count} matches for the given string in {path}. "
+                "Include more surrounding context so it matches exactly once."
+            )
+        return old_content.replace(old_string, new_string, 1)
 
-    old_content = target.read_text(encoding="utf-8")
-    count = old_content.count(old_string)
-    if count == 0:
-        return f"No match found for the given string in {path}."
-    if count > 1:
-        return (
-            f"Ambiguous: found {count} matches for the given string in {path}. "
-            "Include more surrounding context so it matches exactly once."
-        )
-
-    new_content = old_content.replace(old_string, new_string, 1)
-    return _write_vault_file(path, new_content, overwrite=True, action="edit", dry_run=dry_run)
+    return _write_vault_file(path, replaced, overwrite=True, action="edit", dry_run=dry_run)
 
 
 @mcp.tool()
@@ -542,8 +593,7 @@ def append_log_line(
         return result.message
 
     message = result.message
-    target = VAULT_PATH / result.path
-    index_warning = search_index.update_file(VAULT_PATH, result.path, result.content, target.stat().st_mtime)
+    index_warning = _index_written(result.path)
     if index_warning:
         message += f" ({index_warning})"
     if _config.auto_commit:
@@ -595,8 +645,7 @@ def resolve_pending(
         return f"Nothing changed: {exc}. Try again."
     message = report.message()
     for rel in report.paths:
-        target = VAULT_PATH / rel
-        index_warning = search_index.update_file(VAULT_PATH, rel, report.contents[rel], target.stat().st_mtime)
+        index_warning = _index_written(rel)
         if index_warning:
             message += f" ({index_warning})"
         if _config.auto_commit:
@@ -689,8 +738,13 @@ def save_memory(
 
     if result.startswith("Written:"):
         index_path = f"{_config.memory_folder}/MEMORY.md"
-        _append_index_entry(index_path, name, filename, description)
-        result += f"; indexed in {index_path}"
+        try:
+            _append_index_entry(index_path, name, filename, description)
+            result += f"; indexed in {index_path}"
+        except TimeoutError:
+            result += f"; not indexed: {_locked_message(index_path)}"
+        except PermissionError as exc:
+            result += f"; not indexed: {index_path}: {exc}"
     if interface is not None and result.startswith(("Written:", "Dry run")):
         size_warning = _memory_size_warning(interface, text)
         if size_warning:
@@ -739,9 +793,6 @@ def sync_memory() -> str:
     return message
 
 
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
 
 
 def main() -> None:

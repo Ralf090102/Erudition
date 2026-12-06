@@ -18,6 +18,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from erudition.git_utils import run_git
 from erudition.logline import Draft, neutralise
 from erudition.manifest import AutomationSpec
 from erudition.redact import redact
@@ -29,21 +30,16 @@ _SEP = "\x1f"
 
 @dataclass(frozen=True)
 class Commit:
+    """One commit; `date` is the local committer date."""
+
     sha: str
-    date: dt.date  # local
+    date: dt.date
     subject: str
 
 
 def _git(repo: Path, *args: str) -> subprocess.CompletedProcess | None:
     try:
-        return subprocess.run(
-            ["git", "-C", str(repo), *args],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_TIMEOUT,
-        )
+        return run_git(repo, *args, timeout=_TIMEOUT)
     except (OSError, subprocess.TimeoutExpired):
         return None
 
@@ -85,8 +81,10 @@ def commits(repo: Path, since: dt.datetime, until: dt.datetime | None = None, em
 
 @dataclass
 class GitReport:
+    """The drafts, and the skipped repo folders with the reason for each."""
+
     drafts: list[Draft]
-    skipped: dict[str, str]  # folder -> reason
+    skipped: dict[str, str]
 
 
 def rollup_id(day: dt.date, project: str) -> str:

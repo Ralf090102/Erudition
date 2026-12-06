@@ -168,11 +168,7 @@ def search(vault_path: Path, query: str) -> tuple[list[str], int]:
         try:
             sync_index(conn, vault_path)
         except sqlite3.OperationalError:
-            # Best-effort: search against whatever's already indexed rather
-            # than let lock contention (a concurrent writer) turn a
-            # read-only search into an error. Deliberately a separate
-            # try/except from the query retry below, which is about FTS5
-            # syntax, not lock contention.
+            # platform: SQLite raises OperationalError while a concurrent writer locks it; search what's indexed.
             pass
         note_count = conn.execute("SELECT COUNT(*) FROM file_meta").fetchone()[0]
         try:

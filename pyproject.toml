@@ -27,8 +27,10 @@ dependencies = [
     "mcp>=1.0.0,<2.0.0",
 ]
 
-[project.optional-dependencies]
-dev = ["pytest>=7.0", "ruff>=0.17", "mypy>=1.10"]
+# A dependency group (PEP 735), not an extra: `uv run` installs the `dev`
+# group by default, so `uv run pytest` works on a fresh checkout. pip: `--group dev`.
+[dependency-groups]
+dev = ["pytest>=7.0", "ruff>=0.17", "mypy>=1.10", "hypothesis>=6.100"]
 
 [project.urls]
 Homepage = "https://github.com/Ralf090102/Erudition"
@@ -46,6 +48,24 @@ version = { attr = "erudition.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-m 'not smoke'"
+markers = [
+    "stress: real processes and real git, ~40 s (tests/test_stress.py); runs by default",
+    "smoke: the installed erudition end to end (tests/test_smoke.py); pytest -m smoke",
+]
+
+# The one-off mutation measurement (v4/07, .github/workflows/mutation.yml).
+# The stress test and the model test (tens of seconds each) would run once per
+# mutant, and the AST code rules read mutmut's rewritten source (every mutant
+# in one file), so all three are left out; the score is recorded, never gated.
+[tool.mutmut]
+source_paths = ["erudition/"]
+only_mutate = ["erudition/logline.py", "erudition/pending.py", "erudition/git_utils.py", "erudition/memory_sync.py"]
+pytest_add_cli_args = [
+    "-m", "not stress and not smoke",
+    "--deselect", "tests/test_model_concurrency.py",
+    "--deselect", "tests/test_code_rules.py",
+]
 
 [tool.ruff]
 target-version = "py311"

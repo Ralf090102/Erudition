@@ -213,3 +213,37 @@ def test_cli(vault, interface, monkeypatch, capsys):
     with pytest.raises(SystemExit) as exit_info:
         main(["pending", "approve"])
     assert exit_info.value.code == 2
+
+
+def test_cli_approve_all_list_days_and_usage(vault, interface, monkeypatch, capsys):
+    _manifest(vault)
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(vault))
+    today = dt.date.today()
+    pending.add_pending(vault, interface, draft(id="a1", date=today.isoformat()))
+    pending.add_pending(vault, interface, draft(id="b2", date=(today - dt.timedelta(days=3)).isoformat()))
+    from erudition.cli import main
+
+    def run(*args):
+        with pytest.raises(SystemExit) as exit_info:
+            main(["pending", *args])
+        return exit_info.value.code, capsys.readouterr().out
+
+    code, out = run("list", "1")
+    assert code == 0 and "^a1" in out and "^b2" not in out
+    code, out = run("list")
+    assert code == 0 and "^a1" in out and "^b2" in out
+    assert run("list", "two")[0] == 2
+    assert run("frobnicate")[0] == 2
+    code, out = run("--help")
+    assert code == 0 and out.startswith("usage: erudition pending")
+    code, out = run("approve", "--all")
+    assert code == 0 and out.startswith("Approved 2")
+    assert pending.list_pending(vault, interface)[0] == []
+
+
+def test_approving_the_last_line_removes_the_pending_section_cleanly(vault, interface):
+    pending.add_pending(vault, interface, draft())
+    pending.resolve_pending(vault, interface, approve=["aaaaaaaaaaaa"], today=TODAY)
+    text = daily(vault)
+    assert "## Log (pending)" not in text
+    assert "## Log\n- [[Alpha]] Fixed login → tests pass (auto:session@win) ^aaaaaaaaaaaa\n\n## AI News\n" in text

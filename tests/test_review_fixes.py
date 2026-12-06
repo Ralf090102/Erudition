@@ -240,8 +240,8 @@ def test_heartbeat_touches_lock(tmp_path):
 
 def test_log_lock_is_reentrant(tmp_path):
     path = tmp_path / "x.lock"
-    with logline._lock(path):
-        with logline._lock(path):
+    with logline.file_lock(path):
+        with logline.file_lock(path):
             assert path.exists()
         assert path.exists()
     assert not path.exists()
@@ -251,7 +251,7 @@ def test_stale_lock_is_taken_over(tmp_path):
     path = write(tmp_path / "x.lock", "999999")
     old = time.time() - 3600
     os.utime(path, (old, old))
-    with logline._lock(path):
+    with logline.file_lock(path):
         assert path.read_text() != "999999"
     assert not path.exists() and list(tmp_path.iterdir()) == []
 
@@ -436,3 +436,31 @@ def test_summariser_timeout_kills_the_whole_tree(tmp_path):
     if alive:
         os.kill(pid, 9)
     assert not alive
+
+
+def test_unsafe_daily_lines_sees_an_untracked_daily_in_a_new_folder(vault, interface):
+    from erudition.git_utils import unsafe_daily_lines
+
+    git(vault, "init", "-q", "-b", "main")
+    git(vault, "config", "user.email", "t@example.com")
+    git(vault, "config", "user.name", "T")
+    git(vault, "config", "commit.gpgsign", "false")
+    write(vault / "seed.md", "seed\n")
+    git(vault, "add", "-A")
+    git(vault, "commit", "-q", "-m", "seed")
+    write(vault / "Daily/2026-12/2026-12-05.md", "## Log\n- [[A]] mailed me@example.com (auto:session@win) ^a1\n")
+    assert unsafe_daily_lines(vault, interface) == ["Daily/2026-12/2026-12-05.md: line(s) match email"]
+
+
+def test_unsafe_daily_lines_ignores_lines_already_committed(vault, interface):
+    from erudition.git_utils import unsafe_daily_lines
+
+    git(vault, "init", "-q", "-b", "main")
+    git(vault, "config", "user.email", "t@example.com")
+    git(vault, "config", "user.name", "T")
+    git(vault, "config", "commit.gpgsign", "false")
+    daily = write(vault / "Daily/2026-12/2026-12-05.md", "## Log\n- [[A]] mailed me@example.com (auto:session@win) ^a1\n")
+    git(vault, "add", "-A")
+    git(vault, "commit", "-q", "-m", "seed")
+    daily.write_text(daily.read_text(encoding="utf-8") + "- [[A]] clean line (auto:session@win) ^b2\n", encoding="utf-8")
+    assert unsafe_daily_lines(vault, interface) == []

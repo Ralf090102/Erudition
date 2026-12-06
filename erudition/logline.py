@@ -8,8 +8,9 @@ with `→ outcome` and `^id` only when given. Automated writers pass an id (a
 session id or commit sha) so the same event is never logged twice, even
 after two machines merge their Daily notes.
 
-`append_log_line` does the read-modify-write under a per-machine lock in
-`.erudition/`, so two writers on one machine never lose a line. It returns
+`append_log_line` does the read-modify-write under the vault's writer lock
+(`vault_lock`, shared by every Erudition note writer), so two writers on one
+machine never lose a line. It returns
 what happened; the MCP tool in erudition.server adds the search-index update
 and the optional commit.
 """
@@ -21,15 +22,16 @@ import os
 import re
 import threading
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
+from erudition import dailynote
 from erudition.interface import Interface
 from erudition.workdir import ensure as ensure_workdir
 
 LOCK_NAME = "log.lock"
-# A lock older than this is left over from a crashed writer: take it over.
 _STALE_LOCK_SECONDS = 30.0
 _LOCK_TIMEOUT_SECONDS = 10.0
 
@@ -40,7 +42,8 @@ _PLACEHOLDER_RE = re.compile(r"\{\{\s*(date|title)(?::([^}]*))?\s*\}\}")
 
 @dataclass(frozen=True)
 class LogResult:
-    # "written", "duplicate" or "refused".
+    """`status`: "written", "updated", "duplicate" or "refused"."""
+
     status: str
     message: str
     path: str = ""
@@ -49,14 +52,15 @@ class LogResult:
 
 @dataclass(frozen=True)
 class Draft:
-    """One Log line before it is written: what the digest's sources produce."""
+    """One Log line before it is written: what the digest's sources produce.
+    `date` is YYYY-MM-DD, empty for today."""
 
     project: str
     what: str
     outcome: str = ""
     source: str = "manual"
     id: str = ""
-    date: str = ""  # YYYY-MM-DD
+    date: str = ""
 
     def line(self) -> str:
         return format_line(self.project, self.what, self.outcome, self.source, self.id)
@@ -105,23 +109,20 @@ def append_log_line(
     target = Path(vault) / rel
     line = format_line(project, what, outcome, source, id)
 
-    with _lock(Path(vault) / ".erudition" / LOCK_NAME):
+    with vault_lock(vault):
         existed = target.is_file()
         if existed:
-            with target.open(encoding="utf-8", newline="") as f:
-                raw = f.read()
+            text, newline = dailynote.read(target)
         else:
             raw = _from_template(Path(vault), interface, day, target.stem)
-        newline = "\r\n" if "\r\n" in raw else "\n"
-        text = raw.replace("\r\n", "\n")
+            newline = "\r\n" if "\r\n" in raw else "\n"
+            text = raw.replace("\r\n", "\n")
 
         if id and re.search(rf"\^{re.escape(id)}(?=\s|$)", text, re.MULTILINE):
             return LogResult("duplicate", f"Already logged: ^{id} is in {rel}. Nothing written.", rel)
 
         updated = insert_log_line(text, line).replace("\n", newline)
-        target.parent.mkdir(parents=True, exist_ok=True)
-        with target.open("w", encoding="utf-8", newline="") as f:
-            f.write(updated)
+        dailynote.write_atomic(vault, target, updated, newline="")
 
     message = f"Logged to {rel}{'' if existed else ' (created)'}: {line}"
     if not _resolves(Path(vault), project):
@@ -132,7 +133,9 @@ def append_log_line(
 def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogResult:
     """Like append_log_line, but a line already carrying the draft's `^id` is
     replaced instead of skipped: for automated lines that grow during a day.
-    Status "written", "updated" or "duplicate" (identical line present)."""
+    Status "written", "updated" or "duplicate" (identical line present).
+    The append for a new id runs still under the (re-entrant) lock, so no
+    writer slips in between the search and the append."""
     if not draft.id:
         return LogResult("refused", "Refused: upsert needs an id. Nothing written.")
     refusal = _check(interface, _one_line(draft.project), _one_line(draft.what), draft.source.strip(), draft.id.strip())
@@ -146,23 +149,18 @@ def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogRes
     target = Path(vault) / rel
     line = format_line(_one_line(draft.project), _one_line(draft.what), _one_line(draft.outcome), draft.source, draft.id)
     pattern = re.compile(rf"^(\s*)- .*\^{re.escape(draft.id)}\s*$")
-    with _lock(Path(vault) / ".erudition" / LOCK_NAME):
+    with vault_lock(vault):
         if target.is_file():
-            with target.open(encoding="utf-8", newline="") as f:
-                raw = f.read()
-            newline = "\r\n" if "\r\n" in raw else "\n"
-            lines = raw.replace("\r\n", "\n").split("\n")
+            text, newline = dailynote.read(target)
+            lines = text.split("\n")
             for i, existing in enumerate(lines):
                 if pattern.match(existing):
                     if existing.strip() == line:
                         return LogResult("duplicate", f"Unchanged: ^{draft.id} in {rel}.", rel)
                     lines[i] = line
                     updated = "\n".join(lines)
-                    with target.open("w", encoding="utf-8", newline="") as f:
-                        f.write(updated.replace("\n", newline))
+                    dailynote.write_atomic(vault, target, updated.replace("\n", newline), newline="")
                     return LogResult("updated", f"Updated in {rel}: {line}", rel, updated)
-        # Still under the lock (re-entrant): no writer can slip in between
-        # the search above and the append.
         return append_log_line(
             vault, interface, draft.project, draft.what, draft.outcome, draft.source, draft.id, draft.date
         )
@@ -217,6 +215,8 @@ def _find_heading(lines: list[str], name: str) -> int | None:
 
 
 def _add_log_section(lines: list[str]) -> tuple[list[str], int]:
+    """(lines with an empty `## Log` added, its index): before the heading
+    that follows `## Goals` with a blank line between, else at the end."""
     goals = _find_heading(lines, "Goals")
     if goals is None:
         while lines and not lines[-1].strip():
@@ -231,7 +231,6 @@ def _add_log_section(lines: list[str]) -> tuple[list[str], int]:
             lines.pop()
         lines += ["", "## Log", ""]
         return lines, len(lines) - 2
-    # Before the heading that follows Goals, keeping a blank line between.
     lines[at:at] = ["## Log", ""]
     return lines, at
 
@@ -277,7 +276,8 @@ _held = threading.local()
 
 def _take_over_stale(path: Path) -> None:
     """Remove a stale lock without removing a fresh one a racing waiter just
-    created: move it aside first, and put it back if it turns out fresh."""
+    created: move it aside first, and put it back if it turns out fresh.
+    Putting it back fails if a third writer got in meanwhile: theirs stands."""
     aside = path.with_name(f"{path.name}.stale-{os.getpid()}-{threading.get_ident()}")
     try:
         os.replace(path, aside)
@@ -289,15 +289,32 @@ def _take_over_stale(path: Path) -> None:
         fresh = False
     if fresh:
         try:
-            os.rename(aside, path)  # fails if a third writer got in: theirs stands
+            os.rename(aside, path)
             return
         except OSError:
             pass
     aside.unlink(missing_ok=True)
 
 
+def vault_lock(vault: Path):
+    """The one lock every Erudition writer to a vault note holds from its
+    read through its write: `.erudition/log.lock`."""
+    return file_lock(Path(vault) / ".erudition" / LOCK_NAME)
+
+
+def _refresh_while_held(path: Path, released: threading.Event) -> None:
+    """Touch a held lock every third of the stale age, so a holder that runs
+    long (many Dailies, renames retried while a reader has a file open) is
+    never taken for a crashed one. A crashed holder stops touching it."""
+    while not released.wait(_STALE_LOCK_SECONDS / 3):
+        try:
+            os.utime(path)
+        except OSError:
+            return
+
+
 @contextmanager
-def _lock(path: Path):
+def file_lock(path: Path) -> Iterator[None]:
     """An exclusive lock file: created with O_EXCL, retried until free,
     taken over when stale. Re-entrant within one thread, so a writer that
     already holds it can call another writer (upsert → append)."""
@@ -325,16 +342,22 @@ def _lock(path: Path):
                 raise TimeoutError(f"Log lock {path} held for over {_LOCK_TIMEOUT_SECONDS:.0f}s") from None
             time.sleep(0.01)
         except PermissionError:
-            # Windows: the file is being deleted by the previous holder.
+            # platform: Windows refuses O_EXCL create while the previous holder's delete is pending.
             if time.monotonic() > deadline:
                 raise
             time.sleep(0.01)
     held.add(key)
+    released = threading.Event()
+    heartbeat = threading.Thread(target=_refresh_while_held, args=(path, released), daemon=True)
     try:
         os.write(fd, str(os.getpid()).encode())
         os.close(fd)
+        heartbeat.start()
         yield
     finally:
+        released.set()
+        if heartbeat.is_alive():
+            heartbeat.join(timeout=1)
         held.discard(key)
         try:
             path.unlink()

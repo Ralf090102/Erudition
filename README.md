@@ -124,9 +124,9 @@ If your agent also keeps its own local memory folder (Claude Code does), `sync_m
 
 ## Write safety: a permanent design choice, not a limitation
 
-Erudition assumes **one active writer at a time.** Flat markdown files have no locking, so if a human and an agent (or two agent sessions) write to the same note within moments of each other, the later write silently wins. No merge, no conflict marker, no error.
+Erudition's own writers (every MCP write tool, the Log and pending-line writers, the digest) take one per-vault lock file, `.erudition/log.lock`, from reading a note through writing it, so two Erudition sessions on one machine never lose each other's update. A writer that can't get the lock within 10 seconds writes nothing and says so. Anything else that edits the vault, a human in Obsidian or obsidian-git, doesn't take that lock: if it writes the same note within moments of an Erudition write, the later write silently wins. No merge, no conflict marker, no error.
 
-This is deliberate, not an oversight. Closing that gap completely would mean row-level locking, which means becoming a database. That trades away the one thing that makes a markdown vault worth using over a SQLite-backed alternative: you can open, read, and edit every memory in any plain-text editor, no tooling required. Instead, Erudition offers durability without locking: an optional `auto_commit` setting that git-commits every write with a distinct, identifiable message (`erudition: write <path>`). It doesn't prevent a collision, but it means a collision is always recoverable via `git log` / `git diff` instead of silently gone.
+This is deliberate, not an oversight. Closing that gap for every editor would mean row-level locking, which means becoming a database. That trades away the one thing that makes a markdown vault worth using over a SQLite-backed alternative: you can open, read, and edit every memory in any plain-text editor, no tooling required. Instead, Erudition offers durability without locking: an optional `auto_commit` setting that git-commits every write with a distinct, identifiable message (`erudition: write <path>`). It doesn't prevent a collision, but it means a collision is always recoverable via `git log` / `git diff` instead of silently gone.
 
 If you run more than one agent session against the same vault at the same time, that's exactly the scenario this boundary is about. Treat "one writer at a time" as a real constraint, the same way you would with any file two processes might edit concurrently.
 
@@ -398,7 +398,9 @@ An env var always wins over the config file for the setting it covers. Hooks als
 ## Development
 
 ```bash
-pip install -e ".[dev]"
+uv run pytest          # uv installs the dev group by default
+# or, with pip 25.1+:
+pip install -e . --group dev
 pytest
 ```
 

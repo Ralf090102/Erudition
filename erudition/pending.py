@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from erudition import logline, state
+from erudition import dailynote, logline, state
 from erudition.interface import Interface
 from erudition.logline import Draft, LogResult
 
@@ -103,6 +103,8 @@ def _insert_pending(lines: list[str], line: str) -> list[str]:
 
 
 def _drop_empty_pending(lines: list[str]) -> list[str]:
+    """`lines` without an empty `## Log (pending)` section; the blank lines
+    left at the join collapse into one (none at the end)."""
     bounds = _section(lines, PENDING)
     if bounds is None:
         return lines
@@ -110,7 +112,6 @@ def _drop_empty_pending(lines: list[str]) -> list[str]:
     if any(lines[i].strip() for i in range(start + 1, end)):
         return lines
     del lines[start:end]
-    # Collapse the blank lines left at the join into one (none at the end).
     while start > 0 and not lines[start - 1].strip() and (start == len(lines) or not lines[start].strip()):
         del lines[start - 1]
         start -= 1
@@ -120,16 +121,11 @@ def _drop_empty_pending(lines: list[str]) -> list[str]:
 
 
 def _read(target: Path) -> tuple[str, str]:
-    with target.open(encoding="utf-8", newline="") as f:
-        raw = f.read()
-    newline = "\r\n" if "\r\n" in raw else "\n"
-    return raw.replace("\r\n", "\n"), newline
+    return dailynote.read(target)
 
 
-def _write(target: Path, text: str, newline: str) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("w", encoding="utf-8", newline="") as f:
-        f.write(text.replace("\n", newline))
+def _write(vault: Path, target: Path, text: str, newline: str) -> None:
+    dailynote.write_atomic(vault, target, text.replace("\n", newline), newline="")
 
 
 def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:
@@ -148,7 +144,7 @@ def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:
     target = Path(vault) / rel
     line = logline.format_line(project, what, outcome, draft.source, draft.id)
 
-    with logline._lock(Path(vault) / ".erudition" / logline.LOCK_NAME):
+    with logline.vault_lock(vault):
         if target.is_file():
             text, newline = _read(target)
         else:
@@ -161,12 +157,12 @@ def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:
                     return LogResult("duplicate", f"Unchanged: ^{draft.id} is already pending in {rel}.", rel)
                 lines[pending_at] = line
                 updated = "\n".join(lines)
-                _write(target, updated, newline)
+                _write(vault, target, updated, newline)
                 return LogResult("updated", f"Updated pending line in {rel}: {line}", rel, updated)
             if re.search(rf"\^{re.escape(draft.id)}(?=\s|$)", text, re.MULTILINE):
                 return LogResult("duplicate", f"Already logged: ^{draft.id} is in {rel}. Nothing written.", rel)
         updated = "\n".join(_insert_pending(lines, line))
-        _write(target, updated, newline)
+        _write(vault, target, updated, newline)
     return LogResult("written", f"Pending in {rel}: {line}", rel, updated)
 
 
@@ -191,7 +187,7 @@ def list_pending(
     for day, rel in _recent_dailies(vault, interface, days, today):
         try:
             text, _ = _read(Path(vault) / rel)
-        except (OSError, ValueError) as exc:  # ValueError: not UTF-8
+        except (OSError, UnicodeDecodeError) as exc:
             errors.append(f"⚠️ {rel}: {exc}")
             continue
         lines = text.split("\n")
@@ -230,8 +226,6 @@ def _edited(original: str, edit: str) -> str | None:
     if lead:
         project, edit = lead.group(1), lead.group(2)
     what, _, outcome = edit.partition("→")
-    # The user's text must not break the line's shape: no wikilinks, arrows
-    # or `^id` inside it.
     what, outcome = logline.neutralise(what), logline.neutralise(outcome)
     project = project.replace("[", "").replace("]", "").replace("|", "").strip()
     if not what or not project:
@@ -264,7 +258,7 @@ def resolve_pending(
             report.unknown.append(id)
 
     paths = sorted({by_id[i].path for i in want_approve + want_discard if i in by_id})
-    with logline._lock(Path(vault) / ".erudition" / logline.LOCK_NAME):
+    with logline.vault_lock(vault):
         for rel in paths:
             target = Path(vault) / rel
             try:
@@ -273,6 +267,7 @@ def resolve_pending(
                 report.unreadable.append(f"{rel} ({exc.__class__.__name__})")
                 continue
             lines = text.split("\n")
+            approved_before, discarded_before = len(report.approved), len(report.discarded)
             for id in [i for i in want_approve if i in by_id and by_id[i].path == rel]:
                 at = _has_id(lines, _section(lines, PENDING), id)
                 if at is None:
@@ -292,17 +287,23 @@ def resolve_pending(
                 report.discarded.append(id)
             lines = _drop_empty_pending(lines)
             updated = "\n".join(lines)
-            _write(target, updated, newline)
+            file_approved = report.approved[approved_before:]
+            file_discarded = report.discarded[discarded_before:]
+            try:
+                _write(vault, target, updated, newline)
+            except OSError as exc:
+                report.unreadable.append(f"{rel} ({exc.__class__.__name__}: not written)")
+                del report.approved[approved_before:]
+                del report.discarded[discarded_before:]
+                continue
             report.paths.append(rel)
             report.contents[rel] = updated
-    for id in report.discarded:
-        state.mark(vault, id, "discarded")
-    for id in report.approved:
-        state.mark(vault, id, "approved")
+            for id in file_discarded:
+                state.mark(vault, id, "discarded")
+            for id in file_approved:
+                state.mark(vault, id, "approved")
     return report
 
-
-# --- CLI: erudition pending [list|approve|discard] [--all|ID...] -------------
 
 _USAGE = "usage: erudition pending [list [DAYS] | approve (--all | ID...) | discard (--all | ID...)]"
 
@@ -317,8 +318,7 @@ def run(args: list[str]) -> int:
     if action in ("-h", "--help"):
         print(_USAGE)
         return 0
-    # isdecimal, not isdigit: "²" is a digit that int() rejects.
-    bad_days = action == "list" and rest and not rest[0].isdecimal()
+    bad_days = action == "list" and rest and not rest[0].isdecimal()  # platform: int() rejects "²", which isdigit accepts
     if action not in ("list", "approve", "discard") or (action != "list" and not rest) or bad_days:
         print(_USAGE)
         return 2

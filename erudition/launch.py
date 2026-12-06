@@ -38,6 +38,9 @@ def digest_command(*args: str) -> list[str]:
 
 
 def launch_detached(argv: list[str], vault: Path) -> None:
+    """Start `argv` so it outlives the hook, logging to `.erudition/`. It gets
+    the vault the hook resolved (maybe from $CLAUDE_PROJECT_DIR) as
+    ERUDITION_VAULT_PATH, so the digest can't fall back to another one."""
     log = Path(vault) / ".erudition" / LOG_NAME
     ensure_workdir(log.parent)
     _trim(log)
@@ -48,22 +51,16 @@ def launch_detached(argv: list[str], vault: Path) -> None:
             "stdout": out,
             "stderr": subprocess.STDOUT,
             "close_fds": True,
-            # The vault the hook resolved (maybe from $CLAUDE_PROJECT_DIR),
-            # so the digest can't fall back to a different one, or none.
             "env": {**os.environ, "ERUDITION_VAULT_PATH": str(vault)},
         }
         if sys.platform == "win32":
-            # A hidden console, not DETACHED_PROCESS: a process with no
-            # console makes Windows open a new, visible one for every console
-            # program it starts (claude, git), which flashed up on screen.
+            # platform: DETACHED_PROCESS has no console, so Windows opens a visible one for each child (claude, git)
             flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
             try:
                 subprocess.Popen(argv, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kwargs)
                 return
             except OSError:
-                # The hook's job doesn't allow breakaway: still in its own
-                # hidden console and process group, but inside the hook's
-                # job, so a job that kills on close ends the digest too.
+                # platform: the hook's Windows job forbids breakaway; a kill-on-close job then ends the digest too
                 subprocess.Popen(argv, creationflags=flags, **kwargs)
                 return
         subprocess.Popen(argv, start_new_session=True, **kwargs)

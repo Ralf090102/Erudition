@@ -58,13 +58,15 @@ _ABSOLUTE_RE = re.compile(r"^(?:[A-Za-z]:[\\/]|[\\/]|~)")
 
 @dataclass(frozen=True)
 class Finding:
-    level: str  # "error" or "warn"
+    """One lint result. `level` is "error" or "warn". `ident` is what makes
+    two runs' findings "the same" at Stop (default: the message); size
+    findings use their level, so a file that grows a little doesn't count
+    as new each turn."""
+
+    level: str
     path: str
     rule: str
     message: str
-    # What makes two runs' findings "the same" at Stop; defaults to the
-    # message. Size findings use their level, so a file that grows a little
-    # doesn't count as new each turn.
     ident: str = ""
 
     @property
@@ -77,14 +79,17 @@ class Finding:
 
 @dataclass
 class Note:
+    """One parsed note. `prose`: lines outside fenced code, inline code
+    blanked, with their line index. `headings`: (line index, level, title).
+    `links`: (is embed, raw target)."""
+
     rel: str
     text: str
     size: int
     frontmatter: dict
-    # Lines outside fenced code, inline code blanked, with their line index.
     prose: list[tuple[int, str]] = field(default_factory=list)
-    headings: list[tuple[int, int, str]] = field(default_factory=list)  # (line index, level, title)
-    links: list[tuple[bool, str]] = field(default_factory=list)  # (is embed, raw target)
+    headings: list[tuple[int, int, str]] = field(default_factory=list)
+    links: list[tuple[bool, str]] = field(default_factory=list)
     md_embeds: list[str] = field(default_factory=list)
 
     @property
@@ -99,15 +104,14 @@ class Note:
 
 @dataclass
 class VaultScan:
+    """`files`: every file's vault-relative path and mtime. `notes`: every .md file."""
+
     root: Path
-    files: dict[str, float]  # every file: vault-relative path -> mtime
-    notes: dict[str, Note]  # every .md file
+    files: dict[str, float]
+    notes: dict[str, Note]
     resolver: "Resolver"
 
 
-# ---------------------------------------------------------------------------
-# Parsing
-# ---------------------------------------------------------------------------
 
 
 def parse_frontmatter(text: str) -> tuple[dict, int]:
@@ -273,9 +277,6 @@ def scan_vault(vault: Path) -> VaultScan:
     return VaultScan(root=vault, files=files, notes=notes, resolver=Resolver(files))
 
 
-# ---------------------------------------------------------------------------
-# Rules
-# ---------------------------------------------------------------------------
 
 
 def _under(rel: str, folder: str) -> bool:
@@ -291,11 +292,12 @@ def is_linted(rel: str, interface: Interface) -> bool:
 
 
 def note_type(note: Note, interface: Interface) -> tuple[str | None, str | None]:
-    """(expected type from the location, effective type to check against)."""
+    """(expected type from the location, effective type to check against).
+    A note not migrated yet (declared type differs) has no effective type:
+    L1 warns once and the type's rules wait."""
     expected = interface.type_for(note.rel)
     declared = note.frontmatter.get("type")
     if expected and declared != expected:
-        # Not migrated yet: L1 warns once and the type's rules wait.
         return expected, None
     return expected, declared if declared in interface.types else None
 
@@ -332,7 +334,6 @@ def _frontmatter(note: Note, interface: Interface, expected: str | None, effecti
     declared = note.frontmatter.get("type")
     if expected and declared != expected:
         what = f"type is {declared!r}" if declared else "no type"
-        # A warning while notes are migrated to the interface.
         out.append(Finding("warn", note.rel, "L1", f"{what}; this location holds {expected!r} notes"))
     spec = interface.types.get(effective) if effective else None
     if spec is None:
@@ -552,9 +553,6 @@ def _project_folders(scan: VaultScan, interface: Interface) -> list[Finding]:
     return out
 
 
-# ---------------------------------------------------------------------------
-# Stop hook
-# ---------------------------------------------------------------------------
 
 
 def counts(findings: list[Finding]) -> tuple[int, int]:
@@ -626,9 +624,6 @@ def stop_check(vault: Path, interface: Interface) -> str | None:
     return f"Lint: {len(new)} new {noun} (erudition lint)\n" + "\n".join(lines)
 
 
-# ---------------------------------------------------------------------------
-# CLI
-# ---------------------------------------------------------------------------
 
 
 def run(argv: list[str]) -> int:
