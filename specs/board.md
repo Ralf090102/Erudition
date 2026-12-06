@@ -53,7 +53,7 @@
 | 02 | [single-lock](v4/tickets/02-single-lock/prd.md) | done (3 interleaving tests failed on HEAD, pass after; held lock → exact text, note unchanged; 653 pass, ruff + mypy clean) | 01 | 2 |
 | 03 | [model-test](v4/tickets/03-model-test/prd.md) | done (ci ~55 s; deep 500 examples pass in 561 s; each of 5 lock removals finds a counterexample); CI green on 3 OSes × 2 Pythons (run 47626018629) | 01, 02 | 3 |
 | 04 | [stress-test](v4/tickets/04-stress-test/prd.md) | done (5 consecutive local passes, 37.5–39.8 s; bites: one-attempt retry → git add failed on index.lock, no lock → w0-line3 lost; Stop race fixed in git_utils); CI green on 3 OSes (run 47626018629) | 01, 02 | 3 |
-| 08 | [dailynote-atomic](v4/tickets/08-dailynote-atomic/prd.md) | done (triggered by 03 torn read); 658 pass; User-check (Obsidian) open | 03, 04 | 4 |
+| 08 | [dailynote-atomic](v4/tickets/08-dailynote-atomic/prd.md) | done (triggered by 03 torn read); 658 pass; User-check (Obsidian) waived by the user | 03, 04 | 4 |
 | 06 | [comment-pass](v4/tickets/06-comment-pass/prd.md) | done (comments 155 full-line + 42 trailing → 12 + 24, all `# platform:`/`# noqa`; R5 bite on render.py fails; MCP tool-schema diff empty; 663 pass, ruff + mypy clean) | 05; after 02–04, 08 | 5 |
 | 07 | [mutation-score](v4/tickets/07-mutation-score/prd.md) | done (local WSL run: 1478/1856 killed, 79.6%; per-module table in Amendments; survivors triaged: equivalent or one backlog entry; official run 47630526510 matches) | 02–06, 09 | 7 |
 | 09 | [acceptance-bugs](v4/tickets/09-acceptance-bugs/prd.md) | done (5/5 reintroductions fail a check, acceptance.md; R1 tightened after the timeout half slipped through) | 02–06 | 6 |
