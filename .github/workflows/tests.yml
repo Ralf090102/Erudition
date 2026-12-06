@@ -22,6 +22,22 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pytest
 
+  smoke:
+    # The installed `erudition` end to end (tests/test_smoke.py): MCP over
+    # stdio, lint, the Stop hook's commit + push, doctor.
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [windows-latest, macos-latest, ubuntu-latest]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[dev]"
+      - run: pytest -m smoke
+
   lint:
     runs-on: ubuntu-latest
     steps:

@@ -26,9 +26,18 @@ _REPLACE_RETRY_SECONDS = 5.0
 
 
 def read(target: Path) -> tuple[str, str]:
-    """(text with `\\n` newlines, the newline the file uses)."""
-    with target.open(encoding="utf-8", newline="") as f:
-        raw = f.read()
+    """(text with `\\n` newlines, the newline the file uses), retried for a
+    moment while another writer's rename is in flight."""
+    deadline = time.monotonic() + _REPLACE_RETRY_SECONDS
+    while True:
+        try:
+            with target.open(encoding="utf-8", newline="") as f:
+                raw = f.read()
+            break
+        except PermissionError:
+            if time.monotonic() > deadline or not target.exists():
+                raise
+            time.sleep(0.005)
     newline = "\r\n" if "\r\n" in raw else "\n"
     return raw.replace("\r\n", "\n"), newline
 
@@ -41,9 +50,15 @@ def write_atomic(vault: Path, target: Path, text: str, newline: str | None = Non
     The temp file lives in the vault's `.erudition/`, which git ignores: one
     beside the note would be listed by a concurrent `git add -A` (the Stop
     hook, obsidian-git) and gone by the time git opened it, failing the add.
+    A symlinked note has its link target replaced, so the link survives. A
+    note on another volume than `.erudition/` (behind a junction or mount)
+    gets its temp file beside it, since a rename can't cross volumes.
     """
+    target = Path(os.path.realpath(target))
     target.parent.mkdir(parents=True, exist_ok=True)
-    temp = ensure_workdir(Path(vault) / WORKDIR) / f"write-{os.getpid()}-{threading.get_ident()}.tmp"
+    workdir = ensure_workdir(Path(vault) / WORKDIR)
+    temp_dir = workdir if os.stat(workdir).st_dev == os.stat(target.parent).st_dev else target.parent
+    temp = temp_dir / f".write-{os.getpid()}-{threading.get_ident()}.erudition.tmp"
     try:
         with temp.open("w", encoding="utf-8", newline=newline) as f:
             f.write(text)

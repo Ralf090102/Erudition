@@ -152,6 +152,21 @@ def _locked_message(path: str) -> str:
     )
 
 
+def _index_written(rel: str) -> str | None:
+    """Update the search index for a note Erudition just wrote, after the
+    writer lock is released. The mtime is taken before the text is read: a
+    write landing in between leaves the index with newer text under an older
+    mtime, which the next search's mtime scan re-reads, never older text
+    under the newest mtime, which it would trust."""
+    target = VAULT_PATH / rel
+    try:
+        mtime = target.stat().st_mtime
+        text = dailynote.read_text(target)
+    except OSError:
+        return None
+    return search_index.update_file(VAULT_PATH, rel, text, mtime)
+
+
 def _write_vault_file(
     path: str,
     content: str | Callable[[str | None], str],
@@ -196,10 +211,12 @@ def _write_vault_file(
                 return f"Dry run: would overwrite {path}\n\n{_diff_preview(old_content, new_content, path)}"
 
             dailynote.write_atomic(VAULT_PATH, target, new_content)
-    except (TimeoutError, PermissionError):
+    except TimeoutError:
         return _locked_message(path)
+    except PermissionError as exc:
+        return f"Nothing written: {path}: {exc}"
 
-    index_warning = search_index.update_file(VAULT_PATH, path, new_content, target.stat().st_mtime)
+    index_warning = _index_written(path)
 
     result = f"Written: {path}"
     if index_warning:
@@ -566,8 +583,7 @@ def append_log_line(
         return result.message
 
     message = result.message
-    target = VAULT_PATH / result.path
-    index_warning = search_index.update_file(VAULT_PATH, result.path, result.content, target.stat().st_mtime)
+    index_warning = _index_written(result.path)
     if index_warning:
         message += f" ({index_warning})"
     if _config.auto_commit:
@@ -619,8 +635,7 @@ def resolve_pending(
         return f"Nothing changed: {exc}. Try again."
     message = report.message()
     for rel in report.paths:
-        target = VAULT_PATH / rel
-        index_warning = search_index.update_file(VAULT_PATH, rel, report.contents[rel], target.stat().st_mtime)
+        index_warning = _index_written(rel)
         if index_warning:
             message += f" ({index_warning})"
         if _config.auto_commit:
@@ -716,8 +731,10 @@ def save_memory(
         try:
             _append_index_entry(index_path, name, filename, description)
             result += f"; indexed in {index_path}"
-        except (TimeoutError, PermissionError):
+        except TimeoutError:
             result += f"; not indexed: {_locked_message(index_path)}"
+        except PermissionError as exc:
+            result += f"; not indexed: {index_path}: {exc}"
     if interface is not None and result.startswith(("Written:", "Dry run")):
         size_warning = _memory_size_warning(interface, text)
         if size_warning:

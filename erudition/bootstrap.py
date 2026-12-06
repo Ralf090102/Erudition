@@ -505,10 +505,13 @@ def _make_link(link: Path, target: Path) -> None:
     a symlink elsewhere.
     """
     if os.name == "nt":
-        result = subprocess.run(
-            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
-            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
-        )
+        try:
+            result = subprocess.run(
+                ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+                capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
+            )
+        except subprocess.TimeoutExpired as exc:
+            raise OSError(f"mklink /J timed out after {exc.timeout:.0f}s") from exc
         if result.returncode != 0:
             raise OSError(_first_line(result))
     else:
