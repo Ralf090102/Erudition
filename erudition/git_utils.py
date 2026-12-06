@@ -162,6 +162,14 @@ def _nothing_staged(vault_path: Path) -> bool:
     return run_git(vault_path, "diff", "--cached", "--quiet").returncode == 0
 
 
+def _ahead_of_upstream(vault_path: Path) -> bool:
+    """Whether HEAD has commits its upstream lacks: another git process
+    (obsidian-git) committed the turn's changes, or an earlier push failed.
+    False without an upstream."""
+    ahead = run_git(vault_path, "rev-list", "--count", "@{u}..HEAD")
+    return ahead.returncode == 0 and ahead.stdout.strip() not in ("", "0")
+
+
 def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list[str]:
     """Commit everything the turn changed and push it. Returns warnings
     (for stderr); an empty list means done or nothing to do. Never raises.
@@ -175,15 +183,16 @@ def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list
         if add.returncode != 0:
             return [f"⚠️ git add failed: {_reason(add)}"]
         if _nothing_staged(vault_path):
-            return []
-
-        stamp = (now or datetime.datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
-        for _ in range(_COMMIT_ATTEMPTS):
-            commit = _git_retrying_lock(vault_path, "commit", "--quiet", "-m", f"erudition: stop {stamp}")
-            if commit.returncode == 0 or _nothing_staged(vault_path):
-                break
+            if not _ahead_of_upstream(vault_path):
+                return []
         else:
-            return [f"⚠️ git commit failed: {_reason(commit)}"]
+            stamp = (now or datetime.datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
+            for _ in range(_COMMIT_ATTEMPTS):
+                commit = _git_retrying_lock(vault_path, "commit", "--quiet", "-m", f"erudition: stop {stamp}")
+                if commit.returncode == 0 or _nothing_staged(vault_path):
+                    break
+            else:
+                return [f"⚠️ git commit failed: {_reason(commit)}"]
 
         push = run_git(vault_path, "push", "--quiet", timeout=_PULL_PUSH_TIMEOUT_SECONDS)
         if push.returncode != 0:
