@@ -46,8 +46,10 @@ version = { attr = "erudition.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+addopts = "-m 'not smoke'"
 markers = [
     "stress: real processes and real git, ~40 s (tests/test_stress.py); runs by default",
+    "smoke: the installed erudition end to end (tests/test_smoke.py); pytest -m smoke",
 ]
 
 # The one-off mutation measurement (v4/07, .github/workflows/mutation.yml).
