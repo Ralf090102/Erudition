@@ -44,11 +44,11 @@
 | 09 | [release-prep](v3/tickets/09-release-prep/prd.md) | done (596 pass on Windows, uv build OK; tag + PyPI publish are the user's) | 01–08 |
 | 10 | [eru-cutover](v3/tickets/10-eru-cutover/prd.md) | done (applied 2026-12-05; real SessionEnd digest from a T3 Code session, draft `^5f6859b6adf8`) | 09 + user publishes 0.5.0 |
 
-## v4: deterministic checks (planning; freeze lifted 2026-12-06, sign-off next, ships as 0.5.3)
+## v4: deterministic checks (building, sequential; signed off 2026-12-06, ships as 0.5.3)
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [race-spike](v4/tickets/01-race-spike/prd.md) | ready | – | 1 |
+| 01 | [race-spike](v4/tickets/01-race-spike/prd.md) | done (spike.md: lost update 5/20 threads, 2/20 processes; Stop race 20/20 both modes, three git races) | – | 1 |
 | 05 | [code-rules](v4/tickets/05-code-rules/prd.md) | ready | – | 1 |
 | 02 | [single-lock](v4/tickets/02-single-lock/prd.md) | ready | 01 | 2 |
 | 03 | [model-test](v4/tickets/03-model-test/prd.md) | ready | 01, 02 | 3 |

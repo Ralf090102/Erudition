@@ -1,7 +1,7 @@
 ---
 version: v4
-status: planning
-build:
+status: building
+build: sequential
 ---
 
 # v4: deterministic checks from the bug history
@@ -55,3 +55,6 @@ Source: the 2026-12-06 council on poteto's "All code is slop except mine" (vault
 
 - 2026-12-06 (spec critic, before sign-off): 18 gaps fixed. 04 gains a competing git process, a kill-mid-write worker and a temp vault with interface and git sync (the bootstrap fixture vault has neither); 02 defines `file_lock`/`vault_lock`, the lock scope (git and the index update run after release) and the exact timeout text; 03 runs Stop sync alone and gains a reader-during-write invariant, which is now 08's trigger with 04's kill test; 05 covers `bootstrap.py:66` and `:506`; 07 merges its workflow to `main` first, skips stress and smoke, and runs after 09; 09 reintroduces the summariser's two halves separately; 10 states how the pending line is seeded, what lint checks and how smoke is excluded; R5 allows `# type: ignore` only.
 
+
+- 2026-12-06 (user, sign-off): status `building`, build mode `sequential` (the user asked for a one-shot build in one session; orchestrated would have spent two builder + critic rounds per wave on waves of at most two tickets).
+- 2026-12-06 (01 race spike, `specs/v4/spike.md`): 03 runs threads in one process with the interleaving forced by a monkeypatched pause inside each read-modify-write (natural interleaving lost a line in only 10–25% of runs, in both modes). 04 stays on real processes and real git. The spike found that the Stop race is three races: obsidian-git committing Stop's staged changes first (`git commit` "nothing to commit", 20/20 runs), a `HEAD` ref-lock race (`cannot lock ref 'HEAD'`, not retried), and `index.lock` held past the 3 retries (1/20). The first two make 04's no-warning assertion fail on today's `sync_at_stop`; fixing them changes `git_utils` behavior, outside the non-goals, so it waits for the user's decision.
