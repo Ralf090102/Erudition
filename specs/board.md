@@ -44,7 +44,7 @@
 | 09 | [release-prep](v3/tickets/09-release-prep/prd.md) | done (596 pass on Windows, uv build OK; tag + PyPI publish are the user's) | 01–08 |
 | 10 | [eru-cutover](v3/tickets/10-eru-cutover/prd.md) | done (applied 2026-12-05; real SessionEnd digest from a T3 Code session, draft `^5f6859b6adf8`) | 09 + user publishes 0.5.0 |
 
-## v4: deterministic checks (planning; build after 2027-01-02)
+## v4: deterministic checks (planning; freeze lifted 2026-12-06, sign-off next, ships as 0.5.3)
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|

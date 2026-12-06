@@ -10,7 +10,9 @@ build:
 
 Source: the 2026-12-06 council on poteto's "All code is slop except mine" (vault `03-Resources/Agent-Code-Quality.md`), grilled the same day (Q1–Q14, every recommendation accepted by the user, plus item h). Ruff and mypy went in beforehand as v3 polish (v3 `plan.md` Post-release, 2026-12-06).
 
-**Freeze:** planned now, built after the Eru v2.1 test reads out on 2027-01-02 (user, 2026-12-05; plan-now-build-later chosen 2026-12-06). `status` stays `planning` until then.
+**Freeze lifted for this version (user, 2026-12-06):** v4 is built now and ships as **0.5.3**. The Eru v2.1 4-week test window restarts on the day 0.5.3 is pinned in Eru, and the no-new-version freeze resumes then (decision in the vault's `Eru.md`). The build doesn't touch the running system: Eru uses the installed, pinned 0.5.2 until 0.5.3 is released and pinned.
+
+**Next step (a fresh session):** run `/ticket` here for the **sign-off** (step 6): pick the build mode (orchestrated recommended: waves 1 and 3 each hold two tickets with real work), then set `build:` and `status: building`. Branch per ticket (`v4/<ticket-slug>`), PRs into `main`, merges wait for the user. 07 (mutation workflow on `main`) and the 0.5.3 PyPI publish need the user's go.
 
 ## In scope (by wave)
 
@@ -48,6 +50,8 @@ Source: the 2026-12-06 council on poteto's "All code is slop except mine" (vault
 - 08 (`DailyNote` + atomic writes) is built only if 03 or 04 fails on an in-place rewrite.
 
 ## Amendments
+
+- 2026-12-06 (user): freeze lifted for v4: build now, ship 0.5.3 (02 changes behavior, decision Q5), restart the v2.1 test window on the pin date. Beat: building now and holding the release until 2027-01-02.
 
 - 2026-12-06 (spec critic, before sign-off): 18 gaps fixed. 04 gains a competing git process, a kill-mid-write worker and a temp vault with interface and git sync (the bootstrap fixture vault has neither); 02 defines `file_lock`/`vault_lock`, the lock scope (git and the index update run after release) and the exact timeout text; 03 runs Stop sync alone and gains a reader-during-write invariant, which is now 08's trigger with 04's kill test; 05 covers `bootstrap.py:66` and `:506`; 07 merges its workflow to `main` first, skips stress and smoke, and runs after 09; 09 reintroduces the summariser's two halves separately; 10 states how the pending line is seeded, what lint checks and how smoke is excluded; R5 allows `# type: ignore` only.
 
