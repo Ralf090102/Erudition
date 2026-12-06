@@ -398,7 +398,9 @@ An env var always wins over the config file for the setting it covers. Hooks als
 ## Development
 
 ```bash
-pip install -e ".[dev]"
+uv run pytest          # uv installs the dev group by default
+# or, with pip 25.1+:
+pip install -e . --group dev
 pytest
 ```
 
