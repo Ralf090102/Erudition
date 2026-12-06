@@ -44,17 +44,17 @@
 | 09 | [release-prep](v3/tickets/09-release-prep/prd.md) | done (596 pass on Windows, uv build OK; tag + PyPI publish are the user's) | 01–08 |
 | 10 | [eru-cutover](v3/tickets/10-eru-cutover/prd.md) | done (applied 2026-12-05; real SessionEnd digest from a T3 Code session, draft `^5f6859b6adf8`) | 09 + user publishes 0.5.0 |
 
-## v4: deterministic checks (building, sequential; signed off 2026-12-06, ships as 0.5.3)
+## v4: deterministic checks (Erudition 0.5.3; done 2026-12-06)
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
 | 01 | [race-spike](v4/tickets/01-race-spike/prd.md) | done (spike.md: lost update 5/20 threads, 2/20 processes; Stop race 20/20 both modes, three git races) | – | 1 |
 | 05 | [code-rules](v4/tickets/05-code-rules/prd.md) | done (R1–R4 pass; bite on render.py fails all four; 644 pass, ruff + mypy clean) | – | 1 |
 | 02 | [single-lock](v4/tickets/02-single-lock/prd.md) | done (3 interleaving tests failed on HEAD, pass after; held lock → exact text, note unchanged; 653 pass, ruff + mypy clean) | 01 | 2 |
-| 03 | [model-test](v4/tickets/03-model-test/prd.md) | built (ci ~55 s; deep 500 examples pass in 561 s; each of 5 lock removals finds a counterexample); CI green on 3 OSes × 2 Pythons (run 47626018629) | 01, 02 | 3 |
-| 04 | [stress-test](v4/tickets/04-stress-test/prd.md) | built (5 consecutive local passes, 37.5–39.8 s; bites: one-attempt retry → git add failed on index.lock, no lock → w0-line3 lost; Stop race fixed in git_utils); CI green on 3 OSes (run 47626018629) | 01, 02 | 3 |
-| 08 | [dailynote-atomic](v4/tickets/08-dailynote-atomic/prd.md) | built (triggered by 03 torn read); 658 pass; User-check (Obsidian) open | 03, 04 | 4 |
+| 03 | [model-test](v4/tickets/03-model-test/prd.md) | done (ci ~55 s; deep 500 examples pass in 561 s; each of 5 lock removals finds a counterexample); CI green on 3 OSes × 2 Pythons (run 47626018629) | 01, 02 | 3 |
+| 04 | [stress-test](v4/tickets/04-stress-test/prd.md) | done (5 consecutive local passes, 37.5–39.8 s; bites: one-attempt retry → git add failed on index.lock, no lock → w0-line3 lost; Stop race fixed in git_utils); CI green on 3 OSes (run 47626018629) | 01, 02 | 3 |
+| 08 | [dailynote-atomic](v4/tickets/08-dailynote-atomic/prd.md) | done (triggered by 03 torn read); 658 pass; User-check (Obsidian) open | 03, 04 | 4 |
 | 06 | [comment-pass](v4/tickets/06-comment-pass/prd.md) | done (comments 155 full-line + 42 trailing → 12 + 24, all `# platform:`/`# noqa`; R5 bite on render.py fails; MCP tool-schema diff empty; 663 pass, ruff + mypy clean) | 05; after 02–04, 08 | 5 |
-| 07 | [mutation-score](v4/tickets/07-mutation-score/prd.md) | built (local WSL run: 1478/1856 killed, 79.6%; per-module table in Amendments; survivors triaged: equivalent or one backlog entry; `gh workflow run` waits for the merge to main) | 02–06, 09 | 7 |
+| 07 | [mutation-score](v4/tickets/07-mutation-score/prd.md) | done (local WSL run: 1478/1856 killed, 79.6%; per-module table in Amendments; survivors triaged: equivalent or one backlog entry; official run 47630526510 matches) | 02–06, 09 | 7 |
 | 09 | [acceptance-bugs](v4/tickets/09-acceptance-bugs/prd.md) | done (5/5 reintroductions fail a check, acceptance.md; R1 tightened after the timeout half slipped through) | 02–06 | 6 |
-| 10 | [smoke-driver](v4/tickets/10-smoke-driver/prd.md) | built (pytest -m smoke 1 passed, 4.8 s; bite: append_log_line unregistered → 12 == 13 fails; real setup: doctor all ✅ on 0.5.2, list_tools 13, lint 1 vault-content error (Eru.md 13.5 KB); CI smoke job green on 3 OSes (run 47626018629); Mac User-check open) | 01–09 | 8 |
+| 10 | [smoke-driver](v4/tickets/10-smoke-driver/prd.md) | done (pytest -m smoke 1 passed, 4.8 s; bite: append_log_line unregistered → 12 == 13 fails; real setup: doctor all ✅ on 0.5.2, list_tools 13, lint 1 vault-content error (Eru.md 13.5 KB); CI smoke job green on 3 OSes (run 47626018629); Mac smoke passed (user)) | 01–09 | 8 |
