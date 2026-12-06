@@ -27,6 +27,10 @@ Report: vault note `01-Projects/Erudition/Erudition-Architecture-Review.md`. Bug
 
 Today a session in a code repo (terminal or T3 Code) gets nothing from SessionStart (`hook session-start` prints `{}` outside the vault); the project's Eru note reaches it only through `/eru-catchup` or an `eru` tool call the model decides to make. Candidate: for a repo in `[automation.projects]`, inject a ~1 KB brief from `<P>.md` (Objectives Now, last 3 Decisions, the repo's next ready ticket from `specs/board.md`) plus that project's last 5 Log lines. Measure before and after: does the session pick up open work without being told? Eru v2.2 candidate; needs the user's go.
 
+## Auto-approve digest drafts (user approved 2026-12-06)
+
+Decide at the Eru v2.1 4-week readout (2027-01-02), not before (freeze). If fewer than 20% of `auto:session` drafts were discarded over the test window, the digest writes straight to `## Log` instead of `## Log (pending)`, and review becomes optional (`list_pending` stays for anything a check flags). Measure the discard rate and how many approved drafts were edited: a high edit rate means drafts are kept but wrong, which argues for keeping review. Example of a draft worth editing: a Mac session line said "PR #15 opened, awaiting merge" for a PR already merged when it was reviewed (2026-12-06), so a draft can go stale between session end and review; the check could refresh PR state before writing. Pairs with the digest batch check under `check.md` verdict files below.
+
 ## From the 2026-12-05 council on archive and one-shot work (user approved)
 
 Not before the Eru v2.1 4-week test reads out.
