@@ -70,16 +70,17 @@ def _own_nodes(scope: ast.AST):
 
 
 def _bounds_popen(scope: ast.AST) -> bool:
-    """Whether the function waits on its process with a timeout."""
-    for node in _own_nodes(scope):
-        if (
-            isinstance(node, ast.Call)
-            and isinstance(node.func, ast.Attribute)
-            and node.func.attr in ("wait", "communicate")
-            and _keyword(node, "timeout") is not None
-        ):
-            return True
-    return False
+    """Whether the function waits on its process, and every wait has a
+    timeout: one unbounded `communicate()` hangs even when a fallback wait
+    after it is bounded (v4/09 reintroduced the summariser hang that way)."""
+    waits = [
+        node
+        for node in _own_nodes(scope)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Attribute)
+        and node.func.attr in ("wait", "communicate")
+    ]
+    return bool(waits) and all(_keyword(node, "timeout") is not None for node in waits)
 
 
 def r1_timeout(modules) -> list[str]:
@@ -103,8 +104,8 @@ def r1_timeout(modules) -> list[str]:
                         )
                     elif name not in DETACHED_POPEN and not _bounds_popen(scope):
                         problems.append(
-                            f"R1 {name}:{node.lineno}: subprocess.Popen never waited on with a timeout; "
-                            "call .wait(timeout=) or .communicate(timeout=) in the same function"
+                            f"R1 {name}:{node.lineno}: subprocess.Popen waited on without a timeout, or never; "
+                            "give every .wait() and .communicate() in the same function a timeout="
                         )
     return problems
 
@@ -272,7 +273,13 @@ def test_popen_in_an_allowed_module_must_still_be_bounded():
     unbounded = _parsed("import subprocess\ndef f():\n    p = subprocess.Popen(['x'])\n    p.wait()\n", "summarise.py")
     bounded = _parsed("import subprocess\ndef f():\n    p = subprocess.Popen(['x'])\n    p.wait(timeout=3)\n", "summarise.py")
     detached = _parsed("import subprocess\ndef f():\n    subprocess.Popen(['x'])\n", "launch.py")
+    unbounded_first_wait = _parsed(
+        "import subprocess\ndef f():\n    p = subprocess.Popen(['x'])\n    try:\n        p.communicate('in')\n"
+        "    except subprocess.TimeoutExpired:\n        p.communicate(timeout=5)\n",
+        "summarise.py",
+    )
     assert len(r1_timeout(unbounded)) == 1
+    assert len(r1_timeout(unbounded_first_wait)) == 1
     assert r1_timeout(bounded) == r1_timeout(detached) == []
 
 

@@ -56,5 +56,5 @@
 | 08 | [dailynote-atomic](v4/tickets/08-dailynote-atomic/prd.md) | built (triggered by 03 torn read); 658 pass; User-check (Obsidian) open | 03, 04 | 4 |
 | 06 | [comment-pass](v4/tickets/06-comment-pass/prd.md) | done (comments 155 full-line + 42 trailing → 12 + 24, all `# platform:`/`# noqa`; R5 bite on render.py fails; MCP tool-schema diff empty; 663 pass, ruff + mypy clean) | 05; after 02–04, 08 | 5 |
 | 07 | [mutation-score](v4/tickets/07-mutation-score/prd.md) | ready | 02–06, 09 | 7 |
-| 09 | [acceptance-bugs](v4/tickets/09-acceptance-bugs/prd.md) | ready | 02–06 | 6 |
+| 09 | [acceptance-bugs](v4/tickets/09-acceptance-bugs/prd.md) | done (5/5 reintroductions fail a check, acceptance.md; R1 tightened after the timeout half slipped through) | 02–06 | 6 |
 | 10 | [smoke-driver](v4/tickets/10-smoke-driver/prd.md) | ready | 01–09 | 8 |
