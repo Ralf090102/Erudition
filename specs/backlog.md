@@ -39,3 +39,13 @@ Not before the Eru v2.1 4-week test reads out.
 - Move the Daily section rules (`## Log`, `## Log (pending)` insert/find/drop) from `logline` and `pending` into `erudition/dailynote.py` (v4/08 built only the atomic write and read; the move is a pure refactor with no failing check behind it).
 - Take over the writer lock at once when the pid in it is no longer running (v4/04: a writer killed while holding `.erudition/log.lock` blocks every Erudition writer for 30 s, the stale age). Needs a pid-alive check that is safe on Windows, where `os.kill(pid, 0)` terminates the process.
 - Split candidates from v4/06's comment pass (each needed section banners to navigate): `lint.py` (parsing, rules, Stop hook, CLI), `render.py` (model, CURRENT.md, Dashboard.md), `server.py` (helpers, tools), `installed.py` (skills, MCP servers, plugins, hooks, CLIs).
+
+## Orchestrator digest (council 2026-12-06, user approved for the backlog)
+
+Idea: a bot that takes over choosing and dispatching work, and asks the user to approve from their phone. The council turned it down as an autonomous orchestrator because of approval fatigue, a priority call based on sparse notes, and the freeze. Instead it proposed a v5 candidate that starts only after the v2.1 4-week test reads out.
+- **Brain:** a daily scheduled task reads `### Now` across project and area notes plus open PRs (`gh`) and writes 3 ranked proposals. It is read-only, with no code access and no sessions.
+- **Mouth:** one daily message ("Now: A, B. Ready to merge: PR #12. Reply 1/2/merge"). It is silent otherwise.
+- **Hands (later):** a reply starts one thread for that item under the existing rules (branch, PR, merge waits for the user). A failure or stall comes back as a message.
+- **Ship order:** Brain + Mouth only, for a month. If fewer than half the proposals would be approved, fix the ranking before adding Hands. If the user taps "go" without reading, Hands has earned its place.
+- **Required ticket, threat model:** a sender allowlist and a protected bot token; reply IDs bound to one item, with expiry and no replay; prompt injection from `00-Inbox/`, scraped notes and PR or issue text becoming proposals; the privacy of vault content passing through Telegram or n8n servers.
+- Note: the existing `list_pending`/`resolve_pending` queue holds only pending Log lines. Using it as the approval store would mean extending it.
