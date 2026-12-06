@@ -90,7 +90,7 @@ def stop_payload(sync_memory_fn: Callable[[], tuple[bool, str]]) -> dict:
         ok, message = sync_memory_fn()
         if not ok:
             print(message, file=sys.stderr)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         print(f"memory sync failed: {exc}", file=sys.stderr)
     return {}
 
@@ -158,7 +158,7 @@ def _git_sync_at_stop(config) -> str | None:
 
             interface = _load_interface(config)
             problems = unsafe_daily_lines(config.vault_path, interface, manifest.automation.deny_terms) if interface else []
-        except Exception as exc:
+        except Exception as exc:  # noqa: BLE001
             print(f"daily scan skipped: {exc}", file=sys.stderr)
             problems = []
         if problems:
@@ -191,7 +191,7 @@ def _lint_at_stop(config) -> str | None:
         from erudition.lint import stop_check
 
         return stop_check(config.vault_path, interface)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         print(f"lint skipped: {exc}", file=sys.stderr)
         return None
 
@@ -203,7 +203,7 @@ def _render_session_note(config, lines: list[str]) -> str:
     as before. Warnings are appended to `lines`."""
     try:
         interface = _load_interface(config)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         lines.append(f"⚠️ {exc}")
         return config.session_start_note
     if interface is None:
@@ -217,7 +217,7 @@ def _render_session_note(config, lines: list[str]) -> str:
         manifest = load_manifest(config.vault_path, config.manifest_path)
         model = render.build_model(config.vault_path, interface, manifest)
         render.write_current(config.vault_path, interface, manifest, host_key(), model)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         if (config.vault_path / target).is_file():
             lines.append(f"⚠️ {target} render failed ({exc}); this is the last render.")
             return target
@@ -225,13 +225,13 @@ def _render_session_note(config, lines: list[str]) -> str:
         return interface.folders.threads
     try:
         render.write_dashboard(config.vault_path, interface, manifest, host_key(), model)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         lines.append(f"⚠️ {interface.render.dashboard} render failed ({exc}).")
     try:
         from erudition.installed import write_installed
 
         write_installed(config.vault_path, interface, manifest, host_key())
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         lines.append(f"⚠️ {interface.render.installed} render failed ({exc}).")
     return target
 
@@ -251,7 +251,7 @@ def _dashboard_at_stop(config) -> None:
 
         manifest = load_manifest(config.vault_path, config.manifest_path)
         render.write_dashboard(config.vault_path, interface, manifest, host_key())
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         print(f"dashboard render skipped: {exc}", file=sys.stderr)
 
 
@@ -341,7 +341,7 @@ def _automation_at_start(config, lines: list[str], today=None) -> None:
         if not manifest.automation.enabled:
             return
         interface = _load_interface(config)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         lines.append(f"⚠️ digest skipped: {exc}")
         return
     if interface is None:
@@ -350,11 +350,11 @@ def _automation_at_start(config, lines: list[str], today=None) -> None:
         from erudition.launch import digest_command
 
         _launch(digest_command("--backfill"), config.vault_path)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         lines.append(f"⚠️ digest backfill not started: {exc}")
     try:
         _nudges(config, interface, lines, today or dt.date.today())
-    except Exception as exc:  # a nudge must never cost the session its context
+    except Exception as exc:  # a nudge must never cost the session its context  # noqa: BLE001
         lines.append(f"⚠️ digest nudges skipped: {exc}")
 
 
@@ -434,7 +434,7 @@ def _run_pre_tool_use(subcommand: str, stdin_text: str | None) -> int:
     try:
         hook_input = _parse_hook_input(_read_stdin() if stdin_text is None else stdin_text)
         exit_code, message = _PRE_TOOL_USE_HOOKS[subcommand](hook_input)
-    except (Exception, SystemExit) as exc:
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
         print(f"erudition hook {subcommand} failed (allowing): {exc}", file=sys.stderr)
         return 0
     if message:
@@ -494,7 +494,7 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
             scan_message = _git_sync_at_stop(config)
             if scan_message:
                 payload["systemMessage"] = "\n".join(x for x in (payload.get("systemMessage"), scan_message) if x)
-    except (Exception, SystemExit) as exc:
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
         print(f"erudition hook {subcommand or '<none>'} failed: {exc}", file=sys.stderr)
         payload = {}
 

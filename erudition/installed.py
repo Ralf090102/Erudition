@@ -149,7 +149,7 @@ def _mcp_servers(home: Path) -> list[list[str]]:
             continue
         # Only these keys are read: env and headers hold secrets.
         if spec.get("command"):
-            args = spec.get("args") if isinstance(spec.get("args"), list) else []
+            args: list = spec["args"] if isinstance(spec.get("args"), list) else []
             command = " ".join(str(part) for part in [spec["command"], *args])
         elif spec.get("url"):
             command = f"{spec.get('type', 'http')} {_strip_query(str(spec['url']))}"
@@ -217,7 +217,7 @@ def _clis(manifest: Manifest) -> list[list[str]]:
         return []
     with ThreadPoolExecutor(max_workers=len(commands)) as pool:
         versions = list(pool.map(cli_version, commands))
-    return [[cmd, version] for cmd, version in zip(commands, versions)]
+    return [[cmd, version] for cmd, version in zip(commands, versions, strict=True)]
 
 
 def cli_version(command: str, timeout: float = VERSION_TIMEOUT) -> str:

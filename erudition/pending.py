@@ -14,6 +14,7 @@ from __future__ import annotations
 
 import datetime as dt
 import re
+from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -90,6 +91,8 @@ def _insert_pending(lines: list[str], line: str) -> list[str]:
     if log is None:
         lines = logline.insert_log_line("\n".join(lines), "-").split("\n")
         log = _section(lines, "Log")
+    if log is None:
+        raise RuntimeError("insert_log_line did not create a ## Log section")
     start, end = log
     last = max([i for i in range(start, end) if lines[i].strip()] or [start])
     block = ["", f"## {PENDING}", line]
@@ -239,8 +242,8 @@ def _edited(original: str, edit: str) -> str | None:
 def resolve_pending(
     vault: Path,
     interface: Interface,
-    approve: list[str] = (),
-    discard: list[str] = (),
+    approve: Sequence[str] = (),
+    discard: Sequence[str] = (),
     edits: dict[str, str] | None = None,
     days: int = 60,
     today: dt.date | None = None,

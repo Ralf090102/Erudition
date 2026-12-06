@@ -19,4 +19,7 @@ Originally "Mnemos", renamed to "Erudition" on 2026-08-01 after a name check fou
 
 - Tests: `uv run pytest -q` (Windows, macOS and Linux in CI). Tests never touch a real vault: fixtures build temp vaults, and fake secrets are generated at run time, never stored.
 - Hooks fail open: a hook problem goes to stderr and the session carries on.
+- Every hook and command must survive running twice and a crash at any step: derive the change from current state, write to a temp file, rename it into place.
+- Concurrent writers (parallel sessions, hooks, obsidian-git) each get their own file or key and are merged where they're read; a lock is the last resort.
+- Before changing a hook, name the one fact the change is safe because of (what else runs at that moment, which git state it assumes) and prove it by running it. Hook bugs surface far from the diff: `index.lock`, `DETACHED_PROCESS`, `SystemExit`.
 - Anything derived (search index, renders, digest state) lives under the vault's `.erudition/` or is rendered and untracked; the vault tracks only authored files.

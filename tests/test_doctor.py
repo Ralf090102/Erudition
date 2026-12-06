@@ -203,7 +203,7 @@ def test_unknown_host_fails(healthy, capsys, monkeypatch):
     code, out = _doctor(healthy, capsys)
 
     assert code == 1
-    assert _line(out, "host") == f"❌ host: newbox has no [hosts.newbox] section → erudition bootstrap"
+    assert _line(out, "host") == "❌ host: newbox has no [hosts.newbox] section → erudition bootstrap"
 
 
 def test_missing_mcp_entry_fails(healthy, capsys):

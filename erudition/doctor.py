@@ -146,7 +146,7 @@ def check_skills(r: Report, vault: Path, manifest: Manifest) -> None:
         return
     source = vault / rel
     if not source.is_dir():
-        r.fail("skills", f"{rel} is not in the vault", f"add it or fix [bootstrap] skills_dir")
+        r.fail("skills", f"{rel} is not in the vault", "add it or fix [bootstrap] skills_dir")
         return
     skills_home = r.home / ".claude" / "skills"
     missing, drifted, linked = [], [], 0
@@ -227,7 +227,7 @@ def check_untracked(r: Report, vault: Path, manifest: Manifest) -> None:
 
 def _fields(text: str) -> dict[str, str]:
     """`  Key: value` lines of `claude mcp get`, keys lowercased."""
-    out = {}
+    out: dict[str, str] = {}
     for line in text.splitlines():
         key, sep, value = line.strip().partition(":")
         if sep and line.startswith(" "):

@@ -26,6 +26,15 @@ def test_commit_write_succeeds_in_a_real_git_repo(tmp_path):
     assert "erudition: write note.md" in log
 
 
+@pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
+def test_commit_write_decodes_git_output_as_utf8(tmp_path):
+    # "あ" is E3 81 82 in UTF-8; 0x81 is undefined in cp1252, Windows' default.
+    _init_repo(tmp_path)
+    (tmp_path / "あ.md").write_text("hello\n", encoding="utf-8")
+
+    assert commit_write(tmp_path, "あ.md", "write") is None
+
+
 def test_commit_write_tags_the_action_label(tmp_path):
     _init_repo(tmp_path)
     (tmp_path / "note.md").write_text("hello\n", encoding="utf-8")

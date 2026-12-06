@@ -104,7 +104,7 @@ def _parse_reply(stdout: str) -> tuple[str, str] | None:
         return None
     if not isinstance(data, dict) or not isinstance(data.get("what"), str):
         return None
-    outcome = data.get("outcome") if isinstance(data.get("outcome"), str) else ""
+    outcome: str = data["outcome"] if isinstance(data.get("outcome"), str) else ""
     return data["what"], outcome
 
 

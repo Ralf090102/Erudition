@@ -123,7 +123,7 @@ def check(hook_input: dict) -> tuple[int, str]:
             f"set {latest[0]}'s plan.md to `status: maintenance`."
         )
 
-    if not statuses:
+    if latest is None:
         state = f"{name} has no version plan yet."
     else:
         state = f"{name} {latest[0]} is still {latest[1]}."

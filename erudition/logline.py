@@ -241,7 +241,7 @@ def _from_template(vault: Path, interface: Interface, day: dt.date, title: str) 
     try:
         text = template.read_text(encoding="utf-8")
     except OSError:
-        text = f"---\ntype: daily\ndate: {{{{date:YYYY-MM-DD}}}}\n---\n\n# {{{{date:YYYY-MM-DD}}}}\n\n## Log\n"
+        text = "---\ntype: daily\ndate: {{date:YYYY-MM-DD}}\n---\n\n# {{date:YYYY-MM-DD}}\n\n## Log\n"
 
     def fill(match: re.Match[str]) -> str:
         if match.group(1) == "title":
@@ -322,7 +322,7 @@ def _lock(path: Path):
             except OSError:
                 pass
             if time.monotonic() > deadline:
-                raise TimeoutError(f"Log lock {path} held for over {_LOCK_TIMEOUT_SECONDS:.0f}s")
+                raise TimeoutError(f"Log lock {path} held for over {_LOCK_TIMEOUT_SECONDS:.0f}s") from None
             time.sleep(0.01)
         except PermissionError:
             # Windows: the file is being deleted by the previous holder.

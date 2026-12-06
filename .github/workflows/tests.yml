@@ -22,6 +22,17 @@ jobs:
       - run: pip install -e ".[dev]"
       - run: pytest
 
+  lint:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: pip install -e ".[dev]"
+      - run: ruff check erudition tests
+      - run: mypy erudition
+
   bootstrap-smoke:
     # A real install, then bootstrap and doctor against tests/fixtures/vault
     # with a throwaway home folder and a fake `claude` CLI.

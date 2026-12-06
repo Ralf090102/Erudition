@@ -24,6 +24,7 @@ import datetime as dt
 import json
 import os
 import re
+import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -613,7 +614,7 @@ def _hot_spots(vault: Path, projects: list[Entry], today: dt.date, fn) -> list[t
         from concurrent.futures import ThreadPoolExecutor
 
         with ThreadPoolExecutor(max_workers=min(8, len(missing))) as pool:
-            for key, files in zip(missing, pool.map(lambda k: _safe(fn, Path(k)), missing)):
+            for key, files in zip(missing, pool.map(lambda k: _safe(fn, Path(k)), missing), strict=True):
                 repos[key] = files
     changed = bool(missing)
     out = []
@@ -634,7 +635,8 @@ def _hot_spots(vault: Path, projects: list[Entry], today: dt.date, fn) -> list[t
 def _safe(fn, repo: Path):
     try:
         return fn(repo)
-    except Exception:
+    except Exception as exc:  # noqa: BLE001
+        print(f"erudition: dashboard git lookup failed for {repo}: {exc}", file=sys.stderr)
         return None
 
 

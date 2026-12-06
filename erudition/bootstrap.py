@@ -144,11 +144,12 @@ def step_host(run: Run, vault: Path, manifest: Manifest) -> Manifest:
             text += "\n"
         new = text + "\n" + "\n".join([f"[hosts.{_toml_key(key)}]", *lines]) + "\n"
     else:
-        new = _insert_into_section(text, key, lines)
-        if new is None:
+        inserted = _insert_into_section(text, key, lines)
+        if inserted is None:
             run.fail("host", f"can't find the [hosts.{key}] header to add {', '.join(answers)}",
                      f"add them to [hosts.{key}] in {DEFAULT_MANIFEST_PATH} by hand")
             return manifest
+        new = inserted
     path.write_text(new, encoding="utf-8", newline="\n")
     run.done("host", f"{action.replace('add', 'added', 1)}")
     return load_manifest(vault)
@@ -227,7 +228,7 @@ def step_mcp(run: Run, manifest: Manifest) -> None:
     name = manifest.bootstrap.mcp_name
     entry = _mcp_entry(run.home, name)
     command = [entry.get("command"), *(entry.get("args") or [])] if entry is not None else None
-    if command == MCP_COMMAND and not entry.get("env"):
+    if entry is not None and command == MCP_COMMAND and not entry.get("env"):
         run.same("mcp", f"{name} already runs {' '.join(MCP_COMMAND)}")
         return
     claude = shutil.which("claude")
@@ -377,10 +378,10 @@ def filled_fragment(home: Path, vault: Path, rel: str, host: dict[str, str]) -> 
     """The vault's settings fragment with its placeholders filled for this machine."""
     try:
         fragment = json.loads((vault / rel).read_text(encoding="utf-8"))
-    except OSError:
-        raise FragmentError(f"{rel} is not in the vault", "add it or fix [bootstrap] settings_fragment")
+    except OSError as exc:
+        raise FragmentError(f"{rel} is not in the vault", "add it or fix [bootstrap] settings_fragment") from exc
     except ValueError as exc:
-        raise FragmentError(f"{rel} isn't valid JSON ({exc})", f"fix {rel}")
+        raise FragmentError(f"{rel} isn't valid JSON ({exc})", f"fix {rel}") from exc
 
     values = {key: str(value).replace("\\", "/") for key, value in host.items()}
     values.setdefault("vault_rule", vault_rule(vault))

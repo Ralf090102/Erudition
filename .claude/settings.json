@@ -1,0 +1,16 @@
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "Edit|Write|MultiEdit",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "uv run --no-project python -c \"import json,subprocess,sys; p=json.load(sys.stdin).get('tool_input',{}).get('file_path',''); p.endswith('.py') or sys.exit(0); r=subprocess.run(['uvx','ruff','check','--quiet',p],capture_output=True,text=True); print(r.stdout+r.stderr,file=sys.stderr); sys.exit(2 if r.returncode else 0)\"",
+            "timeout": 60
+          }
+        ]
+      }
+    ]
+  }
+}

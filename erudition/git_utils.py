@@ -31,6 +31,8 @@ def commit_write(vault_path: Path, vault_relative_path: str, action: str) -> str
             ["git", "-C", str(vault_path), "add", "--", vault_relative_path],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=_GIT_TIMEOUT_SECONDS,
         )
         if add.returncode != 0:
@@ -40,6 +42,8 @@ def commit_write(vault_path: Path, vault_relative_path: str, action: str) -> str
             ["git", "-C", str(vault_path), "commit", "-m", message],
             capture_output=True,
             text=True,
+            encoding="utf-8",
+            errors="replace",
             timeout=_GIT_TIMEOUT_SECONDS,
         )
         if commit.returncode != 0:

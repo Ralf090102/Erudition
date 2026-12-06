@@ -38,7 +38,7 @@ from erudition.logline import Draft
 from erudition.manifest import AutomationSpec, Manifest
 from erudition.redact import redact
 from erudition.summarise import Summary, summarise
-from erudition.transcript import Session, find_transcripts, parse, project_for, record_for_llm
+from erudition.transcript import find_transcripts, parse, project_for, record_for_llm
 from erudition.workdir import ensure as ensure_workdir
 
 LOCK_NAME = "digest.lock"
@@ -240,7 +240,7 @@ def run_digest(
             _guarded(digest_session, ctx, path, report, data)
         try:
             digest_git(ctx, since, report)
-        except Exception as exc:  # one bad repo must not lose the sessions
+        except Exception as exc:  # one bad repo must not lose the sessions  # noqa: BLE001
             report.errors.append(f"git: {exc}")
         data["last_run"] = _iso(ctx.now)
     if not ctx.dry_run:
@@ -260,7 +260,7 @@ def _guarded(fn, ctx, path, report, data) -> None:
     ctx.heartbeat()
     try:
         fn(ctx, path, report, data)
-    except Exception as exc:
+    except Exception as exc:  # noqa: BLE001
         report.errors.append(f"{path.name}: {exc.__class__.__name__}: {exc}")
 
 
