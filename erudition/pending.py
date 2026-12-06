@@ -18,7 +18,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from erudition import logline, state
+from erudition import dailynote, logline, state
 from erudition.interface import Interface
 from erudition.logline import Draft, LogResult
 
@@ -120,16 +120,11 @@ def _drop_empty_pending(lines: list[str]) -> list[str]:
 
 
 def _read(target: Path) -> tuple[str, str]:
-    with target.open(encoding="utf-8", newline="") as f:
-        raw = f.read()
-    newline = "\r\n" if "\r\n" in raw else "\n"
-    return raw.replace("\r\n", "\n"), newline
+    return dailynote.read(target)
 
 
 def _write(target: Path, text: str, newline: str) -> None:
-    target.parent.mkdir(parents=True, exist_ok=True)
-    with target.open("w", encoding="utf-8", newline="") as f:
-        f.write(text.replace("\n", newline))
+    dailynote.write_atomic(target, text.replace("\n", newline), newline="")
 
 
 def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:

@@ -18,7 +18,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from erudition import logline, memory_sync, pending, search_index
+from erudition import dailynote, logline, memory_sync, pending, search_index
 from erudition.config import EruditionConfigError, load_config
 from erudition.git_utils import commit_write
 from erudition.interface import Interface, InterfaceError, load_interface
@@ -199,8 +199,7 @@ def _write_vault_file(
                     return f"Dry run: would create {path}\n\n{preview}"
                 return f"Dry run: would overwrite {path}\n\n{_diff_preview(old_content, new_content, path)}"
 
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text(new_content, encoding="utf-8")
+            dailynote.write_atomic(target, new_content)
     except (TimeoutError, PermissionError):
         return _locked_message(path)
 
@@ -242,8 +241,7 @@ def _append_index_entry(index_path: str, title: str, link_target: str, descripti
             existing += "\n"
         updated = existing + line + "\n"
 
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text(updated, encoding="utf-8")
+        dailynote.write_atomic(target, updated)
 
     if _config.auto_commit:
         commit_write(VAULT_PATH, index_path, "update index")
@@ -267,7 +265,7 @@ def read_note(path: str) -> str:
         return f"Note not found: {path}"
     if not target.suffix == ".md":
         return f"Not a markdown file: {path}"
-    return target.read_text(encoding="utf-8")
+    return dailynote.read_text(target)
 
 
 @mcp.tool()
