@@ -52,6 +52,7 @@ Source: the 2026-12-06 council on poteto's "All code is slop except mine" (vault
 ## Amendments
 
 - 2026-12-06 (user): freeze lifted for v4: build now, ship 0.5.3 (02 changes behavior, decision Q5), restart the v2.1 test window on the pin date. Beat: building now and holding the release until 2027-01-02.
+- 2026-12-06 (smoke run): the dev tools move from the `dev` extra to a `dev` dependency group (PEP 735), because a fresh checkout's `uv run pytest` failed on the missing `hypothesis` (an extra isn't installed by default; uv installs the `dev` group by default). CI and the README switch to `pip install -e . --group dev` after a pip upgrade (pip 25.1+). Beat: keeping the extra and documenting `--extra dev`, which leaves the failing default in place.
 
 - 2026-12-06 (spec critic, before sign-off): 18 gaps fixed. 04 gains a competing git process, a kill-mid-write worker and a temp vault with interface and git sync (the bootstrap fixture vault has neither); 02 defines `file_lock`/`vault_lock`, the lock scope (git and the index update run after release) and the exact timeout text; 03 runs Stop sync alone and gains a reader-during-write invariant, which is now 08's trigger with 04's kill test; 05 covers `bootstrap.py:66` and `:506`; 07 merges its workflow to `main` first, skips stress and smoke, and runs after 09; 09 reintroduces the summariser's two halves separately; 10 states how the pending line is seeded, what lint checks and how smoke is excluded; R5 allows `# type: ignore` only.
 
