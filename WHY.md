@@ -31,9 +31,9 @@ These features also solve a problem, autonomous agents writing continuously in t
 
 ## Write safety: durability, not locking
 
-Flat files have no locking. If two writers touch the same note within moments of each other, the later write wins silently, no merge, no conflict marker.
+Flat files have no locking. Erudition's own writers share one lock file per vault (`.erudition/log.lock`, held from read to write), so they never lose each other's update; but a human in Obsidian or obsidian-git can't take it, and if one of them touches the same note within moments of an Erudition write, the later write wins silently, no merge, no conflict marker.
 
-Closing that gap completely means row-level locking, which means becoming a database. So Erudition doesn't try to prevent the collision, it makes sure the collision is never silent or unrecoverable. An optional, off-by-default setting commits every write to git with a distinct message, so a clobbered note is one `git log` away from recovery. Every write-shaped tool also supports a dry-run mode that previews a change before anything touches disk.
+Closing that gap for every editor means row-level locking, which means becoming a database. So Erudition doesn't try to prevent the collision, it makes sure the collision is never silent or unrecoverable. An optional, off-by-default setting commits every write to git with a distinct message, so a clobbered note is one `git log` away from recovery. Every write-shaped tool also supports a dry-run mode that previews a change before anything touches disk.
 
 The result is a permanent, documented assumption: one active writer at a time. Not a v1 limitation waiting on a fix.
 

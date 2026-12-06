@@ -148,7 +148,7 @@ def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:
     target = Path(vault) / rel
     line = logline.format_line(project, what, outcome, draft.source, draft.id)
 
-    with logline._lock(Path(vault) / ".erudition" / logline.LOCK_NAME):
+    with logline.vault_lock(vault):
         if target.is_file():
             text, newline = _read(target)
         else:
@@ -264,7 +264,7 @@ def resolve_pending(
             report.unknown.append(id)
 
     paths = sorted({by_id[i].path for i in want_approve + want_discard if i in by_id})
-    with logline._lock(Path(vault) / ".erudition" / logline.LOCK_NAME):
+    with logline.vault_lock(vault):
         for rel in paths:
             target = Path(vault) / rel
             try:

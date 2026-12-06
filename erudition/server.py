@@ -8,10 +8,12 @@ memory-type taxonomy, and write durability are config-driven instead of
 baked into this file. See erudition/config.py for resolution order.
 """
 
+import contextlib
 import datetime
 import difflib
 import re
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
@@ -143,35 +145,66 @@ def _stamp_completed_tasks(old_content: str, new_content: str) -> str:
     return "\n".join(stamp(line) for line in new_content.split("\n"))
 
 
+class _Refused(Exception):
+    """A write refused after reading the note: the message is the tool's result."""
+
+
+def _locked_message(path: str) -> str:
+    return (
+        f"Nothing written: {path} is locked by another Erudition writer "
+        f"(.erudition/{logline.LOCK_NAME}). Try again."
+    )
+
+
 def _write_vault_file(
-    path: str, content: str, overwrite: bool, action: str, dry_run: bool = False
+    path: str,
+    content: str | Callable[[str | None], str],
+    overwrite: bool,
+    action: str,
+    dry_run: bool = False,
 ) -> str:
     """Shared write path for anything that writes a whole file to the vault:
     resolves the path, enforces the overwrite guard, previews or writes, and
     applies the optional commit-after-write toggle. Returns the tool's result
     message. In dry_run mode, nothing is written — the return value describes
     what would happen instead.
+
+    `content` is the new text, or a function from the current text (None when
+    the note doesn't exist) to the new text, which may raise _Refused. The
+    read, that function and the write all run under the vault's writer lock,
+    so no other Erudition writer's update lands in between; the search-index
+    update and the git commit run after the lock is released. A dry run takes
+    no lock.
     """
     target = _resolve(path)
     if not path.endswith(".md"):
         return "Error: path must end with .md"
 
-    existed = target.exists()
-    old_content = target.read_text(encoding="utf-8") if existed else ""
-    content = _stamp_completed_tasks(old_content, content)
+    try:
+        with contextlib.nullcontext() if dry_run else logline.vault_lock(VAULT_PATH):
+            existed = target.exists()
+            old_content = target.read_text(encoding="utf-8") if existed else ""
+            try:
+                new_content = content(old_content if existed else None) if callable(content) else content
+            except _Refused as refusal:
+                return str(refusal)
+            new_content = _stamp_completed_tasks(old_content, new_content)
 
-    if existed and not overwrite:
-        return f"Note already exists: {path}. Pass overwrite=True to replace it."
+            if existed and not overwrite:
+                return f"Note already exists: {path}. Pass overwrite=True to replace it."
 
-    if dry_run:
-        if not existed:
-            preview = content if len(content) <= 2000 else content[:2000] + "\n... (truncated)"
-            return f"Dry run: would create {path}\n\n{preview}"
-        return f"Dry run: would overwrite {path}\n\n{_diff_preview(old_content, content, path)}"
+            if dry_run:
+                if not existed:
+                    preview = new_content if len(new_content) <= 2000 else new_content[:2000] + "\n... (truncated)"
+                    return f"Dry run: would create {path}\n\n{preview}"
+                return f"Dry run: would overwrite {path}\n\n{_diff_preview(old_content, new_content, path)}"
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(content, encoding="utf-8")
-    index_warning = search_index.update_file(VAULT_PATH, path, content, target.stat().st_mtime)
+            target.parent.mkdir(parents=True, exist_ok=True)
+            target.write_text(new_content, encoding="utf-8")
+    except (TimeoutError, PermissionError):
+        return _locked_message(path)
+
+    index_warning = search_index.update_file(VAULT_PATH, path, new_content, target.stat().st_mtime)
 
     result = f"Written: {path}"
     if index_warning:
@@ -181,7 +214,7 @@ def _write_vault_file(
         if warning:
             result += f" ({warning})"
     if existed:
-        diff = _diff_preview(old_content, content, path)
+        diff = _diff_preview(old_content, new_content, path)
         if diff != "(no changes)":
             result += f"\n\n{diff}"
     return result
@@ -190,25 +223,27 @@ def _write_vault_file(
 def _append_index_entry(index_path: str, title: str, link_target: str, description: str) -> None:
     """Add a one-line pointer to a MEMORY.md-style index, unless one for this
     file already exists. Never refuses on an existing index — it's an append
-    target, not a create-once note.
+    target, not a create-once note. Raises TimeoutError when another writer
+    holds the vault's writer lock past its timeout.
     """
     target = _resolve(index_path)
-    existing = target.read_text(encoding="utf-8") if target.exists() else ""
+    with logline.vault_lock(VAULT_PATH):
+        existing = target.read_text(encoding="utf-8") if target.exists() else ""
 
-    if f"({link_target})" in existing:
-        return  # already indexed
+        if f"({link_target})" in existing:
+            return  # already indexed
 
-    hook = description.strip().splitlines()[0] if description.strip() else ""
-    line = f"- [{title}]({link_target})"
-    if hook:
-        line += f": {hook}"
+        hook = description.strip().splitlines()[0] if description.strip() else ""
+        line = f"- [{title}]({link_target})"
+        if hook:
+            line += f": {hook}"
 
-    if existing and not existing.endswith("\n"):
-        existing += "\n"
-    updated = existing + line + "\n"
+        if existing and not existing.endswith("\n"):
+            existing += "\n"
+        updated = existing + line + "\n"
 
-    target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(updated, encoding="utf-8")
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_text(updated, encoding="utf-8")
 
     if _config.auto_commit:
         commit_write(VAULT_PATH, index_path, "update index")
@@ -446,16 +481,16 @@ def append_to_note(path: str, content: str, dry_run: bool = False) -> str:
     if not path.endswith(".md"):
         return "Error: path must end with .md"
 
-    target = _resolve(path)
-    existing = target.read_text(encoding="utf-8") if target.exists() else ""
+    def appended(existing: str | None) -> str:
+        existing = existing or ""
+        if existing:
+            if not existing.endswith("\n"):
+                existing += "\n"
+            if not existing.endswith("\n\n"):
+                existing += "\n"
+        return existing + content
 
-    if existing:
-        if not existing.endswith("\n"):
-            existing += "\n"
-        if not existing.endswith("\n\n"):
-            existing += "\n"
-
-    return _write_vault_file(path, existing + content, overwrite=True, action="append", dry_run=dry_run)
+    return _write_vault_file(path, appended, overwrite=True, action="append", dry_run=dry_run)
 
 
 @mcp.tool()
@@ -480,24 +515,20 @@ def str_replace_in_note(
         new_string: The text to replace it with.
         dry_run: If True, write nothing and return a preview (diff) instead.
     """
-    target = _resolve(path)
-    if not path.endswith(".md"):
-        return "Error: path must end with .md"
-    if not target.exists():
-        return f"Note not found: {path}"
+    def replaced(old_content: str | None) -> str:
+        if old_content is None:
+            raise _Refused(f"Note not found: {path}")
+        count = old_content.count(old_string)
+        if count == 0:
+            raise _Refused(f"No match found for the given string in {path}.")
+        if count > 1:
+            raise _Refused(
+                f"Ambiguous: found {count} matches for the given string in {path}. "
+                "Include more surrounding context so it matches exactly once."
+            )
+        return old_content.replace(old_string, new_string, 1)
 
-    old_content = target.read_text(encoding="utf-8")
-    count = old_content.count(old_string)
-    if count == 0:
-        return f"No match found for the given string in {path}."
-    if count > 1:
-        return (
-            f"Ambiguous: found {count} matches for the given string in {path}. "
-            "Include more surrounding context so it matches exactly once."
-        )
-
-    new_content = old_content.replace(old_string, new_string, 1)
-    return _write_vault_file(path, new_content, overwrite=True, action="edit", dry_run=dry_run)
+    return _write_vault_file(path, replaced, overwrite=True, action="edit", dry_run=dry_run)
 
 
 @mcp.tool()
@@ -689,8 +720,11 @@ def save_memory(
 
     if result.startswith("Written:"):
         index_path = f"{_config.memory_folder}/MEMORY.md"
-        _append_index_entry(index_path, name, filename, description)
-        result += f"; indexed in {index_path}"
+        try:
+            _append_index_entry(index_path, name, filename, description)
+            result += f"; indexed in {index_path}"
+        except (TimeoutError, PermissionError):
+            result += f"; not indexed: {_locked_message(index_path)}"
     if interface is not None and result.startswith(("Written:", "Dry run")):
         size_warning = _memory_size_warning(interface, text)
         if size_warning:

@@ -8,8 +8,9 @@ with `→ outcome` and `^id` only when given. Automated writers pass an id (a
 session id or commit sha) so the same event is never logged twice, even
 after two machines merge their Daily notes.
 
-`append_log_line` does the read-modify-write under a per-machine lock in
-`.erudition/`, so two writers on one machine never lose a line. It returns
+`append_log_line` does the read-modify-write under the vault's writer lock
+(`vault_lock`, shared by every Erudition note writer), so two writers on one
+machine never lose a line. It returns
 what happened; the MCP tool in erudition.server adds the search-index update
 and the optional commit.
 """
@@ -21,6 +22,7 @@ import os
 import re
 import threading
 import time
+from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -105,7 +107,7 @@ def append_log_line(
     target = Path(vault) / rel
     line = format_line(project, what, outcome, source, id)
 
-    with _lock(Path(vault) / ".erudition" / LOCK_NAME):
+    with vault_lock(vault):
         existed = target.is_file()
         if existed:
             with target.open(encoding="utf-8", newline="") as f:
@@ -146,7 +148,7 @@ def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogRes
     target = Path(vault) / rel
     line = format_line(_one_line(draft.project), _one_line(draft.what), _one_line(draft.outcome), draft.source, draft.id)
     pattern = re.compile(rf"^(\s*)- .*\^{re.escape(draft.id)}\s*$")
-    with _lock(Path(vault) / ".erudition" / LOCK_NAME):
+    with vault_lock(vault):
         if target.is_file():
             with target.open(encoding="utf-8", newline="") as f:
                 raw = f.read()
@@ -296,8 +298,14 @@ def _take_over_stale(path: Path) -> None:
     aside.unlink(missing_ok=True)
 
 
+def vault_lock(vault: Path):
+    """The one lock every Erudition writer to a vault note holds from its
+    read through its write: `.erudition/log.lock`."""
+    return file_lock(Path(vault) / ".erudition" / LOCK_NAME)
+
+
 @contextmanager
-def _lock(path: Path):
+def file_lock(path: Path) -> Iterator[None]:
     """An exclusive lock file: created with O_EXCL, retried until free,
     taken over when stale. Re-entrant within one thread, so a writer that
     already holds it can call another writer (upsert → append)."""
