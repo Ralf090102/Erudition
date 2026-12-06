@@ -28,7 +28,7 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
-dev = ["pytest>=7.0", "ruff>=0.17", "mypy>=1.10"]
+dev = ["pytest>=7.0", "ruff>=0.17", "mypy>=1.10", "hypothesis>=6.100"]
 
 [project.urls]
 Homepage = "https://github.com/Ralf090102/Erudition"

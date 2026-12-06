@@ -10,8 +10,16 @@ throwaway vault instead of whatever's on the real machine.
 from __future__ import annotations
 
 import importlib
+import os
 
 import pytest
+from hypothesis import settings
+
+# The model test (test_model_concurrency.py): `ci` by default, `deep` for a
+# long local run (HYPOTHESIS_PROFILE=deep).
+settings.register_profile("ci", max_examples=50, deadline=None)
+settings.register_profile("deep", max_examples=500, deadline=None)
+settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
 
 _ENV_VARS = (
     "ERUDITION_VAULT_PATH",
