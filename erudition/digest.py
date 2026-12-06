@@ -42,8 +42,7 @@ from erudition.transcript import find_transcripts, parse, project_for, record_fo
 from erudition.workdir import ensure as ensure_workdir
 
 LOCK_NAME = "digest.lock"
-# The running digest touches its lock before each session (a summary can take
-# up to a minute), so only a lock untouched this long is a crashed run's.
+# platform: one `claude -p` summary can take a minute; a live run touches its lock before each session.
 _STALE_LOCK_SECONDS = 600
 _GIT_OVERLAP = dt.timedelta(days=1)
 
@@ -95,6 +94,9 @@ class Report:
 
 @dataclass
 class Context:
+    """One digest run's inputs. `lock_path` is the run lock, touched before
+    each session to show the run is alive."""
+
     vault: Path
     interface: Interface
     spec: AutomationSpec
@@ -102,7 +104,7 @@ class Context:
     transcripts_dir: Path
     dry_run: bool = False
     now: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.timezone.utc))
-    lock_path: Path | None = None  # touched before each session: the run is alive
+    lock_path: Path | None = None
 
     def heartbeat(self) -> None:
         if self.lock_path is not None:
@@ -118,7 +120,9 @@ def _iso(stamp: dt.datetime) -> str:
 
 def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None:
     """One transcript into one pending line. `data` is the loaded state,
-    updated in place."""
+    updated in place. A session keeps the Daily it was first drafted in:
+    one resumed after midnight updates that line instead of starting a
+    second one in the next Daily."""
     session = parse(path)
     if session is None:
         report.skip("no prompts")
@@ -158,8 +162,6 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None
     else:
         report.fallback[summary.reason] = report.fallback.get(summary.reason, 0) + 1
 
-    # A session keeps the Daily it was first drafted in: one resumed after
-    # midnight must update that line, not start a second one elsewhere.
     day = entry.get("date") or (session.ended or ctx.now).astimezone().date().isoformat()
     draft = Draft(project, summary.what, summary.outcome, f"auto:session@{os_tag()}", key, day)
     if ctx.dry_run:
@@ -200,10 +202,11 @@ def digest_git(ctx: Context, since: dt.datetime, report: Report) -> None:
 
 
 def backfill_candidates(ctx: Context, since: dt.datetime) -> list[Path]:
+    """Transcripts quiet since before now - quiet_minutes and changed after
+    `since` - quiet_minutes: one the last run skipped as not yet quiet is
+    older than that run by up to the window (state skips repeats)."""
     window = dt.timedelta(minutes=ctx.spec.quiet_minutes)
     quiet = ctx.now - window
-    # A transcript still quiet-skipped by the last run is older than
-    # last_run by up to `window`: reach back that far (state skips repeats).
     since = since - window
     out = []
     for path in find_transcripts(ctx.transcripts_dir):
@@ -222,6 +225,9 @@ def run_digest(
     transcript: Path | None = None,
     backfill: bool = False,
 ) -> Report:
+    """Digest one session, or every quiet transcript since the last run, plus
+    git. The state is saved by merging into the live file: a resolve_pending
+    that ran meanwhile wins for its ids."""
     report = Report()
     data = state.load(ctx.vault)
     if session_id or transcript:
@@ -240,12 +246,11 @@ def run_digest(
             _guarded(digest_session, ctx, path, report, data)
         try:
             digest_git(ctx, since, report)
-        except Exception as exc:  # one bad repo must not lose the sessions  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001 - one bad repo must not lose the sessions
             report.errors.append(f"git: {exc}")
         data["last_run"] = _iso(ctx.now)
     if not ctx.dry_run:
         with state.editing(ctx.vault) as live:
-            # Merge: a resolve_pending that ran meanwhile wins for its ids.
             for key, entry in data["sessions"].items():
                 current = live["sessions"].get(key, {})
                 if current.get("status") in ("discarded", "approved"):
@@ -266,6 +271,9 @@ def _guarded(fn, ctx, path, report, data) -> None:
 
 @contextmanager
 def _run_lock(vault: Path) -> Iterator[bool]:
+    """Yields whether this run got the lock. On exit it removes only its
+    own lock: if another run took over a lock it thought stale, deleting
+    theirs would let a third one start."""
     path = Path(vault) / ".erudition" / LOCK_NAME
     ensure_workdir(path.parent)
     try:
@@ -281,8 +289,6 @@ def _run_lock(vault: Path) -> Iterator[bool]:
         os.close(fd)
         yield True
     finally:
-        # Remove only our own lock: if another run took over a lock it
-        # thought stale, deleting theirs would let a third one start.
         try:
             if path.read_text(encoding="utf-8") == mine:
                 path.unlink()

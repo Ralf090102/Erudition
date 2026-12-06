@@ -80,8 +80,6 @@ def _read_json(path: Path) -> dict | None:
     return data if isinstance(data, dict) else None
 
 
-# --- skills -----------------------------------------------------------------------
-
 
 def _skills(home: Path, vault: Path) -> list[list[str]]:
     root = home / ".claude" / "skills"
@@ -134,10 +132,10 @@ def _description(skill_md: Path) -> str:
     return ""
 
 
-# --- MCP servers ------------------------------------------------------------------
-
 
 def _mcp_servers(home: Path) -> list[list[str]]:
+    """One row per user-scope MCP server. Only `command`, `args`, `url` and
+    `type` are read: `env` and `headers` hold secrets."""
     data = _read_json(home / ".claude.json")
     servers = data.get("mcpServers") if data else None
     if not isinstance(servers, dict):
@@ -147,7 +145,6 @@ def _mcp_servers(home: Path) -> list[list[str]]:
         spec = servers[name]
         if not isinstance(spec, dict):
             continue
-        # Only these keys are read: env and headers hold secrets.
         if spec.get("command"):
             args: list = spec["args"] if isinstance(spec.get("args"), list) else []
             command = " ".join(str(part) for part in [spec["command"], *args])
@@ -169,8 +166,6 @@ def _strip_query(url: str) -> str:
         return ""
 
 
-# --- plugins ----------------------------------------------------------------------
-
 
 def _plugins(home: Path) -> list[list[str]]:
     data = _read_json(home / ".claude" / "plugins" / "installed_plugins.json")
@@ -186,8 +181,6 @@ def _plugins(home: Path) -> list[list[str]]:
             rows.append([name, str(install.get("version", "")), str(install.get("scope", ""))])
     return rows
 
-
-# --- hooks ------------------------------------------------------------------------
 
 
 def _hooks(home: Path, vault: Path) -> list[list[str]]:
@@ -207,8 +200,6 @@ def _hooks(home: Path, vault: Path) -> list[list[str]]:
                         rows.append([event, str(group.get("matcher", "")), f"`{what}`", label])
     return rows
 
-
-# --- CLIs -------------------------------------------------------------------------
 
 
 def _clis(manifest: Manifest) -> list[list[str]]:

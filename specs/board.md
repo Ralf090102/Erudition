@@ -54,7 +54,7 @@
 | 03 | [model-test](v4/tickets/03-model-test/prd.md) | built (ci ~55 s; deep 500 examples pass in 561 s; each of 5 lock removals finds a counterexample); CI on 3 OSes pending (stacked PR) | 01, 02 | 3 |
 | 04 | [stress-test](v4/tickets/04-stress-test/prd.md) | built (5 consecutive local passes, 37.5–39.8 s; bites: one-attempt retry → git add failed on index.lock, no lock → w0-line3 lost; Stop race fixed in git_utils); CI pending | 01, 02 | 3 |
 | 08 | [dailynote-atomic](v4/tickets/08-dailynote-atomic/prd.md) | built (triggered by 03 torn read); 658 pass; User-check (Obsidian) open | 03, 04 | 4 |
-| 06 | [comment-pass](v4/tickets/06-comment-pass/prd.md) | ready | 05; after 02–04, 08 | 5 |
+| 06 | [comment-pass](v4/tickets/06-comment-pass/prd.md) | done (comments 155 full-line + 42 trailing → 12 + 24, all `# platform:`/`# noqa`; R5 bite on render.py fails; MCP tool-schema diff empty; 663 pass, ruff + mypy clean) | 05; after 02–04, 08 | 5 |
 | 07 | [mutation-score](v4/tickets/07-mutation-score/prd.md) | ready | 02–06, 09 | 7 |
 | 09 | [acceptance-bugs](v4/tickets/09-acceptance-bugs/prd.md) | ready | 02–06 | 6 |
 | 10 | [smoke-driver](v4/tickets/10-smoke-driver/prd.md) | ready | 01–09 | 8 |

@@ -27,10 +27,7 @@ def run_git(repo: Path, *args: str, timeout: float = _GIT_TIMEOUT_SECONDS) -> su
         ["git", "-C", str(repo), *args],
         capture_output=True,
         text=True,
-        # git speaks UTF-8; the locale default (cp1252 on Windows) fails on
-        # emoji in diffs and non-ASCII paths, which once let the Stop-time
-        # redaction scan fail open.
-        encoding="utf-8",
+        encoding="utf-8",  # platform: git writes UTF-8; Windows' cp1252 default fails on emoji and non-ASCII paths
         errors="replace",
         timeout=timeout,
     )
@@ -61,9 +58,6 @@ def commit_write(vault_path: Path, vault_relative_path: str, action: str) -> str
         return f"auto-commit skipped: {exc}"
 
 
-# ---------------------------------------------------------------------------
-# Session git sync (pull at SessionStart, commit + push at Stop)
-# ---------------------------------------------------------------------------
 
 _FETCH_TIMEOUT_SECONDS = 10
 _PULL_PUSH_TIMEOUT_SECONDS = 20
@@ -91,7 +85,7 @@ def _git_retrying_lock(vault_path: Path, *args: str):
 
 
 def _reason(result) -> str:
-    # git leads with the `fatal:`/`error:` line; later lines are hints.
+    """git's first output line: the `fatal:`/`error:` line, before its hints."""
     return (result.stderr.strip() or result.stdout.strip() or "unknown error").splitlines()[0]
 
 
@@ -158,9 +152,7 @@ def unsafe_daily_lines(vault_path: Path, interface, deny_terms=()) -> list[str]:
     return problems
 
 
-# platform: obsidian-git can commit what Stop staged and stage new changes
-# between Stop's commit attempts; each attempt either commits what is staged
-# or finds the index clean.
+# platform: obsidian-git can commit what Stop staged, then stage more, between Stop's commit attempts.
 _COMMIT_ATTEMPTS = 3
 
 
@@ -225,8 +217,7 @@ def sync_at_session_start(vault_path: Path) -> list[str]:
 
         pull = run_git(vault_path, "pull", "--no-rebase", "--quiet", timeout=_PULL_PUSH_TIMEOUT_SECONDS)
         if pull.returncode != 0:
-            # Only a merge in progress is a conflict; an auth, network or
-            # "local changes would be overwritten" failure leaves none.
+            # platform: git pull fails without a merge in progress on auth, network or overwrite errors.
             merging = run_git(vault_path, "rev-parse", "-q", "--verify", "MERGE_HEAD")
             if merging.returncode == 0:
                 run_git(vault_path, "merge", "--abort")

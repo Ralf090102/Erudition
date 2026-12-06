@@ -23,8 +23,7 @@ import re
 BLOCK = 2
 ALLOW = 0
 
-# Global options that take the next word as their value.
-_GLOBAL_WITH_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
+_GLOBAL_OPTIONS_TAKING_A_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
 _PUSH_FLAGS = {"-f", "--force", "--mirror", "--prune", "--delete", "-d"}
 _SEGMENT_SPLIT = re.compile(r"[;&|\n]+")
 _STRIP = re.compile(r"[\"'`()$]")
@@ -65,7 +64,7 @@ def _is_git(word: str) -> bool:
 def _judge(args: list[str]) -> str | None:
     i = 0
     while i < len(args) and args[i].startswith("-"):
-        i += 2 if args[i] in _GLOBAL_WITH_VALUE else 1
+        i += 2 if args[i] in _GLOBAL_OPTIONS_TAKING_A_VALUE else 1
     if i >= len(args):
         return None
     sub, rest = args[i], args[i + 1 :]

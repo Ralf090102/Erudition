@@ -6,6 +6,12 @@ Claude Desktop, or any other MCP client).
 Generalizes eru-mcp's hardcoded-to-one-vault pattern: the vault path, the
 memory-type taxonomy, and write durability are config-driven instead of
 baked into this file. See erudition/config.py for resolution order.
+
+search_notes times itself even though it is FTS5-backed: a query slower
+than _SLOW_SEARCH_THRESHOLD_SECONDS (the linear-scan fallback, a huge
+vault) gets a one-line nudge instead of staying silently slow. Write
+previews cap their diff at _MAX_DIFF_LINES so overwriting a large note
+can't flood the tool response.
 """
 
 import contextlib
@@ -35,21 +41,11 @@ VAULT_PATH = _config.vault_path
 
 mcp = FastMCP("erudition")
 
-# search_notes is FTS5-backed, but self-times anyway: if a query is still
-# slow despite the index (e.g. the FTS5-unavailable linear-scan fallback, or
-# an unexpectedly huge vault), search_notes appends a one-line nudge instead
-# of staying silently slow. Not a config option on purpose — an internal
-# tripwire, not a feature.
 _SLOW_SEARCH_THRESHOLD_SECONDS = 0.3
 
-# Cap on unified-diff output in write previews/confirmations, so overwriting a
-# large note doesn't flood the tool response. Phase 5's dry-run/diff feature.
 _MAX_DIFF_LINES = 50
 
-# Matches a GFM task-list line checked off with `[x]`/`[X]`, e.g.
-# "- [x] Do the thing" or "  - [X] ~~stale~~ resolved". Vault-wide convention
-# (Dashboard.md's Dataview queries) is Dataview's own `taskCompletionUseEmojiShorthand`
-# format, `✅ yyyy-MM-dd` — see _stamp_completed_tasks.
+# platform: Dataview's taskCompletionUseEmojiShorthand stamps a checked GFM task `✅ yyyy-MM-dd`.
 _TASK_CHECKED_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s*\[[xX]\]")
 _COMPLETION_STAMP_RE = re.compile(r"✅\s*\d{4}-\d{2}-\d{2}")
 
@@ -230,7 +226,7 @@ def _append_index_entry(index_path: str, title: str, link_target: str, descripti
         existing = target.read_text(encoding="utf-8") if target.exists() else ""
 
         if f"({link_target})" in existing:
-            return  # already indexed
+            return
 
         hook = description.strip().splitlines()[0] if description.strip() else ""
         line = f"- [{title}]({link_target})"
@@ -247,9 +243,6 @@ def _append_index_entry(index_path: str, title: str, link_target: str, descripti
         commit_write(VAULT_PATH, index_path, "update index")
 
 
-# ---------------------------------------------------------------------------
-# Tools
-# ---------------------------------------------------------------------------
 
 
 @mcp.tool()
@@ -281,7 +274,6 @@ def list_notes(folder: str = "") -> str:
         return f"Folder not found: {folder}"
 
     notes = sorted(base.rglob("*.md"))
-    # Exclude .obsidian internals and Erudition's own derived search cache
     notes = [n for n in notes if ".obsidian" not in n.parts and ".erudition" not in n.parts]
 
     if not notes:
@@ -341,6 +333,12 @@ def _line_matches_any(note_path: Path, terms: list[str]) -> list[str]:
         for i, line in enumerate(content.splitlines())
         if any(term in line.lower() for term in terms)
     ]
+
+
+def _index_only_match(rel_path: str) -> str:
+    """A result the index confirmed but no line shows (a phrase or NOT query
+    the line highlighter can't pinpoint): listed, never silently dropped."""
+    return f"{rel_path}\n  (matched by the search index; no single line to highlight)"
 
 
 def _search_notes_linear_scan(
@@ -409,10 +407,7 @@ def search_notes(query: str, folder: str = "", include_archive: bool = False) ->
             if matches:
                 results.append(f"{rel_path}\n" + "\n".join(matches))
             else:
-                # The index confirmed this file matches (e.g. a phrase or NOT
-                # query the line-highlight heuristic can't pinpoint) — show it
-                # rather than silently dropping a real match.
-                results.append(f"{rel_path}\n  (matched by the search index; no single line to highlight)")
+                results.append(_index_only_match(rel_path))
     except SearchIndexUnavailable:
         results, note_count = _search_notes_linear_scan(base, query_lower, skip_archive)
 
@@ -771,9 +766,6 @@ def sync_memory() -> str:
     return message
 
 
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
 
 
 def main() -> None:

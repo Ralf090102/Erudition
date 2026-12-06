@@ -33,11 +33,11 @@ class InterfaceError(RuntimeError):
 
 @dataclass(frozen=True)
 class Folders:
-    """Where things live, vault-relative, with forward slashes."""
+    """Where things live, vault-relative, with forward slashes. In `daily`,
+    {yyyy}, {mm} and {dd} are the date's year, month and day, zero-padded."""
 
     projects: str = "01-Projects"
     areas: str = "02-Areas"
-    # {yyyy}, {mm} and {dd} are the date's year, month and day, zero-padded.
     daily: str = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"
     daily_template: str = "Templates/Daily.md"
     memory: str = "Memory"
@@ -69,7 +69,8 @@ class Tier:
 
 @dataclass(frozen=True)
 class LogSpec:
-    # fnmatch patterns, e.g. "manual", "auto:*".
+    """`sources` are fnmatch patterns, e.g. "manual", "auto:*"."""
+
     sources: tuple[str, ...] = ("manual",)
 
     def allows(self, source: str) -> bool:
@@ -78,9 +79,10 @@ class LogSpec:
 
 @dataclass(frozen=True)
 class MemorySpec:
+    """`types` lists the allowed memory `type` values; empty means any."""
+
     require_sessions: bool = True
     require_provenance: bool = True
-    # Allowed memory `type` values; empty means any.
     types: tuple[str, ...] = ()
 
 
@@ -93,16 +95,20 @@ class RenderSpec:
 
 @dataclass(frozen=True)
 class Interface:
+    """A vault's note interface.
+
+    `locations` maps a glob to a note type, in file order; the first match
+    wins. A segment may use {folder}, the name of the folder that holds it
+    (`01-Projects/*/{folder}.md`), and `**` matches any number of folders.
+    `exempt` is `[exempt] paths`: a trailing slash means "this folder and
+    everything in it"; anything else is a glob as in `locations`.
+    """
+
     path: Path
     folders: Folders = field(default_factory=Folders)
-    # Glob -> note type, in file order; the first match wins. A segment may
-    # use {folder}, the name of the folder that holds it
-    # (`01-Projects/*/{folder}.md`), and `**` matches any number of folders.
     locations: dict[str, str] = field(default_factory=dict)
     types: dict[str, NoteType] = field(default_factory=dict)
     tiers: dict[str, Tier] = field(default_factory=dict)
-    # `[exempt] paths`. A trailing slash means "this folder and everything
-    # in it"; anything else is a glob as in `locations`.
     exempt: tuple[str, ...] = ()
     log: LogSpec = field(default_factory=LogSpec)
     memory: MemorySpec = field(default_factory=MemorySpec)
@@ -278,10 +284,8 @@ def _match_parts(pattern: list[str], parts: list[str], parent: str | None) -> bo
         return not parts
     head, rest = pattern[0], pattern[1:]
     if head == "**":
-        # Zero folders, or swallow one and try again.
-        if _match_parts(rest, parts, parent):
-            return True
-        return bool(parts) and _match_parts(pattern, parts[1:], parts[0])
+        matches_zero_folders = _match_parts(rest, parts, parent)
+        return matches_zero_folders or (bool(parts) and _match_parts(pattern, parts[1:], parts[0]))
     if not parts:
         return False
     if "{folder}" in head:

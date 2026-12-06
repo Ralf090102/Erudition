@@ -4,7 +4,9 @@ Each rule turns a bug class that shipped once into a failing test:
 R1 a subprocess without a timeout hung a hook; R2 an unchecked return code
 hid a failed git step; R3 git calls scattered over modules each grew their own
 encoding and timeout bugs; R4 `text=True` without `encoding=` decoded git's
-UTF-8 as cp1252 on Windows and let the redaction scan fail open.
+UTF-8 as cp1252 on Windows and let the redaction scan fail open. R5 keeps
+comments to what external behavior forces: anything else about our own code
+belongs in a name, a type, a test or a docstring.
 
 A failure names the rule, file:line and the fix.
 """
@@ -12,6 +14,8 @@ A failure names the rule, file:line and the fix.
 from __future__ import annotations
 
 import ast
+import io
+import tokenize
 from pathlib import Path
 
 PACKAGE = Path(__file__).resolve().parent.parent / "erudition"
@@ -172,6 +176,25 @@ def r4_encoding(modules) -> list[str]:
     return problems
 
 
+COMMENT_PREFIXES = ("# platform:", "# type: ignore", "# noqa")
+
+
+def r5_comments(sources: list[tuple[str, str]]) -> list[str]:
+    problems = []
+    for name, source in sources:
+        for token in tokenize.generate_tokens(io.StringIO(source).readline):
+            if token.type == tokenize.COMMENT and not token.string.startswith(COMMENT_PREFIXES):
+                problems.append(
+                    f"R5 {name}:{token.start[0]}: a surprise in our own code gets a rename, a type or a test; "
+                    "a forced external behavior gets `# platform:`"
+                )
+    return problems
+
+
+def _sources(package: Path = PACKAGE) -> list[tuple[str, str]]:
+    return [(p.name, p.read_text(encoding="utf-8")) for p in sorted(package.glob("*.py"))]
+
+
 def _report(problems: list[str]) -> str:
     return "\n" + "\n".join(problems)
 
@@ -193,6 +216,11 @@ def test_r3_git_runs_only_through_git_utils():
 
 def test_r4_text_mode_names_its_encoding():
     problems = r4_encoding(_modules())
+    assert not problems, _report(problems)
+
+
+def test_r5_comments_name_an_external_cause():
+    problems = r5_comments(_sources())
     assert not problems, _report(problems)
 
 
@@ -246,3 +274,16 @@ def test_popen_in_an_allowed_module_must_still_be_bounded():
     detached = _parsed("import subprocess\ndef f():\n    subprocess.Popen(['x'])\n", "launch.py")
     assert len(r1_timeout(unbounded)) == 1
     assert r1_timeout(bounded) == r1_timeout(detached) == []
+
+
+def test_r5_flags_a_plain_comment_and_passes_the_allowed_prefixes():
+    source = "\n".join([
+        "x = 1  # TODO fix later",
+        "# platform: git prints hints after the first line",
+        "y = 2  # type: ignore[assignment]",
+        "z = 3  # noqa: BLE001 - reason",
+        "s = '# not a comment'",
+        "",
+    ])
+    problems = r5_comments([("render.py", source)])
+    assert [p.split(": a surprise")[0] for p in problems] == ["R5 render.py:1"]

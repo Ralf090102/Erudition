@@ -103,6 +103,8 @@ def _insert_pending(lines: list[str], line: str) -> list[str]:
 
 
 def _drop_empty_pending(lines: list[str]) -> list[str]:
+    """`lines` without an empty `## Log (pending)` section; the blank lines
+    left at the join collapse into one (none at the end)."""
     bounds = _section(lines, PENDING)
     if bounds is None:
         return lines
@@ -110,7 +112,6 @@ def _drop_empty_pending(lines: list[str]) -> list[str]:
     if any(lines[i].strip() for i in range(start + 1, end)):
         return lines
     del lines[start:end]
-    # Collapse the blank lines left at the join into one (none at the end).
     while start > 0 and not lines[start - 1].strip() and (start == len(lines) or not lines[start].strip()):
         del lines[start - 1]
         start -= 1
@@ -186,7 +187,7 @@ def list_pending(
     for day, rel in _recent_dailies(vault, interface, days, today):
         try:
             text, _ = _read(Path(vault) / rel)
-        except (OSError, ValueError) as exc:  # ValueError: not UTF-8
+        except (OSError, UnicodeDecodeError) as exc:
             errors.append(f"⚠️ {rel}: {exc}")
             continue
         lines = text.split("\n")
@@ -225,8 +226,6 @@ def _edited(original: str, edit: str) -> str | None:
     if lead:
         project, edit = lead.group(1), lead.group(2)
     what, _, outcome = edit.partition("→")
-    # The user's text must not break the line's shape: no wikilinks, arrows
-    # or `^id` inside it.
     what, outcome = logline.neutralise(what), logline.neutralise(outcome)
     project = project.replace("[", "").replace("]", "").replace("|", "").strip()
     if not what or not project:
@@ -297,8 +296,6 @@ def resolve_pending(
     return report
 
 
-# --- CLI: erudition pending [list|approve|discard] [--all|ID...] -------------
-
 _USAGE = "usage: erudition pending [list [DAYS] | approve (--all | ID...) | discard (--all | ID...)]"
 
 
@@ -312,8 +309,7 @@ def run(args: list[str]) -> int:
     if action in ("-h", "--help"):
         print(_USAGE)
         return 0
-    # isdecimal, not isdigit: "²" is a digit that int() rejects.
-    bad_days = action == "list" and rest and not rest[0].isdecimal()
+    bad_days = action == "list" and rest and not rest[0].isdecimal()  # platform: int() rejects "²", which isdigit accepts
     if action not in ("list", "approve", "discard") or (action != "list" and not rest) or bad_days:
         print(_USAGE)
         return 2

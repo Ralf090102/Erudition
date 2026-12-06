@@ -38,8 +38,6 @@ _TASK_RE = re.compile(r"^\s*[-*+]\s+\[(?P<mark>.)\]\s*(?P<text>.*)$")
 _DUE_RE = re.compile(r"📅\s*\d{4}-(\d{2}-\d{2})")
 _DONE_RE = re.compile(r"✅\s*(\d{4}-\d{2}-\d{2})")
 _BLOCK_ID_RE = re.compile(r"\s+\^[A-Za-z0-9-]+\s*$")
-# CURRENT.md's Recent section: how many Log lines, and how long each may be
-# (the full line stays in its Daily note). Keeps the render near its 3 KB tier.
 RECENT_LINES = 5
 RECENT_WIDTH = 120
 _URL_RE = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
@@ -48,9 +46,12 @@ _STATUS_ORDER = {"building": 1, "paused": 2}
 
 @dataclass
 class Task:
+    """An objective or milestone. `bucket` is the `###` heading it sits
+    under: Now, Later, Someday, or ""."""
+
     text: str
     done: bool
-    bucket: str  # the `###` heading it sits under: Now, Later, Someday, or ""
+    bucket: str
     done_on: dt.date | None = None
 
 
@@ -65,7 +66,9 @@ class Board:
 
 @dataclass
 class Entry:
-    """One project or area."""
+    """One project or area. `board` is its `/ticket` board; `repo_missing`
+    says `repo:` names a folder this host doesn't have; `repo_path` is the
+    repo folder when this host has it."""
 
     name: str
     rel: str
@@ -75,11 +78,9 @@ class Entry:
     tasks: list[Task] = field(default_factory=list)
     milestones: list[Task] = field(default_factory=list)
     size: int = 0
-    # A `/ticket` board, or "missing" when `repo:` names a folder this host
-    # doesn't have.
     board: Board | None = None
     repo_missing: bool = False
-    repo_path: Path | None = None  # the repo folder, when this host has it
+    repo_path: Path | None = None
 
     @property
     def open_tasks(self) -> list[Task]:
@@ -115,9 +116,12 @@ class Entry:
 
 @dataclass
 class LogLine:
+    """A Log line: `text` without the leading "- ", `targets` its link
+    targets as written."""
+
     day: dt.date
-    text: str  # without the leading "- "
-    targets: list[str]  # link targets, as written
+    text: str
+    targets: list[str]
 
     @property
     def subject(self) -> str | None:
@@ -130,10 +134,12 @@ class LogLine:
 
 @dataclass
 class VaultModel:
+    """What the renders read. `log` is oldest first; within a day, in file order."""
+
     projects: list[Entry]
     areas: list[Entry]
     not_migrated: list[str]
-    log: list[LogLine]  # oldest first; within a day, in file order
+    log: list[LogLine]
     scan: VaultScan
 
     def lines_about(self, name: str) -> list[LogLine]:
@@ -149,9 +155,6 @@ def _names(target: str, name: str) -> bool:
     return target == name or target.rsplit("/", 1)[-1] == name
 
 
-# ---------------------------------------------------------------------------
-# Model
-# ---------------------------------------------------------------------------
 
 
 def build_model(
@@ -294,8 +297,9 @@ def _board_rows(rows: list[str]) -> list[tuple[str, str, str]] | None:
     ticket_col, status_col = header.index("ticket"), header.index("status")
     out = []
     for row in cells[1:]:
-        if all(set(c) <= set("-: ") for c in row):
-            continue  # the separator row
+        is_separator_row = all(set(c) <= set("-: ") for c in row)
+        if is_separator_row:
+            continue
         if len(row) <= max(ticket_col, status_col):
             continue
         name = re.sub(r"\[([^\]]*)\]\([^)]*\)", r"\1", row[ticket_col])
@@ -321,9 +325,6 @@ def _log_lines(scan: VaultScan, interface: Interface) -> list[LogLine]:
     return out
 
 
-# ---------------------------------------------------------------------------
-# CURRENT.md
-# ---------------------------------------------------------------------------
 
 
 def render_current(
@@ -470,7 +471,7 @@ def _lint_count_line(vault: Path) -> str | None:
 def _write(target: Path, text: str) -> None:
     target.parent.mkdir(parents=True, exist_ok=True)
     tmp = target.with_name(target.name + ".tmp")
-    tmp.write_text(text, encoding="utf-8", newline="")  # LF on every OS
+    tmp.write_text(text, encoding="utf-8", newline="")  # platform: newline="" stops Windows writing CRLF
     tmp.replace(target)
 
 
@@ -489,9 +490,6 @@ def write_dashboard(vault: Path, interface: Interface, manifest: Manifest, host:
     return target
 
 
-# ---------------------------------------------------------------------------
-# Dashboard.md
-# ---------------------------------------------------------------------------
 
 HOTSPOTS_FILE = ".erudition/hotspots.json"
 _STALE_DAYS = 14
@@ -545,6 +543,8 @@ def render_dashboard(
 
 
 def _dashboard_row(entry: Entry, kind: str, model: VaultModel, today: dt.date, over_caution: bool) -> dict:
+    """The entry's table line and sort key: by group, then newest activity
+    first, never-logged last within the group."""
     last = model.last_log(entry.name)
     week = sum(1 for line in model.lines_about(entry.name) if line.day >= today - dt.timedelta(days=6))
     parked = kind == "area" and entry.parked
@@ -564,7 +564,6 @@ def _dashboard_row(entry: Entry, kind: str, model: VaultModel, today: dt.date, o
         group = 1
     else:
         group = 2
-    # Newest activity first; never-logged last within the group.
     recency = -(last.toordinal()) if last else 0
 
     open_count = entry.open_count
@@ -596,7 +595,11 @@ def _cell(text: str) -> str:
 
 
 def _hot_spots(vault: Path, projects: list[Entry], today: dt.date, fn) -> list[tuple[str, list | None]]:
-    """Per project: its repo's hot spots, from a cache kept for the day."""
+    """Per project: its repo's hot spots, from a cache kept for the day.
+    Uncached repos are read side by side, one git process each (a cold
+    cache is the slow part of the day's first SessionStart). A failed
+    lookup (None) isn't cached: it retries next render instead of showing
+    "–" for the rest of the day."""
     if not projects:
         return []
     cache_path = Path(vault) / HOTSPOTS_FILE
@@ -609,8 +612,6 @@ def _hot_spots(vault: Path, projects: list[Entry], today: dt.date, fn) -> list[t
     repos = dict(cache.get("repos", {})) if cache else {}
     missing = sorted({str(p.repo_path) for p in projects} - set(repos))
     if missing:
-        # One git process per repo, side by side: a cold cache is the slow
-        # part of the first SessionStart of the day.
         from concurrent.futures import ThreadPoolExecutor
 
         with ThreadPoolExecutor(max_workers=min(8, len(missing))) as pool:
@@ -623,8 +624,6 @@ def _hot_spots(vault: Path, projects: list[Entry], today: dt.date, fn) -> list[t
         out.append((project.name, [tuple(f) for f in files] if files is not None else None))
     if changed:
         try:
-            # A failed lookup (None) is not cached: it retries next render
-            # instead of showing "–" for the rest of the day.
             ok = {key: files for key, files in repos.items() if files is not None}
             _write(cache_path, json.dumps({"date": today.isoformat(), "repos": ok}))
         except OSError:
