@@ -31,8 +31,6 @@ def _whole(rule: str) -> Callable[[re.Match[str]], str]:
     return lambda m: _MARK.format(rule)
 
 
-# --- secret-assignment: NAME=value where NAME says it holds a secret --------
-
 _SECRET_WORDS = {
     "key", "apikey", "token", "secret", "password", "passwd", "pwd",
     "credential", "credentials", "auth", "passphrase", "privatekey",
@@ -66,8 +64,6 @@ def _assignment(m: re.Match[str]) -> str | None:
         return None
     return f"{m.group('name')}{m.group('sep')}{m.group('q')}{_MARK.format('secret-assignment')}"
 
-
-# --- phone: digit runs shaped like a phone number ---------------------------
 
 _PHONE_RE = re.compile(r"(?<![\w.:/-])(\+\d[\d\s()-]{8,}\d|\(?\d{2,4}\)?[\s-]\d{3,4}[\s-]\d{3,5})(?![\w:/-]|\.\d)")
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")

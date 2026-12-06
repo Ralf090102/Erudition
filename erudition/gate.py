@@ -67,6 +67,8 @@ def project_of(root: str, path: str) -> tuple[str, str, str] | None:
 
 
 def plan_statuses(project_dir: str) -> list[tuple[str, str]]:
+    """(version, status) per `specs/v*/plan.md`, in numeric version order
+    (v10 after v2): the last entry is the latest version."""
     out = []
     for plan in glob.glob(os.path.join(project_dir, "specs", "v*", "plan.md")):
         try:
@@ -77,13 +79,14 @@ def plan_statuses(project_dir: str) -> list[tuple[str, str]]:
         m = re.search(r"^status:\s*(\S+)", text, re.MULTILINE)
         version = os.path.basename(os.path.dirname(plan))
         out.append((version, m.group(1).lower() if m else "unknown"))
-    # Numeric order, so v10 sorts after v2; the last entry is the latest version.
     out.sort(key=lambda vs: int(re.sub(r"\D", "", vs[0]) or 0))
     return out
 
 
 def check(hook_input: dict) -> tuple[int, str]:
-    """(exit code, stderr message) for one PreToolUse call."""
+    """(exit code, stderr message) for one PreToolUse call. On a done version,
+    edits to existing files pass as polish; a new file is the tripwire for a
+    new feature sneaking in."""
     tool_input = hook_input.get("tool_input")
     if not isinstance(tool_input, dict):
         return ALLOW, ""
@@ -101,7 +104,6 @@ def check(hook_input: dict) -> tuple[int, str]:
     has_specs = os.path.isdir(os.path.join(project_dir, "specs"))
     if name.lower() in exempt and not has_specs:
         return ALLOW, ""
-    # Same case rules as the filesystem, as the original did via normcase.
     rel_key = rel.casefold() if _case_insensitive() else rel
     if rel_key.startswith(ALLOWED_PREFIXES) or rel_key.casefold() in ALLOWED_FILES:
         return ALLOW, ""
@@ -112,8 +114,6 @@ def check(hook_input: dict) -> tuple[int, str]:
 
     latest = statuses[-1] if statuses else None
     if latest and latest[1] == "done":
-        # Polish on a shipped version: existing files are fair game; a new
-        # file is the tripwire for a new feature sneaking in.
         if Path(path).exists():
             return ALLOW, ""
         return BLOCK, (

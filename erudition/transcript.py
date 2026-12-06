@@ -26,7 +26,7 @@ from erudition.manifest import AutomationSpec
 
 _EDIT_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit"}
 _SHELL_TOOLS = {"Bash", "PowerShell"}
-# Blocks the harness injects into a user turn; none of them is the user talking.
+# platform: Claude Code injects these blocks into user turns; none is the user talking.
 _DROP_BLOCKS = re.compile(
     r"<(system-reminder|local-command-stdout|local-command-stderr|local-command-caveat|"
     r"task-notification|bash-stdout|bash-stderr|bash-input|pasted_content|command-message)\b[^>]*>"
@@ -183,7 +183,7 @@ def _argument_message(rest: str) -> str:
             if token and set(token) <= set(";&|"):
                 break
             words.append(token)
-    except ValueError:  # unbalanced quotes: take what was read
+    except ValueError:  # platform: shlex raises on unbalanced quotes; the words read so far stand
         pass
     for i, word in enumerate(words):
         nxt = words[i + 1] if i + 1 < len(words) else ""
@@ -191,7 +191,7 @@ def _argument_message(rest: str) -> str:
             return _first_line(nxt)
         if word.startswith("--message="):
             return _first_line(word.split("=", 1)[1])
-        if re.fullmatch(r"-[a-zA-Z]*m", word):  # -m, -am, -qam
+        if re.fullmatch(r"-[a-zA-Z]*m", word):  # platform: git commit's bundled short flags (-am, -qam)
             return _first_line(nxt)
         if word.startswith("-m") and not word.startswith("--"):
             return _first_line(word[2:])
@@ -207,8 +207,6 @@ def _timestamp(value) -> dt.datetime | None:
         return None
     return stamp if stamp.tzinfo else stamp.replace(tzinfo=dt.timezone.utc)
 
-
-# --- where a session belongs -------------------------------------------------
 
 
 def _pure(path: str):
@@ -247,11 +245,6 @@ def project_for(
     return spec.project_for(below[0])
 
 
-def repo_folder(session: Session, projects_root: str | Path) -> str | None:
-    below = _inside(session.cwd, str(projects_root)) if session.cwd else None
-    return below[0] if below else None
-
-
 def find_transcripts(transcripts_dir: str | Path) -> list[Path]:
     """Every session file: `<dir>/<project slug>/<id>.jsonl`, top level only
     (subagent transcripts live in nested folders)."""
@@ -259,9 +252,6 @@ def find_transcripts(transcripts_dir: str | Path) -> list[Path]:
     if not root.is_dir():
         return []
     return sorted(root.glob("*/*.jsonl"))
-
-
-# --- what the summariser sees ------------------------------------------------
 
 
 def _cut(text: str, limit: int) -> str:

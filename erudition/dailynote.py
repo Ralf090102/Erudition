@@ -21,9 +21,7 @@ from pathlib import Path
 from erudition.workdir import NAME as WORKDIR
 from erudition.workdir import ensure as ensure_workdir
 
-# platform: Windows refuses to replace a file another process has open
-# without FILE_SHARE_DELETE (Python's own open() among them), so a reader
-# mid-read makes the rename fail for a moment.
+# platform: Windows can't replace a file a reader has open without FILE_SHARE_DELETE, as Python's open() does.
 _REPLACE_RETRY_SECONDS = 5.0
 
 

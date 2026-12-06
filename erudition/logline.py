@@ -32,7 +32,6 @@ from erudition.interface import Interface
 from erudition.workdir import ensure as ensure_workdir
 
 LOCK_NAME = "log.lock"
-# A lock older than this is left over from a crashed writer: take it over.
 _STALE_LOCK_SECONDS = 30.0
 _LOCK_TIMEOUT_SECONDS = 10.0
 
@@ -43,7 +42,8 @@ _PLACEHOLDER_RE = re.compile(r"\{\{\s*(date|title)(?::([^}]*))?\s*\}\}")
 
 @dataclass(frozen=True)
 class LogResult:
-    # "written", "duplicate" or "refused".
+    """`status`: "written", "updated", "duplicate" or "refused"."""
+
     status: str
     message: str
     path: str = ""
@@ -52,14 +52,15 @@ class LogResult:
 
 @dataclass(frozen=True)
 class Draft:
-    """One Log line before it is written: what the digest's sources produce."""
+    """One Log line before it is written: what the digest's sources produce.
+    `date` is YYYY-MM-DD, empty for today."""
 
     project: str
     what: str
     outcome: str = ""
     source: str = "manual"
     id: str = ""
-    date: str = ""  # YYYY-MM-DD
+    date: str = ""
 
     def line(self) -> str:
         return format_line(self.project, self.what, self.outcome, self.source, self.id)
@@ -132,7 +133,9 @@ def append_log_line(
 def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogResult:
     """Like append_log_line, but a line already carrying the draft's `^id` is
     replaced instead of skipped: for automated lines that grow during a day.
-    Status "written", "updated" or "duplicate" (identical line present)."""
+    Status "written", "updated" or "duplicate" (identical line present).
+    The append for a new id runs still under the (re-entrant) lock, so no
+    writer slips in between the search and the append."""
     if not draft.id:
         return LogResult("refused", "Refused: upsert needs an id. Nothing written.")
     refusal = _check(interface, _one_line(draft.project), _one_line(draft.what), draft.source.strip(), draft.id.strip())
@@ -158,8 +161,6 @@ def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogRes
                     updated = "\n".join(lines)
                     dailynote.write_atomic(vault, target, updated.replace("\n", newline), newline="")
                     return LogResult("updated", f"Updated in {rel}: {line}", rel, updated)
-        # Still under the lock (re-entrant): no writer can slip in between
-        # the search above and the append.
         return append_log_line(
             vault, interface, draft.project, draft.what, draft.outcome, draft.source, draft.id, draft.date
         )
@@ -214,6 +215,8 @@ def _find_heading(lines: list[str], name: str) -> int | None:
 
 
 def _add_log_section(lines: list[str]) -> tuple[list[str], int]:
+    """(lines with an empty `## Log` added, its index): before the heading
+    that follows `## Goals` with a blank line between, else at the end."""
     goals = _find_heading(lines, "Goals")
     if goals is None:
         while lines and not lines[-1].strip():
@@ -228,7 +231,6 @@ def _add_log_section(lines: list[str]) -> tuple[list[str], int]:
             lines.pop()
         lines += ["", "## Log", ""]
         return lines, len(lines) - 2
-    # Before the heading that follows Goals, keeping a blank line between.
     lines[at:at] = ["## Log", ""]
     return lines, at
 
@@ -274,7 +276,8 @@ _held = threading.local()
 
 def _take_over_stale(path: Path) -> None:
     """Remove a stale lock without removing a fresh one a racing waiter just
-    created: move it aside first, and put it back if it turns out fresh."""
+    created: move it aside first, and put it back if it turns out fresh.
+    Putting it back fails if a third writer got in meanwhile: theirs stands."""
     aside = path.with_name(f"{path.name}.stale-{os.getpid()}-{threading.get_ident()}")
     try:
         os.replace(path, aside)
@@ -286,7 +289,7 @@ def _take_over_stale(path: Path) -> None:
         fresh = False
     if fresh:
         try:
-            os.rename(aside, path)  # fails if a third writer got in: theirs stands
+            os.rename(aside, path)
             return
         except OSError:
             pass
@@ -328,7 +331,7 @@ def file_lock(path: Path) -> Iterator[None]:
                 raise TimeoutError(f"Log lock {path} held for over {_LOCK_TIMEOUT_SECONDS:.0f}s") from None
             time.sleep(0.01)
         except PermissionError:
-            # Windows: the file is being deleted by the previous holder.
+            # platform: Windows refuses O_EXCL create while the previous holder's delete is pending.
             if time.monotonic() > deadline:
                 raise
             time.sleep(0.01)

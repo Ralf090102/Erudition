@@ -30,8 +30,10 @@ _SEP = "\x1f"
 
 @dataclass(frozen=True)
 class Commit:
+    """One commit; `date` is the local committer date."""
+
     sha: str
-    date: dt.date  # local
+    date: dt.date
     subject: str
 
 
@@ -79,8 +81,10 @@ def commits(repo: Path, since: dt.datetime, until: dt.datetime | None = None, em
 
 @dataclass
 class GitReport:
+    """The drafts, and the skipped repo folders with the reason for each."""
+
     drafts: list[Draft]
-    skipped: dict[str, str]  # folder -> reason
+    skipped: dict[str, str]
 
 
 def rollup_id(day: dt.date, project: str) -> str:

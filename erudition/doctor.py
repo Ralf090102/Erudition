@@ -41,9 +41,6 @@ class Report:
         self.failed = True
 
 
-# ---------------------------------------------------------------------------
-# Checks, in the order the ticket lists them
-# ---------------------------------------------------------------------------
 
 
 def check_commands(r: Report, manifest: Manifest) -> None:
@@ -244,9 +241,6 @@ def _same_path(a: str | Path, b: str | Path) -> bool:
         return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
 
 
-# ---------------------------------------------------------------------------
-# Entry point
-# ---------------------------------------------------------------------------
 
 
 def _find_vault(arg: str | None, home: Path, home_given: bool = False) -> Path | None:

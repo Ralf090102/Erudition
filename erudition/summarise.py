@@ -55,10 +55,12 @@ Session record:
 
 @dataclass(frozen=True)
 class Summary:
+    """`by` is "llm" or "fallback"; `reason` says why the fallback was used."""
+
     what: str
     outcome: str
-    by: str  # "llm" or "fallback"
-    reason: str = ""  # why the fallback was used
+    by: str
+    reason: str = ""
 
 
 @dataclass(frozen=True)
@@ -130,8 +132,7 @@ def summarise(
         return fallback(title, first_prompt, "summarizer not found", deny_terms)
     prompt = PROMPT.format(what=WHAT_LIMIT, outcome=OUTCOME_LIMIT, project=project, record=record_text)
     env = {**os.environ, "ERU_AUTOMATION": "1"}
-    # One fixed folder, not a fresh one per call: Claude Code creates a
-    # project folder under ~/.claude/projects for every new cwd it runs in.
+    # platform: Claude Code makes a ~/.claude/projects folder per new cwd, so the cwd stays fixed.
     cwd = os.path.join(tempfile.gettempdir(), "erudition-summarise")
     os.makedirs(cwd, exist_ok=True)
     try:
@@ -173,9 +174,8 @@ def _run(argv: list[str], prompt: str, timeout: float, cwd: str, env: dict) -> s
         errors="replace",
         cwd=cwd,
         env=env,
-        # Never a visible window, even when the caller has no console.
-        creationflags=flags,
-        start_new_session=not windows,  # its own process group, killable as one
+        creationflags=flags,  # platform: CREATE_NO_WINDOW, so no console window opens even without a parent console
+        start_new_session=not windows,  # platform: a POSIX process group, killed as one by _kill_tree
     )
     try:
         stdout, stderr = proc.communicate(prompt, timeout=timeout)
