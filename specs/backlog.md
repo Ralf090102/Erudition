@@ -36,3 +36,13 @@ Not before the Eru v2.1 4-week test reads out.
   - Design input (pstack `correct`, see the vault's `Pstack-Audit` note): fix a mistake class at the highest level that works (architecture, then types or lint, then tests, prose last), count a class after two occurrences, and prove each new check fails on a real past mistake.
 - **`check.md` verdict files (ICM, Eru decision 2026-12-06):** a check writes `.erudition/checks/<name>.md`, line 1 `pass` or `fail: <why>`, line 2 timestamp + host; a fail stops the next step. Candidates: (1) the Stop hook reads the lint verdict (already in `lint.json`) and skips commit and push on new errors; (2) a digest batch check (Log format, unique `^id`, links resolve, no `deny_terms` hit) before lines reach `## Log (pending)`; (3) `CURRENT.md` shows every failing check, as it does lint. The walk test (`Eru/System/scripts/walk_test.py`) already writes `walk-test.md` in this format.
 - **`search_notes` with the archive:** an optional switch to include `04-Archive/` (ranked below live notes). Only after a real search misses something that sat in the archive.
+
+## Orchestrator digest (council 2026-12-06, user approved for the backlog)
+
+Idea: a bot that takes over choosing and dispatching work, and asks the user to approve from their phone. The council turned it down as an autonomous orchestrator because of approval fatigue, a priority call based on sparse notes, and the freeze. Instead it proposed a v5 candidate that starts only after the v2.1 4-week test reads out.
+- **Brain:** a daily scheduled task reads `### Now` across project and area notes plus open PRs (`gh`) and writes 3 ranked proposals. It is read-only, with no code access and no sessions.
+- **Mouth:** one daily message ("Now: A, B. Ready to merge: PR #12. Reply 1/2/merge"). It is silent otherwise.
+- **Hands (later):** a reply starts one thread for that item under the existing rules (branch, PR, merge waits for the user). A failure or stall comes back as a message.
+- **Ship order:** Brain + Mouth only, for a month. If fewer than half the proposals would be approved, fix the ranking before adding Hands. If the user taps "go" without reading, Hands has earned its place.
+- **Required ticket, threat model:** a sender allowlist and a protected bot token; reply IDs bound to one item, with expiry and no replay; prompt injection from `00-Inbox/`, scraped notes and PR or issue text becoming proposals; the privacy of vault content passing through Telegram or n8n servers.
+- Note: the existing `list_pending`/`resolve_pending` queue holds only pending Log lines. Using it as the approval store would mean extending it.
