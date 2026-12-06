@@ -71,3 +71,5 @@ Source: the 2026-12-06 council on poteto's "All code is slop except mine" (vault
   | logline | 454 | 95 | 2 | 82.4% |
   | memory_sync | 59 | 4 | 0 | 93.7% |
   | pending | 573 | 159 | 1 | 78.2% |
+
+  Survivor triage (every survivor read as a diff, grouped by function): the large majority change only message text (`XX…XX`, upper/lower case, a `None` message where callers check the status, not the text), pass `encoding`/`errors`/`text` variants that are the default on Linux, drop a `timeout=` (R1/R2 in `test_code_rules.py` pin those; that test is left out of the mutation run), or drop `--quiet`; these are equivalent for behavior or covered by a check outside the run. `_git_retrying_lock`'s `returncode != 1` is equivalent (git exits 128 on a held lock). The behaviors no test pins became one backlog entry with eight lines (`specs/backlog.md`, "Mutation-survivor tests from v4/07"); none is a v4 write-path bug, so no test is added in this version.

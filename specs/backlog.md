@@ -39,3 +39,12 @@ Not before the Eru v2.1 4-week test reads out.
 - Move the Daily section rules (`## Log`, `## Log (pending)` insert/find/drop) from `logline` and `pending` into `erudition/dailynote.py` (v4/08 built only the atomic write and read; the move is a pure refactor with no failing check behind it).
 - Take over the writer lock at once when the pid in it is no longer running (v4/04: a writer killed while holding `.erudition/log.lock` blocks every Erudition writer for 30 s, the stale age). Needs a pid-alive check that is safe on Windows, where `os.kill(pid, 0)` terminates the process.
 - Split candidates from v4/06's comment pass (each needed section banners to navigate): `lint.py` (parsing, rules, Stop hook, CLI), `render.py` (model, CURRENT.md, Dashboard.md), `server.py` (helpers, tools), `installed.py` (skills, MCP servers, plugins, hooks, CLIs).
+- Mutation-survivor tests from v4/07 (375 survivors; each line is a behavior no test pins today, the rest are noted as equivalent in the v4 Amendments):
+  - `pending.run` (the `erudition pending` CLI, 41 survivors): `approve`, `--all`, the day count and the usage exits have no test.
+  - `sync_at_stop`: a `git commit` that fails for a non-lock reason while changes stay staged must return the warning (mutants `returncode != 0` and `== 1` survive).
+  - `sync_at_session_start`: the behind count, the "Pulled N commit(s)" text and the `MERGE_HEAD` check run only on the happy path.
+  - `unsafe_daily_lines`: the `git diff -U0 HEAD --` path and its `+++` filter are not pinned (an untracked-file test passes for both branches).
+  - `logline._take_over_stale`: the branch where another writer refreshed the lock between the stat and the rename (rename back) has no test.
+  - `append_log_line` keeps CRLF in a CRLF Daily note: tests read with universal newlines, so forcing CRLF or LF survives; assert on bytes.
+  - `logline._resolves`: path-style links (`[[01-Projects/X/X]]`) and the `.obsidian`/`.erudition` exclusion are untested.
+  - `pending._insert_pending` / `_drop_empty_pending`: blank-line placement around `## Log (pending)` (cosmetic, but Obsidian shows it).
