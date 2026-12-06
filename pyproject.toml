@@ -46,6 +46,17 @@ version = { attr = "erudition.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
+markers = [
+    "stress: real processes and real git, ~40 s (tests/test_stress.py); runs by default",
+]
+
+# The one-off mutation measurement (v4/07, .github/workflows/mutation.yml).
+# The stress test and the model test (tens of seconds each) would run once per
+# mutant, so they are left out; the score is recorded, never gated.
+[tool.mutmut]
+source_paths = ["erudition/"]
+only_mutate = ["erudition/logline.py", "erudition/pending.py", "erudition/git_utils.py", "erudition/memory_sync.py"]
+pytest_add_cli_args = ["-m", "not stress and not smoke", "--deselect", "tests/test_model_concurrency.py"]
 
 [tool.ruff]
 target-version = "py311"
