@@ -1,0 +1,53 @@
+---
+version: v4
+status: planning
+build:
+---
+
+# v4: deterministic checks from the bug history
+
+**Goal:** agent-written Erudition code is held by deterministic checks derived from its own bug history, so a regression in any known bug class (swallowed exceptions, subprocess hangs, git lock and ordering races, concurrent writers losing data) fails a check before it ships.
+
+Source: the 2026-12-06 council on poteto's "All code is slop except mine" (vault `03-Resources/Agent-Code-Quality.md`), grilled the same day (Q1–Q14, every recommendation accepted by the user, plus item h). Ruff and mypy went in beforehand as v3 polish (v3 `plan.md` Post-release, 2026-12-06).
+
+**Freeze:** planned now, built after the Eru v2.1 test reads out on 2027-01-02 (user, 2026-12-05; plan-now-build-later chosen 2026-12-06). `status` stays `planning` until then.
+
+## In scope (by wave)
+
+| Wave | Ticket | Why |
+|---|---|---|
+| 1 | 01 race-spike | settles in-process vs real-process testing before 03/04 are built |
+| 1 | 05 code-rules | AST rules (timeouts, return codes, one git module, explicit encoding); disjoint files from 01 |
+| 2 | 02 single-lock | every Erudition note writer takes one per-vault lock (item h) |
+| 3 | 03 model-test | Hypothesis state machine over all writers |
+| 3 | 04 stress-test | real processes and real git, every CI run |
+| 4 | 08 dailynote-atomic | only if 01/03/04 show a failure the lock doesn't fix |
+| 5 | 06 comment-pass | prefix rule for comments, one pass over every module (touches all files, so it runs alone) |
+| 6 | 09 acceptance-bugs | the four historical bugs (five reintroductions), each must fail a check |
+| 7 | 07 mutation-score | one-off measurement over the final suite, no gate |
+| 8 | 10 smoke-driver | CLI + MCP-over-stdio smoke, then the real-setup smoke run |
+
+## Non-goals
+
+- obsidian-git and the user's own Obsidian edits under our lock (they can't take it; 04 covers the obsidian-git commit race).
+- TLA+ and Lean. TLA+ only if a race we have seen escapes both 03 and 04.
+- Strict typing (pyright strict, `--check-untyped-defs`); a custom lint tool or ruff plugin.
+- Behavior changes beyond 02's lock and a triggered 08.
+- A PyPI release, unless code behavior changes (then a 0.5.x patch).
+- Kioku's SM-2 property tests and feature-map driver (Kioku `specs/backlog.md`).
+
+## Decisions (user, 2026-12-06)
+
+- Acceptance test for the version is 09: each historical bug reintroduced fails a check. CI runs every new check on Windows, macOS and Linux.
+- Custom rules are AST tests in pytest (`tests/test_code_rules.py`), not a lint plugin.
+- Comments in `erudition/` must start `# platform:`, `# type: ignore` or `# noqa`; MCP tool docstrings are interface, not comments, and don't change.
+- One lock for Erudition's own writers; obsidian-git is a non-goal.
+- The stress test runs on every CI run (8 processes × 20 writes, 60 s cap); after two flakes it moves to a `-m stress` marker by amendment.
+- Mutation testing: a one-off `workflow_dispatch` Linux job over `logline`, `pending`, `git_utils`, `memory_sync`; the score is recorded, never gated.
+- Smoke tests live behind a `smoke` marker and are reused as the last ticket of every later version.
+- 08 (`DailyNote` + atomic writes) is built only if 03 or 04 fails on an in-place rewrite.
+
+## Amendments
+
+- 2026-12-06 (spec critic, before sign-off): 18 gaps fixed. 04 gains a competing git process, a kill-mid-write worker and a temp vault with interface and git sync (the bootstrap fixture vault has neither); 02 defines `file_lock`/`vault_lock`, the lock scope (git and the index update run after release) and the exact timeout text; 03 runs Stop sync alone and gains a reader-during-write invariant, which is now 08's trigger with 04's kill test; 05 covers `bootstrap.py:66` and `:506`; 07 merges its workflow to `main` first, skips stress and smoke, and runs after 09; 09 reintroduces the summariser's two halves separately; 10 states how the pending line is seeded, what lint checks and how smoke is excluded; R5 allows `# type: ignore` only.
+

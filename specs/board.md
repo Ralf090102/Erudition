@@ -43,3 +43,18 @@
 | 08 | [hooks](v3/tickets/08-hooks/prd.md) | done (14 tests; live detached launch on Windows; real SessionEnd in 10) | 07 |
 | 09 | [release-prep](v3/tickets/09-release-prep/prd.md) | done (596 pass on Windows, uv build OK; tag + PyPI publish are the user's) | 01–08 |
 | 10 | [eru-cutover](v3/tickets/10-eru-cutover/prd.md) | done (applied 2026-12-05; real SessionEnd digest from a T3 Code session, draft `^5f6859b6adf8`) | 09 + user publishes 0.5.0 |
+
+## v4: deterministic checks (planning; build after 2027-01-02)
+
+| # | Ticket | Status | Depends on | Wave |
+|---|---|---|---|---|
+| 01 | [race-spike](v4/tickets/01-race-spike/prd.md) | ready | – | 1 |
+| 05 | [code-rules](v4/tickets/05-code-rules/prd.md) | ready | – | 1 |
+| 02 | [single-lock](v4/tickets/02-single-lock/prd.md) | ready | 01 | 2 |
+| 03 | [model-test](v4/tickets/03-model-test/prd.md) | ready | 01, 02 | 3 |
+| 04 | [stress-test](v4/tickets/04-stress-test/prd.md) | ready | 01, 02 | 3 |
+| 08 | [dailynote-atomic](v4/tickets/08-dailynote-atomic/prd.md) | ready (conditional) | 03, 04 | 4 |
+| 06 | [comment-pass](v4/tickets/06-comment-pass/prd.md) | ready | 05; after 02–04, 08 | 5 |
+| 07 | [mutation-score](v4/tickets/07-mutation-score/prd.md) | ready | 02–06, 09 | 7 |
+| 09 | [acceptance-bugs](v4/tickets/09-acceptance-bugs/prd.md) | ready | 02–06 | 6 |
+| 10 | [smoke-driver](v4/tickets/10-smoke-driver/prd.md) | ready | 01–09 | 8 |
