@@ -27,7 +27,9 @@ dependencies = [
     "mcp>=1.0.0,<2.0.0",
 ]
 
-[project.optional-dependencies]
+# A dependency group (PEP 735), not an extra: `uv run` installs the `dev`
+# group by default, so `uv run pytest` works on a fresh checkout. pip: `--group dev`.
+[dependency-groups]
 dev = ["pytest>=7.0", "ruff>=0.17", "mypy>=1.10", "hypothesis>=6.100"]
 
 [project.urls]
