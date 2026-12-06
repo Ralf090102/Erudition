@@ -63,3 +63,11 @@ Source: the 2026-12-06 council on poteto's "All code is slop except mine" (vault
 - 2026-12-06 (user: "fix it"): 04 also fixes the Stop race the spike found, a `git_utils` behavior change shipped in 0.5.3 (beat: leaving `sync_at_stop` as is and letting 04 tolerate the warnings). `sync_at_stop` counts a commit that finds nothing staged (another git process committed Stop's changes first) as done, retries `cannot lock ref` like `index.lock`, and retries for up to 5 s instead of 3 × 0.5 s. 04 may touch `erudition/git_utils.py` and `tests/test_git_sync.py` for this, and keeps its no-warning assertion.
 - 2026-12-06 (04 built): the stress test found two more races, both fixed here. (1) 08's temp file sat beside the note, so Stop's `git add -A` listed it and failed when the rename removed it (`open(".2026-12-05.md.erudition-….tmp"): No such file`); temp files now live in the vault's `.erudition/`, which git ignores. (2) obsidian-git can commit Stop's staged changes and stage new ones between Stop's commit and its staged-check, so Stop retries the commit up to 3 times, each either committing what is staged or finding the index clean. A writer killed while holding the lock blocks every other Erudition writer until the lock turns stale (30 s; each blocked call returns the "locked" text after 10 s), which is what the test's kill exercises: ~38 s per run on Windows, 1 flake in 4 full-suite runs (message not captured), 0 in 11 runs alone. Taking over a lock whose pid is dead at once is a backlog item.
 - 2026-12-06 (09): the timeout half of the summariser hang passed R1 on the first run (any one bounded wait satisfied it, and `_run` keeps one in its timeout handler). R1 now requires every `.wait()`/`.communicate()` in a Popen function to pass `timeout=`; all five reintroductions fail a check (`specs/v4/acceptance.md`).
+- 2026-12-06 (07 mutation score, local run of the workflow's exact steps in WSL Ubuntu 24.04, mutmut 3.10.0, 589 s; the `gh workflow run` needs `mutation.yml` on `main`, which waits for the user's merge): 1478 of 1856 mutants killed (79.6%), 375 survived, 3 timed out.
+
+  | module | killed | survived | timeout | score |
+  |---|---|---|---|---|
+  | git_utils | 392 | 117 | 0 | 77.0% |
+  | logline | 454 | 95 | 2 | 82.4% |
+  | memory_sync | 59 | 4 | 0 | 93.7% |
+  | pending | 573 | 159 | 1 | 78.2% |
