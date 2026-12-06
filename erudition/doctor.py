@@ -18,6 +18,7 @@ from pathlib import Path
 
 import erudition
 from erudition import bootstrap
+from erudition.git_utils import run_git
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, load_manifest
 
 BOOTSTRAP = "erudition bootstrap"
@@ -211,10 +212,11 @@ def check_untracked(r: Report, vault: Path, manifest: Manifest) -> None:
     if shutil.which("git") is None:
         r.fail("untracked", "git not found", "install git")
         return
-    result = subprocess.run(
-        ["git", "ls-files", "--", *paths], cwd=vault,
-        capture_output=True, text=True, encoding="utf-8", errors="replace",
-    )
+    try:
+        result = run_git(vault, "ls-files", "--", *paths)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        r.warn("untracked", f"can't list tracked files ({exc})")
+        return
     if result.returncode != 0:
         r.warn("untracked", f"can't list tracked files ({bootstrap._first_line(result)})")
         return

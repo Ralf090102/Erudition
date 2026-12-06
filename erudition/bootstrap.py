@@ -64,7 +64,8 @@ class Run:
         if self.home_overridden:
             env["HOME"] = env["USERPROFILE"] = str(self.home)
         return subprocess.run(
-            [executable, *args], capture_output=True, text=True, env=env, timeout=60
+            [executable, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=env, timeout=60,
         )
 
     def write(self, path: Path, text: str) -> None:
@@ -503,7 +504,8 @@ def _make_link(link: Path, target: Path) -> None:
     """
     if os.name == "nt":
         result = subprocess.run(
-            ["cmd", "/c", "mklink", "/J", str(link), str(target)], capture_output=True, text=True
+            ["cmd", "/c", "mklink", "/J", str(link), str(target)],
+            capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=30,
         )
         if result.returncode != 0:
             raise OSError(_first_line(result))

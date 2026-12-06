@@ -196,6 +196,7 @@ def _kill_tree(proc: subprocess.Popen) -> None:
                 ["taskkill", "/F", "/T", "/PID", str(proc.pid)],
                 capture_output=True,
                 timeout=15,
+                check=True,
                 creationflags=subprocess.CREATE_NO_WINDOW,
             )
         else:

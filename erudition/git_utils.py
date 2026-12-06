@@ -19,6 +19,23 @@ from pathlib import Path
 _GIT_TIMEOUT_SECONDS = 10
 
 
+def run_git(repo: Path, *args: str, timeout: float = _GIT_TIMEOUT_SECONDS) -> subprocess.CompletedProcess:
+    """`git -C <repo> <args>`, captured as text. The one place Erudition runs
+    git. Raises FileNotFoundError (no git), TimeoutExpired or OSError; the
+    caller reads the return code."""
+    return subprocess.run(
+        ["git", "-C", str(repo), *args],
+        capture_output=True,
+        text=True,
+        # git speaks UTF-8; the locale default (cp1252 on Windows) fails on
+        # emoji in diffs and non-ASCII paths, which once let the Stop-time
+        # redaction scan fail open.
+        encoding="utf-8",
+        errors="replace",
+        timeout=timeout,
+    )
+
+
 def commit_write(vault_path: Path, vault_relative_path: str, action: str) -> str | None:
     """Best-effort `git add` + `git commit` for a single written note.
 
@@ -27,25 +44,11 @@ def commit_write(vault_path: Path, vault_relative_path: str, action: str) -> str
     """
     message = f"erudition: {action} {vault_relative_path}"
     try:
-        add = subprocess.run(
-            ["git", "-C", str(vault_path), "add", "--", vault_relative_path],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_GIT_TIMEOUT_SECONDS,
-        )
+        add = run_git(vault_path, "add", "--", vault_relative_path)
         if add.returncode != 0:
             return f"auto-commit skipped: git add failed ({add.stderr.strip() or 'unknown error'})"
 
-        commit = subprocess.run(
-            ["git", "-C", str(vault_path), "commit", "-m", message],
-            capture_output=True,
-            text=True,
-            encoding="utf-8",
-            errors="replace",
-            timeout=_GIT_TIMEOUT_SECONDS,
-        )
+        commit = run_git(vault_path, "commit", "-m", message)
         if commit.returncode != 0:
             stderr = commit.stderr.strip() or commit.stdout.strip() or "unknown error"
             return f"auto-commit skipped: git commit failed ({stderr})"
@@ -66,20 +69,6 @@ _FETCH_TIMEOUT_SECONDS = 10
 _PULL_PUSH_TIMEOUT_SECONDS = 20
 
 
-def _git(vault_path: Path, *args: str, timeout: int = _GIT_TIMEOUT_SECONDS):
-    return subprocess.run(
-        ["git", "-C", str(vault_path), *args],
-        capture_output=True,
-        text=True,
-        # git speaks UTF-8; the locale default (cp1252 on Windows) fails on
-        # emoji in diffs and non-ASCII paths, which once let the Stop-time
-        # redaction scan fail open.
-        encoding="utf-8",
-        errors="replace",
-        timeout=timeout,
-    )
-
-
 _LOCK_RETRIES = 3
 _LOCK_RETRY_DELAY_SECONDS = 0.5
 
@@ -88,12 +77,12 @@ def _git_retrying_lock(vault_path: Path, *args: str):
     """Run a git command that takes the index lock, retrying while another
     git process (obsidian-git commits every minute) holds `index.lock`.
     """
-    result = _git(vault_path, *args)
+    result = run_git(vault_path, *args)
     for _ in range(_LOCK_RETRIES):
         if result.returncode == 0 or "index.lock" not in result.stderr:
             break
         time.sleep(_LOCK_RETRY_DELAY_SECONDS)
-        result = _git(vault_path, *args)
+        result = run_git(vault_path, *args)
     return result
 
 
@@ -110,7 +99,7 @@ def conflicted_files(vault_path: Path) -> list[str]:
     Installed Obsidian plugins are skipped: nobody hand-merges a bundle, and
     obsidian-git's own `main.js` ships example markers in a help string.
     """
-    result = _git(
+    result = run_git(
         vault_path, "grep", "--untracked", "-l", "-E", "-e", "^<<<<<<< ", "-e", "^>>>>>>> ",
         "--", ".", ":(exclude).obsidian/plugins/",
     )
@@ -119,7 +108,7 @@ def conflicted_files(vault_path: Path) -> list[str]:
 
 def is_git_repo(vault_path: Path) -> bool:
     try:
-        result = _git(vault_path, "rev-parse", "--is-inside-work-tree")
+        result = run_git(vault_path, "rev-parse", "--is-inside-work-tree")
     except (OSError, subprocess.TimeoutExpired):
         return False
     return result.returncode == 0 and result.stdout.strip() == "true"
@@ -135,7 +124,7 @@ def unsafe_daily_lines(vault_path: Path, interface, deny_terms=()) -> list[str]:
     per file, never the matched text. Hand-written lines are left alone."""
     from erudition.redact import scan
 
-    status = _git(vault_path, "status", "--porcelain", "-uall", "--no-renames")
+    status = run_git(vault_path, "status", "--porcelain", "-uall", "--no-renames")
     if status.returncode != 0:
         return []
     problems = []
@@ -151,7 +140,7 @@ def unsafe_daily_lines(vault_path: Path, interface, deny_terms=()) -> list[str]:
             except OSError:
                 continue
         else:
-            diff = _git(vault_path, "diff", "-U0", "HEAD", "--", rel)
+            diff = run_git(vault_path, "diff", "-U0", "HEAD", "--", rel)
             added = [l[1:] for l in diff.stdout.splitlines() if l.startswith("+") and not l.startswith("+++")]
         rules: list[str] = []
         for line in added:
@@ -177,7 +166,7 @@ def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list
         add = _git_retrying_lock(vault_path, "add", "-A")
         if add.returncode != 0:
             return [f"⚠️ git add failed: {_reason(add)}"]
-        staged = _git(vault_path, "diff", "--cached", "--quiet")
+        staged = run_git(vault_path, "diff", "--cached", "--quiet")
         if staged.returncode == 0:
             return []
 
@@ -186,7 +175,7 @@ def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list
         if commit.returncode != 0:
             return [f"⚠️ git commit failed: {_reason(commit)}"]
 
-        push = _git(vault_path, "push", "--quiet", timeout=_PULL_PUSH_TIMEOUT_SECONDS)
+        push = run_git(vault_path, "push", "--quiet", timeout=_PULL_PUSH_TIMEOUT_SECONDS)
         if push.returncode != 0:
             return [f"⚠️ git push failed: {_reason(push)}"]
         return []
@@ -207,22 +196,22 @@ def sync_at_session_start(vault_path: Path) -> list[str]:
         if conflicted:
             return [_markers_warning(conflicted)]
 
-        fetch = _git(vault_path, "fetch", "--quiet", timeout=_FETCH_TIMEOUT_SECONDS)
+        fetch = run_git(vault_path, "fetch", "--quiet", timeout=_FETCH_TIMEOUT_SECONDS)
         if fetch.returncode != 0:
             return [f"⚠️ git fetch failed: {_reason(fetch)}"]
 
-        behind = _git(vault_path, "rev-list", "--count", "HEAD..@{u}")
+        behind = run_git(vault_path, "rev-list", "--count", "HEAD..@{u}")
         count = int(behind.stdout.strip() or 0) if behind.returncode == 0 else 0
         if count == 0:
             return []
 
-        pull = _git(vault_path, "pull", "--no-rebase", "--quiet", timeout=_PULL_PUSH_TIMEOUT_SECONDS)
+        pull = run_git(vault_path, "pull", "--no-rebase", "--quiet", timeout=_PULL_PUSH_TIMEOUT_SECONDS)
         if pull.returncode != 0:
             # Only a merge in progress is a conflict; an auth, network or
             # "local changes would be overwritten" failure leaves none.
-            merging = _git(vault_path, "rev-parse", "-q", "--verify", "MERGE_HEAD")
+            merging = run_git(vault_path, "rev-parse", "-q", "--verify", "MERGE_HEAD")
             if merging.returncode == 0:
-                _git(vault_path, "merge", "--abort")
+                run_git(vault_path, "merge", "--abort")
                 return ["⚠️ Pull conflicted and was aborted; resolve by hand"]
             return [f"⚠️ git pull failed: {_reason(pull)}"]
         return [f"Pulled {count} commit{'s' if count != 1 else ''}"]
@@ -239,7 +228,7 @@ def hot_spots(repo: Path, days: int = 30, limit: int = 5) -> list[tuple[str, int
     (repo-relative path, commit count). Files under `specs/` and files git
     no longer tracks (deleted, or untracked since) are left out. None when git is missing or fails."""
     try:
-        result = _git(repo, "log", f"--since={days}.days", "--name-only", "--format=", "--no-renames")
+        result = run_git(repo, "log", f"--since={days}.days", "--name-only", "--format=", "--no-renames")
     except (OSError, subprocess.SubprocessError):
         return None
     if result.returncode != 0:
@@ -250,7 +239,7 @@ def hot_spots(repo: Path, days: int = 30, limit: int = 5) -> list[tuple[str, int
         if path and not path.startswith("specs/"):
             counts[path] = counts.get(path, 0) + 1
     try:
-        tracked = _git(repo, "ls-files", "-z")
+        tracked = run_git(repo, "ls-files", "-z")
     except (OSError, subprocess.SubprocessError):
         return None
     if tracked.returncode != 0:
