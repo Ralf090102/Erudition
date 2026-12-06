@@ -52,7 +52,7 @@
 | 05 | [code-rules](v4/tickets/05-code-rules/prd.md) | done (R1–R4 pass; bite on render.py fails all four; 644 pass, ruff + mypy clean) | – | 1 |
 | 02 | [single-lock](v4/tickets/02-single-lock/prd.md) | done (3 interleaving tests failed on HEAD, pass after; held lock → exact text, note unchanged; 653 pass, ruff + mypy clean) | 01 | 2 |
 | 03 | [model-test](v4/tickets/03-model-test/prd.md) | built (ci ~55 s; deep 500 examples pass in 561 s; each of 5 lock removals finds a counterexample); CI on 3 OSes pending (stacked PR) | 01, 02 | 3 |
-| 04 | [stress-test](v4/tickets/04-stress-test/prd.md) | ready | 01, 02 | 3 |
+| 04 | [stress-test](v4/tickets/04-stress-test/prd.md) | built (5 consecutive local passes, 37.5–39.8 s; bites: one-attempt retry → git add failed on index.lock, no lock → w0-line3 lost; Stop race fixed in git_utils); CI pending | 01, 02 | 3 |
 | 08 | [dailynote-atomic](v4/tickets/08-dailynote-atomic/prd.md) | built (triggered by 03 torn read); 658 pass; User-check (Obsidian) open | 03, 04 | 4 |
 | 06 | [comment-pass](v4/tickets/06-comment-pass/prd.md) | ready | 05; after 02–04, 08 | 5 |
 | 07 | [mutation-score](v4/tickets/07-mutation-score/prd.md) | ready | 02–06, 09 | 7 |

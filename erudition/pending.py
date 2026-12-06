@@ -123,8 +123,8 @@ def _read(target: Path) -> tuple[str, str]:
     return dailynote.read(target)
 
 
-def _write(target: Path, text: str, newline: str) -> None:
-    dailynote.write_atomic(target, text.replace("\n", newline), newline="")
+def _write(vault: Path, target: Path, text: str, newline: str) -> None:
+    dailynote.write_atomic(vault, target, text.replace("\n", newline), newline="")
 
 
 def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:
@@ -156,12 +156,12 @@ def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:
                     return LogResult("duplicate", f"Unchanged: ^{draft.id} is already pending in {rel}.", rel)
                 lines[pending_at] = line
                 updated = "\n".join(lines)
-                _write(target, updated, newline)
+                _write(vault, target, updated, newline)
                 return LogResult("updated", f"Updated pending line in {rel}: {line}", rel, updated)
             if re.search(rf"\^{re.escape(draft.id)}(?=\s|$)", text, re.MULTILINE):
                 return LogResult("duplicate", f"Already logged: ^{draft.id} is in {rel}. Nothing written.", rel)
         updated = "\n".join(_insert_pending(lines, line))
-        _write(target, updated, newline)
+        _write(vault, target, updated, newline)
     return LogResult("written", f"Pending in {rel}: {line}", rel, updated)
 
 
@@ -287,7 +287,7 @@ def resolve_pending(
                 report.discarded.append(id)
             lines = _drop_empty_pending(lines)
             updated = "\n".join(lines)
-            _write(target, updated, newline)
+            _write(vault, target, updated, newline)
             report.paths.append(rel)
             report.contents[rel] = updated
     for id in report.discarded:

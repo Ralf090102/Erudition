@@ -18,6 +18,9 @@ import threading
 import time
 from pathlib import Path
 
+from erudition.workdir import NAME as WORKDIR
+from erudition.workdir import ensure as ensure_workdir
+
 # platform: Windows refuses to replace a file another process has open
 # without FILE_SHARE_DELETE (Python's own open() among them), so a reader
 # mid-read makes the rename fail for a moment.
@@ -32,12 +35,17 @@ def read(target: Path) -> tuple[str, str]:
     return raw.replace("\r\n", "\n"), newline
 
 
-def write_atomic(target: Path, text: str, newline: str | None = None) -> None:
-    """Replace `target` with `text` in one rename. `newline` is passed to
-    open(): "" or "\\n" writes `text` as it is, None translates `\\n` to the
-    platform's line ending (what Path.write_text does)."""
+def write_atomic(vault: Path, target: Path, text: str, newline: str | None = None) -> None:
+    """Replace `target` (a file in `vault`) with `text` in one rename.
+    `newline` is passed to open(): "" or "\\n" writes `text` as it is, None
+    translates `\\n` to the platform's line ending (what Path.write_text does).
+
+    The temp file lives in the vault's `.erudition/`, which git ignores: one
+    beside the note would be listed by a concurrent `git add -A` (the Stop
+    hook, obsidian-git) and gone by the time git opened it, failing the add.
+    """
     target.parent.mkdir(parents=True, exist_ok=True)
-    temp = target.with_name(f".{target.name}.erudition-{os.getpid()}-{threading.get_ident()}.tmp")
+    temp = ensure_workdir(Path(vault) / WORKDIR) / f"write-{os.getpid()}-{threading.get_ident()}.tmp"
     try:
         with temp.open("w", encoding="utf-8", newline=newline) as f:
             f.write(text)

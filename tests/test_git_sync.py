@@ -320,3 +320,42 @@ def test_the_real_command_can_print_a_warning_to_a_pipe(machines):
 
     assert result.returncode == 0
     assert "⚠️ Conflict markers in Notes/broken.md" in result.stderr
+
+
+def test_stop_counts_changes_another_git_process_committed_first(machines, capsys, monkeypatch):
+    """obsidian-git commits what Stop just staged, between Stop's staged-check
+    and its own commit: the changes are committed, so Stop says nothing."""
+    from erudition import git_utils
+
+    a, _, remote = machines
+    _write(a, "Notes/mine.md", "made on a\n")
+    real = git_utils.run_git
+
+    def racing(repo, *args, **kwargs):
+        if args[:1] == ("commit",):
+            git(a, "commit", "-q", "-m", "obsidian-git")
+        return real(repo, *args, **kwargs)
+
+    monkeypatch.setattr(git_utils, "run_git", racing)
+    exit_code, _, err = _run(capsys, "stop")
+
+    assert exit_code == 0
+    assert "failed" not in err, err
+    assert _log(remote, "main")[0] == "obsidian-git"
+
+
+def test_stop_retries_past_a_briefly_held_ref_lock(machines, capsys):
+    a, _, remote = machines
+    _write(a, "Notes/mine.md", "made on a\n")
+    lock = a / ".git" / "refs" / "heads" / "main.lock"
+    lock.write_text("", encoding="utf-8")  # another git process updating main
+    timer = threading.Timer(0.8, lock.unlink)
+    timer.start()
+    try:
+        exit_code, _, err = _run(capsys, "stop")
+    finally:
+        timer.join()
+
+    assert exit_code == 0
+    assert "failed" not in err, err
+    assert _log(remote, "main")[0].startswith("erudition: stop ")

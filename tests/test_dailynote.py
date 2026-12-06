@@ -22,11 +22,12 @@ def test_the_note_holds_old_or_new_text_at_every_moment(tmp_path, monkeypatch):
         real_replace(src, dst)
 
     monkeypatch.setattr(dailynote.os, "replace", watching_replace)
-    dailynote.write_atomic(target, "new text\n", newline="")
+    dailynote.write_atomic(tmp_path, target, "new text\n", newline="")
 
     assert seen == [("old text\n", "new text\n")]
     assert target.read_text(encoding="utf-8") == "new text\n"
     assert [p.name for p in target.parent.iterdir()] == ["note.md"]
+    assert [p.name for p in (tmp_path / ".erudition").iterdir()] == [".gitignore"]
 
 
 def test_newlines_round_trip(tmp_path):
@@ -34,7 +35,7 @@ def test_newlines_round_trip(tmp_path):
     target.write_bytes(b"a\r\nb\r\n")
     text, newline = dailynote.read(target)
     assert (text, newline) == ("a\nb\n", "\r\n")
-    dailynote.write_atomic(target, (text + "c\n").replace("\n", newline), newline="")
+    dailynote.write_atomic(tmp_path, target, (text + "c\n").replace("\n", newline), newline="")
     assert target.read_bytes() == b"a\r\nb\r\nc\r\n"
 
 
@@ -47,9 +48,9 @@ def test_a_failed_write_leaves_the_note_and_no_temp_file(tmp_path, monkeypatch):
 
     monkeypatch.setattr(dailynote.os, "replace", refuse)
     with pytest.raises(OSError):
-        dailynote.write_atomic(target, "lost\n")
+        dailynote.write_atomic(tmp_path, target, "lost\n")
     assert target.read_text(encoding="utf-8") == "kept\n"
-    assert [p.name for p in tmp_path.iterdir()] == ["n.md"]
+    assert sorted(p.name for p in tmp_path.rglob("*") if p.is_file()) == [".gitignore", "n.md"]
 
 
 def test_a_reader_looping_during_rewrites_never_sees_a_torn_note(tmp_path):
@@ -72,7 +73,7 @@ def test_a_reader_looping_during_rewrites_never_sees_a_torn_note(tmp_path):
     reader.start()
     try:
         for i in range(200):
-            dailynote.write_atomic(target, full + ("x\n" if i % 2 else ""), newline="")
+            dailynote.write_atomic(tmp_path, target, full + ("x\n" if i % 2 else ""), newline="")
     finally:
         stop.set()
         reader.join(10)
