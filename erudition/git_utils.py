@@ -69,17 +69,21 @@ _FETCH_TIMEOUT_SECONDS = 10
 _PULL_PUSH_TIMEOUT_SECONDS = 20
 
 
-_LOCK_RETRIES = 3
-_LOCK_RETRY_DELAY_SECONDS = 0.5
+_LOCK_RETRY_SECONDS = 5.0
+_LOCK_RETRY_DELAY_SECONDS = 0.2
+# platform: git's messages when another git process holds the index or a ref.
+_LOCK_HELD = ("index.lock", "cannot lock ref")
 
 
 def _git_retrying_lock(vault_path: Path, *args: str):
-    """Run a git command that takes the index lock, retrying while another
-    git process (obsidian-git commits every minute) holds `index.lock`.
+    """Run a git command that takes the index or a ref lock, retrying for up
+    to _LOCK_RETRY_SECONDS while another git process (obsidian-git commits
+    every minute) holds `index.lock` or the branch's ref lock.
     """
+    deadline = time.monotonic() + _LOCK_RETRY_SECONDS
     result = run_git(vault_path, *args)
-    for _ in range(_LOCK_RETRIES):
-        if result.returncode == 0 or "index.lock" not in result.stderr:
+    while result.returncode != 0 and any(m in result.stderr for m in _LOCK_HELD):
+        if time.monotonic() > deadline:
             break
         time.sleep(_LOCK_RETRY_DELAY_SECONDS)
         result = run_git(vault_path, *args)
@@ -154,6 +158,18 @@ def unsafe_daily_lines(vault_path: Path, interface, deny_terms=()) -> list[str]:
     return problems
 
 
+# platform: obsidian-git can commit what Stop staged and stage new changes
+# between Stop's commit attempts; each attempt either commits what is staged
+# or finds the index clean.
+_COMMIT_ATTEMPTS = 3
+
+
+def _nothing_staged(vault_path: Path) -> bool:
+    """Whether the index matches HEAD. After a failed commit, it means another
+    git process (obsidian-git) committed the staged changes first: done."""
+    return run_git(vault_path, "diff", "--cached", "--quiet").returncode == 0
+
+
 def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list[str]:
     """Commit everything the turn changed and push it. Returns warnings
     (for stderr); an empty list means done or nothing to do. Never raises.
@@ -166,13 +182,15 @@ def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list
         add = _git_retrying_lock(vault_path, "add", "-A")
         if add.returncode != 0:
             return [f"⚠️ git add failed: {_reason(add)}"]
-        staged = run_git(vault_path, "diff", "--cached", "--quiet")
-        if staged.returncode == 0:
+        if _nothing_staged(vault_path):
             return []
 
         stamp = (now or datetime.datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
-        commit = _git_retrying_lock(vault_path, "commit", "--quiet", "-m", f"erudition: stop {stamp}")
-        if commit.returncode != 0:
+        for _ in range(_COMMIT_ATTEMPTS):
+            commit = _git_retrying_lock(vault_path, "commit", "--quiet", "-m", f"erudition: stop {stamp}")
+            if commit.returncode == 0 or _nothing_staged(vault_path):
+                break
+        else:
             return [f"⚠️ git commit failed: {_reason(commit)}"]
 
         push = run_git(vault_path, "push", "--quiet", timeout=_PULL_PUSH_TIMEOUT_SECONDS)

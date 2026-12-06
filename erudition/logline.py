@@ -121,7 +121,7 @@ def append_log_line(
             return LogResult("duplicate", f"Already logged: ^{id} is in {rel}. Nothing written.", rel)
 
         updated = insert_log_line(text, line).replace("\n", newline)
-        dailynote.write_atomic(target, updated, newline="")
+        dailynote.write_atomic(vault, target, updated, newline="")
 
     message = f"Logged to {rel}{'' if existed else ' (created)'}: {line}"
     if not _resolves(Path(vault), project):
@@ -156,7 +156,7 @@ def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogRes
                         return LogResult("duplicate", f"Unchanged: ^{draft.id} in {rel}.", rel)
                     lines[i] = line
                     updated = "\n".join(lines)
-                    dailynote.write_atomic(target, updated.replace("\n", newline), newline="")
+                    dailynote.write_atomic(vault, target, updated.replace("\n", newline), newline="")
                     return LogResult("updated", f"Updated in {rel}: {line}", rel, updated)
         # Still under the lock (re-entrant): no writer can slip in between
         # the search above and the append.

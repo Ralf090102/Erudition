@@ -192,9 +192,9 @@ class Writers(RuleBasedStateMachine):
             passing()
             return real[1](text, line)
 
-        def write(target, text, newline):
+        def write(*args):
             passing()
-            return real[2](target, text, newline)
+            return real[2](*args)
 
         self.server._stamp_completed_tasks, logline.insert_log_line, pending._write = stamp, insert, write
         start = threading.Barrier(len(jobs) + 2)  # the writers, the reader, this thread

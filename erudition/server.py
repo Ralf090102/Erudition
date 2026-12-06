@@ -199,7 +199,7 @@ def _write_vault_file(
                     return f"Dry run: would create {path}\n\n{preview}"
                 return f"Dry run: would overwrite {path}\n\n{_diff_preview(old_content, new_content, path)}"
 
-            dailynote.write_atomic(target, new_content)
+            dailynote.write_atomic(VAULT_PATH, target, new_content)
     except (TimeoutError, PermissionError):
         return _locked_message(path)
 
@@ -241,7 +241,7 @@ def _append_index_entry(index_path: str, title: str, link_target: str, descripti
             existing += "\n"
         updated = existing + line + "\n"
 
-        dailynote.write_atomic(target, updated)
+        dailynote.write_atomic(VAULT_PATH, target, updated)
 
     if _config.auto_commit:
         commit_write(VAULT_PATH, index_path, "update index")
