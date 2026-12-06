@@ -50,7 +50,7 @@
 |---|---|---|---|---|
 | 01 | [race-spike](v4/tickets/01-race-spike/prd.md) | done (spike.md: lost update 5/20 threads, 2/20 processes; Stop race 20/20 both modes, three git races) | – | 1 |
 | 05 | [code-rules](v4/tickets/05-code-rules/prd.md) | done (R1–R4 pass; bite on render.py fails all four; 644 pass, ruff + mypy clean) | – | 1 |
-| 02 | [single-lock](v4/tickets/02-single-lock/prd.md) | ready | 01 | 2 |
+| 02 | [single-lock](v4/tickets/02-single-lock/prd.md) | done (3 interleaving tests failed on HEAD, pass after; held lock → exact text, note unchanged; 653 pass, ruff + mypy clean) | 01 | 2 |
 | 03 | [model-test](v4/tickets/03-model-test/prd.md) | ready | 01, 02 | 3 |
 | 04 | [stress-test](v4/tickets/04-stress-test/prd.md) | ready | 01, 02 | 3 |
 | 08 | [dailynote-atomic](v4/tickets/08-dailynote-atomic/prd.md) | ready (conditional) | 03, 04 | 4 |

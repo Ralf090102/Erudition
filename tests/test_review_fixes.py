@@ -240,8 +240,8 @@ def test_heartbeat_touches_lock(tmp_path):
 
 def test_log_lock_is_reentrant(tmp_path):
     path = tmp_path / "x.lock"
-    with logline._lock(path):
-        with logline._lock(path):
+    with logline.file_lock(path):
+        with logline.file_lock(path):
             assert path.exists()
         assert path.exists()
     assert not path.exists()
@@ -251,7 +251,7 @@ def test_stale_lock_is_taken_over(tmp_path):
     path = write(tmp_path / "x.lock", "999999")
     old = time.time() - 3600
     os.utime(path, (old, old))
-    with logline._lock(path):
+    with logline.file_lock(path):
         assert path.read_text() != "999999"
     assert not path.exists() and list(tmp_path.iterdir()) == []
 
