@@ -160,6 +160,9 @@ def _run(argv: list[str], prompt: str, timeout: float, cwd: str, env: dict) -> s
     `claude` is an npm .cmd shim) leaves node running, and a child that keeps
     the output pipe open would stall the wait until it exits on its own."""
     windows = sys.platform == "win32"
+    flags = 0
+    if sys.platform == "win32":
+        flags = subprocess.CREATE_NO_WINDOW
     proc = subprocess.Popen(
         argv,
         stdin=subprocess.PIPE,
@@ -171,7 +174,7 @@ def _run(argv: list[str], prompt: str, timeout: float, cwd: str, env: dict) -> s
         cwd=cwd,
         env=env,
         # Never a visible window, even when the caller has no console.
-        creationflags=subprocess.CREATE_NO_WINDOW if windows else 0,
+        creationflags=flags,
         start_new_session=not windows,  # its own process group, killable as one
     )
     try:
