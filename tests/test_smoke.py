@@ -137,7 +137,7 @@ async def _mcp_session(vault: Path, env: dict) -> dict:
 
         out["tools"] = sorted(tool.name for tool in (await session.list_tools()).tools)
         out["write"] = await call("write_note", path=RESOURCE, content=NOTE)
-        out["log"] = await call("append_log_line", project="Alpha", what="smoke-tested the server")
+        out["log"] = await call("append_log_line", project="Alpha", what="smoke-tested the server", date=TODAY.isoformat())
         out["search"] = await call("search_notes", query="quokka")
 
         interface = load_interface(vault, load_manifest(vault))

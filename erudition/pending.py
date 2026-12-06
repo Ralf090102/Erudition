@@ -267,6 +267,7 @@ def resolve_pending(
                 report.unreadable.append(f"{rel} ({exc.__class__.__name__})")
                 continue
             lines = text.split("\n")
+            approved_before, discarded_before = len(report.approved), len(report.discarded)
             for id in [i for i in want_approve if i in by_id and by_id[i].path == rel]:
                 at = _has_id(lines, _section(lines, PENDING), id)
                 if at is None:
@@ -286,13 +287,21 @@ def resolve_pending(
                 report.discarded.append(id)
             lines = _drop_empty_pending(lines)
             updated = "\n".join(lines)
-            _write(vault, target, updated, newline)
+            file_approved = report.approved[approved_before:]
+            file_discarded = report.discarded[discarded_before:]
+            try:
+                _write(vault, target, updated, newline)
+            except OSError as exc:
+                report.unreadable.append(f"{rel} ({exc.__class__.__name__}: not written)")
+                del report.approved[approved_before:]
+                del report.discarded[discarded_before:]
+                continue
             report.paths.append(rel)
             report.contents[rel] = updated
-    for id in report.discarded:
-        state.mark(vault, id, "discarded")
-    for id in report.approved:
-        state.mark(vault, id, "approved")
+            for id in file_discarded:
+                state.mark(vault, id, "discarded")
+            for id in file_approved:
+                state.mark(vault, id, "approved")
     return report
 
 
