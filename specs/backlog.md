@@ -53,3 +53,10 @@ Idea: a bot that takes over choosing and dispatching work, and asks the user to 
 
 - `append_to_note` always leaves one blank line between the existing text and the appended text (`erudition/server.py`, `appended()`). Appending list items to a note that ends in a list (e.g. a decision line to `Eru-Decisions.md`) leaves a blank line inside the list; it happened twice on 2026-12-07 and was fixed by hand both times.
 - Candidate fix: when the existing text ends in a list item and the appended text starts with one, join them with a single newline. Test it first against both cases: list onto list (no blank line), and prose onto anything (blank line kept).
+
+## Nested project folders are invisible to the model (found 2026-12-07)
+
+- The user groups employer projects under one folder: `01-Projects/Tuncarp/Tuncarp.md` indexes `01-Projects/Tuncarp/Amblee/Amblee.md` and `01-Projects/Tuncarp/Amblee-Rewrite/Amblee-Rewrite.md` (decision in the vault's `Tuncarp.md`).
+- `render.py` builds projects from `<projects>/<name>/<name>.md` only (`_child_folders`, about line 168), so nested projects never reach `Dashboard.md`, `CURRENT.md` or the hot spots. Lint's L13 (`_project_folders`) also looks one level deep. The interface location pattern is `01-Projects/*/{folder}.md`, although `interface.py` already supports `**`.
+- Candidate fix: a project is any `<dir>/<dir>.md` under `<projects>` up to two levels deep, and a parent project such as `Tuncarp` lists its children. Test it first: nested child rendered, parent still rendered, L13 quiet when the parent note exists, no double count.
+- Workaround until then: `Memory/threads.md` carries a Tuncarp line, and `Tuncarp.md` is the index.

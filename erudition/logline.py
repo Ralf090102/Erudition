@@ -35,6 +35,7 @@ from erudition.workdir import ensure as ensure_workdir
 
 LOCK_NAME = "log.lock"
 _STALE_LOCK_SECONDS = 30.0
+_TAKEOVER_STALE_SECONDS = 5.0
 _LOCK_TIMEOUT_SECONDS = 10.0
 _REMOVE_RETRY_SECONDS = 2.0
 
@@ -323,22 +324,32 @@ def _abandoned(path: Path) -> bool:
 
 
 def _take_over(path: Path) -> None:
-    """Remove an abandoned lock (stale, or its holder died) without removing a
-    live one a racing waiter just created: move it aside first, and put it
-    back if it turns out live. Putting it back fails if a third writer got in
-    meanwhile: theirs stands."""
-    aside = path.with_name(f"{path.name}.stale-{os.getpid()}-{threading.get_ident()}")
+    """Remove an abandoned lock (stale, or its holder died), never a live one.
+    Takeovers run one at a time under `<lock>.takeover` and re-check inside
+    it, so a lock another writer created after the caller's check is never
+    moved or removed: while an abandoned lock exists nobody else can create
+    one, and only the guard holder deletes it. A guard older than
+    `_TAKEOVER_STALE_SECONDS` belongs to a takeover that died, and is cleared
+    for the next attempt."""
+    guard = path.with_name(f"{path.name}.takeover")
     try:
-        os.replace(path, aside)
-    except OSError:
-        return
-    if not _abandoned(aside):
+        fd = os.open(guard, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except (FileExistsError, PermissionError):
         try:
-            os.rename(aside, path)
-            return
+            if time.time() - guard.stat().st_mtime > _TAKEOVER_STALE_SECONDS:
+                guard.unlink(missing_ok=True)
         except OSError:
             pass
-    aside.unlink(missing_ok=True)
+        time.sleep(0.01)
+        return
+    os.close(fd)
+    try:
+        if _abandoned(path):
+            path.unlink()
+    except OSError:
+        pass
+    finally:
+        guard.unlink(missing_ok=True)
 
 
 def vault_lock(vault: Path):
