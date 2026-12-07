@@ -21,6 +21,7 @@ image or link a resource).
 | L11 | the threads file over 5 lines | warn |
 | L12 | `### Now` with more than 5 open items | warn |
 | L13 | a project folder without `<P>.md` | warn |
+| L14 | a `## Log (pending)` line without a `^id`, which `list_pending` can't see | warn |
 
 At Stop, `stop_check` lints the vault when any file changed since the last
 run, keeps the result in `.erudition/lint.json`, and returns a message only
@@ -37,6 +38,7 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
+from erudition import pending
 from erudition.interface import Interface
 from erudition.workdir import ensure as ensure_workdir
 
@@ -316,6 +318,7 @@ def lint_vault(vault: Path, interface: Interface, scan: VaultScan | None = None)
             findings += _sections(note, interface, effective)
         if effective == "daily" or interface.daily_date(rel) is not None:
             findings += _log_lines(note, interface)
+            findings += _pending_lines(note)
         findings += _links(note, scan.resolver)
         if effective == "resource" and not inbound.get(rel):
             findings.append(Finding("warn", rel, "L8", "no note links to this resource"))
@@ -434,6 +437,17 @@ def _log_lines(note: Note, interface: Interface) -> list[Finding]:
             out.append(Finding("warn", note.rel, "L5", f"Log line has no source tag: {short}"))
         elif match.group("source").startswith("auto:") and not match.group("id"):
             out.append(Finding("warn", note.rel, "L5", f"automated Log line has no ^id: {short}"))
+    return out
+
+
+def _pending_lines(note: Note) -> list[Finding]:
+    out = []
+    for index, _prose in note.section(pending.PENDING):
+        raw = note.lines[index].strip()
+        if not raw or pending.pending_id(raw):
+            continue
+        short = raw if len(raw) <= 60 else raw[:57] + "..."
+        out.append(Finding("warn", note.rel, "L14", f"pending line list_pending can't see (no ^id): {short}"))
     return out
 
 

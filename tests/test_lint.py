@@ -319,6 +319,40 @@ def test_log_lines(vault):
     ]
 
 
+def test_l14_flags_pending_lines_list_pending_cannot_see(vault):
+    pending_section = "\n".join(
+        [
+            "",
+            "## Log (pending)",
+            "- [[Alpha]] drafted by the digest (auto:session@win) ^abc123",
+            "- [[Alpha]] hand-added draft (manual)",
+            "- [[Alpha]] ^ not an id (manual)",
+            "-",
+            "    - indented note under a draft",
+            "",
+        ]
+    )
+    _write(
+        vault,
+        "Daily/2026-12/2026-12-05.md",
+        DAILY.format(lines="- [[Alpha]] ok (manual)" + "\n" + pending_section),
+    )
+    found = sorted(f.message.split(": ", 1)[1] for f in _for(vault, "Daily/2026-12/2026-12-05.md", "L14"))
+    # Everything but the digest's line keeps the section alive while
+    # list_pending and resolve_pending never show it.
+    assert found == [
+        "-",
+        "- [[Alpha]] ^ not an id (manual)",
+        "- [[Alpha]] hand-added draft (manual)",
+        "- indented note under a draft",
+    ]
+
+
+def test_l14_ignores_a_daily_without_pending_lines(vault):
+    _write(vault, "Daily/2026-12/2026-12-05.md", DAILY.format(lines="- [[Alpha]] ok (manual)"))
+    assert _for(vault, "Daily/2026-12/2026-12-05.md", "L14") == []
+
+
 def test_clean_daily_has_no_findings(vault):
     _write(vault, "Daily/2026-12/2026-12-05.md", DAILY.format(lines="- [[Alpha]] ok (manual)"))
     assert _for(vault, "Daily/2026-12/2026-12-05.md") == []
