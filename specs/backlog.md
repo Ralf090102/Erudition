@@ -49,3 +49,10 @@ Idea: a bot that takes over choosing and dispatching work, and asks the user to 
 - **Ship order:** Brain + Mouth only, for a month. If fewer than half the proposals would be approved, fix the ranking before adding Hands. If the user taps "go" without reading, Hands has earned its place.
 - **Required ticket, threat model:** a sender allowlist and a protected bot token; reply IDs bound to one item, with expiry and no replay; prompt injection from `00-Inbox/`, scraped notes and PR or issue text becoming proposals; the privacy of vault content passing through Telegram or n8n servers.
 - Note: the existing `list_pending`/`resolve_pending` queue holds only pending Log lines. Using it as the approval store would mean extending it.
+
+## Nested project folders are invisible to the model (found 2026-12-07)
+
+- The user groups employer projects under one folder: `01-Projects/Tuncarp/Tuncarp.md` indexes `01-Projects/Tuncarp/Amblee/Amblee.md` and `01-Projects/Tuncarp/Amblee-Rewrite/Amblee-Rewrite.md` (decision in the vault's `Tuncarp.md`).
+- `render.py` builds projects from `<projects>/<name>/<name>.md` only (`_child_folders`, about line 168), so nested projects never reach `Dashboard.md`, `CURRENT.md` or the hot spots. Lint's L13 (`_project_folders`) also looks one level deep. The interface location pattern is `01-Projects/*/{folder}.md`, although `interface.py` already supports `**`.
+- Candidate fix: a project is any `<dir>/<dir>.md` under `<projects>` up to two levels deep, and a parent project such as `Tuncarp` lists its children. Test it first: nested child rendered, parent still rendered, L13 quiet when the parent note exists, no double count.
+- Workaround until then: `Memory/threads.md` carries a Tuncarp line, and `Tuncarp.md` is the index.
