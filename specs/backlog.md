@@ -53,3 +53,4 @@ Idea: a bot that takes over choosing and dispatching work, and asks the user to 
 - Hiding out-of-scope tools from a scoped MCP's tool list: v5 refuses instead, which keeps one tool list. Revisit if a scoped model keeps calling refused tools.
 - Filtering scoped search inside SQL instead of the result loop: only if a scoped search is measurably slow.
 - Nested projects deeper than two levels.
+- `tests/test_stress.py` flakes on CI runners (seen 2026-12-07 on macOS and Windows, and earlier on `backlog/nested-projects` before v5): a stale `.erudition/log.lock` after the killed lock holder, a Stop-hook `git commit failed` when the obsidian-git loop commits between add and commit, and the 60 s cap. Each passed on rerun. Find out whether the leftover lock and the commit race are real bugs or test timing before trusting the test as a gate.
