@@ -380,3 +380,10 @@ def test_doctor_scope_missing_notes_folder_and_drifted_parts(setup, capsys):
     assert "❌ notes: missing 00-Inbox/Tuncarp" in out
     assert "❌ deny:" in out
     assert "❌ CLAUDE.md:" in out
+
+
+def test_scope_dry_run_says_what_it_would_link(setup, capsys):
+    code, out = _run(setup, capsys, "--scope", "tuncarp", "--dry-run")
+    assert code == 0, out
+    assert "• skills: would link eru-catchup, tdd" in out
+    assert not (setup["config"] / "skills").exists()

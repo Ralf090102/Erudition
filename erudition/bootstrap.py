@@ -793,9 +793,10 @@ def step_scope_skills(r: Run, vault: Path, manifest: Manifest, scope: Scope, con
                     _remove_link(link)
                 removed.append(link.name)
     if linked or removed:
+        verbs = ("link", "remove") if r.dry_run else ("linked", "removed")
         detail = ", ".join(filter(None, [
-            "linked " + ", ".join(linked) if linked else "",
-            "removed " + ", ".join(removed) if removed else "",
+            f"{verbs[0]} " + ", ".join(linked) if linked else "",
+            f"{verbs[1]} " + ", ".join(removed) if removed else "",
         ]))
         (r.plan if r.dry_run else r.done)("skills", detail)
     else:
