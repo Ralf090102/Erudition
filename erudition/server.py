@@ -486,12 +486,16 @@ def write_note(path: str, content: str, overwrite: bool = False, dry_run: bool =
     return _write_vault_file(path, content, overwrite, action, dry_run=dry_run)
 
 
+_LIST_ITEM_RE = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])[ \t]")
+
+
 @mcp.tool()
 def append_to_note(path: str, content: str, dry_run: bool = False) -> str:
     """
     Append content to the end of a note, creating it (and any parent folders)
     if it doesn't exist yet. A single blank line is inserted between existing
-    content and the appended content.
+    content and the appended content, except when list items are appended to
+    a note that ends in a list item: they join that list directly.
 
     Args:
         path: Vault-relative path, e.g. "Memory/CURRENT.md"
@@ -506,7 +510,8 @@ def append_to_note(path: str, content: str, dry_run: bool = False) -> str:
         if existing:
             if not existing.endswith("\n"):
                 existing += "\n"
-            if not existing.endswith("\n\n"):
+            continues_list = _LIST_ITEM_RE.match(existing.rsplit("\n", 2)[-2]) and _LIST_ITEM_RE.match(content)
+            if not existing.endswith("\n\n") and not continues_list:
                 existing += "\n"
         return existing + content
 

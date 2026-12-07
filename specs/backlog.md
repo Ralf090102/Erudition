@@ -49,11 +49,6 @@ Idea: a bot that takes over choosing and dispatching work, and asks the user to 
 - **Required ticket, threat model:** a sender allowlist and a protected bot token; reply IDs bound to one item, with expiry and no replay; prompt injection from `00-Inbox/`, scraped notes and PR or issue text becoming proposals; the privacy of vault content passing through Telegram or n8n servers.
 - Note: the existing `list_pending`/`resolve_pending` queue holds only pending Log lines. Using it as the approval store would mean extending it.
 
-## `append_to_note` splits lists (found 2026-12-07)
-
-- `append_to_note` always leaves one blank line between the existing text and the appended text (`erudition/server.py`, `appended()`). Appending list items to a note that ends in a list (e.g. a decision line to `Eru-Decisions.md`) leaves a blank line inside the list; it happened twice on 2026-12-07 and was fixed by hand both times.
-- Candidate fix: when the existing text ends in a list item and the appended text starts with one, join them with a single newline. Test it first against both cases: list onto list (no blank line), and prose onto anything (blank line kept).
-
 ## Nested project folders are invisible to the model (found 2026-12-07)
 
 - The user groups employer projects under one folder: `01-Projects/Tuncarp/Tuncarp.md` indexes `01-Projects/Tuncarp/Amblee/Amblee.md` and `01-Projects/Tuncarp/Amblee-Rewrite/Amblee-Rewrite.md` (decision in the vault's `Tuncarp.md`).

@@ -276,6 +276,39 @@ def test_append_to_note_separates_with_one_blank_line(server):
     assert server.read_note("log.md") == "First entry.\n\nSecond entry."
 
 
+@pytest.mark.parametrize(
+    ("existing", "appended"),
+    [
+        ("- one\n- two\n", "- three"),
+        ("- one\n- two", "- three"),
+        ("* one\n", "* two"),
+        ("1. one\n", "2. two"),
+        ("- [ ] open\n", "- [ ] also open"),
+        ("- parent\n  - child\n", "- sibling"),
+    ],
+)
+def test_append_to_note_continues_a_list_without_a_blank_line(server, existing, appended):
+    server.write_note("list.md", existing)
+    server.append_to_note("list.md", appended)
+    assert server.read_note("list.md") == existing.rstrip("\n") + "\n" + appended
+
+
+@pytest.mark.parametrize(
+    ("existing", "appended"),
+    [
+        ("- one\n", "A paragraph after the list."),
+        ("A paragraph.\n", "- a list after prose"),
+        ("- one\n\n", "- two"),
+        ("```\n- not a list\n```\n", "- two"),
+    ],
+)
+def test_append_to_note_keeps_the_blank_line_outside_a_list(server, existing, appended):
+    server.write_note("list.md", existing)
+    server.append_to_note("list.md", appended)
+    body = existing if existing.endswith("\n\n") else existing.rstrip("\n") + "\n\n"
+    assert server.read_note("list.md") == body + appended
+
+
 def test_append_to_note_dry_run_writes_nothing(server):
     server.append_to_note("log.md", "First entry.")
     result = server.append_to_note("log.md", "Second entry.", dry_run=True)
