@@ -10,6 +10,7 @@ per Erudition's Phase 1 milestone. Resolution order:
     local_memory_dir   ERUDITION_LOCAL_MEMORY_DIR env var   >  `local_memory_dir` in the config file  >  None
     session_start_note ERUDITION_SESSION_START_NOTE env var >  `session_start_note` in the config file  >  "Memory/CURRENT.md"
     manifest_path      `manifest_path` in the config file    >  "System/machines.toml"
+    scope              ERUDITION_SCOPE env var only (never a config file)  >  None (personal mode)
 
 The config file is the first one found of: ERUDITION_CONFIG (explicit path),
 `erudition.toml` in the current working directory, and the user-level file
@@ -42,6 +43,7 @@ class EruditionConfig:
     local_memory_dir: Path | None
     session_start_note: str
     manifest_path: str = DEFAULT_MANIFEST_PATH
+    scope: str | None = None
 
 
 def _find_config_file() -> Path | None:
@@ -140,4 +142,5 @@ def load_config(project_dir: str | Path | None = None) -> EruditionConfig:
         local_memory_dir=local_memory_dir,
         session_start_note=session_start_note,
         manifest_path=file_data.get("manifest_path", DEFAULT_MANIFEST_PATH),
+        scope=(os.environ.get("ERUDITION_SCOPE") or "").strip() or None,
     )

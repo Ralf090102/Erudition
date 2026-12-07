@@ -11,6 +11,8 @@ gets defaults and nothing is enabled.
 from __future__ import annotations
 
 import os
+import posixpath
+import re
 import socket
 import sys
 import tomllib
@@ -70,6 +72,28 @@ class AutomationSpec:
 
 
 @dataclass(frozen=True)
+class ScopeDefaults:
+    """`[scopes]` keys every named scope inherits unless it sets its own."""
+
+    shared: tuple[str, ...] = ()
+    skills: tuple[str, ...] = ()
+    claude_md: str | None = None
+
+
+@dataclass(frozen=True)
+class ScopeSpec:
+    """One `[scopes.<name>]` block with the defaults already applied. Paths
+    are vault-relative, forward slashes, no trailing slash."""
+
+    name: str
+    notes: tuple[str, ...]
+    shared: tuple[str, ...] = ()
+    skills: tuple[str, ...] = ()
+    claude_md: str | None = None
+    config_dir: str | None = None
+
+
+@dataclass(frozen=True)
 class Manifest:
     erudition_version: str | None = None
     hosts: dict[str, dict[str, str]] = field(default_factory=dict)
@@ -81,6 +105,8 @@ class Manifest:
     check_untracked: list[str] = field(default_factory=list)
     notes_interface: str | None = None
     automation: AutomationSpec = field(default_factory=AutomationSpec)
+    scope_defaults: ScopeDefaults = field(default_factory=ScopeDefaults)
+    scopes: dict[str, ScopeSpec] = field(default_factory=dict)
 
     def host(self, key: str) -> dict[str, str] | None:
         """The [hosts.<key>] section, or None for a machine the manifest doesn't know."""
@@ -122,6 +148,7 @@ def load_manifest(vault_path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) 
         check_untracked=list(checks.get("untracked", [])),
         notes_interface=data.get("notes", {}).get("interface") or None,
         automation=_automation(data.get("automation", {})),
+        **_scopes(data.get("scopes", {})),
     )
 
 
@@ -153,6 +180,126 @@ def _automation(raw: object) -> AutomationSpec:
         backfill_days=typed("backfill_days", int, defaults.backfill_days),
         quiet_minutes=typed("quiet_minutes", int, defaults.quiet_minutes),
     )
+
+
+_SCOPE_NAME = re.compile(r"[a-z0-9-]+")
+_DEFAULT_KEYS = {"shared", "skills", "claude_md"}
+_SCOPE_KEYS = _DEFAULT_KEYS | {"notes", "config_dir"}
+
+
+def same_path_key(rel: str) -> str:
+    """The form two vault-relative paths are compared in: case-insensitive
+    where the filesystem is (Windows, macOS)."""
+    return rel if sys.platform.startswith("linux") else rel.casefold()
+
+
+def path_under(rel: str, folder: str) -> bool:
+    """True when vault-relative `rel` is `folder` or inside it."""
+    rel, folder = same_path_key(rel), same_path_key(folder)
+    return rel == folder or rel.startswith(folder + "/")
+
+
+def _scope_path(raw: object, where: str) -> str:
+    """A `notes`/`shared` entry as a clean vault-relative path, or ManifestError."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise ManifestError(f"{where}: entries must be non-empty strings, got {raw!r}")
+    text = raw.strip().replace("\\", "/")
+    if text.startswith("/") or re.match(r"[A-Za-z]:", text):
+        raise ManifestError(f"{where}: {raw!r} must be vault-relative, not absolute")
+    clean = posixpath.normpath(text)
+    if clean == ".":
+        raise ManifestError(f"{where}: {raw!r} is the vault root")
+    if clean == ".." or clean.startswith("../") or text.startswith(".."):
+        raise ManifestError(f"{where}: {raw!r} points outside the vault")
+    return clean
+
+
+def _scope_list(raw: object, where: str, paths: bool) -> tuple[str, ...]:
+    if not isinstance(raw, list):
+        raise ManifestError(f"{where} must be a list, got {raw!r}")
+    if paths:
+        return tuple(_scope_path(item, where) for item in raw)
+    if not all(isinstance(item, str) and item.strip() for item in raw):
+        raise ManifestError(f"{where} must be a list of names, got {raw!r}")
+    return tuple(item.strip() for item in raw)
+
+
+def _scope_str(raw: object, where: str) -> str:
+    if not isinstance(raw, str) or not raw.strip():
+        raise ManifestError(f"{where} must be a non-empty string, got {raw!r}")
+    return raw.strip()
+
+
+def _scopes(raw: object) -> dict:
+    """`scope_defaults` and `scopes` for Manifest, validated."""
+    if not isinstance(raw, dict):
+        raise ManifestError("scopes must be a table")
+    named = {k: v for k, v in raw.items() if isinstance(v, dict)}
+    unknown = sorted(set(raw) - set(named) - _DEFAULT_KEYS)
+    if unknown:
+        raise ManifestError(f"scopes: unknown key(s) {', '.join(unknown)}")
+    defaults = ScopeDefaults(
+        shared=_scope_list(raw.get("shared", []), "scopes.shared", paths=True),
+        skills=_scope_list(raw.get("skills", []), "scopes.skills", paths=False),
+        claude_md=_scope_str(raw["claude_md"], "scopes.claude_md") if "claude_md" in raw else None,
+    )
+    scopes: dict[str, ScopeSpec] = {}
+    for name, block in named.items():
+        where = f"scopes.{name}"
+        if not _SCOPE_NAME.fullmatch(name):
+            raise ManifestError(f"{where}: scope names are lowercase letters, digits and '-'")
+        bad = sorted(set(block) - _SCOPE_KEYS)
+        if bad:
+            raise ManifestError(f"{where}: unknown key(s) {', '.join(bad)}")
+        notes = _scope_list(block.get("notes", []), f"{where}.notes", paths=True)
+        if not notes:
+            raise ManifestError(f"{where}: a scope needs at least one `notes` folder")
+        scopes[name] = ScopeSpec(
+            name=name,
+            notes=notes,
+            shared=(
+                _scope_list(block["shared"], f"{where}.shared", paths=True)
+                if "shared" in block else defaults.shared
+            ),
+            skills=(
+                _scope_list(block["skills"], f"{where}.skills", paths=False)
+                if "skills" in block else defaults.skills
+            ),
+            claude_md=(
+                _scope_str(block["claude_md"], f"{where}.claude_md")
+                if "claude_md" in block else defaults.claude_md
+            ),
+            config_dir=(
+                _scope_str(block["config_dir"], f"{where}.config_dir")
+                if "config_dir" in block else None
+            ),
+        )
+    _check_scope_overlaps(scopes)
+    return {"scope_defaults": defaults, "scopes": scopes}
+
+
+def _check_scope_overlaps(scopes: dict[str, ScopeSpec]) -> None:
+    specs = list(scopes.values())
+    for i, a in enumerate(specs):
+        for b in specs[i + 1:]:
+            for fa in a.notes:
+                for fb in b.notes:
+                    if path_under(fa, fb) or path_under(fb, fa):
+                        raise ManifestError(
+                            f"scopes.{a.name} and scopes.{b.name}: notes folders "
+                            f"{fa!r} and {fb!r} overlap"
+                        )
+    for a in specs:
+        for b in specs:
+            if a is b:
+                continue
+            for entry in a.shared:
+                for folder in b.notes:
+                    if path_under(entry, folder):
+                        raise ManifestError(
+                            f"scopes.{a.name}: shared entry {entry!r} is inside "
+                            f"scope {b.name}'s notes folder {folder!r}"
+                        )
 
 
 def host_key() -> str:
