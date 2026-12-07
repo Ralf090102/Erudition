@@ -1,3 +1,3 @@
 """Erudition: portable, typed, git-friendly memory for AI agents."""
 
-__version__ = "0.5.3"
+__version__ = "0.5.4"
