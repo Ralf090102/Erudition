@@ -58,3 +58,18 @@
 | 07 | [mutation-score](v4/tickets/07-mutation-score/prd.md) | done (local WSL run: 1478/1856 killed, 79.6%; per-module table in Amendments; survivors triaged: equivalent or one backlog entry; official run 47630526510 matches) | 02–06, 09 | 7 |
 | 09 | [acceptance-bugs](v4/tickets/09-acceptance-bugs/prd.md) | done (5/5 reintroductions fail a check, acceptance.md; R1 tightened after the timeout half slipped through) | 02–06 | 6 |
 | 10 | [smoke-driver](v4/tickets/10-smoke-driver/prd.md) | done (pytest -m smoke 1 passed, 4.8 s; bite: append_log_line unregistered → 12 == 13 fails; real setup: doctor all ✅ on 0.5.2, list_tools 13, lint 1 vault-content error (Eru.md 13.5 KB); CI smoke job green on 3 OSes (run 47626018629); Mac smoke passed (user)) | 01–09 | 8 |
+
+## v5: scopes (Erudition 0.6.0)
+
+| # | Ticket | Status | Depends on | Wave |
+|---|---|---|---|---|
+| 01 | [scope-config](v5/tickets/01-scope-config/prd.md) | ready | – | 1 |
+| 02 | [nested-projects](v5/tickets/02-nested-projects/prd.md) | ready | – | 1 |
+| 03 | [mcp-scope-mode](v5/tickets/03-mcp-scope-mode/prd.md) | ready | 01 | 2 |
+| 05 | [bootstrap-scope](v5/tickets/05-bootstrap-scope/prd.md) | ready | 01 | 2 |
+| 04 | [scoped-hooks](v5/tickets/04-scoped-hooks/prd.md) | ready | 01, 02, 03 | 3 |
+| 06 | [scope-cli](v5/tickets/06-scope-cli/prd.md) | ready | 01, 03, 04 | 4 |
+| 07 | [leak-canary](v5/tickets/07-leak-canary/prd.md) | ready | 03–06 | 5 |
+| 08 | [readme-release](v5/tickets/08-readme-release/prd.md) | ready | 07 | 6 |
+| 09 | [eru-cutover](v5/tickets/09-eru-cutover/prd.md) | ready | 08 + user publishes 0.6.0 | 7 |
+| 10 | [smoke-run](v5/tickets/10-smoke-run/prd.md) | ready | 09 | 8 |

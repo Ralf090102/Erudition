@@ -23,7 +23,7 @@ Report: vault note `01-Projects/Erudition/Erudition-Architecture-Review.md`. Bug
 
 ## Project brief at session start in code repos (raised 2026-12-05)
 
-Today a session in a code repo (terminal or T3 Code) gets nothing from SessionStart (`hook session-start` prints `{}` outside the vault); the project's Eru note reaches it only through `/eru-catchup` or an `eru` tool call the model decides to make. Candidate: for a repo in `[automation.projects]`, inject a ~1 KB brief from `<P>.md` (Objectives Now, last 3 Decisions, the repo's next ready ticket from `specs/board.md`) plus that project's last 5 Log lines. Measure before and after: does the session pick up open work without being told? Eru v2.2 candidate; needs the user's go.
+Today a session in a code repo (terminal or T3 Code) gets nothing from SessionStart (`hook session-start` prints `{}` outside the vault); the project's Eru note reaches it only through `/eru-catchup` or an `eru` tool call the model decides to make. Candidate: for a repo in `[automation.projects]`, inject a ~1 KB brief from `<P>.md` (Objectives Now, last 3 Decisions, the repo's next ready ticket from `specs/board.md`) plus that project's last 5 Log lines. Measure before and after: does the session pick up open work without being told? Eru v2.2 candidate; needs the user's go. **The scoped half is in v5 (ticket 04, 2026-12-07); the personal half waits for the v2.1 readout (2027-01-02).**
 
 ## From the 2026-12-05 council on archive and one-shot work (user approved)
 
@@ -46,9 +46,10 @@ Idea: a bot that takes over choosing and dispatching work, and asks the user to 
 - **Required ticket, threat model:** a sender allowlist and a protected bot token; reply IDs bound to one item, with expiry and no replay; prompt injection from `00-Inbox/`, scraped notes and PR or issue text becoming proposals; the privacy of vault content passing through Telegram or n8n servers.
 - Note: the existing `list_pending`/`resolve_pending` queue holds only pending Log lines. Using it as the approval store would mean extending it.
 
-## Nested project folders are invisible to the model (found 2026-12-07)
+## From v5 planning (deferred 2026-12-07)
 
-- The user groups employer projects under one folder: `01-Projects/Tuncarp/Tuncarp.md` indexes `01-Projects/Tuncarp/Amblee/Amblee.md` and `01-Projects/Tuncarp/Amblee-Rewrite/Amblee-Rewrite.md` (decision in the vault's `Tuncarp.md`).
-- `render.py` builds projects from `<projects>/<name>/<name>.md` only (`_child_folders`, about line 168), so nested projects never reach `Dashboard.md`, `CURRENT.md` or the hot spots. Lint's L13 (`_project_folders`) also looks one level deep. The interface location pattern is `01-Projects/*/{folder}.md`, although `interface.py` already supports `**`.
-- Candidate fix: a project is any `<dir>/<dir>.md` under `<projects>` up to two levels deep, and a parent project such as `Tuncarp` lists its children. Test it first: nested child rendered, parent still rendered, L13 quiet when the parent note exists, no double count.
-- Workaround until then: `Memory/threads.md` carries a Tuncarp line, and `Tuncarp.md` is the index.
+- Nested project folders: pulled into v5 (ticket 02).
+- `erudition scope remove`: offboarding is export + archive + delete the config folder by hand (README, v5/08). Build it after the first real offboarding shows the steps worth automating.
+- Hiding out-of-scope tools from a scoped MCP's tool list: v5 refuses instead, which keeps one tool list. Revisit if a scoped model keeps calling refused tools.
+- Filtering scoped search inside SQL instead of the result loop: only if a scoped search is measurably slow.
+- Nested projects deeper than two levels.
