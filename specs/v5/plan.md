@@ -79,3 +79,9 @@ Source: two LLM councils on 2026-12-07 (work vs personal Claude accounts, then t
   - Left as designed: personal bootstrap and doctor always drop CLAUDE_CONFIG_DIR (`claude_env`).
   - Ships as 0.6.1.
 - 2026-12-07: 0.6.1 published and pinned in the vault; `erudition doctor` and `erudition doctor --scope tuncarp` pass on Windows and the Mac at 0.6.1. Version closed (`status: done`).
+
+## Post-release
+
+- 2026-12-07 (polish for 0.6.2, the two Later items from the bug sweep):
+  - `scope add` rerun after a crash between the manifest write and the folders now finishes the job: when the existing block's `notes` match what `add` would write, it creates the missing index note and inbox and leaves the manifest alone; a block with other notes is still left as is. Confirmed first by `test_add_rerun_after_a_crash_finishes_the_folders` (failed: "already exists", no folders). Side effect: rerunning `add` on a finished scope whose inbox folder was never made now creates it.
+  - Scoped `list_pending` reports unreadable Dailies as a count (`⚠️ 1 Daily note couldn't be read; …`) instead of each path and error, which named personal Daily dates (`test_list_pending_warning_names_no_personal_daily`). Personal mode keeps the full warnings.

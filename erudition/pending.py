@@ -171,6 +171,15 @@ def scope_lines(lines: list[Pending], scope: Scope, projects_root: str = "01-Pro
     return kept
 
 
+def unread_count(errors: list[str]) -> list[str]:
+    """The scope-mode form of list_pending's warnings: a count, since each
+    warning names a Daily (its date) and the error text."""
+    if not errors:
+        return []
+    noun = "Daily note" if len(errors) == 1 else "Daily notes"
+    return [f"⚠️ {len(errors)} {noun} couldn't be read; their pending lines aren't listed."]
+
+
 def format_list(items: list[Pending], errors: list[str], limit: int = 50) -> str:
     if not items and not errors:
         return "No pending Log lines."

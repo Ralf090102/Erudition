@@ -746,6 +746,7 @@ def list_pending(days: int = 14) -> str:
     items, errors = pending.list_pending(VAULT_PATH, interface, days)
     if scope is not None:
         items = pending.scope_lines(items, scope, interface.folders.projects)
+        errors = pending.unread_count(errors)
     return pending.format_list(items, errors)
 
 
