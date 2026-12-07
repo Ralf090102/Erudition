@@ -33,6 +33,7 @@ from erudition.workdir import ensure as ensure_workdir
 
 LOCK_NAME = "log.lock"
 _STALE_LOCK_SECONDS = 30.0
+_TAKEOVER_STALE_SECONDS = 5.0
 _LOCK_TIMEOUT_SECONDS = 10.0
 
 _ID_RE = re.compile(r"^[A-Za-z0-9-]+$")
@@ -275,25 +276,32 @@ _held = threading.local()
 
 
 def _take_over_stale(path: Path) -> None:
-    """Remove a stale lock without removing a fresh one a racing waiter just
-    created: move it aside first, and put it back if it turns out fresh.
-    Putting it back fails if a third writer got in meanwhile: theirs stands."""
-    aside = path.with_name(f"{path.name}.stale-{os.getpid()}-{threading.get_ident()}")
+    """Remove a stale lock, never a fresh one. Takeovers run one at a time
+    under `<lock>.takeover` and re-check the lock's age inside it, so a lock
+    another writer created after the caller's check is never moved or
+    removed: while a stale lock exists nobody else can create one, and only
+    the guard holder deletes it. A guard older than
+    `_TAKEOVER_STALE_SECONDS` belongs to a takeover that died, and is cleared
+    for the next attempt."""
+    guard = path.with_name(f"{path.name}.takeover")
     try:
-        os.replace(path, aside)
-    except OSError:
-        return
-    try:
-        fresh = time.time() - aside.stat().st_mtime <= _STALE_LOCK_SECONDS
-    except OSError:
-        fresh = False
-    if fresh:
+        fd = os.open(guard, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+    except (FileExistsError, PermissionError):
         try:
-            os.rename(aside, path)
-            return
+            if time.time() - guard.stat().st_mtime > _TAKEOVER_STALE_SECONDS:
+                guard.unlink(missing_ok=True)
         except OSError:
             pass
-    aside.unlink(missing_ok=True)
+        time.sleep(0.01)
+        return
+    os.close(fd)
+    try:
+        if time.time() - path.stat().st_mtime > _STALE_LOCK_SECONDS:
+            path.unlink()
+    except OSError:
+        pass
+    finally:
+        guard.unlink(missing_ok=True)
 
 
 def vault_lock(vault: Path):

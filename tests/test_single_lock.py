@@ -181,3 +181,62 @@ def test_stale_takeover_removes_a_stale_lock(tmp_path):
     os.utime(lock, (old, old))
     logline._take_over_stale(lock)
     assert list(tmp_path.iterdir()) == []
+
+
+def _record_moves_of(lock, monkeypatch):
+    moved = []
+    real_replace, real_rename, real_unlink = os.replace, os.rename, type(lock).unlink
+
+    def replace(src, dst, *a, **k):
+        if os.fspath(src) == os.fspath(lock):
+            moved.append("replace")
+        return real_replace(src, dst, *a, **k)
+
+    def rename(src, dst, *a, **k):
+        if os.fspath(src) == os.fspath(lock):
+            moved.append("rename")
+        return real_rename(src, dst, *a, **k)
+
+    def unlink(self, *a, **k):
+        if os.fspath(self) == os.fspath(lock):
+            moved.append("unlink")
+        return real_unlink(self, *a, **k)
+
+    monkeypatch.setattr(os, "replace", replace)
+    monkeypatch.setattr(os, "rename", rename)
+    monkeypatch.setattr(type(lock), "unlink", unlink)
+    return moved
+
+
+def test_stale_takeover_never_moves_or_removes_a_fresh_lock(tmp_path, monkeypatch):
+    lock = tmp_path / "log.lock"
+    lock.write_text("123", encoding="utf-8")
+    moved = _record_moves_of(lock, monkeypatch)
+    logline._take_over_stale(lock)
+    assert moved == []
+    assert lock.read_text(encoding="utf-8") == "123"
+    assert list(tmp_path.iterdir()) == [lock]
+
+
+def test_stale_takeover_leaves_the_lock_to_a_takeover_in_progress(tmp_path):
+    lock = tmp_path / "log.lock"
+    lock.write_text("123", encoding="utf-8")
+    old = time.time() - logline._STALE_LOCK_SECONDS - 5
+    os.utime(lock, (old, old))
+    guard = tmp_path / "log.lock.takeover"
+    guard.write_text("456", encoding="utf-8")
+    logline._take_over_stale(lock)
+    assert lock.exists() and guard.exists()
+
+
+def test_stale_takeover_clears_a_guard_left_by_a_dead_takeover(tmp_path):
+    lock = tmp_path / "log.lock"
+    lock.write_text("123", encoding="utf-8")
+    old = time.time() - logline._STALE_LOCK_SECONDS - 5
+    os.utime(lock, (old, old))
+    guard = tmp_path / "log.lock.takeover"
+    guard.write_text("456", encoding="utf-8")
+    os.utime(guard, (old, old))
+    logline._take_over_stale(lock)
+    logline._take_over_stale(lock)
+    assert list(tmp_path.iterdir()) == []
