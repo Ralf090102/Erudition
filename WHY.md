@@ -43,6 +43,10 @@ Search runs on a rebuildable SQLite FTS5 index (stdlib `sqlite3`, no new depende
 
 Worth flagging plainly: FTS5 matching is token-based, not raw substring. `wid*` matches "widgets"; a bare mid-word `idget` doesn't the way a substring scan would. Real behavior to know about, not a pure upgrade with no trade-off.
 
+## Scopes: an allowlist, not a denylist
+
+A scope names what a work account may see (its notes folders and a few shared files) instead of what it may not. A denylist has to grow with every personal folder, every rendered view and every new feature that reads the vault, and the first one somebody forgets is a leak. An allowlist fails the other way: a new personal folder stays hidden until somebody adds it on purpose. Every scope-mode check follows that rule. A path is read only after it passes the allowlist both as written and with links followed. A status line is a fixed sentence, never the raw detail. A scope that can't be loaded makes every tool refuse instead of falling back to the whole vault. The guardrail covers accidental exposure through Erudition's own tools, hooks and injected context; a shell that reads files directly is outside it, and that is said plainly in the README.
+
 ## What Erudition isn't trying to be
 
 Not a hosted product, there's no server beyond the one on your own machine. Not a "chat with your notes" retrieval plugin, that's a different category, and Erudition is specifically about agent memory, not general document search. And not a replacement for the agent it plugs into: a full custom agent application built on this memory layer is possible, but that's a different, bigger project, better built separately as something that consumes Erudition, not merged into it.

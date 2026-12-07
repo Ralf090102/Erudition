@@ -8,8 +8,9 @@ This README covers what Erudition does and how to install it. For the reasoning 
 
 ## What it is
 
-- **An MCP server.** Works with Claude Code, Claude Desktop, or any other MCP-compatible client, exposing thirteen tools (see [Tools](#tools) below).
+- **An MCP server.** Works with Claude Code, Claude Desktop, or any other MCP-compatible client, exposing fifteen tools (see [Tools](#tools) below).
 - **A markdown vault, not a database.** Every memory is a `.md` file with YAML frontmatter, in a folder you fully control. No proprietary format, no service to run, no account to create. Obsidian is a good viewer/editor for it, but Erudition doesn't require Obsidian. Any plain-text editor works.
+- **One vault, several Claude accounts.** A personal account sees the whole vault; a work or client account runs in a [scope](#scopes) and sees only its slice: its own notes folders, a few shared files, its own Log lines. Each account keeps the same tools, hooks and skills.
 - **A taxonomy, not a junk drawer.** Memories are typed (`user` / `feedback` / `project` / `reference` by default), so an agent (and you) can tell "a fact about how I like to work" apart from "a fact about this specific project" at a glance.
 
 ## What it isn't
@@ -69,7 +70,7 @@ For Claude Code, add it to your MCP server config:
 }
 ```
 
-Restart your client. You should see all thirteen tools below available.
+Restart your client. You should see all fifteen tools below available.
 
 Erudition keeps a small search index at `{vault}/.erudition/`. It's a rebuildable cache, not real content, so add `.erudition/` to the vault's own `.gitignore`.
 
@@ -88,8 +89,83 @@ Erudition keeps a small search index at `{vault}/.erudition/`. It's a rebuildabl
 | `append_log_line(project, what, outcome="", source="manual", id="", date="")` | Append one event line to a Daily note's `## Log`. Needs a [note interface](#note-interface). |
 | `list_pending(days=14)` | List draft Log lines waiting for review (the [transcript digest](#transcript-digest)'s `## Log (pending)` sections), newest first. |
 | `resolve_pending(approve=[], discard=[], edits={})` | Approve (move into `## Log`, optionally with new text), or discard draft Log lines by id; `["all"]` takes every one. |
+| `recent_log(project="", days=14)` | Read recent `## Log` lines (never pending drafts), newest first, optionally for one project. |
+| `scope_info()` | Which part of the vault this session sees: `personal (full vault)`, or a scope's folders, shared entries and projects. |
 | `sync_memory()` | Mirror the vault's memory folder out to a configured local memory directory. |
 | `rebuild_search_index()` | Force a full rebuild of the search index from scratch. Rarely needed, since `search_notes` already self-heals from a cheap per-search staleness check; mostly a manual escape hatch for recovery or peace of mind after a large batch of external edits. |
+
+## Scopes
+
+Two Claude accounts often share one machine, a personal one and one for an employer or a client, while the second brain stays one vault. A scope gives the second account the same tools, hooks and skills on its own slice of that vault, and keeps everything else out of its sessions.
+
+A scope is declared in the [machine manifest](#machine-manifest). The `[scopes]` table holds the defaults every scope gets, and each `[scopes.<name>]` table adds one scope:
+
+```toml
+[scopes]
+shared = ["Memory/writing.md", "Templates"]    # read-only in every scope
+skills = ["tdd", "ticket"]                     # folders of [bootstrap] skills_dir to link into the scope
+claude_md = "System/Claude/CLAUDE.scope.md"    # template for the scope's CLAUDE.md
+
+[scopes.acme]
+notes = ["01-Projects/Acme", "00-Inbox/Acme"]  # read-write
+config_dir = "~/.claude-acme/.claude"          # the account's CLAUDE_CONFIG_DIR
+```
+
+A scope table can also set its own `shared`, `skills` and `claude_md`, which replace the defaults for that scope. A machine whose config folder lives elsewhere sets `scope_config_dir = { acme = "D:/claude-acme/.claude" }` in its `[hosts.<name>]` section. The scope's projects are not listed anywhere: they are the `type: project` notes in its `notes` folders, one or two levels below the projects folder (`01-Projects/Acme/Acme.md`, `01-Projects/Acme/Client-App/Client-App.md`).
+
+Setting `ERUDITION_SCOPE=acme` (bootstrap puts it in the scope's MCP entry) switches the server to scope mode:
+
+| Tool | In scope mode |
+|---|---|
+| `read_note` | only paths under the scope's `notes` folders or `shared` entries, checked as written and with links followed; anything else is refused without saying whether it exists |
+| `list_notes`, `search_notes` | only notes the scope can read; a folder outside the scope is refused, and hits are filtered before any line is read for a snippet |
+| `write_note`, `append_to_note`, `str_replace_in_note` | only under the scope's `notes` folders; `shared` entries are read-only |
+| `append_log_line` | only for the scope's projects |
+| `list_pending`, `resolve_pending`, `recent_log` | only Log lines about the scope's projects; `["all"]` means all of the scope's lines |
+| `rebuild_search_index` | allowed; reports the scope's note count |
+| `save_memory`, `sync_memory`, `list_memory_types` | refused: memory tools are personal-only |
+| `scope_info` | the scope's folders, shared entries and projects |
+
+The hooks take `--scope <name>` (bootstrap writes them that way):
+
+- `session-start` injects a short brief instead of `CURRENT.md`: the project mapped to the current repo (`[automation.projects]`), else the scope's top project, with its open `### Now` objectives, its last Decisions, the repo's next ready ticket and the scope's recent Log lines. It renders nothing.
+- `stop` lints only the scope's notes, against a baseline of their own, and commits and pushes the vault. It never mirrors the memory folder or renders the Dashboard. A sync problem shows as a fixed sentence ("open a personal session"); the details go to stderr.
+- `session-end` digests the session from the scope's own transcripts folder, and only sessions in the scope's projects. The summarizer runs on the personal login.
+- `ticket-gate` is off; `git-guard` stays on.
+
+**What it protects against, and what it doesn't.** A scope stops accidental exposure: personal notes reaching a work account through a tool result, a hook's injected context, a status line or a linked skill. The scope's settings also deny Claude Code's own Read and Edit tools on the vault folder. It does not stop a shell command that reads the files directly, or someone with admin rights on the machine. For that, use a separate OS user. `tests/test_canary.py` plants marker strings in every personal place and checks that no tool, hook or command in scope mode ever prints one.
+
+**Onboarding** a new employer or client takes one command in the vault and one bootstrap per machine:
+
+```console
+$ erudition scope add Acme
+$ erudition bootstrap --scope acme
+```
+
+`scope add` appends the `[scopes.acme]` block above to the manifest (comments and all else unchanged), creates `01-Projects/Acme/Acme.md` from the Project template and an `00-Inbox/Acme/` folder. `bootstrap --scope` fills the scope's config folder: its `CLAUDE.md` from the template (placeholders `{scope}`, `{Scope}`, `{notes}`, `{shared}`, `{projects}`, `{vault}`), the scope's skills linked from the vault, the scope's settings and hooks, and the MCP server with `ERUDITION_SCOPE`. Then log in once with `CLAUDE_CONFIG_DIR=~/.claude-acme/.claude claude` and `/login`, and point your client at that folder (in T3 Code: a provider with driver Claude and that `CLAUDE_CONFIG_DIR`).
+
+**Checking** what a scope can see, without printing any note's contents:
+
+```console
+$ erudition scope show acme
+Scope acme
+Notes (read-write):
+  01-Projects/Acme (1 notes)
+  00-Inbox/Acme (0 notes)
+Shared (read-only):
+  Memory/writing.md (1 notes)
+  Templates (2 notes)
+Projects: Acme
+$ erudition doctor --scope acme
+```
+
+**Offboarding:** take the record with you, then archive the notes and remove the account's config folder:
+
+```console
+$ erudition scope export acme --out ~/acme-export
+```
+
+`scope export` copies the scope's notes folders and writes its Log lines and a README into a folder outside the vault. Then move `01-Projects/Acme` to the archive, drop the `[scopes.acme]` block and delete `~/.claude-acme`.
 
 ## The taxonomy
 
@@ -284,6 +360,8 @@ dashboard = "Dashboard.md"
 installed = "System/Installed.md"
 ```
 
+**Project folders.** A project is a `<P>/<P>.md` note with `type: project`, either directly in the projects folder or one level deeper: `01-Projects/Acme/Client-App/Client-App.md` is a project nested under `Acme`. `CURRENT.md` lists it right after its parent and the Dashboard shows it under the parent's row; add a second `[locations]` line (`"01-Projects/*/*/{folder}.md" = "project"`) so lint checks nested notes too.
+
 A malformed interface never stops a session: the features that need it switch off and say why.
 
 ### `erudition lint`
@@ -393,6 +471,7 @@ erudition pending [list [DAYS] | approve (--all | ID...) | discard (--all | ID..
 | Config file location | `ERUDITION_CONFIG` | — | `./erudition.toml` if present, else `~/.config/erudition/erudition.toml` |
 | Machine manifest | — | `manifest_path` | `System/machines.toml` |
 | Host key | `ERUDITION_HOST` | — | short hostname, lowercased |
+| [Scope](#scopes) | `ERUDITION_SCOPE` | — | unset (personal mode, the whole vault) |
 
 An env var always wins over the config file for the setting it covers. Hooks also take the vault from the Claude Code project folder, after `ERUDITION_VAULT_PATH` and before the config file. Full example with every option: [`erudition.example.toml`](./erudition.example.toml).
 
@@ -407,7 +486,7 @@ pytest
 
 ## Status
 
-Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 adds the optional transcript digest. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
+Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 adds [scopes](#scopes), so one vault serves a personal account and scoped work or client accounts. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
 
 ## License
 
