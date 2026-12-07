@@ -1,6 +1,6 @@
 ---
 version: v5
-status: building
+status: done
 build: sequential
 ---
 
@@ -78,3 +78,4 @@ Source: two LLM councils on 2026-12-07 (work vs personal Claude accounts, then t
   - The scoped lint compares folders case-insensitively where the OS does.
   - Left as designed: personal bootstrap and doctor always drop CLAUDE_CONFIG_DIR (`claude_env`).
   - Ships as 0.6.1.
+- 2026-12-07: 0.6.1 published and pinned in the vault; `erudition doctor` and `erudition doctor --scope tuncarp` pass on Windows and the Mac at 0.6.1. Version closed (`status: done`).
