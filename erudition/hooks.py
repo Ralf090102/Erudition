@@ -388,13 +388,13 @@ def _has_log_lines(path: Path) -> bool:
     """Whether a Daily's `## Log` holds a real line. The section ends at the
     next `#`/`##` heading, as in the writers; `###` sub-headings and
     `#tags` stay inside it."""
-    from erudition.pending import _section
+    from erudition.dailynote import section
 
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n")
     except OSError:
         return False
-    bounds = _section(lines, "Log")
+    bounds = section(lines, "Log")
     if bounds is None:
         return False
     return any(

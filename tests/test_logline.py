@@ -7,7 +7,8 @@ import pytest
 
 from erudition import logline
 from erudition.interface import load_interface
-from erudition.logline import append_log_line, format_line, insert_log_line
+from erudition.dailynote import insert_log_line
+from erudition.logline import append_log_line, format_line
 from erudition.manifest import Manifest
 
 INTERFACE = """\
