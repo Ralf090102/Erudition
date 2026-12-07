@@ -30,7 +30,7 @@ from erudition.manifest import load_manifest
 
 pytestmark = pytest.mark.smoke
 
-TOOLS = 13
+TOOLS = 15
 TODAY = dt.date.today()
 DAILY = f"Daily/{TODAY:%Y-%m}/{TODAY:%Y-%m-%d}.md"
 RESOURCE = "03-Resources/Smoke/Quokka.md"

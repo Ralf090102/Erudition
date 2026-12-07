@@ -1,0 +1,12 @@
+---
+type: daily
+---
+
+# <D0>
+
+## Log
+- [[Tuncarp]] kickoff (manual)
+- [[Fitness]] ran 5k (manual)
+- [[Amblee]] shipped → live (manual)
+- [[Nobody]] thing (manual)
+- [[Tuncarp]] wrote the brief (auto:session) ^aaaa1111
