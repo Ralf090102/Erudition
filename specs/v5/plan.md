@@ -1,0 +1,64 @@
+---
+version: v5
+status: planning
+build: sequential
+---
+
+# v5: scopes
+
+**Goal:** a work or client Claude account gets the full Eru workflow on its own slice of the one vault while nothing personal reaches it, and onboarding the next employer takes one manifest block and one bootstrap per machine.
+
+Source: two LLM councils on 2026-12-07 (work vs personal Claude accounts, then the scoped design under the user's constraints), grilled the same day (Q1–Q13, every recommendation accepted by the user). Context: the user's work account (Tuncarp Team plan) runs beside the personal one in its own `CLAUDE_CONFIG_DIR` (`~/.claude-work/.claude`) on Windows and Mac. Its stopgap today is no Erudition MCP, no eru skills, a hand-copied CLAUDE.md and 56 hand-kept Claude Code deny rules (vault `01-Projects/Tuncarp/Tuncarp.md`, Decisions and Gotchas).
+
+**User constraints (firm):**
+- One vault. A separate work vault was rejected.
+- The bottom line is that personal Eru content never reaches a scoped account. Guardrail level: accidental exposure. A shell command reading files directly is accepted and out of scope.
+- Work notes in the vault are fine, and so is work content flowing to the personal account (the digest summarizer runs on the personal login). Writing and working-style memory are fine to share.
+- Generic by design: employers and freelance clients use the same mechanism (Expansionist's view, greenlit by the user).
+
+**Freeze (Q1, user 2026-12-07):** v5 is built now. Personal mode must behave exactly as in 0.5.4. Everything in this version switches on only when a scope is set, and ticket 07 proves personal mode is unchanged. Work-session digests do add work days to the Eru v2.1 test window. Ticket 09 records this as an amendment in the vault's `Eru.md` so the 2027-01-02 readout accounts for it.
+
+**Next step (a fresh session):** run `/ticket` here for the spec critic (step 5) and the sign-off (step 6), then build. Branch per ticket (`v5/<ticket-slug>`), PRs into `main`, merges wait for the user. The 0.6.0 PyPI publish is the user's.
+
+## In scope (by wave)
+
+| Wave | Ticket | Why |
+|---|---|---|
+| 1 | 01 scope-config | the `[scopes]` manifest block, `ERUDITION_SCOPE`, path checks, derived projects; everything else builds on it |
+| 1 | 02 nested-projects | `01-Projects/Tuncarp/Amblee/Amblee.md` becomes a project; scoped briefs and logs need it |
+| 2 | 03 mcp-scope-mode | every MCP tool filtered or refused in scope mode; new `recent_log` and `scope_info` |
+| 2 | 05 bootstrap-scope | `bootstrap --scope` / `doctor --scope` build and check a work config folder |
+| 3 | 04 scoped-hooks | session-start brief, stop, session-end digest from the scope's transcripts, no ticket gate |
+| 4 | 06 scope-cli | `scope add`, `scope show`, `scope export` |
+| 5 | 07 leak-canary | marker strings in every personal place; every tool, hook and CLI in scope mode must never return one |
+| 6 | 08 readme-release | README "Scopes" section, 0.6.0 release branch |
+| 7 | 09 eru-cutover | the vault side: manifest, templates, scope-aware skills, bootstrap on both machines |
+| 8 | 10 smoke-run | real work sessions on both machines; the transcript grep is the acceptance check |
+
+## Non-goals
+
+- Shell-level or adversarial isolation (separate OS user, sandbox).
+- T3 Code configuration. Bootstrap prints the three provider fields; the user enters them.
+- Logging in. Bootstrap prints the `/login` command.
+- A personal-side session-start brief in code repos (backlog item; waits for the 2027-01-02 readout).
+- `scope remove` (offboarding is export, archive the folder, delete the config folder, as documented in 08).
+- Per-tool permission matrices, per-note ACLs, scopes in `erudition.toml`.
+- Nested projects deeper than two levels.
+- Hiding tools from the MCP tool list (out-of-scope calls refuse instead).
+
+## Decisions
+
+- Allowlist in Erudition, not Claude Code deny lists. The work config folder gets a single generated deny on the whole vault, so the scoped MCP is the only way in. Beat: the hand-kept deny list (fails open, rots).
+- One Daily log. A scope appends `[[Project]]` lines but never reads a Daily. It reads its own history through `recent_log`. Beat: a per-scope log file merged later.
+- Scope name reaches hooks as `--scope <name>` in the hook command (visible in `settings.json`), with `ERUDITION_SCOPE` as fallback.
+- An unknown scope name refuses to start. An unset scope means personal mode, unchanged.
+- The tool list is the same in both modes (13 + 2 new = 15). Out-of-scope calls and the memory tools refuse with a message.
+- The digest summarizer keeps running on the personal login (call 1). The ticket gate is off in scope mode (call 2). A scope gets eru-catchup, eru-session-end, eru-note and the general skills; eru-daily stays personal (call 3).
+- Personal `bootstrap`/`doctor` refuse when `CLAUDE_CONFIG_DIR` is a scope's config folder, and strip the variable from every `claude` subprocess. Beat: honouring `CLAUDE_CONFIG_DIR` as the personal target, which would install the full personal setup into the work folder from a work shell.
+- A folder argument that contains the scope (`list_notes("01-Projects")`) returns the scope's paths under it; only a folder wholly outside refuses. Beat: refusing, which breaks the natural "list my projects" call.
+- Scope-mode hook messages are fixed strings; the detail goes to stderr. Beat: filtering git/lint text, which can't be proven free of personal file names.
+- State is split per run kind: `last_run_<scope>` and `lint-<scope>`; scoped digests skip git lines. Beat: one shared state, where a work session moves the personal watermark and lint baseline.
+
+## Amendments
+
+(none)
