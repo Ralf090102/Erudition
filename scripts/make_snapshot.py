@@ -126,8 +126,10 @@ def calls(server) -> list[tuple[str, object]]:
 
 def normalise(text: str, tmp: Path) -> str:
     text = text.replace("\r\n", "\n")
-    for form in (str(tmp), tmp.as_posix(), str(tmp).replace("\\", "\\\\")):
-        text = text.replace(form, "<TMP>")
+    # platform: macOS temp folders resolve through /private, Windows ones from 8.3 short names.
+    for path in (tmp.resolve(), tmp):
+        for form in (str(path), path.as_posix(), str(path).replace("\\", "\\\\")):
+            text = text.replace(form, "<TMP>")
     text = re.sub(r"<TMP>[\\/]\S*", lambda m: m.group(0).replace("\\", "/"), text)
     for back in range(0, 8):
         day = TODAY - dt.timedelta(days=back)
