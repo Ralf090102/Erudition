@@ -83,11 +83,8 @@ jobs:
               entry = servers.get(args[2])
               if entry is None:
                   sys.exit(f"No MCP server found with name: {args[2]}")
-              print(f"{args[2]}:
-  Scope: User config (available in all your projects)")
-              print(f"  Type: stdio
-  Command: {entry['command']}
-  Args: {' '.join(entry['args'])}")
+              print(f"{args[2]}:\n  Scope: User config (available in all your projects)")
+              print(f"  Type: stdio\n  Command: {entry['command']}\n  Args: {' '.join(entry['args'])}")
               sys.exit(0)
           if args[:4] == ["mcp", "add", "-s", "user"]:
               name, rest, env = args[4], args[5:], {}
