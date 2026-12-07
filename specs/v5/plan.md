@@ -1,6 +1,6 @@
 ---
 version: v5
-status: planning
+status: building
 build: sequential
 ---
 
@@ -18,7 +18,7 @@ Source: two LLM councils on 2026-12-07 (work vs personal Claude accounts, then t
 
 **Freeze (Q1, user 2026-12-07):** v5 is built now. Personal mode must behave exactly as in 0.5.4. Everything in this version switches on only when a scope is set, and ticket 07 proves personal mode is unchanged. Work-session digests do add work days to the Eru v2.1 test window. Ticket 09 records this as an amendment in the vault's `Eru.md` so the 2027-01-02 readout accounts for it.
 
-**Next step (a fresh session):** run `/ticket` here for the spec critic (step 5) and the sign-off (step 6), then build. Branch per ticket (`v5/<ticket-slug>`), PRs into `main`, merges wait for the user. The 0.6.0 PyPI publish is the user's.
+**Signed off 2026-12-07** (user): build sequential. Branch per ticket (`v5/<ticket-slug>`), PRs into `main`, merges wait for the user. The 0.6.0 PyPI publish is the user's.
 
 ## In scope (by wave)
 
