@@ -22,6 +22,13 @@ itself. This module is Erudition's equivalent, dispatched by
 Every session hook is a no-op under ERU_AUTOMATION=1 (the digest's own
 `claude -p` child); the PreToolUse guards stay on.
 
+With `--scope <name>` (or ERUDITION_SCOPE) a hook runs as that scope, from a
+work account's config folder: session-start injects a short brief about the
+repo's project instead of CURRENT.md, stop lints only the scope's notes and
+mirrors no memory, session-end digests the scope's own transcripts, the
+ticket gate is off. Status lines are fixed strings (SCOPE_STATUS); details
+go to stderr only.
+
 This is deliberately Claude-Code-specific and optional, layered on top of
 the core MCP server, not a change to the client-agnostic MCP surface. See
 the README's "Optional: Claude Code hook integration" section for the
@@ -294,11 +301,14 @@ def _inside(child: str, parent: Path) -> bool:
         return False
 
 
-def _launch(argv: list[str], vault: Path) -> None:
+def _launch(argv: list[str], vault: Path, env: dict[str, str] | None = None) -> None:
     """Start a detached digest. A module attribute so tests can swap it."""
     from erudition.launch import launch_detached
 
-    launch_detached(argv, vault)
+    if env is None:
+        launch_detached(argv, vault)
+    else:
+        launch_detached(argv, vault, env)
 
 
 def _session_end(hook_input: dict) -> None:
@@ -403,6 +413,325 @@ def _has_log_lines(path: Path) -> bool:
     )
 
 
+SCOPE_STATUS = {
+    "sync": "Vault sync failed; open a personal session to fix it.",
+    "conflict": "Vault has unresolved conflicts; open a personal session.",
+    "version": "Erudition {installed} differs from the pinned {pin}.",
+    "host": "Unknown host {host} in the manifest.",
+    "held": "Vault commit held: a Daily line needs fixing; open a personal session.",
+}
+BRIEF_LIMIT = 1200
+_BRIEF_LOG_LINES = 5
+_BRIEF_NOW_ITEMS = 5
+_BRIEF_DECISIONS = 3
+
+
+def scope_status(kind: str, **values: str) -> str:
+    """One of the fixed scope-mode status lines."""
+    return SCOPE_STATUS[kind].format(**values)
+
+
+def scope_skips_mirror(scope) -> bool:
+    """A scoped Stop never mirrors the vault's memory folder."""
+    return scope is not None
+
+
+def _scope_from_argv(argv: list[str]) -> tuple[list[str], str | None]:
+    """argv without `--scope <name>`, and the scope: the flag, else
+    ERUDITION_SCOPE, else None (personal)."""
+    rest, name = [], None
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--scope" and i + 1 < len(argv):
+            name = argv[i + 1]
+            i += 2
+            continue
+        if argv[i].startswith("--scope="):
+            name = argv[i].split("=", 1)[1]
+            i += 1
+            continue
+        rest.append(argv[i])
+        i += 1
+    name = (name or os.environ.get("ERUDITION_SCOPE") or "").strip() or None
+    return rest, name
+
+
+def _load_scope(name: str):
+    """(config, manifest, Scope) for a scoped hook. The vault comes from
+    ERUDITION_VAULT_PATH or the user config, never the project folder.
+    Raises ScopeError for a name the manifest doesn't declare."""
+    from erudition.config import load_config
+    from erudition.manifest import load_manifest
+    from erudition.scope import Scope, ScopeError
+
+    config = load_config()
+    manifest = load_manifest(config.vault_path, config.manifest_path)
+    spec = manifest.scopes.get(name)
+    if spec is None:
+        known = ", ".join(sorted(manifest.scopes)) or "(none declared)"
+        raise ScopeError(f"Unknown scope {name!r}. Known scopes: {known}")
+    return config, manifest, Scope(spec, config.vault_path)
+
+
+def _scope_sync_status(warnings: list[str]) -> list[str]:
+    """Git sync warnings as fixed strings; the raw text goes to stderr."""
+    out = []
+    for warning in warnings:
+        print(warning, file=sys.stderr)
+        if not warning.startswith("⚠️"):
+            continue
+        kind = "conflict" if "onflict" in warning else "sync"
+        if scope_status(kind) not in out:
+            out.append(scope_status(kind))
+    return out
+
+
+def _scope_session_lines(config, manifest) -> list[str]:
+    import erudition
+    from erudition.git_utils import is_git_repo, sync_at_session_start
+
+    lines = []
+    if manifest.git_sync_enabled and is_git_repo(config.vault_path):
+        lines.extend(_scope_sync_status(sync_at_session_start(config.vault_path)))
+    pinned = manifest.erudition_version
+    if pinned and pinned != erudition.__version__:
+        lines.append(scope_status("version", installed=erudition.__version__, pin=pinned))
+    key, section = manifest.current_host()
+    if manifest.hosts and section is None:
+        lines.append(scope_status("host", host=key))
+    return lines
+
+
+def _scope_session_start(name: str, hook_input: dict) -> dict:
+    config, manifest, scope = _load_scope(name)
+    lines = _scope_session_lines(config, manifest)
+    try:
+        interface = _load_interface(config)
+        brief = scope_brief(config.vault_path, interface, manifest, scope, hook_input.get("cwd") or os.getcwd())
+    except Exception as exc:  # noqa: BLE001
+        print(f"scope brief skipped: {exc}", file=sys.stderr)
+        brief = f"Scope {scope.name}"
+    content = brief + "".join(f"\n{line}" for line in lines) + "\n"
+    return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": content}}
+
+
+def scope_brief(vault: Path, interface, manifest, scope, cwd: str) -> str:
+    """The scoped session-start brief, at most BRIEF_LIMIT bytes: a header
+    naming the repo's project, its open `### Now` objectives, its last
+    Decisions, the repo board's first ready ticket and the scope's recent
+    Log lines. Sections are dropped from the bottom to fit."""
+    from erudition import logline
+
+    root = interface.folders.projects if interface else "01-Projects"
+    projects = scope.projects(root)
+    repo, repo_dir = _repo_of(manifest, cwd)
+    mapped = manifest.automation.project_for(repo) if repo else None
+    project = mapped if mapped in projects else _index_project(scope, root, projects)
+
+    header = f"Scope {scope.name} · repo {repo or Path(cwd).name or cwd} → [[{project or scope.name}]]"
+    sections: list[list[str]] = []
+    note = _project_note(vault, scope, root, project) if project else None
+    if note is not None:
+        now = _now_items(note)
+        if now:
+            sections.append(["Now:"] + [f"- {item}" for item in now])
+        decisions = _last_decisions(note)
+        if decisions:
+            sections.append(["Recent decisions:"] + decisions)
+    ticket = _ready_ticket(repo_dir) if repo_dir else None
+    if ticket:
+        sections.append([f"Next ticket: {ticket}"])
+    if interface is not None and projects:
+        entries = logline.read_log_lines(vault, interface, set(projects), 30, "newest")[:_BRIEF_LOG_LINES]
+        if entries:
+            sections.append(["Recent Log:"] + [f"- {e.date:%m-%d} {_clip(e.line[2:])}" for e in entries])
+
+    def text(parts: list[list[str]]) -> str:
+        return "\n\n".join(["\n".join(part) for part in [[header], *parts]])
+
+    while sections and len(text(sections).encode("utf-8")) > BRIEF_LIMIT:
+        sections.pop()
+    out = text(sections)
+    if len(out.encode("utf-8")) > BRIEF_LIMIT:
+        out = out.encode("utf-8")[:BRIEF_LIMIT].decode("utf-8", errors="ignore")
+    return out
+
+
+def _clip(text: str, limit: int = 120) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
+
+
+def _repo_of(manifest, cwd: str) -> tuple[str | None, Path | None]:
+    """(folder name, folder) of the repo under this host's projects_root
+    that holds `cwd`, or (None, None)."""
+    from erudition.gate import project_of
+
+    root = (manifest.current_host()[1] or {}).get("projects_root")
+    if not root or not cwd:
+        return None, None
+    found = project_of(str(Path(root).expanduser()), os.path.join(cwd, "x"))
+    if found is None:
+        return None, None
+    return found[1], Path(found[0])
+
+
+def _index_project(scope, root: str, projects: list[str]) -> str | None:
+    """The scope's top-level project: the depth-1 project among its notes folders."""
+    prefix = root.strip("/") + "/"
+    for entry in scope.spec.notes:
+        name = entry[len(prefix):] if entry.startswith(prefix) else ""
+        if name and "/" not in name and name in projects:
+            return name
+    return projects[0] if projects else None
+
+
+def _project_note(vault: Path, scope, root: str, name: str):
+    from erudition.lint import parse_note
+
+    base = root.strip("/")
+    candidates = [f"{base}/{name}/{name}.md"] + [
+        f"{p.relative_to(vault).as_posix()}/{name}/{name}.md"
+        for p in sorted((vault / base).glob("*")) if p.is_dir()
+    ]
+    for rel in candidates:
+        path = vault / rel
+        if scope.readable(rel) and path.is_file():
+            text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+            return parse_note(rel, text, len(text.encode("utf-8")))
+    return None
+
+
+def _now_items(note) -> list[str]:
+    from erudition.render import _tasks
+
+    return [t.text for t in _tasks(note, "Objectives") if not t.done and t.bucket == "Now"][:_BRIEF_NOW_ITEMS]
+
+
+def _last_decisions(note) -> list[str]:
+    lines = [note.lines[i].strip() for i, _ in note.section("Decisions")]
+    items = [_clip(line) for line in lines if line.startswith(("- ", "* "))]
+    return items[-_BRIEF_DECISIONS:]
+
+
+def _ready_ticket(repo_dir: Path) -> str | None:
+    """The first `ready` row of the repo's `specs/board.md`, or None."""
+    from erudition.render import _board_rows
+
+    try:
+        text = (repo_dir / "specs" / "board.md").read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    table: list[str] = []
+    for line in text.splitlines() + [""]:
+        if line.strip().startswith("|"):
+            table.append(line)
+            continue
+        rows = _board_rows(table) if table else None
+        table = []
+        for number, name, status in rows or []:
+            if status.strip().lower().startswith("ready"):
+                return f"{number} {name}".strip()
+    return None
+
+
+def _scope_stop(name: str, hook_input: dict) -> dict:
+    """A scoped Stop: lint the scope's notes against their own baseline,
+    then commit and push. No memory mirror, no Dashboard."""
+    from erudition.git_utils import is_git_repo, sync_at_stop
+    from erudition.lint import stop_check
+
+    config, manifest, scope = _load_scope(name)
+    payload: dict = {}
+    if not scope_skips_mirror(scope):
+        stop_payload(lambda: _sync_vault_memory(config, hook_input.get("transcript_path")))
+    messages: list[str] = []
+    try:
+        interface = _load_interface(config)
+        if interface is not None:
+            message = stop_check(config.vault_path, interface, only=scope.spec.notes, state_name=f"lint-{scope.name}")
+            if message:
+                messages.append(message)
+    except Exception as exc:  # noqa: BLE001
+        print(f"lint skipped: {exc}", file=sys.stderr)
+        interface = None
+    if manifest.git_sync_enabled and is_git_repo(config.vault_path):
+        held = False
+        if manifest.automation.enabled and interface is not None:
+            from erudition.git_utils import unsafe_daily_lines
+
+            try:
+                problems = unsafe_daily_lines(config.vault_path, interface, manifest.automation.deny_terms)
+            except Exception as exc:  # noqa: BLE001
+                print(f"daily scan skipped: {exc}", file=sys.stderr)
+                problems = []
+            for problem in problems:
+                print(problem, file=sys.stderr)
+            if problems:
+                held = True
+                messages.append(scope_status("held"))
+        if not held:
+            messages.extend(_scope_sync_status(sync_at_stop(config.vault_path)))
+    if messages:
+        payload["systemMessage"] = "\n".join(messages)
+    return payload
+
+
+def _scope_session_end(name: str, hook_input: dict) -> None:
+    """A scoped SessionEnd: digest this session from the scope's own
+    transcripts folder, then backfill it. The digest (and the summarizer it
+    starts) runs without CLAUDE_CONFIG_DIR, on the personal login."""
+    from erudition.launch import digest_command
+
+    config, manifest, scope = _load_scope(name)
+    if not manifest.automation.enabled:
+        return
+    cwd = hook_input.get("cwd") or ""
+    if cwd and _inside(cwd, config.vault_path):
+        return
+    session_id = hook_input.get("session_id")
+    if not session_id:
+        return
+    args = ["--session", str(session_id), "--then-backfill", "--scope", scope.name]
+    if hook_input.get("transcript_path"):
+        args[2:2] = ["--transcript", str(hook_input["transcript_path"])]
+    env = {key: value for key, value in os.environ.items() if key != "CLAUDE_CONFIG_DIR"}
+    _launch(digest_command(*args), config.vault_path, env)
+
+
+def _run_scoped(subcommand: str | None, name: str, stdin_text: str | None) -> int:
+    """A hook run as scope `name`. An unknown scope prints the error to
+    stderr and nothing to stdout; a PreToolUse hook then allows."""
+    from erudition.scope import ScopeError
+
+    if subcommand in _PRE_TOOL_USE_HOOKS:
+        if subcommand == "ticket-gate":
+            return 0
+        return _run_pre_tool_use(subcommand, stdin_text)
+    if os.environ.get("ERU_AUTOMATION") == "1":
+        print(json.dumps({}))
+        return 0
+    try:
+        hook_input = _parse_hook_input(_read_stdin() if stdin_text is None else stdin_text)
+        if subcommand == "session-start":
+            payload = _scope_session_start(name, hook_input)
+        elif subcommand == "stop":
+            payload = _scope_stop(name, hook_input)
+        elif subcommand == "session-end":
+            _scope_session_end(name, hook_input)
+            payload = {}
+        else:
+            payload = {}
+    except ScopeError as exc:
+        print(f"erudition hook {subcommand}: {exc}", file=sys.stderr)
+        return 0
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
+        print(f"erudition hook {subcommand or '<none>'} failed: {exc}", file=sys.stderr)
+        payload = {}
+    print(json.dumps(payload))
+    return 0
+
+
 def _upgrade_hint(version: str) -> str:
     """How to install `version`. On Windows a running `erudition` (every open
     Claude session holds one) locks its .exe, and the install fails halfway."""
@@ -465,7 +794,10 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     to stderr rather than silently vanishing, for the same observability
     reason as stop_payload above.
     """
+    argv, scope_name = _scope_from_argv(argv)
     subcommand = argv[1] if len(argv) > 1 else None
+    if scope_name:
+        return _run_scoped(subcommand, scope_name, stdin_text)
     if subcommand in _PRE_TOOL_USE_HOOKS:
         return _run_pre_tool_use(subcommand, stdin_text)
     payload: dict = {}

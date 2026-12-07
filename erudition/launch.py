@@ -37,10 +37,11 @@ def digest_command(*args: str) -> list[str]:
     return [sys.executable, "-m", "erudition", "digest", *args]
 
 
-def launch_detached(argv: list[str], vault: Path) -> None:
+def launch_detached(argv: list[str], vault: Path, env: dict[str, str] | None = None) -> None:
     """Start `argv` so it outlives the hook, logging to `.erudition/`. It gets
     the vault the hook resolved (maybe from $CLAUDE_PROJECT_DIR) as
-    ERUDITION_VAULT_PATH, so the digest can't fall back to another one."""
+    ERUDITION_VAULT_PATH, so the digest can't fall back to another one.
+    `env` replaces the hook's environment when given."""
     log = Path(vault) / ".erudition" / LOG_NAME
     ensure_workdir(log.parent)
     _trim(log)
@@ -51,7 +52,7 @@ def launch_detached(argv: list[str], vault: Path) -> None:
             "stdout": out,
             "stderr": subprocess.STDOUT,
             "close_fds": True,
-            "env": {**os.environ, "ERUDITION_VAULT_PATH": str(vault)},
+            "env": {**(os.environ if env is None else env), "ERUDITION_VAULT_PATH": str(vault)},
         }
         if sys.platform == "win32":
             # platform: DETACHED_PROCESS has no console, so Windows opens a visible one for each child (claude, git)

@@ -29,7 +29,7 @@ import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import Iterator
+from typing import TYPE_CHECKING, Iterator
 
 from erudition import logline, pending, state
 from erudition.gitsource import git_lines
@@ -40,6 +40,9 @@ from erudition.redact import redact
 from erudition.summarise import Summary, summarise
 from erudition.transcript import find_transcripts, parse, project_for, record_for_llm
 from erudition.workdir import ensure as ensure_workdir
+
+if TYPE_CHECKING:
+    from erudition.scope import Scope
 
 LOCK_NAME = "digest.lock"
 # platform: one `claude -p` summary can take a minute; a live run touches its lock before each session.
@@ -105,6 +108,13 @@ class Context:
     dry_run: bool = False
     now: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.timezone.utc))
     lock_path: Path | None = None
+    scope: Scope | None = None
+
+    @property
+    def last_run_key(self) -> str:
+        """The backfill watermark: one per run kind, so a scope's backfill
+        never moves the personal one."""
+        return "last_run" if self.scope is None else f"last_run_{self.scope.name}"
 
     def heartbeat(self) -> None:
         if self.lock_path is not None:
@@ -130,6 +140,9 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None
     project = project_for(session, ctx.projects_root, ctx.spec, ctx.vault)
     if project is None:
         report.skip("not allowlisted")
+        return
+    if not scope_session_filter(project, ctx.scope):
+        report.skip("outside the scope")
         return
     key = session.short_id
     entry = data["sessions"].get(key, {})
@@ -183,6 +196,14 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None
             report.skip("unchanged")
     else:
         report.errors.append(f"{key}: {result.message}")
+
+
+def scope_session_filter(project: str, scope: Scope | None) -> bool:
+    """Whether a session mapped to `project` may be digested in this run:
+    always in personal mode, only for the scope's projects in a scoped run."""
+    if scope is None:
+        return True
+    return project in scope.projects()
 
 
 def digest_git(ctx: Context, since: dt.datetime, report: Report) -> None:
@@ -239,16 +260,17 @@ def run_digest(
         else:
             _guarded(digest_session, ctx, Path(path), report, data)
     if backfill:
-        last = state._parse(data.get("last_run"))
+        last = state._parse(data.get(ctx.last_run_key))
         since = last or (ctx.now - dt.timedelta(days=ctx.spec.backfill_days))
         report.since = _iso(since)
         for path in backfill_candidates(ctx, since):
             _guarded(digest_session, ctx, path, report, data)
-        try:
-            digest_git(ctx, since, report)
-        except Exception as exc:  # noqa: BLE001 - one bad repo must not lose the sessions
-            report.errors.append(f"git: {exc}")
-        data["last_run"] = _iso(ctx.now)
+        if ctx.scope is None:
+            try:
+                digest_git(ctx, since, report)
+            except Exception as exc:  # noqa: BLE001 - one bad repo must not lose the sessions
+                report.errors.append(f"git: {exc}")
+        data[ctx.last_run_key] = _iso(ctx.now)
     if not ctx.dry_run:
         with state.editing(ctx.vault) as live:
             for key, entry in data["sessions"].items():
@@ -257,7 +279,7 @@ def run_digest(
                     continue
                 live["sessions"][key] = entry
             if backfill:
-                live["last_run"] = data["last_run"]
+                live[ctx.last_run_key] = data[ctx.last_run_key]
     return report
 
 
@@ -296,8 +318,10 @@ def _run_lock(vault: Path) -> Iterator[bool]:
             pass
 
 
-def load_context(dry_run: bool = False) -> tuple[Context | None, str]:
-    """The digest's context from the user-level config, or (None, why not)."""
+def load_context(dry_run: bool = False, scope_name: str | None = None) -> tuple[Context | None, str]:
+    """The digest's context from the user-level config, or (None, why not).
+    With a scope, the transcripts are the scope config folder's and only the
+    scope's projects are digested."""
     from erudition.config import load_config
     from erudition.interface import load_interface
     from erudition.manifest import load_manifest
@@ -316,14 +340,29 @@ def load_context(dry_run: bool = False) -> tuple[Context | None, str]:
         return None, f"no projects_root for host {key} in the manifest"
     if not spec.projects:
         return None, "no allowlisted projects ([automation.projects])"
+    scope = None
+    transcripts_dir = spec.transcripts_path(host)
+    if scope_name:
+        from erudition.scope import Scope, ScopeError
+
+        scope_spec = manifest.scopes.get(scope_name)
+        if scope_spec is None:
+            known = ", ".join(sorted(manifest.scopes)) or "(none declared)"
+            raise ScopeError(f"Unknown scope {scope_name!r}. Known scopes: {known}")
+        scope = Scope(scope_spec, config.vault_path)
+        folder = scope.config_dir(host)
+        if folder is None:
+            return None, f"scope {scope_name} has no config_dir"
+        transcripts_dir = folder / "projects"
     return (
         Context(
             vault=config.vault_path,
             interface=interface,
             spec=spec,
             projects_root=Path(root).expanduser(),
-            transcripts_dir=spec.transcripts_path(host),
+            transcripts_dir=transcripts_dir,
             dry_run=dry_run,
+            scope=scope,
         ),
         "",
     )
@@ -339,6 +378,7 @@ def run(args: list[str]) -> int:
     parser.add_argument("--then-backfill", action="store_true", help="after --session, run the backfill too")
     parser.add_argument("--dry-run", action="store_true", help="print what would be written; write nothing")
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
+    parser.add_argument("--scope", help="digest this scope's sessions (its config folder's transcripts, its projects only)")
     opts = parser.parse_args(args)
     if not (opts.session or opts.transcript or opts.backfill):
         parser.print_usage()
@@ -347,10 +387,11 @@ def run(args: list[str]) -> int:
     from erudition.config import EruditionConfigError
     from erudition.interface import InterfaceError
     from erudition.manifest import ManifestError
+    from erudition.scope import ScopeError
 
     try:
-        ctx, why = load_context(opts.dry_run)
-    except (EruditionConfigError, ManifestError, InterfaceError) as exc:
+        ctx, why = load_context(opts.dry_run, opts.scope)
+    except (EruditionConfigError, ManifestError, InterfaceError, ScopeError) as exc:
         print(f"⚠️ digest: {exc}")
         return 1
     if ctx is None:
