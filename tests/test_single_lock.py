@@ -8,6 +8,9 @@ the same note during the pause, and checks no acknowledged write was lost.
 from __future__ import annotations
 
 import os
+import socket
+import subprocess
+import sys
 import threading
 import time
 
@@ -169,7 +172,7 @@ def test_a_held_lock_is_refreshed_so_it_never_turns_stale(tmp_path, monkeypatch)
 def test_stale_takeover_puts_back_a_lock_that_turned_out_fresh(tmp_path):
     lock = tmp_path / "log.lock"
     lock.write_text("123", encoding="utf-8")
-    logline._take_over_stale(lock)
+    logline._take_over(lock)
     assert lock.read_text(encoding="utf-8") == "123"
     assert list(tmp_path.iterdir()) == [lock]
 
@@ -179,7 +182,7 @@ def test_stale_takeover_removes_a_stale_lock(tmp_path):
     lock.write_text("123", encoding="utf-8")
     old = time.time() - logline._STALE_LOCK_SECONDS - 5
     os.utime(lock, (old, old))
-    logline._take_over_stale(lock)
+    logline._take_over(lock)
     assert list(tmp_path.iterdir()) == []
 
 
@@ -212,7 +215,7 @@ def test_stale_takeover_never_moves_or_removes_a_fresh_lock(tmp_path, monkeypatc
     lock = tmp_path / "log.lock"
     lock.write_text("123", encoding="utf-8")
     moved = _record_moves_of(lock, monkeypatch)
-    logline._take_over_stale(lock)
+    logline._take_over(lock)
     assert moved == []
     assert lock.read_text(encoding="utf-8") == "123"
     assert list(tmp_path.iterdir()) == [lock]
@@ -225,7 +228,7 @@ def test_stale_takeover_leaves_the_lock_to_a_takeover_in_progress(tmp_path):
     os.utime(lock, (old, old))
     guard = tmp_path / "log.lock.takeover"
     guard.write_text("456", encoding="utf-8")
-    logline._take_over_stale(lock)
+    logline._take_over(lock)
     assert lock.exists() and guard.exists()
 
 
@@ -237,6 +240,69 @@ def test_stale_takeover_clears_a_guard_left_by_a_dead_takeover(tmp_path):
     guard = tmp_path / "log.lock.takeover"
     guard.write_text("456", encoding="utf-8")
     os.utime(guard, (old, old))
-    logline._take_over_stale(lock)
-    logline._take_over_stale(lock)
+    logline._take_over(lock)
+    logline._take_over(lock)
     assert list(tmp_path.iterdir()) == []
+
+
+# --- a lock whose holder died is taken over at once (backlog, from v4/04) ----
+
+
+def _exited_pid() -> int:
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait(timeout=30)
+    return proc.pid
+
+
+@pytest.fixture
+def sleeper():
+    proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    yield proc.pid
+    proc.kill()
+    proc.wait(timeout=10)
+
+
+def _leave_lock(vault, content: str):
+    lock = vault / ".erudition" / logline.LOCK_NAME
+    lock.parent.mkdir(parents=True, exist_ok=True)
+    lock.write_text(content, encoding="utf-8")
+    return lock
+
+
+def test_the_lock_names_its_holder(tmp_path):
+    with logline.vault_lock(tmp_path):
+        content = (tmp_path / ".erudition" / logline.LOCK_NAME).read_text(encoding="utf-8")
+    assert content == f"{os.getpid()} {socket.gethostname()}"
+
+
+def test_a_lock_whose_holder_died_is_taken_over_at_once(tmp_path, monkeypatch):
+    monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 2.0)
+    _leave_lock(tmp_path, f"{_exited_pid()} {socket.gethostname()}")
+    start = time.monotonic()
+    with logline.vault_lock(tmp_path):
+        pass
+    assert time.monotonic() - start < 1.0
+
+
+@pytest.mark.parametrize(
+    "holder",
+    [
+        pytest.param(lambda live: f"{live} {socket.gethostname()}", id="live holder"),
+        pytest.param(lambda live: f"{_exited_pid()} another-host", id="dead pid on another host"),
+        pytest.param(lambda live: f"{_exited_pid()}", id="0.5.3 lock without a host"),
+        pytest.param(lambda live: "", id="holder not written yet"),
+    ],
+)
+def test_a_lock_not_known_dead_waits_for_the_stale_age(tmp_path, monkeypatch, sleeper, holder):
+    monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 0.5)
+    lock = _leave_lock(tmp_path, holder(sleeper))
+    with pytest.raises(TimeoutError):
+        with logline.vault_lock(tmp_path):
+            pass
+    assert lock.exists()
+
+
+def test_pid_alive(sleeper):
+    assert logline._pid_alive(os.getpid())
+    assert logline._pid_alive(sleeper)
+    assert not logline._pid_alive(_exited_pid())

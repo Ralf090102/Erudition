@@ -50,7 +50,7 @@ version = { attr = "erudition.__version__" }
 testpaths = ["tests"]
 addopts = "-m 'not smoke'"
 markers = [
-    "stress: real processes and real git, ~40 s (tests/test_stress.py); runs by default",
+    "stress: real processes and real git, ~10 s (tests/test_stress.py); runs by default",
     "smoke: the installed erudition end to end (tests/test_smoke.py); pytest -m smoke",
 ]
 
