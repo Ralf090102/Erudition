@@ -61,4 +61,5 @@ Source: two LLM councils on 2026-12-07 (work vs personal Claude accounts, then t
 
 ## Amendments
 
-(none)
+- 2026-12-07 (05 spike, Claude Code 2.1.337): with `Read(//d/GitHub/Eru/**)` and `Edit(…)` denied, a skill linked by junction into the vault still loads (`eru-catchup` returned its first line), while a direct Read of the same file is blocked ("File is in a directory that is denied by your permission settings"). Bootstrap keeps **linking** scope skills; `test_scope_bootstrap_builds_the_config_folder` locks it.
+- 2026-12-07 (05, found on the real CLI): `claude mcp add`'s `-e` takes several values, so `-e A=1 -e B=2 <name> -- erudition` swallows the name. Bootstrap passes the name first: `claude mcp add -s user <name> -e … -e … -- erudition`. With `CLAUDE_CONFIG_DIR` set, the entry lands in `<config_dir>/.claude.json`, which is what bootstrap and `doctor --scope` read for the MCP check (exact command and env) instead of parsing `claude mcp get`.

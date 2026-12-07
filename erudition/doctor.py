@@ -20,6 +20,7 @@ import erudition
 from erudition import bootstrap
 from erudition.git_utils import run_git
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, load_manifest
+from erudition.scope import Scope
 
 BOOTSTRAP = "erudition bootstrap"
 
@@ -39,6 +40,9 @@ class Report:
     def fail(self, check: str, reason: str, fix: str) -> None:
         print(f"❌ {check}: {reason} → {fix}")
         self.failed = True
+
+    def info(self, check: str, detail: str) -> None:
+        print(f"ℹ️ {check}: {detail}")
 
 
 
@@ -98,9 +102,7 @@ def check_mcp(r: Report, manifest: Manifest) -> None:
     if claude is None:
         r.fail("mcp", "claude not found", "install Claude Code")
         return
-    env = dict(os.environ)
-    if r.home_overridden:
-        env["HOME"] = env["USERPROFILE"] = str(r.home)
+    env = bootstrap.claude_env(r.home if r.home_overridden else None, None)
     try:
         result = subprocess.run(
             [claude, "mcp", "get", name],
@@ -224,6 +226,131 @@ def check_untracked(r: Report, vault: Path, manifest: Manifest) -> None:
         r.ok("untracked", ", ".join(paths) + " not tracked")
 
 
+def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> int:
+    fix = f"{BOOTSTRAP} --scope {name}"
+    spec = manifest.scopes.get(name)
+    if spec is None:
+        known = ", ".join(sorted(manifest.scopes)) or "(none declared)"
+        r.fail("scope", f"unknown scope {name!r}. Known scopes: {known}", f"add [scopes.{name}] to {DEFAULT_MANIFEST_PATH}")
+        return 1
+    scope = Scope(spec, vault)
+    host = manifest.current_host()[1]
+    config_dir = bootstrap.scope_config_dir(r.home, r.home_overridden, scope, host)
+    if config_dir is None:
+        r.fail("scope", f"scope {name} has no config_dir", f"add config_dir to [scopes.{name}]")
+        return 1
+    r.ok("scope", f"{name} → {config_dir}")
+
+    missing = [entry for entry in spec.notes if not (vault / entry).is_dir()]
+    if missing:
+        r.fail("notes", "missing " + ", ".join(missing), "create the folders in the vault")
+    else:
+        r.ok("notes", ", ".join(spec.notes))
+
+    check_scope_claude_md(r, vault, scope, config_dir, fix)
+    check_scope_skills(r, vault, manifest, scope, config_dir, fix)
+    settings = _scope_settings(r, config_dir, fix)
+    if settings is not None:
+        check_scope_hooks(r, settings, name, fix)
+        check_scope_deny(r, settings, vault, fix)
+    entry = bootstrap.scope_mcp_entry(config_dir, manifest.bootstrap.mcp_name)
+    if bootstrap.scope_mcp_ok(entry, vault, scope):
+        r.ok("mcp", f"{manifest.bootstrap.mcp_name} runs erudition with ERUDITION_SCOPE={name}")
+    elif entry is None:
+        r.fail("mcp", f"no {manifest.bootstrap.mcp_name} server in {config_dir / '.claude.json'}", fix)
+    else:
+        r.fail("mcp", f"{manifest.bootstrap.mcp_name} has the wrong command or env", fix)
+    check_version(r, manifest)
+    r.info("login", _login(config_dir))
+    return 1 if r.failed else 0
+
+
+def check_scope_claude_md(r: Report, vault: Path, scope: Scope, config_dir: Path, fix: str) -> None:
+    rel = scope.spec.claude_md
+    if not rel:
+        r.ok("CLAUDE.md", "the scope sets no claude_md")
+        return
+    template = bootstrap._read(vault / rel)
+    if template is None:
+        r.fail("CLAUDE.md", f"{rel} is not in the vault", "add it or fix claude_md in [scopes]")
+        return
+    current = bootstrap._read(config_dir / "CLAUDE.md")
+    if current == bootstrap.scope_claude_md(vault, scope, template):
+        r.ok("CLAUDE.md", f"matches {rel}")
+    elif current is None:
+        r.fail("CLAUDE.md", f"{config_dir / 'CLAUDE.md'} is missing", fix)
+    else:
+        r.fail("CLAUDE.md", f"{config_dir / 'CLAUDE.md'} differs from the render of {rel}", fix)
+
+
+def check_scope_skills(r: Report, vault: Path, manifest: Manifest, scope: Scope, config_dir: Path, fix: str) -> None:
+    rel = manifest.bootstrap.skills_dir
+    if not scope.spec.skills:
+        r.ok("skills", "none listed")
+        return
+    if not rel:
+        r.fail("skills", "the manifest has no [bootstrap] skills_dir", "add it")
+        return
+    missing = [
+        name for name in scope.spec.skills
+        if not bootstrap._points_at(config_dir / "skills" / name, vault / rel / name)
+    ]
+    if missing:
+        r.fail("skills", "not linked: " + ", ".join(missing), fix)
+    else:
+        r.ok("skills", f"{len(scope.spec.skills)} linked to the vault")
+
+
+def _scope_settings(r: Report, config_dir: Path, fix: str) -> dict | None:
+    path = config_dir / "settings.json"
+    text = bootstrap._read(path)
+    if text is None:
+        r.fail("settings", f"{path} is missing", fix)
+        return None
+    try:
+        data = json.loads(text)
+    except ValueError as exc:
+        r.fail("settings", f"{path} isn't valid JSON ({exc})", "fix it by hand")
+        return None
+    return data if isinstance(data, dict) else {}
+
+
+def check_scope_hooks(r: Report, settings: dict, name: str, fix: str) -> None:
+    if bootstrap.settings_include({"hooks": settings.get("hooks", {})}, {"hooks": bootstrap.scope_hooks(name)}):
+        r.ok("hooks", f"carry --scope {name}")
+    else:
+        r.fail("hooks", f"settings.json lacks the --scope {name} hooks", fix)
+
+
+def check_scope_deny(r: Report, settings: dict, vault: Path, fix: str) -> None:
+    deny = ((settings.get("permissions") or {}).get("deny")) or []
+    wanted = bootstrap.scope_deny_rules(vault)
+    missing = [rule for rule in wanted if rule not in deny]
+    if missing:
+        r.fail("deny", "missing " + ", ".join(missing), fix)
+    else:
+        r.ok("deny", ", ".join(wanted))
+
+
+def _login(config_dir: Path) -> str:
+    claude = shutil.which("claude")
+    if claude is None:
+        return "claude not found"
+    try:
+        result = subprocess.run(
+            [claude, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace",
+            env=bootstrap.claude_env(None, config_dir), timeout=60,
+        )
+        data = json.loads(result.stdout) if result.returncode == 0 else None
+    except (OSError, subprocess.TimeoutExpired, ValueError):
+        data = None
+    if data is None:
+        return "unknown (claude auth status failed)"
+    if not isinstance(data, dict) or not data.get("loggedIn"):
+        return "not logged in"
+    return f"logged in to {data.get('orgName') or 'an unnamed org'}"
+
+
 def _fields(text: str) -> dict[str, str]:
     """`  Key: value` lines of `claude mcp get`, keys lowercased."""
     out: dict[str, str] = {}
@@ -265,6 +392,7 @@ def run(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="erudition doctor")
     parser.add_argument("--vault", help="the vault to check against (default: the current folder, else the user config's)")
     parser.add_argument("--home", help="check this folder instead of the home folder")
+    parser.add_argument("--scope", help="check this scope's Claude config folder instead of the personal setup")
     args = parser.parse_args(argv)
 
     home = Path(args.home).resolve() if args.home else Path.home()
@@ -283,6 +411,12 @@ def run(argv: list[str]) -> int:
         r.fail("vault", str(exc), f"fix {DEFAULT_MANIFEST_PATH}")
         return 1
     print(f"Vault: {vault}")
+    if args.scope:
+        return run_scope(r, vault, manifest, args.scope)
+    in_scope = bootstrap.shell_scope(manifest, home, r.home_overridden)
+    if in_scope:
+        print(bootstrap.scope_refusal(in_scope))
+        return 1
 
     check_commands(r, manifest)
     check_version(r, manifest)

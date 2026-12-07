@@ -17,11 +17,13 @@ import os
 import re
 import shutil
 import subprocess
+import sys
 import tomllib
 from pathlib import Path
 from typing import Callable
 
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, load_manifest
+from erudition.scope import Scope
 
 
 class Run:
@@ -37,6 +39,7 @@ class Run:
         self.changed: list[str] = []
         self.backups: list[Path] = []
         self.stamp = datetime.datetime.now().strftime("%Y%m%d-%H%M%S")
+        self.config_dir: Path | None = None
 
     def done(self, step: str, detail: str) -> None:
         print(f"✅ {step}: {detail}")
@@ -59,10 +62,11 @@ class Run:
         self.backups.append(target)
 
     def claude(self, executable: str, *args: str):
-        """Run the claude CLI; with --home it writes its config there."""
-        env = dict(os.environ)
-        if self.home_overridden:
-            env["HOME"] = env["USERPROFILE"] = str(self.home)
+        """Run the claude CLI; with --home it writes its config there. A
+        personal run never passes CLAUDE_CONFIG_DIR on (a work shell's would
+        send the personal setup into the work folder); a scope run sets it
+        to the scope's folder."""
+        env = claude_env(self.home if self.home_overridden else None, self.config_dir)
         return subprocess.run(
             [executable, *args], capture_output=True, text=True, encoding="utf-8", errors="replace",
             env=env, timeout=60,
@@ -73,6 +77,18 @@ class Run:
         if path.exists():
             self.backup(path)
         path.write_text(text, encoding="utf-8", newline="\n")
+
+
+def claude_env(home: Path | None, config_dir: Path | None) -> dict[str, str]:
+    """The environment for a `claude` subprocess: HOME redirected when given,
+    CLAUDE_CONFIG_DIR set to `config_dir` or removed."""
+    env = dict(os.environ)
+    if home is not None:
+        env["HOME"] = env["USERPROFILE"] = str(home)
+    env.pop("CLAUDE_CONFIG_DIR", None)
+    if config_dir is not None:
+        env["CLAUDE_CONFIG_DIR"] = str(config_dir)
+    return env
 
 
 def _read(path: Path) -> str | None:
@@ -548,6 +564,332 @@ def _toml_string(value: str) -> str:
 
 
 
+SCOPE_FRAGMENT = "settings.scope.json"
+SCOPE_HOOKS = (
+    ("SessionStart", None, "session-start"),
+    ("Stop", None, "stop"),
+    ("SessionEnd", None, "session-end"),
+    ("PreToolUse", "Bash", "git-guard"),
+    ("PreToolUse", "Edit|Write|NotebookEdit", "ticket-gate"),
+)
+
+
+def scope_config_dir(home: Path, home_overridden: bool, scope: Scope, host: dict | None) -> Path | None:
+    """The scope's Claude config folder on this machine. With --home, a
+    `~` in the manifest means that home."""
+    overrides = (host or {}).get("scope_config_dir") or {}
+    raw = (overrides.get(scope.name) if isinstance(overrides, dict) else None) or scope.spec.config_dir
+    if not raw:
+        return None
+    if home_overridden and (raw == "~" or raw.startswith(("~/", "~\\"))):
+        return home / raw[2:]
+    return Path(raw).expanduser()
+
+
+def shell_scope(manifest: Manifest, home: Path, home_overridden: bool) -> str | None:
+    """The scope whose config folder CLAUDE_CONFIG_DIR names, or None."""
+    current = os.environ.get("CLAUDE_CONFIG_DIR")
+    if not current:
+        return None
+    host = manifest.current_host()[1]
+    for name, spec in manifest.scopes.items():
+        folder = scope_config_dir(home, home_overridden, Scope(spec, Path(".")), host)
+        if folder is not None and _same_folder(folder, Path(current)):
+            return name
+    return None
+
+
+def scope_refusal(name: str) -> str:
+    return (
+        f"Refused: this shell is scope '{name}'; run 'erudition bootstrap --scope {name}' "
+        "or unset CLAUDE_CONFIG_DIR."
+    )
+
+
+def _same_folder(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.normcase(os.path.abspath(a.expanduser())) == os.path.normcase(os.path.abspath(b.expanduser()))
+
+
+def scope_claude_md(vault: Path, scope: Scope, template: str, projects_root: str = "01-Projects") -> str:
+    """The scope's CLAUDE.md: the template with {scope}, {Scope}, {notes},
+    {shared}, {projects} and {vault} filled; other braces stay."""
+    root = projects_root.strip("/") + "/"
+    top = next(
+        (entry[len(root):] for entry in scope.spec.notes if entry.startswith(root) and "/" not in entry[len(root):]),
+        scope.name.capitalize(),
+    )
+    values = {
+        "scope": scope.name,
+        "Scope": top,
+        "notes": "\n".join(f"- {entry}" for entry in scope.spec.notes),
+        "shared": "\n".join(f"- {entry}" for entry in scope.spec.shared) or "- none",
+        "projects": ", ".join(sorted(scope.projects(projects_root))) or "none",
+        "vault": vault.as_posix(),
+    }
+    return re.sub(
+        r"(?<!\{)\{(scope|Scope|notes|shared|projects|vault)\}(?!\})",
+        lambda m: values[m.group(1)],
+        template,
+    )
+
+
+def scope_deny_rules(vault: Path | str, windows: bool | None = None) -> list[str]:
+    rule = vault_rule(vault, windows)
+    return [f"Read({rule}/**)", f"Edit({rule}/**)"]
+
+
+def scope_hooks(name: str) -> dict:
+    hooks: dict[str, list] = {}
+    for event, matcher, hook in SCOPE_HOOKS:
+        group: dict = {"hooks": [{"type": "command", "command": f"erudition hook {hook} --scope {name}"}]}
+        if matcher:
+            group = {"matcher": matcher, **group}
+        hooks.setdefault(event, []).append(group)
+    return hooks
+
+
+def scope_fragment_path(manifest: Manifest) -> str:
+    personal = manifest.bootstrap.settings_fragment
+    folder = Path(personal).parent.as_posix() if personal else "System/Global-Claude-Setup"
+    return f"{folder}/{SCOPE_FRAGMENT}"
+
+
+def scope_settings(current: dict, vault: Path, scope: Scope, fragment: dict) -> dict:
+    """`current` with the vault's own Read/Edit rules and vault folders
+    dropped, then the scope fragment, the generated hooks, the vault deny
+    and empty attribution merged in."""
+    cleaned = json.loads(json.dumps(current))
+    deny = scope_deny_rules(vault)
+    perms = cleaned.get("permissions")
+    if isinstance(perms, dict):
+        for key in ("deny", "allow", "ask"):
+            if isinstance(perms.get(key), list):
+                perms[key] = [r for r in perms[key] if r in deny or not _vault_rule_entry(r, vault)]
+        if isinstance(perms.get("additionalDirectories"), list):
+            perms["additionalDirectories"] = [
+                d for d in perms["additionalDirectories"] if not (isinstance(d, str) and _under_vault(d, vault))
+            ]
+    generated = {
+        "hooks": scope_hooks(scope.name),
+        "permissions": {"deny": deny},
+        "attribution": {"commit": "", "pr": ""},
+    }
+    return _merge(_merge(cleaned, fragment), generated)
+
+
+def _vault_rule_entry(rule: object, vault: Path) -> bool:
+    match = re.fullmatch(r"(Read|Edit)\((.*)\)", rule) if isinstance(rule, str) else None
+    return match is not None and _under_vault(match.group(2), vault)
+
+
+def _comparable(path: str) -> str:
+    text = path.replace("\\", "/").strip().lstrip("/")
+    text = re.sub(r"^([A-Za-z]):(?=/|$)", lambda m: m.group(1), text)
+    return text.casefold() if os.name == "nt" or sys.platform == "darwin" else text
+
+
+def _under_vault(path: str, vault: Path) -> bool:
+    mine, root = _comparable(path), _comparable(vault.as_posix())
+    return mine == root or mine.startswith(root + "/")
+
+
+def run_scope(r: Run, vault: Path, manifest: Manifest, name: str) -> int:
+    spec = manifest.scopes.get(name)
+    if spec is None:
+        known = ", ".join(sorted(manifest.scopes)) or "(none declared)"
+        r.fail("scope", f"unknown scope {name!r}. Known scopes: {known}", f"add [scopes.{name}] to {DEFAULT_MANIFEST_PATH}")
+        return 1
+    scope = Scope(spec, vault)
+    host = manifest.current_host()[1]
+    config_dir = scope_config_dir(r.home, r.home_overridden, scope, host)
+    if config_dir is None:
+        r.fail("scope", f"scope {name} has no config_dir", f"add config_dir to [scopes.{name}]")
+        return 1
+    r.config_dir = config_dir
+    r.same("scope", f"{name} → {config_dir}")
+
+    step_prerequisites(r, manifest)
+    if not r.dry_run:
+        config_dir.mkdir(parents=True, exist_ok=True)
+    step_scope_claude_md(r, vault, scope, config_dir)
+    step_scope_skills(r, vault, manifest, scope, config_dir)
+    step_scope_settings(r, vault, manifest, scope, config_dir, host or {})
+    step_scope_mcp(r, vault, manifest, scope, config_dir)
+
+    _summary(r, next_step=None)
+    _scope_next_steps(config_dir, name)
+    return 1 if r.failed else 0
+
+
+def step_scope_claude_md(r: Run, vault: Path, scope: Scope, config_dir: Path) -> None:
+    rel = scope.spec.claude_md
+    if not rel:
+        r.same("CLAUDE.md", "the scope sets no claude_md")
+        return
+    try:
+        template = (vault / rel).read_text(encoding="utf-8")
+    except OSError:
+        r.fail("CLAUDE.md", f"{rel} is not in the vault", "add it or fix claude_md in [scopes]")
+        return
+    text = scope_claude_md(vault, scope, template)
+    path = config_dir / "CLAUDE.md"
+    if _read(path) == text:
+        r.same("CLAUDE.md", f"already rendered from {rel}")
+    elif r.dry_run:
+        r.plan("CLAUDE.md", f"render {rel} into {path}")
+    else:
+        r.write(path, text)
+        r.done("CLAUDE.md", f"rendered from {rel}")
+
+
+def step_scope_skills(r: Run, vault: Path, manifest: Manifest, scope: Scope, config_dir: Path) -> None:
+    """Link <config_dir>/skills/<name> for each of the scope's skills; drop
+    links into the vault's skills folder for skills the scope no longer lists."""
+    rel = manifest.bootstrap.skills_dir
+    if not scope.spec.skills and not rel:
+        r.same("skills", "none listed")
+        return
+    if not rel:
+        r.fail("skills", "the manifest has no [bootstrap] skills_dir", "add it")
+        return
+    source = vault / rel
+    skills_home = config_dir / "skills"
+    linked, kept, removed = [], [], []
+    for name in scope.spec.skills:
+        folder = source / name
+        link = skills_home / name
+        if not folder.is_dir():
+            r.fail("skills", f"{name} is not in {rel}", "add it to the vault or drop it from the scope's skills")
+            continue
+        if _points_at(link, folder):
+            kept.append(name)
+            continue
+        if r.dry_run:
+            linked.append(name)
+            continue
+        try:
+            skills_home.mkdir(parents=True, exist_ok=True)
+            if _is_link(link):
+                _remove_link(link)
+            elif link.exists():
+                aside = skills_home / ".bak" / f"{name}-{r.stamp}"
+                aside.parent.mkdir(exist_ok=True)
+                shutil.move(str(link), str(aside))
+                r.backups.append(aside)
+            _make_link(link, folder)
+        except OSError as exc:
+            r.fail("skills", f"can't link {name}: {exc}", f"link {link} → {folder} by hand")
+            continue
+        linked.append(name)
+    if skills_home.is_dir():
+        for link in sorted(skills_home.iterdir()):
+            if link.name in scope.spec.skills or not _is_link(link):
+                continue
+            if _under_vault(os.path.realpath(link), Path(os.path.realpath(source))):
+                if not r.dry_run:
+                    _remove_link(link)
+                removed.append(link.name)
+    if linked or removed:
+        detail = ", ".join(filter(None, [
+            "linked " + ", ".join(linked) if linked else "",
+            "removed " + ", ".join(removed) if removed else "",
+        ]))
+        (r.plan if r.dry_run else r.done)("skills", detail)
+    else:
+        r.same("skills", f"{len(kept)} already linked")
+
+
+def step_scope_settings(r: Run, vault: Path, manifest: Manifest, scope: Scope, config_dir: Path, host: dict) -> None:
+    rel = scope_fragment_path(manifest)
+    fragment: dict = {}
+    if (vault / rel).is_file():
+        try:
+            fragment = filled_fragment(r.home, vault, rel, host)
+        except FragmentError as exc:
+            r.fail("settings", exc.reason, exc.fix)
+            return
+    path = config_dir / "settings.json"
+    current_text = _read(path)
+    try:
+        current = json.loads(current_text) if current_text else {}
+    except ValueError as exc:
+        r.fail("settings", f"{path} isn't valid JSON ({exc})", "fix it by hand, then run again")
+        return
+    merged = scope_settings(current, vault, scope, fragment)
+    if merged == current:
+        r.same("settings", "hooks, vault deny and fragment already in place")
+    elif r.dry_run:
+        r.plan("settings", f"{'back up and ' if path.exists() else ''}update {path}")
+    else:
+        r.write(path, json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
+        r.done("settings", f"scope hooks, vault deny{', ' + rel if fragment else ''}")
+
+
+def scope_mcp_env(vault: Path, scope: Scope) -> dict[str, str]:
+    return {"ERUDITION_SCOPE": scope.name, "ERUDITION_VAULT_PATH": vault.as_posix()}
+
+
+def scope_mcp_entry(config_dir: Path, name: str) -> dict | None:
+    """The user-scope entry `name` from <config_dir>/.claude.json, where Claude
+    Code keeps it when CLAUDE_CONFIG_DIR is set."""
+    try:
+        data = json.loads((config_dir / ".claude.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+    entry = (data.get("mcpServers") or {}).get(name) if isinstance(data, dict) else None
+    return entry if isinstance(entry, dict) else None
+
+
+def scope_mcp_ok(entry: dict | None, vault: Path, scope: Scope) -> bool:
+    if entry is None:
+        return False
+    command = [entry.get("command"), *(entry.get("args") or [])]
+    return command == MCP_COMMAND and (entry.get("env") or {}) == scope_mcp_env(vault, scope)
+
+
+def step_scope_mcp(r: Run, vault: Path, manifest: Manifest, scope: Scope, config_dir: Path) -> None:
+    name = manifest.bootstrap.mcp_name
+    entry = scope_mcp_entry(config_dir, name)
+    if scope_mcp_ok(entry, vault, scope):
+        r.same("mcp", f"{name} runs {' '.join(MCP_COMMAND)} with ERUDITION_SCOPE={scope.name}")
+        return
+    claude = shutil.which("claude")
+    if claude is None:
+        r.fail("mcp", "claude not found", "install Claude Code, then run erudition bootstrap --scope again")
+        return
+    # platform: claude's -e takes several values, so the server name must come before it
+    env_args = [arg for key, value in scope_mcp_env(vault, scope).items() for arg in ("-e", f"{key}={value}")]
+    action = f"replace the old {name} entry" if entry is not None else f"add {name}"
+    if r.dry_run:
+        r.plan("mcp", f"{action} under {config_dir}")
+        return
+    if entry is not None:
+        removed = r.claude(claude, "mcp", "remove", "-s", "user", name)
+        if removed.returncode != 0:
+            r.fail("mcp", f"claude mcp remove failed: {_first_line(removed)}", f"remove {name} by hand")
+            return
+    added = r.claude(claude, "mcp", "add", "-s", "user", name, *env_args, "--", *MCP_COMMAND)
+    if added.returncode != 0:
+        r.fail("mcp", f"claude mcp add failed: {_first_line(added)}", "add it by hand")
+        return
+    r.done("mcp", f"{'replaced' if entry is not None else 'added'} {name} with ERUDITION_SCOPE={scope.name}")
+
+
+def _scope_next_steps(config_dir: Path, name: str) -> None:
+    print()
+    print("Next steps (bootstrap does not do these):")
+    if os.name == "nt":
+        print(f'  1. Log in: $env:CLAUDE_CONFIG_DIR="{config_dir}"; claude   then /login')
+    else:
+        print(f'  1. Log in: CLAUDE_CONFIG_DIR="{config_dir}" claude   then /login')
+    print("  2. T3 Code: add a provider with driver Claude, a display name "
+          f"(e.g. Claude {name}) and CLAUDE_CONFIG_DIR path {config_dir}")
+    print(f"  3. Check it: erudition doctor --scope {name}")
+
+
 def _find_vault(args, run: Run) -> Path | None:
     """--vault, else the current folder when it passes the same test as the
     vault check (a manifest, or an Obsidian vault), else ask."""
@@ -594,6 +936,7 @@ def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
     parser.add_argument("--dry-run", action="store_true", help="print the plan, change nothing")
     parser.add_argument("--yes", action="store_true", help="never prompt")
     parser.add_argument("--home", help="use this folder instead of the home folder")
+    parser.add_argument("--scope", help="set up this scope's Claude config folder instead of the personal one")
     args = parser.parse_args(argv)
 
     home = Path(args.home).resolve() if args.home else Path.home()
@@ -614,6 +957,12 @@ def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
         r.fail("vault", str(exc), f"fix {DEFAULT_MANIFEST_PATH}")
         return 1
     r.same("vault", str(vault))
+    if args.scope:
+        return run_scope(r, vault, manifest, args.scope)
+    in_scope = shell_scope(manifest, home, r.home_overridden)
+    if in_scope:
+        print(scope_refusal(in_scope))
+        return 1
 
     step_prerequisites(r, manifest)
     manifest = step_host(r, vault, manifest)
@@ -627,7 +976,7 @@ def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
     return 1 if r.failed else 0
 
 
-def _summary(run: Run) -> None:
+def _summary(run: Run, next_step: str | None = "Next: run `erudition doctor`.") -> None:
     print()
     if run.dry_run:
         print("Dry run: nothing was changed.")
@@ -637,4 +986,5 @@ def _summary(run: Run) -> None:
         print("Nothing to change: this machine is already set up.")
     for path in run.backups:
         print(f"Backup: {path}")
-    print("Next: run `erudition doctor`.")
+    if next_step:
+        print(next_step)
