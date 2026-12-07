@@ -14,6 +14,7 @@ so a writer can hand the same newline back to `write_atomic`.
 from __future__ import annotations
 
 import os
+import re
 import threading
 import time
 from pathlib import Path
@@ -23,6 +24,8 @@ from erudition.workdir import ensure as ensure_workdir
 
 # platform: Windows can't replace a file a reader has open without FILE_SHARE_DELETE, as Python's open() does.
 _REPLACE_RETRY_SECONDS = 5.0
+PENDING = "Log (pending)"
+_HEADING_RE = re.compile(r"^#{1,2}\s")
 
 
 def read(target: Path) -> tuple[str, str]:
@@ -92,3 +95,104 @@ def read_text(target: Path) -> str:
             if time.monotonic() > deadline or not target.exists():
                 raise
             time.sleep(0.005)
+
+
+def insert_log_line(text: str, line: str) -> str:
+    """`text` with `line` at the end of its `## Log` section; the section is
+    added after `## Goals` (else at the end) when missing, and a lone `-`
+    placeholder in it is replaced."""
+    lines = text.split("\n")
+    start = find_heading(lines, "Log")
+    if start is None:
+        lines, start = _add_log_section(lines)
+
+    end = start + 1
+    while end < len(lines) and not _HEADING_RE.match(lines[end]):
+        end += 1
+
+    body = [i for i in range(start + 1, end) if lines[i].strip()]
+    if len(body) == 1 and lines[body[0]].strip() == "-":
+        lines[body[0]] = line
+    else:
+        at = (body[-1] + 1) if body else start + 1
+        lines.insert(at, line)
+    return "\n".join(lines)
+
+
+def find_heading(lines: list[str], name: str) -> int | None:
+    for i, text in enumerate(lines):
+        if text.strip() == f"## {name}":
+            return i
+    return None
+
+
+def _add_log_section(lines: list[str]) -> tuple[list[str], int]:
+    """(lines with an empty `## Log` added, its index): before the heading
+    that follows `## Goals` with a blank line between, else at the end."""
+    goals = find_heading(lines, "Goals")
+    if goals is None:
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines += ["", "## Log", ""]
+        return lines, len(lines) - 2
+    at = goals + 1
+    while at < len(lines) and not _HEADING_RE.match(lines[at]):
+        at += 1
+    if at == len(lines):
+        while lines and not lines[-1].strip():
+            lines.pop()
+        lines += ["", "## Log", ""]
+        return lines, len(lines) - 2
+    lines[at:at] = ["## Log", ""]
+    return lines, at
+
+
+def section(lines: list[str], name: str) -> tuple[int, int] | None:
+    """(heading index, index of the next heading or len) for `## name`."""
+    start = find_heading(lines, name)
+    if start is None:
+        return None
+    end = start + 1
+    while end < len(lines) and not _HEADING_RE.match(lines[end]):
+        end += 1
+    return start, end
+
+
+def insert_pending(lines: list[str], line: str) -> list[str]:
+    pending = section(lines, PENDING)
+    if pending:
+        body = [i for i in range(pending[0] + 1, pending[1]) if lines[i].strip()]
+        at = (body[-1] + 1) if body else pending[0] + 1
+        lines.insert(at, line)
+        return lines
+    log = section(lines, "Log")
+    if log is None:
+        lines = insert_log_line("\n".join(lines), "-").split("\n")
+        log = section(lines, "Log")
+    if log is None:
+        raise RuntimeError("insert_log_line did not create a ## Log section")
+    start, end = log
+    last = max([i for i in range(start, end) if lines[i].strip()] or [start])
+    block = ["", f"## {PENDING}", line]
+    if last + 1 < len(lines) and _HEADING_RE.match(lines[last + 1]):
+        block.append("")
+    lines[last + 1:last + 1] = block
+    return lines
+
+
+def drop_empty_pending(lines: list[str]) -> list[str]:
+    """`lines` without an empty `## Log (pending)` section; the blank lines
+    left at the join collapse into one (none at the end)."""
+    bounds = section(lines, PENDING)
+    if bounds is None:
+        return lines
+    start, end = bounds
+    if any(lines[i].strip() for i in range(start + 1, end)):
+        return lines
+    del lines[start:end]
+    while start > 0 and not lines[start - 1].strip() and (start == len(lines) or not lines[start].strip()):
+        del lines[start - 1]
+        start -= 1
+    if start < len(lines) and start > 0 and lines[start - 1].strip() and _HEADING_RE.match(lines[start]):
+        lines.insert(start, "")
+    return lines

@@ -8,7 +8,8 @@ import pytest
 
 from erudition import pending, state
 from erudition.interface import load_interface
-from erudition.logline import Draft, _find_heading
+from erudition.dailynote import find_heading
+from erudition.logline import Draft
 from erudition.manifest import Manifest
 
 INTERFACE = """[folders]
@@ -171,7 +172,7 @@ def test_crlf_preserved(vault, interface):
 
 
 def test_find_heading_is_exact():
-    assert _find_heading(["## Log (pending)", "## Log"], "Log") == 1
+    assert find_heading(["## Log (pending)", "## Log"], "Log") == 1
 
 
 # --- surfaces -----------------------------------------------------------------

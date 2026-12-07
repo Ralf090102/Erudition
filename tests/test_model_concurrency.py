@@ -6,7 +6,7 @@ Shape (01's spike, `specs/v4/spike.md`): threads in one process, with every
 writer forced to pause between its read and its write, so two writers that
 don't share the lock always interleave. Every writer passes a pause point
 right after its read: the server writers in `_stamp_completed_tasks`, the Log
-writer in `insert_log_line`, the pending writers in `pending._write`. The
+writers in `dailynote.insert_log_line`, the pending writers in `pending._write`. The
 order writers pass it is the order they write in when they hold the lock, and
 the model replays the batch in that order.
 
@@ -29,7 +29,7 @@ from hypothesis import settings
 from hypothesis import strategies as st
 from hypothesis.stateful import RuleBasedStateMachine, invariant, rule, run_state_machine_as_test
 
-from erudition import logline, memory_sync, pending
+from erudition import dailynote, logline, memory_sync, pending
 from erudition.git_utils import sync_at_stop
 from erudition.interface import load_interface
 from erudition.logline import Draft
@@ -182,7 +182,7 @@ class Writers(RuleBasedStateMachine):
                     order.append(name)
             time.sleep(PAUSE_SECONDS)
 
-        real = (self.server._stamp_completed_tasks, logline.insert_log_line, pending._write)
+        real = (self.server._stamp_completed_tasks, dailynote.insert_log_line, pending._write)
 
         def stamp(old, new):
             passing()
@@ -196,7 +196,7 @@ class Writers(RuleBasedStateMachine):
             passing()
             return real[2](*args)
 
-        self.server._stamp_completed_tasks, logline.insert_log_line, pending._write = stamp, insert, write
+        self.server._stamp_completed_tasks, dailynote.insert_log_line, pending._write = stamp, insert, write
         start = threading.Barrier(len(jobs) + 2)  # the writers, the reader, this thread
         done = threading.Event()
         torn: list[str] = []
@@ -235,7 +235,7 @@ class Writers(RuleBasedStateMachine):
         finally:
             done.set()
             reader.join(30)
-            self.server._stamp_completed_tasks, logline.insert_log_line, pending._write = real
+            self.server._stamp_completed_tasks, dailynote.insert_log_line, pending._write = real
 
         assert not errors, errors
         assert not torn, f"a reader saw an incomplete Daily note during {kinds}: {torn[0]!r}"

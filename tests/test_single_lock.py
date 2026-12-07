@@ -1,7 +1,7 @@
 """v4/02: every Erudition writer to a vault note takes the one per-vault lock.
 
 Each interleaving test pauses `append_log_line` between its read and its write
-of the Daily note (the monkeypatched `insert_log_line`), runs an MCP writer on
+of the Daily note (the monkeypatched `dailynote.insert_log_line`), runs an MCP writer on
 the same note during the pause, and checks no acknowledged write was lost.
 """
 
@@ -16,7 +16,7 @@ import time
 
 import pytest
 
-from erudition import logline
+from erudition import dailynote, logline
 
 INTERFACE = """\
 [folders]
@@ -54,7 +54,7 @@ def _daily(vault_path) -> str:
 def _during_paused_log(server, monkeypatch, writer):
     """Start append_log_line("paused line"), run `writer` while it sits
     between its read and its write, return (log result, writer result)."""
-    real_insert = logline.insert_log_line
+    real_insert = dailynote.insert_log_line
     reading_done = threading.Event()
 
     def slow_insert(text, line):
@@ -62,7 +62,7 @@ def _during_paused_log(server, monkeypatch, writer):
         time.sleep(0.4)
         return real_insert(text, line)
 
-    monkeypatch.setattr(logline, "insert_log_line", slow_insert)
+    monkeypatch.setattr(dailynote, "insert_log_line", slow_insert)
     results = {}
     log = threading.Thread(target=lambda: results.setdefault("log", server.append_log_line("Alpha", "paused line", date=DAY)))
     log.start()
@@ -95,7 +95,7 @@ def test_write_note_result_is_a_serial_order(daily_server, vault_path, monkeypat
     log, wrote = _during_paused_log(daily_server, monkeypatch, lambda: daily_server.write_note(DAILY, new, overwrite=True))
 
     assert log.startswith("Logged") and wrote.startswith("Written")
-    after_log = logline.insert_log_line(new, logline.format_line("Alpha", "paused line"))
+    after_log = dailynote.insert_log_line(new, logline.format_line("Alpha", "paused line"))
     assert _daily(vault_path) in (new, after_log)
 
 

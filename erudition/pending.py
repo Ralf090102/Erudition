@@ -22,11 +22,10 @@ from erudition import dailynote, logline, state
 from erudition.interface import Interface
 from erudition.logline import Draft, LogResult
 
-PENDING = "Log (pending)"
+PENDING = dailynote.PENDING
 _LINE_RE = re.compile(
     r"^- \[\[(?P<project>[^\]]+)\]\] (?P<body>.*?) \((?P<source>[^()\s]+)\)(?: \^(?P<id>[A-Za-z0-9-]+))?\s*$"
 )
-_HEADING_RE = re.compile(r"^#{1,2}\s")
 
 
 @dataclass(frozen=True)
@@ -59,17 +58,6 @@ class ResolveReport:
         return "\n".join(parts) or "Nothing to do."
 
 
-def _section(lines: list[str], name: str) -> tuple[int, int] | None:
-    """(heading index, index of the next heading or len) for `## name`."""
-    start = logline._find_heading(lines, name)
-    if start is None:
-        return None
-    end = start + 1
-    while end < len(lines) and not _HEADING_RE.match(lines[end]):
-        end += 1
-    return start, end
-
-
 def _has_id(lines: list[str], bounds: tuple[int, int] | None, id: str) -> int | None:
     if bounds is None:
         return None
@@ -78,46 +66,6 @@ def _has_id(lines: list[str], bounds: tuple[int, int] | None, id: str) -> int | 
         if pattern.search(lines[i]):
             return i
     return None
-
-
-def _insert_pending(lines: list[str], line: str) -> list[str]:
-    pending = _section(lines, PENDING)
-    if pending:
-        body = [i for i in range(pending[0] + 1, pending[1]) if lines[i].strip()]
-        at = (body[-1] + 1) if body else pending[0] + 1
-        lines.insert(at, line)
-        return lines
-    log = _section(lines, "Log")
-    if log is None:
-        lines = logline.insert_log_line("\n".join(lines), "-").split("\n")
-        log = _section(lines, "Log")
-    if log is None:
-        raise RuntimeError("insert_log_line did not create a ## Log section")
-    start, end = log
-    last = max([i for i in range(start, end) if lines[i].strip()] or [start])
-    block = ["", f"## {PENDING}", line]
-    if last + 1 < len(lines) and _HEADING_RE.match(lines[last + 1]):
-        block.append("")
-    lines[last + 1:last + 1] = block
-    return lines
-
-
-def _drop_empty_pending(lines: list[str]) -> list[str]:
-    """`lines` without an empty `## Log (pending)` section; the blank lines
-    left at the join collapse into one (none at the end)."""
-    bounds = _section(lines, PENDING)
-    if bounds is None:
-        return lines
-    start, end = bounds
-    if any(lines[i].strip() for i in range(start + 1, end)):
-        return lines
-    del lines[start:end]
-    while start > 0 and not lines[start - 1].strip() and (start == len(lines) or not lines[start].strip()):
-        del lines[start - 1]
-        start -= 1
-    if start < len(lines) and start > 0 and lines[start - 1].strip() and _HEADING_RE.match(lines[start]):
-        lines.insert(start, "")
-    return lines
 
 
 def _read(target: Path) -> tuple[str, str]:
@@ -151,7 +99,7 @@ def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:
             text, newline = logline._from_template(Path(vault), interface, day, target.stem), "\n"
         lines = text.split("\n")
         if draft.id:
-            pending_at = _has_id(lines, _section(lines, PENDING), draft.id)
+            pending_at = _has_id(lines, dailynote.section(lines, PENDING), draft.id)
             if pending_at is not None:
                 if lines[pending_at] == line:
                     return LogResult("duplicate", f"Unchanged: ^{draft.id} is already pending in {rel}.", rel)
@@ -161,7 +109,7 @@ def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:
                 return LogResult("updated", f"Updated pending line in {rel}: {line}", rel, updated)
             if re.search(rf"\^{re.escape(draft.id)}(?=\s|$)", text, re.MULTILINE):
                 return LogResult("duplicate", f"Already logged: ^{draft.id} is in {rel}. Nothing written.", rel)
-        updated = "\n".join(_insert_pending(lines, line))
+        updated = "\n".join(dailynote.insert_pending(lines, line))
         _write(vault, target, updated, newline)
     return LogResult("written", f"Pending in {rel}: {line}", rel, updated)
 
@@ -191,7 +139,7 @@ def list_pending(
             errors.append(f"⚠️ {rel}: {exc}")
             continue
         lines = text.split("\n")
-        bounds = _section(lines, PENDING)
+        bounds = dailynote.section(lines, PENDING)
         if bounds is None:
             continue
         for i in range(bounds[0] + 1, bounds[1]):
@@ -269,23 +217,23 @@ def resolve_pending(
             lines = text.split("\n")
             approved_before, discarded_before = len(report.approved), len(report.discarded)
             for id in [i for i in want_approve if i in by_id and by_id[i].path == rel]:
-                at = _has_id(lines, _section(lines, PENDING), id)
+                at = _has_id(lines, dailynote.section(lines, PENDING), id)
                 if at is None:
                     report.unknown.append(id)
                     continue
                 line = lines.pop(at).strip()
                 if id in edits:
                     line = _edited(line, edits[id]) or line
-                lines = logline.insert_log_line("\n".join(lines), line).split("\n")
+                lines = dailynote.insert_log_line("\n".join(lines), line).split("\n")
                 report.approved.append(id)
             for id in [i for i in want_discard if i in by_id and by_id[i].path == rel]:
-                at = _has_id(lines, _section(lines, PENDING), id)
+                at = _has_id(lines, dailynote.section(lines, PENDING), id)
                 if at is None:
                     report.unknown.append(id)
                     continue
                 lines.pop(at)
                 report.discarded.append(id)
-            lines = _drop_empty_pending(lines)
+            lines = dailynote.drop_empty_pending(lines)
             updated = "\n".join(lines)
             file_approved = report.approved[approved_before:]
             file_discarded = report.discarded[discarded_before:]
