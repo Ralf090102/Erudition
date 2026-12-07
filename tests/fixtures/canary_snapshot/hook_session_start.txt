@@ -1,0 +1,3 @@
+exit 0
+{"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": "# Current (rendered <D0> <HM>, snap)\n\n## Open threads\n- one open thread CANARY-threads-7f3a\n\n## Projects\n- [[Erudition]] building \u00b7 0 open\n- [[Personal]] building \u00b7 0 open\n- [[Tuncarp]] building \u00b7 next: onboard ALLOWED-objective-7f3a \u00b7 1 open\n- [[Amblee]] building \u00b7 0 open\n\n## Areas\n- none\nParked: Fitness\n\n## Recent (7 days)\n- 12-07 [[Tuncarp]] wrote the brief (auto:session)\n- 12-07 [[Nobody]] thing (manual)\n- 12-07 [[Amblee]] shipped \u2192 live (manual)\n- 12-07 [[Personal]] CANARY-log-7f3a (manual)\n- 12-07 [[Amblee]] ALLOWED-log-7f3a (manual)\n"}}
+
