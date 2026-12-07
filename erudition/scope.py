@@ -10,6 +10,7 @@ scope's Claude config folder is) is answered by `Scope`.
 
 from __future__ import annotations
 
+import os
 import posixpath
 import re
 from dataclasses import dataclass
@@ -78,7 +79,10 @@ class Scope:
     def projects(self, projects_root: str = DEFAULT_PROJECTS_ROOT) -> list[str]:
         """Project note names the scope may log to: every writable
         `<dir>/<dir>.md` with `type: project`, one or two folders below the
-        projects root. Read from disk on every call."""
+        projects root, whose name no note outside the scope's `notes` folders
+        shares (a Log line names its project by `[[name]]` only, so a shared
+        name would let the scope see and resolve the other note's lines).
+        Read from disk on every call."""
         root = self.vault_path / projects_root
         if not root.is_dir():
             return []
@@ -90,7 +94,25 @@ class Scope:
                 rel = note.relative_to(self.vault_path).as_posix()
                 if note.is_file() and self.writable(rel) and _is_project(note):
                     found.append(folder.name)
-        return found
+        if not found:
+            return found
+        taken = self._names_outside()
+        return [name for name in found if name.casefold() not in taken]
+
+    def _names_outside(self) -> set[str]:
+        """Casefolded stems of the vault's `.md` files the scope can't write."""
+        vault = Path(self.vault_path)
+        names: set[str] = set()
+        for dirpath, dirnames, filenames in os.walk(vault):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            rel_dir = Path(dirpath).relative_to(vault).as_posix()
+            for filename in filenames:
+                if not filename.endswith(".md"):
+                    continue
+                rel = filename if rel_dir == "." else f"{rel_dir}/{filename}"
+                if not _under_any(rel, self.spec.notes):
+                    names.add(filename[:-3].casefold())
+        return names
 
     def config_dir(self, host_section: dict | None) -> Path | None:
         """This scope's Claude config folder: the host's

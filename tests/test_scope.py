@@ -130,6 +130,17 @@ def test_a_shared_entry_inside_another_scopes_notes_raises(tmp_path):
     assert "beta" in str(excinfo.value)
 
 
+def test_a_shared_entry_holding_another_scopes_notes_raises(tmp_path):
+    write_manifest(
+        tmp_path,
+        '[scopes]\nshared = ["00-Inbox"]\n'
+        '[scopes.acme]\nnotes = ["01-Projects/Acme", "00-Inbox/Acme"]\n'
+        '[scopes.beta]\nnotes = ["01-Projects/Beta", "00-Inbox/Beta"]\n',
+    )
+    with pytest.raises(ManifestError, match="00-Inbox/Beta|00-Inbox/Acme"):
+        load_manifest(tmp_path)
+
+
 def test_a_bad_scope_name_raises(tmp_path):
     write_manifest(tmp_path, '[scopes.Acme]\nnotes = ["01-Projects/Acme"]\n')
     with pytest.raises(ManifestError, match="Acme"):
@@ -233,6 +244,14 @@ def test_projects_finds_depth_one_and_two_project_notes_only(tmp_path, tuncarp):
     note(tmp_path, "01-Projects/Erudition/Erudition.md")
 
     assert sorted(tuncarp.projects()) == ["Amblee", "Amblee-Rewrite", "Tuncarp"]
+
+
+def test_projects_drops_a_name_a_note_outside_the_scope_shares(tmp_path, tuncarp):
+    note(tmp_path, "01-Projects/Tuncarp/Tuncarp.md")
+    note(tmp_path, "01-Projects/Tuncarp/Website/Website.md")
+    note(tmp_path, "01-Projects/Website/Website.md")
+
+    assert tuncarp.projects() == ["Tuncarp"]
 
 
 def test_projects_is_read_fresh_each_call(tmp_path, tuncarp):

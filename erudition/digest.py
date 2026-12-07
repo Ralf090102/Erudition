@@ -141,7 +141,7 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None
     if project is None:
         report.skip("not allowlisted")
         return
-    if not scope_session_filter(project, ctx.scope):
+    if not scope_session_filter(project, ctx.scope, ctx.interface.folders.projects):
         report.skip("outside the scope")
         return
     key = session.short_id
@@ -198,12 +198,13 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None
         report.errors.append(f"{key}: {result.message}")
 
 
-def scope_session_filter(project: str, scope: Scope | None) -> bool:
+def scope_session_filter(project: str, scope: Scope | None, projects_root: str) -> bool:
     """Whether a session mapped to `project` may be digested in this run:
-    always in personal mode, only for the scope's projects in a scoped run."""
+    always in personal mode, only for the scope's projects (under the note
+    interface's `projects_root`) in a scoped run."""
     if scope is None:
         return True
-    return project in scope.projects()
+    return project in scope.projects(projects_root)
 
 
 def digest_git(ctx: Context, since: dt.datetime, report: Report) -> None:

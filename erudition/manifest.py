@@ -295,9 +295,9 @@ def _check_scope_overlaps(scopes: dict[str, ScopeSpec]) -> None:
                 continue
             for entry in a.shared:
                 for folder in b.notes:
-                    if path_under(entry, folder):
+                    if path_under(entry, folder) or path_under(folder, entry):
                         raise ManifestError(
-                            f"scopes.{a.name}: shared entry {entry!r} is inside "
+                            f"scopes.{a.name}: shared entry {entry!r} overlaps "
                             f"scope {b.name}'s notes folder {folder!r}"
                         )
 

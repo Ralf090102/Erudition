@@ -247,7 +247,7 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> int:
     else:
         r.ok("notes", ", ".join(spec.notes))
 
-    check_scope_claude_md(r, vault, scope, config_dir, fix)
+    check_scope_claude_md(r, vault, manifest, scope, config_dir, fix)
     check_scope_skills(r, vault, manifest, scope, config_dir, fix)
     settings = _scope_settings(r, config_dir, fix)
     if settings is not None:
@@ -265,7 +265,7 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> int:
     return 1 if r.failed else 0
 
 
-def check_scope_claude_md(r: Report, vault: Path, scope: Scope, config_dir: Path, fix: str) -> None:
+def check_scope_claude_md(r: Report, vault: Path, manifest: Manifest, scope: Scope, config_dir: Path, fix: str) -> None:
     rel = scope.spec.claude_md
     if not rel:
         r.ok("CLAUDE.md", "the scope sets no claude_md")
@@ -275,7 +275,7 @@ def check_scope_claude_md(r: Report, vault: Path, scope: Scope, config_dir: Path
         r.fail("CLAUDE.md", f"{rel} is not in the vault", "add it or fix claude_md in [scopes]")
         return
     current = bootstrap._read(config_dir / "CLAUDE.md")
-    if current == bootstrap.scope_claude_md(vault, scope, template):
+    if current == bootstrap.scope_claude_md(vault, scope, template, bootstrap.scope_projects_root(vault, manifest)):
         r.ok("CLAUDE.md", f"matches {rel}")
     elif current is None:
         r.fail("CLAUDE.md", f"{config_dir / 'CLAUDE.md'} is missing", fix)
@@ -316,7 +316,10 @@ def _scope_settings(r: Report, config_dir: Path, fix: str) -> dict | None:
 
 
 def check_scope_hooks(r: Report, settings: dict, name: str, fix: str) -> None:
-    if bootstrap.settings_include({"hooks": settings.get("hooks", {})}, {"hooks": bootstrap.scope_hooks(name)}):
+    unscoped = bootstrap.unscoped_hook_commands(settings.get("hooks", {}), name)
+    if unscoped:
+        r.fail("hooks", "runs without --scope (personal mode): " + ", ".join(unscoped), fix)
+    elif bootstrap.settings_include({"hooks": settings.get("hooks", {})}, {"hooks": bootstrap.scope_hooks(name)}):
         r.ok("hooks", f"carry --scope {name}")
     else:
         r.fail("hooks", f"settings.json lacks the --scope {name} hooks", fix)

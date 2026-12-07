@@ -31,7 +31,7 @@ from erudition.git_utils import commit_write
 from erudition.interface import Interface, InterfaceError, load_interface
 from erudition.lint import _PROVENANCE_RE as PROVENANCE_RE
 from erudition.manifest import ManifestError, load_manifest
-from erudition.scope import DEFAULT_PROJECTS_ROOT, Scope, ScopeError, resolve_scope
+from erudition.scope import DEFAULT_PROJECTS_ROOT, Scope, ScopeError, normalise, resolve_scope
 from erudition.search_index import SearchIndexUnavailable
 
 try:
@@ -350,9 +350,9 @@ def read_note(path: str) -> str:
     Args:
         path: Vault-relative path, e.g. "03-Resources/Claude/Claude-Code-Overview.md"
     """
-    scope = _scope()
-    if scope is not None and not scope.readable(path):
-        return _outside(path, scope)
+    path, refusal = _scoped_path(path, write=False)
+    if refusal:
+        return refusal
     target = _resolve(path)
     if not target.exists():
         return f"Note not found: {path}"
@@ -571,18 +571,27 @@ def write_note(path: str, content: str, overwrite: bool = False, dry_run: bool =
         dry_run: If True, write nothing and return a preview instead: the new
             content for a brand-new note, or a diff against the existing one.
     """
-    refusal = _write_refusal(path)
+    path, refusal = _scoped_path(path, write=True)
     if refusal:
         return refusal
     action = "overwrite" if _resolve(path).exists() else "write"
     return _write_vault_file(path, content, overwrite, action, dry_run=dry_run)
 
 
-def _write_refusal(path: str) -> str | None:
+def _scoped_path(path: str, write: bool) -> tuple[str, str | None]:
+    """`path` in the form the active scope checked it, plus the refusal when
+    the scope may not read (or write) it. The tool then touches the checked
+    path, never the raw one: on POSIX a backslash is a file-name character,
+    so a backslash path can check as inside a notes folder yet open a
+    personal note once `..` is applied."""
     scope = _scope()
-    if scope is not None and not scope.writable(path):
-        return _outside(path, scope)
-    return None
+    if scope is None:
+        return path, None
+    allowed = scope.writable(path) if write else scope.readable(path)
+    clean = normalise(path) if allowed else None
+    if clean is None:
+        return path, _outside(path, scope)
+    return clean, None
 
 
 _LIST_ITEM_RE = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])[ \t]")
@@ -602,7 +611,7 @@ def append_to_note(path: str, content: str, dry_run: bool = False) -> str:
         content: Markdown content to append
         dry_run: If True, write nothing and return a preview (diff) instead.
     """
-    refusal = _write_refusal(path)
+    path, refusal = _scoped_path(path, write=True)
     if refusal:
         return refusal
     if not path.endswith(".md"):
@@ -644,7 +653,7 @@ def str_replace_in_note(
         new_string: The text to replace it with.
         dry_run: If True, write nothing and return a preview (diff) instead.
     """
-    refusal = _write_refusal(path)
+    path, refusal = _scoped_path(path, write=True)
     if refusal:
         return refusal
 

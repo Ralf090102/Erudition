@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import argparse
 import datetime as dt
+import os
 import re
 import shutil
 from pathlib import Path
@@ -65,6 +66,13 @@ def _md_count(folder: Path) -> int:
     return sum(1 for p in folder.rglob("*.md") if p.is_file())
 
 
+def _replace_bytes(path: Path, data: bytes) -> None:
+    """Write `data` to a temp file next to `path`, then rename it into place."""
+    tmp = path.with_name(path.name + ".tmp")
+    tmp.write_bytes(data)
+    os.replace(tmp, path)
+
+
 def _toml_string(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
@@ -113,14 +121,14 @@ def add(vault: Path, display: str, config_dir: str | None) -> str:
     if text and not text.endswith("\n"):
         text += "\n"
     manifest_path.parent.mkdir(parents=True, exist_ok=True)
-    manifest_path.write_bytes((text + block).encode("utf-8"))
+    _replace_bytes(manifest_path, (text + block).encode("utf-8"))
     try:
         load_manifest(vault)
     except ManifestError as exc:
         if original is None:
             manifest_path.unlink()
         else:
-            manifest_path.write_bytes(original)
+            _replace_bytes(manifest_path, original)
         raise ScopeCliError(f"Not added, manifest restored: {exc}") from exc
 
     note = vault / root / display / f"{display}.md"

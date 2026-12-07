@@ -636,6 +636,18 @@ def scope_claude_md(vault: Path, scope: Scope, template: str, projects_root: str
     )
 
 
+def scope_projects_root(vault: Path, manifest: Manifest) -> str:
+    """The note interface's projects folder, else 01-Projects: where the
+    scope's projects are looked up, as the MCP server does."""
+    from erudition.interface import InterfaceError, load_interface
+
+    try:
+        interface = load_interface(vault, manifest)
+    except InterfaceError:
+        interface = None
+    return interface.folders.projects.strip("/") if interface else "01-Projects"
+
+
 def scope_deny_rules(vault: Path | str, windows: bool | None = None) -> list[str]:
     rule = vault_rule(vault, windows)
     return [f"Read({rule}/**)", f"Edit({rule}/**)"]
@@ -660,7 +672,8 @@ def scope_fragment_path(manifest: Manifest) -> str:
 def scope_settings(current: dict, vault: Path, scope: Scope, fragment: dict) -> dict:
     """`current` with the vault's own Read/Edit rules and vault folders
     dropped, then the scope fragment, the generated hooks, the vault deny
-    and empty attribution merged in."""
+    and empty attribution merged in. Any `erudition hook` command without
+    this scope's `--scope` is dropped: it would run in personal mode."""
     cleaned = json.loads(json.dumps(current))
     deny = scope_deny_rules(vault)
     perms = cleaned.get("permissions")
@@ -677,7 +690,50 @@ def scope_settings(current: dict, vault: Path, scope: Scope, fragment: dict) -> 
         "permissions": {"deny": deny},
         "attribution": {"commit": "", "pr": ""},
     }
-    return _merge(_merge(cleaned, fragment), generated)
+    merged = _merge(_merge(cleaned, fragment), generated)
+    if isinstance(merged.get("hooks"), dict):
+        merged["hooks"] = _without_unscoped_hooks(merged["hooks"], scope.name)
+    return merged
+
+
+def unscoped_hook_commands(hooks: dict, name: str) -> list[str]:
+    """The `erudition hook` commands in `hooks` that don't run as scope `name`."""
+    found = []
+    for groups in hooks.values() if isinstance(hooks, dict) else []:
+        for group in groups if isinstance(groups, list) else []:
+            inner = group.get("hooks") if isinstance(group, dict) else None
+            for hook in inner if isinstance(inner, list) else []:
+                if _unscoped_erudition_hook(hook, name):
+                    found.append(hook["command"])
+    return found
+
+
+def _unscoped_erudition_hook(hook: object, name: str) -> bool:
+    command = hook.get("command") if isinstance(hook, dict) else None
+    return (
+        isinstance(command, str)
+        and re.match(r"\s*erudition\s+hook\b", command) is not None
+        and re.search(rf"--scope[ =]{re.escape(name)}(?:\s|$)", command) is None
+    )
+
+
+def _without_unscoped_hooks(hooks: dict, name: str) -> dict:
+    out: dict = {}
+    for event, groups in hooks.items():
+        if not isinstance(groups, list):
+            out[event] = groups
+            continue
+        kept = []
+        for group in groups:
+            if isinstance(group, dict) and isinstance(group.get("hooks"), list):
+                inner = [h for h in group["hooks"] if not _unscoped_erudition_hook(h, name)]
+                if not inner:
+                    continue
+                group = dict(group, hooks=inner)
+            kept.append(group)
+        if kept:
+            out[event] = kept
+    return out
 
 
 def _vault_rule_entry(rule: object, vault: Path) -> bool:
@@ -714,7 +770,7 @@ def run_scope(r: Run, vault: Path, manifest: Manifest, name: str) -> int:
     step_prerequisites(r, manifest)
     if not r.dry_run:
         config_dir.mkdir(parents=True, exist_ok=True)
-    step_scope_claude_md(r, vault, scope, config_dir)
+    step_scope_claude_md(r, vault, manifest, scope, config_dir)
     step_scope_skills(r, vault, manifest, scope, config_dir)
     step_scope_settings(r, vault, manifest, scope, config_dir, host or {})
     step_scope_mcp(r, vault, manifest, scope, config_dir)
@@ -724,7 +780,7 @@ def run_scope(r: Run, vault: Path, manifest: Manifest, name: str) -> int:
     return 1 if r.failed else 0
 
 
-def step_scope_claude_md(r: Run, vault: Path, scope: Scope, config_dir: Path) -> None:
+def step_scope_claude_md(r: Run, vault: Path, manifest: Manifest, scope: Scope, config_dir: Path) -> None:
     rel = scope.spec.claude_md
     if not rel:
         r.same("CLAUDE.md", "the scope sets no claude_md")
@@ -734,7 +790,7 @@ def step_scope_claude_md(r: Run, vault: Path, scope: Scope, config_dir: Path) ->
     except OSError:
         r.fail("CLAUDE.md", f"{rel} is not in the vault", "add it or fix claude_md in [scopes]")
         return
-    text = scope_claude_md(vault, scope, template)
+    text = scope_claude_md(vault, scope, template, scope_projects_root(vault, manifest))
     path = config_dir / "CLAUDE.md"
     if _read(path) == text:
         r.same("CLAUDE.md", f"already rendered from {rel}")
@@ -793,9 +849,10 @@ def step_scope_skills(r: Run, vault: Path, manifest: Manifest, scope: Scope, con
                     _remove_link(link)
                 removed.append(link.name)
     if linked or removed:
+        verbs = ("link", "remove") if r.dry_run else ("linked", "removed")
         detail = ", ".join(filter(None, [
-            "linked " + ", ".join(linked) if linked else "",
-            "removed " + ", ".join(removed) if removed else "",
+            f"{verbs[0]} " + ", ".join(linked) if linked else "",
+            f"{verbs[1]} " + ", ".join(removed) if removed else "",
         ]))
         (r.plan if r.dry_run else r.done)("skills", detail)
     else:
