@@ -248,3 +248,38 @@ def test_approving_the_last_line_removes_the_pending_section_cleanly(vault, inte
     text = daily(vault)
     assert "## Log (pending)" not in text
     assert "## Log\n- [[Alpha]] Fixed login → tests pass (auto:session@win) ^aaaaaaaaaaaa\n\n## AI News\n" in text
+
+
+# --- a union merge of two machines' Dailies can leave one id on two pending lines ---
+
+MERGED = (
+    "## Log\n- [[Alpha]] manual (manual)\n\n## Log (pending)\n"
+    "- [[Alpha]] first draft (auto:session@win) ^aaaaaaaaaaaa\n"
+    "- [[Alpha]] other (auto:session@win) ^bbbbbbbbbbbb\n"
+    "- [[Alpha]] updated draft (auto:session@win) ^aaaaaaaaaaaa\n"
+)
+
+
+def test_list_shows_a_merged_id_once(vault, interface):
+    _write(vault, DAILY, MERGED)
+    items, _ = pending.list_pending(vault, interface, today=TODAY)
+    assert [i.id for i in items] == ["aaaaaaaaaaaa", "bbbbbbbbbbbb"]
+
+
+def test_add_collapses_merge_copies_of_its_id(vault, interface):
+    _write(vault, DAILY, MERGED)
+    assert pending.add_pending(vault, interface, draft(what="Final")).status == "updated"
+    text = daily(vault)
+    assert text.count("^aaaaaaaaaaaa") == 1 and "Final" in text and "^bbbbbbbbbbbb" in text
+
+
+@pytest.mark.parametrize("action", ["approve", "discard"])
+def test_resolve_takes_every_merge_copy_of_an_id(vault, interface, action):
+    _write(vault, DAILY, MERGED)
+    report = pending.resolve_pending(vault, interface, **{action: ["aaaaaaaaaaaa"]}, today=TODAY)
+    assert getattr(report, "approved" if action == "approve" else "discarded") == ["aaaaaaaaaaaa"]
+    text = daily(vault)
+    assert text.count("^aaaaaaaaaaaa") == (1 if action == "approve" else 0)
+    assert "^aaaaaaaaaaaa" not in text.split("## Log (pending)")[1]
+    if action == "approve":
+        assert "- [[Alpha]] first draft (auto:session@win) ^aaaaaaaaaaaa" in text.split("## Log (pending)")[0]
