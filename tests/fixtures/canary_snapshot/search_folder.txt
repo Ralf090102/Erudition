@@ -1,0 +1,13 @@
+Found 4 note(s) matching 'Why':
+
+01-Projects/Erudition/Erudition.md
+  L6: ## Why
+
+01-Projects/Personal/Personal.md
+  L6: ## Why
+
+01-Projects/Tuncarp/Amblee/Amblee.md
+  L6: ## Why
+
+01-Projects/Tuncarp/Tuncarp.md
+  L6: ## Why

@@ -1,0 +1,7 @@
+Found 2 note(s) matching 'Running':
+
+02-Areas/Fitness/Fitness.md
+  L9: Running plan. CANARY-area-7f3a
+
+04-Archive/Old/Old.md
+  L5: Running shoes, archived.

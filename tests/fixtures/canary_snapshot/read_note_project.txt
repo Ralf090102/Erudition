@@ -1,0 +1,12 @@
+---
+type: project
+status: building
+---
+
+## Why
+Work. ALLOWED-notes-7f3a
+
+## Objectives
+### Now
+- [ ] onboard ALLOWED-objective-7f3a
+

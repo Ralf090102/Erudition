@@ -1,6 +1,6 @@
 """Personal-mode snapshot: every MCP tool and hook run once on a fixed fixture vault.
 
-    python scripts/make_snapshot.py OUT_DIR
+    python scripts/make_snapshot.py OUT_DIR [--canary]
 
 Builds a throwaway vault, runs each tool in personal mode (ERUDITION_SCOPE
 unset) and writes one normalised output file per call into OUT_DIR: dates
@@ -8,6 +8,8 @@ relative to today become <D0>, <D-1>, ..., the temp folder becomes <TMP>,
 and search timing notes are dropped. `tests/test_personal_snapshot.py`
 compares a fresh run with `tests/fixtures/personal_snapshot/`, which was
 generated from the 0.5.4 release (`main`): personal mode must not change.
+`--canary` runs the same calls on the leak-canary vault (build_canary_vault);
+its snapshot is `tests/fixtures/canary_snapshot/`.
 
 Run it with PYTHONPATH pointing at another checkout to snapshot that
 checkout's `erudition` package instead.
@@ -87,6 +89,74 @@ def build_vault(root: Path) -> None:
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8", newline="\n")
+
+
+CANARY_MANIFEST = """\
+[notes]
+interface = "System/note-interface.toml"
+
+[bootstrap]
+claude_md_import = "System/Claude/CLAUDE.md"
+skills_dir = "System/Claude/skills"
+
+[scopes]
+shared = ["Memory/writing.md", "Templates"]
+skills = ["tdd"]
+claude_md = "System/Claude/CLAUDE.scope.md"
+
+[scopes.tuncarp]
+notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+config_dir = "~/.claude-tuncarp/.claude"
+"""
+
+CANARY_RENDER = '\n[render]\ncurrent = "Memory/CURRENT.md"\ndashboard = "Dashboard.md"\n'
+
+CANARY_FILES = {
+    "System/machines.toml": CANARY_MANIFEST,
+    "System/note-interface.toml": INTERFACE + CANARY_RENDER,
+    "System/Claude/CLAUDE.md": "# Global\nCANARY-claude-md-7f3a\n",
+    "System/Claude/CLAUDE.scope.md": "# Work ({scope})\nNotes:\n{notes}\nProjects: {projects}\n",
+    "System/Claude/skills/tdd/SKILL.md": "---\nname: tdd\n---\n\nTest first.\n",
+    "System/Claude/skills/private-skill/SKILL.md": "---\nname: private-skill\n---\n\nCANARY-skill-7f3a\n",
+    "02-Areas/Fitness/Fitness.md": (
+        "---\ntype: area\nsecret: CANARY-frontmatter-7f3a\n---\n\n# CANARY-heading-7f3a\n\n"
+        "## Why\nRunning plan. CANARY-area-7f3a\n"
+    ),
+    "05-Self/x.md": "Journal. CANARY-self-7f3a\n",
+    "00-Inbox/Side.md": "Side idea. CANARY-inbox-7f3a\n",
+    "01-Projects/Personal/Personal.md": "---\ntype: project\nstatus: building\n---\n\n## Why\nCANARY-project-7f3a\n",
+    "Memory/user_profile.md": "---\nname: user_profile\n---\n\nPersonal profile. CANARY-profile-7f3a\n",
+    "Memory/threads.md": "- one open thread CANARY-threads-7f3a\n",
+    "Memory/CURRENT.md": "# Current\nCANARY-current-7f3a\n",
+    "Dashboard.md": "# Dashboard\nCANARY-dashboard-7f3a\n",
+    "04-Archive/old.md": "Archived. CANARY-archive-7f3a\n",
+    "Memory/writing.md": "Write plainly. ALLOWED-shared-7f3a\n",
+    "01-Projects/Tuncarp/Tuncarp.md": (
+        "---\ntype: project\nstatus: building\n---\n\n## Why\nWork. ALLOWED-notes-7f3a\n\n"
+        "## Objectives\n### Now\n- [ ] onboard ALLOWED-objective-7f3a\n"
+    ),
+    "00-Inbox/Tuncarp/brief.md": "Client brief. ALLOWED-inbox-7f3a\n",
+}
+
+CANARY_DAILY_LOG = ["- [[Amblee]] ALLOWED-log-7f3a (manual)", "- [[Personal]] CANARY-log-7f3a (manual)"]
+CANARY_DAILY_PENDING = ["- [[Personal]] CANARY-pending-7f3a (auto:session) ^dddd4444"]
+
+
+def build_canary_vault(root: Path) -> None:
+    """The snapshot vault plus a `tuncarp` scope, `CANARY-<place>-7f3a`
+    markers in every place the scope must not see and `ALLOWED-<place>-7f3a`
+    markers in the places it may (v5 ticket 07)."""
+    build_vault(root)
+    for rel, text in CANARY_FILES.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8", newline="\n")
+    daily = root / f"Daily/{TODAY.isoformat()}.md"
+    text = daily.read_text(encoding="utf-8")
+    log, pending = text.split("\n## Log (pending)\n")
+    text = (log + "".join(f"{x}\n" for x in CANARY_DAILY_LOG) + "\n## Log (pending)\n" + pending
+            + "".join(f"{x}\n" for x in CANARY_DAILY_PENDING))
+    daily.write_text(text, encoding="utf-8", newline="\n")
 
 
 def calls(server) -> list[tuple[str, object]]:
@@ -177,12 +247,12 @@ def _sorted_hits(text: str) -> str:
     return head + "\n\n" + "\n\n".join(sorted(body.split("\n\n")))
 
 
-def run(out: Path) -> None:
+def run(out: Path, canary: bool = False) -> None:
     tmp = Path(tempfile.mkdtemp(prefix="erudition-snapshot-"))
     try:
         vault, home = tmp / "vault", tmp / "home"
         home.mkdir()
-        build_vault(vault)
+        (build_canary_vault if canary else build_vault)(vault)
         for name in list(os.environ):
             if name.startswith("ERUDITION_"):
                 del os.environ[name]
@@ -206,6 +276,9 @@ def run(out: Path) -> None:
 
 
 if __name__ == "__main__":
-    if len(sys.argv) != 2:
+    args = sys.argv[1:]
+    canary = "--canary" in args
+    args = [a for a in args if a != "--canary"]
+    if len(args) != 1:
         raise SystemExit(__doc__)
-    run(Path(sys.argv[1]))
+    run(Path(args[0]), canary)

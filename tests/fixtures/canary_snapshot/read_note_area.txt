@@ -1,0 +1,10 @@
+---
+type: area
+secret: CANARY-frontmatter-7f3a
+---
+
+# CANARY-heading-7f3a
+
+## Why
+Running plan. CANARY-area-7f3a
+
