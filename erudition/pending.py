@@ -72,6 +72,22 @@ def _has_id(lines: list[str], bounds: tuple[int, int] | None, id: str) -> int | 
     return None
 
 
+def _copies(lines: list[str], id: str) -> list[int]:
+    """Indexes of the pending lines that carry `id`, in file order. One id
+    names one draft; any line after the first is a copy a merge left."""
+    # platform: git's union merge (Daily/** merge=union) keeps both sides of a pending line one machine updated.
+    bounds = dailynote.section(lines, PENDING)
+    if bounds is None:
+        return []
+    pattern = re.compile(rf"\^{re.escape(id)}(?=\s|$)")
+    return [i for i in range(bounds[0] + 1, bounds[1]) if pattern.search(lines[i])]
+
+
+def _without(lines: list[str], drop: list[int]) -> list[str]:
+    gone = set(drop)
+    return [line for i, line in enumerate(lines) if i not in gone]
+
+
 def _read(target: Path) -> tuple[str, str]:
     return dailynote.read(target)
 
@@ -105,9 +121,11 @@ def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:
         if draft.id:
             pending_at = _has_id(lines, dailynote.section(lines, PENDING), draft.id)
             if pending_at is not None:
-                if lines[pending_at] == line:
+                extra = _copies(lines, draft.id)[1:]
+                if lines[pending_at] == line and not extra:
                     return LogResult("duplicate", f"Unchanged: ^{draft.id} is already pending in {rel}.", rel)
                 lines[pending_at] = line
+                lines = _without(lines, extra)
                 updated = "\n".join(lines)
                 _write(vault, target, updated, newline)
                 return LogResult("updated", f"Updated pending line in {rel}: {line}", rel, updated)
@@ -146,9 +164,11 @@ def list_pending(
         bounds = dailynote.section(lines, PENDING)
         if bounds is None:
             continue
+        seen: set[str] = set()
         for i in range(bounds[0] + 1, bounds[1]):
             id = pending_id(lines[i])
-            if id:
+            if id and id not in seen:
+                seen.add(id)
                 found.append(Pending(day.isoformat(), id, lines[i].strip(), rel))
     return found, errors
 
@@ -252,7 +272,8 @@ def resolve_pending(
                 if at is None:
                     report.unknown.append(id)
                     continue
-                line = lines.pop(at).strip()
+                line = lines[at].strip()
+                lines = _without(lines, _copies(lines, id))
                 if id in edits:
                     line = _edited(line, edits[id]) or line
                 lines = dailynote.insert_log_line("\n".join(lines), line).split("\n")
@@ -262,7 +283,7 @@ def resolve_pending(
                 if at is None:
                     report.unknown.append(id)
                     continue
-                lines.pop(at)
+                lines = _without(lines, _copies(lines, id))
                 report.discarded.append(id)
             lines = dailynote.drop_empty_pending(lines)
             updated = "\n".join(lines)
