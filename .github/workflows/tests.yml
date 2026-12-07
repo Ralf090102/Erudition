@@ -69,10 +69,14 @@ jobs:
           mkdir -p "$RUNNER_TEMP/bin" "$RUNNER_TEMP/home"
           cat > "$RUNNER_TEMP/bin/claude" <<'PY'
           #!/usr/bin/env python3
-          """Just enough of `claude mcp add/remove/get` for bootstrap and doctor."""
+          """Just enough of `claude mcp add/remove/get` and `auth status` for bootstrap and doctor."""
           import json, os, sys
           args = sys.argv[1:]
-          path = os.path.join(os.environ["HOME"], ".claude.json")
+          if args[:2] == ["auth", "status"]:
+              print(json.dumps({"loggedIn": False}))
+              sys.exit(0)
+          folder = os.environ.get("CLAUDE_CONFIG_DIR") or os.environ["HOME"]
+          path = os.path.join(folder, ".claude.json")
           data = json.load(open(path)) if os.path.exists(path) else {}
           servers = data.setdefault("mcpServers", {})
           if args[:2] == ["mcp", "get"]:
@@ -83,7 +87,12 @@ jobs:
               print(f"  Type: stdio\n  Command: {entry['command']}\n  Args: {' '.join(entry['args'])}")
               sys.exit(0)
           if args[:4] == ["mcp", "add", "-s", "user"]:
-              servers[args[4]] = {"type": "stdio", "command": args[6], "args": args[7:], "env": {}}
+              name, rest, env = args[4], args[5:], {}
+              while rest[0] == "-e":
+                  key, _, value = rest[1].partition("=")
+                  env[key] = value
+                  rest = rest[2:]
+              servers[name] = {"type": "stdio", "command": rest[1], "args": rest[2:], "env": env}
           elif args[:4] == ["mcp", "remove", "-s", "user"]:
               servers.pop(args[4], None)
           json.dump(data, open(path, "w"))
@@ -95,3 +104,11 @@ jobs:
         run: erudition doctor --home "$RUNNER_TEMP/home"
       - name: A second bootstrap changes nothing
         run: erudition bootstrap --yes --home "$RUNNER_TEMP/home" --vault tests/fixtures/vault | tee out.txt && grep -q "Nothing to change" out.txt
+      - name: Scope bootstrap builds the scope's config folder
+        run: |
+          mkdir -p tests/fixtures/vault/01-Projects/CiScope
+          erudition bootstrap --yes --home "$RUNNER_TEMP/home" --vault tests/fixtures/vault --scope ci-scope
+      - name: Doctor --scope passes on it
+        run: erudition doctor --home "$RUNNER_TEMP/home" --vault tests/fixtures/vault --scope ci-scope
+      - name: A second scope bootstrap changes nothing
+        run: erudition bootstrap --yes --home "$RUNNER_TEMP/home" --vault tests/fixtures/vault --scope ci-scope | tee out.txt && grep -q "Nothing to change" out.txt

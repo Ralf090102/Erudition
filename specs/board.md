@@ -66,7 +66,7 @@
 | 01 | [scope-config](v5/tickets/01-scope-config/prd.md) | done (test_scope + test_manifest 74 pass, junction escape test runs on Windows; bite writable→readable fails 4 shared-path cases; 760 pass, ruff + mypy clean) | – | 1 |
 | 02 | [nested-projects](v5/tickets/02-nested-projects/prd.md) | done (test_render_nested 6 pass; bite depth=1 fails 3; real Eru render: ↳ Amblee, ↳ Amblee-Rewrite under Tuncarp, L13 none; 766 pass, ruff + mypy clean) | – | 1 |
 | 03 | [mcp-scope-mode](v5/tickets/03-mcp-scope-mode/prd.md) | done (test_server_scope 36 pass incl. junction escape and broken manifest; bite (search filter off) fails the Fitness search; ERUDITION_SCOPE=nope → exit 1, stderr "Known scopes: tuncarp"; personal snapshot from main 0.5.4 identical, bite (list_notes reversed) fails; smoke 15 tools; 803 pass, ruff + mypy clean) | 01 | 2 |
-| 05 | [bootstrap-scope](v5/tickets/05-bootstrap-scope/prd.md) | ready | 01 | 2 |
+| 05 | [bootstrap-scope](v5/tickets/05-bootstrap-scope/prd.md) | done (test_bootstrap_scope 21 pass; spike: deny keeps linked skills loading → link (Amendments); real claude CLI: build ✅, rerun all ↷, doctor --scope all ✅, removed skill link → ❌ exit 1; bite (no deny) fails 3; personal bootstrap byte-identical to main; 824 pass, ruff + mypy clean; CI bootstrap-smoke --scope ci-scope: see PR) | 01 | 2 |
 | 04 | [scoped-hooks](v5/tickets/04-scoped-hooks/prd.md) | ready | 01, 02, 03 | 3 |
 | 06 | [scope-cli](v5/tickets/06-scope-cli/prd.md) | ready | 01, 03, 04 | 4 |
 | 07 | [leak-canary](v5/tickets/07-leak-canary/prd.md) | ready | 03–06 | 5 |
