@@ -64,7 +64,7 @@
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
 | 01 | [scope-config](v5/tickets/01-scope-config/prd.md) | done (test_scope + test_manifest 74 pass, junction escape test runs on Windows; bite writable→readable fails 4 shared-path cases; 760 pass, ruff + mypy clean) | – | 1 |
-| 02 | [nested-projects](v5/tickets/02-nested-projects/prd.md) | ready | – | 1 |
+| 02 | [nested-projects](v5/tickets/02-nested-projects/prd.md) | done (test_render_nested 6 pass; bite depth=1 fails 3; real Eru render: ↳ Amblee, ↳ Amblee-Rewrite under Tuncarp, L13 none; 766 pass, ruff + mypy clean) | – | 1 |
 | 03 | [mcp-scope-mode](v5/tickets/03-mcp-scope-mode/prd.md) | ready | 01 | 2 |
 | 05 | [bootstrap-scope](v5/tickets/05-bootstrap-scope/prd.md) | ready | 01 | 2 |
 | 04 | [scoped-hooks](v5/tickets/04-scoped-hooks/prd.md) | ready | 01, 02, 03 | 3 |

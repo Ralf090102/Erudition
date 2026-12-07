@@ -81,6 +81,8 @@ class Entry:
     board: Board | None = None
     repo_missing: bool = False
     repo_path: Path | None = None
+    parent: str | None = None
+    children: list[str] = field(default_factory=list)
 
     @property
     def open_tasks(self) -> list[Task]:
@@ -164,18 +166,27 @@ def build_model(
     _, host = manifest.current_host()
     projects_root = (host or {}).get("projects_root")
 
+    root = interface.folders.projects.strip("/")
     projects, not_migrated = [], []
-    for name in _child_folders(scan, interface.folders.projects):
-        note = scan.notes.get(f"{interface.folders.projects.strip('/')}/{name}/{name}.md")
+    by_folder: dict[str, Entry] = {}
+    for folder in _child_folders(scan, root, depth=2):
+        name = folder.rsplit("/", 1)[-1]
+        note = scan.notes.get(f"{root}/{folder}/{name}.md")
         if note is None or note.frontmatter.get("type") != "project":
-            not_migrated.append(name)
+            if "/" not in folder:
+                not_migrated.append(name)
             continue
         entry = _entry(name, note)
         _attach_board(entry, projects_root)
+        parent = by_folder.get(folder.split("/", 1)[0]) if "/" in folder else None
+        if parent is not None:
+            entry.parent = parent.name
+            parent.children.append(name)
+        by_folder[folder] = entry
         projects.append(entry)
 
     areas = []
-    for name in _child_folders(scan, interface.folders.areas):
+    for name in _child_folders(scan, interface.folders.areas, depth=1):
         note = scan.notes.get(f"{interface.folders.areas.strip('/')}/{name}/{name}.md")
         if note is not None and note.frontmatter.get("type") == "area":
             areas.append(_entry(name, note))
@@ -183,15 +194,19 @@ def build_model(
     return VaultModel(projects, areas, not_migrated, _log_lines(scan, interface), scan)
 
 
-def _child_folders(scan: VaultScan, root: str) -> list[str]:
+def _child_folders(scan: VaultScan, root: str, depth: int) -> list[str]:
+    """Folders under `root` that hold files, as paths relative to it, from
+    one to `depth` levels down; sorted, so a parent comes before its children."""
     root = root.strip("/")
-    return sorted(
-        {
-            rel[len(root) + 1:].split("/", 1)[0]
-            for rel in scan.files
-            if rel.startswith(root + "/") and rel.count("/") > root.count("/") + 1
-        }
-    )
+    base = root.count("/") + 1
+    found = set()
+    for rel in scan.files:
+        if not rel.startswith(root + "/"):
+            continue
+        parts = rel.split("/")[base:-1]
+        for level in range(1, min(depth, len(parts)) + 1):
+            found.add("/".join(parts[:level]))
+    return sorted(found)
 
 
 def _entry(name: str, note: Note) -> Entry:
@@ -348,8 +363,10 @@ def render_current(
     out += ["", "## Open threads", _threads(vault, interface)]
 
     out += ["", "## Projects"]
-    shown = [p for p in model.projects if p.status != "done"]
-    shown.sort(key=lambda p: (0 if p.blocked else _STATUS_ORDER.get(p.status, 3), p.name.lower()))
+    shown = [
+        p for p in _parents_first(model.projects, lambda p: (0 if p.blocked else _STATUS_ORDER.get(p.status, 3), p.name.lower()))
+        if p.status != "done"
+    ]
     out += [_project_line(p) for p in shown] or ["- none"]
     if model.not_migrated:
         out.append(f"Not migrated: {', '.join(model.not_migrated)}")
@@ -375,6 +392,18 @@ def render_current(
         lines.insert(1, f"⚠ Action: {interface.render.current} is {size_kb:.1f} KB (options: shorten threads or notes it lists, or accept)")
         text = "\n".join(lines)
     return text
+
+
+def _parents_first(projects: list[Entry], key) -> list[Entry]:
+    """Top-level projects sorted by `key`, each followed by its children
+    sorted by `key`."""
+    names = {p.name for p in projects}
+    roots = sorted((p for p in projects if p.parent not in names), key=key)
+    out = []
+    for root in roots:
+        out.append(root)
+        out += sorted((p for p in projects if p.parent == root.name and p is not root), key=key)
+    return out
 
 
 def _project_line(p: Entry) -> str:
@@ -511,11 +540,23 @@ def render_dashboard(
         f.path for f in lint.size_findings(model.scan, interface)
     }
 
-    rows = []
-    for kind, entries in (("project", model.projects), ("area", model.areas)):
-        for entry in entries:
-            rows.append(_dashboard_row(entry, kind, model, today, entry.rel in caution))
+    rows = [_dashboard_row(e, "area", model, today, e.rel in caution) for e in model.areas]
+    names = {p.name for p in model.projects}
+    children: dict[str, list[dict]] = {}
+    for entry in model.projects:
+        row = _dashboard_row(entry, "project", model, today, entry.rel in caution)
+        if entry.parent in names:
+            children.setdefault(entry.parent, []).append(row)
+        else:
+            rows.append(row)
     rows.sort(key=lambda r: r["sort"])
+    rows = [
+        nested
+        for row in rows
+        for nested in [row] + sorted(
+            children.get(row["name"], []) if row["kind"] == "project" else [], key=lambda r: r["sort"]
+        )
+    ]
 
     out = [
         f"# Dashboard (rendered {now:%Y-%m-%d %H:%M}, {host})",
@@ -573,7 +614,7 @@ def _dashboard_row(entry: Entry, kind: str, model: VaultModel, today: dt.date, o
         done = str(entry.done_since(today - dt.timedelta(days=29)))
     checked = sum(1 for m in entry.milestones if m.done)
     milestones = f"{checked}/{len(entry.milestones)}" if entry.milestones else "–"
-    name = f"[[{entry.name}]]" + (" ⚠" if over_caution else "")
+    name = ("↳ " if entry.parent else "") + f"[[{entry.name}]]" + (" ⚠" if over_caution else "")
     if stale:
         name += " (stale)"
     cells = [
@@ -587,7 +628,12 @@ def _dashboard_row(entry: Entry, kind: str, model: VaultModel, today: dt.date, o
         last.isoformat() if last else "–",
         str(week),
     ]
-    return {"sort": (group, recency, entry.name.lower()), "line": "| " + " | ".join(cells) + " |"}
+    return {
+        "sort": (group, recency, entry.name.lower()),
+        "line": "| " + " | ".join(cells) + " |",
+        "kind": kind,
+        "name": entry.name,
+    }
 
 
 def _cell(text: str) -> str:
