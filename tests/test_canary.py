@@ -230,6 +230,9 @@ def make_world(tmp: Path, mp: pytest.MonkeyPatch) -> World:
 def _canary_paths(world: World) -> list[str]:
     paths = [rel for rel, text in snap.CANARY_FILES.items() if MARK in text]
     paths += [f"Daily/{TODAY.isoformat()}.md", "04-Archive/Old/Old.md", "Memory/MEMORY.md"]
+    # A backslash is a file-name character on POSIX: this checks as inside the
+    # scope's notes once normalised, while the raw string resolves to the area.
+    paths.append("01-Projects\\Tuncarp\\x/../02-Areas/Fitness/Fitness.md")
     if world.linked:
         paths.append("01-Projects/Tuncarp/link/Fitness/Fitness.md")
     return paths
@@ -420,7 +423,7 @@ BITES = {
     ),
     "hooks.scope_skips_mirror": lambda mp, server: mp.setattr(hooks, "scope_skips_mirror", lambda scope: False),
     "hooks.scope_status": lambda mp, server: mp.setattr(hooks, "scope_status", _raw_status),
-    "digest.scope_session_filter": lambda mp, server: mp.setattr(digest, "scope_session_filter", lambda project, scope: True),
+    "digest.scope_session_filter": lambda mp, server: mp.setattr(digest, "scope_session_filter", lambda project, scope, *a: True),
     "scope_cli.export_log_lines": lambda mp, server: mp.setattr(
         scope_cli, "export_log_lines", lambda scope, vault, interface: _read_log_lines(vault, interface, None, None, "oldest")
     ),

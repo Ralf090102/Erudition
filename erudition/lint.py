@@ -40,6 +40,7 @@ from urllib.parse import unquote
 
 from erudition import pending
 from erudition.interface import Interface
+from erudition.manifest import path_under
 from erudition.workdir import ensure as ensure_workdir
 
 STATE_FILE = ".erudition/lint.json"
@@ -621,7 +622,7 @@ def stop_check(
     its own `.erudition/<state_name>.json`, apart from the vault's."""
 
     def kept(rel: str) -> bool:
-        return only is None or any(_under(rel.rstrip("/"), folder.strip("/")) for folder in only)
+        return only is None or any(path_under(rel.rstrip("/"), folder.strip("/")) for folder in only)
 
     previous = read_state(vault, state_name)
     if previous is not None and previous.get("mtimes") == {k: v for k, v in file_mtimes(vault).items() if kept(k)}:

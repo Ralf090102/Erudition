@@ -109,6 +109,18 @@ def test_read_note_path_tricks_refuse(scoped_server, path):
     assert scoped_server.read_note(path).startswith("Refused: ")
 
 
+BACKSLASH_TRICK = "01-Projects\\Tuncarp\\x/../02-Areas/Fitness/Fitness.md"
+
+
+def test_read_note_backslash_path_never_opens_a_personal_note(scoped_server):
+    assert "Fitness plan" not in scoped_server.read_note(BACKSLASH_TRICK)
+
+
+def test_write_note_backslash_path_never_writes_a_personal_note(scoped_server, vault):
+    scoped_server.write_note(BACKSLASH_TRICK, "overwritten\n", overwrite=True)
+    assert "Fitness plan" in (vault / "02-Areas/Fitness/Fitness.md").read_text(encoding="utf-8")
+
+
 def test_read_note_missing_and_existing_outside_refuse_alike(scoped_server):
     assert scoped_server.read_note("02-Areas/Nope/Nope.md") == "Refused: 02-Areas/Nope/Nope.md is outside scope 'tuncarp'."
 

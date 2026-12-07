@@ -68,3 +68,13 @@ Source: two LLM councils on 2026-12-07 (work vs personal Claude accounts, then t
 - 2026-12-07 (09): `eru-note` lived in the vault's project skills (`.claude/skills/`), which bootstrap can't link into a scope. It moved into `System/Global-Claude-Setup/skills/`, so personal bootstrap now links it into `~/.claude/skills/` too (one copy for both accounts).
 - 2026-12-07 (10, `scripts/transcript_grep.py`): terms are each note's H1 and file name. Terms in the scope's own notes or its projects' Log lines are dropped (a `[[Tuncarp]]` line named `ICM-Findings`), as are a few generic words (`Self`, `Profile`, `Career`). Shared files do not drop terms, so a personal word in a shared file is still caught. A term the user typed in a prompt of that session is not a hit, so the step 2.2 probe's own words don't count, and LICENSE files are skipped in `--files` mode. Headless runs from Git Bash need `MSYS_NO_PATHCONV=1`, or `/eru-catchup` reaches Claude as a Windows path.
 - 2026-12-07 (polish, found in 09): the `bootstrap --scope` dry run printed "would linked"; it now prints "would link" / "would remove" (`test_scope_dry_run_says_what_it_would_link`).
+- 2026-12-07 (bug sweep, `/code-review high` over v0.5.4..v5/smoke-run): 8 findings, 7 fixed, each with a test that fails without its fix.
+  - **POSIX scope bypass (important, in 0.6.0):** a backslash path such as `01-Projects\Tuncarp\x/../02-Areas/…` passed the scope check after `normalise` but opened the raw path, so on macOS and Linux a scoped session could read or overwrite a personal note. The four note tools now act on the checked path. Confirmed under WSL: the new tests and the canary sweep (which now includes this path) fail without the fix; the full suite passes on Linux (877) and Windows (880) with it.
+  - Scope project names that a note outside the scope shares are left out of `Scope.projects()`.
+  - A shared entry that holds another scope's notes folder is rejected.
+  - The scoped digest, the CLAUDE.md `{projects}` and doctor read the interface's projects folder.
+  - `bootstrap --scope` drops unscoped `erudition hook` commands, and doctor flags them.
+  - `scope add` writes the manifest by temp file and rename.
+  - The scoped lint compares folders case-insensitively where the OS does.
+  - Left as designed: personal bootstrap and doctor always drop CLAUDE_CONFIG_DIR (`claude_env`).
+  - Ships as 0.6.1.

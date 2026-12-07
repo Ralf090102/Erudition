@@ -227,6 +227,26 @@ def test_old_hand_rules_and_vault_dirs_removed_unrelated_keys_kept(setup, capsys
     assert list(setup["config"].glob("settings.json.bak-*"))
 
 
+def test_unscoped_erudition_hooks_are_dropped_and_doctor_flags_them(setup, capsys):
+    setup["config"].mkdir(parents=True)
+    personal_start = {"type": "command", "command": "erudition hook session-start"}
+    other = {"type": "command", "command": "echo hi"}
+    (setup["config"] / "settings.json").write_text(json.dumps({
+        "hooks": {"SessionStart": [{"hooks": [personal_start, other]}]},
+    }), encoding="utf-8")
+    code, out = _run(setup, capsys, "--scope", "tuncarp")
+    assert code == 0, out
+    commands = [h["command"] for g in _settings(setup)["hooks"]["SessionStart"] for h in g["hooks"]]
+    assert "erudition hook session-start" not in commands
+    assert "echo hi" in commands and "erudition hook session-start --scope tuncarp" in commands
+
+    settings = _settings(setup)
+    settings["hooks"]["Stop"][0]["hooks"].append({"type": "command", "command": "erudition hook stop"})
+    (setup["config"] / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
+    code, out = _doctor(setup, capsys, "--scope", "tuncarp")
+    assert code == 1 and "without --scope" in out
+
+
 def test_mcp_added_with_scope_env_under_the_config_dir(setup, capsys):
     _run(setup, capsys, "--scope", "tuncarp")
     adds = [c for c in _calls(setup) if c["args"][:2] == ["mcp", "add"]]
