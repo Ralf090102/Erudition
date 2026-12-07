@@ -143,10 +143,17 @@ def list_pending(
         if bounds is None:
             continue
         for i in range(bounds[0] + 1, bounds[1]):
-            m = _LINE_RE.match(lines[i].strip())
-            if m and m.group("id"):
-                found.append(Pending(day.isoformat(), m.group("id"), lines[i].strip(), rel))
+            id = pending_id(lines[i])
+            if id:
+                found.append(Pending(day.isoformat(), id, lines[i].strip(), rel))
     return found, errors
+
+
+def pending_id(line: str) -> str | None:
+    """The `^id` of a line in `## Log (pending)`, or None for a line that
+    `list_pending` and `resolve_pending` can't see (lint L14 flags those)."""
+    m = _LINE_RE.match(line.strip())
+    return m.group("id") if m and m.group("id") else None
 
 
 def format_list(items: list[Pending], errors: list[str], limit: int = 50) -> str:

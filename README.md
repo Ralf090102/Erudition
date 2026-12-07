@@ -310,6 +310,7 @@ Reports, never fixes. One line per finding, `level path: rule message`; exits 1 
 | L11 | the threads file over 5 lines | warn |
 | L12 | `### Now` with more than 5 open items | warn |
 | L13 | a project folder without `<P>.md` | warn |
+| L14 | a `## Log (pending)` line without a `^id`, which `list_pending` can't see | warn |
 
 The Stop hook runs the same checks when anything changed, keeps the result in `.erudition/lint.json`, and only speaks up about findings that are new in files that changed.
 
