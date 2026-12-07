@@ -59,7 +59,7 @@
 | 09 | [acceptance-bugs](v4/tickets/09-acceptance-bugs/prd.md) | done (5/5 reintroductions fail a check, acceptance.md; R1 tightened after the timeout half slipped through) | 02–06 | 6 |
 | 10 | [smoke-driver](v4/tickets/10-smoke-driver/prd.md) | done (pytest -m smoke 1 passed, 4.8 s; bite: append_log_line unregistered → 12 == 13 fails; real setup: doctor all ✅ on 0.5.2, list_tools 13, lint 1 vault-content error (Eru.md 13.5 KB); CI smoke job green on 3 OSes (run 47626018629); Mac smoke passed (user)) | 01–09 | 8 |
 
-## v5: scopes (Erudition 0.6.0)
+## v5: scopes (Erudition 0.6.0–0.6.1; done 2026-12-07)
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
