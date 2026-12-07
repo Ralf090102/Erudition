@@ -574,9 +574,13 @@ def counts(findings: list[Finding]) -> tuple[int, int]:
     return errors, len(findings) - errors
 
 
-def read_state(vault: Path) -> dict | None:
+def _state_path(vault: Path, state_name: str | None) -> Path:
+    return Path(vault) / (STATE_FILE if state_name is None else f".erudition/{state_name}.json")
+
+
+def read_state(vault: Path, state_name: str | None = None) -> dict | None:
     try:
-        data = json.loads((Path(vault) / STATE_FILE).read_text(encoding="utf-8"))
+        data = json.loads(_state_path(vault, state_name).read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return None
     if not isinstance(data, dict) or data.get("version") != _STATE_VERSION:
@@ -584,9 +588,11 @@ def read_state(vault: Path) -> dict | None:
     return data
 
 
-def write_state(vault: Path, findings: list[Finding], mtimes: dict[str, float]) -> None:
+def write_state(
+    vault: Path, findings: list[Finding], mtimes: dict[str, float], state_name: str | None = None
+) -> None:
     errors, warnings = counts(findings)
-    path = Path(vault) / STATE_FILE
+    path = _state_path(vault, state_name)
     ensure_workdir(path.parent)
     data = {
         "version": _STATE_VERSION,
@@ -603,21 +609,32 @@ def write_state(vault: Path, findings: list[Finding], mtimes: dict[str, float]) 
     os.replace(tmp, path)
 
 
-def stop_check(vault: Path, interface: Interface) -> str | None:
+def stop_check(
+    vault: Path, interface: Interface, only: tuple[str, ...] | None = None, state_name: str | None = None
+) -> str | None:
     """Lint when something changed since the last run; return a message
     naming findings that are new in changed files, else None. The first run
-    is a silent baseline."""
-    previous = read_state(vault)
-    if previous is not None and previous.get("mtimes") == file_mtimes(vault):
+    is a silent baseline.
+
+    `only` (vault-relative folders) limits the changes watched, the findings
+    kept and the state to those folders; `state_name` keeps that state in
+    its own `.erudition/<state_name>.json`, apart from the vault's."""
+
+    def kept(rel: str) -> bool:
+        return only is None or any(_under(rel.rstrip("/"), folder.strip("/")) for folder in only)
+
+    previous = read_state(vault, state_name)
+    if previous is not None and previous.get("mtimes") == {k: v for k, v in file_mtimes(vault).items() if kept(k)}:
         return None
     scan = scan_vault(vault)
-    findings = lint_vault(vault, interface, scan)
-    write_state(vault, findings, scan.files)
+    findings = [f for f in lint_vault(vault, interface, scan) if kept(f.path)]
+    mtimes = {rel: mtime for rel, mtime in scan.files.items() if kept(rel)}
+    write_state(vault, findings, mtimes, state_name)
     if previous is None:
         return None
 
     old_mtimes = previous.get("mtimes", {})
-    changed = {rel for rel, mtime in scan.files.items() if old_mtimes.get(rel) != mtime}
+    changed = {rel for rel, mtime in mtimes.items() if old_mtimes.get(rel) != mtime}
     old_keys = {
         (f.get("path"), f.get("rule"), f.get("ident") or f.get("message"))
         for f in previous.get("findings", [])

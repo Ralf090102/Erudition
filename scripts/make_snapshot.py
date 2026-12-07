@@ -1,4 +1,4 @@
-"""Personal-mode snapshot: every MCP tool run once on a fixed fixture vault.
+"""Personal-mode snapshot: every MCP tool and hook run once on a fixed fixture vault.
 
     python scripts/make_snapshot.py OUT_DIR
 
@@ -124,6 +124,35 @@ def calls(server) -> list[tuple[str, object]]:
     ]
 
 
+def hook_calls(vault: Path) -> list[tuple[str, object]]:
+    """(name, thunk) per hook run; each returns the exit code line, then stdout."""
+    import contextlib
+    import io
+    import json
+
+    from erudition import hooks
+
+    def hook(*argv: str, stdin: dict | None = None):
+        def call() -> str:
+            out = io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(io.StringIO()):
+                code = hooks.run_hook_cli(["hook", *argv], stdin_text=json.dumps(stdin or {}))
+            return f"exit {code}\n{out.getvalue()}"
+
+        return call
+
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": str(vault / "x.md")}}
+    push = {"tool_name": "Bash", "tool_input": {"command": " ".join(["git", "push", "--" + "force"])}}
+    return [
+        ("hook_session_start", hook("session-start", stdin={"cwd": str(vault)})),
+        ("hook_stop", hook("stop", stdin={"cwd": str(vault)})),
+        ("hook_stop_again", hook("stop", stdin={"cwd": str(vault)})),
+        ("hook_session_end", hook("session-end", stdin={"session_id": "s1", "cwd": str(vault)})),
+        ("hook_ticket_gate", hook("ticket-gate", stdin=edit)),
+        ("hook_git_guard", hook("git-guard", stdin=push)),
+    ]
+
+
 def normalise(text: str, tmp: Path) -> str:
     text = text.replace("\r\n", "\n")
     for form in (str(tmp), tmp.as_posix(), str(tmp).replace("\\", "\\\\")):
@@ -132,6 +161,7 @@ def normalise(text: str, tmp: Path) -> str:
     for back in range(0, 8):
         day = TODAY - dt.timedelta(days=back)
         text = text.replace(day.isoformat(), f"<D-{back}>" if back else "<D0>")
+    text = re.sub(r"(<D0>|<D-\d>) \d\d:\d\d", r"\1 <HM>", text)
     return re.sub(r"\n\n\(Took \d+ms across .*?\)$", "", text, flags=re.DOTALL)
 
 
@@ -147,6 +177,7 @@ def run(out: Path) -> None:
         os.environ.update({
             "ERUDITION_VAULT_PATH": str(vault),
             "ERUDITION_LOCAL_MEMORY_DIR": str(tmp / "local-memory"),
+            "ERUDITION_HOST": "snap",
             "HOME": str(home),
             "USERPROFILE": str(home),
         })
@@ -155,7 +186,7 @@ def run(out: Path) -> None:
         server = importlib.reload(server)
         print(f"snapshot of {Path(server.__file__).parent}", file=sys.stderr)
         out.mkdir(parents=True, exist_ok=True)
-        for name, call in calls(server):
+        for name, call in calls(server) + hook_calls(vault):
             result = call()
             (out / f"{name}.txt").write_text(normalise(str(result), tmp) + "\n", encoding="utf-8", newline="\n")
     finally:
