@@ -20,6 +20,8 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
+import socket
+import sys
 import threading
 import time
 from collections.abc import Iterator
@@ -34,6 +36,7 @@ from erudition.workdir import ensure as ensure_workdir
 LOCK_NAME = "log.lock"
 _STALE_LOCK_SECONDS = 30.0
 _LOCK_TIMEOUT_SECONDS = 10.0
+_REMOVE_RETRY_SECONDS = 2.0
 
 _ID_RE = re.compile(r"^[A-Za-z0-9-]+$")
 _HEADING_RE = re.compile(r"^#{1,2}\s")
@@ -274,20 +277,62 @@ def _resolves(vault: Path, link: str) -> bool:
 _held = threading.local()
 
 
-def _take_over_stale(path: Path) -> None:
-    """Remove a stale lock without removing a fresh one a racing waiter just
-    created: move it aside first, and put it back if it turns out fresh.
-    Putting it back fails if a third writer got in meanwhile: theirs stands."""
+def _pid_alive(pid: int) -> bool:
+    """Whether a process with this pid is running on this machine. A pid the
+    OS has reused for another process counts as alive."""
+    if sys.platform == "win32":
+        # platform: os.kill(pid, 0) on Windows terminates the process, so ask for its exit code instead.
+        import ctypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        query_limited_information, still_active, access_denied = 0x1000, 259, 5
+        handle = kernel32.OpenProcess(query_limited_information, False, pid)
+        if not handle:
+            return ctypes.get_last_error() == access_denied
+        try:
+            code = ctypes.c_ulong()
+            return not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value == still_active
+        finally:
+            kernel32.CloseHandle(handle)
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    return True
+
+
+def _holder_died(content: str) -> bool:
+    """Whether a lock's `<pid> <host>` names a process on this machine that is
+    no longer running. A lock without a host (written by 0.5.3) or not yet
+    written can't tell, so it waits for the stale age."""
+    pid, _, host = content.partition(" ")
+    if not pid.isdigit() or host != socket.gethostname():
+        return False
+    return not _pid_alive(int(pid))
+
+
+def _abandoned(path: Path) -> bool:
+    try:
+        if time.time() - path.stat().st_mtime > _STALE_LOCK_SECONDS:
+            return True
+        return _holder_died(path.read_text(encoding="utf-8"))
+    except OSError:
+        return False
+
+
+def _take_over(path: Path) -> None:
+    """Remove an abandoned lock (stale, or its holder died) without removing a
+    live one a racing waiter just created: move it aside first, and put it
+    back if it turns out live. Putting it back fails if a third writer got in
+    meanwhile: theirs stands."""
     aside = path.with_name(f"{path.name}.stale-{os.getpid()}-{threading.get_ident()}")
     try:
         os.replace(path, aside)
     except OSError:
         return
-    try:
-        fresh = time.time() - aside.stat().st_mtime <= _STALE_LOCK_SECONDS
-    except OSError:
-        fresh = False
-    if fresh:
+    if not _abandoned(aside):
         try:
             os.rename(aside, path)
             return
@@ -309,14 +354,31 @@ def _refresh_while_held(path: Path, released: threading.Event) -> None:
     while not released.wait(_STALE_LOCK_SECONDS / 3):
         try:
             os.utime(path)
+        except PermissionError:
+            continue
+        except OSError:
+            return
+
+
+def _remove_lock(path: Path) -> None:
+    deadline = time.monotonic() + _REMOVE_RETRY_SECONDS
+    while True:
+        try:
+            path.unlink()
+            return
+        except PermissionError:
+            # platform: Windows refuses to delete a file a waiter has open to read its holder.
+            if time.monotonic() > deadline:
+                return
+            time.sleep(0.005)
         except OSError:
             return
 
 
 @contextmanager
 def file_lock(path: Path) -> Iterator[None]:
-    """An exclusive lock file: created with O_EXCL, retried until free,
-    taken over when stale. Re-entrant within one thread, so a writer that
+    """An exclusive lock file holding `<pid> <host>`: created with O_EXCL,
+    retried until free, taken over when stale or when its holder died. Re-entrant within one thread, so a writer that
     already holds it can call another writer (upsert → append)."""
     held = getattr(_held, "paths", None)
     if held is None:
@@ -332,12 +394,9 @@ def file_lock(path: Path) -> Iterator[None]:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             break
         except FileExistsError:
-            try:
-                if time.time() - path.stat().st_mtime > _STALE_LOCK_SECONDS:
-                    _take_over_stale(path)
-                    continue
-            except OSError:
-                pass
+            if _abandoned(path):
+                _take_over(path)
+                continue
             if time.monotonic() > deadline:
                 raise TimeoutError(f"Log lock {path} held for over {_LOCK_TIMEOUT_SECONDS:.0f}s") from None
             time.sleep(0.01)
@@ -350,7 +409,7 @@ def file_lock(path: Path) -> Iterator[None]:
     released = threading.Event()
     heartbeat = threading.Thread(target=_refresh_while_held, args=(path, released), daemon=True)
     try:
-        os.write(fd, str(os.getpid()).encode())
+        os.write(fd, f"{os.getpid()} {socket.gethostname()}".encode())
         os.close(fd)
         heartbeat.start()
         yield
@@ -359,7 +418,4 @@ def file_lock(path: Path) -> Iterator[None]:
         if heartbeat.is_alive():
             heartbeat.join(timeout=1)
         held.discard(key)
-        try:
-            path.unlink()
-        except OSError:
-            pass
+        _remove_lock(path)

@@ -4,7 +4,8 @@ The historical races (`index.lock`, detached processes) came from real
 subprocesses on Windows, which threads in one process can't reproduce. Eight
 workers append Log lines and edit one shared note through the MCP tools,
 the Stop hook runs in a loop, an obsidian-git stand-in commits in a loop, and
-one more worker is killed mid-run. Capped at 60 s.
+one more worker is killed while it holds the writer lock, which the others
+take over at once because its holder is dead. Capped at 60 s.
 """
 
 from __future__ import annotations
@@ -44,7 +45,7 @@ from erudition import server
 worker, lines = sys.argv[1], int(sys.argv[2])
 
 def retried(call, ok):
-    # A "locked" answer (the victim's dead lock, until it goes stale) is
+    # A "locked" answer (another writer holding the lock past the wait) is
     # retried, as an agent told "Try again" would.
     for attempt in range(100):
         result = call()
