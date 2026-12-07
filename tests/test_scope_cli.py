@@ -105,6 +105,30 @@ def test_second_add_is_a_no_op(vault):
     assert _hash(vault / "System/machines.toml") == manifest
 
 
+def test_add_rerun_after_a_crash_finishes_the_folders(vault):
+    """A crash after the manifest write leaves the block but no folders; the
+    rerun creates them and leaves the manifest alone."""
+    _write(vault / "System/machines.toml",
+           (vault / "System/machines.toml").read_text(encoding="utf-8")
+           + '\n[scopes.acme]\nnotes = ["01-Projects/Acme", "00-Inbox/Acme"]\nconfig_dir = "~/.claude-acme/.claude"\n')
+    manifest = _hash(vault / "System/machines.toml")
+    result = _cli(vault, "add", "Acme")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "# Acme" in (vault / "01-Projects/Acme/Acme.md").read_text(encoding="utf-8")
+    assert (vault / "00-Inbox/Acme/.gitkeep").is_file()
+    assert _hash(vault / "System/machines.toml") == manifest
+    assert "already exists" in result.stdout and "Created" in result.stdout
+
+
+def test_add_rerun_leaves_a_scope_with_other_notes_alone(vault):
+    _write(vault / "System/machines.toml",
+           (vault / "System/machines.toml").read_text(encoding="utf-8")
+           + '\n[scopes.acme]\nnotes = ["01-Projects/Clients/Acme"]\n')
+    result = _cli(vault, "add", "Acme")
+    assert result.returncode == 0 and result.stdout.strip() == "Scope 'acme' already exists."
+    assert not (vault / "01-Projects/Acme").exists() and not (vault / "00-Inbox/Acme").exists()
+
+
 def test_add_adopts_an_existing_folder(vault):
     _write(vault / "01-Projects/Beta/Beta.md", "mine\n")
     result = _cli(vault, "add", "Beta")

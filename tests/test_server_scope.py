@@ -239,6 +239,14 @@ def test_list_pending_hides_personal_lines(scoped_server):
     assert "work1111" in result and "home2222" not in result and "stretched" not in result
 
 
+def test_list_pending_warning_names_no_personal_daily(scoped_server, vault):
+    (vault / f"Daily/{D1}.md").write_bytes(b"## Log (pending)\n- caf\xe9\n")
+    result = scoped_server.list_pending()
+    assert "work1111" in result
+    assert D1 not in result and "Daily/" not in result.replace(f"Daily/{D0}.md", "")
+    assert "1 Daily note couldn't be read" in result
+
+
 def test_resolve_pending_all_leaves_personal_lines(scoped_server, vault):
     assert scoped_server.resolve_pending(approve=["all"]) == "Approved 1: work1111"
     text = (vault / f"Daily/{D0}.md").read_text(encoding="utf-8")

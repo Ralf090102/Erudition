@@ -96,6 +96,24 @@ def _project_note(vault: Path, interface: Interface | None, name: str) -> str:
     return _PLACEHOLDER_RE.sub(fill, text)
 
 
+def _create_folders(vault: Path, interface: Interface | None, root: str, display: str) -> list[str]:
+    """The scope's index note and inbox folder, each only if missing; returns
+    the vault paths it created. Safe to rerun after a crash at any step."""
+    created = []
+    note = vault / root / display / f"{display}.md"
+    if not note.exists():
+        note.parent.mkdir(parents=True, exist_ok=True)
+        note.write_text(_project_note(vault, interface, display), encoding="utf-8", newline="\n")
+        created.append(note.relative_to(vault).as_posix())
+    inbox = vault / "00-Inbox" / display
+    if not inbox.exists():
+        inbox.mkdir(parents=True)
+        keep = inbox / ".gitkeep"
+        keep.write_text("", encoding="utf-8")
+        created.append(keep.relative_to(vault).as_posix())
+    return created
+
+
 def add(vault: Path, display: str, config_dir: str | None) -> str:
     key = display.lower()
     if not _NAME_RE.fullmatch(key):
@@ -105,11 +123,17 @@ def add(vault: Path, display: str, config_dir: str | None) -> str:
         )
     manifest_path = vault / DEFAULT_MANIFEST_PATH
     manifest = load_manifest(vault)
-    if key in manifest.scopes:
-        return f"Scope '{key}' already exists."
     interface = _interface(vault)
     root = _projects_root(interface)
     notes = [f"{root}/{display}", f"00-Inbox/{display}"]
+    existing = manifest.scopes.get(key)
+    if existing is not None:
+        if existing.notes != tuple(notes):
+            return f"Scope '{key}' already exists."
+        created = _create_folders(vault, interface, root, display)
+        if not created:
+            return f"Scope '{key}' already exists."
+        return f"Scope '{key}' already exists; finished its folders. Created {', '.join(created)}."
     folder = config_dir or f"~/.claude-{key}/.claude"
     block = (
         f"\n[scopes.{key}]\n"
@@ -131,19 +155,8 @@ def add(vault: Path, display: str, config_dir: str | None) -> str:
             _replace_bytes(manifest_path, original)
         raise ScopeCliError(f"Not added, manifest restored: {exc}") from exc
 
-    note = vault / root / display / f"{display}.md"
-    adopted = note.exists()
-    created = []
-    if not adopted:
-        note.parent.mkdir(parents=True, exist_ok=True)
-        note.write_text(_project_note(vault, interface, display), encoding="utf-8", newline="\n")
-        created.append(note.relative_to(vault).as_posix())
-    inbox = vault / "00-Inbox" / display
-    keep = inbox / ".gitkeep"
-    if not inbox.exists():
-        inbox.mkdir(parents=True)
-        keep.write_text("", encoding="utf-8")
-        created.append(keep.relative_to(vault).as_posix())
+    adopted = (vault / root / display / f"{display}.md").exists()
+    created = _create_folders(vault, interface, root, display)
     lines = [f"Added scope '{key}' to {DEFAULT_MANIFEST_PATH}: notes {', '.join(notes)}; config_dir {folder}."]
     if adopted:
         lines.append(f"Adopted the existing {root}/{display} folder; its notes are unchanged.")
