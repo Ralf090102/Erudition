@@ -37,7 +37,6 @@ _TAKEOVER_STALE_SECONDS = 5.0
 _LOCK_TIMEOUT_SECONDS = 10.0
 
 _ID_RE = re.compile(r"^[A-Za-z0-9-]+$")
-_HEADING_RE = re.compile(r"^#{1,2}\s")
 _PLACEHOLDER_RE = re.compile(r"\{\{\s*(date|title)(?::([^}]*))?\s*\}\}")
 
 
@@ -122,7 +121,7 @@ def append_log_line(
         if id and re.search(rf"\^{re.escape(id)}(?=\s|$)", text, re.MULTILINE):
             return LogResult("duplicate", f"Already logged: ^{id} is in {rel}. Nothing written.", rel)
 
-        updated = insert_log_line(text, line).replace("\n", newline)
+        updated = dailynote.insert_log_line(text, line).replace("\n", newline)
         dailynote.write_atomic(vault, target, updated, newline="")
 
     message = f"Logged to {rel}{'' if existed else ' (created)'}: {line}"
@@ -167,28 +166,6 @@ def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogRes
         )
 
 
-def insert_log_line(text: str, line: str) -> str:
-    """`text` with `line` at the end of its `## Log` section; the section is
-    added after `## Goals` (else at the end) when missing, and a lone `-`
-    placeholder in it is replaced."""
-    lines = text.split("\n")
-    start = _find_heading(lines, "Log")
-    if start is None:
-        lines, start = _add_log_section(lines)
-
-    end = start + 1
-    while end < len(lines) and not _HEADING_RE.match(lines[end]):
-        end += 1
-
-    body = [i for i in range(start + 1, end) if lines[i].strip()]
-    if len(body) == 1 and lines[body[0]].strip() == "-":
-        lines[body[0]] = line
-    else:
-        at = (body[-1] + 1) if body else start + 1
-        lines.insert(at, line)
-    return "\n".join(lines)
-
-
 def _check(interface: Interface, project: str, what: str, source: str, id: str) -> str | None:
     if not project:
         return "project is empty"
@@ -206,34 +183,6 @@ def _check(interface: Interface, project: str, what: str, source: str, id: str) 
 
 def _one_line(text: str) -> str:
     return " ".join(text.split())
-
-
-def _find_heading(lines: list[str], name: str) -> int | None:
-    for i, text in enumerate(lines):
-        if text.strip() == f"## {name}":
-            return i
-    return None
-
-
-def _add_log_section(lines: list[str]) -> tuple[list[str], int]:
-    """(lines with an empty `## Log` added, its index): before the heading
-    that follows `## Goals` with a blank line between, else at the end."""
-    goals = _find_heading(lines, "Goals")
-    if goals is None:
-        while lines and not lines[-1].strip():
-            lines.pop()
-        lines += ["", "## Log", ""]
-        return lines, len(lines) - 2
-    at = goals + 1
-    while at < len(lines) and not _HEADING_RE.match(lines[at]):
-        at += 1
-    if at == len(lines):
-        while lines and not lines[-1].strip():
-            lines.pop()
-        lines += ["", "## Log", ""]
-        return lines, len(lines) - 2
-    lines[at:at] = ["## Log", ""]
-    return lines, at
 
 
 def _from_template(vault: Path, interface: Interface, day: dt.date, title: str) -> str:
