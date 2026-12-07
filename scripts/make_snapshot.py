@@ -132,7 +132,17 @@ def normalise(text: str, tmp: Path) -> str:
     for back in range(0, 8):
         day = TODAY - dt.timedelta(days=back)
         text = text.replace(day.isoformat(), f"<D-{back}>" if back else "<D0>")
-    return re.sub(r"\n\n\(Took \d+ms across .*?\)$", "", text, flags=re.DOTALL)
+    text = re.sub(r"\n\n\(Took \d+ms across .*?\)$", "", text, flags=re.DOTALL)
+    return _sorted_hits(text)
+
+
+def _sorted_hits(text: str) -> str:
+    """A search result with its hits in path order: FTS5 returns hits of
+    equal rank in no fixed order, which differs between platforms."""
+    if not text.startswith("Found ") or "\n\n" not in text:
+        return text
+    head, body = text.split("\n\n", 1)
+    return head + "\n\n" + "\n\n".join(sorted(body.split("\n\n")))
 
 
 def run(out: Path) -> None:
