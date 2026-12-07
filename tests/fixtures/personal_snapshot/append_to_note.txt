@@ -1,0 +1,9 @@
+Written: 00-Inbox/idea.md
+
+--- 00-Inbox/idea.md (current)
++++ 00-Inbox/idea.md (new)
+@@ -1,2 +1,3 @@
+ # Idea
+ - [x] done ✅ <D0>
++- more
+

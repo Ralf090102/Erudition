@@ -17,6 +17,7 @@ can't flood the tool response.
 import contextlib
 import datetime
 import difflib
+import functools
 import re
 import time
 from collections.abc import Callable
@@ -30,6 +31,7 @@ from erudition.git_utils import commit_write
 from erudition.interface import Interface, InterfaceError, load_interface
 from erudition.lint import _PROVENANCE_RE as PROVENANCE_RE
 from erudition.manifest import ManifestError, load_manifest
+from erudition.scope import DEFAULT_PROJECTS_ROOT, Scope, ScopeError, resolve_scope
 from erudition.search_index import SearchIndexUnavailable
 
 try:
@@ -38,6 +40,13 @@ except EruditionConfigError as exc:
     raise SystemExit(f"Erudition failed to start: {exc}") from exc
 
 VAULT_PATH = _config.vault_path
+SCOPE_NAME = _config.scope
+
+if SCOPE_NAME:
+    try:
+        resolve_scope(_config, load_manifest(VAULT_PATH, _config.manifest_path))
+    except (ManifestError, ScopeError) as exc:
+        raise SystemExit(f"Erudition failed to start in scope mode: {exc}") from exc
 
 mcp = FastMCP("erudition")
 
@@ -48,6 +57,66 @@ _MAX_DIFF_LINES = 50
 # platform: Dataview's taskCompletionUseEmojiShorthand stamps a checked GFM task `✅ yyyy-MM-dd`.
 _TASK_CHECKED_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s*\[[xX]\]")
 _COMPLETION_STAMP_RE = re.compile(r"✅\s*\d{4}-\d{2}-\d{2}")
+
+
+class _ScopeUnavailable(Exception):
+    """The scope's manifest stopped loading mid-session: every tool refuses."""
+
+
+def _scope() -> Scope | None:
+    """The active scope, re-read from the manifest on every call, or None in
+    personal mode. Raises _ScopeUnavailable when it can't be loaded."""
+    if not SCOPE_NAME:
+        return None
+    try:
+        scope = resolve_scope(_config, load_manifest(VAULT_PATH, _config.manifest_path))
+    except (ManifestError, ScopeError, OSError) as exc:
+        raise _ScopeUnavailable(str(exc)) from exc
+    if scope is None:
+        raise _ScopeUnavailable("scope vanished")
+    return scope
+
+
+def _fail_closed(tool: Callable[..., str]) -> Callable[..., str]:
+    """Turn a scope that can't be loaded into the tool's refusal."""
+
+    @functools.wraps(tool)
+    def wrapper(*args, **kwargs) -> str:
+        try:
+            return tool(*args, **kwargs)
+        except _ScopeUnavailable:
+            return f"Refused: scope '{SCOPE_NAME}' could not be loaded."
+
+    return wrapper
+
+
+def _outside(what: str, scope: Scope) -> str:
+    return f"Refused: {what} is outside scope '{scope.name}'."
+
+
+def _memory_refusal(scope: Scope) -> str:
+    return f"Refused: memory tools are personal-only (scope '{scope.name}')."
+
+
+def _scope_paths(paths: list[str]) -> list[str]:
+    """The vault-relative paths the active scope may read; all of them in
+    personal mode. Every scope-mode listing and search result passes here."""
+    scope = _scope()
+    if scope is None:
+        return list(paths)
+    return [p for p in paths if scope.readable(p)]
+
+
+def _all_note_paths() -> list[str]:
+    return [
+        _note_to_vault_path(n)
+        for n in sorted(VAULT_PATH.rglob("*.md"))
+        if ".obsidian" not in n.parts and ".erudition" not in n.parts
+    ]
+
+
+def _projects_root(interface: Interface | None) -> str:
+    return interface.folders.projects if interface else DEFAULT_PROJECTS_ROOT
 
 
 def _resolve(path: str) -> Path:
@@ -273,6 +342,7 @@ def _write_keeping_newline(target: Path, text: str, newline: str | None) -> None
 
 
 @mcp.tool()
+@_fail_closed
 def read_note(path: str) -> str:
     """
     Read the contents of a note in the vault.
@@ -280,6 +350,9 @@ def read_note(path: str) -> str:
     Args:
         path: Vault-relative path, e.g. "03-Resources/Claude/Claude-Code-Overview.md"
     """
+    scope = _scope()
+    if scope is not None and not scope.readable(path):
+        return _outside(path, scope)
     target = _resolve(path)
     if not target.exists():
         return f"Note not found: {path}"
@@ -289,6 +362,7 @@ def read_note(path: str) -> str:
 
 
 @mcp.tool()
+@_fail_closed
 def list_notes(folder: str = "") -> str:
     """
     List all markdown notes in a vault folder (recursive).
@@ -296,17 +370,19 @@ def list_notes(folder: str = "") -> str:
     Args:
         folder: Vault-relative folder path. Empty string lists the entire vault.
     """
+    scope = _scope()
+    if scope is not None and scope.covers_folder(folder) == "outside":
+        return _outside(folder, scope)
     base = _resolve(folder) if folder else VAULT_PATH
     if not base.exists():
         return f"Folder not found: {folder}"
 
     notes = sorted(base.rglob("*.md"))
     notes = [n for n in notes if ".obsidian" not in n.parts and ".erudition" not in n.parts]
+    lines = _scope_paths([_note_to_vault_path(n) for n in notes])
 
-    if not notes:
+    if not lines:
         return "No notes found."
-
-    lines = [_note_to_vault_path(n) for n in notes]
     return "\n".join(lines)
 
 
@@ -374,21 +450,23 @@ def _search_notes_linear_scan(
     """The original full linear scan, kept as the fallback for when the FTS5
     index isn't available (e.g. a sqlite3 build without FTS5 compiled in).
     """
+    candidates = [
+        _note_to_vault_path(note_path)
+        for note_path in sorted(base.rglob("*.md"))
+        if ".obsidian" not in note_path.parts and ".erudition" not in note_path.parts
+    ]
+    candidates = [rel for rel in candidates if not (skip_folder and _under(rel, skip_folder))]
+    candidates = _scope_paths(candidates)
     results = []
-    note_count = 0
-    for note_path in sorted(base.rglob("*.md")):
-        if ".obsidian" in note_path.parts or ".erudition" in note_path.parts:
-            continue
-        if skip_folder and _under(_note_to_vault_path(note_path), skip_folder):
-            continue
-        note_count += 1
-        matches = _line_matches(note_path, query_lower)
+    for rel in candidates:
+        matches = _line_matches(VAULT_PATH / rel, query_lower)
         if matches:
-            results.append(f"{_note_to_vault_path(note_path)}\n" + "\n".join(matches))
-    return results, note_count
+            results.append(f"{rel}\n" + "\n".join(matches))
+    return results, len(candidates)
 
 
 @mcp.tool()
+@_fail_closed
 def search_notes(query: str, folder: str = "", include_archive: bool = False) -> str:
     """
     Search note contents for a query string (case-insensitive). Backed by a
@@ -405,6 +483,9 @@ def search_notes(query: str, folder: str = "", include_archive: bool = False) ->
             folder (from its note interface) are left out, unless `folder`
             itself is inside the archive.
     """
+    scope = _scope()
+    if scope is not None and scope.covers_folder(folder) == "outside":
+        return _outside(folder, scope)
     base = _resolve(folder) if folder else VAULT_PATH
     if not base.exists():
         return f"Folder not found: {folder}"
@@ -424,7 +505,7 @@ def search_notes(query: str, folder: str = "", include_archive: bool = False) ->
         matched_paths, note_count = search_index.search(VAULT_PATH, query)
         terms = _extract_search_terms(query)
         results = []
-        for rel_path in matched_paths:
+        for rel_path in _scope_paths(matched_paths):
             note_path = VAULT_PATH / rel_path
             if not note_path.is_relative_to(base):
                 continue
@@ -440,8 +521,11 @@ def search_notes(query: str, folder: str = "", include_archive: bool = False) ->
 
     elapsed = time.perf_counter() - start
 
+    if scope is not None and elapsed >= _SLOW_SEARCH_THRESHOLD_SECONDS:
+        note_count = len(_scope_paths(_all_note_paths()))
+
     if not results:
-        output = f"No matches found for: {query}"
+        output = f"No matches in scope '{scope.name}'." if scope else f"No matches found for: {query}"
     else:
         output = f"Found {len(results)} note(s) matching '{query}':\n\n" + "\n\n".join(results)
 
@@ -456,6 +540,7 @@ def search_notes(query: str, folder: str = "", include_archive: bool = False) ->
 
 
 @mcp.tool()
+@_fail_closed
 def rebuild_search_index() -> str:
     """
     Force a full rebuild of the search index from scratch. search_notes
@@ -463,14 +548,18 @@ def rebuild_search_index() -> str:
     mostly a manual escape hatch: recovery after something unexpected, or
     just peace of mind after a large batch of external edits.
     """
+    scope = _scope()
     try:
         changed = search_index.rebuild_index(VAULT_PATH)
     except SearchIndexUnavailable as exc:
         return f"Search index unavailable: {exc}"
+    if scope is not None:
+        return f"Rebuilt search index: {len(_scope_paths(_all_note_paths()))} note(s) in scope '{scope.name}'."
     return f"Rebuilt search index: {changed} note(s) indexed."
 
 
 @mcp.tool()
+@_fail_closed
 def write_note(path: str, content: str, overwrite: bool = False, dry_run: bool = False) -> str:
     """
     Write a note to the vault.
@@ -482,14 +571,25 @@ def write_note(path: str, content: str, overwrite: bool = False, dry_run: bool =
         dry_run: If True, write nothing and return a preview instead: the new
             content for a brand-new note, or a diff against the existing one.
     """
+    refusal = _write_refusal(path)
+    if refusal:
+        return refusal
     action = "overwrite" if _resolve(path).exists() else "write"
     return _write_vault_file(path, content, overwrite, action, dry_run=dry_run)
+
+
+def _write_refusal(path: str) -> str | None:
+    scope = _scope()
+    if scope is not None and not scope.writable(path):
+        return _outside(path, scope)
+    return None
 
 
 _LIST_ITEM_RE = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])[ \t]")
 
 
 @mcp.tool()
+@_fail_closed
 def append_to_note(path: str, content: str, dry_run: bool = False) -> str:
     """
     Append content to the end of a note, creating it (and any parent folders)
@@ -502,6 +602,9 @@ def append_to_note(path: str, content: str, dry_run: bool = False) -> str:
         content: Markdown content to append
         dry_run: If True, write nothing and return a preview (diff) instead.
     """
+    refusal = _write_refusal(path)
+    if refusal:
+        return refusal
     if not path.endswith(".md"):
         return "Error: path must end with .md"
 
@@ -519,6 +622,7 @@ def append_to_note(path: str, content: str, dry_run: bool = False) -> str:
 
 
 @mcp.tool()
+@_fail_closed
 def str_replace_in_note(
     path: str, old_string: str, new_string: str, dry_run: bool = False
 ) -> str:
@@ -540,6 +644,10 @@ def str_replace_in_note(
         new_string: The text to replace it with.
         dry_run: If True, write nothing and return a preview (diff) instead.
     """
+    refusal = _write_refusal(path)
+    if refusal:
+        return refusal
+
     def replaced(old_content: str | None) -> str:
         if old_content is None:
             raise _Refused(f"Note not found: {path}")
@@ -557,6 +665,7 @@ def str_replace_in_note(
 
 
 @mcp.tool()
+@_fail_closed
 def append_log_line(
     project: str,
     what: str,
@@ -585,10 +694,13 @@ def append_log_line(
             nothing is written.
         date: YYYY-MM-DD of the Daily note to write to (default: today).
     """
+    scope = _scope()
     interface, warning = _vault_interface()
     if interface is None:
         reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
         return f"append_log_line is off: {reason}"
+    if scope is not None and project.strip() not in scope.projects(_projects_root(interface)):
+        return _outside(f"[[{project.strip()}]]", scope)
 
     try:
         result = logline.append_log_line(VAULT_PATH, interface, project, what, outcome, source, id, date)
@@ -609,6 +721,7 @@ def append_log_line(
 
 
 @mcp.tool()
+@_fail_closed
 def list_pending(days: int = 14) -> str:
     """
     List draft Log lines waiting for review: the `## Log (pending)` sections
@@ -616,14 +729,19 @@ def list_pending(days: int = 14) -> str:
     writes one per work session; approve, edit or discard them with
     resolve_pending.
     """
+    scope = _scope()
     interface, warning = _vault_interface()
     if interface is None:
         reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
         return f"list_pending is off: {reason}"
-    return pending.format_list(*pending.list_pending(VAULT_PATH, interface, days))
+    items, errors = pending.list_pending(VAULT_PATH, interface, days)
+    if scope is not None:
+        items = pending.scope_lines(items, scope, interface.folders.projects)
+    return pending.format_list(items, errors)
 
 
 @mcp.tool()
+@_fail_closed
 def resolve_pending(
     approve: list[str] | None = None,
     discard: list[str] | None = None,
@@ -640,15 +758,22 @@ def resolve_pending(
         edits: {id: "what → outcome"} to approve with new text; start the
             value with "[[Project]] " to change the project too.
     """
+    scope = _scope()
     interface, warning = _vault_interface()
     if interface is None:
         reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
         return f"resolve_pending is off: {reason}"
+    approve, discard, edits = approve or [], discard or [], edits or {}
+    refusals: list[str] = []
+    if scope is not None:
+        approve, discard, edits, refusals = _scoped_review(scope, interface, approve, discard, edits)
+        if not (approve or discard or edits):
+            return "\n".join(refusals) or f"Nothing to resolve in scope '{scope.name}'."
     try:
-        report = pending.resolve_pending(VAULT_PATH, interface, approve or [], discard or [], edits or {})
+        report = pending.resolve_pending(VAULT_PATH, interface, approve, discard, edits)
     except TimeoutError as exc:
         return f"Nothing changed: {exc}. Try again."
-    message = report.message()
+    message = "\n".join(refusals + [report.message()])
     for rel in report.paths:
         index_warning = _index_written(rel)
         if index_warning:
@@ -660,17 +785,112 @@ def resolve_pending(
     return message
 
 
+def _scoped_review(
+    scope: Scope, interface: Interface, approve: list[str], discard: list[str], edits: dict[str, str]
+) -> tuple[list[str], list[str], dict[str, str], list[str]]:
+    """The scope's share of a resolve_pending request, plus one refusal per
+    id or edit it may not touch. An id outside the scope and an id that
+    doesn't exist get the same refusal."""
+    root = interface.folders.projects
+    items, _ = pending.list_pending(VAULT_PATH, interface, 60)
+    allowed = [item.id for item in pending.scope_lines(items, scope, root)]
+    projects = set(scope.projects(root))
+    refusals: list[str] = []
+
+    def keep(ids: list[str]) -> list[str]:
+        if list(ids) == ["all"]:
+            return list(allowed)
+        kept = []
+        for id in ids:
+            if id in allowed:
+                kept.append(id)
+            else:
+                refusals.append(f"Refused: id {id} not found in scope '{scope.name}'.")
+        return kept
+
+    kept_approve, kept_discard = keep(approve), keep(discard)
+    kept_edits = {}
+    for id, text in edits.items():
+        if id not in allowed:
+            refusals.append(f"Refused: id {id} not found in scope '{scope.name}'.")
+            continue
+        lead = re.match(r"^\[\[([^\]]+)\]\]\s", " ".join(text.split()) + " ")
+        if lead:
+            target = lead.group(1).replace("[", "").replace("]", "").replace("|", "").strip()
+            if target not in projects:
+                refusals.append(_outside(f"[[{target}]]", scope))
+                continue
+        kept_edits[id] = text
+    return kept_approve, kept_discard, kept_edits, refusals
+
+
 @mcp.tool()
+@_fail_closed
+def recent_log(project: str = "", days: int = 14) -> str:
+    """
+    Read recent Log lines: the `## Log` lines (not pending drafts) of the
+    Daily notes from the last `days` days, today included, newest first, as
+    written. In a scoped session only the scope's projects are shown.
+
+    Args:
+        project: Only lines about this project or area (e.g. "Erudition").
+            Empty for all.
+        days: How many days back to read (default 14).
+    """
+    scope = _scope()
+    interface, warning = _vault_interface()
+    if interface is None:
+        reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
+        return f"recent_log is off: {reason}"
+    project = project.strip()
+    projects: set[str] | None = {project} if project else None
+    if scope is not None:
+        allowed = set(scope.projects(interface.folders.projects))
+        if project and project not in allowed:
+            return _outside(f"[[{project}]]", scope)
+        projects = projects or allowed
+    entries = logline.read_log_lines(VAULT_PATH, interface, projects, days, "newest")
+    if not entries:
+        return f"No Log lines in the last {days} day(s)."
+    return "\n".join(f"{entry.date.isoformat()} {entry.line}" for entry in entries)
+
+
+@mcp.tool()
+@_fail_closed
+def scope_info() -> str:
+    """
+    Which part of the vault this session can see: "personal (full vault)",
+    or a scope's name, its read-write folders, its read-only shared entries
+    and the projects it may log to.
+    """
+    scope = _scope()
+    if scope is None:
+        return "personal (full vault)"
+    interface, _ = _vault_interface()
+    return "\n".join([
+        f"Scope: {scope.name}",
+        f"Notes (read-write): {', '.join(scope.spec.notes)}",
+        f"Shared (read-only): {', '.join(scope.spec.shared) or 'none'}",
+        f"Projects: {', '.join(sorted(scope.projects(_projects_root(interface)))) or 'none'}",
+    ])
+
+
+@mcp.tool()
+@_fail_closed
 def list_memory_types() -> str:
     """
     List the vault's configured memory taxonomy: the valid `type` values for
     save_memory, and what each one is for.
     """
+    scope = _scope()
+    if scope is not None:
+        return _memory_refusal(scope)
     types = sorted(_config.taxonomy.values(), key=lambda t: t.name)
     return "\n".join(f"{t.name}: {t.description}" for t in types)
 
 
 @mcp.tool()
+@_fail_closed
 def save_memory(
     type: str,
     name: str,
@@ -705,6 +925,9 @@ def save_memory(
         dry_run: If True, write nothing (and don't touch the index) — return a
             preview instead.
     """
+    scope = _scope()
+    if scope is not None:
+        return _memory_refusal(scope)
     if type not in _config.taxonomy:
         valid = ", ".join(sorted(_config.taxonomy))
         return f"Unknown memory type '{type}'. Valid types: {valid}."
@@ -782,6 +1005,7 @@ def _sync_memory_impl() -> tuple[bool, str]:
 
 
 @mcp.tool()
+@_fail_closed
 def sync_memory() -> str:
     """
     Mirror every file (including subfolders) in the vault's memory folder out
@@ -794,6 +1018,9 @@ def sync_memory() -> str:
     erudition.toml), else Claude Code's per-project memory folder for this
     vault. Refuses, changing nothing, if the vault's memory folder is missing.
     """
+    scope = _scope()
+    if scope is not None:
+        return _memory_refusal(scope)
     _, message = _sync_memory_impl()
     return message
 

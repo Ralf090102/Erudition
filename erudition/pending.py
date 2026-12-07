@@ -17,10 +17,14 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from erudition import dailynote, logline, state
 from erudition.interface import Interface
 from erudition.logline import Draft, LogResult
+
+if TYPE_CHECKING:
+    from erudition.scope import Scope
 
 PENDING = dailynote.PENDING
 _LINE_RE = re.compile(
@@ -154,6 +158,17 @@ def pending_id(line: str) -> str | None:
     `list_pending` and `resolve_pending` can't see (lint L14 flags those)."""
     m = _LINE_RE.match(line.strip())
     return m.group("id") if m and m.group("id") else None
+
+
+def scope_lines(lines: list[Pending], scope: Scope, projects_root: str = "01-Projects") -> list[Pending]:
+    """The pending lines whose `[[project]]` is one of the scope's projects."""
+    projects = set(scope.projects(projects_root))
+    kept = []
+    for item in lines:
+        match = _LINE_RE.match(item.line)
+        if match and match.group("project").strip() in projects:
+            kept.append(item)
+    return kept
 
 
 def format_list(items: list[Pending], errors: list[str], limit: int = 50) -> str:

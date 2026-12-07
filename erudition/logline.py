@@ -28,6 +28,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 from erudition import dailynote
 from erudition.interface import Interface
@@ -67,6 +68,70 @@ class Draft:
 
     def line(self) -> str:
         return format_line(self.project, self.what, self.outcome, self.source, self.id)
+
+
+@dataclass(frozen=True)
+class LogEntry:
+    """One line of a Daily's `## Log`, as written. `project` is its leading
+    `[[link]]` target, None when the line doesn't start with one."""
+
+    date: dt.date
+    project: str | None
+    line: str
+    path: str
+
+
+_SUBJECT_RE = re.compile(r"^- \[\[([^\]|#]+)")
+
+
+def read_log_lines(
+    vault: Path,
+    interface: Interface,
+    projects: set[str] | None,
+    days: int | None,
+    order: Literal["newest", "oldest"] = "newest",
+    today: dt.date | None = None,
+) -> list[LogEntry]:
+    """`## Log` lines (never pending ones) of the Daily notes from the last
+    `days` days, today included and counted like `list_pending` (None: every
+    Daily), limited to lines about `projects` (None: all). Unreadable Dailies
+    are skipped."""
+    found: list[LogEntry] = []
+    for day, rel in _dailies(Path(vault), interface, days, today or dt.date.today()):
+        try:
+            text, _ = dailynote.read(Path(vault) / rel)
+        except (OSError, UnicodeDecodeError):
+            continue
+        lines = text.split("\n")
+        bounds = dailynote.section(lines, "Log")
+        if bounds is None:
+            continue
+        for raw in lines[bounds[0] + 1:bounds[1]]:
+            line = raw.strip()
+            if not line.startswith("- ") or line == "-":
+                continue
+            match = _SUBJECT_RE.match(line)
+            project = match.group(1).strip() if match else None
+            if projects is not None and project not in projects:
+                continue
+            found.append(LogEntry(day, project, line, rel))
+    if order == "newest":
+        found.reverse()
+    return found
+
+
+def _dailies(vault: Path, interface: Interface, days: int | None, today: dt.date) -> list[tuple[dt.date, str]]:
+    """(date, vault-relative path) of existing Dailies, oldest first."""
+    if days is not None:
+        wanted = [today - dt.timedelta(days=back) for back in range(days, -1, -1)]
+        return [(day, interface.daily_path(day)) for day in wanted if (vault / interface.daily_path(day)).is_file()]
+    out = []
+    for path in vault.rglob("*.md"):
+        rel = path.relative_to(vault).as_posix()
+        day = interface.daily_date(rel)
+        if day is not None:
+            out.append((day, rel))
+    return sorted(out)
 
 
 def neutralise(text: str) -> str:

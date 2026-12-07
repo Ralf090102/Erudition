@@ -1,0 +1,7 @@
+Found 2 note(s) matching 'Running':
+
+04-Archive/Old/Old.md
+  L5: Running shoes, archived.
+
+02-Areas/Fitness/Fitness.md
+  L6: Running plan.

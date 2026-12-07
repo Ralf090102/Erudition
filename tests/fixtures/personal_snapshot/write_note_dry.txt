@@ -1,0 +1,4 @@
+Dry run: would create 00-Inbox/idea.md
+
+# Idea
+
