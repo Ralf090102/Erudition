@@ -24,7 +24,8 @@ jobs:
           tag="${GITHUB_REF_NAME#v}"
           version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' erudition/__init__.py)"
           echo "tag=$tag version=$version"
-          test -n "$version" && test "$tag" = "$version"
+          test -n "$version"
+          test "$tag" = "$version"
           git fetch --quiet origin main
           git merge-base --is-ancestor "$GITHUB_SHA" origin/main
       - name: Build sdist and wheel
