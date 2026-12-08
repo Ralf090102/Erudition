@@ -13,6 +13,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import approve
+
 from erudition import bootstrap, doctor
 
 FAKE_CLAUDE = textwrap.dedent(
@@ -113,6 +115,7 @@ def setup(tmp_path, monkeypatch):
         (vault / rel).parent.mkdir(parents=True, exist_ok=True)
         (vault / rel).write_text("---\ntype: project\n---\n", encoding="utf-8")
     (vault / "00-Inbox" / "Tuncarp").mkdir(parents=True)
+    approve(vault)
 
     (bin_dir / "fake_claude.py").write_text(FAKE_CLAUDE, encoding="utf-8")
     if os.name == "nt":
@@ -304,6 +307,7 @@ def test_missing_skill_fails_the_rest_link(setup, capsys):
     manifest = setup["vault"] / "System" / "machines.toml"
     manifest.write_text(manifest.read_text(encoding="utf-8").replace(
         'skills = ["eru-catchup", "tdd"]', 'skills = ["eru-catchup", "nope", "tdd"]'), encoding="utf-8")
+    approve(setup["vault"])
     code, out = _run(setup, capsys, "--scope", "tuncarp")
     assert code == 1
     assert "❌ skills: nope" in out
@@ -314,6 +318,7 @@ def test_empty_skill_list_is_fine(setup, capsys):
     manifest = setup["vault"] / "System" / "machines.toml"
     manifest.write_text(manifest.read_text(encoding="utf-8").replace(
         'skills = ["eru-catchup", "tdd"]', "skills = []"), encoding="utf-8")
+    approve(setup["vault"])
     code, out = _run(setup, capsys, "--scope", "tuncarp")
     assert code == 0, out
 
@@ -323,6 +328,36 @@ def test_unknown_scope_stops(setup, capsys):
     assert code == 1
     assert "tuncarp" in out
     assert not setup["config"].exists()
+
+
+def test_scope_bootstrap_refuses_without_an_approved_lock(setup, capsys):
+    (setup["vault"] / "System" / "access.lock").unlink()
+    code, out = _run(setup, capsys, "--scope", "tuncarp")
+    assert code == 1
+    assert "access.lock is missing" in out and "erudition access approve" in out
+    assert not setup["config"].exists()
+
+
+def test_scope_bootstrap_uses_the_lock_not_the_live_manifest(setup, capsys):
+    """An unapproved edit (a new skill) doesn't reach the account until approved."""
+    manifest = setup["vault"] / "System" / "machines.toml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        'skills = ["eru-catchup", "tdd"]', 'skills = ["eru-catchup", "eru-daily", "tdd"]'), encoding="utf-8")
+    code, out = _run(setup, capsys, "--scope", "tuncarp")
+    assert code == 0, out
+    assert not os.path.lexists(setup["config"] / "skills" / "eru-daily")
+
+
+def test_doctor_scope_reports_refusals(setup, capsys):
+    from erudition import refusals
+
+    _run(setup, capsys, "--scope", "tuncarp")
+    for _ in range(2):
+        refusals.record(setup["vault"], account="tuncarp", surface="read_note", path="Memory/user_profile.md",
+                        action="read", rule="no grant", zone=None)
+    doctor.run(["--vault", str(setup["vault"]), "--home", str(setup["home"]), "--scope", "tuncarp"])
+    out = capsys.readouterr().out
+    assert "refusals: 2 in the last 7 days: no grant 2" in out
 
 
 def test_next_steps_printed(setup, capsys):

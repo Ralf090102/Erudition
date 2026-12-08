@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from erudition import bootstrap, digest, doctor, hooks, logline, pending, scope_cli
+from erudition import access_cli, bootstrap, digest, doctor, hooks, logline, pending, scope_cli
 from conftest import approve
 
 from erudition import access
@@ -507,8 +507,8 @@ BITES = {
     "hooks.scope_skips_mirror": lambda mp, server: mp.setattr(hooks, "scope_skips_mirror", lambda scope: False),
     "hooks.scope_status": lambda mp, server: mp.setattr(hooks, "scope_status", _raw_status),
     "digest.scope_session_filter": lambda mp, server: mp.setattr(digest, "scope_session_filter", lambda project, scope, *a: True),
-    "scope_cli.export_log_lines": lambda mp, server: mp.setattr(
-        scope_cli, "export_log_lines", lambda scope, vault, interface: _read_log_lines(vault, interface, None, None, "oldest")
+    "access_cli.export_log_lines": lambda mp, server: mp.setattr(
+        access_cli, "export_log_lines", lambda vault, interface, zone: _read_log_lines(vault, interface, None, None, "oldest")
     ),
     "access.current_account": lambda mp, server: mp.setattr(
         access, "current_account", lambda *a, **k: access.PERSONAL_IDENTITY
@@ -525,7 +525,7 @@ BITE_SURFACE = {
     "hooks.scope_skips_mirror": "wrote",
     "hooks.scope_status": "stop",
     "digest.scope_session_filter": "vault",
-    "scope_cli.export_log_lines": "wrote",
+    "access_cli.export_log_lines": "wrote",
     "access.current_account": "mix",
 }
 

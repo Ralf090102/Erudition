@@ -33,3 +33,29 @@
 **Must not touch:** `access.py` (bug fixes as amendments only), `server.py`, `hooks.py`, `guard.py`.
 
 **Depends on:** 01, 02, 03 (refusal log), 04.
+
+## Clarifications (build, 2026-12-09)
+
+- **Approve and deny rules.** `access approve` calls `denyrules.regenerate(vault, table, lock_sha, host)` once. Looping over this machine's non-personal config folders is `regenerate`'s job (06), so "once per non-personal config folder" holds without a second loop here.
+- **Exit codes.** With hits, a scan run without a terminal and without `--yes` exits 2 (`rerun with --yes`), like `approve` and `purge --apply`. In a terminal, answering anything but `y` exits 1 and changes nothing. That is the eval's "exit 1" case, tested through a pseudo-terminal and skipped on Windows.
+- **Pre-share scan.**
+  - Account IDs are never personal terms, alongside the shared notes and the repo names. Otherwise a `touched_by: [tuncarp]` stamp in the shared notes always hits on the `Tuncarp` project title.
+  - ISO dates are blanked before the phone check, because `2026-12-09` has 8 digits with separators.
+  - A claimed repo that is missing or isn't a git repository is reported as a hit (`not scanned`), never skipped.
+- **`scope` aliases.**
+  - `scope show <n>` is `access show <n>`, and `scope export <n> --out D` is `access export professional/<n> D`.
+  - `scope add` on a v5 `[scopes]` manifest refuses and points to `access migrate`.
+  - `scope add` creates `shared/reference` with `Memory/writing.md` and `Templates`, v5's README default list.
+  - Account ID rules apply to the name: lowercase ASCII and not `personal`, `foreign` or `skills`.
+- **Migrate.**
+  - Comments inside the removed `[scopes]` tables go with them. Every other row, `[hosts.*]` included, stays byte for byte.
+  - The new tables are appended at the end of the file.
+  - The migrated table must give the same `canonical()` bytes as the v5 reading, or nothing is written.
+- **Purge.** The "first approval" date is the commit that first added `System/access.lock` (git), else the lock's `approved_at` in local time.
+- **Bootstrap and doctor.**
+  - `bootstrap --scope` and `doctor --scope` build the account from the approved lock, never the live manifest, so an unapproved edit doesn't reach the account folder. Its write zones become `notes`, its read-only zones `shared`, and its config folder is this host's.
+  - A lock problem refuses with the `access approve` hint.
+  - `doctor` (personal) adds `access`, `zones` and `refusals` lines, only when the manifest has `[access]` or a lock exists, so a v5 vault's output is unchanged.
+  - `doctor --scope` shows the per-rule refusal counts only to the personal account.
+- **`access show`.** With no valid lock, it says `Lock: missing: run erudition access approve` instead of comparing tables. `approval_line` returns None for a v5 vault without a lock, which would have read "matches".
+- **README test.** `tests/test_readme_examples.py::test_every_scopes_command_runs_as_shown` is a strict xfail. The README's v5 Scopes section no longer matches the aliases, and 08 rewrites both.

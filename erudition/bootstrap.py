@@ -22,7 +22,8 @@ import tomllib
 from pathlib import Path
 from typing import Callable
 
-from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, load_manifest
+from erudition import access
+from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, ScopeSpec, host_key, load_manifest
 from erudition.scope import Scope, same_folder
 
 
@@ -587,12 +588,42 @@ def shell_scope(manifest: Manifest, home: Path, home_overridden: bool) -> str | 
     current = os.environ.get("CLAUDE_CONFIG_DIR")
     if not current:
         return None
-    host = manifest.current_host()[1]
-    for name, spec in manifest.scopes.items():
-        folder = scope_config_dir(home, home_overridden, Scope(spec, Path(".")), host)
+    try:
+        table = manifest.access
+    except ManifestError:
+        return None
+    host = manifest.current_host()[0]
+    for name, account in table.accounts.items():
+        if name == access.PERSONAL:
+            continue
+        spec = ScopeSpec(name, (), config_dir=account.host_config_dirs.get(host) or account.config_dir)
+        folder = scope_config_dir(home, home_overridden, Scope(spec, Path(".")), {})
         if folder is not None and same_folder(folder, Path(current)):
             return name
     return None
+
+
+def approved_scope(vault: Path, manifest: Manifest, name: str) -> ScopeSpec | str:
+    """Account `name` as the approved lock grants it, in the shape the
+    scope steps take: zones it may write are `notes`, zones it may only read
+    are `shared`, and its config folder is this host's. A string is the
+    refusal: a lock problem or an unknown account."""
+    lock = access.load_lock(vault)
+    if isinstance(lock, access.LockProblem):
+        detail = f" ({lock.detail})" if lock.detail else ""
+        return f"{access.LOCK_PATH} is {lock.kind}{detail}; nothing is set up until access is approved"
+    account = lock.accounts.get(name)
+    if account is None or name == access.PERSONAL:
+        known = ", ".join(sorted(a for a in lock.accounts if a != access.PERSONAL)) or "(none approved)"
+        return f"unknown account {name!r}. Approved accounts: {known}"
+    notes = [e for g in account.grants if "write" in g.allow for e in lock.zones[g.zone].notes]
+    shared = [e for g in account.grants if "write" not in g.allow and "read" in g.allow
+              for e in lock.zones[g.zone].notes if e not in notes]
+    host = manifest.current_host()[0]
+    return ScopeSpec(
+        name, tuple(dict.fromkeys(notes)), tuple(dict.fromkeys(shared)), account.skills, account.claude_md,
+        account.host_config_dirs.get(host) or account.config_dir,
+    )
 
 
 def scope_refusal(name: str) -> str:
@@ -742,16 +773,15 @@ def _under_vault(path: str, vault: Path) -> bool:
 
 
 def run_scope(r: Run, vault: Path, manifest: Manifest, name: str) -> int:
-    spec = manifest.scopes.get(name)
-    if spec is None:
-        known = ", ".join(sorted(manifest.scopes)) or "(none declared)"
-        r.fail("scope", f"unknown scope {name!r}. Known scopes: {known}", f"add [scopes.{name}] to {DEFAULT_MANIFEST_PATH}")
+    spec = approved_scope(vault, manifest, name)
+    if isinstance(spec, str):
+        r.fail("scope", f"Refused: {spec}", "run `erudition access approve` as the personal account")
         return 1
     scope = Scope(spec, vault)
     host = manifest.current_host()[1]
-    config_dir = scope_config_dir(r.home, r.home_overridden, scope, host)
+    config_dir = scope_config_dir(r.home, r.home_overridden, scope, {})
     if config_dir is None:
-        r.fail("scope", f"scope {name} has no config_dir", f"add config_dir to [scopes.{name}]")
+        r.fail("scope", f"account {name} has no config_dir", f"add config_dir to [accounts.{name}]")
         return 1
     r.config_dir = config_dir
     r.same("scope", f"{name} → {config_dir}")
