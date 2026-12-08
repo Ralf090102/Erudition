@@ -38,6 +38,7 @@ from erudition import terms as personal_terms
 from erudition.interface import load_interface
 from erudition.manifest import host_key, load_manifest
 
+FIXED = ("job search", "side hustle", "side-hustle", "Garmin")
 SKIP_RECORDS = {"last-prompt", "queue-operation", "custom-title", "api-request", "api-request-blob",
                 "api-request-shape", "api-request-route", "summary"}
 SKIP_ATTACHMENTS = {"prompt_snapshot", "queued_command"}
@@ -104,7 +105,7 @@ def terms(vault: Path, account_id: str) -> list[str]:
     visible = _visible_text(vault, table, account_id, readable)
     found = {t.lower(): t for t in personal_terms.note_terms(
         hidden, keep=lambda term: term.casefold() not in repos and not _pattern(term).search(visible))}
-    for phrase in personal_terms.FIXED:
+    for phrase in FIXED:
         found.setdefault(phrase.lower(), phrase)
     return sorted(found.values(), key=str.lower)
 

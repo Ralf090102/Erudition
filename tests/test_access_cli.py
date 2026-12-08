@@ -330,3 +330,73 @@ def test_transcript_grep_by_account(v5, tmp_path, said, hits):
     )
     assert f"{hits} hits" in result.stdout, result.stdout + result.stderr
     assert result.returncode == (1 if hits else 0)
+
+
+def test_zone_grant_and_revoke_refuse_an_account_not_written_as_one_table(world):
+    text = world.manifest.read_text(encoding="utf-8")
+    start, end = text.index("grants = [\n"), text.index("]\n\n[zones.") + 2
+    text = text[:start] + text[end:] + "".join(
+        f'\n[[accounts.tuncarp.grants]]\nzone = "{zone}"\nallow = {allow}\n'
+        for zone, allow in (("professional/tuncarp", '["read", "write", "log"]'), ("shared/reference", '["read"]')))
+    world.manifest.write_text(text, encoding="utf-8")
+    assert load_manifest(world.vault).access.accounts["tuncarp"].allows("shared/reference", "read")
+    for args in (("grant", "tuncarp", "professional/tuncarp", "read"), ("revoke", "tuncarp", "shared/reference")):
+        result = cli(world, "zone", *args)
+        assert result.returncode == 1 and "Traceback" not in result.stderr, result.stderr
+        assert "edit it by hand" in result.stdout
+        assert world.manifest.read_text(encoding="utf-8") == text
+
+
+def test_export_skips_a_link_out_of_the_zone(approved, tmp_path):
+    link = approved.vault / "01-Projects/Tuncarp/link.md"
+    try:
+        link.symlink_to(approved.vault / "02-Areas/Fitness/Fitness.md")
+    except OSError as exc:
+        pytest.skip(f"can't create a link here: {exc}")
+    out = tmp_path / "export"
+    _ok(cli(approved, "access", "export", "professional/tuncarp", str(out)))
+    assert not (out / "01-Projects/Tuncarp/link.md").exists()
+    assert "Running plan" not in "".join(p.read_text(encoding="utf-8") for p in out.rglob("*.md"))
+
+
+def test_export_and_purge_survive_a_note_that_is_not_utf8(approved, tmp_path):
+    (approved.vault / "05-Self").mkdir()
+    (approved.vault / "05-Self/bin.md").write_bytes(b"\xff\xfe\x00junk")
+    _ok(cli(approved, "access", "export", "professional/tuncarp", str(tmp_path / "export")))
+    _ok(cli(approved, "access", "purge", "tuncarp"))
+
+
+def test_scope_add_rerun_leaves_an_account_with_other_notes_alone(world):
+    _ok(cli(world, "zone", "add", "professional/acme", "--notes", "01-Projects/Orion"))
+    text = world.manifest.read_text(encoding="utf-8")
+    world.manifest.write_text(text + '\n[accounts.acme]\ngrants = [{ zone = "professional/acme", allow = ["read"] }]\n',
+                              encoding="utf-8")
+    before = world.manifest.read_bytes()
+    assert _ok(cli(world, "scope", "add", "Acme")).strip() == "Account 'acme' already exists."
+    assert not (world.vault / "01-Projects/Acme").exists() and not (world.vault / "00-Inbox/Acme").exists()
+    assert world.manifest.read_bytes() == before
+
+
+def test_scope_add_over_an_existing_zone_reports_its_notes(world):
+    _ok(cli(world, "zone", "add", "professional/acme", "--notes", "01-Projects/Orion"))
+    out = _ok(cli(world, "scope", "add", "Acme"))
+    assert "zone professional/acme (01-Projects/Orion)" in out
+    assert not (world.vault / "01-Projects/Acme").exists() and not (world.vault / "00-Inbox/Acme").exists()
+
+
+def test_approve_with_nothing_changed_still_regenerates_deny_rules(approved, monkeypatch):
+    for key, value in env(approved).items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    calls = []
+    monkeypatch.setattr(access_cli.denyrules, "regenerate", lambda *args: calls.append(args) or [])
+    assert "already approved" in access_cli.approve(approved.vault)
+    assert len(calls) == 1
+
+
+def test_manifest_edits_keep_crlf_line_endings(world):
+    world.manifest.write_bytes(world.manifest.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
+    _ok(cli(world, "zone", "add", "professional/side", "--notes", "01-Projects/Orion"))
+    data = world.manifest.read_bytes()
+    assert b"[zones.\"professional/side\"]\r\n" in data and b"\n" not in data.replace(b"\r\n", b"")
+    assert not list(world.manifest.parent.glob("*.tmp"))

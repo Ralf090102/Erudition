@@ -4,8 +4,8 @@ folder. `scripts/transcript_grep.py` greps a work session's transcript for
 them; `erudition zone add`/`grant` scan a zone about to be shared for them.
 
 Matching is whole-word and case-insensitive. Titles shorter than three
-characters, a few generic words that would match ordinary code, and the
-tool's own names (`Eru`, `Erudition`, `eru-*`, `mcp__*`) are never terms.
+characters, a few generic words that would match ordinary code, and tool,
+skill and MCP names (`Erudition`, `mcp__*`, `ALLOWED_NAMES`) are never terms.
 """
 
 from __future__ import annotations
@@ -14,7 +14,6 @@ import re
 from collections.abc import Callable, Iterable
 from pathlib import Path
 
-FIXED = ("job search", "side hustle", "side-hustle", "Garmin")
 GENERIC = {"self", "profile", "index", "notes", "readme", "inbox", "career"}
 ALLOWED_NAMES = re.compile(r"^(eru|erudition|eruvoice|eru-.*|mcp__.*)$", re.IGNORECASE)
 _H1 = re.compile(r"^# (.+)$", re.MULTILINE)
@@ -67,4 +66,4 @@ def pattern(term: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![\w-]){re.escape(term)}(?![\w-])", re.IGNORECASE)
 
 
-__all__ = ["ALLOWED_NAMES", "FIXED", "GENERIC", "is_term", "note_terms", "notes_under", "pattern", "personal_notes", "title"]
+__all__ = ["ALLOWED_NAMES", "GENERIC", "is_term", "note_terms", "notes_under", "pattern", "personal_notes", "title"]

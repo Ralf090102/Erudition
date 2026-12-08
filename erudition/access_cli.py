@@ -12,8 +12,10 @@ purge access.
 
 Every command runs as the personal account only. `migrate`, `zone …` and
 `scope add` edit `System/machines.toml` as text: they insert, replace or
-remove whole tables and keep everything else (comments, host sections, key
-order) byte for byte, through a temp file and a rename. A change reaches a
+remove whole tables and keep every other row (comments, host sections, key
+order, line endings) byte for byte, through a temp file and a rename. A
+table they replace (`zone grant` and `revoke` rewrite `[accounts.<id>]`) is
+written fresh, without the comments it held. A change reaches a
 non-personal account only after `access approve` writes `System/access.lock`.
 
 Sharing a zone (`zone add shared/…`, `zone grant` on a `shared/*` zone)
@@ -120,6 +122,12 @@ def _header_key(row: str) -> tuple[str, ...] | None:
     return tuple(key)
 
 
+def _array_key(row: str) -> tuple[str, ...] | None:
+    """The key of a `[[array.of.tables]]` header row, else None."""
+    match = re.match(r"^\s*\[\[(?P<inner>[^\[\]]+)\]\]\s*(?:#.*)?$", row)
+    return _header_key(f"[{match['inner']}]") if match else None
+
+
 def _table_spans(rows: list[str], wanted: Callable[[tuple[str, ...]], bool]) -> list[tuple[int, int]]:
     """(header row, past-last row) of every table whose key `wanted` accepts.
     Blank and comment rows just above the next header belong to that header."""
@@ -191,8 +199,9 @@ def _manifest_path(vault: Path) -> Path:
 
 
 def _raw(vault: Path) -> tuple[str, dict]:
+    """The manifest as text with `\n` newlines, and parsed."""
     path = _manifest_path(vault)
-    text = path.read_text(encoding="utf-8") if path.is_file() else ""
+    text = dailynote.read(path)[0] if path.is_file() else ""
     try:
         return text, tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
@@ -206,30 +215,31 @@ def table_of(text: str) -> AccessTable:
     return access.load_access(data, hosts if isinstance(hosts, dict) else {})
 
 
-def _write_manifest(vault: Path, text: str) -> AccessTable:
+def _checked_table(text: str) -> AccessTable:
     try:
-        table = table_of(text)
+        return table_of(text)
     except (ManifestError, tomllib.TOMLDecodeError) as exc:
         raise AccessCliError(f"Nothing changed: {exc}") from exc
+
+
+def _write_manifest(vault: Path, text: str) -> AccessTable:
+    """Write `text` (`\n` newlines) over the manifest in the file's own
+    line ending, by a temp file in `.erudition/` and a rename; restore the
+    old file if `load_manifest` then refuses it."""
+    table = _checked_table(text)
     path = _manifest_path(vault)
-    original = path.read_bytes() if path.is_file() else None
-    path.parent.mkdir(parents=True, exist_ok=True)
-    _replace_bytes(path, text.encode("utf-8"))
+    original = dailynote.read(path) if path.is_file() else None
+    newline = original[1] if original else "\n"
+    dailynote.write_atomic(vault, path, text.replace("\n", newline), newline="")
     try:
         load_manifest(vault)
     except ManifestError as exc:
         if original is None:
             path.unlink()
         else:
-            _replace_bytes(path, original)
+            dailynote.write_atomic(vault, path, original[0].replace("\n", original[1]), newline="")
         raise AccessCliError(f"Nothing changed, manifest restored: {exc}") from exc
     return table
-
-
-def _replace_bytes(path: Path, data: bytes) -> None:
-    tmp = path.with_name(path.name + ".tmp")
-    tmp.write_bytes(data)
-    os.replace(tmp, path)
 
 
 def _v6_text(text: str, data: dict) -> str:
@@ -375,7 +385,9 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
     if isinstance(lock, AccessTable):
         lines = diff_lines(lock, table)
         if not lines:
-            return "The live access table is already approved; nothing changed."
+            changes = denyrules.regenerate(vault, lock, hashlib.sha256(access.canonical(lock)).hexdigest(), host_key())
+            done = f" Deny rules: {len(changes)} change(s)." if changes else ""
+            return f"The live access table is already approved; nothing changed.{done}"
     else:
         lines = ["first approval"] if lock.kind == "missing" else [f"first approval (access.lock {lock.kind})"]
     print("\n".join(lines), flush=True)
@@ -447,13 +459,25 @@ def migrate(vault: Path, dry_run: bool = False) -> str:
 
 
 def _files_under(vault: Path, entries: Sequence[str]) -> list[Path]:
+    """Every file at or under `entries` whose link-resolved path is still
+    under the same entry: a link out of the zone is left behind."""
+    root = vault.resolve()
     found: list[Path] = []
     for entry in entries:
         path = vault / entry
         if path.is_file():
-            found.append(path)
+            candidates = [path]
         elif path.is_dir():
-            found += sorted(p for p in path.rglob("*") if p.is_file() and not p.name.startswith(".git"))
+            candidates = sorted(p for p in path.rglob("*") if p.is_file() and not p.name.startswith(".git"))
+        else:
+            continue
+        for candidate in candidates:
+            try:
+                real = candidate.resolve().relative_to(root).as_posix()
+            except (OSError, ValueError):
+                continue
+            if path_under(real, entry):
+                found.append(candidate)
     return found
 
 
@@ -573,10 +597,7 @@ def zone_add(vault: Path, zone_id: str, label: str | None = None, notes: Sequenc
     if remotes:
         block["remotes"] = list(remotes)
     new = set_table(text, ("zones", zone_id), block)
-    try:
-        table = table_of(new)
-    except ManifestError as exc:
-        raise AccessCliError(f"Nothing changed: {exc}") from exc
+    table = _checked_table(new)
     if table.zones[zone_id].kind == "shared":
         _scan_gate(vault, table, zone_id, yes, ask)
     _write_manifest(vault, new)
@@ -592,12 +613,23 @@ def _actions(raw: str) -> list[str]:
     return [a for a in ACTIONS if a in wanted]
 
 
-def _account_raw(data: dict, account_id: str) -> dict:
+def _account_raw(text: str, data: dict, account_id: str) -> dict:
+    """The account's keys, when the manifest declares it as one plain
+    `[accounts.<id>]` table: the only shape `set_table` can rewrite."""
     raw = (data.get("accounts") or {}).get(account_id)
     if account_id == PERSONAL:
         raise AccessCliError("The personal account holds every grant; nothing to change.")
     if not isinstance(raw, dict):
         raise AccessCliError(f"Unknown account {account_id!r}; add it with `erudition scope add <Name>`.")
+    key = ("accounts", account_id)
+    rows = text.split("\n")
+    headers = [_header_key(rows[start]) for start, _ in _table_spans(rows, lambda found: found[:2] == key)]
+    arrays = [k for k in map(_array_key, rows) if k is not None and k[:2] == key]
+    if headers != [key] or arrays:
+        raise AccessCliError(
+            f"[accounts.{account_id}] isn't one plain table in {DEFAULT_MANIFEST_PATH} (sub-tables, an inline "
+            "table or dotted keys); edit it by hand, then run `erudition access approve`."
+        )
     return dict(raw)
 
 
@@ -605,7 +637,7 @@ def zone_grant(vault: Path, account_id: str, zone_id: str, actions: str, yes: bo
     _require_personal(vault, "change access")
     text, data = _raw(vault)
     text = _v6_text(text, data)
-    raw = _account_raw(data, account_id)
+    raw = _account_raw(text, data, account_id)
     if zone_id not in (data.get("zones") or {}):
         raise AccessCliError(f"Unknown zone {zone_id!r}; add it with `erudition zone add`.")
     wanted = _actions(actions)
@@ -617,10 +649,7 @@ def zone_grant(vault: Path, account_id: str, zone_id: str, actions: str, yes: bo
         current["allow"] = [a for a in ACTIONS if a in set(current.get("allow", [])) | set(wanted)]
     raw["grants"] = grants
     new = set_table(text, ("accounts", account_id), raw)
-    try:
-        table = table_of(new)
-    except ManifestError as exc:
-        raise AccessCliError(f"Nothing changed: {exc}") from exc
+    table = _checked_table(new)
     if table.zones[zone_id].kind == "shared":
         _scan_gate(vault, table, zone_id, yes, ask)
     _write_manifest(vault, new)
@@ -631,7 +660,7 @@ def zone_revoke(vault: Path, account_id: str, zone_id: str, actions: str | None 
     _require_personal(vault, "change access")
     text, data = _raw(vault)
     text = _v6_text(text, data)
-    raw = _account_raw(data, account_id)
+    raw = _account_raw(text, data, account_id)
     grants = [dict(g) for g in raw.get("grants", [])]
     current = next((g for g in grants if g.get("zone") == zone_id), None)
     if current is None:
@@ -698,15 +727,18 @@ def scope_add(vault: Path, display: str, config_dir: str | None = None) -> str:
     text = _v6_text(text, data)
     interface = _interface(vault)
     root = _projects_root(interface)
-    if key in (data.get("accounts") or {}):
-        created = _create_folders(vault, interface, root, display)
-        if not created:
-            return f"Account '{key}' already exists."
-        return f"Account '{key}' already exists; finished its folders. Created {', '.join(created)}."
     zones = data.get("zones") or {}
     zone_id = f"professional/{key}"
     notes = [f"{root}/{display}", f"00-Inbox/{display}"]
-    if zone_id not in zones:
+    existing = zones.get(zone_id)
+    zone_notes = list(existing.get("notes", [])) if isinstance(existing, dict) else notes
+    ours = zone_notes == notes
+    if key in (data.get("accounts") or {}):
+        created = _create_folders(vault, interface, root, display) if ours else []
+        if not created:
+            return f"Account '{key}' already exists."
+        return f"Account '{key}' already exists; finished its folders. Created {', '.join(created)}."
+    if existing is None:
         text = set_table(text, ("zones", zone_id), {"notes": notes})
     if "shared/reference" not in zones:
         text = set_table(text, ("zones", "shared/reference"), {"notes": list(DEFAULT_REFERENCE_NOTES)})
@@ -716,9 +748,9 @@ def scope_add(vault: Path, display: str, config_dir: str | None = None) -> str:
         "grants": [{"zone": zone_id, "allow": list(ACTIONS)}, {"zone": "shared/reference", "allow": ["read"]}],
     })
     _write_manifest(vault, text)
-    adopted = (vault / root / display / f"{display}.md").exists()
-    created = _create_folders(vault, interface, root, display)
-    lines = [f"Added account '{key}' with zone {zone_id} ({', '.join(notes)}) and read on shared/reference; "
+    adopted = ours and (vault / root / display / f"{display}.md").exists()
+    created = _create_folders(vault, interface, root, display) if ours else []
+    lines = [f"Added account '{key}' with zone {zone_id} ({', '.join(zone_notes)}) and read on shared/reference; "
              f"config_dir {folder}."]
     if adopted:
         lines.append(f"Adopted the existing {root}/{display} folder; its notes are unchanged.")
@@ -739,7 +771,8 @@ def _vault_notes(vault: Path) -> list[Path]:
     found = []
     for dirpath, dirnames, filenames in os.walk(vault):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-        found += [Path(dirpath) / f for f in sorted(filenames) if f.endswith(".md")]
+        found += [Path(dirpath) / f for f in sorted(filenames)
+                  if f.endswith(".md") and not (Path(dirpath) / f).is_symlink()]
     return found
 
 
@@ -786,7 +819,7 @@ def export(vault: Path, zone_id: str, out: Path) -> str:
         if rel in copies:
             continue
         try:
-            names = _touched_names(note.read_text(encoding="utf-8"))
+            names = _touched_names(note.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             continue
         if granted & set(names):
@@ -896,7 +929,7 @@ def purge(vault: Path, account_id: str, apply: bool = False, yes: bool = False, 
     notes: dict[str, list[str]] = {}
     for note in _vault_notes(vault):
         try:
-            names = _touched_names(note.read_text(encoding="utf-8"))
+            names = _touched_names(note.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             continue
         if account_id in names:

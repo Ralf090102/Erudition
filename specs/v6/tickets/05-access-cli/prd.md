@@ -59,3 +59,11 @@
   - `doctor --scope` shows the per-rule refusal counts only to the personal account.
 - **`access show`.** With no valid lock, it says `Lock: missing: run erudition access approve` instead of comparing tables. `approval_line` returns None for a v5 vault without a lock, which would have read "matches".
 - **README test.** `tests/test_readme_examples.py::test_every_scopes_command_runs_as_shown` is a strict xfail. The README's v5 Scopes section no longer matches the aliases, and 08 rewrites both.
+- From the PR #55 review:
+  - `zone grant` and `revoke` edit an account only when it is one plain `[accounts.<id>]` table. Sub-tables, `[[…grants]]`, an inline table or dotted keys are refused with "edit it by hand". A TOML error is a refusal, not a traceback.
+  - `export` (and the prescan) keep a file only when its link-resolved path is under the same zone entry. Symlinked notes are skipped in the `touched_by` walk. A note that isn't UTF-8 is read with replacement characters.
+  - `scope add` creates folders only when the `professional/<n>` zone's notes are the standard pair. An existing zone with other notes is reported as it is and gets no new folders.
+  - `approve` with nothing to approve still calls `denyrules.regenerate`, so a crash after `write_lock` is mended by a rerun, and a machine that pulled the lock builds its own rules.
+  - Manifest edits keep the file's line endings and put their temp file in `.erudition/` (`dailynote.write_atomic`). A table that `zone grant`/`revoke` rewrites loses its own comments, as the docstring now says.
+  - `terms.py` no longer names the private vault or carries personal phrases. The fixed phrases moved back to `scripts/transcript_grep.py`.
+  - Declined: moving `ALLOWED_NAMES` into the manifest. It is the tool's own allowlist, and the eval needs none.
