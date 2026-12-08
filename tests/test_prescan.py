@@ -126,6 +126,11 @@ def test_a_secret_named_note_in_the_zone_is_a_hit(world):
 
 def test_a_missing_repo_is_reported_not_skipped(world):
     import shutil
+    import stat
 
-    shutil.rmtree(world.code / "Kioku")
+    def writable_then_retry(func, path, _exc):
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+
+    shutil.rmtree(world.code / "Kioku", onerror=writable_then_retry)
     assert _scan(world) == ["Kioku:0: repo: not found under projects_root; not scanned"]

@@ -400,3 +400,19 @@ def test_manifest_edits_keep_crlf_line_endings(world):
     data = world.manifest.read_bytes()
     assert b"[zones.\"professional/side\"]\r\n" in data and b"\n" not in data.replace(b"\r\n", b"")
     assert not list(world.manifest.parent.glob("*.tmp"))
+
+
+def test_a_prompt_that_reads_end_of_input_exits_2(world, monkeypatch):
+    """Windows reports NUL as a terminal; the prompt then reads EOF."""
+    for key, value in env(world).items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setattr(access_cli.sys.stdin, "isatty", lambda: True, raising=False)
+
+    def eof(_question):
+        raise EOFError
+
+    with pytest.raises(access_cli.AccessCliError) as caught:
+        access_cli.approve(world.vault, ask=eof)
+    assert caught.value.code == 2 and str(caught.value) == "rerun with --yes"
+    assert not (world.vault / access.LOCK_PATH).exists()

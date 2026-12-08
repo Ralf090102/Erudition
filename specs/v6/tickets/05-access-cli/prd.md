@@ -68,3 +68,4 @@
   - `terms.py` no longer names the private vault or carries personal phrases. The fixed phrases moved back to `scripts/transcript_grep.py`.
   - Declined: moving `ALLOWED_NAMES` into the manifest. It is the tool's own allowlist, and the eval needs none.
 - CI's bootstrap-smoke job now checks that `bootstrap --scope` refuses before `access approve`, then approves and builds the account folder.
+- `_confirm` treats end of input at the prompt as no terminal (exit 2), because Windows reports `NUL` as a terminal (found by Windows CI on PR #55).

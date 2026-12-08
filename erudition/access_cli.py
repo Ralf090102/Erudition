@@ -92,7 +92,12 @@ def _confirm(question: str, yes: bool, ask: Ask) -> bool:
         return True
     if not sys.stdin.isatty():
         raise AccessCliError("rerun with --yes", 2)
-    return ask(f"{question} [y/N] ").strip().lower() in ("y", "yes")
+    try:
+        answer = ask(f"{question} [y/N] ")
+    except EOFError:
+        # platform: Windows reports NUL as a terminal, so `< NUL` passes isatty and ends at the prompt
+        raise AccessCliError("rerun with --yes", 2) from None
+    return answer.strip().lower() in ("y", "yes")
 
 
 def _interface(vault: Path) -> Interface | None:
