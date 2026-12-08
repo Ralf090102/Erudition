@@ -137,7 +137,7 @@ class Scope:
         vault = self.vault_path.resolve()
         try:
             return (vault / clean).resolve().relative_to(vault).as_posix()
-        except (OSError, ValueError):
+        except (OSError, ValueError, RuntimeError):
             return None
 
 

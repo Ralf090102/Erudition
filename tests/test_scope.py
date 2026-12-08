@@ -150,31 +150,31 @@ def test_a_bad_scope_name_raises(tmp_path):
 # --- readable / writable ---------------------------------------------------
 
 
-@pytest.mark.parametrize(
-    ("rel", "readable", "writable"),
-    [
-        ("01-Projects/Tuncarp/Tuncarp.md", True, True),
-        ("01-Projects/Tuncarp/Amblee/Amblee.md", True, True),
-        ("00-Inbox/Tuncarp/capture.md", True, True),
-        ("Memory/writing.md", True, False),
-        ("Templates/Daily.md", True, False),
-        ("Templates", True, False),
-        ("02-Areas/x.md", False, False),
-        ("Memory/user_profile.md", False, False),
-        ("Daily/2026-12-07.md", False, False),
-        ("01-Projects/TuncarpOther/x.md", False, False),
-        ("01-Projects", False, False),
-        ("", False, False),
-        (".", False, False),
-        ("01-Projects/Tuncarp/../../02-Areas/x.md", False, False),
-        ("../outside.md", False, False),
-        ("/etc/passwd", False, False),
-        ("C:/Windows/win.ini", False, False),
-        ("01-Projects\\Tuncarp\\Tuncarp.md", True, True),
-        ("Memory\\writing.md", True, False),
-        ("./01-Projects/Tuncarp/./Tuncarp.md", True, True),
-    ],
-)
+READABLE_WRITABLE_CASES = [
+    ("01-Projects/Tuncarp/Tuncarp.md", True, True),
+    ("01-Projects/Tuncarp/Amblee/Amblee.md", True, True),
+    ("00-Inbox/Tuncarp/capture.md", True, True),
+    ("Memory/writing.md", True, False),
+    ("Templates/Daily.md", True, False),
+    ("Templates", True, False),
+    ("02-Areas/x.md", False, False),
+    ("Memory/user_profile.md", False, False),
+    ("Daily/2026-12-07.md", False, False),
+    ("01-Projects/TuncarpOther/x.md", False, False),
+    ("01-Projects", False, False),
+    ("", False, False),
+    (".", False, False),
+    ("01-Projects/Tuncarp/../../02-Areas/x.md", False, False),
+    ("../outside.md", False, False),
+    ("/etc/passwd", False, False),
+    ("C:/Windows/win.ini", False, False),
+    ("01-Projects\\Tuncarp\\Tuncarp.md", True, True),
+    ("Memory\\writing.md", True, False),
+    ("./01-Projects/Tuncarp/./Tuncarp.md", True, True),
+]
+
+
+@pytest.mark.parametrize(("rel", "readable", "writable"), READABLE_WRITABLE_CASES)
 def test_readable_writable_truth_table(tuncarp, rel, readable, writable):
     assert tuncarp.readable(rel) is readable
     assert tuncarp.writable(rel) is writable

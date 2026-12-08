@@ -20,6 +20,10 @@ import sys
 import tomllib
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from erudition.access import AccessTable
 
 DEFAULT_MANIFEST_PATH = "System/machines.toml"
 
@@ -109,6 +113,18 @@ class Manifest:
     automation: AutomationSpec = field(default_factory=AutomationSpec)
     scope_defaults: ScopeDefaults = field(default_factory=ScopeDefaults)
     scopes: dict[str, ScopeSpec] = field(default_factory=dict)
+    access_source: dict = field(default_factory=dict, repr=False, compare=False)
+
+    @functools.cached_property
+    def access(self) -> AccessTable:
+        """The access table (`erudition.access`), from `[access]` or a v5
+        `[scopes]` block. A v6 table is checked by `load_manifest`; one read
+        from v5 is built here, so a v5 block v6 can't express fails only the
+        callers that ask for access."""
+        from erudition.access import load_access
+
+        hosts = self.access_source.get("hosts", {})
+        return load_access(self.access_source, hosts if isinstance(hosts, dict) else {})
 
     def host(self, key: str) -> dict[str, str] | None:
         """The [hosts.<key>] section, or None for a machine the manifest doesn't know."""
@@ -133,7 +149,7 @@ def load_manifest(vault_path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) 
 
     boot = data.get("bootstrap", {})
     checks = data.get("checks", {})
-    return Manifest(
+    manifest = Manifest(
         erudition_version=data.get("erudition_version"),
         hosts={key: dict(values) for key, values in data.get("hosts", {}).items()},
         bootstrap=BootstrapSpec(
@@ -150,8 +166,12 @@ def load_manifest(vault_path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) 
         check_untracked=list(checks.get("untracked", [])),
         notes_interface=data.get("notes", {}).get("interface") or None,
         automation=_automation(data.get("automation", {})),
-        **_scopes(data.get("scopes", {})),
+        **parse_scopes(data.get("scopes", {})),
+        access_source={key: data[key] for key in ("access", "accounts", "zones", "scopes", "hosts") if key in data},
     )
+    if any(key in data for key in ("access", "accounts", "zones")):
+        _ = manifest.access
+    return manifest
 
 
 def _automation(raw: object) -> AutomationSpec:
@@ -232,7 +252,7 @@ def _scope_str(raw: object, where: str) -> str:
     return raw.strip()
 
 
-def _scopes(raw: object) -> dict:
+def parse_scopes(raw: object) -> dict:
     """`scope_defaults` and `scopes` for Manifest, validated."""
     if not isinstance(raw, dict):
         raise ManifestError("scopes must be a table")

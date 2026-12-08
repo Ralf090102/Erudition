@@ -50,3 +50,13 @@ Glob patterns; grants on paths; grant expiry (backlog); hosts other than github.
 **Must not touch:** `server.py`, `hooks.py`, `digest.py`, `render.py`, `bootstrap.py`, `guard.py`.
 
 **Depends on:** none.
+
+## Clarifications (build, 2026-12-08)
+
+- `decide` takes the vault as a fifth argument, `decide(table, account_id, rel_path, action, vault)`: following links needs it. The personal account skips the link check (allow all, Q11), so personal mode keeps 0.6.5's behaviour; a path outside the vault is refused to everyone.
+- `Decision` carries `message`, the only text a non-personal caller may show: `"<account> has no grant for this path"` from `decide`, `"<account> has no grant to log to this project"` from `decide_log` (zone `None` on every log refusal). `rule` and `zone` are for the refusal log and `access show`.
+- `repo_zone` takes `automation_projects` and `vault` as keywords for the `[automation.projects]` case; a folder mapped to a non-personal note stays unjudged.
+- Per-host folders: `AccountSpec.host_config_dirs`; `account_config_dir(table, id, host)` answers. Account defaults (`skills`, `claude_md`) sit as plain keys in `[accounts]`, as v5's did in `[scopes]`; account IDs `skills` and `foreign` are reserved.
+- `Manifest.access` is built when first read. A v6 table is checked inside `load_manifest`; a table read from v5 `[scopes]` is built on first use, so a v5 per-scope `shared` override fails only the callers that ask for access (03 onward), and v5 callers keep working until 03.
+- `json_schema()` covers structure; overlaps, duplicate claims and the hard deny need the whole table and are `load_manifest`'s checks.
+- From the PR #51 review: a v5 scope named `personal` is rejected; a symlink loop refuses instead of raising (3.11/3.12); `repo_zone` also compares link-followed paths; config folders compare case-insensitively off Linux; `decide_log` follows v5's rule (one project note, no same-name `.md` in another zone; linked project folders found); a remote host starting with `-` never reaches `ssh -G`, which gets `--`; two zones whose remotes match one repo (through an alias) leave it unjudged; a host override for an unknown account is an error; `canonical` dedupes lists and keeps letter case, so its bytes are the same on every OS.
