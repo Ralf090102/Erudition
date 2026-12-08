@@ -67,3 +67,4 @@
   - Manifest edits keep the file's line endings and put their temp file in `.erudition/` (`dailynote.write_atomic`). A table that `zone grant`/`revoke` rewrites loses its own comments, as the docstring now says.
   - `terms.py` no longer names the private vault or carries personal phrases. The fixed phrases moved back to `scripts/transcript_grep.py`.
   - Declined: moving `ALLOWED_NAMES` into the manifest. It is the tool's own allowlist, and the eval needs none.
+- CI's bootstrap-smoke job now checks that `bootstrap --scope` refuses before `access approve`, then approves and builds the account folder.
