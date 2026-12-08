@@ -29,6 +29,11 @@ mirrors no memory, session-end digests the scope's own transcripts, the
 ticket gate is off. Status lines are fixed strings (SCOPE_STATUS); details
 go to stderr only.
 
+The account decides first (scope.account_of): in a scope's Claude config
+folder an unscoped hook, or one for another scope, does nothing, since
+Claude Code also runs a repo's project hooks (the vault's own, unscoped)
+in a work session opened in the vault.
+
 This is deliberately Claude-Code-specific and optional, layered on top of
 the core MCP server, not a change to the client-agnostic MCP surface. See
 the README's "Optional: Claude Code hook integration" section for the
@@ -139,8 +144,33 @@ def _sync_vault_memory(config, transcript_path: str | None) -> tuple[bool, str]:
     from erudition import memory_sync
 
     target = memory_sync.destination(config.local_memory_dir, transcript_path, config.vault_path)
+    refusal = _mirror_refusal(config, target)
+    if refusal:
+        return False, refusal
     memory_dir = config.vault_path / config.memory_folder
     return memory_sync.mirror(memory_dir, target, config.memory_folder)
+
+
+def _mirror_refusal(config, target: Path) -> str | None:
+    """Why the memory mirror must not write to `target`: it lies inside a
+    scope's Claude config folder, or inside a CLAUDE_CONFIG_DIR other than
+    the personal one. None when the target is fine."""
+    from erudition import scope
+    from erudition.manifest import load_manifest
+
+    folders: dict[str, Path] = {}
+    try:
+        manifest = load_manifest(config.vault_path, config.manifest_path)
+        folders = {f"scope {name}": folder for name, folder in scope.scope_config_dirs(manifest, config.vault_path).items()}
+    except Exception as exc:  # noqa: BLE001
+        print(f"scope config folders unknown: {exc}", file=sys.stderr)
+    env_dir = scope.env_config_dir()
+    if env_dir is not None and not scope.same_folder(env_dir, scope.personal_config_dir()):
+        folders["CLAUDE_CONFIG_DIR"] = env_dir
+    for label, folder in folders.items():
+        if scope.inside(target, folder):
+            return f"sync refused: {target} is inside {label}'s Claude config folder, not the personal one"
+    return None
 
 
 def _git_sync_at_stop(config) -> str | None:
@@ -771,6 +801,25 @@ def _run_pre_tool_use(subcommand: str, stdin_text: str | None) -> int:
     return exit_code
 
 
+def _active_scope(requested: str | None, hook_input: dict) -> str | None:
+    """The scope this hook runs as (None: personal), decided by the account
+    it runs under (scope.account_of) and narrowed by `--scope`. Raises
+    ScopeRefused when the hook must do nothing."""
+    from erudition import scope
+    from erudition.manifest import load_manifest
+
+    vault, manifest = Path("."), None
+    try:
+        config = _hook_config()
+        vault = config.vault_path
+        manifest = load_manifest(vault, config.manifest_path)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
+        print(f"account check without a manifest: {exc}", file=sys.stderr)
+    transcript = hook_input.get("transcript_path")
+    account = scope.account_of(manifest, vault, transcript if isinstance(transcript, str) else None)
+    return scope.hook_scope(requested, account)
+
+
 def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     """Dispatch `erudition hook <subcommand>`, print the resulting JSON
     envelope to stdout, and always return 0 — a hook that fails to run
@@ -794,17 +843,30 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     to stderr rather than silently vanishing, for the same observability
     reason as stop_payload above.
     """
-    argv, scope_name = _scope_from_argv(argv)
+    from erudition.scope import ScopeRefused
+
+    argv, requested = _scope_from_argv(argv)
     subcommand = argv[1] if len(argv) > 1 else None
+    if subcommand == "git-guard":
+        return _run_pre_tool_use(subcommand, stdin_text)
+    if subcommand not in _PRE_TOOL_USE_HOOKS and os.environ.get("ERU_AUTOMATION") == "1":
+        print(json.dumps({}))
+        return 0
+    if stdin_text is None:
+        stdin_text = _read_stdin()
+    try:
+        scope_name = _active_scope(requested, _parse_hook_input(stdin_text))
+    except ScopeRefused as exc:
+        if subcommand in _PRE_TOOL_USE_HOOKS:
+            return 0
+        print(f"erudition hook {subcommand}: {exc}", file=sys.stderr)
+        print(json.dumps({}))
+        return 0
     if scope_name:
         return _run_scoped(subcommand, scope_name, stdin_text)
     if subcommand in _PRE_TOOL_USE_HOOKS:
         return _run_pre_tool_use(subcommand, stdin_text)
     payload: dict = {}
-    if os.environ.get("ERU_AUTOMATION") == "1":
-        print(json.dumps(payload))
-        return 0
-
     try:
         if subcommand == "session-start":
             config = _hook_config()

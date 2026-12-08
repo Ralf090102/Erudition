@@ -29,7 +29,8 @@ from pathlib import Path
 import pytest
 
 from erudition import bootstrap, digest, doctor, hooks, logline, pending, scope_cli
-from erudition.scope import Scope
+from erudition import scope as scope_module
+from erudition.scope import PERSONAL, Scope
 from erudition.summarise import Summary
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -313,6 +314,69 @@ def sweep_hooks(world: World, mp: pytest.MonkeyPatch) -> None:
         world.add("digest", out.getvalue())
 
 
+REAL_MIX = (
+    # (event, hook argv as settings.json runs it, where it's registered)
+    ("session-start", ["session-start"], "project"),
+    ("session-start", ["session-start", "--scope", "tuncarp"], "user"),
+    ("stop", ["stop"], "project"),
+    ("stop", ["stop", "--scope", "tuncarp"], "user"),
+    ("ticket-gate", ["ticket-gate"], "project"),
+    ("session-end", ["session-end", "--scope", "tuncarp"], "user"),
+)
+
+
+def _mix_env(world: World, mp: pytest.MonkeyPatch) -> dict:
+    """The real path of a work session opened in the vault: the scope's
+    CLAUDE_CONFIG_DIR, the vault as project and cwd, a transcript under the
+    config folder, the vault found through the user config and no
+    ERUDITION_LOCAL_MEMORY_DIR (the Stop mirror goes beside the transcript)."""
+    _write(world.home / ".config/erudition/erudition.toml", f"vault_path = '{world.vault.as_posix()}'\n")
+    for key in ("ERUDITION_VAULT_PATH", "ERUDITION_LOCAL_MEMORY_DIR"):
+        mp.delenv(key, raising=False)
+    mp.setenv("CLAUDE_CONFIG_DIR", str(world.config))
+    mp.setenv("CLAUDE_PROJECT_DIR", str(world.vault))
+    transcript = world.config / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(world.vault)) / f"{PERSONAL_SESSION}.jsonl"
+    _write(transcript, "{}\n")
+    return {"session_id": PERSONAL_SESSION, "transcript_path": str(transcript), "cwd": str(world.vault),
+            "tool_name": "Edit", "tool_input": {"file_path": str(world.vault / "x.md")}}
+
+
+def sweep_real_mix(world: World, mp: pytest.MonkeyPatch) -> None:
+    """Every hook a work session opened in the vault runs: the vault's
+    project hooks (unscoped) beside the account's user hooks (scoped)."""
+    with mp.context() as local:
+        stdin = _mix_env(world, local)
+        local.chdir(world.vault)
+        local.setattr(hooks, "_launch", lambda argv, vault, env=None: None)
+        for event, argv, where in REAL_MIX:
+            out, err = io.StringIO(), io.StringIO()
+            with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+                code = hooks.run_hook_cli(["hook", *argv], stdin_text=json.dumps(stdin))
+            world.add(f"mix {event} {where}", f"exit {code}\n{out.getvalue()}")
+
+
+def test_real_hook_mix_over_processes(world, monkeypatch):
+    """The same mix as separate `erudition hook` processes, as Claude Code
+    runs them: the account comes from the inherited environment."""
+    stdin = _mix_env(world, monkeypatch)
+    env = {**os.environ, "PYTHONIOENCODING": "utf-8"}
+    outputs = []
+    for event, argv, where in REAL_MIX:
+        if event == "session-end":
+            continue
+        result = subprocess.run([sys.executable, "-m", "erudition", "hook", *argv], input=json.dumps(stdin),
+                                capture_output=True, text=True, encoding="utf-8", env=env, cwd=world.vault, timeout=120)
+        assert result.returncode == 0, result.stderr
+        outputs.append((f"{event} {where}", result.stdout))
+    assert [surface for surface, out in outputs if MARK in out] == []
+    out = dict(outputs)
+    assert json.loads(out["session-start project"]) == {} and json.loads(out["stop project"]) == {}
+    assert "Scope tuncarp" in out["session-start user"]
+    written = [path for path, digest_ in _outside_files(world).items() if world.before.get(path) != digest_]
+    assert [path for path in written if MARK in Path(path).read_text(encoding="utf-8", errors="replace")] == []
+    assert not any(part == "memory" for path in written for part in Path(path).parts)
+
+
 def sweep_cli(world: World) -> None:
     def cli(surface: str, call) -> None:
         out = io.StringIO()
@@ -347,6 +411,7 @@ def sweep(world: World, mp: pytest.MonkeyPatch, bite=None) -> list[str]:
     sweep_tools(world, server)
     mp.delenv("ERUDITION_SCOPE")
     sweep_hooks(world, mp)
+    sweep_real_mix(world, mp)
     sweep_cli(world)
 
     leaks = [f"{surface}: {m}" for surface, text in world.outputs for m in re.findall(r"CANARY-[a-z-]+-7f3a", text)]
@@ -373,12 +438,15 @@ def test_scope_mode_never_outputs_a_canary(world, monkeypatch):
     surfaces = {surface.split(" ")[0] for surface, _ in world.outputs}
     assert {"read_note", "list_notes", "search_notes", "recent_log", "list_pending", "resolve_pending",
             "session-start", "stop", "session-end", "digest", "ticket-gate",
-            "scope", "bootstrap", "doctor"} <= surfaces
+            "scope", "bootstrap", "doctor", "mix"} <= surfaces
     out = dict(world.outputs)
     assert "Scope tuncarp · repo Tuncarp-Playground → [[Amblee]]" in json.loads(
         out["session-start mapped"].split("\n", 1)[1])["hookSpecificOutput"]["additionalContext"]
     assert "unresolved conflicts" in out["stop conflict"] and "commit held" in out["stop held"]
     assert out["stop"].split("\n", 1)[1].strip() == "{}"
+    for event in ("session-start", "stop"):
+        assert out[f"mix {event} project"].split("\n", 1)[1].strip() == "{}"
+    assert "Scope tuncarp" in out["mix session-start user"]
     assert "1 pending" in out["digest"] and "outside the scope" in out["digest"]
     for surface in ("scope show", "scope export", "bootstrap --scope", "doctor --scope"):
         assert out[surface].startswith("exit 0"), out[surface]
@@ -430,6 +498,7 @@ BITES = {
     "scope_cli.export_log_lines": lambda mp, server: mp.setattr(
         scope_cli, "export_log_lines", lambda scope, vault, interface: _read_log_lines(vault, interface, None, None, "oldest")
     ),
+    "scope.account_of": lambda mp, server: mp.setattr(scope_module, "account_of", lambda *a, **k: PERSONAL),
 }
 
 
@@ -443,6 +512,7 @@ BITE_SURFACE = {
     "hooks.scope_status": "stop",
     "digest.scope_session_filter": "vault",
     "scope_cli.export_log_lines": "wrote",
+    "scope.account_of": "mix",
 }
 
 

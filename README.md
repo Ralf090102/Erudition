@@ -133,6 +133,8 @@ The hooks take `--scope <name>` (bootstrap writes them that way):
 - `session-end` digests the session from the scope's own transcripts folder, and only sessions in the scope's projects. The summarizer runs on the personal login.
 - `ticket-gate` is off; `git-guard` stays on.
 
+**The account decides.** Claude Code runs a repo's project hooks beside the account's user hooks, so a work session opened in the vault itself also runs the vault's own unscoped `session-start` and `stop`. Every hook therefore checks which account it runs under: the scope whose `config_dir` matches `CLAUDE_CONFIG_DIR` (or holds the session transcript). In a scope's account an unscoped hook, or one for another scope, does nothing; `--scope` can narrow the personal account to a scope, never widen a scope's account. A `CLAUDE_CONFIG_DIR` that is neither `~/.claude` nor any scope's runs no unscoped hook either, and `stop` never mirrors the memory folder into any config folder but the personal one. `erudition doctor --scope <name>` warns about unscoped hooks in the vault's own `.claude/settings.json`.
+
 **What it protects against, and what it doesn't.** A scope stops accidental exposure: personal notes reaching a work account through a tool result, a hook's injected context, a status line or a linked skill. The scope's settings also deny Claude Code's own Read and Edit tools on the vault folder. It does not stop a shell command that reads the files directly, or someone with admin rights on the machine. For that, use a separate OS user. `tests/test_canary.py` plants marker strings in every personal place and checks that no tool, hook or command in scope mode ever prints one.
 
 **Onboarding** a new employer or client takes one command in the vault and one bootstrap per machine:
