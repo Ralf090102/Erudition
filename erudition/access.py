@@ -1,0 +1,779 @@
+"""Accounts, zones and grants: who may read, write and log what.
+
+An **account** is one Claude Code config folder (`personal`, `tuncarp`). A
+**zone** is a named set of vault paths and code repos with a kind
+(`professional/<org>`, `shared/<name>`); every path no zone claims is the
+implicit `personal` zone. A **grant** gives an account `read`, `write` or
+`log` on a zone; a **deny** entry is a path prefix the account may never
+touch. The personal account may do anything inside the vault; every other
+account only what its grants allow, and never the hard-denied paths.
+
+`decide` is the one access question the rest of Erudition asks. The table
+comes from the manifest's `[access]`/`[accounts]`/`[zones]` (schema 2) or,
+until migrated, from a v5 `[scopes]` block read as the same thing.
+"""
+
+from __future__ import annotations
+
+import functools
+import json
+import os
+import posixpath
+import re
+import subprocess
+from collections.abc import Mapping
+from dataclasses import dataclass, field, replace
+from pathlib import Path
+from typing import Literal
+from urllib.parse import urlsplit
+
+from erudition.lint import parse_frontmatter
+from erudition.manifest import ManifestError, parse_scopes, path_under, same_path_key
+
+Action = Literal["read", "write", "log"]
+ACTIONS: tuple[Action, ...] = ("read", "write", "log")
+ZONE_KINDS = ("professional", "shared")
+PERSONAL = "personal"
+SCHEMA = 2
+HARD_DENY = ("System/machines.toml", "System/access.lock", ".erudition")
+DEFAULT_PROJECTS_NOTES = "01-Projects"
+RESERVED_ACCOUNT_IDS = {"foreign", "skills"}
+
+_NAME = re.compile(r"[a-z0-9-]+")
+_ZONE_ID = re.compile(r"(?P<kind>[a-z]+)/(?P<name>.+)")
+_ACCESS_KEYS = {"schema"}
+_ACCOUNT_KEYS = {"config_dir", "grants", "deny", "github", "skills", "claude_md"}
+_PERSONAL_KEYS = {"config_dir", "github"}
+_ACCOUNT_DEFAULT_KEYS = {"skills", "claude_md"}
+_ZONE_KEYS = {"label", "notes", "repos", "remotes"}
+_GRANT_KEYS = {"zone", "allow"}
+_SSH_TIMEOUT_SECONDS = 5.0
+
+
+@dataclass(frozen=True)
+class Grant:
+    zone: str
+    allow: tuple[Action, ...]
+
+
+@dataclass(frozen=True)
+class AccountSpec:
+    """One account. `host_config_dirs` holds the per-host overrides
+    (`[hosts.<k>] account_config_dir.<id>`), by host key."""
+
+    id: str
+    config_dir: str | None = None
+    grants: tuple[Grant, ...] = ()
+    deny: tuple[str, ...] = ()
+    github: tuple[str, ...] = ()
+    skills: tuple[str, ...] = ()
+    claude_md: str | None = None
+    host_config_dirs: Mapping[str, str] = field(default_factory=dict)
+
+    def allows(self, zone: str, action: Action) -> bool:
+        return any(g.zone == zone and action in g.allow for g in self.grants)
+
+    def has_grant_on(self, zone: str) -> bool:
+        return any(g.zone == zone for g in self.grants)
+
+
+@dataclass(frozen=True)
+class ZoneSpec:
+    """One zone. `notes` are vault-relative paths; `repos` folder names under
+    `projects_root`; `remotes` lowercased `host/owner[/repo]` prefixes."""
+
+    id: str
+    kind: str
+    name: str
+    label: str
+    notes: tuple[str, ...] = ()
+    repos: tuple[str, ...] = ()
+    remotes: tuple[str, ...] = ()
+
+
+PERSONAL_ACCOUNT = AccountSpec(id=PERSONAL)
+
+
+@dataclass(frozen=True)
+class AccessTable:
+    schema: int = SCHEMA
+    accounts: Mapping[str, AccountSpec] = field(default_factory=lambda: {PERSONAL: PERSONAL_ACCOUNT})
+    zones: Mapping[str, ZoneSpec] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class Decision:
+    """The answer to one access question. `zone` and `rule` say what decided
+    it and are for the personal account and the refusal log only; a
+    non-personal account is shown `message`, which names only its own side."""
+
+    allowed: bool
+    zone: str | None
+    rule: str
+    message: str = ""
+
+
+
+def normalise(rel: str | Path) -> str | None:
+    """A vault-relative path in canonical form ("" for the vault root), or
+    None when it is absolute or climbs out of the vault."""
+    text = str(rel).strip().replace("\\", "/")
+    if text.startswith("/") or re.match(r"[A-Za-z]:", text):
+        return None
+    clean = posixpath.normpath(text) if text else "."
+    if clean == ".." or clean.startswith("../"):
+        return None
+    return "" if clean == "." else clean
+
+
+def zone_of(table: AccessTable, rel_path: str) -> str:
+    """The zone that claims a normalised vault-relative path, else "personal"."""
+    for zone in table.zones.values():
+        if any(path_under(rel_path, entry) for entry in zone.notes):
+            return zone.id
+    return PERSONAL
+
+
+def path_refusal(account_id: str) -> str:
+    return f"{account_id} has no grant for this path"
+
+
+def log_refusal(account_id: str) -> str:
+    return f"{account_id} has no grant to log to this project"
+
+
+def decide(table: AccessTable, account_id: str, rel_path: str | Path, action: Action, vault: Path) -> Decision:
+    """May `account_id` do `action` on vault-relative `rel_path`?
+
+    Order: a path outside the vault is refused; the personal account may do
+    anything; then, for every other account, the path is judged both as
+    written and with symlinks and junctions followed (both must pass): the
+    hard deny, the account's deny prefixes, its grants on the path's zone.
+    """
+    clean = normalise(rel_path)
+    if clean is None:
+        message = "path is outside the vault" if account_id == PERSONAL else path_refusal(account_id)
+        return Decision(False, None, "outside the vault", message)
+    zone = zone_of(table, clean)
+    if account_id == PERSONAL:
+        return Decision(True, zone, "personal account")
+    account = table.accounts.get(account_id)
+    if account is None:
+        return Decision(False, zone, f"unknown account {account_id}", path_refusal(account_id))
+    first = _judge(table, account, clean, action)
+    if not first.allowed:
+        return first
+    resolved = _resolved(vault, clean)
+    if resolved is None:
+        return Decision(False, zone, "link leads outside the vault", path_refusal(account_id))
+    if resolved == clean:
+        return first
+    second = _judge(table, account, resolved, action)
+    if not second.allowed:
+        return Decision(False, zone, f"{second.rule} (through a link)", second.message)
+    return first
+
+
+def _judge(table: AccessTable, account: AccountSpec, clean: str, action: Action) -> Decision:
+    zone = zone_of(table, clean)
+    refusal = path_refusal(account.id)
+    for entry in HARD_DENY:
+        if path_under(clean, entry):
+            return Decision(False, zone, f"hard deny {entry}", refusal)
+    for entry in account.deny:
+        if path_under(clean, entry):
+            return Decision(False, zone, f"deny {entry}", refusal)
+    if account.allows(zone, action):
+        return Decision(True, zone, f"grant {zone}:{action}")
+    if account.has_grant_on(zone):
+        return Decision(False, zone, f"no {action} grant on {zone}", refusal)
+    return Decision(False, zone, f"no grant on {zone}", refusal)
+
+
+def _resolved(vault: Path, clean: str) -> str | None:
+    """The vault-relative path with symlinks and junctions followed, or None
+    when it lands outside the vault."""
+    root = Path(vault).resolve()
+    try:
+        return normalise((root / clean).resolve().relative_to(root).as_posix())
+    except (OSError, ValueError):
+        return None
+
+
+def decide_log(
+    table: AccessTable, account_id: str, project: str, vault: Path,
+    projects_notes: str = DEFAULT_PROJECTS_NOTES,
+) -> Decision:
+    """May `account_id` append a Log line about `project`?
+
+    The name must resolve to exactly one note in the whole vault, and that
+    note must be a project note (`<dir>/<dir>.md`, `type: project`, one or
+    two folders below `projects_notes`): a Log line names its project by
+    `[[name]]` only, so a name shared with any other note would let the
+    account see and resolve that note's lines. Then `log` on the note's
+    zone decides. A missing, ambiguous or ungranted name all give the same
+    message, so a refusal never tells which names exist.
+    """
+    if account_id == PERSONAL:
+        return Decision(True, None, "personal account")
+    refusal = log_refusal(account_id)
+    note = project_note(vault, project, projects_notes)
+    if note is None:
+        return Decision(False, None, f"no single project note named {project!r}", refusal)
+    decision = decide(table, account_id, note, "log", vault)
+    if decision.allowed:
+        return decision
+    return Decision(False, None, f"{decision.rule} ({note})", refusal)
+
+
+def project_note(vault: Path, name: str, projects_notes: str = DEFAULT_PROJECTS_NOTES) -> str | None:
+    """The vault-relative path of the one project note named `name`, or None
+    when the name is missing, shared by another note, or not a project."""
+    wanted = name.strip()
+    if not wanted or "/" in wanted or "\\" in wanted:
+        return None
+    vault = Path(vault)
+    matches: list[str] = []
+    for dirpath, dirnames, filenames in os.walk(vault):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        rel_dir = Path(dirpath).relative_to(vault).as_posix()
+        for filename in filenames:
+            if filename.endswith(".md") and filename[:-3].casefold() == wanted.casefold():
+                matches.append(filename if rel_dir == "." else f"{rel_dir}/{filename}")
+    if len(matches) != 1:
+        return None
+    rel = matches[0]
+    parts = rel.split("/")
+    root = projects_notes.strip("/").split("/")
+    below = parts[len(root):]
+    if [same_path_key(p) for p in parts[: len(root)]] != [same_path_key(p) for p in root]:
+        return None
+    if len(below) not in (2, 3) or below[-1][:-3] != below[-2]:
+        return None
+    try:
+        text = (vault / rel).read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return None
+    return rel if parse_frontmatter(text)[0].get("type") == "project" else None
+
+
+
+def account_config_dir(table: AccessTable, account_id: str, host: str | None) -> Path | None:
+    """An account's Claude config folder on host `host`: the host override,
+    else its `config_dir`, else `~/.claude` for the personal account."""
+    account = table.accounts.get(account_id)
+    if account is None:
+        return None
+    raw = account.host_config_dirs.get(host or "") or account.config_dir
+    if raw is None and account_id == PERSONAL:
+        raw = "~/.claude"
+    return Path(raw).expanduser() if raw else None
+
+
+
+@dataclass(frozen=True)
+class Remote:
+    """A parsed git remote: host and owner lowercased. `via_ssh` marks the
+    scp-like and ssh:// forms, whose host may be an alias in ~/.ssh/config."""
+
+    host: str
+    owner: str
+    repo: str
+    via_ssh: bool = False
+
+    def segments(self) -> list[str]:
+        return [self.host, self.owner, *self.repo.casefold().split("/")]
+
+
+_SCP = re.compile(r"^(?:[^@/]+@)?(?P<host>[^:/]+):(?P<path>[^/].*)$")
+
+
+def normalise_remote(url: str | None) -> Remote | None:
+    """Parse `git@host:Owner/Repo.git`, `https://host/Owner/Repo(.git)`,
+    `ssh://git@host[:port]/Owner/Repo` and alias hosts; None for anything
+    else (a local path, an owner with no repo)."""
+    text = (url or "").strip()
+    if not text:
+        return None
+    if "://" in text:
+        parts = urlsplit(text)
+        host, path = (parts.hostname or ""), parts.path
+        via_ssh = parts.scheme in ("ssh", "git+ssh")
+    else:
+        match = _SCP.match(text)
+        if match is None:
+            return None
+        host, path, via_ssh = match["host"], match["path"], True
+    path = path.strip("/")
+    if path.endswith(".git"):
+        path = path[:-4]
+    owner, _, repo = path.partition("/")
+    if not host or not owner or not repo:
+        return None
+    return Remote(host.lower(), owner.lower(), repo, via_ssh)
+
+
+def _run_ssh_g(alias: str) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(
+        ["ssh", "-G", alias], capture_output=True, text=True, encoding="utf-8",
+        timeout=_SSH_TIMEOUT_SECONDS, check=False,
+    )
+
+
+def _ssh_config_uncached(alias: str) -> str | None:
+    """`ssh -G <alias>` output, or None without an ssh binary or on failure."""
+    try:
+        result = _run_ssh_g(alias)
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout
+
+
+_ssh_config = _ssh_config_uncached
+
+
+@functools.cache
+def resolve_ssh_alias(alias: str) -> str | None:
+    """The hostname ssh connects to for `alias`, resolved once per process."""
+    output = _ssh_config(alias)
+    for line in (output or "").splitlines():
+        key, _, value = line.strip().partition(" ")
+        if key.lower() == "hostname" and value.strip():
+            return value.strip().lower()
+    return None
+
+
+def _prefix_matches(prefix: str, remote: Remote) -> bool:
+    """A `remotes` prefix matches on whole path segments; an alias host
+    matches the prefix's host only when ssh resolves it to that hostname."""
+    want = prefix.split("/")
+    have = remote.segments()
+    if len(want) > len(have) or want[1:] != have[1 : len(want)]:
+        return False
+    if want[0] == remote.host:
+        return True
+    return remote.via_ssh and resolve_ssh_alias(remote.host) == want[0]
+
+
+def _top_folder(repo_dir: Path, projects_root: Path) -> str | None:
+    """The first folder under `projects_root` that holds `repo_dir`, or None
+    when `repo_dir` is not strictly inside it."""
+    repo = Path(os.path.abspath(Path(repo_dir).expanduser())).parts
+    root = Path(os.path.abspath(Path(projects_root).expanduser())).parts
+    if len(repo) <= len(root):
+        return None
+    if [same_path_key(p) for p in repo[: len(root)]] != [same_path_key(p) for p in root]:
+        return None
+    return repo[len(root)]
+
+
+def _lookup_folder(mapping: Mapping[str, str], folder: str) -> str | None:
+    key = same_path_key(folder)
+    return next((note for name, note in mapping.items() if same_path_key(name) == key), None)
+
+
+def repo_zone(
+    table: AccessTable, repo_dir: Path, remote_url: str | None, projects_root: Path,
+    *, automation_projects: Mapping[str, str] | None = None, vault: Path | None = None,
+    projects_notes: str = DEFAULT_PROJECTS_NOTES,
+) -> str | None:
+    """The zone a code repo belongs to, or None (unjudged).
+
+    Outside `projects_root`: None. Inside: the zone claiming its top folder
+    by name, then the zone whose `remotes` prefix matches its origin; else
+    "personal" when the origin's owner is a personal `github` login (on any
+    host), it has no origin, or its folder maps (`[automation.projects]`) to
+    a personal project note; else None.
+    """
+    folder = _top_folder(repo_dir, projects_root)
+    if folder is None:
+        return None
+    key = same_path_key(folder)
+    for zone in table.zones.values():
+        if any(same_path_key(name) == key for name in zone.repos):
+            return zone.id
+    remote = normalise_remote(remote_url)
+    if remote is not None:
+        for zone in table.zones.values():
+            if any(_prefix_matches(prefix, remote) for prefix in zone.remotes):
+                return zone.id
+        if remote.owner in table.accounts.get(PERSONAL, PERSONAL_ACCOUNT).github:
+            return PERSONAL
+    elif not (remote_url or "").strip():
+        return PERSONAL
+    note_name = _lookup_folder(automation_projects or {}, folder)
+    if note_name and vault is not None:
+        note = project_note(vault, note_name, projects_notes)
+        if note is not None and zone_of(table, note) == PERSONAL:
+            return PERSONAL
+    return None
+
+
+
+def load_access(data: Mapping[str, object], hosts: Mapping[str, Mapping[str, object]]) -> AccessTable:
+    """The access table from a parsed manifest: `[access]` schema 2, a v5
+    `[scopes]` block read as accounts and zones, or neither (personal only)."""
+    has_v6 = any(key in data for key in ("access", "accounts", "zones"))
+    if has_v6 and "access" not in data:
+        raise ManifestError("[accounts] and [zones] need an [access] table with schema = 2")
+    if has_v6 and "scopes" in data:
+        raise ManifestError("[access] and [scopes] can't both be present; `erudition access migrate` rewrites [scopes]")
+    if has_v6:
+        table = _v6_table(data)
+    elif "scopes" in data:
+        table = _v5_table(data["scopes"])
+    else:
+        return AccessTable()
+    table = _with_host_dirs(table, hosts)
+    _validate(table, hosts)
+    return table
+
+
+def _v6_table(data: Mapping[str, object]) -> AccessTable:
+    head = _table(data["access"], "access")
+    _no_unknown(head, _ACCESS_KEYS, "access")
+    if head.get("schema") != SCHEMA:
+        raise ManifestError(f"access.schema must be {SCHEMA}, got {head.get('schema')!r}")
+    zones: dict[str, ZoneSpec] = {}
+    for zone_id, raw in _table(data.get("zones", {}), "zones").items():
+        zones[zone_id] = _zone(zone_id, raw)
+    raw_accounts = _table(data.get("accounts", {}), "accounts")
+    defaults = {k: v for k, v in raw_accounts.items() if not isinstance(v, dict)}
+    _no_unknown(defaults, _ACCOUNT_DEFAULT_KEYS, "accounts")
+    default_skills = _names(defaults.get("skills", []), "accounts.skills")
+    default_claude_md = _text(defaults["claude_md"], "accounts.claude_md") if "claude_md" in defaults else None
+    accounts: dict[str, AccountSpec] = {PERSONAL: PERSONAL_ACCOUNT}
+    for account_id, raw in raw_accounts.items():
+        if isinstance(raw, dict):
+            accounts[account_id] = _account(account_id, raw, zones, default_skills, default_claude_md)
+    return AccessTable(SCHEMA, accounts, zones)
+
+
+def _zone(zone_id: str, raw: object) -> ZoneSpec:
+    where = f'zones."{zone_id}"'
+    match = _ZONE_ID.fullmatch(zone_id)
+    if match is None:
+        raise ManifestError(f"{where}: a zone ID is <kind>/<name> with kind professional or shared")
+    kind, name = match["kind"], match["name"]
+    if kind not in ZONE_KINDS:
+        raise ManifestError(f"{where}: kind {kind!r} must be professional or shared")
+    if not _NAME.fullmatch(name):
+        raise ManifestError(f"{where}: zone names are lowercase letters, digits and '-'")
+    block = _table(raw, where)
+    _no_unknown(block, _ZONE_KEYS, where)
+    repos = _names(block.get("repos", []), f"{where}.repos")
+    for repo in repos:
+        if "/" in repo or "\\" in repo:
+            raise ManifestError(f"{where}.repos: {repo!r} must be one folder name under projects_root")
+    return ZoneSpec(
+        id=zone_id, kind=kind, name=name,
+        label=_text(block["label"], f"{where}.label") if "label" in block else name,
+        notes=_paths(block.get("notes", []), f"{where}.notes"),
+        repos=repos,
+        remotes=tuple(_remote_prefix(item, f"{where}.remotes") for item in _names(block.get("remotes", []), f"{where}.remotes")),
+    )
+
+
+def _account(
+    account_id: str, raw: dict, zones: Mapping[str, ZoneSpec],
+    default_skills: tuple[str, ...], default_claude_md: str | None,
+) -> AccountSpec:
+    where = f"accounts.{account_id}"
+    _check_account_id(account_id)
+    if account_id == PERSONAL:
+        extra = sorted(set(raw) - _PERSONAL_KEYS)
+        if extra:
+            raise ManifestError(
+                f"{where}: {', '.join(extra)} doesn't apply to the personal account, which holds every grant"
+            )
+        return AccountSpec(
+            id=PERSONAL,
+            config_dir=_text(raw["config_dir"], f"{where}.config_dir") if "config_dir" in raw else None,
+            github=tuple(n.lower() for n in _names(raw.get("github", []), f"{where}.github")),
+        )
+    _no_unknown(raw, _ACCOUNT_KEYS, where)
+    if "github" in raw:
+        raise ManifestError(f"{where}: `github` logins belong to the personal account only")
+    return AccountSpec(
+        id=account_id,
+        config_dir=_text(raw["config_dir"], f"{where}.config_dir") if "config_dir" in raw else None,
+        grants=_grants(raw.get("grants", []), where, zones),
+        deny=_paths(raw.get("deny", []), f"{where}.deny"),
+        skills=_names(raw["skills"], f"{where}.skills") if "skills" in raw else default_skills,
+        claude_md=_text(raw["claude_md"], f"{where}.claude_md") if "claude_md" in raw else default_claude_md,
+    )
+
+
+def _check_account_id(account_id: str) -> None:
+    if not _NAME.fullmatch(account_id) or account_id in RESERVED_ACCOUNT_IDS:
+        raise ManifestError(
+            f"accounts.{account_id}: account IDs are lowercase letters, digits and '-', "
+            f"and not {', '.join(sorted(RESERVED_ACCOUNT_IDS))}"
+        )
+
+
+def _grants(raw: object, where: str, zones: Mapping[str, ZoneSpec]) -> tuple[Grant, ...]:
+    if not isinstance(raw, list):
+        raise ManifestError(f"{where}.grants must be a list of {{ zone, allow }} tables")
+    grants: dict[str, Grant] = {}
+    for item in raw:
+        entry = _table(item, f"{where}.grants")
+        _no_unknown(entry, _GRANT_KEYS, f"{where}.grants")
+        zone = entry.get("zone")
+        if zone == PERSONAL:
+            raise ManifestError(f"{where}.grants: the personal zone can't be granted")
+        if not isinstance(zone, str) or zone not in zones:
+            raise ManifestError(f"{where}.grants: unknown zone {zone!r}")
+        if zone in grants:
+            raise ManifestError(f"{where}.grants: two grants on zone {zone}")
+        allow = entry.get("allow")
+        if not isinstance(allow, list) or not allow:
+            raise ManifestError(f"{where}.grants: zone {zone} needs a non-empty allow list")
+        unknown = [a for a in allow if a not in ACTIONS]
+        if unknown:
+            raise ManifestError(f"{where}.grants: unknown action(s) {', '.join(map(str, unknown))} on zone {zone}")
+        grants[zone] = Grant(zone, tuple(a for a in ACTIONS if a in allow))
+    return tuple(grants.values())
+
+
+def _v5_table(raw: object) -> AccessTable:
+    """A v5 `[scopes]` block as accounts and zones: each scope becomes account
+    `<n>` with zone `professional/<n>` (read, write, log) and, when the
+    defaults list `shared` entries, zone `shared/reference` (read)."""
+    parsed = parse_scopes(raw)
+    defaults, specs = parsed["scope_defaults"], parsed["scopes"]
+    zones: dict[str, ZoneSpec] = {}
+    if defaults.shared:
+        zones["shared/reference"] = ZoneSpec("shared/reference", "shared", "reference", "reference", defaults.shared)
+    accounts: dict[str, AccountSpec] = {PERSONAL: PERSONAL_ACCOUNT}
+    for name, spec in specs.items():
+        if spec.shared != defaults.shared:
+            raise ManifestError(
+                f"scopes.{name}: a per-scope `shared` list can't become the one shared/reference zone; "
+                f"move it into its own shared zone by hand"
+            )
+        _check_account_id(name)
+        zone_id = f"professional/{name}"
+        zones[zone_id] = ZoneSpec(zone_id, "professional", name, name, spec.notes)
+        grants = [Grant(zone_id, ACTIONS)]
+        if defaults.shared:
+            grants.append(Grant("shared/reference", ("read",)))
+        accounts[name] = AccountSpec(
+            id=name, config_dir=spec.config_dir, grants=tuple(grants),
+            skills=spec.skills, claude_md=spec.claude_md,
+        )
+    return AccessTable(SCHEMA, accounts, zones)
+
+
+def _with_host_dirs(table: AccessTable, hosts: Mapping[str, Mapping[str, object]]) -> AccessTable:
+    """Fill each account's per-host config folders from `[hosts.<k>]`
+    `account_config_dir.<id>` (or v5's `scope_config_dir.<id>`, which the
+    v6 key overrides)."""
+    per_account: dict[str, dict[str, str]] = {}
+    for host, section in hosts.items():
+        for key in ("scope_config_dir", "account_config_dir"):
+            overrides = section.get(key) if isinstance(section, Mapping) else None
+            if not isinstance(overrides, Mapping):
+                continue
+            for account_id, raw in overrides.items():
+                per_account.setdefault(str(account_id), {})[host] = _text(raw, f"hosts.{host}.{key}.{account_id}")
+    accounts = {
+        account_id: replace(spec, host_config_dirs=per_account.get(account_id, {}))
+        for account_id, spec in table.accounts.items()
+    }
+    return AccessTable(table.schema, accounts, table.zones)
+
+
+
+def _validate(table: AccessTable, hosts: Mapping[str, object]) -> None:
+    zones = list(table.zones.values())
+    for i, a in enumerate(zones):
+        for b in zones[i + 1 :]:
+            for pa in a.notes:
+                for pb in b.notes:
+                    if path_under(pa, pb) or path_under(pb, pa):
+                        raise ManifestError(f'zones."{a.id}" and zones."{b.id}": notes {pa!r} and {pb!r} overlap')
+            for repo in a.repos:
+                if any(same_path_key(repo) == same_path_key(other) for other in b.repos):
+                    raise ManifestError(f'zones."{a.id}" and zones."{b.id}" both claim repo folder {repo}')
+            for ra in a.remotes:
+                for rb in b.remotes:
+                    if _segment_prefix(ra, rb) or _segment_prefix(rb, ra):
+                        raise ManifestError(
+                            f'zones."{a.id}" and zones."{b.id}": remote prefixes {ra} and {rb} overlap'
+                        )
+    personal_home = _folder_key("~/.claude")
+    for account in table.accounts.values():
+        if account.id != PERSONAL and account.config_dir and _folder_key(account.config_dir) == personal_home:
+            raise ManifestError(
+                f"accounts.{account.id}: ~/.claude is the personal account's folder; its ID must be `personal`"
+            )
+    for host in [None, *hosts]:
+        seen: dict[str, str] = {}
+        for account in table.accounts.values():
+            folder = account_config_dir(table, account.id, host)
+            if folder is None:
+                continue
+            key = _folder_key(str(folder))
+            if key in seen:
+                where = f" on host {host}" if host else ""
+                raise ManifestError(
+                    f"accounts.{seen[key]} and accounts.{account.id} share the config folder {folder}{where}"
+                )
+            seen[key] = account.id
+
+
+def _segment_prefix(prefix: str, other: str) -> bool:
+    want, have = prefix.split("/"), other.split("/")
+    return want == have[: len(want)]
+
+
+def _folder_key(raw: str) -> str:
+    return os.path.normcase(os.path.abspath(os.path.expanduser(raw)))
+
+
+
+def _table(raw: object, where: str) -> dict:
+    if not isinstance(raw, dict):
+        raise ManifestError(f"{where} must be a table")
+    return raw
+
+
+def _no_unknown(block: Mapping[str, object], allowed: set[str], where: str) -> None:
+    unknown = sorted(set(block) - allowed)
+    if unknown:
+        raise ManifestError(f"{where}: unknown key(s) {', '.join(unknown)}")
+
+
+def _text(raw: object, where: str) -> str:
+    if not isinstance(raw, str) or not raw.strip():
+        raise ManifestError(f"{where} must be a non-empty string, got {raw!r}")
+    return raw.strip()
+
+
+def _names(raw: object, where: str) -> tuple[str, ...]:
+    if not isinstance(raw, list) or not all(isinstance(item, str) and item.strip() for item in raw):
+        raise ManifestError(f"{where} must be a list of non-empty strings, got {raw!r}")
+    return tuple(item.strip() for item in raw)
+
+
+def _paths(raw: object, where: str) -> tuple[str, ...]:
+    if not isinstance(raw, list):
+        raise ManifestError(f"{where} must be a list, got {raw!r}")
+    return tuple(_path(item, where) for item in raw)
+
+
+def _path(raw: object, where: str) -> str:
+    """A `notes` or `deny` entry as a clean vault-relative path: not the
+    vault root, not absolute, no `..`, and clear of the hard-denied paths."""
+    if not isinstance(raw, str) or not raw.strip():
+        raise ManifestError(f"{where}: {raw!r} is the vault root or empty")
+    text = raw.strip().replace("\\", "/")
+    if text.startswith("/") or re.match(r"[A-Za-z]:", text):
+        raise ManifestError(f"{where}: {raw!r} must be vault-relative, not absolute")
+    if ".." in text.split("/"):
+        raise ManifestError(f"{where}: {raw!r} must not contain '..'")
+    clean = posixpath.normpath(text)
+    if clean == ".":
+        raise ManifestError(f"{where}: {raw!r} is the vault root")
+    for entry in HARD_DENY:
+        if path_under(clean, entry) or path_under(entry, clean):
+            raise ManifestError(f"{where}: {raw!r} covers {entry}, which no account other than personal may touch")
+    return clean
+
+
+def _remote_prefix(raw: str, where: str) -> str:
+    """A `remotes` entry as lowercased `host/owner[/repo...]` segments."""
+    text = raw.strip()
+    if "://" in text:
+        parts = urlsplit(text)
+        text = f"{parts.hostname or ''}/{parts.path}"
+    segments = [s for s in text.lower().split("/") if s]
+    if segments and segments[-1].endswith(".git"):
+        segments[-1] = segments[-1][:-4]
+    if len(segments) < 2:
+        raise ManifestError(f"{where}: {raw!r} must name at least a host and an owner (github.com/Org/)")
+    return "/".join(segments)
+
+
+
+def canonical(table: AccessTable) -> bytes:
+    """A stable serialisation of the table: sorted keys and lists, normalised
+    paths and remotes. Two tables that mean the same give the same bytes."""
+    doc = {
+        "schema": table.schema,
+        "accounts": {
+            a.id: {
+                "config_dir": a.config_dir,
+                "host_config_dirs": dict(sorted(a.host_config_dirs.items())),
+                "grants": [{"zone": g.zone, "allow": list(g.allow)} for g in sorted(a.grants, key=lambda g: g.zone)],
+                "deny": sorted(a.deny),
+                "github": sorted(a.github),
+                "skills": sorted(a.skills),
+                "claude_md": a.claude_md,
+            }
+            for a in table.accounts.values()
+        },
+        "zones": {
+            z.id: {
+                "kind": z.kind, "name": z.name, "label": z.label,
+                "notes": sorted(z.notes), "repos": sorted(z.repos), "remotes": sorted(z.remotes),
+            }
+            for z in table.zones.values()
+        },
+    }
+    return json.dumps(doc, sort_keys=True, separators=(",", ":"), ensure_ascii=False).encode("utf-8")
+
+
+def json_schema() -> dict:
+    """JSON Schema (2020-12) of the manifest's `[access]`, `[accounts]` and
+    `[zones]` tables. Structure only: overlaps, duplicate claims and the
+    hard deny need the whole table and are checked by `load_access`."""
+    strings = {"type": "array", "items": {"type": "string", "minLength": 1}}
+    grant = {
+        "type": "object", "required": ["zone", "allow"], "additionalProperties": False,
+        "properties": {
+            "zone": {"type": "string", "pattern": r"^(professional|shared)/[a-z0-9-]+$"},
+            "allow": {"type": "array", "minItems": 1, "uniqueItems": True, "items": {"enum": list(ACTIONS)}},
+        },
+    }
+    account = {
+        "type": "object", "additionalProperties": False,
+        "properties": {
+            "config_dir": {"type": "string", "minLength": 1},
+            "github": strings, "deny": strings, "skills": strings,
+            "grants": {"type": "array", "items": grant},
+            "claude_md": {"type": "string", "minLength": 1},
+        },
+    }
+    zone = {
+        "type": "object", "additionalProperties": False,
+        "properties": {
+            "label": {"type": "string", "minLength": 1},
+            "notes": strings, "remotes": strings,
+            "repos": {"type": "array", "items": {"type": "string", "pattern": r"^[^/\\]+$"}},
+        },
+    }
+    reserved = "|".join(sorted(RESERVED_ACCOUNT_IDS))
+    return {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "title": "Erudition access tables",
+        "type": "object", "required": ["access"], "additionalProperties": False,
+        "properties": {
+            "access": {
+                "type": "object", "required": ["schema"], "additionalProperties": False,
+                "properties": {"schema": {"const": SCHEMA}},
+            },
+            "accounts": {
+                "type": "object", "additionalProperties": False,
+                "properties": {"skills": strings, "claude_md": {"type": "string", "minLength": 1}},
+                "patternProperties": {rf"^(?!(?:{reserved})$)[a-z0-9-]+$": account},
+            },
+            "zones": {
+                "type": "object", "additionalProperties": False,
+                "patternProperties": {r"^(professional|shared)/[a-z0-9-]+$": zone},
+            },
+        },
+    }
