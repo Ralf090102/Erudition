@@ -1,14 +1,15 @@
 ---
 version: v6
 status: planning
-build:
+build: sequential
+signed_off: 2026-12-08
 ---
 
 # v6: accounts, zones and grants
 
 **Goal:** any Claude account (personal, an employer's seat, later a client's) reads and writes exactly the vault zones and code repos it is granted, every code path asks one access function, every non-personal write carries its account, and onboarding the next job or moving a project into the shared zone is a config edit, not a code change.
 
-**Status: grilled 2026-12-08 (Q1–Q25, below), spec critic pending, not signed off.** Written from two LLM councils on 2026-12-08 (vault: `01-Projects/Erudition/Erudition-Decisions.md`). Build starts after the Eru v2.1 readout (2027-01-02); planning during the freeze is allowed, code is not.
+**Signed off 2026-12-08** (user): build sequential, branch per ticket (`v6/<ticket-slug>`), PRs into `main`, merges wait for the user; the 0.7.0 PyPI publish is the user's. `status` stays `planning` until 2027-01-02, when it flips to `building` after the Eru v2.1 readout. Grilled 2026-12-08 (Q1–Q25) and checked by one spec critic (below). Written from two LLM councils on 2026-12-08 (vault: `01-Projects/Erudition/Erudition-Decisions.md`). Build starts after the Eru v2.1 readout (2027-01-02); planning during the freeze is allowed, code is not.
 
 **What changed since the v5 plan (user, 2026-12-08):**
 - Tuncarp approved using the work seat for the user's own work, ownership of the output included, on one condition: nothing sketchy, nothing that harms the company's image.
