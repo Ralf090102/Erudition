@@ -20,10 +20,15 @@ writes (v6/06): a `commit` or `push` in a repo under `projects_root` that is
 personal or in a zone the account can't write, or in a repo the guard can't
 place (`cd "$X" && git push`); any command naming `machines.toml` or
 `access.lock`; `erudition access approve|migrate|purge`, `erudition zone …`
-and `erudition scope add`; and changes to a repo's remotes (`git remote
-add|set-url|rename|remove`, `git config` writes to `remote.*`, `git -c
-remote.*=…`). The working repo follows `cd` segments from the hook's cwd and
-`git -C <path>`.
+and `erudition scope add`; and changes to where a repo pushes (`git remote
+add|set-url|rename|remove`, `git config` writes to `remote.*`, `url.*` or
+`include*`, and the same keys through `git -c` or `--config-env`). The
+working repo follows a plain `cd <path>` or `pushd <path>` that starts a
+segment, from the hook's cwd, and `git -C <path>`. Any other directory change
+(`cd` inside `sh -c` or a subshell, `cd -P`, `builtin cd`, `popd`, `env -C`)
+and any `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE` or
+`GIT_CONFIG*` variable in the command leaves the repo unknown, so a commit or
+push after it is refused.
 """
 
 from __future__ import annotations
@@ -115,6 +120,12 @@ _REMOTE_CHANGES = {"add", "set-url", "rename", "remove", "rm"}
 _CONFIG_WRITE_FLAGS = {"--add", "--replace-all", "--unset", "--unset-all", "--rename-section", "--remove-section"}
 _CONFIG_WRITE_VERBS = {"set", "unset", "rename-section", "remove-section"}
 _UNPLACEABLE = {"--git-dir", "--work-tree"}
+_CONFIG_OPTIONS = ("-c", "--config-env")
+_CONFIG_VALUE_OPTIONS = {"-f", "--file", "--blob", "--type", "-t", "--default", "--comment", "--value", "--url"}
+_REDIRECT_KEYS = ("remote", "url.", "include")
+_CD_WORDS = {"cd", "pushd", "popd", "chdir"}
+_GIT_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*)\b")
+_ENV_CHDIR = re.compile(r"\benv\b[^;&|\n]*\s(?:-C|--chdir)\b")
 
 RepoCheck = Callable[[Path], "str | None"]
 
@@ -142,20 +153,33 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
     if admin:
         what = " ".join(admin.group(1).split())
         return f"{account} can't run `erudition {what}`: only the personal account changes access"
-    here: Path | None = Path(cwd) if cwd else None
+    here: Path | None = None if _GIT_ENV.search(command) else (Path(cwd) if cwd else None)
     for raw in _SEGMENT_SPLIT.split(command):
         words = re.sub(r"[\"'()]", " ", raw).split()
         if not words:
             continue
-        if words[0] in ("cd", "pushd"):
+        if _plain_cd(raw, words):
             here = _moved(here, words[1] if len(words) > 1 else None)
             continue
+        if _ENV_CHDIR.search(raw):
+            here = None
+        after_git = False
         for i, word in enumerate(words):
             if _is_git(word.strip("`$")):
                 reason = _git_block(words[i + 1 :], here, account, can_write)
                 if reason:
                     return reason
+                after_git = True
+            elif word in _CD_WORDS and not after_git:
+                here = None
     return None
+
+
+def _plain_cd(raw: str, words: list[str]) -> bool:
+    """True for a segment that is only `cd [path]` or `pushd [path]` in the
+    current shell: no subshell, no options."""
+    return (words[0] in ("cd", "pushd") and raw.lstrip()[:1] not in ("(", "{") and len(words) <= 2
+            and not (len(words) == 2 and words[1].startswith("-") and words[1] != "-"))
 
 
 def _git_block(args: list[str], here: Path | None, account: str, can_write: RepoCheck) -> str | None:
@@ -167,8 +191,8 @@ def _git_block(args: list[str], here: Path | None, account: str, can_write: Repo
         value = inline or (args[i + 1] if takes_value and i + 1 < len(args) else "")
         if option in _UNPLACEABLE:
             placed = False
-        elif option == "-c" and value.lower().startswith("remote."):
-            return f"{account} can't change a repo's remotes (git -c {value.split('=', 1)[0]})"
+        elif option in _CONFIG_OPTIONS and value.lower().startswith(_REDIRECT_KEYS):
+            return f"{account} can't change a repo's remotes (git {option} {value.split('=', 1)[0]})"
         elif option == "-C":
             if _dynamic(value) or (repo is None and not Path(value).expanduser().is_absolute()):
                 placed = False
@@ -193,8 +217,18 @@ def _git_block(args: list[str], here: Path | None, account: str, can_write: Repo
 def _config_writes_remote(rest: list[str]) -> bool:
     """True for a `git config` that may change a `remote.*` key, an editor
     session on the config file included."""
-    flags = {a.split("=", 1)[0] for a in rest if a.startswith("-")}
-    positional = [a for a in rest if not a.startswith("-")]
+    flags: set[str] = set()
+    positional: list[str] = []
+    skip = False
+    for arg in rest:
+        if skip:
+            skip = False
+        elif arg.startswith("-"):
+            flag, eq, _ = arg.partition("=")
+            flags.add(flag)
+            skip = flag in _CONFIG_VALUE_OPTIONS and not eq
+        else:
+            positional.append(arg)
     if flags & {"-e", "--edit"} or positional[:1] == ["edit"]:
         return True
     if positional and positional[0] in _CONFIG_WRITE_VERBS:
@@ -202,4 +236,4 @@ def _config_writes_remote(rest: list[str]) -> bool:
     else:
         key = positional[0] if positional else ""
         writes = len(positional) >= 2 or bool(flags & _CONFIG_WRITE_FLAGS)
-    return writes and key.lower().startswith("remote")
+    return writes and key.lower().startswith(_REDIRECT_KEYS)

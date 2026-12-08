@@ -322,15 +322,28 @@ class Identity:
     repo: str | None = None
 
 
-def _git_value(folder: Path, *args: str) -> str | None:
+def _git_value(folder: Path, *args: str, env: dict[str, str] | None = None) -> str | None:
     try:
-        result = run_git(folder, "config", *args)
+        result = run_git(folder, "config", *args, env=env)
     except (OSError, subprocess.SubprocessError):
         return None
     return (result.stdout.strip() or None) if result.returncode == 0 else None
 
 
-_GH_LOGIN = re.compile(r"(?:account|as) ([A-Za-z0-9-]+)")
+_GH_LOGIN = re.compile(r"Logged in to \S+ (?:account|as) ([A-Za-z0-9-]+)")
+
+
+def gh_active_login(status: str) -> str | None:
+    """The active login in `gh auth status` output: the one followed by
+    `Active account: true`, or the only one when gh lists no active flag."""
+    logins: list[str] = []
+    for line in status.splitlines():
+        found = _GH_LOGIN.search(line)
+        if found:
+            logins.append(found.group(1))
+        elif "Active account: true" in line and logins:
+            return logins[-1]
+    return logins[0] if logins and "Active account:" not in status else None
 
 
 def _gh_login(env: dict[str, str]) -> str | None:
@@ -342,10 +355,9 @@ def _gh_login(env: dict[str, str]) -> str | None:
                                 errors="replace", env=env, timeout=60)
     except (OSError, subprocess.SubprocessError):
         return None
-    found = _GH_LOGIN.search(result.stdout + result.stderr)
-    if found is None or result.returncode not in (0, 1):
+    if result.returncode != 0:
         return None
-    return found.group(1)
+    return gh_active_login(result.stdout + result.stderr)
 
 
 def _settings_env(config_dir: Path) -> dict[str, str]:
@@ -379,15 +391,16 @@ def account_identity(vault: Path, name: str, config_dir: Path) -> Identity:
     env = {**os.environ, **_settings_env(config_dir), "CLAUDE_CONFIG_DIR": str(config_dir)}
     where = repo or Path.home()
     scope_args = () if repo else ("--global",)
-    return Identity(_git_value(where, *scope_args, "user.email"), _git_value(where, *scope_args, "credential.helper"),
-                    _gh_login(env), repo.name if repo else None)
+    email = env.get("GIT_AUTHOR_EMAIL") or _git_value(where, *scope_args, "user.email", env=env)
+    return Identity(email, _git_value(where, *scope_args, "credential.helper", env=env), _gh_login(env),
+                    repo.name if repo else None)
 
 
 def personal_identity() -> Identity:
     env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
     home = Path.home()
-    return Identity(_git_value(home, "--global", "user.email"), _git_value(home, "--global", "credential.helper"),
-                    _gh_login(env))
+    email = env.get("GIT_AUTHOR_EMAIL") or _git_value(home, "--global", "user.email", env=env)
+    return Identity(email, _git_value(home, "--global", "credential.helper", env=env), _gh_login(env))
 
 
 def check_identity(r: Report, work: Identity, personal: Identity) -> None:

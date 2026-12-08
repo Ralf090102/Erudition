@@ -502,7 +502,7 @@ def test_identity_warns_only_when_work_and_personal_match(capsys, work, personal
 
 
 def test_doctor_scope_prints_the_identity_lines(setup, capsys, monkeypatch):
-    monkeypatch.setattr(doctor, "_git_value", lambda folder, *args: "same@example.com" if args[-1] == "user.email" else None)
+    monkeypatch.setattr(doctor, "_git_value", lambda folder, *args, env=None: "same@example.com" if args[-1] == "user.email" else None)
     monkeypatch.setattr(doctor, "_gh_login", lambda env: "someone")
     _run(setup, capsys, "--scope", "tuncarp")
     _, out = _doctor(setup, capsys, "--scope", "tuncarp")
@@ -510,3 +510,36 @@ def test_doctor_scope_prints_the_identity_lines(setup, capsys, monkeypatch):
     assert "gh login: someone" in out
     assert "identity: git email same@example.com is the personal one" in out
     assert "identity: gh login someone is the personal one" in out
+
+
+GH_TWO_ACCOUNTS = """\
+github.com
+  ✓ Logged in to github.com account personal-login (keyring)
+  - Active account: false
+  - Git operations protocol: https
+
+  ✓ Logged in to github.com account work-login (keyring)
+  - Active account: true
+  - Git operations protocol: https
+"""
+
+
+def test_gh_login_is_the_active_account():
+    assert doctor.gh_active_login(GH_TWO_ACCOUNTS) == "work-login"
+    assert doctor.gh_active_login("github.com\n  ✓ Logged in to github.com as old-format (oauth_token)\n") == "old-format"
+    assert doctor.gh_active_login("You are not logged into any GitHub hosts.") is None
+
+
+def test_identity_reads_the_accounts_git_env(setup, monkeypatch, tmp_path):
+    work_global = tmp_path / "gitconfig-work"
+    work_global.write_text("[user]\n\temail = me@work.example\n", encoding="utf-8")
+    config = setup["config"]
+    config.mkdir(parents=True)
+    (config / "settings.json").write_text(json.dumps({"env": {"GIT_CONFIG_GLOBAL": str(work_global)}}),
+                                          encoding="utf-8")
+    monkeypatch.setattr(doctor, "_gh_login", lambda env: None)
+    identity = doctor.account_identity(setup["vault"], "tuncarp", config)
+    assert identity.email == "me@work.example"
+    (config / "settings.json").write_text(json.dumps({"env": {"GIT_AUTHOR_EMAIL": "author@work.example"}}),
+                                          encoding="utf-8")
+    assert doctor.account_identity(setup["vault"], "tuncarp", config).email == "author@work.example"

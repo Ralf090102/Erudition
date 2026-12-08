@@ -161,3 +161,39 @@ def test_the_personal_account_is_never_blocked(world, capsys, command, where):
 def test_destructive_rules_are_unchanged_for_both(world, capsys, who):
     code, err = guard(capsys, "git push --force", world.code / "Playground", _as(world, who))
     assert code == 2 and "matches dangerous pattern 'git push --force'" in err
+
+
+@pytest.mark.parametrize("command", [
+    'sh -c "cd {code}/JAT && git push"',
+    "cd -- {code}/JAT && git push",
+    "builtin cd {code}/JAT && git push",
+    "(cd {code}/Playground); git push",
+    "pushd {code}/Playground; popd; git push",
+    "GIT_DIR={code}/JAT/.git git push",
+    "env GIT_DIR={code}/JAT/.git GIT_WORK_TREE={code}/JAT git commit -am x",
+    "export GIT_DIR={code}/JAT/.git; git push",
+])
+def test_a_repo_the_guard_cant_follow_blocks_commit_and_push(world, capsys, command):
+    start = world.code / ("JAT" if "Playground" in command else "Playground")
+    code, err = guard(capsys, command.format(code=world.code), start, _as(world, "tuncarp"))
+    assert code == 2, err
+
+
+@pytest.mark.parametrize("command", [
+    "git config -f .git/config remote.origin.url git@github.com:Ralf090102/x.git",
+    "git config --file .git/config remote.origin.url x",
+    "git config --type bool remote.origin.mirror true",
+    "git --config-env=remote.origin.pushurl=X push",
+    "git --config-env remote.origin.url=X push",
+    "git -c url.git@github.com:Ralf090102/.pushInsteadOf=git@github.com:Tuncarp/ push",
+    "git -c url.x.insteadOf=y push",
+    "git config url.git@github.com:Ralf090102/.insteadOf git@github.com:Tuncarp/",
+])
+def test_more_remote_redirects_are_blocked(world, capsys, command):
+    code, err = guard(capsys, command, world.code / "Playground", _as(world, "tuncarp"))
+    assert code == 2 and "can't change a repo's remotes" in err, err
+
+
+@pytest.mark.parametrize("command", ["git config -f .git/config --get remote.origin.url", "git config --list"])
+def test_config_reads_with_options_are_allowed(world, capsys, command):
+    assert guard(capsys, command, world.code / "Playground", _as(world, "tuncarp"))[0] == 0

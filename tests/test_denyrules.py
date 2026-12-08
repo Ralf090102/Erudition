@@ -147,3 +147,53 @@ def test_approve_regenerates_the_settings(world, monkeypatch):
     access_cli.approve(world.vault, yes=True)
     assert _rules(world.code / "Kioku")[0] not in _deny(world) and _rules(world.code / "JAT")[0] in _deny(world)
     assert load_manifest(world.vault).access == load_lock(world.vault)
+
+
+def test_a_missing_unowned_wanted_rule_is_put_back(world):
+    vault_read = _rules(world.vault)[0]
+    world.settings.write_text(json.dumps({"permissions": {"deny": [vault_read]}}), encoding="utf-8")
+    _refresh(world)
+    world.settings.write_text(json.dumps({"permissions": {"deny": [r for r in _deny(world) if r != vault_read]}}),
+                              encoding="utf-8")
+    _refresh(world)
+    assert vault_read in _deny(world)
+
+
+def test_a_new_automation_mapping_to_a_personal_note_is_picked_up(world):
+    _refresh(world)
+    (world.vault / "01-Projects/Side").mkdir(parents=True)
+    (world.vault / "01-Projects/Side/Side.md").write_text("---\ntype: project\n---\n\n# Side\n", encoding="utf-8")
+    world.manifest.write_text(world.manifest.read_text(encoding="utf-8")
+                              + '\n[automation.projects]\nThirdParty = "Side"\n', encoding="utf-8")
+    changes = _refresh(world)
+    assert {c.rule for c in changes} == set(_rules(world.code / "ThirdParty"))
+
+
+def test_one_unreadable_settings_file_does_not_stop_the_others(world, capsys):
+    world.manifest.write_text(world.manifest.read_text(encoding="utf-8") + (
+        '\n[accounts.acme]\nconfig_dir = "~/.claude-acme/.claude"\n'
+        'grants = [{ zone = "professional/acme", allow = ["read"] }]\n'
+        '\n[zones."professional/acme"]\nnotes = ["01-Projects/Acme"]\n'), encoding="utf-8")
+    world.approve()
+    acme = world.home / ".claude-acme" / ".claude"
+    acme.mkdir(parents=True)
+    (acme / "settings.json").write_text("{ not json", encoding="utf-8")
+    world.settings.write_text("{}", encoding="utf-8")
+    changes = _refresh(world)
+    assert {c.account for c in changes} == {"tuncarp"}
+    assert "acme" in capsys.readouterr().err
+
+
+def test_approve_reports_an_unreadable_settings_file_without_a_traceback(world, capsys):
+    from erudition import access_cli
+
+    world.settings.write_text("{ not json", encoding="utf-8")
+    world.write_manifest(with_grant("shared/kioku", '"read"'))
+    out = access_cli.approve(world.vault, yes=True)
+    assert "Approved" in out
+
+
+def test_the_vault_as_a_repo_under_projects_root_is_not_listed_twice(tmp_path, monkeypatch):
+    world = build(tmp_path, monkeypatch)
+    rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.code / "JAT", HOST)
+    assert len(rules) == len(set(rules))
