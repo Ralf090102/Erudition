@@ -124,9 +124,14 @@ jobs:
         run: erudition doctor --home "$RUNNER_TEMP/home"
       - name: A second bootstrap changes nothing
         run: erudition bootstrap --yes --home "$RUNNER_TEMP/home" --vault tests/fixtures/vault | tee out.txt && grep -q "Nothing to change" out.txt
-      - name: Scope bootstrap builds the scope's config folder
+      - name: Scope bootstrap refuses before access is approved
         run: |
           mkdir -p tests/fixtures/vault/01-Projects/CiScope
+          if erudition bootstrap --yes --home "$RUNNER_TEMP/home" --vault tests/fixtures/vault --scope ci-scope > out.txt; then exit 1; fi
+          cat out.txt && grep -q "access.lock is missing" out.txt
+      - name: Scope bootstrap builds the scope's config folder once approved
+        run: |
+          erudition access approve --yes --vault tests/fixtures/vault
           erudition bootstrap --yes --home "$RUNNER_TEMP/home" --vault tests/fixtures/vault --scope ci-scope
       - name: Doctor --scope passes on it
         run: erudition doctor --home "$RUNNER_TEMP/home" --vault tests/fixtures/vault --scope ci-scope

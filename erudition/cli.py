@@ -3,7 +3,8 @@
 Subcommands: `hook <name>` (a Claude Code hook), `bootstrap` (set up this
 machine from a vault), `doctor` (check it), `lint` (check the vault's
 notes), `digest` (transcripts and commits into Log lines), `pending` (review
-draft Log lines), `scope` (add, show or export a scope). Anything else
+draft Log lines), `access` (see, approve, migrate, export or purge access),
+`zone` (add a zone, grant or revoke it), `scope` (v5 aliases). Anything else
 starts the MCP server. Subcommands are dispatched before erudition.server is imported, because that module resolves
 its config at import time and can't see the hook's project folder
 ($CLAUDE_PROJECT_DIR): importing it first would make a hook fail on a
@@ -27,7 +28,7 @@ def _utf8_output() -> None:
 
 def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
-    if args and args[0] in ("hook", "bootstrap", "doctor", "lint", "digest", "pending", "scope"):
+    if args and args[0] in ("hook", "bootstrap", "doctor", "lint", "digest", "pending", "scope", "access", "zone"):
         _utf8_output()
     if args and args[0] == "hook":
         from erudition.hooks import run_hook_cli
@@ -61,6 +62,16 @@ def main(argv: list[str] | None = None) -> None:
         from erudition import scope_cli
 
         raise SystemExit(scope_cli.run(args[1:]))
+
+    if args and args[0] == "access":
+        from erudition import access_cli
+
+        raise SystemExit(access_cli.run(args[1:]))
+
+    if args and args[0] == "zone":
+        from erudition import access_cli
+
+        raise SystemExit(access_cli.run_zone(args[1:]))
 
     from erudition import server
 

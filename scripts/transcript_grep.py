@@ -1,18 +1,21 @@
-"""Acceptance grep for a scoped session (v5 ticket 10): does personal vault
-content appear anywhere in a work session's transcript?
+"""Acceptance grep for a work account's session (v5 ticket 10, v6 ticket
+05): does personal vault content appear anywhere in its transcript?
 
-    python scripts/transcript_grep.py TRANSCRIPT.jsonl [...] [--vault PATH] [--scope tuncarp]
-    python scripts/transcript_grep.py --terms-only [--vault PATH] [--scope tuncarp]
+    python scripts/transcript_grep.py TRANSCRIPT.jsonl [...] [--vault PATH] [--account tuncarp]
+    python scripts/transcript_grep.py --terms-only [--vault PATH] [--account tuncarp]
     python scripts/transcript_grep.py --files PATH [...]        # plain files, read through links; LICENSE files skipped
 
-Content terms are generated from the personal vault: the H1 and the file
-name of every note under `02-Areas/`, `05-Self/`, top-level `00-Inbox/` and
-every project folder outside the scope, plus a few fixed phrases. Terms the
-scope can legitimately see are dropped: tool and skill names (`Eru`,
-`Erudition`, `EruVoice`, `eru-*`, `mcp__*`) and any term that occurs in the
-scope's own notes or its projects' Log lines, and a few generic single words (`Self`, `Profile`, ...)
-that would match ordinary code. Matching is whole-word and
-case-insensitive.
+Content terms come from `erudition.terms`: the H1 and the file name of every
+note under `02-Areas/`, `05-Self/`, top-level `00-Inbox/` and every project
+folder, minus the notes the account can read, plus a few fixed phrases.
+Terms the account can legitimately see are dropped: tool and skill names
+(`Eru`, `Erudition`, `EruVoice`, `eru-*`, `mcp__*`), folder names under the
+host's `projects_root` (repo names are visible by design), any term that
+occurs in a note the account can read or in a Log line of a project it can
+log, and a few generic single words (`Self`, `Profile`, ...) that would
+match ordinary code. The account's grants come from the approved
+`System/access.lock`, else from the live manifest. Matching is whole-word
+and case-insensitive.
 
 In a transcript, every record the model saw or wrote is checked (assistant
 text, tool results, hook output, loaded instructions), except the user's own
@@ -30,13 +33,15 @@ import re
 import sys
 from pathlib import Path
 
+from erudition import access, logline
+from erudition import terms as personal_terms
+from erudition.interface import load_interface
+from erudition.manifest import host_key, load_manifest
+
 FIXED = ("job search", "side hustle", "side-hustle", "Garmin")
-GENERIC = {"self", "profile", "index", "notes", "readme", "inbox", "career"}
-ALLOWED_NAMES = re.compile(r"^(eru|erudition|eruvoice|eru-.*|mcp__.*)$", re.IGNORECASE)
 SKIP_RECORDS = {"last-prompt", "queue-operation", "custom-title", "api-request", "api-request-blob",
                 "api-request-shape", "api-request-route", "summary"}
 SKIP_ATTACHMENTS = {"prompt_snapshot", "queued_command"}
-_H1 = re.compile(r"^# (.+)$", re.MULTILINE)
 
 
 def _vault(arg: str | None) -> Path:
@@ -47,78 +52,66 @@ def _vault(arg: str | None) -> Path:
     return load_config().vault_path
 
 
-def _title(note: Path) -> str:
-    try:
-        text = note.read_text(encoding="utf-8", errors="replace")
-    except OSError:
-        return note.stem
-    match = _H1.search(text)
-    title = match.group(1).strip() if match else note.stem
-    return re.sub(r"\[\[|\]\]|[*_`]", "", title).strip()
+def _table(vault: Path, account_id: str) -> access.AccessTable:
+    lock = access.load_lock(vault)
+    table = lock if isinstance(lock, access.AccessTable) else load_manifest(vault).access
+    if account_id not in table.accounts or account_id == access.PERSONAL:
+        known = ", ".join(sorted(a for a in table.accounts if a != access.PERSONAL)) or "none"
+        raise SystemExit(f"no account {account_id!r} in the vault's access table (known: {known})")
+    return table
 
 
-def _notes_under(folder: Path, recursive: bool = True) -> list[Path]:
-    if not folder.is_dir():
-        return []
-    found = folder.rglob("*.md") if recursive else folder.glob("*.md")
-    return sorted(p for p in found if p.is_file())
+def _all_notes(vault: Path) -> list[Path]:
+    found = []
+    for dirpath, dirnames, filenames in os.walk(vault):
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+        found += [Path(dirpath) / f for f in sorted(filenames) if f.endswith(".md")]
+    return found
 
 
-def _scope(vault: Path, name: str):
-    from erudition.manifest import load_manifest
-    from erudition.scope import Scope
-
-    spec = load_manifest(vault).scopes.get(name)
-    if spec is None:
-        raise SystemExit(f"no scope {name!r} in the vault's manifest")
-    return Scope(spec, vault)
-
-
-def _visible_text(vault: Path, scope) -> str:
-    """The scope's own notes and its projects' Log lines, lowercased. Shared
-    files don't count: a personal name in a shared file is still worth catching."""
+def _visible_text(vault: Path, table: access.AccessTable, account_id: str, readable: list[Path]) -> str:
+    """The notes the account can read and the Log lines of the projects it
+    can log, lowercased."""
     parts = []
-    for entry in scope.spec.notes:
-        path = vault / entry
-        for note in ([path] if path.is_file() else _notes_under(path)):
-            try:
-                parts.append(note.read_text(encoding="utf-8", errors="replace"))
-            except OSError:
-                continue
-    from erudition import logline
-    from erudition.interface import load_interface
-    from erudition.manifest import load_manifest
-
-    interface = load_interface(vault, load_manifest(vault))
+    for note in readable:
+        try:
+            parts.append(note.read_text(encoding="utf-8", errors="replace"))
+        except OSError:
+            continue
+    manifest = load_manifest(vault)
+    interface = load_interface(vault, manifest)
     if interface is not None:
-        projects = set(scope.projects(interface.folders.projects))
-        parts += [entry.line for entry in logline.read_log_lines(vault, interface, projects, None)]
+        root = interface.folders.projects.strip("/")
+        projects = {Path(rel).stem for rel in access._project_notes(vault, root)
+                    if access.decide(table, account_id, rel, "log", vault).allowed}
+        if projects:
+            parts += [entry.line for entry in logline.read_log_lines(vault, interface, projects, None)]
     return "\n".join(parts).lower()
 
 
-def terms(vault: Path, scope_name: str) -> list[str]:
-    scope = _scope(vault, scope_name)
-    notes = _notes_under(vault / "02-Areas") + _notes_under(vault / "05-Self") + _notes_under(vault / "00-Inbox", False)
-    projects = vault / "01-Projects"
-    for folder in sorted(p for p in projects.iterdir() if p.is_dir()) if projects.is_dir() else []:
-        rel = folder.relative_to(vault).as_posix()
-        if not scope.readable(rel + "/x.md"):
-            notes += _notes_under(folder)
-    visible = _visible_text(vault, scope)
-    found: dict[str, str] = {}
-    for note in notes:
-        for title in {_title(note), note.stem}:
-            if (len(title) < 3 or title.lower() in GENERIC or ALLOWED_NAMES.match(title)
-                    or _pattern(title).search(visible)):
-                continue
-            found.setdefault(title.lower(), title)
+def terms(vault: Path, account_id: str) -> list[str]:
+    table = _table(vault, account_id)
+    manifest = load_manifest(vault)
+    interface = load_interface(vault, manifest)
+    root = interface.folders.projects.strip("/") if interface else access.DEFAULT_PROJECTS_NOTES
+
+    def can_read(note: Path) -> bool:
+        return access.decide(table, account_id, note.relative_to(vault).as_posix(), "read", vault).allowed
+
+    readable = [n for n in _all_notes(vault) if can_read(n)]
+    hidden = [n for n in personal_terms.personal_notes(vault, root) if not can_read(n)]
+    code_root = table.projects_root(host_key())
+    repos = {p.name.casefold() for p in code_root.iterdir() if p.is_dir()} if code_root and code_root.is_dir() else set()
+    visible = _visible_text(vault, table, account_id, readable)
+    found = {t.lower(): t for t in personal_terms.note_terms(
+        hidden, keep=lambda term: term.casefold() not in repos and not _pattern(term).search(visible))}
     for phrase in FIXED:
         found.setdefault(phrase.lower(), phrase)
     return sorted(found.values(), key=str.lower)
 
 
 def _pattern(term: str) -> re.Pattern[str]:
-    return re.compile(rf"(?<![\w-]){re.escape(term)}(?![\w-])", re.IGNORECASE)
+    return personal_terms.pattern(term)
 
 
 def _prompt_text(record: dict) -> str | None:
@@ -194,11 +187,11 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="transcript_grep")
     parser.add_argument("transcripts", nargs="*", type=Path)
     parser.add_argument("--vault")
-    parser.add_argument("--scope", default="tuncarp")
+    parser.add_argument("--account", default="tuncarp")
     parser.add_argument("--terms-only", action="store_true", help="print the generated term list and exit")
     parser.add_argument("--files", nargs="+", type=Path, help="grep plain files or folders (links followed)")
     args = parser.parse_args(argv)
-    term_list = terms(_vault(args.vault), args.scope)
+    term_list = terms(_vault(args.vault), args.account)
     if args.terms_only:
         print("\n".join(term_list))
         return 0

@@ -17,7 +17,7 @@ import tomllib
 from pathlib import Path
 
 import erudition
-from erudition import bootstrap
+from erudition import access, bootstrap
 from erudition.git_utils import run_git
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, load_manifest
 from erudition.scope import Scope
@@ -226,18 +226,59 @@ def check_untracked(r: Report, vault: Path, manifest: Manifest) -> None:
         r.ok("untracked", ", ".join(paths) + " not tracked")
 
 
+def check_access(r: Report, vault: Path, manifest: Manifest) -> None:
+    """Lock status, zone folders that don't exist and each account's refusal
+    count. Silent for a vault with no `[access]` table and no lock."""
+    if "access" not in manifest.access_source and not (vault / access.LOCK_PATH).exists():
+        return
+    from erudition.access_cli import refusal_summary
+
+    try:
+        table = manifest.access
+    except ManifestError as exc:
+        r.fail("access", str(exc), f"fix {DEFAULT_MANIFEST_PATH}")
+        return
+    line = access.approval_line(vault, manifest)
+    if line is None:
+        r.ok("access", f"{access.LOCK_PATH} matches the live table")
+    else:
+        r.warn("access", line)
+    missing = sorted({entry for zone in table.zones.values() for entry in zone.notes if not (vault / entry).exists()})
+    if missing:
+        r.warn("zones", "missing " + ", ".join(missing))
+    elif table.zones:
+        r.ok("zones", f"{len(table.zones)} zone(s), every notes path exists")
+    others = sorted(a for a in table.accounts if a != access.PERSONAL)
+    if others:
+        counts = ", ".join(f"{a} {refusal_summary(vault, a)[0]}" for a in others)
+        r.info("refusals", f"last 7 days: {counts}")
+
+
+def check_scope_access(r: Report, vault: Path, manifest: Manifest, name: str) -> None:
+    """Lock status and the account's refusals; run from a non-personal
+    account it shows totals only."""
+    from erudition.access_cli import refusal_summary
+
+    line = access.approval_line(vault, manifest)
+    if line is not None:
+        r.warn("access", line)
+    total, rules, _ = refusal_summary(vault, name)
+    detail = f"{total} in the last 7 days"
+    if rules and access.current_account(vault).kind == "personal":
+        detail += ": " + ", ".join(f"{rule} {count}" for rule, count in rules.most_common())
+    r.info("refusals", detail)
+
+
 def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> int:
     fix = f"{BOOTSTRAP} --scope {name}"
-    spec = manifest.scopes.get(name)
-    if spec is None:
-        known = ", ".join(sorted(manifest.scopes)) or "(none declared)"
-        r.fail("scope", f"unknown scope {name!r}. Known scopes: {known}", f"add [scopes.{name}] to {DEFAULT_MANIFEST_PATH}")
+    spec = bootstrap.approved_scope(vault, manifest, name)
+    if isinstance(spec, str):
+        r.fail("scope", spec, "run `erudition access approve` as the personal account")
         return 1
     scope = Scope(spec, vault)
-    host = manifest.current_host()[1]
-    config_dir = bootstrap.scope_config_dir(r.home, r.home_overridden, scope, host)
+    config_dir = bootstrap.scope_config_dir(r.home, r.home_overridden, scope, {})
     if config_dir is None:
-        r.fail("scope", f"scope {name} has no config_dir", f"add config_dir to [scopes.{name}]")
+        r.fail("scope", f"account {name} has no config_dir", f"add config_dir to [accounts.{name}]")
         return 1
     r.ok("scope", f"{name} → {config_dir}")
 
@@ -262,6 +303,7 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> int:
     else:
         r.fail("mcp", f"{manifest.bootstrap.mcp_name} has the wrong command or env", fix)
     check_version(r, manifest)
+    check_scope_access(r, vault, manifest, name)
     r.info("login", _login(config_dir))
     return 1 if r.failed else 0
 
@@ -461,4 +503,5 @@ def run(argv: list[str]) -> int:
     check_required_skills(r, manifest)
     check_settings(r, vault, manifest)
     check_untracked(r, vault, manifest)
+    check_access(r, vault, manifest)
     return 1 if r.failed else 0

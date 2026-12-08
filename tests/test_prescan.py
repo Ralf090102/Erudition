@@ -1,0 +1,136 @@
+"""The pre-share scan (v6 ticket 05): `zone add shared/…` and `zone grant` on a
+shared zone scan what they would share for personal content first."""
+
+from __future__ import annotations
+
+import os
+import sys
+
+import pytest
+from access_world import WITHOUT_KIOKU, build, cli, git
+
+from erudition import access_cli
+from erudition.manifest import load_manifest
+
+ADD_KIOKU = ("zone", "add", "shared/kioku", "--notes", "01-Projects/Kioku", "--repos", "Kioku")
+
+
+@pytest.fixture
+def world(tmp_path):
+    return build(tmp_path, WITHOUT_KIOKU)
+
+
+def _dirty(world) -> None:
+    note = world.vault / "01-Projects/Kioku/Kioku.md"
+    note.write_text(note.read_text(encoding="utf-8")
+                    + "\nAsk someone@example.com about it.\nSee the Fitness plan.\n", encoding="utf-8")
+
+
+def test_a_clean_kioku_is_shared_without_a_prompt(world):
+    result = cli(world, *ADD_KIOKU)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "shared/kioku" in load_manifest(world.vault).access.zones
+
+
+def test_hits_are_listed_and_nothing_changes_without_a_terminal(world):
+    _dirty(world)
+    before = world.manifest.read_bytes()
+    result = cli(world, *ADD_KIOKU)
+    assert result.returncode == 2 and "rerun with --yes" in result.stdout
+    assert "01-Projects/Kioku/Kioku.md:9: email: someone@example.com" in result.stdout
+    assert "01-Projects/Kioku/Kioku.md:10: personal note: Fitness" in result.stdout
+    assert world.manifest.read_bytes() == before
+
+
+def test_hits_with_yes_are_written(world):
+    _dirty(world)
+    result = cli(world, *ADD_KIOKU, "--yes")
+    assert result.returncode == 0, result.stdout
+    assert "email: someone@example.com" in result.stdout
+    assert "shared/kioku" in load_manifest(world.vault).access.zones
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a POSIX pseudo-terminal")
+def test_hits_declined_at_the_prompt_exit_1(world):
+    import pty
+    import subprocess
+
+    from access_world import env
+
+    _dirty(world)
+    before = world.manifest.read_bytes()
+    leader, follower = pty.openpty()
+    proc = subprocess.Popen([sys.executable, "-m", "erudition", *ADD_KIOKU, "--vault", str(world.vault)],
+                            stdin=follower, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env(world))
+    os.close(follower)
+    os.write(leader, b"n\n")
+    out, _ = proc.communicate(timeout=120)
+    os.close(leader)
+    assert proc.returncode == 1, out
+    assert b"Not shared: 2 hit(s); nothing changed." in out
+    assert world.manifest.read_bytes() == before
+
+
+def test_grant_on_a_shared_zone_scans_too(world):
+    _dirty(world)
+    assert cli(world, *ADD_KIOKU, "--yes").returncode == 0
+    before = world.manifest.read_bytes()
+    result = cli(world, "zone", "grant", "tuncarp", "shared/kioku", "read")
+    assert result.returncode == 2 and "email: someone@example.com" in result.stdout
+    assert world.manifest.read_bytes() == before
+
+
+def test_grant_on_a_professional_zone_is_not_scanned(world):
+    note = world.vault / "01-Projects/Tuncarp/Tuncarp.md"
+    note.write_text(note.read_text(encoding="utf-8") + "\nsomeone@example.com\n", encoding="utf-8")
+    result = cli(world, "zone", "add", "professional/side", "--notes", "01-Projects/Orion")
+    assert result.returncode == 0 and "email" not in result.stdout
+
+
+def _scan(world, terms=("Exampleco",)) -> list[str]:
+    text = WITHOUT_KIOKU.format(code=world.code.as_posix()) + '\n[zones."shared/kioku"]\nnotes = ["01-Projects/Kioku"]\nrepos = ["Kioku"]\n'
+    table = access_cli.table_of(text)
+    return access_cli.prescan(world.vault, table, "shared/kioku", terms, "testbox")
+
+
+def test_the_shared_notes_repo_names_and_account_ids_are_not_personal_terms(world):
+    assert _scan(world) == []
+
+
+def test_repo_commit_messages_are_scanned(world):
+    repo = world.code / "Kioku"
+    (repo / "notes.txt").write_text("plain\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "Port the Exampleco importer")
+    sha = git(repo, "rev-parse", "--short", "HEAD").strip()
+    assert f"Kioku@{sha}:1: deny term: Exampleco" in _scan(world)
+
+
+def test_repo_tracked_files_and_secret_names_are_scanned(world):
+    repo = world.code / "Kioku"
+    (repo / ".env").write_text("TOKEN=x\n", encoding="utf-8")
+    (repo / "docs.md").write_text("Call +63 912 345 6789 on 2026-12-09.\nBuilt for Amblee.\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "docs")
+    hits = _scan(world)
+    assert "Kioku/.env:0: secret file: .env" in hits
+    assert "Kioku/docs.md:1: phone: +63 912 345 6789" in hits
+    assert "Kioku/docs.md:2: personal note: Amblee" in hits
+    assert not any("2026-12-09" in hit for hit in hits)
+
+
+def test_a_secret_named_note_in_the_zone_is_a_hit(world):
+    (world.vault / "01-Projects/Kioku/id_rsa.md").write_text("x\n", encoding="utf-8")
+    assert "01-Projects/Kioku/id_rsa.md:0: secret file: id_rsa.md" in _scan(world)
+
+
+def test_a_missing_repo_is_reported_not_skipped(world):
+    import shutil
+    import stat
+
+    def writable_then_retry(func, path, _exc):
+        os.chmod(path, stat.S_IWRITE)
+        func(path)
+
+    shutil.rmtree(world.code / "Kioku", onerror=writable_then_retry)
+    assert _scan(world) == ["Kioku:0: repo: not found under projects_root; not scanned"]

@@ -118,6 +118,7 @@ def vault(tmp_path, monkeypatch):
     return vault, home, env
 
 
+@pytest.mark.xfail(strict=True, reason="v6/05 makes `scope` an alias of `access`; v6/08 rewrites this README section")
 def test_every_scopes_command_runs_as_shown(vault):
     vault, home, env = vault
     for command, shown in _console_steps():
