@@ -1,0 +1,32 @@
+# 03 enforce-everywhere
+
+**Goal:** no code path reads or writes vault content for an account without `decide` allowing it; a non-personal account writes only where it holds `write`; refusals tell it nothing about the other side and are logged for the user.
+
+## Behaviour
+
+Call sites move from `Scope.readable/writable` and `ERUDITION_SCOPE` to `current_account` + the account's table (lock for non-personal, 02) + `decide`:
+- **MCP tools** (all 15): `read_note`, `list_notes`, `search_notes` filter or refuse by `read`; `write_note`, `append_to_note`, `str_replace_in_note` need `write`; `append_log_line` needs `log` on the project's zone; `list_pending`, `resolve_pending`, `recent_log` show only projects the account can `log`; memory tools stay personal-only. The server checks the lock's mtime on every call (02).
+- **Refusal text (Q20):** a non-personal account sees only `tuncarp has no grant for this path` (or `… to write this path`, `… to log to this project`). No zone name, no rule, no hint whether the path exists. The personal account sees the full rule.
+- **Refusal log (Q18):** every refusal for any account appends one JSON line to `.erudition/access-refusals.jsonl`: `{ts, account, action, path, zone, rule, surface}` (`surface` = tool or hook name). When the file passes 1 MB it is rewritten keeping the newest half. Written under the vault writer lock; a write failure never blocks the refusal itself. The log is per machine (`.erudition/` is untracked) and out of reach of non-personal accounts (hard deny, 01; the vault Read/Edit deny, v5).
+- **Hooks:** session-start brief from readable zones only; Stop memory mirror only for the personal account; lint and its baseline per account ID; renders (`CURRENT.md`, `Dashboard.md`, `Installed.md`) personal-only. **A non-personal Stop hook does not commit or push while `System/machines.toml` or `System/access.lock` has uncommitted changes**; it prints the fixed status `stop: access files changed outside the personal account; not committed` and leaves the tree for the personal account to review.
+- **Digest:** a session's account comes from its transcript location; its Log lines go only to projects that account can `log`; the rest are dropped with a count on stderr.
+- **Search index:** one index; each hit filtered by `decide(read)`.
+- `scope_info` returns the account ID, its zones with actions, and the **number** of deny entries (never their paths, Q20).
+
+## Non-goals
+
+Provenance stamps (04); repo checks and deny-rule generation (06); showing refusal counts (05).
+
+## Edge cases
+
+- `append_log_line("Kioku", …)` from tuncarp with `log` on `shared/kioku`: written. `append_log_line("Fitness", …)` and `append_log_line("NoSuchProject", …)` from tuncarp return the same refusal (`decide_log`, 01); the 0.6.5 "written with a warning" path for unknown names stays for the personal account only.
+- `list_notes("01-Projects")` for tuncarp with `shared/kioku` granted returns Tuncarp and Kioku paths only.
+- Lock missing: every tool refuses with 02's message, and the refusal log records `rule = "lock: missing"`.
+- Personal mode: byte-identical output to 0.6.5 on the personal and canary snapshots, except no refusals exist to log.
+
+## Files
+
+**May touch:** `erudition/server.py`, `erudition/hooks.py`, `erudition/digest.py`, `erudition/pending.py`, `erudition/search_index.py`, `erudition/scope.py`, `erudition/memory_sync.py`, new `erudition/refusals.py`, related tests.
+**Must not touch:** `access.py` (bug fixes as amendments only), `guard.py`, `scope_cli.py`, `bootstrap.py`.
+
+**Depends on:** 01, 02.

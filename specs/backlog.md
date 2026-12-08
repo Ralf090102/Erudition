@@ -57,6 +57,8 @@ Idea: a bot that takes over choosing and dispatching work, and asks the user to 
 
 ## v6 candidate: flexible access control (council 2026-12-08, user approved for the backlog)
 
+**Drafted into `specs/v6/` on 2026-12-08** (accounts, zones and grants; second council the same day, after Tuncarp approved the work seat for the user's own work). The notes below are the input that draft covers; the grill in `specs/v6/plan.md` settles it.
+
 Raised by the 2026-12-08 scope leak (vault note `01-Projects/Erudition/Erudition.md`, Objectives): the MCP allow-list held, and personal content reached the work account through unscoped project hooks instead. Plan with `ticket` after the Eru v2.1 readout (2027-01-02), never during the freeze. The leak fix itself (0.6.5) is a bug fix and does not wait.
 
 - **First ticket: the scope applies on every code path,** not only the MCP tools: hooks, the Stop memory mirror, the session-start render, the working directory. One resolver derives the scope from the running account (`CLAUDE_CONFIG_DIR`) and reads its rules from `machines.toml`; a `--scope` flag can narrow it, never widen it.
@@ -66,3 +68,8 @@ Raised by the 2026-12-08 scope leak (vault note `01-Projects/Erudition/Erudition
 - **Self-escalation:** a scoped account must not be able to widen its own scope (today `machines.toml` sits in the vault it can shell into).
 - **The config is the UI's data model:** a future Erudition UI edits the same `machines.toml` scope tables, so the schema should be designed for that (stable names, no rules hidden in code).
 - Rejected for v6: sparse checkouts or worktrees as the boundary. Both share the full `.git` object store (`git show HEAD:<personal note>` still works) and fight obsidian-git. Isolation is a separate working directory plus Claude Code `permissions.deny` / sandbox rules.
+
+## From v6 planning (deferred 2026-12-08)
+
+- Grant expiry (`{ zone, allow, until }`): nothing the user described needs a grant that ends on its own (grill Q4).
+- A session-start line counting refusals: `access show` and `doctor` show them; a line would cost context every session (grill Q18).

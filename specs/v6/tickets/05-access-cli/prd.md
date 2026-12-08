@@ -1,0 +1,35 @@
+# 05 access-cli
+
+**Goal:** the user can see, change, approve, export and purge access from the CLI; onboarding a job is one command, and moving a project into a shared zone is a scanned grant plus an approve.
+
+## Behaviour
+
+- `erudition access show <account> [--path <rel>]`: zones with actions, deny entries, skills and hooks it gets, repos it may commit to (folder names and remote prefixes), whether the lock matches the live table, and refusal counts for the last 7 days by rule with the top 5 paths (from 03's log; Q18). With `--path`, the full `Decision` for read/write/log on that path. Personal account only; a non-personal caller is refused. `doctor --scope` run from a non-personal account prints refusal totals only (no rules, zones or paths).
+- `erudition access approve [--yes]`: personal account only (02's resolver, transcript-free: an unset or `~/.claude` `CLAUDE_CONFIG_DIR`; 06's git-guard also blocks it from a work shell). Prints the diff between the live table and the current lock, one line per change (`+ grant tuncarp shared/kioku read,write,log`, `- zone shared/smoke`, `~ remotes professional/tuncarp …`), or `first approval`; asks; then `write_lock` (02) and calls `denyrules.regenerate(vault, table, lock_sha, host)` once per non-personal config folder on this machine. Other machines pick the lock up by git pull (Q10).
+- **Prompts without a TTY:** `approve`, `purge --apply` and a scan with hits, run without a terminal and without `--yes`, exit 2 with `rerun with --yes` and change nothing.
+- **Editing `machines.toml`:** `migrate`, `zone …` and `scope add` edit the file textually (insert or replace whole tables, as `bootstrap._insert_into_section` does), keeping comments, host sections and key order; temp file + rename.
+- `erudition access migrate [--dry-run]`: v5 `[scopes]` → v6 tables in `machines.toml`, by temp file and rename; refuses when `[access]` exists. Prints the next step: `erudition access approve`.
+- `erudition zone add <kind>/<name> [--label L] [--notes P …] [--repos R …] [--remotes U …]`, `erudition zone grant <account> <zone> <actions>`, `erudition zone revoke <account> <zone> [<actions>]`. Each edits `machines.toml` only; the change reaches non-personal accounts after `access approve`.
+- **Pre-share scan (Q19):** `zone add` with kind `shared`, and `zone grant` on a `shared/*` zone, scan every note path in the zone and every repo it claims, before writing anything:
+  - `deny_terms`; email addresses; phone numbers (7+ digits with separators);
+  - the H1 and file name of the notes `scripts/transcript_grep.py` treats as personal today (`02-Areas`, `05-Self`, top-level `00-Inbox`, project folders), **minus the notes and repo being shared** (otherwise sharing Kioku would always hit on "Kioku"); that list moves into `erudition/terms.py` so both use it;
+  - files named `.env*`, `*.pem`, `*.key`, `credentials*`, `id_rsa*`;
+  - for repos: tracked files (`git ls-files`) and the last 50 commit messages.
+  Hits print as `path:line: <kind>: <matched text>`. With hits and no `--yes`, exit 1 and change nothing.
+- `erudition scope add <Name>` (kept, Q6) writes an account `<name>`, a `professional/<name>` zone with its notes folders, and a `shared/reference` read grant (creating `shared/reference` with v5's default list when it doesn't exist), then tells the user to run `access approve`. `scope show` and `scope export` alias `access show` and `access export` through 0.7.x.
+- `erudition access export <zone> <out>`: the zone's notes; its Log lines; every note whose `touched_by` names an account granted on the zone.
+- `erudition access purge <account> [--apply]` (Q15): reports the account's tagged lines in every Daily's `## Log` and `## Log (pending)`; the notes whose `touched_by` names it; the subset "touched only by <account>"; and the count of untagged lines on projects in the account's zones dated before the lock's first `approved_at` (pre-v6 lines it can't attribute). `--apply`, after a prompt, removes the tagged lines and drops the account from `touched_by`; notes are listed, never deleted.
+- `bootstrap --scope <account>` refuses when the lock has a problem, pointing to `access approve`; `doctor` and `doctor --scope` report lock status, missing zone folders and refusal counts.
+- **`scripts/transcript_grep.py`** moves from `--scope` (v5 `manifest.scopes`) to `--account <id>` on the v6 table: every zone the account can read and every project it can log count as visible; folder names under `projects_root` are not terms (they are visible by design, plan.md).
+- **Deny-rule interface for 06:** 05 creates `erudition/denyrules.py` with the final signature `regenerate(vault, table, lock_sha, host) -> list[Change]` returning `[]`; 06 fills in the body. No other module defines deny rules.
+
+## Non-goals
+
+`account remove`; a TUI; scanning on `zone grant` to a professional zone.
+
+## Files
+
+**May touch:** `erudition/scope_cli.py`, new `erudition/access_cli.py`, new `erudition/terms.py`, new `erudition/denyrules.py` (signature and stub only), `scripts/transcript_grep.py`, `erudition/cli.py`, `erudition/bootstrap.py`, `erudition/doctor.py`, tests.
+**Must not touch:** `access.py` (bug fixes as amendments only), `server.py`, `hooks.py`, `guard.py`.
+
+**Depends on:** 01, 02, 03 (refusal log), 04.
