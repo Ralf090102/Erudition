@@ -34,6 +34,7 @@ import json
 import os
 import re
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
@@ -611,7 +612,8 @@ def write_state(
 
 
 def stop_check(
-    vault: Path, interface: Interface, only: tuple[str, ...] | None = None, state_name: str | None = None
+    vault: Path, interface: Interface, only: tuple[str, ...] | None = None, state_name: str | None = None,
+    visible: Callable[[str], bool] | None = None,
 ) -> str | None:
     """Lint when something changed since the last run; return a message
     naming findings that are new in changed files, else None. The first run
@@ -619,9 +621,13 @@ def stop_check(
 
     `only` (vault-relative folders) limits the changes watched, the findings
     kept and the state to those folders; `state_name` keeps that state in
-    its own `.erudition/<state_name>.json`, apart from the vault's."""
+    its own `.erudition/<state_name>.json`, apart from the vault's;
+    `visible` (a vault-relative path test) drops the rest, such as paths an
+    account is denied inside those folders."""
 
     def kept(rel: str) -> bool:
+        if visible is not None and not visible(rel.rstrip("/")):
+            return False
         return only is None or any(path_under(rel.rstrip("/"), folder.strip("/")) for folder in only)
 
     previous = read_state(vault, state_name)

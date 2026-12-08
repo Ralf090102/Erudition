@@ -24,7 +24,7 @@ from erudition.interface import Interface
 from erudition.logline import Draft, LogResult
 
 if TYPE_CHECKING:
-    from erudition.scope import Scope
+    from erudition.scope import AccountView
 
 PENDING = dailynote.PENDING
 _LINE_RE = re.compile(
@@ -180,13 +180,13 @@ def pending_id(line: str) -> str | None:
     return m.group("id") if m and m.group("id") else None
 
 
-def scope_lines(lines: list[Pending], scope: Scope, projects_root: str = "01-Projects") -> list[Pending]:
-    """The pending lines whose `[[project]]` is one of the scope's projects."""
-    projects = set(scope.projects(projects_root))
+def scope_lines(lines: list[Pending], view: AccountView, projects_root: str = "01-Projects") -> list[Pending]:
+    """The pending lines whose `[[project]]` is one the account may log to."""
+    projects = {p.casefold() for p in view.projects(projects_root)}
     kept = []
     for item in lines:
         match = _LINE_RE.match(item.line)
-        if match and match.group("project").strip() in projects:
+        if match and match.group("project").strip().casefold() in projects:
             kept.append(item)
     return kept
 

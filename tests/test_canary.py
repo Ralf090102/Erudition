@@ -32,7 +32,7 @@ from erudition import bootstrap, digest, doctor, hooks, logline, pending, scope_
 from conftest import approve
 
 from erudition import access
-from erudition.scope import Scope
+from erudition.scope import AccountView
 from erudition.summarise import Summary
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -471,9 +471,16 @@ def test_the_sweep_covers_the_link_into_areas(world):
 # --- bites: each scope filter switched off makes the sweep fail -------------
 
 
-def _all_notes_scope(scope: Scope) -> Scope:
-    folders = tuple(p.name for p in scope.vault_path.iterdir() if p.is_dir() and not p.name.startswith("."))
-    return dataclasses.replace(scope, spec=dataclasses.replace(scope.spec, notes=folders))
+class _SeesAll(AccountView):
+    def may(self, rel, action) -> bool:
+        return True
+
+    def projects(self, projects_root: str = "01-Projects") -> list[str]:
+        return [Path(rel).stem for rel in access._project_notes(Path(self.vault_path), projects_root)]
+
+
+def _all_notes_scope(view: AccountView) -> AccountView:
+    return _SeesAll(view.account, view.table, view.vault_path)
 
 
 def _raw_status(kind: str, **values: str) -> str:
@@ -485,8 +492,10 @@ def _raw_status(kind: str, **values: str) -> str:
 _read_log_lines = logline.read_log_lines
 
 BITES = {
-    "Scope.readable": lambda mp, server: mp.setattr(Scope, "readable", lambda self, rel: True),
-    "server._scope_paths": lambda mp, server: mp.setattr(server, "_scope_paths", list),
+    "AccountView.decision": lambda mp, server: mp.setattr(
+        AccountView, "decision", lambda self, rel, action: access.Decision(True, None, "bite")
+    ),
+    "server._visible": lambda mp, server: mp.setattr(server, "_visible", list),
     "pending.scope_lines": lambda mp, server: mp.setattr(pending, "scope_lines", lambda lines, *a, **k: lines),
     "logline.read_log_lines project filter": lambda mp, server: mp.setattr(
         logline, "read_log_lines", lambda vault, interface, projects, *a, **k: _read_log_lines(vault, interface, None, *a, **k)
@@ -508,8 +517,8 @@ BITES = {
 
 
 BITE_SURFACE = {
-    "Scope.readable": "read_note",
-    "server._scope_paths": "search_notes",
+    "AccountView.decision": "read_note",
+    "server._visible": "search_notes",
     "pending.scope_lines": "list_pending",
     "logline.read_log_lines project filter": "recent_log",
     "hooks.scope_brief": "session-start",

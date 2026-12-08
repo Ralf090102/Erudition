@@ -42,7 +42,7 @@ from erudition.transcript import find_transcripts, parse, project_for, record_fo
 from erudition.workdir import ensure as ensure_workdir
 
 if TYPE_CHECKING:
-    from erudition.scope import Scope
+    from erudition.scope import AccountView
 
 LOCK_NAME = "digest.lock"
 # platform: one `claude -p` summary can take a minute; a live run touches its lock before each session.
@@ -108,7 +108,7 @@ class Context:
     dry_run: bool = False
     now: dt.datetime = field(default_factory=lambda: dt.datetime.now(dt.timezone.utc))
     lock_path: Path | None = None
-    scope: Scope | None = None
+    scope: AccountView | None = None
 
     @property
     def last_run_key(self) -> str:
@@ -198,13 +198,13 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None
         report.errors.append(f"{key}: {result.message}")
 
 
-def scope_session_filter(project: str, scope: Scope | None, projects_root: str) -> bool:
+def scope_session_filter(project: str, scope: AccountView | None, projects_root: str) -> bool:
     """Whether a session mapped to `project` may be digested in this run:
-    always in personal mode, only for the scope's projects (under the note
-    interface's `projects_root`) in a scoped run."""
+    always for the personal account, only for projects the account may log
+    to (under the note interface's `projects_root`) otherwise."""
     if scope is None:
         return True
-    return project in scope.projects(projects_root)
+    return scope.project_named(project, projects_root) is not None
 
 
 def digest_git(ctx: Context, since: dt.datetime, report: Report) -> None:
@@ -319,10 +319,14 @@ def _run_lock(vault: Path) -> Iterator[bool]:
             pass
 
 
-def load_context(dry_run: bool = False, scope_name: str | None = None) -> tuple[Context | None, str]:
+def load_context(
+    dry_run: bool = False, scope_name: str | None = None, transcript: str | None = None,
+) -> tuple[Context | None, str]:
     """The digest's context from the user-level config, or (None, why not).
-    With a scope, the transcripts are the scope config folder's and only the
-    scope's projects are digested."""
+    The account is the one whose config folder holds `transcript` (else the
+    one this process runs under), narrowed by `scope_name`; for a
+    non-personal account the transcripts are its config folder's and only
+    its projects are digested."""
     from erudition.config import load_config
     from erudition.interface import load_interface
     from erudition.manifest import load_manifest
@@ -343,17 +347,21 @@ def load_context(dry_run: bool = False, scope_name: str | None = None) -> tuple[
         return None, "no allowlisted projects ([automation.projects])"
     scope = None
     transcripts_dir = spec.transcripts_path(host)
-    if scope_name:
-        from erudition.scope import Scope, ScopeError
+    from erudition import access
+    from erudition.scope import AccountView, ScopeError
 
-        scope_spec = manifest.scopes.get(scope_name)
-        if scope_spec is None:
-            known = ", ".join(sorted(manifest.scopes)) or "(none declared)"
-            raise ScopeError(f"Unknown scope {scope_name!r}. Known scopes: {known}")
-        scope = Scope(scope_spec, config.vault_path)
-        folder = scope.config_dir(host)
+    lock = access.load_lock(config.vault_path)
+    try:
+        name = access.run_as(access.current_account(config.vault_path, transcript, lock=lock), scope_name, lock)
+    except access.AccessRefused as exc:
+        raise ScopeError(f"{exc} ({exc.detail})") from exc
+    if name is not None:
+        if not isinstance(lock, access.AccessTable):
+            raise ScopeError(f"{access.NOT_APPROVED} ({lock.kind})")
+        scope = AccountView(name, lock, config.vault_path)
+        folder = access.account_config_dir(lock, name, key)
         if folder is None:
-            return None, f"scope {scope_name} has no config_dir"
+            return None, f"account {name} has no config_dir"
         transcripts_dir = folder / "projects"
     return (
         Context(
@@ -391,7 +399,7 @@ def run(args: list[str]) -> int:
     from erudition.scope import ScopeError
 
     try:
-        ctx, why = load_context(opts.dry_run, opts.scope)
+        ctx, why = load_context(opts.dry_run, opts.scope, opts.transcript)
     except (EruditionConfigError, ManifestError, InterfaceError, ScopeError) as exc:
         print(f"⚠️ digest: {exc}")
         return 1
@@ -409,6 +417,9 @@ def run(args: list[str]) -> int:
             transcript=Path(opts.transcript) if opts.transcript else None,
             backfill=opts.backfill or opts.then_backfill,
         )
+    dropped = report.skipped.get("outside the scope", 0)
+    if dropped:
+        print(f"digest: {dropped} session(s) dropped: no log grant on their project", file=sys.stderr)
     stamp = dt.datetime.now().strftime("%Y-%m-%d %H:%M")
     print(json.dumps(asdict(report)) if opts.json else f"[{stamp}] {report.text()}")
     return 0
