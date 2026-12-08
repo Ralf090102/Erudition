@@ -20,7 +20,6 @@ from __future__ import annotations
 import datetime as dt
 import os
 import re
-import socket
 import sys
 import threading
 import time
@@ -32,6 +31,7 @@ from typing import Literal
 
 from erudition import dailynote
 from erudition.interface import Interface
+from erudition.manifest import machine_name
 from erudition.workdir import ensure as ensure_workdir
 
 LOCK_NAME = "log.lock"
@@ -323,7 +323,7 @@ def _holder_died(content: str) -> bool:
     no longer running. A lock without a host (written by 0.5.3) or not yet
     written can't tell, so it waits for the stale age."""
     pid, _, host = content.partition(" ")
-    if not pid.isdigit() or host != socket.gethostname():
+    if not pid.isdigit() or host != machine_name():
         return False
     return not _pid_alive(int(pid))
 
@@ -434,7 +434,7 @@ def file_lock(path: Path) -> Iterator[None]:
     released = threading.Event()
     heartbeat = threading.Thread(target=_refresh_while_held, args=(path, released), daemon=True)
     try:
-        os.write(fd, f"{os.getpid()} {socket.gethostname()}".encode())
+        os.write(fd, f"{os.getpid()} {machine_name()}".encode())
         os.close(fd)
         heartbeat.start()
         yield

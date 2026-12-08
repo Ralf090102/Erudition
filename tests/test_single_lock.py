@@ -8,7 +8,6 @@ the same note during the pause, and checks no acknowledged write was lost.
 from __future__ import annotations
 
 import os
-import socket
 import subprocess
 import sys
 import threading
@@ -17,6 +16,7 @@ import time
 import pytest
 
 from erudition import dailynote, logline
+from erudition.manifest import machine_name
 
 INTERFACE = """\
 [folders]
@@ -272,12 +272,12 @@ def _leave_lock(vault, content: str):
 def test_the_lock_names_its_holder(tmp_path):
     with logline.vault_lock(tmp_path):
         content = (tmp_path / ".erudition" / logline.LOCK_NAME).read_text(encoding="utf-8")
-    assert content == f"{os.getpid()} {socket.gethostname()}"
+    assert content == f"{os.getpid()} {machine_name()}"
 
 
 def test_a_lock_whose_holder_died_is_taken_over_at_once(tmp_path, monkeypatch):
     monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 2.0)
-    _leave_lock(tmp_path, f"{_exited_pid()} {socket.gethostname()}")
+    _leave_lock(tmp_path, f"{_exited_pid()} {machine_name()}")
     start = time.monotonic()
     with logline.vault_lock(tmp_path):
         pass
@@ -287,7 +287,7 @@ def test_a_lock_whose_holder_died_is_taken_over_at_once(tmp_path, monkeypatch):
 @pytest.mark.parametrize(
     "holder",
     [
-        pytest.param(lambda live: f"{live} {socket.gethostname()}", id="live holder"),
+        pytest.param(lambda live: f"{live} {machine_name()}", id="live holder"),
         pytest.param(lambda live: f"{_exited_pid()} another-host", id="dead pid on another host"),
         pytest.param(lambda live: f"{_exited_pid()}", id="0.5.3 lock without a host"),
         pytest.param(lambda live: "", id="holder not written yet"),
