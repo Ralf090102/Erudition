@@ -744,6 +744,7 @@ def append_log_line(
         decision = access.decide_log(view.table, view.account, project.strip(), VAULT_PATH, _projects_root(interface))
         if not decision.allowed:
             return _refuse(view, "log", f"[[{project.strip()}]]", decision)
+        project = view.project_named(project, _projects_root(interface)) or project
 
     try:
         result = logline.append_log_line(VAULT_PATH, interface, project, what, outcome, source, id, date)
@@ -838,8 +839,13 @@ def _scoped_review(
     root = interface.folders.projects
     items, _ = pending.list_pending(VAULT_PATH, interface, 60)
     allowed = [item.id for item in pending.scope_lines(items, view, root)]
-    projects = set(view.projects(root))
+    projects = {p.casefold() for p in view.projects(root)}
     refused: list[str] = []
+
+    def not_found(id: str) -> str:
+        refusals.record(VAULT_PATH, account=view.account, action="log", path=f"id {id}"[:64], zone=None,
+                        rule="pending id not among the account's lines", surface=_SURFACE.get())
+        return f"Refused: id {id} not found."
 
     def keep(ids: list[str]) -> list[str]:
         if list(ids) == ["all"]:
@@ -849,19 +855,19 @@ def _scoped_review(
             if id in allowed:
                 kept.append(id)
             else:
-                refused.append(f"Refused: id {id} not found.")
+                refused.append(not_found(id))
         return kept
 
     kept_approve, kept_discard = keep(approve), keep(discard)
     kept_edits = {}
     for id, text in edits.items():
         if id not in allowed:
-            refused.append(f"Refused: id {id} not found.")
+            refused.append(not_found(id))
             continue
         lead = re.match(r"^\[\[([^\]]+)\]\]\s", " ".join(text.split()) + " ")
         if lead:
             target = lead.group(1).replace("[", "").replace("]", "").replace("|", "").strip()
-            if target not in projects:
+            if target.casefold() not in projects:
                 decision = access.decide_log(view.table, view.account, target, VAULT_PATH, root)
                 refused.append(_refuse(view, "log", f"[[{target}]]", decision))
                 continue
@@ -891,10 +897,11 @@ def recent_log(project: str = "", days: int = 14) -> str:
     projects: set[str] | None = {project} if project else None
     if view is not None:
         allowed = set(view.projects(interface.folders.projects))
-        if project and project not in allowed:
+        named = view.project_named(project, interface.folders.projects) if project else None
+        if project and named is None:
             decision = access.decide_log(view.table, view.account, project, VAULT_PATH, interface.folders.projects)
             return _refuse(view, "log", f"[[{project}]]", decision)
-        projects = projects or allowed
+        projects = {named} if named else allowed
     entries = logline.read_log_lines(VAULT_PATH, interface, projects, days, "newest")
     if not entries:
         return f"No Log lines in the last {days} day(s)."

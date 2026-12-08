@@ -490,12 +490,13 @@ def _scope_from_argv(argv: list[str]) -> tuple[list[str], str | None]:
     return rest, name
 
 
-def _load_scope(name: str):
-    """(config, manifest, AccountView) for a hook run as account `name`. The
-    vault comes from ERUDITION_VAULT_PATH or the user config, never the
-    project folder; the account's table comes from the approved lock.
-    Raises ScopeError when the lock doesn't approve the account."""
-    from erudition import access
+def _load_scope(name: str, surface: str):
+    """(config, manifest, AccountView) for hook `surface` run as account
+    `name`. The vault comes from ERUDITION_VAULT_PATH or the user config,
+    never the project folder; the account's table comes from the approved
+    lock. Raises ScopeError, logged as a refusal, when the lock doesn't
+    approve the account."""
+    from erudition import access, refusals
     from erudition.config import load_config
     from erudition.manifest import load_manifest
     from erudition.scope import AccountView, ScopeError
@@ -504,6 +505,8 @@ def _load_scope(name: str):
     lock = access.load_lock(config.vault_path)
     if not isinstance(lock, access.AccessTable) or name not in lock.accounts:
         problem = lock.kind if isinstance(lock, access.LockProblem) else "not in access.lock"
+        refusals.record(config.vault_path, account=name, action="use", path="", zone=None,
+                        rule=f"lock: {problem}", surface=surface)
         raise ScopeError(f"{access.NOT_APPROVED} ({name}: {problem})")
     manifest = load_manifest(config.vault_path, config.manifest_path)
     return config, manifest, AccountView(name, lock, config.vault_path)
@@ -539,7 +542,7 @@ def _scope_session_lines(config, manifest) -> list[str]:
 
 
 def _scope_session_start(name: str, hook_input: dict) -> dict:
-    config, manifest, scope = _load_scope(name)
+    config, manifest, scope = _load_scope(name, "session-start")
     lines = _scope_session_lines(config, manifest)
     try:
         interface = _load_interface(config)
@@ -682,7 +685,7 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
     from erudition.git_utils import is_git_repo, sync_at_stop
     from erudition.lint import stop_check
 
-    config, manifest, scope = _load_scope(name)
+    config, manifest, scope = _load_scope(name, "stop")
     payload: dict = {}
     if not scope_skips_mirror(scope):
         stop_payload(lambda: _sync_vault_memory(config, hook_input.get("transcript_path")))
@@ -690,8 +693,8 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
     try:
         interface = _load_interface(config)
         if interface is not None:
-            only = scope.zone_notes("write")
-            message = stop_check(config.vault_path, interface, only=only, state_name=f"lint-{scope.name}")
+            message = stop_check(config.vault_path, interface, only=scope.zone_notes("write"),
+                                 state_name=f"lint-{scope.name}", visible=lambda rel: scope.may(rel, "read"))
             if message:
                 messages.append(message)
     except Exception as exc:  # noqa: BLE001
@@ -723,14 +726,26 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
 
 
 def _access_files_changed(config) -> bool:
-    """True when the manifest or the access lock has uncommitted changes, or
-    git can't tell: a non-personal Stop then leaves the tree for the
-    personal account to review instead of committing a forged access table."""
+    """True when the manifest or the access lock differs from what the
+    personal account last pushed (uncommitted, or committed locally and not
+    yet upstream), or git can't tell: a non-personal Stop then leaves the
+    tree for the personal account to review instead of pushing a forged
+    access table. A manifest outside the vault is not the vault's to push."""
     from erudition.access import LOCK_PATH
     from erudition.git_utils import run_git
+    from erudition.scope import inside
 
+    paths = [LOCK_PATH]
+    manifest = Path(config.vault_path) / config.manifest_path
+    if inside(manifest, Path(config.vault_path)):
+        paths.insert(0, str(manifest))
     try:
-        result = run_git(config.vault_path, "status", "--porcelain", "--", config.manifest_path, LOCK_PATH)
+        result = run_git(config.vault_path, "status", "--porcelain", "--", *paths)
+        if result.returncode == 0 and not result.stdout.strip():
+            upstream = run_git(config.vault_path, "rev-parse", "--verify", "-q", "@{upstream}")
+            if upstream.returncode != 0:
+                return False
+            result = run_git(config.vault_path, "diff", "--name-only", "@{upstream}...HEAD", "--", *paths)
     except Exception as exc:  # noqa: BLE001
         print(f"access file check failed: {exc}", file=sys.stderr)
         return True
@@ -746,7 +761,7 @@ def _scope_session_end(name: str, hook_input: dict) -> None:
     starts) runs without CLAUDE_CONFIG_DIR, on the personal login."""
     from erudition.launch import digest_command
 
-    config, manifest, scope = _load_scope(name)
+    config, manifest, scope = _load_scope(name, "session-end")
     if not manifest.automation.enabled:
         return
     cwd = hook_input.get("cwd") or ""
@@ -834,13 +849,14 @@ def _run_pre_tool_use(subcommand: str, stdin_text: str | None) -> int:
     return exit_code
 
 
-def _active_scope(requested: str | None, hook_input: dict) -> str | None:
-    """The scope this hook runs as (None: personal), decided by the account
-    it runs under (access.current_account) and narrowed by `--scope`.
-    Raises ScopeRefused when the hook must do nothing."""
-    from erudition import access
+def _active_scope(requested: str | None, hook_input: dict, surface: str) -> str | None:
+    """The scope hook `surface` runs as (None: personal), decided by the
+    account it runs under (access.current_account) and narrowed by
+    `--scope`. Raises ScopeRefused, logged as a refusal when the vault is
+    known, when the hook must do nothing."""
+    from erudition import access, refusals
 
-    vault = Path(".")
+    vault: Path | None = None
     lock: access.AccessTable | access.LockProblem
     try:
         vault = _hook_config().vault_path
@@ -849,8 +865,16 @@ def _active_scope(requested: str | None, hook_input: dict) -> str | None:
         print(f"account check without a vault: {exc}", file=sys.stderr)
         lock = access.LockProblem("unreadable", f"no vault: {exc}")
     transcript = hook_input.get("transcript_path")
-    account = access.current_account(vault, transcript if isinstance(transcript, str) else None, lock=lock)
-    return access.run_as(account, requested, lock, hook=True)
+    account = access.current_account(vault or Path("."), transcript if isinstance(transcript, str) else None,
+                                     lock=lock)
+    try:
+        return access.run_as(account, requested, lock, hook=True)
+    except access.AccessRefused as exc:
+        if vault is not None:
+            rule = f"lock: {lock.kind}" if isinstance(lock, access.LockProblem) else exc.detail
+            refusals.record(vault, account=requested or account.id, action="use", path="", zone=None,
+                            rule=rule, surface=surface)
+        raise
 
 
 def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
@@ -888,7 +912,7 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     if stdin_text is None:
         stdin_text = _read_stdin()
     try:
-        scope_name = _active_scope(requested, _parse_hook_input(stdin_text))
+        scope_name = _active_scope(requested, _parse_hook_input(stdin_text), subcommand or "<none>")
     except ScopeRefused as exc:
         if subcommand in _PRE_TOOL_USE_HOOKS:
             return 0

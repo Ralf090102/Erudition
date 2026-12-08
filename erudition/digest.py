@@ -204,7 +204,7 @@ def scope_session_filter(project: str, scope: AccountView | None, projects_root:
     to (under the note interface's `projects_root`) otherwise."""
     if scope is None:
         return True
-    return project in scope.projects(projects_root)
+    return scope.project_named(project, projects_root) is not None
 
 
 def digest_git(ctx: Context, since: dt.datetime, report: Report) -> None:
@@ -319,10 +319,14 @@ def _run_lock(vault: Path) -> Iterator[bool]:
             pass
 
 
-def load_context(dry_run: bool = False, scope_name: str | None = None) -> tuple[Context | None, str]:
+def load_context(
+    dry_run: bool = False, scope_name: str | None = None, transcript: str | None = None,
+) -> tuple[Context | None, str]:
     """The digest's context from the user-level config, or (None, why not).
-    With a scope, the transcripts are the scope config folder's and only the
-    scope's projects are digested."""
+    The account is the one whose config folder holds `transcript` (else the
+    one this process runs under), narrowed by `scope_name`; for a
+    non-personal account the transcripts are its config folder's and only
+    its projects are digested."""
     from erudition.config import load_config
     from erudition.interface import load_interface
     from erudition.manifest import load_manifest
@@ -348,7 +352,7 @@ def load_context(dry_run: bool = False, scope_name: str | None = None) -> tuple[
 
     lock = access.load_lock(config.vault_path)
     try:
-        name = access.run_as(access.current_account(config.vault_path, lock=lock), scope_name, lock)
+        name = access.run_as(access.current_account(config.vault_path, transcript, lock=lock), scope_name, lock)
     except access.AccessRefused as exc:
         raise ScopeError(f"{exc} ({exc.detail})") from exc
     if name is not None:
@@ -395,7 +399,7 @@ def run(args: list[str]) -> int:
     from erudition.scope import ScopeError
 
     try:
-        ctx, why = load_context(opts.dry_run, opts.scope)
+        ctx, why = load_context(opts.dry_run, opts.scope, opts.transcript)
     except (EruditionConfigError, ManifestError, InterfaceError, ScopeError) as exc:
         print(f"⚠️ digest: {exc}")
         return 1

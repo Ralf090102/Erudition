@@ -5,7 +5,9 @@ rule, surface}` to `.erudition/access-refusals.jsonl` under the vault writer
 lock. Past `CAP_BYTES` the file is rewritten keeping the newest half. The
 log is per machine (`.erudition/` is untracked) and hard-denied to every
 non-personal account. Recording never blocks the refusal: a failure goes to
-stderr.
+stderr. Entries are ASCII JSON with `path` and `rule` cut to `FIELD_CAP`
+characters, so any path an account sends is logged and none can push the
+others out; a torn last line loses only itself.
 """
 
 from __future__ import annotations
@@ -21,6 +23,7 @@ from erudition.workdir import ensure as ensure_workdir
 
 LOG_PATH = ".erudition/access-refusals.jsonl"
 CAP_BYTES = 1_000_000
+FIELD_CAP = 1024
 
 
 def record(
@@ -31,17 +34,19 @@ def record(
         "ts": (now or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "account": account,
         "action": action,
-        "path": path,
+        "path": path[:FIELD_CAP],
         "zone": zone,
-        "rule": rule,
+        "rule": rule[:FIELD_CAP],
         "surface": surface,
     }
     try:
         target = Path(vault) / LOG_PATH
         with vault_lock(Path(vault)):
             ensure_workdir(target.parent)
-            with target.open("a", encoding="utf-8", newline="\n") as f:
-                f.write(json.dumps(entry, ensure_ascii=False) + "\n")
+            with target.open("a+b") as f:
+                f.seek(0, 2)
+                torn = f.tell() > 0 and (f.seek(-1, 2), f.read(1))[1] != b"\n"
+                f.write(("\n" if torn else "").encode() + json.dumps(entry).encode("ascii") + b"\n")
             if target.stat().st_size > CAP_BYTES:
                 _keep_newest_half(Path(vault), target)
     except Exception as exc:  # noqa: BLE001
@@ -50,9 +55,10 @@ def record(
 
 def _keep_newest_half(vault: Path, target: Path) -> None:
     lines = target.read_text(encoding="utf-8").splitlines(keepends=True)
-    kept, size = [], 0
+    kept: list[str] = []
+    size = 0
     for line in reversed(lines):
-        if size + len(line.encode("utf-8")) > CAP_BYTES // 2:
+        if kept and size + len(line.encode("utf-8")) > CAP_BYTES // 2:
             break
         kept.append(line)
         size += len(line.encode("utf-8"))
@@ -75,4 +81,4 @@ def read(vault: Path) -> list[dict]:
     return entries
 
 
-__all__ = ["CAP_BYTES", "LOG_PATH", "read", "record"]
+__all__ = ["CAP_BYTES", "FIELD_CAP", "LOG_PATH", "read", "record"]

@@ -489,3 +489,14 @@ def test_v6_unknown_and_ungranted_projects_refuse_alike(v6_server):
     assert v6_server.append_log_line("Fitness", "ran") == v6_server.append_log_line("NoSuchProject", "ran") == (
         "Refused: tuncarp has no grant to log to this project."
     )
+
+
+def test_v6_a_log_line_in_any_case_is_visible_to_its_writer(v6_server, vault_path):
+    assert v6_server.append_log_line("kioku", "added decks").startswith("Logged to ")
+    assert "[[Kioku]] added decks" in (vault_path / f"Daily/{D0}.md").read_text(encoding="utf-8")
+    assert "added decks" in v6_server.recent_log("kioku")
+
+
+def test_v6_an_unknown_pending_id_is_logged(v6_server, vault_path):
+    assert v6_server.resolve_pending("deadbeef", "approve").startswith("Refused:")
+    assert _refusals(vault_path)[-1]["surface"] == "resolve_pending"

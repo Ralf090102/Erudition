@@ -275,5 +275,11 @@ class AccountView:
                 found.append(Path(note).stem)
         return found
 
+    def project_named(self, name: str, projects_root: str = DEFAULT_PROJECTS_ROOT) -> str | None:
+        """The loggable project `name` refers to, as its note's own name, or
+        None. Names compare case-insensitively, like `access.decide_log`."""
+        wanted = name.strip().casefold()
+        return next((p for p in self.projects(projects_root) if p.casefold() == wanted), None)
+
     def deny_count(self) -> int:
         return len(self.table.accounts[self.account].deny)

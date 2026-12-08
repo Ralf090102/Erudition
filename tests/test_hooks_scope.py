@@ -686,3 +686,60 @@ def test_personal_stop_commits_a_changed_lock(env, synced, capsys):
     code, _, _ = _hook(capsys, "stop")
     assert code == 0
     assert "System/access.lock" in _head_files(synced)
+
+
+def test_scoped_stop_never_pushes_a_committed_access_change(env, synced, capsys):
+    vault = env["vault"]
+    manifest = vault / "System/machines.toml"
+    manifest.write_text(manifest.read_text(encoding="utf-8") + "\n# forged\n", encoding="utf-8")
+    _git(vault, "commit", "-qam", "forged")
+    _, out, _ = _hook(capsys, "stop", "--scope", "tuncarp")
+    assert json.loads(out)["systemMessage"] == (
+        "stop: access files changed outside the personal account; not committed"
+    )
+    assert _head_files(synced).startswith("init")
+
+
+def test_a_manifest_outside_the_vault_never_holds_the_stop(env, synced, tmp_path):
+    from types import SimpleNamespace
+
+    outside = tmp_path / "elsewhere/machines.toml"
+    _write(outside, "x\n")
+    config = SimpleNamespace(vault_path=env["vault"], manifest_path=outside)
+    assert hooks._access_files_changed(config) is False
+
+
+def test_scoped_stop_lint_never_names_a_denied_path(env, capsys):
+    vault = env["vault"]
+    manifest = vault / "System/machines.toml"
+    text = manifest.read_text(encoding="utf-8")
+    v5, config_line = text[text.index("[scopes]"):], text[text.index("config_dir = "):].splitlines()[0]
+    manifest.write_text(text.replace(v5, (
+        "[access]\nschema = 2\n\n[accounts.tuncarp]\n" + config_line + "\n"
+        'grants = [{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }]\n'
+        'deny = ["01-Projects/Tuncarp/Secret"]\n\n'
+        '[zones."professional/tuncarp"]\nnotes = ["01-Projects/Tuncarp"]\n')), encoding="utf-8")
+    approve(vault)
+    _hook(capsys, "stop", "--scope", "tuncarp")
+    _write(vault / "01-Projects/Tuncarp/Secret/Secret.md", "no frontmatter at all\n")
+    _write(vault / "01-Projects/Tuncarp/Amblee/Amblee.md", "---\ntype: project\n---\n\n## Why\nx\n")
+    _, out, _ = _hook(capsys, "stop", "--scope", "tuncarp")
+    message = json.loads(out).get("systemMessage", "")
+    assert "Amblee.md" in message and "Secret" not in message
+
+
+def test_a_refused_hook_is_logged(env, capsys):
+    from erudition import refusals
+
+    (env["vault"] / "System/access.lock").unlink()
+    _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    entry = refusals.read(env["vault"])[-1]
+    assert (entry["account"], entry["rule"], entry["surface"]) == ("tuncarp", "lock: missing", "session-start")
+
+
+def test_digest_takes_the_account_from_the_transcript_location(env):
+    transcript = env["config"] / "projects/x/S.jsonl"
+    _write(transcript, "{}\n")
+    ctx, why = digest.load_context(transcript=str(transcript))
+    assert ctx is not None, why
+    assert ctx.scope is not None and ctx.scope.name == "tuncarp"

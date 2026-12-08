@@ -39,3 +39,11 @@ Provenance stamps (04); repo checks and deny-rule generation (06); showing refus
 - A lock problem refuses with 02's message and logs `rule = "lock: <kind>"`.
 - A scoped Stop does not commit when `System/machines.toml` or `System/access.lock` has uncommitted changes (`git status --porcelain` on those two paths, or a git error) and shows `stop: access files changed outside the personal account; not committed`. A personal Stop commits them as before.
 - `AccountView` (in `scope.py`) replaces `Scope` for the server, hooks and digest; `Scope` remains only for `scope_cli.py`/`bootstrap.py`/`doctor.py`, which 05 moves over.
+- From the PR #53 review:
+  - Refusal-log entries are ASCII JSON, and `path`/`rule` are cut to 1024 characters. Trimming always keeps the newest line, and a torn last line is closed before the next append.
+  - A scoped Stop lints only paths the account may read, so denied subfolders never show up in its findings (`lint.stop_check(visible=…)`).
+  - The access-file hold also covers local commits not yet upstream (`git diff @{upstream}...HEAD`). A manifest outside the vault isn't checked.
+  - Non-personal project names match case-insensitively everywhere, the same as `decide_log`. Log lines are written under the note's own name.
+  - Hook refusals (`_active_scope`, `_load_scope`) and unknown pending ids are logged, with surface set to the hook or tool name.
+  - The digest takes the account from `--transcript`'s folder.
+  - Declined: a personal setup whose `CLAUDE_CONFIG_DIR` is not `~/.claude` and that has no lock is refused rather than treated as personal. This is the fail-closed identity from 02, plus plan Decisions "no v5 fallback". A custom personal folder is recorded in the lock at the first approve (05).

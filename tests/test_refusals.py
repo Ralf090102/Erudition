@@ -48,3 +48,27 @@ def test_unreadable_lines_are_skipped(tmp_path):
         f.write("{torn\n")
     _record(tmp_path, 2)
     assert [e["path"] for e in refusals.read(tmp_path)] == ["x.md1", "x.md2"]
+
+
+def test_a_lone_surrogate_in_the_path_is_still_logged(tmp_path):
+    refusals.record(tmp_path, account="tuncarp", action="read", path="02-Areas/\ud800x.md", zone="personal",
+                    rule="no grant on personal", surface="read_note")
+    assert [e["account"] for e in refusals.read(tmp_path)] == ["tuncarp"]
+
+
+def test_a_huge_path_never_empties_the_log(tmp_path):
+    _record(tmp_path, 1)
+    for n in range(2):
+        refusals.record(tmp_path, account="tuncarp", action="read", path="p" * 600_000 + str(n), zone=None,
+                        rule="r" * 600_000, surface="read_note")
+    entries = refusals.read(tmp_path)
+    assert entries and entries[-1]["path"].startswith("p")
+    assert len(entries[-1]["path"]) <= refusals.FIELD_CAP and len(entries[-1]["rule"]) <= refusals.FIELD_CAP
+
+
+def test_a_torn_last_line_loses_only_itself(tmp_path):
+    _record(tmp_path, 1)
+    with (tmp_path / refusals.LOG_PATH).open("a", encoding="utf-8") as f:
+        f.write('{"torn": ')
+    _record(tmp_path, 2)
+    assert [e["path"] for e in refusals.read(tmp_path)] == ["x.md1", "x.md2"]

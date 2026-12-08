@@ -182,11 +182,11 @@ def pending_id(line: str) -> str | None:
 
 def scope_lines(lines: list[Pending], view: AccountView, projects_root: str = "01-Projects") -> list[Pending]:
     """The pending lines whose `[[project]]` is one the account may log to."""
-    projects = set(view.projects(projects_root))
+    projects = {p.casefold() for p in view.projects(projects_root)}
     kept = []
     for item in lines:
         match = _LINE_RE.match(item.line)
-        if match and match.group("project").strip() in projects:
+        if match and match.group("project").strip().casefold() in projects:
             kept.append(item)
     return kept
 
