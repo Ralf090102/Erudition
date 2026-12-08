@@ -234,7 +234,7 @@ def test_append_log_line_scope_projects_only(scoped_server, vault):
     assert scoped_server.append_log_line("Amblee", "shipped").startswith("Logged to ")
     assert scoped_server.append_log_line("Tuncarp", "billed").startswith("Logged to ")
     text = (vault / f"Daily/{D0}.md").read_text(encoding="utf-8")
-    assert "- [[Amblee]] shipped (manual)" in text and "- [[Tuncarp]] billed (manual)" in text
+    assert "- [[Amblee]] shipped (manual, tuncarp)" in text and "- [[Tuncarp]] billed (manual, tuncarp)" in text
 
 
 def test_list_pending_hides_personal_lines(scoped_server):

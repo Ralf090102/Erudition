@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 
 PENDING = dailynote.PENDING
 _LINE_RE = re.compile(
-    r"^- \[\[(?P<project>[^\]]+)\]\] (?P<body>.*?) \((?P<source>[^()\s]+)\)(?: \^(?P<id>[A-Za-z0-9-]+))?\s*$"
+    r"^- \[\[(?P<project>[^\]]+)\]\] (?P<body>.*?) \((?P<source>[^()\s,]+(?:, [^()\s,]+)?)\)(?: \^(?P<id>[A-Za-z0-9-]+))?\s*$"
 )
 
 
@@ -110,7 +110,7 @@ def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:
         return LogResult("refused", f"Refused: date {draft.date!r} is not YYYY-MM-DD. Nothing written.")
     rel = interface.daily_path(day)
     target = Path(vault) / rel
-    line = logline.format_line(project, what, outcome, draft.source, draft.id)
+    line = logline.format_line(project, what, outcome, draft.source, draft.id, draft.account)
 
     with logline.vault_lock(vault):
         if target.is_file():

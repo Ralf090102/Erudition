@@ -26,7 +26,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from erudition import access, dailynote, logline, memory_sync, pending, refusals, search_index
+from erudition import access, dailynote, lint, logline, memory_sync, pending, refusals, search_index
 from erudition.config import EruditionConfigError, load_config
 from erudition.git_utils import commit_write
 from erudition.interface import Interface, InterfaceError, load_interface
@@ -267,6 +267,31 @@ def _index_written(rel: str) -> str | None:
     return search_index.update_file(VAULT_PATH, rel, text, mtime)
 
 
+def _with_touched_by(text: str, account: str) -> str:
+    """`text` with `account` in its frontmatter's `touched_by` (a sorted set,
+    written inline); a note without frontmatter gets one holding only that
+    key. Unchanged when the account is already there."""
+    lines = text.split("\n")
+    end = None
+    if lines and lines[0].strip() == "---":
+        end = next((i for i in range(1, len(lines)) if lines[i].strip() in ("---", "...")), None)
+    if end is None:
+        return f"---\ntouched_by: [{account}]\n---\n" + text
+    value = lint.parse_frontmatter(text)[0].get("touched_by")
+    names = set(value if isinstance(value, list) else [value] if isinstance(value, str) and value else [])
+    names.add(account)
+    line = f"touched_by: [{', '.join(sorted(names))}]"
+    for i in range(1, end):
+        if re.match(r"touched_by\s*:", lines[i]):
+            stop = i + 1
+            while stop < end and lines[stop][:1] in (" ", "\t"):
+                stop += 1
+            lines[i:stop] = [line]
+            return "\n".join(lines)
+    lines.insert(end, line)
+    return "\n".join(lines)
+
+
 def _write_vault_file(
     path: str,
     content: str | Callable[[str | None], str],
@@ -286,10 +311,15 @@ def _write_vault_file(
     so no other Erudition writer's update lands in between; the search-index
     update and the git commit run after the lock is released. A dry run takes
     no lock.
+
+    A non-personal account writing outside its own professional zone adds
+    itself to the note's `touched_by` frontmatter in the same write.
     """
     target = _resolve(path)
     if not path.endswith(".md"):
         return "Error: path must end with .md"
+    view = _view()
+    stamp = view is not None and access.zone_of(view.table, normalise(path) or path) != f"professional/{view.account}"
 
     try:
         with contextlib.nullcontext() if dry_run else logline.vault_lock(VAULT_PATH):
@@ -300,6 +330,8 @@ def _write_vault_file(
             except _Refused as refusal:
                 return str(refusal)
             new_content = _stamp_completed_tasks(old_content, new_content)
+            if stamp and view is not None:
+                new_content = _with_touched_by(new_content, view.account)
 
             if existed and not overwrite:
                 return f"Note already exists: {path}. Pass overwrite=True to replace it."
@@ -747,7 +779,8 @@ def append_log_line(
         project = view.project_named(project, _projects_root(interface)) or project
 
     try:
-        result = logline.append_log_line(VAULT_PATH, interface, project, what, outcome, source, id, date)
+        result = logline.append_log_line(VAULT_PATH, interface, project, what, outcome, source, id, date,
+                                         account=view.account if view is not None else "")
     except TimeoutError as exc:
         return f"Not logged: {exc}. Try again."
     if result.status != "written":

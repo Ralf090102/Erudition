@@ -25,3 +25,12 @@ Per-line provenance in note bodies other than Log lines; git commit metadata; da
 **Must not touch:** `access.py`, `hooks.py`, `guard.py`, `scope_cli.py`.
 
 **Depends on:** 03.
+
+## Clarifications (build, 2026-12-08)
+
+- Two writes outside `_write_vault_file` were needed. `server.append_log_line` passes the resolved account to `logline.append_log_line(account=…)`. `pending.py` reads a `(source, account)` tag in a pending line and writes a draft's `account`. Without these, the tag can't be written or survive `resolve_pending`.
+- The tag is `(source, account)`, built by `logline.format_line(account=…)` and read by `logline.split_source`. Any comma in a caller's `source` is refused (`source '…' may not name an account`) for every account, the personal one included.
+- `touched_by` is written inline and sorted (`touched_by: [tuncarp, zeta]`). A block list is rewritten inline. A personal write leaves the key as it is.
+- The interface TOML has no closed list of frontmatter keys, so `touched_by` needs no declaration. `Interface.accounts` (the manifest's non-personal account IDs, None when the manifest can't say) feeds the new lint rule L15: a `touched_by` entry or a Log tag's account that the manifest doesn't declare is an error.
+- `LogSpec.allows` matches the part before the comma.
+- The digest tags session drafts in a non-personal run. Git lines run only for the personal account and stay untagged.

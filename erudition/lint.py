@@ -22,6 +22,7 @@ image or link a resource).
 | L12 | `### Now` with more than 5 open items | warn |
 | L13 | a project folder without `<P>.md` | warn |
 | L14 | a `## Log (pending)` line without a `^id`, which `list_pending` can't see | warn |
+| L15 | a `touched_by` entry or a Log tag's account the manifest doesn't declare | error |
 
 At Stop, `stop_check` lints the vault when any file changed since the last
 run, keeps the result in `.erudition/lint.json`, and returns a message only
@@ -40,6 +41,7 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
 from erudition import pending
+from erudition.logline import split_source
 from erudition.interface import Interface
 from erudition.manifest import path_under
 from erudition.workdir import ensure as ensure_workdir
@@ -316,6 +318,7 @@ def lint_vault(vault: Path, interface: Interface, scan: VaultScan | None = None)
             continue
         expected, effective = note_type(note, interface)
         findings += _frontmatter(note, interface, expected, effective)
+        findings += _touched_by(note, interface)
         if effective in interface.types:
             findings += _sections(note, interface, effective)
         if effective == "daily" or interface.daily_date(rel) is not None:
@@ -332,6 +335,20 @@ def lint_vault(vault: Path, interface: Interface, scan: VaultScan | None = None)
     findings += _memory(scan, interface)
     findings += _project_folders(scan, interface)
     return sorted(findings, key=lambda f: (f.path, f.rule, f.message))
+
+
+def _undeclared(interface: Interface, account: str) -> bool:
+    return interface.accounts is not None and account not in interface.accounts
+
+
+def _touched_by(note: Note, interface: Interface) -> list[Finding]:
+    value = note.frontmatter.get("touched_by")
+    names = value if isinstance(value, list) else [value] if isinstance(value, str) and value else []
+    return [
+        Finding("error", note.rel, "L15", f"touched_by names {name!r}, an account the manifest doesn't declare")
+        for name in names
+        if _undeclared(interface, name)
+    ]
 
 
 def _frontmatter(note: Note, interface: Interface, expected: str | None, effective: str | None) -> list[Finding]:
@@ -439,6 +456,11 @@ def _log_lines(note: Note, interface: Interface) -> list[Finding]:
             out.append(Finding("warn", note.rel, "L5", f"Log line has no source tag: {short}"))
         elif match.group("source").startswith("auto:") and not match.group("id"):
             out.append(Finding("warn", note.rel, "L5", f"automated Log line has no ^id: {short}"))
+        if match:
+            account = split_source(match.group("source"))[1]
+            if account and _undeclared(interface, account):
+                out.append(Finding("error", note.rel, "L15",
+                                   f"Log tag names {account!r}, an account the manifest doesn't declare: {short}"))
     return out
 
 
