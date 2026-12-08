@@ -41,3 +41,33 @@ Creating GitHub identities or tokens; blocking `git` reads; shell reads of perso
 **Must not touch:** `server.py`, `access.py`, `scope_cli.py`.
 
 **Depends on:** 01, 02, 04, 05.
+
+## Clarifications (build, 2026-12-09)
+
+- **Spike:** see plan.md Amendments (2026-12-09). Deny changes apply to a running session.
+- **The guard's account.** `access.current_account` with the hook's `transcript_path` decides the account. Personal skips every new check. A foreign account (a config folder the lock doesn't record) is judged like an account with no grants. With a lock problem, the repo check reads `projects_root` from the live manifest only to know where to block. A hook takes no access rule from the live manifest.
+- **Fail closed.** The destructive-pattern check keeps failing open. The account path runs after it, and any exception there blocks with `git-guard couldn't check this command (…)`. A personal session only fails closed if `current_account` itself raises.
+- **Working repo.** `cd`/`pushd` segments move the cwd from the hook input's `cwd`.
+  - `cd -` and a target holding `$` or a backtick make the repo unknown.
+  - `git -C` with a variable, `--git-dir` and `--work-tree` make the repo unknown.
+  - A relative `-C` without a known cwd makes the repo unknown.
+  - An unknown repo blocks only `commit` and `push`.
+- **What counts as a remote change.**
+  - `git remote add|set-url|rename|remove|rm`.
+  - `git config` with a `remote.*` key and a value or a write flag (`--add`, `--replace-all`, `--unset*`, `--rename-section`, `--remove-section`, or the `set`/`unset` verbs).
+  - `git config -e`/`edit`.
+  - `git -c remote.*=…` on any subcommand.
+  - Reads (`--get`, `remote -v`) pass.
+- **Access files.** Any command text naming `machines.toml` or `access.lock` is blocked, whatever the path. Blocked `erudition` subcommands are `access approve|migrate|purge`, `zone`, and `scope add`, including through `uv run` or `python -m`. `access show` and `doctor` pass.
+- **Deny rules.**
+  - `regenerate` loops over every non-personal account whose config folder exists on this host and skips a missing one.
+  - It is a no-op only when the record's settings path and fingerprint match and every owned rule is still in the file, so a deleted rule or a recreated config folder is rewritten.
+  - The live manifest's `[automation.projects]` is read only to find personal repos, so it can add a deny rule, never drop one.
+  - `regenerate_account` (one settings file) is public for bootstrap, which passes its `--home`-resolved path.
+- **Bootstrap.** `scope_settings` no longer puts `permissions.deny` in its generated block. It still drops v5's hand-written sub-vault rules. `step_scope_deny` then calls `regenerate_account` and reports `deny` on its own line. `doctor --scope` fails `deny` when a rule `deny_rules` wants is missing.
+- **Digest.** When the allowlist maps no project and a non-personal account's session sits in a repo a `shared/*` zone claims, with `log` on that zone, the draft goes to the zone's project note named like the repo folder, else to its only project note, with the account tag.
+- **Identity.**
+  - `doctor --scope` reads `user.email` and `credential.helper` from the first repo under `projects_root` the account may write, else from the global config.
+  - It runs `gh auth status` with the config folder's `settings.json` `env` and `CLAUDE_CONFIG_DIR`.
+  - It warns (case-insensitive) when the email or the gh login equals the personal one, read with no `CLAUDE_CONFIG_DIR`.
+- **Tests.** `tests/conftest.py` now gives every test a temp HOME (autouse). Lock fixtures name `~/.claude-work/.claude`, which exists on the dev machine, and `regenerate` writes into any config folder that exists.

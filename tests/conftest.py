@@ -37,6 +37,17 @@ _ENV_VARS = (
 )
 
 
+@pytest.fixture(autouse=True)
+def _no_real_home(tmp_path_factory, monkeypatch):
+    """Every test starts with HOME in a temp folder: an approved lock names
+    config folders like `~/.claude-work/.claude`, and `denyrules.regenerate`
+    rewrites the settings.json in each one that exists. A test that needs
+    its own home sets HOME again."""
+    home = tmp_path_factory.mktemp("home")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+
+
 @pytest.fixture
 def vault_path(tmp_path):
     """An empty temp directory standing in for a vault. Never Eru."""

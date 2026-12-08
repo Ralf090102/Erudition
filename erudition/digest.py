@@ -138,6 +138,8 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None
         report.skip("no prompts")
         return
     project = project_for(session, ctx.projects_root, ctx.spec, ctx.vault)
+    if project is None and ctx.scope is not None:
+        project = shared_repo_project(session.cwd, ctx)
     if project is None:
         report.skip("not allowlisted")
         return
@@ -197,6 +199,36 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None
             report.skip("unchanged")
     else:
         report.errors.append(f"{key}: {result.message}")
+
+
+def shared_repo_project(cwd: str, ctx: Context) -> str | None:
+    """For a non-personal run, the project of the repo `cwd` is in when a
+    `shared/*` zone claims that repo and the account may log to the zone:
+    the zone's project note named like the repo folder, else its only
+    project note. None otherwise, and always for a cwd in the vault."""
+    from erudition import access, denyrules
+    from erudition.manifest import path_under
+    from erudition.scope import inside
+
+    scope = ctx.scope
+    if scope is None or not cwd or inside(Path(cwd), Path(ctx.vault)):
+        return None
+    root = Path(ctx.projects_root)
+    top = access._top_folder(Path(cwd), root)
+    if top is None:
+        return None
+    table = scope.table
+    folder = root / top
+    zone = access.repo_zone(table, folder, denyrules.origin_of(folder), root, automation_projects=ctx.spec.projects,
+                            vault=Path(ctx.vault), projects_notes=ctx.interface.folders.projects)
+    if zone is None or not zone.startswith("shared/") or not table.accounts[scope.account].allows(zone, "log"):
+        return None
+    notes = [Path(rel).stem for rel in access._project_notes(Path(ctx.vault), ctx.interface.folders.projects)
+             if any(path_under(rel, entry) for entry in table.zones[zone].notes)]
+    named = [name for name in notes if name.casefold() == top.casefold()]
+    if named:
+        return named[0]
+    return notes[0] if len(notes) == 1 else None
 
 
 def scope_session_filter(project: str, scope: AccountView | None, projects_root: str) -> bool:

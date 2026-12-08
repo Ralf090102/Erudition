@@ -544,6 +544,7 @@ def _scope_session_lines(config, manifest) -> list[str]:
 def _scope_session_start(name: str, hook_input: dict) -> dict:
     config, manifest, scope = _load_scope(name, "session-start")
     lines = _scope_session_lines(config, manifest)
+    _refresh_deny_rules(config.vault_path)
     try:
         interface = _load_interface(config)
         brief = scope_brief(config.vault_path, interface, manifest, scope, hook_input.get("cwd") or os.getcwd())
@@ -686,6 +687,7 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
     from erudition.lint import stop_check
 
     config, manifest, scope = _load_scope(name, "stop")
+    _refresh_deny_rules(config.vault_path)
     payload: dict = {}
     if not scope_skips_mirror(scope):
         stop_payload(lambda: _sync_vault_memory(config, hook_input.get("transcript_path")))
@@ -762,6 +764,7 @@ def _scope_session_end(name: str, hook_input: dict) -> None:
     from erudition.launch import digest_command
 
     config, manifest, scope = _load_scope(name, "session-end")
+    _refresh_deny_rules(config.vault_path)
     if not manifest.automation.enabled:
         return
     cwd = hook_input.get("cwd") or ""
@@ -819,9 +822,94 @@ def _upgrade_hint(version: str) -> str:
 
 
 def _git_guard(hook_input: dict) -> tuple[int, str]:
+    """The destructive-command check (fails open), then, for a non-personal
+    account, the repo and access checks (fail closed)."""
     from erudition import guard
 
-    return guard.check(hook_input)
+    try:
+        code, message = guard.check(hook_input)
+    except Exception as exc:  # noqa: BLE001
+        print(f"erudition hook git-guard failed (allowing): {exc}", file=sys.stderr)
+        code, message = guard.ALLOW, ""
+    if code != guard.ALLOW:
+        return code, message
+    tool_input = hook_input.get("tool_input")
+    command = tool_input.get("command") if isinstance(tool_input, dict) else None
+    if not isinstance(command, str) or not command:
+        return guard.ALLOW, ""
+    try:
+        return _account_guard(hook_input, command)
+    except Exception as exc:  # noqa: BLE001
+        return guard.BLOCK, f"BLOCKED: git-guard couldn't check this command ({exc})."
+
+
+def _account_guard(hook_input: dict, command: str) -> tuple[int, str]:
+    """Allow for the personal account; otherwise judge the command with
+    `guard.account_block`. The account comes from `transcript_path`, which a
+    shell can't unset; a hook never uses the live manifest's access table."""
+    from erudition import access, denyrules, guard
+
+    vault: Path | None = None
+    lock: access.AccessTable | access.LockProblem
+    try:
+        vault = _hook_config().vault_path
+        lock = access.load_lock(vault)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
+        lock = access.LockProblem("unreadable", f"no vault: {exc}")
+    transcript = hook_input.get("transcript_path")
+    account = access.current_account(vault or Path("."), transcript if isinstance(transcript, str) else None,
+                                     lock=lock)
+    if account.kind == "personal":
+        return guard.ALLOW, ""
+    table = lock if isinstance(lock, access.AccessTable) else None
+    host = access.host_key()
+
+    def projects_root() -> Path | None:
+        if table is not None:
+            return table.projects_root(host)
+        if vault is None:
+            raise RuntimeError("no vault, so no projects_root to judge the repo against")
+        from erudition.manifest import load_manifest
+
+        raw = (load_manifest(vault).host(host) or {}).get("projects_root")
+        return Path(raw).expanduser() if raw else None
+
+    def can_write(repo: Path) -> str | None:
+        root = projects_root()
+        top = access._top_folder(repo, root) if root is not None else None
+        if root is None or top is None:
+            return None
+        if table is None:
+            assert isinstance(lock, access.LockProblem)
+            return f"{access.NOT_APPROVED} ({account.id}: access.lock {lock.kind}); no commit or push under {root}"
+        hints, notes = denyrules.live_hints(vault) if vault is not None else ({}, access.DEFAULT_PROJECTS_NOTES)
+        folder = root / top
+        zone = access.repo_zone(table, folder, denyrules.origin_of(folder), root, automation_projects=hints,
+                                vault=vault, projects_notes=notes)
+        spec = table.accounts.get(account.id)
+        if zone is None or (zone != access.PERSONAL and spec is not None and spec.allows(zone, "write")):
+            return None
+        return f"{account.id} can't commit to {top}: it is not in a zone {account.id} can write"
+
+    cwd = hook_input.get("cwd")
+    reason = guard.account_block(command, cwd if isinstance(cwd, str) else None, account.id, can_write)
+    if reason is None:
+        return guard.ALLOW, ""
+    return guard.BLOCK, f"BLOCKED: {reason}."
+
+
+def _refresh_deny_rules(vault: Path) -> None:
+    """Rewrite the work accounts' deny rules from the approved lock; a
+    no-op when the lock and the repos under projects_root haven't changed."""
+    from erudition import denyrules
+
+    try:
+        changes = denyrules.refresh(vault)
+    except Exception as exc:  # noqa: BLE001
+        print(f"deny rules not refreshed: {exc}", file=sys.stderr)
+        return
+    for change in changes:
+        print(f"deny rule {'added' if change.added else 'removed'} for {change.account}: {change.rule}", file=sys.stderr)
 
 
 def _ticket_gate(hook_input: dict) -> tuple[int, str]:
@@ -929,12 +1017,14 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
         if subcommand == "session-start":
             config = _hook_config()
             lines = _session_lines(config)
+            _refresh_deny_rules(config.vault_path)
             note = _render_session_note(config, lines)
             _automation_at_start(config, lines)
             payload = session_start_payload(config.vault_path, note, lines)
         elif subcommand == "session-end":
             hook_input = _parse_hook_input(_read_stdin() if stdin_text is None else stdin_text)
             _session_end(hook_input)
+            _refresh_deny_rules(_hook_config().vault_path)
         elif subcommand == "stop":
             config = _hook_config()
             hook_input = _parse_hook_input(_read_stdin() if stdin_text is None else stdin_text)
@@ -945,6 +1035,7 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
             if message:
                 payload["systemMessage"] = message
             _dashboard_at_stop(config)
+            _refresh_deny_rules(config.vault_path)
             scan_message = _git_sync_at_stop(config)
             if scan_message:
                 payload["systemMessage"] = "\n".join(x for x in (payload.get("systemMessage"), scan_message) if x)

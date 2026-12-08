@@ -743,3 +743,57 @@ def test_digest_takes_the_account_from_the_transcript_location(env):
     ctx, why = digest.load_context(transcript=str(transcript))
     assert ctx is not None, why
     assert ctx.scope is not None and ctx.scope.name == "tuncarp"
+
+
+SHARED_KIOKU = """\
+[notes]
+interface = "System/note-interface.toml"
+
+[hosts.box]
+projects_root = '{code}'
+
+[automation]
+enabled = true
+summarizer = "definitely-not-a-command"
+
+[automation.projects]
+Tuncarp-Playground = "Amblee"
+
+[access]
+schema = 2
+
+[accounts.tuncarp]
+config_dir = '{config}'
+grants = [
+  {{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }},
+  {{ zone = "shared/kioku", allow = [{allow}] }},
+]
+
+[zones."professional/tuncarp"]
+notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+
+[zones."shared/kioku"]
+notes = ["01-Projects/Kioku"]
+repos = ["Kioku"]
+"""
+
+
+@pytest.mark.parametrize(("allow", "drafted"), [('"read", "write", "log"', True), ('"read", "write"', False)])
+def test_a_shared_repo_session_logs_to_its_project_with_the_account_tag(env, monkeypatch, allow, drafted):
+    vault = env["vault"]
+    _write(vault / "System/machines.toml", SHARED_KIOKU.format(
+        code=env["code"].as_posix(), config=env["config"].as_posix(), allow=allow))
+    _write(vault / "01-Projects/Kioku/Kioku.md", "---\ntype: project\nstatus: building\n---\n\n## Why\nx\n")
+    (env["code"] / "Kioku").mkdir(parents=True)
+    approve(vault)
+    _transcript(env["config"] / "projects", "33333333-aaaa-bbbb-cccc-000000000003", env["code"] / "Kioku", "add decks")
+    monkeypatch.setattr(digest, "summarise", lambda record, project, *a, **k: Summary("added decks", "", "llm"))
+    monkeypatch.setattr(digest, "digest_git", lambda *a, **k: None)
+    assert digest.run(["--backfill", "--scope", "tuncarp"]) == 0
+    text = (vault / f"Daily/{D0}.md").read_text(encoding="utf-8")
+    kioku = [line for line in text.splitlines() if line.startswith("- [[Kioku]]")]
+    if drafted:
+        assert len(kioku) == 1 and kioku[0].startswith("- [[Kioku]] added decks (auto:session@")
+        assert ", tuncarp)" in kioku[0]
+    else:
+        assert kioku == []
