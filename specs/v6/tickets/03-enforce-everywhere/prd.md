@@ -30,3 +30,12 @@ Provenance stamps (04); repo checks and deny-rule generation (06); showing refus
 **Must not touch:** `access.py` (bug fixes as amendments only), `guard.py`, `scope_cli.py`, `bootstrap.py`.
 
 **Depends on:** 01, 02.
+
+## Clarifications (build, 2026-12-08)
+
+- Refusal texts for a non-personal account are fixed per action: `Refused: <account> has no grant for this path.` (read), `… to write this path.` (write), `… to log to this project.` (log), `… for memory tools.`. Missing paths, denied paths and `.erudition/` give the read text. The zone and rule go to the refusal log only.
+- A session narrowed from personal to tuncarp sees the same own-side texts.
+- The refusal log is `.erudition/access-refusals.jsonl` (`erudition/refusals.py`): one JSON line `{ts, account, action, path, zone, rule, surface}`, appended under the vault lock; past 1 MB it keeps the newest half. A write failure goes to stderr and never blocks the tool.
+- A lock problem refuses with 02's message and logs `rule = "lock: <kind>"`.
+- A scoped Stop does not commit when `System/machines.toml` or `System/access.lock` has uncommitted changes (`git status --porcelain` on those two paths, or a git error) and shows `stop: access files changed outside the personal account; not committed`. A personal Stop commits them as before.
+- `AccountView` (in `scope.py`) replaces `Scope` for the server, hooks and digest; `Scope` remains only for `scope_cli.py`/`bootstrap.py`/`doctor.py`, which 05 moves over.

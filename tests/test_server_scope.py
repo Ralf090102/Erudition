@@ -9,6 +9,7 @@ import subprocess
 import sys
 
 import pytest
+from conftest import approve
 
 TODAY = dt.date.today()
 D0 = TODAY.isoformat()
@@ -37,7 +38,7 @@ daily_template = "Templates/Daily.md"
 sources = ["manual", "auto:*"]
 """
 
-REFUSE_AREAS = "Refused: 02-Areas is outside scope 'tuncarp'."
+REFUSE_AREAS = "Refused: tuncarp has no grant for this path."
 
 
 def _project(text):
@@ -73,6 +74,7 @@ def vault(vault_path):
         path = vault_path / rel
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
+    approve(vault_path)
     return vault_path
 
 
@@ -97,7 +99,7 @@ def test_read_note_in_scope(scoped_server):
 
 def test_read_note_outside_refuses_without_content(scoped_server):
     result = scoped_server.read_note("02-Areas/Fitness/Fitness.md")
-    assert result == "Refused: 02-Areas/Fitness/Fitness.md is outside scope 'tuncarp'."
+    assert result == "Refused: tuncarp has no grant for this path."
     assert "Fitness plan" not in result
     assert "private" not in scoped_server.read_note("Memory/user_profile.md")
 
@@ -122,7 +124,7 @@ def test_write_note_backslash_path_never_writes_a_personal_note(scoped_server, v
 
 
 def test_read_note_missing_and_existing_outside_refuse_alike(scoped_server):
-    assert scoped_server.read_note("02-Areas/Nope/Nope.md") == "Refused: 02-Areas/Nope/Nope.md is outside scope 'tuncarp'."
+    assert scoped_server.read_note("02-Areas/Nope/Nope.md") == "Refused: tuncarp has no grant for this path."
 
 
 def test_read_note_through_a_link_to_areas_refuses(scoped_server, vault):
@@ -162,14 +164,14 @@ def test_list_notes_of_an_ancestor_returns_scope_paths_under_it(scoped_server):
 
 def test_list_notes_outside_refuses_identically_existing_or_not(scoped_server):
     assert scoped_server.list_notes("02-Areas") == REFUSE_AREAS
-    assert scoped_server.list_notes("02-Nope") == "Refused: 02-Nope is outside scope 'tuncarp'."
+    assert scoped_server.list_notes("02-Nope") == "Refused: tuncarp has no grant for this path."
 
 
 # --- search_notes ----------------------------------------------------------
 
 
 def test_search_hides_personal_hits(scoped_server):
-    assert scoped_server.search_notes("Fitness") == "No matches in scope 'tuncarp'."
+    assert scoped_server.search_notes("Fitness") == "No matches for account 'tuncarp'."
 
 
 def test_search_finds_scope_hits(scoped_server):
@@ -186,12 +188,12 @@ def test_search_fallback_scan_is_filtered(scoped_server, monkeypatch):
         raise scoped_server.SearchIndexUnavailable("no fts5")
 
     monkeypatch.setattr(scoped_server.search_index, "search", unavailable)
-    assert scoped_server.search_notes("fitness") == "No matches in scope 'tuncarp'."
+    assert scoped_server.search_notes("fitness") == "No matches for account 'tuncarp'."
     assert "Tuncarp.md" in scoped_server.search_notes("agency")
 
 
 def test_rebuild_index_reports_scoped_count(scoped_server):
-    assert scoped_server.rebuild_search_index() == "Rebuilt search index: 6 note(s) in scope 'tuncarp'."
+    assert scoped_server.rebuild_search_index() == "Rebuilt search index: 6 note(s) for account 'tuncarp'."
 
 
 # --- writes ----------------------------------------------------------------
@@ -207,7 +209,7 @@ def test_writes_inside_notes_work(scoped_server, vault):
 @pytest.mark.parametrize("path", ["Templates/x.md", "Memory/writing.md", "02-Areas/Fitness/Fitness.md", "Daily/x.md"])
 def test_writes_outside_notes_refuse(scoped_server, vault, path):
     before = (vault / path).read_text(encoding="utf-8") if (vault / path).exists() else None
-    expected = f"Refused: {path} is outside scope 'tuncarp'."
+    expected = "Refused: tuncarp has no grant to write this path."
     assert scoped_server.write_note(path, "x\n", overwrite=True) == expected
     assert scoped_server.append_to_note(path, "x\n") == expected
     assert scoped_server.str_replace_in_note(path, "a", "b") == expected
@@ -216,7 +218,7 @@ def test_writes_outside_notes_refuse(scoped_server, vault, path):
 
 
 def test_memory_tools_refuse(scoped_server):
-    expected = "Refused: memory tools are personal-only (scope 'tuncarp')."
+    expected = "Refused: tuncarp has no grant for memory tools."
     assert scoped_server.list_memory_types() == expected
     assert scoped_server.save_memory("feedback", "x", "y", "z (stated 2026-01-01)") == expected
     assert scoped_server.sync_memory() == expected
@@ -226,8 +228,9 @@ def test_memory_tools_refuse(scoped_server):
 
 
 def test_append_log_line_scope_projects_only(scoped_server, vault):
-    assert scoped_server.append_log_line("Fitness", "ran") == "Refused: [[Fitness]] is outside scope 'tuncarp'."
-    assert scoped_server.append_log_line("Erudition", "x") == "Refused: [[Erudition]] is outside scope 'tuncarp'."
+    assert scoped_server.append_log_line("Fitness", "ran") == "Refused: tuncarp has no grant to log to this project."
+    assert scoped_server.append_log_line("Erudition", "x") == "Refused: tuncarp has no grant to log to this project."
+    assert scoped_server.append_log_line("NoSuchProject", "x") == "Refused: tuncarp has no grant to log to this project."
     assert scoped_server.append_log_line("Amblee", "shipped").startswith("Logged to ")
     assert scoped_server.append_log_line("Tuncarp", "billed").startswith("Logged to ")
     text = (vault / f"Daily/{D0}.md").read_text(encoding="utf-8")
@@ -251,27 +254,27 @@ def test_resolve_pending_all_leaves_personal_lines(scoped_server, vault):
     assert scoped_server.resolve_pending(approve=["all"]) == "Approved 1: work1111"
     text = (vault / f"Daily/{D0}.md").read_text(encoding="utf-8")
     assert "^home2222" in text.split("## Log (pending)")[1]
-    assert scoped_server.resolve_pending(approve=["all"]) == "Nothing to resolve in scope 'tuncarp'."
+    assert scoped_server.resolve_pending(approve=["all"]) == "Nothing to resolve for account 'tuncarp'."
 
 
 def test_resolve_pending_personal_and_unknown_ids_refuse_alike(scoped_server, vault):
-    assert scoped_server.resolve_pending(approve=["home2222"]) == "Refused: id home2222 not found in scope 'tuncarp'."
-    assert scoped_server.resolve_pending(approve=["zzzz"]) == "Refused: id zzzz not found in scope 'tuncarp'."
-    assert scoped_server.resolve_pending(discard=["home2222"]) == "Refused: id home2222 not found in scope 'tuncarp'."
+    assert scoped_server.resolve_pending(approve=["home2222"]) == "Refused: id home2222 not found."
+    assert scoped_server.resolve_pending(approve=["zzzz"]) == "Refused: id zzzz not found."
+    assert scoped_server.resolve_pending(discard=["home2222"]) == "Refused: id home2222 not found."
     assert "^home2222" in (vault / f"Daily/{D0}.md").read_text(encoding="utf-8")
 
 
 def test_resolve_pending_mixed_ids_proceed_individually(scoped_server):
     result = scoped_server.resolve_pending(approve=["home2222", "work1111"])
     assert result.splitlines() == [
-        "Refused: id home2222 not found in scope 'tuncarp'.",
+        "Refused: id home2222 not found.",
         "Approved 1: work1111",
     ]
 
 
 def test_resolve_pending_edit_to_a_personal_project_refuses(scoped_server, vault):
     result = scoped_server.resolve_pending(edits={"work1111": "[[Fitness]] moved"})
-    assert result == "Refused: [[Fitness]] is outside scope 'tuncarp'."
+    assert result == "Refused: tuncarp has no grant to log to this project."
     assert "^work1111" in (vault / f"Daily/{D0}.md").read_text(encoding="utf-8").split("## Log (pending)")[1]
 
 
@@ -290,7 +293,7 @@ def test_recent_log_counts_calendar_days(scoped_server):
 def test_recent_log_named_project(scoped_server):
     assert "fixed deploy" in scoped_server.recent_log(project="Amblee")
     assert "kickoff" not in scoped_server.recent_log(project="Amblee")
-    assert scoped_server.recent_log(project="Fitness") == "Refused: [[Fitness]] is outside scope 'tuncarp'."
+    assert scoped_server.recent_log(project="Fitness") == "Refused: tuncarp has no grant to log to this project."
 
 
 def test_recent_log_personal_mode_sees_everything(personal):
@@ -305,17 +308,26 @@ def test_scope_info(scoped_server, personal):
 
 def test_scope_info_scoped(scoped_server):
     info = scoped_server.scope_info()
-    assert "tuncarp" in info
-    assert "Projects: Amblee, Amblee-Rewrite, Tuncarp" in info
-    assert "01-Projects/Tuncarp" in info and "Memory/writing.md" in info
+    assert info.splitlines() == [
+        "Account: tuncarp",
+        "Zones: professional/tuncarp (read, write, log); shared/reference (read)",
+        "Deny entries: 0",
+        "Projects: Amblee, Amblee-Rewrite, Tuncarp",
+    ]
 
 
-# --- manifest broken mid-session -------------------------------------------
+# --- lock gone mid-session ----------------------------------------------------
 
 
-def test_broken_manifest_mid_session_fails_closed(scoped_server, vault):
+def test_a_broken_manifest_mid_session_changes_nothing_for_tuncarp(scoped_server, vault):
     (vault / "System/machines.toml").write_text("[scopes\n", encoding="utf-8")
-    refusal = "Refused: scope 'tuncarp' could not be loaded."
+    assert "Agency work." in scoped_server.read_note("01-Projects/Tuncarp/Tuncarp.md")
+
+
+def test_lock_deleted_mid_session_fails_closed(scoped_server, vault):
+    assert "Agency work." in scoped_server.read_note("01-Projects/Tuncarp/Tuncarp.md")
+    (vault / "System/access.lock").unlink()
+    refusal = "Refused: access not approved for this account: ask the user."
     assert scoped_server.read_note("01-Projects/Tuncarp/Tuncarp.md") == refusal
     assert scoped_server.list_notes("") == refusal
     assert scoped_server.search_notes("Agency") == refusal
@@ -339,10 +351,141 @@ def test_broken_manifest_personal_mode_still_reads(personal, vault):
 def test_unknown_scope_refuses_to_start(vault, tmp_path):
     home = tmp_path / "home"
     home.mkdir()
-    env = {k: v for k, v in os.environ.items() if not k.startswith("ERUDITION_")}
+    env = {k: v for k, v in os.environ.items() if not k.startswith(("ERUDITION_", "CLAUDE_CONFIG_DIR"))}
     env.update(ERUDITION_VAULT_PATH=str(vault), ERUDITION_SCOPE="nope", HOME=str(home), USERPROFILE=str(home))
     proc = subprocess.run(
         [sys.executable, "-m", "erudition"], env=env, capture_output=True, text=True, timeout=60, stdin=subprocess.DEVNULL
     )
     assert proc.returncode != 0
     assert "tuncarp" in proc.stderr and "nope" in proc.stderr
+
+
+# --- v6: zones, grants and the refusal log (ticket 03) ---------------------------
+
+V6_MANIFEST = """\
+[notes]
+interface = "System/note-interface.toml"
+
+[access]
+schema = 2
+
+[accounts.tuncarp]
+config_dir = "~/.claude-work/.claude"
+grants = [
+  { zone = "professional/tuncarp", allow = ["read", "write", "log"] },
+  { zone = "shared/reference", allow = ["read"] },
+  { zone = "shared/kioku", allow = ["read", "write", "log"] },
+]
+deny = ["01-Projects/Tuncarp/Secret"]
+
+[zones."professional/tuncarp"]
+notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+
+[zones."shared/reference"]
+notes = ["Memory/writing.md", "Templates"]
+
+[zones."shared/kioku"]
+notes = ["01-Projects/Kioku"]
+"""
+
+
+@pytest.fixture
+def v6_server(vault_path, reload_server):
+    files = dict(FILES)
+    files["System/machines.toml"] = V6_MANIFEST
+    files["01-Projects/Kioku/Kioku.md"] = _project("Japanese study app.")
+    files["01-Projects/Tuncarp/Secret/plan.md"] = "secret plan\n"
+    for rel, text in files.items():
+        path = vault_path / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    approve(vault_path)
+    return reload_server(ERUDITION_SCOPE="tuncarp")
+
+
+def _refusals(vault):
+    from erudition import refusals
+
+    return refusals.read(vault)
+
+
+def test_v6_write_to_shared_reference_is_refused_with_the_write_text(v6_server, vault_path):
+    assert v6_server.str_replace_in_note("Memory/writing.md", "plainly", "loudly") == (
+        "Refused: tuncarp has no grant to write this path."
+    )
+    assert "plainly" in (vault_path / "Memory/writing.md").read_text(encoding="utf-8")
+
+
+def test_v6_refusals_never_tell_whether_a_path_exists(v6_server):
+    texts = {
+        v6_server.read_note("Memory/user_profile.md"),
+        v6_server.read_note("Memory/no_such_note.md"),
+        v6_server.read_note("01-Projects/Tuncarp/Secret/plan.md"),
+        v6_server.read_note(".erudition/search.db"),
+    }
+    assert texts == {"Refused: tuncarp has no grant for this path."}
+
+
+def test_v6_granted_shared_zone_is_writable_and_loggable(v6_server, vault_path):
+    assert v6_server.str_replace_in_note("01-Projects/Kioku/Kioku.md", "Japanese", "Kanji").startswith("Written:")
+    assert v6_server.append_log_line("Kioku", "added decks").startswith("Logged to ")
+    assert "[[Kioku]] added decks" in (vault_path / f"Daily/{D0}.md").read_text(encoding="utf-8")
+
+
+def test_v6_list_notes_shows_only_granted_projects(v6_server):
+    listed = v6_server.list_notes("01-Projects").splitlines()
+    assert listed and all(p.startswith(("01-Projects/Tuncarp/", "01-Projects/Kioku/")) for p in listed)
+    assert "01-Projects/Kioku/Kioku.md" in listed and "01-Projects/Tuncarp/Secret/plan.md" not in listed
+
+
+def test_v6_scope_info_counts_deny_entries_without_paths(v6_server):
+    info = v6_server.scope_info()
+    assert "Deny entries: 1" in info and "Secret" not in info
+    assert "shared/kioku (read, write, log)" in info
+
+
+def test_v6_each_refusal_is_logged_with_its_full_rule(v6_server, vault_path):
+    v6_server.read_note("Memory/user_profile.md")
+    v6_server.write_note("Memory/writing.md", "x\n", overwrite=True)
+    v6_server.append_log_line("Fitness", "ran")
+    v6_server.read_note("01-Projects/Tuncarp/Secret/plan.md")
+    entries = _refusals(vault_path)
+    assert [(e["action"], e["path"], e["zone"], e["rule"], e["surface"]) for e in entries] == [
+        ("read", "Memory/user_profile.md", "personal", "no grant on personal", "read_note"),
+        ("write", "Memory/writing.md", "shared/reference", "no write grant on shared/reference", "write_note"),
+        ("log", "[[Fitness]]", None, "no single project note named 'Fitness'", "append_log_line"),
+        ("read", "01-Projects/Tuncarp/Secret/plan.md", "professional/tuncarp",
+         "deny 01-Projects/Tuncarp/Secret", "read_note"),
+    ]
+    assert all(e["account"] == "tuncarp" and e["ts"].endswith("Z") for e in entries)
+
+
+def test_v6_lock_deleted_between_calls_refuses_and_logs_the_lock_rule(v6_server, vault_path):
+    assert "Agency work." in v6_server.read_note("01-Projects/Tuncarp/Tuncarp.md")
+    (vault_path / "System/access.lock").unlink()
+    assert v6_server.read_note("01-Projects/Tuncarp/Tuncarp.md") == (
+        "Refused: access not approved for this account: ask the user."
+    )
+    assert _refusals(vault_path)[-1]["rule"] == "lock: missing"
+
+
+def test_v6_widening_the_live_manifest_changes_nothing_until_approved(v6_server, vault_path):
+    manifest = vault_path / "System/machines.toml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        '{ zone = "shared/reference", allow = ["read"] }', '{ zone = "shared/reference", allow = ["read", "write"] }'
+    ), encoding="utf-8")
+    assert v6_server.write_note("Memory/writing.md", "x\n", overwrite=True) == (
+        "Refused: tuncarp has no grant to write this path."
+    )
+
+
+def test_personal_mode_logs_no_refusals(personal, vault):
+    personal.read_note("Memory/user_profile.md")
+    personal.list_notes("02-Areas")
+    assert _refusals(vault) == []
+
+
+def test_v6_unknown_and_ungranted_projects_refuse_alike(v6_server):
+    assert v6_server.append_log_line("Fitness", "ran") == v6_server.append_log_line("NoSuchProject", "ran") == (
+        "Refused: tuncarp has no grant to log to this project."
+    )

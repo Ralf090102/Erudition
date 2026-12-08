@@ -17,7 +17,19 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from erudition.access import AccessRefused, env_config_dir, inside, personal_config_dir, same_folder
+from erudition.access import (
+    AccessRefused,
+    AccessTable,
+    Action,
+    Decision,
+    decide,
+    env_config_dir,
+    inside,
+    personal_config_dir,
+    same_folder,
+    zone_of,
+)
+from erudition.access import _project_notes as project_notes
 from erudition.config import EruditionConfig
 from erudition.lint import parse_frontmatter
 from erudition.manifest import Manifest, ScopeSpec, path_under
@@ -27,7 +39,7 @@ DEFAULT_PROJECTS_ROOT = "01-Projects"
 FolderCover = Literal["inside", "contains", "outside"]
 
 __all__ = [
-    "AccessRefused", "Scope", "ScopeError", "ScopeRefused", "env_config_dir", "inside",
+    "AccessRefused", "AccountView", "Scope", "requested_account", "ScopeError", "ScopeRefused", "env_config_dir", "inside",
     "personal_config_dir", "resolve_scope", "same_folder", "scope_config_dirs",
 ]
 
@@ -173,6 +185,12 @@ def scope_config_dirs(manifest: Manifest, vault_path: Path) -> dict[str, Path]:
     return found
 
 
+def requested_account() -> str | None:
+    """The account a process asks to run as: ERUDITION_SCOPE, which only
+    narrows (`access.run_as`), or None."""
+    return (os.environ.get("ERUDITION_SCOPE") or "").strip() or None
+
+
 def resolve_scope(config: EruditionConfig, manifest: Manifest) -> Scope | None:
     """The active scope, or None in personal mode (ERUDITION_SCOPE unset or
     empty). An undeclared name raises ScopeError listing the known ones."""
@@ -185,3 +203,77 @@ def resolve_scope(config: EruditionConfig, manifest: Manifest) -> Scope | None:
             f"Unknown scope {config.scope!r} (ERUDITION_SCOPE). Known scopes: {known}"
         )
     return Scope(spec=spec, vault_path=config.vault_path)
+
+
+@dataclass(frozen=True)
+class AccountView:
+    """What one non-personal account may see and do in the vault, from its
+    approved table (`access.table_for`). The MCP server, the hooks and the
+    digest ask it every access question through `access.decide`."""
+
+    account: str
+    table: AccessTable
+    vault_path: Path
+
+    @property
+    def name(self) -> str:
+        return self.account
+
+    def decision(self, rel: str | Path, action: Action) -> Decision:
+        return decide(self.table, self.account, rel, action, self.vault_path)
+
+    def may(self, rel: str | Path, action: Action) -> bool:
+        return self.decision(rel, action).allowed
+
+    def visible(self, paths: list[str]) -> list[str]:
+        return [p for p in paths if self.may(p, "read")]
+
+    def zone_notes(self, action: Action) -> tuple[str, ...]:
+        """The `notes` entries of every zone the account holds `action` on."""
+        account = self.table.accounts[self.account]
+        return tuple(
+            entry for zone in self.table.zones.values() if account.allows(zone.id, action) for entry in zone.notes
+        )
+
+    def covers_folder(self, rel: str | Path) -> FolderCover:
+        """How a folder argument relates to what the account may read:
+        "inside" a readable path, "contains" one (an ancestor, or the vault
+        root), or wholly "outside"."""
+        clean = normalise(rel)
+        if clean is None:
+            return "outside"
+        if self.may(clean, "read"):
+            return "inside"
+        if clean == "" or any(path_under(entry, clean) for entry in self.zone_notes("read")):
+            return "contains"
+        return "outside"
+
+    def projects(self, projects_root: str = DEFAULT_PROJECTS_ROOT) -> list[str]:
+        """Project note names the account may log to (`access.decide_log`'s
+        rule), found with one walk of the vault. Read from disk on every call."""
+        vault = Path(self.vault_path)
+        candidates = project_notes(vault, projects_root)
+        if not candidates:
+            return []
+        by_stem: dict[str, list[str]] = {}
+        for dirpath, dirnames, filenames in os.walk(vault):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+            rel_dir = Path(dirpath).relative_to(vault).as_posix()
+            for filename in filenames:
+                if filename.endswith(".md"):
+                    rel = filename if rel_dir == "." else f"{rel_dir}/{filename}"
+                    by_stem.setdefault(filename[:-3].casefold(), []).append(rel)
+        stems = [Path(c).stem.casefold() for c in candidates]
+        found: list[str] = []
+        for note, stem in zip(candidates, stems, strict=True):
+            if stems.count(stem) != 1:
+                continue
+            zone = zone_of(self.table, note)
+            if any(zone_of(self.table, rel) != zone for rel in by_stem.get(stem, [])):
+                continue
+            if self.may(note, "log"):
+                found.append(Path(note).stem)
+        return found
+
+    def deny_count(self) -> int:
+        return len(self.table.accounts[self.account].deny)

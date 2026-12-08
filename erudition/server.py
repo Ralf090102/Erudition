@@ -15,6 +15,7 @@ can't flood the tool response.
 """
 
 import contextlib
+import contextvars
 import datetime
 import difflib
 import functools
@@ -25,13 +26,13 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from erudition import dailynote, logline, memory_sync, pending, search_index
+from erudition import access, dailynote, logline, memory_sync, pending, refusals, search_index
 from erudition.config import EruditionConfigError, load_config
 from erudition.git_utils import commit_write
 from erudition.interface import Interface, InterfaceError, load_interface
 from erudition.lint import _PROVENANCE_RE as PROVENANCE_RE
 from erudition.manifest import ManifestError, load_manifest
-from erudition.scope import DEFAULT_PROJECTS_ROOT, Scope, ScopeError, normalise, resolve_scope
+from erudition.scope import DEFAULT_PROJECTS_ROOT, AccountView, normalise
 from erudition.search_index import SearchIndexUnavailable
 
 try:
@@ -40,13 +41,16 @@ except EruditionConfigError as exc:
     raise SystemExit(f"Erudition failed to start: {exc}") from exc
 
 VAULT_PATH = _config.vault_path
-SCOPE_NAME = _config.scope
+REQUESTED_ACCOUNT = _config.scope
+_LOCKS = access.LockCache(VAULT_PATH)
 
-if SCOPE_NAME:
+if REQUESTED_ACCOUNT:
+    _lock = _LOCKS.get()
     try:
-        resolve_scope(_config, load_manifest(VAULT_PATH, _config.manifest_path))
-    except (ManifestError, ScopeError) as exc:
-        raise SystemExit(f"Erudition failed to start in scope mode: {exc}") from exc
+        access.run_as(access.current_account(VAULT_PATH, lock=_lock), REQUESTED_ACCOUNT, _lock)
+    except access.AccessRefused as exc:
+        if isinstance(_lock, access.AccessTable):
+            raise SystemExit(f"Erudition failed to start as account {REQUESTED_ACCOUNT!r}: {exc}") from exc
 
 mcp = FastMCP("erudition")
 
@@ -59,52 +63,79 @@ _TASK_CHECKED_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s*\[[xX]\]")
 _COMPLETION_STAMP_RE = re.compile(r"✅\s*\d{4}-\d{2}-\d{2}")
 
 
-class _ScopeUnavailable(Exception):
-    """The scope's manifest stopped loading mid-session: every tool refuses."""
+class _AccessUnavailable(Exception):
+    """The session may not run as its account right now (lock missing or
+    changed, account not approved): every tool refuses."""
+
+    def __init__(self, account: str, message: str, rule: str) -> None:
+        super().__init__(message)
+        self.account, self.message, self.rule = account, message, rule
 
 
-def _scope() -> Scope | None:
-    """The active scope, re-read from the manifest on every call, or None in
-    personal mode. Raises _ScopeUnavailable when it can't be loaded."""
-    if not SCOPE_NAME:
-        return None
+_SURFACE: contextvars.ContextVar[str] = contextvars.ContextVar("surface", default="mcp")
+_REFUSAL_TEXT = {"read": "for this path", "write": "to write this path", "log": "to log to this project"}
+
+
+def _view() -> AccountView | None:
+    """The account this session runs as, decided on every call from the
+    approved lock (re-read when it changes), or None for the personal
+    account. Raises _AccessUnavailable when it may not run at all."""
+    lock = _LOCKS.get()
+    account = access.current_account(VAULT_PATH, lock=lock)
     try:
-        scope = resolve_scope(_config, load_manifest(VAULT_PATH, _config.manifest_path))
-    except (ManifestError, ScopeError, OSError) as exc:
-        raise _ScopeUnavailable(str(exc)) from exc
-    if scope is None:
-        raise _ScopeUnavailable("scope vanished")
-    return scope
+        name = access.run_as(account, REQUESTED_ACCOUNT, lock)
+    except access.AccessRefused as exc:
+        rule = f"lock: {lock.kind}" if isinstance(lock, access.LockProblem) else exc.detail
+        raise _AccessUnavailable(account.id, str(exc), rule) from exc
+    if name is None:
+        return None
+    if not isinstance(lock, access.AccessTable):
+        raise _AccessUnavailable(name, access.NOT_APPROVED, f"lock: {lock.kind}")
+    return AccountView(name, lock, VAULT_PATH)
 
 
 def _fail_closed(tool: Callable[..., str]) -> Callable[..., str]:
-    """Turn a scope that can't be loaded into the tool's refusal."""
+    """Run the tool with its name as the refusal surface, and turn an account
+    that may not run into the tool's refusal."""
 
     @functools.wraps(tool)
     def wrapper(*args, **kwargs) -> str:
+        token = _SURFACE.set(tool.__name__)
         try:
             return tool(*args, **kwargs)
-        except _ScopeUnavailable:
-            return f"Refused: scope '{SCOPE_NAME}' could not be loaded."
+        except _AccessUnavailable as exc:
+            refusals.record(VAULT_PATH, account=exc.account, action="use", path="", zone=None,
+                            rule=exc.rule, surface=tool.__name__)
+            return f"Refused: {exc.message}."
+        finally:
+            _SURFACE.reset(token)
 
     return wrapper
 
 
-def _outside(what: str, scope: Scope) -> str:
-    return f"Refused: {what} is outside scope '{scope.name}'."
+def _refuse(view: AccountView, action: access.Action, path: str, decision: access.Decision | None = None) -> str:
+    """Log a refusal with its full rule; return the text the account sees,
+    which names only its own side (never the zone, the rule, or whether the
+    path exists)."""
+    found = decision or view.decision(path, action)
+    refusals.record(VAULT_PATH, account=view.account, action=action, path=path, zone=found.zone,
+                    rule=found.rule, surface=_SURFACE.get())
+    return f"Refused: {view.account} has no grant {_REFUSAL_TEXT[action]}."
 
 
-def _memory_refusal(scope: Scope) -> str:
-    return f"Refused: memory tools are personal-only (scope '{scope.name}')."
+def _memory_refusal(view: AccountView) -> str:
+    refusals.record(VAULT_PATH, account=view.account, action="memory", path="", zone=None,
+                    rule="memory tools are personal-only", surface=_SURFACE.get())
+    return f"Refused: {view.account} has no grant for memory tools."
 
 
-def _scope_paths(paths: list[str]) -> list[str]:
-    """The vault-relative paths the active scope may read; all of them in
-    personal mode. Every scope-mode listing and search result passes here."""
-    scope = _scope()
-    if scope is None:
+def _visible(paths: list[str]) -> list[str]:
+    """The vault-relative paths the account may read; all of them for the
+    personal account. Every non-personal listing and search result passes here."""
+    view = _view()
+    if view is None:
         return list(paths)
-    return [p for p in paths if scope.readable(p)]
+    return view.visible(paths)
 
 
 def _all_note_paths() -> list[str]:
@@ -370,16 +401,16 @@ def list_notes(folder: str = "") -> str:
     Args:
         folder: Vault-relative folder path. Empty string lists the entire vault.
     """
-    scope = _scope()
-    if scope is not None and scope.covers_folder(folder) == "outside":
-        return _outside(folder, scope)
+    view = _view()
+    if view is not None and view.covers_folder(folder) == "outside":
+        return _refuse(view, "read", folder)
     base = _resolve(folder) if folder else VAULT_PATH
     if not base.exists():
         return f"Folder not found: {folder}"
 
     notes = sorted(base.rglob("*.md"))
     notes = [n for n in notes if ".obsidian" not in n.parts and ".erudition" not in n.parts]
-    lines = _scope_paths([_note_to_vault_path(n) for n in notes])
+    lines = _visible([_note_to_vault_path(n) for n in notes])
 
     if not lines:
         return "No notes found."
@@ -456,7 +487,7 @@ def _search_notes_linear_scan(
         if ".obsidian" not in note_path.parts and ".erudition" not in note_path.parts
     ]
     candidates = [rel for rel in candidates if not (skip_folder and _under(rel, skip_folder))]
-    candidates = _scope_paths(candidates)
+    candidates = _visible(candidates)
     results = []
     for rel in candidates:
         matches = _line_matches(VAULT_PATH / rel, query_lower)
@@ -483,9 +514,9 @@ def search_notes(query: str, folder: str = "", include_archive: bool = False) ->
             folder (from its note interface) are left out, unless `folder`
             itself is inside the archive.
     """
-    scope = _scope()
-    if scope is not None and scope.covers_folder(folder) == "outside":
-        return _outside(folder, scope)
+    view = _view()
+    if view is not None and view.covers_folder(folder) == "outside":
+        return _refuse(view, "read", folder)
     base = _resolve(folder) if folder else VAULT_PATH
     if not base.exists():
         return f"Folder not found: {folder}"
@@ -505,7 +536,7 @@ def search_notes(query: str, folder: str = "", include_archive: bool = False) ->
         matched_paths, note_count = search_index.search(VAULT_PATH, query)
         terms = _extract_search_terms(query)
         results = []
-        for rel_path in _scope_paths(matched_paths):
+        for rel_path in _visible(matched_paths):
             note_path = VAULT_PATH / rel_path
             if not note_path.is_relative_to(base):
                 continue
@@ -521,11 +552,11 @@ def search_notes(query: str, folder: str = "", include_archive: bool = False) ->
 
     elapsed = time.perf_counter() - start
 
-    if scope is not None and elapsed >= _SLOW_SEARCH_THRESHOLD_SECONDS:
-        note_count = len(_scope_paths(_all_note_paths()))
+    if view is not None and elapsed >= _SLOW_SEARCH_THRESHOLD_SECONDS:
+        note_count = len(_visible(_all_note_paths()))
 
     if not results:
-        output = f"No matches in scope '{scope.name}'." if scope else f"No matches found for: {query}"
+        output = f"No matches for account '{view.name}'." if view else f"No matches found for: {query}"
     else:
         output = f"Found {len(results)} note(s) matching '{query}':\n\n" + "\n\n".join(results)
 
@@ -548,13 +579,13 @@ def rebuild_search_index() -> str:
     mostly a manual escape hatch: recovery after something unexpected, or
     just peace of mind after a large batch of external edits.
     """
-    scope = _scope()
+    view = _view()
     try:
         changed = search_index.rebuild_index(VAULT_PATH)
     except SearchIndexUnavailable as exc:
         return f"Search index unavailable: {exc}"
-    if scope is not None:
-        return f"Rebuilt search index: {len(_scope_paths(_all_note_paths()))} note(s) in scope '{scope.name}'."
+    if view is not None:
+        return f"Rebuilt search index: {len(_visible(_all_note_paths()))} note(s) for account '{view.name}'."
     return f"Rebuilt search index: {changed} note(s) indexed."
 
 
@@ -579,18 +610,19 @@ def write_note(path: str, content: str, overwrite: bool = False, dry_run: bool =
 
 
 def _scoped_path(path: str, write: bool) -> tuple[str, str | None]:
-    """`path` in the form the active scope checked it, plus the refusal when
-    the scope may not read (or write) it. The tool then touches the checked
+    """`path` in the form the account's check saw it, plus the refusal when
+    the account may not read (or write) it. The tool then touches the checked
     path, never the raw one: on POSIX a backslash is a file-name character,
     so a backslash path can check as inside a notes folder yet open a
     personal note once `..` is applied."""
-    scope = _scope()
-    if scope is None:
+    view = _view()
+    if view is None:
         return path, None
-    allowed = scope.writable(path) if write else scope.readable(path)
-    clean = normalise(path) if allowed else None
+    action: access.Action = "write" if write else "read"
+    decision = view.decision(path, action)
+    clean = normalise(path) if decision.allowed else None
     if clean is None:
-        return path, _outside(path, scope)
+        return path, _refuse(view, action, path, decision)
     return clean, None
 
 
@@ -703,13 +735,15 @@ def append_log_line(
             nothing is written.
         date: YYYY-MM-DD of the Daily note to write to (default: today).
     """
-    scope = _scope()
+    view = _view()
     interface, warning = _vault_interface()
     if interface is None:
         reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
         return f"append_log_line is off: {reason}"
-    if scope is not None and project.strip() not in scope.projects(_projects_root(interface)):
-        return _outside(f"[[{project.strip()}]]", scope)
+    if view is not None:
+        decision = access.decide_log(view.table, view.account, project.strip(), VAULT_PATH, _projects_root(interface))
+        if not decision.allowed:
+            return _refuse(view, "log", f"[[{project.strip()}]]", decision)
 
     try:
         result = logline.append_log_line(VAULT_PATH, interface, project, what, outcome, source, id, date)
@@ -738,14 +772,14 @@ def list_pending(days: int = 14) -> str:
     writes one per work session; approve, edit or discard them with
     resolve_pending.
     """
-    scope = _scope()
+    view = _view()
     interface, warning = _vault_interface()
     if interface is None:
         reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
         return f"list_pending is off: {reason}"
     items, errors = pending.list_pending(VAULT_PATH, interface, days)
-    if scope is not None:
-        items = pending.scope_lines(items, scope, interface.folders.projects)
+    if view is not None:
+        items = pending.scope_lines(items, view, interface.folders.projects)
         errors = pending.unread_count(errors)
     return pending.format_list(items, errors)
 
@@ -768,22 +802,22 @@ def resolve_pending(
         edits: {id: "what → outcome"} to approve with new text; start the
             value with "[[Project]] " to change the project too.
     """
-    scope = _scope()
+    view = _view()
     interface, warning = _vault_interface()
     if interface is None:
         reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
         return f"resolve_pending is off: {reason}"
     approve, discard, edits = approve or [], discard or [], edits or {}
-    refusals: list[str] = []
-    if scope is not None:
-        approve, discard, edits, refusals = _scoped_review(scope, interface, approve, discard, edits)
+    refused: list[str] = []
+    if view is not None:
+        approve, discard, edits, refused = _scoped_review(view, interface, approve, discard, edits)
         if not (approve or discard or edits):
-            return "\n".join(refusals) or f"Nothing to resolve in scope '{scope.name}'."
+            return "\n".join(refused) or f"Nothing to resolve for account '{view.name}'."
     try:
         report = pending.resolve_pending(VAULT_PATH, interface, approve, discard, edits)
     except TimeoutError as exc:
         return f"Nothing changed: {exc}. Try again."
-    message = "\n".join(refusals + [report.message()])
+    message = "\n".join(refused + [report.message()])
     for rel in report.paths:
         index_warning = _index_written(rel)
         if index_warning:
@@ -796,16 +830,16 @@ def resolve_pending(
 
 
 def _scoped_review(
-    scope: Scope, interface: Interface, approve: list[str], discard: list[str], edits: dict[str, str]
+    view: AccountView, interface: Interface, approve: list[str], discard: list[str], edits: dict[str, str]
 ) -> tuple[list[str], list[str], dict[str, str], list[str]]:
-    """The scope's share of a resolve_pending request, plus one refusal per
-    id or edit it may not touch. An id outside the scope and an id that
+    """The account's share of a resolve_pending request, plus one refusal per
+    id or edit it may not touch. An id it can't log to and an id that
     doesn't exist get the same refusal."""
     root = interface.folders.projects
     items, _ = pending.list_pending(VAULT_PATH, interface, 60)
-    allowed = [item.id for item in pending.scope_lines(items, scope, root)]
-    projects = set(scope.projects(root))
-    refusals: list[str] = []
+    allowed = [item.id for item in pending.scope_lines(items, view, root)]
+    projects = set(view.projects(root))
+    refused: list[str] = []
 
     def keep(ids: list[str]) -> list[str]:
         if list(ids) == ["all"]:
@@ -815,23 +849,24 @@ def _scoped_review(
             if id in allowed:
                 kept.append(id)
             else:
-                refusals.append(f"Refused: id {id} not found in scope '{scope.name}'.")
+                refused.append(f"Refused: id {id} not found.")
         return kept
 
     kept_approve, kept_discard = keep(approve), keep(discard)
     kept_edits = {}
     for id, text in edits.items():
         if id not in allowed:
-            refusals.append(f"Refused: id {id} not found in scope '{scope.name}'.")
+            refused.append(f"Refused: id {id} not found.")
             continue
         lead = re.match(r"^\[\[([^\]]+)\]\]\s", " ".join(text.split()) + " ")
         if lead:
             target = lead.group(1).replace("[", "").replace("]", "").replace("|", "").strip()
             if target not in projects:
-                refusals.append(_outside(f"[[{target}]]", scope))
+                decision = access.decide_log(view.table, view.account, target, VAULT_PATH, root)
+                refused.append(_refuse(view, "log", f"[[{target}]]", decision))
                 continue
         kept_edits[id] = text
-    return kept_approve, kept_discard, kept_edits, refusals
+    return kept_approve, kept_discard, kept_edits, refused
 
 
 @mcp.tool()
@@ -847,17 +882,18 @@ def recent_log(project: str = "", days: int = 14) -> str:
             Empty for all.
         days: How many days back to read (default 14).
     """
-    scope = _scope()
+    view = _view()
     interface, warning = _vault_interface()
     if interface is None:
         reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
         return f"recent_log is off: {reason}"
     project = project.strip()
     projects: set[str] | None = {project} if project else None
-    if scope is not None:
-        allowed = set(scope.projects(interface.folders.projects))
+    if view is not None:
+        allowed = set(view.projects(interface.folders.projects))
         if project and project not in allowed:
-            return _outside(f"[[{project}]]", scope)
+            decision = access.decide_log(view.table, view.account, project, VAULT_PATH, interface.folders.projects)
+            return _refuse(view, "log", f"[[{project}]]", decision)
         projects = projects or allowed
     entries = logline.read_log_lines(VAULT_PATH, interface, projects, days, "newest")
     if not entries:
@@ -870,18 +906,20 @@ def recent_log(project: str = "", days: int = 14) -> str:
 def scope_info() -> str:
     """
     Which part of the vault this session can see: "personal (full vault)",
-    or a scope's name, its read-write folders, its read-only shared entries
-    and the projects it may log to.
+    or the account's ID, its zones with the actions granted on each, how
+    many deny entries it has, and the projects it may log to.
     """
-    scope = _scope()
-    if scope is None:
+    view = _view()
+    if view is None:
         return "personal (full vault)"
     interface, _ = _vault_interface()
+    account = view.table.accounts[view.account]
+    zones = "; ".join(f"{g.zone} ({', '.join(g.allow)})" for g in account.grants) or "none"
     return "\n".join([
-        f"Scope: {scope.name}",
-        f"Notes (read-write): {', '.join(scope.spec.notes)}",
-        f"Shared (read-only): {', '.join(scope.spec.shared) or 'none'}",
-        f"Projects: {', '.join(sorted(scope.projects(_projects_root(interface)))) or 'none'}",
+        f"Account: {view.name}",
+        f"Zones: {zones}",
+        f"Deny entries: {view.deny_count()}",
+        f"Projects: {', '.join(sorted(view.projects(_projects_root(interface)))) or 'none'}",
     ])
 
 
@@ -892,9 +930,9 @@ def list_memory_types() -> str:
     List the vault's configured memory taxonomy: the valid `type` values for
     save_memory, and what each one is for.
     """
-    scope = _scope()
-    if scope is not None:
-        return _memory_refusal(scope)
+    view = _view()
+    if view is not None:
+        return _memory_refusal(view)
     types = sorted(_config.taxonomy.values(), key=lambda t: t.name)
     return "\n".join(f"{t.name}: {t.description}" for t in types)
 
@@ -935,9 +973,9 @@ def save_memory(
         dry_run: If True, write nothing (and don't touch the index) — return a
             preview instead.
     """
-    scope = _scope()
-    if scope is not None:
-        return _memory_refusal(scope)
+    view = _view()
+    if view is not None:
+        return _memory_refusal(view)
     if type not in _config.taxonomy:
         valid = ", ".join(sorted(_config.taxonomy))
         return f"Unknown memory type '{type}'. Valid types: {valid}."
@@ -1028,9 +1066,9 @@ def sync_memory() -> str:
     erudition.toml), else Claude Code's per-project memory folder for this
     vault. Refuses, changing nothing, if the vault's memory folder is missing.
     """
-    scope = _scope()
-    if scope is not None:
-        return _memory_refusal(scope)
+    view = _view()
+    if view is not None:
+        return _memory_refusal(view)
     _, message = _sync_memory_impl()
     return message
 

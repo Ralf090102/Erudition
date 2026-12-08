@@ -659,3 +659,30 @@ def test_without_a_vault_no_lock_from_cwd_is_trusted(env, capsys, monkeypatch):
 def test_a_nul_byte_transcript_fails_open(env, capsys):
     code, out, _ = _hook(capsys, "stop", stdin={"transcript_path": str(env["tmp"] / "a\x00b.jsonl")})
     assert code == 0
+
+
+def _head_files(remote) -> str:
+    return subprocess.run(["git", "--git-dir", str(remote), "log", "-1", "--name-only", "--format=%s", "main"],
+                          capture_output=True, text=True, check=True).stdout
+
+
+@pytest.mark.parametrize("rel", ["System/access.lock", "System/machines.toml"])
+def test_scoped_stop_never_commits_changed_access_files(env, synced, capsys, rel):
+    vault = env["vault"]
+    target = vault / rel
+    target.write_text(target.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
+    _write(vault / "01-Projects/Tuncarp/new.md", "x\n")
+    code, out, _ = _hook(capsys, "stop", "--scope", "tuncarp")
+    assert code == 0
+    assert json.loads(out)["systemMessage"] == (
+        "stop: access files changed outside the personal account; not committed"
+    )
+    assert _head_files(synced).startswith("init")
+
+
+def test_personal_stop_commits_a_changed_lock(env, synced, capsys):
+    lock = env["vault"] / "System/access.lock"
+    lock.write_text(lock.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
+    code, _, _ = _hook(capsys, "stop")
+    assert code == 0
+    assert "System/access.lock" in _head_files(synced)

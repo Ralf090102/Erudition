@@ -22,15 +22,16 @@ itself. This module is Erudition's equivalent, dispatched by
 Every session hook is a no-op under ERU_AUTOMATION=1 (the digest's own
 `claude -p` child); the PreToolUse guards stay on.
 
-With `--scope <name>` (or ERUDITION_SCOPE) a hook runs as that scope, from a
-work account's config folder: session-start injects a short brief about the
-repo's project instead of CURRENT.md, stop lints only the scope's notes and
-mirrors no memory, session-end digests the scope's own transcripts, the
-ticket gate is off. Status lines are fixed strings (SCOPE_STATUS); details
-go to stderr only.
+With `--scope <name>` (or the account named in the environment) a hook
+runs as that account, from its Claude config folder: session-start injects
+a short brief about the repo's project instead of CURRENT.md, stop lints
+only the notes it may write and mirrors no memory, session-end digests the
+account's own transcripts, the ticket gate is off. The account's table comes
+from the approved System/access.lock. Status lines are fixed strings
+(SCOPE_STATUS); details go to stderr only.
 
-The account decides first (access.current_account): in a scope's Claude config
-folder an unscoped hook, or one for another scope, does nothing, since
+The account decides first (access.current_account): in an account's Claude
+config folder an unscoped hook, or one for another account, does nothing, since
 Claude Code also runs a repo's project hooks (the vault's own, unscoped)
 in a work session opened in the vault.
 
@@ -449,6 +450,7 @@ SCOPE_STATUS = {
     "version": "Erudition {installed} differs from the pinned {pin}.",
     "host": "Unknown host {host} in the manifest.",
     "held": "Vault commit held: a Daily line needs fixing; open a personal session.",
+    "access": "stop: access files changed outside the personal account; not committed",
 }
 BRIEF_LIMIT = 1200
 _BRIEF_LOG_LINES = 5
@@ -467,8 +469,8 @@ def scope_skips_mirror(scope) -> bool:
 
 
 def _scope_from_argv(argv: list[str]) -> tuple[list[str], str | None]:
-    """argv without `--scope <name>`, and the scope: the flag, else
-    ERUDITION_SCOPE, else None (personal)."""
+    """argv without `--scope <name>`, and the account asked for: the flag,
+    else the environment's (scope.requested_account), else None (personal)."""
     rest, name = [], None
     i = 0
     while i < len(argv):
@@ -482,25 +484,29 @@ def _scope_from_argv(argv: list[str]) -> tuple[list[str], str | None]:
             continue
         rest.append(argv[i])
         i += 1
-    name = (name or os.environ.get("ERUDITION_SCOPE") or "").strip() or None
+    from erudition.scope import requested_account
+
+    name = (name or requested_account() or "").strip() or None
     return rest, name
 
 
 def _load_scope(name: str):
-    """(config, manifest, Scope) for a scoped hook. The vault comes from
-    ERUDITION_VAULT_PATH or the user config, never the project folder.
-    Raises ScopeError for a name the manifest doesn't declare."""
+    """(config, manifest, AccountView) for a hook run as account `name`. The
+    vault comes from ERUDITION_VAULT_PATH or the user config, never the
+    project folder; the account's table comes from the approved lock.
+    Raises ScopeError when the lock doesn't approve the account."""
+    from erudition import access
     from erudition.config import load_config
     from erudition.manifest import load_manifest
-    from erudition.scope import Scope, ScopeError
+    from erudition.scope import AccountView, ScopeError
 
     config = load_config()
+    lock = access.load_lock(config.vault_path)
+    if not isinstance(lock, access.AccessTable) or name not in lock.accounts:
+        problem = lock.kind if isinstance(lock, access.LockProblem) else "not in access.lock"
+        raise ScopeError(f"{access.NOT_APPROVED} ({name}: {problem})")
     manifest = load_manifest(config.vault_path, config.manifest_path)
-    spec = manifest.scopes.get(name)
-    if spec is None:
-        known = ", ".join(sorted(manifest.scopes)) or "(none declared)"
-        raise ScopeError(f"Unknown scope {name!r}. Known scopes: {known}")
-    return config, manifest, Scope(spec, config.vault_path)
+    return config, manifest, AccountView(name, lock, config.vault_path)
 
 
 def _scope_sync_status(warnings: list[str]) -> list[str]:
@@ -606,10 +612,15 @@ def _repo_of(manifest, cwd: str) -> tuple[str | None, Path | None]:
     return found[1], Path(found[0])
 
 
-def _index_project(scope, root: str, projects: list[str]) -> str | None:
-    """The scope's top-level project: the depth-1 project among its notes folders."""
+def _index_project(view, root: str, projects: list[str]) -> str | None:
+    """The account's top-level project: the depth-1 project among the
+    folders it may log to, its professional zones first."""
     prefix = root.strip("/") + "/"
-    for entry in scope.spec.notes:
+    professional = [z for z in view.table.zones.values() if z.kind == "professional"]
+    ordered = [e for z in professional for e in z.notes] + list(view.zone_notes("log"))
+    for entry in ordered:
+        if entry not in view.zone_notes("log"):
+            continue
         name = entry[len(prefix):] if entry.startswith(prefix) else ""
         if name and "/" not in name and name in projects:
             return name
@@ -626,7 +637,7 @@ def _project_note(vault: Path, scope, root: str, name: str):
     ]
     for rel in candidates:
         path = vault / rel
-        if scope.readable(rel) and path.is_file():
+        if scope.may(rel, "read") and path.is_file():
             text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
             return parse_note(rel, text, len(text.encode("utf-8")))
     return None
@@ -679,7 +690,8 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
     try:
         interface = _load_interface(config)
         if interface is not None:
-            message = stop_check(config.vault_path, interface, only=scope.spec.notes, state_name=f"lint-{scope.name}")
+            only = scope.zone_notes("write")
+            message = stop_check(config.vault_path, interface, only=only, state_name=f"lint-{scope.name}")
             if message:
                 messages.append(message)
     except Exception as exc:  # noqa: BLE001
@@ -700,11 +712,32 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
             if problems:
                 held = True
                 messages.append(scope_status("held"))
+        if not held and _access_files_changed(config):
+            held = True
+            messages.append(scope_status("access"))
         if not held:
             messages.extend(_scope_sync_status(sync_at_stop(config.vault_path)))
     if messages:
         payload["systemMessage"] = "\n".join(messages)
     return payload
+
+
+def _access_files_changed(config) -> bool:
+    """True when the manifest or the access lock has uncommitted changes, or
+    git can't tell: a non-personal Stop then leaves the tree for the
+    personal account to review instead of committing a forged access table."""
+    from erudition.access import LOCK_PATH
+    from erudition.git_utils import run_git
+
+    try:
+        result = run_git(config.vault_path, "status", "--porcelain", "--", config.manifest_path, LOCK_PATH)
+    except Exception as exc:  # noqa: BLE001
+        print(f"access file check failed: {exc}", file=sys.stderr)
+        return True
+    if result.returncode != 0:
+        print(f"access file check failed: {result.stderr}", file=sys.stderr)
+        return True
+    return bool(result.stdout.strip())
 
 
 def _scope_session_end(name: str, hook_input: dict) -> None:
