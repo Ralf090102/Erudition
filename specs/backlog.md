@@ -60,6 +60,7 @@ Idea: a bot that takes over choosing and dispatching work, and asks the user to 
 Raised by the 2026-12-08 scope leak (vault note `01-Projects/Erudition/Erudition.md`, Objectives): the MCP allow-list held, and personal content reached the work account through unscoped project hooks instead. Plan with `ticket` after the Eru v2.1 readout (2027-01-02), never during the freeze. The leak fix itself (0.6.5) is a bug fix and does not wait.
 
 - **First ticket: the scope applies on every code path,** not only the MCP tools: hooks, the Stop memory mirror, the session-start render, the working directory. One resolver derives the scope from the running account (`CLAUDE_CONFIG_DIR`) and reads its rules from `machines.toml`; a `--scope` flag can narrow it, never widen it.
+  - 0.6.5 shipped the resolver for hooks (`scope.account_of`, `scope.hook_scope`). Left for v6: the MCP server still takes its scope from `ERUDITION_SCOPE` alone, not the account; and a personal account run from a custom `CLAUDE_CONFIG_DIR` counts as foreign (its unscoped hooks skip, Stop won't mirror) until the manifest can declare a personal config folder.
 - **Finer grants:** separate read, write and log permissions per path, and deny rules that override allows.
 - **`erudition scope show --effective <account>`:** lists what an account can actually reach (notes, hooks, memory, skills), so a leak is visible before a session runs.
 - **Self-escalation:** a scoped account must not be able to widen its own scope (today `machines.toml` sits in the vault it can shell into).

@@ -153,6 +153,95 @@ def _is_project(note: Path) -> bool:
     return parse_frontmatter(text)[0].get("type") == "project"
 
 
+AccountKind = Literal["personal", "scope", "foreign"]
+
+
+class ScopeRefused(ScopeError):
+    """Raised when a hook must do nothing: it asks for personal mode, or for
+    another scope, from an account that isn't the personal one."""
+
+
+@dataclass(frozen=True)
+class Account:
+    """The Claude account a hook runs under. `scope` names the scope whose
+    config folder it is; "foreign" is a config folder that is neither the
+    personal one nor any scope's."""
+
+    kind: AccountKind
+    scope: str | None = None
+
+
+PERSONAL = Account("personal")
+
+
+def personal_config_dir() -> Path:
+    """Claude Code's default config folder, the personal account's."""
+    return Path.home() / ".claude"
+
+
+def same_folder(a: Path, b: Path) -> bool:
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return os.path.normcase(os.path.abspath(a.expanduser())) == os.path.normcase(os.path.abspath(b.expanduser()))
+
+
+def inside(child: Path, parent: Path) -> bool:
+    try:
+        return child.expanduser().resolve().is_relative_to(parent.expanduser().resolve())
+    except (OSError, ValueError):
+        return False
+
+
+def scope_config_dirs(manifest: Manifest, vault_path: Path) -> dict[str, Path]:
+    """Every scope's config folder on this host, by scope name."""
+    host = manifest.current_host()[1]
+    found: dict[str, Path] = {}
+    for name, spec in manifest.scopes.items():
+        folder = Scope(spec, vault_path).config_dir(host)
+        if folder is not None:
+            found[name] = folder
+    return found
+
+
+def env_config_dir() -> Path | None:
+    raw = (os.environ.get("CLAUDE_CONFIG_DIR") or "").strip()
+    return Path(raw).expanduser() if raw else None
+
+
+def account_of(manifest: Manifest | None, vault_path: Path, transcript_path: str | None = None) -> Account:
+    """The account this process runs under: the scope whose config folder
+    CLAUDE_CONFIG_DIR names or holds the session transcript; else "foreign"
+    when CLAUDE_CONFIG_DIR names a folder other than ~/.claude; else
+    personal. With no manifest (unreadable), any non-personal
+    CLAUDE_CONFIG_DIR is foreign."""
+    env_dir = env_config_dir()
+    transcript = Path(transcript_path) if transcript_path else None
+    if manifest is not None:
+        for name, folder in scope_config_dirs(manifest, vault_path).items():
+            if env_dir is not None and same_folder(env_dir, folder):
+                return Account("scope", name)
+            if transcript is not None and inside(transcript, folder):
+                return Account("scope", name)
+    if env_dir is not None and not same_folder(env_dir, personal_config_dir()):
+        return Account("foreign")
+    return PERSONAL
+
+
+def hook_scope(requested: str | None, account: Account) -> str | None:
+    """The scope a hook runs as (None: personal). A requested scope may
+    narrow the personal or a foreign account; a scope's account runs only
+    as itself. Raises ScopeRefused when the hook must do nothing."""
+    if account.kind == "scope":
+        if requested == account.scope:
+            return requested
+        asked = f"scope {requested!r}" if requested else "personal mode"
+        raise ScopeRefused(f"{asked} skipped: this Claude account belongs to scope {account.scope}")
+    if account.kind == "foreign" and not requested:
+        raise ScopeRefused("personal mode skipped: CLAUDE_CONFIG_DIR is not the personal Claude account")
+    return requested
+
+
 def resolve_scope(config: EruditionConfig, manifest: Manifest) -> Scope | None:
     """The active scope, or None in personal mode (ERUDITION_SCOPE unset or
     empty). An undeclared name raises ScopeError listing the known ones."""

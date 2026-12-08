@@ -431,3 +431,188 @@ def test_personal_backfill_still_runs_git(env, transcripts):
 def test_unknown_scope_digest_fails_cleanly(env, capsys):
     assert digest.run(["--backfill", "--scope", "nope"]) == 1
     assert "tuncarp" in capsys.readouterr().out
+
+
+# --- the running account decides the scope (0.6.5) ---------------------------
+#
+# Claude Code merges a repo's project hooks with the account's user hooks and
+# passes CLAUDE_CONFIG_DIR through to both (spiked 2026-12-08: a headless
+# session under a work config dir ran its own scoped hooks beside the
+# project's unscoped ones, CLAUDE_CONFIG_DIR verbatim, transcript_path under
+# <config_dir>/projects/). A work session opened in the vault therefore runs
+# the vault's unscoped hooks too.
+
+
+def _work_account(env, *, project_dir: bool = True) -> None:
+    env["config"].mkdir(exist_ok=True)
+    env["mp"].setenv("CLAUDE_CONFIG_DIR", str(env["config"]))
+    if project_dir:
+        env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
+
+
+def _work_transcript(env) -> Path:
+    return env["config"] / "projects" / "-vault" / "s1.jsonl"
+
+
+def _add_scope(env, name: str, config: Path) -> None:
+    manifest = env["vault"] / "System/machines.toml"
+    _write(env["vault"] / f"01-Projects/{name.title()}/{name.title()}.md", "---\ntype: project\nstatus: building\n---\n")
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8")
+        + f"\n[scopes.{name}]\nnotes = ['01-Projects/{name.title()}']\nconfig_dir = '{config.as_posix()}'\n",
+        encoding="utf-8",
+    )
+
+
+def test_unscoped_session_start_in_a_scoped_account_injects_nothing(env, capsys):
+    _work_account(env)
+    current = env["vault"] / "Memory/CURRENT.md"
+    before = current.stat().st_mtime_ns
+    code, out, err = _hook(capsys, "session-start", stdin={"cwd": str(env["vault"])})
+    assert code == 0 and json.loads(out) == {}
+    assert "tuncarp" in err
+    assert current.stat().st_mtime_ns == before
+
+
+def test_unscoped_stop_in_a_scoped_account_mirrors_nothing(env, capsys):
+    _work_account(env)
+    transcript = _work_transcript(env)
+    code, out, _ = _hook(capsys, "stop", stdin={"transcript_path": str(transcript), "cwd": str(env["vault"])})
+    assert code == 0 and json.loads(out) == {}
+    assert not (transcript.parent / "memory").exists()
+
+
+def test_a_transcript_under_a_scope_config_marks_the_account(env, capsys):
+    env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
+    transcript = _work_transcript(env)
+    _, out, _ = _hook(capsys, "stop", stdin={"transcript_path": str(transcript)})
+    assert json.loads(out) == {}
+    assert not (transcript.parent / "memory").exists()
+    _, out, _ = _hook(capsys, "session-start", stdin={"transcript_path": str(transcript)})
+    assert json.loads(out) == {}
+
+
+def test_a_tilde_config_dir_matches_the_expanded_env(env, capsys):
+    manifest = env["vault"] / "System/machines.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(f"config_dir = '{env['config'].as_posix()}'",
+                                                     "config_dir = '~/.claude-work/.claude'"),
+        encoding="utf-8",
+    )
+    folder = Path(os.environ["HOME"]) / ".claude-work" / ".claude"
+    folder.mkdir(parents=True)
+    env["mp"].setenv("CLAUDE_CONFIG_DIR", str(folder))
+    env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
+    _, out, err = _hook(capsys, "session-start", stdin={"cwd": str(env["vault"])})
+    assert json.loads(out) == {} and "tuncarp" in err
+
+
+def test_a_host_override_config_dir_marks_the_account(env, capsys):
+    other = env["tmp"] / "override-config"
+    other.mkdir()
+    manifest = env["vault"] / "System/machines.toml"
+    manifest.write_text(
+        manifest.read_text(encoding="utf-8").replace(
+            "[hosts.box]\n", f"[hosts.box]\nscope_config_dir = {{ tuncarp = '{other.as_posix()}' }}\n"),
+        encoding="utf-8",
+    )
+    env["mp"].setenv("CLAUDE_CONFIG_DIR", str(other))
+    env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
+    _, out, err = _hook(capsys, "session-start", stdin={"cwd": str(env["vault"])})
+    assert json.loads(out) == {} and "tuncarp" in err
+
+
+def test_the_scope_flag_matching_the_account_runs_scoped(env, capsys):
+    _work_account(env, project_dir=False)
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    assert _context(out).startswith("Scope tuncarp")
+
+
+def test_another_scope_flag_in_a_scoped_account_does_nothing(env, capsys):
+    _add_scope(env, "acme", env["tmp"] / "acme-config")
+    _work_account(env, project_dir=False)
+    for name in ("session-start", "stop", "session-end"):
+        code, out, err = _hook(capsys, name, "--scope", "acme", stdin={"cwd": str(env["repo"])})
+        assert code == 0 and json.loads(out) == {}, name
+        assert "tuncarp" in err
+
+
+def test_the_personal_account_may_narrow_to_a_scope(env, capsys):
+    env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    assert _context(out).startswith("Scope tuncarp")
+
+
+def test_an_unknown_config_dir_runs_no_unscoped_hook(env, capsys):
+    other = env["tmp"] / "client-config"
+    other.mkdir()
+    env["mp"].setenv("CLAUDE_CONFIG_DIR", str(other))
+    env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
+    transcript = other / "projects" / "-vault" / "s1.jsonl"
+    _, out, _ = _hook(capsys, "session-start", stdin={"cwd": str(env["vault"])})
+    assert json.loads(out) == {}
+    _, out, _ = _hook(capsys, "stop", stdin={"transcript_path": str(transcript)})
+    assert json.loads(out) == {}
+    assert not (transcript.parent / "memory").exists()
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    assert _context(out).startswith("Scope tuncarp")
+
+
+def test_an_unreadable_manifest_in_a_non_personal_account_fails_closed(env, capsys):
+    (env["vault"] / "System/machines.toml").write_text("not = [valid", encoding="utf-8")
+    _work_account(env)
+    _, out, _ = _hook(capsys, "session-start", stdin={"cwd": str(env["vault"])})
+    assert json.loads(out) == {}
+
+
+def test_the_explicit_personal_config_dir_is_personal(env, capsys):
+    personal = Path(os.environ["HOME"]) / ".claude"
+    env["mp"].setenv("CLAUDE_CONFIG_DIR", str(personal))
+    env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
+    transcript = personal / "projects" / "-vault" / "s1.jsonl"
+    _hook(capsys, "stop", stdin={"transcript_path": str(transcript)})
+    assert (transcript.parent / "memory" / "user_profile.md").is_file()
+
+
+def test_unscoped_ticket_gate_in_a_scoped_account_allows(env, capsys):
+    _write(env["repo"] / "specs/v1/plan.md", "---\nstatus: planning\n---\n")
+    edit = {"tool_name": "Edit", "tool_input": {"file_path": str(env["repo"] / "src/app.py")}}
+    _work_account(env, project_dir=False)
+    assert _hook(capsys, "ticket-gate", stdin=edit) == (0, "", "")
+
+
+def test_git_guard_runs_in_every_account(env, capsys):
+    _work_account(env)
+    push = {"tool_name": "Bash", "tool_input": {"command": "git push " + "--force origin main"}}
+    assert _hook(capsys, "git-guard", stdin=push)[0] == 2
+
+
+# --- Stop mirrors only into the personal config ------------------------------
+
+
+def test_stop_mirrors_into_the_personal_config(env, capsys):
+    env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
+    transcript = Path(os.environ["HOME"]) / ".claude" / "projects" / "-vault" / "s1.jsonl"
+    _hook(capsys, "stop", stdin={"transcript_path": str(transcript)})
+    assert (transcript.parent / "memory" / "user_profile.md").is_file()
+
+
+def test_stop_never_mirrors_into_a_scope_config_dir(env, capsys):
+    env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
+    target = env["config"] / "projects" / "-vault" / "memory"
+    env["mp"].setenv("ERUDITION_LOCAL_MEMORY_DIR", str(target))
+    _, _, err = _hook(capsys, "stop", stdin={})
+    assert not target.exists()
+    assert "refused" in err
+
+
+def test_mirror_guard_refuses_a_non_personal_config_dir(env, monkeypatch):
+    from erudition.config import load_config
+
+    other = env["tmp"] / "client-config"
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(other))
+    target = other / "projects" / "-vault" / "memory"
+    monkeypatch.setenv("ERUDITION_LOCAL_MEMORY_DIR", str(target))
+    ok, message = hooks._sync_vault_memory(load_config(), None)
+    assert not ok and "refused" in message
+    assert not target.exists()

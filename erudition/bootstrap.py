@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Callable
 
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, load_manifest
-from erudition.scope import Scope
+from erudition.scope import Scope, same_folder
 
 
 class Run:
@@ -96,8 +96,6 @@ def _read(path: Path) -> str | None:
         return path.read_text(encoding="utf-8")
     except OSError:
         return None
-
-
 
 
 def step_prerequisites(run: Run, manifest: Manifest) -> None:
@@ -562,8 +560,6 @@ def _toml_string(value: str) -> str:
     return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
 
 
-
-
 SCOPE_FRAGMENT = "settings.scope.json"
 SCOPE_HOOKS = (
     ("SessionStart", None, "session-start"),
@@ -594,7 +590,7 @@ def shell_scope(manifest: Manifest, home: Path, home_overridden: bool) -> str | 
     host = manifest.current_host()[1]
     for name, spec in manifest.scopes.items():
         folder = scope_config_dir(home, home_overridden, Scope(spec, Path(".")), host)
-        if folder is not None and _same_folder(folder, Path(current)):
+        if folder is not None and same_folder(folder, Path(current)):
             return name
     return None
 
@@ -604,13 +600,6 @@ def scope_refusal(name: str) -> str:
         f"Refused: this shell is scope '{name}'; run 'erudition bootstrap --scope {name}' "
         "or unset CLAUDE_CONFIG_DIR."
     )
-
-
-def _same_folder(a: Path, b: Path) -> bool:
-    try:
-        return os.path.samefile(a, b)
-    except OSError:
-        return os.path.normcase(os.path.abspath(a.expanduser())) == os.path.normcase(os.path.abspath(b.expanduser()))
 
 
 def scope_claude_md(vault: Path, scope: Scope, template: str, projects_root: str = "01-Projects") -> str:
