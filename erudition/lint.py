@@ -59,6 +59,7 @@ _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _OPEN_TASK_RE = re.compile(r"^\s*[-*+]\s+\[ \]")
 _SOURCE_RE = re.compile(r"\((?P<source>[^()]+)\)(?:\s+\^(?P<id>[A-Za-z0-9-]+))?\s*$")
 _PROVENANCE_RE = re.compile(r"\((?:stated|adopted)\s+\d{4}-\d{2}-\d{2}\)")
+_ACCOUNT_RE = re.compile(r"[a-z0-9-]+")
 _ABSOLUTE_RE = re.compile(r"^(?:[A-Za-z]:[\\/]|[\\/]|~)")
 
 
@@ -323,7 +324,7 @@ def lint_vault(vault: Path, interface: Interface, scan: VaultScan | None = None)
             findings += _sections(note, interface, effective)
         if effective == "daily" or interface.daily_date(rel) is not None:
             findings += _log_lines(note, interface)
-            findings += _pending_lines(note)
+            findings += _pending_lines(note, interface)
         findings += _links(note, scan.resolver)
         if effective == "resource" and not inbound.get(rel):
             findings.append(Finding("warn", rel, "L8", "no note links to this resource"))
@@ -454,20 +455,29 @@ def _log_lines(note: Note, interface: Interface) -> list[Finding]:
         match = _SOURCE_RE.search(raw)
         if not match or not interface.log.allows(match.group("source").strip()):
             out.append(Finding("warn", note.rel, "L5", f"Log line has no source tag: {short}"))
-        elif match.group("source").startswith("auto:") and not match.group("id"):
-            out.append(Finding("warn", note.rel, "L5", f"automated Log line has no ^id: {short}"))
-        if match:
-            account = split_source(match.group("source"))[1]
-            if account and _undeclared(interface, account):
-                out.append(Finding("error", note.rel, "L15",
-                                   f"Log tag names {account!r}, an account the manifest doesn't declare: {short}"))
+        else:
+            if match.group("source").startswith("auto:") and not match.group("id"):
+                out.append(Finding("warn", note.rel, "L5", f"automated Log line has no ^id: {short}"))
+            out += _tag_account(note, interface, match.group("source"), short)
     return out
 
 
-def _pending_lines(note: Note) -> list[Finding]:
+def _tag_account(note: Note, interface: Interface, tag: str, short: str) -> list[Finding]:
+    """L15 for a source tag the interface allows: its account, when it has
+    one in the account-ID shape, must be declared."""
+    account = split_source(tag)[1]
+    if not account or not _ACCOUNT_RE.fullmatch(account) or not _undeclared(interface, account):
+        return []
+    return [Finding("error", note.rel, "L15", f"Log tag names {account!r}, an account the manifest doesn't declare: {short}")]
+
+
+def _pending_lines(note: Note, interface: Interface) -> list[Finding]:
     out = []
     for index, _prose in note.section(pending.PENDING):
         raw = note.lines[index].strip()
+        match = _SOURCE_RE.search(raw)
+        if raw and match and interface.log.allows(match.group("source").strip()):
+            out += _tag_account(note, interface, match.group("source"), raw if len(raw) <= 60 else raw[:57] + "...")
         if not raw or pending.pending_id(raw):
             continue
         short = raw if len(raw) <= 60 else raw[:57] + "..."

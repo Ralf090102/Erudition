@@ -34,3 +34,9 @@ Per-line provenance in note bodies other than Log lines; git commit metadata; da
 - The interface TOML has no closed list of frontmatter keys, so `touched_by` needs no declaration. `Interface.accounts` (the manifest's non-personal account IDs, None when the manifest can't say) feeds the new lint rule L15: a `touched_by` entry or a Log tag's account that the manifest doesn't declare is an error.
 - `LogSpec.allows` matches the part before the comma.
 - The digest tags session drafts in a non-personal run. Git lines run only for the personal account and stay untagged.
+- From the PR #54 review:
+  - Every write carries over the note's recorded `touched_by`, a personal overwrite included. A non-personal account never sets names itself: names it writes into its own zone are dropped, and anywhere else only its own ID is added.
+  - Unindented block-list items are read and replaced.
+  - The zone is judged on both the written path and the resolved path, so a link into a shared note gets the stamp.
+  - A non-personal account's `resolve_pending` edit puts its own tag on the line.
+  - L15 runs only on allowed source tags whose account has the ID shape, and it checks pending lines too.

@@ -192,12 +192,13 @@ def load_interface(vault_path: Path, manifest: Manifest) -> Interface | None:
 
 
 def _accounts(manifest: Manifest) -> frozenset[str] | None:
+    from erudition.access import PERSONAL
+
     try:
         table = manifest.access
     except Exception:  # noqa: BLE001
         return None
-    return frozenset(name for name in table.accounts if name != "personal")
-
+    return frozenset(name for name in table.accounts if name != PERSONAL)
 
 
 def _parse(path: Path, data: dict[str, Any]) -> Interface:

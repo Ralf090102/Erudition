@@ -26,7 +26,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from erudition import access, dailynote, lint, logline, memory_sync, pending, refusals, search_index
+from erudition import access, dailynote, logline, memory_sync, pending, refusals, search_index
 from erudition.config import EruditionConfigError, load_config
 from erudition.git_utils import commit_write
 from erudition.interface import Interface, InterfaceError, load_interface
@@ -267,29 +267,71 @@ def _index_written(rel: str) -> str | None:
     return search_index.update_file(VAULT_PATH, rel, text, mtime)
 
 
-def _with_touched_by(text: str, account: str) -> str:
-    """`text` with `account` in its frontmatter's `touched_by` (a sorted set,
-    written inline); a note without frontmatter gets one holding only that
-    key. Unchanged when the account is already there."""
+def _touched_by(text: str) -> tuple[set[str], tuple[int, int] | None, int | None]:
+    """(names, (first, past-last) lines of the key, frontmatter end line) of
+    a note's `touched_by`: inline `[a, b]`, a scalar, or a block list whose
+    `- x` items may be indented or not. end is None without frontmatter."""
     lines = text.split("\n")
-    end = None
-    if lines and lines[0].strip() == "---":
-        end = next((i for i in range(1, len(lines)) if lines[i].strip() in ("---", "...")), None)
+    if not lines or lines[0].strip() != "---":
+        return set(), None, None
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() in ("---", "...")), None)
     if end is None:
-        return f"---\ntouched_by: [{account}]\n---\n" + text
-    value = lint.parse_frontmatter(text)[0].get("touched_by")
-    names = set(value if isinstance(value, list) else [value] if isinstance(value, str) and value else [])
-    names.add(account)
-    line = f"touched_by: [{', '.join(sorted(names))}]"
+        return set(), None, None
     for i in range(1, end):
-        if re.match(r"touched_by\s*:", lines[i]):
-            stop = i + 1
-            while stop < end and lines[stop][:1] in (" ", "\t"):
-                stop += 1
-            lines[i:stop] = [line]
-            return "\n".join(lines)
-    lines.insert(end, line)
+        key = re.match(r"touched_by\s*:(.*)$", lines[i])
+        if not key:
+            continue
+        value = key.group(1).strip()
+        stop = i + 1
+        items: list[str] = []
+        while stop < end and (lines[stop][:1] in (" ", "\t") or lines[stop].lstrip().startswith("-")):
+            item = lines[stop].strip()
+            if item.startswith("-"):
+                items.append(item[1:].strip())
+            stop += 1
+        if value.startswith("[") and value.endswith("]"):
+            items += value[1:-1].split(",")
+        elif value:
+            items.append(value)
+        names = {name.strip().strip("'\"") for name in items} - {""}
+        return names, (i, stop), end
+    return set(), None, end
+
+
+def _with_touched_by(text: str, names: set[str]) -> str:
+    """`text` with its `touched_by` set to `names` (sorted, inline), the key
+    dropped when `names` is empty. A note without frontmatter gets one
+    holding only that key. Unchanged when the key already holds `names`."""
+    have, span, end = _touched_by(text)
+    if have == names and (span is not None or not names):
+        return text
+    line = f"touched_by: [{', '.join(sorted(names))}]"
+    if end is None:
+        return f"---\n{line}\n---\n" + text if names else text
+    lines = text.split("\n")
+    if span is not None:
+        lines[span[0]:span[1]] = [line] if names else []
+    else:
+        lines.insert(end, line)
     return "\n".join(lines)
+
+
+def _provenance(old: str, new: str, view: AccountView | None, rel: str) -> str:
+    """`new` with the note's `touched_by` carried over from `old`: a
+    non-personal account outside its own professional zone (by the written
+    path or the one it resolves to) adds itself, and never sets names
+    itself; the personal account's own names are kept."""
+    recorded = _touched_by(old)[0]
+    if view is None:
+        return _with_touched_by(new, recorded | _touched_by(new)[0]) if recorded else new
+    own = f"professional/{view.account}"
+    zones = {access.zone_of(view.table, rel)}
+    try:
+        zones.add(access.zone_of(view.table, (VAULT_PATH / rel).resolve().relative_to(VAULT_PATH.resolve()).as_posix()))
+    except (OSError, RuntimeError, ValueError):
+        zones.add("unresolved")
+    stamped = recorded | {view.account} if zones != {own} else recorded
+    return _with_touched_by(new, stamped)
 
 
 def _write_vault_file(
@@ -319,7 +361,6 @@ def _write_vault_file(
     if not path.endswith(".md"):
         return "Error: path must end with .md"
     view = _view()
-    stamp = view is not None and access.zone_of(view.table, normalise(path) or path) != f"professional/{view.account}"
 
     try:
         with contextlib.nullcontext() if dry_run else logline.vault_lock(VAULT_PATH):
@@ -330,8 +371,7 @@ def _write_vault_file(
             except _Refused as refusal:
                 return str(refusal)
             new_content = _stamp_completed_tasks(old_content, new_content)
-            if stamp and view is not None:
-                new_content = _with_touched_by(new_content, view.account)
+            new_content = _provenance(old_content, new_content, view, normalise(path) or path)
 
             if existed and not overwrite:
                 return f"Note already exists: {path}. Pass overwrite=True to replace it."
@@ -848,7 +888,8 @@ def resolve_pending(
         if not (approve or discard or edits):
             return "\n".join(refused) or f"Nothing to resolve for account '{view.name}'."
     try:
-        report = pending.resolve_pending(VAULT_PATH, interface, approve, discard, edits)
+        report = pending.resolve_pending(VAULT_PATH, interface, approve, discard, edits,
+                                         account=view.account if view is not None else "")
     except TimeoutError as exc:
         return f"Nothing changed: {exc}. Try again."
     message = "\n".join(refused + [report.message()])

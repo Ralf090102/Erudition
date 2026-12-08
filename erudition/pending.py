@@ -215,7 +215,9 @@ def format_list(items: list[Pending], errors: list[str], limit: int = 50) -> str
     return "\n".join(out + errors)
 
 
-def _edited(original: str, edit: str) -> str | None:
+def _edited(original: str, edit: str, account: str = "") -> str | None:
+    """The pending line rewritten by `edit`. A non-personal `account`
+    editing it puts its own tag on the line."""
     m = _LINE_RE.match(original)
     if not m:
         return None
@@ -229,7 +231,10 @@ def _edited(original: str, edit: str) -> str | None:
     project = project.replace("[", "").replace("]", "").replace("|", "").strip()
     if not what or not project:
         return None
-    return logline.format_line(project, what, outcome, m.group("source"), m.group("id") or "")
+    source = m.group("source")
+    if account:
+        source = logline.split_source(source)[0]
+    return logline.format_line(project, what, outcome, source, m.group("id") or "", account)
 
 
 def resolve_pending(
@@ -240,10 +245,12 @@ def resolve_pending(
     edits: dict[str, str] | None = None,
     days: int = 60,
     today: dt.date | None = None,
+    account: str = "",
 ) -> ResolveReport:
     """Approve (move to `## Log`, edited text if given) or discard pending
     lines by id. `approve=["all"]` / `discard=["all"]` take every pending line.
-    An edit for an id implies approving it."""
+    An edit for an id implies approving it; a non-personal `account`'s edit
+    carries its tag."""
     edits = dict(edits or {})
     report = ResolveReport()
     items, _ = list_pending(vault, interface, days, today)
@@ -275,7 +282,7 @@ def resolve_pending(
                 line = lines[at].strip()
                 lines = _without(lines, _copies(lines, id))
                 if id in edits:
-                    line = _edited(line, edits[id]) or line
+                    line = _edited(line, edits[id], account) or line
                 lines = dailynote.insert_log_line("\n".join(lines), line).split("\n")
                 report.approved.append(id)
             for id in [i for i in want_discard if i in by_id and by_id[i].path == rel]:

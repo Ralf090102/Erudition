@@ -182,3 +182,56 @@ def test_logspec_matches_the_source_part_only():
     assert spec.allows("manual, tuncarp") and spec.allows("auto:session@win, tuncarp")
     assert not spec.allows("bogus, tuncarp")
     assert Interface(path=None).accounts is None  # type: ignore[arg-type]
+
+
+# --- PR #54 review ----------------------------------------------------------
+
+
+def test_an_overwrite_keeps_recorded_accounts_and_ignores_the_callers(tuncarp, personal_after, vault):
+    (vault / KIOKU).write_text("---\ntype: project\ntouched_by: [acme]\n---\nx\n", encoding="utf-8")
+    tuncarp.write_note(KIOKU, "---\ntitle: x\ntouched_by: [zeta]\n---\nbody\n", overwrite=True)
+    assert _touched(vault, KIOKU) == ["acme", "tuncarp"]
+    own = "01-Projects/Tuncarp/forged.md"
+    tuncarp.write_note(own, "---\ntouched_by: [zeta]\n---\nbody\n")
+    assert "touched_by" not in _text(vault, own)
+    personal_after().write_note(KIOKU, "---\ntitle: y\n---\nnew\n", overwrite=True)
+    assert _touched(vault, KIOKU) == ["acme", "tuncarp"]
+
+
+@pytest.fixture
+def personal_after(reload_server):
+    return lambda: reload_server()
+
+
+def test_an_unindented_block_list_is_merged_not_broken(tuncarp, vault):
+    (vault / KIOKU).write_text("---\ntitle: x\ntouched_by:\n- acme\n- zeta\n---\nbody\n", encoding="utf-8")
+    tuncarp.str_replace_in_note(KIOKU, "body", "text")
+    assert _text(vault, KIOKU) == "---\ntitle: x\ntouched_by: [acme, tuncarp, zeta]\n---\ntext\n"
+
+
+@pytest.mark.skipif(not hasattr(__import__("os"), "symlink"), reason="no symlinks")
+def test_a_write_through_a_link_into_a_shared_note_is_stamped(tuncarp, vault):
+    import os
+
+    link = vault / "01-Projects/Tuncarp/kioku-link.md"
+    try:
+        os.symlink(vault / KIOKU, link)
+    except OSError:
+        pytest.skip("symlinks not permitted")
+    result = tuncarp.str_replace_in_note("01-Projects/Tuncarp/kioku-link.md", "Japanese", "Kanji")
+    if result.startswith("Refused"):
+        return
+    assert _touched(vault, KIOKU) == ["tuncarp"]
+
+
+def test_a_tuncarp_edit_of_a_pending_line_carries_its_tag(tuncarp, vault):
+    tuncarp.resolve_pending(edits={"work1111": "rewritten brief"})
+    assert "- [[Tuncarp]] rewritten brief (auto:session, tuncarp) ^work1111" in _text(vault, f"Daily/{D0}.md")
+
+
+def test_lint_ignores_a_parenthetical_that_is_no_source_and_checks_pending_tags(vault):
+    daily = vault / f"Daily/{D0}.md"
+    daily.write_text("---\ntype: daily\n---\n\n## Log\n- [[Tuncarp]] compared tools (see A, B)\n\n"
+                     "## Log (pending)\n- [[Tuncarp]] x (auto:session@mac, nobody) ^s9999999\n", encoding="utf-8")
+    l15 = [f for f in _lint(vault) if f.rule == "L15"]
+    assert [("nobody" in f.message, f.path) for f in l15] == [(True, f"Daily/{D0}.md")]
