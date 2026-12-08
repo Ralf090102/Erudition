@@ -65,9 +65,10 @@ class Draft:
     source: str = "manual"
     id: str = ""
     date: str = ""
+    account: str = ""
 
     def line(self) -> str:
-        return format_line(self.project, self.what, self.outcome, self.source, self.id)
+        return format_line(self.project, self.what, self.outcome, self.source, self.id, self.account)
 
 
 @dataclass(frozen=True)
@@ -142,11 +143,21 @@ def neutralise(text: str) -> str:
     return re.sub(r"(^|\s)\^(?=\S)", lambda m: m.group(1), text)
 
 
-def format_line(project: str, what: str, outcome: str = "", source: str = "manual", id: str = "") -> str:
+def split_source(tag: str) -> tuple[str, str | None]:
+    """A Log line's `(source[, account])` tag as (source, account or None)."""
+    source, comma, account = tag.partition(",")
+    return source.strip(), (account.strip() or None) if comma else None
+
+
+def format_line(
+    project: str, what: str, outcome: str = "", source: str = "manual", id: str = "", account: str = "",
+) -> str:
+    """One Log line. A non-personal `account` goes after the source:
+    `(manual, tuncarp)`."""
     line = f"- [[{project}]] {what}"
     if outcome:
         line += f" → {outcome}"
-    line += f" ({source})"
+    line += f" ({source}, {account})" if account else f" ({source})"
     if id:
         line += f" ^{id}"
     return line
@@ -161,7 +172,11 @@ def append_log_line(
     source: str = "manual",
     id: str = "",
     date: str = "",
+    account: str = "",
 ) -> LogResult:
+    """Append one Log line to the date's Daily. `account` is the
+    non-personal account writing it, from the account resolver; the caller's
+    `source` may never name one."""
     project, what, outcome = _one_line(project), _one_line(what), _one_line(outcome)
     source, id = source.strip(), id.strip()
 
@@ -175,7 +190,7 @@ def append_log_line(
 
     rel = interface.daily_path(day)
     target = Path(vault) / rel
-    line = format_line(project, what, outcome, source, id)
+    line = format_line(project, what, outcome, source, id, account)
 
     with vault_lock(vault):
         existed = target.is_file()
@@ -215,7 +230,8 @@ def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogRes
         return LogResult("refused", f"Refused: date {draft.date!r} is not YYYY-MM-DD. Nothing written.")
     rel = interface.daily_path(day)
     target = Path(vault) / rel
-    line = format_line(_one_line(draft.project), _one_line(draft.what), _one_line(draft.outcome), draft.source, draft.id)
+    line = format_line(_one_line(draft.project), _one_line(draft.what), _one_line(draft.outcome), draft.source, draft.id,
+                       draft.account)
     pattern = re.compile(rf"^(\s*)- .*\^{re.escape(draft.id)}\s*$")
     with vault_lock(vault):
         if target.is_file():
@@ -230,7 +246,8 @@ def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogRes
                     dailynote.write_atomic(vault, target, updated.replace("\n", newline), newline="")
                     return LogResult("updated", f"Updated in {rel}: {line}", rel, updated)
         return append_log_line(
-            vault, interface, draft.project, draft.what, draft.outcome, draft.source, draft.id, draft.date
+            vault, interface, draft.project, draft.what, draft.outcome, draft.source, draft.id, draft.date,
+            draft.account,
         )
 
 
@@ -239,6 +256,8 @@ def _check(interface: Interface, project: str, what: str, source: str, id: str) 
         return "project is empty"
     if not what:
         return "what is empty"
+    if "," in source:
+        return f"source {source!r} may not name an account"
     if not interface.log.allows(source):
         allowed = ", ".join(interface.log.sources)
         return f"source {source!r} is not one of the vault's log sources ({allowed})"

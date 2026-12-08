@@ -16,6 +16,7 @@ a warning and carry on (fail open).
 
 from __future__ import annotations
 
+import dataclasses
 import fnmatch
 import re
 import tomllib
@@ -69,12 +70,15 @@ class Tier:
 
 @dataclass(frozen=True)
 class LogSpec:
-    """`sources` are fnmatch patterns, e.g. "manual", "auto:*"."""
+    """`sources` are fnmatch patterns, e.g. "manual", "auto:*". A tag may
+    add an account after a comma (`manual, tuncarp`); only the source part
+    is matched."""
 
     sources: tuple[str, ...] = ("manual",)
 
     def allows(self, source: str) -> bool:
-        return any(fnmatch.fnmatchcase(source, pattern) for pattern in self.sources)
+        part = source.partition(",")[0].strip()
+        return any(fnmatch.fnmatchcase(part, pattern) for pattern in self.sources)
 
 
 @dataclass(frozen=True)
@@ -102,6 +106,10 @@ class Interface:
     (`01-Projects/*/{folder}.md`), and `**` matches any number of folders.
     `exempt` is `[exempt] paths`: a trailing slash means "this folder and
     everything in it"; anything else is a glob as in `locations`.
+    `accounts` are the non-personal account IDs the manifest declares, which
+    a `touched_by` key or a Log tag may name; None means unknown (not
+    checked). The interface TOML holds no closed list of frontmatter keys,
+    so `touched_by` needs no declaration there.
     """
 
     path: Path
@@ -113,6 +121,7 @@ class Interface:
     log: LogSpec = field(default_factory=LogSpec)
     memory: MemorySpec = field(default_factory=MemorySpec)
     render: RenderSpec = field(default_factory=RenderSpec)
+    accounts: frozenset[str] | None = None
 
     def is_exempt(self, path: str | Path) -> bool:
         rel = _rel(path)
@@ -176,9 +185,20 @@ def load_interface(vault_path: Path, manifest: Manifest) -> Interface | None:
     except tomllib.TOMLDecodeError as exc:
         raise InterfaceError(f"Can't read the note interface {path}: {exc}") from exc
     try:
-        return _parse(path, data)
+        interface = _parse(path, data)
     except (TypeError, ValueError) as exc:
         raise InterfaceError(f"Note interface {path}: {exc}") from exc
+    return dataclasses.replace(interface, accounts=_accounts(manifest))
+
+
+def _accounts(manifest: Manifest) -> frozenset[str] | None:
+    from erudition.access import PERSONAL
+
+    try:
+        table = manifest.access
+    except Exception:  # noqa: BLE001
+        return None
+    return frozenset(name for name in table.accounts if name != PERSONAL)
 
 
 def _parse(path: Path, data: dict[str, Any]) -> Interface:

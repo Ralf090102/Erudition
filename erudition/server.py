@@ -267,6 +267,73 @@ def _index_written(rel: str) -> str | None:
     return search_index.update_file(VAULT_PATH, rel, text, mtime)
 
 
+def _touched_by(text: str) -> tuple[set[str], tuple[int, int] | None, int | None]:
+    """(names, (first, past-last) lines of the key, frontmatter end line) of
+    a note's `touched_by`: inline `[a, b]`, a scalar, or a block list whose
+    `- x` items may be indented or not. end is None without frontmatter."""
+    lines = text.split("\n")
+    if not lines or lines[0].strip() != "---":
+        return set(), None, None
+    end = next((i for i in range(1, len(lines)) if lines[i].strip() in ("---", "...")), None)
+    if end is None:
+        return set(), None, None
+    for i in range(1, end):
+        key = re.match(r"touched_by\s*:(.*)$", lines[i])
+        if not key:
+            continue
+        value = key.group(1).strip()
+        stop = i + 1
+        items: list[str] = []
+        while stop < end and (lines[stop][:1] in (" ", "\t") or lines[stop].lstrip().startswith("-")):
+            item = lines[stop].strip()
+            if item.startswith("-"):
+                items.append(item[1:].strip())
+            stop += 1
+        if value.startswith("[") and value.endswith("]"):
+            items += value[1:-1].split(",")
+        elif value:
+            items.append(value)
+        names = {name.strip().strip("'\"") for name in items} - {""}
+        return names, (i, stop), end
+    return set(), None, end
+
+
+def _with_touched_by(text: str, names: set[str]) -> str:
+    """`text` with its `touched_by` set to `names` (sorted, inline), the key
+    dropped when `names` is empty. A note without frontmatter gets one
+    holding only that key. Unchanged when the key already holds `names`."""
+    have, span, end = _touched_by(text)
+    if have == names and (span is not None or not names):
+        return text
+    line = f"touched_by: [{', '.join(sorted(names))}]"
+    if end is None:
+        return f"---\n{line}\n---\n" + text if names else text
+    lines = text.split("\n")
+    if span is not None:
+        lines[span[0]:span[1]] = [line] if names else []
+    else:
+        lines.insert(end, line)
+    return "\n".join(lines)
+
+
+def _provenance(old: str, new: str, view: AccountView | None, rel: str) -> str:
+    """`new` with the note's `touched_by` carried over from `old`: a
+    non-personal account outside its own professional zone (by the written
+    path or the one it resolves to) adds itself, and never sets names
+    itself; the personal account's own names are kept."""
+    recorded = _touched_by(old)[0]
+    if view is None:
+        return _with_touched_by(new, recorded | _touched_by(new)[0]) if recorded else new
+    own = f"professional/{view.account}"
+    zones = {access.zone_of(view.table, rel)}
+    try:
+        zones.add(access.zone_of(view.table, (VAULT_PATH / rel).resolve().relative_to(VAULT_PATH.resolve()).as_posix()))
+    except (OSError, RuntimeError, ValueError):
+        zones.add("unresolved")
+    stamped = recorded | {view.account} if zones != {own} else recorded
+    return _with_touched_by(new, stamped)
+
+
 def _write_vault_file(
     path: str,
     content: str | Callable[[str | None], str],
@@ -286,10 +353,14 @@ def _write_vault_file(
     so no other Erudition writer's update lands in between; the search-index
     update and the git commit run after the lock is released. A dry run takes
     no lock.
+
+    A non-personal account writing outside its own professional zone adds
+    itself to the note's `touched_by` frontmatter in the same write.
     """
     target = _resolve(path)
     if not path.endswith(".md"):
         return "Error: path must end with .md"
+    view = _view()
 
     try:
         with contextlib.nullcontext() if dry_run else logline.vault_lock(VAULT_PATH):
@@ -300,6 +371,7 @@ def _write_vault_file(
             except _Refused as refusal:
                 return str(refusal)
             new_content = _stamp_completed_tasks(old_content, new_content)
+            new_content = _provenance(old_content, new_content, view, normalise(path) or path)
 
             if existed and not overwrite:
                 return f"Note already exists: {path}. Pass overwrite=True to replace it."
@@ -747,7 +819,8 @@ def append_log_line(
         project = view.project_named(project, _projects_root(interface)) or project
 
     try:
-        result = logline.append_log_line(VAULT_PATH, interface, project, what, outcome, source, id, date)
+        result = logline.append_log_line(VAULT_PATH, interface, project, what, outcome, source, id, date,
+                                         account=view.account if view is not None else "")
     except TimeoutError as exc:
         return f"Not logged: {exc}. Try again."
     if result.status != "written":
@@ -815,7 +888,8 @@ def resolve_pending(
         if not (approve or discard or edits):
             return "\n".join(refused) or f"Nothing to resolve for account '{view.name}'."
     try:
-        report = pending.resolve_pending(VAULT_PATH, interface, approve, discard, edits)
+        report = pending.resolve_pending(VAULT_PATH, interface, approve, discard, edits,
+                                         account=view.account if view is not None else "")
     except TimeoutError as exc:
         return f"Nothing changed: {exc}. Try again."
     message = "\n".join(refused + [report.message()])

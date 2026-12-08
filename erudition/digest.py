@@ -176,7 +176,8 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None
         report.fallback[summary.reason] = report.fallback.get(summary.reason, 0) + 1
 
     day = entry.get("date") or (session.ended or ctx.now).astimezone().date().isoformat()
-    draft = Draft(project, summary.what, summary.outcome, f"auto:session@{os_tag()}", key, day)
+    draft = Draft(project, summary.what, summary.outcome, f"auto:session@{os_tag()}", key, day,
+                  account=ctx.scope.account if ctx.scope is not None else "")
     if ctx.dry_run:
         report.would_write.append(f"{day} pending: {draft.line()}")
         return
