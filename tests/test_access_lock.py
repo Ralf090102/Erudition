@@ -117,3 +117,61 @@ def test_cache_reloads_on_change_and_sees_a_deleted_lock(world):
     assert second.accounts["tuncarp"].allows("shared/reference", "write")
     lock_path(world).unlink()
     assert cache.get() == LockProblem("missing")
+
+
+# --- review fixes (PR #52) -------------------------------------------------------
+
+
+def test_a_transient_read_failure_is_retried_not_cached(world, monkeypatch):
+    real = access.load_lock
+    calls = {"n": 0}
+
+    def flaky(vault):
+        calls["n"] += 1
+        if calls["n"] == 1:
+            return LockProblem("unreadable", "sharing violation", transient=True)
+        return real(vault)
+
+    monkeypatch.setattr(access, "load_lock", flaky)
+    cache = LockCache(world["vault"])
+    assert isinstance(cache.get(), LockProblem)
+    assert isinstance(cache.get(), AccessTable)
+
+
+def test_a_same_size_same_mtime_replacement_is_seen(world):
+    vault = world["vault"]
+    edit(vault, '[zones."shared/reference"]\n', '[zones."shared/reference"]\nlabel = "abc"\n')
+    write_lock(vault, load_manifest(vault).access)
+    cache = LockCache(vault)
+    first = cache.get()
+    before = lock_path(world).stat()
+    edit(vault, 'label = "abc"', 'label = "abd"')
+    write_lock(vault, load_manifest(vault).access)
+    assert lock_path(world).stat().st_size == before.st_size
+    os.utime(lock_path(world), ns=(before.st_atime_ns, before.st_mtime_ns))
+    second = cache.get()
+    assert isinstance(second, AccessTable) and second is not first
+    assert second.zones["shared/reference"].label == "abd"
+
+
+def test_a_table_the_lock_reader_would_reject_is_not_approved(tmp_path, monkeypatch):
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    (tmp_path / "System").mkdir()
+    (tmp_path / "System/machines.toml").write_text('[scopes.work]\nnotes = ["System"]\n', encoding="utf-8")
+    with pytest.raises(access.ManifestError, match="can't be approved"):
+        write_lock(tmp_path, load_manifest(tmp_path).access)
+    assert not (tmp_path / access.LOCK_PATH).exists()
+
+
+def test_approved_at_is_utc(world):
+    plus8 = dt.timezone(dt.timedelta(hours=8))
+    write_lock(world["vault"], load_manifest(world["vault"]).access, now=dt.datetime(2026, 12, 8, 13, 0, tzinfo=plus8))
+    data = tomllib.loads(lock_path(world).read_text(encoding="utf-8"))
+    assert data["approved_at"] == "2026-12-08T05:00:00Z"
+
+
+def test_a_nul_byte_path_is_never_inside_and_never_crashes(world):
+    assert not access.inside(world["tmp"] / "a\x00b" / "s.jsonl", world["tmp"])
+    assert not access.same_folder(world["tmp"] / "a\x00b", world["tmp"])
+    world["mp"].setenv("CLAUDE_CONFIG_DIR", str(world["work"]))
+    assert current_account(world["vault"], str(world["tmp"] / "a\x00b/s.jsonl")) == TUNCARP

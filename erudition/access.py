@@ -863,8 +863,13 @@ class AccessRefused(RuntimeError):
 
 @dataclass(frozen=True)
 class LockProblem:
+    """Why there is no approved table. `transient` marks a read the OS
+    refused (a sharing violation while another process holds the file),
+    which the next call should retry."""
+
     kind: LockProblemKind
     detail: str = ""
+    transient: bool = False
 
 
 @dataclass(frozen=True)
@@ -896,15 +901,18 @@ def same_folder(a: Path, b: Path) -> bool:
     where the filesystem ignores it, or a link to it."""
     try:
         return os.path.samefile(a, b)
-    except OSError:
-        return _folder_key(str(a)) == _folder_key(str(b))
+    except (OSError, ValueError):
+        try:
+            return _folder_key(str(a)) == _folder_key(str(b))
+        except ValueError:
+            return False
 
 
 def inside(child: Path, parent: Path) -> bool:
     try:
         have = child.expanduser().resolve().parts
         want = parent.expanduser().resolve().parts
-    except (OSError, RuntimeError):
+    except (OSError, RuntimeError, ValueError):
         return False
     return len(have) >= len(want) and [same_path_key(p) for p in have[: len(want)]] == [
         same_path_key(p) for p in want
@@ -972,8 +980,12 @@ def write_lock(vault: Path, table: AccessTable, host: str | None = None, now: dt
     account = current_account(vault)
     if account.kind != "personal":
         raise AccessRefused("only the personal account can approve access", f"current account: {account.id}")
-    stamp = (now or dt.datetime.now(dt.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    stamp = (now or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     text = lock_text(table, host or host_key(), stamp)
+    check = parse_lock(text)
+    if isinstance(check, LockProblem) or canonical(check) != canonical(table):
+        detail = check.detail if isinstance(check, LockProblem) else "it reads back as another table"
+        raise ManifestError(f"this access table can't be approved: {detail}")
     target = Path(vault) / LOCK_PATH
     with vault_lock(Path(vault)):
         write_atomic(Path(vault), target, text, newline="\n")
@@ -989,8 +1001,15 @@ def load_lock(vault: Path) -> AccessTable | LockProblem:
         return LockProblem("missing")
     try:
         text = path.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError) as exc:
+    except OSError as exc:
+        return LockProblem("unreadable", str(exc), transient=True)
+    except UnicodeDecodeError as exc:
         return LockProblem("unreadable", str(exc))
+    return parse_lock(text)
+
+
+def parse_lock(text: str) -> AccessTable | LockProblem:
+    """The approved table in a lock file's text, or why it isn't one."""
     if _CONFLICT_MARKER.search(text):
         return LockProblem("unreadable", "git conflict markers")
     try:
@@ -1019,19 +1038,27 @@ class LockCache:
 
     def __init__(self, vault: Path) -> None:
         self.vault = Path(vault)
-        self._stamp: tuple[int, int] | None = None
+        self._stamp: tuple[int, int, int, int] | None = None
         self._value: AccessTable | LockProblem = LockProblem("missing")
         self._loaded = False
 
     def get(self) -> AccessTable | LockProblem:
+        stamp = self._stat()
+        if self._loaded and stamp == self._stamp:
+            return self._value
+        value = load_lock(self.vault)
+        settled = not (isinstance(value, LockProblem) and value.transient) and self._stat() == stamp
+        self._value, self._stamp, self._loaded = value, stamp, settled
+        return value
+
+    def _stat(self) -> tuple[int, int, int, int] | None:
+        """The lock's identity: a rename gives a new inode and ctime even
+        where mtime is too coarse to change."""
         try:
             st = (self.vault / LOCK_PATH).stat()
-            stamp: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
         except OSError:
-            stamp = None
-        if not self._loaded or stamp != self._stamp:
-            self._value, self._stamp, self._loaded = load_lock(self.vault), stamp, True
-        return self._value
+            return None
+        return (st.st_ino, st.st_mtime_ns, st.st_ctime_ns, st.st_size)
 
 
 def current_account(

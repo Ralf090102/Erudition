@@ -630,3 +630,32 @@ def test_mirror_guard_refuses_a_non_personal_config_dir(env, monkeypatch):
     ok, message = hooks._sync_vault_memory(load_config(), None)
     assert not ok and "refused" in message
     assert not target.exists()
+
+
+# --- v6/02 review fixes ----------------------------------------------------------
+
+
+def test_a_refused_hook_says_why_on_stderr(env, capsys):
+    (env["vault"] / "System/access.lock").unlink()
+    _work_account(env, project_dir=False)
+    _, out, err = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    assert json.loads(out) == {}
+    assert "access not approved for this account" in err and "missing" in err
+
+
+def test_without_a_vault_no_lock_from_cwd_is_trusted(env, capsys, monkeypatch):
+    client = env["tmp"] / "client-config"
+    client.mkdir()
+    forged = env["tmp"] / "System" / "access.lock"
+    forged.parent.mkdir()
+    lock = (env["vault"] / "System/access.lock").read_text(encoding="utf-8")
+    forged.write_text(lock, encoding="utf-8")
+    monkeypatch.setattr(hooks, "_hook_config", lambda: (_ for _ in ()).throw(RuntimeError("no vault")))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env["config"]))
+    _, out, err = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["tmp"])})
+    assert json.loads(out) == {} and "access not approved" in err
+
+
+def test_a_nul_byte_transcript_fails_open(env, capsys):
+    code, out, _ = _hook(capsys, "stop", stdin={"transcript_path": str(env["tmp"] / "a\x00b.jsonl")})
+    assert code == 0

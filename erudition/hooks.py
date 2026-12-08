@@ -808,12 +808,14 @@ def _active_scope(requested: str | None, hook_input: dict) -> str | None:
     from erudition import access
 
     vault = Path(".")
+    lock: access.AccessTable | access.LockProblem
     try:
         vault = _hook_config().vault_path
+        lock = access.load_lock(vault)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
         print(f"account check without a vault: {exc}", file=sys.stderr)
+        lock = access.LockProblem("unreadable", f"no vault: {exc}")
     transcript = hook_input.get("transcript_path")
-    lock = access.load_lock(vault)
     account = access.current_account(vault, transcript if isinstance(transcript, str) else None, lock=lock)
     return access.run_as(account, requested, lock, hook=True)
 
@@ -857,7 +859,8 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     except ScopeRefused as exc:
         if subcommand in _PRE_TOOL_USE_HOOKS:
             return 0
-        print(f"erudition hook {subcommand}: {exc}", file=sys.stderr)
+        why = f" ({exc.detail})" if exc.detail != str(exc) else ""
+        print(f"erudition hook {subcommand}: {exc}{why}", file=sys.stderr)
         print(json.dumps({}))
         return 0
     if scope_name:
