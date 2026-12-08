@@ -585,3 +585,104 @@ def test_valid_edge_cases_load(tmp_path):
     table = load_manifest(tmp_path).access
     assert table.accounts["acme"].grants == ()
     assert not decide(table, "acme", "Not/Yet/There/x.md", "read", tmp_path).allowed
+
+
+# --- review fixes (PR #51) -----------------------------------------------------
+
+
+def test_a_v5_scope_named_personal_is_rejected(tmp_path):
+    write_manifest(tmp_path, '[scopes.personal]\nnotes = ["01-Projects/Work"]\nconfig_dir = "~/.claude-work"\n')
+    with pytest.raises(ManifestError, match="personal"):
+        _ = load_manifest(tmp_path).access
+
+
+def test_a_symlink_loop_is_refused_not_raised(table, tmp_path):
+    folder = tmp_path / "01-Projects" / "Tuncarp"
+    folder.mkdir(parents=True)
+    try:
+        os.symlink(folder / "loop", folder / "loop")
+    except OSError as exc:
+        pytest.skip(f"can't create a symlink here: {exc}")
+    assert not decide(table, "tuncarp", "01-Projects/Tuncarp/loop", "read", tmp_path).allowed
+
+
+def test_repo_under_a_symlinked_projects_root_is_judged(table, tmp_path):
+    physical = tmp_path / "Data" / "GitHub"
+    (physical / "Kioku").mkdir(parents=True)
+    linked = tmp_path / "GitHub"
+    try:
+        os.symlink(physical, linked, target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"can't create a symlink here: {exc}")
+    assert repo_zone(table, physical / "Kioku", None, linked) == "shared/kioku"
+    assert repo_zone(table, linked / "Kioku", None, physical) == "shared/kioku"
+
+
+@pytest.mark.skipif(sys.platform.startswith("linux"), reason="case-sensitive filesystem")
+def test_config_folder_case_variants_collide_off_linux(tmp_path):
+    write_manifest(tmp_path, _manifest('[accounts.acme]\nconfig_dir = "~/.Claude"\n'))
+    with pytest.raises(ManifestError, match="acme"):
+        load_manifest(tmp_path)
+
+
+def test_same_name_notes_inside_one_zone_still_log(table, tmp_path):
+    project_note(tmp_path, "01-Projects/Tuncarp/Kioku2/Kioku2.md")
+    project_note(tmp_path, "01-Projects/Tuncarp/Archive/Kioku2.md", note_type="resource")
+    assert decide_log(table, "tuncarp", "Kioku2", tmp_path).allowed
+    project_note(tmp_path, "02-Areas/Kioku2.md", note_type="area")
+    assert not decide_log(table, "tuncarp", "Kioku2", tmp_path).allowed
+
+
+def test_a_symlinked_project_folder_is_found_like_v5(table, tmp_path):
+    real = tmp_path / "01-Projects" / "Tuncarp" / "Real"
+    project_note(tmp_path, "01-Projects/Tuncarp/Real/Linked.md")
+    try:
+        os.symlink(real, tmp_path / "01-Projects" / "Tuncarp" / "Linked", target_is_directory=True)
+    except OSError as exc:
+        pytest.skip(f"can't create a symlink here: {exc}")
+    assert decide_log(table, "tuncarp", "Linked", tmp_path).allowed
+
+
+def test_a_remote_host_starting_with_dash_is_never_passed_to_ssh(table, monkeypatch):
+    calls: list[str] = []
+    monkeypatch.setattr(access, "_ssh_config", lambda alias: calls.append(alias))
+    assert normalise_remote("-Fcfg:tuncarp/x") is None
+    assert repo_zone(table, PROJECTS / "X", "-Fcfg:tuncarp/x", PROJECTS) is None
+    assert calls == []
+
+
+def test_ssh_g_gets_the_alias_after_double_dash(monkeypatch):
+    seen: list[list[str]] = []
+
+    def fake_run(argv, **kwargs):
+        seen.append(argv)
+        raise FileNotFoundError("ssh")
+
+    monkeypatch.setattr(access.subprocess, "run", fake_run)
+    assert access._ssh_config_uncached("github-work") is None
+    assert seen == [["ssh", "-G", "--", "github-work"]]
+
+
+def test_two_zones_matching_one_remote_through_an_alias_leave_it_unjudged(tmp_path, monkeypatch):
+    write_manifest(tmp_path, PLAN_EXAMPLE.replace(
+        '[zones."shared/kioku"]\nnotes = ["01-Projects/Kioku"]\n',
+        '[zones."shared/kioku"]\nnotes = ["01-Projects/Kioku"]\nremotes = ["github-work/tuncarp/"]\n',
+    ))
+    table = load_manifest(tmp_path).access
+    monkeypatch.setattr(access, "_ssh_config", lambda alias: "hostname github.com\n")
+    assert repo_zone(table, PROJECTS / "X", "git@github-work:Tuncarp/x.git", PROJECTS) is None
+
+
+def test_a_host_override_for_an_unknown_account_is_rejected(tmp_path):
+    write_manifest(tmp_path, PLAN_EXAMPLE.replace("account_config_dir.tuncarp", "account_config_dir.tuncrap"))
+    with pytest.raises(ManifestError, match="tuncrap"):
+        load_manifest(tmp_path)
+
+
+def test_canonical_dedupes_lists(tmp_path):
+    a, b = tmp_path / "a", tmp_path / "b"
+    write_manifest(a, PLAN_EXAMPLE)
+    write_manifest(b, PLAN_EXAMPLE.replace(
+        'deny = ["01-Projects/Tuncarp/Secret"]', 'deny = ["01-Projects/Tuncarp/Secret", "01-Projects/Tuncarp/Secret/"]'
+    ))
+    assert canonical(load_manifest(a).access) == canonical(load_manifest(b).access)

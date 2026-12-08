@@ -196,7 +196,7 @@ def _resolved(vault: Path, clean: str) -> str | None:
     root = Path(vault).resolve()
     try:
         return normalise((root / clean).resolve().relative_to(root).as_posix())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RuntimeError):
         return None
 
 
@@ -206,18 +206,15 @@ def decide_log(
 ) -> Decision:
     """May `account_id` append a Log line about `project`?
 
-    The name must resolve to exactly one note in the whole vault, and that
-    note must be a project note (`<dir>/<dir>.md`, `type: project`, one or
-    two folders below `projects_notes`): a Log line names its project by
-    `[[name]]` only, so a name shared with any other note would let the
-    account see and resolve that note's lines. Then `log` on the note's
-    zone decides. A missing, ambiguous or ungranted name all give the same
-    message, so a refusal never tells which names exist.
+    The name must resolve to exactly one project note (`project_note`), and
+    then `log` on that note's zone decides. A missing, ambiguous or
+    ungranted name all give the same message, so a refusal never tells
+    which names exist.
     """
     if account_id == PERSONAL:
         return Decision(True, None, "personal account")
     refusal = log_refusal(account_id)
-    note = project_note(vault, project, projects_notes)
+    note = project_note(table, vault, project, projects_notes)
     if note is None:
         return Decision(False, None, f"no single project note named {project!r}", refusal)
     decision = decide(table, account_id, note, "log", vault)
@@ -226,36 +223,63 @@ def decide_log(
     return Decision(False, None, f"{decision.rule} ({note})", refusal)
 
 
-def project_note(vault: Path, name: str, projects_notes: str = DEFAULT_PROJECTS_NOTES) -> str | None:
-    """The vault-relative path of the one project note named `name`, or None
-    when the name is missing, shared by another note, or not a project."""
-    wanted = name.strip()
+def project_note(
+    table: AccessTable, vault: Path, name: str, projects_notes: str = DEFAULT_PROJECTS_NOTES,
+) -> str | None:
+    """The vault-relative path of the one project note named `name`, or None.
+
+    A project note is `<dir>/<dir>.md` with `type: project`, one or two
+    folders below `projects_notes`. The name must match exactly one, and no
+    `.md` outside that note's zone may share it: a Log line names its
+    project by `[[name]]` only, so a name shared across zones would let an
+    account see and resolve the other note's lines (v5's collision rule).
+    """
+    wanted = name.strip().casefold()
     if not wanted or "/" in wanted or "\\" in wanted:
         return None
     vault = Path(vault)
-    matches: list[str] = []
+    candidates = [rel for rel in _project_notes(vault, projects_notes) if Path(rel).stem.casefold() == wanted]
+    if len(candidates) != 1:
+        return None
+    note = candidates[0]
+    zone = zone_of(table, note)
+    for rel in _notes_named(vault, wanted):
+        if zone_of(table, rel) != zone:
+            return None
+    return note
+
+
+def _project_notes(vault: Path, projects_notes: str) -> list[str]:
+    root = vault / projects_notes.strip("/")
+    if not root.is_dir():
+        return []
+    found: list[str] = []
+    for first in sorted(p for p in root.iterdir() if p.is_dir()):
+        for folder in [first, *sorted(p for p in first.iterdir() if p.is_dir())]:
+            note = folder / f"{folder.name}.md"
+            if note.is_file() and _is_project(note):
+                found.append(note.relative_to(vault).as_posix())
+    return found
+
+
+def _notes_named(vault: Path, casefolded_stem: str) -> list[str]:
+    """Every `.md` in the vault (dot folders skipped) with that stem."""
+    names: list[str] = []
     for dirpath, dirnames, filenames in os.walk(vault):
         dirnames[:] = [d for d in dirnames if not d.startswith(".")]
         rel_dir = Path(dirpath).relative_to(vault).as_posix()
         for filename in filenames:
-            if filename.endswith(".md") and filename[:-3].casefold() == wanted.casefold():
-                matches.append(filename if rel_dir == "." else f"{rel_dir}/{filename}")
-    if len(matches) != 1:
-        return None
-    rel = matches[0]
-    parts = rel.split("/")
-    root = projects_notes.strip("/").split("/")
-    below = parts[len(root):]
-    if [same_path_key(p) for p in parts[: len(root)]] != [same_path_key(p) for p in root]:
-        return None
-    if len(below) not in (2, 3) or below[-1][:-3] != below[-2]:
-        return None
-    try:
-        text = (vault / rel).read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return None
-    return rel if parse_frontmatter(text)[0].get("type") == "project" else None
+            if filename.endswith(".md") and filename[:-3].casefold() == casefolded_stem:
+                names.append(filename if rel_dir == "." else f"{rel_dir}/{filename}")
+    return names
 
+
+def _is_project(note: Path) -> bool:
+    try:
+        text = note.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return False
+    return parse_frontmatter(text)[0].get("type") == "project"
 
 
 def account_config_dir(table: AccessTable, account_id: str, host: str | None) -> Path | None:
@@ -308,14 +332,14 @@ def normalise_remote(url: str | None) -> Remote | None:
     if path.endswith(".git"):
         path = path[:-4]
     owner, _, repo = path.partition("/")
-    if not host or not owner or not repo:
+    if not host or host.startswith("-") or not owner or not repo:
         return None
     return Remote(host.lower(), owner.lower(), repo, via_ssh)
 
 
 def _run_ssh_g(alias: str) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
-        ["ssh", "-G", alias], capture_output=True, text=True, encoding="utf-8",
+        ["ssh", "-G", "--", alias], capture_output=True, text=True, encoding="utf-8",
         timeout=_SSH_TIMEOUT_SECONDS, check=False,
     )
 
@@ -360,13 +384,25 @@ def _prefix_matches(prefix: str, remote: Remote) -> bool:
 def _top_folder(repo_dir: Path, projects_root: Path) -> str | None:
     """The first folder under `projects_root` that holds `repo_dir`, or None
     when `repo_dir` is not strictly inside it."""
-    repo = Path(os.path.abspath(Path(repo_dir).expanduser())).parts
-    root = Path(os.path.abspath(Path(projects_root).expanduser())).parts
-    if len(repo) <= len(root):
-        return None
-    if [same_path_key(p) for p in repo[: len(root)]] != [same_path_key(p) for p in root]:
-        return None
-    return repo[len(root)]
+    for spell in (_absolute, _physical):
+        repo, root = spell(repo_dir).parts, spell(projects_root).parts
+        if len(repo) > len(root) and [same_path_key(p) for p in repo[: len(root)]] == [
+            same_path_key(p) for p in root
+        ]:
+            return repo[len(root)]
+    return None
+
+
+def _absolute(path: Path) -> Path:
+    return Path(os.path.abspath(Path(path).expanduser()))
+
+
+def _physical(path: Path) -> Path:
+    """The path with symlinks followed, as `os.getcwd()` reports a hook's cwd."""
+    try:
+        return Path(path).expanduser().resolve()
+    except (OSError, RuntimeError):
+        return _absolute(path)
 
 
 def _lookup_folder(mapping: Mapping[str, str], folder: str) -> str | None:
@@ -396,16 +432,18 @@ def repo_zone(
             return zone.id
     remote = normalise_remote(remote_url)
     if remote is not None:
-        for zone in table.zones.values():
-            if any(_prefix_matches(prefix, remote) for prefix in zone.remotes):
-                return zone.id
+        claims = [z.id for z in table.zones.values() if any(_prefix_matches(p, remote) for p in z.remotes)]
+        if len(claims) > 1:
+            return None
+        if claims:
+            return claims[0]
         if remote.owner in table.accounts.get(PERSONAL, PERSONAL_ACCOUNT).github:
             return PERSONAL
     elif not (remote_url or "").strip():
         return PERSONAL
     note_name = _lookup_folder(automation_projects or {}, folder)
     if note_name and vault is not None:
-        note = project_note(vault, note_name, projects_notes)
+        note = project_note(table, vault, note_name, projects_notes)
         if note is not None and zone_of(table, note) == PERSONAL:
             return PERSONAL
     return None
@@ -555,6 +593,8 @@ def _v5_table(raw: object) -> AccessTable:
                 f"move it into its own shared zone by hand"
             )
         _check_account_id(name)
+        if name == PERSONAL:
+            raise ManifestError("scopes.personal: `personal` is the personal account's ID; rename the scope")
         zone_id = f"professional/{name}"
         zones[zone_id] = ZoneSpec(zone_id, "professional", name, name, spec.notes)
         grants = [Grant(zone_id, ACTIONS)]
@@ -579,6 +619,10 @@ def _with_host_dirs(table: AccessTable, hosts: Mapping[str, Mapping[str, object]
                 continue
             for account_id, raw in overrides.items():
                 per_account.setdefault(str(account_id), {})[host] = _text(raw, f"hosts.{host}.{key}.{account_id}")
+    for account_id, by_host in per_account.items():
+        if account_id not in table.accounts:
+            host = sorted(by_host)[0]
+            raise ManifestError(f"hosts.{host}: config folder for unknown account {account_id!r}")
     accounts = {
         account_id: replace(spec, host_config_dirs=per_account.get(account_id, {}))
         for account_id, spec in table.accounts.items()
@@ -631,7 +675,7 @@ def _segment_prefix(prefix: str, other: str) -> bool:
 
 
 def _folder_key(raw: str) -> str:
-    return os.path.normcase(os.path.abspath(os.path.expanduser(raw)))
+    return same_path_key(os.path.normcase(os.path.abspath(os.path.expanduser(raw))))
 
 
 
@@ -700,8 +744,9 @@ def _remote_prefix(raw: str, where: str) -> str:
 
 
 def canonical(table: AccessTable) -> bytes:
-    """A stable serialisation of the table: sorted keys and lists, normalised
-    paths and remotes. Two tables that mean the same give the same bytes."""
+    """A stable serialisation of the table: sorted keys, sorted and deduped
+    lists, normalised paths and remotes. Letter case counts, so the bytes are
+    the same on every OS; a path respelled in another case reads as a change."""
     doc = {
         "schema": table.schema,
         "accounts": {
@@ -709,9 +754,9 @@ def canonical(table: AccessTable) -> bytes:
                 "config_dir": a.config_dir,
                 "host_config_dirs": dict(sorted(a.host_config_dirs.items())),
                 "grants": [{"zone": g.zone, "allow": list(g.allow)} for g in sorted(a.grants, key=lambda g: g.zone)],
-                "deny": sorted(a.deny),
-                "github": sorted(a.github),
-                "skills": sorted(a.skills),
+                "deny": sorted(set(a.deny)),
+                "github": sorted(set(a.github)),
+                "skills": sorted(set(a.skills)),
                 "claude_md": a.claude_md,
             }
             for a in table.accounts.values()
@@ -719,7 +764,7 @@ def canonical(table: AccessTable) -> bytes:
         "zones": {
             z.id: {
                 "kind": z.kind, "name": z.name, "label": z.label,
-                "notes": sorted(z.notes), "repos": sorted(z.repos), "remotes": sorted(z.remotes),
+                "notes": sorted(set(z.notes)), "repos": sorted(set(z.repos)), "remotes": sorted(set(z.remotes)),
             }
             for z in table.zones.values()
         },

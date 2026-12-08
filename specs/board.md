@@ -78,7 +78,7 @@
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [access-model](v6/tickets/01-access-model/prd.md) | done (test_access 150 pass incl. v5 parity over all 20 lifted cases, junction/symlink refusal, plan example under jsonschema 4.26; bite (grants before deny) fails 4; 1063 pass, ruff + mypy (darwin/linux/win32) clean) | – | 1 |
+| 01 | [access-model](v6/tickets/01-access-model/prd.md) | done (test_access 161 pass incl. v5 parity over all 20 lifted cases, junction/symlink refusal, plan example under jsonschema 4.26; bite (grants before deny) fails 4; `/code-review` on PR #51: 9 findings (6 important) fixed, each with a test that fails on the pre-fix code (11 fail); 1074 pass, ruff + mypy (darwin/linux/win32) clean) | – | 1 |
 | 02 | [account-resolver](v6/tickets/02-account-resolver/prd.md) | ready | 01 | 2 |
 | 03 | [enforce-everywhere](v6/tickets/03-enforce-everywhere/prd.md) | ready | 01, 02 | 3 |
 | 04 | [provenance](v6/tickets/04-provenance/prd.md) | ready | 03 | 4 |
