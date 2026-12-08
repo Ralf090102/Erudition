@@ -1,26 +1,27 @@
 # 04 provenance
 
-**Goal:** anything a non-personal account writes says which account wrote it, in the note itself, so 05 can export or purge by account.
+**Goal:** what a non-personal account writes outside its own professional zone says which account wrote it, and every Log line it writes carries its account, so 05 can export or purge by account.
 
-## Behaviour (formats pending grill Q3/Q4)
+## Behaviour
 
-- A note created or changed through `_write_vault_file` by a non-personal account gets frontmatter `touched_by: [<account>]` (set union, sorted). Notes without frontmatter get one with only that key. Personal writes never add or change it.
-- Log lines appended by a non-personal account, by `append_log_line` or by the digest, carry the account in the source tag: `(manual, tuncarp)`, `(auto:session@win, tuncarp)`. `logline.py` parses both forms; personal lines are unchanged.
-- `str_replace_in_note` and `append_to_note` from a non-personal account update `touched_by` as part of the same atomic write, under the same lock.
-- Lint: an unknown account ID in `touched_by` or a Log tag is an error.
+- **Notes (Q9, Q14):** a note created or changed through `_write_vault_file` by a non-personal account, when the note's zone is not `professional/<account-id>` (the account's own zone, by ID; a second professional zone the account is granted counts as "not own"), gets frontmatter `touched_by: [<account>]` (set union, sorted). A note without frontmatter gets one holding only that key. Writes inside its own professional zone and all personal writes never add or change the key.
+- **Log lines (Q8):** every Log line a non-personal account appends, by `append_log_line` or the digest, carries the account in its source: `(manual, tuncarp)`, `(auto:session@win, tuncarp)`. The account comes from the resolver (02), never from the caller: a `source` argument containing a comma is refused. `logline.py` parses `(source[, account])` and formats both; lint's `LogSpec.allows` (`interface.py`, fnmatch) matches the source part only, so tagged lines raise no L5 warning. A tagged pending draft keeps its tag when the personal account approves or edits it through `resolve_pending`. Personal lines stay `(manual)` / `(auto:…)`.
+- The stamp goes into the same atomic write, under the same lock, as the change.
+- Lint: an account ID in `touched_by` or a Log source that the manifest doesn't declare is an error; the note-interface TOML declares `touched_by` as an allowed frontmatter key.
 
 ## Non-goals
 
-Per-line provenance inside note bodies other than Log lines; git commit metadata.
+Per-line provenance in note bodies other than Log lines; git commit metadata; dates on stamps.
 
 ## Edge cases
 
-- A personal edit of a note with `touched_by` leaves the key as is.
-- A note the user edits in Obsidian while a work write lands: the atomic write rules from v4 apply; the stamp is in the same write.
+- A personal edit of a note with `touched_by` keeps the key.
+- A Log line for a project in the account's own zone still gets the tag (Dailies sit in the personal zone).
+- Old `(manual)` lines written by the work account before v6 stay untagged; 05's purge says so in its report.
 
 ## Files
 
-**May touch:** `erudition/server.py` (`_write_vault_file` only), `erudition/logline.py`, `erudition/digest.py` (tag only), `erudition/lint.py`, `erudition/interface.py`, tests.
+**May touch:** `erudition/server.py` (`_write_vault_file` only), `erudition/logline.py`, `erudition/digest.py` (source tag only), `erudition/lint.py`, `erudition/interface.py`, tests.
 **Must not touch:** `access.py`, `hooks.py`, `guard.py`, `scope_cli.py`.
 
 **Depends on:** 03.

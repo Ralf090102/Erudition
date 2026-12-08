@@ -68,3 +68,8 @@ Raised by the 2026-12-08 scope leak (vault note `01-Projects/Erudition/Erudition
 - **Self-escalation:** a scoped account must not be able to widen its own scope (today `machines.toml` sits in the vault it can shell into).
 - **The config is the UI's data model:** a future Erudition UI edits the same `machines.toml` scope tables, so the schema should be designed for that (stable names, no rules hidden in code).
 - Rejected for v6: sparse checkouts or worktrees as the boundary. Both share the full `.git` object store (`git show HEAD:<personal note>` still works) and fight obsidian-git. Isolation is a separate working directory plus Claude Code `permissions.deny` / sandbox rules.
+
+## From v6 planning (deferred 2026-12-08)
+
+- Grant expiry (`{ zone, allow, until }`): nothing the user described needs a grant that ends on its own (grill Q4).
+- A session-start line counting refusals: `access show` and `doctor` show them; a line would cost context every session (grill Q18).

@@ -8,7 +8,7 @@ build:
 
 **Goal:** any Claude account (personal, an employer's seat, later a client's) reads and writes exactly the vault zones and code repos it is granted, every code path asks one access function, every non-personal write carries its account, and onboarding the next job or moving a project into the shared zone is a config edit, not a code change.
 
-**Status: draft (2026-12-08), not signed off.** Written from two LLM councils on 2026-12-08 (vault: `01-Projects/Erudition/Erudition-Decisions.md`) before the `grilling` rounds the `ticket` skill requires. The open questions at the end are the grill's agenda; every ticket starts `draft` on the board and becomes `ready` only after them. Build starts after the Eru v2.1 readout (2027-01-02); planning during the freeze is allowed, code is not.
+**Status: grilled 2026-12-08 (Q1–Q25, below), spec critic pending, not signed off.** Written from two LLM councils on 2026-12-08 (vault: `01-Projects/Erudition/Erudition-Decisions.md`). Build starts after the Eru v2.1 readout (2027-01-02); planning during the freeze is allowed, code is not.
 
 **What changed since the v5 plan (user, 2026-12-08):**
 - Tuncarp approved using the work seat for the user's own work, ownership of the output included, on one condition: nothing sketchy, nothing that harms the company's image.
@@ -26,6 +26,8 @@ build:
 - **Grant:** an account's permission on a zone: any of `read`, `write`, `log`. The personal account holds all three on every zone. Every other account holds only what the manifest lists.
 - **Deny:** a path prefix an account may never touch, whatever its grants say.
 - **Provenance:** the account ID stamped on what a non-personal account writes.
+- **Lock:** `System/access.lock`, the approved copy of the access tables. Non-personal accounts run on it, never on the live manifest. Written only by `erudition access approve` from the personal account; synced to every machine by git.
+- **Personal repo:** a code repo under `projects_root` that no zone claims and whose `origin` owner is one of the personal account's `github` logins, or that has no remote, or that maps to a personal note in `[automation.projects]`.
 
 Accounts and zones are separate on purpose: a freelance client has a zone (`professional/<client>`) and no Claude seat, so their work runs on the personal account while the data stays exportable and purgeable as the client's.
 
@@ -37,6 +39,7 @@ schema = 2
 
 [accounts.personal]
 config_dir = "~/.claude"                 # optional; this is the default
+github = ["Ralf090102"]                  # repos owned by these logins are personal unless a zone claims them
 
 [accounts.tuncarp]
 config_dir = "~/.claude-work/.claude"
@@ -50,7 +53,8 @@ deny = []
 [zones."professional/tuncarp"]
 label = "Tuncarp"
 notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
-repos = ["Tuncarp-Playground", "Amblee-Rewrite"]
+remotes = ["github.com/Tuncarp/"]       # every clone of the org lands here
+repos = []                               # folder names under projects_root, for one-offs
 
 [zones."shared/reference"]
 notes = ["Memory/writing.md", "Memory/working-style.md", "System/Note-Interface.md", "Templates"]
@@ -62,7 +66,9 @@ notes = ["Memory/writing.md", "Memory/working-style.md", "System/Note-Interface.
 # and in [accounts.tuncarp].grants: { zone = "shared/kioku", allow = ["read", "write", "log"] }
 ```
 
-A v5 `[scopes.<name>]` block keeps working: it is read as account `<name>`, zone `professional/<name>` and zone `shared/reference` (read). `erudition access migrate` rewrites it into the shape above.
+A v5 `[scopes.<name>]` block keeps working until migrated: it is read as account `<name>`, zone `professional/<name>` and zone `shared/reference` (read). `erudition access migrate` rewrites it into the shape above; then `erudition access approve` writes `System/access.lock`.
+
+**Repo claims:** a repo belongs to the zone that claims it. A claim by folder name (`repos`) beats a claim by remote prefix (`remotes`); two folder-name claims, or two remote prefixes matching one repo, are a validation error. Unclaimed repos are personal (see Vocabulary) or, when the owner is someone else, unjudged (v5 behaviour).
 
 ## In scope (by wave)
 
@@ -72,7 +78,7 @@ A v5 `[scopes.<name>]` block keeps working: it is read as account `<name>`, zone
 | 2 | 02 account-resolver | one resolver from the running account for the MCP server, hooks and CLI; an approved snapshot of the access tables so an account can't widen its own grants |
 | 3 | 03 enforce-everywhere | every tool, hook, render, mirror, digest and index call goes through `decide`; write direction enforced |
 | 4 | 04 provenance | non-personal writes stamp their account in the note; Log lines carry it |
-| 5 | 05 access-cli | `access show/approve/migrate/export/purge`, `zone add`, `scope add` writing v6 |
+| 5 | 05 access-cli | `access show/approve/migrate/export/purge`, `zone add/grant/revoke` with the pre-share scan, `scope add` writing v6 |
 | 6 | 06 repo-guard | code repos in zones: the git-guard hook blocks commits and pushes to ungranted repos, the digest tags sessions, doctor shows each account's git identity (after 05: both touch `bootstrap.py` and `doctor.py`) |
 | 7 | 07 canary-concurrency | per-account leak sweep, deny and tamper bites, and the two-account concurrency test |
 | 8 | 08 readme-release | README "Access" section, 0.7.0 |
@@ -83,6 +89,8 @@ A v5 `[scopes.<name>]` block keeps working: it is read as account `<name>`, zone
 
 - Shell-level or adversarial isolation (separate OS user, sandbox). Unchanged from v5.
 - Separate git credentials per account. 06 reports which identity an account would push with and blocks ungranted repos in the hook; issuing a second GitHub identity or token is the user's setup, documented in 08.
+- Grant expiry, `account remove`/`scope remove`, hiding refused tools, SQL-side search filtering, the personal session-start brief (backlog).
+- A session-start line about refusals (Q18): counts live in `access show` and `doctor`.
 - A UI. The access tables are its data model (stable IDs, no rules in code, a JSON Schema export), and nothing more.
 - Moving any personal project into a shared zone. v6 makes it a config edit; the user decides each one.
 - Measuring seat usage. That lives outside Erudition.
@@ -96,18 +104,29 @@ A v5 `[scopes.<name>]` block keeps working: it is read as account `<name>`, zone
 - Zones list paths; a note never moves folders to change zones. Beat: a `Shared/` folder, which would need link migrations and breaks a project's one-folder rule.
 - `shared/*` zones are read-only to non-personal accounts unless a grant says `write`. Beat: a shared folder both accounts write by default.
 - Provenance lives in the note content, not git metadata: obsidian-git and the Stop hook commit the whole tree under one git identity.
-- Non-personal accounts run on an approved snapshot of the access tables kept in the personal config folder, so an edit to `machines.toml` (which a work shell can reach) takes effect only after the personal account approves it on that machine.
+- Non-personal accounts run on `System/access.lock`, approved once from the personal account on any machine and synced by git (Q10). Beat: a per-machine snapshot outside the vault (an approve on every machine), and no approval step.
+- A missing, unreadable or conflicted lock fails closed for non-personal accounts (Q22). The MCP server reloads the lock when its mtime changes, so a revoke reaches a running session on its next call (Q23).
+- The SessionStart, Stop and SessionEnd hooks of either account regenerate a work config's Claude Code deny rules when the fingerprint (lock hash + the repos under `projects_root` and their origins) differs from the one recorded in `.erudition/` (Q21, 06).
+- Provenance: `touched_by` only on notes outside the account's own professional zone; every non-personal Log line tagged `(source, account)` (Q8, Q9, Q14).
+- `purge` reports by default; `--apply` removes Log lines and `touched_by` entries and never deletes notes (Q15).
+- Refusals tell the work model only its own side ("tuncarp has no grant for this path"), never the zone or whether the path exists; the full rule goes to the refusal log (Q20).
+- Additions from the grill: a refusal log (Q18) and a pre-share scan before anything joins a `shared/*` zone (Q19).
+- From the spec critic (2026-12-08): account identities come from the lock, never the live manifest; a work shell can't run the access-changing CLI, edit the access files or rewrite a repo's `origin` (git-guard, account from `transcript_path`); git-guard's repo checks fail closed; a scoped Stop never commits a changed `access.lock` or `machines.toml`; every non-personal account is hard-denied `System/machines.toml`, `System/access.lock` and `.erudition/`. The lock hash detects edits; it does not prove authorship, which those rules protect.
+- Repo folder names under `projects_root` are visible to the work account by design: the deny rules cover each repo's contents, not the listing of `~/GitHub`.
+- Upgrade from 0.6.x has no v5 fallback: the work account refuses from installing 0.7.0 until the first `access approve` (09's order keeps it to minutes). Beat: running v5-shape manifests on the live `[scopes]` until the first approve, which keeps a second code path alive and runs a work account on an unapproved table.
 
-## Open questions for the grill
+## Grill record (2026-12-08, user answers)
 
-1. **CLI vocabulary.** A new `erudition access …` family, with `scope add/show/export` kept as aliases through 0.7.x? (Recommended.) Or keep everything under `scope`?
-2. **Account IDs.** Keep `tuncarp` (no rename of the existing config, `--scope` hook argument or Log history)? (Recommended.) Or `work-tuncarp`?
-3. **Log line provenance format.** `(auto:session@win, tuncarp)` and `(manual, tuncarp)`, personal lines unchanged? Lint and `logline.py` parse it.
-4. **Note provenance field.** Frontmatter `touched_by: [tuncarp]`, added only on non-personal writes, so personal notes stay byte-identical?
-5. **Approval friction.** Every access-table change needs `erudition access approve` on each machine before a non-personal account sees it (bootstrap runs it). Acceptable, or approve once and sync the snapshot through git (weaker: a work shell can edit it)?
-6. **Personal read of professional zones.** The personal account keeps full access to every zone, as in v5? (Recommended: it's the user's vault and ownership is settled.)
-7. **Shared reference zone.** Today's v5 `shared` list (writing and working-style memory, Note-Interface, Templates) becomes `shared/reference`. Anything to drop now that the work admin may read transcripts of what the seat reads?
-8. **Version and release:** 0.7.0, published by the user.
+- Q1 goal kept. Q2 all ten tickets kept. Q3 no backlog items pulled in. Q4 add the refusal log and the pre-share scan; grant expiry to the backlog. Q5 outside check: transcript grep, git-guard block, and a fresh-eyes probe session.
+- Q6 `erudition access …` and `erudition zone …` families; `scope add` stays as the onboarding command, `scope show/export` aliases through 0.7.x. Q7 account ID stays `tuncarp`.
+- Q8 Log tag `(source, account)`; personal lines unchanged. Q9 `touched_by` as a plain list. Q14 stamp only outside the account's own professional zone.
+- Q10 approve once, synced: `System/access.lock` in the vault; git-guard blocks work-shell commands naming `machines.toml` or `access.lock`. Q11 personal keeps full access to every zone. Q12 `shared/reference` keeps all four entries. Q13 0.7.0, built from 2027-01-02, published by the user.
+- Q15 purge: report, `--apply` removes lines and stamps, never notes. Q16 repos by remote owner plus folder names. Q17 Read/Edit deny rules for every personal repo in the work config. Q18 refusal log: `.erudition/access-refusals.jsonl`, 1 MB cap, counts in `access show`/`doctor`, nothing at session start. Q19 pre-share scan as proposed, exit 1 on hits without `--yes`. Q20 refusals name only the account's own side.
+- Q21 any hook regenerates deny rules from the lock. Q22 fail closed. Q23 reload the lock per call on mtime change. Q24 a repo is personal only when no zone claims it (a `Ralf090102` repo can be shared). Q25 ticket placement as written below.
+
+## Spec critic (2026-12-08)
+
+One fresh-context critic (Opus) read every ticket and the code it cites: 25 findings. Fixed in the tickets: self-approval through the CLI (06), identities from the live manifest (02), fail-open git-guard (06), remote rewrite and SSH aliases (01, 06), the upgrade gap (09, Decisions), Stop committing a forged lock (03), deny entries in `scope_info` (03), the deny-rule record in the work folder (06), regeneration timing (06), the unbuildable spike fallback (06), Log-name collisions (01, 03), validation holes and the hard deny (01), Log tag vs lint L5 and forged tags (04), snapshot byte-identity (02, 07), unrunnable checks (01, 03, 07), the deny-rule interface (05, 06), two writers of `permissions.deny` (06), cutover gaps (09), `transcript_grep` after migration (05), repo names visible by design (07, 10), pre-share scan always hitting (05), no-remote repos outside `projects_root` (01), "own zone" and purge buckets (04, 05), CLI without a TTY and comment-preserving edits (05), User-checks made Claude-runs and no real manifest in a committed test (05, 06, 09, 10).
 
 ## Amendments
 
