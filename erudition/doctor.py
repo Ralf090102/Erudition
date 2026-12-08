@@ -253,6 +253,7 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> int:
     if settings is not None:
         check_scope_hooks(r, settings, name, fix)
         check_scope_deny(r, settings, vault, fix)
+    check_vault_project_hooks(r, vault, name)
     entry = bootstrap.scope_mcp_entry(config_dir, manifest.bootstrap.mcp_name)
     if bootstrap.scope_mcp_ok(entry, vault, scope):
         r.ok("mcp", f"{manifest.bootstrap.mcp_name} runs erudition with ERUDITION_SCOPE={name}")
@@ -323,6 +324,35 @@ def check_scope_hooks(r: Report, settings: dict, name: str, fix: str) -> None:
         r.ok("hooks", f"carry --scope {name}")
     else:
         r.fail("hooks", f"settings.json lacks the --scope {name} hooks", fix)
+
+
+VAULT_PROJECT_SETTINGS = (".claude/settings.json", ".claude/settings.local.json")
+
+
+def check_vault_project_hooks(r: Report, vault: Path, name: str) -> None:
+    """The vault's own project settings load in every session opened in the
+    vault, a scope's included, beside the account's user hooks. Their
+    `erudition hook` commands without `--scope <name>` (git-guard aside: it
+    reads nothing) skip in that account only because the hook checks
+    CLAUDE_CONFIG_DIR; this surfaces them."""
+    found: list[str] = []
+    for rel in VAULT_PROJECT_SETTINGS:
+        text = bootstrap._read(vault / rel)
+        try:
+            data = json.loads(text) if text else {}
+        except ValueError:
+            r.warn("vault hooks", f"{rel} isn't valid JSON; can't check it")
+            continue
+        hooks = data.get("hooks", {}) if isinstance(data, dict) else {}
+        commands = [c for c in bootstrap.unscoped_hook_commands(hooks, name) if "git-guard" not in c]
+        if commands:
+            found.append(f"{rel} runs {', '.join(commands)}")
+    if found:
+        r.warn("vault hooks", "; ".join(found) + f" without --scope {name}: a {name} session opened in the vault "
+               "loads them, and they skip there only because they check CLAUDE_CONFIG_DIR (open work sessions "
+               "outside the vault)")
+    else:
+        r.ok("vault hooks", "no unscoped erudition hooks in the vault's project settings")
 
 
 def check_scope_deny(r: Report, settings: dict, vault: Path, fix: str) -> None:

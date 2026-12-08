@@ -380,6 +380,31 @@ def test_doctor_scope_all_ok_after_bootstrap(setup, capsys):
     assert "not logged in" in out
 
 
+def test_doctor_scope_flags_vault_project_hooks_a_scope_session_runs(setup, capsys):
+    _run(setup, capsys, "--scope", "tuncarp")
+    code, out = _doctor(setup, capsys, "--scope", "tuncarp")
+    assert "✅ vault hooks:" in out
+    hooks_json = {"hooks": {
+        "SessionStart": [{"hooks": [{"type": "command", "command": "erudition hook session-start"}]}],
+        "Stop": [{"hooks": [{"type": "command", "command": "erudition hook stop"}]}],
+        "PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "erudition hook git-guard"}]}],
+    }}
+    def write(name: str, data: dict) -> None:
+        (setup["vault"] / ".claude").mkdir(exist_ok=True)
+        (setup["vault"] / ".claude" / name).write_text(json.dumps(data), encoding="utf-8")
+
+    write("settings.json", hooks_json)
+    write("settings.local.json", {"hooks": {"SessionEnd": [{"hooks": [
+        {"type": "command", "command": "erudition hook session-end --scope tuncarp"}]}]}})
+    code, out = _doctor(setup, capsys, "--scope", "tuncarp")
+    assert code == 0, out
+    line = next(line for line in out.splitlines() if "vault hooks:" in line)
+    assert line.startswith("⚠️ vault hooks:")
+    assert "erudition hook session-start" in line and "erudition hook stop" in line
+    assert "git-guard" not in line and "session-end" not in line
+    assert ".claude/settings.json" in line.replace("\\", "/")
+
+
 def test_doctor_scope_missing_skill_link_fails(setup, capsys):
     _run(setup, capsys, "--scope", "tuncarp")
     bootstrap._remove_link(setup["config"] / "skills" / "tdd")
