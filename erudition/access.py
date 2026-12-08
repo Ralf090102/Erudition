@@ -899,6 +899,8 @@ def env_config_dir() -> Path | None:
 def same_folder(a: Path, b: Path) -> bool:
     """One folder however it is spelled: `~`, a trailing slash, letter case
     where the filesystem ignores it, or a link to it."""
+    if "\x00" in str(a) or "\x00" in str(b):
+        return False
     try:
         return os.path.samefile(a, b)
     except (OSError, ValueError):
@@ -909,6 +911,10 @@ def same_folder(a: Path, b: Path) -> bool:
 
 
 def inside(child: Path, parent: Path) -> bool:
+    """True when `child` is `parent` or below it, links followed. A path
+    with a NUL byte names no file on any OS and is never inside."""
+    if "\x00" in str(child) or "\x00" in str(parent):
+        return False
     try:
         have = child.expanduser().resolve().parts
         want = parent.expanduser().resolve().parts
