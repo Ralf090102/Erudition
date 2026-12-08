@@ -16,19 +16,24 @@ until migrated, from a v5 `[scopes]` block read as the same thing.
 from __future__ import annotations
 
 import functools
+import hashlib
 import json
 import os
 import posixpath
 import re
 import subprocess
+import tomllib
 from collections.abc import Mapping
+import datetime as dt
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
+from erudition.dailynote import write_atomic
 from erudition.lint import parse_frontmatter
-from erudition.manifest import ManifestError, parse_scopes, path_under, same_path_key
+from erudition.logline import vault_lock
+from erudition.manifest import Manifest, ManifestError, host_key, parse_scopes, path_under, same_path_key
 
 Action = Literal["read", "write", "log"]
 ACTIONS: tuple[Action, ...] = ("read", "write", "log")
@@ -99,6 +104,12 @@ class AccessTable:
     schema: int = SCHEMA
     accounts: Mapping[str, AccountSpec] = field(default_factory=lambda: {PERSONAL: PERSONAL_ACCOUNT})
     zones: Mapping[str, ZoneSpec] = field(default_factory=dict)
+    projects_roots: Mapping[str, str] = field(default_factory=dict)
+
+    def projects_root(self, host: str | None) -> Path | None:
+        """`[hosts.<host>] projects_root`, as the table recorded it."""
+        raw = self.projects_roots.get(host or "")
+        return Path(raw).expanduser() if raw else None
 
 
 @dataclass(frozen=True)
@@ -616,7 +627,11 @@ def _with_host_dirs(table: AccessTable, hosts: Mapping[str, Mapping[str, object]
     `account_config_dir.<id>` (or v5's `scope_config_dir.<id>`, which the
     v6 key overrides)."""
     per_account: dict[str, dict[str, str]] = {}
+    roots: dict[str, str] = {}
     for host, section in hosts.items():
+        root = section.get("projects_root") if isinstance(section, Mapping) else None
+        if isinstance(root, str) and root.strip():
+            roots[host] = root.strip()
         for key in ("scope_config_dir", "account_config_dir"):
             overrides = section.get(key) if isinstance(section, Mapping) else None
             if not isinstance(overrides, Mapping):
@@ -631,7 +646,7 @@ def _with_host_dirs(table: AccessTable, hosts: Mapping[str, Mapping[str, object]
         account_id: replace(spec, host_config_dirs=per_account.get(account_id, {}))
         for account_id, spec in table.accounts.items()
     }
-    return AccessTable(table.schema, accounts, table.zones)
+    return AccessTable(table.schema, accounts, table.zones, roots)
 
 
 
@@ -753,6 +768,7 @@ def canonical(table: AccessTable) -> bytes:
     the same on every OS; a path respelled in another case reads as a change."""
     doc = {
         "schema": table.schema,
+        "projects_roots": dict(sorted(table.projects_roots.items())),
         "accounts": {
             a.id: {
                 "config_dir": a.config_dir,
@@ -826,3 +842,302 @@ def json_schema() -> dict:
             },
         },
     }
+
+
+LOCK_PATH = "System/access.lock"
+NOT_APPROVED = "access not approved for this account: ask the user"
+APPROVE_HINT = 'run "erudition access approve"'
+LockProblemKind = Literal["missing", "unreadable", "hash_mismatch", "newer_schema"]
+AccountKind = Literal["personal", "account", "foreign"]
+_CONFLICT_MARKER = re.compile(r"^(<{7}|={7}|>{7})( |$)", re.MULTILINE)
+
+
+class AccessRefused(RuntimeError):
+    """Raised when a process may not run as the account it asked for. `str()`
+    is the text the account may see; `detail` is for stderr and the log."""
+
+    def __init__(self, message: str, detail: str = "") -> None:
+        super().__init__(message)
+        self.detail = detail or message
+
+
+@dataclass(frozen=True)
+class LockProblem:
+    kind: LockProblemKind
+    detail: str = ""
+
+
+@dataclass(frozen=True)
+class Account:
+    """The Claude account a process runs under. `kind` is "personal", an
+    approved non-personal "account", or "foreign": a config folder the
+    approved lock doesn't know."""
+
+    id: str
+    kind: AccountKind
+
+
+PERSONAL_IDENTITY = Account(PERSONAL, "personal")
+FOREIGN = Account("foreign", "foreign")
+
+
+def personal_config_dir() -> Path:
+    """Claude Code's default config folder, the personal account's."""
+    return Path.home() / ".claude"
+
+
+def env_config_dir() -> Path | None:
+    raw = (os.environ.get("CLAUDE_CONFIG_DIR") or "").strip()
+    return Path(raw).expanduser() if raw else None
+
+
+def same_folder(a: Path, b: Path) -> bool:
+    """One folder however it is spelled: `~`, a trailing slash, letter case
+    where the filesystem ignores it, or a link to it."""
+    try:
+        return os.path.samefile(a, b)
+    except OSError:
+        return _folder_key(str(a)) == _folder_key(str(b))
+
+
+def inside(child: Path, parent: Path) -> bool:
+    try:
+        have = child.expanduser().resolve().parts
+        want = parent.expanduser().resolve().parts
+    except (OSError, RuntimeError):
+        return False
+    return len(have) >= len(want) and [same_path_key(p) for p in have[: len(want)]] == [
+        same_path_key(p) for p in want
+    ]
+
+
+def lock_text(table: AccessTable, approved_on: str, approved_at: str) -> str:
+    """`System/access.lock`: who approved it and when, the sha256 of the
+    canonical table, then the table in the manifest's own shape, so the
+    same reader (`load_access`) checks it."""
+    q = _toml_string
+    lines = [
+        f"schema = {SCHEMA}",
+        f"approved_at = {q(approved_at)}",
+        f"approved_on = {q(approved_on)}",
+        f"sha256 = {q(hashlib.sha256(canonical(table)).hexdigest())}",
+        "",
+        "[access]",
+        f"schema = {SCHEMA}",
+    ]
+    for account in table.accounts.values():
+        lines += ["", f"[accounts.{q(account.id)}]"]
+        if account.config_dir:
+            lines.append(f"config_dir = {q(account.config_dir)}")
+        if account.id == PERSONAL:
+            lines.append(f"github = {_toml_list(account.github)}")
+            continue
+        grants = ", ".join(f"{{ zone = {q(g.zone)}, allow = {_toml_list(g.allow)} }}" for g in account.grants)
+        lines += [f"grants = [{grants}]", f"deny = {_toml_list(account.deny)}", f"skills = {_toml_list(account.skills)}"]
+        if account.claude_md:
+            lines.append(f"claude_md = {q(account.claude_md)}")
+    for zone in table.zones.values():
+        lines += [
+            "",
+            f"[zones.{q(zone.id)}]",
+            f"label = {q(zone.label)}",
+            f"notes = {_toml_list(zone.notes)}",
+            f"repos = {_toml_list(zone.repos)}",
+            f"remotes = {_toml_list(zone.remotes)}",
+        ]
+    hosts = sorted(set(table.projects_roots) | {h for a in table.accounts.values() for h in a.host_config_dirs})
+    for host in hosts:
+        lines += ["", f"[hosts.{q(host)}]"]
+        if host in table.projects_roots:
+            lines.append(f"projects_root = {q(table.projects_roots[host])}")
+        dirs = {a.id: a.host_config_dirs[host] for a in table.accounts.values() if host in a.host_config_dirs}
+        if dirs:
+            inner = ", ".join(f"{q(k)} = {q(v)}" for k, v in dirs.items())
+            lines.append(f"account_config_dir = {{ {inner} }}")
+    return "\n".join(lines) + "\n"
+
+
+def _toml_string(value: str) -> str:
+    """A TOML basic string: JSON's escapes are a subset of TOML's."""
+    return json.dumps(value, ensure_ascii=False)
+
+
+def _toml_list(values: tuple[str, ...]) -> str:
+    return "[" + ", ".join(_toml_string(v) for v in values) + "]"
+
+
+def write_lock(vault: Path, table: AccessTable, host: str | None = None, now: dt.datetime | None = None) -> Path:
+    """Approve `table`: write `System/access.lock` in one rename, under the
+    vault writer lock. Only the personal account may; any other raises."""
+    account = current_account(vault)
+    if account.kind != "personal":
+        raise AccessRefused("only the personal account can approve access", f"current account: {account.id}")
+    stamp = (now or dt.datetime.now(dt.timezone.utc)).strftime("%Y-%m-%dT%H:%M:%SZ")
+    text = lock_text(table, host or host_key(), stamp)
+    target = Path(vault) / LOCK_PATH
+    with vault_lock(Path(vault)):
+        write_atomic(Path(vault), target, text, newline="\n")
+    return target
+
+
+def load_lock(vault: Path) -> AccessTable | LockProblem:
+    """The approved table from `System/access.lock`, or why there is none.
+    Conflict markers, bad TOML or an invalid table are "unreadable"; a body
+    whose canonical sha256 differs from the recorded one is "hash_mismatch"."""
+    path = Path(vault) / LOCK_PATH
+    if not path.is_file():
+        return LockProblem("missing")
+    try:
+        text = path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError) as exc:
+        return LockProblem("unreadable", str(exc))
+    if _CONFLICT_MARKER.search(text):
+        return LockProblem("unreadable", "git conflict markers")
+    try:
+        data = tomllib.loads(text)
+    except tomllib.TOMLDecodeError as exc:
+        return LockProblem("unreadable", str(exc))
+    schema = data.get("schema")
+    if isinstance(schema, int) and not isinstance(schema, bool) and schema > SCHEMA:
+        return LockProblem("newer_schema", f"schema {schema}")
+    if schema != SCHEMA or "access" not in data:
+        return LockProblem("unreadable", f"schema {schema!r}")
+    body: dict[str, object] = {key: data[key] for key in ("access", "accounts", "zones") if key in data}
+    hosts = data.get("hosts", {})
+    try:
+        table = load_access(body, hosts if isinstance(hosts, dict) else {})
+    except ManifestError as exc:
+        return LockProblem("unreadable", str(exc))
+    if hashlib.sha256(canonical(table)).hexdigest() != data.get("sha256"):
+        return LockProblem("hash_mismatch")
+    return table
+
+
+class LockCache:
+    """`load_lock` for a long-running process: re-read only when the lock's
+    mtime or size changes (or it appears or goes), checked on every call."""
+
+    def __init__(self, vault: Path) -> None:
+        self.vault = Path(vault)
+        self._stamp: tuple[int, int] | None = None
+        self._value: AccessTable | LockProblem = LockProblem("missing")
+        self._loaded = False
+
+    def get(self) -> AccessTable | LockProblem:
+        try:
+            st = (self.vault / LOCK_PATH).stat()
+            stamp: tuple[int, int] | None = (st.st_mtime_ns, st.st_size)
+        except OSError:
+            stamp = None
+        if not self._loaded or stamp != self._stamp:
+            self._value, self._stamp, self._loaded = load_lock(self.vault), stamp, True
+        return self._value
+
+
+def current_account(
+    vault: Path, transcript_path: str | None = None, host: str | None = None,
+    lock: AccessTable | LockProblem | None = None,
+) -> Account:
+    """The account this process runs under, identified from the approved
+    lock, never the live manifest.
+
+    A transcript inside an account's lock-recorded config folder (per host)
+    names it, and wins over CLAUDE_CONFIG_DIR; else the account whose folder
+    CLAUDE_CONFIG_DIR is. Unset CLAUDE_CONFIG_DIR, `~/.claude` and the
+    personal folder the lock records are personal; anything else is foreign.
+    """
+    found = load_lock(vault) if lock is None else lock
+    table = found if isinstance(found, AccessTable) else None
+    host = host or host_key()
+    others: list[tuple[str, Path]] = []
+    personal = [personal_config_dir()]
+    if table is not None:
+        for account in table.accounts.values():
+            folder = account_config_dir(table, account.id, host)
+            if folder is None:
+                continue
+            if account.id == PERSONAL:
+                personal.append(folder)
+            else:
+                others.append((account.id, folder))
+    if transcript_path:
+        transcript = Path(transcript_path)
+        for account_id, folder in others:
+            if inside(transcript, folder):
+                return Account(account_id, "account")
+        if any(inside(transcript, folder) for folder in personal):
+            return PERSONAL_IDENTITY
+    env = env_config_dir()
+    if env is None:
+        return PERSONAL_IDENTITY
+    for account_id, folder in others:
+        if same_folder(env, folder):
+            return Account(account_id, "account")
+    if any(same_folder(env, folder) for folder in personal):
+        return PERSONAL_IDENTITY
+    return FOREIGN
+
+
+def run_as(
+    account: Account, requested: str | None, lock: AccessTable | LockProblem, *, hook: bool = False,
+) -> str | None:
+    """The account ID a process runs as (None: personal), after narrowing.
+
+    `requested` (`--scope`, ERUDITION_SCOPE) only narrows: the personal
+    account may run as any account the approved lock holds; a non-personal
+    account only as itself; a foreign account never. A hook (`hook=True`)
+    asked for personal mode in a non-personal account does nothing, since
+    that account runs its own narrowed hooks. Raises AccessRefused.
+    """
+    name = (requested or "").strip() or None
+    problem = lock.kind if isinstance(lock, LockProblem) else "account not in access.lock"
+    if account.kind == "foreign":
+        if name:
+            raise AccessRefused(NOT_APPROVED, f"CLAUDE_CONFIG_DIR is no approved account ({problem})")
+        raise AccessRefused("personal mode skipped: CLAUDE_CONFIG_DIR is not the personal Claude account")
+    if account.kind == "account":
+        if name == account.id or (name is None and not hook):
+            return account.id
+        asked = f"account {name!r}" if name else "personal mode"
+        raise AccessRefused(f"{asked} skipped: this Claude account is {account.id}")
+    if name is None or name == PERSONAL:
+        return None
+    if not isinstance(lock, AccessTable):
+        raise AccessRefused(NOT_APPROVED, f"{name}: {problem}")
+    if name not in lock.accounts:
+        known = ", ".join(sorted(a for a in lock.accounts if a != PERSONAL)) or "none"
+        raise AccessRefused(f"unknown account {name!r}; approved accounts: {known}")
+    return name
+
+
+def approval_line(vault: Path, manifest: Manifest) -> str | None:
+    """The one line `doctor` and the personal session-start show when the
+    approved lock and the live manifest disagree; None when they agree, and
+    always None for a vault with no `[access]` table and no lock, so a v5
+    vault's personal output stays as it was."""
+    lock_exists = (Path(vault) / LOCK_PATH).exists()
+    if "access" not in manifest.access_source and not lock_exists:
+        return None
+    lock = load_lock(vault)
+    if isinstance(lock, LockProblem):
+        return f"access.lock {lock.kind}: {APPROVE_HINT}"
+    try:
+        live = manifest.access
+    except ManifestError as exc:
+        return f"access table unreadable ({exc}): fix System/machines.toml, then {APPROVE_HINT}"
+    if canonical(live) != canonical(lock):
+        return f"access table changed: {APPROVE_HINT}"
+    return None
+
+
+def table_for(run_as_id: str | None, manifest: Manifest, lock: AccessTable | LockProblem) -> AccessTable | LockProblem:
+    """The table a process decides with: the live manifest's for the
+    personal account, the approved lock's for any other, so an account can
+    never widen its own grants by editing the manifest."""
+    if run_as_id in (None, PERSONAL):
+        return manifest.access
+    if isinstance(lock, LockProblem):
+        return lock
+    if run_as_id not in lock.accounts:
+        return LockProblem("missing", f"{run_as_id} is not in {LOCK_PATH}")
+    return lock

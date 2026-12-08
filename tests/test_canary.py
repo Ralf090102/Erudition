@@ -29,8 +29,10 @@ from pathlib import Path
 import pytest
 
 from erudition import bootstrap, digest, doctor, hooks, logline, pending, scope_cli
-from erudition import scope as scope_module
-from erudition.scope import PERSONAL, Scope
+from conftest import approve
+
+from erudition import access
+from erudition.scope import Scope
 from erudition.summarise import Summary
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -188,6 +190,7 @@ def make_world(tmp: Path, mp: pytest.MonkeyPatch) -> World:
     manifest.write_text(manifest.read_text(encoding="utf-8") + HOOK_MANIFEST.format(code=code.as_posix()),
                         encoding="utf-8")
     _write(vault / ".gitignore", ".erudition/\n01-Projects/Tuncarp/link\n")
+    approve(vault)
     _git(tmp, "init", "-q", "--bare", str(tmp / "remote.git"))
     _git(tmp, "init", "-q", "-b", "main", str(vault))
     for key, value in (("user.name", "T"), ("user.email", "t@example.com"), ("commit.gpgsign", "false"),
@@ -498,7 +501,9 @@ BITES = {
     "scope_cli.export_log_lines": lambda mp, server: mp.setattr(
         scope_cli, "export_log_lines", lambda scope, vault, interface: _read_log_lines(vault, interface, None, None, "oldest")
     ),
-    "scope.account_of": lambda mp, server: mp.setattr(scope_module, "account_of", lambda *a, **k: PERSONAL),
+    "access.current_account": lambda mp, server: mp.setattr(
+        access, "current_account", lambda *a, **k: access.PERSONAL_IDENTITY
+    ),
 }
 
 
@@ -512,7 +517,7 @@ BITE_SURFACE = {
     "hooks.scope_status": "stop",
     "digest.scope_session_filter": "vault",
     "scope_cli.export_log_lines": "wrote",
-    "scope.account_of": "mix",
+    "access.current_account": "mix",
 }
 
 

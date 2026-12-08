@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import approve
+
 from erudition import digest, hooks, state
 from erudition.summarise import Summary
 
@@ -146,6 +148,7 @@ def env(tmp_path, monkeypatch):
            "## v1\n\n| # | Ticket | Status | Depends on |\n|---|---|---|---|\n"
            "| 01 | [setup](x) | done | – |\n| 02 | [login-fix](y) | ready | 01 |\n| 03 | [later](z) | ready | 02 |\n")
     _write(code / "Personal-Repo/README.md", "x\n")
+    approve(vault)
     monkeypatch.setenv("ERUDITION_VAULT_PATH", str(vault))
     monkeypatch.chdir(tmp_path)
     return {"vault": vault, "code": code, "repo": repo, "config": config, "tmp": tmp_path, "mp": monkeypatch}
@@ -230,7 +233,7 @@ def test_scope_from_env_when_no_flag(env, capsys):
 def test_unknown_scope_exits_0_with_no_output(env, capsys):
     for name in ("session-start", "stop", "session-end"):
         code, out, err = _hook(capsys, name, "--scope", "nope")
-        assert code == 0 and out == "" and "tuncarp" in err
+        assert code == 0 and json.loads(out) == {} and "tuncarp" in err
 
 
 # --- stop ------------------------------------------------------------------
@@ -499,6 +502,7 @@ def test_a_tilde_config_dir_matches_the_expanded_env(env, capsys):
                                                      "config_dir = '~/.claude-work/.claude'"),
         encoding="utf-8",
     )
+    approve(env["vault"])
     folder = Path(os.environ["HOME"]) / ".claude-work" / ".claude"
     folder.mkdir(parents=True)
     env["mp"].setenv("CLAUDE_CONFIG_DIR", str(folder))
@@ -516,6 +520,7 @@ def test_a_host_override_config_dir_marks_the_account(env, capsys):
             "[hosts.box]\n", f"[hosts.box]\nscope_config_dir = {{ tuncarp = '{other.as_posix()}' }}\n"),
         encoding="utf-8",
     )
+    approve(env["vault"])
     env["mp"].setenv("CLAUDE_CONFIG_DIR", str(other))
     env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
     _, out, err = _hook(capsys, "session-start", stdin={"cwd": str(env["vault"])})
@@ -554,8 +559,17 @@ def test_an_unknown_config_dir_runs_no_unscoped_hook(env, capsys):
     _, out, _ = _hook(capsys, "stop", stdin={"transcript_path": str(transcript)})
     assert json.loads(out) == {}
     assert not (transcript.parent / "memory").exists()
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
-    assert _context(out).startswith("Scope tuncarp")
+    _, out, err = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    assert json.loads(out) == {} and "access not approved for this account" in err
+
+
+def test_a_manifest_edit_never_changes_the_account(env, capsys):
+    _work_account(env)
+    manifest = env["vault"] / "System/machines.toml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        f"config_dir = '{env['config'].as_posix()}'", "config_dir = '~/.claude-elsewhere'"), encoding="utf-8")
+    _, out, err = _hook(capsys, "session-start", stdin={"cwd": str(env["vault"])})
+    assert json.loads(out) == {} and "tuncarp" in err
 
 
 def test_an_unreadable_manifest_in_a_non_personal_account_fails_closed(env, capsys):

@@ -1,0 +1,119 @@
+"""System/access.lock (v6 ticket 02): write, load, problems, reload."""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import os
+import tomllib
+
+import pytest
+from test_access_account import TUNCARP, edit, world  # noqa: F401
+
+from erudition import access
+from erudition.access import (
+    NOT_APPROVED,
+    AccessRefused,
+    AccessTable,
+    LockCache,
+    LockProblem,
+    canonical,
+    current_account,
+    load_lock,
+    run_as,
+    write_lock,
+)
+from erudition.manifest import load_manifest
+
+
+def lock_path(world):
+    return world["vault"] / access.LOCK_PATH
+
+
+def test_lock_round_trips_the_table(world):
+    live = load_manifest(world["vault"]).access
+    loaded = load_lock(world["vault"])
+    assert isinstance(loaded, AccessTable)
+    assert canonical(loaded) == canonical(live)
+    assert loaded.projects_root("box") == live.projects_root("box")
+
+
+def test_lock_header(world):
+    write_lock(world["vault"], load_manifest(world["vault"]).access, host="box",
+               now=dt.datetime(2026, 12, 8, 13, 0, tzinfo=dt.timezone.utc))
+    data = tomllib.loads(lock_path(world).read_text(encoding="utf-8"))
+    assert (data["schema"], data["approved_at"], data["approved_on"]) == (2, "2026-12-08T13:00:00Z", "box")
+    assert data["sha256"] == hashlib.sha256(canonical(load_manifest(world["vault"]).access)).hexdigest()
+    assert not list((world["vault"] / ".erudition").glob("*.tmp"))
+
+
+def test_odd_strings_survive_the_lock(world):
+    edit(world["vault"], '[zones."shared/reference"]\n', '[zones."shared/reference"]\nlabel = "Ref \\"quoted\\" \\\\ ü"\n')
+    write_lock(world["vault"], load_manifest(world["vault"]).access)
+    loaded = load_lock(world["vault"])
+    assert isinstance(loaded, AccessTable)
+    assert loaded.zones["shared/reference"].label == 'Ref "quoted" \\ ü'
+
+
+def _break(world, how):
+    path = lock_path(world)
+    text = path.read_text(encoding="utf-8")
+    if how == "missing":
+        path.unlink()
+    elif how == "conflict":
+        path.write_text("<<<<<<< HEAD\n" + text + "=======\nschema = 2\n>>>>>>> origin/main\n", encoding="utf-8")
+    elif how == "edited":
+        path.write_text(text.replace('allow = ["read"]', 'allow = ["read", "write"]'), encoding="utf-8")
+    elif how == "newer":
+        path.write_text(text.replace("schema = 2\napproved_at", "schema = 3\napproved_at"), encoding="utf-8")
+    elif how == "garbage":
+        path.write_text("not = [valid", encoding="utf-8")
+
+
+@pytest.mark.parametrize(
+    ("how", "kind"),
+    [("missing", "missing"), ("conflict", "unreadable"), ("edited", "hash_mismatch"),
+     ("newer", "newer_schema"), ("garbage", "unreadable")],
+)
+def test_each_lock_problem_fails_closed_with_the_one_refusal_text(world, how, kind):
+    _break(world, how)
+    lock = load_lock(world["vault"])
+    assert isinstance(lock, LockProblem) and lock.kind == kind
+    world["mp"].setenv("CLAUDE_CONFIG_DIR", str(world["work"]))
+    account = current_account(world["vault"], lock=lock)
+    assert account == access.FOREIGN
+    with pytest.raises(AccessRefused) as excinfo:
+        run_as(account, "tuncarp", lock)
+    assert str(excinfo.value) == NOT_APPROVED
+    assert kind in excinfo.value.detail
+    world["mp"].delenv("CLAUDE_CONFIG_DIR")
+    with pytest.raises(AccessRefused) as excinfo:
+        run_as(access.PERSONAL_IDENTITY, "tuncarp", lock)
+    assert str(excinfo.value) == NOT_APPROVED
+    assert access.table_for("tuncarp", load_manifest(world["vault"]), lock) == lock
+
+
+def test_widened_live_table_leaves_the_lock_answer(world):
+    vault = world["vault"]
+    edit(vault, 'allow = ["read"] }', 'allow = ["read", "write"] }')
+    manifest = load_manifest(vault)
+    assert access.decide(manifest.access, "tuncarp", "Memory/writing.md", "write", vault).allowed
+    table = access.table_for("tuncarp", manifest, load_lock(vault))
+    assert isinstance(table, AccessTable)
+    assert not access.decide(table, "tuncarp", "Memory/writing.md", "write", vault).allowed
+
+
+def test_cache_reloads_on_change_and_sees_a_deleted_lock(world):
+    vault = world["vault"]
+    cache = LockCache(vault)
+    first = cache.get()
+    assert isinstance(first, AccessTable) and cache.get() is first
+    edit(vault, 'allow = ["read"] }', 'allow = ["read", "write"] }')
+    write_lock(vault, load_manifest(vault).access)
+    stat = lock_path(world).stat()
+    os.utime(lock_path(world), ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
+    second = cache.get()
+    assert isinstance(second, AccessTable) and second is not first
+    assert second.accounts["tuncarp"].allows("shared/reference", "write")
+    lock_path(world).unlink()
+    assert cache.get() == LockProblem("missing")
