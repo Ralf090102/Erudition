@@ -192,10 +192,14 @@ def _judge(table: AccessTable, account: AccountSpec, clean: str, action: Action)
 
 def _resolved(vault: Path, clean: str) -> str | None:
     """The vault-relative path with symlinks and junctions followed, or None
-    when it lands outside the vault."""
+    when it lands outside the vault or can't be resolved: a link loop raises
+    before Python 3.13 and comes back unresolved, still a link, from 3.13."""
     root = Path(vault).resolve()
     try:
-        return normalise((root / clean).resolve().relative_to(root).as_posix())
+        full = (root / clean).resolve()
+        if full.is_symlink():
+            return None
+        return normalise(full.relative_to(root).as_posix())
     except (OSError, ValueError, RuntimeError):
         return None
 
