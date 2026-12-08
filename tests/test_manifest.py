@@ -1,5 +1,8 @@
 """Unit tests for erudition/manifest.py: the per-vault machine manifest and host keys."""
 
+import subprocess
+import sys
+
 import pytest
 
 from erudition import manifest as manifest_module
@@ -9,19 +12,87 @@ from erudition.manifest import ManifestError, host_key, load_manifest
 @pytest.fixture(autouse=True)
 def _no_host_override(monkeypatch):
     monkeypatch.delenv("ERUDITION_HOST", raising=False)
+    monkeypatch.setattr(manifest_module, "_macos_local_host_name", lambda: None)
+    manifest_module.machine_name.cache_clear()
+    yield
+    manifest_module.machine_name.cache_clear()
 
 
 @pytest.mark.parametrize(
     ("hostname", "expected"),
     [
         ("WinGOAT11", "wingoat11"),
-        ("Tuncarp001s-MacBook-Air.local", "tuncarp001s-macbook-air"),
+        ("Some-MacBook-Air.local", "some-macbook-air"),
         ("build-box.example.com", "build-box"),
     ],
 )
 def test_host_key_is_short_lowercase_hostname(monkeypatch, hostname, expected):
     monkeypatch.setattr(manifest_module.socket, "gethostname", lambda: hostname)
     assert host_key() == expected
+
+
+# macOS reports a network-assigned hostname from gethostname(): the same Mac was
+# `Some-MacBook-Air` on one network and `Mac.client20.example.com` on another,
+# so its key flipped and bootstrap saw a new machine. LocalHostName stays put.
+
+
+_REAL_LOCAL_HOST_NAME = manifest_module._macos_local_host_name
+
+
+def _fake_scutil(monkeypatch, *, stdout="", returncode=0, raises=None):
+    monkeypatch.setattr(manifest_module, "_macos_local_host_name", _REAL_LOCAL_HOST_NAME)
+    calls = []
+
+    def run(argv, **kwargs):
+        calls.append(argv)
+        if raises is not None:
+            raise raises
+        return subprocess.CompletedProcess(argv, returncode, stdout=stdout, stderr="")
+
+    monkeypatch.setattr(manifest_module.subprocess, "run", run)
+    monkeypatch.setattr(manifest_module.sys, "platform", "darwin")
+    return calls
+
+
+def test_macos_key_stays_put_when_the_network_renames_the_host(monkeypatch):
+    _fake_scutil(monkeypatch, stdout="Some-MacBook-Air\n")
+    monkeypatch.setattr(manifest_module.socket, "gethostname", lambda: "Mac.client20.example.com")
+    assert host_key() == "some-macbook-air"
+
+
+@pytest.mark.parametrize(
+    "scutil",
+    [
+        pytest.param({"returncode": 1}, id="LocalHostName not set"),
+        pytest.param({"stdout": "  \n"}, id="empty answer"),
+        pytest.param({"raises": FileNotFoundError("scutil")}, id="no scutil"),
+        pytest.param({"raises": subprocess.TimeoutExpired("scutil", 2)}, id="scutil hangs"),
+    ],
+)
+def test_macos_falls_back_to_the_hostname_when_scutil_gives_nothing(monkeypatch, scutil):
+    _fake_scutil(monkeypatch, **scutil)
+    monkeypatch.setattr(manifest_module.socket, "gethostname", lambda: "Some-MacBook-Air.local")
+    assert host_key() == "some-macbook-air"
+
+
+def test_other_platforms_use_the_hostname_and_never_run_scutil(monkeypatch):
+    calls = _fake_scutil(monkeypatch, stdout="ignored\n")
+    monkeypatch.setattr(manifest_module.sys, "platform", "win32")
+    monkeypatch.setattr(manifest_module.socket, "gethostname", lambda: "WinGOAT11")
+    assert host_key() == "wingoat11"
+    assert calls == []
+
+
+def test_the_machine_name_is_read_once_per_process(monkeypatch):
+    calls = _fake_scutil(monkeypatch, stdout="Some-MacBook-Air\n")
+    manifest_module.machine_name()
+    manifest_module.machine_name()
+    assert len(calls) == 1
+
+
+@pytest.mark.skipif(sys.platform != "darwin", reason="the real scutil exists only on macOS")
+def test_real_scutil_gives_the_local_host_name_on_macos():
+    assert _REAL_LOCAL_HOST_NAME()
 
 
 def test_host_key_override_wins(monkeypatch):

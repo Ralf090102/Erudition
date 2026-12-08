@@ -118,7 +118,10 @@ def _link(link: Path, target: Path) -> bool:
 def _transcript(folder: Path, session_id: str, cwd: Path, prompt: str) -> None:
     path = folder / "slug" / f"{session_id}.jsonl"
     path.parent.mkdir(parents=True, exist_ok=True)
-    stamp = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=2)).isoformat()
+    now = dt.datetime.now().astimezone()
+    # A session two hours ago, but never before local midnight: the digest files it
+    # under its local end date, and the tests read today's Daily.
+    stamp = max(now - dt.timedelta(hours=2), now.replace(hour=0, minute=0, second=0, microsecond=0)).isoformat()
     rows = [
         {"type": "user", "cwd": str(cwd), "sessionId": session_id, "timestamp": stamp,
          "message": {"role": "user", "content": prompt}},

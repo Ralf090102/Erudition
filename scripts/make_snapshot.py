@@ -232,7 +232,9 @@ def normalise(text: str, tmp: Path) -> str:
     text = re.sub(r"<TMP>[\\/]\S*", lambda m: m.group(0).replace("\\", "/"), text)
     for back in range(0, 8):
         day = TODAY - dt.timedelta(days=back)
-        text = text.replace(day.isoformat(), f"<D-{back}>" if back else "<D0>")
+        token = f"<D-{back}>" if back else "<D0>"
+        text = text.replace(day.isoformat(), token)
+        text = text.replace(f"- {day:%m-%d} [[", f"- {token} [[")
     text = re.sub(r"(<D0>|<D-\d>) \d\d:\d\d", r"\1 <HM>", text)
     text = re.sub(r"\n\n\(Took \d+ms across .*?\)$", "", text, flags=re.DOTALL)
     return _sorted_hits(text)

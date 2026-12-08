@@ -10,10 +10,12 @@ gets defaults and nothing is enabled.
 
 from __future__ import annotations
 
+import functools
 import os
 import posixpath
 import re
 import socket
+import subprocess
 import sys
 import tomllib
 from dataclasses import dataclass, field
@@ -302,12 +304,43 @@ def _check_scope_overlaps(scopes: dict[str, ScopeSpec]) -> None:
                         )
 
 
+_SCUTIL_TIMEOUT_SECONDS = 2.0
+
+
+def _macos_local_host_name() -> str | None:
+    """The LocalHostName set in macOS System Settings, or None off macOS or when unset."""
+    if sys.platform != "darwin":
+        return None
+    try:
+        result = subprocess.run(
+            ["/usr/sbin/scutil", "--get", "LocalHostName"],
+            capture_output=True, text=True, encoding="utf-8",
+            timeout=_SCUTIL_TIMEOUT_SECONDS, check=False,
+        )
+    except (OSError, subprocess.TimeoutExpired):
+        return None
+    if result.returncode != 0:
+        return None
+    return result.stdout.strip() or None
+
+
+@functools.cache
+def machine_name() -> str:
+    """This machine's name, stable across networks, read once per process.
+
+    On macOS, `gethostname()` follows the network (DHCP or reverse DNS can turn
+    `Some-MacBook-Air` into `Mac.client20.example.com`), so the LocalHostName
+    from System Settings wins there. Everywhere else, and when it's unset,
+    the hostname.
+    """
+    return _macos_local_host_name() or socket.gethostname()
+
+
 def host_key() -> str:
     """This machine's key in the manifest's [hosts.*] table.
 
-    ERUDITION_HOST if set, else the hostname cut at its first dot and
-    lowercased, so `WinGOAT11` and `Some-MacBook.local` both give stable keys
-    (macOS adds and drops the `.local` suffix depending on the network).
+    ERUDITION_HOST if set, else `machine_name()` cut at its first dot and
+    lowercased, so `WinGOAT11` and `Some-MacBook.local` both give stable keys.
     """
-    raw = os.environ.get("ERUDITION_HOST") or socket.gethostname()
+    raw = os.environ.get("ERUDITION_HOST") or machine_name()
     return raw.split(".", 1)[0].strip().lower()
