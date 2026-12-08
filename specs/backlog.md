@@ -54,3 +54,14 @@ Idea: a bot that takes over choosing and dispatching work, and asks the user to 
 - Filtering scoped search inside SQL instead of the result loop: only if a scoped search is measurably slow.
 - Nested projects deeper than two levels.
 - `tests/test_stress.py` flakes on CI runners (seen 2026-12-07 on macOS and Windows, and earlier on `backlog/nested-projects` before v5): a stale `.erudition/log.lock` after the killed lock holder, a Stop-hook `git commit failed` when the obsidian-git loop commits between add and commit, and the 60 s cap. Each passed on rerun. Find out whether the leftover lock and the commit race are real bugs or test timing before trusting the test as a gate.
+
+## v6 candidate: flexible access control (council 2026-12-08, user approved for the backlog)
+
+Raised by the 2026-12-08 scope leak (vault note `01-Projects/Erudition/Erudition.md`, Objectives): the MCP allow-list held, and personal content reached the work account through unscoped project hooks instead. Plan with `ticket` after the Eru v2.1 readout (2027-01-02), never during the freeze. The leak fix itself (0.6.5) is a bug fix and does not wait.
+
+- **First ticket: the scope applies on every code path,** not only the MCP tools: hooks, the Stop memory mirror, the session-start render, the working directory. One resolver derives the scope from the running account (`CLAUDE_CONFIG_DIR`) and reads its rules from `machines.toml`; a `--scope` flag can narrow it, never widen it.
+- **Finer grants:** separate read, write and log permissions per path, and deny rules that override allows.
+- **`erudition scope show --effective <account>`:** lists what an account can actually reach (notes, hooks, memory, skills), so a leak is visible before a session runs.
+- **Self-escalation:** a scoped account must not be able to widen its own scope (today `machines.toml` sits in the vault it can shell into).
+- **The config is the UI's data model:** a future Erudition UI edits the same `machines.toml` scope tables, so the schema should be designed for that (stable names, no rules hidden in code).
+- Rejected for v6: sparse checkouts or worktrees as the boundary. Both share the full `.git` object store (`git show HEAD:<personal note>` still works) and fight obsidian-git. Isolation is a separate working directory plus Claude Code `permissions.deny` / sandbox rules.
