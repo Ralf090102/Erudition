@@ -15,6 +15,9 @@ import os
 import pytest
 from hypothesis import settings
 
+from erudition.access import write_lock
+from erudition.manifest import load_manifest
+
 # The model test (test_model_concurrency.py): `ci` by default, `deep` for a
 # long local run (HYPOTHESIS_PROFILE=deep).
 settings.register_profile("ci", max_examples=50, deadline=None)
@@ -73,3 +76,10 @@ def server(reload_server):
     with default config (no auto-commit, default taxonomy/memory folder).
     """
     return reload_server()
+
+
+def approve(vault):
+    """Approve the vault's live access table into System/access.lock, as
+    `erudition access approve` does after a v6 upgrade. Call it with the
+    personal account (no CLAUDE_CONFIG_DIR set)."""
+    return write_lock(vault, load_manifest(vault).access)

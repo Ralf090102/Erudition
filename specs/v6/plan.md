@@ -132,3 +132,4 @@ One fresh-context critic (Opus) read every ticket and the code it cites: 25 find
 ## Amendments
 
 - 2026-12-08 (user): the freeze stopped and v6 became top priority, so the build starts now instead of 2027-01-02. Merges follow the standing merge rule (user, 2026-12-08, after sign-off): Claude auto-merges a ticket's PR once required CI passes, a fresh-context `/code-review` finds nothing important or its findings are fixed, and the diff stays inside the ticket.
+- 2026-12-08 (02, as the ticket planned): a foreign account can no longer narrow with `--scope`/`ERUDITION_SCOPE` (0.6.5 ran it as that scope). Identities come from `System/access.lock`, so a work folder the lock doesn't record gets nothing until `access approve`.

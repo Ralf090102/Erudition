@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from conftest import approve
+
 from erudition import digest, hooks, state
 from erudition.summarise import Summary
 
@@ -146,6 +148,7 @@ def env(tmp_path, monkeypatch):
            "## v1\n\n| # | Ticket | Status | Depends on |\n|---|---|---|---|\n"
            "| 01 | [setup](x) | done | – |\n| 02 | [login-fix](y) | ready | 01 |\n| 03 | [later](z) | ready | 02 |\n")
     _write(code / "Personal-Repo/README.md", "x\n")
+    approve(vault)
     monkeypatch.setenv("ERUDITION_VAULT_PATH", str(vault))
     monkeypatch.chdir(tmp_path)
     return {"vault": vault, "code": code, "repo": repo, "config": config, "tmp": tmp_path, "mp": monkeypatch}
@@ -230,7 +233,7 @@ def test_scope_from_env_when_no_flag(env, capsys):
 def test_unknown_scope_exits_0_with_no_output(env, capsys):
     for name in ("session-start", "stop", "session-end"):
         code, out, err = _hook(capsys, name, "--scope", "nope")
-        assert code == 0 and out == "" and "tuncarp" in err
+        assert code == 0 and json.loads(out) == {} and "tuncarp" in err
 
 
 # --- stop ------------------------------------------------------------------
@@ -499,6 +502,7 @@ def test_a_tilde_config_dir_matches_the_expanded_env(env, capsys):
                                                      "config_dir = '~/.claude-work/.claude'"),
         encoding="utf-8",
     )
+    approve(env["vault"])
     folder = Path(os.environ["HOME"]) / ".claude-work" / ".claude"
     folder.mkdir(parents=True)
     env["mp"].setenv("CLAUDE_CONFIG_DIR", str(folder))
@@ -516,6 +520,7 @@ def test_a_host_override_config_dir_marks_the_account(env, capsys):
             "[hosts.box]\n", f"[hosts.box]\nscope_config_dir = {{ tuncarp = '{other.as_posix()}' }}\n"),
         encoding="utf-8",
     )
+    approve(env["vault"])
     env["mp"].setenv("CLAUDE_CONFIG_DIR", str(other))
     env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
     _, out, err = _hook(capsys, "session-start", stdin={"cwd": str(env["vault"])})
@@ -554,8 +559,17 @@ def test_an_unknown_config_dir_runs_no_unscoped_hook(env, capsys):
     _, out, _ = _hook(capsys, "stop", stdin={"transcript_path": str(transcript)})
     assert json.loads(out) == {}
     assert not (transcript.parent / "memory").exists()
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
-    assert _context(out).startswith("Scope tuncarp")
+    _, out, err = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    assert json.loads(out) == {} and "access not approved for this account" in err
+
+
+def test_a_manifest_edit_never_changes_the_account(env, capsys):
+    _work_account(env)
+    manifest = env["vault"] / "System/machines.toml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        f"config_dir = '{env['config'].as_posix()}'", "config_dir = '~/.claude-elsewhere'"), encoding="utf-8")
+    _, out, err = _hook(capsys, "session-start", stdin={"cwd": str(env["vault"])})
+    assert json.loads(out) == {} and "tuncarp" in err
 
 
 def test_an_unreadable_manifest_in_a_non_personal_account_fails_closed(env, capsys):
@@ -616,3 +630,32 @@ def test_mirror_guard_refuses_a_non_personal_config_dir(env, monkeypatch):
     ok, message = hooks._sync_vault_memory(load_config(), None)
     assert not ok and "refused" in message
     assert not target.exists()
+
+
+# --- v6/02 review fixes ----------------------------------------------------------
+
+
+def test_a_refused_hook_says_why_on_stderr(env, capsys):
+    (env["vault"] / "System/access.lock").unlink()
+    _work_account(env, project_dir=False)
+    _, out, err = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    assert json.loads(out) == {}
+    assert "access not approved for this account" in err and "missing" in err
+
+
+def test_without_a_vault_no_lock_from_cwd_is_trusted(env, capsys, monkeypatch):
+    client = env["tmp"] / "client-config"
+    client.mkdir()
+    forged = env["tmp"] / "System" / "access.lock"
+    forged.parent.mkdir()
+    lock = (env["vault"] / "System/access.lock").read_text(encoding="utf-8")
+    forged.write_text(lock, encoding="utf-8")
+    monkeypatch.setattr(hooks, "_hook_config", lambda: (_ for _ in ()).throw(RuntimeError("no vault")))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env["config"]))
+    _, out, err = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["tmp"])})
+    assert json.loads(out) == {} and "access not approved" in err
+
+
+def test_a_nul_byte_transcript_fails_open(env, capsys):
+    code, out, _ = _hook(capsys, "stop", stdin={"transcript_path": str(env["tmp"] / "a\x00b.jsonl")})
+    assert code == 0

@@ -29,7 +29,7 @@ mirrors no memory, session-end digests the scope's own transcripts, the
 ticket gate is off. Status lines are fixed strings (SCOPE_STATUS); details
 go to stderr only.
 
-The account decides first (scope.account_of): in a scope's Claude config
+The account decides first (access.current_account): in a scope's Claude config
 folder an unscoped hook, or one for another scope, does nothing, since
 Claude Code also runs a repo's project hooks (the vault's own, unscoped)
 in a work session opened in the vault.
@@ -803,21 +803,21 @@ def _run_pre_tool_use(subcommand: str, stdin_text: str | None) -> int:
 
 def _active_scope(requested: str | None, hook_input: dict) -> str | None:
     """The scope this hook runs as (None: personal), decided by the account
-    it runs under (scope.account_of) and narrowed by `--scope`. Raises
-    ScopeRefused when the hook must do nothing."""
-    from erudition import scope
-    from erudition.manifest import load_manifest
+    it runs under (access.current_account) and narrowed by `--scope`.
+    Raises ScopeRefused when the hook must do nothing."""
+    from erudition import access
 
-    vault, manifest = Path("."), None
+    vault = Path(".")
+    lock: access.AccessTable | access.LockProblem
     try:
-        config = _hook_config()
-        vault = config.vault_path
-        manifest = load_manifest(vault, config.manifest_path)
+        vault = _hook_config().vault_path
+        lock = access.load_lock(vault)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
-        print(f"account check without a manifest: {exc}", file=sys.stderr)
+        print(f"account check without a vault: {exc}", file=sys.stderr)
+        lock = access.LockProblem("unreadable", f"no vault: {exc}")
     transcript = hook_input.get("transcript_path")
-    account = scope.account_of(manifest, vault, transcript if isinstance(transcript, str) else None)
-    return scope.hook_scope(requested, account)
+    account = access.current_account(vault, transcript if isinstance(transcript, str) else None, lock=lock)
+    return access.run_as(account, requested, lock, hook=True)
 
 
 def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
@@ -859,7 +859,8 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     except ScopeRefused as exc:
         if subcommand in _PRE_TOOL_USE_HOOKS:
             return 0
-        print(f"erudition hook {subcommand}: {exc}", file=sys.stderr)
+        why = f" ({exc.detail})" if exc.detail != str(exc) else ""
+        print(f"erudition hook {subcommand}: {exc}{why}", file=sys.stderr)
         print(json.dumps({}))
         return 0
     if scope_name:

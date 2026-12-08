@@ -38,3 +38,14 @@ Signing the lock; per-machine approval; a lock outside the vault.
 **Must not touch:** `server.py` and `hooks.py` beyond swapping the `account_of` import (03 owns the call sites and the server's reload hook), `digest.py`, `guard.py`.
 
 **Depends on:** 01.
+
+## Clarifications (build, 2026-12-08)
+
+- **Lock body** is the manifest's own shape (`[access]`, `[accounts.*]`, `[zones.*]`, `[hosts.*]` with `projects_root` and `account_config_dir`) under the header `schema`, `approved_at`, `approved_on`, `sha256`, so `load_access` checks it. `AccessTable.projects_roots` joins the canonical form, so a `projects_root` change marks the lock stale.
+- **A transcript decides only when it lies inside a folder the lock knows** (an account's, `~/.claude`, the recorded personal folder); otherwise `CLAUDE_CONFIG_DIR` decides. Personal-mode tests and tools pass transcripts from arbitrary paths.
+- **First approval** runs from `~/.claude` or with `CLAUDE_CONFIG_DIR` unset: a custom personal folder is personal only once a lock records it.
+- **Narrowing** is `run_as(account, requested, lock, hook=False)`. With `hook=True`, a non-personal account asked for personal mode does nothing (its own narrowed hooks run), as in 0.6.5. A personal `--scope` naming an account the lock lacks is refused with the approved account list (the personal account may see it).
+- **`table_for(run_as_id, manifest, lock)`** is the one place that picks the live table (personal) or the lock (everyone else); 03's call sites use it. `LockCache` is the stat-per-call loader the server will use in 03; `approval_line(vault, manifest)` is the line 03 (session-start) and 05/06 (doctor) print.
+- `scope.account_of`, `scope.hook_scope` and `scope.Account` are gone; `scope.ScopeRefused` is `access.AccessRefused`; the folder helpers moved to `access` and `scope` re-exports them for the mirror guard.
+- **Test files outside the list:** `tests/test_hooks_scope.py` and `tests/test_canary.py` approve a lock in their fixtures (a vault after the 09 cutover has one), the canary's account bite now patches `access.current_account`, and three 0.6.5 tests change to the v6 contract: a test that edits a config folder in the manifest approves again; a foreign account with `--scope` is refused; a personal `--scope nope` prints `{}` (hook refusals print an empty envelope) instead of nothing. New: a manifest edit never changes the account.
+- From the PR #52 review: `LockCache` retries a lock read the OS refused and stamps the file by inode, mtime, ctime and size; `write_lock` reads its own text back and refuses a table the lock reader would reject (a v5 scope covering `System`); `approved_at` is converted to UTC; `inside`/`same_folder` treat a NUL-byte path as no match; a refused hook prints the problem on stderr; a hook with no vault config trusts no lock from its cwd.
