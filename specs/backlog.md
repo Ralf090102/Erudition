@@ -57,6 +57,8 @@ Idea: a bot that takes over choosing and dispatching work, and asks the user to 
 
 ## v6 candidate: flexible access control (council 2026-12-08, user approved for the backlog)
 
+**Drafted into `specs/v6/` on 2026-12-08** (accounts, zones and grants; second council the same day, after Tuncarp approved the work seat for the user's own work). The notes below are the input that draft covers; the grill in `specs/v6/plan.md` settles it.
+
 Raised by the 2026-12-08 scope leak (vault note `01-Projects/Erudition/Erudition.md`, Objectives): the MCP allow-list held, and personal content reached the work account through unscoped project hooks instead. Plan with `ticket` after the Eru v2.1 readout (2027-01-02), never during the freeze. The leak fix itself (0.6.5) is a bug fix and does not wait.
 
 - **First ticket: the scope applies on every code path,** not only the MCP tools: hooks, the Stop memory mirror, the session-start render, the working directory. One resolver derives the scope from the running account (`CLAUDE_CONFIG_DIR`) and reads its rules from `machines.toml`; a `--scope` flag can narrow it, never widen it.
