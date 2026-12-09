@@ -799,17 +799,71 @@ def run_scope(r: Run, vault: Path, manifest: Manifest, name: str) -> int:
     return 1 if r.failed else 0
 
 
+def _render_scope_claude_md(vault: Path, manifest: Manifest, scope: Scope) -> str | None:
+    """`scope`'s CLAUDE.md, or None when it sets no claude_md or the template
+    is missing."""
+    template = _read(vault / scope.spec.claude_md) if scope.spec.claude_md else None
+    if template is None:
+        return None
+    return scope_claude_md(vault, scope, template, scope_projects_root(vault, manifest))
+
+
+def render_scope_claude_md(vault: Path, manifest: Manifest, account: str) -> str | None:
+    """What `bootstrap --scope <account>` renders into the account's
+    CLAUDE.md, from the approved lock. None when the account sets no
+    claude_md, its template is missing, or the lock isn't valid and approved."""
+    spec = approved_scope(vault, manifest, account)
+    if isinstance(spec, str):
+        return None
+    return _render_scope_claude_md(vault, manifest, Scope(spec, vault))
+
+
+def missing_scope_template(vault: Path, manifest: Manifest, account: str) -> str | None:
+    """The account's claude_md template path when the approved lock names one
+    that isn't in the vault, else None."""
+    spec = approved_scope(vault, manifest, account)
+    if isinstance(spec, str) or not spec.claude_md or _read(vault / spec.claude_md) is not None:
+        return None
+    return spec.claude_md
+
+
+def scope_claude_md_path(vault: Path, account: str) -> Path | None:
+    """The account's CLAUDE.md on this host, found the way the deny rules
+    find its settings.json (`access.account_config_dir` on the approved lock),
+    or None when the lock isn't valid or the folder isn't on this host."""
+    lock = access.load_lock(vault)
+    if isinstance(lock, access.LockProblem):
+        return None
+    folder = access.account_config_dir(lock, account, host_key())
+    return folder / "CLAUDE.md" if folder is not None and folder.is_dir() else None
+
+
+def refresh_scope_claude_md(vault: Path, manifest: Manifest, account: str) -> bool:
+    """Re-render the account's CLAUDE.md and write it, atomically, only when
+    the render differs from the file; returns whether it wrote. Comparing the
+    render (no fingerprint) also catches a template edit or a new project
+    folder a pull brought. A hand edit is overwritten, as bootstrap does."""
+    from erudition import dailynote
+
+    path = scope_claude_md_path(vault, account)
+    if path is None:
+        return False
+    text = render_scope_claude_md(vault, manifest, account)
+    if text is None or _read(path) == text:
+        return False
+    dailynote.write_atomic(vault, path, text, newline="\n")
+    return True
+
+
 def step_scope_claude_md(r: Run, vault: Path, manifest: Manifest, scope: Scope, config_dir: Path) -> None:
     rel = scope.spec.claude_md
     if not rel:
         r.same("CLAUDE.md", "the scope sets no claude_md")
         return
-    try:
-        template = (vault / rel).read_text(encoding="utf-8")
-    except OSError:
+    text = _render_scope_claude_md(vault, manifest, scope)
+    if text is None:
         r.fail("CLAUDE.md", f"{rel} is not in the vault", "add it or fix claude_md in [scopes]")
         return
-    text = scope_claude_md(vault, scope, template, scope_projects_root(vault, manifest))
     path = config_dir / "CLAUDE.md"
     if _read(path) == text:
         r.same("CLAUDE.md", f"already rendered from {rel}")

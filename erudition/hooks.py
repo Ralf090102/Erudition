@@ -648,6 +648,8 @@ def _scope_session_start(name: str, hook_input: dict) -> dict:
     config, manifest, scope = _load_scope(name, "session-start")
     lines = _scope_session_lines(config, manifest)
     _refresh_deny_rules(config.vault_path, scope.name)
+    if _refresh_claude_md(config.vault_path, manifest, scope.name):
+        lines.append(CLAUDE_MD_REFRESHED)
     try:
         interface = _load_interface(config)
         brief = scope_brief(config.vault_path, interface, manifest, scope, hook_input.get("cwd") or os.getcwd())
@@ -1112,6 +1114,23 @@ def _account_guard(hook_input: dict, command: str) -> tuple[int, str]:
     if reason is None:
         return guard.ALLOW, ""
     return guard.BLOCK, f"BLOCKED: {reason}."
+
+
+CLAUDE_MD_REFRESHED = "CLAUDE.md re-rendered for the approved access"
+
+
+def _refresh_claude_md(vault: Path, manifest, account: str) -> bool:
+    """Re-render `account`'s CLAUDE.md when the render from the approved lock
+    differs from the file; returns whether it wrote. Claude Code has already
+    read the old file for this session, so the caller tells the agent. Fails
+    open: the error goes to the refusal log, a fixed line to stderr."""
+    from erudition import bootstrap
+
+    try:
+        return bootstrap.refresh_scope_claude_md(vault, manifest, account)
+    except Exception as exc:  # noqa: BLE001
+        print(f"CLAUDE.md not refreshed: {_scoped_error(exc, account, 'claude-md', vault)}", file=sys.stderr)
+        return False
 
 
 def _refresh_deny_rules(vault: Path, account: str | None = None) -> None:

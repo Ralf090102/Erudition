@@ -427,7 +427,8 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
         if not lines:
             changes = denyrules.regenerate(vault, lock, hashlib.sha256(access.canonical(lock)).hexdigest(), host_key())
             done = f" Deny rules: {len(changes)} change(s)." if changes else ""
-            return f"The live access table is already approved; nothing changed.{done}"
+            return "\n".join([f"The live access table is already approved; nothing changed.{done}",
+                              *_refresh_claude_mds(vault, lock)])
     else:
         lines = ["first approval"] if lock.kind == "missing" else [f"first approval (access.lock {lock.kind})"]
     print("\n".join(lines), flush=True)
@@ -454,8 +455,34 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
     out = [f"Approved: wrote {access.LOCK_PATH} (sha256 {sha[:12]})."]
     if changes:
         out.append(f"Deny rules: {len(changes)} change(s).")
+    out += _refresh_claude_mds(vault, table)
     out.append("Other machines pick it up on their next git pull.")
     return "\n".join(out)
+
+
+def _refresh_claude_mds(vault: Path, table: AccessTable) -> list[str]:
+    """Re-render the CLAUDE.md of each non-personal account in `table` whose
+    config folder is on this host, from the lock just approved; one line per
+    file written, template missing or write failed (the lock is already
+    written, so a failure is reported, not raised), nothing for an unchanged
+    account."""
+    from erudition import bootstrap
+
+    manifest = load_manifest(vault)
+    out = []
+    for account_id in sorted(table.accounts):
+        if account_id == access.PERSONAL or bootstrap.scope_claude_md_path(vault, account_id) is None:
+            continue
+        try:
+            wrote = bootstrap.refresh_scope_claude_md(vault, manifest, account_id)
+        except (OSError, UnicodeError) as exc:
+            out.append(f"CLAUDE.md: {account_id} not re-rendered: {type(exc).__name__}: {exc}")
+            continue
+        if wrote:
+            out.append(f"CLAUDE.md: re-rendered for {account_id}")
+        elif rel := bootstrap.missing_scope_template(vault, manifest, account_id):
+            out.append(f"CLAUDE.md: {account_id} has no template at {rel}")
+    return out
 
 
 def _account_block(spec: access.AccountSpec) -> dict[str, object]:
