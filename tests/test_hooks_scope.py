@@ -650,7 +650,7 @@ def test_without_a_vault_no_lock_from_cwd_is_trusted(env, capsys, monkeypatch):
     forged.parent.mkdir()
     lock = (env["vault"] / "System/access.lock").read_text(encoding="utf-8")
     forged.write_text(lock, encoding="utf-8")
-    monkeypatch.setattr(hooks, "_hook_config", lambda: (_ for _ in ()).throw(RuntimeError("no vault")))
+    monkeypatch.setattr(hooks, "_access_vault", lambda: (_ for _ in ()).throw(RuntimeError("no vault")))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env["config"]))
     _, out, err = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["tmp"])})
     assert json.loads(out) == {} and "access not approved" in err

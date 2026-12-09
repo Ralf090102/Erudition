@@ -71,6 +71,29 @@ def user_config_path() -> Path:
     return Path.home() / ".config" / "erudition" / "erudition.toml"
 
 
+def configured_vault_path() -> Path | None:
+    """The vault this machine is set up for, from ERUDITION_VAULT_PATH, else
+    the file ERUDITION_CONFIG names, else the user-level config file; never an
+    `erudition.toml` in the working folder, which a session can write. None
+    when none is configured. Raises EruditionConfigError when one is
+    configured but missing, so a caller never falls back past it."""
+    raw = os.environ.get("ERUDITION_VAULT_PATH")
+    if not raw:
+        explicit = os.environ.get("ERUDITION_CONFIG")
+        source = Path(explicit).expanduser() if explicit else user_config_path()
+        if not source.is_file():
+            if explicit:
+                raise EruditionConfigError(f"ERUDITION_CONFIG points to a missing file: {source}")
+            return None
+        raw = _load_toml(source).get("vault_path")
+        if not raw:
+            return None
+    vault = Path(raw).expanduser().resolve()
+    if not vault.is_dir():
+        raise EruditionConfigError(f"Configured vault path does not exist or is not a directory: {vault}")
+    return vault
+
+
 def _load_toml(path: Path) -> dict:
     with path.open("rb") as f:
         return tomllib.load(f)
