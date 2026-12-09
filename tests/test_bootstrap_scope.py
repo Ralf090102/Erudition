@@ -467,3 +467,79 @@ def test_scope_dry_run_says_what_it_would_link(setup, capsys):
     assert code == 0, out
     assert "• skills: would link eru-catchup, tdd" in out
     assert not (setup["config"] / "skills").exists()
+
+
+def test_bootstrap_and_doctor_agree_on_repo_deny_rules(setup, capsys):
+    """A personal repo under projects_root (no origin) is denied by bootstrap,
+    and doctor right after it is ✅ on the same rules."""
+    import subprocess
+
+    repo = setup["tmp"] / "Code" / "Diary"
+    repo.mkdir(parents=True)
+    subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
+    code, out = _run(setup, capsys, "--scope", "tuncarp")
+    assert code == 0, out
+    rule = bootstrap.vault_rule(repo)
+    assert f"Read({rule}/**)" in _settings(setup)["permissions"]["deny"]
+    code, out = _doctor(setup, capsys, "--scope", "tuncarp")
+    assert "✅ deny: 4 rule(s) match the approved lock" in out, out
+
+
+@pytest.mark.parametrize(("work", "personal", "warned"), [
+    (("me@work.com", "jdoe-work"), ("me@home.com", "jdoe"), []),
+    (("Me@Home.com", "jdoe-work"), ("me@home.com", "jdoe"), ["git email Me@Home.com is the personal one"]),
+    (("me@work.com", "jdoe"), ("me@home.com", "jdoe"), ["gh login jdoe is the personal one"]),
+    ((None, None), (None, None), []),
+])
+def test_identity_warns_only_when_work_and_personal_match(capsys, work, personal, warned):
+    report = doctor.Report(Path("."), False)
+    doctor.check_identity(report, doctor.Identity(work[0], "osxkeychain", work[1], "Playground"),
+                          doctor.Identity(personal[0], None, personal[1]))
+    out = capsys.readouterr().out
+    assert [line.split("identity: ", 1)[1] for line in out.splitlines() if "identity:" in line] == warned
+    assert f"git email: {work[0] or 'not set'}" in out and "credential helper: osxkeychain" in out
+    assert not report.failed
+
+
+def test_doctor_scope_prints_the_identity_lines(setup, capsys, monkeypatch):
+    monkeypatch.setattr(doctor, "_git_value", lambda folder, *args, env=None: "same@example.com" if args[-1] == "user.email" else None)
+    monkeypatch.setattr(doctor, "_gh_login", lambda env: "someone")
+    _run(setup, capsys, "--scope", "tuncarp")
+    _, out = _doctor(setup, capsys, "--scope", "tuncarp")
+    assert "git email: same@example.com (global; no granted repo here)" in out
+    assert "gh login: someone" in out
+    assert "identity: git email same@example.com is the personal one" in out
+    assert "identity: gh login someone is the personal one" in out
+
+
+GH_TWO_ACCOUNTS = """\
+github.com
+  ✓ Logged in to github.com account personal-login (keyring)
+  - Active account: false
+  - Git operations protocol: https
+
+  ✓ Logged in to github.com account work-login (keyring)
+  - Active account: true
+  - Git operations protocol: https
+"""
+
+
+def test_gh_login_is_the_active_account():
+    assert doctor.gh_active_login(GH_TWO_ACCOUNTS) == "work-login"
+    assert doctor.gh_active_login("github.com\n  ✓ Logged in to github.com as old-format (oauth_token)\n") == "old-format"
+    assert doctor.gh_active_login("You are not logged into any GitHub hosts.") is None
+
+
+def test_identity_reads_the_accounts_git_env(setup, monkeypatch, tmp_path):
+    work_global = tmp_path / "gitconfig-work"
+    work_global.write_text("[user]\n\temail = me@work.example\n", encoding="utf-8")
+    config = setup["config"]
+    config.mkdir(parents=True)
+    (config / "settings.json").write_text(json.dumps({"env": {"GIT_CONFIG_GLOBAL": str(work_global)}}),
+                                          encoding="utf-8")
+    monkeypatch.setattr(doctor, "_gh_login", lambda env: None)
+    identity = doctor.account_identity(setup["vault"], "tuncarp", config)
+    assert identity.email == "me@work.example"
+    (config / "settings.json").write_text(json.dumps({"env": {"GIT_AUTHOR_EMAIL": "author@work.example"}}),
+                                          encoding="utf-8")
+    assert doctor.account_identity(setup["vault"], "tuncarp", config).email == "author@work.example"

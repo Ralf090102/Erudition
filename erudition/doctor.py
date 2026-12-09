@@ -9,8 +9,10 @@ job; doctor never writes to the home folder or the vault.
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import json
 import os
+import re
 import shutil
 import subprocess
 import tomllib
@@ -293,7 +295,7 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> int:
     settings = _scope_settings(r, config_dir, fix)
     if settings is not None:
         check_scope_hooks(r, settings, name, fix)
-        check_scope_deny(r, settings, vault, fix)
+        check_scope_deny(r, settings, vault, name, fix)
     check_vault_project_hooks(r, vault, name)
     entry = bootstrap.scope_mcp_entry(config_dir, manifest.bootstrap.mcp_name)
     if bootstrap.scope_mcp_ok(entry, vault, scope):
@@ -305,7 +307,113 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> int:
     check_version(r, manifest)
     check_scope_access(r, vault, manifest, name)
     r.info("login", _login(config_dir))
+    check_identity(r, account_identity(vault, name, config_dir), personal_identity())
     return 1 if r.failed else 0
+
+
+@dataclasses.dataclass(frozen=True)
+class Identity:
+    """The git identity a session would push with. `repo` is where `email`
+    and `helper` were read (None: the global config)."""
+
+    email: str | None
+    helper: str | None
+    gh_login: str | None
+    repo: str | None = None
+
+
+def _git_value(folder: Path, *args: str, env: dict[str, str] | None = None) -> str | None:
+    try:
+        result = run_git(folder, "config", *args, env=env)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return (result.stdout.strip() or None) if result.returncode == 0 else None
+
+
+_GH_LOGIN = re.compile(r"Logged in to \S+ (?:account|as) ([A-Za-z0-9-]+)")
+
+
+def gh_active_login(status: str) -> str | None:
+    """The active login in `gh auth status` output: the one followed by
+    `Active account: true`, or the only one when gh lists no active flag."""
+    logins: list[str] = []
+    for line in status.splitlines():
+        found = _GH_LOGIN.search(line)
+        if found:
+            logins.append(found.group(1))
+        elif "Active account: true" in line and logins:
+            return logins[-1]
+    return logins[0] if logins and "Active account:" not in status else None
+
+
+def _gh_login(env: dict[str, str]) -> str | None:
+    gh = shutil.which("gh", path=env.get("PATH"))
+    if gh is None:
+        return None
+    try:
+        result = subprocess.run([gh, "auth", "status"], capture_output=True, text=True, encoding="utf-8",
+                                errors="replace", env=env, timeout=60)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return gh_active_login(result.stdout + result.stderr)
+
+
+def _settings_env(config_dir: Path) -> dict[str, str]:
+    try:
+        data = json.loads((config_dir / "settings.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    env = data.get("env") if isinstance(data, dict) else None
+    return {str(k): str(v) for k, v in env.items()} if isinstance(env, dict) else {}
+
+
+def account_identity(vault: Path, name: str, config_dir: Path) -> Identity:
+    """What a session under `config_dir` would push with: user.email and the
+    credential helper in the first repo under projects_root the account may
+    write, and `gh auth status` with that config's env."""
+    from erudition import denyrules
+
+    lock = access.load_lock(vault)
+    repo = None
+    if isinstance(lock, access.AccessTable):
+        root = lock.projects_root(access.host_key())
+        spec = lock.accounts.get(name)
+        hints, notes = denyrules.live_hints(vault)
+        for folder in denyrules.repo_folders(root):
+            assert root is not None
+            zone = access.repo_zone(lock, folder, denyrules.origin_of(folder), root, automation_projects=hints,
+                                    vault=vault, projects_notes=notes)
+            if zone not in (None, access.PERSONAL) and spec is not None and spec.allows(zone, "write"):
+                repo = folder
+                break
+    env = {**os.environ, **_settings_env(config_dir), "CLAUDE_CONFIG_DIR": str(config_dir)}
+    where = repo or Path.home()
+    scope_args = () if repo else ("--global",)
+    email = env.get("GIT_AUTHOR_EMAIL") or _git_value(where, *scope_args, "user.email", env=env)
+    return Identity(email, _git_value(where, *scope_args, "credential.helper", env=env), _gh_login(env),
+                    repo.name if repo else None)
+
+
+def personal_identity() -> Identity:
+    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+    home = Path.home()
+    email = env.get("GIT_AUTHOR_EMAIL") or _git_value(home, "--global", "user.email", env=env)
+    return Identity(email, _git_value(home, "--global", "credential.helper", env=env), _gh_login(env))
+
+
+def check_identity(r: Report, work: Identity, personal: Identity) -> None:
+    """Show the account's git identity; warn when it is the personal one.
+    Changes nothing."""
+    where = f"in {work.repo}" if work.repo else "global; no granted repo here"
+    r.info("git email", f"{work.email or 'not set'} ({where})")
+    r.info("credential helper", work.helper or "not set")
+    r.info("gh login", work.gh_login or "not logged in (or gh not found)")
+    if work.email and personal.email and work.email.casefold() == personal.email.casefold():
+        r.warn("identity", f"git email {work.email} is the personal one")
+    if work.gh_login and personal.gh_login and work.gh_login.casefold() == personal.gh_login.casefold():
+        r.warn("identity", f"gh login {work.gh_login} is the personal one")
 
 
 def check_scope_claude_md(r: Report, vault: Path, manifest: Manifest, scope: Scope, config_dir: Path, fix: str) -> None:
@@ -397,14 +505,22 @@ def check_vault_project_hooks(r: Report, vault: Path, name: str) -> None:
         r.ok("vault hooks", "no unscoped erudition hooks in the vault's project settings")
 
 
-def check_scope_deny(r: Report, settings: dict, vault: Path, fix: str) -> None:
+def check_scope_deny(r: Report, settings: dict, vault: Path, name: str, fix: str) -> None:
+    """Every rule `denyrules` would write from the approved lock is in the
+    account's settings."""
+    from erudition import denyrules
+
     deny = ((settings.get("permissions") or {}).get("deny")) or []
-    wanted = bootstrap.scope_deny_rules(vault)
+    lock = access.load_lock(vault)
+    if not isinstance(lock, access.AccessTable):
+        r.fail("deny", f"{access.LOCK_PATH} is {lock.kind}", "run `erudition access approve` as the personal account")
+        return
+    wanted = denyrules.deny_rules(lock, name, vault, access.host_key())
     missing = [rule for rule in wanted if rule not in deny]
     if missing:
         r.fail("deny", "missing " + ", ".join(missing), fix)
     else:
-        r.ok("deny", ", ".join(wanted))
+        r.ok("deny", f"{len(wanted)} rule(s) match the approved lock")
 
 
 def _login(config_dir: Path) -> str:

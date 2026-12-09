@@ -14,15 +14,18 @@ from __future__ import annotations
 import datetime
 import subprocess
 import time
+from collections.abc import Mapping
 from pathlib import Path
 
 _GIT_TIMEOUT_SECONDS = 10
 
 
-def run_git(repo: Path, *args: str, timeout: float = _GIT_TIMEOUT_SECONDS) -> subprocess.CompletedProcess:
-    """`git -C <repo> <args>`, captured as text. The one place Erudition runs
-    git. Raises FileNotFoundError (no git), TimeoutExpired or OSError; the
-    caller reads the return code."""
+def run_git(repo: Path, *args: str, timeout: float = _GIT_TIMEOUT_SECONDS,
+            env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess:
+    """`git -C <repo> <args>`, captured as text, with `env` in place of this
+    process's environment when given. The one place Erudition runs git.
+    Raises FileNotFoundError (no git), TimeoutExpired or OSError; the caller
+    reads the return code."""
     return subprocess.run(
         ["git", "-C", str(repo), *args],
         capture_output=True,
@@ -30,6 +33,7 @@ def run_git(repo: Path, *args: str, timeout: float = _GIT_TIMEOUT_SECONDS) -> su
         encoding="utf-8",  # platform: git writes UTF-8; Windows' cp1252 default fails on emoji and non-ASCII paths
         errors="replace",
         timeout=timeout,
+        env=dict(env) if env is not None else None,
     )
 
 

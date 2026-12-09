@@ -691,9 +691,10 @@ def scope_fragment_path(manifest: Manifest) -> str:
 
 def scope_settings(current: dict, vault: Path, scope: Scope, fragment: dict) -> dict:
     """`current` with the vault's own Read/Edit rules and vault folders
-    dropped, then the scope fragment, the generated hooks, the vault deny
-    and empty attribution merged in. Any `erudition hook` command without
-    this scope's `--scope` is dropped: it would run in personal mode."""
+    dropped (old hand-written rules; the whole-vault deny stays), then the
+    scope fragment, the generated hooks and empty attribution merged in. Any
+    `erudition hook` command without this scope's `--scope` is dropped: it
+    would run in personal mode. `permissions.deny` is `denyrules`' to write."""
     cleaned = json.loads(json.dumps(current))
     deny = scope_deny_rules(vault)
     perms = cleaned.get("permissions")
@@ -707,7 +708,6 @@ def scope_settings(current: dict, vault: Path, scope: Scope, fragment: dict) -> 
             ]
     generated = {
         "hooks": scope_hooks(scope.name),
-        "permissions": {"deny": deny},
         "attribution": {"commit": "", "pr": ""},
     }
     merged = _merge(_merge(cleaned, fragment), generated)
@@ -896,12 +896,46 @@ def step_scope_settings(r: Run, vault: Path, manifest: Manifest, scope: Scope, c
         return
     merged = scope_settings(current, vault, scope, fragment)
     if merged == current:
-        r.same("settings", "hooks, vault deny and fragment already in place")
+        r.same("settings", "hooks and fragment already in place")
     elif r.dry_run:
         r.plan("settings", f"{'back up and ' if path.exists() else ''}update {path}")
     else:
         r.write(path, json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
-        r.done("settings", f"scope hooks, vault deny{', ' + rel if fragment else ''}")
+        r.done("settings", f"scope hooks{', ' + rel if fragment else ''}")
+    step_scope_deny(r, vault, scope.name, path)
+
+
+def step_scope_deny(r: Run, vault: Path, name: str, path: Path) -> None:
+    """The account's deny rules, from the approved lock (`denyrules`)."""
+    from erudition import denyrules
+
+    lock = access.load_lock(vault)
+    if not isinstance(lock, access.AccessTable):
+        r.fail("deny", f"{access.LOCK_PATH} is {lock.kind}", "run `erudition access approve` as the personal account")
+        return
+    host = host_key()
+    if r.dry_run:
+        current = _read(path)
+        try:
+            have = ((json.loads(current) if current else {}).get("permissions") or {}).get("deny") or []
+        except ValueError:
+            have = []
+        missing = [rule for rule in denyrules.deny_rules(lock, name, vault, host) if rule not in have]
+        if missing:
+            r.plan("deny", f"add {len(missing)} rule(s) to {path}")
+        else:
+            r.same("deny", "rules match the approved lock")
+        return
+    try:
+        changes = denyrules.regenerate_account(vault, lock, name, path, denyrules.lock_sha(lock), host)
+    except denyrules.DenyRulesError as exc:
+        r.fail("deny", str(exc), "fix the file by hand, then run again")
+        return
+    if changes:
+        added = sum(1 for c in changes if c.added)
+        r.done("deny", f"{added} added, {len(changes) - added} removed, from the approved lock")
+    else:
+        r.same("deny", "rules match the approved lock")
 
 
 def scope_mcp_env(vault: Path, scope: Scope) -> dict[str, str]:
