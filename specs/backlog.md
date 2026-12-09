@@ -77,7 +77,7 @@ Raised by the 2026-12-08 scope leak (vault note `01-Projects/Erudition/Erudition
 
 ## Windows cutover to v6 (deferred 2026-12-09, Windows unavailable until 2026-12-11)
 
-- v6/09 on Windows: pull the vault, `uv tool install --force erudition-mcp==0.7.1` (Claude sessions closed), `erudition bootstrap --scope tuncarp`, then `doctor --scope tuncarp`: the lock must name the Windows host key, or its work hooks resolve `foreign` and every commit refuses.
+- v6/09 on Windows: pull the vault, `uv tool install --force erudition-mcp==0.7.2` (Claude sessions closed), `erudition bootstrap --scope tuncarp`, then `doctor --scope tuncarp`: the lock must name the Windows host key, or its work hooks resolve `foreign` and every commit refuses.
 - v6/10 on Windows: steps 1, 2, 5 and 7 (smoke tests, headless work session, fresh-eyes probe, transcript grep), and a Windows work session writing `shared/smoke`'s note while the Mac's zone is approved and pulled, with its deny entries matching the Mac's. The Mac run removed `shared/smoke` when it finished: recreate it on the Mac first (`zone add shared/smoke --notes 01-Projects/Smoke --repos erudition-smoke`, a `Smoke.md` note, `zone grant tuncarp shared/smoke read,write,log`, approve, push), and remove it again after. Windows needs 0.7.2 (or main) for the hook fix in the plan's 2026-12-09 smoke-run amendment.
 
 ## From the v6 smoke run (2026-12-09)
