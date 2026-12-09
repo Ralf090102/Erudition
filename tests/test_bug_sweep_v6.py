@@ -48,7 +48,7 @@ def test_access_changes_are_blocked_whatever_form_the_module_is_called_in(world,
 @pytest.mark.parametrize("command", [
     "grep -rn write_lock erudition/",
     "uv run pytest -q tests/test_access_cli.py",
-    "python -m erudition access show tuncarp",
+    "python -m erudition access --help",
 ])
 def test_reading_or_testing_the_access_code_is_not_blocked(world, capsys, command):
     assert guard(capsys, command, world.code / "Playground", world.work_transcript)[0] == 0
