@@ -53,6 +53,7 @@ Idea: a bot that takes over choosing and dispatching work, and asks the user to 
 - Hiding out-of-scope tools from a scoped MCP's tool list: v5 refuses instead, which keeps one tool list. Revisit if a scoped model keeps calling refused tools.
 - Filtering scoped search inside SQL instead of the result loop: only if a scoped search is measurably slow.
 - Nested projects deeper than two levels.
+- `tests/test_prescan.py::test_a_missing_repo_is_reported_not_skipped` flaked on macOS 3.11 CI (PR #62, 2026-12-09): removing the test repo raced git's detached auto-maintenance writing `.git/objects/maintenance.lock`. Turn off `maintenance.auto`/`gc.auto` in the tests' throwaway repos, or remove with retries.
 - `tests/test_stress.py` flakes on CI runners (seen 2026-12-07 on macOS and Windows, and earlier on `backlog/nested-projects` before v5): a stale `.erudition/log.lock` after the killed lock holder, a Stop-hook `git commit failed` when the obsidian-git loop commits between add and commit, and the 60 s cap. Each passed on rerun. Find out whether the leftover lock and the commit race are real bugs or test timing before trusting the test as a gate.
 
 ## v6 candidate: flexible access control (council 2026-12-08, user approved for the backlog)
@@ -77,11 +78,15 @@ Raised by the 2026-12-08 scope leak (vault note `01-Projects/Erudition/Erudition
 ## Windows cutover to v6 (deferred 2026-12-09, Windows unavailable until 2026-12-11)
 
 - v6/09 on Windows: pull the vault, `uv tool install --force erudition-mcp==0.7.1` (Claude sessions closed), `erudition bootstrap --scope tuncarp`, then `doctor --scope tuncarp`: the lock must name the Windows host key, or its work hooks resolve `foreign` and every commit refuses.
-- v6/10 on Windows: steps 1, 2, 5 and 7 (smoke tests, headless work session, fresh-eyes probe, transcript grep), and a Windows work session writing `shared/smoke`'s note while the Mac's zone is approved and pulled, with its deny entries matching the Mac's.
+- v6/10 on Windows: steps 1, 2, 5 and 7 (smoke tests, headless work session, fresh-eyes probe, transcript grep), and a Windows work session writing `shared/smoke`'s note while the Mac's zone is approved and pulled, with its deny entries matching the Mac's. The Mac run removed `shared/smoke` when it finished: recreate it on the Mac first (`zone add shared/smoke --notes 01-Projects/Smoke --repos erudition-smoke`, a `Smoke.md` note, `zone grant tuncarp shared/smoke read,write,log`, approve, push), and remove it again after. Windows needs 0.7.2 (or main) for the hook fix in the plan's 2026-12-09 smoke-run amendment.
+
+## From the v6 smoke run (2026-12-09)
+
+- `access export <zone>` copies every note whose `touched_by` names an account granted on the zone (05's rule). An account granted several zones makes one zone's export carry its other zones' notes (`shared/smoke` exported `01-Projects/Erudition/Erudition.md`). Decide whether only notes outside every other non-personal zone should count.
+- The rendered work CLAUDE.md lists zones as of its last render: after `access approve` widens or narrows a grant, a work session's instructions disagree with `scope_info` until the next `bootstrap --scope`. Re-render at approve, or have the instructions point at `scope_info`.
 
 ## v7 candidate: 0.8.0 (0.7.2 council 2026-12-09, user approved for the backlog)
 
 Plan with `/ticket` (plan, grill, spec critic, sign-off) once v6 closes (09 and 10 done on both machines). 0.7.2 took the read-only deny fix (v6/11) and the digest's logged-in-session skip (v6/12).
-
 - **Link-derived read access, reshaped as grant suggestions.** The ask: let an account read the notes a shared note links to (`[[Orion]]` from a shared project note). Live links can't be the rule: an account with write could add a link and grant itself any note. The council's shape: approving access (or `zone grant`) lists the notes each granted shared note links to and offers them as ordinary explicit grants, so grants keep one source, the lock format doesn't change, and every grant shows in the approve diff. A link set frozen into the lock was the option this beat. Questions for the grill: which links count (wiki links, aliases, heading and block links, embeds, links inside code fences), whether links are followed past one hop, a link to a personal note (offered, but flagged as widening into personal), renamed or deleted targets, and what `access show` says when a shared note gains links after approval.
 - **`erudition doctor --json`.** Machine-readable output with a stable ID per check and a versioned schema. Its first consumer is v6/10's smoke run (assert on the JSON instead of scraping text); the session-start brief telling the agent what is broken on this machine is the second. Build it with a consumer, so the schema isn't guessed.
