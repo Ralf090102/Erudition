@@ -280,6 +280,33 @@ def test_a_target_one_reader_can_read_is_offered_to_the_other_only(tmp_path, mon
     assert grant(world, "zed", "shared/beta") == ("read",) and grant(world, "acme", "shared/beta") == ("read",)
 
 
+def test_a_log_only_account_is_no_reader_and_gains_no_offer(tmp_path, monkeypatch, terminal):
+    manifest = MANIFEST.replace(ZED_GRANTS, ZED_GRANTS + '  {{ zone = "shared/alpha", allow = ["log"] }},\n')
+    world = make(tmp_path, monkeypatch, manifest, {"Shared/Alpha/Alpha.md": "# Alpha\n\n[[One]]\n"})
+    table = load_manifest(world.vault).access
+    assert suggest.readers(table, "shared/alpha") == ("acme",)
+    answers = Answers("y")
+    access_cli.suggest_zone(world.vault, "shared/alpha", ask=answers)
+    assert [p.splitlines()[-1] for p in answers.prompts] == ["Grant read on shared/beta to acme? [y/N] "]
+    assert grant(world, "zed", "shared/beta") is None and grant(world, "acme", "shared/beta") == ("read",)
+
+
+def test_end_of_input_at_an_offer_accepts_nothing(tmp_path, monkeypatch, terminal, capsys):
+    world = make(tmp_path, monkeypatch, files={"Shared/Alpha/Alpha.md": "# Alpha\n\n[[Linked]] [[One]]\n"})
+    before = world.manifest.read_bytes()
+    prompts = []
+
+    def eof(prompt: str) -> str:
+        prompts.append(prompt)
+        raise EOFError
+
+    assert access_cli.suggest_zone(world.vault, "shared/alpha", ask=eof) == "No suggestion accepted; nothing changed."
+    assert len(prompts) == 1
+    out = capsys.readouterr().out
+    assert "Suggestions (not applied, needs an interactive run):" in out and "Notes/Linked.md" in out
+    assert world.manifest.read_bytes() == before
+
+
 def test_a_denied_target_is_not_reachable_so_it_is_offered(tmp_path, monkeypatch):
     manifest = MANIFEST.replace(
         ALPHA_GRANT + "]\n", ALPHA_GRANT + '  {{ zone = "shared/beta", allow = ["read"] }},\n]\n'
@@ -403,6 +430,36 @@ def test_zone_grant_offers_after_writing_the_grant(tmp_path, monkeypatch, termin
         ("Grant read on shared/beta to acme, zed? [y/N] ", ("read",))]
     assert grant(world, "zed", "shared/beta") == ("read",)
     assert out.splitlines()[-1] == "Granted read on shared/alpha to zed. Run `erudition access approve` to apply it."
+
+
+def test_zone_grant_without_read_offers_nothing(tmp_path, monkeypatch, terminal, capsys):
+    world = make(tmp_path, monkeypatch, files={"Shared/Alpha/Alpha.md": "# Alpha\n\n[[Linked]] [[One]] [[Nowhere]]\n"})
+    answers = Answers("y")
+    out = access_cli.zone_grant(world.vault, "acme", "shared/alpha", "log", ask=answers)
+    assert answers.prompts == []
+    assert out == "Granted log on shared/alpha to acme. Run `erudition access approve` to apply it."
+    printed = capsys.readouterr().out
+    assert "Suggestions" not in printed and "Links not offered" not in printed
+    assert zone_notes(world, "shared/alpha") == ["Shared/Alpha"]
+
+
+def test_an_accepted_suggestion_reaches_the_lock_and_the_second_diff(tmp_path, monkeypatch, terminal, capsys):
+    world = make(tmp_path, monkeypatch, MANIFEST.replace(ALPHA_GRANT, ""),
+                 {"Shared/Alpha/Alpha.md": "# Alpha\n\n[[Linked]]\n"})
+    access_cli.approve(world.vault, yes=True)
+    text = world.manifest.read_text(encoding="utf-8")
+    world.manifest.write_text(text.replace("grants = [\n", 'grants = [\n  { zone = "shared/alpha", allow = ["read"] },\n',
+                                           1), encoding="utf-8")
+    capsys.readouterr()
+    access_cli.approve(world.vault, ask=Answers("y", "y"))
+    out = capsys.readouterr().out
+    second = out[out.index("Diff with the accepted suggestions:"):]
+    assert "~ notes shared/alpha Shared/Alpha -> Notes/Linked.md,Shared/Alpha" in second
+    assert "+ grant acme shared/alpha read" in second
+    locked = access.load_lock(world.vault)
+    assert isinstance(locked, access.AccessTable)
+    assert locked.zones["shared/alpha"].notes == ("Shared/Alpha", "Notes/Linked.md")
+    assert locked.accounts["acme"].allows("shared/alpha", "read")
 
 
 def test_zone_grant_with_yes_lists_and_applies_none(tmp_path, monkeypatch, capsys):
