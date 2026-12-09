@@ -804,7 +804,8 @@ def export_log_lines(vault: Path, interface: Interface, zone: access.ZoneSpec) -
 
 def export(vault: Path, zone_id: str, out: Path) -> str:
     """The zone's notes, its projects' Log lines, and every note an account
-    granted on the zone touched, copied to `out` outside the vault."""
+    granted on the zone touched, copied to `out` outside the vault. A note
+    another non-personal zone claims is never copied."""
     _require_personal(vault, "export access")
     table = load_manifest(vault).access
     zone = table.zones.get(zone_id)
@@ -827,7 +828,7 @@ def export(vault: Path, zone_id: str, out: Path) -> str:
             names = _touched_names(note.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             continue
-        if granted & set(names):
+        if granted & set(names) and access.zone_of(table, rel) in (access.PERSONAL, zone_id):
             copies[rel] = note
             touched += 1
     out.mkdir(parents=True, exist_ok=True)
