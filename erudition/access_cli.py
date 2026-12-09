@@ -3,6 +3,7 @@ purge access.
 
     erudition access show <account> [--path REL]
     erudition access approve [--yes]
+    erudition access suggest <zone>
     erudition access migrate [--dry-run]
     erudition access export <zone> <out>
     erudition access purge <account> [--apply] [--yes]
@@ -21,11 +22,19 @@ non-personal account only after `access approve` writes `System/access.lock`.
 Sharing a zone (`zone add shared/…`, `zone grant` on a `shared/*` zone)
 first scans what it would share for personal content; with hits the command
 asks, and without a terminal it needs `--yes`.
+
+`approve` (for the zones its diff widens), `zone grant` (with `read`) and
+`access suggest` offer the files a zone's notes link to that its readers
+can't read (`erudition.suggest`), one `[y/N]` each. An accepted offer is an
+ordinary manifest change; under `--yes` or without a terminal the offers
+are only listed. `approve` writes the manifest before the lock, so a crash
+between the two leaves a diff the next `approve` completes.
 """
 
 from __future__ import annotations
 
 import argparse
+import dataclasses
 import datetime as dt
 import hashlib
 import json
@@ -39,7 +48,7 @@ from collections import Counter
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
 
-from erudition import access, dailynote, denyrules, logline, refusals, terms
+from erudition import access, dailynote, denyrules, logline, refusals, suggest, terms
 from erudition.access import ACTIONS, PERSONAL, AccessTable
 from erudition.git_utils import run_git
 from erudition.interface import Interface, InterfaceError, load_interface
@@ -97,6 +106,20 @@ def _confirm(question: str, yes: bool, ask: Ask) -> bool:
     except EOFError:
         # platform: Windows reports NUL as a terminal, so `< NUL` passes isatty and ends at the prompt
         raise AccessCliError("rerun with --yes", 2) from None
+    return answer.strip().lower() in ("y", "yes")
+
+
+def _offered(question: str, yes: bool, ask: Ask) -> bool | None:
+    """True only when the user answers yes at a terminal, False for any
+    other answer, None (also a no) when no answer can come: `--yes`, no
+    terminal, end of input. Unlike `_confirm` it never accepts by itself."""
+    if yes or not sys.stdin.isatty():
+        return None
+    try:
+        answer = ask(f"{question} [y/N] ")
+    except EOFError:
+        # platform: Windows reports NUL as a terminal, so `< NUL` passes isatty and ends at the prompt
+        return None
     return answer.strip().lower() in ("y", "yes")
 
 
@@ -312,6 +335,7 @@ def show(vault: Path, account_id: str, path: str | None = None, now: dt.datetime
                    f"remotes {_list([r for z in writable for r in z.remotes])}")
         folder = access.account_config_dir(table, account_id, host)
         out.append(f"Config folder: {folder if folder else 'none set'}")
+        out += _linked_not_granted(vault, table, account_id)
     lock = access.load_lock(vault)
     if isinstance(lock, access.LockProblem):
         out.append(f"Lock: {lock.kind}: run `erudition access approve` (until then every non-personal account is refused)")
@@ -329,6 +353,17 @@ def show(vault: Path, account_id: str, path: str | None = None, now: dt.datetime
             mark = "✓" if decision.allowed else "✗"
             out.append(f"  {action} {mark} zone {decision.zone or '-'}: {decision.rule}")
     return "\n".join(out)
+
+
+def _linked_not_granted(vault: Path, table: AccessTable, account_id: str) -> list[str]:
+    """Each file the account's readable shared zones link to that it can't
+    read, with its kind; unresolved and never-grantable links are left out."""
+    readable = [g.zone for g in table.accounts[account_id].grants
+                if "read" in g.allow and table.zones[g.zone].kind == "shared"]
+    found = suggest.find(vault, table, readable, lambda _table, _zone: (account_id,))
+    linked = [f"  {target} ({kind})" for target, kind in found.kinds().items()
+              if kind not in (suggest.UNRESOLVED, suggest.NEVER_GRANTABLE)]
+    return ["Linked, not granted:", *linked] if linked else ["Linked, not granted: none"]
 
 
 def _shown(value: object) -> str:
@@ -396,7 +431,19 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
     else:
         lines = ["first approval"] if lock.kind == "missing" else [f"first approval (access.lock {lock.kind})"]
     print("\n".join(lines), flush=True)
+    old = lock if isinstance(lock, AccessTable) else None
+    text = _raw(vault)[0]
+    found = suggest.scan(vault, table, suggest.source_zones(old, table))
+    text, accepted, _ = _suggestions(vault, text, found, yes, ask)
+    if accepted:
+        _write_manifest(vault, text)
+        table = load_manifest(vault).access
+        print("\n".join(["Diff with the accepted suggestions:", *(diff_lines(old, table) if old else lines)]),
+              flush=True)
     if not _confirm("Approve these changes?", yes, ask):
+        if accepted:
+            raise AccessCliError(f"Manifest updated with {accepted} suggestion(s); the lock was not written. "
+                                 "Run `erudition access approve` again to apply it.")
         raise AccessCliError("Not approved; nothing changed.")
     try:
         access.write_lock(vault, table)
@@ -586,6 +633,112 @@ def _scan_gate(vault: Path, table: AccessTable, zone_id: str, yes: bool, ask: As
         raise AccessCliError(f"Not shared: {len(hits)} hit(s); nothing changed.")
 
 
+def _target_hits(vault: Path, table: AccessTable, zone_id: str, target: str) -> list[str]:
+    """`prescan`'s hits in personal file `target` alone, judged as if it had
+    joined `zone_id`: the zone's own notes are no personal terms there."""
+    zone = table.zones[zone_id]
+    widened = dataclasses.replace(zone, notes=(*zone.notes, target), repos=())
+    probe = dataclasses.replace(table, zones={**table.zones, zone_id: widened})
+    hits = prescan(vault, probe, zone_id, load_manifest(vault).automation.deny_terms)
+    return [hit for hit in hits if hit.startswith(f"{target}:")]
+
+
+def _offer_line(offer: suggest.Offer) -> str:
+    if isinstance(offer, suggest.ZoneOffer):
+        return (f"  read on {offer.zone} for {', '.join(offer.readers)} "
+                f"(links {', '.join(offer.targets)}; from {', '.join(offer.sources)})")
+    return (f"  ⚠ widens into personal: {offer.target} into {offer.source_zone} "
+            f"(linked from {', '.join(offer.sources)})")
+
+
+def _offer_question(vault: Path, table: AccessTable, offer: suggest.Offer) -> str:
+    if isinstance(offer, suggest.ZoneOffer):
+        count = len(_files_under(vault, table.zones[offer.zone].notes))
+        return "\n".join([
+            f"{offer.zone} ({count} file(s)) holds linked {', '.join(offer.targets)}",
+            f"  linked from {', '.join(offer.sources)}",
+            f"Grant read on {offer.zone} to {', '.join(offer.readers)}?",
+        ])
+    granted = [f"{account.id} ({','.join(grant.allow)})" for account in table.accounts.values()
+               for grant in account.grants if grant.zone == offer.source_zone]
+    return "\n".join([
+        f"⚠ widens into personal: {offer.target}",
+        f"  granted on {offer.source_zone}: {_list(granted)}",
+        f"  access export {offer.source_zone} will carry this file",
+        f"  linked from {', '.join(offer.sources)}",
+        f"Add {offer.target} to {offer.source_zone}?",
+    ])
+
+
+def _accepted_text(text: str, offer: suggest.Offer) -> str:
+    """`text` with `offer` written in: `read` merged into each reader's grant,
+    or the personal target appended to the source zone's `notes`."""
+    if isinstance(offer, suggest.ZoneOffer):
+        for reader in offer.readers:
+            text = _with_grant(text, tomllib.loads(text), reader, offer.zone, ["read"])
+        return text
+    key = ("zones", offer.source_zone)
+    raw = (tomllib.loads(text).get("zones") or {}).get(offer.source_zone)
+    if not isinstance(raw, dict):
+        raise AccessCliError(f"Unknown zone {offer.source_zone!r}.")
+    _require_plain(text, key)
+    block = dict(raw)
+    block["notes"] = [*block.get("notes", []), offer.target]
+    return set_table(text, key, block)
+
+
+def _suggestions(vault: Path, text: str, found: suggest.Scan, yes: bool, ask: Ask) -> tuple[str, int, int]:
+    """Prints `found`'s reports and offers each suggestion against the table
+    `text` declares; returns `text` with the accepted ones, how many were
+    accepted and how many offered. Writes nothing. Under `--yes` or without
+    a terminal the offers are listed and none is accepted."""
+    table = _checked_table(text)
+    first = suggest.classify(vault, table, found)
+    if first.reports:
+        print("\n".join(["Links not offered:", *(f"  {r.line()}" for r in first.reports)]), flush=True)
+    offers = first.offers()
+    accepted = 0
+    for index, offer in enumerate(offers):
+        live = suggest.classify(vault, table, found).same(offer)
+        if live is None:
+            continue
+        answer = _offered(_offer_question(vault, table, live), yes, ask)
+        if answer and isinstance(live, suggest.PersonalOffer):
+            hits = _target_hits(vault, table, live.source_zone, live.target)
+            if hits:
+                print("\n".join(hits), flush=True)
+                answer = _offered(f"{len(hits)} hit(s) in {live.target}. Share it anyway?", yes, ask)
+        if answer is None:
+            print("\n".join(["Suggestions (not applied, needs an interactive run):",
+                             *map(_offer_line, offers[index:])]), flush=True)
+            break
+        if answer:
+            text = _accepted_text(text, live)
+            table = _checked_table(text)
+            accepted += 1
+    return text, accepted, len(offers)
+
+
+def suggest_zone(vault: Path, zone_id: str, ask: Ask = input) -> str:
+    """Offer every link of shared zone `zone_id` its readers can't follow,
+    whatever the last approval held."""
+    _require_personal(vault, "change access")
+    text, data = _raw(vault)
+    text = _v6_text(text, data)
+    table = _checked_table(text)
+    zone = table.zones.get(zone_id)
+    if zone is None or zone.kind != "shared":
+        known = ", ".join(sorted(z for z, spec in table.zones.items() if spec.kind == "shared")) or "none"
+        raise AccessCliError(f"{zone_id!r} is not a shared zone; suggestions are for shared zones: {known}", 2)
+    new, accepted, offered = _suggestions(vault, text, suggest.scan(vault, table, [zone_id]), False, ask)
+    if not offered:
+        return f"No suggestions for {zone_id}."
+    if not accepted:
+        return "No suggestion accepted; nothing changed."
+    _write_manifest(vault, new)
+    return f"Accepted {accepted} suggestion(s) for {zone_id}. Run `erudition access approve` to apply it."
+
+
 def zone_add(vault: Path, zone_id: str, label: str | None = None, notes: Sequence[str] = (),
              repos: Sequence[str] = (), remotes: Sequence[str] = (), yes: bool = False, ask: Ask = input) -> str:
     _require_personal(vault, "change access")
@@ -626,39 +779,56 @@ def _account_raw(text: str, data: dict, account_id: str) -> dict:
         raise AccessCliError("The personal account holds every grant; nothing to change.")
     if not isinstance(raw, dict):
         raise AccessCliError(f"Unknown account {account_id!r}; add it with `erudition scope add <Name>`.")
-    key = ("accounts", account_id)
+    _require_plain(text, ("accounts", account_id))
+    return dict(raw)
+
+
+def _require_plain(text: str, key: tuple[str, ...]) -> None:
+    """Refuses unless table `key` is written as one plain table."""
     rows = text.split("\n")
     headers = [_header_key(rows[start]) for start, _ in _table_spans(rows, lambda found: found[:2] == key)]
     arrays = [k for k in map(_array_key, rows) if k is not None and k[:2] == key]
     if headers != [key] or arrays:
         raise AccessCliError(
-            f"[accounts.{account_id}] isn't one plain table in {DEFAULT_MANIFEST_PATH} (sub-tables, an inline "
-            "table or dotted keys); edit it by hand, then run `erudition access approve`."
+            f"[{'.'.join(_toml_key(k) for k in key)}] isn't one plain table in {DEFAULT_MANIFEST_PATH} (sub-tables, "
+            "an inline table or dotted keys); edit it by hand, then run `erudition access approve`."
         )
-    return dict(raw)
 
 
 def zone_grant(vault: Path, account_id: str, zone_id: str, actions: str, yes: bool = False, ask: Ask = input) -> str:
     _require_personal(vault, "change access")
     text, data = _raw(vault)
     text = _v6_text(text, data)
-    raw = _account_raw(text, data, account_id)
+    _account_raw(text, data, account_id)
     if zone_id not in (data.get("zones") or {}):
         raise AccessCliError(f"Unknown zone {zone_id!r}; add it with `erudition zone add`.")
     wanted = _actions(actions)
-    grants = [dict(g) for g in raw.get("grants", [])]
-    current = next((g for g in grants if g.get("zone") == zone_id), None)
-    if current is None:
-        grants.append({"zone": zone_id, "allow": wanted})
-    else:
-        current["allow"] = [a for a in ACTIONS if a in set(current.get("allow", [])) | set(wanted)]
-    raw["grants"] = grants
-    new = set_table(text, ("accounts", account_id), raw)
+    new = _with_grant(text, data, account_id, zone_id, wanted)
     table = _checked_table(new)
     if table.zones[zone_id].kind == "shared":
         _scan_gate(vault, table, zone_id, yes, ask)
     _write_manifest(vault, new)
-    return f"Granted {','.join(wanted)} on {zone_id} to {account_id}. Run `erudition access approve` to apply it."
+    done = f"Granted {','.join(wanted)} on {zone_id} to {account_id}. Run `erudition access approve` to apply it."
+    if "read" not in wanted:
+        return done
+    new, accepted, _ = _suggestions(vault, new, suggest.scan(vault, table, [zone_id]), yes, ask)
+    if not accepted:
+        return done
+    _write_manifest(vault, new)
+    return f"Accepted {accepted} suggestion(s).\n{done}"
+
+
+def _with_grant(text: str, data: dict, account_id: str, zone_id: str, wanted: Sequence[str]) -> str:
+    """`text` with `wanted` merged into the account's grant on `zone_id`."""
+    raw = _account_raw(text, data, account_id)
+    grants = [dict(g) for g in raw.get("grants", [])]
+    current = next((g for g in grants if g.get("zone") == zone_id), None)
+    if current is None:
+        grants.append({"zone": zone_id, "allow": [a for a in ACTIONS if a in wanted]})
+    else:
+        current["allow"] = [a for a in ACTIONS if a in set(current.get("allow", [])) | set(wanted)]
+    raw["grants"] = grants
+    return set_table(text, ("accounts", account_id), raw)
 
 
 def zone_revoke(vault: Path, account_id: str, zone_id: str, actions: str | None = None) -> str:
@@ -988,6 +1158,9 @@ def run(argv: list[str]) -> int:
     p.add_argument("--path", help="the full decision for read, write and log on this vault path")
     p = sub.add_parser("approve", parents=[_VAULT], help="approve the live access table (writes System/access.lock)")
     p.add_argument("--yes", action="store_true")
+    p = sub.add_parser("suggest", parents=[_VAULT],
+                       help="offer the files a shared zone's notes link to that its readers can't read")
+    p.add_argument("zone")
     p = sub.add_parser("migrate", parents=[_VAULT], help="rewrite v5 [scopes] as v6 tables")
     p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("export", parents=[_VAULT], help="copy a zone's notes, Log lines and touched notes out of the vault")
@@ -1006,6 +1179,8 @@ def _dispatch_access(vault: Path, args: argparse.Namespace) -> str:
         return show(vault, args.account, args.path)
     if args.action == "approve":
         return approve(vault, args.yes)
+    if args.action == "suggest":
+        return suggest_zone(vault, args.zone)
     if args.action == "migrate":
         return migrate(vault, args.dry_run)
     if args.action == "export":
@@ -1060,6 +1235,7 @@ def _run(dispatch: Callable[[Path], str], vault_arg: str | None) -> int:
 
 __all__ = [
     "AccessCliError", "approve", "diff_lines", "export", "export_log_lines", "migrate", "prescan", "purge", "refusal_summary",
-    "remove_tables", "run", "run_zone", "scope_add", "set_table", "show", "table_of", "zone_add", "zone_grant",
+    "remove_tables", "run", "run_zone", "scope_add", "set_table", "show", "suggest_zone", "table_of", "zone_add",
+    "zone_grant",
     "zone_revoke",
 ]

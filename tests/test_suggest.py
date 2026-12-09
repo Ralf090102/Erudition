@@ -4,15 +4,19 @@ two suggestion kinds, and where they are offered (approve, `zone grant`,
 
 from __future__ import annotations
 
+import hashlib
+import tomllib
 from pathlib import Path
 
 import pytest
-from access_world import World
+from access_world import World, cli, env
 
-from erudition import suggest
+from erudition import access, access_cli, suggest
 from erudition.manifest import load_manifest
 
 HOST = "testbox"
+ALPHA_GRANT = '  {{ zone = "shared/alpha", allow = ["read", "write"] }},\n'
+ZED_GRANTS = '  {{ zone = "professional/zed", allow = ["read", "write", "log"] }},\n'
 
 MANIFEST = """\
 [notes]
@@ -183,3 +187,288 @@ def test_a_professional_target_is_another_orgs_zone(world):
 def test_own_zone_and_reachable_targets_are_skipped(world):
     link_from_alpha(world, "[[Other]] [[Acme]]")
     assert kinds(world) == {}
+
+
+# The commands, run in process as the personal account.
+
+
+class Answers:
+    """A fake `input`: answers in order, then "n"; records every prompt."""
+
+    def __init__(self, *answers: str) -> None:
+        self.answers = list(answers)
+        self.prompts: list[str] = []
+
+    def __call__(self, prompt: str) -> str:
+        self.prompts.append(prompt)
+        return self.answers.pop(0) if self.answers else "n"
+
+
+def as_personal(world: World, monkeypatch) -> World:
+    for key, value in env(world).items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    return world
+
+
+@pytest.fixture
+def terminal(monkeypatch):
+    monkeypatch.setattr(access_cli.sys.stdin, "isatty", lambda: True, raising=False)
+
+
+def make(tmp_path, monkeypatch, manifest: str = MANIFEST, files: dict[str, str] | None = None) -> World:
+    return as_personal(build(tmp_path, manifest, files), monkeypatch)
+
+
+def zone_notes(world: World, zone: str) -> list[str]:
+    return list(load_manifest(world.vault).access.zones[zone].notes)
+
+
+def grant(world: World, account: str, zone: str) -> tuple[str, ...] | None:
+    spec = load_manifest(world.vault).access.accounts[account]
+    return next((g.allow for g in spec.grants if g.zone == zone), None)
+
+
+def lock_of(world: World) -> tuple[bytes, str]:
+    path = world.vault / access.LOCK_PATH
+    loaded = access.load_lock(world.vault)
+    assert isinstance(loaded, access.AccessTable)
+    return access.canonical(loaded), tomllib.loads(path.read_text(encoding="utf-8"))["sha256"]
+
+
+def test_accepting_a_personal_target_adds_it_to_the_zone(tmp_path, monkeypatch, terminal):
+    world = make(tmp_path, monkeypatch, files={"Shared/Alpha/Alpha.md": "# Alpha\n\n[[Linked]]\n"})
+    answers = Answers("y")
+    out = access_cli.suggest_zone(world.vault, "shared/alpha", ask=answers)
+    assert zone_notes(world, "shared/alpha") == ["Shared/Alpha", "Notes/Linked.md"]
+    assert len(answers.prompts) == 1
+    prompt = answers.prompts[0]
+    assert "⚠ widens into personal" in prompt and "acme (read,write)" in prompt
+    assert "access export shared/alpha will carry this file" in prompt and "Shared/Alpha/Alpha.md" in prompt
+    assert "Run `erudition access approve` to apply it." in out
+
+
+@pytest.mark.parametrize(("second", "joined"), [("y", True), ("n", False)])
+def test_a_personal_target_with_a_scan_hit_asks_again(tmp_path, monkeypatch, terminal, second, joined):
+    world = make(tmp_path, monkeypatch, files={
+        "Shared/Alpha/Alpha.md": "# Alpha\n\n[[Linked]]\n",
+        "Notes/Linked.md": "# Linked\n\nNotes from the Gardening plan.\n",
+    })
+    answers = Answers("y", second)
+    access_cli.suggest_zone(world.vault, "shared/alpha", ask=answers)
+    assert len(answers.prompts) == 2 and "1 hit(s) in Notes/Linked.md" in answers.prompts[1]
+    assert ("Notes/Linked.md" in zone_notes(world, "shared/alpha")) is joined
+
+
+def test_two_targets_in_one_shared_zone_are_one_prompt_unioned_with_a_log_grant(tmp_path, monkeypatch, terminal):
+    manifest = MANIFEST.replace(ALPHA_GRANT, ALPHA_GRANT + '  {{ zone = "shared/beta", allow = ["log"] }},\n')
+    world = make(tmp_path, monkeypatch, manifest, {"Shared/Alpha/Alpha.md": "# Alpha\n\n[[One]] and [[Two]]\n"})
+    answers = Answers("y")
+    access_cli.suggest_zone(world.vault, "shared/alpha", ask=answers)
+    assert len(answers.prompts) == 1
+    assert "shared/beta (2 file(s))" in answers.prompts[0] and "Grant read on shared/beta to acme?" in answers.prompts[0]
+    assert grant(world, "acme", "shared/beta") == ("read", "log")
+
+
+def test_a_target_one_reader_can_read_is_offered_to_the_other_only(tmp_path, monkeypatch, terminal):
+    manifest = MANIFEST.replace(ALPHA_GRANT, ALPHA_GRANT + '  {{ zone = "shared/beta", allow = ["read"] }},\n')
+    manifest = manifest.replace(ZED_GRANTS, ZED_GRANTS + '  {{ zone = "shared/alpha", allow = ["read"] }},\n')
+    world = make(tmp_path, monkeypatch, manifest, {"Shared/Alpha/Alpha.md": "# Alpha\n\n[[One]]\n"})
+    answers = Answers("y")
+    access_cli.suggest_zone(world.vault, "shared/alpha", ask=answers)
+    assert "Grant read on shared/beta to zed?" in answers.prompts[0]
+    assert grant(world, "zed", "shared/beta") == ("read",) and grant(world, "acme", "shared/beta") == ("read",)
+
+
+def test_a_denied_target_is_not_reachable_so_it_is_offered(tmp_path, monkeypatch):
+    manifest = MANIFEST.replace(
+        ALPHA_GRANT + "]\n", ALPHA_GRANT + '  {{ zone = "shared/beta", allow = ["read"] }},\n]\n'
+        'deny = ["Shared/Beta/One.md"]\n')
+    world = make(tmp_path, monkeypatch, manifest, {"Shared/Alpha/Alpha.md": "# Alpha\n\n[[One]] [[Two]]\n"})
+    table = load_manifest(world.vault).access
+    assert table.accounts["acme"].deny == ("Shared/Beta/One.md",)
+    found = suggest.find(world.vault, table, ["shared/alpha"])
+    assert [(o.zone, o.targets, o.readers) for o in found.zone_offers] == [
+        ("shared/beta", ("Shared/Beta/One.md",), ("acme",))]
+
+
+def test_approve_with_an_unchanged_table_offers_nothing(tmp_path, monkeypatch, terminal):
+    world = make(tmp_path, monkeypatch, files={"Shared/Alpha/Alpha.md": "# Alpha\n\n[[Linked]]\n"})
+    access_cli.approve(world.vault, yes=True)
+    answers = Answers()
+    assert "already approved" in access_cli.approve(world.vault, ask=answers)
+    assert answers.prompts == []
+
+
+def test_approve_offers_only_the_zone_a_new_read_grant_reaches(tmp_path, monkeypatch, terminal):
+    world = make(tmp_path, monkeypatch, files={
+        "Shared/Alpha/Alpha.md": "# Alpha\n\n[[Linked]]\n",
+        "Shared/Beta/One.md": "# One\n\n[[Second]]\n",
+    })
+    access_cli.approve(world.vault, yes=True)
+    text = world.manifest.read_text(encoding="utf-8")
+    world.manifest.write_text(text.replace(ALPHA_GRANT.replace("{{", "{").replace("}}", "}"), ALPHA_GRANT.replace(
+        "{{", "{").replace("}}", "}") + '  { zone = "shared/beta", allow = ["read"] },\n'), encoding="utf-8")
+    answers = Answers()
+    with pytest.raises(access_cli.AccessCliError):
+        access_cli.approve(world.vault, ask=answers)
+    offers = answers.prompts[:-1]
+    assert len(offers) == 1 and "Notes/Second.md" in offers[0] and "Notes/Linked.md" not in offers[0]
+    assert answers.prompts[-1].startswith("Approve these changes?")
+
+
+def test_approve_offers_the_links_of_notes_newly_added_to_a_zone(tmp_path, monkeypatch, terminal):
+    world = make(tmp_path, monkeypatch, files={"Extra/Plan.md": "# Plan\n\n[[Second]]\n"})
+    access_cli.approve(world.vault, yes=True)
+    text = world.manifest.read_text(encoding="utf-8")
+    world.manifest.write_text(text.replace('notes = ["Shared/Alpha"]', 'notes = ["Shared/Alpha", "Extra"]'),
+                              encoding="utf-8")
+    answers = Answers()
+    with pytest.raises(access_cli.AccessCliError):
+        access_cli.approve(world.vault, ask=answers)
+    assert len(answers.prompts) == 2 and "Add Notes/Second.md to shared/alpha?" in answers.prompts[0]
+
+
+def test_an_offer_an_earlier_accept_made_moot_is_skipped(tmp_path, monkeypatch, terminal):
+    manifest = MANIFEST.replace(ALPHA_GRANT, ALPHA_GRANT + '  {{ zone = "shared/beta", allow = ["read"] }},\n')
+    world = make(tmp_path, monkeypatch, manifest, {
+        "Shared/Alpha/Alpha.md": "# Alpha\n\n[[Linked]]\n",
+        "Shared/Beta/One.md": "# One\n\n[[Linked]]\n",
+    })
+    answers = Answers("y", "n")
+    with pytest.raises(access_cli.AccessCliError):
+        access_cli.approve(world.vault, ask=answers)
+    assert len(answers.prompts) == 2 and "Add Notes/Linked.md to shared/alpha?" in answers.prompts[0]
+    assert answers.prompts[1].startswith("Approve these changes?")
+
+
+def test_approve_after_a_new_log_only_grant_offers_nothing(tmp_path, monkeypatch, terminal):
+    world = make(tmp_path, monkeypatch, files={"Shared/Beta/One.md": "# One\n\n[[Second]]\n"})
+    access_cli.approve(world.vault, yes=True)
+    text = world.manifest.read_text(encoding="utf-8")
+    world.manifest.write_text(text.replace(ZED_GRANTS.replace("{{", "{").replace("}}", "}"), ZED_GRANTS.replace(
+        "{{", "{").replace("}}", "}") + '  { zone = "shared/beta", allow = ["log"] },\n'), encoding="utf-8")
+    answers = Answers("y")
+    access_cli.approve(world.vault, ask=answers)
+    assert [p for p in answers.prompts if not p.startswith("Approve these changes?")] == []
+
+
+def test_approve_yes_lists_the_suggestions_and_applies_none(tmp_path, monkeypatch, capsys):
+    world = make(tmp_path, monkeypatch, files={"Shared/Alpha/Alpha.md": "# Alpha\n\n[[Linked]] [[One]]\n"})
+    before = world.manifest.read_bytes()
+    access_cli.approve(world.vault, yes=True)
+    out = capsys.readouterr().out
+    assert "Suggestions (not applied, needs an interactive run):" in out
+    assert "  read on shared/beta for acme" in out and "  ⚠ widens into personal: Notes/Linked.md" in out
+    assert world.manifest.read_bytes() == before
+    assert lock_of(world)[0] == access.canonical(load_manifest(world.vault).access)
+
+
+def test_declining_the_confirm_after_accepting_keeps_the_manifest_and_writes_no_lock(tmp_path, monkeypatch, terminal,
+                                                                                     capsys):
+    world = make(tmp_path, monkeypatch, files={"Shared/Alpha/Alpha.md": "# Alpha\n\n[[Linked]]\n"})
+    with pytest.raises(access_cli.AccessCliError) as caught:
+        access_cli.approve(world.vault, ask=Answers("y", "n"))
+    assert str(caught.value) == ("Manifest updated with 1 suggestion(s); the lock was not written. "
+                                 "Run `erudition access approve` again to apply it.")
+    assert caught.value.code == 1
+    assert "Diff with the accepted suggestions:" in capsys.readouterr().out
+    assert "Notes/Linked.md" in zone_notes(world, "shared/alpha")
+    assert not (world.vault / access.LOCK_PATH).exists()
+
+
+def test_declining_every_suggestion_approves_what_yes_approves(tmp_path, monkeypatch, terminal):
+    files = {"Shared/Alpha/Alpha.md": "# Alpha\n\n[[Linked]] [[One]]\n"}
+    world = make(tmp_path, monkeypatch, files=files)
+    answers = Answers("n", "n", "y")
+    access_cli.approve(world.vault, ask=answers)
+    assert len(answers.prompts) == 3
+    declined = lock_of(world)
+    (world.vault / access.LOCK_PATH).unlink()
+    access_cli.approve(world.vault, yes=True)
+    assert lock_of(world) == declined
+    assert declined[1] == hashlib.sha256(declined[0]).hexdigest()
+
+
+def test_zone_grant_offers_after_writing_the_grant(tmp_path, monkeypatch, terminal):
+    world = make(tmp_path, monkeypatch, files={"Shared/Alpha/Alpha.md": "# Alpha\n\n[[One]]\n"})
+    seen = []
+
+    def ask(prompt: str) -> str:
+        seen.append((prompt, grant(world, "zed", "shared/alpha")))
+        return "y"
+
+    out = access_cli.zone_grant(world.vault, "zed", "shared/alpha", "read", ask=ask)
+    assert [(p.splitlines()[-1], g) for p, g in seen] == [
+        ("Grant read on shared/beta to acme, zed? [y/N] ", ("read",))]
+    assert grant(world, "zed", "shared/beta") == ("read",)
+    assert out.splitlines()[-1] == "Granted read on shared/alpha to zed. Run `erudition access approve` to apply it."
+
+
+def test_zone_grant_with_yes_lists_and_applies_none(tmp_path, monkeypatch, capsys):
+    world = make(tmp_path, monkeypatch, files={"Shared/Alpha/Alpha.md": "# Alpha\n\n[[One]]\n"})
+    access_cli.zone_grant(world.vault, "zed", "shared/alpha", "read", yes=True)
+    assert "Suggestions (not applied, needs an interactive run):" in capsys.readouterr().out
+    assert grant(world, "zed", "shared/beta") is None
+
+
+def test_access_suggest_without_a_terminal_lists_and_exits_0(tmp_path):
+    world = build(tmp_path, files={"Shared/Alpha/Alpha.md": "# Alpha\n\n[[Linked]]\n"})
+    before = world.manifest.read_bytes()
+    result = cli(world, "access", "suggest", "shared/alpha")
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "Suggestions (not applied, needs an interactive run):" in result.stdout
+    assert "⚠ widens into personal: Notes/Linked.md" in result.stdout
+    assert world.manifest.read_bytes() == before
+
+
+@pytest.mark.parametrize("zone", ["personal", "professional/acme", "professional/x", "shared/nope"])
+def test_access_suggest_refuses_anything_but_a_shared_zone(tmp_path, zone):
+    result = cli(build(tmp_path), "access", "suggest", zone)
+    assert result.returncode == 2 and "not a shared zone" in result.stdout
+
+
+def test_show_lists_links_not_granted_until_one_is_accepted_and_approved(tmp_path, monkeypatch, terminal):
+    world = make(tmp_path, monkeypatch, files={
+        "Shared/Alpha/Alpha.md": "# Alpha\n\n[[Linked]] [[One]] [[Dup]] [[Zed]] [[Nowhere]]\n"})
+    out = access_cli.show(world.vault, "acme")
+    assert ("Linked, not granted:\n"
+            "  01-Projects/Zed/Zed.md (another org's zone)\n"
+            "  Dup (ambiguous)\n"
+            "  Notes/Linked.md (personal)\n"
+            "  Shared/Beta/One.md (zone shared/beta)\n") in out
+    assert "Nowhere" not in out
+    assert "Linked, not granted: none" in access_cli.show(world.vault, "zed")
+    access_cli.suggest_zone(world.vault, "shared/alpha", ask=Answers("n", "y"))
+    access_cli.approve(world.vault, yes=True)
+    after = access_cli.show(world.vault, "acme")
+    assert "Notes/Linked.md (personal)" not in after and "Shared/Beta/One.md (zone shared/beta)" in after
+
+
+def test_a_crash_between_manifest_and_lock_is_completed_by_the_next_approve(tmp_path, monkeypatch, terminal, capsys):
+    manifest = MANIFEST.replace(ALPHA_GRANT, "")
+    world = make(tmp_path, monkeypatch, manifest, {"Shared/Alpha/Alpha.md": "# Alpha\n\n[[Linked]]\n"})
+    access_cli.approve(world.vault, yes=True)
+    text = world.manifest.read_text(encoding="utf-8")
+    world.manifest.write_text(text.replace("grants = [\n", 'grants = [\n  { zone = "shared/alpha", allow = ["read"] },\n',
+                                           1), encoding="utf-8")
+    capsys.readouterr()
+
+    def crash(*_args, **_kwargs):
+        raise OSError("crashed before the lock")
+
+    real = access.write_lock
+    monkeypatch.setattr(access, "write_lock", crash)
+    with pytest.raises(OSError):
+        access_cli.approve(world.vault, ask=Answers("y", "y"))
+    assert "Notes/Linked.md" in zone_notes(world, "shared/alpha")
+    monkeypatch.setattr(access, "write_lock", real)
+    capsys.readouterr()
+    answers = Answers("y")
+    access_cli.approve(world.vault, ask=answers)
+    out = capsys.readouterr().out
+    assert "+ grant acme shared/alpha read" in out
+    assert "~ notes shared/alpha Shared/Alpha -> Notes/Linked.md,Shared/Alpha" in out
+    assert [p.startswith("Approve these changes?") for p in answers.prompts] == [True]
+    again = Answers()
+    assert "already approved" in access_cli.approve(world.vault, ask=again) and again.prompts == []
