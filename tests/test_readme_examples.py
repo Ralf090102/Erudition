@@ -52,8 +52,10 @@ def _section() -> str:
 
 
 def _subsections() -> dict[str, str]:
+    """The section's `###` subsections by title; the text before the first
+    one is keyed "", so a console block there is run too."""
     parts = re.split(r"\n### (.+)\n", _section())
-    return {title: body for title, body in zip(parts[1::2], parts[2::2], strict=True)}
+    return {"": parts[0], **{title: body for title, body in zip(parts[1::2], parts[2::2], strict=True)}}
 
 
 def _blocks(lang: str, text: str | None = None) -> list[str]:
@@ -84,11 +86,12 @@ def test_the_section_has_its_examples():
         "erudition bootstrap --scope acme",
         "erudition access show acme",
         "erudition doctor --scope acme",
-        "erudition zone add shared/kioku --notes 01-Projects/Kioku --repos Kioku",
-        "erudition zone grant acme shared/kioku read,write,log --yes",
+        "erudition zone add shared/garden --notes 01-Projects/Garden --repos Garden",
+        "erudition zone grant acme shared/garden read,write,log --yes",
         "erudition access approve --yes",
         "erudition access export professional/acme ~/acme-export",
         "erudition access purge acme",
+        "erudition access purge acme --apply --yes",
     ]
     assert [command for command, _ in _console_steps(migration=True)] == [
         "erudition access migrate", "erudition access approve --yes"]
@@ -113,10 +116,10 @@ def _world(tmp_path: Path, manifest: str, files: dict[str, str]) -> tuple[Path, 
     for rel, text in base.items():
         (vault / rel).parent.mkdir(parents=True, exist_ok=True)
         (vault / rel).write_text(text, encoding="utf-8")
-    kioku = code / "Kioku"
-    kioku.mkdir(parents=True)
-    (kioku / "README.md").write_text("# Kioku\n\nA study app.\n", encoding="utf-8")
-    subprocess.run(["git", "-C", str(kioku), "init", "-q"], check=True, capture_output=True, timeout=60)
+    garden = code / "Garden"
+    garden.mkdir(parents=True)
+    (garden / "README.md").write_text("# Garden\n\nA planting planner.\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(garden), "init", "-q"], check=True, capture_output=True, timeout=60)
     home, bin_dir = tmp_path / "home", tmp_path / "bin"
     bin_dir.mkdir()
     user_config = home / ".config" / "erudition" / "erudition.toml"
@@ -179,12 +182,12 @@ def _run(vault: Path, home: Path, env: dict[str, str], steps: list[tuple[str, li
 def test_every_access_command_runs_as_shown(tmp_path):
     vault, home, env = _world(tmp_path, FRESH, {
         "System/Claude/skills/tdd/SKILL.md": "tdd\n",
-        "01-Projects/Kioku/Kioku.md": "---\ntype: project\n---\n\n# Kioku\n\nA study app.\n",
+        "01-Projects/Garden/Garden.md": "---\ntype: project\n---\n\n# Garden\n\nA planting planner.\n",
     })
     _run(vault, home, env, _console_steps())
     assert (home / ".claude-acme/.claude/settings.json").is_file()
     assert (home / "acme-export/README.md").is_file()
-    assert "shared/kioku" in (vault / "System/access.lock").read_text(encoding="utf-8")
+    assert "shared/garden" in (vault / "System/access.lock").read_text(encoding="utf-8")
 
 
 def test_the_migration_runs_as_shown(tmp_path):

@@ -102,7 +102,7 @@ Two Claude accounts often share one machine, a personal one and one for an emplo
 
 - **Account:** one Claude Code config folder (`~/.claude`, `~/.claude-acme/.claude`), with an ID (`personal`, `acme`). It is who is acting.
 - **Zone:** a named set of vault paths and code repos. Its ID is `<kind>/<name>`, where the kind is `professional` (one employer or client) or `shared` (open to several accounts): `professional/acme`, `shared/reference`. Every path no zone claims is personal. A path belongs to one zone at most.
-- **Grant:** an account's permission on a zone: any of `read`, `write` and `log` (append Log lines about the zone's projects). The personal account holds all three everywhere; every other account holds only what the manifest lists.
+- **Grant:** an account's permission on a zone: any of `read`, `write` and `log` (append Log lines about the zone's projects). The personal account holds all three everywhere; every other account holds only what the approved lock lists.
 - **Deny:** a path prefix an account may never touch, whatever its grants say.
 - **Lock:** `System/access.lock`, the approved copy of the access tables. Work accounts run on the lock, never on the live manifest, so an edit to `machines.toml` changes nothing until the personal account runs `erudition access approve`. Git carries the lock to every machine.
 - **Personal repo:** a folder under `projects_root` that no zone claims and whose `origin` owner is one of the personal `github` logins, or that has no remote.
@@ -136,7 +136,7 @@ remotes = ["github.com/acme-corp"]             # every clone of the org's repos 
 notes = ["Memory/writing.md", "Templates"]
 ```
 
-A zone can also claim single repos by folder name under `projects_root` (`repos = ["Kioku"]`). An account table can set `skills` and `claude_md`, as v5 scopes did. A machine whose config folder lives elsewhere sets `account_config_dir = { acme = "D:/claude-acme/.claude" }` in its `[hosts.<name>]` section (0.6.x's `scope_config_dir` still works).
+A zone can also claim single repos by folder name under `projects_root` (`repos = ["Garden"]`). An account table can set `skills` and `claude_md`, as v5 scopes did. A machine whose config folder lives elsewhere sets `account_config_dir = { acme = "D:/claude-acme/.claude" }` in its `[hosts.<name>]` section (0.6.x's `scope_config_dir` still works).
 
 ### What a work account gets
 
@@ -178,7 +178,10 @@ $ erudition bootstrap --scope acme
 ```console
 $ erudition access show acme
 Account acme
+Zones:
   professional/acme (read, write, log): notes 01-Projects/Acme, 00-Inbox/Acme; repos none; remotes none
+  shared/reference (read): notes Memory/writing.md, Templates; repos none; remotes none
+Deny: none
 Lock: matches the live table
 $ erudition doctor --scope acme
 ```
@@ -188,26 +191,27 @@ $ erudition doctor --scope acme
 A project moves into a shared zone case by case. `zone add` on a shared zone first scans its notes and repos for personal content (personal note names, emails, phone numbers, the manifest's `deny_terms`) and asks before going on:
 
 ```console
-$ erudition zone add shared/kioku --notes 01-Projects/Kioku --repos Kioku
-$ erudition zone grant acme shared/kioku read,write,log --yes
+$ erudition zone add shared/garden --notes 01-Projects/Garden --repos Garden
+$ erudition zone grant acme shared/garden read,write,log --yes
 $ erudition access approve --yes
-+ zone shared/kioku
-+ grant acme shared/kioku read,write,log
++ zone shared/garden
++ grant acme shared/garden read,write,log
 ```
 
-`erudition zone revoke acme shared/kioku` takes it back, after the next approve.
+`erudition zone revoke acme shared/garden` takes it back, after the next approve.
 
 ### Offboarding
 
-Take the record with you, then see what the account left in shared notes:
+Take the record with you, see what the account left in shared notes, then remove its traces:
 
 ```console
 $ erudition access export professional/acme ~/acme-export
 $ erudition access purge acme
 Nothing changed; rerun with --apply to remove the tagged lines and the touched_by entries.
+$ erudition access purge acme --apply --yes
 ```
 
-`access export` copies the zone's notes, its Log lines and the notes the account touched into a folder outside the vault, with a README. `access purge --apply` removes the account's tagged Log lines and `touched_by` entries. Then move `01-Projects/Acme` to the archive, drop the account and its zone from the manifest, approve, and delete `~/.claude-acme`.
+`access export` copies the zone's notes, its Log lines and the notes the account touched into a folder outside the vault, with a README. `access purge --apply` removes the account's tagged Log lines and its `touched_by` entries; without it, lint flags them once the account is gone. Then move `01-Projects/Acme` to the archive, drop the account, its zone and any `account_config_dir` entry for it in `[hosts.*]` from the manifest, approve, and delete `~/.claude-acme`.
 
 ### Migrating from 0.6.x
 

@@ -139,3 +139,27 @@ def test_run_hook_cli_survives_a_broken_vault_config(monkeypatch, tmp_path, caps
     # No cleanup needed: every other test imports erudition.server via the
     # reload_server/server fixtures, which set a valid ERUDITION_VAULT_PATH
     # and (re)import it fresh regardless of whether it's already cached.
+
+
+def test_the_memory_mirror_refuses_a_v6_accounts_config_folder(tmp_path, monkeypatch):
+    """After `access migrate` the manifest has no [scopes]: the work
+    account's folder comes from [accounts] and the approved lock."""
+    import types
+
+    from erudition.access import write_lock
+    from erudition.manifest import load_manifest
+
+    home, vault = tmp_path / "home", tmp_path / "vault"
+    (vault / "System").mkdir(parents=True)
+    (vault / "System/machines.toml").write_text(
+        '[access]\nschema = 2\n\n[accounts.acme]\nconfig_dir = "~/.claude-acme/.claude"\n'
+        'grants = [{ zone = "professional/acme", allow = ["read"] }]\n\n'
+        '[zones."professional/acme"]\nnotes = ["01-Projects/Acme"]\n', encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    write_lock(vault, load_manifest(vault).access)
+    config = types.SimpleNamespace(vault_path=vault, manifest_path=None)
+    refusal = hooks._mirror_refusal(config, home / ".claude-acme/.claude/projects/x/memory")
+    assert refusal and "acme" in refusal
+    assert hooks._mirror_refusal(config, home / ".claude/projects/x/memory") is None

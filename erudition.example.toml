@@ -42,10 +42,12 @@ memory_folder = "Memory"
 # what `erudition bootstrap` sets up and `erudition doctor` checks.
 # manifest_path = "System/machines.toml"
 
-# Scopes (a work or client account that sees only its slice of the vault) are
-# declared in the manifest, not here: see [scopes] in the README. A session
-# picks its scope from the ERUDITION_SCOPE env var, which `erudition bootstrap
-# --scope <name>` writes into that account's MCP entry.
+# Accounts and zones (a work or client account that sees only the zones it is
+# granted) are declared in the manifest's [access], [accounts] and [zones]
+# tables, not here: see "Access" in the README. A session runs as the account
+# whose config folder holds its CLAUDE_CONFIG_DIR; the ERUDITION_SCOPE env var,
+# which `erudition bootstrap --scope <name>` writes into that account's MCP
+# entry, only narrows the personal account.
 
 # Optional — omit this whole section to keep Erudition's default four-type
 # taxonomy (user / feedback / project / reference). Defining any [taxonomy.*]

@@ -23,3 +23,13 @@
 - **Host override.** The README names `account_config_dir` in `[hosts.<name>]`; 0.6.x's `scope_config_dir` is still read.
 - **No-remote repos.** A new repo with no remote counts as personal (plan vocabulary), so the README says to add the remote or a `repos` claim before the work account's first commit.
 - The strict xfail on the README test is gone; the test is `test_every_access_command_runs_as_shown`.
+
+### From the PR #58 review (2026-12-09)
+
+- **Memory mirror (fixed on 03's code, plan Amendments).** The Stop hook's refusal to copy the memory folder into a work account's config folder read only 0.6.x `[scopes]`, so a migrated vault lost it. It now also protects every non-personal account's folder from the live `[accounts]` and the approved lock. Covered by `test_the_memory_mirror_refuses_a_v6_accounts_config_folder`, which fails on the old code.
+- **README.**
+  - The example project is `Garden`, not a real one.
+  - Offboarding runs `access purge acme --apply --yes` and says to drop the account's `account_config_dir` host entries.
+  - `access show` is shown with its `Zones:` header, both zone lines and `Deny: none`.
+  - Grants come from "the approved lock".
+- **Tests and config.** The README test also runs a console block placed before the first `###`. `erudition.example.toml` points at "Access" and the `[accounts]`/`[zones]` tables.

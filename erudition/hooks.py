@@ -154,17 +154,28 @@ def _sync_vault_memory(config, transcript_path: str | None) -> tuple[bool, str]:
 
 def _mirror_refusal(config, target: Path) -> str | None:
     """Why the memory mirror must not write to `target`: it lies inside a
-    scope's Claude config folder, or inside a CLAUDE_CONFIG_DIR other than
-    the personal one. None when the target is fine."""
-    from erudition import scope
+    non-personal account's Claude config folder (from 0.6.x `[scopes]`, the
+    live `[accounts]` or the approved lock), or inside a CLAUDE_CONFIG_DIR
+    other than the personal one. None when the target is fine."""
+    from erudition import access, scope
     from erudition.manifest import load_manifest
 
     folders: dict[str, Path] = {}
+    tables: list[access.AccessTable] = []
     try:
         manifest = load_manifest(config.vault_path, config.manifest_path)
         folders = {f"scope {name}": folder for name, folder in scope.scope_config_dirs(manifest, config.vault_path).items()}
+        tables.append(manifest.access)
     except Exception as exc:  # noqa: BLE001
         print(f"scope config folders unknown: {exc}", file=sys.stderr)
+    lock = access.load_lock(config.vault_path)
+    if isinstance(lock, access.AccessTable):
+        tables.append(lock)
+    for table in tables:
+        for account_id in table.accounts:
+            folder = access.account_config_dir(table, account_id, access.host_key())
+            if account_id != access.PERSONAL and folder is not None:
+                folders.setdefault(f"account {account_id}", folder)
     env_dir = scope.env_config_dir()
     if env_dir is not None and not scope.same_folder(env_dir, scope.personal_config_dir()):
         folders["CLAUDE_CONFIG_DIR"] = env_dir
