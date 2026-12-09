@@ -17,7 +17,7 @@ Originally "Mnemos", renamed to "Erudition" on 2026-08-01 after a name check fou
 
 ## Conventions
 
-- Tests: `uv run pytest -q` (Windows, macOS and Linux in CI). Tests never touch a real vault: fixtures build temp vaults, and fake secrets are generated at run time, never stored.
+- Tests: `uv run pytest -q` (Windows, macOS and Linux in CI). Tests never touch a real vault: fixtures build temp vaults, and fake secrets are generated at run time, never stored. From a work account, run them as `env -u CLAUDE_CONFIG_DIR uv run pytest -q`: the fixtures approve a lock as the personal account.
 - Hooks fail open: a hook problem goes to stderr and the session carries on.
 - Every hook and command must survive running twice and a crash at any step: derive the change from current state, write to a temp file, rename it into place.
 - Concurrent writers (parallel sessions, hooks, obsidian-git) each get their own file or key and are merged where they're read; a lock is the last resort.
