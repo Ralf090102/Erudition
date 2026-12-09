@@ -55,6 +55,7 @@ Idea: a bot that takes over choosing and dispatching work, and asks the user to 
 - Nested projects deeper than two levels.
 - `tests/test_prescan.py::test_a_missing_repo_is_reported_not_skipped` flaked on macOS 3.11 CI (PR #62, 2026-12-09): removing the test repo raced git's detached auto-maintenance writing `.git/objects/maintenance.lock`. Turn off `maintenance.auto`/`gc.auto` in the tests' throwaway repos, or remove with retries.
 - `tests/test_stress.py` flakes on CI runners (seen 2026-12-07 on macOS and Windows, and earlier on `backlog/nested-projects` before v5): a stale `.erudition/log.lock` after the killed lock holder, a Stop-hook `git commit failed` when the obsidian-git loop commits between add and commit, and the 60 s cap. Each passed on rerun. Find out whether the leftover lock and the commit race are real bugs or test timing before trusting the test as a gate.
+- `tests/test_server_scope.py::test_search_hides_personal_hits` flaked on Windows 3.13 CI (PR #65, 2026-12-09): the search took 1594 ms, past `_SLOW_SEARCH_THRESHOLD_SECONDS` (0.3 s), so the slow-search notice was appended to the exact text the test compares. Fix: compare the first line, or pin the threshold high in the test.
 
 ## v6 candidate: flexible access control (council 2026-12-08, user approved for the backlog)
 
