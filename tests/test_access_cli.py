@@ -235,15 +235,38 @@ def test_scope_show_and_export_alias_access(approved, tmp_path):
 
 
 def test_export_takes_the_zone_its_log_and_notes_the_account_touched(approved, tmp_path):
+    personal = approved.vault / "Scratch" / "idea.md"
+    personal.parent.mkdir()
+    personal.write_text("---\ntouched_by: [tuncarp]\n---\n\n# Idea\n", encoding="utf-8")
     out = tmp_path / "export"
     _ok(cli(approved, "access", "export", "professional/tuncarp", str(out)))
     files = set(tree(out))
     assert {"01-Projects/Tuncarp/Tuncarp.md", "01-Projects/Tuncarp/Amblee/Amblee.md",
-            "01-Projects/Kioku/decks.md", "Log.md", "README.md"} <= files
+            "Scratch/idea.md", "Log.md", "README.md"} <= files
+    assert "01-Projects/Kioku/decks.md" not in files
     assert not any(f.startswith(("02-Areas", "Memory", "01-Projects/Orion")) for f in files)
     log = (out / "Log.md").read_text(encoding="utf-8")
     assert "[[Amblee]] fixed deploy" in log and "[[Tuncarp]] kickoff" in log
     assert "Fitness" not in log and "[[Kioku]]" not in log
+
+
+def test_export_of_a_shared_zone_leaves_out_another_shared_zones_touched_notes(approved, tmp_path):
+    other = approved.vault / "01-Projects/Other/notes.md"
+    other.parent.mkdir(parents=True)
+    other.write_text("---\ntouched_by: [tuncarp]\n---\n\n# Other\n", encoding="utf-8")
+    personal = approved.vault / "Scratch" / "idea.md"
+    personal.parent.mkdir()
+    personal.write_text("---\ntouched_by: [tuncarp]\n---\n\n# Idea\n", encoding="utf-8")
+    _ok(cli(approved, "zone", "add", "shared/other", "--notes", "01-Projects/Other"))
+    _ok(cli(approved, "zone", "grant", "tuncarp", "shared/other", "read"))
+    _ok(cli(approved, "access", "approve", "--yes"))
+    out = tmp_path / "export"
+    _ok(cli(approved, "access", "export", "shared/kioku", str(out)))
+    files = set(tree(out))
+    assert {"01-Projects/Kioku/Kioku.md", "01-Projects/Kioku/decks.md", "Scratch/idea.md"} <= files
+    assert "01-Projects/Other/notes.md" not in files
+    assert not any(f.startswith("01-Projects/Tuncarp") for f in files)
+    assert "[[Kioku]] added a deck" in (out / "Log.md").read_text(encoding="utf-8")
 
 
 def test_export_into_the_vault_refuses(approved):
