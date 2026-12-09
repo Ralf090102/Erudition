@@ -1,0 +1,3 @@
+exit 1
+Vault: <tmp>/vault
+Refused: this shell is scope 'acme'; run 'erudition bootstrap --scope acme' from the personal account (a shell without CLAUDE_CONFIG_DIR).

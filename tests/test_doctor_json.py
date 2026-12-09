@@ -1,0 +1,128 @@
+"""`erudition doctor --json` (v7 ticket 02): check records with stable IDs,
+schema 1 on stdout, text rendered from the same records, and the cached
+result a personal run leaves under `.erudition/doctor/`.
+
+The golden files under `fixtures/doctor_golden/` were captured from 0.7.3's
+doctor before the records existed; the text must stay byte-identical to them.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import sys
+from pathlib import Path
+
+import pytest
+
+import erudition
+from conftest import approve
+from erudition import bootstrap, doctor
+from test_bootstrap import setup  # noqa: F401  (a fixture healthy uses)
+from test_bootstrap_scope import FAKE_CLAUDE as SCOPE_FAKE_CLAUDE
+from test_bootstrap_scope import MANIFEST as SCOPE_MANIFEST
+from test_bootstrap_scope import SCOPE_FRAGMENT, TEMPLATE
+from test_doctor import healthy  # noqa: F401  (a fixture)
+
+GOLDEN = Path(__file__).parent / "fixtures" / "doctor_golden"
+ACCOUNT = "acme"
+
+
+@pytest.fixture
+def scoped(tmp_path, monkeypatch):
+    """A vault with an approved lock granting account `acme` two zones, a
+    fake `claude` on PATH, and git identity lookups stubbed so the login,
+    email and gh lines are the same on every machine."""
+    for name in ("ERUDITION_VAULT_PATH", "ERUDITION_CONFIG", "CLAUDE_PROJECT_DIR", "CLAUDE_CONFIG_DIR", "ERUDITION_SCOPE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ERUDITION_HOST", "thisbox")
+    vault, home, root, bin_dir = (tmp_path / n for n in ("vault", "home dir", "Code", "bin"))
+    for folder in (home, root, bin_dir):
+        folder.mkdir()
+    claude_dir = vault / "System" / "Claude"
+    for skill in ("eru-catchup", "tdd"):
+        (claude_dir / "skills" / skill).mkdir(parents=True)
+        (claude_dir / "skills" / skill / "SKILL.md").write_text(f"{skill}\n", encoding="utf-8")
+    (claude_dir / "CLAUDE.md").write_text("# Global\n", encoding="utf-8")
+    (claude_dir / "CLAUDE.scope.md").write_text(TEMPLATE, encoding="utf-8")
+    (claude_dir / "settings.fragment.json").write_text(json.dumps({"env": {"P": "1"}}), encoding="utf-8")
+    (claude_dir / "settings.scope.json").write_text(json.dumps(SCOPE_FRAGMENT), encoding="utf-8")
+    manifest = SCOPE_MANIFEST.replace("tuncarp", ACCOUNT).replace("Tuncarp", "Acme")
+    (vault / "System" / "machines.toml").write_text(
+        manifest.format(root=root, version=erudition.__version__), encoding="utf-8"
+    )
+    (vault / "01-Projects" / "Acme").mkdir(parents=True)
+    (vault / "01-Projects" / "Acme" / "Acme.md").write_text("---\ntype: project\n---\n", encoding="utf-8")
+    (vault / "00-Inbox" / "Acme").mkdir(parents=True)
+    approve(vault)
+
+    (bin_dir / "fake_claude.py").write_text(SCOPE_FAKE_CLAUDE, encoding="utf-8")
+    if os.name == "nt":
+        (bin_dir / "claude.cmd").write_text(f'@"{sys.executable}" "{bin_dir / "fake_claude.py"}" %*\n', encoding="utf-8")
+    else:
+        script = bin_dir / "claude"
+        script.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{bin_dir / "fake_claude.py"}" "$@"\n')
+        script.chmod(0o755)
+    monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setenv("FAKE_CLAUDE_LOG", str(tmp_path / "claude-calls.jsonl"))
+    monkeypatch.setattr(doctor, "_git_value",
+                        lambda folder, *args, env=None: "me@example.com" if args[-1] == "user.email" else None)
+    monkeypatch.setattr(doctor, "_gh_login", lambda env: "someone")
+    monkeypatch.chdir(tmp_path)
+    return {"vault": vault, "home": home, "config": home / ".claude-work" / ".claude", "tmp": tmp_path}
+
+
+def _bootstrap(world, capsys, *extra):
+    def no_prompt(question):
+        raise AssertionError(f"unexpected prompt: {question}")
+
+    code = bootstrap.run(["--vault", str(world["vault"]), "--home", str(world["home"]), "--yes", *extra], ask=no_prompt)
+    out = capsys.readouterr().out
+    assert code == 0, out
+
+
+def _text(world, capsys, *extra):
+    code = doctor.run(["--vault", str(world["vault"]), "--home", str(world["home"]), *extra])
+    return code, capsys.readouterr().out
+
+
+def _normalised(out: str, tmp: Path) -> str:
+    """The temp folder as `<tmp>`, the version as `<version>`, `/` for `\\`."""
+    for root in sorted({str(tmp.resolve()), str(tmp)}, key=len, reverse=True):
+        out = out.replace(root, "<tmp>")
+    return out.replace(erudition.__version__, "<version>").replace("\\", "/")
+
+
+def _golden(name: str, code: int, out: str, tmp: Path) -> None:
+    path = GOLDEN / f"{name}.txt"
+    text = f"exit {code}\n" + _normalised(out, tmp)
+    if not path.exists():
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(text.encode("utf-8"))
+        pytest.fail(f"captured {path.name}; commit it and rerun")
+    # read_text: a Windows checkout with core.autocrlf stores the file with \r\n.
+    assert text == path.read_text(encoding="utf-8")
+
+
+def test_text_of_a_healthy_personal_run_is_unchanged(healthy, capsys):  # noqa: F811
+    code, out = _text(healthy, capsys)
+    _golden("personal_healthy", code, out, healthy["tmp"])
+
+
+def test_text_of_a_personal_run_with_access_is_unchanged(scoped, capsys):
+    _bootstrap(scoped, capsys)
+    _bootstrap(scoped, capsys, "--scope", ACCOUNT)
+    code, out = _text(scoped, capsys)
+    _golden("personal_access", code, out, scoped["tmp"])
+
+
+def test_text_of_a_scope_run_is_unchanged(scoped, capsys):
+    _bootstrap(scoped, capsys, "--scope", ACCOUNT)
+    code, out = _text(scoped, capsys, "--scope", ACCOUNT)
+    _golden("scope", code, out, scoped["tmp"])
+
+
+def test_text_of_the_scope_shell_refusal_is_unchanged(scoped, capsys, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(scoped["config"]))
+    code, out = _text(scoped, capsys)
+    _golden("scope_shell_refusal", code, out, scoped["tmp"])
