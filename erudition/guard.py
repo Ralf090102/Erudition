@@ -120,7 +120,7 @@ def _judge(args: list[str]) -> str | None:
 
 _ACCESS_FILE = re.compile(r"(?<![\w.-])(machines\.toml|access\.lock)(?![\w-])", re.IGNORECASE)
 _ADMIN = re.compile(
-    r"\berudition[\w.-]*\s+(access\s+(?:approve|migrate|purge|suggest|show)|zone|scope\s+add)\b", re.IGNORECASE
+    r"\berudition[\w.-]*\s+(access\s+(?:approve|migrate|purge|suggest|show)|zone|scope\s+(?:add|show))\b", re.IGNORECASE
 )
 _PYTHON = re.compile(r"\bpython[\d.]*(?:\.exe)?\b", re.IGNORECASE)
 _ADMIN_CODE = re.compile(r"\b(write_lock|access_cli|scope_cli|cli\.main)\b")
