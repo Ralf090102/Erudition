@@ -102,11 +102,15 @@ Windows install, bootstrap and smoke steps 1, 2 and 5 are done (board rows 09, 1
 
 ## v7 candidate: 0.8.0 (0.7.2 council 2026-12-09, user approved for the backlog)
 
+**Planned into `specs/v7/` on 2026-12-09** (grill Q1–Q14), with the export overreach and the CLAUDE.md re-render from "From the v6 smoke run" and the three CI flakes from "From v5 planning". The git-guard drive-path hole ships first as 0.7.4 (Q1).
+
 Plan with `/ticket` (plan, grill, spec critic, sign-off) once v6 closes (09 and 10 done on both machines). 0.7.2 took the read-only deny fix (v6/11) and the digest's logged-in-session skip (v6/12).
 
 - **Link-derived read access, reshaped as grant suggestions.** The ask: let an account read the notes a shared note links to (`[[Orion]]` from a shared project note). Live links can't be the rule: an account with write could add a link and grant itself any note. The council's shape: approving access (or `zone grant`) lists the notes each granted shared note links to and offers them as ordinary explicit grants, so grants keep one source, the lock format doesn't change, and every grant shows in the approve diff. A link set frozen into the lock was the option this beat. Questions for the grill: which links count (wiki links, aliases, heading and block links, embeds, links inside code fences), whether links are followed past one hop, a link to a personal note (offered, but flagged as widening into personal), renamed or deleted targets, and what `access show` says when a shared note gains links after approval.
 - **`erudition doctor --json`.** Machine-readable output with a stable ID per check and a versioned schema. Its first consumer is v6/10's smoke run (assert on the JSON instead of scraping text); the session-start brief telling the agent what is broken on this machine is the second. Build it with a consumer, so the schema isn't guessed.
 
 ## Scoped lint (raised 2026-12-09)
+
+Deferred from v7 (Q2): it loosens `PERSONAL_ONLY`, a boundary change of its own. v7/05's cached doctor result (the personal account runs the check, a work session reads only its own account's result, IDs without details) is the precedent to reuse.
 
 - `erudition lint` read-only in a scope, on the scope's own paths: today `PERSONAL_ONLY` in `cli.py` refuses it for every non-personal account, so a work session can't lint what it just wrote and `eru-session-end` hands the paths to the personal account instead. Resolve links and heading anchors only against notes the scope can read, and report a link into a personal note as "not checked" (never "points at no note"), so lint doesn't reveal whether a personal note exists. Keep the skill's hand-off line for older installs.
