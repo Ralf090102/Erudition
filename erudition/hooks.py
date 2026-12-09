@@ -912,8 +912,11 @@ def _account_guard(hook_input: dict, command: str) -> tuple[int, str]:
 
     def can_write(repo: Path) -> str | None:
         root = projects_root()
-        top = access._top_folder(repo, root) if root is not None else None
-        if root is None or top is None:
+        if root is None:
+            return (f"{account.id} can't commit or push on {host}: the approved access has no projects_root for "
+                    f"{host}, so no repo can be judged (ask the user to add [hosts.{host}] and approve)")
+        top = access._top_folder(repo, root)
+        if top is None:
             return None
         if table is None:
             assert isinstance(lock, access.LockProblem)

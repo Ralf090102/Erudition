@@ -73,3 +73,8 @@ Raised by the 2026-12-08 scope leak (vault note `01-Projects/Erudition/Erudition
 
 - Grant expiry (`{ zone, allow, until }`): nothing the user described needs a grant that ends on its own (grill Q4).
 - A session-start line counting refusals: `access show` and `doctor` show them; a line would cost context every session (grill Q18).
+
+## Windows cutover to v6 (deferred 2026-12-09, Windows unavailable until 2026-12-11)
+
+- v6/09 on Windows: pull the vault, `uv tool install --force erudition-mcp==0.7.1` (Claude sessions closed), `erudition bootstrap --scope tuncarp`, then `doctor --scope tuncarp`: the lock must name the Windows host key, or its work hooks resolve `foreign` and every commit refuses.
+- v6/10 on Windows: steps 1, 2, 5 and 7 (smoke tests, headless work session, fresh-eyes probe, transcript grep), and a Windows work session writing `shared/smoke`'s note while the Mac's zone is approved and pulled, with its deny entries matching the Mac's.

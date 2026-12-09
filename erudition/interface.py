@@ -27,6 +27,8 @@ from typing import Any
 
 from erudition.manifest import Manifest
 
+_ACCOUNT_ID = re.compile(r"[a-z0-9-]+")
+
 
 class InterfaceError(RuntimeError):
     """Raised when the interface file named by the manifest is missing or malformed."""
@@ -71,13 +73,15 @@ class Tier:
 @dataclass(frozen=True)
 class LogSpec:
     """`sources` are fnmatch patterns, e.g. "manual", "auto:*". A tag may
-    add an account after a comma (`manual, tuncarp`); only the source part
-    is matched."""
+    add an account ID after a comma (`manual, tuncarp`); the source part is
+    matched and the suffix must be shaped like an account ID."""
 
     sources: tuple[str, ...] = ("manual",)
 
     def allows(self, source: str) -> bool:
-        part = source.partition(",")[0].strip()
+        part, comma, account = (s.strip() for s in source.partition(","))
+        if comma and not _ACCOUNT_ID.fullmatch(account):
+            return False
         return any(fnmatch.fnmatchcase(part, pattern) for pattern in self.sources)
 
 

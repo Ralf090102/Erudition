@@ -435,7 +435,8 @@ def repo_zone(
     Outside `projects_root`: None. Inside: the zone claiming its top folder
     by name, then the zone whose `remotes` prefix matches its origin; else
     "personal" when the origin's owner is a personal `github` login (on any
-    host), it has no origin, or its folder maps (`[automation.projects]`) to
+    host), it has no origin or one that isn't a hosted remote (a local path,
+    `file://`), or its folder maps (`[automation.projects]`) to
     a personal project note; else None.
     """
     folder = _top_folder(repo_dir, projects_root)
@@ -454,7 +455,7 @@ def repo_zone(
             return claims[0]
         if remote.owner in table.accounts.get(PERSONAL, PERSONAL_ACCOUNT).github:
             return PERSONAL
-    elif not (remote_url or "").strip():
+    else:
         return PERSONAL
     note_name = _lookup_folder(automation_projects or {}, folder)
     if note_name and vault is not None:

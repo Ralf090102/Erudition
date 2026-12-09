@@ -20,7 +20,9 @@ writes (v6/06): a `commit` or `push` in a repo under `projects_root` that is
 personal or in a zone the account can't write, or in a repo the guard can't
 place (`cd "$X" && git push`); any command naming `machines.toml` or
 `access.lock`; `erudition access approve|migrate|purge`, `erudition zone …`
-and `erudition scope add`; and changes to where a repo pushes (`git remote
+and `erudition scope add` under any module or script name, and a Python
+command that calls the access-changing code (`write_lock`, `access_cli`,
+`scope_cli`, `cli.main`); and changes to where a repo pushes (`git remote
 add|set-url|rename|remove`, `git config` writes to `remote.*`, `url.*` or
 `include*`, and the same keys through `git -c` or `--config-env`). The
 working repo follows a plain `cd <path>` or `pushd <path>` that starts a
@@ -114,8 +116,10 @@ def _judge(args: list[str]) -> str | None:
 
 _ACCESS_FILE = re.compile(r"(?<![\w.-])(machines\.toml|access\.lock)(?![\w-])", re.IGNORECASE)
 _ADMIN = re.compile(
-    r"\berudition(?:\.exe)?\s+(access\s+(?:approve|migrate|purge)|zone|scope\s+add)\b", re.IGNORECASE
+    r"\berudition[\w.-]*\s+(access\s+(?:approve|migrate|purge)|zone|scope\s+add)\b", re.IGNORECASE
 )
+_PYTHON = re.compile(r"\bpython[\d.]*(?:\.exe)?\b", re.IGNORECASE)
+_ADMIN_CODE = re.compile(r"\b(write_lock|access_cli|scope_cli|cli\.main)\b")
 _REMOTE_CHANGES = {"add", "set-url", "rename", "remove", "rm"}
 _CONFIG_WRITE_FLAGS = {"--add", "--replace-all", "--unset", "--unset-all", "--rename-section", "--remove-section"}
 _CONFIG_WRITE_VERBS = {"set", "unset", "rename-section", "remove-section"}
@@ -153,7 +157,11 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
     if admin:
         what = " ".join(admin.group(1).split())
         return f"{account} can't run `erudition {what}`: only the personal account changes access"
-    here: Path | None = None if _GIT_ENV.search(command) else (Path(cwd) if cwd else None)
+    code = _ADMIN_CODE.search(command) if _PYTHON.search(command) else None
+    if code:
+        return f"{account} can't call erudition's {code.group(1)} from Python: only the personal account changes access"
+    redirected = bool(_GIT_ENV.search(command))
+    here: Path | None = None if redirected else (Path(cwd) if cwd else None)
     for raw in _SEGMENT_SPLIT.split(command):
         words = re.sub(r"[\"'()]", " ", raw).split()
         if not words:
@@ -166,7 +174,7 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
         after_git = False
         for i, word in enumerate(words):
             if _is_git(word.strip("`$")):
-                reason = _git_block(words[i + 1 :], here, account, can_write)
+                reason = _git_block(words[i + 1 :], here, account, can_write, redirected)
                 if reason:
                     return reason
                 after_git = True
@@ -182,7 +190,11 @@ def _plain_cd(raw: str, words: list[str]) -> bool:
             and not (len(words) == 2 and words[1].startswith("-") and words[1] != "-"))
 
 
-def _git_block(args: list[str], here: Path | None, account: str, can_write: RepoCheck) -> str | None:
+def _git_block(args: list[str], here: Path | None, account: str, can_write: RepoCheck,
+               redirected: bool = False) -> str | None:
+    """Why this git invocation is refused, else None. Once the git dir or
+    work tree is redirected (`--git-dir`, `--work-tree`, a `GIT_*` variable),
+    no `-C` places the repo again: git honours the redirect after `-C`."""
     repo, placed = here, here is not None
     i = 0
     while i < len(args) and args[i].startswith("-"):
@@ -190,7 +202,7 @@ def _git_block(args: list[str], here: Path | None, account: str, can_write: Repo
         takes_value = option in _GLOBAL_OPTIONS_TAKING_A_VALUE and not inline
         value = inline or (args[i + 1] if takes_value and i + 1 < len(args) else "")
         if option in _UNPLACEABLE:
-            placed = False
+            redirected = True
         elif option in _CONFIG_OPTIONS and value.lower().startswith(_REDIRECT_KEYS):
             return f"{account} can't change a repo's remotes (git {option} {value.split('=', 1)[0]})"
         elif option == "-C":
@@ -209,7 +221,7 @@ def _git_block(args: list[str], here: Path | None, account: str, can_write: Repo
         return f"{account} can't change a repo's remotes (git config)"
     if sub not in ("commit", "push"):
         return None
-    if not placed or repo is None:
+    if redirected or not placed or repo is None:
         return f"{account} can't {sub} here: can't tell which repo"
     return can_write(repo)
 

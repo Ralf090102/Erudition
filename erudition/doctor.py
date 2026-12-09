@@ -515,7 +515,11 @@ def check_scope_deny(r: Report, settings: dict, vault: Path, name: str, fix: str
     if not isinstance(lock, access.AccessTable):
         r.fail("deny", f"{access.LOCK_PATH} is {lock.kind}", "run `erudition access approve` as the personal account")
         return
-    wanted = denyrules.deny_rules(lock, name, vault, access.host_key())
+    host = access.host_key()
+    if lock.projects_root(host) is None:
+        r.warn("deny", f"the approved lock has no projects_root for {host}: no repo is denied and {name} can't "
+                       f"commit or push here; add [hosts.{host}] projects_root and run `erudition access approve`")
+    wanted = denyrules.deny_rules(lock, name, vault, host)
     missing = [rule for rule in wanted if rule not in deny]
     if missing:
         r.fail("deny", "missing " + ", ".join(missing), fix)

@@ -629,7 +629,7 @@ def approved_scope(vault: Path, manifest: Manifest, name: str) -> ScopeSpec | st
 def scope_refusal(name: str) -> str:
     return (
         f"Refused: this shell is scope '{name}'; run 'erudition bootstrap --scope {name}' "
-        "or unset CLAUDE_CONFIG_DIR."
+        "from the personal account (a shell without CLAUDE_CONFIG_DIR)."
     )
 
 
