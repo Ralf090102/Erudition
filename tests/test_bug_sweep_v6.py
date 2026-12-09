@@ -27,7 +27,7 @@ def world(tmp_path, monkeypatch):
     "git --work-tree={jat} -C {play} commit -m x",
 ])
 def test_an_absolute_dash_c_does_not_undo_a_redirected_git_dir(world, capsys, command):
-    command = command.format(jat=world.code / "JAT", play=world.code / "Playground")
+    command = command.format(jat=(world.code / "JAT").as_posix(), play=(world.code / "Playground").as_posix())
     code, err = guard(capsys, command, world.home, world.work_transcript)
     assert code == 2 and "can't tell which repo" in err
 

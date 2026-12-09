@@ -30,10 +30,13 @@ segment, from the hook's cwd, and `git -C <path>`. Any other directory change
 (`cd` inside `sh -c` or a subshell, `cd -P`, `builtin cd`, `popd`, `env -C`)
 and any `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE` or
 `GIT_CONFIG*` variable in the command leaves the repo unknown, so a commit or
-push after it is refused. On Windows a `cd` or `-C` path written the Git Bash
-or Cygwin way (`/d/x`, `/cygdrive/d/x`) names drive `D:`, and any other path
-rooted without a drive (`/srv`, `\\srv`) or with a drive but no root (`D:x`)
-leaves the repo unknown too.
+push after it is refused. A `cd` carries only across `&&`: after `;`, `||`,
+`&`, `|` or a newline the next command may run where the shell started, so
+the repo is unknown from there on. A `cd` or `-C` path holding a backslash
+leaves it unknown too. On Windows a path written the Git Bash or Cygwin way
+(`/d/x`, `/cygdrive/d/x`) names drive `D:`, and any other path rooted without
+a drive (`/srv`), with a drive but no root (`D:x`), a device path (`//?/D:/x`)
+or a `..` above a drive root (`/c/../d`) leaves the repo unknown.
 """
 
 from __future__ import annotations
@@ -50,6 +53,7 @@ ALLOW = 0
 _GLOBAL_OPTIONS_TAKING_A_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
 _PUSH_FLAGS = {"-f", "--force", "--mirror", "--prune", "--delete", "-d"}
 _SEGMENT_SPLIT = re.compile(r"[;&|\n]+")
+_SEGMENT_SPLIT_KEEPING_JOINERS = re.compile(r"([;&|\n]+)")
 _STRIP = re.compile(r"[\"'`()$]")
 
 
@@ -147,10 +151,14 @@ _GIT_BASH_DRIVE = re.compile(r"(?:/cygdrive)?/([A-Za-z])(?=/|$)")
 
 def windows_target(target: str) -> str | None:
     """A `cd` or `git -C` path as Windows places it: `/d/x` and
-    `/cygdrive/d/x` become `D:/x`; a path rooted without a drive (`/srv`,
-    `\\srv`) or with a drive but no root (`D:x`) is None, because Windows
-    resolves it against a current drive or folder the guard can't see."""
+    `/cygdrive/d/x` become `D:/x`. None for a path rooted without a drive
+    (`/srv`, `\\srv`: on the current drive, or Git Bash's install folder),
+    with a drive but no root (`D:x`: against that drive's own current
+    folder), or a device path (`\\\\?\\D:\\x`, `\\\\.\\x`), whose drive the
+    zone check doesn't read as `D:`."""
     slashed = target.replace("\\", "/")
+    if slashed.startswith(("//?/", "//./")):
+        return None
     drive = _GIT_BASH_DRIVE.match(slashed)
     if drive:
         slashed = f"{drive.group(1).upper()}:/{slashed[drive.end():].lstrip('/')}"
@@ -158,18 +166,34 @@ def windows_target(target: str) -> str | None:
     return None if bool(pure.drive) != bool(pure.root) else slashed
 
 
+def _climbs_above_drive(path: PureWindowsPath) -> bool:
+    """True when a `..` in `path` goes above its drive root, where Git Bash
+    lands in its own install folder (`/c/..`) instead of staying on `C:\\`."""
+    depth = 0
+    for part in path.parts[1:]:
+        depth += -1 if part == ".." else 1
+        if depth < 0:
+            return True
+    return False
+
+
 def _place(base: Path | None, target: str) -> Path | None:
     """Where a `cd` or `git -C` to `target` lands from `base` (None when
-    unknown), else None when the guard can't tell."""
-    if _dynamic(target):
+    unknown), else None when the guard can't tell. A backslash makes any path
+    unplaceable: quotes are gone by now, so an escape (`\\.` is `.` to the
+    shell) and a literal backslash look the same."""
+    if _dynamic(target) or "\\" in target:
         return None
     if sys.platform == "win32":
         # platform: Git Bash spells D: as /d/ (Cygwin /cygdrive/d/), which pathlib puts on the cwd's drive
         native = windows_target(target)
         if native is None:
             return None
-        if PureWindowsPath(native).is_absolute():
-            return Path(os.path.normpath(native))
+        pure = PureWindowsPath(native)
+        if pure.is_absolute():
+            return None if _climbs_above_drive(pure) else Path(os.path.normpath(native))
+        if base is not None and not native.startswith("~") and _climbs_above_drive(PureWindowsPath(str(base)) / pure):
+            return None
         target = native
     path = Path(target).expanduser()
     if path.is_absolute():
@@ -201,24 +225,27 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
         return f"{account} can't call erudition's {code.group(1)} from Python: only the personal account changes access"
     redirected = bool(_GIT_ENV.search(command))
     here: Path | None = None if redirected else (Path(cwd) if cwd else None)
-    for raw in _SEGMENT_SPLIT.split(command):
+    changed_folder = False
+    parts = _SEGMENT_SPLIT_KEEPING_JOINERS.split(command)
+    for raw, joiner in zip(parts[::2], [*parts[1::2], ""], strict=True):
         words = re.sub(r"[\"'()]", " ", raw).split()
-        if not words:
-            continue
-        if _plain_cd(raw, words):
+        if words and _plain_cd(raw, words):
             here = _moved(here, words[1] if len(words) > 1 else None)
-            continue
-        if _ENV_CHDIR.search(raw):
-            here = None
-        after_git = False
-        for i, word in enumerate(words):
-            if _is_git(word.strip("`$")):
-                reason = _git_block(words[i + 1 :], here, account, can_write, redirected)
-                if reason:
-                    return reason
-                after_git = True
-            elif word in _CD_WORDS and not after_git:
+            changed_folder = True
+        elif words:
+            if _ENV_CHDIR.search(raw):
                 here = None
+            after_git = False
+            for i, word in enumerate(words):
+                if _is_git(word.strip("`$")):
+                    reason = _git_block(words[i + 1 :], here, account, can_write, redirected)
+                    if reason:
+                        return reason
+                    after_git = True
+                elif word in _CD_WORDS and not after_git:
+                    here = None
+        if changed_folder and joiner.strip() != "&&":
+            here = None
     return None
 
 

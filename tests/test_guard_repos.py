@@ -41,7 +41,8 @@ def test_a_read_only_grant_does_not_allow_a_commit(world, capsys):
 
 
 def test_commit_with_dash_c_into_a_personal_repo_is_blocked(world, capsys):
-    code, err = guard(capsys, f"git -C {world.code / 'JAT'} commit -m x", world.home, _as(world, "tuncarp"))
+    code, err = guard(capsys, f"git -C {(world.code / 'JAT').as_posix()} commit -m x", world.home,
+                      _as(world, "tuncarp"))
     assert code == 2 and "can't commit to JAT" in err
 
 
@@ -249,6 +250,9 @@ def test_a_git_bash_drive_path_into_a_work_repo_is_allowed(world, capsys):
     ("~/x", "~/x"),
     ("/srv/personal-repo", None),
     ("\\GitHub\\personal-repo", None),
+    ("//?/D:/GitHub/personal-repo", None),
+    ("\\\\?\\D:\\GitHub\\personal-repo", None),
+    ("//./D:/GitHub/personal-repo", None),
     ("/dd/personal-repo", None),
     ("/cygdrive", None),
     ("/cygdrive/personal-repo", None),
@@ -293,6 +297,73 @@ def test_on_windows_a_git_bash_drive_path_places_the_repo(monkeypatch, command):
 def test_on_windows_a_rooted_path_without_a_drive_cant_be_placed(monkeypatch, command):
     reason, asked = _placed_repos(monkeypatch, "win32", command, "C:/Users/me")
     assert reason is not None and "can't tell which repo" in reason and asked == [], (reason, asked)
+
+
+@pytest.mark.parametrize(("command", "cwd"), [
+    ("cd /c/../d/GitHub/personal-repo && git commit -m x", "C:/Users/me"),
+    ("cd /c && cd ../d/GitHub/personal-repo && git commit -m x", "C:/Users/me"),
+    ("cd /c/.. && cd d/GitHub/personal-repo && git push", "C:/Users/me"),
+    ("cd .. && cd d/GitHub/personal-repo && git push", "C:/"),
+    ("git -C /c/../d/GitHub/personal-repo commit -m x", "C:/Users/me"),
+    ("cd //?/D:/GitHub/personal-repo && git commit -m x", "C:/Users/me"),
+])
+def test_on_windows_climbing_above_a_drive_root_or_a_device_path_cant_be_placed(monkeypatch, command, cwd):
+    """Git Bash's `/c/..` is its own install folder, from which `d/…` is
+    drive D:; a `\\\\?\\` path is D: to Windows but not to the zone check."""
+    reason, asked = _placed_repos(monkeypatch, "win32", command, cwd)
+    assert reason is not None and "can't tell which repo" in reason and asked == [], (reason, asked)
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+@pytest.mark.parametrize("command", [
+    "cd \\/d/GitHub/personal-repo && git commit -m x",
+    "cd /d/GitHub/work-repo/\\.\\./personal-repo && git commit -m x",
+    "git -C /srv/work-repo/\\.\\./personal-repo commit -m x",
+    "git -C D:\\GitHub\\personal-repo commit -m x",
+    "cd 'D:\\GitHub\\personal-repo' && git push",
+])
+def test_a_backslash_in_a_cd_or_dash_c_path_cant_be_placed(monkeypatch, platform, command):
+    """The guard sees words with their quotes stripped, so it can't tell an
+    escaping backslash (`\\.` is `.` to the shell) from a literal one."""
+    reason, asked = _placed_repos(monkeypatch, platform, command, "C:/Users/me")
+    assert reason is not None and "can't tell which repo" in reason and asked == [], (reason, asked)
+
+
+@pytest.mark.parametrize("command", [
+    "cd {nowhere}; git commit -m x",
+    "cd {nowhere}\ngit commit -m x",
+    "cd {nowhere} || git commit -m x",
+    "cd {nowhere} & git push",
+    "cd {nowhere} | git push",
+    "cd {nowhere} && false || git commit -m x",
+    "cd {nowhere} && true; git push",
+    "cd {work} && git commit -m x; git push",
+])
+def test_a_cd_that_may_have_failed_leaves_the_repo_unknown(tmp_path, command):
+    """Only `&&` runs the next command in the folder a `cd` reached: after
+    `;`, `||`, `&`, `|` or a newline it may run where the shell started."""
+    command = command.format(nowhere=(tmp_path / "nowhere").as_posix(), work=(tmp_path / "work").as_posix())
+    asked: list[str] = []
+
+    def can_write(repo: Path) -> str | None:
+        asked.append(repo.name)
+        return None
+
+    reason = git_guard.account_block(command, (tmp_path / "personal").as_posix(), "tuncarp", can_write)
+    assert reason is not None and "can't tell which repo" in reason, (reason, asked)
+
+
+def test_a_cd_followed_only_by_and_and_carries(tmp_path):
+    asked: list[str] = []
+
+    def can_write(repo: Path) -> str | None:
+        asked.append(repo.name)
+        return None
+
+    work = (tmp_path / "work").as_posix()
+    command = f"cd {work} && git add . && git commit -m x && git push"
+    assert git_guard.account_block(command, (tmp_path / "personal").as_posix(), "tuncarp", can_write) is None
+    assert asked == ["work", "work"]
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="on POSIX /d and /srv are ordinary folders")
