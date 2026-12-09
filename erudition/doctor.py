@@ -737,6 +737,39 @@ def write_cache(vault: Path, account: str, doc: dict) -> Path:
     return path
 
 
+CACHE_TIME = "%Y-%m-%dT%H:%M:%SZ"
+
+
+def read_cached(vault: Path, host: str, account: str) -> dict | Literal["missing", "unreadable"]:
+    """The account's cached result on `host`: the parsed document, `missing`
+    when there is no file, or `unreadable` when it isn't a schema-1 document
+    whose every check has a known ID and status, so a reader can print its
+    values."""
+    if not _ACCOUNT_NAME.fullmatch(account) or Path(host).name != host or host in ("", ".", ".."):
+        return "unreadable"
+    path = vault / workdir.NAME / CACHE_DIR / host / f"{account}.json"
+    if not path.is_file():
+        return "missing"
+    try:
+        doc = json.loads(path.read_text(encoding="utf-8"))
+        dt.datetime.strptime(doc["generated_at"], CACHE_TIME)
+        valid = (
+            doc["schema"] == SCHEMA
+            and type(doc["schema"]) is int
+            and isinstance(doc["failed"], bool)
+            and isinstance(doc["checks"], list)
+            and all(
+                isinstance(c, dict)
+                and isinstance(c["id"], str) and c["id"] in CHECK_IDS
+                and isinstance(c["status"], str) and c["status"] in MARKS
+                for c in doc["checks"]
+            )
+        )
+    except (OSError, ValueError, KeyError, TypeError):
+        return "unreadable"
+    return doc if valid else "unreadable"
+
+
 def _check(r: Report, vault: Path | None, home: Path, scope: str | None) -> bool:
     """Record every check. False when the run stopped before checking this
     machine against a vault: no vault, a bad one, or the scope-shell refusal."""

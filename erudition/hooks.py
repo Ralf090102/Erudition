@@ -43,6 +43,7 @@ ready-to-copy settings.json snippet.
 
 from __future__ import annotations
 
+import datetime
 import json
 import os
 import re
@@ -350,6 +351,10 @@ def _session_lines(config) -> list[str]:
         lines.append(
             f"⚠️ Host {key} is not in {config.manifest_path}: run erudition bootstrap"
         )
+    if manifest.hosts:
+        line = _doctor_line_for(config.vault_path, None)
+        if line:
+            lines.append(line)
     return lines
 
 
@@ -481,13 +486,16 @@ SCOPE_STATUS = {
     "access": "stop: access files changed outside the personal account; not committed",
 }
 BRIEF_LIMIT = 4000
-_BRIEF_LOG_LINES = 5
+_BRIEF_LOG_LINES = 4
 _BRIEF_NOW_ITEMS = 5
 _BRIEF_DECISIONS = 3
-_BRIEF_ITEM_CHARS = 200
+_BRIEF_ITEM_CHARS = 120
 _BRIEF_WHERE_ITEMS = 6
 _BRIEF_GOTCHA_CHARS = 200
-_BRIEF_GOTCHAS_BYTES = 1400
+_BRIEF_GOTCHAS_BYTES = 1000
+DOCTOR_LINE_BYTES = 200
+_DOCTOR_IDS = 3
+_DOCTOR_STALE_DAYS = 7
 WHERE_LABEL = "Where to look first"
 
 
@@ -558,6 +566,57 @@ def _scope_sync_status(warnings: list[str]) -> list[str]:
     return out
 
 
+def doctor_line(result, account: str | None, now: datetime.datetime | None = None) -> str | None:
+    """The one session-start line about doctor's cached `result` (what
+    `doctor.read_cached` returned), at most DOCTOR_LINE_BYTES. Only IDs that
+    `read_cached` checked against `doctor.CHECK_IDS` and the two marks are
+    printed, never a record's detail or fix. None when nothing is wrong
+    and the result is fresh."""
+    from erudition import doctor
+
+    where = f" --scope {account}" if account else ""
+    source = " from the personal account" if account else ""
+    run = f"erudition doctor{where}{source}"
+    if result == "missing":
+        return f"doctor: no result on this host yet → run {run}"
+    if result == "unreadable":
+        return f"doctor: last result unreadable → rerun {run}"
+    now = now or datetime.datetime.now(datetime.timezone.utc)
+    made = datetime.datetime.strptime(result["generated_at"], doctor.CACHE_TIME).replace(tzinfo=datetime.timezone.utc)
+    days = max((now - made).days, 0)
+    stale = days > _DOCTOR_STALE_DAYS
+    age = ("today" if days == 0 else f"{days}d ago") + (", stale" if stale else "")
+    checks = result["checks"]
+    shown: list[str] = []
+    for status, mark in (("fail", "❌"), ("warn", "⚠️")):
+        for record in checks:
+            item = f"{mark} {record['id']}"
+            if record["status"] == status and item not in shown:
+                shown.append(item)
+    if not shown:
+        return f"doctor ({age}): no problems then → rerun {run}" if stale else None
+    for count in range(min(len(shown), _DOCTOR_IDS), -1, -1):
+        rest = len(shown) - count
+        items = shown[:count] + ([f"+{rest} more"] if rest else [])
+        line = f"doctor ({age}): {', '.join(items)} → run {run}"
+        if len(line.encode("utf-8")) <= DOCTOR_LINE_BYTES:
+            break
+    return line
+
+
+def _doctor_line_for(vault: Path, account: str | None) -> str | None:
+    """`doctor_line` for `account`'s cache on this host (None is the
+    personal account). Fails open: no line and one fixed stderr string."""
+    from erudition import doctor
+    from erudition.manifest import host_key
+
+    try:
+        return doctor_line(doctor.read_cached(vault, host_key(), account or "personal"), account)
+    except Exception:  # noqa: BLE001
+        print("doctor line skipped", file=sys.stderr)
+        return None
+
+
 def _scope_session_lines(config, manifest) -> list[str]:
     import erudition
     from erudition.git_utils import is_git_repo, sync_at_session_start
@@ -608,6 +667,8 @@ def scope_brief(vault: Path, interface, manifest, scope, cwd: str) -> str:
     project = mapped if mapped in projects else _index_project(scope, root, projects)
 
     header = f"Scope {scope.name} · repo {repo or Path(cwd).name or cwd} → [[{project or scope.name}]]"
+    doctor = _doctor_line_for(vault, scope.name)
+    head = [header, doctor] if doctor else [header]
     sections: list[list[str]] = []
     note = _project_note(vault, scope, root, project) if project else None
     if note is not None:
@@ -632,7 +693,7 @@ def scope_brief(vault: Path, interface, manifest, scope, cwd: str) -> str:
             sections.append(["Recent Log:"] + [f"- {e.date:%m-%d} {_clip(e.line[2:])}" for e in entries])
 
     def text(parts: list[list[str]]) -> str:
-        return "\n\n".join(["\n".join(part) for part in [[header], *parts]])
+        return "\n\n".join(["\n".join(part) for part in [head, *parts]])
 
     while sections and len(text(sections).encode("utf-8")) > BRIEF_LIMIT:
         sections.pop()
