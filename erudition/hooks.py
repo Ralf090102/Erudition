@@ -45,6 +45,7 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import sys
 from pathlib import Path
 from typing import Callable
@@ -479,10 +480,15 @@ SCOPE_STATUS = {
     "held": "Vault commit held: a Daily line needs fixing; open a personal session.",
     "access": "stop: access files changed outside the personal account; not committed",
 }
-BRIEF_LIMIT = 1200
+BRIEF_LIMIT = 4000
 _BRIEF_LOG_LINES = 5
 _BRIEF_NOW_ITEMS = 5
 _BRIEF_DECISIONS = 3
+_BRIEF_ITEM_CHARS = 240
+_BRIEF_WHERE_ITEMS = 8
+_BRIEF_GOTCHA_CHARS = 200
+_BRIEF_GOTCHAS_BYTES = 1600
+WHERE_LABEL = "Where to look first"
 
 
 def scope_status(kind: str, **values: str) -> str:
@@ -585,15 +591,20 @@ def _scope_session_start(name: str, hook_input: dict) -> dict:
 
 def scope_brief(vault: Path, interface, manifest, scope, cwd: str) -> str:
     """The scoped session-start brief, at most BRIEF_LIMIT bytes: a header
-    naming the repo's project, its open `### Now` objectives, its last
+    naming the repo's project, its open `### Now` objectives, the
+    `**Where to look first:**` list in its `## State`, its `## Gotchas`
+    (clipped to _BRIEF_GOTCHAS_BYTES with a link to the rest), its last
     Decisions, the repo board's first ready ticket and the scope's recent
-    Log lines. Sections are dropped from the bottom to fit."""
+    Log lines. A section the note lacks is left out; sections are dropped
+    from the bottom to fit."""
     from erudition import logline
 
     root = interface.folders.projects if interface else "01-Projects"
     projects = scope.projects(root)
     repo, repo_dir = _repo_of(manifest, cwd)
     mapped = manifest.automation.project_for(repo) if repo else None
+    if mapped not in projects:
+        mapped = _project_by_repo(vault, scope, root, projects, repo) if repo else None
     project = mapped if mapped in projects else _index_project(scope, root, projects)
 
     header = f"Scope {scope.name} · repo {repo or Path(cwd).name or cwd} → [[{project or scope.name}]]"
@@ -602,7 +613,13 @@ def scope_brief(vault: Path, interface, manifest, scope, cwd: str) -> str:
     if note is not None:
         now = _now_items(note)
         if now:
-            sections.append(["Now:"] + [f"- {item}" for item in now])
+            sections.append(["Now:"] + [f"- {_clip(item, _BRIEF_ITEM_CHARS)}" for item in now])
+        where = _where_to_look(note)
+        if where:
+            sections.append([f"{WHERE_LABEL}:"] + where)
+        gotchas = _gotchas(note)
+        if gotchas:
+            sections.append(["Gotchas:"] + gotchas)
         decisions = _last_decisions(note)
         if decisions:
             sections.append(["Recent decisions:"] + decisions)
@@ -673,6 +690,63 @@ def _project_note(vault: Path, scope, root: str, name: str):
             text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
             return parse_note(rel, text, len(text.encode("utf-8")))
     return None
+
+
+def _project_by_repo(vault: Path, scope, root: str, projects: list[str], repo: str) -> str | None:
+    """The readable project whose note's `repo:` frontmatter names this repo
+    folder (its last path part, case-insensitive), or None."""
+    for name in projects:
+        note = _project_note(vault, scope, root, name)
+        value = str((note.frontmatter.get("repo") if note else None) or "").strip().rstrip("/\\")
+        if value and value.replace("\\", "/").rsplit("/", 1)[-1].casefold() == repo.casefold():
+            return name
+    return None
+
+
+def _bullets_after(note, indexes: list[int]) -> list[str]:
+    """The top-level bullet lines at the start of `indexes` (blank lines
+    before them skipped, indented sub-lines passed over), up to the first
+    other line."""
+    out: list[str] = []
+    for i in indexes:
+        raw = note.lines[i]
+        if raw.startswith(("- ", "* ")):
+            out.append(raw.strip())
+        elif out and raw.startswith((" ", "\t")) and raw.strip():
+            continue
+        elif out or raw.strip():
+            break
+    return out
+
+
+def _where_to_look(note) -> list[str]:
+    """The bullets under the bold `**Where to look first:**` label in `## State`."""
+    indexes = [i for i, _ in note.section("State")]
+    for n, i in enumerate(indexes):
+        if re.fullmatch(rf"\*\*{WHERE_LABEL}:?\*\*:?", note.lines[i].strip()):
+            items = _bullets_after(note, indexes[n + 1:])[:_BRIEF_WHERE_ITEMS]
+            return [_clip(item, _BRIEF_ITEM_CHARS) for item in items]
+    return []
+
+
+def _gotchas(note) -> list[str]:
+    """`## Gotchas` bullets, each clipped, at most _BRIEF_GOTCHAS_BYTES; when
+    any is clipped or left out, a last line links to the full section."""
+    items = [line.strip() for line in (note.lines[i] for i, _ in note.section("Gotchas"))
+             if line.startswith(("- ", "* "))]
+    out: list[str] = []
+    size = 0
+    for item in items:
+        clipped = _clip(item, _BRIEF_GOTCHA_CHARS)
+        if size + len(clipped.encode("utf-8")) + 1 > _BRIEF_GOTCHAS_BYTES:
+            break
+        out.append(clipped)
+        size += len(clipped.encode("utf-8")) + 1
+    if len(out) < len(items) or any(a != b for a, b in zip(out, items, strict=False)):
+        rest = len(items) - len(out)
+        more = f"{rest} more, and " if rest else ""
+        out.append(f"- ({more}full text in [[{Path(note.rel).stem}#Gotchas]])")
+    return out
 
 
 def _now_items(note) -> list[str]:
