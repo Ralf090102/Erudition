@@ -374,9 +374,9 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> int:
         return 1
     r.ok("scope", f"{name} → {config_dir}")
 
-    missing = [entry for entry in spec.notes if not (vault / entry).is_dir()]
+    missing = [entry for entry in spec.notes if not (vault / entry).exists()]
     if missing:
-        r.fail("notes", "missing " + ", ".join(missing), "create the folders in the vault")
+        r.fail("notes", "missing " + ", ".join(missing), "create them in the vault")
     else:
         r.ok("notes", ", ".join(spec.notes))
 

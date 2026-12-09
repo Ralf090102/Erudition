@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 from pathlib import Path
 
@@ -228,3 +229,190 @@ def test_json_of_a_broken_machine_records_each_problem_and_exits_1(scoped, capsy
     [lock] = by_id["access"]
     assert lock["status"] == "warn" and lock["fix"] is None
     assert doc["failed"] is True and code == 1
+
+
+def test_every_id_both_modes_emit_is_registered(scoped, capsys):
+    _bootstrap(scoped, capsys)
+    _bootstrap(scoped, capsys, "--scope", ACCOUNT)
+
+    code, personal, _ = _json(scoped, capsys)
+    _assert_schema_1(personal, code)
+    code, scope, _ = _json(scoped, capsys, "--scope", ACCOUNT)
+    _assert_schema_1(scope, code)
+
+    emitted = {r["id"] for r in personal["checks"] + scope["checks"]}
+    assert emitted <= set(doctor.CHECK_IDS)
+    assert {"access", "zones", "refusals", "scope", "notes", "deny", "identity"} <= emitted
+    assert scope["scope"] == ACCOUNT
+    assert [r["subject"] for r in scope["checks"] if r["id"] == "identity"] == ["email", "gh"]
+
+
+def test_recording_an_unregistered_id_raises(capsys):
+    report = doctor.Report(Path("."), False)
+    with pytest.raises(KeyError):
+        report.ok("not_a_check", "x")
+    assert capsys.readouterr().out == "" and report.records == []
+
+
+# --- early exits -----------------------------------------------------------
+
+
+def test_no_vault_is_one_vault_fail_with_a_null_vault(tmp_path, capsys, monkeypatch):
+    empty = tmp_path / "nowhere"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+
+    code = doctor.run(["--home", str(empty), "--json"])
+
+    doc = json.loads(capsys.readouterr().out)
+    _assert_schema_1(doc, code)
+    assert doc["vault"] is None and code == 1
+    assert [(r["id"], r["status"]) for r in doc["checks"]] == [("vault", "fail")]
+
+
+def test_a_folder_that_is_no_vault_is_a_vault_fail(tmp_path, capsys):
+    code = doctor.run(["--vault", str(tmp_path), "--home", str(tmp_path), "--json"])
+
+    doc = json.loads(capsys.readouterr().out)
+    _assert_schema_1(doc, code)
+    assert [(r["id"], r["status"]) for r in doc["checks"]] == [("vault", "fail")]
+
+
+def test_a_bad_manifest_is_a_vault_fail(scoped, capsys):
+    (scoped["vault"] / "System" / "machines.toml").write_text("[bootstrap\n", encoding="utf-8")
+
+    code, doc, _ = _json(scoped, capsys)
+
+    _assert_schema_1(doc, code)
+    assert [(r["id"], r["status"]) for r in doc["checks"]] == [("vault", "fail")]
+    assert doc["vault"] == str(scoped["vault"].absolute())
+
+
+def test_the_scope_shell_refusal_is_a_scope_fail_and_caches_nothing(scoped, capsys, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude-work" / ".claude"))
+
+    code = doctor.run(["--vault", str(scoped["vault"]), "--json"])
+
+    doc = json.loads(capsys.readouterr().out)
+    _assert_schema_1(doc, code)
+    [record] = doc["checks"]
+    assert record["id"] == "scope" and record["status"] == "fail"
+    assert record["detail"] == bootstrap.scope_refusal(ACCOUNT)
+    assert not (scoped["vault"] / ".erudition" / "doctor").exists()
+
+
+# --- cache -----------------------------------------------------------------
+
+
+def _cached(world, account):
+    path = world["vault"] / ".erudition" / "doctor" / "thisbox" / f"{account}.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def _without_time(doc):
+    return {k: v for k, v in doc.items() if k != "generated_at"}
+
+
+def test_a_personal_json_run_caches_what_it_printed(scoped, capsys):
+    code = doctor.run(["--vault", str(scoped["vault"]), "--json"])
+    printed = json.loads(capsys.readouterr().out)
+
+    assert _without_time(_cached(scoped, "personal")) == _without_time(printed)
+    assert (scoped["vault"] / ".erudition" / ".gitignore").is_file()
+    assert code == (1 if printed["failed"] else 0)
+
+
+def test_a_personal_text_run_caches_too(scoped, capsys):
+    code = doctor.run(["--vault", str(scoped["vault"])])
+
+    out = capsys.readouterr().out
+    cached = _cached(scoped, "personal")
+    _assert_schema_1(cached, code)
+    assert out.startswith("Vault: ") and len(out.splitlines()) == len(cached["checks"]) + 1
+
+
+def test_a_scope_run_caches_under_the_account(scoped, capsys):
+    doctor.run(["--vault", str(scoped["vault"]), "--json", "--scope", ACCOUNT])
+    printed = json.loads(capsys.readouterr().out)
+
+    assert _without_time(_cached(scoped, ACCOUNT)) == _without_time(printed)
+    assert printed["scope"] == ACCOUNT and _cached(scoped, "personal") is None
+
+
+@pytest.mark.parametrize("extra", [
+    ["--home", "<home>"],
+    ["--scope", "../x"],
+    ["--scope", "globex"],
+    ["--scope", "personal"],
+])
+def test_no_cache_for_another_home_a_bad_scope_name_or_an_unknown_account(scoped, capsys, extra):
+    extra = [str(scoped["home"]) if arg == "<home>" else arg for arg in extra]
+
+    doctor.run(["--vault", str(scoped["vault"]), *extra])
+
+    assert not (scoped["vault"] / ".erudition" / "doctor").exists()
+    assert not (scoped["vault"] / ".erudition" / "x.json").exists()
+    assert not (scoped["tmp"] / "x.json").exists()
+
+
+def test_a_failed_cache_write_is_one_stderr_line_and_keeps_the_exit_code(scoped, capsys, monkeypatch):
+    expected = doctor.run(["--vault", str(scoped["vault"]), "--json"])
+    capsys.readouterr()
+
+    def refuse(*args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(doctor, "write_cache", refuse)
+    code = doctor.run(["--vault", str(scoped["vault"]), "--json"])
+
+    captured = capsys.readouterr()
+    json.loads(captured.out)
+    assert code == expected
+    assert len(captured.err.splitlines()) == 1 and "disk full" in captured.err
+
+
+# --- notes -----------------------------------------------------------------
+
+
+def test_a_writable_zone_entry_that_is_a_file_passes_notes(scoped, capsys):
+    (scoped["vault"] / "00-Inbox" / "Acme").rmdir()
+    (scoped["vault"] / "00-Inbox" / "Acme.md").write_text("inbox\n", encoding="utf-8")
+    _edit_manifest(scoped, '"00-Inbox/Acme"]', '"00-Inbox/Acme.md"]')
+    approve(scoped["vault"])
+
+    _, out = _text(scoped, capsys, "--scope", ACCOUNT)
+
+    assert "✅ notes: 01-Projects/Acme, 00-Inbox/Acme.md" in out, out
+
+
+def test_a_missing_zone_entry_fails_notes_with_the_create_fix(scoped, capsys):
+    (scoped["vault"] / "00-Inbox" / "Acme").rmdir()
+
+    _, out = _text(scoped, capsys, "--scope", ACCOUNT)
+
+    assert "❌ notes: missing 00-Inbox/Acme → create them in the vault" in out, out
+
+
+# --- the CLI ---------------------------------------------------------------
+
+
+def _cli(world, *args, config_dir=None):
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONIOENCODING", "PYTHONUTF8", "CLAUDE_CONFIG_DIR")}
+    env.update(HOME=str(world["home"]), USERPROFILE=str(world["home"]))
+    if config_dir is not None:
+        env["CLAUDE_CONFIG_DIR"] = str(config_dir)
+    return subprocess.run([sys.executable, "-m", "erudition", *args], capture_output=True, text=True,
+                          encoding="utf-8", env=env, timeout=120)
+
+
+def test_a_work_account_running_doctor_json_is_refused_in_plain_text(scoped):
+    result = _cli(scoped, "doctor", "--json", "--vault", str(scoped["vault"]), config_dir=scoped["config"])
+
+    assert result.returncode == 1
+    assert result.stdout == f"Refused: only the personal account can run erudition doctor (this is {ACCOUNT}).\n"
+
+
+def test_help_lists_json(scoped):
+    result = _cli(scoped, "doctor", "--help")
+
+    assert result.returncode == 0 and "--json" in result.stdout
