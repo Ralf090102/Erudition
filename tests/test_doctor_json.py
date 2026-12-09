@@ -126,3 +126,105 @@ def test_text_of_the_scope_shell_refusal_is_unchanged(scoped, capsys, monkeypatc
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(scoped["config"]))
     code, out = _text(scoped, capsys)
     _golden("scope_shell_refusal", code, out, scoped["tmp"])
+
+
+# --- registry --------------------------------------------------------------
+
+FROZEN_CHECK_IDS = {
+    "vault": "vault",
+    "commands": "commands",
+    "version": "version",
+    "user_config": "user config",
+    "host": "host",
+    "mcp": "mcp",
+    "claude_md": "CLAUDE.md",
+    "skills": "skills",
+    "required_skills": "required skills",
+    "settings": "settings",
+    "untracked": "untracked",
+    "access": "access",
+    "zones": "zones",
+    "refusals": "refusals",
+    "scope": "scope",
+    "notes": "notes",
+    "hooks": "hooks",
+    "deny": "deny",
+    "vault_hooks": "vault hooks",
+    "login": "login",
+    "git_email": "git email",
+    "credential_helper": "credential helper",
+    "gh_login": "gh login",
+    "identity": "identity",
+}
+
+
+def test_check_ids_keep_every_frozen_id_and_name():
+    """A rename or removal is schema 2; an addition only extends this copy."""
+    assert doctor.CHECK_IDS == FROZEN_CHECK_IDS
+
+
+# --- JSON shape ------------------------------------------------------------
+
+STATUSES = {"ok", "warn", "fail", "info"}
+
+
+def _json(world, capsys, *extra):
+    code = doctor.run(["--vault", str(world["vault"]), "--home", str(world["home"]), "--json", *extra])
+    out = capsys.readouterr().out
+    return code, json.loads(out), out
+
+
+def _assert_schema_1(doc: dict, code: int) -> None:
+    assert list(doc) == ["schema", "erudition", "generated_at", "host", "scope", "vault", "checks", "failed"]
+    assert doc["schema"] == 1 and doc["erudition"] == erudition.__version__
+    assert doc["generated_at"].endswith("Z")
+    for record in doc["checks"]:
+        assert list(record) == ["id", "status", "subject", "detail", "fix"], record
+        assert record["id"] in doctor.CHECK_IDS and record["status"] in STATUSES, record
+        assert (record["fix"] is not None) == (record["status"] == "fail"), record
+        assert isinstance(record["detail"], str), record
+        assert record["subject"] is None or isinstance(record["subject"], str), record
+    assert doc["failed"] == any(r["status"] == "fail" for r in doc["checks"])
+    assert code == (1 if doc["failed"] else 0)
+
+
+def test_json_of_a_healthy_machine_has_failed_false_and_exits_0(healthy, capsys):  # noqa: F811
+    code, doc, out = _json(healthy, capsys)
+
+    _assert_schema_1(doc, code)
+    assert doc["failed"] is False and code == 0
+    assert doc["scope"] is None and doc["host"] == "thisbox"
+    assert doc["vault"] == str(healthy["vault"].absolute())
+    assert out.endswith("}\n") and not out.endswith("\n\n") and "✅" not in out
+    assert [r["id"] for r in doc["checks"]] == [
+        "commands", "version", "user_config", "host", "mcp", "claude_md", "skills", "required_skills", "settings",
+        "untracked",
+    ]
+
+
+def _edit_manifest(world, old, new):
+    path = world["vault"] / "System" / "machines.toml"
+    text = path.read_text(encoding="utf-8")
+    assert old in text
+    path.write_text(text.replace(old, new), encoding="utf-8")
+
+
+def test_json_of_a_broken_machine_records_each_problem_and_exits_1(scoped, capsys):
+    _bootstrap(scoped, capsys)
+    _edit_manifest(scoped, "[scopes]\n", '[checks.commands]\nno-such-tool-xyz = "https://example.com/x"\n\n[scopes]\n')
+    bootstrap._remove_link(scoped["home"] / ".claude" / "skills" / "tdd")
+    _edit_manifest(scoped, '"00-Inbox/Acme"]', '"00-Inbox/Acme", "03-Resources/Acme"]')
+
+    code, doc, _ = _json(scoped, capsys)
+
+    _assert_schema_1(doc, code)
+    by_id = {}
+    for record in doc["checks"]:
+        by_id.setdefault(record["id"], []).append(record)
+    assert [(r["status"], r["subject"]) for r in by_id["commands"]] == [("fail", "no-such-tool-xyz")]
+    assert by_id["commands"][0]["fix"] == "install it: https://example.com/x"
+    [skills] = by_id["skills"]
+    assert skills["status"] == "fail" and skills["detail"] == "not linked: tdd" and skills["fix"] == "erudition bootstrap"
+    [lock] = by_id["access"]
+    assert lock["status"] == "warn" and lock["fix"] is None
+    assert doc["failed"] is True and code == 1
