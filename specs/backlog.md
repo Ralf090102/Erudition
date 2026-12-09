@@ -84,3 +84,7 @@ Raised by the 2026-12-08 scope leak (vault note `01-Projects/Erudition/Erudition
 
 - `access export <zone>` copies every note whose `touched_by` names an account granted on the zone (05's rule). An account granted several zones makes one zone's export carry its other zones' notes (`shared/smoke` exported `01-Projects/Erudition/Erudition.md`). Decide whether only notes outside every other non-personal zone should count.
 - The rendered work CLAUDE.md lists zones as of its last render: after `access approve` widens or narrows a grant, a work session's instructions disagree with `scope_info` until the next `bootstrap --scope`. Re-render at approve, or have the instructions point at `scope_info`.
+
+## Scoped lint (raised 2026-12-09)
+
+- `erudition lint` read-only in a scope, on the scope's own paths: today `PERSONAL_ONLY` in `cli.py` refuses it for every non-personal account, so a work session can't lint what it just wrote and `eru-session-end` hands the paths to the personal account instead. Resolve links and heading anchors only against notes the scope can read, and report a link into a personal note as "not checked" (never "points at no note"), so lint doesn't reveal whether a personal note exists. Keep the skill's hand-off line for older installs.
