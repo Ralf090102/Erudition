@@ -484,10 +484,10 @@ BRIEF_LIMIT = 4000
 _BRIEF_LOG_LINES = 5
 _BRIEF_NOW_ITEMS = 5
 _BRIEF_DECISIONS = 3
-_BRIEF_ITEM_CHARS = 240
-_BRIEF_WHERE_ITEMS = 8
+_BRIEF_ITEM_CHARS = 200
+_BRIEF_WHERE_ITEMS = 6
 _BRIEF_GOTCHA_CHARS = 200
-_BRIEF_GOTCHAS_BYTES = 1600
+_BRIEF_GOTCHAS_BYTES = 1400
 WHERE_LABEL = "Where to look first"
 
 
@@ -694,38 +694,57 @@ def _project_note(vault: Path, scope, root: str, name: str):
 
 def _project_by_repo(vault: Path, scope, root: str, projects: list[str], repo: str) -> str | None:
     """The readable project whose note's `repo:` frontmatter names this repo
-    folder (its last path part, case-insensitive), or None."""
+    folder (its last path part, without `.git`, case-insensitive), or None."""
     for name in projects:
         note = _project_note(vault, scope, root, name)
-        value = str((note.frontmatter.get("repo") if note else None) or "").strip().rstrip("/\\")
-        if value and value.replace("\\", "/").rsplit("/", 1)[-1].casefold() == repo.casefold():
+        value = note.frontmatter.get("repo") if note else None
+        if not isinstance(value, str):
+            continue
+        last = value.strip().replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+        if last and last.casefold() == repo.casefold():
             return name
     return None
 
 
 def _bullets_after(note, indexes: list[int]) -> list[str]:
-    """The top-level bullet lines at the start of `indexes` (blank lines
-    before them skipped, indented sub-lines passed over), up to the first
-    other line."""
+    """The top-level bullets of the list that starts `indexes`: blank lines
+    before and between bullets and indented sub-lines are passed over; any
+    other line, or a gap in `indexes` (a fenced block), ends it."""
     out: list[str] = []
+    previous = indexes[0] - 1 if indexes else 0
     for i in indexes:
+        if i != previous + 1 and out:
+            break
+        previous = i
         raw = note.lines[i]
         if raw.startswith(("- ", "* ")):
             out.append(raw.strip())
-        elif out and raw.startswith((" ", "\t")) and raw.strip():
+        elif not raw.strip() or (out and raw.startswith((" ", "\t"))):
             continue
-        elif out or raw.strip():
+        else:
             break
     return out
 
 
+def _more_line(items: list[str], shown: list[str], target: str) -> list[str]:
+    """A last line linking `target` when `shown` left out or clipped any of `items`."""
+    clipped = any(" ".join(a.split()) != b for a, b in zip(items, shown, strict=False))
+    if len(shown) == len(items) and not clipped:
+        return []
+    rest = len(items) - len(shown)
+    more = f"{rest} more, and " if rest else ""
+    return [f"- ({more}full text in [[{target}]])"]
+
+
 def _where_to_look(note) -> list[str]:
-    """The bullets under the bold `**Where to look first:**` label in `## State`."""
+    """The bullets under the bold `**Where to look first:**` line (a line
+    of its own) in `## State`, at most _BRIEF_WHERE_ITEMS, each clipped."""
     indexes = [i for i, _ in note.section("State")]
     for n, i in enumerate(indexes):
         if re.fullmatch(rf"\*\*{WHERE_LABEL}:?\*\*:?", note.lines[i].strip()):
-            items = _bullets_after(note, indexes[n + 1:])[:_BRIEF_WHERE_ITEMS]
-            return [_clip(item, _BRIEF_ITEM_CHARS) for item in items]
+            items = _bullets_after(note, indexes[n + 1:])
+            shown = [_clip(item, _BRIEF_ITEM_CHARS) for item in items[:_BRIEF_WHERE_ITEMS]]
+            return shown + _more_line(items, shown, f"{Path(note.rel).stem}#State") if shown else []
     return []
 
 
@@ -734,19 +753,15 @@ def _gotchas(note) -> list[str]:
     any is clipped or left out, a last line links to the full section."""
     items = [line.strip() for line in (note.lines[i] for i, _ in note.section("Gotchas"))
              if line.startswith(("- ", "* "))]
-    out: list[str] = []
+    shown: list[str] = []
     size = 0
     for item in items:
         clipped = _clip(item, _BRIEF_GOTCHA_CHARS)
         if size + len(clipped.encode("utf-8")) + 1 > _BRIEF_GOTCHAS_BYTES:
             break
-        out.append(clipped)
+        shown.append(clipped)
         size += len(clipped.encode("utf-8")) + 1
-    if len(out) < len(items) or any(a != b for a, b in zip(out, items, strict=False)):
-        rest = len(items) - len(out)
-        more = f"{rest} more, and " if rest else ""
-        out.append(f"- ({more}full text in [[{Path(note.rel).stem}#Gotchas]])")
-    return out
+    return shown + _more_line(items, shown, f"{Path(note.rel).stem}#Gotchas") if shown else []
 
 
 def _now_items(note) -> list[str]:

@@ -218,6 +218,8 @@ def test_oversize_brief_is_capped_and_keeps_the_header(env, capsys):
     assert len(brief.encode("utf-8")) <= hooks.BRIEF_LIMIT + 1
     assert brief.startswith("Scope tuncarp · repo Tuncarp-Playground → [[Amblee]]")
     assert "Now:" in brief and "x" * (hooks._BRIEF_ITEM_CHARS + 1) not in brief
+    assert "- (14 more, and full text in [[Amblee#State]])" in brief
+    assert "full text in [[Amblee#Gotchas]])" in brief
 
 
 AMBLEE_STATE = """
@@ -922,3 +924,37 @@ def test_a_shared_repo_session_logs_to_its_project_with_the_account_tag(env, mon
         assert ", tuncarp)" in kioku[0]
     else:
         assert kioku == []
+
+
+def test_where_list_with_blank_lines_between_bullets_is_read_whole(env, capsys):
+    _amblee(env, state="\n## State\n**Where to look first:**\n\n- A\n\n- B\n\n- C\n\nAfter.\n- D\n")
+    block = _brief(env, capsys).split("Where to look first:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    assert block == ["- A", "- B", "- C"]
+
+
+def test_where_list_ends_at_a_code_fence(env, capsys):
+    _amblee(env, state="\n## State\n**Where to look first:**\n- A\n```\ncode\n```\n- unrelated\n")
+    block = _brief(env, capsys).split("Where to look first:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    assert block == ["- A"]
+
+
+def test_long_where_list_points_to_the_state_section(env, capsys):
+    items = "".join(f"- look {i}\n" for i in range(9))
+    _amblee(env, state=f"\n## State\n**Where to look first:**\n{items}")
+    block = _brief(env, capsys).split("Where to look first:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    assert block == [f"- look {i}" for i in range(hooks._BRIEF_WHERE_ITEMS)] + [
+        f"- ({9 - hooks._BRIEF_WHERE_ITEMS} more, and full text in [[Amblee#State]])"]
+
+
+def test_gotcha_with_inner_double_space_is_not_reported_clipped(env, capsys):
+    _amblee(env, gotchas="## Gotchas\n- **Env.**  Two spaces here.\n\n")
+    brief = _brief(env, capsys)
+    assert "- **Env.** Two spaces here." in brief and "full text in" not in brief
+
+
+def test_repo_frontmatter_url_with_dot_git_matches(env, capsys):
+    repo = env["code"] / "Rewrite-Repo"
+    repo.mkdir()
+    _write(env["vault"] / "01-Projects/Tuncarp/Rewrite/Rewrite.md",
+           "---\ntype: project\nstatus: building\nrepo: https://github.com/org/Rewrite-Repo.git\n---\n\n## Why\nx\n")
+    assert _brief(env, capsys, cwd=repo).startswith("Scope tuncarp · repo Rewrite-Repo → [[Rewrite]]")
