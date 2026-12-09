@@ -38,7 +38,7 @@ from erudition.logline import Draft
 from erudition.manifest import AutomationSpec, Manifest
 from erudition.redact import redact
 from erudition.summarise import Summary, summarise
-from erudition.transcript import find_transcripts, parse, project_for, record_for_llm
+from erudition.transcript import find_transcripts, logged_itself, parse, project_for, record_for_llm
 from erudition.workdir import ensure as ensure_workdir
 
 if TYPE_CHECKING:
@@ -152,6 +152,11 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None
         report.skip("reviewed")
         return
     ended = _iso(session.ended) if session.ended else ""
+    if entry.get("status") != "pending" and logged_itself(session, project):
+        report.skip("logged in session")
+        if not ctx.dry_run:
+            data["sessions"][key] = {"status": "logged", "last_seen": ended}
+        return
     seen = state._parse(entry.get("last_seen"))
     if seen and session.ended and seen >= session.ended and entry.get("status") in ("pending", "refused"):
         report.skip("unchanged")

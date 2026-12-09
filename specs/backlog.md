@@ -1,8 +1,8 @@
 # Backlog
 
-- `erudition doctor --json`: machine-readable output. Deferred from v1: nothing consumes it yet.
-- Automatic install of third-party skills from the manifest. Deferred from v1: `doctor` lists missing ones with their install command; installing other people's code unattended needs its own review.
-- Obsidian install/verification in `bootstrap`. Deferred from v1: done twice per machine lifetime, by hand.
+- `erudition doctor --json`: moved to the v7 candidate below (2026-12-09).
+- Automatic install of third-party skills from the manifest: dropped 2026-12-09 (0.7.2 council). The manifest syncs through git, so an install command in it lets anyone who can push to the vault run code on every machine; `doctor` keeps printing the install command. Pinning skills by hash, with `doctor` reporting drift, is the shape to revisit if it comes back.
+- Obsidian install/verification in `bootstrap`: dropped 2026-12-09 (0.7.2 council). A per-OS installer (winget, brew, Flatpak/AppImage) for a task done twice per machine lifetime.
 - Redaction module: planned into v3 (ticket 02).
 
 ## From v3 (deferred 2026-12-05)
@@ -84,3 +84,10 @@ Raised by the 2026-12-08 scope leak (vault note `01-Projects/Erudition/Erudition
 
 - `access export <zone>` copies every note whose `touched_by` names an account granted on the zone (05's rule). An account granted several zones makes one zone's export carry its other zones' notes (`shared/smoke` exported `01-Projects/Erudition/Erudition.md`). Decide whether only notes outside every other non-personal zone should count.
 - The rendered work CLAUDE.md lists zones as of its last render: after `access approve` widens or narrows a grant, a work session's instructions disagree with `scope_info` until the next `bootstrap --scope`. Re-render at approve, or have the instructions point at `scope_info`.
+
+## v7 candidate: 0.8.0 (0.7.2 council 2026-12-09, user approved for the backlog)
+
+Plan with `/ticket` (plan, grill, spec critic, sign-off) once v6 closes (09 and 10 done on both machines). 0.7.2 took the read-only deny fix (v6/11) and the digest's logged-in-session skip (v6/12).
+
+- **Link-derived read access, reshaped as grant suggestions.** The ask: let an account read the notes a shared note links to (`[[Orion]]` from a shared project note). Live links can't be the rule: an account with write could add a link and grant itself any note. The council's shape: approving access (or `zone grant`) lists the notes each granted shared note links to and offers them as ordinary explicit grants, so grants keep one source, the lock format doesn't change, and every grant shows in the approve diff. A link set frozen into the lock was the option this beat. Questions for the grill: which links count (wiki links, aliases, heading and block links, embeds, links inside code fences), whether links are followed past one hop, a link to a personal note (offered, but flagged as widening into personal), renamed or deleted targets, and what `access show` says when a shared note gains links after approval.
+- **`erudition doctor --json`.** Machine-readable output with a stable ID per check and a versioned schema. Its first consumer is v6/10's smoke run (assert on the JSON instead of scraping text); the session-start brief telling the agent what is broken on this machine is the second. Build it with a consumer, so the schema isn't guessed.
