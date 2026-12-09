@@ -846,6 +846,7 @@ def json_schema() -> dict:
 
 LOCK_PATH = "System/access.lock"
 NOT_APPROVED = "access not approved for this account: ask the user"
+CONFIG_ERROR = "the vault's configuration has an error: ask the user to run erudition doctor"
 APPROVE_HINT = 'run "erudition access approve"'
 LockProblemKind = Literal["missing", "unreadable", "hash_mismatch", "newer_schema"]
 AccountKind = Literal["personal", "account", "foreign"]

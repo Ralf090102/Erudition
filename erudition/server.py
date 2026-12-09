@@ -161,13 +161,19 @@ def _resolve(path: str) -> Path:
 def _vault_interface() -> tuple[Interface | None, str | None]:
     """The vault's note interface, read fresh each call (the file is small
     and may change mid-session), plus a one-line warning when the manifest
-    or the interface can't be read. (None, None): the vault declares none.
+    or the interface can't be read: the error itself for the personal
+    account, access.CONFIG_ERROR for any other, since the error quotes the
+    live manifest. (None, None): the vault declares none.
     """
     try:
         manifest = load_manifest(VAULT_PATH, _config.manifest_path)
         return load_interface(VAULT_PATH, manifest), None
     except (ManifestError, InterfaceError) as exc:
-        return None, f"⚠️ {exc}"
+        try:
+            personal = _view() is None
+        except _AccessUnavailable:
+            personal = False
+        return None, f"⚠️ {exc if personal else access.CONFIG_ERROR}"
 
 
 def _under(rel_path: str, folder: str) -> bool:

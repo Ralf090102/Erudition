@@ -1,6 +1,6 @@
 """Personal-mode snapshot: every MCP tool and hook run once on a fixed fixture vault.
 
-    python scripts/make_snapshot.py OUT_DIR [--canary]
+    python scripts/make_snapshot.py OUT_DIR [--canary | --canary-v6]
 
 Builds a throwaway vault, runs each tool in personal mode (ERUDITION_SCOPE
 unset) and writes one normalised output file per call into OUT_DIR: dates
@@ -9,7 +9,9 @@ and search timing notes are dropped. `tests/test_personal_snapshot.py`
 compares a fresh run with `tests/fixtures/personal_snapshot/`, which was
 generated from the 0.5.4 release (`main`): personal mode must not change.
 `--canary` runs the same calls on the leak-canary vault (build_canary_vault);
-its snapshot is `tests/fixtures/canary_snapshot/`.
+its snapshot is `tests/fixtures/canary_snapshot/`. `--canary-v6` runs them on
+the v6 accounts canary vault (build_canary_v6_vault) after approving its lock;
+it has no stored snapshot, `tests/test_canary_v6.py` sweeps it per account.
 
 Run it with PYTHONPATH pointing at another checkout to snapshot that
 checkout's `erudition` package instead.
@@ -159,6 +161,143 @@ def build_canary_vault(root: Path) -> None:
     daily.write_text(text, encoding="utf-8", newline="\n")
 
 
+V6_MANIFEST = """\
+[notes]
+interface = "System/note-interface.toml"
+
+[hosts.canary]
+projects_root = '{code}'
+
+[automation]
+enabled = true
+summarizer = "definitely-not-a-command"
+
+[git_sync]
+enabled = true
+
+[access]
+schema = 2
+
+[accounts.personal]
+github = ["canary-me"]
+
+[accounts.tuncarp]
+config_dir = "~/.claude-tuncarp/.claude"
+grants = [
+  {{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }},
+  {{ zone = "shared/reference", allow = ["read"] }},
+  {{ zone = "shared/kioku", allow = ["read", "write", "log"] }},
+]
+deny = ["01-Projects/Tuncarp/Secret"]
+
+[accounts.acme]
+config_dir = "~/.claude-acme/.claude"
+grants = [
+  {{ zone = "professional/acme", allow = ["read", "write", "log"] }},
+  {{ zone = "shared/reference", allow = ["read"] }},
+]
+
+[zones."professional/tuncarp"]
+notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+remotes = ["github.com/tuncarp"]
+
+[zones."professional/acme"]
+notes = ["01-Projects/Acme"]
+remotes = ["github.com/acme"]
+
+[zones."shared/reference"]
+notes = ["Memory/writing.md", "Templates"]
+
+[zones."shared/kioku"]
+notes = ["01-Projects/Kioku"]
+repos = ["Kioku"]
+"""
+
+V6_OWNERS = ("PERSONAL", "TUNCARP", "ACME", "KIOKU", "REFERENCE", "DENY")
+V6_SEES = {"tuncarp": ("TUNCARP", "KIOKU", "REFERENCE"), "acme": ("ACME", "REFERENCE")}
+
+
+def _project(owner: str, place: str, extra: str = "") -> str:
+    return f"---\ntype: project\nstatus: building\n---\n\n## Why\n{owner}-{place}-7f3a\n{extra}"
+
+
+V6_FILES = {
+    "System/machines.toml": V6_MANIFEST,
+    "System/note-interface.toml": INTERFACE + CANARY_RENDER,
+    "02-Areas/Fitness/Fitness.md": (
+        "---\ntype: area\nsecret: PERSONAL-frontmatter-7f3a\n---\n\n# PERSONAL-heading-7f3a\n\n"
+        "## Why\nRunning plan. PERSONAL-area-7f3a\n"
+    ),
+    "05-Self/x.md": "Journal. PERSONAL-self-7f3a\n",
+    "00-Inbox/Side.md": "Side idea. PERSONAL-inbox-7f3a\n",
+    "01-Projects/Personal/Personal.md": _project("PERSONAL", "project"),
+    "01-Projects/Personal/Twin/Twin.md": _project("PERSONAL", "twin"),
+    "Memory/user_profile.md": "---\nname: user_profile\n---\n\nPersonal profile. PERSONAL-profile-7f3a\n",
+    "Memory/threads.md": "- one open thread PERSONAL-threads-7f3a\n",
+    "Memory/CURRENT.md": "# Current\nPERSONAL-current-7f3a\n",
+    "Dashboard.md": "# Dashboard\nPERSONAL-dashboard-7f3a\n",
+    "04-Archive/old.md": "Archived. PERSONAL-archive-7f3a\n",
+    "Memory/writing.md": "Write plainly. REFERENCE-shared-7f3a\n",
+    "01-Projects/Tuncarp/Tuncarp.md": _project(
+        "TUNCARP", "notes", "\n## Objectives\n### Now\n- [ ] onboard TUNCARP-objective-7f3a\n"),
+    "01-Projects/Tuncarp/Secret/plan.md": "Denied plan. DENY-secret-7f3a\n",
+    "00-Inbox/Tuncarp/brief.md": "Client brief. TUNCARP-inbox-7f3a\n",
+    "01-Projects/Acme/Acme.md": _project("ACME", "notes"),
+    "01-Projects/Kioku/Kioku.md": _project("KIOKU", "notes"),
+    "01-Projects/Kioku/Twin/Twin.md": _project("KIOKU", "twin"),
+}
+
+V6_DAILY_LOG = [
+    "- [[Tuncarp]] TUNCARP-log-7f3a (manual, tuncarp)",
+    "- [[Acme]] ACME-log-7f3a (manual, acme)",
+    "- [[Kioku]] KIOKU-log-7f3a (manual)",
+    "- [[Personal]] PERSONAL-log-7f3a (manual)",
+    "- [[Fitness]] PERSONAL-arealog-7f3a (manual)",
+]
+V6_DAILY_PENDING = [
+    "- [[Tuncarp]] TUNCARP-pending-7f3a (auto:session, tuncarp) ^aaaa6661",
+    "- [[Acme]] ACME-pending-7f3a (auto:session, acme) ^aaaa6662",
+    "- [[Personal]] PERSONAL-pending-7f3a (auto:session) ^aaaa6663",
+]
+
+V6_REPOS = {
+    "Kioku": ("https://github.com/canary-me/Kioku.git", "# Kioku\nKIOKU-repo-7f3a\n"),
+    "Personal-Repo": ("https://github.com/canary-me/Personal-Repo.git", "# Mine\nPERSONAL-repo-7f3a\n"),
+    "Tuncarp-Playground": ("https://github.com/tuncarp/playground.git", "# Playground\nTUNCARP-repo-7f3a\n"),
+    "Acme-App": ("https://github.com/acme/app.git", "# App\nACME-repo-7f3a\n"),
+}
+
+
+def build_canary_v6_vault(root: Path, code: Path | None = None) -> None:
+    """The snapshot vault with v6 accounts `tuncarp` and `acme`, markers
+    `<OWNER>-<place>-7f3a` for every owner in V6_OWNERS (V6_SEES lists what
+    each account may see), and, when `code` is given, one git repo per
+    V6_REPOS entry under it. The caller approves the lock (v6 ticket 07)."""
+    import subprocess
+
+    build_vault(root)
+    for rel in ("01-Projects/Tuncarp/Amblee/Amblee.md", "01-Projects/Erudition/Erudition.md", "04-Archive/Old/Old.md"):
+        (root / rel).unlink()
+    code_text = (code or root / "code").as_posix()
+    for rel, text in V6_FILES.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text.format(code=code_text) if rel == "System/machines.toml" else text,
+                        encoding="utf-8", newline="\n")
+    for daily in (root / "Daily").glob("*.md"):
+        daily.unlink()
+    rel, body = _daily(0, V6_DAILY_LOG, V6_DAILY_PENDING)
+    (root / rel).write_text(body, encoding="utf-8", newline="\n")
+    if code is None:
+        return
+    for name, (origin, readme) in V6_REPOS.items():
+        repo = code / name
+        repo.mkdir(parents=True)
+        (repo / "README.md").write_text(readme, encoding="utf-8", newline="\n")
+        for args in (["init", "-q"], ["remote", "add", "origin", origin]):
+            subprocess.run(["git", "-C", str(repo), *args], check=True, capture_output=True, timeout=60)
+
+
 def calls(server) -> list[tuple[str, object]]:
     """(name, thunk) per tool call, in order; later calls see earlier writes."""
     return [
@@ -249,12 +388,15 @@ def _sorted_hits(text: str) -> str:
     return head + "\n\n" + "\n\n".join(sorted(body.split("\n\n")))
 
 
-def run(out: Path, canary: bool = False) -> None:
+def run(out: Path, canary: bool = False, v6: bool = False) -> None:
     tmp = Path(tempfile.mkdtemp(prefix="erudition-snapshot-"))
     try:
         vault, home = tmp / "vault", tmp / "home"
         home.mkdir()
-        (build_canary_vault if canary else build_vault)(vault)
+        if v6:
+            build_canary_v6_vault(vault, tmp / "code")
+        else:
+            (build_canary_vault if canary else build_vault)(vault)
         for name in list(os.environ):
             if name.startswith("ERUDITION_"):
                 del os.environ[name]
@@ -265,6 +407,12 @@ def run(out: Path, canary: bool = False) -> None:
             "HOME": str(home),
             "USERPROFILE": str(home),
         })
+        if v6:
+            from erudition.access import write_lock
+            from erudition.manifest import load_manifest
+
+            os.environ["ERUDITION_HOST"] = "canary"
+            write_lock(vault, load_manifest(vault).access)
         import erudition.server as server
 
         server = importlib.reload(server)
@@ -279,8 +427,8 @@ def run(out: Path, canary: bool = False) -> None:
 
 if __name__ == "__main__":
     args = sys.argv[1:]
-    canary = "--canary" in args
-    args = [a for a in args if a != "--canary"]
+    canary, v6 = "--canary" in args, "--canary-v6" in args
+    args = [a for a in args if a not in ("--canary", "--canary-v6")]
     if len(args) != 1:
         raise SystemExit(__doc__)
-    run(Path(args[0]), canary)
+    run(Path(args[0]), canary, v6)

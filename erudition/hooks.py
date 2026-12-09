@@ -780,6 +780,18 @@ def _scope_session_end(name: str, hook_input: dict) -> None:
     _launch(digest_command(*args), config.vault_path, env)
 
 
+def _scoped_error(exc: BaseException) -> str:
+    """What a scoped hook's failure shows the account's session: never the
+    error text, which can quote the live manifest or a note."""
+    from erudition import access
+    from erudition.interface import InterfaceError
+    from erudition.manifest import ManifestError
+
+    if isinstance(exc, (ManifestError, InterfaceError)):
+        return access.CONFIG_ERROR
+    return f"{type(exc).__name__} (the user can rerun it without --scope to see why)"
+
+
 def _run_scoped(subcommand: str | None, name: str, stdin_text: str | None) -> int:
     """A hook run as scope `name`. An unknown scope prints the error to
     stderr and nothing to stdout; a PreToolUse hook then allows."""
@@ -807,7 +819,7 @@ def _run_scoped(subcommand: str | None, name: str, stdin_text: str | None) -> in
         print(f"erudition hook {subcommand}: {exc}", file=sys.stderr)
         return 0
     except (Exception, SystemExit) as exc:  # noqa: BLE001
-        print(f"erudition hook {subcommand or '<none>'} failed: {exc}", file=sys.stderr)
+        print(f"erudition hook {subcommand or '<none>'} failed: {_scoped_error(exc)}", file=sys.stderr)
         payload = {}
     print(json.dumps(payload))
     return 0

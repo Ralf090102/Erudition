@@ -19,3 +19,14 @@ Cross-machine git push races (already present with one account; a second adds no
 **Must not touch:** `erudition/` (a leak found here is fixed as an amendment on the ticket that owns the code).
 
 **Depends on:** 03–06.
+
+## Clarifications (build, 2026-12-09)
+
+- **Files.** The v6 sweep lives in a new `tests/test_canary_v6.py` beside the v5 `tests/test_canary.py`, which stays as it is; it imports the v5 helpers. `scripts/make_snapshot.py --canary-v6` builds the vault with its four repos, approves the lock and writes the personal-mode calls to OUT_DIR; there is no stored v6 snapshot.
+- **Markers.** `<OWNER>-<place>-7f3a` with owners PERSONAL, TUNCARP, ACME, KIOKU, REFERENCE and DENY (`01-Projects/Tuncarp/Secret`, tuncarp's deny entry). tuncarp may see TUNCARP, KIOKU and REFERENCE; acme ACME and REFERENCE. Repo READMEs and one transcript prompt hold markers too.
+- **How an account runs.** Each sweep sets the account's `CLAUDE_CONFIG_DIR` and passes a transcript under its config folder to every hook, with and without `--scope`. `bootstrap --scope` and `doctor --scope` run as personal; their output is swept for markers but not for zone names, which the personal account may see. Hook stderr is swept.
+- **Zone names.** Any output of a surface run as the account must not contain the id of a zone it can't read.
+- **Deleted or conflicted lock.** The account then resolves as foreign, so every tool answers `Refused: personal mode skipped: …` rather than `NOT_APPROVED`; the test checks every call refuses and shows no marker.
+- **Pre-share scan.** Driven through `zone_add`'s prompt seam (a terminal is faked and the answer is "n"); `_run` maps the refusal to exit 1.
+- **Concurrency.** Also asserts the two writers interleaved (more than two switches between owners in the note) and that the Stop loop committed at least once.
+- **Leak found:** an invalid live manifest showed the work account the manifest error (zone names, note paths) in the Log tools and scoped hooks. Fixed on ticket 03's code (plan Amendments 2026-12-09, 03 prd Amendment).

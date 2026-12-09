@@ -47,3 +47,7 @@ Provenance stamps (04); repo checks and deny-rule generation (06); showing refus
   - Hook refusals (`_active_scope`, `_load_scope`) and unknown pending ids are logged, with surface set to the hook or tool name.
   - The digest takes the account from `--transcript`'s folder.
   - Declined: a personal setup whose `CLAUDE_CONFIG_DIR` is not `~/.claude` and that has no lock is refused rather than treated as personal. This is the fail-closed identity from 02, plus plan Decisions "no v5 fallback". A custom personal folder is recorded in the lock at the first approve (05).
+
+### Amendment from 07 (2026-12-09)
+
+- A manifest or interface error never reaches a non-personal account: the server's Log tools say `access.CONFIG_ERROR` and the scoped hooks print it to stderr. The error text quotes the live manifest (zone names, note paths). The personal account still sees the error itself. A scoped hook's other failures print only the exception type. Found by the v6 canary (`test_an_invalid_live_manifest_shows_the_account_no_zone`).
