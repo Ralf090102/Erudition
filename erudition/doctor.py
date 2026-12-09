@@ -780,11 +780,16 @@ def run(argv: list[str]) -> int:
     doc = document(r, args.scope, vault)
     if args.json:
         print(_dumps(doc), end="")
-    account = cache_account(vault, args.scope) if checked and vault is not None and not args.home else None
-    if account is not None:
-        try:
-            write_cache(vault, account, doc)
-        except OSError as exc:
-            print(f"erudition doctor: couldn't cache the result in {cache_path(vault, account)} ({exc})",
-                  file=sys.stderr)
+    if checked and vault is not None and not args.home:
+        _cache(vault, args.scope, doc)
     return 1 if r.failed else 0
+
+
+def _cache(vault: Path, scope: str | None, doc: dict) -> None:
+    account = cache_account(vault, scope)
+    if account is None:
+        return
+    try:
+        write_cache(vault, account, doc)
+    except OSError as exc:
+        print(f"erudition doctor: couldn't cache the result in {cache_path(vault, account)} ({exc})", file=sys.stderr)
