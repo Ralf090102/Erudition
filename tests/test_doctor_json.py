@@ -18,7 +18,7 @@ import pytest
 
 import erudition
 from conftest import approve
-from erudition import bootstrap, doctor
+from erudition import access, bootstrap, doctor
 from test_bootstrap import setup  # noqa: F401  (a fixture healthy uses)
 from test_bootstrap_scope import FAKE_CLAUDE as SCOPE_FAKE_CLAUDE
 from test_bootstrap_scope import MANIFEST as SCOPE_MANIFEST
@@ -290,6 +290,8 @@ def test_a_bad_manifest_is_a_vault_fail(scoped, capsys):
 
 def test_the_scope_shell_refusal_is_a_scope_fail_and_caches_nothing(scoped, capsys, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude-work" / ".claude"))
+    # The refusal alone must stop the cache, even if the account lookup says personal.
+    monkeypatch.setattr(access, "current_account", lambda *args, **kwargs: access.PERSONAL_IDENTITY)
 
     code = doctor.run(["--vault", str(scoped["vault"]), "--json"])
 
@@ -299,6 +301,31 @@ def test_the_scope_shell_refusal_is_a_scope_fail_and_caches_nothing(scoped, caps
     assert record["id"] == "scope" and record["status"] == "fail"
     assert record["detail"] == bootstrap.scope_refusal(ACCOUNT)
     assert not (scoped["vault"] / ".erudition" / "doctor").exists()
+
+
+def test_a_bad_manifest_caches_nothing_for_the_personal_account(scoped, capsys):
+    (scoped["vault"] / "System" / "machines.toml").write_text("[bootstrap\n", encoding="utf-8")
+    assert access.current_account(scoped["vault"]).kind == "personal"
+
+    code = doctor.run(["--vault", str(scoped["vault"]), "--json"])
+
+    doc = json.loads(capsys.readouterr().out)
+    assert [(r["id"], r["status"]) for r in doc["checks"]] == [("vault", "fail")] and code == 1
+    assert not (scoped["vault"] / ".erudition" / "doctor").exists()
+
+
+def test_text_lines_before_a_check_that_raises_are_already_printed(scoped, capsys, monkeypatch):
+    def broken(*args):
+        raise RuntimeError("check blew up")
+
+    monkeypatch.setattr(doctor, "check_host", broken)
+
+    with pytest.raises(RuntimeError, match="check blew up"):
+        doctor.run(["--vault", str(scoped["vault"]), "--home", str(scoped["home"])])
+
+    lines = capsys.readouterr().out.splitlines()
+    assert lines[0] == f"Vault: {scoped['vault']}"
+    assert [line.split(":", 1)[0] for line in lines[1:]] == ["✅ commands", "✅ version", "❌ user config"]
 
 
 # --- cache -----------------------------------------------------------------
