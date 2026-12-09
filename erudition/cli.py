@@ -14,6 +14,7 @@ machine where the vault comes only from that folder.
 from __future__ import annotations
 
 import sys
+from pathlib import Path
 
 
 def _utf8_output() -> None:
@@ -26,10 +27,42 @@ def _utf8_output() -> None:
             stream.reconfigure(encoding="utf-8", errors="replace")
 
 
+PERSONAL_ONLY = ("bootstrap", "doctor", "lint", "pending")
+
+
+def personal_only_refusal(command: str, rest: list[str]) -> str | None:
+    """Why `erudition <command>` may not run here, else None. bootstrap,
+    doctor, lint and pending read the whole vault and the live manifest, so
+    only the personal account runs them; a work shell reaches them through
+    Bash."""
+    from erudition import access
+
+    if command not in PERSONAL_ONLY or access.env_config_dir() is None:
+        return None
+    vault: Path | None = None
+    if "--vault" in rest and rest.index("--vault") + 1 < len(rest):
+        vault = Path(rest[rest.index("--vault") + 1]).expanduser()
+    else:
+        try:
+            from erudition.config import load_config
+
+            vault = load_config().vault_path
+        except Exception:  # noqa: BLE001
+            vault = None
+    account = access.current_account(vault or Path("."))
+    if account.kind == "personal":
+        return None
+    return f"Refused: only the personal account can run erudition {command} (this is {account.id})."
+
+
 def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
     if args and args[0] in ("hook", "bootstrap", "doctor", "lint", "digest", "pending", "scope", "access", "zone"):
         _utf8_output()
+    refusal = personal_only_refusal(args[0], args[1:]) if args else None
+    if refusal:
+        print(refusal)
+        raise SystemExit(1)
     if args and args[0] == "hook":
         from erudition.hooks import run_hook_cli
 
