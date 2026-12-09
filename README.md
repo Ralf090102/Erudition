@@ -200,6 +200,8 @@ $ erudition access approve --yes
 
 `erudition zone revoke acme shared/garden` takes it back, after the next approve.
 
+**Linked notes.** A zone's notes often link to files its readers still can't read. `zone grant` (with `read`) and `access approve` (for each zone its diff widens) offer those links one `[y/N]` at a time. A personal file joins the zone's `notes`, flagged `⚠ widens into personal` because `access export` will then carry it, and only after the same personal-content scan. A file in another `shared/*` zone becomes `read` on that zone for each reader that lacks it. An accepted offer is an ordinary manifest change that shows in the approve diff. Unresolved and ambiguous links, hard-denied paths and another org's `professional/*` zone are listed and never offered. `erudition access suggest shared/garden` offers a zone's links at any time, and `access show` lists them under `Linked, not granted`. Under `--yes` or without a terminal nothing is accepted. Accepting rewrites the `[accounts.<id>]` or `[zones.<id>]` table it changes, without the comments inside that table.
+
 ### Offboarding
 
 Take the record with you, see what the account left in shared notes, then remove its traces:

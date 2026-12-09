@@ -91,13 +91,18 @@ def test_the_access_files_are_off_limits(world, capsys, command):
     "uv run erudition access migrate",
     "python -m erudition scope add Acme",
     "erudition access purge tuncarp --apply --yes",
+    "env -u CLAUDE_CONFIG_DIR erudition access suggest shared/alpha",
+    "env -u CLAUDE_CONFIG_DIR erudition access show acme",
+    "erudition access show tuncarp",
+    "env -u CLAUDE_CONFIG_DIR erudition scope show acme",
+    "env -u CLAUDE_CONFIG_DIR python -m erudition scope show acme",
 ])
 def test_access_changes_are_blocked(world, capsys, command):
     code, err = guard(capsys, command, world.home, _as(world, "tuncarp"))
     assert code == 2 and "only the personal account changes access" in err
 
 
-@pytest.mark.parametrize("command", ["erudition access show tuncarp", "erudition doctor --scope tuncarp"])
+@pytest.mark.parametrize("command", ["erudition access --help", "erudition doctor --scope tuncarp"])
 def test_reading_access_is_not_blocked(world, capsys, command):
     assert guard(capsys, command, world.home, _as(world, "tuncarp"))[0] == 0
 
