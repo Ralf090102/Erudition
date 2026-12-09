@@ -96,6 +96,8 @@ def test_the_access_files_are_off_limits(world, capsys, command):
     "erudition access show tuncarp",
     "env -u CLAUDE_CONFIG_DIR erudition scope show acme",
     "env -u CLAUDE_CONFIG_DIR python -m erudition scope show acme",
+    "env -u CLAUDE_CONFIG_DIR erudition access export shared/alpha /tmp/out",
+    "env -u CLAUDE_CONFIG_DIR erudition scope export acme /tmp/out",
 ])
 def test_access_changes_are_blocked(world, capsys, command):
     code, err = guard(capsys, command, world.home, _as(world, "tuncarp"))
