@@ -225,23 +225,29 @@ class Resolver:
             self._names.setdefault(lower.rsplit("/", 1)[-1], []).append(path)
 
     def resolve(self, target: str) -> str | None:
+        found = self.matches(target)
+        return found[0] if found else None
+
+    def matches(self, target: str) -> list[str]:
+        """Every file `target` could mean, sorted: `resolve` picks the first,
+        and more than one marks an ambiguous basename."""
         target = unquote(target.replace("\\", "/")).strip()
         while target.startswith(("./", "/")):
             target = target[2:] if target.startswith("./") else target[1:]
         if not target:
-            return None
+            return []
         lower = target.lower()
         for candidate in (lower, lower + ".md"):
             if "/" in candidate:
                 if candidate in self._paths:
-                    return self._paths[candidate]
+                    return [self._paths[candidate]]
                 suffix = "/" + candidate
-                for path_lower, path in self._paths.items():
-                    if path_lower.endswith(suffix):
-                        return path
+                found = [path for path_lower, path in self._paths.items() if path_lower.endswith(suffix)]
+                if found:
+                    return found
             elif candidate in self._names:
-                return self._names[candidate][0]
-        return None
+                return list(self._names[candidate])
+        return []
 
 
 def file_mtimes(vault: Path) -> dict[str, float]:
