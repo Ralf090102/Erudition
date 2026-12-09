@@ -10,7 +10,7 @@ This README covers what Erudition does and how to install it. For the reasoning 
 
 - **An MCP server.** Works with Claude Code, Claude Desktop, or any other MCP-compatible client, exposing fifteen tools (see [Tools](#tools) below).
 - **A markdown vault, not a database.** Every memory is a `.md` file with YAML frontmatter, in a folder you fully control. No proprietary format, no service to run, no account to create. Obsidian is a good viewer/editor for it, but Erudition doesn't require Obsidian. Any plain-text editor works.
-- **One vault, several Claude accounts.** A personal account sees the whole vault; a work or client account runs in a [scope](#scopes) and sees only its slice: its own notes folders, a few shared files, its own Log lines. Each account keeps the same tools, hooks and skills.
+- **One vault, several Claude accounts.** A personal account sees the whole vault; a work or client account sees only the [zones](#access) it is granted: its own notes folders, a few shared files, its own Log lines. Each account keeps the same tools, hooks and skills.
 - **A taxonomy, not a junk drawer.** Memories are typed (`user` / `feedback` / `project` / `reference` by default), so an agent (and you) can tell "a fact about how I like to work" apart from "a fact about this specific project" at a glance.
 
 ## What it isn't
@@ -90,84 +90,146 @@ Erudition keeps a small search index at `{vault}/.erudition/`. It's a rebuildabl
 | `list_pending(days=14)` | List draft Log lines waiting for review (the [transcript digest](#transcript-digest)'s `## Log (pending)` sections), newest first. |
 | `resolve_pending(approve=[], discard=[], edits={})` | Approve (move into `## Log`, optionally with new text), or discard draft Log lines by id; `["all"]` takes every one. |
 | `recent_log(project="", days=14)` | Read recent `## Log` lines (never pending drafts), newest first, optionally for one project. |
-| `scope_info()` | Which part of the vault this session sees: `personal (full vault)`, or a scope's folders, shared entries and projects. |
+| `scope_info()` | Which part of the vault this session sees: `personal (full vault)`, or the account, its zones with their grants, and its projects. |
 | `sync_memory()` | Mirror the vault's memory folder out to a configured local memory directory. |
 | `rebuild_search_index()` | Force a full rebuild of the search index from scratch. Rarely needed, since `search_notes` already self-heals from a cheap per-search staleness check; mostly a manual escape hatch for recovery or peace of mind after a large batch of external edits. |
 
-## Scopes
+## Access
 
-Two Claude accounts often share one machine, a personal one and one for an employer or a client, while the second brain stays one vault. A scope gives the second account the same tools, hooks and skills on its own slice of that vault, and keeps everything else out of its sessions.
+Two Claude accounts often share one machine, a personal one and one for an employer or a client, while the second brain stays one vault. Erudition gives the second account the same tools, hooks and skills on the part of the vault it is granted, and keeps everything else out of its sessions.
 
-A scope is declared in the [machine manifest](#machine-manifest). The `[scopes]` table holds the defaults every scope gets, and each `[scopes.<name>]` table adds one scope:
+### Vocabulary
+
+- **Account:** one Claude Code config folder (`~/.claude`, `~/.claude-acme/.claude`), with an ID (`personal`, `acme`). It is who is acting.
+- **Zone:** a named set of vault paths and code repos. Its ID is `<kind>/<name>`, where the kind is `professional` (one employer or client) or `shared` (open to several accounts): `professional/acme`, `shared/reference`. Every path no zone claims is personal. A path belongs to one zone at most.
+- **Grant:** an account's permission on a zone: any of `read`, `write` and `log` (append Log lines about the zone's projects). The personal account holds all three everywhere; every other account holds only what the approved lock lists.
+- **Deny:** a path prefix an account may never touch, whatever its grants say.
+- **Lock:** `System/access.lock`, the approved copy of the access tables. Work accounts run on the lock, never on the live manifest, so an edit to `machines.toml` changes nothing until the personal account runs `erudition access approve`. Git carries the lock to every machine.
+- **Personal repo:** a folder under `projects_root` that no zone claims and whose `origin` owner is one of the personal `github` logins, or that has no remote.
+
+Accounts and zones are separate on purpose: a freelance client gets a zone and no Claude seat, so the work runs on the personal account while the client's notes stay exportable and purgeable as theirs.
+
+### The manifest
+
+The access tables live in the [machine manifest](#machine-manifest):
 
 ```toml
-[scopes]
-shared = ["Memory/writing.md", "Templates"]    # read-only in every scope
-skills = ["tdd", "ticket"]                     # folders of [bootstrap] skills_dir to link into the scope
-claude_md = "System/Claude/CLAUDE.scope.md"    # template for the scope's CLAUDE.md
+[access]
+schema = 2
 
-[scopes.acme]
-notes = ["01-Projects/Acme", "00-Inbox/Acme"]  # read-write
+[accounts.personal]
+github = ["my-github-login"]                   # repos owned by these logins are personal
+
+[accounts.acme]
 config_dir = "~/.claude-acme/.claude"          # the account's CLAUDE_CONFIG_DIR
+grants = [
+  { zone = "professional/acme", allow = ["read", "write", "log"] },
+  { zone = "shared/reference", allow = ["read"] },
+]
+deny = ["01-Projects/Acme/Contracts"]          # never, whatever the grants say
+
+[zones."professional/acme"]
+notes = ["01-Projects/Acme", "00-Inbox/Acme"]
+remotes = ["github.com/acme-corp"]             # every clone of the org's repos belongs here
+
+[zones."shared/reference"]
+notes = ["Memory/writing.md", "Templates"]
 ```
 
-A scope table can also set its own `shared`, `skills` and `claude_md`, which replace the defaults for that scope. A machine whose config folder lives elsewhere sets `scope_config_dir = { acme = "D:/claude-acme/.claude" }` in its `[hosts.<name>]` section. The scope's projects are not listed anywhere: they are the `type: project` notes in its `notes` folders, one or two levels below the projects folder (`01-Projects/Acme/Acme.md`, `01-Projects/Acme/Client-App/Client-App.md`).
+A zone can also claim single repos by folder name under `projects_root` (`repos = ["Garden"]`). An account table can set `skills` and `claude_md`, as v5 scopes did. A machine whose config folder lives elsewhere sets `account_config_dir = { acme = "D:/claude-acme/.claude" }` in its `[hosts.<name>]` section (0.6.x's `scope_config_dir` still works).
 
-Setting `ERUDITION_SCOPE=acme` (bootstrap puts it in the scope's MCP entry) switches the server to scope mode:
+### What a work account gets
 
-| Tool | In scope mode |
+A session runs as the account whose config folder holds its `CLAUDE_CONFIG_DIR` (or its transcript). The server checks every call against the lock:
+
+| Tool | In a work account |
 |---|---|
-| `read_note` | only paths under the scope's `notes` folders or `shared` entries, checked as written and with links followed; anything else is refused without saying whether it exists |
-| `list_notes`, `search_notes` | only notes the scope can read; a folder outside the scope is refused, and hits are filtered before any line is read for a snippet |
-| `write_note`, `append_to_note`, `str_replace_in_note` | only under the scope's `notes` folders; `shared` entries are read-only |
-| `append_log_line` | only for the scope's projects |
-| `list_pending`, `resolve_pending`, `recent_log` | only Log lines about the scope's projects; `["all"]` means all of the scope's lines |
-| `rebuild_search_index` | allowed; reports the scope's note count |
+| `read_note`, `list_notes`, `search_notes` | only paths in zones it can `read`, checked as written and with links followed; anything else is refused without saying whether it exists or which zone holds it |
+| `write_note`, `append_to_note`, `str_replace_in_note` | only paths in zones it can `write` |
+| `append_log_line`, `list_pending`, `resolve_pending`, `recent_log` | only Log lines about projects in zones it can `log` |
 | `save_memory`, `sync_memory`, `list_memory_types` | refused: memory tools are personal-only |
-| `scope_info` | the scope's folders, shared entries and projects |
+| `scope_info` | the account, its zones and grants, and its projects |
 
-The hooks take `--scope <name>` (bootstrap writes them that way):
+What a work account writes outside its own professional zone is stamped: the note gets `touched_by: [acme]` in its frontmatter, and its Log lines end `(manual, acme)`.
 
-- `session-start` injects a short brief instead of `CURRENT.md`: the project mapped to the current repo (`[automation.projects]`), else the scope's top project, with its open `### Now` objectives, its last Decisions, the repo's next ready ticket and the scope's recent Log lines. It renders nothing.
-- `stop` lints only the scope's notes, against a baseline of their own, and commits and pushes the vault. It never mirrors the memory folder or renders the Dashboard. A sync problem shows as a fixed sentence ("open a personal session"); the details go to stderr.
-- `session-end` digests the session from the scope's own transcripts folder, and only sessions in the scope's projects. The summarizer runs on the personal login.
-- `ticket-gate` is off; `git-guard` stays on.
+The hooks follow the account too. `session-start` injects a short brief about the current repo's project instead of `CURRENT.md`, and `stop` lints and commits only what the account may write. `session-end` digests only the account's own sessions. A problem shows as a fixed sentence ("open a personal session"), never the detail. `git-guard` blocks a commit or push in a repo the account can't write: a personal repo, a zone without `write`, or a repo it can't place (`cd "$X" && git push`). It also blocks changes to a repo's remotes and any command that touches `machines.toml` or `access.lock`. Bootstrap writes the account's Claude Code `permissions.deny` rules for the vault and every repo it may not open, and the hooks keep them in line with the lock.
 
-**The account decides.** Claude Code runs a repo's project hooks beside the account's user hooks, so a work session opened in the vault itself also runs the vault's own unscoped `session-start` and `stop`. Every hook therefore checks which account it runs under: the scope whose `config_dir` matches `CLAUDE_CONFIG_DIR` (or holds the session transcript). In a scope's account an unscoped hook, or one for another scope, does nothing; `--scope` can narrow the personal account to a scope, never widen a scope's account. A `CLAUDE_CONFIG_DIR` that is neither `~/.claude` nor any scope's runs no unscoped hook either, and `stop` never mirrors the memory folder into any config folder but the personal one. `erudition doctor --scope <name>` warns about unscoped hooks in the vault's own `.claude/settings.json`.
+**What it protects against, and what it doesn't.** This stops accidental exposure: personal notes reaching a work account through a tool result, injected context, a status line or a linked skill. It does not stop a shell command that reads the files directly, or someone with admin rights on the machine; for that, use a separate OS user. Some things stay visible by design: the work model can list the repo folder names under `projects_root`, but not open them. `tests/test_canary_v6.py` plants markers in every place each account must not see and checks that no tool, hook or command ever prints one.
 
-**What it protects against, and what it doesn't.** A scope stops accidental exposure: personal notes reaching a work account through a tool result, a hook's injected context, a status line or a linked skill. The scope's settings also deny Claude Code's own Read and Edit tools on the vault folder. It does not stop a shell command that reads the files directly, or someone with admin rights on the machine. For that, use a separate OS user. `tests/test_canary.py` plants marker strings in every personal place and checks that no tool, hook or command in scope mode ever prints one.
+**Credentials.** Erudition blocks a commit to an ungranted repo in the hook, but the git identity is yours to set: give the work config its own git email and token (or SSH key), so its pushes never go out as you. `erudition doctor --scope acme` warns when they match the personal ones. A remote through an SSH host alias (`git@github-acme:acme-corp/app.git`) is recognised as long as `ssh -G` resolves it. In a new work repo, add the remote (or a `repos` claim) before the first commit: a repo with no remote counts as personal, so the guard blocks the work account's commit.
 
-**Onboarding** a new employer or client takes one command in the vault and one bootstrap per machine:
+### Onboarding a job
+
+One command in the vault, one approval, and one bootstrap per machine:
 
 ```console
 $ erudition scope add Acme
+Added account 'acme' with zone professional/acme (01-Projects/Acme, 00-Inbox/Acme) and read on shared/reference; config_dir ~/.claude-acme/.claude.
+Created 01-Projects/Acme/Acme.md, 00-Inbox/Acme/.gitkeep.
+$ erudition access approve --yes
+first approval
 $ erudition bootstrap --scope acme
 ```
 
-`scope add` appends the `[scopes.acme]` block above to the manifest (comments and all else unchanged), creates `01-Projects/Acme/Acme.md` from the Project template and an `00-Inbox/Acme/` folder. `bootstrap --scope` fills the scope's config folder: its `CLAUDE.md` from the template (placeholders `{scope}`, `{Scope}`, `{notes}`, `{shared}`, `{projects}`, `{vault}`), the scope's skills linked from the vault, the scope's settings and hooks, and the MCP server with `ERUDITION_SCOPE`. Then log in once with `CLAUDE_CONFIG_DIR=~/.claude-acme/.claude claude` and `/login`, and point your client at that folder (in T3 Code: a provider with driver Claude and that `CLAUDE_CONFIG_DIR`).
+`approve` prints what changed and asks first; `--yes` skips the question. `bootstrap --scope` fills the account's config folder: its `CLAUDE.md`, skills, hooks, deny rules, and the MCP server. Then log in once with `CLAUDE_CONFIG_DIR=~/.claude-acme/.claude claude` and `/login`, and point your client at that folder (in T3 Code: a provider with driver Claude and that `CLAUDE_CONFIG_DIR`).
 
-**Checking** what a scope can see, without printing any note's contents:
+**Checking** what an account can see, without printing any note's contents:
 
 ```console
-$ erudition scope show acme
-Scope acme
-Notes (read-write):
-  01-Projects/Acme (1 notes)
-  00-Inbox/Acme (0 notes)
-Shared (read-only):
-  Memory/writing.md (1 notes)
-  Templates (2 notes)
-Projects: Acme
+$ erudition access show acme
+Account acme
+Zones:
+  professional/acme (read, write, log): notes 01-Projects/Acme, 00-Inbox/Acme; repos none; remotes none
+  shared/reference (read): notes Memory/writing.md, Templates; repos none; remotes none
+Deny: none
+Lock: matches the live table
 $ erudition doctor --scope acme
 ```
 
-**Offboarding:** take the record with you, then archive the notes and remove the account's config folder:
+### Sharing a project
+
+A project moves into a shared zone case by case. `zone add` on a shared zone first scans its notes and repos for personal content (personal note names, emails, phone numbers, the manifest's `deny_terms`) and asks before going on:
 
 ```console
-$ erudition scope export acme --out ~/acme-export
+$ erudition zone add shared/garden --notes 01-Projects/Garden --repos Garden
+$ erudition zone grant acme shared/garden read,write,log --yes
+$ erudition access approve --yes
++ zone shared/garden
++ grant acme shared/garden read,write,log
 ```
 
-`scope export` copies the scope's notes folders and writes its Log lines and a README into a folder outside the vault. Then move `01-Projects/Acme` to the archive, drop the `[scopes.acme]` block and delete `~/.claude-acme`.
+`erudition zone revoke acme shared/garden` takes it back, after the next approve.
+
+### Offboarding
+
+Take the record with you, see what the account left in shared notes, then remove its traces:
+
+```console
+$ erudition access export professional/acme ~/acme-export
+$ erudition access purge acme
+Nothing changed; rerun with --apply to remove the tagged lines and the touched_by entries.
+$ erudition access purge acme --apply --yes
+```
+
+`access export` copies the zone's notes, its Log lines and the notes the account touched into a folder outside the vault, with a README. `access purge --apply` removes the account's tagged Log lines and its `touched_by` entries; without it, lint flags them once the account is gone. Then move `01-Projects/Acme` to the archive, drop the account, its zone and any `account_config_dir` entry for it in `[hosts.*]` from the manifest, approve, and delete `~/.claude-acme`.
+
+### Migrating from 0.6.x
+
+0.7.0 reads access from the lock, so a work account refuses every call between installing 0.7.0 and approving. Upgrade in this order:
+
+1. Install 0.7.0 on every machine.
+2. On one machine, from the personal account, turn the `[scopes]` tables into `[access]`, `[accounts]` and `[zones]`, approve, and commit both files together:
+
+```console
+$ erudition access migrate
+Migrated [scopes] to [access], [accounts] and [zones] in System/machines.toml.
+$ erudition access approve --yes
+first approval
+```
+
+3. Pull on every other machine, then run `erudition bootstrap --scope <name>` there for each account.
+
+`erudition scope show` and `scope export` still work as aliases of `access show` and `access export`.
 
 ## The taxonomy
 
@@ -473,7 +535,7 @@ erudition pending [list [DAYS] | approve (--all | ID...) | discard (--all | ID..
 | Config file location | `ERUDITION_CONFIG` | — | `./erudition.toml` if present, else `~/.config/erudition/erudition.toml` |
 | Machine manifest | — | `manifest_path` | `System/machines.toml` |
 | Host key | `ERUDITION_HOST` | — | short hostname, lowercased |
-| [Scope](#scopes) | `ERUDITION_SCOPE` | — | unset (personal mode, the whole vault) |
+| [Account](#access) | `ERUDITION_SCOPE` | — | unset (the account comes from `CLAUDE_CONFIG_DIR`; set, it narrows the personal account to that account) |
 
 An env var always wins over the config file for the setting it covers. Hooks also take the vault from the Claude Code project folder, after `ERUDITION_VAULT_PATH` and before the config file. Full example with every option: [`erudition.example.toml`](./erudition.example.toml).
 
@@ -488,7 +550,7 @@ pytest
 
 ## Status
 
-Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 adds [scopes](#scopes), so one vault serves a personal account and scoped work or client accounts. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
+Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
 
 ## License
 

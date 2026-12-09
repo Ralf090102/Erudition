@@ -1,6 +1,8 @@
-"""The README's "Scopes" section, run (v5 ticket 08): its manifest block is
-what `erudition scope add` writes, and every `$ ` command in its console
-blocks runs in a temp vault, in order, with the output it shows."""
+"""The README's "Access" section, run (v6 ticket 08; v5 ticket 08 for
+"Scopes"): its manifest block loads and matches what `erudition scope add`
+writes, and every `$ ` command in its console blocks runs in a temp vault,
+in order, with the output it shows. The "Migrating from 0.6.x" commands run
+in a separate vault with a 0.6.x `[scopes]` manifest."""
 
 from __future__ import annotations
 
@@ -12,9 +14,9 @@ import textwrap
 import tomllib
 from pathlib import Path
 
-import pytest
 
 ROOT = Path(__file__).resolve().parent.parent
+MIGRATION = "Migrating from 0.6.x"
 
 FAKE_CLAUDE = textwrap.dedent(
     """
@@ -45,62 +47,79 @@ FAKE_CLAUDE = textwrap.dedent(
 
 def _section() -> str:
     text = (ROOT / "README.md").read_text(encoding="utf-8")
-    start = text.index("\n## Scopes\n")
+    start = text.index("\n## Access\n")
     return text[start:text.index("\n## ", start + 1)]
 
 
-def _blocks(lang: str) -> list[str]:
-    return re.findall(rf"```{lang}\n(.*?)```", _section(), flags=re.DOTALL)
+def _subsections() -> dict[str, str]:
+    """The section's `###` subsections by title; the text before the first
+    one is keyed "", so a console block there is run too."""
+    parts = re.split(r"\n### (.+)\n", _section())
+    return {"": parts[0], **{title: body for title, body in zip(parts[1::2], parts[2::2], strict=True)}}
 
 
-def _console_steps() -> list[tuple[str, list[str]]]:
-    """(command, the output lines shown after it) for every `$ ` line."""
+def _blocks(lang: str, text: str | None = None) -> list[str]:
+    return re.findall(rf"```{lang}\n(.*?)```", _section() if text is None else text, flags=re.DOTALL)
+
+
+def _console_steps(migration: bool = False) -> list[tuple[str, list[str]]]:
+    """(command, the output lines shown after it) for every `$ ` line, in
+    the migration subsection or in all the others."""
     steps: list[tuple[str, list[str]]] = []
-    for block in _blocks("console"):
-        for line in block.splitlines():
-            if line.startswith("$ "):
-                steps.append((line[2:], []))
-            elif line.strip():
-                steps[-1][1].append(line)
+    for title, body in _subsections().items():
+        if (title == MIGRATION) != migration:
+            continue
+        for block in _blocks("console", body):
+            for line in block.splitlines():
+                if line.startswith("$ "):
+                    steps.append((line[2:], []))
+                elif line.strip():
+                    steps[-1][1].append(line)
     return steps
 
 
 def test_the_section_has_its_examples():
     assert len(_blocks("toml")) == 1
-    commands = [command for command, _ in _console_steps()]
-    assert commands == [
+    assert [command for command, _ in _console_steps()] == [
         "erudition scope add Acme",
+        "erudition access approve --yes",
         "erudition bootstrap --scope acme",
-        "erudition scope show acme",
+        "erudition access show acme",
         "erudition doctor --scope acme",
-        "erudition scope export acme --out ~/acme-export",
+        "erudition zone add shared/garden --notes 01-Projects/Garden --repos Garden",
+        "erudition zone grant acme shared/garden read,write,log --yes",
+        "erudition access approve --yes",
+        "erudition access export professional/acme ~/acme-export",
+        "erudition access purge acme",
+        "erudition access purge acme --apply --yes",
     ]
+    assert [command for command, _ in _console_steps(migration=True)] == [
+        "erudition access migrate", "erudition access approve --yes"]
 
 
-@pytest.fixture
-def vault(tmp_path, monkeypatch):
-    manifest = _blocks("toml")[0]
-    defaults = manifest[: manifest.index("[scopes.acme]")]
-    vault = tmp_path / "my-vault"
-    files = {
-        "System/machines.toml": (
-            '[notes]\ninterface = "System/note-interface.toml"\n\n'
-            '[bootstrap]\nskills_dir = "System/Claude/skills"\n\n' + defaults
-        ),
-        "System/note-interface.toml": (
-            '[folders]\nprojects = "01-Projects"\ndaily = "Daily/{yyyy}-{mm}-{dd}.md"\n'
-            'daily_template = "Templates/Daily.md"\n'
-        ),
-        "System/Claude/CLAUDE.scope.md": "# Work for {Scope}\n{notes}\n",
-        "System/Claude/skills/tdd/SKILL.md": "tdd\n",
-        "System/Claude/skills/ticket/SKILL.md": "ticket\n",
+INTERFACE = (
+    '[folders]\nprojects = "01-Projects"\ndaily = "Daily/{yyyy}-{mm}-{dd}.md"\n'
+    'daily_template = "Templates/Daily.md"\n'
+)
+
+
+def _world(tmp_path: Path, manifest: str, files: dict[str, str]) -> tuple[Path, Path, dict[str, str]]:
+    vault, code = tmp_path / "my-vault", tmp_path / "Code"
+    base = {
+        "System/machines.toml": manifest.replace("{code}", code.as_posix()),
+        "System/note-interface.toml": INTERFACE,
         "Templates/Daily.md": "---\ntype: daily\n---\n\n## Log\n",
         "Templates/Project.md": "---\ntype: project\nstatus: building\n---\n\n# {{title}}\n",
         "Memory/writing.md": "Write plainly.\n",
+        **files,
     }
-    for rel, text in files.items():
+    for rel, text in base.items():
         (vault / rel).parent.mkdir(parents=True, exist_ok=True)
         (vault / rel).write_text(text, encoding="utf-8")
+    garden = code / "Garden"
+    garden.mkdir(parents=True)
+    (garden / "README.md").write_text("# Garden\n\nA planting planner.\n", encoding="utf-8")
+    subprocess.run(["git", "-C", str(garden), "init", "-q"], check=True, capture_output=True, timeout=60)
     home, bin_dir = tmp_path / "home", tmp_path / "bin"
     bin_dir.mkdir()
     user_config = home / ".config" / "erudition" / "erudition.toml"
@@ -118,10 +137,32 @@ def vault(tmp_path, monkeypatch):
     return vault, home, env
 
 
-@pytest.mark.xfail(strict=True, reason="v6/05 makes `scope` an alias of `access`; v6/08 rewrites this README section")
-def test_every_scopes_command_runs_as_shown(vault):
-    vault, home, env = vault
-    for command, shown in _console_steps():
+FRESH = """\
+[notes]
+interface = "System/note-interface.toml"
+
+[bootstrap]
+skills_dir = "System/Claude/skills"
+
+[hosts.my-laptop]
+projects_root = '{code}'
+"""
+
+SCOPES_065 = """\
+[notes]
+interface = "System/note-interface.toml"
+
+[scopes]
+shared = ["Memory/writing.md", "Templates"]
+
+[scopes.acme]
+notes = ["01-Projects/Acme", "00-Inbox/Acme"]
+config_dir = "~/.claude-acme/.claude"
+"""
+
+
+def _run(vault: Path, home: Path, env: dict[str, str], steps: list[tuple[str, list[str]]]) -> None:
+    for command, shown in steps:
         args = [str(home) + a[1:] if a.startswith("~/") else a for a in command.split()[1:]]
         result = subprocess.run(
             [sys.executable, "-m", "erudition", *args], cwd=vault, env=env, input="",
@@ -132,6 +173,37 @@ def test_every_scopes_command_runs_as_shown(vault):
             assert line in result.stdout.splitlines(), f"{command}: {line!r} not in\n{result.stdout}"
         if command == "erudition scope add Acme":
             written = tomllib.loads((vault / "System/machines.toml").read_text(encoding="utf-8"))
-            assert written["scopes"]["acme"] == tomllib.loads(_blocks("toml")[0])["scopes"]["acme"]
-    assert (home / ".claude-acme/.claude/CLAUDE.md").read_text(encoding="utf-8").startswith("# Work for Acme")
+            readme = tomllib.loads(_blocks("toml")[0])
+            for key in ("config_dir", "grants"):
+                assert written["accounts"]["acme"][key] == readme["accounts"]["acme"][key]
+            assert written["zones"]["professional/acme"]["notes"] == readme["zones"]["professional/acme"]["notes"]
+
+
+def test_every_access_command_runs_as_shown(tmp_path):
+    vault, home, env = _world(tmp_path, FRESH, {
+        "System/Claude/skills/tdd/SKILL.md": "tdd\n",
+        "01-Projects/Garden/Garden.md": "---\ntype: project\n---\n\n# Garden\n\nA planting planner.\n",
+    })
+    _run(vault, home, env, _console_steps())
+    assert (home / ".claude-acme/.claude/settings.json").is_file()
     assert (home / "acme-export/README.md").is_file()
+    assert "shared/garden" in (vault / "System/access.lock").read_text(encoding="utf-8")
+
+
+def test_the_migration_runs_as_shown(tmp_path):
+    vault, home, env = _world(tmp_path, SCOPES_065, {
+        "01-Projects/Acme/Acme.md": "---\ntype: project\n---\n\n# Acme\n",
+    })
+    _run(vault, home, env, _console_steps(migration=True))
+    written = tomllib.loads((vault / "System/machines.toml").read_text(encoding="utf-8"))
+    assert "scopes" not in written and written["accounts"]["acme"]["config_dir"] == "~/.claude-acme/.claude"
+
+
+def test_the_manifest_example_loads(tmp_path):
+    from erudition.manifest import load_manifest
+
+    vault, _, _ = _world(tmp_path, '[notes]\ninterface = "System/note-interface.toml"\n\n' + _blocks("toml")[0], {})
+    table = load_manifest(vault).access
+    assert table.accounts["acme"].allows("professional/acme", "write")
+    assert not table.accounts["acme"].allows("shared/reference", "write")
+    assert table.accounts["acme"].deny == ("01-Projects/Acme/Contracts",)
