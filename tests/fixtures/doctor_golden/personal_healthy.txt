@@ -1,0 +1,12 @@
+exit 0
+Vault: <tmp>/vault
+✅ commands: git
+✅ version: <version>
+✅ user config: <tmp>/home/.config/erudition/erudition.toml points at the vault
+✅ host: thisbox is in System/machines.toml
+✅ mcp: erudition runs erudition (user scope)
+✅ CLAUDE.md: imports System/Claude/CLAUDE.md
+✅ skills: 2 linked to the vault
+✅ required skills: tdd, pdf
+✅ settings: include System/Claude/settings.fragment.json
+✅ untracked: .obsidian/workspace.json not tracked
