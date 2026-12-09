@@ -433,23 +433,31 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
         lines = ["first approval"] if lock.kind == "missing" else [f"first approval (access.lock {lock.kind})"]
     print("\n".join(lines), flush=True)
     old = lock if isinstance(lock, AccessTable) else None
-    text = _raw(vault)[0]
+    text, data = _raw(vault)
+    v5 = "scopes" in data
     found = suggest.scan(vault, table, suggest.source_zones(old, table))
-    text, accepted, _ = _suggestions(vault, text, found, yes, ask)
+    text, accepted, offered = _suggestions(vault, text, found, yes or v5, ask)
+    if v5 and offered:
+        print("The manifest still has v5 [scopes]: run `erudition access migrate` to accept suggestions.",
+              flush=True)
     if accepted:
         _write_manifest(vault, text)
         table = load_manifest(vault).access
         print("\n".join(["Diff with the accepted suggestions:", *(diff_lines(old, table) if old else lines)]),
               flush=True)
-    if not _confirm("Approve these changes?", yes, ask):
-        if accepted:
-            raise AccessCliError(f"Manifest updated with {accepted} suggestion(s); the lock was not written. "
-                                 "Run `erudition access approve` again to apply it.")
-        raise AccessCliError("Not approved; nothing changed.")
+    unwritten = (f"Manifest updated with {accepted} suggestion(s); the lock was not written. "
+                 "Run `erudition access approve` again to apply it.")
+    try:
+        approved = _confirm("Approve these changes?", yes, ask)
+    except AccessCliError as exc:
+        raise AccessCliError(f"{exc}. {unwritten}" if accepted else str(exc), exc.code) from None
+    if not approved:
+        raise AccessCliError(unwritten if accepted else "Not approved; nothing changed.")
     try:
         access.write_lock(vault, table)
     except access.AccessRefused as exc:
-        raise AccessCliError(f"Refused: {exc} ({exc.detail})") from exc
+        refused = f"Refused: {exc} ({exc.detail})"
+        raise AccessCliError(f"{refused}. {unwritten}" if accepted else refused) from exc
     sha = hashlib.sha256(access.canonical(table)).hexdigest()
     changes = denyrules.regenerate(vault, table, sha, host_key())
     out = [f"Approved: wrote {access.LOCK_PATH} (sha256 {sha[:12]})."]
@@ -740,7 +748,11 @@ def _suggestions(vault: Path, text: str, found: suggest.Scan, yes: bool, ask: As
                              *map(_offer_line, offers[index:])]), flush=True)
             break
         if answer:
-            text = _accepted_text(text, live)
+            try:
+                text = _accepted_text(text, live)
+            except AccessCliError as exc:
+                print(f"  not applied: {exc}", flush=True)
+                continue
             table = _checked_table(text)
             accepted += 1
     return text, accepted, len(offers)

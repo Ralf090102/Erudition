@@ -307,7 +307,7 @@ def test_end_of_input_at_an_offer_accepts_nothing(tmp_path, monkeypatch, termina
     assert world.manifest.read_bytes() == before
 
 
-def test_a_denied_target_is_not_reachable_so_it_is_offered(tmp_path, monkeypatch):
+def test_a_denied_target_is_not_reachable_so_it_is_reported(tmp_path, monkeypatch):
     manifest = MANIFEST.replace(
         ALPHA_GRANT + "]\n", ALPHA_GRANT + '  {{ zone = "shared/beta", allow = ["read"] }},\n]\n'
         'deny = ["Shared/Beta/One.md"]\n')
@@ -315,8 +315,8 @@ def test_a_denied_target_is_not_reachable_so_it_is_offered(tmp_path, monkeypatch
     table = load_manifest(world.vault).access
     assert table.accounts["acme"].deny == ("Shared/Beta/One.md",)
     found = suggest.find(world.vault, table, ["shared/alpha"])
-    assert [(o.zone, o.targets, o.readers) for o in found.zone_offers] == [
-        ("shared/beta", ("Shared/Beta/One.md",), ("acme",))]
+    assert found.zone_offers == ()
+    assert found.kinds() == {"Shared/Beta/One.md": suggest.DENIED}
 
 
 def test_approve_with_an_unchanged_table_offers_nothing(tmp_path, monkeypatch, terminal):
