@@ -178,6 +178,15 @@ def _another_git_got_in_first(commit) -> bool:
     return any(marker in output for marker in _RACED_COMMIT)
 
 
+def _lost_to_another_commit(commit) -> bool:
+    """Whether a commit that failed on every attempt kept answering "nothing
+    to commit": another git process committed the changes each time, so they
+    are in its commits and Stop has no failure to report. A held lock is not
+    that: nothing was committed."""
+    output = commit.stdout + commit.stderr
+    return any(marker in output for marker in _RACED_COMMIT if marker not in _LOCK_HELD)
+
+
 def _ahead_of_upstream(vault_path: Path) -> bool:
     """Whether HEAD has commits its upstream lacks: another git process
     (obsidian-git) committed the turn's changes, or an earlier push failed.
@@ -210,7 +219,8 @@ def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list
                 if not _another_git_got_in_first(commit):
                     return [f"⚠️ git commit failed: {_reason(commit)}"]
             else:
-                return [f"⚠️ git commit failed: {_reason(commit)}"]
+                if not _lost_to_another_commit(commit):
+                    return [f"⚠️ git commit failed: {_reason(commit)}"]
 
         push = run_git(vault_path, "push", "--quiet", timeout=_PULL_PUSH_TIMEOUT_SECONDS)
         if push.returncode != 0:
