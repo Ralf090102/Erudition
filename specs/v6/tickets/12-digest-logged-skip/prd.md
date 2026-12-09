@@ -11,10 +11,11 @@ Added 2026-12-09 (user approved the 2026-12-08 proposal, reshaped by the 0.7.2 c
 - Text that only mentions `append_log_line` (a prompt, an assistant message, a tool argument) never counts: only a `tool_use` block with that name.
 - `digest_session` skips a session as `logged in session` when its digest project (case-insensitive) is among the logged projects and no work came after the last log. State records `status = "logged"`; a resumed session with new work is digested again (the `unchanged` skip covers only pending and refused).
 - Sidechain (subagent) records stay ignored, as today.
+- A session that already has a pending draft (an earlier SessionEnd before it was resumed) is digested as before, so its line stays current instead of going stale.
 
 ## Files
 
-**May touch:** `erudition/transcript.py`, `erudition/digest.py`, `tests/test_transcript.py`, `tests/test_digest.py`, `README.md` (one line where the digest is described), `erudition/__init__.py` (0.7.2).
+**May touch:** `erudition/transcript.py`, `erudition/digest.py`, `tests/test_digest_logged.py`, `README.md` (one line where the digest is described), `erudition/__init__.py` (0.7.2).
 **Must not touch:** the pending-line format, `state.py`'s merge rules.
 
 **Depends on:** v3/07.

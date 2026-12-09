@@ -486,6 +486,7 @@ Optional, off by default, Claude-Code-specific. Work already leaves traces: ever
 
 - **Commits** in allowlisted repos by this machine's git user become one line per project per day, written straight into `## Log` and updated as the day goes on: `- [[Project]] 4 commits → latest: Add export button (auto:git) ^git-20261205-project`.
 - **Sessions** in allowlisted repos become one draft line each, summarised by a headless `claude -p` call, written to the Daily's `## Log (pending)` section: `- [[Project]] Fixed the login redirect → tests pass (auto:session@win) ^6a889e0fe621`. Drafts wait for review with `list_pending` / `resolve_pending` (or `erudition pending`); approving moves a line into `## Log`, discarding deletes it for good.
+- A session that **logged itself**, one whose last `append_log_line` call names its project with no prompt, file edit or commit after it, gets no draft: its own lines already cover the work.
 
 Turn it on in the manifest:
 
