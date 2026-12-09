@@ -77,7 +77,7 @@ def test_a_repo_erudition_toml_does_not_choose_the_vault(world, in_repo, capsys)
     repo = in_repo("Playground")
     _forge(world, repo)
     assert hooks._access_vault() == world.vault.resolve()
-    code, err = guard(capsys, f"git -C {world.code / 'Kioku'} commit -m x", repo, world.work_transcript)
+    code, err = guard(capsys, f"git -C {(world.code / 'Kioku').as_posix()} commit -m x", repo, world.work_transcript)
     assert code == 2 and "tuncarp can't commit to Kioku" in err
 
 
@@ -86,7 +86,7 @@ def test_a_missing_configured_vault_never_falls_back_to_the_repo(world, in_repo,
     _forge(world, repo)
     moved = world.vault.with_name("vault-moved")
     world.vault.rename(moved)
-    code, err = guard(capsys, f"git -C {world.code / 'Kioku'} commit -m x", repo, world.work_transcript)
+    code, err = guard(capsys, f"git -C {(world.code / 'Kioku').as_posix()} commit -m x", repo, world.work_transcript)
     assert code == 2, err
     with pytest.raises(Exception, match="does not exist"):
         hooks._access_vault()

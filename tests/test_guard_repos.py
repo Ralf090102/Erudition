@@ -4,10 +4,14 @@ changes, no remote rewrites. The account comes from `transcript_path`."""
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import pytest
 from repo_world import build, guard, with_grant
 
 from erudition import access
+from erudition import guard as git_guard
 
 
 @pytest.fixture
@@ -37,7 +41,8 @@ def test_a_read_only_grant_does_not_allow_a_commit(world, capsys):
 
 
 def test_commit_with_dash_c_into_a_personal_repo_is_blocked(world, capsys):
-    code, err = guard(capsys, f"git -C {world.code / 'JAT'} commit -m x", world.home, _as(world, "tuncarp"))
+    code, err = guard(capsys, f"git -C {(world.code / 'JAT').as_posix()} commit -m x", world.home,
+                      _as(world, "tuncarp"))
     assert code == 2 and "can't commit to JAT" in err
 
 
@@ -197,3 +202,170 @@ def test_more_remote_redirects_are_blocked(world, capsys, command):
 @pytest.mark.parametrize("command", ["git config -f .git/config --get remote.origin.url", "git config --list"])
 def test_config_reads_with_options_are_allowed(world, capsys, command):
     assert guard(capsys, command, world.code / "Playground", _as(world, "tuncarp"))[0] == 0
+
+
+def _git_bash(path: Path, prefix: str = "") -> str:
+    """`path` as Git Bash (or, with `prefix="/cygdrive"`, Cygwin) writes it: `C:/x` as `/c/x`."""
+    drive, rest = path.as_posix().split(":", 1)
+    return f"{prefix}/{drive.lower()}{rest}"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Git Bash drive paths exist only on Windows")
+@pytest.mark.parametrize("command", [
+    "git -C {jat} commit -m x",
+    "cd {jat} && git commit -m x",
+    "pushd {jat} && git push",
+    "git -C {cyg_jat} commit -m x",
+])
+def test_a_git_bash_drive_path_into_a_personal_repo_is_blocked(world, capsys, command):
+    command = command.format(jat=_git_bash(world.code / "JAT"), cyg_jat=_git_bash(world.code / "JAT", "/cygdrive"))
+    code, err = guard(capsys, command, world.home, _as(world, "tuncarp"))
+    assert code == 2 and "can't commit to JAT" in err, err
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Git Bash drive paths exist only on Windows")
+def test_a_git_bash_drive_path_into_a_work_repo_is_allowed(world, capsys):
+    playground = _git_bash(world.code / "Playground")
+    for command in (f"git -C {playground} push", f"cd {playground} && git commit -m x"):
+        assert guard(capsys, command, world.home, _as(world, "tuncarp"))[0] == 0, command
+
+
+@pytest.mark.parametrize(("target", "native"), [
+    ("/d/GitHub/personal-repo", "D:/GitHub/personal-repo"),
+    ("/D/GitHub/personal-repo", "D:/GitHub/personal-repo"),
+    ("/cygdrive/d/GitHub/personal-repo", "D:/GitHub/personal-repo"),
+    ("/d", "D:/"),
+    ("/c/", "C:/"),
+    ("D:/GitHub/personal-repo", "D:/GitHub/personal-repo"),
+    ("D:\\GitHub\\personal-repo", "D:/GitHub/personal-repo"),
+    ("sub/dir", "sub/dir"),
+    ("..", ".."),
+    ("~/x", "~/x"),
+    ("/srv/personal-repo", None),
+    ("\\GitHub\\personal-repo", None),
+    ("//?/D:/GitHub/personal-repo", None),
+    ("\\\\?\\D:\\GitHub\\personal-repo", None),
+    ("//./D:/GitHub/personal-repo", None),
+    ("/dd/personal-repo", None),
+    ("/cygdrive", None),
+    ("/cygdrive/personal-repo", None),
+    ("D:GitHub/personal-repo", None),
+])
+def test_windows_paths_are_mapped_to_a_drive_or_refused(target, native):
+    assert git_guard.windows_target(target) == native
+
+
+def _placed_repos(monkeypatch, platform: str, command: str, cwd: str) -> tuple[str | None, list[str]]:
+    """`account_block`'s answer under `platform`, and the repos it asked `can_write` about."""
+    monkeypatch.setattr(sys, "platform", platform)
+    asked: list[str] = []
+
+    def can_write(repo: Path) -> str | None:
+        asked.append(repo.as_posix())
+        return f"can't commit to {repo.name}"
+
+    return git_guard.account_block(command, cwd, "tuncarp", can_write), asked
+
+
+@pytest.mark.parametrize("command", [
+    "git -C /d/GitHub/personal-repo commit -m x",
+    "cd /d/GitHub/personal-repo && git commit -m x",
+    "pushd /cygdrive/d/GitHub/personal-repo && git push",
+    "git -C /d/GitHub -C personal-repo commit -m x",
+    "cd /d/GitHub && cd personal-repo && git push",
+    "cd /srv && git -C /d/GitHub/personal-repo push",
+])
+def test_on_windows_a_git_bash_drive_path_places_the_repo(monkeypatch, command):
+    reason, asked = _placed_repos(monkeypatch, "win32", command, "C:/Users/me")
+    assert reason == "can't commit to personal-repo" and asked == ["D:/GitHub/personal-repo"], (reason, asked)
+
+
+@pytest.mark.parametrize("command", [
+    "git -C /srv/personal-repo commit -m x",
+    "cd /srv/personal-repo && git commit -m x",
+    "pushd \\srv\\personal-repo && git push",
+    "git -C D:GitHub/personal-repo commit -m x",
+    "cd /srv && git -C personal-repo push",
+])
+def test_on_windows_a_rooted_path_without_a_drive_cant_be_placed(monkeypatch, command):
+    reason, asked = _placed_repos(monkeypatch, "win32", command, "C:/Users/me")
+    assert reason is not None and "can't tell which repo" in reason and asked == [], (reason, asked)
+
+
+@pytest.mark.parametrize(("command", "cwd"), [
+    ("cd /c/../d/GitHub/personal-repo && git commit -m x", "C:/Users/me"),
+    ("cd /c && cd ../d/GitHub/personal-repo && git commit -m x", "C:/Users/me"),
+    ("cd /c/.. && cd d/GitHub/personal-repo && git push", "C:/Users/me"),
+    ("cd .. && cd d/GitHub/personal-repo && git push", "C:/"),
+    ("git -C /c/../d/GitHub/personal-repo commit -m x", "C:/Users/me"),
+    ("cd //?/D:/GitHub/personal-repo && git commit -m x", "C:/Users/me"),
+])
+def test_on_windows_climbing_above_a_drive_root_or_a_device_path_cant_be_placed(monkeypatch, command, cwd):
+    """Git Bash's `/c/..` is its own install folder, from which `d/…` is
+    drive D:; a `\\\\?\\` path is D: to Windows but not to the zone check."""
+    reason, asked = _placed_repos(monkeypatch, "win32", command, cwd)
+    assert reason is not None and "can't tell which repo" in reason and asked == [], (reason, asked)
+
+
+@pytest.mark.parametrize("platform", ["win32", "linux"])
+@pytest.mark.parametrize("command", [
+    "cd \\/d/GitHub/personal-repo && git commit -m x",
+    "cd /d/GitHub/work-repo/\\.\\./personal-repo && git commit -m x",
+    "git -C /srv/work-repo/\\.\\./personal-repo commit -m x",
+    "git -C D:\\GitHub\\personal-repo commit -m x",
+    "cd 'D:\\GitHub\\personal-repo' && git push",
+])
+def test_a_backslash_in_a_cd_or_dash_c_path_cant_be_placed(monkeypatch, platform, command):
+    """The guard sees words with their quotes stripped, so it can't tell an
+    escaping backslash (`\\.` is `.` to the shell) from a literal one."""
+    reason, asked = _placed_repos(monkeypatch, platform, command, "C:/Users/me")
+    assert reason is not None and "can't tell which repo" in reason and asked == [], (reason, asked)
+
+
+@pytest.mark.parametrize("command", [
+    "cd {nowhere}; git commit -m x",
+    "cd {nowhere}\ngit commit -m x",
+    "cd {nowhere} || git commit -m x",
+    "cd {nowhere} & git push",
+    "cd {nowhere} | git push",
+    "cd {nowhere} && false || git commit -m x",
+    "cd {nowhere} && true; git push",
+    "cd {work} && git commit -m x; git push",
+])
+def test_a_cd_that_may_have_failed_leaves_the_repo_unknown(tmp_path, command):
+    """Only `&&` runs the next command in the folder a `cd` reached: after
+    `;`, `||`, `&`, `|` or a newline it may run where the shell started."""
+    command = command.format(nowhere=(tmp_path / "nowhere").as_posix(), work=(tmp_path / "work").as_posix())
+    asked: list[str] = []
+
+    def can_write(repo: Path) -> str | None:
+        asked.append(repo.name)
+        return None
+
+    reason = git_guard.account_block(command, (tmp_path / "personal").as_posix(), "tuncarp", can_write)
+    assert reason is not None and "can't tell which repo" in reason, (reason, asked)
+
+
+def test_a_cd_followed_only_by_and_and_carries(tmp_path):
+    asked: list[str] = []
+
+    def can_write(repo: Path) -> str | None:
+        asked.append(repo.name)
+        return None
+
+    work = (tmp_path / "work").as_posix()
+    command = f"cd {work} && git add . && git commit -m x && git push"
+    assert git_guard.account_block(command, (tmp_path / "personal").as_posix(), "tuncarp", can_write) is None
+    assert asked == ["work", "work"]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="on POSIX /d and /srv are ordinary folders")
+@pytest.mark.parametrize(("command", "repo"), [
+    ("git -C /d/GitHub/personal-repo commit -m x", "/d/GitHub/personal-repo"),
+    ("cd /cygdrive/d/x && git push", "/cygdrive/d/x"),
+    ("git -C /srv/personal-repo commit -m x", "/srv/personal-repo"),
+    ("cd /srv && git -C personal-repo push", "/srv/personal-repo"),
+])
+def test_on_posix_rooted_paths_are_unchanged(monkeypatch, command, repo):
+    reason, asked = _placed_repos(monkeypatch, sys.platform, command, "/home/me")
+    assert asked == [repo] and reason is not None
