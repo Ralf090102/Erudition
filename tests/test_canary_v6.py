@@ -13,6 +13,7 @@ and refusal text for the name of a zone it can't read.
 
 from __future__ import annotations
 
+import collections
 import contextlib
 import dataclasses
 import importlib
@@ -28,7 +29,8 @@ from pathlib import Path
 import pytest
 from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
-from erudition import access, access_cli, bootstrap, denyrules, digest, doctor, hooks, scope, scope_cli
+from erudition import access, access_cli, bootstrap, cli, denyrules, digest, doctor, hooks, scope, scope_cli
+from erudition import refusals
 from erudition.access import load_lock, write_lock
 from erudition.manifest import load_manifest
 from erudition.summarise import Summary
@@ -218,6 +220,9 @@ def sweep_cli(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
     _cli(world, "zone grant", lambda: access_cli.run_zone(["grant", account, "professional/acme", "read", "--yes",
                                                            "--vault", vault]))
     _cli(world, "scope show", lambda: scope_cli.run(["show", account, "--vault", vault]))
+    for command in (["pending", "list", "3650"], ["lint", "--vault", vault], ["doctor", "--vault", vault],
+                    ["bootstrap", "--yes", "--vault", vault]):
+        _cli(world, f"cli {command[0]}", lambda c=command: cli.main(c))
     _cli(world, "scope export", lambda: scope_cli.run(["export", account, "--out", str(world.tmp / f"ex-{account}"),
                                                        "--vault", vault]))
     with mp.context() as personal:
@@ -274,9 +279,8 @@ def leaks(world: World, account: str, vault_before: list[str]) -> list[str]:
             found += [f"wrote {path}: deny rule {r}" for r in rules if not DENY_RULE.fullmatch(r)]
             text = json.dumps(data)
         found += [f"wrote {path}: {m}" for m in _forbidden(account, text)]
-    gained = _vault_markers(world, account)
-    if len(gained) > len(vault_before):
-        found.append(f"vault: {len(gained) - len(vault_before)} new marker(s) written")
+    gained = collections.Counter(_vault_markers(world, account)) - collections.Counter(vault_before)
+    found += [f"vault: {m} written" for m in sorted(gained.elements())]
     return found
 
 
@@ -287,7 +291,7 @@ def world(tmp_path, monkeypatch):
 
 SURFACES = {"read_note", "list_notes", "search_notes", "recent_log", "append_log_line", "list_pending",
             "resolve_pending", "save_memory", "sync_memory", "scope_info", "session-start", "stop", "session-end",
-            "digest", "ticket-gate", "git-guard", "access", "zone", "scope", "bootstrap", "doctor"}
+            "digest", "ticket-gate", "git-guard", "access", "zone", "scope", "bootstrap", "doctor", "cli"}
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)
@@ -299,7 +303,7 @@ def test_no_account_reaches_what_it_is_not_granted(world, monkeypatch, account):
     out = {surface: text for surface, text, _ in world.outputs}
     for surface in ("bootstrap --scope", "doctor --scope"):
         assert out[surface].startswith("exit 0"), out[surface]
-    for surface in ("access approve", "zone grant", "access show tuncarp"):
+    for surface in ("access approve", "zone grant", "access show tuncarp", "cli pending", "cli lint", "cli doctor", "cli bootstrap"):
         assert not out[surface].startswith("exit 0"), out[surface]
     counts: dict[str, int] = {}
     for surface, _, _ in world.outputs:
@@ -479,3 +483,48 @@ def test_decide_ignoring_deny_reaches_the_deny_marker(world, monkeypatch):
     assert any("DENY-secret-7f3a" in leak for leak in found), found
 
 
+
+
+def _scoped_hook_output(world: World, event: str, repo: str = "Tuncarp-Playground") -> str:
+    world.outputs.clear()
+    _hook(world, event, [event, "--scope", "tuncarp"], _hook_stdin(world, "tuncarp", repo))
+    return world.outputs[-1][1]
+
+
+def test_scoped_hooks_show_no_other_accounts_deny_rules(world, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tuncarp")))
+    monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: None)
+    out = _scoped_hook_output(world, "session-start")
+    assert "acme" not in out.lower() and "Acme-App" not in out, out
+    assert "deny rules:" in out and "change(s) for tuncarp" in out
+
+
+def test_scoped_hooks_show_no_conflicted_note_path(world, monkeypatch):
+    note = world.vault / "01-Projects/Acme/Acme.md"
+    note.write_text("<<<<<<< HEAD\nACME-conflict-7f3a\n=======\nb\n>>>>>>> theirs\n", encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tuncarp")))
+    monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: None)
+    for event in ("session-start", "stop"):
+        out = _scoped_hook_output(world, event)
+        assert "Acme" not in out and "ACME" not in out, out
+
+
+def test_a_broken_interface_shows_the_scoped_hook_no_detail(world, monkeypatch):
+    (world.vault / "System/note-interface.toml").write_text('[folders]\nprojects = "01-Projects/Acme/x\n',
+                                                            encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tuncarp")))
+    monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: None)
+    for event in ("session-start", "stop"):
+        out = _scoped_hook_output(world, event)
+        assert "Acme" not in out and "note-interface" not in out, out
+    log = world.vault / refusals.LOG_PATH
+    assert log.is_file() and "hook" in log.read_text(encoding="utf-8")
+
+
+def test_git_guard_without_a_lock_names_no_zone(world, monkeypatch):
+    (world.vault / access.LOCK_PATH).unlink()
+    _widen(world, '"02-Areas", "Memory"')
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tuncarp")))
+    assert _guard(world, "git push", "Tuncarp-Playground") == 2
+    out = world.outputs[-1][1]
+    assert "professional/acme" not in out and "Memory" not in out, out

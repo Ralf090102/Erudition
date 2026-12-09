@@ -513,10 +513,10 @@ def _load_scope(name: str, surface: str):
 
 
 def _scope_sync_status(warnings: list[str]) -> list[str]:
-    """Git sync warnings as fixed strings; the raw text goes to stderr."""
+    """Git sync warnings as fixed strings. The raw text, which can list any
+    zone's note paths, is not shown to the account."""
     out = []
     for warning in warnings:
-        print(warning, file=sys.stderr)
         if not warning.startswith("⚠️"):
             continue
         kind = "conflict" if "onflict" in warning else "sync"
@@ -544,12 +544,13 @@ def _scope_session_lines(config, manifest) -> list[str]:
 def _scope_session_start(name: str, hook_input: dict) -> dict:
     config, manifest, scope = _load_scope(name, "session-start")
     lines = _scope_session_lines(config, manifest)
-    _refresh_deny_rules(config.vault_path)
+    _refresh_deny_rules(config.vault_path, scope.name)
     try:
         interface = _load_interface(config)
         brief = scope_brief(config.vault_path, interface, manifest, scope, hook_input.get("cwd") or os.getcwd())
     except Exception as exc:  # noqa: BLE001
-        print(f"scope brief skipped: {exc}", file=sys.stderr)
+        print(f"scope brief skipped: {_scoped_error(exc, scope.name, 'session-start', config.vault_path)}",
+              file=sys.stderr)
         brief = f"Scope {scope.name}"
     content = brief + "".join(f"\n{line}" for line in lines) + "\n"
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": content}}
@@ -687,7 +688,7 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
     from erudition.lint import stop_check
 
     config, manifest, scope = _load_scope(name, "stop")
-    _refresh_deny_rules(config.vault_path)
+    _refresh_deny_rules(config.vault_path, scope.name)
     payload: dict = {}
     if not scope_skips_mirror(scope):
         stop_payload(lambda: _sync_vault_memory(config, hook_input.get("transcript_path")))
@@ -700,7 +701,7 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
             if message:
                 messages.append(message)
     except Exception as exc:  # noqa: BLE001
-        print(f"lint skipped: {exc}", file=sys.stderr)
+        print(f"lint skipped: {_scoped_error(exc, scope.name, 'stop', config.vault_path)}", file=sys.stderr)
         interface = None
     if manifest.git_sync_enabled and is_git_repo(config.vault_path):
         held = False
@@ -710,10 +711,9 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
             try:
                 problems = unsafe_daily_lines(config.vault_path, interface, manifest.automation.deny_terms)
             except Exception as exc:  # noqa: BLE001
-                print(f"daily scan skipped: {exc}", file=sys.stderr)
+                print(f"daily scan skipped: {_scoped_error(exc, scope.name, 'stop', config.vault_path)}",
+                      file=sys.stderr)
                 problems = []
-            for problem in problems:
-                print(problem, file=sys.stderr)
             if problems:
                 held = True
                 messages.append(scope_status("held"))
@@ -764,7 +764,7 @@ def _scope_session_end(name: str, hook_input: dict) -> None:
     from erudition.launch import digest_command
 
     config, manifest, scope = _load_scope(name, "session-end")
-    _refresh_deny_rules(config.vault_path)
+    _refresh_deny_rules(config.vault_path, scope.name)
     if not manifest.automation.enabled:
         return
     cwd = hook_input.get("cwd") or ""
@@ -780,16 +780,28 @@ def _scope_session_end(name: str, hook_input: dict) -> None:
     _launch(digest_command(*args), config.vault_path, env)
 
 
-def _scoped_error(exc: BaseException) -> str:
-    """What a scoped hook's failure shows the account's session: never the
-    error text, which can quote the live manifest or a note."""
-    from erudition import access
+def _scoped_error(exc: BaseException, account: str | None = None, surface: str = "hook",
+                  vault: Path | None = None) -> str:
+    """What a hook's failure shows a non-personal session: never the error
+    text, which can quote the live manifest, a note or another account. The
+    full error goes to the vault's refusal log (when the vault is known),
+    which `erudition access show <account>` shows the personal account."""
+    from erudition import access, refusals
     from erudition.interface import InterfaceError
     from erudition.manifest import ManifestError
 
+    where = vault
+    if where is None:
+        try:
+            where = _hook_config().vault_path
+        except Exception:  # noqa: BLE001
+            where = None
+    if where is not None:
+        refusals.record(where, account=account or "unknown", action="hook", path="", zone=None,
+                        rule=f"{type(exc).__name__}: {exc}", surface=f"hook {surface}")
     if isinstance(exc, (ManifestError, InterfaceError)):
         return access.CONFIG_ERROR
-    return f"{type(exc).__name__} (the user can rerun it without --scope to see why)"
+    return f"{type(exc).__name__} (the full error is in `erudition access show`, from the personal account)"
 
 
 def _run_scoped(subcommand: str | None, name: str, stdin_text: str | None) -> int:
@@ -819,7 +831,8 @@ def _run_scoped(subcommand: str | None, name: str, stdin_text: str | None) -> in
         print(f"erudition hook {subcommand}: {exc}", file=sys.stderr)
         return 0
     except (Exception, SystemExit) as exc:  # noqa: BLE001
-        print(f"erudition hook {subcommand or '<none>'} failed: {_scoped_error(exc)}", file=sys.stderr)
+        print(f"erudition hook {subcommand or '<none>'} failed: {_scoped_error(exc, name, subcommand or 'hook')}",
+              file=sys.stderr)
         payload = {}
     print(json.dumps(payload))
     return 0
@@ -852,7 +865,7 @@ def _git_guard(hook_input: dict) -> tuple[int, str]:
     try:
         return _account_guard(hook_input, command)
     except Exception as exc:  # noqa: BLE001
-        return guard.BLOCK, f"BLOCKED: git-guard couldn't check this command ({exc})."
+        return guard.BLOCK, f"BLOCKED: git-guard couldn't check this command ({_scoped_error(exc, None, 'git-guard')})."
 
 
 def _account_guard(hook_input: dict, command: str) -> tuple[int, str]:
@@ -910,15 +923,30 @@ def _account_guard(hook_input: dict, command: str) -> tuple[int, str]:
     return guard.BLOCK, f"BLOCKED: {reason}."
 
 
-def _refresh_deny_rules(vault: Path) -> None:
+def _refresh_deny_rules(vault: Path, account: str | None = None) -> None:
     """Rewrite the work accounts' deny rules from the approved lock; a
-    no-op when the lock and the repos under projects_root haven't changed."""
-    from erudition import denyrules
+    no-op when the lock and the repos under projects_root haven't changed.
+    Run by `account`'s scoped hook, it reports only how many of that
+    account's rules changed: the rules name other accounts and their repos."""
+    import contextlib
+    import io
 
+    from erudition import access, denyrules
+
+    quiet = io.StringIO()
     try:
-        changes = denyrules.refresh(vault)
+        with contextlib.redirect_stderr(quiet) if account else contextlib.nullcontext():
+            changes = denyrules.refresh(vault)
     except Exception as exc:  # noqa: BLE001
-        print(f"deny rules not refreshed: {exc}", file=sys.stderr)
+        shown = _scoped_error(exc, account, "deny rules", vault) if account else exc
+        print(f"deny rules not refreshed: {shown}", file=sys.stderr)
+        return
+    if account:
+        mine = [c for c in changes if c.account == account]
+        if mine:
+            print(f"deny rules: {len(mine)} change(s) for {account}", file=sys.stderr)
+        if f"deny rules for {account} not updated" in quiet.getvalue():
+            print(f"deny rules for {account} not updated: {access.CONFIG_ERROR}", file=sys.stderr)
         return
     for change in changes:
         print(f"deny rule {'added' if change.added else 'removed'} for {change.account}: {change.rule}", file=sys.stderr)

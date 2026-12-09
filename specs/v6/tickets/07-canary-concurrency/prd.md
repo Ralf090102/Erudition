@@ -30,3 +30,15 @@ Cross-machine git push races (already present with one account; a second adds no
 - **Pre-share scan.** Driven through `zone_add`'s prompt seam (a terminal is faked and the answer is "n"); `_run` maps the refusal to exit 1.
 - **Concurrency.** Also asserts the two writers interleaved (more than two switches between owners in the note) and that the Stop loop committed at least once.
 - **Leak found:** an invalid live manifest showed the work account the manifest error (zone names, note paths) in the Log tools and scoped hooks. Fixed on ticket 03's code (plan Amendments 2026-12-09, 03 prd Amendment).
+
+### From the PR #57 review (2026-12-09)
+
+- The review found more of what this ticket hunts. All are fixed, and each has a canary test that fails on the earlier code:
+  - other accounts' deny rules in a scoped refresh;
+  - conflicted note paths and held Daily lines in scoped hook stderr;
+  - handled error text in scoped hooks;
+  - the manifest error in git-guard with no lock;
+  - `erudition pending list` listing every account's drafts from a work shell (plan Amendments 2026-12-09).
+- The CLI sweep runs `pending`, `lint`, `doctor` and `bootstrap` through `cli.main` as the account. Vault writes are compared as marker multisets, so a move counts.
+- The stale `str_replace` test also checks that a fresh replace keeps the other account's edit.
+- `make_snapshot.py` clears `CLAUDE_*` and writes `projects_root` as a TOML basic string.

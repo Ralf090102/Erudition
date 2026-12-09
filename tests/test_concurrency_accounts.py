@@ -166,15 +166,21 @@ def test_a_stale_str_replace_finds_nothing_and_writes_nothing(world):
             await _client(world, "tuncarp", tuncarp)
             after_other = (world.vault / NOTE).read_bytes()
             stale = await _call(session, "str_replace_in_note", path=NOTE,
-                                old_string="KIOKU-notes-7f3a\n", new_string="personal edit\n")
-            return [before, stale, after_other.decode("utf-8"), (world.vault / NOTE).read_text(encoding="utf-8")]
+                                old_string="## Why\nKIOKU-notes-7f3a\n", new_string="## Why\npersonal edit\n")
+            after = (world.vault / NOTE).read_text(encoding="utf-8")
+            fresh = await _call(session, "str_replace_in_note", path=NOTE, old_string="## Why\n",
+                                new_string="## Why (personal)\n")
+            both = (world.vault / NOTE).read_text(encoding="utf-8")
+            return [before, stale, after_other.decode("utf-8"), after, fresh, both]
 
         return await _client(world, None, personal)
 
-    before, stale, after_other, after = asyncio.run(asyncio.wait_for(run(), timeout=300))
+    before, stale, after_other, after, fresh, both = asyncio.run(asyncio.wait_for(run(), timeout=300))
     assert "KIOKU-notes-7f3a\n" in before and "changed by tuncarp" in after_other
     assert stale.startswith("No match found"), stale
     assert after == after_other
+    assert not fresh.startswith(("No match", "Refused", "Error")), fresh
+    assert "## Why (personal)\n" in both and "changed by tuncarp" in both
 
 
 def test_a_lock_revoking_write_mid_run_refuses_later_writes_whole(world):

@@ -51,3 +51,4 @@ Provenance stamps (04); repo checks and deny-rule generation (06); showing refus
 ### Amendment from 07 (2026-12-09)
 
 - A manifest or interface error never reaches a non-personal account: the server's Log tools say `access.CONFIG_ERROR` and the scoped hooks print it to stderr. The error text quotes the live manifest (zone names, note paths). The personal account still sees the error itself. A scoped hook's other failures print only the exception type. Found by the v6 canary (`test_an_invalid_live_manifest_shows_the_account_no_zone`).
+- From the PR #57 review: scoped hooks print no raw git-sync warnings, held Daily lines or handled error text to stderr (v5 sent the raw text there). The full error goes to the refusal log. `erudition bootstrap|doctor|lint|pending` refuse a non-personal account. A scoped deny-rule refresh prints only the account's own change count (06's code).

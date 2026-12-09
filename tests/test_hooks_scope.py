@@ -304,7 +304,7 @@ def test_status_text_is_fixed_strings(env, synced, capsys):
     _write(vault / "02-Areas/Fitness/Fitness.md", "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n")
     _, out, err = _hook(capsys, "stop", "--scope", "tuncarp")
     assert json.loads(out)["systemMessage"] == "Vault has unresolved conflicts; open a personal session."
-    assert "Fitness" in err
+    assert "Fitness" not in err
     _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
     brief = _context(out)
     assert brief.rstrip().endswith("Vault has unresolved conflicts; open a personal session.")
@@ -318,7 +318,7 @@ def test_held_commit_is_a_fixed_string(env, synced, capsys):
                      encoding="utf-8")
     _, out, err = _hook(capsys, "stop", "--scope", "tuncarp")
     assert json.loads(out)["systemMessage"] == "Vault commit held: a Daily line needs fixing; open a personal session."
-    assert "Fitness" not in out and "Daily" in err
+    assert "Fitness" not in out and "Fitness" not in err
 
 
 def test_version_and_host_status(env, capsys):

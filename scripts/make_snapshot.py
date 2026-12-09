@@ -166,7 +166,7 @@ V6_MANIFEST = """\
 interface = "System/note-interface.toml"
 
 [hosts.canary]
-projects_root = '{code}'
+projects_root = {code}
 
 [automation]
 enabled = true
@@ -273,6 +273,7 @@ def build_canary_v6_vault(root: Path, code: Path | None = None) -> None:
     `<OWNER>-<place>-7f3a` for every owner in V6_OWNERS (V6_SEES lists what
     each account may see), and, when `code` is given, one git repo per
     V6_REPOS entry under it. The caller approves the lock (v6 ticket 07)."""
+    import json
     import subprocess
 
     build_vault(root)
@@ -282,7 +283,7 @@ def build_canary_v6_vault(root: Path, code: Path | None = None) -> None:
     for rel, text in V6_FILES.items():
         path = root / rel
         path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(text.format(code=code_text) if rel == "System/machines.toml" else text,
+        path.write_text(text.format(code=json.dumps(code_text)) if rel == "System/machines.toml" else text,
                         encoding="utf-8", newline="\n")
     for daily in (root / "Daily").glob("*.md"):
         daily.unlink()
@@ -398,7 +399,7 @@ def run(out: Path, canary: bool = False, v6: bool = False) -> None:
         else:
             (build_canary_vault if canary else build_vault)(vault)
         for name in list(os.environ):
-            if name.startswith("ERUDITION_"):
+            if name.startswith(("ERUDITION_", "CLAUDE_")) or name == "ERU_AUTOMATION":
                 del os.environ[name]
         os.environ.update({
             "ERUDITION_VAULT_PATH": str(vault),
