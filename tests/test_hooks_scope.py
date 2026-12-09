@@ -181,7 +181,7 @@ def test_session_start_brief_for_a_mapped_repo(env, capsys):
     assert "kickoff call" in brief and "fixed deploy" in brief
     for text in PERSONAL:
         assert text not in brief
-    assert len(brief.encode("utf-8")) <= 1300
+    assert len(brief.encode("utf-8")) <= hooks.BRIEF_LIMIT
 
 
 def test_unmapped_repo_gets_the_index_note_brief(env, capsys):
@@ -207,12 +207,139 @@ def test_cwd_outside_projects_root_gets_the_index_note(env, capsys):
 
 def test_oversize_brief_is_capped_and_keeps_the_header(env, capsys):
     note = env["vault"] / "01-Projects/Tuncarp/Amblee/Amblee.md"
-    note.write_text(AMBLEE.replace("- [ ] fix the login flow", "\n".join(f"- [ ] item {i} " + "x" * 200 for i in range(5))),
-                    encoding="utf-8")
+    long_now = "\n".join(f"- [ ] item {i} " + "x" * 2000 for i in range(5))
+    where = "\n".join(f"- look {i} " + "y" * 2000 for i in range(20))
+    gotchas = "\n".join(f"- gotcha {i} " + "z" * 2000 for i in range(40))
+    note.write_text(AMBLEE.replace("- [ ] fix the login flow", long_now)
+                    .replace("## Why\nClient app.\n", f"## Why\nClient app.\n\n## State\n**Where to look first:**\n{where}\n")
+                    .replace("## Links\n", f"## Gotchas\n{gotchas}\n\n## Links\n"), encoding="utf-8")
     _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
     brief = _context(out)
-    assert len(brief.encode("utf-8")) <= 1200 + 1
+    assert len(brief.encode("utf-8")) <= hooks.BRIEF_LIMIT + 1
     assert brief.startswith("Scope tuncarp · repo Tuncarp-Playground → [[Amblee]]")
+    assert "Now:" in brief and "x" * (hooks._BRIEF_ITEM_CHARS + 1) not in brief
+    assert "- (14 more, and full text in [[Amblee#State]])" in brief
+    assert "full text in [[Amblee#Gotchas]])" in brief
+
+
+AMBLEE_STATE = """
+## State
+Onboarded with a deep-dive.
+
+- **Size:** large.
+
+**Where to look first:**
+- Hand-offs: [[Amblee-Architecture#Surface hand-offs]].
+- Deploys: `scripts/environments.json`, `docs/ops/`.
+  continued detail that stays out
+- Before refactoring: [[Amblee-Architecture-Review]].
+
+Text after the list.
+- not part of the list
+"""
+
+AMBLEE_GOTCHAS = """## Gotchas
+- **Environment names are swapped.** Read the environments file, never the names.
+- **No code comments** in the source folders.
+
+"""
+
+
+def _amblee(env, state: str = "", gotchas: str = "", repo_line: str = "") -> None:
+    text = AMBLEE.replace("status: building\n", f"status: building\n{repo_line}", 1)
+    text = text.replace("## Why\nClient app.\n", "## Why\nClient app.\n" + state)
+    text = text.replace("## Links\n", gotchas + "## Links\n")
+    _write(env["vault"] / "01-Projects/Tuncarp/Amblee/Amblee.md", text)
+
+
+def _brief(env, capsys, cwd=None) -> str:
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(cwd or env["repo"])})
+    return _context(out)
+
+
+def test_brief_has_where_to_look_first_after_now(env, capsys):
+    _amblee(env, state=AMBLEE_STATE)
+    brief = _brief(env, capsys)
+    block = brief.split("Where to look first:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    assert block == [
+        "- Hand-offs: [[Amblee-Architecture#Surface hand-offs]].",
+        "- Deploys: `scripts/environments.json`, `docs/ops/`.",
+        "- Before refactoring: [[Amblee-Architecture-Review]].",
+    ]
+    assert brief.index("Now:") < brief.index("Where to look first:") < brief.index("Recent decisions:")
+    assert "Size:" not in brief and "not part of the list" not in brief
+
+
+def test_brief_without_where_block_or_state_skips_it(env, capsys):
+    _amblee(env, state="\n## State\nOnboarded.\n- **Size:** large.\n")
+    assert "Where to look first" not in _brief(env, capsys)
+    _amblee(env)
+    brief = _brief(env, capsys)
+    assert "Where to look first" not in brief and "fix the login flow" in brief
+
+
+def test_where_label_outside_state_is_ignored(env, capsys):
+    _amblee(env, gotchas="## Gotchas\n**Where to look first:**\n- wrong place\n\n")
+    assert "\nWhere to look first:\n" not in _brief(env, capsys)
+
+
+def test_brief_has_gotchas_after_where(env, capsys):
+    _amblee(env, state=AMBLEE_STATE, gotchas=AMBLEE_GOTCHAS)
+    brief = _brief(env, capsys)
+    block = brief.split("Gotchas:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    assert block == [
+        "- **Environment names are swapped.** Read the environments file, never the names.",
+        "- **No code comments** in the source folders.",
+    ]
+    assert brief.index("Where to look first:") < brief.index("Gotchas:") < brief.index("Recent decisions:")
+    assert "full text in" not in brief
+
+
+def test_brief_without_gotchas_skips_them(env, capsys):
+    _amblee(env, state=AMBLEE_STATE)
+    assert "Gotchas" not in _brief(env, capsys)
+    _amblee(env, gotchas="## Gotchas\n\n")
+    assert "Gotchas" not in _brief(env, capsys)
+
+
+def test_gotchas_are_capped_with_a_pointer_to_the_note(env, capsys):
+    many = "## Gotchas\n" + "".join(f"- **Gotcha {i}.** " + "detail " * 60 + "\n" for i in range(30)) + "\n"
+    _amblee(env, state=AMBLEE_STATE, gotchas=many)
+    brief = _brief(env, capsys)
+    block = brief.split("Gotchas:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    *items, pointer = block
+    assert len("\n".join(items).encode("utf-8")) <= hooks._BRIEF_GOTCHAS_BYTES
+    assert all(len(item) <= hooks._BRIEF_GOTCHA_CHARS and item.endswith("…") for item in items)
+    assert items[0].startswith("- **Gotcha 0.**")
+    assert pointer == f"- ({30 - len(items)} more, and full text in [[Amblee#Gotchas]])"
+    assert "Recent decisions:" in brief and len(brief.encode("utf-8")) <= hooks.BRIEF_LIMIT
+
+
+def test_one_clipped_gotcha_still_points_to_the_note(env, capsys):
+    _amblee(env, gotchas="## Gotchas\n- **Long.** " + "word " * 80 + "\n\n")
+    block = _brief(env, capsys).split("Gotchas:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    assert block[1] == "- (full text in [[Amblee#Gotchas]])"
+
+
+def test_nested_project_matched_by_repo_frontmatter(env, capsys):
+    repo = env["code"] / "Rewrite-Repo"
+    repo.mkdir()
+    _write(env["vault"] / "01-Projects/Tuncarp/Rewrite/Rewrite.md",
+           "---\ntype: project\nstatus: building\nrepo: Rewrite-Repo\n---\n\n## Why\nx\n\n"
+           "## State\n**Where to look first:**\n- the rewrite map\n\n## Objectives\n### Now\n- [ ] port auth\n\n"
+           "## Gotchas\n- **Old names.** Keep them.\n\n## Links\n")
+    brief = _brief(env, capsys, cwd=repo)
+    assert brief.startswith("Scope tuncarp · repo Rewrite-Repo → [[Rewrite]]")
+    assert "- port auth" in brief and "- the rewrite map" in brief and "- **Old names.** Keep them." in brief
+
+
+def test_repo_frontmatter_outside_the_scope_is_not_matched(env, capsys):
+    repo = env["code"] / "Private-Repo"
+    repo.mkdir()
+    _write(env["vault"] / "02-Areas/Fitness/Plan/Plan.md",
+           "---\ntype: project\nstatus: building\nrepo: Private-Repo\n---\n\n## Gotchas\n- Fitness secret\n")
+    brief = _brief(env, capsys, cwd=repo)
+    assert "→ [[Tuncarp]]" in brief.splitlines()[0] and "Fitness" not in brief
 
 
 def test_session_start_renders_nothing(env, capsys):
@@ -797,3 +924,37 @@ def test_a_shared_repo_session_logs_to_its_project_with_the_account_tag(env, mon
         assert ", tuncarp)" in kioku[0]
     else:
         assert kioku == []
+
+
+def test_where_list_with_blank_lines_between_bullets_is_read_whole(env, capsys):
+    _amblee(env, state="\n## State\n**Where to look first:**\n\n- A\n\n- B\n\n- C\n\nAfter.\n- D\n")
+    block = _brief(env, capsys).split("Where to look first:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    assert block == ["- A", "- B", "- C"]
+
+
+def test_where_list_ends_at_a_code_fence(env, capsys):
+    _amblee(env, state="\n## State\n**Where to look first:**\n- A\n```\ncode\n```\n- unrelated\n")
+    block = _brief(env, capsys).split("Where to look first:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    assert block == ["- A"]
+
+
+def test_long_where_list_points_to_the_state_section(env, capsys):
+    items = "".join(f"- look {i}\n" for i in range(9))
+    _amblee(env, state=f"\n## State\n**Where to look first:**\n{items}")
+    block = _brief(env, capsys).split("Where to look first:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+    assert block == [f"- look {i}" for i in range(hooks._BRIEF_WHERE_ITEMS)] + [
+        f"- ({9 - hooks._BRIEF_WHERE_ITEMS} more, and full text in [[Amblee#State]])"]
+
+
+def test_gotcha_with_inner_double_space_is_not_reported_clipped(env, capsys):
+    _amblee(env, gotchas="## Gotchas\n- **Env.**  Two spaces here.\n\n")
+    brief = _brief(env, capsys)
+    assert "- **Env.** Two spaces here." in brief and "full text in" not in brief
+
+
+def test_repo_frontmatter_url_with_dot_git_matches(env, capsys):
+    repo = env["code"] / "Rewrite-Repo"
+    repo.mkdir()
+    _write(env["vault"] / "01-Projects/Tuncarp/Rewrite/Rewrite.md",
+           "---\ntype: project\nstatus: building\nrepo: https://github.com/org/Rewrite-Repo.git\n---\n\n## Why\nx\n")
+    assert _brief(env, capsys, cwd=repo).startswith("Scope tuncarp · repo Rewrite-Repo → [[Rewrite]]")
