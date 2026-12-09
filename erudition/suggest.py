@@ -12,7 +12,8 @@ don't. One hop: a target is never scanned for links of its own.
 | Target | Kind | Offered as |
 |---|---|---|
 | no zone claims it | `personal` | the path joins the source zone's `notes` |
-| in a `shared/*` zone Z | `zone Z` | `read` on Z for each reader that can't read it |
+| in a `shared/*` zone Z | `zone Z` | `read` on Z for each reader without `read` on Z |
+| in Z, blocked only by a reader's own `deny` | `denied` | reported: grant by hand |
 | in a `professional/*` zone | `another org's zone` | reported: grant by hand |
 | matches no file, or only inside a dot folder | `unresolved` | reported |
 | a basename matching several files | `ambiguous` | reported: grant by hand |
@@ -39,6 +40,7 @@ UNRESOLVED = "unresolved"
 AMBIGUOUS = "ambiguous"
 NEVER_GRANTABLE = "never grantable"
 OTHER_ORG = "another org's zone"
+DENIED = "denied"
 PERSONAL_KIND = "personal"
 
 REPORT_LABELS = {
@@ -46,6 +48,7 @@ REPORT_LABELS = {
     AMBIGUOUS: "ambiguous: grant by hand",
     NEVER_GRANTABLE: "never grantable",
     OTHER_ORG: "another org's zone: grant by hand",
+    DENIED: "denied by an account's deny list: grant by hand",
 }
 
 _URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
@@ -225,6 +228,7 @@ def classify(vault: Path, table: AccessTable, found: Scan, readers_of: Readers =
     zones: dict[str, tuple[set[str], set[str], set[str]]] = {}
     personal: list[PersonalOffer] = []
     other: dict[str, set[str]] = {}
+    denied: dict[str, set[str]] = {}
     for link in found.links:
         zone_id = access.zone_of(table, link.target)
         if zone_id == link.source_zone:
@@ -236,13 +240,18 @@ def classify(vault: Path, table: AccessTable, found: Scan, readers_of: Readers =
         if zone_id == PERSONAL:
             personal.append(PersonalOffer(link.source_zone, link.target, link.sources))
         elif table.zones[zone_id].kind == "shared":
+            lacking = [r for r in blocked if not table.accounts[r].allows(zone_id, "read")]
+            if not lacking:
+                denied.setdefault(link.target, set()).update(link.sources)
+                continue
             targets, who, sources = zones.setdefault(zone_id, (set(), set(), set()))
             targets.add(link.target)
-            who.update(blocked)
+            who.update(lacking)
             sources.update(link.sources)
         else:
             other.setdefault(link.target, set()).update(link.sources)
-    reports = [*found.reports, *(Report(OTHER_ORG, t, tuple(sorted(s))) for t, s in other.items())]
+    reports = [*found.reports, *(Report(OTHER_ORG, t, tuple(sorted(s))) for t, s in other.items()),
+               *(Report(DENIED, t, tuple(sorted(s))) for t, s in denied.items())]
     return Findings(
         tuple(ZoneOffer(z, tuple(sorted(t)), tuple(sorted(w)), tuple(sorted(s))) for z, (t, w, s) in sorted(zones.items())),
         tuple(sorted(personal, key=lambda o: (o.target, o.source_zone))),
@@ -255,6 +264,6 @@ def find(vault: Path, table: AccessTable, zones: Iterable[str], readers_of: Read
 
 
 __all__ = [
-    "AMBIGUOUS", "NEVER_GRANTABLE", "OTHER_ORG", "PERSONAL_KIND", "UNRESOLVED", "Findings", "Link", "Offer",
+    "AMBIGUOUS", "DENIED", "NEVER_GRANTABLE", "OTHER_ORG", "PERSONAL_KIND", "UNRESOLVED", "Findings", "Link", "Offer",
     "PersonalOffer", "Report", "Scan", "ZoneOffer", "classify", "find", "readers", "scan", "source_zones",
 ]
