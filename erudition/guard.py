@@ -30,15 +30,19 @@ segment, from the hook's cwd, and `git -C <path>`. Any other directory change
 (`cd` inside `sh -c` or a subshell, `cd -P`, `builtin cd`, `popd`, `env -C`)
 and any `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE` or
 `GIT_CONFIG*` variable in the command leaves the repo unknown, so a commit or
-push after it is refused.
+push after it is refused. On Windows a `cd` or `-C` path written the Git Bash
+or Cygwin way (`/d/x`, `/cygdrive/d/x`) names drive `D:`, and any other path
+rooted without a drive (`/srv`, `\\srv`) or with a drive but no root (`D:x`)
+leaves the repo unknown too.
 """
 
 from __future__ import annotations
 
 import os
 import re
+import sys
 from collections.abc import Callable
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 BLOCK = 2
 ALLOW = 0
@@ -138,12 +142,47 @@ def _dynamic(word: str) -> bool:
     return "$" in word or "`" in word
 
 
+_GIT_BASH_DRIVE = re.compile(r"(?:/cygdrive)?/([A-Za-z])(?=/|$)")
+
+
+def windows_target(target: str) -> str | None:
+    """A `cd` or `git -C` path as Windows places it: `/d/x` and
+    `/cygdrive/d/x` become `D:/x`; a path rooted without a drive (`/srv`,
+    `\\srv`) or with a drive but no root (`D:x`) is None, because Windows
+    resolves it against a current drive or folder the guard can't see."""
+    slashed = target.replace("\\", "/")
+    drive = _GIT_BASH_DRIVE.match(slashed)
+    if drive:
+        slashed = f"{drive.group(1).upper()}:/{slashed[drive.end():].lstrip('/')}"
+    pure = PureWindowsPath(slashed)
+    return None if bool(pure.drive) != bool(pure.root) else slashed
+
+
+def _place(base: Path | None, target: str) -> Path | None:
+    """Where a `cd` or `git -C` to `target` lands from `base` (None when
+    unknown), else None when the guard can't tell."""
+    if _dynamic(target):
+        return None
+    if sys.platform == "win32":
+        # platform: Git Bash spells D: as /d/ (Cygwin /cygdrive/d/), which pathlib puts on the cwd's drive
+        native = windows_target(target)
+        if native is None:
+            return None
+        if PureWindowsPath(native).is_absolute():
+            return Path(os.path.normpath(native))
+        target = native
+    path = Path(target).expanduser()
+    if path.is_absolute():
+        return Path(os.path.normpath(path))
+    return None if base is None else Path(os.path.normpath(base / path))
+
+
 def _moved(here: Path | None, target: str | None) -> Path | None:
     if target is None:
         return Path.home()
-    if here is None or _dynamic(target) or target == "-":
+    if here is None or target == "-":
         return None
-    return Path(os.path.normpath(here / Path(target).expanduser()))
+    return _place(here, target)
 
 
 def account_block(command: str, cwd: str | None, account: str, can_write: RepoCheck) -> str | None:
@@ -206,11 +245,12 @@ def _git_block(args: list[str], here: Path | None, account: str, can_write: Repo
         elif option in _CONFIG_OPTIONS and value.lower().startswith(_REDIRECT_KEYS):
             return f"{account} can't change a repo's remotes (git {option} {value.split('=', 1)[0]})"
         elif option == "-C":
-            if _dynamic(value) or (repo is None and not Path(value).expanduser().is_absolute()):
+            absolute = _place(None, value)
+            moved = absolute if absolute is not None else _place(repo, value)
+            if moved is None:
                 placed = False
             else:
-                repo = Path(os.path.normpath((repo or Path("/")) / Path(value).expanduser()))
-                placed = placed or Path(value).expanduser().is_absolute()
+                repo, placed = moved, placed or absolute is not None
         i += 2 if takes_value else 1
     if i >= len(args):
         return None
