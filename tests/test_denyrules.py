@@ -69,7 +69,8 @@ def test_user_rules_and_a_pre_existing_identical_rule_survive(world):
                               encoding="utf-8")
     _refresh(world)
     assert _deny(world)[:2] == ["Bash(rm -rf:*)", jat]
-    world.write_manifest(with_grant("shared/jat", '"read"', extra='\n[zones."shared/jat"]\nnotes = ["Memory"]\nrepos = ["JAT"]\n'))
+    world.write_manifest(with_grant("shared/jat", '"read", "write"',
+                                    extra='\n[zones."shared/jat"]\nnotes = ["Memory"]\nrepos = ["JAT"]\n'))
     world.approve()
     _refresh(world)
     deny = _deny(world)
@@ -80,7 +81,7 @@ def test_user_rules_and_a_pre_existing_identical_rule_survive(world):
 
 def test_own_stale_rules_are_removed(world):
     _refresh(world)
-    world.write_manifest(with_grant("shared/kioku", '"read"'))
+    world.write_manifest(with_grant("shared/kioku", '"read", "write"'))
     world.approve()
     changes = _refresh(world)
     assert {c.rule for c in changes if not c.added} == set(_rules(world.code / "Kioku"))
@@ -197,3 +198,66 @@ def test_the_vault_as_a_repo_under_projects_root_is_not_listed_twice(tmp_path, m
     world = build(tmp_path, monkeypatch)
     rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.code / "JAT", HOST)
     assert len(rules) == len(set(rules))
+
+
+def test_a_read_only_grant_keeps_edit_denied(world):
+    world.write_manifest(with_grant("shared/kioku", '"read"'))
+    world.approve()
+    read, edit = _rules(world.code / "Kioku")
+    rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.vault, HOST)
+    assert edit in rules and read not in rules
+
+
+def test_a_read_write_grant_denies_nothing(world):
+    world.write_manifest(with_grant("shared/kioku", '"read", "write"'))
+    world.approve()
+    rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.vault, HOST)
+    assert not set(_rules(world.code / "Kioku")) & set(rules)
+
+
+def test_a_read_only_grant_moving_to_write_drops_the_edit_rule(world):
+    world.write_manifest(with_grant("shared/kioku", '"read"'))
+    world.approve()
+    _refresh(world)
+    assert _rules(world.code / "Kioku")[1] in _deny(world)
+    world.write_manifest(with_grant("shared/kioku", '"read", "write"'))
+    world.approve()
+    changes = _refresh(world)
+    assert [(c.rule, c.added) for c in changes] == [(_rules(world.code / "Kioku")[1], False)]
+
+
+def test_an_upgraded_install_gains_the_edit_rule_with_an_unchanged_lock(world):
+    """A 0.7.1 record: same lock, same repos, but written before read-only
+    repos kept their Edit rule. The next refresh must add it once."""
+    world.write_manifest(with_grant("shared/kioku", '"read"'))
+    world.approve()
+    _refresh(world)
+    edit = _rules(world.code / "Kioku")[1]
+    record_file = denyrules.record_path(world.vault, "tuncarp")
+    record = json.loads(record_file.read_text(encoding="utf-8"))
+    repos = denyrules.survey(load_lock(world.vault).projects_root(HOST))
+    old_stamp = _fingerprint_0_7_1(denyrules.lock_sha(load_lock(world.vault)), repos, world.vault)
+    record.update(fingerprint=old_stamp, owned=[r for r in record["owned"] if r != edit],
+                  wanted=[r for r in record["wanted"] if r != edit])
+    record_file.write_text(json.dumps(record), encoding="utf-8")
+    settings = json.loads(world.settings.read_text(encoding="utf-8"))
+    settings["permissions"]["deny"] = [r for r in settings["permissions"]["deny"] if r != edit]
+    world.settings.write_text(json.dumps(settings), encoding="utf-8")
+
+    assert [(c.rule, c.added) for c in _refresh(world)] == [(edit, True)]
+    assert _refresh(world) == []
+
+
+def _fingerprint_0_7_1(lock_sha, repos, vault):
+    import hashlib
+
+    from erudition import access
+
+    pairs = []
+    for folder, url in repos:
+        remote = access.normalise_remote(url)
+        origin = f"{remote.host}/{remote.owner}/{remote.repo}" if remote else (url or "")
+        pairs.append((denyrules.same_path_key(folder.name), origin))
+    hints, notes = denyrules.live_hints(vault)
+    body = [lock_sha, sorted(pairs), sorted((denyrules.same_path_key(k), v) for k, v in hints.items()), notes]
+    return hashlib.sha256(json.dumps(body).encode("utf-8")).hexdigest()

@@ -9,7 +9,11 @@ fields verified against real transcripts (2026-12-05, Claude Code 2.1):
 parse is skipped.
 
 Only what the user and the main agent did counts: subagent (sidechain)
-records, tool results, thinking and attachments never reach a Session.
+records, thinking and attachments never reach a Session. A tool result is
+read only to learn whether an `append_log_line` call wrote its line
+(`tool_use_id`, `is_error`, `content`, checked 2026-12-09 on Claude Code
+2.1.339). Erudition's tool reports a failure as ordinary text, so only a
+result that confirms the line (`Logged to …`, `Already logged: …`) counts.
 """
 
 from __future__ import annotations
@@ -26,6 +30,8 @@ from erudition.manifest import AutomationSpec
 
 _EDIT_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit"}
 _SHELL_TOOLS = {"Bash", "PowerShell"}
+LOG_TOOL = "append_log_line"
+LOG_CONFIRMED = ("Logged to ", "Already logged: ")
 # platform: Claude Code injects these blocks into user turns; none is the user talking.
 _DROP_BLOCKS = re.compile(
     r"<(system-reminder|local-command-stdout|local-command-stderr|local-command-caveat|"
@@ -49,6 +55,24 @@ class Session:
     files: list[str] = field(default_factory=list)
     commits: list[str] = field(default_factory=list)
     final: str = ""
+    logged_projects: list[str] = field(default_factory=list)
+    last_log: int = 0
+    last_work: int = 0
+    events: int = field(default=0, repr=False)
+    log_calls: dict[str, tuple[str, int]] = field(default_factory=dict, repr=False)
+
+    @property
+    def worked_after_log(self) -> bool:
+        """Whether a prompt, file edit or commit came after the last
+        confirmed `append_log_line` call."""
+        return self.last_work > self.last_log
+
+    def tick(self) -> int:
+        self.events += 1
+        return self.events
+
+    def worked(self) -> None:
+        self.last_work = self.tick()
 
     @property
     def short_id(self) -> str:
@@ -97,9 +121,11 @@ def _take(session: Session, record: dict) -> None:
     if kind == "user":
         if record.get("isMeta"):
             return
+        _log_results(session, content)
         prompt = _prompt_text(content)
         if prompt:
             session.prompts.append(prompt)
+            session.worked()
         return
     if not isinstance(content, list):
         return
@@ -109,7 +135,7 @@ def _take(session: Session, record: dict) -> None:
         if block.get("type") == "text" and isinstance(block.get("text"), str) and block["text"].strip():
             session.final = block["text"].strip()
         elif block.get("type") == "tool_use":
-            _tool_use(session, block.get("name"), block.get("input") or {})
+            _tool_use(session, block.get("name"), block.get("input") or {}, block.get("id"))
 
 
 def _prompt_text(content) -> str:
@@ -131,15 +157,61 @@ def _prompt_text(content) -> str:
     return text.strip()
 
 
-def _tool_use(session: Session, name, tool_input: dict) -> None:
+def is_log_tool(name) -> bool:
+    """`append_log_line` under any MCP server name (`mcp__<server>__…`)."""
+    return isinstance(name, str) and (name == LOG_TOOL or name.endswith("__" + LOG_TOOL))
+
+
+def _tool_use(session: Session, name, tool_input: dict, call_id=None) -> None:
     if not isinstance(tool_input, dict):
         return
     if name in _EDIT_TOOLS:
         target = tool_input.get("file_path") or tool_input.get("notebook_path")
         if isinstance(target, str) and target not in session.files:
             session.files.append(target)
+        session.worked()
     elif name in _SHELL_TOOLS and isinstance(tool_input.get("command"), str):
-        session.commits.extend(commit_messages(tool_input["command"]))
+        found = commit_messages(tool_input["command"])
+        session.commits.extend(found)
+        if found:
+            session.worked()
+    elif is_log_tool(name) and isinstance(tool_input.get("project"), str) and tool_input["project"].strip():
+        if isinstance(call_id, str):
+            session.log_calls[call_id] = (tool_input["project"].strip(), session.tick())
+
+
+def _log_results(session: Session, content) -> None:
+    """Each `append_log_line` result that confirms its line: the call's
+    project joins `logged_projects` and the call becomes the last log, as
+    of when it was made, so work sent alongside it still counts as after."""
+    if not isinstance(content, list):
+        return
+    for block in content:
+        if not (isinstance(block, dict) and block.get("type") == "tool_result") or block.get("is_error"):
+            continue
+        call_id = block.get("tool_use_id")
+        call = session.log_calls.pop(call_id, None) if isinstance(call_id, str) else None
+        if call is None or not _result_text(block.get("content")).startswith(LOG_CONFIRMED):
+            continue
+        project, made_at = call
+        session.logged_projects.append(project)
+        session.last_log = max(session.last_log, made_at)
+
+
+def _result_text(content) -> str:
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        return "\n".join(b.get("text", "") for b in content
+                         if isinstance(b, dict) and isinstance(b.get("text"), str)).strip()
+    return ""
+
+
+def logged_itself(session: Session, project: str) -> bool:
+    """Whether `session` logged `project` (case-insensitive) with
+    `append_log_line` and did no work after its last log."""
+    wanted = project.casefold()
+    return not session.worked_after_log and any(p.casefold() == wanted for p in session.logged_projects)
 
 
 def commit_messages(command: str) -> list[str]:
