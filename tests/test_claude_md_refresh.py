@@ -170,6 +170,35 @@ def test_approve_skips_an_account_whose_config_folder_is_not_on_this_host(acme):
     assert not acme["config"].exists()
 
 
+def test_approve_writes_into_the_hosts_config_folder_override(acme):
+    other = acme["home"] / "elsewhere" / ".claude"
+    other.mkdir(parents=True)
+    _manifest(acme, ACME + GARDEN)
+    path = acme["vault"] / "System" / "machines.toml"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("[bootstrap]", f"account_config_dir.acme = '{other.as_posix()}'\n\n[bootstrap]"),
+                    encoding="utf-8")
+
+    out = _approve(acme)
+
+    assert "CLAUDE.md: re-rendered for acme" in out
+    assert "- Shared/Garden" in (other / "CLAUDE.md").read_text(encoding="utf-8")
+    assert "- Shared/Garden" not in _claude_md(acme)
+
+
+def test_a_failing_refresh_at_approve_keeps_the_approved_line(acme, monkeypatch):
+    def boom(*_args):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(bootstrap, "refresh_scope_claude_md", boom)
+    _manifest(acme, ACME + GARDEN)
+
+    out = _approve(acme)
+
+    assert out.startswith("Approved: wrote")
+    assert "CLAUDE.md: acme not re-rendered: OSError: disk full" in out
+
+
 # --- one render ------------------------------------------------------------
 
 
@@ -215,6 +244,16 @@ def test_session_start_re_renders_after_a_pulled_lock(acme):
     context, _ = _hook(acme)
     assert REFRESHED in context
     assert _claude_md(acme).endswith("Edited.\n")
+
+
+def test_session_start_ignores_a_grant_that_is_not_approved(acme):
+    before = _claude_md(acme)
+    _manifest(acme, ACME + GARDEN)
+
+    context, _ = _hook(acme)
+
+    assert REFRESHED not in context
+    assert _claude_md(acme) == before
 
 
 def test_session_start_with_a_bad_lock_writes_nothing_and_still_starts(acme):

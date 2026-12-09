@@ -463,7 +463,9 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
 def _refresh_claude_mds(vault: Path, table: AccessTable) -> list[str]:
     """Re-render the CLAUDE.md of each non-personal account in `table` whose
     config folder is on this host, from the lock just approved; one line per
-    file written or template missing, nothing for an unchanged account."""
+    file written, template missing or write failed (the lock is already
+    written, so a failure is reported, not raised), nothing for an unchanged
+    account."""
     from erudition import bootstrap
 
     manifest = load_manifest(vault)
@@ -471,7 +473,12 @@ def _refresh_claude_mds(vault: Path, table: AccessTable) -> list[str]:
     for account_id in sorted(table.accounts):
         if account_id == access.PERSONAL or bootstrap.scope_claude_md_path(vault, account_id) is None:
             continue
-        if bootstrap.refresh_scope_claude_md(vault, manifest, account_id):
+        try:
+            wrote = bootstrap.refresh_scope_claude_md(vault, manifest, account_id)
+        except (OSError, UnicodeError) as exc:
+            out.append(f"CLAUDE.md: {account_id} not re-rendered: {type(exc).__name__}: {exc}")
+            continue
+        if wrote:
             out.append(f"CLAUDE.md: re-rendered for {account_id}")
         elif rel := bootstrap.missing_scope_template(vault, manifest, account_id):
             out.append(f"CLAUDE.md: {account_id} has no template at {rel}")
