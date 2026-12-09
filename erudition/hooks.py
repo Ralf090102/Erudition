@@ -141,17 +141,17 @@ def _hook_config():
 def _access_vault() -> Path:
     """The vault whose approved lock decides which account a hook runs as.
 
-    The configured vault (ERUDITION_VAULT_PATH, else the config file), the
-    one the scoped hooks and the MCP server then run on; $CLAUDE_PROJECT_DIR
-    only when none is configured. A work account's hooks are user-level and
-    fire in every repo, where the project folder is the repo, which has no lock.
+    The configured vault (config.configured_vault_path), the one the scoped
+    hooks and the MCP server then run on; $CLAUDE_PROJECT_DIR only when no
+    vault is configured at all. A work account's hooks are user-level and
+    fire in every repo, where the project folder is the repo, which a session
+    can write. So a personal session in a second vault is judged by the
+    configured vault's lock too. Raises when the configured vault is missing.
     """
-    from erudition.config import EruditionConfigError, load_config
+    from erudition.config import configured_vault_path
 
-    try:
-        return load_config().vault_path
-    except EruditionConfigError:
-        return _hook_config().vault_path
+    vault = configured_vault_path()
+    return vault if vault is not None else _hook_config().vault_path
 
 
 def _sync_vault_memory(config, transcript_path: str | None) -> tuple[bool, str]:
