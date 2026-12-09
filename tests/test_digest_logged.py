@@ -7,6 +7,8 @@ import datetime as dt
 import json
 import os
 
+import pytest
+
 from test_digest import WIDGET_SID, world, write  # noqa: F401 - `world` is a fixture
 
 from erudition import state, transcript
@@ -32,9 +34,12 @@ def _result(call_id, error=False, text="ok"):
                                                      "is_error": error, "content": text}]}}
 
 
-def _log(project="WidgetApp", call_id="log1", error=False):
+LOGGED = "Logged to Daily/2026-12/2026-12-05.md: - [[WidgetApp]] Fixed the widget (manual)"
+
+
+def _log(project="WidgetApp", call_id="log1", error=False, text=LOGGED):
     return [_call("mcp__eru__append_log_line", {"project": project, "what": "Fixed the widget"}, call_id),
-            _result(call_id, error)]
+            _result(call_id, error, [{"type": "text", "text": text}])]
 
 
 def _edit(call_id="e1"):
@@ -145,3 +150,35 @@ def test_a_session_with_a_pending_draft_keeps_it_current_instead_of_skipping(wor
     assert state.load(world.vault)["sessions"]["111111112222"]["status"] == "pending"
     daily = next(world.vault.glob("Daily/*/*.md")).read_text(encoding="utf-8")
     assert "^111111112222" in daily
+
+
+@pytest.mark.parametrize("text", ["Not logged: the vault lock is busy. Try again.",
+                                  "Refused: tuncarp has no grant to log here.",
+                                  "append_log_line is off: the vault declares no note interface"])
+def test_a_log_reported_as_failed_text_keeps_the_draft(world, text):
+    _session(world, [_user("fix the widget"), *_log(text=text)])
+    assert _digest(world).pending == ["111111112222"]
+
+
+def test_a_log_call_with_no_result_keeps_the_draft(world):
+    _session(world, [_user("fix the widget"), _log()[0]])
+    assert _digest(world).pending == ["111111112222"]
+
+
+def test_an_already_logged_result_counts(world):
+    _session(world, [_user("fix the widget"), *_log(text="Already logged: ^abc is in Daily/x.md. Nothing written.")])
+    assert _digest(world).skipped == {"logged in session": 1}
+
+
+def test_an_edit_sent_with_the_log_call_counts_as_after(world):
+    both = {"type": "assistant", "timestamp": STAMP, "message": {"role": "assistant", "content": [
+        _log()[0]["message"]["content"][0], _edit()[0]["message"]["content"][0]]}}
+    _session(world, [_user("fix the widget"), both, _log()[1], _edit()[1]])
+    assert _digest(world).pending == ["111111112222"]
+
+
+def test_a_failed_second_log_doesnt_hide_work_sent_with_it(world):
+    second = {"type": "assistant", "timestamp": STAMP, "message": {"role": "assistant", "content": [
+        _log(call_id="log2")[0]["message"]["content"][0], _edit("e5")[0]["message"]["content"][0]]}}
+    _session(world, [_user("fix the widget"), *_log(), second, _log(call_id="log2", error=True)[1], _edit("e5")[1]])
+    assert _digest(world).pending == ["111111112222"]

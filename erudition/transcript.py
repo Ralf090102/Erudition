@@ -10,8 +10,10 @@ parse is skipped.
 
 Only what the user and the main agent did counts: subagent (sidechain)
 records, thinking and attachments never reach a Session. A tool result is
-read only to learn whether an `append_log_line` call failed (`is_error`,
-`tool_use_id`, checked 2026-12-09 on Claude Code 2.1.339).
+read only to learn whether an `append_log_line` call wrote its line
+(`tool_use_id`, `is_error`, `content`, checked 2026-12-09 on Claude Code
+2.1.339). Erudition's tool reports a failure as ordinary text, so only a
+result that confirms the line (`Logged to …`, `Already logged: …`) counts.
 """
 
 from __future__ import annotations
@@ -29,6 +31,7 @@ from erudition.manifest import AutomationSpec
 _EDIT_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit"}
 _SHELL_TOOLS = {"Bash", "PowerShell"}
 LOG_TOOL = "append_log_line"
+LOG_CONFIRMED = ("Logged to ", "Already logged: ")
 # platform: Claude Code injects these blocks into user turns; none is the user talking.
 _DROP_BLOCKS = re.compile(
     r"<(system-reminder|local-command-stdout|local-command-stderr|local-command-caveat|"
@@ -53,8 +56,23 @@ class Session:
     commits: list[str] = field(default_factory=list)
     final: str = ""
     logged_projects: list[str] = field(default_factory=list)
-    worked_after_log: bool = False
-    log_calls: dict[str, tuple[str, bool]] = field(default_factory=dict, repr=False)
+    last_log: int = 0
+    last_work: int = 0
+    events: int = field(default=0, repr=False)
+    log_calls: dict[str, tuple[str, int]] = field(default_factory=dict, repr=False)
+
+    @property
+    def worked_after_log(self) -> bool:
+        """Whether a prompt, file edit or commit came after the last
+        confirmed `append_log_line` call."""
+        return self.last_work > self.last_log
+
+    def tick(self) -> int:
+        self.events += 1
+        return self.events
+
+    def worked(self) -> None:
+        self.last_work = self.tick()
 
     @property
     def short_id(self) -> str:
@@ -107,7 +125,7 @@ def _take(session: Session, record: dict) -> None:
         prompt = _prompt_text(content)
         if prompt:
             session.prompts.append(prompt)
-            session.worked_after_log = True
+            session.worked()
         return
     if not isinstance(content, list):
         return
@@ -151,38 +169,42 @@ def _tool_use(session: Session, name, tool_input: dict, call_id=None) -> None:
         target = tool_input.get("file_path") or tool_input.get("notebook_path")
         if isinstance(target, str) and target not in session.files:
             session.files.append(target)
-        session.worked_after_log = True
+        session.worked()
     elif name in _SHELL_TOOLS and isinstance(tool_input.get("command"), str):
         found = commit_messages(tool_input["command"])
         session.commits.extend(found)
         if found:
-            session.worked_after_log = True
+            session.worked()
     elif is_log_tool(name) and isinstance(tool_input.get("project"), str) and tool_input["project"].strip():
-        project = tool_input["project"].strip()
         if isinstance(call_id, str):
-            session.log_calls[call_id] = (project, session.worked_after_log)
-        session.logged_projects.append(project)
-        session.worked_after_log = False
+            session.log_calls[call_id] = (tool_input["project"].strip(), session.tick())
 
 
 def _log_results(session: Session, content) -> None:
-    """Undo each `append_log_line` call whose result is an error: its
-    project leaves `logged_projects` and `worked_after_log` returns to what
-    it was before the call."""
+    """Each `append_log_line` result that confirms its line: the call's
+    project joins `logged_projects` and the call becomes the last log, as
+    of when it was made, so work sent alongside it still counts as after."""
     if not isinstance(content, list):
         return
     for block in content:
-        if not (isinstance(block, dict) and block.get("type") == "tool_result" and block.get("is_error")):
+        if not (isinstance(block, dict) and block.get("type") == "tool_result") or block.get("is_error"):
             continue
         call_id = block.get("tool_use_id")
         call = session.log_calls.pop(call_id, None) if isinstance(call_id, str) else None
-        if call is None:
+        if call is None or not _result_text(block.get("content")).startswith(LOG_CONFIRMED):
             continue
-        project, worked_before = call
-        if project in session.logged_projects:
-            index = len(session.logged_projects) - 1 - session.logged_projects[::-1].index(project)
-            del session.logged_projects[index]
-        session.worked_after_log = worked_before
+        project, made_at = call
+        session.logged_projects.append(project)
+        session.last_log = max(session.last_log, made_at)
+
+
+def _result_text(content) -> str:
+    if isinstance(content, str):
+        return content.strip()
+    if isinstance(content, list):
+        return "\n".join(b.get("text", "") for b in content
+                         if isinstance(b, dict) and isinstance(b.get("text"), str)).strip()
+    return ""
 
 
 def logged_itself(session: Session, project: str) -> bool:
