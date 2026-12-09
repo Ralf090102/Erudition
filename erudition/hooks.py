@@ -138,6 +138,22 @@ def _hook_config():
     return load_config(project_dir=os.environ.get("CLAUDE_PROJECT_DIR") or None)
 
 
+def _access_vault() -> Path:
+    """The vault whose approved lock decides which account a hook runs as.
+
+    The configured vault (ERUDITION_VAULT_PATH, else the config file), the
+    one the scoped hooks and the MCP server then run on; $CLAUDE_PROJECT_DIR
+    only when none is configured. A work account's hooks are user-level and
+    fire in every repo, where the project folder is the repo, which has no lock.
+    """
+    from erudition.config import EruditionConfigError, load_config
+
+    try:
+        return load_config().vault_path
+    except EruditionConfigError:
+        return _hook_config().vault_path
+
+
 def _sync_vault_memory(config, transcript_path: str | None) -> tuple[bool, str]:
     """The Stop hook's memory sync: the configured local folder, else the
     `memory` folder beside this session's transcript.
@@ -804,7 +820,7 @@ def _scoped_error(exc: BaseException, account: str | None = None, surface: str =
     where = vault
     if where is None:
         try:
-            where = _hook_config().vault_path
+            where = _access_vault()
         except Exception:  # noqa: BLE001
             where = None
     if where is not None:
@@ -888,7 +904,7 @@ def _account_guard(hook_input: dict, command: str) -> tuple[int, str]:
     vault: Path | None = None
     lock: access.AccessTable | access.LockProblem
     try:
-        vault = _hook_config().vault_path
+        vault = _access_vault()
         lock = access.load_lock(vault)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
         lock = access.LockProblem("unreadable", f"no vault: {exc}")
@@ -1001,7 +1017,7 @@ def _active_scope(requested: str | None, hook_input: dict, surface: str) -> str 
     vault: Path | None = None
     lock: access.AccessTable | access.LockProblem
     try:
-        vault = _hook_config().vault_path
+        vault = _access_vault()
         lock = access.load_lock(vault)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
         print(f"account check without a vault: {exc}", file=sys.stderr)
