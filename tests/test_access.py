@@ -647,7 +647,7 @@ def test_a_remote_host_starting_with_dash_is_never_passed_to_ssh(table, monkeypa
     calls: list[str] = []
     monkeypatch.setattr(access, "_ssh_config", lambda alias: calls.append(alias))
     assert normalise_remote("-Fcfg:tuncarp/x") is None
-    assert repo_zone(table, PROJECTS / "X", "-Fcfg:tuncarp/x", PROJECTS) is None
+    assert repo_zone(table, PROJECTS / "X", "-Fcfg:tuncarp/x", PROJECTS) == access.PERSONAL
     assert calls == []
 
 

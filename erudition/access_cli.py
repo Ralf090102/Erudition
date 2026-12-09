@@ -959,11 +959,13 @@ def purge(vault: Path, account_id: str, apply: bool = False, yes: bool = False, 
     if not _confirm(f"Remove {count} line(s) and {account_id} from {len(notes)} note(s)?", yes, ask):
         raise AccessCliError("Not purged; nothing changed.")
     with logline.vault_lock(vault):
-        for rel, indexes in lines.items():
+        for rel in lines:
             target = vault / rel
             text, newline = dailynote.read(target)
             rows = text.split("\n")
-            kept = [row for i, row in enumerate(rows) if not (i in set(indexes) and _tagged(row, account_id))]
+            tagged = {i for name in ("Log", dailynote.PENDING) if (span := dailynote.section(rows, name))
+                      for i in range(span[0] + 1, span[1]) if _tagged(rows[i], account_id)}
+            kept = [row for i, row in enumerate(rows) if i not in tagged]
             dailynote.write_atomic(vault, target, "\n".join(dailynote.drop_empty_pending(kept)).replace("\n", newline),
                                    newline="")
         for rel in notes:

@@ -98,6 +98,7 @@ def read_log_lines(
     Daily), limited to lines about `projects` (None: all). Unreadable Dailies
     are skipped."""
     found: list[LogEntry] = []
+    wanted = None if projects is None else {name.casefold() for name in projects}
     for day, rel in _dailies(Path(vault), interface, days, today or dt.date.today()):
         try:
             text, _ = dailynote.read(Path(vault) / rel)
@@ -113,7 +114,7 @@ def read_log_lines(
                 continue
             match = _SUBJECT_RE.match(line)
             project = match.group(1).strip() if match else None
-            if projects is not None and project not in projects:
+            if wanted is not None and (project or "").casefold() not in wanted:
                 continue
             found.append(LogEntry(day, project, line, rel))
     if order == "newest":
