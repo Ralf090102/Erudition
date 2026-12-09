@@ -120,12 +120,26 @@ def test_session_start_warns_about_a_host_the_manifest_does_not_know(vault, caps
 
 
 def test_session_start_is_quiet_for_a_known_host(vault, capsys, monkeypatch):
+    from erudition import doctor
+
+    monkeypatch.setenv("ERUDITION_HOST", "WorkPC")
+    _write_manifest(vault, "[hosts.workpc]\nprojects_root = '/code'\n")
+    report = doctor.Report(vault, False, echo=False)
+    report.ok("vault", "fine")
+    doctor.write_cache(vault, "personal", doctor.document(report, None, vault))
+
+    _, payload, _ = _run(capsys, "session-start")
+
+    assert _context(payload) == "Checkpoint.\n"
+
+
+def test_session_start_points_at_doctor_when_a_known_host_has_no_result(vault, capsys, monkeypatch):
     monkeypatch.setenv("ERUDITION_HOST", "WorkPC")
     _write_manifest(vault, "[hosts.workpc]\nprojects_root = '/code'\n")
 
     _, payload, _ = _run(capsys, "session-start")
 
-    assert _context(payload) == "Checkpoint.\n"
+    assert _context(payload) == "Checkpoint.\n\ndoctor: no result on this host yet → run erudition doctor\n"
 
 
 def _stop_input(transcript_path):
