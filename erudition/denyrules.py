@@ -7,8 +7,10 @@ grant on with Claude Code's own tools. No other module defines deny rules.
 
 An account is denied `Read` and `Edit` on the vault, and on every folder
 under the host's `projects_root` whose `access.repo_zone` is `personal` or a
-zone the account can't read. Claude Code applies a changed deny list to a
-session that is already running (v6/06 spike).
+zone the account can't read; a folder in a zone it can read but not write is
+denied `Edit` only (v6/11), which Claude Code applies to every file-editing
+tool. Claude Code applies a changed deny list to a session that is already
+running (v6/06 spike).
 
 Which rules are Erudition's lives in the vault, at
 `.erudition/deny-<account>.json`, out of the account's reach: a rule that
@@ -16,7 +18,8 @@ was in `settings.json` before Erudition first wanted it is the user's and is
 never removed. The record also holds a fingerprint of the lock and of the
 repos under `projects_root` (folder and origin) and of the live hints below;
 a run whose fingerprint matches, with every wanted rule still in place,
-changes nothing.
+changes nothing. `RULES_VERSION` is part of the fingerprint, so a release
+that changes which rules a table yields regenerates once on upgrade.
 
 The rules come from the table the caller passes, which is always the
 approved lock, never the live manifest. The live manifest's
@@ -39,6 +42,10 @@ from erudition.access import PERSONAL, AccessTable
 from erudition.git_utils import run_git
 from erudition.manifest import same_path_key
 from erudition.workdir import NAME as WORKDIR
+
+
+RULES_VERSION = 2
+"""1: 0.7.0–0.7.1. 2: read-only repos keep their `Edit` rule (0.7.2)."""
 
 
 @dataclass(frozen=True)
@@ -105,16 +112,28 @@ def live_hints(vault: Path) -> tuple[Mapping[str, str], str]:
 
 
 def path_rules(path: Path | str, windows: bool | None = None) -> list[str]:
+    """`Read` and `Edit` denied on `path`."""
+    return [read_rule(path, windows), edit_rule(path, windows)]
+
+
+def read_rule(path: Path | str, windows: bool | None = None) -> str:
     from erudition.bootstrap import vault_rule
 
-    rule = vault_rule(path, windows)
-    return [f"Read({rule}/**)", f"Edit({rule}/**)"]
+    return f"Read({vault_rule(path, windows)}/**)"
 
 
-def denied_repos(table: AccessTable, account_id: str, vault: Path, host: str | None,
-                 repos: Survey | None = None) -> list[Path]:
-    """The folders under `projects_root` the account may not open: personal,
-    or in a zone it can't read."""
+def edit_rule(path: Path | str, windows: bool | None = None) -> str:
+    from erudition.bootstrap import vault_rule
+
+    return f"Edit({vault_rule(path, windows)}/**)"
+
+
+def repo_denials(table: AccessTable, account_id: str, vault: Path, host: str | None,
+                 repos: Survey | None = None) -> list[tuple[Path, bool]]:
+    """Each folder under `projects_root` the account may not change, with
+    whether it may read it: personal or in a zone without `read` → False;
+    in a zone with `read` but not `write` → True. Unclaimed folders and
+    writable zones are left out."""
     account = table.accounts[account_id]
     root = table.projects_root(host)
     if root is None:
@@ -124,9 +143,20 @@ def denied_repos(table: AccessTable, account_id: str, vault: Path, host: str | N
     for folder, origin in survey(root) if repos is None else repos:
         zone = access.repo_zone(table, folder, origin, root, automation_projects=hints, vault=vault,
                                 projects_notes=notes)
-        if zone == PERSONAL or (zone is not None and not account.allows(zone, "read")):
-            denied.append(folder)
+        if zone is None:
+            continue
+        if zone == PERSONAL or not account.allows(zone, "read"):
+            denied.append((folder, False))
+        elif not account.allows(zone, "write"):
+            denied.append((folder, True))
     return denied
+
+
+def denied_repos(table: AccessTable, account_id: str, vault: Path, host: str | None,
+                 repos: Survey | None = None) -> list[Path]:
+    """The folders under `projects_root` the account may not open: personal,
+    or in a zone it can't read."""
+    return [folder for folder, readable in repo_denials(table, account_id, vault, host, repos) if not readable]
 
 
 def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | None,
@@ -134,20 +164,22 @@ def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | Non
     """Every rule Erudition wants in the account's `permissions.deny`, once
     each."""
     rules = path_rules(vault, windows)
-    for folder in denied_repos(table, account_id, vault, host, repos):
-        rules += path_rules(folder, windows)
+    for folder, readable in repo_denials(table, account_id, vault, host, repos):
+        rules += [edit_rule(folder, windows)] if readable else path_rules(folder, windows)
     return list(dict.fromkeys(rules))
 
 
 def fingerprint(lock_sha: str, repos: Survey, vault: Path) -> str:
-    """sha256 of the lock, every (folder, origin) pair and the live hints."""
+    """sha256 of the lock, every (folder, origin) pair, the live hints and,
+    from `RULES_VERSION` 2 on, the rules version."""
     pairs = []
     for folder, url in repos:
         remote = access.normalise_remote(url)
         origin = f"{remote.host}/{remote.owner}/{remote.repo}" if remote else (url or "")
         pairs.append((same_path_key(folder.name), origin))
     hints, notes = live_hints(vault)
-    body = [lock_sha, sorted(pairs), sorted((same_path_key(k), v) for k, v in hints.items()), notes]
+    body: list = [lock_sha, sorted(pairs), sorted((same_path_key(k), v) for k, v in hints.items()), notes]
+    body.append(RULES_VERSION)
     return hashlib.sha256(json.dumps(body).encode("utf-8")).hexdigest()
 
 
@@ -247,6 +279,7 @@ def refresh(vault: Path, host: str | None = None) -> list[Change]:
 
 
 __all__ = [
-    "Change", "DenyRulesError", "deny_rules", "denied_repos", "fingerprint", "live_hints", "lock_sha", "origin_of",
-    "path_rules", "record_path", "refresh", "regenerate", "regenerate_account", "repo_folders", "survey",
+    "RULES_VERSION", "Change", "DenyRulesError", "deny_rules", "denied_repos", "edit_rule", "fingerprint",
+    "live_hints", "lock_sha", "origin_of", "path_rules", "read_rule", "record_path", "refresh", "regenerate",
+    "regenerate_account", "repo_denials", "repo_folders", "survey",
 ]
