@@ -201,3 +201,37 @@ def test_the_real_hook_as_a_subprocess(env):
     context = json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
     assert f"doctor (today): ❌ skills → run erudition doctor --scope tuncarp {TAIL}" in context
     assert SENTINEL not in context
+
+
+def _without_hosts(env):
+    import re
+
+    from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
+
+    path = env["vault"] / DEFAULT_MANIFEST_PATH
+    text = path.read_text(encoding="utf-8")
+    path.write_text(re.sub(r"(?ms)^\[hosts\.[^\]]*\]\n.*?(?=^\[(?!hosts\.)|\Z)", "", text), encoding="utf-8")
+    assert not load_manifest(env["vault"]).hosts
+
+
+def test_personal_line_shows_a_cached_fail_in_a_vault_without_hosts(env):
+    _without_hosts(env)
+    _cache(env, "personal", [("fail", "skills", None)])
+    assert hooks._session_lines(hooks._hook_config()) == ["doctor (today): ❌ skills → run erudition doctor"]
+
+
+def test_personal_vault_without_hosts_and_no_file_is_quiet(env):
+    _without_hosts(env)
+    assert hooks._session_lines(hooks._hook_config()) == []
+
+
+@pytest.mark.parametrize("kind", ["problems", "missing", "unreadable", "stale"])
+def test_every_line_kind_fits_200_bytes_for_a_190_char_account(kind):
+    now = dt.datetime.now(dt.timezone.utc)
+    checks = {"problems": [{"id": "skills", "status": "fail"}, {"id": "hooks", "status": "warn"}],
+              "stale": [{"id": "vault", "status": "ok"}]}
+    days = {"problems": 0, "stale": 30}
+    result = kind if kind in ("missing", "unreadable") else {
+        "checks": checks[kind], "generated_at": (now - dt.timedelta(days=days[kind])).strftime(doctor.CACHE_TIME)}
+    line = hooks.doctor_line(result, "a" * 190)
+    assert line.startswith("doctor") and len(line.encode("utf-8")) <= 200

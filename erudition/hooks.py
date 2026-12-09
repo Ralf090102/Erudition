@@ -351,10 +351,9 @@ def _session_lines(config) -> list[str]:
         lines.append(
             f"⚠️ Host {key} is not in {config.manifest_path}: run erudition bootstrap"
         )
-    if manifest.hosts:
-        line = _doctor_line_for(config.vault_path, None)
-        if line:
-            lines.append(line)
+    line = _doctor_line_for(config.vault_path, None, quiet_when_missing=not manifest.hosts)
+    if line:
+        lines.append(line)
     return lines
 
 
@@ -574,44 +573,56 @@ def doctor_line(result, account: str | None, now: datetime.datetime | None = Non
     and the result is fresh."""
     from erudition import doctor
 
-    where = f" --scope {account}" if account else ""
-    source = " from the personal account" if account else ""
-    run = f"erudition doctor{where}{source}"
-    if result == "missing":
-        return f"doctor: no result on this host yet → run {run}"
-    if result == "unreadable":
-        return f"doctor: last result unreadable → rerun {run}"
+    named = f"erudition doctor --scope {account} from the personal account" if account else "erudition doctor"
+    short = "erudition doctor --scope <this scope> from the personal account" if account else "erudition doctor"
     now = now or datetime.datetime.now(datetime.timezone.utc)
-    made = datetime.datetime.strptime(result["generated_at"], doctor.CACHE_TIME).replace(tzinfo=datetime.timezone.utc)
-    days = max((now - made).days, 0)
-    stale = days > _DOCTOR_STALE_DAYS
-    age = ("today" if days == 0 else f"{days}d ago") + (", stale" if stale else "")
-    checks = result["checks"]
+    age = ""
     shown: list[str] = []
-    for status, mark in (("fail", "❌"), ("warn", "⚠️")):
-        for record in checks:
-            item = f"{mark} {record['id']}"
-            if record["status"] == status and item not in shown:
-                shown.append(item)
-    if not shown:
-        return f"doctor ({age}): no problems then → rerun {run}" if stale else None
-    for count in range(min(len(shown), _DOCTOR_IDS), -1, -1):
+    stale = False
+    if isinstance(result, dict):
+        made = datetime.datetime.strptime(result["generated_at"], doctor.CACHE_TIME).replace(
+            tzinfo=datetime.timezone.utc)
+        days = max((now - made).days, 0)
+        stale = days > _DOCTOR_STALE_DAYS
+        age = ("today" if days == 0 else f"{days}d ago") + (", stale" if stale else "")
+        for status, mark in (("fail", "❌"), ("warn", "⚠️")):
+            for record in result["checks"]:
+                item = f"{mark} {record['id']}"
+                if record["status"] == status and item not in shown:
+                    shown.append(item)
+        if not shown and not stale:
+            return None
+
+    def build(run: str, count: int) -> str:
+        if result == "missing":
+            return f"doctor: no result on this host yet → run {run}"
+        if result == "unreadable":
+            return f"doctor: last result unreadable → rerun {run}"
+        if not shown:
+            return f"doctor ({age}): no problems then → rerun {run}"
         rest = len(shown) - count
         items = shown[:count] + ([f"+{rest} more"] if rest else [])
-        line = f"doctor ({age}): {', '.join(items)} → run {run}"
-        if len(line.encode("utf-8")) <= DOCTOR_LINE_BYTES:
-            break
+        return f"doctor ({age}): {', '.join(items)} → run {run}"
+
+    line = ""
+    for run in (named, short):
+        for count in range(min(len(shown), _DOCTOR_IDS), -1, -1):
+            line = build(run, count)
+            if len(line.encode("utf-8")) <= DOCTOR_LINE_BYTES:
+                return line
     return line
 
 
-def _doctor_line_for(vault: Path, account: str | None) -> str | None:
+def _doctor_line_for(vault: Path, account: str | None, quiet_when_missing: bool = False) -> str | None:
     """`doctor_line` for `account`'s cache on this host (None is the
-    personal account). Fails open: no line and one fixed stderr string."""
+    personal account); no line for a missing file when `quiet_when_missing`.
+    Fails open: no line and one fixed stderr string."""
     from erudition import doctor
     from erudition.manifest import host_key
 
     try:
-        return doctor_line(doctor.read_cached(vault, host_key(), account or "personal"), account)
+        result = doctor.read_cached(vault, host_key(), account or "personal")
+        return None if result == "missing" and quiet_when_missing else doctor_line(result, account)
     except Exception:  # noqa: BLE001
         print("doctor line skipped", file=sys.stderr)
         return None
@@ -667,8 +678,8 @@ def scope_brief(vault: Path, interface, manifest, scope, cwd: str) -> str:
     project = mapped if mapped in projects else _index_project(scope, root, projects)
 
     header = f"Scope {scope.name} · repo {repo or Path(cwd).name or cwd} → [[{project or scope.name}]]"
-    doctor = _doctor_line_for(vault, scope.name)
-    head = [header, doctor] if doctor else [header]
+    status_line = _doctor_line_for(vault, scope.name)
+    head = [header, status_line] if status_line else [header]
     sections: list[list[str]] = []
     note = _project_note(vault, scope, root, project) if project else None
     if note is not None:
