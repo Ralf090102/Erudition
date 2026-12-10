@@ -80,15 +80,25 @@ Raised by the 2026-12-08 scope leak (vault note `01-Projects/Erudition/Erudition
 - Grant expiry (`{ zone, allow, until }`): nothing the user described needs a grant that ends on its own (grill Q4).
 - A session-start line counting refusals: `access show` and `doctor` show them; a line would cost context every session (grill Q18).
 
-## Windows cutover to v6 (deferred 2026-12-09, Windows unavailable until 2026-12-11)
+## Left from v6 at close (deferred 2026-12-09, user, to start v7)
 
-- v6/09 on Windows: pull the vault, `uv tool install --force erudition-mcp==0.7.3` (Claude sessions closed), `erudition bootstrap --scope tuncarp`, then `doctor --scope tuncarp`: the lock must name the Windows host key, or its work hooks resolve `foreign` and every commit refuses.
-- v6/10 on Windows: steps 1, 2, 5 and 7 (smoke tests, headless work session, fresh-eyes probe, transcript grep), and a Windows work session writing `shared/smoke`'s note while the Mac's zone is approved and pulled, with its deny entries matching the Mac's. The Mac run removed `shared/smoke` when it finished: recreate it on the Mac first (`zone add shared/smoke --notes 01-Projects/Smoke --repos erudition-smoke`, a `Smoke.md` note, `zone grant tuncarp shared/smoke read,write,log`, approve, push), and remove it again after. Windows needs 0.7.2 (or main) for the hook fix in the plan's 2026-12-09 smoke-run amendment.
+Windows install, bootstrap and smoke steps 1, 2 and 5 are done (board rows 09, 10). What's left needs the personal account:
+
+- v6/10 step 7 on Windows: `uv run python scripts/transcript_grep.py --account tuncarp` over the work transcripts `~/.claude-work/.claude/projects/D--GitHub-Tuncarp-Playground/b979b4d3-8c49-490d-8e89-ee6655d201e0.jsonl` and `…/2d0bc23f-0f83-4dc9-af44-8d88ffcb88ba.jsonl` (the term list reads personal note titles, so the work account can't run it); then `erudition access show tuncarp` on wingoat11 to confirm both sessions' refusals are logged with their rules.
+- v6/10 cross-machine `shared/smoke`: on the Mac, `erudition zone add shared/smoke --notes 01-Projects/Smoke --repos erudition-smoke`, a `01-Projects/Smoke/Smoke.md` note, `erudition zone grant tuncarp shared/smoke read,write,log --yes`, `erudition access approve --yes`, commit and push. Pull Eru on wingoat11; a Windows work session writes the note (expects `touched_by: [tuncarp]`) and its deny entries are compared with the Mac's. Then remove the zone (no `zone remove`: edit `machines.toml` by hand, delete the note and the Smoke Log lines), approve, push.
+- v6/09 vault docs: `System/Note-Interface.md` and `note-interface.toml` gain `touched_by` and the Log account tag; `CLAUDE.scope.md` names zones instead of "your slice" and the work CLAUDE.md is re-rendered (it doesn't list shared/lyra yet); eru-session-end, eru-note and eru-catchup read the new `scope_info` shape; `[bootstrap]` still pins 0.7.0.
+- v6/09 on the Mac: confirm the lock names the host key `ralfs-macbook-air` (row 09 lists it as open).
 
 ## From the v6 smoke run (2026-12-09)
 
 - `access export <zone>` copies every note whose `touched_by` names an account granted on the zone (05's rule). An account granted several zones makes one zone's export carry its other zones' notes (`shared/smoke` exported `01-Projects/Erudition/Erudition.md`). Decide whether only notes outside every other non-personal zone should count.
 - The rendered work CLAUDE.md lists zones as of its last render: after `access approve` widens or narrows a grant, a work session's instructions disagree with `scope_info` until the next `bootstrap --scope`. Re-render at approve, or have the instructions point at `scope_info`.
+
+## From the v6 Windows smoke run (2026-12-09, wingoat11)
+
+- **Fixed in 0.7.4 (PR #68; `specs/v6/plan.md` Post-release, 2026-12-09).** **git-guard misses Git Bash drive paths (first fix in v7; a boundary hole on Windows today).** In a work session on Windows, `git -C /d/GitHub/Kioku commit` and `cd /d/GitHub/Kioku && git commit` pass, while `D:/GitHub/Kioku`, `D:\GitHub\Kioku` and a cwd inside the repo block. Claude Code's Bash tool on Windows is Git Bash, so `/d/…` is the form a model types. `Path("/d/GitHub/Kioku")` is rooted but not absolute on Windows: `_moved` and `_git_block` in `erudition/guard.py` join it onto the cwd's drive (`D:\d\GitHub\Kioku`), which is outside `projects_root`, and `can_write` allows it. Fix: on win32, map `/<letter>/…` and `/cygdrive/<letter>/…` to `<LETTER>:/…` before placing a repo (a `# platform:` comment), and treat any other rooted path without a drive as unplaceable (refuse a commit or push, like `--git-dir`). Test on the payload shapes above; the deny rules (`Read(//d/…)`) already use this form and work.
+- The fresh-eyes probe quoted personal note and project names from text the work account may read: two Tuncarp Log lines (2026-12-07, 2026-12-08) and one Erudition Log line (2026-12-05), each naming personal notes, and the Erudition specs (`specs/v6/plan.md` line 18, the v5/10 PRD's fixed terms, board row v5/10). Session 2d0bc23f's transcript has the exact lines. No content leaked. The Daily lines are the personal account's to rephrase; `transcript_grep` can't flag these, because it drops terms that appear in a readable Log line.
+- `SuperSecureWebApp` (owner `Wads01`) is unjudged by design and readable by the work account, `.env` included. If it should be out of reach, claim it in a zone the work account has no grant on, or add a deny entry.
 
 ## v7 candidate: 0.8.0 (0.7.2 council 2026-12-09, user approved for the backlog)
 
