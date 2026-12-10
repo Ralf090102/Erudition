@@ -6,7 +6,8 @@ skipped, become one line
 per project per day: `- [[Project]] N commits → latest: <subject> (auto:git)
 ^git-<yyyymmdd>-<project>`. One line, not one per commit: a busy day has
 dozens of commits, which would bury the session lines. The digest rewrites
-the line in place as the day's count grows. A repo that is missing, isn't a
+the line in place as the day's count grows, and never lowers it: a deleted
+branch takes its commits out of a recount. A repo that is missing, isn't a
 repo, has no user.email, or is the vault itself gives nothing.
 """
 
@@ -53,16 +54,16 @@ def user_email(repo: Path) -> str | None:
 
 
 def commits(repo: Path, since: dt.datetime, until: dt.datetime | None = None, email: str | None = None) -> list[Commit]:
-    """This user's non-merge commits on any local branch of `repo` since
-    `since`, oldest first, so work on a linked worktree's branch counts
-    before it merges. Dated by committer date: the date `--since` filters
-    on, so a rebase or amend today counts today instead of rewriting an old
-    day's total with a partial count. A rebased or cherry-picked copy on
-    another branch (same author date and subject) counts once."""
+    """This user's non-merge commits on any local branch or HEAD of `repo`
+    since `since`, oldest first, so work on a linked worktree's branch
+    counts before it merges. Dated by committer date: the date `--since`
+    filters on, so a rebase or amend today counts today instead of rewriting
+    an old day's total with a partial count. A rebased or cherry-picked copy
+    (same author date and subject) counts once, as its newest copy."""
     email = email or user_email(repo)
     if not email:
         return []
-    args = ["log", "--branches", "--no-merges", f"--since={since.isoformat()}",
+    args = ["log", "--branches", "HEAD", "--no-merges", f"--since={since.isoformat()}",
             f"--format=%H{_SEP}%ae{_SEP}%cI{_SEP}%aI{_SEP}%s"]
     if until:
         args.append(f"--until={until.isoformat()}")
@@ -71,7 +72,7 @@ def commits(repo: Path, since: dt.datetime, until: dt.datetime | None = None, em
         return []
     out: list[Commit] = []
     seen: set[tuple[str, str]] = set()
-    for line in reversed(result.stdout.splitlines()):
+    for line in result.stdout.splitlines():
         parts = line.split(_SEP)
         if len(parts) != 5 or parts[1].strip().lower() != email.lower() or (parts[3], parts[4]) in seen:
             continue
@@ -81,7 +82,14 @@ def commits(repo: Path, since: dt.datetime, until: dt.datetime | None = None, em
             continue
         seen.add((parts[3], parts[4]))
         out.append(Commit(parts[0], when.date(), parts[4]))
+    out.reverse()
     return out
+
+
+def commit_count(line: str) -> int | None:
+    """The N of an `auto:git` line (`- [[P]] N commits → …`), or None."""
+    found = re.match(r"\s*- \[\[[^\]]*\]\] (\d+) commits?\b", line)
+    return int(found.group(1)) if found else None
 
 
 @dataclass

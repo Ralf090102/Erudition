@@ -281,3 +281,20 @@ def test_git_line_grows_in_place(world):
     assert "3 commits → latest: Widget commit 3" in text
     again = run_digest(world.ctx(now=dt.datetime(2026, 12, 5, 14, 0, tzinfo=dt.timezone.utc)), backfill=True)
     assert again.git_written == 0 and again.git_duplicate == 1
+
+
+def test_a_days_git_count_never_drops_when_a_branch_is_deleted(world):
+    """A merged PR's branch (and its worktree) is deleted; its commits were counted and stay counted."""
+    git(world.repo, "checkout", "-q", "-b", "feature")
+    (world.repo / "f3.txt").write_text("3")
+    git(world.repo, "add", "-A")
+    when = "2026-12-05T03:30:00+00:00"
+    git(world.repo, "commit", "-q", "-m", "Feature commit", env={"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when})
+    git(world.repo, "checkout", "-q", "main")
+    run_digest(world.ctx(), backfill=True)
+    git(world.repo, "branch", "-q", "-D", "feature")
+    later = run_digest(world.ctx(now=dt.datetime(2026, 12, 5, 13, 0, tzinfo=dt.timezone.utc)), backfill=True)
+    local_day = dt.datetime(2026, 12, 5, 3, tzinfo=dt.timezone.utc).astimezone().date().isoformat()
+    text = daily_text(world, local_day)
+    assert "3 commits → latest: Feature commit" in text
+    assert later.git_written == 0

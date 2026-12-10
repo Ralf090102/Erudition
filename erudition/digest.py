@@ -29,10 +29,10 @@ import time
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
-from typing import TYPE_CHECKING, Iterator
+from typing import Callable, TYPE_CHECKING, Iterator
 
 from erudition import logline, pending, state
-from erudition.gitsource import git_lines
+from erudition.gitsource import commit_count, git_lines
 from erudition.interface import Interface
 from erudition.logline import Draft
 from erudition.manifest import AutomationSpec, Manifest
@@ -249,6 +249,14 @@ def scope_session_filter(project: str, scope: AccountView | None, projects_root:
     return scope.project_named(project, projects_root) is not None
 
 
+def _higher_count_than(count: int | None) -> Callable[[str], bool]:
+    """Whether an existing `auto:git` line already counts more commits than `count`: a recount after a
+    branch was deleted is lower, and the line keeps what it counted."""
+    def higher(existing: str) -> bool:
+        return count is not None and (commit_count(existing) or 0) > count
+    return higher
+
+
 def digest_git(ctx: Context, since: dt.datetime, report: Report) -> None:
     found = git_lines(ctx.projects_root, ctx.spec, since - _GIT_OVERLAP, ctx.vault, ctx.spec.deny_terms)
     report.git_skipped.update(found.skipped)
@@ -256,10 +264,11 @@ def digest_git(ctx: Context, since: dt.datetime, report: Report) -> None:
         if ctx.dry_run:
             report.would_write.append(f"{draft.date} log: {draft.line()}")
             continue
-        result = logline.upsert_log_line(ctx.vault, ctx.interface, draft)
+        result = logline.upsert_log_line(ctx.vault, ctx.interface, draft,
+                                         keep_existing=_higher_count_than(commit_count(draft.line())))
         if result.status in ("written", "updated"):
             report.git_written += 1
-        elif result.status == "duplicate":
+        elif result.status in ("duplicate", "kept"):
             report.git_duplicate += 1
         else:
             report.errors.append(f"git {draft.id}: {result.message}")

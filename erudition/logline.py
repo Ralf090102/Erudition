@@ -27,7 +27,7 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Callable, Literal
 
 from erudition import dailynote
 from erudition.interface import Interface
@@ -214,10 +214,12 @@ def append_log_line(
     return LogResult("written", message, rel, updated)
 
 
-def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogResult:
+def upsert_log_line(vault: Path, interface: Interface, draft: "Draft",
+                    keep_existing: Callable[[str], bool] | None = None) -> LogResult:
     """Like append_log_line, but a line already carrying the draft's `^id` is
     replaced instead of skipped: for automated lines that grow during a day.
-    Status "written", "updated" or "duplicate" (identical line present).
+    Status "written", "updated", "duplicate" (identical line present) or
+    "kept" (`keep_existing(existing line)` said to leave it).
     The append for a new id runs still under the (re-entrant) lock, so no
     writer slips in between the search and the append."""
     if not draft.id:
@@ -242,6 +244,8 @@ def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogRes
                 if pattern.match(existing):
                     if existing.strip() == line:
                         return LogResult("duplicate", f"Unchanged: ^{draft.id} in {rel}.", rel)
+                    if keep_existing is not None and keep_existing(existing):
+                        return LogResult("kept", f"Kept: ^{draft.id} in {rel}.", rel)
                     lines[i] = line
                     updated = "\n".join(lines)
                     dailynote.write_atomic(vault, target, updated.replace("\n", newline), newline="")

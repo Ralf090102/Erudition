@@ -135,5 +135,15 @@ def test_a_rebased_or_cherry_picked_copy_counts_once(tmp_path):
     git(repo, "checkout", "-q", "-b", "feature")
     picked = commit(repo, "Feature work", when="2026-12-05T11:00:00+08:00")
     git(repo, "checkout", "-q", "main")
-    git(repo, "cherry-pick", picked, env={"GIT_COMMITTER_DATE": "2026-12-05T12:00:00+08:00"})
-    assert [c.subject for c in commits(repo, SINCE)] == ["Base", "Feature work"]
+    git(repo, "cherry-pick", picked, env={"GIT_COMMITTER_DATE": "2026-12-06T09:00:00+08:00"})
+    found = commits(repo, SINCE)
+    assert [c.subject for c in found] == ["Base", "Feature work"]
+    assert found[1].sha != picked  # the newer copy, so the answer doesn't depend on the window's start
+
+
+def test_a_commit_on_a_detached_head_counts(tmp_path):
+    repo = make_repo(tmp_path / "Widget")
+    commit(repo, "On main")
+    git(repo, "checkout", "-q", "--detach")
+    commit(repo, "Detached", when="2026-12-05T11:00:00+08:00")
+    assert [c.subject for c in commits(repo, SINCE)] == ["On main", "Detached"]
