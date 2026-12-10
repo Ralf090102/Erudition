@@ -707,45 +707,95 @@ def _scoped_accounts(vault: Path | None) -> list[str]:
     return found
 
 
-def _run_doctors(shim: Path, vault: Path | None) -> bool:
+JSON_DOCTOR_SINCE = "0.8.0"
+
+
+@dataclass(frozen=True)
+class DoctorRun:
+    """One doctor run's verdict: `failing` holds the failing check IDs, or
+    None when the run gave no readable records (text mode, or bad JSON)."""
+
+    ok: bool
+    failing: frozenset[str] | None
+
+
+def _render(doc: dict) -> list[str]:
+    """Doctor's text lines, rebuilt from its `--json` records."""
+    from erudition import doctor
+
+    checks = doc.get("checks") or []
+    lines = []
+    if doc.get("vault") and not any(c.get("id") == "vault" and c.get("status") == "fail" for c in checks):
+        lines.append(f"Vault: {doc['vault']}")
+    for check in checks:
+        mark = doctor.MARKS.get(check.get("status"), "?")
+        name = doctor.CHECK_IDS.get(check.get("id"), check.get("id"))
+        line = f"{mark} {name}: {check.get('detail')}"
+        lines.append(f"{line} → {check['fix']}" if check.get("fix") is not None else line)
+    return lines
+
+
+def _read_doctor(output: str, stderr: str, returncode: int, as_json: bool) -> tuple[list[str], DoctorRun]:
+    if as_json:
+        try:
+            doc = json.loads(output)
+            failing = frozenset(c["id"] for c in doc["checks"] if c["status"] == "fail")
+            lines = _render(doc)
+        except (ValueError, KeyError, TypeError, AttributeError):
+            pass
+        else:
+            return lines + stderr.splitlines(), DoctorRun(returncode == 0 and not failing, failing)
+    return (output + stderr).splitlines(), DoctorRun(returncode == 0, None)
+
+
+def _run_doctors(shim: Path, vault: Path | None, as_json: bool) -> list[DoctorRun]:
     """Run `doctor` and `doctor --scope <id>` from the new shim, printing each
-    under a heading. True when all passed."""
+    under a heading. With `as_json` they run with `--json` and their lines
+    are rebuilt from the records, so the failing check IDs are known."""
     on_vault = ["--vault", str(vault)] if vault is not None else []
+    mode = ["--json"] if as_json else []
     runs: list[tuple[str, list[str]]] = [("doctor", [])] + [(f"doctor --scope {a}", ["--scope", a]) for a in _scoped_accounts(vault)]
-    passed = True
+    results = []
     for title, extra in runs:
         print(f"── {title} ──", flush=True)
         try:
             result = subprocess.run(
-                [str(shim), "doctor", *extra, *on_vault], capture_output=True, text=True, encoding="utf-8",
+                [str(shim), "doctor", *mode, *extra, *on_vault], capture_output=True, text=True, encoding="utf-8",
                 errors="replace", stdin=subprocess.DEVNULL, timeout=DOCTOR_TIMEOUT,
             )
         except subprocess.TimeoutExpired:
             print(f"(timed out after {DOCTOR_TIMEOUT} s)")
-            passed = False
+            results.append(DoctorRun(False, None))
             continue
         except OSError as exc:
             print(f"(didn't start: {exc})")
-            passed = False
+            results.append(DoctorRun(False, None))
             continue
-        output = result.stdout + result.stderr
-        print(output, end="" if output.endswith("\n") or not output else "\n")
-        passed = passed and result.returncode == 0
-    return passed
+        lines, run = _read_doctor(result.stdout, result.stderr, result.returncode, as_json)
+        for line in lines:
+            print(line)
+        results.append(run)
+    return results
 
 
-def _install_here(paths: ToolPaths, target: str, installed: str, uv: str, host: Host, vault: Path | None) -> int:
+def _install_here(paths: ToolPaths, target: str, installed: str, uv: str, host: Host, vault: Path | None,
+                  pin: str | None) -> int:
     outcome = replace_install(paths, target, installed, uv, shim=paths.shim(False), remove_tree=host.remove_tree)
     if not outcome.ok:
         print(f"❌ upgrade: {outcome.text}")
         return 1
     if outcome.warning:
         print(f"⚠️ upgrade: {outcome.warning}")
-    if not _run_doctors(paths.shim(False), vault):
-        print(f"❌ upgrade: {target} installed, but a doctor failed (see above)")
-        return 1
-    print(f"✅ upgrade: {target} installed")
-    return 0
+    off_pin = pin is not None and target != pin
+    runs = _run_doctors(paths.shim(False), vault, as_json=off_pin and _version_key(target) >= _version_key(JSON_DOCTOR_SINCE))
+    if all(run.ok for run in runs):
+        print(f"✅ upgrade: {target} installed")
+        return 0
+    if off_pin and all(run.ok or run.failing == {"version"} for run in runs):
+        print(f"⚠️ upgrade: {target} installed; the vault pins {pin}, so doctor's version check fails until the pin changes")
+        return 0
+    print(f"❌ upgrade: {target} installed, but a doctor failed (see above)")
+    return 1
 
 
 def _hand_off(paths: ToolPaths, target: str, installed: str, uv: str, chain: list[int], host: Host,
@@ -818,7 +868,7 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
     print(f"↷ upgrade: installing {target} (was {installed}, {source})" + "".join(f", {note}" for note in notes))
     if windows:
         return _hand_off(paths, target, installed, uv, chain, host, vault)
-    return _install_here(paths, target, installed, uv, host, vault)
+    return _install_here(paths, target, installed, uv, host, vault, pin)
 
 
 def run(argv: list[str], host: Host | None = None) -> int:

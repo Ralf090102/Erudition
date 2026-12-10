@@ -76,7 +76,10 @@ FAKE_DOCTOR = textwrap.dedent(
 
     with open(os.environ["FAKE_DOCTOR_LOG"], "a", encoding="utf-8") as log:
         log.write(json.dumps({"who": os.environ.get("FAKE_WHO", "stub"), "argv": sys.argv[1:]}) + "\\n")
-    print("doctor ran")
+    if "--json" in sys.argv[1:]:
+        print(os.environ["FAKE_DOCTOR_JSON"])
+    else:
+        print("doctor ran")
     sys.exit(int(os.environ.get("FAKE_DOCTOR_EXIT", "0")))
     """
 )
@@ -596,6 +599,82 @@ def test_a_failing_doctor_keeps_the_install_and_exits_1(world, capsys, monkeypat
     assert code == 1
     assert f'"=={PIN}"' in _receipt_text(world)
     assert not world["prev"].exists()
+
+
+def _doctor_json(monkeypatch, *checks: dict, vault: str = "/v") -> None:
+    """Make the fake doctor's `--json` print a schema-1 document of `checks`
+    and exit as doctor would."""
+    failed = any(check["status"] == "fail" for check in checks)
+    doc = {"schema": 1, "erudition": "0.8.5", "generated_at": "2026-12-10T00:00:00Z", "host": "thisbox",
+           "scope": None, "vault": vault, "checks": list(checks), "failed": failed}
+    monkeypatch.setenv("FAKE_DOCTOR_JSON", json.dumps(doc))
+    monkeypatch.setenv("FAKE_DOCTOR_EXIT", "1" if failed else "0")
+
+
+VERSION_FAIL = {"id": "version", "status": "fail", "subject": None, "detail": f"0.8.5 installed, the vault expects {PIN}",
+                "fix": "run erudition upgrade"}
+VAULT_OK = {"id": "vault", "status": "ok", "subject": None, "detail": "found", "fix": None}
+
+
+@posix_only
+def test_a_rollback_off_the_pin_whose_only_failure_is_the_version_check_warns_and_exits_0(world, capsys, monkeypatch):
+    _doctor_json(monkeypatch, VAULT_OK, VERSION_FAIL)
+
+    code, out = _upgrade(world, capsys, "--to", "0.8.5")
+
+    assert out == [
+        f"↷ upgrade: installing 0.8.5 (was {INSTALLED}, pypi), downgrading",
+        "── doctor ──",
+        "Vault: /v",
+        "✅ vault: found",
+        f"❌ version: 0.8.5 installed, the vault expects {PIN} → run erudition upgrade",
+        "── doctor --scope acme ──",
+        "Vault: /v",
+        "✅ vault: found",
+        f"❌ version: 0.8.5 installed, the vault expects {PIN} → run erudition upgrade",
+        f"⚠️ upgrade: 0.8.5 installed; the vault pins {PIN}, so doctor's version check fails until the pin changes",
+    ]
+    assert code == 0
+    vault = str(world["vault"].resolve())
+    assert [call["argv"] for call in _doctor_calls(world)] == [
+        ["doctor", "--json", "--vault", vault],
+        ["doctor", "--json", "--scope", "acme", "--vault", vault],
+    ]
+
+
+@posix_only
+def test_a_rollback_off_the_pin_with_another_failing_check_still_exits_1(world, capsys, monkeypatch):
+    hooks_fail = {"id": "hooks", "status": "fail", "subject": None, "detail": "missing", "fix": "run bootstrap"}
+    _doctor_json(monkeypatch, VERSION_FAIL, hooks_fail)
+
+    code, out = _upgrade(world, capsys, "--to", "0.8.5")
+
+    assert "❌ hooks: missing → run bootstrap" in out
+    assert out[-1] == "❌ upgrade: 0.8.5 installed, but a doctor failed (see above)"
+    assert code == 1
+
+
+@posix_only
+def test_a_rollback_below_0_8_0_runs_the_text_doctor_it_has(world, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_DOCTOR_EXIT", "1")
+
+    code, out = _upgrade(world, capsys, "--to", "0.7.4")
+
+    assert all("--json" not in call["argv"] for call in _doctor_calls(world))
+    assert out[-1] == "❌ upgrade: 0.7.4 installed, but a doctor failed (see above)"
+    assert code == 1
+
+
+@posix_only
+def test_a_rollback_whose_doctor_prints_no_json_is_a_doctor_failure(world, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_DOCTOR_JSON", "Traceback (most recent call last):")
+    monkeypatch.setenv("FAKE_DOCTOR_EXIT", "1")
+
+    code, out = _upgrade(world, capsys, "--to", "0.8.5")
+
+    assert "Traceback (most recent call last):" in out
+    assert out[-1] == "❌ upgrade: 0.8.5 installed, but a doctor failed (see above)"
+    assert code == 1
 
 
 # --- the work account ------------------------------------------------------
