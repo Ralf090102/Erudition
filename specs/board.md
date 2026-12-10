@@ -104,7 +104,7 @@
 | 07 | [readme-release](v7/tickets/07-readme-release/prd.md) | done (PR #69, CI run on `9abee53` green on first run: lint, compat, bootstrap-smoke, smoke ×3 OS, test ×6 OS × Python; merge, tag and publish are the user's; built inline: README access section gains the CLAUDE.md refresh, the export rule and `Linked, not granted: none` in the `access show` example; doctor section gains the schema-1 example, field rules, `doctor.CHECK_IDS`, the stability promise and the cache path; WHY gains "Linked notes become grants, not live links" and the fixed lock format; `erudition.__version__` 0.8.0; `test_readme_examples` passes; grep of README + WHY for the vault's name and the scope's project names (Eru, Tuncarp, Amblee, Amblee-Rewrite, Lyra, Kioku, the host names) 0 hits; bug sweep `/code-review high` over `origin/main...v7/build`: 3 important + 1 pre-existing + 2 nits, 5 fixed test-first in `test_bug_sweep_v7.py` (6 failed first), the guard-message nit left; pre-PR: full suite 1569 pass / 12 skip, smoke 1 pass, compat `erudition 0.7.3 loaded the manifest and lock`, ruff + mypy clean, `uv build` → erudition_mcp-0.8.0 wheel + sdist). orchestrated (inline) · opus · – · pass · 0 | 01–06, 0.7.4 in main | 4 |
 | 08 | [smoke-run](v7/tickets/08-smoke-run/prd.md) | ready | 07, the user's 0.8.0 publish | 5 |
 
-## v8: release on merge, `erudition upgrade` (Erudition 0.9.0; planning, grilled 2026-12-10)
+## v8: release on merge, `erudition upgrade` (Erudition 0.9.0; building, sequential, signed off 2026-12-10)
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
