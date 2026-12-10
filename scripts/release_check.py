@@ -176,6 +176,7 @@ class Facts(NamedTuple):
     trigger: str  # "workflow_run" or "dispatch"
     changes_version: bool = False  # the commit's __version__ differs from its first parent's
     released_from: str | None = None  # the main commit that last changed __version__, when it is an earlier one
+    inside_pr: tuple[int, str] | None = None  # (number, merge sha) of a merged PR holding this commit, not merged at it
 
 
 class Decision(NamedTuple):
@@ -189,7 +190,8 @@ def decide(facts: Facts) -> Decision:
     """The Release run's decision table (specs/v8 ticket 02), a pure function of the facts."""
     v, x, sha = f"v{facts.version}", facts.version, facts.sha
     release_pr = (facts.pr_head or "").startswith("release/")
-    release = release_pr or (facts.trigger == "dispatch" and facts.changes_version)
+    inside = facts.inside_pr if facts.trigger == "dispatch" and not release_pr else None
+    release = release_pr or (facts.trigger == "dispatch" and inside is None and facts.changes_version)
     if facts.tag_sha == sha:
         action, reason = ("none", f"{v} already released at this commit") if facts.on_pypi else (
             "error", f"tag {v} exists but PyPI has no {x}; investigate")
@@ -200,6 +202,8 @@ def decide(facts: Facts) -> Decision:
             action, reason = "none", f"no new version ({v} at {facts.tag_sha})"
     elif release:
         action, reason = "publish", f"releasing {x}"
+    elif inside is not None:
+        action, reason = "error", f"dispatch sha {sha[:7]} is inside PR #{inside[0]}, not its merge; dispatch on {inside[1][:7]}"
     elif facts.trigger == "dispatch":
         action, reason = "error", (f"dispatch sha {sha[:7]} is not a release merge (it doesn't change __version__); "
                                    "dispatch on the release merge")
@@ -222,18 +226,30 @@ def check_dispatch_sha(sha: str, root: Path) -> None:
         raise refusal
 
 
-def pr_for(pulls_text: str, sha: str) -> tuple[str, int] | None:
-    """(head ref, number) of the merged PR into main whose merge commit is `sha`, else None."""
+def merged_into_main(pulls_text: str) -> list[tuple[str, int, str]]:
+    """(head ref, number, merge commit) of each PR in a commits/<sha>/pulls response that merged into main."""
     try:
         pulls = json.loads(pulls_text)
         if not isinstance(pulls, list):
             raise ValueError("not a list")
-        for pull in pulls:
-            if pull["merged_at"] and pull["base"]["ref"] == "main" and pull["merge_commit_sha"] == sha:
-                return pull["head"]["ref"], int(pull["number"])
+        return [(pull["head"]["ref"], int(pull["number"]), str(pull["merge_commit_sha"]))
+                for pull in pulls if pull["merged_at"] and pull["base"]["ref"] == "main"]
     except (ValueError, KeyError, TypeError) as error:
         raise Unreachable(f"unreadable pulls response ({error})") from error
-    return None
+
+
+def pr_for(pulls_text: str, sha: str) -> tuple[str, int] | None:
+    """(head ref, number) of the merged PR into main whose merge commit is `sha`, else None."""
+    return next(((head, number) for head, number, merge in merged_into_main(pulls_text) if merge == sha), None)
+
+
+def containing_pr(pulls_text: str, sha: str) -> tuple[int, str] | None:
+    """(number, merge commit) of a merged PR into main that holds `sha` without being merged at it (an earlier
+    commit of a rebase merge), else None. None as well when some PR's merge commit is `sha`."""
+    merged = merged_into_main(pulls_text)
+    if any(merge == sha for _, _, merge in merged):
+        return None
+    return next(((number, merge) for _, number, merge in merged), None)
 
 
 def changes_version(sha: str, version: str, root: Path) -> bool:
@@ -277,7 +293,7 @@ def gather_facts(trigger: str, sha: str, root: Path, opener, pulls_text: str | N
     pr = pr_for(pulls_text or "[]", sha)
     changed = trigger == "dispatch" and changes_version(sha, version, root)
     return Facts(sha, version, tag_sha, on_pypi, pr[0] if pr else None, pr[1] if pr else None, trigger, changed,
-                 released_from(sha, root))
+                 released_from(sha, root), containing_pr(pulls_text or "[]", sha))
 
 
 def write_outputs(decision: Decision) -> None:

@@ -309,6 +309,12 @@ def facts(rc, **over):
         (dict(trigger="dispatch", changes_version=True), "publish", "releasing 0.9.0"),
         (dict(trigger="dispatch", changes_version=True, on_pypi=True), "publish", "releasing 0.9.0"),
         (dict(trigger="dispatch", pr_head="release/0.9.0", pr_number=12), "publish", "releasing 0.9.0"),
+        # a dispatch inside a merged PR (a rebase merge's earlier commit), even one that changes the version
+        (
+            dict(trigger="dispatch", changes_version=True, inside_pr=(9, OTHER)),
+            "error",
+            "dispatch sha aaaaaaa is inside PR #9, not its merge; dispatch on bbbbbbb",
+        ),
         # a dispatch on a commit that is no release merge
         (
             dict(trigger="dispatch"),
@@ -762,3 +768,26 @@ def test_changes_version_turns_a_git_failure_into_a_refusal(rc, repo, monkeypatc
 def test_changes_version_counts_a_real_root_commit_as_a_change(rc, repo):
     repo.start("0.8.0")
     assert rc.changes_version(repo.base, "0.8.0", repo.path) is True
+
+
+# --- a dispatch inside a rebase-merged PR (sweep follow-up B) ---------------------------------------------
+
+
+def test_decide_command_refuses_a_dispatch_on_a_commit_inside_a_rebase_merged_pr(rc, repo, capsys, tmp_path, monkeypatch):
+    repo.start("0.8.0")
+    repo.head("0.9.0")
+    bump = git(repo.path, "rev-parse", "HEAD")
+    last = repo.touch("fix-after-bump.txt")  # the PR's later commit; a rebase merge's merge_commit_sha
+    _pushed(repo)
+    pulls = json.dumps([pull(number=9, merge_sha=last)])
+    code, lines, outputs, _ = run_decide(rc, repo, "dispatch", bump, pulls, Stub(404), capsys, tmp_path, monkeypatch)
+    assert lines[-1] == f"release-check: dispatch sha {bump[:7]} is inside PR #9, not its merge; dispatch on {last[:7]}"
+    assert (code, outputs["action"]) == (1, "error")
+
+
+def test_containing_pr_ignores_the_pr_whose_merge_is_this_commit(rc):
+    pulls = [pull(number=1, merge_sha=OTHER), pull(number=2, merge_sha=SHA)]
+    assert rc.containing_pr(json.dumps(pulls), SHA) is None
+    assert rc.containing_pr(json.dumps(pulls[:1]), SHA) == (1, OTHER)
+    assert rc.containing_pr(json.dumps([pull(number=3, merged_at=None, merge_sha=OTHER)]), SHA) is None
+    assert rc.containing_pr(json.dumps([pull(number=4, base="feat/x", merge_sha=OTHER)]), SHA) is None
