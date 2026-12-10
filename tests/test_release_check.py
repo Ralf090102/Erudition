@@ -727,3 +727,38 @@ def test_wheel_reports_an_import_that_prints_nothing(rc, tmp_path, monkeypatch, 
     fake_wheel(rc, monkeypatch, tmp_path, "")
     code, lines = run_wheel(rc, tmp_path, capsys)
     assert (code, lines[-1]) == (1, "release-check: the installed wheel's import printed no version")
+
+
+# --- changes_version fails closed (sweep follow-up A) ----------------------------------------------------
+
+
+def test_changes_version_refuses_a_shallow_boundary_instead_of_calling_it_a_root(rc, repo, tmp_path):
+    repo.start("0.8.0")
+    repo.head("0.9.0")
+    ordinary = repo.touch("later.txt")
+    git(repo.path, "push", "-q", "origin", "main")
+    shallow = tmp_path / "shallow"
+    git(tmp_path, "clone", "-q", "--depth", "1", "-b", "main", repo.origin_path.as_uri(), str(shallow))
+    assert git(shallow, "rev-parse", "HEAD") == ordinary
+    with pytest.raises(rc.Failed, match="shallow"):
+        rc.changes_version(ordinary, "0.9.0", shallow)
+
+
+def test_changes_version_turns_a_git_failure_into_a_refusal(rc, repo, monkeypatch):
+    repo.start("0.8.0")
+    sha = repo.touch("later.txt")
+    real = rc.run_git
+
+    def broken(*args, cwd=None):
+        if args[:1] in (("rev-list",), ("rev-parse",)):
+            return subprocess.CompletedProcess(["git", *args], 128, stdout="", stderr="fatal: bad object")
+        return real(*args, cwd=cwd)
+
+    monkeypatch.setattr(rc, "run_git", broken)
+    with pytest.raises(rc.Failed, match="bad object"):
+        rc.changes_version(sha, "0.8.0", repo.path)
+
+
+def test_changes_version_counts_a_real_root_commit_as_a_change(rc, repo):
+    repo.start("0.8.0")
+    assert rc.changes_version(repo.base, "0.8.0", repo.path) is True

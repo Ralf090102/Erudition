@@ -237,10 +237,20 @@ def pr_for(pulls_text: str, sha: str) -> tuple[str, int] | None:
 
 
 def changes_version(sha: str, version: str, root: Path) -> bool:
-    """Whether `sha` sets `__version__` to something other than its first parent's (a root commit does)."""
-    if run_git("rev-parse", "--verify", "--quiet", f"{sha}^1^{{commit}}", cwd=root).returncode != 0:
+    """Whether `sha` sets `__version__` to something other than its first parent's (a root commit does).
+    Raises Failed when git can't say, including a shallow clone's boundary, whose parents are cut off."""
+    listed = run_git("rev-list", "--parents", "-n1", sha, cwd=root)
+    if listed.returncode != 0:
+        raise Failed(f"cannot read the parents of {sha}: {listed.stderr.strip() or listed.returncode}")
+    parents = listed.stdout.split()[1:]
+    if not parents:
+        shallow = run_git("rev-parse", "--is-shallow-repository", cwd=root)
+        if shallow.returncode != 0:
+            raise Failed(f"cannot tell whether the clone is shallow: {shallow.stderr.strip() or shallow.returncode}")
+        if shallow.stdout.strip() != "false":
+            raise Failed(f"{sha} shows no parents in a shallow clone; check out with fetch-depth: 0")
         return True
-    return base_version(f"{sha}^1", root) != version
+    return base_version(parents[0], root) != version
 
 
 def released_from(sha: str, root: Path) -> str | None:
