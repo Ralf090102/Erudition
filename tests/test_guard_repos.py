@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 import pytest
-from repo_world import build, guard, with_grant
+from repo_world import build, git, guard, with_grant
 
 from erudition import access
 from erudition import guard as git_guard
@@ -376,3 +376,13 @@ def test_a_cd_followed_only_by_and_and_carries(tmp_path):
 def test_on_posix_rooted_paths_are_unchanged(monkeypatch, command, repo):
     reason, asked = _placed_repos(monkeypatch, sys.platform, command, "/home/me")
     assert asked == [repo] and reason is not None
+
+
+def test_a_linked_worktree_is_judged_as_its_main_checkout(world, capsys, tmp_path):
+    """A worktree outside projects_root is still the repo it was added from."""
+    kioku = world.code / "Kioku"
+    git(kioku, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init")
+    worktree = tmp_path / "t3-worktrees" / "t3-1234"
+    git(kioku, "worktree", "add", "-q", "-b", "thread", str(worktree))
+    code, err = guard(capsys, "git push", worktree, _as(world, "tuncarp"))
+    assert code == 2 and "tuncarp can't commit to Kioku" in err

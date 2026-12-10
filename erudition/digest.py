@@ -214,12 +214,13 @@ def shared_repo_project(cwd: str, ctx: Context) -> str | None:
     from erudition import access, denyrules
     from erudition.manifest import path_under
     from erudition.scope import inside
+    from erudition.worktree import checkout_path
 
     scope = ctx.scope
-    if scope is None or not cwd or inside(Path(cwd), Path(ctx.vault)):
+    if scope is None or not cwd or inside(checkout_path(cwd), Path(ctx.vault)):
         return None
     root = Path(ctx.projects_root)
-    top = access._top_folder(Path(cwd), root)
+    top = access._top_folder(checkout_path(cwd), root)
     if top is None:
         return None
     table = scope.table

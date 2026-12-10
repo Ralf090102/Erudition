@@ -670,7 +670,9 @@ def scope_brief(vault: Path, interface, manifest, scope, cwd: str) -> str:
     Log lines. A section the note lacks is left out; sections are dropped
     from the bottom to fit."""
     from erudition import logline
+    from erudition.worktree import checkout_path
 
+    cwd = str(checkout_path(cwd)) if cwd else cwd
     root = interface.folders.projects if interface else "01-Projects"
     projects = scope.projects(root)
     repo, repo_dir = _repo_of(manifest, cwd)
@@ -1092,6 +1094,9 @@ def _account_guard(hook_input: dict, command: str) -> tuple[int, str]:
         return Path(raw).expanduser() if raw else None
 
     def can_write(repo: Path) -> str | None:
+        from erudition.worktree import checkout_path
+
+        repo = checkout_path(repo)
         root = projects_root()
         if root is None:
             return (f"{account.id} can't commit or push on {host}: the approved access has no projects_root for "

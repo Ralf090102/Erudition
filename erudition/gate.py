@@ -11,6 +11,8 @@ specs/v*/plan.md has status building or maintenance. Once the latest version
 is done, edits to existing files pass (polish) and new files are blocked
 (likely a new feature). Planning files (ALLOWED_PREFIXES, ALLOWED_FILES) are
 always editable. With no projects_root for this machine, nothing is gated.
+A file in a linked worktree of a project is gated under the project's name,
+by the plans in the worktree's own checkout.
 """
 
 from __future__ import annotations
@@ -97,10 +99,15 @@ def check(hook_input: dict) -> tuple[int, str]:
     root, exempt, exempt_where = _settings()
     if not root:
         return ALLOW, ""
-    found = project_of(root, path)
+    from erudition.worktree import checkout_path, linked_worktree
+
+    linked = linked_worktree(path)
+    found = project_of(root, str(checkout_path(path)) if linked else path)
     if not found:
         return ALLOW, ""
     project_dir, name, rel = found
+    if linked and _norm(str(linked[1])) == _norm(project_dir):
+        project_dir = str(linked[0])
     has_specs = os.path.isdir(os.path.join(project_dir, "specs"))
     if name.lower() in exempt and not has_specs:
         return ALLOW, ""

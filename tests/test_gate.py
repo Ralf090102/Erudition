@@ -184,3 +184,34 @@ def test_blocks_code_edits_in_a_project_with_no_plan(machine, capsys):
         "TICKET GATE: NewApp has no version plan yet. Code edits wait until the version's "
         "plan is signed off. Invoke the `ticket` skill to plan it."
     )
+
+
+def _worktree(project, outside):
+    """`project` made a git repo with one commit, plus a linked worktree at
+    `outside`, a folder whose name says nothing about the repo."""
+    import subprocess
+
+    def git(*args):
+        subprocess.run(["git", "-C", str(project), "-c", "user.email=t@example.com", "-c", "user.name=t", *args],
+                       capture_output=True, check=True, timeout=30)
+
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-q", "-m", "init")
+    git("worktree", "add", "-q", "-b", "thread", str(outside))
+    return outside
+
+
+@pytest.mark.parametrize(("worktree_status", "blocked"), [("planning", True), ("building", False)])
+def test_a_linked_worktree_is_gated_by_its_own_plan_under_its_repos_name(machine, capsys, tmp_path,
+                                                                        worktree_status, blocked):
+    project = _project(machine, "NewApp", {"v1": "planning"})
+    worktree = _worktree(project, tmp_path / "t3-worktrees" / "t3-1234")
+    (worktree / "specs/v1/plan.md").write_text(f"---\nversion: v1\nstatus: {worktree_status}\n---\n",
+                                                encoding="utf-8")
+    code, err = _gate(capsys, worktree / "src" / "app.py")
+    if blocked:
+        assert code == 2 and "TICKET GATE: NewApp v1 is still planning." in err
+    else:
+        assert (code, err) == (0, "")
+    assert _gate(capsys, worktree / "specs" / "v1" / "plan.md") == (0, "")
