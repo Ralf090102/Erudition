@@ -690,11 +690,15 @@ RECENT, LONG_AGO = "2026-12-10T07:55:00Z", "2026-12-10T07:30:00Z"
 def run(name: str, sha: str, status: str = "completed", conclusion: str | None = "success", run_id: int = 1,
         event: str = "push", updated: str = RECENT, title: str | None = None) -> dict:
     """One entry of `actions/runs?branch=main`, in the fields GitHub returns (checked against the live API,
-    2026-12-10). A `workflow_run` Release run records main's tip at its start as `head_sha`, not the commit
-    it decides on, so a Release run names that commit in its title (`run-name: Release <sha>`)."""
+    2026-12-10, runs 48507451250 and 48505405376). A `workflow_run` Release run records main's tip at its
+    start as `head_sha`, not the commit it decides on, so it names that commit in its title (`run-name:
+    Release <sha>`), and a workflow with a `run-name` reports that title as its `name` too: the workflow
+    file (`path`) is what tells the workflows apart."""
+    path = f".github/workflows/{'release' if name == 'Release' else 'tests'}.yml"
     if name == "Release":
         title, sha, event = title or f"Release {sha}", "c" * 40, "workflow_run"
-    return {"id": run_id, "name": name, "head_sha": sha, "event": event, "status": status,
+        name = title
+    return {"id": run_id, "name": name, "path": path, "head_sha": sha, "event": event, "status": status,
             "conclusion": conclusion if status == "completed" else None, "updated_at": updated,
             "display_title": title or "a commit subject"}
 

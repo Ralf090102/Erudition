@@ -290,6 +290,8 @@ def released_from(sha: str, root: Path) -> str | None:
 
 
 RELEASE_RUN_GRACE = dt.timedelta(minutes=10)
+# A workflow with a `run-name` reports that title as the run's `name`, so runs are told apart by file.
+TESTS_WORKFLOW, RELEASE_WORKFLOW = ".github/workflows/tests.yml", ".github/workflows/release.yml"
 
 
 def release_pending(runs_text: str, release_sha: str, own_run_id: int, now: str) -> bool:
@@ -302,14 +304,14 @@ def release_pending(runs_text: str, release_sha: str, own_run_id: int, now: str)
         raise Unreachable("unreadable runs response (empty: the actions/runs fetch failed, see its step)")
     try:
         runs = json.loads(runs_text)["workflow_runs"]
-        tests = [r for r in runs if r["name"] == "Tests" and r["event"] == "push" and r["head_sha"] == release_sha]
+        tests = [r for r in runs if r["path"] == TESTS_WORKFLOW and r["event"] == "push" and r["head_sha"] == release_sha]
         if tests and tests[0]["status"] != "completed":
             return True
         if tests and tests[0]["conclusion"] == "success":
             finished = dt.datetime.fromisoformat(tests[0]["updated_at"].replace("Z", "+00:00"))
             if dt.datetime.fromisoformat(now.replace("Z", "+00:00")) - finished < RELEASE_RUN_GRACE:
                 return True
-        return any(r["name"] == "Release" and r["id"] != own_run_id and r["status"] != "completed"
+        return any(r["path"] == RELEASE_WORKFLOW and r["id"] != own_run_id and r["status"] != "completed"
                    and r["display_title"] == f"Release {release_sha}" for r in runs)
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise Unreachable(f"unreadable runs response ({error})") from error
