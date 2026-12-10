@@ -78,7 +78,7 @@ A vault pins the erudition version it expects (`erudition_version` in its manife
 erudition upgrade
 ```
 
-`upgrade` installs the pinned version from PyPI into the uv tool install, replacing a source install and saying so. It restores the previous install if the new one doesn't check out, then runs `erudition doctor` (and `erudition doctor --scope <account>` for each non-personal account on the machine) from the new binary. It never writes the pin. It needs a uv tool install (`uv tool install erudition-mcp`) and the personal account.
+`upgrade` installs the pinned version from PyPI into the uv tool install, replacing a source install and saying so. It restores the previous install if the new one doesn't check out, then, on macOS and Linux, runs `erudition doctor` (and `erudition doctor --scope <account>` for each non-personal account on the machine) from the new binary. On Windows the install finishes in the background and no doctor runs (see below). It never writes the pin. It needs a uv tool install (`uv tool install erudition-mcp`) and the personal account.
 
 - `erudition upgrade --check` prints the plan and installs nothing, for example `↷ upgrade: would install <x> (installed <y>, pypi)`.
 - `erudition upgrade --to <version>` installs that version instead of the pin. It also rolls a machine back; see [Recovery](#recovery).
@@ -617,7 +617,7 @@ pytest
 
 ## Releasing
 
-For maintainers. Merging a release PR is the only thing that publishes a version; nobody pushes a tag.
+For maintainers. A version is published only from a release PR's merge, by CI; nobody pushes a tag.
 
 1. Open a PR from `release/<x>` that sets `__version__` in `erudition/__init__.py` to `<x>`, which must be greater than the current version. The required `release-check` job verifies it, and rejects a `__version__` change on any other branch.
 2. Merge it. When Tests passes on `main`, the Release workflow builds the wheel, publishes `<x>` to PyPI with Trusted Publishing (the `pypi` environment allows `main` only) and creates the tag `v<x>` on the merge commit.
@@ -635,10 +635,11 @@ Every Release step is safe to repeat: files already on PyPI are skipped, and an 
 - **A failed or partial Release run.** Rerun it, or run Release with `workflow_dispatch` and the release merge's full 40-character SHA, from `main`. A shortened SHA, or a commit that isn't on `main`, is refused: `release-check: dispatch sha <sha> is not a full commit on main`.
 - **No Release run, or a skipped one, after a release merge.** Tests on that merge failed or was cancelled; this includes the non-required `compat` job. Rerun Tests on the merge, or dispatch Release on it.
 - **`v<x> is unpublished: dispatch Release on the release merge`** (a later ordinary merge landed on top of a release that never published). Dispatch Release on the release merge, not on the later commit. The sibling line `<x> is on PyPI but untagged: dispatch Release on the release merge` has the same fix.
-- **`tag v<x> exists but PyPI has no <x>; investigate`.** Check that the tag points at the release merge, then dispatch Release on that merge.
+- **`tag v<x> exists but PyPI has no <x>; investigate`.** The Release run tags only after publishing, so this tag was pushed by hand. Check where it points, delete it (`gh api -X DELETE repos/<owner>/<repo>/git/refs/tags/v<x>`), then dispatch Release on the release merge.
 - **A bad release.** Yank it on PyPI, then open a new release PR with the next patch version. A version number is never reused.
 - **Rolling a machine back.** `erudition upgrade --to <previous>`. It prints `downgrading` in its plan.
-- **The tool folder is missing after a killed upgrade.** If `erudition` can't start, and `erudition-mcp.prev` sits beside the uv tools folder (`uv tool dir`, one level up), the upgrade was killed between moving the old install aside and finishing the new one. Rename `erudition-mcp.prev` back to `erudition-mcp` inside the tools folder, or reinstall: `uv tool install --force erudition-mcp==<x>`. Once `erudition` starts again, `erudition upgrade` also restores it itself and prints `↷ upgrade: restored <path> left by an interrupted run`.
+- **The tool folder is missing after a killed upgrade.** If `erudition` can't start, and `erudition-mcp.prev` sits beside the uv tools folder (`uv tool dir`, one level up), the upgrade was killed between moving the old install aside and finishing the new one. Rename `erudition-mcp.prev` back to `erudition-mcp` inside the tools folder, or reinstall: `uv tool install --force erudition-mcp==<x>`. If you reinstall instead of renaming back, the next `erudition upgrade` removes the leftover `erudition-mcp.prev`.
+- **The tool folder is present but has no `uv-receipt.toml`, and `erudition-mcp.prev` sits beside the tools folder.** The upgrade was killed while uv was installing. `erudition upgrade` refuses to choose between them, so delete the incomplete `erudition-mcp` folder and rename `erudition-mcp.prev` back, or run `uv tool install --force erudition-mcp==<x>` and then `erudition upgrade` to clear the leftover.
 - **The tool folder is present but broken** (Windows): use the `uv pip install --python` repair under [Upgrading](#upgrading).
 
 ## Status
