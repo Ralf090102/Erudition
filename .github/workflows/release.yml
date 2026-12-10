@@ -130,7 +130,13 @@ jobs:
             echo "tagged v$VERSION at $SHA"
             exit 0
           fi
-          existing="$(gh api "repos/$REPO/git/ref/tags/v$VERSION" --jq .object.sha)" || { echo "$created"; exit 1; }
+          ref="$(gh api "repos/$REPO/git/ref/tags/v$VERSION" --jq '.object.type + " " + .object.sha')" || { echo "$created"; exit 1; }
+          existing="${ref#* }"
+          if [ "${ref%% *}" = tag ]; then
+            # an annotated tag: compare the commit it points at, not the tag object
+            tag_object="$existing"
+            existing="$(gh api "repos/$REPO/git/tags/$tag_object" --jq .object.sha)" || { echo "cannot read tag object $tag_object"; exit 1; }
+          fi
           if [ "$existing" = "$SHA" ]; then
             echo "v$VERSION already points at $SHA"
           else
