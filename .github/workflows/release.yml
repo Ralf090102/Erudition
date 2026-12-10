@@ -16,7 +16,8 @@ run-name: Release ${{ github.event.workflow_run.head_sha || inputs.sha }}
 #
 # Recovery: rerun the run, or dispatch Release with the merge commit's full SHA (from main: the
 # `pypi` environment refuses any other ref). The trigger names the `Tests` workflow, so renaming
-# it in tests.yml silently disables this one.
+# it in tests.yml silently disables this one, and decide tells runs apart by these two files' paths
+# (scripts/release_check.py TESTS_WORKFLOW, RELEASE_WORKFLOW).
 
 on:
   workflow_run:
