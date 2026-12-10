@@ -4,6 +4,7 @@ The PyPI lookup is an injected opener; nothing here reaches the real PyPI. `whee
 `build`, so it is run by hand and in the release-check job, not here."""
 
 import importlib.util
+import json
 import subprocess
 import urllib.error
 from pathlib import Path
@@ -263,3 +264,268 @@ def test_a_tag_whose_name_extends_another_is_not_a_match(rc, repo):
     repo.start("0.8.0")
     repo.tag("v0.8.0")
     assert rc.remote_tag_commit("v0.8") is None
+
+
+# --- decide (ticket 02) -------------------------------------------------------------------------------
+
+SHA = "a" * 40
+OTHER = "b" * 40
+
+
+def facts(rc, **over):
+    base = dict(sha=SHA, version="0.9.0", tag_sha=None, on_pypi=False, pr_head=None, pr_number=None, trigger="workflow_run")
+    base.update(over)
+    return rc.Facts(**base)
+
+
+@pytest.mark.parametrize(
+    "over, action, reason",
+    [
+        # row 1, 2: the tag is on this commit
+        (dict(tag_sha=SHA, on_pypi=True), "none", "v0.9.0 already released at this commit"),
+        (dict(tag_sha=SHA, on_pypi=False), "error", "tag v0.9.0 exists but PyPI has no 0.9.0; investigate"),
+        # row 3: a release merge whose version is already tagged elsewhere
+        (
+            dict(tag_sha=OTHER, pr_head="release/0.9.0", pr_number=12),
+            "error",
+            f"release PR #12 merged but v0.9.0 already exists at {OTHER}; open a new release PR",
+        ),
+        # row 4: another commit holds the tag and this is no release (ordinary merge, or a dispatch)
+        (dict(tag_sha=OTHER, pr_head="feat/x"), "none", f"no new version (v0.9.0 at {OTHER})"),
+        (dict(tag_sha=OTHER), "none", f"no new version (v0.9.0 at {OTHER})"),
+        (dict(tag_sha=OTHER, trigger="dispatch"), "none", f"no new version (v0.9.0 at {OTHER})"),
+        # row 5: no tag, a release merge or a dispatch; PyPI having the files does not matter
+        (dict(pr_head="release/0.9.0", pr_number=12), "publish", "releasing 0.9.0"),
+        (dict(pr_head="release/0.9.0", pr_number=12, on_pypi=True), "publish", "releasing 0.9.0"),
+        (dict(trigger="dispatch"), "publish", "releasing 0.9.0"),
+        (dict(trigger="dispatch", on_pypi=True), "publish", "releasing 0.9.0"),
+        # row 6, 7: no tag and no release
+        (dict(), "error", "v0.9.0 is unpublished: dispatch Release on the release merge"),
+        (dict(pr_head="feat/x", pr_number=3), "error", "v0.9.0 is unpublished: dispatch Release on the release merge"),
+        (dict(on_pypi=True), "error", "0.9.0 is on PyPI but untagged: dispatch Release on the release merge"),
+    ],
+)
+def test_decide_table(rc, over, action, reason):
+    decision = rc.decide(facts(rc, **over))
+    assert (decision.action, decision.reason) == (action, reason)
+
+
+def test_decide_sha_and_version_are_passed_through(rc):
+    decision = rc.decide(facts(rc, trigger="dispatch"))
+    assert (decision.sha, decision.version) == (SHA, "0.9.0")
+
+
+def test_a_dispatch_never_hits_the_release_pr_error_row(rc):
+    # dispatch counts as a release, but the "already exists" error is only for workflow_run
+    assert rc.decide(facts(rc, tag_sha=OTHER, trigger="dispatch")).action == "none"
+
+
+# --- dispatch sha validation ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("bad", ["abc1234", "A" * 40, "g" * 40, "a" * 41, "", "main", f"{'a' * 40}\n"])
+def test_dispatch_sha_must_be_a_full_lowercase_hex_sha(rc, repo, bad):
+    repo.start("0.8.0")
+    with pytest.raises(rc.Failed, match="is not a full commit on main"):
+        rc.check_dispatch_sha(bad, repo.path)
+
+
+def test_dispatch_sha_must_be_an_ancestor_of_origin_main(rc, repo):
+    repo.start("0.8.0")
+    on_main = repo.base
+    git(repo.path, "push", "-q", "origin", "main")
+    git(repo.path, "fetch", "-q", "origin")
+    git(repo.path, "checkout", "-q", "-b", "side")
+    repo.head("0.8.1")
+    off_main = git(repo.path, "rev-parse", "HEAD")
+    rc.check_dispatch_sha(on_main, repo.path)
+    with pytest.raises(rc.Failed, match=f"dispatch sha {off_main} is not a full commit on main"):
+        rc.check_dispatch_sha(off_main, repo.path)
+
+
+def test_dispatch_sha_unknown_to_the_repo_is_refused(rc, repo):
+    repo.start("0.8.0")
+    git(repo.path, "push", "-q", "origin", "main")
+    git(repo.path, "fetch", "-q", "origin")
+    with pytest.raises(rc.Failed, match="is not a full commit on main"):
+        rc.check_dispatch_sha("c" * 40, repo.path)
+
+
+# --- fact gathering ------------------------------------------------------------------------------------
+
+
+def pull(number=7, head="release/0.9.0", base="main", merged_at="2026-12-10T00:00:00Z", merge_sha=SHA):
+    return {"number": number, "head": {"ref": head}, "base": {"ref": base}, "merged_at": merged_at, "merge_commit_sha": merge_sha}
+
+
+def test_pr_for_one_merged_pr(rc):
+    assert rc.pr_for(json.dumps([pull()]), SHA) == ("release/0.9.0", 7)
+
+
+def test_pr_for_picks_the_one_that_merged_into_main_at_this_commit(rc):
+    pulls = [
+        pull(number=1, head="feat/open", merged_at=None, merge_sha=None),
+        pull(number=2, head="release/0.9.0"),
+        pull(number=3, head="feat/other", merge_sha=OTHER),
+        pull(number=4, head="feat/stacked", base="feat/x"),
+    ]
+    assert rc.pr_for(json.dumps(pulls), SHA) == ("release/0.9.0", 2)
+
+
+def test_pr_for_two_prs_only_one_matches(rc):
+    pulls = [pull(number=1, head="feat/x", merged_at=None), pull(number=2, head="release/0.9.0")]
+    assert rc.pr_for(json.dumps(pulls), SHA) == ("release/0.9.0", 2)
+
+
+def test_pr_for_empty_list_is_none(rc):
+    assert rc.pr_for("[]", SHA) is None
+
+
+def test_pr_for_unreadable_json_is_unreachable(rc):
+    with pytest.raises(rc.Unreachable, match="pulls"):
+        rc.pr_for("<html>", SHA)
+    with pytest.raises(rc.Unreachable, match="pulls"):
+        rc.pr_for('{"message": "Not Found"}', SHA)
+
+
+def gather(rc, repo, trigger="workflow_run", pulls=None, stub=None, sha=None):
+    return rc.gather_facts(trigger, sha or git(repo.path, "rev-parse", "HEAD"), repo.path, stub or Stub(404), pulls)
+
+
+def test_gather_no_tag_workflow_run_with_a_release_pr(rc, repo):
+    repo.start("0.9.0")
+    sha = repo.base
+    got = gather(rc, repo, pulls=json.dumps([pull(merge_sha=sha)]), stub=Stub(404))
+    assert got == rc.Facts(sha=sha, version="0.9.0", tag_sha=None, on_pypi=False, pr_head="release/0.9.0", pr_number=7, trigger="workflow_run")
+
+
+def test_gather_lightweight_tag(rc, repo):
+    repo.start("0.9.0")
+    repo.tag("v0.9.0")
+    got = gather(rc, repo, pulls="[]", stub=Stub(200))
+    assert (got.tag_sha, got.on_pypi, got.pr_head) == (repo.base, True, None)
+
+
+def test_gather_annotated_tag_is_peeled(rc, repo):
+    repo.start("0.9.0")
+    repo.tag("v0.9.0", annotated=True)
+    assert git(repo.path, "rev-parse", "v0.9.0") != repo.base
+    assert gather(rc, repo, pulls="[]").tag_sha == repo.base
+
+
+def test_gather_dispatch_ignores_pulls_and_has_no_pr(rc, repo):
+    repo.start("0.9.0")
+    got = gather(rc, repo, trigger="dispatch", pulls=json.dumps([pull(merge_sha=repo.base)]))
+    assert (got.pr_head, got.pr_number, got.trigger) == (None, None, "dispatch")
+
+
+def test_gather_reads_the_version_at_the_commit_not_the_work_tree(rc, repo):
+    repo.start("0.9.0")
+    first = repo.base
+    repo.head("0.9.1")
+    assert gather(rc, repo, pulls="[]", sha=first).version == "0.9.0"
+
+
+def test_gather_unreachable_pypi_propagates(rc, repo):
+    repo.start("0.9.0")
+    with pytest.raises(rc.Unreachable, match="HTTP 503"):
+        gather(rc, repo, pulls="[]", stub=Stub(503))
+
+
+def test_remote_tag_commit_timeout_is_unreachable(rc, repo, monkeypatch):
+    repo.start("0.9.0")
+
+    def slow(*args, **kwargs):
+        raise subprocess.TimeoutExpired(["git", "ls-remote"], 60)
+
+    monkeypatch.setattr(rc, "run_git", slow)
+    with pytest.raises(rc.Unreachable, match="timed out"):
+        rc.remote_tag_commit("v0.9.0")
+
+
+# --- the decide command --------------------------------------------------------------------------------
+
+
+def run_decide(rc, repo, trigger, sha, pulls_text, stub, capsys, tmp_path, monkeypatch):
+    out, summary = tmp_path / "out.txt", tmp_path / "summary.md"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(summary))
+    args = ["decide", "--trigger", trigger, "--sha", sha]
+    if pulls_text is not None:
+        pulls = tmp_path / "pulls.json"
+        pulls.write_text(pulls_text, encoding="utf-8")
+        args += ["--pulls", str(pulls)]
+    code = rc.main(args, opener=stub)
+    lines = capsys.readouterr().out.strip().splitlines()
+    outputs = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines()) if out.exists() else {}
+    return code, lines, outputs, summary
+
+
+def test_decide_command_publish_writes_outputs_and_summary(rc, repo, capsys, tmp_path, monkeypatch):
+    repo.start("0.9.0")
+    pulls = json.dumps([pull(merge_sha=repo.base)])
+    code, lines, outputs, summary = run_decide(rc, repo, "workflow_run", repo.base, pulls, Stub(404), capsys, tmp_path, monkeypatch)
+    assert code == 0
+    assert outputs == {"action": "publish", "sha": repo.base, "version": "0.9.0", "reason": "releasing 0.9.0"}
+    assert lines[-1] == "release-check: publish: releasing 0.9.0"
+    assert "releasing 0.9.0" in summary.read_text(encoding="utf-8")
+
+
+def test_decide_command_error_exits_1_and_still_writes_outputs(rc, repo, capsys, tmp_path, monkeypatch):
+    repo.start("0.9.0")
+    code, lines, outputs, _ = run_decide(rc, repo, "workflow_run", repo.base, "[]", Stub(404), capsys, tmp_path, monkeypatch)
+    assert code == 1
+    assert outputs["action"] == "error"
+    assert lines[-1] == "release-check: v0.9.0 is unpublished: dispatch Release on the release merge"
+
+
+def test_decide_command_none_exits_0(rc, repo, capsys, tmp_path, monkeypatch):
+    repo.start("0.9.0")
+    repo.tag("v0.9.0")
+    code, lines, outputs, _ = run_decide(rc, repo, "workflow_run", repo.base, "[]", Stub(200), capsys, tmp_path, monkeypatch)
+    assert code == 0
+    assert outputs["action"] == "none"
+    assert lines[-1] == "release-check: none: v0.9.0 already released at this commit"
+
+
+def test_decide_command_unreachable_pypi_is_red_before_deciding(rc, repo, capsys, tmp_path, monkeypatch):
+    repo.start("0.9.0")
+    code, lines, outputs, _ = run_decide(rc, repo, "workflow_run", repo.base, "[]", Stub(503), capsys, tmp_path, monkeypatch)
+    assert code == 1
+    assert lines[-1] == "release-check: PyPI unreachable (HTTP 503); rerun the job"
+    assert "action" not in outputs
+
+
+def test_decide_command_unreachable_origin_on_timeout_is_a_line_not_a_traceback(rc, repo, capsys, tmp_path, monkeypatch):
+    repo.start("0.9.0")
+
+    def slow(*args, **kwargs):
+        raise subprocess.TimeoutExpired(["git", "ls-remote"], 60)
+
+    monkeypatch.setattr(rc, "run_git", slow)
+    code, lines, _, _ = run_decide(rc, repo, "dispatch", repo.base, None, Stub(404), capsys, tmp_path, monkeypatch)
+    assert code == 1
+    assert lines[-1].startswith("release-check: ") and "timed out" in lines[-1]
+
+
+def test_decide_command_refuses_a_bad_dispatch_sha(rc, repo, capsys, tmp_path, monkeypatch):
+    repo.start("0.9.0")
+    code, lines, outputs, _ = run_decide(rc, repo, "dispatch", "abc1234", None, Stub(404), capsys, tmp_path, monkeypatch)
+    assert code == 1
+    assert lines[-1] == "release-check: dispatch sha abc1234 is not a full commit on main"
+    assert "action" not in outputs
+
+
+def test_decide_command_dispatch_on_main_publishes(rc, repo, capsys, tmp_path, monkeypatch):
+    repo.start("0.9.0")
+    git(repo.path, "push", "-q", "origin", "main")
+    git(repo.path, "fetch", "-q", "origin")
+    code, _, outputs, _ = run_decide(rc, repo, "dispatch", repo.base, None, Stub(404), capsys, tmp_path, monkeypatch)
+    assert code == 0
+    assert outputs["action"] == "publish"
+
+
+def test_decide_command_workflow_run_with_no_pulls_file_is_an_unpublished_error(rc, repo, capsys, tmp_path, monkeypatch):
+    repo.start("0.9.0")
+    code, lines, _, _ = run_decide(rc, repo, "workflow_run", repo.base, "[]", Stub(404), capsys, tmp_path, monkeypatch)
+    assert code == 1 and "unpublished" in lines[-1]

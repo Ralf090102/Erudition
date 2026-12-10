@@ -3,13 +3,17 @@
 
   release_check.py pr --base <sha> --head-ref <branch>
   release_check.py wheel [--expect-version <v>]
+  release_check.py decide --trigger {workflow_run,dispatch} --sha <sha> [--pulls <file>]
 
 `pr` proves a PR leaves `__version__` alone or is a new release on `release/<version>`.
 `wheel` builds the package and imports it from a fresh venv (needs `pip install build`).
+`decide` gathers the facts about a commit on main and says whether the Release run publishes, does
+nothing, or fails; `--pulls` is the JSON of `gh api repos/<repo>/commits/<sha>/pulls`.
 The helpers (`read_version`, `pypi_has`, `remote_tag_commit`) are importable by path."""
 
 import argparse
 import glob
+import json
 import os
 import re
 import subprocess
@@ -18,6 +22,7 @@ import tempfile
 import urllib.error
 import urllib.request
 from pathlib import Path
+from typing import NamedTuple
 
 PYPI_URL = "https://pypi.org/pypi/erudition-mcp/{version}/json"
 PYPI_TIMEOUT = 15
@@ -78,7 +83,10 @@ def pypi_has(version: str, opener=urllib.request.urlopen) -> bool:
 def remote_tag_commit(tag: str, cwd: Path | None = None) -> str | None:
     """The commit `tag` points at on origin (peeled through an annotated tag), or None when absent."""
     ref = f"refs/tags/{tag}"
-    result = run_git("ls-remote", "origin", ref, f"{ref}^{{}}", cwd=cwd)
+    try:
+        result = run_git("ls-remote", "origin", ref, f"{ref}^{{}}", cwd=cwd)
+    except subprocess.TimeoutExpired as error:
+        raise Unreachable(f"git ls-remote timed out after {error.timeout}s") from error
     if result.returncode != 0:
         raise Unreachable(f"git ls-remote: {result.stderr.strip() or result.returncode}")
     found: dict[str, str] = {}
@@ -153,6 +161,120 @@ def pr_command(args: argparse.Namespace, opener) -> int:
     return 0
 
 
+FULL_SHA = re.compile(r"^[0-9a-f]{40}$")
+
+
+class Facts(NamedTuple):
+    sha: str
+    version: str
+    tag_sha: str | None
+    on_pypi: bool
+    pr_head: str | None
+    pr_number: int | None
+    trigger: str  # "workflow_run" or "dispatch"
+
+
+class Decision(NamedTuple):
+    action: str  # "publish", "none" or "error"
+    sha: str
+    version: str
+    reason: str
+
+
+def decide(facts: Facts) -> Decision:
+    """The Release run's decision table (specs/v8 ticket 02), a pure function of the facts."""
+    v, x, sha = f"v{facts.version}", facts.version, facts.sha
+    release = (facts.pr_head or "").startswith("release/") or facts.trigger == "dispatch"
+    if facts.tag_sha == sha:
+        action, reason = ("none", f"{v} already released at this commit") if facts.on_pypi else (
+            "error", f"tag {v} exists but PyPI has no {x}; investigate")
+    elif facts.tag_sha is not None:
+        if release and facts.trigger == "workflow_run":
+            action, reason = "error", f"release PR #{facts.pr_number} merged but {v} already exists at {facts.tag_sha}; open a new release PR"
+        else:
+            action, reason = "none", f"no new version ({v} at {facts.tag_sha})"
+    elif release:
+        action, reason = "publish", f"releasing {x}"
+    elif not facts.on_pypi:
+        action, reason = "error", f"{v} is unpublished: dispatch Release on the release merge"
+    else:
+        action, reason = "error", f"{x} is on PyPI but untagged: dispatch Release on the release merge"
+    return Decision(action, sha, x, reason)
+
+
+def check_dispatch_sha(sha: str, root: Path) -> None:
+    """A dispatch sha must be a full lowercase commit id that is an ancestor of origin/main."""
+    refusal = Failed(f"dispatch sha {sha} is not a full commit on main")
+    if not FULL_SHA.match(sha):
+        raise refusal
+    if run_git("merge-base", "--is-ancestor", sha, "origin/main", cwd=root).returncode != 0:
+        raise refusal
+
+
+def pr_for(pulls_text: str, sha: str) -> tuple[str, int] | None:
+    """(head ref, number) of the merged PR into main whose merge commit is `sha`, else None."""
+    try:
+        pulls = json.loads(pulls_text)
+        if not isinstance(pulls, list):
+            raise ValueError("not a list")
+        for pull in pulls:
+            if pull["merged_at"] and pull["base"]["ref"] == "main" and pull["merge_commit_sha"] == sha:
+                return pull["head"]["ref"], int(pull["number"])
+    except (ValueError, KeyError, TypeError) as error:
+        raise Unreachable(f"unreadable pulls response ({error})") from error
+    return None
+
+
+def gather_facts(trigger: str, sha: str, root: Path, opener, pulls_text: str | None) -> Facts:
+    """Collect the facts for `decide`. Raises Failed (unreadable version) or Unreachable (PyPI, origin, gh)."""
+    version = base_version(sha, root)
+    if version is None or not SEMVER.match(version):
+        raise Failed(f'__version__ "{version}" at {sha} is not X.Y.Z')
+    tag_sha = remote_tag_commit(f"v{version}", cwd=root)
+    try:
+        on_pypi = pypi_has(version, opener)
+    except Unreachable as error:
+        raise Unreachable(f"PyPI unreachable ({error})") from error
+    pr = pr_for(pulls_text or "[]", sha) if trigger == "workflow_run" else None
+    return Facts(sha, version, tag_sha, on_pypi, pr[0] if pr else None, pr[1] if pr else None, trigger)
+
+
+def write_outputs(decision: Decision) -> None:
+    """Job outputs and summary; each value is a validated sha or version, or our own reason text."""
+    path = os.environ.get("GITHUB_OUTPUT")
+    if path:
+        with open(path, "a", encoding="utf-8") as out:
+            for key in ("action", "sha", "version", "reason"):
+                out.write(f"{key}={getattr(decision, key)}\n")
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if path:
+        with open(path, "a", encoding="utf-8") as out:
+            out.write(f"### Release: {decision.action}\n\n{decision.reason}\n")
+
+
+def decide_command(args: argparse.Namespace, opener) -> int:
+    root = Path.cwd()
+    try:
+        if args.trigger == "dispatch":
+            check_dispatch_sha(args.sha, root)
+        elif not FULL_SHA.match(args.sha):
+            raise Failed(f"workflow_run sha {args.sha} is not a full commit id")
+        pulls = Path(args.pulls).read_text(encoding="utf-8") if args.pulls else None
+        decision = decide(gather_facts(args.trigger, args.sha, root, opener, pulls))
+    except Failed as error:
+        say(str(error))
+        return 1
+    except Unreachable as error:
+        say(f"{error}; rerun the job")
+        return 1
+    except subprocess.TimeoutExpired as error:
+        say(f"`{' '.join(map(str, error.cmd[:4]))}` timed out after {error.timeout}s; rerun the job")
+        return 1
+    write_outputs(decision)
+    say(f"{decision.action}: {decision.reason}" if decision.action != "error" else decision.reason)
+    return 1 if decision.action == "error" else 0
+
+
 def checked(argv: list[str], timeout: int, **kwargs) -> subprocess.CompletedProcess:
     result = subprocess.run(
         argv, capture_output=True, text=True, encoding="utf-8", timeout=timeout, check=False, **kwargs
@@ -207,9 +329,15 @@ def main(argv: list[str] | None = None, opener=urllib.request.urlopen) -> int:
     pr.add_argument("--head-ref", required=True, help="the PR's head branch name")
     wheel = commands.add_parser("wheel", help="build, install the wheel in a fresh venv, import it")
     wheel.add_argument("--expect-version", help="test hook: the version the wheel must report (default: the tree's)")
+    decide_parser = commands.add_parser("decide", help="decide whether a commit on main is published, skipped or an error")
+    decide_parser.add_argument("--trigger", required=True, choices=["workflow_run", "dispatch"])
+    decide_parser.add_argument("--sha", required=True, help="the commit: the workflow_run head SHA or the dispatch input")
+    decide_parser.add_argument("--pulls", help="file with the JSON of commits/<sha>/pulls (workflow_run only)")
     args = parser.parse_args(argv)
     if args.command == "pr":
         return pr_command(args, opener)
+    if args.command == "decide":
+        return decide_command(args, opener)
     return wheel_command(args)
 
 
