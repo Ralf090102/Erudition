@@ -98,7 +98,7 @@ jobs:
     permissions:
       id-token: write
     concurrency:
-      group: release-publish
+      group: release-publish-${{ needs.decide.outputs.version }}
       cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@v4
@@ -116,7 +116,7 @@ jobs:
     permissions:
       contents: write
     concurrency:
-      group: release-publish
+      group: release-tag-${{ needs.decide.outputs.version }}
       cancel-in-progress: false
     steps:
       - name: Create the tag, or accept it at the same commit
