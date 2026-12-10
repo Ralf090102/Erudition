@@ -4,8 +4,9 @@ Subcommands: `hook <name>` (a Claude Code hook), `bootstrap` (set up this
 machine from a vault), `doctor` (check it), `lint` (check the vault's
 notes), `digest` (transcripts and commits into Log lines), `pending` (review
 draft Log lines), `access` (see, approve, migrate, export or purge access),
-`zone` (add a zone, grant or revoke it), `scope` (v5 aliases). Anything else
-starts the MCP server. Subcommands are dispatched before erudition.server is imported, because that module resolves
+`zone` (add a zone, grant or revoke it), `scope` (v5 aliases), `upgrade`
+(install the version the vault pins). `--version` (or `-V`) prints the
+version. Anything else starts the MCP server. Subcommands are dispatched before erudition.server is imported, because that module resolves
 its config at import time and can't see the hook's project folder
 ($CLAUDE_PROJECT_DIR): importing it first would make a hook fail on a
 machine where the vault comes only from that folder.
@@ -27,14 +28,14 @@ def _utf8_output() -> None:
             stream.reconfigure(encoding="utf-8", errors="replace")
 
 
-PERSONAL_ONLY = ("bootstrap", "doctor", "lint", "pending")
+PERSONAL_ONLY = ("bootstrap", "doctor", "lint", "pending", "upgrade")
 
 
 def personal_only_refusal(command: str, rest: list[str]) -> str | None:
     """Why `erudition <command>` may not run here, else None. bootstrap,
-    doctor, lint and pending read the whole vault and the live manifest, so
-    only the personal account runs them; a work shell reaches them through
-    Bash."""
+    doctor, lint and pending read the whole vault and the live manifest, and
+    upgrade replaces the install every account shares, so only the personal
+    account runs them; a work shell reaches them through Bash."""
     from erudition import access
 
     if command not in PERSONAL_ONLY or access.env_config_dir() is None:
@@ -57,7 +58,14 @@ def personal_only_refusal(command: str, rest: list[str]) -> str | None:
 
 def main(argv: list[str] | None = None) -> None:
     args = sys.argv[1:] if argv is None else argv
-    if args and args[0] in ("hook", "bootstrap", "doctor", "lint", "digest", "pending", "scope", "access", "zone"):
+    if args and args[0] in ("--version", "-V"):
+        import erudition
+
+        print(f"erudition {erudition.__version__}")
+        raise SystemExit(0)
+    if args and args[0] in (
+        "hook", "bootstrap", "doctor", "lint", "digest", "pending", "scope", "access", "zone", "upgrade",
+    ):
         _utf8_output()
     refusal = personal_only_refusal(args[0], args[1:]) if args else None
     if refusal:
@@ -105,6 +113,11 @@ def main(argv: list[str] | None = None) -> None:
         from erudition import access_cli
 
         raise SystemExit(access_cli.run_zone(args[1:]))
+
+    if args and args[0] == "upgrade":
+        from erudition import upgrade
+
+        raise SystemExit(upgrade.run(args[1:]))
 
     from erudition import server
 
