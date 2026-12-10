@@ -1,7 +1,8 @@
 """Commits as Log lines: the digest's factual source.
 
 For each allowlisted repo under projects_root, the commits this machine's git
-user authored (the repo's own `user.email`), merges skipped, become one line
+user authored (the repo's own `user.email`) on any local branch, merges
+skipped, become one line
 per project per day: `- [[Project]] N commits → latest: <subject> (auto:git)
 ^git-<yyyymmdd>-<project>`. One line, not one per commit: a busy day has
 dozens of commits, which would bury the session lines. The digest rewrites
@@ -52,30 +53,34 @@ def user_email(repo: Path) -> str | None:
 
 
 def commits(repo: Path, since: dt.datetime, until: dt.datetime | None = None, email: str | None = None) -> list[Commit]:
-    """This user's non-merge commits in `repo` since `since`, oldest first,
-    dated by committer date: the date `--since` filters on, so a rebase or
-    amend today counts today instead of rewriting an old day's total with a
-    partial count."""
+    """This user's non-merge commits on any local branch of `repo` since
+    `since`, oldest first, so work on a linked worktree's branch counts
+    before it merges. Dated by committer date: the date `--since` filters
+    on, so a rebase or amend today counts today instead of rewriting an old
+    day's total with a partial count. A rebased or cherry-picked copy on
+    another branch (same author date and subject) counts once."""
     email = email or user_email(repo)
     if not email:
         return []
-    args = ["log", "--no-merges", f"--since={since.isoformat()}", f"--format=%H{_SEP}%ae{_SEP}%cI{_SEP}%s"]
+    args = ["log", "--branches", "--no-merges", f"--since={since.isoformat()}",
+            f"--format=%H{_SEP}%ae{_SEP}%cI{_SEP}%aI{_SEP}%s"]
     if until:
         args.append(f"--until={until.isoformat()}")
     result = _git(repo, *args)
     if result is None or result.returncode != 0:
         return []
-    out = []
-    for line in result.stdout.splitlines():
+    out: list[Commit] = []
+    seen: set[tuple[str, str]] = set()
+    for line in reversed(result.stdout.splitlines()):
         parts = line.split(_SEP)
-        if len(parts) != 4 or parts[1].strip().lower() != email.lower():
+        if len(parts) != 5 or parts[1].strip().lower() != email.lower() or (parts[3], parts[4]) in seen:
             continue
         try:
             when = dt.datetime.fromisoformat(parts[2]).astimezone()
         except ValueError:
             continue
-        out.append(Commit(parts[0], when.date(), parts[3]))
-    out.reverse()
+        seen.add((parts[3], parts[4]))
+        out.append(Commit(parts[0], when.date(), parts[4]))
     return out
 
 

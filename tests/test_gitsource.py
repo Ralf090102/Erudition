@@ -118,3 +118,22 @@ def test_one_line_per_day(tmp_path):
 )
 def test_neutralise(raw, expected):
     assert neutralise(raw) == expected
+
+
+def test_commits_on_a_linked_worktrees_branch_count(tmp_path):
+    """A T3 thread commits on its worktree's branch, which the main checkout never checks out."""
+    repo = make_repo(tmp_path / "Widget")
+    commit(repo, "On main")
+    git(repo, "worktree", "add", "-q", "-b", "t3-thread", str(tmp_path / "t3-1234"))
+    commit(tmp_path / "t3-1234", "In the worktree", when="2026-12-05T11:00:00+08:00")
+    assert [c.subject for c in commits(repo, SINCE)] == ["On main", "In the worktree"]
+
+
+def test_a_rebased_or_cherry_picked_copy_counts_once(tmp_path):
+    repo = make_repo(tmp_path / "Widget")
+    commit(repo, "Base")
+    git(repo, "checkout", "-q", "-b", "feature")
+    picked = commit(repo, "Feature work", when="2026-12-05T11:00:00+08:00")
+    git(repo, "checkout", "-q", "main")
+    git(repo, "cherry-pick", picked, env={"GIT_COMMITTER_DATE": "2026-12-05T12:00:00+08:00"})
+    assert [c.subject for c in commits(repo, SINCE)] == ["Base", "Feature work"]
