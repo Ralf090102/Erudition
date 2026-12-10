@@ -137,3 +137,14 @@ Deferred from v7 (Q2): it loosens `PERSONAL_ONLY`, a boundary change of its own.
 - Hash-pinned installs (pin the wheel's hash and lock its dependencies, not only the version): the pin is a version string today and dependencies float on every install.
 - GitHub Release objects with a changelog: nothing reads them yet.
 - Required checks in `strict` mode: v8 catches a duplicate release PR after merge instead (Q9); revisit if that red shows up more than once.
+
+## auto:git counts worktree branches (deferred 2026-12-10, user, after three reviews of PR #79)
+
+`auto:git` lines count only the main checkout's `HEAD` branch, so work committed in a T3 worktree shows only after it merges and is pulled. PR #79 (left as a draft) tried `git log --branches HEAD` with the day's line never lowered; three fresh reviews kept finding counting errors, because a recount from whatever branches exist drops when a merged branch is deleted. Design for the next version: keep a per-day set of counted commit keys under `.erudition/` (derived, untracked) and write the union's size, so deleting a branch can't change what was counted. The tests and review cases to keep:
+- a worktree branch's commit counts; a detached HEAD's commit counts (`--branches HEAD --`: a file named `HEAD` or `head` in the repo makes `git log` exit 128 without the `--`)
+- a deleted branch keeps its commits counted, and new commits after it still add
+- a cherry-picked or rebased copy counts on one day only, whatever the run's window
+- two distinct commits with the same author second and subject both count (a key with the patch id or tree, not only author date + subject)
+- a GitHub squash merge pulled into `main` doesn't add one on top of its branch's commits, while a cloud-made PR whose branch never existed here still counts
+- `--dry-run` reports what the real run writes, and the report counts kept lines apart from duplicates
+
