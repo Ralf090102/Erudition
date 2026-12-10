@@ -14,7 +14,8 @@ All tests use generic fixture names (`shared/alpha`, `Notes/Linked.md`), never n
   - **A personal target, accepted:** the zone's `notes` gains the path, the prompt contains `⚠ widens into personal` and `read,write`, and the scan gate ran on it. A file with a planted personal-term hit prompts a second time.
   - **Two targets in `shared/beta`:** one prompt. Accepting gives `acme` `{zone="shared/beta", allow=["read"]}`, unioned with an existing `log` grant.
   - **A target `acme` can read but `zed` (another reader) can't:** offered for `zed` only.
-  - **A deny entry on the target for `acme`:** not reachable, so offered.
+  - **A deny entry on the target for `acme`:** not reachable. When `acme` already holds `read` on the target's zone, a grant would change nothing, so the target is reported as `denied by an account's deny list: grant by hand` and not offered (changed in the bug sweep, see the plan's Amendments).
+  - **The same deny entry, but `acme` lacks `read` on the target's zone:** the zone grant is still offered.
 - **Claude-runs: when offered.**
   - Approve with an unchanged table: no prompt.
   - Approve after a new `read` grant: prompts only for that zone. A new `log`-only grant: no prompt.

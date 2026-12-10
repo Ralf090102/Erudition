@@ -32,6 +32,7 @@ Grill: Q3–Q8 in `specs/v7/plan.md`; amended by the spec critic (shared-only zo
 - **Never grantable:** a target under `HARD_DENY` (it resolves, since `Memory/` and `System/` aren't dot folders). Reported as `never grantable`.
 - **Silently skipped:** targets in the source zone itself, and reachable targets.
 - **Another org's zone:** a target in a `professional/*` zone. Reported as `another org's zone: grant by hand` and never offered, so one keypress can't hand one client another client's zone.
+- **Denied:** a target in a `shared/*` zone that every blocked reader already holds `read` on, so only their own `deny` blocks it. A zone grant would change nothing and the offer would come back on every run, so it's reported as `denied by an account's deny list: grant by hand` and never offered. Readers that lack `read` on the zone are still offered the grant. (Added in the bug sweep.)
 - **One hop:** a target accepted in this run is not scanned for links of its own.
 
 ## Suggestion kinds (Q4)
