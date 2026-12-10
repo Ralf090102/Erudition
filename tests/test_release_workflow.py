@@ -50,6 +50,13 @@ def test_decide_reads_mains_runs_and_its_own_run_id():
     step = decide[decide.index("- name: Merged PR for the commit"):]
     step = step[:step.index("\n      - ", 1)]
     lines = [line.strip() for line in step.splitlines()]
-    assert 'gh api "repos/$REPO/actions/runs?branch=main&per_page=100" > "$RUNNER_TEMP/runs.json"' in lines
+    assert ('gh api "repos/$REPO/actions/runs?branch=main&per_page=100" > "$RUNNER_TEMP/runs.json" '
+            '|| : > "$RUNNER_TEMP/runs.json"') in lines
     assert "RUN_ID: ${{ github.run_id }}" in decide
     assert decide.rstrip().endswith('--pulls "$RUNNER_TEMP/pulls.json" --runs "$RUNNER_TEMP/runs.json" --run-id "$RUN_ID"')
+
+
+def test_each_release_run_names_its_commit_in_its_title():
+    """A workflow_run's head_sha is main's tip at its start, so the title is how a later run finds this one."""
+    text = WORKFLOW.read_text(encoding="utf-8")
+    assert "\nrun-name: Release ${{ github.event.workflow_run.head_sha || inputs.sha }}\n" in text

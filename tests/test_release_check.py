@@ -516,7 +516,7 @@ def run_decide(rc, repo, trigger, sha, pulls_text, stub, capsys, tmp_path, monke
     if runs_text is not None:
         runs = tmp_path / "runs.json"
         runs.write_text(runs_text, encoding="utf-8")
-        args += ["--runs", str(runs), "--run-id", "99"]
+        args += ["--runs", str(runs), "--run-id", "99", "--now", NOW]
     code = rc.main(args, opener=stub)
     lines = capsys.readouterr().out.strip().splitlines()
     outputs = dict(line.split("=", 1) for line in out.read_text(encoding="utf-8").splitlines()) if out.exists() else {}
@@ -675,7 +675,7 @@ def test_decide_command_an_ordinary_merge_after_an_untagged_release_merge_defers
     repo.head("0.9.0")
     release = git(repo.path, "rev-parse", "HEAD")
     ordinary = repo.touch("later.txt")
-    runs = runs_json(run("Release", ordinary, "in_progress", run_id=7), run("Tests", release))
+    runs = runs_json(run("Release", release, "in_progress", run_id=7), run("Tests", release))
     code, lines, outputs, _ = run_decide(rc, repo, "workflow_run", ordinary, "[]", Stub(404), capsys, tmp_path, monkeypatch,
                                          runs_text=runs)
     assert lines[-1] == (f"release-check: none: v0.9.0 is released from {release[:7]} "
@@ -683,13 +683,20 @@ def test_decide_command_an_ordinary_merge_after_an_untagged_release_merge_defers
     assert (code, outputs["action"]) == (0, "none")
 
 
+NOW = "2026-12-10T08:00:00Z"
+RECENT, LONG_AGO = "2026-12-10T07:55:00Z", "2026-12-10T07:30:00Z"
+
+
 def run(name: str, sha: str, status: str = "completed", conclusion: str | None = "success", run_id: int = 1,
-        event: str = "push") -> dict:
+        event: str = "push", updated: str = RECENT, title: str | None = None) -> dict:
     """One entry of `actions/runs?branch=main`, in the fields GitHub returns (checked against the live API,
-    2026-12-10). A `workflow_run`-triggered Release run carries main's tip at its start as `head_sha`, not
-    the commit whose Tests run triggered it, so Release runs are matched by status only."""
+    2026-12-10). A `workflow_run` Release run records main's tip at its start as `head_sha`, not the commit
+    it decides on, so a Release run names that commit in its title (`run-name: Release <sha>`)."""
+    if name == "Release":
+        title, sha, event = title or f"Release {sha}", "c" * 40, "workflow_run"
     return {"id": run_id, "name": name, "head_sha": sha, "event": event, "status": status,
-            "conclusion": conclusion if status == "completed" else None}
+            "conclusion": conclusion if status == "completed" else None, "updated_at": updated,
+            "display_title": title or "a commit subject"}
 
 
 def runs_json(*runs: dict) -> str:
@@ -699,26 +706,44 @@ def runs_json(*runs: dict) -> str:
 @pytest.mark.parametrize(
     ("runs", "pending"),
     [
+        # the release merge's own Release run decides it
+        ([run("Release", OTHER, "in_progress", run_id=7), run("Tests", OTHER)], True),
+        ([run("Release", OTHER, "queued", run_id=7), run("Tests", OTHER)], True),
+        ([run("Release", OTHER, run_id=7), run("Tests", OTHER)], False),
+        ([run("Release", OTHER, conclusion="failure", run_id=7), run("Tests", OTHER)], False),
+        # another commit's Release run, or this run, is no sign of the release merge's
+        ([run("Release", SHA, "in_progress", run_id=7), run("Tests", OTHER, updated=LONG_AGO)], False),
+        ([run("Release", OTHER, "in_progress", run_id=99), run("Tests", OTHER, updated=LONG_AGO)], False),
+        ([run("Release", "d" * 40, "in_progress", run_id=7, title="Release"), run("Tests", OTHER, updated=LONG_AGO)],
+         False),
+        # no Release run of its own yet: its Tests run decides
         ([run("Tests", OTHER, "in_progress")], True),
         ([run("Tests", OTHER, "queued")], True),
-        ([run("Tests", OTHER), run("Release", SHA, "in_progress", run_id=7)], True),
-        ([run("Tests", OTHER), run("Release", SHA, "queued", run_id=7)], True),
-        ([run("Tests", OTHER), run("Release", SHA, "in_progress", run_id=99)], False),  # this run itself
-        ([run("Tests", OTHER), run("Release", SHA, run_id=7)], False),
-        ([run("Tests", OTHER, conclusion="failure"), run("Release", SHA, "in_progress", run_id=7)], False),
+        ([run("Tests", OTHER, updated=RECENT)], True),  # GitHub hasn't created the Release run yet
+        ([run("Tests", OTHER, updated=LONG_AGO)], False),
+        ([run("Tests", OTHER, conclusion="failure", updated=RECENT)], False),
         ([run("Tests", OTHER, "in_progress", event="pull_request")], False),
         ([run("Tests", SHA, "in_progress")], False),
         ([], False),  # older than the listing: long over
     ],
 )
 def test_release_pending(rc, runs, pending):
-    assert rc.release_pending(runs_json(*runs), OTHER, own_run_id=99) is pending
+    assert rc.release_pending(runs_json(*runs), OTHER, own_run_id=99, now=NOW) is pending
 
 
 @pytest.mark.parametrize("text", ["", "[]", "{}", '{"workflow_runs": [{"name": "Tests"}]}'])
 def test_an_unreadable_runs_listing_is_unreachable(rc, text):
     with pytest.raises(rc.Unreachable, match="unreadable runs response"):
-        rc.release_pending(text, OTHER, own_run_id=99)
+        rc.release_pending(text, OTHER, own_run_id=99, now=NOW)
+
+
+def test_a_release_merges_own_run_never_reads_the_runs_listing(rc, repo, capsys, tmp_path, monkeypatch):
+    """A failed runs fetch leaves an empty file; the release merge's decision doesn't need it."""
+    repo.start("0.9.0")
+    pulls = json.dumps([pull(merge_sha=repo.base)])
+    code, lines, _, _ = run_decide(rc, repo, "workflow_run", repo.base, pulls, Stub(404), capsys, tmp_path, monkeypatch,
+                                   runs_text="")
+    assert (code, lines[-1]) == (0, "release-check: publish: releasing 0.9.0")
 
 
 def released_then_ordinary(repo) -> tuple[str, str]:
@@ -742,7 +767,8 @@ def test_decide_command_released_from_follows_main_not_the_release_branch(rc, re
 def test_decide_command_an_ordinary_merge_after_a_release_merge_whose_tests_failed_goes_red(rc, repo, capsys, tmp_path,
                                                                                          monkeypatch):
     merge, ordinary = released_then_ordinary(repo)
-    runs = runs_json(run("Tests", ordinary, "in_progress", run_id=2), run("Tests", merge, conclusion="failure"))
+    runs = runs_json(run("Tests", ordinary, "in_progress", run_id=2), run("Tests", merge, conclusion="failure",
+                                                                         updated=LONG_AGO))
     code, lines, _, _ = run_decide(rc, repo, "workflow_run", ordinary, "[]", Stub(404), capsys, tmp_path, monkeypatch,
                                    runs_text=runs)
     assert lines[-1] == (f"release-check: v0.9.0 is unpublished and its release merge {merge[:7]} has no run pending: "

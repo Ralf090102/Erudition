@@ -1,4 +1,5 @@
 name: Release
+run-name: Release ${{ github.event.workflow_run.head_sha || inputs.sha }}
 
 # Publishes to PyPI and tags the commit when a `release/*` PR merges to main and Tests passes on
 # that push. Nothing is pushed by hand: a push of a `v*` tag no longer triggers anything.
@@ -62,7 +63,7 @@ jobs:
           else
             echo '[]' > "$RUNNER_TEMP/pulls.json"
           fi
-          gh api "repos/$REPO/actions/runs?branch=main&per_page=100" > "$RUNNER_TEMP/runs.json"
+          gh api "repos/$REPO/actions/runs?branch=main&per_page=100" > "$RUNNER_TEMP/runs.json" || : > "$RUNNER_TEMP/runs.json"
       - name: Decide
         id: decide
         env:
