@@ -230,7 +230,7 @@ def test_each_rule_checked_prints_a_line(rc, repo, capsys):
     repo.start("0.8.0")
     repo.head("0.9.0")
     _, lines = run_pr(rc, repo, "release/0.9.0", capsys=capsys)
-    assert len(lines) >= 7
+    assert len(lines) == 6  # rules 1, 4, 5, 6, 7 and the summary
     assert all(line.startswith("release-check: ") for line in lines)
 
 
