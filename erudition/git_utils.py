@@ -166,7 +166,8 @@ def _nothing_staged(vault_path: Path) -> bool:
     return run_git(vault_path, "diff", "--cached", "--quiet").returncode == 0
 
 
-_RACED_COMMIT = ("nothing to commit", "nothing added to commit", "no changes added to commit", *_LOCK_HELD)
+_NOTHING_TO_COMMIT = ("nothing to commit", "nothing added to commit", "no changes added to commit")
+_RACED_COMMIT = (*_NOTHING_TO_COMMIT, *_LOCK_HELD)
 
 
 def _another_git_got_in_first(commit) -> bool:
@@ -176,6 +177,15 @@ def _another_git_got_in_first(commit) -> bool:
     the same way again."""
     output = commit.stdout + commit.stderr
     return any(marker in output for marker in _RACED_COMMIT)
+
+
+def _lost_to_another_commit(commit) -> bool:
+    """Whether a commit that failed on every attempt kept answering "nothing
+    to commit": another git process committed the changes each time, so they
+    are in its commits and Stop has no failure to report. Only stdout counts:
+    git prints that status there, while hooks, locks and other errors go to
+    stderr."""
+    return any(marker in commit.stdout for marker in _NOTHING_TO_COMMIT)
 
 
 def _ahead_of_upstream(vault_path: Path) -> bool:
@@ -210,7 +220,8 @@ def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list
                 if not _another_git_got_in_first(commit):
                     return [f"⚠️ git commit failed: {_reason(commit)}"]
             else:
-                return [f"⚠️ git commit failed: {_reason(commit)}"]
+                if not _lost_to_another_commit(commit):
+                    return [f"⚠️ git commit failed: {_reason(commit)}"]
 
         push = run_git(vault_path, "push", "--quiet", timeout=_PULL_PUSH_TIMEOUT_SECONDS)
         if push.returncode != 0:

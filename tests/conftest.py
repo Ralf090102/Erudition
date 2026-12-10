@@ -68,7 +68,9 @@ def with_git_background_off(environ):
 def _git_background_maintenance_off(monkeypatch):
     """git detaches `maintenance`/`gc` after commits and writes into
     `.git/objects`, which races removing a throwaway repo (macOS CI). Every
-    git process a test starts inherits these settings."""
+    git process a test starts inherits these settings. A test that sets
+    GIT_CONFIG_COUNT itself must build its environment with
+    `with_git_background_off`, or its count replaces ours."""
     env = with_git_background_off(os.environ)
     for name, value in env.items():
         if name.startswith("GIT_CONFIG_") and os.environ.get(name) != value:
