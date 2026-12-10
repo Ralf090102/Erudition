@@ -122,13 +122,6 @@ Deferred from v7 (Q2): it loosens `PERSONAL_ONLY`, a boundary change of its own.
 
 - `erudition lint` read-only in a scope, on the scope's own paths: today `PERSONAL_ONLY` in `cli.py` refuses it for every non-personal account, so a work session can't lint what it just wrote and `eru-session-end` hands the paths to the personal account instead. Resolve links and heading anchors only against notes the scope can read, and report a link into a personal note as "not checked" (never "points at no note"), so lint doesn't reveal whether a personal note exists. Keep the skill's hand-off line for older installs.
 
-## Left from v8 at close (deferred 2026-12-10, user)
-
-0.9.0 is on PyPI (released by merging #73); 0.9.1 (#76, linked worktrees resolve to their main checkout) followed. Done on the Mac 2026-12-10: the pin (now `erudition_version = "0.9.1"`) and 06 step 5. What's left needs the personal account on Windows:
-
-- 06 step 6 (Windows, plain terminal): `erudition upgrade --to 0.8.0` with a session open (installs or refuses with the PIDs); close every session; `uv tool install --force erudition-mcp==0.9.1` (the source install of 0.8.0 has no `upgrade`); pull the vault, `erudition bootstrap --yes --scope tuncarp`, both doctors; the in-use probe on a leftover `erudition-mcp.prev`.
-- Fixed 2026-12-10 (`fix/release-pending-check`): an ordinary merge after an unpublished release merge read as `none`. It is `none` now only while the release merge's Tests run, or another Release run, hasn't finished; otherwise the run goes red naming the merge to dispatch.
-
 ## From v8 planning (deferred 2026-12-10)
 
 - A second-model (Codex account) reviewer on `release/*` PRs: the planned check in place of a human gate on the `pypi` environment (v8 grill Q4). Needs the Codex account first.
