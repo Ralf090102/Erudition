@@ -304,12 +304,17 @@ def project_for(
     session: Session, projects_root: str | Path, spec: AutomationSpec, vault_path: str | Path
 ) -> str | None:
     """The project note a session's work belongs to, or None when it must be
-    dropped: cwd in the vault, outside projects_root, or not allowlisted."""
+    dropped: cwd in the vault, outside projects_root, or not allowlisted.
+    A cwd in a linked worktree counts as its main checkout."""
+    from erudition.worktree import in_projects_root
+
     if not session.cwd:
         return None
-    if _inside(session.cwd, str(vault_path)) is not None:
+    judged, worktree = in_projects_root(session.cwd, projects_root)
+    cwd = str(judged) if worktree is not None else session.cwd
+    if _inside(cwd, str(vault_path)) is not None:
         return None
-    below = _inside(session.cwd, str(projects_root))
+    below = _inside(cwd, str(projects_root))
     if not below:
         return None
     if _inside(str(vault_path), str(Path(projects_root) / below[0])) is not None:

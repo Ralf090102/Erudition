@@ -905,15 +905,18 @@ repos = ["Kioku"]
 """
 
 
+@pytest.mark.parametrize("in_worktree", [False, True])
 @pytest.mark.parametrize(("allow", "drafted"), [('"read", "write", "log"', True), ('"read", "write"', False)])
-def test_a_shared_repo_session_logs_to_its_project_with_the_account_tag(env, monkeypatch, allow, drafted):
+def test_a_shared_repo_session_logs_to_its_project_with_the_account_tag(env, monkeypatch, allow, drafted, in_worktree):
     vault = env["vault"]
     _write(vault / "System/machines.toml", SHARED_KIOKU.format(
         code=env["code"].as_posix(), config=env["config"].as_posix(), allow=allow))
     _write(vault / "01-Projects/Kioku/Kioku.md", "---\ntype: project\nstatus: building\n---\n\n## Why\nx\n")
-    (env["code"] / "Kioku").mkdir(parents=True)
+    kioku = env["code"] / "Kioku"
+    _write(kioku / "README.md", "x\n")
     approve(vault)
-    _transcript(env["config"] / "projects", "33333333-aaaa-bbbb-cccc-000000000003", env["code"] / "Kioku", "add decks")
+    cwd = _worktrees(kioku, env["tmp"] / "t3-worktrees")[1] if in_worktree else kioku
+    _transcript(env["config"] / "projects", "33333333-aaaa-bbbb-cccc-000000000003", cwd, "add decks")
     monkeypatch.setattr(digest, "summarise", lambda record, project, *a, **k: Summary("added decks", "", "llm"))
     monkeypatch.setattr(digest, "digest_git", lambda *a, **k: None)
     assert digest.run(["--backfill", "--scope", "tuncarp"]) == 0
@@ -958,3 +961,44 @@ def test_repo_frontmatter_url_with_dot_git_matches(env, capsys):
     _write(env["vault"] / "01-Projects/Tuncarp/Rewrite/Rewrite.md",
            "---\ntype: project\nstatus: building\nrepo: https://github.com/org/Rewrite-Repo.git\n---\n\n## Why\nx\n")
     assert _brief(env, capsys, cwd=repo).startswith("Scope tuncarp · repo Rewrite-Repo → [[Rewrite]]")
+
+
+# --- linked worktrees ------------------------------------------------------
+
+
+def _worktrees(repo: Path, outside: Path) -> list[Path]:
+    """`repo` made a real git repo with one commit, plus two linked
+    worktrees of it: one in its own `.worktrees/` folder and one at a path
+    outside projects_root whose folder name says nothing about the repo
+    (as T3 Code and `git worktree add ../x` make them)."""
+    _git(repo, "init", "-q", "-b", "main")
+    _git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "add", "-A")
+    _git(repo, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "-m", "init")
+    inside, elsewhere = repo / ".worktrees" / "fix-login", outside / "t3-27987029-56aa680754ff23f5"
+    _git(repo, "worktree", "add", "-q", "-b", "fix-login", str(inside))
+    _git(repo, "worktree", "add", "-q", "-b", "t3-thread", str(elsewhere))
+    return [inside, elsewhere]
+
+
+def test_a_linked_worktree_gets_its_main_checkouts_brief(env, capsys):
+    for worktree in _worktrees(env["repo"], env["tmp"] / "t3-worktrees"):
+        brief = _brief(env, capsys, cwd=worktree / "specs")
+        assert brief.startswith("Scope tuncarp · repo Tuncarp-Playground → [[Amblee]]"), worktree
+        assert "- fix the login flow" in brief and "Next ticket: 02 login-fix" in brief
+    worktree = env["tmp"] / "t3-worktrees" / "t3-27987029-56aa680754ff23f5"
+    board = worktree / "specs/board.md"
+    board.write_text(board.read_text(encoding="utf-8").replace("| 02 | [login-fix](y) | ready", "| 02 | [login-fix](y) | done"),
+                     encoding="utf-8")
+    assert "Next ticket: 03 later" in _brief(env, capsys, cwd=worktree)
+
+
+def test_a_session_in_a_linked_worktree_is_digested_to_its_repos_project(env, monkeypatch):
+    """The summarizer is faked: this proves the session reaches the right
+    project, not what a real summary says."""
+    worktree = _worktrees(env["repo"], env["tmp"] / "t3-worktrees")[1]
+    _transcript(env["config"] / "projects", "44444444-aaaa-bbbb-cccc-000000000004", worktree, "fix login")
+    monkeypatch.setattr(digest, "summarise", lambda record, project, *a, **k: Summary("fixed login", "", "llm"))
+    monkeypatch.setattr(digest, "digest_git", lambda *a, **k: None)
+    assert digest.run(["--backfill", "--scope", "tuncarp"]) == 0
+    text = (env["vault"] / f"Daily/{D0}.md").read_text(encoding="utf-8")
+    assert "- [[Amblee]] fixed login (auto:session@" in text
