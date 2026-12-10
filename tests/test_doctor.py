@@ -165,6 +165,7 @@ def test_no_version_pin_warns(healthy, capsys):
 
 
 WINDOWS_FIX = "close all Claude sessions, then run uv tool install --force erudition-mcp==9.9.9"
+POSIX_FIX = "run erudition upgrade (or, outside a uv tool install: uv tool install erudition-mcp==9.9.9)"
 
 
 def test_a_different_version_pin_fails_with_the_upgrade_command(healthy, capsys):
@@ -174,11 +175,11 @@ def test_a_different_version_pin_fails_with_the_upgrade_command(healthy, capsys)
 
     assert code == 1
     line = _line(out, "version")
-    fix = WINDOWS_FIX if sys.platform == "win32" else "erudition upgrade"
+    fix = WINDOWS_FIX if sys.platform == "win32" else POSIX_FIX
     assert line.startswith("❌") and line.endswith(f"→ {fix}")
 
 
-@pytest.mark.parametrize(("platform", "fix"), [("linux", "erudition upgrade"), ("darwin", "erudition upgrade"),
+@pytest.mark.parametrize(("platform", "fix"), [("linux", POSIX_FIX), ("darwin", POSIX_FIX),
                                                ("win32", WINDOWS_FIX)])
 def test_the_version_fix_is_upgrade_except_on_windows(tmp_path, capsys, monkeypatch, platform, fix):
     from erudition.manifest import Manifest

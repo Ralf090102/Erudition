@@ -150,10 +150,11 @@ def check_commands(r: Report, manifest: Manifest) -> None:
 
 def upgrade_fix(pin: str) -> str:
     """How to install the pinned version. `erudition upgrade` refuses on
-    Windows while any `erudition` runs, so there the fix is the raw line."""
+    Windows while any `erudition` runs, so there the fix is the raw line; it
+    also refuses outside a uv tool install, so the POSIX fix names that line."""
     if sys.platform == "win32":
         return f"close all Claude sessions, then run uv tool install --force erudition-mcp=={pin}"
-    return "erudition upgrade"
+    return f"run erudition upgrade (or, outside a uv tool install: uv tool install erudition-mcp=={pin})"
 
 
 def check_version(r: Report, manifest: Manifest) -> None:
