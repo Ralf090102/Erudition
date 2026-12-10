@@ -529,3 +529,33 @@ def test_decide_command_workflow_run_with_no_pulls_file_is_an_unpublished_error(
     repo.start("0.9.0")
     code, lines, _, _ = run_decide(rc, repo, "workflow_run", repo.base, "[]", Stub(404), capsys, tmp_path, monkeypatch)
     assert code == 1 and "unpublished" in lines[-1]
+
+
+def test_pr_for_ignores_a_merged_pr_whose_merge_commit_is_another_commit_even_when_listed_first(rc):
+    pulls = [pull(number=1, head="release/0.8.0", merge_sha=OTHER), pull(number=2, head="release/0.9.0")]
+    assert rc.pr_for(json.dumps(pulls), SHA) == ("release/0.9.0", 2)
+    assert rc.pr_for(json.dumps(pulls[:1]), SHA) is None
+
+
+def _abbreviated_main_commit(repo) -> tuple[str, str]:
+    repo.start("0.9.0")
+    git(repo.path, "push", "-q", "origin", "main")
+    git(repo.path, "fetch", "-q", "origin")
+    short = git(repo.path, "rev-parse", "--short=7", repo.base)
+    assert len(short) == 7 and repo.base.startswith(short)
+    return repo.base, short
+
+
+def test_dispatch_sha_refuses_a_real_abbreviated_prefix_of_a_commit_on_main(rc, repo):
+    full, short = _abbreviated_main_commit(repo)
+    rc.check_dispatch_sha(full, repo.path)
+    with pytest.raises(rc.Failed, match=f"dispatch sha {short} is not a full commit on main"):
+        rc.check_dispatch_sha(short, repo.path)
+
+
+def test_decide_command_refuses_a_real_abbreviated_prefix_of_a_commit_on_main(rc, repo, capsys, tmp_path, monkeypatch):
+    _, short = _abbreviated_main_commit(repo)
+    code, lines, outputs, _ = run_decide(rc, repo, "dispatch", short, None, Stub(404), capsys, tmp_path, monkeypatch)
+    assert code == 1
+    assert lines[-1] == f"release-check: dispatch sha {short} is not a full commit on main"
+    assert "action" not in outputs
