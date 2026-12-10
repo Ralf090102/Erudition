@@ -114,3 +114,12 @@ Plan with `/ticket` (plan, grill, spec critic, sign-off) once v6 closes (09 and 
 Deferred from v7 (Q2): it loosens `PERSONAL_ONLY`, a boundary change of its own. v7/05's cached doctor result (the personal account runs the check, a work session reads only its own account's result, IDs without details) is the precedent to reuse.
 
 - `erudition lint` read-only in a scope, on the scope's own paths: today `PERSONAL_ONLY` in `cli.py` refuses it for every non-personal account, so a work session can't lint what it just wrote and `eru-session-end` hands the paths to the personal account instead. Resolve links and heading anchors only against notes the scope can read, and report a link into a personal note as "not checked" (never "points at no note"), so lint doesn't reveal whether a personal note exists. Keep the skill's hand-off line for older installs.
+
+## From v8 planning (deferred 2026-12-10)
+
+- A second-model (Codex account) reviewer on `release/*` PRs: the planned check in place of a human gate on the `pypi` environment (v8 grill Q4). Needs the Codex account first.
+- Installing from a hook or from doctor when the pin and the installed version differ: rejected in v8 (Q3, Q5). It replaces a binary live sessions run and removes the one human step before new code runs on a machine.
+- `bootstrap --project` (a release skill, lint hook and CI tagger copied into any repo): three public surfaces for one maintainer; revisit if a second project needs the same release flow.
+- Hash-pinned installs (pin the wheel's hash and lock its dependencies, not only the version): the pin is a version string today and dependencies float on every install.
+- GitHub Release objects with a changelog: nothing reads them yet.
+- Required checks in `strict` mode: v8 catches a duplicate release PR after merge instead (Q9); revisit if that red shows up more than once.

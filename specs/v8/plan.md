@@ -1,0 +1,69 @@
+---
+version: v8
+status: planning
+---
+
+# v8: release on merge and `erudition upgrade` (Erudition 0.9.0)
+
+**Goal:** merging a `release/*` PR is the only action that publishes a version. CI builds, publishes and tags it, and no agent or person pushes a tag. Installing the pinned version on a machine is one command.
+
+Grilled 2026-12-10 (Q1–Q14, user, work-account thread on `v8/plan`) after a council on release automation. Scope source: the council's recommendation; no backlog item covered it.
+
+## In scope
+
+| # | Ticket | Grill |
+|---|---|---|
+| 01 | pr-release-check: `scripts/release_check.py` (`pr`, `wheel`) and a required `release-check` PR job; the tag path leaves `tests.yml` | Q3, Q10 |
+| 02 | release-on-merge: `release.yml` runs after Tests passes on `main`, publishes and tags idempotently, goes red on a duplicate release PR; the `pypi` environment allows `main` only | Q3, Q8, Q9, Q11 |
+| 03 | windows-upgrade-spike: what an installer can do on Windows while `erudition` processes run (prototype; findings only) | Q5, Q13 |
+| 04 | upgrade-command: `erudition upgrade` (`--check`, `--to`), shaped by 03's verdict; doctor and SessionStart point at it | Q5, Q12 |
+| 05 | release-docs: the repo CLAUDE.md release section, README Releasing, Upgrading and Recovery | Q3 |
+| 06 | smoke-run: 0.9.0 released by merging `release/0.9.0`, plus the red cases and the upgrade round trip on both machines | Q7, Q14 |
+
+## Non-goals
+
+- A human approval gate on the `pypi` environment (Q4). The planned extra check is a second-model reviewer on release PRs, in the backlog.
+- Required checks in `strict` mode (Q9). The duplicate release PR is caught after merge instead.
+- Path rules for a release PR beyond the version rule (Q10).
+- Installing from a hook, or any install `upgrade` runs without being invoked (Q3, Q5). `upgrade` never writes the pin.
+- `upgrade` from a work account: it joins `PERSONAL_ONLY` (Q12).
+- A GitHub Release object, a changelog, hash-pinned installs, a `bootstrap --project` template (Q3; backlog).
+- A PAT or any stored token: publishing stays Trusted Publishing, and the tag is created with the run's `GITHUB_TOKEN`.
+- The `test_stress` flake: it has not recurred since v7/03 (Q6; checked over the last 40 Tests runs).
+- No v8 spec, fixture or doc names the maintainer's vault, its notes or its machines' private paths. The repo is public.
+
+## Decisions
+
+- Q1: the goal above.
+- Q2: v8 is planned now on `v8/plan`; its `specs/` merge to `main` only after v7 closes (v7/08 needs the personal account and the Windows machine). Signing off before v7 closed lost: the gate reads the latest plan, so a `planning` v8 would block v7's fixes.
+- Q3: five tickets plus the smoke run. Out: self-install from a hook, `bootstrap --project`, hash-pinned installs, GitHub Releases with a changelog.
+- Q4: no human gate before publish (user: the 2026-12-08 decision that the required checks replace a merge word stands; a Codex-account reviewer is the planned addition). A required reviewer on the `pypi` environment lost.
+- Q5: `erudition upgrade` ships in v8, preceded by a Windows spike. If the spike finds no safe install sequence while `erudition` processes run, `upgrade` on Windows lists those processes and prints the exact command instead of installing. Backlogging the command lost: the CI half alone leaves the install step as prose.
+- Q6: no backlog item joins v8.
+- Q7: the outside proof is PyPI and GitHub: 0.9.0 on PyPI with provenance, `v0.9.0` on the release merge commit created by the Release run, and real PRs showing the check red.
+- Q8: `release.yml` runs on `workflow_run` after Tests completes successfully on a push to `main`, and checks out that run's `head_sha`. Running on push in parallel with Tests lost: `strict` is off, so the merge result is untested until Tests on `main` passes. Unknown until 06: Trusted Publishing from a `workflow_run`-triggered workflow (believed supported; only reusable workflows are not).
+- Q9: `strict` stays off. The Release run finds the merged PR's head branch through the commits/pulls API; a `release/*` merge whose tag already exists on another commit fails red with the PR number. Turning on `strict` lost: every PR would need updating before merge.
+- Q10: a PR that changes `__version__` must come from `release/*`, and a `release/*` PR must change it. Anything else may ride along.
+- Q11: the build makes the repo settings changes with `gh api` and logs each one in this plan's Amendments: `release-check` joins the required checks (01); the `pypi` environment's deployment policy becomes branch `main` only, with the `v*` tag rule removed (02).
+- Q12: `upgrade` reads the pin, installs it from PyPI (replacing a source install, and saying so), restores the previous install on failure, then runs `doctor` and `doctor --scope <account>` from the new binary; `--check` prints the plan. It refuses with one line when there is no pin, no `uv`, the version isn't on PyPI, or the account isn't personal. Doctor's and SessionStart's mismatch fix text becomes `erudition upgrade`. 0.8.0 lacks the command, so the first move to 0.9.0 is the manual `uv` line, which the README keeps.
+- Q13: the spike runs on the Windows machine with an MCP server running and writes `specs/v8/spike.md`, which is 04's input. Rename-aside installing works → `upgrade` installs on Windows; otherwise it lists processes and installs only when none run.
+- Q14: v8 ships as 0.9.0 through `release/0.9.0`, which is the smoke run. `v8/build` carries no version bump. At close, the vault's tagging gotchas and "Claude pushes tags" decisions are replaced, and a Codex release-PR reviewer joins the backlog.
+- Spec-time choices the user accepted with the coverage table: an unreachable PyPI fails `release-check` closed (only on PRs that change the version; other PRs make no network call); `upgrade --to <ver>` installs an explicit version for rollback; a doctor failure after a good install keeps the install and exits 1.
+- Spec-time clarification: a `release/<x>` branch must set `__version__` to exactly `<x>`. It catches a wrong number before merge and costs nothing.
+- Spec-time clarification: a Release run publishes only for a merge whose PR head is `release/*`, or for a `workflow_dispatch`. A later ordinary merge on top of an unpublished version goes red ("v<x> is unpublished: dispatch Release on the release merge") instead of publishing from a commit the release PR didn't produce.
+
+## Build
+
+Mode decided at sign-off.
+- Branches: `v8/build` from `main` once `v8/plan` is merged. One PR, `v8/build` → `main`, with no version bump (01's check would reject it). Then `release/0.9.0` (ticket 06).
+- Tests: from a work account they run as `env -u CLAUDE_CONFIG_DIR uv run pytest -q` (repo CLAUDE.md).
+- Personal account: 04's real-vault `--check`, 06's pin and installs.
+- The Windows machine: 03, and 06's Windows half.
+- The settings changes (Q11) are logged under Amendments with the `gh api` call and its response.
+
+## Spec critic
+
+Not yet run.
+
+## Amendments
+
