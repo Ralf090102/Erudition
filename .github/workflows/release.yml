@@ -63,6 +63,7 @@ jobs:
           else
             echo '[]' > "$RUNNER_TEMP/pulls.json"
           fi
+          # read only after an untagged release merge; a failed fetch leaves an empty file, which decide names
           gh api "repos/$REPO/actions/runs?branch=main&per_page=100" > "$RUNNER_TEMP/runs.json" || : > "$RUNNER_TEMP/runs.json"
       - name: Decide
         id: decide

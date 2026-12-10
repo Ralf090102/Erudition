@@ -706,11 +706,14 @@ def runs_json(*runs: dict) -> str:
 @pytest.mark.parametrize(
     ("runs", "pending"),
     [
-        # the release merge's own Release run decides it
-        ([run("Release", OTHER, "in_progress", run_id=7), run("Tests", OTHER)], True),
-        ([run("Release", OTHER, "queued", run_id=7), run("Tests", OTHER)], True),
-        ([run("Release", OTHER, run_id=7), run("Tests", OTHER)], False),
-        ([run("Release", OTHER, conclusion="failure", run_id=7), run("Tests", OTHER)], False),
+        # the release merge's own Release run, titled with its sha, is still going
+        ([run("Release", OTHER, "in_progress", run_id=7), run("Tests", OTHER, updated=LONG_AGO)], True),
+        ([run("Release", OTHER, "queued", run_id=7), run("Tests", OTHER, updated=LONG_AGO)], True),
+        ([run("Release", OTHER, run_id=7), run("Tests", OTHER, updated=LONG_AGO)], False),
+        ([run("Release", OTHER, conclusion="failure", run_id=7), run("Tests", OTHER, updated=LONG_AGO)], False),
+        # a finished run of its own doesn't end it while its Tests rerun goes, or just passed
+        ([run("Release", OTHER, run_id=7), run("Tests", OTHER, "in_progress")], True),
+        ([run("Release", OTHER, run_id=7), run("Tests", OTHER, updated=RECENT)], True),
         # another commit's Release run, or this run, is no sign of the release merge's
         ([run("Release", SHA, "in_progress", run_id=7), run("Tests", OTHER, updated=LONG_AGO)], False),
         ([run("Release", OTHER, "in_progress", run_id=99), run("Tests", OTHER, updated=LONG_AGO)], False),

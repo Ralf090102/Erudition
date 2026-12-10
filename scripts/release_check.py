@@ -4,12 +4,15 @@
   release_check.py pr --base <sha> --head-ref <branch>
   release_check.py wheel [--expect-version <v>] [--root <tree>]
   release_check.py decide --trigger {workflow_run,dispatch} --sha <sha> [--pulls <file>]
+                          [--runs <file>] [--run-id <id>] [--now <iso>]
 
 `pr` proves a PR leaves `__version__` alone or is a new release on `release/<version>`.
 `wheel` builds the package and imports it from a fresh venv (needs `pip install build`).
 `decide` gathers the facts about a commit on main and says whether the Release run publishes, does
 nothing, or fails; `--pulls` is the JSON of `gh api repos/<repo>/commits/<sha>/pulls`. A dispatch
 publishes only a release merge: a commit whose merged PR is `release/*`, or that changes `__version__`.
+`--runs` is the JSON of `gh api repos/<repo>/actions/runs?branch=main`, read only when an ordinary merge
+sits on an untagged release merge; without it that release merge counts as over, so the result is red.
 The helpers (`read_version`, `pypi_has`, `remote_tag_commit`) are importable by path."""
 
 import argparse
@@ -178,7 +181,7 @@ class Facts(NamedTuple):
     changes_version: bool = False  # the commit's __version__ differs from its first parent's
     released_from: str | None = None  # the main commit that last changed __version__, when it is an earlier one
     inside_pr: tuple[int, str] | None = None  # (number, merge sha) of a merged PR holding this commit, not merged at it
-    release_pending: bool = False  # released_from's Tests run, or another Release run, hasn't finished
+    release_pending: bool = False  # released_from may still publish (see release_pending)
 
 
 class Decision(NamedTuple):
@@ -290,25 +293,24 @@ RELEASE_RUN_GRACE = dt.timedelta(minutes=10)
 
 
 def release_pending(runs_text: str, release_sha: str, own_run_id: int, now: str) -> bool:
-    """Whether the release merge `release_sha` may still publish. Its own Release run (titled
-    `Release <sha>`; a `workflow_run` run's head_sha is main's tip at its start, so the title is the
-    link) decides: unfinished is pending, finished is over. Without one, its push Tests run decides:
-    unfinished, or passed within RELEASE_RUN_GRACE of `now` (GitHub hasn't created the Release run yet),
-    is pending. `runs_text` is the JSON of `actions/runs?branch=main`; a merge older than it is over."""
+    """Whether the release merge `release_sha` may still publish: its push Tests run is unfinished, or
+    passed within RELEASE_RUN_GRACE of `now` (GitHub creates the Release run after it), or a Release run
+    of its own is unfinished. A `workflow_run` run's head_sha is main's tip at its start, so a Release
+    run names its commit in its title (`Release <sha>`). `runs_text` is the JSON of
+    `actions/runs?branch=main`, newest first; a merge older than the listing is over."""
+    if not runs_text.strip():
+        raise Unreachable("unreadable runs response (empty: the actions/runs fetch failed, see its step)")
     try:
         runs = json.loads(runs_text)["workflow_runs"]
-        own = [r for r in runs if r["name"] == "Release" and r["id"] != own_run_id
-               and r["display_title"] == f"Release {release_sha}"]
-        if own:
-            return any(r["status"] != "completed" for r in own)
         tests = [r for r in runs if r["name"] == "Tests" and r["event"] == "push" and r["head_sha"] == release_sha]
-        if not tests:
-            return False
-        if tests[0]["status"] != "completed":
+        if tests and tests[0]["status"] != "completed":
             return True
-        finished = dt.datetime.fromisoformat(tests[0]["updated_at"].replace("Z", "+00:00"))
-        moment = dt.datetime.fromisoformat(now.replace("Z", "+00:00"))
-        return tests[0]["conclusion"] == "success" and moment - finished < RELEASE_RUN_GRACE
+        if tests and tests[0]["conclusion"] == "success":
+            finished = dt.datetime.fromisoformat(tests[0]["updated_at"].replace("Z", "+00:00"))
+            if dt.datetime.fromisoformat(now.replace("Z", "+00:00")) - finished < RELEASE_RUN_GRACE:
+                return True
+        return any(r["name"] == "Release" and r["id"] != own_run_id and r["status"] != "completed"
+                   and r["display_title"] == f"Release {release_sha}" for r in runs)
     except (ValueError, KeyError, TypeError, AttributeError) as error:
         raise Unreachable(f"unreadable runs response ({error})") from error
 
