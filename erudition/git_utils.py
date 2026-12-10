@@ -166,7 +166,8 @@ def _nothing_staged(vault_path: Path) -> bool:
     return run_git(vault_path, "diff", "--cached", "--quiet").returncode == 0
 
 
-_RACED_COMMIT = ("nothing to commit", "nothing added to commit", "no changes added to commit", *_LOCK_HELD)
+_NOTHING_TO_COMMIT = ("nothing to commit", "nothing added to commit", "no changes added to commit")
+_RACED_COMMIT = (*_NOTHING_TO_COMMIT, *_LOCK_HELD)
 
 
 def _another_git_got_in_first(commit) -> bool:
@@ -181,10 +182,10 @@ def _another_git_got_in_first(commit) -> bool:
 def _lost_to_another_commit(commit) -> bool:
     """Whether a commit that failed on every attempt kept answering "nothing
     to commit": another git process committed the changes each time, so they
-    are in its commits and Stop has no failure to report. A held lock is not
-    that: nothing was committed. Only stdout counts: git prints that status
-    there, while a rejecting hook's message goes to stderr."""
-    return any(marker in commit.stdout for marker in _RACED_COMMIT if marker not in _LOCK_HELD)
+    are in its commits and Stop has no failure to report. Only stdout counts:
+    git prints that status there, while hooks, locks and other errors go to
+    stderr."""
+    return any(marker in commit.stdout for marker in _NOTHING_TO_COMMIT)
 
 
 def _ahead_of_upstream(vault_path: Path) -> bool:
