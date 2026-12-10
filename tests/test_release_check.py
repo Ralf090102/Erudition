@@ -99,6 +99,14 @@ def repo(tmp_path, monkeypatch):
             git(work, "commit", "-q", "-m", "head")
 
         @staticmethod
+        def touch(name: str) -> str:
+            """An ordinary commit that leaves `__version__` alone; returns its sha."""
+            (work / name).write_text(name, encoding="utf-8")
+            git(work, "add", "-A")
+            git(work, "commit", "-q", "-m", name)
+            return git(work, "rev-parse", "HEAD")
+
+        @staticmethod
         def tag(name: str, annotated: bool = False) -> None:
             if annotated:
                 git(work, "tag", "-a", name, "-m", name)
@@ -294,11 +302,23 @@ def facts(rc, **over):
         (dict(tag_sha=OTHER, pr_head="feat/x"), "none", f"no new version (v0.9.0 at {OTHER})"),
         (dict(tag_sha=OTHER), "none", f"no new version (v0.9.0 at {OTHER})"),
         (dict(tag_sha=OTHER, trigger="dispatch"), "none", f"no new version (v0.9.0 at {OTHER})"),
-        # row 5: no tag, a release merge or a dispatch; PyPI having the files does not matter
+        # row 5: no tag, a release merge, or a dispatch on one; PyPI having the files does not matter
         (dict(pr_head="release/0.9.0", pr_number=12), "publish", "releasing 0.9.0"),
         (dict(pr_head="release/0.9.0", pr_number=12, on_pypi=True), "publish", "releasing 0.9.0"),
-        (dict(trigger="dispatch"), "publish", "releasing 0.9.0"),
-        (dict(trigger="dispatch", on_pypi=True), "publish", "releasing 0.9.0"),
+        (dict(trigger="dispatch", changes_version=True), "publish", "releasing 0.9.0"),
+        (dict(trigger="dispatch", changes_version=True, on_pypi=True), "publish", "releasing 0.9.0"),
+        (dict(trigger="dispatch", pr_head="release/0.9.0", pr_number=12), "publish", "releasing 0.9.0"),
+        # a dispatch on a commit that is no release merge
+        (
+            dict(trigger="dispatch"),
+            "error",
+            "dispatch sha aaaaaaa is not a release merge (it doesn't change __version__); dispatch on the release merge",
+        ),
+        (
+            dict(trigger="dispatch", pr_head="feat/x", pr_number=3, on_pypi=True),
+            "error",
+            "dispatch sha aaaaaaa is not a release merge (it doesn't change __version__); dispatch on the release merge",
+        ),
         # row 6, 7: no tag and no release
         (dict(), "error", "v0.9.0 is unpublished: dispatch Release on the release merge"),
         (dict(pr_head="feat/x", pr_number=3), "error", "v0.9.0 is unpublished: dispatch Release on the release merge"),
@@ -311,7 +331,7 @@ def test_decide_table(rc, over, action, reason):
 
 
 def test_decide_sha_and_version_are_passed_through(rc):
-    decision = rc.decide(facts(rc, trigger="dispatch"))
+    decision = rc.decide(facts(rc, trigger="dispatch", changes_version=True))
     assert (decision.sha, decision.version) == (SHA, "0.9.0")
 
 
@@ -413,10 +433,19 @@ def test_gather_annotated_tag_is_peeled(rc, repo):
     assert gather(rc, repo, pulls="[]").tag_sha == repo.base
 
 
-def test_gather_dispatch_ignores_pulls_and_has_no_pr(rc, repo):
+def test_gather_dispatch_reads_the_pulls_too(rc, repo):
     repo.start("0.9.0")
     got = gather(rc, repo, trigger="dispatch", pulls=json.dumps([pull(merge_sha=repo.base)]))
-    assert (got.pr_head, got.pr_number, got.trigger) == (None, None, "dispatch")
+    assert (got.pr_head, got.pr_number, got.trigger) == ("release/0.9.0", 7, "dispatch")
+
+
+def test_gather_changes_version_compares_with_the_first_parent(rc, repo):
+    repo.start("0.8.0")
+    assert gather(rc, repo, trigger="dispatch", pulls="[]").changes_version is True  # a root commit
+    repo.head("0.9.0")
+    assert gather(rc, repo, trigger="dispatch", pulls="[]").changes_version is True
+    repo.touch("later.txt")
+    assert gather(rc, repo, trigger="dispatch", pulls="[]").changes_version is False
 
 
 def test_gather_reads_the_version_at_the_commit_not_the_work_tree(rc, repo):
@@ -565,3 +594,41 @@ def test_decide_command_refuses_a_real_abbreviated_prefix_of_a_commit_on_main(rc
     assert code == 1
     assert lines[-1] == f"release-check: dispatch sha {short} is not a full commit on main"
     assert "action" not in outputs
+
+
+# --- a dispatch publishes only a release merge (bug sweep 3) -------------------------------------------
+
+
+def _pushed(repo) -> None:
+    git(repo.path, "push", "-q", "origin", "main")
+    git(repo.path, "fetch", "-q", "origin")
+
+
+def test_decide_command_refuses_a_dispatch_on_an_ordinary_commit_over_an_unpublished_release(rc, repo, capsys, tmp_path, monkeypatch):
+    repo.start("0.8.0")
+    repo.head("0.9.0")
+    ordinary = repo.touch("later.txt")
+    _pushed(repo)
+    code, lines, outputs, _ = run_decide(rc, repo, "dispatch", ordinary, "[]", Stub(404), capsys, tmp_path, monkeypatch)
+    assert lines[-1] == (f"release-check: dispatch sha {ordinary[:7]} is not a release merge (it doesn't change __version__); "
+                         "dispatch on the release merge")
+    assert (code, outputs["action"]) == (1, "error")
+
+
+def test_decide_command_dispatch_on_a_commit_that_changes_the_version_publishes(rc, repo, capsys, tmp_path, monkeypatch):
+    repo.start("0.8.0")
+    repo.head("0.9.0")
+    release = git(repo.path, "rev-parse", "HEAD")
+    repo.touch("later.txt")
+    _pushed(repo)
+    code, lines, outputs, _ = run_decide(rc, repo, "dispatch", release, "[]", Stub(404), capsys, tmp_path, monkeypatch)
+    assert (code, outputs["action"], lines[-1]) == (0, "publish", "release-check: publish: releasing 0.9.0")
+
+
+def test_decide_command_dispatch_on_a_release_pr_merge_publishes(rc, repo, capsys, tmp_path, monkeypatch):
+    repo.start("0.9.0")
+    merge = repo.touch("merge.txt")  # a release merge whose own diff leaves __version__ alone
+    _pushed(repo)
+    pulls = json.dumps([pull(merge_sha=merge)])
+    code, _, outputs, _ = run_decide(rc, repo, "dispatch", merge, pulls, Stub(404), capsys, tmp_path, monkeypatch)
+    assert (code, outputs["action"]) == (0, "publish")

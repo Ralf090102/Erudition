@@ -5,7 +5,8 @@ name: Release
 #
 #   decide   reads the commit's facts (version, tag, PyPI, merged PR) via scripts/release_check.py
 #            and outputs publish, none or error. An error fails the run; an ordinary merge never
-#            publishes or tags.
+#            publishes or tags, and a dispatch publishes only a release merge (a release/* PR's
+#            merge, or a commit that changes __version__).
 #   build    builds and smoke-installs the wheel at the decided commit.
 #   publish  uploads with Trusted Publishing (OIDC) in the `pypi` environment; files already on
 #            PyPI are skipped, so a rerun finishes a partial upload and never publishes twice.
@@ -49,21 +50,23 @@ jobs:
         with:
           python-version: "3.13"
       - name: Merged PR for the commit
-        if: github.event_name == 'workflow_run'
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
+          SHA: ${{ github.event.workflow_run.head_sha || inputs.sha }}
           REPO: ${{ github.repository }}
-        run: gh api "repos/$REPO/commits/$SHA/pulls" > "$RUNNER_TEMP/pulls.json"
+        run: |
+          # a malformed dispatch sha is left to decide, which refuses it by name
+          if [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            gh api "repos/$REPO/commits/$SHA/pulls" > "$RUNNER_TEMP/pulls.json"
+          else
+            echo '[]' > "$RUNNER_TEMP/pulls.json"
+          fi
       - name: Decide
         id: decide
         env:
           SHA: ${{ github.event.workflow_run.head_sha || inputs.sha }}
           TRIGGER: ${{ github.event_name == 'workflow_dispatch' && 'dispatch' || 'workflow_run' }}
-        run: |
-          pulls=()
-          if [ "$TRIGGER" = workflow_run ]; then pulls=(--pulls "$RUNNER_TEMP/pulls.json"); fi
-          python scripts/release_check.py decide --trigger "$TRIGGER" --sha "$SHA" "${pulls[@]}"
+        run: python scripts/release_check.py decide --trigger "$TRIGGER" --sha "$SHA" --pulls "$RUNNER_TEMP/pulls.json"
 
   build:
     needs: decide

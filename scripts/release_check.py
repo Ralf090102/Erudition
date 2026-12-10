@@ -8,7 +8,8 @@
 `pr` proves a PR leaves `__version__` alone or is a new release on `release/<version>`.
 `wheel` builds the package and imports it from a fresh venv (needs `pip install build`).
 `decide` gathers the facts about a commit on main and says whether the Release run publishes, does
-nothing, or fails; `--pulls` is the JSON of `gh api repos/<repo>/commits/<sha>/pulls`.
+nothing, or fails; `--pulls` is the JSON of `gh api repos/<repo>/commits/<sha>/pulls`. A dispatch
+publishes only a release merge: a commit whose merged PR is `release/*`, or that changes `__version__`.
 The helpers (`read_version`, `pypi_has`, `remote_tag_commit`) are importable by path."""
 
 import argparse
@@ -172,6 +173,7 @@ class Facts(NamedTuple):
     pr_head: str | None
     pr_number: int | None
     trigger: str  # "workflow_run" or "dispatch"
+    changes_version: bool = False  # the commit's __version__ differs from its first parent's
 
 
 class Decision(NamedTuple):
@@ -184,7 +186,8 @@ class Decision(NamedTuple):
 def decide(facts: Facts) -> Decision:
     """The Release run's decision table (specs/v8 ticket 02), a pure function of the facts."""
     v, x, sha = f"v{facts.version}", facts.version, facts.sha
-    release = (facts.pr_head or "").startswith("release/") or facts.trigger == "dispatch"
+    release_pr = (facts.pr_head or "").startswith("release/")
+    release = release_pr or (facts.trigger == "dispatch" and facts.changes_version)
     if facts.tag_sha == sha:
         action, reason = ("none", f"{v} already released at this commit") if facts.on_pypi else (
             "error", f"tag {v} exists but PyPI has no {x}; investigate")
@@ -195,6 +198,9 @@ def decide(facts: Facts) -> Decision:
             action, reason = "none", f"no new version ({v} at {facts.tag_sha})"
     elif release:
         action, reason = "publish", f"releasing {x}"
+    elif facts.trigger == "dispatch":
+        action, reason = "error", (f"dispatch sha {sha[:7]} is not a release merge (it doesn't change __version__); "
+                                   "dispatch on the release merge")
     elif not facts.on_pypi:
         action, reason = "error", f"{v} is unpublished: dispatch Release on the release merge"
     else:
@@ -225,6 +231,13 @@ def pr_for(pulls_text: str, sha: str) -> tuple[str, int] | None:
     return None
 
 
+def changes_version(sha: str, version: str, root: Path) -> bool:
+    """Whether `sha` sets `__version__` to something other than its first parent's (a root commit does)."""
+    if run_git("rev-parse", "--verify", "--quiet", f"{sha}^1^{{commit}}", cwd=root).returncode != 0:
+        return True
+    return base_version(f"{sha}^1", root) != version
+
+
 def gather_facts(trigger: str, sha: str, root: Path, opener, pulls_text: str | None) -> Facts:
     """Collect the facts for `decide`. Raises Failed (unreadable version) or Unreachable (PyPI, origin, gh)."""
     version = base_version(sha, root)
@@ -235,8 +248,9 @@ def gather_facts(trigger: str, sha: str, root: Path, opener, pulls_text: str | N
         on_pypi = pypi_has(version, opener)
     except Unreachable as error:
         raise Unreachable(f"PyPI unreachable ({error})") from error
-    pr = pr_for(pulls_text or "[]", sha) if trigger == "workflow_run" else None
-    return Facts(sha, version, tag_sha, on_pypi, pr[0] if pr else None, pr[1] if pr else None, trigger)
+    pr = pr_for(pulls_text or "[]", sha)
+    changed = trigger == "dispatch" and changes_version(sha, version, root)
+    return Facts(sha, version, tag_sha, on_pypi, pr[0] if pr else None, pr[1] if pr else None, trigger, changed)
 
 
 def write_outputs(decision: Decision) -> None:
@@ -332,7 +346,7 @@ def main(argv: list[str] | None = None, opener=urllib.request.urlopen) -> int:
     decide_parser = commands.add_parser("decide", help="decide whether a commit on main is published, skipped or an error")
     decide_parser.add_argument("--trigger", required=True, choices=["workflow_run", "dispatch"])
     decide_parser.add_argument("--sha", required=True, help="the commit: the workflow_run head SHA or the dispatch input")
-    decide_parser.add_argument("--pulls", help="file with the JSON of commits/<sha>/pulls (workflow_run only)")
+    decide_parser.add_argument("--pulls", help="file with the JSON of commits/<sha>/pulls")
     args = parser.parse_args(argv)
     if args.command == "pr":
         return pr_command(args, opener)
