@@ -648,7 +648,7 @@ def test_windows_alone_hands_the_install_to_a_detached_child(world, capsys):
 
     assert out == [
         f"↷ upgrade: installing {PIN} (was {INSTALLED}, pypi)",
-        "↷ upgrade: finishing in the background; open a new terminal and run erudition doctor",
+        "↷ upgrade: finishing in the background; start no erudition or Claude session for a minute, then run erudition upgrade --check for the result",
     ]
     assert code == 0
     assert _installs(world) == [] and _doctor_calls(world) == []

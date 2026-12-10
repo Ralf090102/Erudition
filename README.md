@@ -102,10 +102,10 @@ uv tool install --force erudition-mcp==0.9.0
 When no other `erudition` runs, `upgrade` hands the install to a background process, because it can't replace the file it is itself running from:
 
 ```
-↷ upgrade: finishing in the background; open a new terminal and run erudition doctor
+↷ upgrade: finishing in the background; start no erudition or Claude session for a minute, then run erudition upgrade --check for the result
 ```
 
-Wait for the result before you start `erudition` (open a Claude session, or run any `erudition` command except `upgrade`), because a process that starts meanwhile makes the background install give up. The next `erudition upgrade --check` (or `upgrade`) prints the result, once, as `✅ upgrade: background run at <stamp>: installed <x>` or `❌ upgrade: background run at <stamp>: <reason>`.
+For about a minute, start no `erudition` at all: no Claude session and no `erudition` command, `upgrade --check` included. A process that starts meanwhile makes the background install either give up untouched or fail and restore the old version. After that, `erudition upgrade --check` (or `upgrade`) prints the result, once, as `✅ upgrade: background run at <stamp>: installed <x>` or `❌ upgrade: background run at <stamp>: <reason>`.
 
 If an install was interrupted halfway and `erudition` no longer starts although its tool folder is present, install straight into the tool's own environment (Windows):
 

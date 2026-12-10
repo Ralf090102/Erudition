@@ -46,7 +46,7 @@
     4. It restores the old folder on failure.
   - **Check (every OS):** the install is good only if uv exits 0, `<uv tool dir>/erudition-mcp/uv-receipt.toml` exists, and the tool venv's site-packages holds `erudition_mcp-<x>.dist-info`. It never runs the new binary's `--version`, because 0.8.0 and earlier have no such flag: an unknown argument starts the MCP server (spike).
   - **Failure:** if the check fails, delete the new folder and rename `.prev` back. Print `❌ upgrade: install failed (<last stderr line>); restored <y>` and exit 1. If the restore also fails, print both errors and the README's manual repair line.
-  - **Detached child output (Windows):** the parent prints `↷ upgrade: finishing in the background; open a new terminal and run erudition doctor` and exits 0. The child writes its result, including any restore, to `<uv tool dir>/../erudition-mcp-upgrade.log`. The next `upgrade` or `--check` prints that file's last result once, then renames it to `.seen`. On Windows the doctors don't run from `upgrade`.
+  - **Detached child output (Windows):** the parent prints `↷ upgrade: finishing in the background; start no erudition or Claude session for a minute, then run erudition upgrade --check for the result` and exits 0. The child writes its result, including any restore, to `<uv tool dir>/../erudition-mcp-upgrade.log`. The next `upgrade` or `--check` prints that file's last result once, then renames it to `.seen`. On Windows the doctors don't run from `upgrade`.
   - Every subprocess has a timeout (`test_code_rules` R1): 600 s for the install, 120 s for each doctor.
 - **After a good in-process install (macOS, Linux):** run the new binary (`<uv tool dir --bin>/erudition`) as subprocesses:
   - `erudition doctor`

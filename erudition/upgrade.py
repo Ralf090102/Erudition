@@ -752,7 +752,7 @@ def _hand_off(paths: ToolPaths, target: str, installed: str, uv: str, chain: lis
     except OSError as exc:
         print(f"❌ upgrade: couldn't start the background install ({exc}); nothing changed")
         return 1
-    print("↷ upgrade: finishing in the background; open a new terminal and run erudition doctor")
+    print("↷ upgrade: finishing in the background; start no erudition or Claude session for a minute, then run erudition upgrade --check for the result")
     return 0
 
 
