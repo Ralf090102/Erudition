@@ -13,7 +13,7 @@ def _jobs() -> dict[str, str]:
     text = WORKFLOW.read_text(encoding="utf-8")
     body = text[text.index("\njobs:\n"):]
     parts = re.split(r"^  ([A-Za-z_-]+):\n", body, flags=re.MULTILINE)
-    return dict(zip(parts[1::2], parts[2::2]))
+    return dict(zip(parts[1::2], parts[2::2], strict=True))
 
 
 def _group(job: str) -> str:
