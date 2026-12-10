@@ -47,6 +47,7 @@
    2. Close every Claude session.
    3. If 0.8.0 is installed, run `uv tool install --force erudition-mcp==0.9.0`. Otherwise run `erudition upgrade`.
    4. Run both doctors; they pass.
+   5. The in-use probe: with a Claude session open and a leftover `erudition-mcp.prev` that the session's server runs from (after an E2-style rename), `erudition upgrade --check` prints `leftover … (in use: will refuse)` and exits 1. With the session closed it prints `(will be removed)`.
 
 The duplicate-release red (Q9) is proved by 02's table tests only. A real duplicate needs a second branch named exactly `release/0.9.0`, which 01's rule 4 rightly forbids anywhere but a fork.
 

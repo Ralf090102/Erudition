@@ -100,3 +100,6 @@ Sequential (user, sign-off 2026-12-10): 04 waits on the Windows spike, so 02 and
   - A stale receipt yields to `direct_url.json`.
   - `.prev` moves outside the tools folder.
   - The Windows hint and doctor fix keep the raw `uv` line.
+- 2026-12-10 (rollout step a, Q11): `gh api -X POST repos/Ralf090102/Erudition/environments/pypi/deployment-branch-policies -f name=main -f type=branch` → `{"id":70298968,"name":"main","type":"branch"}`. The policies are now `main` (branch) and `v*` (tag). `v*` goes at step (c).
+- 2026-12-10 (04 critic round 2): the Windows in-use probe (opening `.prev/Scripts/python.exe` for writing) is unverified on Windows; 06 step 6 adds a check that it reports "in use" for a launcher a session holds. Critics that copy a worktree with `cp -R` must rebuild the copy's venv (`rm -rf .venv && uv sync`); otherwise its pytest imports the original's `erudition` and mutations look harmless. Script-path tests (01, 02) were unaffected.
+- 2026-12-10 (for 05, from the 04 critics): Recovery must cover "tool folder missing, `erudition-mcp.prev` beside the tools folder" after a hard-killed upgrade (rename it back, or `uv tool install --force erudition-mcp==<x>`), since the shim has nothing to run then. On Windows, after "finishing in the background", wait for the log result before starting erudition.
