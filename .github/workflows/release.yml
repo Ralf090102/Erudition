@@ -1,61 +1,148 @@
 name: Release
 
-# Publishes to PyPI when a `v*` tag is pushed. Trusted Publishing (OIDC): PyPI
-# trusts this workflow file in the `pypi` environment, so no API token exists.
-# The tag must sit on a commit already merged into main, where branch
-# protection required the full Tests matrix to pass.
+# Publishes to PyPI and tags the commit when a `release/*` PR merges to main and Tests passes on
+# that push. Nothing is pushed by hand: a push of a `v*` tag no longer triggers anything.
+#
+#   decide   reads the commit's facts (version, tag, PyPI, merged PR) via scripts/release_check.py
+#            and outputs publish, none or error. An error fails the run; an ordinary merge never
+#            publishes or tags, and a dispatch publishes only a release merge (a release/* PR's
+#            merge, or a commit that changes __version__).
+#   build    builds and smoke-installs the wheel at the decided commit.
+#   publish  uploads with Trusted Publishing (OIDC) in the `pypi` environment; files already on
+#            PyPI are skipped, so a rerun finishes a partial upload and never publishes twice.
+#   tag      creates the lightweight tag v<version> on that commit through the API; an existing
+#            tag at the same commit passes.
+#
+# Recovery: rerun the run, or dispatch Release with the merge commit's full SHA (from main: the
+# `pypi` environment refuses any other ref). The trigger names the `Tests` workflow, so renaming
+# it in tests.yml silently disables this one.
 
 on:
-  push:
-    tags: ["v*"]
+  workflow_run:
+    workflows: [Tests]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sha:
+        description: Full SHA of the release merge commit on main
+        required: true
+        type: string
 
 jobs:
-  build:
+  decide:
+    if: github.event_name == 'workflow_dispatch' || (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      action: ${{ steps.decide.outputs.action }}
+      sha: ${{ steps.decide.outputs.sha }}
+      version: ${{ steps.decide.outputs.version }}
+      reason: ${{ steps.decide.outputs.reason }}
     steps:
       - uses: actions/checkout@v4
         with:
+          ref: ${{ github.event.workflow_run.head_sha || inputs.sha }}
           fetch-depth: 0
       - uses: actions/setup-python@v5
         with:
           python-version: "3.13"
-      - name: Tag matches __version__ and is on main
+      - name: Merged PR for the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.workflow_run.head_sha || inputs.sha }}
+          REPO: ${{ github.repository }}
         run: |
-          tag="${GITHUB_REF_NAME#v}"
-          version="$(sed -n 's/^__version__ = "\(.*\)"$/\1/p' erudition/__init__.py)"
-          echo "tag=$tag version=$version"
-          test -n "$version"
-          test "$tag" = "$version"
-          git fetch --quiet origin main
-          git merge-base --is-ancestor "$GITHUB_SHA" origin/main
-      - name: Build sdist and wheel
-        run: |
-          python -m pip install -U pip build
-          python -m build
-      - name: The built wheel installs and reports the tag's version
-        # Imports only: a bare `erudition` starts the MCP server and waits on stdin.
-        # erudition.server resolves its vault at import, so it gets an empty one.
-        run: |
-          python -m venv "$RUNNER_TEMP/venv"
-          "$RUNNER_TEMP/venv/bin/pip" install dist/*.whl
-          mkdir -p "$RUNNER_TEMP/vault"
-          ERUDITION_VAULT_PATH="$RUNNER_TEMP/vault" "$RUNNER_TEMP/venv/bin/python" -c "import sys, erudition, erudition.cli, erudition.server; v, t = erudition.__version__, '${GITHUB_REF_NAME#v}'; sys.exit(None if v == t else f'wheel reports {v}, tag is {t}')"
+          # a malformed dispatch sha is left to decide, which refuses it by name
+          if [[ "$SHA" =~ ^[0-9a-f]{40}$ ]]; then
+            gh api "repos/$REPO/commits/$SHA/pulls" > "$RUNNER_TEMP/pulls.json"
+          else
+            echo '[]' > "$RUNNER_TEMP/pulls.json"
+          fi
+      - name: Decide
+        id: decide
+        env:
+          SHA: ${{ github.event.workflow_run.head_sha || inputs.sha }}
+          TRIGGER: ${{ github.event_name == 'workflow_dispatch' && 'dispatch' || 'workflow_run' }}
+        run: python scripts/release_check.py decide --trigger "$TRIGGER" --sha "$SHA" --pulls "$RUNNER_TEMP/pulls.json"
+
+  build:
+    needs: decide
+    if: ${{ needs.decide.outputs.action == 'publish' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.decide.outputs.sha }}
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - run: python -m pip install -U pip build
+      - name: Build, then install the wheel and import it
+        env:
+          VERSION: ${{ needs.decide.outputs.version }}
+        run: python scripts/release_check.py wheel --expect-version "$VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: dist
           path: dist/
 
   publish:
-    needs: build
+    needs: [decide, build]
+    if: ${{ needs.decide.outputs.action == 'publish' }}
     runs-on: ubuntu-latest
     environment:
       name: pypi
       url: https://pypi.org/project/erudition-mcp/
     permissions:
       id-token: write
+    concurrency:
+      group: release-publish-${{ needs.decide.outputs.version }}
+      cancel-in-progress: false
     steps:
       - uses: actions/download-artifact@v4
         with:
           name: dist
           path: dist/
       - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
+
+  tag:
+    needs: [decide, publish]
+    if: ${{ !cancelled() && needs.decide.outputs.action == 'publish' && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    concurrency:
+      group: release-tag-${{ needs.decide.outputs.version }}
+      cancel-in-progress: false
+    steps:
+      - name: Create the tag, or accept it at the same commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          VERSION: ${{ needs.decide.outputs.version }}
+          SHA: ${{ needs.decide.outputs.sha }}
+        run: |
+          if created="$(gh api "repos/$REPO/git/refs" -f "ref=refs/tags/v$VERSION" -f "sha=$SHA" 2>&1)"; then
+            echo "tagged v$VERSION at $SHA"
+            exit 0
+          fi
+          ref="$(gh api "repos/$REPO/git/ref/tags/v$VERSION" --jq '.object.type + " " + .object.sha')" || { echo "$created"; exit 1; }
+          existing="${ref#* }"
+          if [ "${ref%% *}" = tag ]; then
+            # an annotated tag: compare the commit it points at, not the tag object
+            tag_object="$existing"
+            existing="$(gh api "repos/$REPO/git/tags/$tag_object" --jq .object.sha)" || { echo "cannot read tag object $tag_object"; exit 1; }
+          fi
+          if [ "$existing" = "$SHA" ]; then
+            echo "v$VERSION already points at $SHA"
+          else
+            echo "v$VERSION points at $existing, not $SHA"
+            exit 1
+          fi

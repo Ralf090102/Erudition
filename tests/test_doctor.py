@@ -164,14 +164,32 @@ def test_no_version_pin_warns(healthy, capsys):
     assert code == 0
 
 
-def test_a_different_version_pin_fails_with_the_install_command(healthy, capsys):
+WINDOWS_FIX = "close all Claude sessions, then run uv tool install --force erudition-mcp==9.9.9"
+POSIX_FIX = "run erudition upgrade (or, outside a uv tool install: uv tool install erudition-mcp==9.9.9)"
+
+
+def test_a_different_version_pin_fails_with_the_upgrade_command(healthy, capsys):
     _set_manifest(healthy, f'erudition_version = "{erudition.__version__}"', 'erudition_version = "9.9.9"')
 
     code, out = _doctor(healthy, capsys)
 
     assert code == 1
     line = _line(out, "version")
-    assert line.startswith("❌") and line.endswith("→ uv tool install erudition-mcp==9.9.9")
+    fix = WINDOWS_FIX if sys.platform == "win32" else POSIX_FIX
+    assert line.startswith("❌") and line.endswith(f"→ {fix}")
+
+
+@pytest.mark.parametrize(("platform", "fix"), [("linux", POSIX_FIX), ("darwin", POSIX_FIX),
+                                               ("win32", WINDOWS_FIX)])
+def test_the_version_fix_is_upgrade_except_on_windows(tmp_path, capsys, monkeypatch, platform, fix):
+    from erudition.manifest import Manifest
+
+    monkeypatch.setattr(sys, "platform", platform)
+    r = doctor.Report(tmp_path, False)
+
+    doctor.check_version(r, Manifest(erudition_version="9.9.9"))
+
+    assert capsys.readouterr().out.rstrip("\n").endswith(f"→ {fix}")
 
 
 def test_missing_user_config_fails(healthy, capsys):

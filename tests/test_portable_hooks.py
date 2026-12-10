@@ -81,8 +81,8 @@ def test_session_start_warns_when_the_installed_version_differs_from_the_pin(
     assert _context(payload).startswith("Checkpoint.\n")
     assert (
         "Erudition 0.2.0 is installed but this vault pins 0.3.0: "
-        "run uv tool install erudition-mcp==0.3.0"
-    ) in _context(payload)
+        "run erudition upgrade (or, outside a uv tool install: uv tool install erudition-mcp==0.3.0)\n"
+    ) in _context(payload) + "\n"
 
 
 def test_session_start_pin_warning_on_windows_says_close_sessions_and_force(vault, capsys, monkeypatch):

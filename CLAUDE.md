@@ -24,3 +24,11 @@ Originally "Mnemos", renamed to "Erudition" on 2026-08-01 after a name check fou
 - Before changing a hook, name the one fact the change is safe because of (what else runs at that moment, which git state it assumes) and prove it by running it. Hook bugs surface far from the diff: `index.lock`, `DETACHED_PROCESS`, `SystemExit`.
 - Comments in `erudition/` start with `# platform:` (git, Windows, Claude Code, Obsidian or another external behavior that forces the code's shape), `# type: ignore` or `# noqa`; anything else about our own code becomes a name, a type, a test or a docstring. `tests/test_code_rules.py` (R5) enforces it; MCP tool docstrings are the tools' interface and change only on purpose.
 - Anything derived (search index, renders, digest state) lives under the vault's `.erudition/` or is rendered and untracked; the vault tracks only authored files.
+
+## Releasing
+
+- A release is a PR from `release/<x>` that sets `__version__` to `<x>`, which must be greater than the current version. Other PRs never change `__version__`: `release-check` rejects that.
+- Merging is the release. After Tests passes on `main`, the Release workflow publishes `<x>` to PyPI and creates the tag `v<x>`.
+- Never push a tag by hand. It starts nothing.
+- After merging, confirm that the Release run for **your** merge SHA says "releasing <x>" and went green. A red "already exists" means another release PR took the number: open a new one.
+- A failed or missing Release run is recovered as the README's Recovery section says (rerun, or dispatch Release on the full merge SHA from `main`).
