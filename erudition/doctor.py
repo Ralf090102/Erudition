@@ -148,12 +148,20 @@ def check_commands(r: Report, manifest: Manifest) -> None:
         r.ok("commands", listed)
 
 
+def upgrade_fix(pin: str) -> str:
+    """How to install the pinned version. `erudition upgrade` refuses on
+    Windows while any `erudition` runs, so there the fix is the raw line."""
+    if sys.platform == "win32":
+        return f"close all Claude sessions, then run uv tool install --force erudition-mcp=={pin}"
+    return "erudition upgrade"
+
+
 def check_version(r: Report, manifest: Manifest) -> None:
     pin, mine = manifest.erudition_version, erudition.__version__
     if pin is None:
         r.warn("version", f"{mine}; the manifest pins no erudition_version")
     elif pin != mine:
-        r.fail("version", f"{mine} installed, the vault expects {pin}", f"uv tool install erudition-mcp=={pin}")
+        r.fail("version", f"{mine} installed, the vault expects {pin}", upgrade_fix(pin))
     else:
         r.ok("version", mine)
 
