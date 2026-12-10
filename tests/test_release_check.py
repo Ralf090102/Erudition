@@ -688,13 +688,13 @@ RECENT, LONG_AGO = "2026-12-10T07:55:00Z", "2026-12-10T07:30:00Z"
 
 
 def run(name: str, sha: str, status: str = "completed", conclusion: str | None = "success", run_id: int = 1,
-        event: str = "push", updated: str = RECENT, title: str | None = None) -> dict:
+        event: str = "push", updated: str = RECENT, title: str | None = None, path: str | None = None) -> dict:
     """One entry of `actions/runs?branch=main`, in the fields GitHub returns (checked against the live API,
     2026-12-10, runs 48507451250 and 48505405376). A `workflow_run` Release run records main's tip at its
     start as `head_sha`, not the commit it decides on, so it names that commit in its title (`run-name:
     Release <sha>`), and a workflow with a `run-name` reports that title as its `name` too: the workflow
     file (`path`) is what tells the workflows apart."""
-    path = f".github/workflows/{'release' if name == 'Release' else 'tests'}.yml"
+    path = path or f".github/workflows/{'release' if name == 'Release' else 'tests'}.yml"
     if name == "Release":
         title, sha, event = title or f"Release {sha}", "c" * 40, "workflow_run"
         name = title
@@ -730,6 +730,7 @@ def runs_json(*runs: dict) -> str:
         ([run("Tests", OTHER, updated=LONG_AGO)], False),
         ([run("Tests", OTHER, conclusion="failure", updated=RECENT)], False),
         ([run("Tests", OTHER, "in_progress", event="pull_request")], False),
+        ([run("Tests", OTHER, "in_progress", path=".github/workflows/mutation.yml")], False),  # another file's run
         ([run("Tests", SHA, "in_progress")], False),
         ([], False),  # older than the listing: long over
     ],
@@ -908,3 +909,9 @@ def test_wheel_reports_a_subprocess_that_cannot_start(rc, tmp_path, monkeypatch,
     code, lines = run_wheel(rc, tmp_path, capsys)
     assert code == 1
     assert lines[-1].startswith("release-check: wheel failed (") and "No such file or directory" in lines[-1]
+
+
+def test_the_workflow_files_runs_are_matched_by_exist(rc):
+    """Runs are told apart by file, so renaming either workflow file would silently match nothing."""
+    root = Path(__file__).resolve().parent.parent
+    assert (root / rc.TESTS_WORKFLOW).is_file() and (root / rc.RELEASE_WORKFLOW).is_file()
