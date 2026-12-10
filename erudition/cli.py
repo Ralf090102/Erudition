@@ -6,7 +6,8 @@ notes), `digest` (transcripts and commits into Log lines), `pending` (review
 draft Log lines), `access` (see, approve, migrate, export or purge access),
 `zone` (add a zone, grant or revoke it), `scope` (v5 aliases), `upgrade`
 (install the version the vault pins). `--version` (or `-V`) prints the
-version. Anything else starts the MCP server. Subcommands are dispatched before erudition.server is imported, because that module resolves
+version. With no arguments it starts the MCP server; any other first
+argument exits 2 naming the commands. Subcommands are dispatched before erudition.server is imported, because that module resolves
 its config at import time and can't see the hook's project folder
 ($CLAUDE_PROJECT_DIR): importing it first would make a hook fail on a
 machine where the vault comes only from that folder.
@@ -56,17 +57,24 @@ def personal_only_refusal(command: str, rest: list[str]) -> str | None:
     return f"Refused: only the personal account can run erudition {command} (this is {account.id})."
 
 
+COMMANDS = ("hook", "bootstrap", "doctor", "lint", "digest", "pending", "access", "zone", "scope", "upgrade")
+
+
 def main(argv: list[str] | None = None) -> None:
+    """With no arguments, start the MCP server (how MCP clients launch it).
+    A known command runs; any other first argument exits 2 naming them."""
     args = sys.argv[1:] if argv is None else argv
     if args and args[0] in ("--version", "-V"):
         import erudition
 
         print(f"erudition {erudition.__version__}")
         raise SystemExit(0)
-    if args and args[0] in (
-        "hook", "bootstrap", "doctor", "lint", "digest", "pending", "scope", "access", "zone", "upgrade",
-    ):
+    if args:
         _utf8_output()
+    if args and args[0] not in COMMANDS:
+        print(f"erudition: unknown command {args[0]}; known: {', '.join(COMMANDS)}, --version. "
+              "With no arguments it starts the MCP server.", file=sys.stderr)
+        raise SystemExit(2)
     refusal = personal_only_refusal(args[0], args[1:]) if args else None
     if refusal:
         print(refusal)
