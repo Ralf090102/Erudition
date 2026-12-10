@@ -566,9 +566,10 @@ def test_a_failed_restore_prints_both_errors_and_the_manual_line(world, capsys, 
 
     code, out = _upgrade(world, capsys, host=_host(world, remove_tree=stuck))
 
+    denied = PermissionError(13, "Permission denied", str(world["folder"]))
     assert out[-1] == (
         f"❌ upgrade: install failed (error: boom); restoring {INSTALLED} failed too "
-        f"([Errno 13] Permission denied: '{world['folder']}'); "
+        f"({denied}); "
         f"repair by hand: uv tool install --force erudition-mcp=={PIN}"
     )
     assert code == 1
