@@ -281,3 +281,67 @@ def test_git_line_grows_in_place(world):
     assert "3 commits → latest: Widget commit 3" in text
     again = run_digest(world.ctx(now=dt.datetime(2026, 12, 5, 14, 0, tzinfo=dt.timezone.utc)), backfill=True)
     assert again.git_written == 0 and again.git_duplicate == 1
+
+
+# --- v9/02: a commit line is never lowered, and the dry run tells the truth ----------------
+
+def _local_day(hour=1):
+    return dt.datetime(2026, 12, 5, hour, tzinfo=dt.timezone.utc).astimezone().date().isoformat()
+
+
+def _seed_line(world, text):
+    day = _local_day()
+    write(world.vault / f"Daily/{day[:7]}/{day}.md", f"## Log\n{text}\n")
+    return day
+
+
+def test_a_higher_count_already_in_the_daily_is_kept(world):
+    """Another machine (or the pre-v9 HEAD-only count) wrote 5; this machine counts 2."""
+    day = _local_day()
+    line = f"- [[WidgetApp]] 5 commits → latest: Elsewhere (auto:git) ^git-{day.replace('-', '')}-widgetapp"
+    _seed_line(world, line)
+
+    report = run_digest(world.ctx(), backfill=True)
+
+    assert (report.git_kept, report.git_written, report.git_duplicate) == (1, 0, 0)
+    assert line in daily_text(world, day)
+    assert "0 kept" not in report.text() and "1 kept" in report.text()
+
+
+def test_a_lower_count_in_the_daily_is_raised(world):
+    day = _local_day()
+    _seed_line(world, f"- [[WidgetApp]] 1 commit → latest: Old (auto:git) ^git-{day.replace('-', '')}-widgetapp")
+
+    report = run_digest(world.ctx(), backfill=True)
+
+    assert (report.git_kept, report.git_written) == (0, 1)
+    assert "2 commits → latest: Widget commit 2" in daily_text(world, day)
+
+
+def test_the_dry_run_reports_what_the_real_run_writes(world):
+    day = _local_day()
+    _seed_line(world, f"- [[WidgetApp]] 9 commits → latest: Elsewhere (auto:git) ^git-{day.replace('-', '')}-widgetapp")
+    (world.repo / "late.txt").write_text("late")
+    git(world.repo, "add", "-A")
+    when = "2026-12-06T02:00:00+00:00"
+    git(world.repo, "commit", "-q", "-m", "Next day", env={"GIT_AUTHOR_DATE": when, "GIT_COMMITTER_DATE": when})
+    now = dt.datetime(2026, 12, 6, 12, 0, tzinfo=dt.timezone.utc)
+    before = daily_text(world, day)
+
+    dry = run_digest(world.ctx(now=now, dry_run=True), backfill=True)
+
+    assert daily_text(world, day) == before
+    assert not (world.vault / ".erudition" / "git-counted").exists()
+    git_dry = [w for w in dry.would_write if "(auto:git)" in w]
+    assert dry.git_kept == 1
+
+    real = run_digest(world.ctx(now=now), backfill=True)
+
+    assert (real.git_kept, real.git_written) == (1, len(git_dry))
+    next_day = dt.datetime(2026, 12, 6, 2, tzinfo=dt.timezone.utc).astimezone().date().isoformat()
+    for entry in git_dry:
+        date, _, line = entry.partition(" log: ")
+        assert line in daily_text(world, date)
+    assert any(next_day in w for w in git_dry)
+    again = run_digest(world.ctx(now=now, dry_run=True), backfill=True)
+    assert [w for w in again.would_write if "(auto:git)" in w] == [] and again.git_duplicate == len(git_dry)

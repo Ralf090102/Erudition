@@ -21,9 +21,10 @@ _GIT_TIMEOUT_SECONDS = 10
 
 
 def run_git(repo: Path, *args: str, timeout: float = _GIT_TIMEOUT_SECONDS,
-            env: Mapping[str, str] | None = None) -> subprocess.CompletedProcess:
+            env: Mapping[str, str] | None = None, input: str | None = None) -> subprocess.CompletedProcess:
     """`git -C <repo> <args>`, captured as text, with `env` in place of this
-    process's environment when given. The one place Erudition runs git.
+    process's environment when given and `input` on stdin. The one place
+    Erudition runs git.
     Raises FileNotFoundError (no git), TimeoutExpired or OSError; the caller
     reads the return code."""
     return subprocess.run(
@@ -34,6 +35,7 @@ def run_git(repo: Path, *args: str, timeout: float = _GIT_TIMEOUT_SECONDS,
         errors="replace",
         timeout=timeout,
         env=dict(env) if env is not None else None,
+        input=input,
     )
 
 

@@ -55,5 +55,6 @@ One fresh-context critic, 21 items, all fixed in the tickets: exact git record f
 
 - 2026-12-11 (01): spike verdict "rule holds"; 02's squash rule and the `user.email` filter stay as written. A GitHub account with a private email authors squashes from `users.noreply.github.com`, so they never count there (pre-v9 behaviour, unchanged).
 - 2026-12-11 (03): `cli.py` was outside 03's may-touch list; its personal-only check is split into `account_refusal(what, rest)` so `digest --stats` refuses a work account with the same message. `personal_only_refusal` behaves as before.
+- 2026-12-11 (02): `git_utils.run_git` gains `input=` so `git patch-id` reads the log on stdin through the one git runner (code rule R3); `git_utils.py` was outside 02's may-touch list. The digest's Report line reads `git: N written, N duplicate, N kept`.
 
 ## Post-release
