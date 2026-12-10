@@ -39,7 +39,7 @@
    1. Pin `erudition_version = "0.9.0"` in the vault manifest.
    2. Run `uv tool install --force erudition-mcp==0.9.0`, the documented first move.
    3. Run `erudition upgrade`. It prints "matches the pin".
-   4. Run `erudition upgrade --to 0.8.0`. It installs 0.8.0, then both doctors fail on the version, so it exits 1 with the install kept.
+   4. Run `erudition upgrade --to 0.8.0`. It installs 0.8.0; the doctors fail only on the version, so it ends with "⚠️ upgrade: 0.8.0 installed; the vault pins 0.9.0, so doctor's version check fails until the pin changes" and exits 0 with the install kept (bug-sweep amendment).
    5. Run `uv tool install --force erudition-mcp==0.9.0` to go back.
    6. `erudition doctor` and `doctor --scope <work account>` pass.
 6. **The Windows machine,** under 03's verdict. Run every install command from a plain terminal.
