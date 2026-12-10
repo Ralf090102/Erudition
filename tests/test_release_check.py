@@ -319,7 +319,18 @@ def facts(rc, **over):
             "error",
             "dispatch sha aaaaaaa is not a release merge (it doesn't change __version__); dispatch on the release merge",
         ),
-        # row 6, 7: no tag and no release
+        # no tag and no release, but an earlier commit on main made this version: its own run publishes it
+        (
+            dict(released_from=OTHER),
+            "none",
+            "v0.9.0 is released from bbbbbbb (its own Release run publishes it; dispatch there if that run failed)",
+        ),
+        (
+            dict(released_from=OTHER, on_pypi=True),
+            "none",
+            "v0.9.0 is released from bbbbbbb (its own Release run publishes it; dispatch there if that run failed)",
+        ),
+        # row 6, 7: no tag, no release, and no earlier commit found that made the version
         (dict(), "error", "v0.9.0 is unpublished: dispatch Release on the release merge"),
         (dict(pr_head="feat/x", pr_number=3), "error", "v0.9.0 is unpublished: dispatch Release on the release merge"),
         (dict(on_pypi=True), "error", "0.9.0 is on PyPI but untagged: dispatch Release on the release merge"),
@@ -632,3 +643,38 @@ def test_decide_command_dispatch_on_a_release_pr_merge_publishes(rc, repo, capsy
     pulls = json.dumps([pull(merge_sha=merge)])
     code, _, outputs, _ = run_decide(rc, repo, "dispatch", merge, pulls, Stub(404), capsys, tmp_path, monkeypatch)
     assert (code, outputs["action"]) == (0, "publish")
+
+
+# --- an ordinary merge after a release merge that is still in flight (bug sweep 4) --------------------
+
+
+def test_decide_command_an_ordinary_merge_after_an_untagged_release_merge_defers_to_it(rc, repo, capsys, tmp_path, monkeypatch):
+    repo.start("0.8.0")
+    repo.head("0.9.0")
+    release = git(repo.path, "rev-parse", "HEAD")
+    ordinary = repo.touch("later.txt")
+    code, lines, outputs, _ = run_decide(rc, repo, "workflow_run", ordinary, "[]", Stub(404), capsys, tmp_path, monkeypatch)
+    assert lines[-1] == (f"release-check: none: v0.9.0 is released from {release[:7]} "
+                         "(its own Release run publishes it; dispatch there if that run failed)")
+    assert (code, outputs["action"]) == (0, "none")
+
+
+def test_decide_command_released_from_follows_main_not_the_release_branch(rc, repo, capsys, tmp_path, monkeypatch):
+    repo.start("0.8.0")
+    git(repo.path, "checkout", "-q", "-b", "release/0.9.0")
+    repo.head("0.9.0")
+    git(repo.path, "checkout", "-q", "main")
+    git(repo.path, "merge", "-q", "--no-ff", "-m", "merge release/0.9.0", "release/0.9.0")
+    merge = git(repo.path, "rev-parse", "HEAD")
+    ordinary = repo.touch("later.txt")
+    _, lines, _, _ = run_decide(rc, repo, "workflow_run", ordinary, "[]", Stub(404), capsys, tmp_path, monkeypatch)
+    assert lines[-1].startswith(f"release-check: none: v0.9.0 is released from {merge[:7]} ")
+
+
+def test_decide_command_the_version_change_itself_without_a_release_pr_is_still_unpublished(rc, repo, capsys, tmp_path, monkeypatch):
+    repo.start("0.8.0")
+    repo.head("0.9.0")
+    sha = git(repo.path, "rev-parse", "HEAD")
+    code, lines, _, _ = run_decide(rc, repo, "workflow_run", sha, "[]", Stub(200), capsys, tmp_path, monkeypatch)
+    assert lines[-1] == "release-check: 0.9.0 is on PyPI but untagged: dispatch Release on the release merge"
+    assert code == 1

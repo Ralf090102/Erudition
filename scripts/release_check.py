@@ -174,6 +174,7 @@ class Facts(NamedTuple):
     pr_number: int | None
     trigger: str  # "workflow_run" or "dispatch"
     changes_version: bool = False  # the commit's __version__ differs from its first parent's
+    released_from: str | None = None  # the main commit that last changed __version__, when it is an earlier one
 
 
 class Decision(NamedTuple):
@@ -201,6 +202,9 @@ def decide(facts: Facts) -> Decision:
     elif facts.trigger == "dispatch":
         action, reason = "error", (f"dispatch sha {sha[:7]} is not a release merge (it doesn't change __version__); "
                                    "dispatch on the release merge")
+    elif facts.released_from is not None:
+        action, reason = "none", (f"{v} is released from {facts.released_from[:7]} "
+                                  "(its own Release run publishes it; dispatch there if that run failed)")
     elif not facts.on_pypi:
         action, reason = "error", f"{v} is unpublished: dispatch Release on the release merge"
     else:
@@ -238,6 +242,17 @@ def changes_version(sha: str, version: str, root: Path) -> bool:
     return base_version(f"{sha}^1", root) != version
 
 
+def released_from(sha: str, root: Path) -> str | None:
+    """The commit on `sha`'s first-parent line that last changed `__version__`, when it is a proper
+    ancestor of `sha`; None when it is `sha` itself or git can't say. First-parent, so a merge commit
+    release is found as the merge, not as the release branch's own commit."""
+    result = run_git("log", "-1", "--first-parent", "--format=%H", "-G__version__", sha, "--", VERSION_FILE, cwd=root)
+    found = result.stdout.strip()
+    if result.returncode != 0 or not FULL_SHA.match(found) or found == sha:
+        return None
+    return found
+
+
 def gather_facts(trigger: str, sha: str, root: Path, opener, pulls_text: str | None) -> Facts:
     """Collect the facts for `decide`. Raises Failed (unreadable version) or Unreachable (PyPI, origin, gh)."""
     version = base_version(sha, root)
@@ -250,7 +265,8 @@ def gather_facts(trigger: str, sha: str, root: Path, opener, pulls_text: str | N
         raise Unreachable(f"PyPI unreachable ({error})") from error
     pr = pr_for(pulls_text or "[]", sha)
     changed = trigger == "dispatch" and changes_version(sha, version, root)
-    return Facts(sha, version, tag_sha, on_pypi, pr[0] if pr else None, pr[1] if pr else None, trigger, changed)
+    return Facts(sha, version, tag_sha, on_pypi, pr[0] if pr else None, pr[1] if pr else None, trigger, changed,
+                 released_from(sha, root))
 
 
 def write_outputs(decision: Decision) -> None:
