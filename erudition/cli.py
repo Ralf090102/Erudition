@@ -15,6 +15,7 @@ machine where the vault comes only from that folder.
 
 from __future__ import annotations
 
+import importlib
 import sys
 from pathlib import Path
 
@@ -57,76 +58,52 @@ def personal_only_refusal(command: str, rest: list[str]) -> str | None:
     return f"Refused: only the personal account can run erudition {command} (this is {account.id})."
 
 
-COMMANDS = ("hook", "bootstrap", "doctor", "lint", "digest", "pending", "access", "zone", "scope", "upgrade")
+RUNNERS: dict[str, tuple[str, str]] = {
+    "hook": ("erudition.hooks", "run_hook_cli"),
+    "bootstrap": ("erudition.bootstrap", "run"),
+    "doctor": ("erudition.doctor", "run"),
+    "lint": ("erudition.lint", "run"),
+    "digest": ("erudition.digest", "run"),
+    "pending": ("erudition.pending", "run"),
+    "access": ("erudition.access_cli", "run"),
+    "zone": ("erudition.access_cli", "run_zone"),
+    "scope": ("erudition.scope_cli", "run"),
+    "upgrade": ("erudition.upgrade", "run"),
+}
+COMMANDS = tuple(RUNNERS)
+
+
+def usage() -> str:
+    return (f"erudition commands: {', '.join(COMMANDS)}, --version, --help. "
+            "With no arguments it starts the MCP server.")
 
 
 def main(argv: list[str] | None = None) -> None:
     """With no arguments, start the MCP server (how MCP clients launch it).
     A known command runs; any other first argument exits 2 naming them."""
     args = sys.argv[1:] if argv is None else argv
-    if args and args[0] in ("--version", "-V"):
+    if not args:
+        from erudition import server
+
+        server.mcp.run()
+        return
+    command = args[0]
+    if command in ("--version", "-V"):
         import erudition
 
         print(f"erudition {erudition.__version__}")
         raise SystemExit(0)
-    if args:
-        _utf8_output()
-    if args and args[0] not in COMMANDS:
-        print(f"erudition: unknown command {args[0]}; known: {', '.join(COMMANDS)}, --version. "
-              "With no arguments it starts the MCP server.", file=sys.stderr)
+    _utf8_output()
+    if command in ("--help", "-h"):
+        print(usage())
+        raise SystemExit(0)
+    if command not in RUNNERS:
+        print(f"erudition: unknown command {command}. {usage()}", file=sys.stderr)
         raise SystemExit(2)
-    refusal = personal_only_refusal(args[0], args[1:]) if args else None
+    refusal = personal_only_refusal(command, args[1:])
     if refusal:
         print(refusal)
         raise SystemExit(1)
-    if args and args[0] == "hook":
-        from erudition.hooks import run_hook_cli
-
-        raise SystemExit(run_hook_cli(args))
-    if args and args[0] == "bootstrap":
-        from erudition import bootstrap
-
-        raise SystemExit(bootstrap.run(args[1:]))
-    if args and args[0] == "doctor":
-        from erudition import doctor
-
-        raise SystemExit(doctor.run(args[1:]))
-
-    if args and args[0] == "lint":
-        from erudition import lint
-
-        raise SystemExit(lint.run(args[1:]))
-
-    if args and args[0] == "digest":
-        from erudition import digest
-
-        raise SystemExit(digest.run(args[1:]))
-
-    if args and args[0] == "pending":
-        from erudition import pending
-
-        raise SystemExit(pending.run(args[1:]))
-
-    if args and args[0] == "scope":
-        from erudition import scope_cli
-
-        raise SystemExit(scope_cli.run(args[1:]))
-
-    if args and args[0] == "access":
-        from erudition import access_cli
-
-        raise SystemExit(access_cli.run(args[1:]))
-
-    if args and args[0] == "zone":
-        from erudition import access_cli
-
-        raise SystemExit(access_cli.run_zone(args[1:]))
-
-    if args and args[0] == "upgrade":
-        from erudition import upgrade
-
-        raise SystemExit(upgrade.run(args[1:]))
-
-    from erudition import server
-
-    server.mcp.run()
+    module, function = RUNNERS[command]
+    run = getattr(importlib.import_module(module), function)
+    raise SystemExit(run(args if command == "hook" else args[1:]))

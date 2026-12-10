@@ -66,7 +66,7 @@ For Claude Code, add it to your MCP server config:
 }
 ```
 
-Restart your client. You should see all fifteen tools below available.
+Restart your client. You should see all fifteen tools below available. The server takes no arguments: `erudition` followed by anything that isn't one of its commands (`erudition --help` lists them) exits 2 instead of starting it, so give the vault through `env`, not `args`.
 
 Erudition keeps a small search index at `{vault}/.erudition/`. It's a rebuildable cache, not real content, so add `.erudition/` to the vault's own `.gitignore`.
 

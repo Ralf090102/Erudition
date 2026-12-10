@@ -1163,13 +1163,10 @@ def sync_memory() -> str:
 
 
 def main() -> None:
-    import sys
+    """`python -m erudition.server` is the `erudition` command."""
+    from erudition.cli import main as cli_main
 
-    if len(sys.argv) > 1 and sys.argv[1] == "hook":
-        from erudition.hooks import run_hook_cli
-
-        raise SystemExit(run_hook_cli(sys.argv[1:]))
-    mcp.run()
+    cli_main()
 
 
 if __name__ == "__main__":
