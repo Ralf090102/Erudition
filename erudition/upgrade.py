@@ -526,22 +526,30 @@ def _vault(arg: str | None) -> Path | None:
     return doctor._find_vault(arg, Path.home())
 
 
-def _target(to: str | None, vault: Path | None) -> str:
+def _pin(vault: Path | None, strict: bool) -> str | None:
+    """The vault's `erudition_version`, or None. An unreadable manifest
+    refuses when `strict`, and reads as no pin otherwise (`--to` needs none)."""
+    from erudition.manifest import ManifestError, load_manifest
+
+    if vault is None:
+        return None
+    try:
+        pin = load_manifest(vault).erudition_version
+    except ManifestError as exc:
+        if strict:
+            raise Refusal(str(exc)) from exc
+        return None
+    return str(pin) if pin else None
+
+
+def _target(to: str | None, pin: str | None) -> str:
     if to is not None:
         if not _VERSION.fullmatch(to):
             raise Refusal(f"--to takes a version like 1.2.3, not {to}")
         return to
-    from erudition.manifest import ManifestError, load_manifest
-
-    pin = None
-    if vault is not None:
-        try:
-            pin = load_manifest(vault).erudition_version
-        except ManifestError as exc:
-            raise Refusal(str(exc)) from exc
     if not pin:
         raise Refusal("the vault pins no erudition_version; pass --to <version>")
-    return str(pin)
+    return pin
 
 
 def _uv_dir(uv: str, *extra: str) -> Path:
@@ -761,7 +769,8 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
 
     installed = erudition.__version__
     vault = _vault(args.vault)
-    target = _target(args.to, vault)
+    pin = _pin(vault, strict=args.to is None)
+    target = _target(args.to, pin)
     uv = host.which("uv")
     if uv is None:
         raise Refusal(f"uv not found; install it from {UV_DOCS}")
@@ -772,7 +781,10 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
     held = _leftover_held(paths, host, windows)
     source = _source(paths, host, target, current)
     if target == installed and source == "pypi":
-        print(f"✅ upgrade: {target} installed (pypi), matches the pin")
+        if target == pin:
+            print(f"✅ upgrade: {target} installed (pypi), matches the pin")
+        else:
+            print(f"✅ upgrade: {target} installed (pypi), as asked (the vault pins {pin or 'nothing'})")
         return 0
     _check_pypi(host, target)
     notes = _notes(target, installed, source)

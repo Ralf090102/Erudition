@@ -226,6 +226,22 @@ def test_up_to_date_says_so_and_installs_nothing(world, capsys):
     assert _installs(world) == []
 
 
+def test_to_the_installed_version_off_the_pin_does_not_claim_the_pin(world, capsys):
+    code, out = _upgrade(world, capsys, "--to", INSTALLED)
+
+    assert (code, out) == (0, [f"✅ upgrade: {INSTALLED} installed (pypi), as asked (the vault pins {PIN})"])
+    assert _installs(world) == []
+
+
+def test_to_the_installed_version_with_no_pin_says_the_vault_pins_nothing(world, capsys):
+    path = world["vault"] / "System" / "machines.toml"
+    path.write_text(re.sub(r'erudition_version = "[^"]*"\n', "", path.read_text(encoding="utf-8")), encoding="utf-8")
+
+    code, out = _upgrade(world, capsys, "--to", INSTALLED)
+
+    assert (code, out) == (0, [f"✅ upgrade: {INSTALLED} installed (pypi), as asked (the vault pins nothing)"])
+
+
 def _set_pin(world, version: str) -> None:
     path = world["vault"] / "System" / "machines.toml"
     text = path.read_text(encoding="utf-8")
