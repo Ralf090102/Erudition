@@ -53,4 +53,6 @@ One fresh-context critic, 21 items, all fixed in the tickets: exact git record f
 
 ## Amendments
 
+- 2026-12-11 (01): spike verdict "rule holds"; 02's squash rule and the `user.email` filter stay as written. A GitHub account with a private email authors squashes from `users.noreply.github.com`, so they never count there (pre-v9 behaviour, unchanged).
+
 ## Post-release

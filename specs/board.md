@@ -119,7 +119,7 @@
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [squash-match-spike](v9/tickets/01-squash-match-spike/prd.md) | ready | – | 1 |
+| 01 | [squash-match-spike](v9/tickets/01-squash-match-spike/prd.md) | done 2026-12-11: verdict **rule holds** (`specs/v9/spike.md`). Merged PRs #60–#85: 25/25 squashes matched by title or a `* ` line; all one-parent, committer `noreply@github.com`, ` (#N)` titles, authored with the local `user.email`; other-PR subject hits: #69 (5, the same shas merged into the v7 branch, correct to drop) and #65 (`release: 0.7.2`, a different commit in #63: 1 real collision, within the ≤1 bar). 02 keeps rule 6 and the email filter unchanged. | – | 1 |
 | 03 | [verdict-record](v9/tickets/03-verdict-record/prd.md) | ready | – | 1 |
 | 02 | [counted-commits](v9/tickets/02-counted-commits/prd.md) | ready | 01, 03 (shares `digest.py`) | 2 |
 | 05 | [smoke-run](v9/tickets/05-smoke-run/prd.md) | ready | 02, 03 (steps 1–2); 04's release (steps 3–4) | 3 |
