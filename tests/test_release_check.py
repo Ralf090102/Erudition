@@ -537,6 +537,12 @@ def test_pr_for_ignores_a_merged_pr_whose_merge_commit_is_another_commit_even_wh
     assert rc.pr_for(json.dumps(pulls[:1]), SHA) is None
 
 
+def test_pr_for_ignores_a_pr_merged_into_another_base_at_this_commit_even_when_listed_first(rc):
+    pulls = [pull(number=1, head="release/9.9.9", base="v7/build"), pull(number=2, head="release/0.9.0")]
+    assert rc.pr_for(json.dumps(pulls), SHA) == ("release/0.9.0", 2)
+    assert rc.pr_for(json.dumps(pulls[:1]), SHA) is None
+
+
 def _abbreviated_main_commit(repo) -> tuple[str, str]:
     repo.start("0.9.0")
     git(repo.path, "push", "-q", "origin", "main")
