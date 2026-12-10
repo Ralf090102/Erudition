@@ -419,6 +419,27 @@ def load_context(
     )
 
 
+def _print_stats(days: int, args: list[str]) -> int:
+    """`erudition digest --stats`: needs only the vault, not automation or
+    the note interface. The records name personal projects, so only the
+    personal account reads them."""
+    from erudition import verdicts
+    from erudition.cli import account_refusal
+    from erudition.config import EruditionConfigError, load_config
+
+    refusal = account_refusal("erudition digest --stats", args)
+    if refusal:
+        print(refusal)
+        return 1
+    try:
+        vault = load_config().vault_path
+    except EruditionConfigError as exc:
+        print(f"⚠️ digest: {exc}")
+        return 1
+    print(verdicts.stats(vault, days))
+    return 0
+
+
 def run(args: list[str]) -> int:
     if os.environ.get("ERU_AUTOMATION") == "1":
         return 0
@@ -430,7 +451,11 @@ def run(args: list[str]) -> int:
     parser.add_argument("--dry-run", action="store_true", help="print what would be written; write nothing")
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
     parser.add_argument("--scope", help="digest this scope's sessions (its config folder's transcripts, its projects only)")
+    parser.add_argument("--stats", action="store_true", help="print discard and edit rates of reviewed drafts")
+    parser.add_argument("--days", type=int, default=30, help="with --stats: the last N days (default 30)")
     opts = parser.parse_args(args)
+    if opts.stats:
+        return _print_stats(opts.days, args)
     if not (opts.session or opts.transcript or opts.backfill):
         parser.print_usage()
         return 2
