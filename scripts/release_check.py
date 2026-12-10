@@ -2,7 +2,7 @@
 """Release checks that run on every PR and on the Release run. Standard library only.
 
   release_check.py pr --base <sha> --head-ref <branch>
-  release_check.py wheel [--expect-version <v>]
+  release_check.py wheel [--expect-version <v>] [--root <tree>]
   release_check.py decide --trigger {workflow_run,dispatch} --sha <sha> [--pulls <file>]
 
 `pr` proves a PR leaves `__version__` alone or is a new release on `release/<version>`.
@@ -17,6 +17,7 @@ import glob
 import json
 import os
 import re
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -314,12 +315,23 @@ def checked(argv: list[str], timeout: int, **kwargs) -> subprocess.CompletedProc
     return result
 
 
+def clear_dist(dist: Path) -> None:
+    """Empty `dist/` of files and folders alike; Failed when something can't go."""
+    try:
+        for stale in sorted(dist.glob("*")):
+            if stale.is_dir() and not stale.is_symlink():
+                shutil.rmtree(stale)
+            else:
+                stale.unlink()
+    except OSError as error:
+        raise Failed(f"cannot clear dist/ ({error})") from error
+
+
 def wheel_command(args: argparse.Namespace) -> int:
-    root = Path(__file__).resolve().parent.parent
+    root = Path(args.root) if args.root else Path(__file__).resolve().parent.parent
     tree = args.expect_version or read_version((root / VERSION_FILE).read_text(encoding="utf-8"))
     try:
-        for stale in glob.glob(str(root / "dist" / "*")):
-            os.remove(stale)
+        clear_dist(root / "dist")
         checked([sys.executable, "-m", "build"], 600, cwd=root)
         wheels = sorted(glob.glob(str(root / "dist" / "*.whl")))
         if len(wheels) != 1:
@@ -337,12 +349,18 @@ def wheel_command(args: argparse.Namespace) -> int:
             # erudition.server resolves its vault at import, so it gets an empty one.
             code = "import erudition, erudition.cli, erudition.server; print(erudition.__version__)"
             result = checked([str(python), "-c", code], 120, env={**os.environ, "ERUDITION_VAULT_PATH": str(vault)})
-            wheel_version = result.stdout.strip().splitlines()[-1]
+            printed = result.stdout.strip().splitlines()
+            if not printed:
+                raise Failed("the installed wheel's import printed no version")
+            wheel_version = printed[-1]
     except subprocess.TimeoutExpired as error:
         say(f"`{' '.join(map(str, error.cmd[:4]))}` timed out after {error.timeout}s")
         return 1
     except Failed as error:
         say(str(error))
+        return 1
+    except OSError as error:
+        say(f"wheel failed ({error})")
         return 1
     if wheel_version != tree:
         say(f"wheel reports {wheel_version}, tree is {tree}")
@@ -359,6 +377,7 @@ def main(argv: list[str] | None = None, opener=urllib.request.urlopen) -> int:
     pr.add_argument("--head-ref", required=True, help="the PR's head branch name")
     wheel = commands.add_parser("wheel", help="build, install the wheel in a fresh venv, import it")
     wheel.add_argument("--expect-version", help="test hook: the version the wheel must report (default: the tree's)")
+    wheel.add_argument("--root", help="test hook: the source tree to build (default: this script's repo)")
     decide_parser = commands.add_parser("decide", help="decide whether a commit on main is published, skipped or an error")
     decide_parser.add_argument("--trigger", required=True, choices=["workflow_run", "dispatch"])
     decide_parser.add_argument("--sha", required=True, help="the commit: the workflow_run head SHA or the dispatch input")

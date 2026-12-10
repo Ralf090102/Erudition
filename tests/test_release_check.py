@@ -1,7 +1,8 @@
 """scripts/release_check.py `pr`: the version rules, against a temp git repo with a local bare origin.
 
-The PyPI lookup is an injected opener; nothing here reaches the real PyPI. `wheel` needs network and
-`build`, so it is run by hand and in the release-check job, not here."""
+The PyPI lookup is an injected opener; nothing here reaches the real PyPI. A real `wheel` needs network
+and `build`, so it runs in the release-check job; here only its error reporting runs, with every
+subprocess faked."""
 
 import importlib.util
 import json
@@ -678,3 +679,51 @@ def test_decide_command_the_version_change_itself_without_a_release_pr_is_still_
     code, lines, _, _ = run_decide(rc, repo, "workflow_run", sha, "[]", Stub(200), capsys, tmp_path, monkeypatch)
     assert lines[-1] == "release-check: 0.9.0 is on PyPI but untagged: dispatch Release on the release merge"
     assert code == 1
+
+
+# --- wheel reports instead of crashing (bug sweep 6) ----------------------------------------------------
+
+
+def fake_wheel(rc, monkeypatch, root: Path, imported: str):
+    """Fake every subprocess `wheel` runs: the build drops one wheel in dist/, the import prints `imported`."""
+    write_version(root, "0.9.0")
+
+    def checked(argv, timeout, **kwargs):
+        if argv[1:3] == ["-m", "build"]:
+            (root / "dist").mkdir(exist_ok=True)
+            (root / "dist" / "erudition_mcp-0.9.0-py3-none-any.whl").write_text("", encoding="utf-8")
+        return subprocess.CompletedProcess(argv, 0, stdout=imported if argv[1:2] == ["-c"] else "", stderr="")
+
+    monkeypatch.setattr(rc, "checked", checked)
+
+
+def run_wheel(rc, root: Path, capsys):
+    code = rc.main(["wheel", "--root", str(root)])
+    return code, capsys.readouterr().out.strip().splitlines()
+
+
+def test_wheel_clears_a_subdirectory_in_dist(rc, tmp_path, monkeypatch, capsys):
+    fake_wheel(rc, monkeypatch, tmp_path, "0.9.0\n")
+    (tmp_path / "dist" / "leftover" / "nested").mkdir(parents=True)
+    code, lines = run_wheel(rc, tmp_path, capsys)
+    assert (code, lines[-1]) == (0, "release-check: ok (wheel installs and reports 0.9.0)")
+    assert not (tmp_path / "dist" / "leftover").exists()
+
+
+def test_wheel_reports_a_dist_it_cannot_clear(rc, tmp_path, monkeypatch, capsys):
+    fake_wheel(rc, monkeypatch, tmp_path, "0.9.0\n")
+    (tmp_path / "dist" / "leftover").mkdir(parents=True)
+
+    def refuse(path, *args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(rc.shutil, "rmtree", refuse)
+    code, lines = run_wheel(rc, tmp_path, capsys)
+    assert code == 1
+    assert lines[-1].startswith("release-check: cannot clear dist/") and "Permission denied" in lines[-1]
+
+
+def test_wheel_reports_an_import_that_prints_nothing(rc, tmp_path, monkeypatch, capsys):
+    fake_wheel(rc, monkeypatch, tmp_path, "")
+    code, lines = run_wheel(rc, tmp_path, capsys)
+    assert (code, lines[-1]) == (1, "release-check: the installed wheel's import printed no version")
