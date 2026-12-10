@@ -124,12 +124,10 @@ Deferred from v7 (Q2): it loosens `PERSONAL_ONLY`, a boundary change of its own.
 
 ## Left from v8 at close (deferred 2026-12-10, user)
 
-0.9.0 is on PyPI (released by merging #73) and installed on the Mac. What's left needs the personal account:
+0.9.0 is on PyPI (released by merging #73); 0.9.1 (#76, linked worktrees resolve to their main checkout) followed. Done on the Mac 2026-12-10: the pin (now `erudition_version = "0.9.1"`) and 06 step 5. What's left needs the personal account on Windows:
 
-- Pin `erudition_version = "0.9.0"` in the vault's `System/machines.toml` (the work account has no grant there).
-- 06 step 5 (Mac): `erudition upgrade` prints "matches the pin"; `erudition upgrade --to 0.8.0` ends with the ⚠️ pin line and exits 0; `uv tool install --force erudition-mcp==0.9.0` back; `erudition doctor` and `doctor --scope tuncarp` pass.
-- 06 step 6 (Windows, plain terminal): `erudition upgrade --to 0.8.0` with a session open (installs or refuses with the PIDs); close every session; install 0.9.0; both doctors; the in-use probe on a leftover `erudition-mcp.prev`.
-- Open from the bug sweep: an ordinary merge after an unpublished release merge reads as `none` (`scripts/release_check.py` `released_from`); consider `none` only while the release merge's run is pending.
+- 06 step 6 (Windows, plain terminal): `erudition upgrade --to 0.8.0` with a session open (installs or refuses with the PIDs); close every session; `uv tool install --force erudition-mcp==0.9.1` (the source install of 0.8.0 has no `upgrade`); pull the vault, `erudition bootstrap --yes --scope tuncarp`, both doctors; the in-use probe on a leftover `erudition-mcp.prev`.
+- Fixed 2026-12-10 (`fix/release-pending-check`): an ordinary merge after an unpublished release merge read as `none`. It is `none` now only while the release merge's Tests run, or another Release run, hasn't finished; otherwise the run goes red naming the merge to dispatch.
 
 ## From v8 planning (deferred 2026-12-10)
 
@@ -139,6 +137,16 @@ Deferred from v7 (Q2): it loosens `PERSONAL_ONLY`, a boundary change of its own.
 - Hash-pinned installs (pin the wheel's hash and lock its dependencies, not only the version): the pin is a version string today and dependencies float on every install.
 - GitHub Release objects with a changelog: nothing reads them yet.
 - Required checks in `strict` mode: v8 catches a duplicate release PR after merge instead (Q9); revisit if that red shows up more than once.
+
+## auto:git counts worktree branches (deferred 2026-12-10, user, after three reviews of PR #79)
+
+`auto:git` lines count only the main checkout's `HEAD` branch, so work committed in a T3 worktree shows only after it merges and is pulled. PR #79 (left as a draft) tried `git log --branches HEAD` with the day's line never lowered; three fresh reviews kept finding counting errors, because a recount from whatever branches exist drops when a merged branch is deleted. Design for the next version: keep a per-day set of counted commit keys under `.erudition/` (derived, untracked) and write the union's size, so deleting a branch can't change what was counted. The tests and review cases to keep:
+- a worktree branch's commit counts; a detached HEAD's commit counts (`--branches HEAD --`: a file named `HEAD` or `head` in the repo makes `git log` exit 128 without the `--`)
+- a deleted branch keeps its commits counted, and new commits after it still add
+- a cherry-picked or rebased copy counts on one day only, whatever the run's window
+- two distinct commits with the same author second and subject both count (a key with the patch id or tree, not only author date + subject)
+- a GitHub squash merge pulled into `main` doesn't add one on top of its branch's commits, while a cloud-made PR whose branch never existed here still counts
+- `--dry-run` reports what the real run writes, and the report counts kept lines apart from duplicates
 
 ## Digest summariser eval (2026-12-10, user approved for the backlog)
 

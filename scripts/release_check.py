@@ -4,15 +4,19 @@
   release_check.py pr --base <sha> --head-ref <branch>
   release_check.py wheel [--expect-version <v>] [--root <tree>]
   release_check.py decide --trigger {workflow_run,dispatch} --sha <sha> [--pulls <file>]
+                          [--runs <file>] [--run-id <id>] [--now <iso>]
 
 `pr` proves a PR leaves `__version__` alone or is a new release on `release/<version>`.
 `wheel` builds the package and imports it from a fresh venv (needs `pip install build`).
 `decide` gathers the facts about a commit on main and says whether the Release run publishes, does
 nothing, or fails; `--pulls` is the JSON of `gh api repos/<repo>/commits/<sha>/pulls`. A dispatch
 publishes only a release merge: a commit whose merged PR is `release/*`, or that changes `__version__`.
+`--runs` is the JSON of `gh api repos/<repo>/actions/runs?branch=main`, read only when an ordinary merge
+sits on an untagged release merge; without it that release merge counts as over, so the result is red.
 The helpers (`read_version`, `pypi_has`, `remote_tag_commit`) are importable by path."""
 
 import argparse
+import datetime as dt
 import glob
 import json
 import os
@@ -177,6 +181,7 @@ class Facts(NamedTuple):
     changes_version: bool = False  # the commit's __version__ differs from its first parent's
     released_from: str | None = None  # the main commit that last changed __version__, when it is an earlier one
     inside_pr: tuple[int, str] | None = None  # (number, merge sha) of a merged PR holding this commit, not merged at it
+    release_pending: bool = False  # released_from may still publish (see release_pending)
 
 
 class Decision(NamedTuple):
@@ -207,9 +212,13 @@ def decide(facts: Facts) -> Decision:
     elif facts.trigger == "dispatch":
         action, reason = "error", (f"dispatch sha {sha[:7]} is not a release merge (it doesn't change __version__); "
                                    "dispatch on the release merge")
-    elif facts.released_from is not None:
+    elif facts.released_from is not None and facts.release_pending:
         action, reason = "none", (f"{v} is released from {facts.released_from[:7]} "
                                   "(its own Release run publishes it; dispatch there if that run failed)")
+    elif facts.released_from is not None:
+        made = facts.released_from[:7]
+        state = f"{x} is on PyPI but untagged" if facts.on_pypi else f"{v} is unpublished"
+        action, reason = "error", f"{state} and its release merge {made} has no run pending: dispatch Release on {made}"
     elif not facts.on_pypi:
         action, reason = "error", f"{v} is unpublished: dispatch Release on the release merge"
     else:
@@ -280,7 +289,34 @@ def released_from(sha: str, root: Path) -> str | None:
     return found
 
 
-def gather_facts(trigger: str, sha: str, root: Path, opener, pulls_text: str | None) -> Facts:
+RELEASE_RUN_GRACE = dt.timedelta(minutes=10)
+
+
+def release_pending(runs_text: str, release_sha: str, own_run_id: int, now: str) -> bool:
+    """Whether the release merge `release_sha` may still publish: its push Tests run is unfinished, or
+    passed within RELEASE_RUN_GRACE of `now` (GitHub creates the Release run after it), or a Release run
+    of its own is unfinished. A `workflow_run` run's head_sha is main's tip at its start, so a Release
+    run names its commit in its title (`Release <sha>`). `runs_text` is the JSON of
+    `actions/runs?branch=main`, newest first; a merge older than the listing is over."""
+    if not runs_text.strip():
+        raise Unreachable("unreadable runs response (empty: the actions/runs fetch failed, see its step)")
+    try:
+        runs = json.loads(runs_text)["workflow_runs"]
+        tests = [r for r in runs if r["name"] == "Tests" and r["event"] == "push" and r["head_sha"] == release_sha]
+        if tests and tests[0]["status"] != "completed":
+            return True
+        if tests and tests[0]["conclusion"] == "success":
+            finished = dt.datetime.fromisoformat(tests[0]["updated_at"].replace("Z", "+00:00"))
+            if dt.datetime.fromisoformat(now.replace("Z", "+00:00")) - finished < RELEASE_RUN_GRACE:
+                return True
+        return any(r["name"] == "Release" and r["id"] != own_run_id and r["status"] != "completed"
+                   and r["display_title"] == f"Release {release_sha}" for r in runs)
+    except (ValueError, KeyError, TypeError, AttributeError) as error:
+        raise Unreachable(f"unreadable runs response ({error})") from error
+
+
+def gather_facts(trigger: str, sha: str, root: Path, opener, pulls_text: str | None,
+                 runs_text: str | None = None, own_run_id: int = 0, now: str = "") -> Facts:
     """Collect the facts for `decide`. Raises Failed (unreadable version) or Unreachable (PyPI, origin, gh)."""
     version = base_version(sha, root)
     if version is None or not SEMVER.match(version):
@@ -292,8 +328,12 @@ def gather_facts(trigger: str, sha: str, root: Path, opener, pulls_text: str | N
         raise Unreachable(f"PyPI unreachable ({error})") from error
     pr = pr_for(pulls_text or "[]", sha)
     changed = trigger == "dispatch" and changes_version(sha, version, root)
+    made = released_from(sha, root)
+    reads_runs = (trigger == "workflow_run" and tag_sha is None and made is not None and runs_text is not None
+                  and not (pr[0] if pr else "").startswith("release/"))
+    pending = reads_runs and release_pending(runs_text or "", made or "", own_run_id, now)
     return Facts(sha, version, tag_sha, on_pypi, pr[0] if pr else None, pr[1] if pr else None, trigger, changed,
-                 released_from(sha, root), containing_pr(pulls_text or "[]", sha))
+                 made, containing_pr(pulls_text or "[]", sha), pending)
 
 
 def write_outputs(decision: Decision) -> None:
@@ -317,7 +357,9 @@ def decide_command(args: argparse.Namespace, opener) -> int:
         elif not FULL_SHA.match(args.sha):
             raise Failed(f"workflow_run sha {args.sha} is not a full commit id")
         pulls = Path(args.pulls).read_text(encoding="utf-8") if args.pulls else None
-        decision = decide(gather_facts(args.trigger, args.sha, root, opener, pulls))
+        runs = Path(args.runs).read_text(encoding="utf-8") if args.runs else None
+        now = args.now or dt.datetime.now(dt.timezone.utc).isoformat()
+        decision = decide(gather_facts(args.trigger, args.sha, root, opener, pulls, runs, args.run_id, now))
     except Failed as error:
         say(str(error))
         return 1
@@ -408,6 +450,9 @@ def main(argv: list[str] | None = None, opener=urllib.request.urlopen) -> int:
     decide_parser.add_argument("--trigger", required=True, choices=["workflow_run", "dispatch"])
     decide_parser.add_argument("--sha", required=True, help="the commit: the workflow_run head SHA or the dispatch input")
     decide_parser.add_argument("--pulls", help="file with the JSON of commits/<sha>/pulls")
+    decide_parser.add_argument("--runs", help="file with the JSON of actions/runs?branch=main")
+    decide_parser.add_argument("--run-id", type=int, default=0, help="this Release run's id, left out of --runs")
+    decide_parser.add_argument("--now", help="test hook: the current UTC time, ISO 8601 (default: the clock)")
     args = parser.parse_args(argv)
     if args.command == "pr":
         return pr_command(args, opener)
