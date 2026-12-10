@@ -1,0 +1,126 @@
+"""The test environment keeps git's background maintenance off (v7 ticket 03):
+a detached `git maintenance` writing into `.git/objects` races the removal of
+a throwaway repo."""
+
+from __future__ import annotations
+
+import os
+import subprocess
+
+from conftest import with_git_background_off
+
+
+def _git(repo, *args, env=None):
+    return subprocess.run(
+        ["git", *args], cwd=repo, capture_output=True, text=True, check=True, env=env
+    ).stdout.strip()
+
+
+def _repo(tmp_path):
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    return tmp_path
+
+
+def test_a_subprocess_git_reads_background_maintenance_off(tmp_path):
+    repo = _repo(tmp_path)
+    assert _git(repo, "config", "--get", "maintenance.auto") == "false"
+    assert _git(repo, "config", "--get", "gc.auto") == "0"
+
+
+def test_an_existing_git_config_count_is_appended_to(tmp_path):
+    repo = _repo(tmp_path)
+    env = {
+        "GIT_CONFIG_COUNT": "1",
+        "GIT_CONFIG_KEY_0": "user.name",
+        "GIT_CONFIG_VALUE_0": "Someone",
+    }
+    merged = {**os.environ, **with_git_background_off(env)}
+    assert merged["GIT_CONFIG_COUNT"] == "3"
+    assert _git(repo, "config", "--get", "user.name", env=merged) == "Someone"
+    assert _git(repo, "config", "--get", "gc.auto", env=merged) == "0"
+    assert _git(repo, "config", "--get", "maintenance.auto", env=merged) == "false"
+
+
+def _vault_with_remote(tmp_path):
+    remote = tmp_path / "remote.git"
+    vault = tmp_path / "vault"
+    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    subprocess.run(["git", "init", "-q", "-b", "main", str(vault)], check=True)
+    for key, value in [("user.name", "T"), ("user.email", "t@example.com"), ("commit.gpgsign", "false")]:
+        _git(vault, "config", key, value)
+    (vault / "note.md").write_text("one\n", encoding="utf-8")
+    _git(vault, "add", "-A")
+    _git(vault, "commit", "-q", "-m", "seed")
+    _git(vault, "remote", "add", "origin", str(remote))
+    _git(vault, "push", "-q", "-u", "origin", "main")
+    (vault / "note.md").write_text("two\n", encoding="utf-8")
+    return vault
+
+
+def test_stop_still_warns_when_the_commit_lock_stays_held(tmp_path, monkeypatch):
+    from erudition import git_utils
+
+    vault = _vault_with_remote(tmp_path)
+    real = git_utils.run_git
+    held = "fatal: Unable to create '.git/index.lock': File exists.\n"
+
+    def locked(repo, *args, **kwargs):
+        if args[:1] == ("commit",):
+            return subprocess.CompletedProcess(args, 128, "", held)
+        if args[:3] == ("diff", "--cached", "--quiet"):
+            return subprocess.CompletedProcess(args, 1, "", "")
+        return real(repo, *args, **kwargs)
+
+    monkeypatch.setattr(git_utils, "run_git", locked)
+    monkeypatch.setattr(git_utils, "_LOCK_RETRY_SECONDS", 0)
+    assert git_utils.sync_at_stop(vault) == [f"⚠️ git commit failed: {held.strip()}"]
+
+
+def _remote_head(vault):
+    return _git(vault, "ls-remote", "origin", "refs/heads/main").split()[0]
+
+
+def test_stop_pushes_what_another_real_git_committed_on_every_attempt(tmp_path, monkeypatch):
+    """Real git on both sides: before each of Stop's commits, a second git
+    process commits the index; after it, that process stages the next edit.
+    Every attempt fails with git's own "nothing to commit" output on stdout
+    and the index is never clean. Stop reports nothing and still pushes the
+    other process's commits."""
+    from erudition import git_utils
+
+    vault = _vault_with_remote(tmp_path)
+    real = git_utils.run_git
+    edits = iter(range(3, 100))
+    failed = []
+
+    def other_git_wins(repo, *args, **kwargs):
+        if args[:1] != ("commit",):
+            return real(repo, *args, **kwargs)
+        real(repo, "commit", "--quiet", "-m", "vault backup")
+        ours = real(repo, *args, **kwargs)
+        failed.append(ours)
+        (vault / "note.md").write_text(f"{next(edits)}\n", encoding="utf-8")
+        real(repo, "add", "-A")
+        return ours
+
+    monkeypatch.setattr(git_utils, "run_git", other_git_wins)
+    assert git_utils.sync_at_stop(vault) == []
+    assert len(failed) == git_utils._COMMIT_ATTEMPTS
+    assert all(c.returncode != 0 and "nothing" in c.stdout for c in failed)
+    assert _remote_head(vault) == _git(vault, "rev-parse", "HEAD")
+
+
+def test_stop_warns_when_a_pre_commit_hook_rejects_with_race_words_on_stderr(tmp_path):
+    """A hook's rejection is a real failure even when its message happens to
+    say "nothing to commit": git prints its own race output on stdout, so
+    only stdout is read for it. Nothing is pushed."""
+    from erudition import git_utils
+
+    vault = _vault_with_remote(tmp_path)
+    hook = vault / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\necho 'nothing to commit: secrets found' >&2\nexit 1\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    before = _remote_head(vault)
+
+    assert git_utils.sync_at_stop(vault) == ["⚠️ git commit failed: nothing to commit: secrets found"]
+    assert _remote_head(vault) == before

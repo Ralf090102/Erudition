@@ -1,0 +1,15 @@
+exit 1
+Vault: <tmp>/vault
+✅ commands: none listed
+✅ version: <version>
+✅ user config: <tmp>/home dir/.config/erudition/erudition.toml points at the vault
+✅ host: thisbox is in System/machines.toml
+❌ mcp: eru comes from an unknown scope, not user scope → erudition bootstrap
+✅ CLAUDE.md: imports System/Claude/CLAUDE.md
+✅ skills: 2 linked to the vault
+✅ required skills: none listed
+✅ settings: include System/Claude/settings.fragment.json
+✅ untracked: none listed
+✅ access: System/access.lock matches the live table
+⚠️ zones: missing Memory/writing.md, Templates
+ℹ️ refusals: last 7 days: acme 0

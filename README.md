@@ -171,7 +171,7 @@ first approval
 $ erudition bootstrap --scope acme
 ```
 
-`approve` prints what changed and asks first; `--yes` skips the question. `bootstrap --scope` fills the account's config folder: its `CLAUDE.md`, skills, hooks, deny rules, and the MCP server. Then log in once with `CLAUDE_CONFIG_DIR=~/.claude-acme/.claude claude` and `/login`, and point your client at that folder (in T3 Code: a provider with driver Claude and that `CLAUDE_CONFIG_DIR`).
+`approve` prints what changed and asks first; `--yes` skips the question. `bootstrap --scope` fills the account's config folder: its `CLAUDE.md`, skills, hooks, deny rules, and the MCP server. Then log in once with `CLAUDE_CONFIG_DIR=~/.claude-acme/.claude claude` and `/login`, and point your client at that folder (in T3 Code: a provider with driver Claude and that `CLAUDE_CONFIG_DIR`). After that, each `approve` re-renders the `CLAUDE.md` of every account with a `claude_md` template whose config folder is on the machine, and the account's next session start does the same on other machines after a pull, so its zone list stays current without another `bootstrap --scope`. The file is rendered, so a hand edit is overwritten.
 
 **Checking** what an account can see, without printing any note's contents:
 
@@ -182,6 +182,7 @@ Zones:
   professional/acme (read, write, log): notes 01-Projects/Acme, 00-Inbox/Acme; repos none; remotes none
   shared/reference (read): notes Memory/writing.md, Templates; repos none; remotes none
 Deny: none
+Linked, not granted: none
 Lock: matches the live table
 $ erudition doctor --scope acme
 ```
@@ -200,6 +201,8 @@ $ erudition access approve --yes
 
 `erudition zone revoke acme shared/garden` takes it back, after the next approve.
 
+**Linked notes.** A zone's notes often link to files its readers still can't read. `zone grant` (with `read`) and `access approve` (for each zone its diff widens) offer those links one `[y/N]` at a time. A personal file joins the zone's `notes`, flagged `⚠ widens into personal` because `access export` will then carry it, and only after the same personal-content scan. A file in another `shared/*` zone becomes `read` on that zone for each reader that lacks it. An accepted offer is an ordinary manifest change that shows in the approve diff. Unresolved and ambiguous links, hard-denied paths, another org's `professional/*` zone and a file a reader's own `deny` blocks are listed and never offered. `erudition access suggest shared/garden` offers a zone's links at any time, and `access show` lists them under `Linked, not granted`. Under `--yes` or without a terminal nothing is accepted. Accepting rewrites the `[accounts.<id>]` or `[zones.<id>]` table it changes, without the comments inside that table.
+
 ### Offboarding
 
 Take the record with you, see what the account left in shared notes, then remove its traces:
@@ -211,7 +214,7 @@ Nothing changed; rerun with --apply to remove the tagged lines and the touched_b
 $ erudition access purge acme --apply --yes
 ```
 
-`access export` copies the zone's notes, its Log lines and the notes the account touched into a folder outside the vault, with a README. `access purge --apply` removes the account's tagged Log lines and its `touched_by` entries; without it, lint flags them once the account is gone. Then move `01-Projects/Acme` to the archive, drop the account, its zone and any `account_config_dir` entry for it in `[hosts.*]` from the manifest, approve, and delete `~/.claude-acme`.
+`access export` copies the zone's notes, its Log lines and the notes the zone's accounts touched into a folder outside the vault, with a README. A touched note that another zone claims stays out, so one client's export never carries another zone's notes; a touched personal note goes with it. `access purge --apply` removes the account's tagged Log lines and its `touched_by` entries; without it, lint flags them once the account is gone. Then move `01-Projects/Acme` to the archive, drop the account, its zone and any `account_config_dir` entry for it in `[hosts.*]` from the manifest, approve, and delete `~/.claude-acme`.
 
 ### Migrating from 0.6.x
 
@@ -363,7 +366,29 @@ Bootstrap checks the commands under `[checks.commands]` and adds a `[hosts.<this
 
 Every file it replaces is backed up first, and running it again on a set-up machine changes nothing. It never installs system packages; it prints where to get them. `--yes` never prompts; `--home <dir>` sets up a different home folder.
 
-`erudition doctor` checks the same things without changing anything and prints one line per check: `✅` fine, `⚠️` works but has drifted, `❌ <problem> → <fix>`. It exits 1 if anything is `❌`. Run it after bootstrap, after pulling manifest changes, or whenever a session behaves oddly.
+`erudition doctor` checks the same things without changing anything and prints one line per check: `✅` fine, `⚠️` works but has drifted, `❌ <problem> → <fix>`. It exits 1 if anything is `❌`. Run it after bootstrap, after pulling manifest changes, or whenever a session behaves oddly. `--json` prints the same checks as one JSON document for an agent to read, with the same exit code:
+
+```json
+{
+  "schema": 1,
+  "erudition": "0.8.0",
+  "generated_at": "2026-12-10T08:00:00Z",
+  "host": "my-laptop",
+  "scope": null,
+  "vault": "/home/me/my-vault",
+  "checks": [
+    {"id": "skills", "status": "fail", "subject": null, "detail": "not linked: tdd", "fix": "run erudition bootstrap"}
+  ],
+  "failed": true
+}
+```
+
+- `status` is `ok`, `warn`, `fail` or `info`; `fix` is set exactly on a `fail`; `failed` is true exactly when some check failed.
+- `subject` tells apart repeated records of one check (each missing command, `email` or `gh` for the identity check); otherwise it is null.
+- `scope` is the account for `--scope acme`, null for the personal run; `vault` is null when no vault was found.
+- Check IDs are listed in `erudition.doctor.CHECK_IDS` (`vault`, `commands`, `skills`, `access`, `claude_md`, `deny`, `identity`, …). Adding a check or a field keeps schema 1; renaming or removing one bumps the number.
+
+Every personal-account run (text or `--json`, without `--home`) also saves this document to `<vault>/.erudition/doctor/<host>/<account>.json`, which git ignores. A session start reads its own account's file and adds one line when doctor last found a problem, a result is missing or over 7 days old: `doctor (today): ❌ skills → run erudition doctor --scope acme from the personal account`. It never runs doctor itself and never shows a check's details.
 
 Both refuse a folder that holds neither the manifest (`System/machines.toml`, or the config's `manifest_path`) nor an Obsidian `.obsidian/` folder, so a parent folder typed by mistake never becomes the vault.
 
@@ -551,7 +576,7 @@ pytest
 
 ## Status
 
-Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
+Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
 
 ## License
 

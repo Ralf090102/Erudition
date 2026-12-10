@@ -1,0 +1,18 @@
+exit 0
+Vault: <tmp>/vault
+✅ scope: acme → <tmp>/home dir/.claude-work/.claude
+✅ notes: 01-Projects/Acme, 00-Inbox/Acme
+✅ CLAUDE.md: matches System/Claude/CLAUDE.scope.md
+✅ skills: 2 linked to the vault
+✅ hooks: carry --scope acme
+✅ deny: 2 rule(s) match the approved lock
+✅ vault hooks: no unscoped erudition hooks in the vault's project settings
+✅ mcp: eru runs erudition with ERUDITION_SCOPE=acme
+✅ version: <version>
+ℹ️ refusals: 0 in the last 7 days
+ℹ️ login: not logged in
+ℹ️ git email: me@example.com (global; no granted repo here)
+ℹ️ credential helper: not set
+ℹ️ gh login: someone
+⚠️ identity: git email me@example.com is the personal one
+⚠️ identity: gh login someone is the personal one

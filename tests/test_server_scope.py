@@ -170,7 +170,27 @@ def test_list_notes_outside_refuses_identically_existing_or_not(scoped_server):
 # --- search_notes ----------------------------------------------------------
 
 
-def test_search_hides_personal_hits(scoped_server):
+@pytest.fixture
+def no_slow_notice(scoped_server, monkeypatch):
+    """A slow CI runner must not append the slow-search notice to text a test
+    compares exactly."""
+    monkeypatch.setattr(scoped_server, "_SLOW_SEARCH_THRESHOLD_SECONDS", 3600)
+
+
+def test_search_hides_personal_hits(scoped_server, no_slow_notice):
+    assert scoped_server.search_notes("Fitness") == "No matches for account 'tuncarp'."
+
+
+def test_a_slow_search_keeps_the_exact_no_match_text(scoped_server, no_slow_notice, monkeypatch):
+    import time
+
+    real = scoped_server.search_index.search
+
+    def slow(*args, **kwargs):
+        time.sleep(0.5)
+        return real(*args, **kwargs)
+
+    monkeypatch.setattr(scoped_server.search_index, "search", slow)
     assert scoped_server.search_notes("Fitness") == "No matches for account 'tuncarp'."
 
 
@@ -183,7 +203,7 @@ def test_search_folder_outside_refuses(scoped_server):
     assert scoped_server.search_notes("Fitness", folder="02-Areas") == REFUSE_AREAS
 
 
-def test_search_fallback_scan_is_filtered(scoped_server, monkeypatch):
+def test_search_fallback_scan_is_filtered(scoped_server, no_slow_notice, monkeypatch):
     def unavailable(*args, **kwargs):
         raise scoped_server.SearchIndexUnavailable("no fts5")
 

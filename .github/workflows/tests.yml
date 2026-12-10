@@ -60,6 +60,22 @@ jobs:
       - run: pip install -e . --group dev
       - run: pytest -m smoke
 
+  compat:
+    # A manifest and lock written by this version load in erudition-mcp 0.7.3
+    # (tests/test_compat_lock.py), fetched by uv into an isolated environment.
+    runs-on: ubuntu-latest
+    env:
+      ERUDITION_REQUIRE_COMPAT: "1"
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - uses: astral-sh/setup-uv@v6
+      - run: python -m pip install -U pip
+      - run: pip install -e . --group dev
+      - run: pytest -m compat -rP
+
   lint:
     runs-on: ubuntu-latest
     steps:

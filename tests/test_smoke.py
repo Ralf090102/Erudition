@@ -7,13 +7,15 @@ version.
    a pending line seeded through `pending`'s own writer, listed and approved.
 2. `erudition lint` passes the notes it wrote.
 3. `erudition hook stop` commits and pushes to a bare remote.
-4. `erudition doctor --vault` runs without a crash.
+4. `erudition doctor --vault` runs without a crash, and `--json` prints a
+   valid schema-1 document whose `failed` matches the exit code.
 """
 
 from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import json
 import os
 import shutil
 import subprocess
@@ -24,6 +26,7 @@ from pathlib import Path
 import pytest
 
 from erudition import pending
+from erudition.doctor import CHECK_IDS
 from erudition.interface import load_interface
 from erudition.logline import Draft
 from erudition.manifest import load_manifest
@@ -175,3 +178,20 @@ def test_the_installed_erudition_end_to_end(world):
     doctor = _run(env, "doctor", "--vault", str(vault))
     assert "Traceback" not in doctor.stdout + doctor.stderr, doctor.stdout + doctor.stderr
     assert doctor.returncode in (0, 1), doctor.returncode
+
+    result = _run(env, "doctor", "--json", "--vault", str(vault))
+    assert "Traceback" not in result.stderr, result.stderr
+    report = json.loads(result.stdout)
+    assert list(report) == ["schema", "erudition", "generated_at", "host", "scope", "vault", "checks", "failed"]
+    assert report["schema"] == 1 and isinstance(report["erudition"], str) and isinstance(report["host"], str)
+    assert report["scope"] is None and report["vault"] == str(vault.absolute())
+    assert isinstance(report["generated_at"], str) and report["generated_at"].endswith("Z")
+    assert report["checks"], report
+    for check in report["checks"]:
+        assert list(check) == ["id", "status", "subject", "detail", "fix"], check
+        assert check["id"] in CHECK_IDS and check["status"] in ("ok", "warn", "fail", "info"), check
+        assert isinstance(check["detail"], str) and (check["subject"] is None or isinstance(check["subject"], str))
+        assert (check["fix"] is not None) == (check["status"] == "fail"), check
+        assert check["fix"] is None or isinstance(check["fix"], str), check
+    assert report["failed"] is any(check["status"] == "fail" for check in report["checks"])
+    assert result.returncode == (1 if report["failed"] else 0), result.returncode

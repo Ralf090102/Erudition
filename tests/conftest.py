@@ -48,6 +48,35 @@ def _no_real_home(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(home))
 
 
+GIT_BACKGROUND_OFF = (("maintenance.auto", "false"), ("gc.auto", "0"))
+
+
+def with_git_background_off(environ):
+    """`environ` plus GIT_CONFIG_* entries that turn git's background
+    maintenance off, appended after any entries already there."""
+    out = dict(environ)
+    count = int(out.get("GIT_CONFIG_COUNT") or 0)
+    for key, value in GIT_BACKGROUND_OFF:
+        out[f"GIT_CONFIG_KEY_{count}"] = key
+        out[f"GIT_CONFIG_VALUE_{count}"] = value
+        count += 1
+    out["GIT_CONFIG_COUNT"] = str(count)
+    return out
+
+
+@pytest.fixture(autouse=True)
+def _git_background_maintenance_off(monkeypatch):
+    """git detaches `maintenance`/`gc` after commits and writes into
+    `.git/objects`, which races removing a throwaway repo (macOS CI). Every
+    git process a test starts inherits these settings. A test that sets
+    GIT_CONFIG_COUNT itself must build its environment with
+    `with_git_background_off`, or its count replaces ours."""
+    env = with_git_background_off(os.environ)
+    for name, value in env.items():
+        if name.startswith("GIT_CONFIG_") and os.environ.get(name) != value:
+            monkeypatch.setenv(name, value)
+
+
 @pytest.fixture
 def vault_path(tmp_path):
     """An empty temp directory standing in for a vault. Never Eru."""
