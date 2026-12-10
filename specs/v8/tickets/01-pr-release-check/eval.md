@@ -12,9 +12,10 @@
   - `0.9.0rc1` → rule 1
   - `release/0.9.0`, 0.8.0 → 0.9.0, no tag, PyPI 404 → ok, "new release 0.8.0 → 0.9.0"
   Write the tests first and show them failing before the script exists.
-- **Claude-runs: the wheel.** `release_check.py wheel` on the real tree exits 0 and prints the version. With `__version__` edited in the built copy's metadata (or a monkeypatched expected value), it exits 1 with both versions in the message.
-- **Claude-runs: workflow syntax.** `actionlint .github/workflows/tests.yml` passes (binary release or `brew install actionlint`).
-- **Claude-runs: on GitHub.** On the `v8/build` PR, the `release-check` job runs and passes with "version unchanged". `gh api repos/<repo>/branches/main/protection` afterwards lists 12 contexts including `release-check`, `strict` false.
+- **Claude-runs: the wheel (by hand on the Mac).** After `pip install build`, `python scripts/release_check.py wheel` on the real tree exits 0 and prints the version. Then edit `__version__` in a scratch copy of the tree after the build step, or pass a wrong expected version through the script's test hook: it exits 1 and the message holds both versions.
+- **Claude-runs: workflow shape.** `actionlint .github/workflows/tests.yml` passes (binary release or `brew install actionlint`). A grep shows no `run:` line in `release-check` interpolating `github.head_ref` or `github.event`.
+- **Claude-runs: on GitHub.** On the `v8/build` PR, the `release-check` job runs and passes with "version unchanged".
+- **Claude-runs: after step (c) of `plan.md` Build.** `gh api repos/<repo>/branches/main/protection` lists 12 contexts, including `release-check`, with `strict` false.
 - **Claude-runs:** full suite, ruff, mypy.
 
-**Done when:** the checks pass, the protection read shows `release-check`, and the change is on `v8/build`.
+**Done when:** the checks pass, except the step (c) protection read, which goes to 06's preconditions, and the change is on `v8/build`.

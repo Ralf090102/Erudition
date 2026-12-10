@@ -19,7 +19,10 @@
   - Success prints `release-check: ok (<summary>)`, where summary is `version unchanged at <v>` or `new release <base> → <head>`.
 - **The job.** `tests.yml` gains a job with id `release-check` (Ubuntu, Python 3.13, `fetch-depth: 0`) that runs on `pull_request` only: `pr` with `--base ${{ github.event.pull_request.base.sha }} --head-ref ${{ github.head_ref }}`, then `wheel`.
 - **The tag path leaves `tests.yml`.** Remove the `tags: ["v*"]` push trigger and the `tag-version` job. After 02, nobody pushes a tag, and a tag created by the Release run's `GITHUB_TOKEN` starts no workflow.
-- **Required check (Q11).** Once the job has run on the `v8/build` PR, add `release-check` to `main`'s required status checks with `gh api` (keep the 11 existing contexts, `strict` false, admins enforced), and log the call and response under Amendments in `plan.md`.
+- **Untrusted values go through `env:`.** The head ref and base SHA reach the script as environment variables (`HEAD_REF: ${{ github.head_ref }}`), never as `${{ }}` inside `run:`. A branch name like `release/$(…)` must not run.
+- **`wheel` dependencies and platforms.** `pip install build` runs as a job step; the script imports nothing outside the standard library and shells out to `python -m build`. The venv's interpreter is `bin/python` on POSIX and `Scripts\python.exe` on Windows. Every subprocess has a timeout.
+- **Where `wheel` is tested.** Only in the `release-check` job and by hand: it needs network and `build`, so it stays out of the pytest matrix. pytest covers `pr`'s rules, which need neither.
+- **Required check (Q11).** Not during the build: an open PR whose `tests.yml` predates the job would stay "Expected" forever. `release-check` becomes required at step (c) of `plan.md` Build, after `v8/build` merges, with `gh api` (keep the 11 existing contexts, `strict` false, admins enforced). Log the call and response under Amendments.
 
 ## Non-goals
 
@@ -31,4 +34,4 @@
 **May touch:** `.github/workflows/tests.yml`, `scripts/release_check.py` (new), `tests/test_release_check.py` (new), `specs/v8/plan.md` (Amendments only); the required-checks setting.
 **Must not touch:** `.github/workflows/release.yml` (02), anything under `erudition/`.
 
-**Depends on:** nothing.
+**Depends on:** v7 closed and `v8/plan` merged (Q2).

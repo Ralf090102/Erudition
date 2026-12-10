@@ -60,10 +60,32 @@ Mode decided at sign-off.
 - Personal account: 04's real-vault `--check`, 06's pin and installs.
 - The Windows machine: 03, and 06's Windows half.
 - The settings changes (Q11) are logged under Amendments with the `gh api` call and its response.
+- **Rollout order** (spec critic). At every step the repo can still publish, and no open PR is blocked by a check it can't run:
+  - (a) During the build, add the `main` branch policy to the `pypi` environment alongside the `v*` tag policy (02).
+  - (b) Merge `v8/build`, and confirm 02's no-op Release run on `main`. From here a tag push no longer publishes (its trigger is gone), and no release is cut until (c) is done.
+  - (c) Delete the `v*` tag policy (02), and make `release-check` a required check (01). PRs opened before (b) must merge `main` first to get the job.
+  - (d) Cut `release/0.9.0` (06).
 
 ## Spec critic
 
-Not yet run.
+**Ran 2026-12-10** (one fresh-context critic, Opus 5.5, read-only). It raised 25 items, and all are fixed in the tickets. Changes beyond wording:
+- 02 peels annotated tags: `v0.8.0` is a tag object.
+- A `tag` action only runs for a release merge or a dispatch, never on an ordinary merge.
+- `gh api` calls use `repos/${{ github.repository }}` with `GH_TOKEN`.
+- The tag job's `if` survives a skipped `publish`.
+- Every job checks out `decide`'s `sha`.
+- `pr_head` is the one merged PR whose `merge_commit_sha` is the commit.
+- `skip-existing: true` replaces the manual upload of a partial release.
+- `concurrency` moved from the workflow to the publish and tag jobs, because a group keeps one pending run and ordinary merges could cancel a queued release.
+- Untrusted refs and the dispatch SHA go through `env:`, and the SHA is validated in the script.
+- The rollout order above replaces "change the settings during the build", which would have broken publishing or blocked open PRs.
+- 01's `wheel` installs `build`, handles the Windows venv layout, and is tested in its CI job, not the pytest matrix.
+- 03 runs from a plain terminal, records the trampoline's process tree and the receipts for a source install.
+- 04 rolls back from a copy of the tool dir on every OS, and runs doctor from `uv tool dir --bin`, not `PATH`. It excludes its own parent chain when counting processes, and refuses when the install isn't a uv tool install. It defines the detached-child output, and puts timeouts on every subprocess (R1). The doctor goldens don't change.
+- 04's real `--check` eval expects 0.8.0 from a source install of `v8/build`.
+- 05's checks compare against placeholder patterns, allow "never push a tag", and use an allowlist instead of a private name list.
+- 06 drops the real duplicate-PR step, because 01's rule 4 makes it impossible outside a fork; 02's table tests cover it. 06 also gives the recovery for a refused OIDC token (dispatch on the merge), and reads the base version from `main`. On Windows it closes sessions before the manual line.
+- User-checks that a Claude session on the Windows machine can run and paste became Claude-runs.
 
 ## Amendments
 

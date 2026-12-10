@@ -108,9 +108,9 @@
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [pr-release-check](v8/tickets/01-pr-release-check/prd.md) | ready | – | 1 |
-| 03 | [windows-upgrade-spike](v8/tickets/03-windows-upgrade-spike/prd.md) | ready | – | 1 |
+| 01 | [pr-release-check](v8/tickets/01-pr-release-check/prd.md) | ready | v7 closed, `v8/plan` merged | 1 |
+| 03 | [windows-upgrade-spike](v8/tickets/03-windows-upgrade-spike/prd.md) | ready | v7 closed, `v8/plan` merged | 1 |
 | 02 | [release-on-merge](v8/tickets/02-release-on-merge/prd.md) | ready | 01 | 2 |
 | 04 | [upgrade-command](v8/tickets/04-upgrade-command/prd.md) | ready | 03 | 2 |
 | 05 | [release-docs](v8/tickets/05-release-docs/prd.md) | ready | 01, 02, 04 | 3 |
-| 06 | [smoke-run](v8/tickets/06-smoke-run/prd.md) | ready | 05, the settings from 01 and 02 | 4 |
+| 06 | [smoke-run](v8/tickets/06-smoke-run/prd.md) | ready | 05, rollout steps (a)–(c) in plan.md | 4 |
