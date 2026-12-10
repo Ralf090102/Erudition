@@ -1,4 +1,5 @@
 name: Release
+run-name: Release ${{ github.event.workflow_run.head_sha || inputs.sha }}
 
 # Publishes to PyPI and tags the commit when a `release/*` PR merges to main and Tests passes on
 # that push. Nothing is pushed by hand: a push of a `v*` tag no longer triggers anything.
@@ -36,6 +37,7 @@ jobs:
     permissions:
       contents: read
       pull-requests: read
+      actions: read
     outputs:
       action: ${{ steps.decide.outputs.action }}
       sha: ${{ steps.decide.outputs.sha }}
@@ -61,12 +63,15 @@ jobs:
           else
             echo '[]' > "$RUNNER_TEMP/pulls.json"
           fi
+          # read only after an untagged release merge; a failed fetch leaves an empty file, which decide names
+          gh api "repos/$REPO/actions/runs?branch=main&per_page=100" > "$RUNNER_TEMP/runs.json" || : > "$RUNNER_TEMP/runs.json"
       - name: Decide
         id: decide
         env:
           SHA: ${{ github.event.workflow_run.head_sha || inputs.sha }}
           TRIGGER: ${{ github.event_name == 'workflow_dispatch' && 'dispatch' || 'workflow_run' }}
-        run: python scripts/release_check.py decide --trigger "$TRIGGER" --sha "$SHA" --pulls "$RUNNER_TEMP/pulls.json"
+          RUN_ID: ${{ github.run_id }}
+        run: python scripts/release_check.py decide --trigger "$TRIGGER" --sha "$SHA" --pulls "$RUNNER_TEMP/pulls.json" --runs "$RUNNER_TEMP/runs.json" --run-id "$RUN_ID"
 
   build:
     needs: decide
