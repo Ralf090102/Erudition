@@ -93,3 +93,10 @@ Sequential (user, sign-off 2026-12-10): 04 waits on the Windows spike, so 02 and
 
 - 2026-12-10 (user, at sign-off; changes Q2): v7's only open ticket is its Windows smoke run, so v8 does not wait for v7 to close. The specs are signed off and `status: building` on `v8/plan`, and `v8/build` branches from it. Q2's reason, a `planning` v8 blocking v7 fixes, no longer applies once v8 is `building`. The `v8/build` PR still merges after v7/08 so that 0.9.0 is cut on a closed v7.
 - 2026-12-10 (user, small change to sign-off): build is orchestrated ("utilize agent orchestration"). The coordinator is the Mac work-account thread. 01 and 03 run in parallel, 01 in a worktree builder here and 03 as a delegate on the Windows machine. 02 follows 01 and 04 follows 03 without waiting for the whole wave, because neither depends on the other's ticket. Each coded ticket gets a fresh critic. The Build line above saying "Sequential" is superseded.
+- 2026-12-10 (clarifications from the 03 spike, applied to 04's PRD and eval before its build):
+  - Windows is Check and print, and the printed command is the raw `uv tool install --force` line, because `erudition upgrade` holds the shim itself.
+  - When no other erudition runs, the Windows install happens in a detached base-interpreter child.
+  - The install check reads the receipt and the dist-info, not `--version`; `erudition --version` is added, since 0.8.0 has none and the argument starts the MCP server.
+  - A stale receipt yields to `direct_url.json`.
+  - `.prev` moves outside the tools folder.
+  - The Windows hint and doctor fix keep the raw `uv` line.

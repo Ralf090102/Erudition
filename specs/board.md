@@ -108,8 +108,8 @@
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [pr-release-check](v8/tickets/01-pr-release-check/prd.md) | ready | v7 closed, `v8/plan` merged | 1 |
-| 03 | [windows-upgrade-spike](v8/tickets/03-windows-upgrade-spike/prd.md) | ready | v7 closed, `v8/plan` merged | 1 |
+| 01 | [pr-release-check](v8/tickets/01-pr-release-check/prd.md) | done on `v8/build` (builder sonnet, `52d7f93`): `scripts/release_check.py` `pr` rules 1–7 + `wheel`, `release-check` job (`env:` only, `pull_request` only), tag trigger and `tag-version` removed. 20 tests failed first (missing script), then 20 pass; full suite 1625 passed; ruff, mypy, actionlint clean; `wheel` exit 0 on 0.8.0 and exit 1 with `--expect-version 9.9.9`. Critic (sonnet, fresh) PASS round 1, 9 broken variants each fail the tests. Not yet: the run on the `v8/build` PR; required check at rollout (c). orchestrated · sonnet · 1 · pass · 0 | v7 closed, `v8/plan` merged | 1 |
+| 03 | [windows-upgrade-spike](v8/tickets/03-windows-upgrade-spike/prd.md) | done (`a3115db`, delegate on the Windows machine, opus): verdict **Check and print** in `specs/v8/spike.md`. The bin shim is held by every running erudition, so no uv install finishes while any runs (E1 broke the venv: 2021/2030 files deleted, os error 5; E2/E4 os error 32 on the shim). A detached base-interpreter child installs when nothing else runs (E4b). Mac E5 added by the coordinator. The Windows machine was left on its starting install (works); reaching PyPI 0.8.0 needs every session closed. orchestrated · opus · 0 · pass · 0 | v7 closed, `v8/plan` merged | 1 |
 | 02 | [release-on-merge](v8/tickets/02-release-on-merge/prd.md) | ready | 01 | 2 |
 | 04 | [upgrade-command](v8/tickets/04-upgrade-command/prd.md) | ready | 03 | 2 |
 | 05 | [release-docs](v8/tickets/05-release-docs/prd.md) | ready | 01, 02, 04 | 3 |

@@ -160,3 +160,7 @@ No sequence installs while another erudition process runs: the shim lock (findin
   - append the result to `<uv tool dir>\erudition-mcp-upgrade.log` (ignored by uv), and delete `.prev` on success.
   - The alternative is to always print the uv line on Windows. That's simpler, at the cost of 04's "doctors from the new binary" step on Windows.
 - **Do not use** a bare `uv tool install --force` while anything runs: that is E1, and it destroys the venv.
+
+## E5: the Mac re-check (coordinator)
+
+On 2026-12-10, on the Mac (macOS, uv tool install), `uv tool install --force erudition-mcp==0.8.0` replaced a PyPI 0.7.3 install. At the time, open Claude sessions were each running an `eru` MCP server from that venv. It printed `Installed 1 executable: erudition`, after which `uv tool list` showed `erudition-mcp v0.8.0`, and the running sessions' servers kept working. macOS unlinks the replaced files while the running processes keep their open inodes, so nothing is locked and no detached child is needed: `upgrade` installs in-process there.
