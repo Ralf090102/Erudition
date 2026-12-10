@@ -310,7 +310,8 @@ def project_for(
 
     if not session.cwd:
         return None
-    cwd = str(in_projects_root(session.cwd, projects_root)[0])
+    judged, worktree = in_projects_root(session.cwd, projects_root)
+    cwd = str(judged) if worktree is not None else session.cwd
     if _inside(cwd, str(vault_path)) is not None:
         return None
     below = _inside(cwd, str(projects_root))
