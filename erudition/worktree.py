@@ -3,7 +3,7 @@
 A linked worktree (`git worktree add`, T3 Code's `~/.t3/worktrees/...`, a
 repo's own `.worktrees/`) is the same repo as its main checkout, but its
 folder can live anywhere and be named anything. Everything that maps a path
-to a repo by its folder under `projects_root` asks `checkout_path` first, so
+to a repo by its folder under `projects_root` asks `in_projects_root` first, so
 a session in a worktree gets the project, zone and access of its main
 checkout. Git's own files are read instead of running git, because the
 ticket gate asks on every edit.
@@ -33,14 +33,31 @@ def linked_worktree(path: str | Path) -> tuple[Path, Path] | None:
     return None
 
 
-def checkout_path(path: str | Path) -> Path:
-    """`path`, moved from a linked worktree to the same place in its main
-    checkout; any other path as given."""
+def in_projects_root(path: str | Path, projects_root: str | Path) -> tuple[Path, Path | None]:
+    """(the path to judge `path` by, its linked worktree's root or None).
+    A path in a linked worktree whose main checkout is under
+    `projects_root` moves to the same place in that checkout, spelled from
+    `projects_root` even when git recorded it through resolved symlinks;
+    any other path, including a worktree of a repo outside `projects_root`,
+    is judged as given."""
     found = linked_worktree(path)
     if found is None:
-        return Path(path)
-    root, main = found
-    return main / Path(os.path.normpath(Path(path).expanduser())).relative_to(root)
+        return Path(path), None
+    worktree, main = found
+    moved = main / Path(os.path.normpath(Path(path).expanduser())).relative_to(worktree)
+    root = Path(os.path.abspath(Path(projects_root).expanduser()))
+    for spelling in (root, Path(os.path.realpath(root))):
+        if _below(moved, spelling):
+            return root / moved.relative_to(spelling), worktree
+    return Path(path), None
+
+
+def _below(path: Path, root: Path) -> bool:
+    try:
+        path.relative_to(root)
+    except ValueError:
+        return False
+    return path != root
 
 
 def _main_of(folder: Path, dotgit: Path) -> tuple[Path, Path] | None:

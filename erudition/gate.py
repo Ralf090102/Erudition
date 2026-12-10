@@ -99,15 +99,15 @@ def check(hook_input: dict) -> tuple[int, str]:
     root, exempt, exempt_where = _settings()
     if not root:
         return ALLOW, ""
-    from erudition.worktree import checkout_path, linked_worktree
+    from erudition.worktree import in_projects_root
 
-    linked = linked_worktree(path)
-    found = project_of(root, str(checkout_path(path)) if linked else path)
+    judged, worktree = in_projects_root(path, root)
+    found = project_of(root, str(judged))
     if not found:
         return ALLOW, ""
     project_dir, name, rel = found
-    if linked and _norm(str(linked[1])) == _norm(project_dir):
-        project_dir = str(linked[0])
+    if worktree is not None and Path(os.path.normpath(path)).relative_to(worktree).as_posix() == rel:
+        project_dir = str(worktree)
     has_specs = os.path.isdir(os.path.join(project_dir, "specs"))
     if name.lower() in exempt and not has_specs:
         return ALLOW, ""

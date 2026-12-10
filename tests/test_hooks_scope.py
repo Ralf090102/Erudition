@@ -985,6 +985,11 @@ def test_a_linked_worktree_gets_its_main_checkouts_brief(env, capsys):
         brief = _brief(env, capsys, cwd=worktree / "specs")
         assert brief.startswith("Scope tuncarp · repo Tuncarp-Playground → [[Amblee]]"), worktree
         assert "- fix the login flow" in brief and "Next ticket: 02 login-fix" in brief
+    worktree = env["tmp"] / "t3-worktrees" / "t3-27987029-56aa680754ff23f5"
+    board = worktree / "specs/board.md"
+    board.write_text(board.read_text(encoding="utf-8").replace("| 02 | [login-fix](y) | ready", "| 02 | [login-fix](y) | done"),
+                     encoding="utf-8")
+    assert "Next ticket: 03 later" in _brief(env, capsys, cwd=worktree)
 
 
 def test_a_session_in_a_linked_worktree_is_digested_to_its_repos_project(env, monkeypatch):

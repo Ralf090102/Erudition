@@ -306,11 +306,11 @@ def project_for(
     """The project note a session's work belongs to, or None when it must be
     dropped: cwd in the vault, outside projects_root, or not allowlisted.
     A cwd in a linked worktree counts as its main checkout."""
-    from erudition.worktree import checkout_path
+    from erudition.worktree import in_projects_root
 
     if not session.cwd:
         return None
-    cwd = str(checkout_path(session.cwd))
+    cwd = str(in_projects_root(session.cwd, projects_root)[0])
     if _inside(cwd, str(vault_path)) is not None:
         return None
     below = _inside(cwd, str(projects_root))

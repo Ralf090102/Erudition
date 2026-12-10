@@ -670,9 +670,6 @@ def scope_brief(vault: Path, interface, manifest, scope, cwd: str) -> str:
     Log lines. A section the note lacks is left out; sections are dropped
     from the bottom to fit."""
     from erudition import logline
-    from erudition.worktree import checkout_path
-
-    cwd = str(checkout_path(cwd)) if cwd else cwd
     root = interface.folders.projects if interface else "01-Projects"
     projects = scope.projects(root)
     repo, repo_dir = _repo_of(manifest, cwd)
@@ -724,17 +721,20 @@ def _clip(text: str, limit: int = 120) -> str:
 
 
 def _repo_of(manifest, cwd: str) -> tuple[str | None, Path | None]:
-    """(folder name, folder) of the repo under this host's projects_root
-    that holds `cwd`, or (None, None)."""
+    """(folder name, checkout) of the repo under this host's projects_root
+    that holds `cwd`, or (None, None). In a linked worktree, the name is its
+    main checkout's and the checkout is the worktree."""
     from erudition.gate import project_of
+    from erudition.worktree import in_projects_root
 
     root = (manifest.current_host()[1] or {}).get("projects_root")
     if not root or not cwd:
         return None, None
-    found = project_of(str(Path(root).expanduser()), os.path.join(cwd, "x"))
+    judged, worktree = in_projects_root(os.path.join(cwd, "x"), Path(root).expanduser())
+    found = project_of(str(Path(root).expanduser()), str(judged))
     if found is None:
         return None, None
-    return found[1], Path(found[0])
+    return found[1], worktree or Path(found[0])
 
 
 def _index_project(view, root: str, projects: list[str]) -> str | None:
@@ -1094,13 +1094,13 @@ def _account_guard(hook_input: dict, command: str) -> tuple[int, str]:
         return Path(raw).expanduser() if raw else None
 
     def can_write(repo: Path) -> str | None:
-        from erudition.worktree import checkout_path
+        from erudition.worktree import in_projects_root
 
-        repo = checkout_path(repo)
         root = projects_root()
         if root is None:
             return (f"{account.id} can't commit or push on {host}: the approved access has no projects_root for "
                     f"{host}, so no repo can be judged (ask the user to add [hosts.{host}] and approve)")
+        repo = in_projects_root(repo, root)[0]
         top = access._top_folder(repo, root)
         if top is None:
             return None
