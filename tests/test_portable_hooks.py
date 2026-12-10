@@ -81,7 +81,7 @@ def test_session_start_warns_when_the_installed_version_differs_from_the_pin(
     assert _context(payload).startswith("Checkpoint.\n")
     assert (
         "Erudition 0.2.0 is installed but this vault pins 0.3.0: "
-        "run uv tool install erudition-mcp==0.3.0"
+        "run erudition upgrade"
     ) in _context(payload)
 
 

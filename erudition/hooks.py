@@ -1030,10 +1030,11 @@ def _run_scoped(subcommand: str | None, name: str, stdin_text: str | None) -> in
 
 def _upgrade_hint(version: str) -> str:
     """How to install `version`. On Windows a running `erudition` (every open
-    Claude session holds one) locks its .exe, and the install fails halfway."""
+    Claude session holds one) locks its .exe, so `erudition upgrade` refuses
+    inside a session and the hint is the raw uv line."""
     if sys.platform == "win32":
         return f"close all Claude sessions, then run uv tool install --force erudition-mcp=={version}"
-    return f"run uv tool install erudition-mcp=={version}"
+    return "run erudition upgrade"
 
 
 def _git_guard(hook_input: dict) -> tuple[int, str]:

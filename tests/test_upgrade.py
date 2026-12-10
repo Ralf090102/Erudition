@@ -1,0 +1,844 @@
+"""`erudition upgrade` and `erudition --version` (v8 ticket 04).
+
+Every machine-facing part is faked: `uv` is a script first on PATH that
+records its argv and writes a new receipt, dist-info and bin shim; the PyPI
+lookup, the platform, the Windows process lister and the child launcher are
+injected through `upgrade.Host`. Nothing real is installed, and the real
+`uv tool dir` is never read.
+"""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import textwrap
+from pathlib import Path
+
+import pytest
+
+import erudition
+from conftest import approve
+from erudition import launch, upgrade
+from test_bootstrap_scope import MANIFEST as SCOPE_MANIFEST
+from test_doctor_json import _cli, scoped  # noqa: F401  (scoped is a fixture)
+
+INSTALLED = "0.9.0"
+PIN = "0.9.1"
+
+FAKE_UV = textwrap.dedent(
+    """
+    import json, os, sys
+    from pathlib import Path
+
+    args = sys.argv[1:]
+    tools, bin_dir = Path(os.environ["FAKE_UV_TOOLS"]), Path(os.environ["FAKE_UV_BIN"])
+    folder = tools / "erudition-mcp"
+    with open(os.environ["FAKE_UV_LOG"], "a", encoding="utf-8") as log:
+        state = {"prev": (tools.parent / "erudition-mcp.prev").is_dir(), "folder": folder.exists()}
+        log.write(json.dumps({"argv": args, **state}) + "\\n")
+    if args == ["tool", "dir"]:
+        print(tools)
+        sys.exit(0)
+    if args == ["tool", "dir", "--bin"]:
+        print(bin_dir)
+        sys.exit(0)
+    if args[:3] == ["tool", "install", "--force"]:
+        version = args[3].split("==")[1]
+        mode = os.environ.get("FAKE_UV_MODE", "ok")
+        site = folder / ("Lib/site-packages" if os.name == "nt" else "lib/python3.12/site-packages")
+        site.mkdir(parents=True, exist_ok=True)
+        named = "0.0.1" if mode == "wrong-version" else version
+        (site / f"erudition_mcp-{named}.dist-info").mkdir(exist_ok=True)
+        shim = bin_dir / "erudition"
+        shim.write_text(open(os.environ["FAKE_STUB"], encoding="utf-8").read(), encoding="utf-8")
+        shim.chmod(0o755)
+        if mode == "fail":
+            print("Resolved 31 packages in 1.76s", file=sys.stderr)
+            print("error: boom", file=sys.stderr)
+            sys.exit(1)
+        if mode != "no-receipt":
+            (folder / "uv-receipt.toml").write_text(
+                f'[tool]\\nrequirements = [{{ name = "erudition-mcp", specifier = "=={version}" }}]\\n',
+                encoding="utf-8",
+            )
+        sys.exit(0)
+    sys.exit(2)
+    """
+)
+
+FAKE_DOCTOR = textwrap.dedent(
+    """
+    import json, os, sys
+
+    with open(os.environ["FAKE_DOCTOR_LOG"], "a", encoding="utf-8") as log:
+        log.write(json.dumps({"who": os.environ.get("FAKE_WHO", "stub"), "argv": sys.argv[1:]}) + "\\n")
+    print("doctor ran")
+    sys.exit(int(os.environ.get("FAKE_DOCTOR_EXIT", "0")))
+    """
+)
+
+
+def _command(folder: Path, name: str, body: Path, env_prefix: str = "") -> None:
+    """A command `name` in `folder` that runs the Python file `body`."""
+    if os.name == "nt":
+        (folder / f"{name}.cmd").write_text(f'@{env_prefix}"{sys.executable}" "{body}" %*\n', encoding="utf-8")
+    else:
+        script = folder / name
+        script.write_text(f'#!/bin/sh\n{env_prefix}exec "{sys.executable}" "{body}" "$@"\n', encoding="utf-8")
+        script.chmod(0o755)
+
+
+def _receipt(spec: str) -> str:
+    return f'[tool]\nrequirements = [{{ name = "erudition-mcp", {spec} }}]\n'
+
+
+PYPI_RECEIPT = _receipt(f'specifier = "=={INSTALLED}"')
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch):
+    """A vault pinning PIN with an approved lock granting account `acme`
+    (whose config folder exists), a uv tool dir holding INSTALLED from PyPI,
+    a fake uv and a decoy `erudition` first on PATH."""
+    for name in ("ERUDITION_VAULT_PATH", "ERUDITION_CONFIG", "CLAUDE_PROJECT_DIR", "CLAUDE_CONFIG_DIR", "ERUDITION_SCOPE"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setenv("ERUDITION_HOST", "thisbox")
+    vault, home, root, path_dir, tools, uv_bin, scripts = (
+        tmp_path / n for n in ("vault", "home", "Code", "path", "uv/tools", "uv-bin", "scripts")
+    )
+    for folder in (vault / "System", home / ".claude-work" / ".claude", root, path_dir, tools, uv_bin, scripts):
+        folder.mkdir(parents=True)
+    manifest = SCOPE_MANIFEST.replace("tuncarp", "acme").replace("Tuncarp", "Acme")
+    (vault / "System" / "machines.toml").write_text(manifest.format(root=root, version=PIN), encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    approve(vault)
+
+    (scripts / "fake_uv.py").write_text(FAKE_UV, encoding="utf-8")
+    (scripts / "fake_doctor.py").write_text(FAKE_DOCTOR, encoding="utf-8")
+    stub = scripts / "stub.sh"
+    stub.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{scripts / "fake_doctor.py"}" "$@"\n', encoding="utf-8")
+    _command(path_dir, "uv", scripts / "fake_uv.py")
+    decoy = "set FAKE_WHO=decoy&& " if os.name == "nt" else "FAKE_WHO=decoy "
+    _command(path_dir, "erudition", scripts / "fake_doctor.py", decoy)
+    monkeypatch.setenv("PATH", str(path_dir) + os.pathsep + os.environ["PATH"])
+    for key, value in (("TOOLS", tools), ("BIN", uv_bin), ("LOG", tmp_path / "uv.jsonl")):
+        monkeypatch.setenv(f"FAKE_UV_{key}", str(value))
+    monkeypatch.setenv("FAKE_STUB", str(stub))
+    monkeypatch.setenv("FAKE_DOCTOR_LOG", str(tmp_path / "doctor.jsonl"))
+    monkeypatch.setattr(erudition, "__version__", INSTALLED)
+    monkeypatch.chdir(tmp_path)
+
+    world = {"tmp": tmp_path, "vault": vault, "home": home, "tools": tools, "bin": uv_bin,
+             "folder": tools / "erudition-mcp", "prev": tools.parent / "erudition-mcp.prev",
+             "log": tools.parent / "erudition-mcp-upgrade.log"}
+    _install_current(world, PYPI_RECEIPT)
+    return world
+
+
+def _site(folder: Path) -> Path:
+    return folder / ("Lib/site-packages" if os.name == "nt" else "lib/python3.12/site-packages")
+
+
+def _install_current(world, receipt: str | None, version: str = INSTALLED, direct_url: dict | None = None) -> None:
+    folder = world["folder"]
+    info = _site(folder) / f"erudition_mcp-{version}.dist-info"
+    info.mkdir(parents=True, exist_ok=True)
+    (info / "METADATA").write_text(f"Name: erudition-mcp\nVersion: {version}\n", encoding="utf-8")
+    if direct_url is not None:
+        (info / "direct_url.json").write_text(json.dumps(direct_url), encoding="utf-8")
+    if receipt is not None:
+        (folder / "uv-receipt.toml").write_text(receipt, encoding="utf-8")
+    (world["bin"] / "erudition").write_text("#!/bin/sh\necho old shim\n", encoding="utf-8")
+
+
+def _host(world, **overrides) -> upgrade.Host:
+    launched: list = []
+    fields = {
+        "platform": "linux",
+        "prefix": world["folder"],
+        "executable": str(world["folder"] / "bin" / "python"),
+        "pypi": lambda version: True,
+        "processes": lambda: [],
+        "pid": 300,
+        "launch": lambda argv, log_root: launched.append((argv, log_root)),
+        "base_python": lambda: "C:/uv/python/cpython-3.13/python.exe",
+        "in_use": lambda path: False,
+    }
+    fields.update(overrides)
+    host = upgrade.Host(**fields)
+    world["launched"] = launched
+    return host
+
+
+def _upgrade(world, capsys, *args, host=None) -> tuple[int, list[str]]:
+    code = upgrade.run([*args, "--vault", str(world["vault"])], host or _host(world))
+    return code, capsys.readouterr().out.splitlines()
+
+
+def _uv_calls(world) -> list[list[str]]:
+    log = world["tmp"] / "uv.jsonl"
+    if not log.exists():
+        return []
+    return [json.loads(line)["argv"] for line in log.read_text(encoding="utf-8").splitlines()]
+
+
+def _installs(world) -> list[list[str]]:
+    return [argv for argv in _uv_calls(world) if argv[:2] == ["tool", "install"]]
+
+
+def _doctor_calls(world) -> list[dict]:
+    log = world["tmp"] / "doctor.jsonl"
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+
+
+def _tree(*roots: Path) -> dict[str, bytes | None]:
+    """Every path under the roots with its bytes (None for a folder)."""
+    state: dict[str, bytes | None] = {}
+    for root in roots:
+        for path in sorted(root.rglob("*")):
+            state[str(path)] = path.read_bytes() if path.is_file() else None
+    return state
+
+
+def _receipt_text(world) -> str:
+    return (world["folder"] / "uv-receipt.toml").read_text(encoding="utf-8")
+
+
+posix_only = pytest.mark.skipif(sys.platform == "win32", reason="the POSIX path runs the bin shim, a sh script here")
+
+
+# --- up to date ------------------------------------------------------------
+
+
+def test_up_to_date_says_so_and_installs_nothing(world, capsys):
+    _set_pin(world, INSTALLED)
+
+    code, out = _upgrade(world, capsys)
+    check_code, check_out = _upgrade(world, capsys, "--check")
+
+    assert (code, out) == (0, [f"✅ upgrade: {INSTALLED} installed (pypi), matches the pin"])
+    assert (check_code, check_out) == (0, out)
+    assert _installs(world) == []
+
+
+def _set_pin(world, version: str) -> None:
+    path = world["vault"] / "System" / "machines.toml"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(re.sub(r'erudition_version = "[^"]*"', f'erudition_version = "{version}"', text), encoding="utf-8")
+
+
+# --- the POSIX install -----------------------------------------------------
+
+
+@posix_only
+def test_a_newer_pin_installs_it_and_runs_both_doctors_from_the_bin_dir(world, capsys):
+    code, out = _upgrade(world, capsys)
+
+    assert out == [
+        f"↷ upgrade: installing {PIN} (was {INSTALLED}, pypi)",
+        "── doctor ──",
+        "doctor ran",
+        "── doctor --scope acme ──",
+        "doctor ran",
+        f"✅ upgrade: {PIN} installed",
+    ]
+    assert code == 0
+    install = [json.loads(line) for line in (world["tmp"] / "uv.jsonl").read_text(encoding="utf-8").splitlines()
+               if json.loads(line)["argv"][:2] == ["tool", "install"]]
+    assert [entry["argv"] for entry in install] == [["tool", "install", "--force", f"erudition-mcp=={PIN}"]]
+    assert install[0]["prev"] and not install[0]["folder"]
+    vault = str(world["vault"].resolve())
+    assert _doctor_calls(world) == [
+        {"who": "stub", "argv": ["doctor", "--vault", vault]},
+        {"who": "stub", "argv": ["doctor", "--scope", "acme", "--vault", vault]},
+    ]
+    assert f'"=={PIN}"' in _receipt_text(world)
+    assert not world["prev"].exists()
+    assert not (world["tools"].parent / "erudition-mcp.prev-shim").exists()
+
+
+@posix_only
+def test_a_source_receipt_at_the_same_version_is_replaced(world, capsys):
+    source = str(world["tmp"] / "src" / "Erudition")
+    _install_current(world, _receipt(f'directory = "{source}"'))
+    _set_pin(world, INSTALLED)
+
+    code, out = _upgrade(world, capsys)
+
+    assert out[0] == f"↷ upgrade: installing {INSTALLED} (was {INSTALLED}, source ({source})), replacing a source install"
+    assert out[-1] == f"✅ upgrade: {INSTALLED} installed"
+    assert code == 0
+    assert _installs(world) == [["tool", "install", "--force", f"erudition-mcp=={INSTALLED}"]]
+
+
+def test_a_stale_pypi_receipt_yields_to_direct_url(world, capsys):
+    url = "file:///C:/Users/someone/worktrees/Erudition/v7-build"
+    shutil.rmtree(world["folder"])
+    _install_current(world, _receipt('specifier = "==0.7.3"'), direct_url={"url": url, "dir_info": {}})
+
+    code, out = _upgrade(world, capsys, "--check")
+
+    assert out == [
+        f"↷ upgrade: would install {PIN} (installed {INSTALLED}, source ({url}))",
+        "  replacing a source install",
+    ]
+    assert code == 0
+
+
+def test_an_editable_receipt_is_a_source_install(world, capsys):
+    _install_current(world, _receipt('editable = "D:/GitHub/Erudition"'))
+
+    _, out = _upgrade(world, capsys, "--check")
+
+    assert out[0] == f"↷ upgrade: would install {PIN} (installed {INSTALLED}, source (D:/GitHub/Erudition))"
+
+
+def test_to_an_older_version_says_downgrading(world, capsys):
+    code, out = _upgrade(world, capsys, "--check", "--to", "0.8.0")
+
+    assert out == [f"↷ upgrade: would install 0.8.0 (installed {INSTALLED}, pypi)", "  downgrading"]
+    assert code == 0
+    assert _installs(world) == []
+
+
+def test_check_prints_the_plan_and_installs_nothing(world, capsys):
+    before = _tree(world["tools"], world["bin"])
+
+    code, out = _upgrade(world, capsys, "--check")
+
+    assert (code, out) == (0, [f"↷ upgrade: would install {PIN} (installed {INSTALLED}, pypi)"])
+    assert _installs(world) == []
+    assert _tree(world["tools"], world["bin"]) == before
+
+
+# --- refusals --------------------------------------------------------------
+
+
+def test_no_receipt_is_not_a_uv_tool_install(world, capsys):
+    (world["folder"] / "uv-receipt.toml").unlink()
+    host = _host(world)
+
+    code, out = _upgrade(world, capsys, host=host)
+
+    assert out == [
+        f"❌ upgrade: this erudition is not a uv tool install ({host.executable}); "
+        f"install it with: uv tool install erudition-mcp=={PIN}"
+    ]
+    assert code == 1 and _installs(world) == []
+
+
+def test_a_process_outside_the_tool_folder_is_not_a_uv_tool_install(world, capsys):
+    host = _host(world, prefix=world["tmp"] / "dev-venv", executable="/dev/venv/bin/python")
+
+    code, out = _upgrade(world, capsys, host=host)
+
+    assert out == [
+        "❌ upgrade: this erudition is not a uv tool install (/dev/venv/bin/python); "
+        f"install it with: uv tool install erudition-mcp=={PIN}"
+    ]
+    assert code == 1
+
+
+def test_no_pin_and_no_to_is_refused(world, capsys):
+    path = world["vault"] / "System" / "machines.toml"
+    path.write_text(re.sub(r'erudition_version = "[^"]*"\n', "", path.read_text(encoding="utf-8")), encoding="utf-8")
+
+    code, out = _upgrade(world, capsys)
+
+    assert (code, out) == (1, ["❌ upgrade: the vault pins no erudition_version; pass --to <version>"])
+    assert _uv_calls(world) == []
+
+
+def test_a_malformed_to_is_refused(world, capsys):
+    code, out = _upgrade(world, capsys, "--to", "latest")
+
+    assert (code, out) == (1, ["❌ upgrade: --to takes a version like 1.2.3, not latest"])
+    assert _uv_calls(world) == []
+
+
+def test_uv_missing_is_refused(world, capsys):
+    code, out = _upgrade(world, capsys, host=_host(world, which=lambda name: None))
+
+    assert (code, out) == (1, ["❌ upgrade: uv not found; install it from https://docs.astral.sh/uv/"])
+    assert _uv_calls(world) == []
+
+
+def test_a_version_pypi_does_not_have_is_refused(world, capsys):
+    code, out = _upgrade(world, capsys, host=_host(world, pypi=lambda version: False))
+
+    assert (code, out) == (1, [f"❌ upgrade: erudition-mcp {PIN} is not on PyPI (yet?)"])
+    assert _installs(world) == []
+
+
+def test_pypi_unreachable_is_refused(world, capsys):
+    def offline(version):
+        raise upgrade.PyPIUnreachable("Name or service not known")
+
+    code, out = _upgrade(world, capsys, host=_host(world, pypi=offline))
+
+    assert (code, out) == (1, ["❌ upgrade: PyPI unreachable (Name or service not known)"])
+    assert _installs(world) == []
+
+
+def test_pypi_lookup_maps_404_to_false_and_other_errors_to_unreachable(monkeypatch):
+    import urllib.error
+
+    def raising(error):
+        def urlopen(url, timeout):
+            raise error
+        return urlopen
+
+    monkeypatch.setattr(upgrade.urllib.request, "urlopen",
+                        raising(urllib.error.HTTPError("u", 404, "Not Found", None, None)))  # type: ignore[arg-type]
+    assert upgrade.pypi_has("9.9.9") is False
+    monkeypatch.setattr(upgrade.urllib.request, "urlopen", raising(urllib.error.URLError("no route")))
+    with pytest.raises(upgrade.PyPIUnreachable, match="no route"):
+        upgrade.pypi_has("9.9.9")
+
+
+# --- failure and rollback --------------------------------------------------
+
+
+def test_uv_failing_restores_the_tool_folder_and_the_shim_byte_for_byte(world, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_UV_MODE", "fail")
+    before = _tree(world["tools"], world["bin"])
+
+    code, out = _upgrade(world, capsys)
+
+    assert out == [
+        f"↷ upgrade: installing {PIN} (was {INSTALLED}, pypi)",
+        f"❌ upgrade: install failed (error: boom); restored {INSTALLED}",
+    ]
+    assert code == 1
+    assert _tree(world["tools"], world["bin"]) == before
+    assert not world["prev"].exists()
+    assert _doctor_calls(world) == []
+
+
+def test_an_interrupted_install_restores_the_tree_and_propagates(world, capsys, monkeypatch):
+    before = _tree(world["tools"], world["bin"])
+
+    def interrupted(uv, version, paths):
+        _site(paths.folder).mkdir(parents=True)
+        (world["bin"] / "erudition").write_text("half-written new shim\n", encoding="utf-8")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(upgrade, "_install", interrupted)
+
+    with pytest.raises(KeyboardInterrupt):
+        upgrade.run(["--vault", str(world["vault"])], _host(world))
+
+    assert _tree(world["tools"], world["bin"]) == before
+    assert not world["prev"].exists()
+    assert not (world["tools"].parent / "erudition-mcp.prev-shim").exists()
+
+
+def _killed_mid_install(world) -> dict[str, bytes | None]:
+    """The state a hard kill during the install leaves: the folder in
+    `.prev`, the shim copy beside it, the live shim overwritten. Returns the
+    tree as it was before."""
+    before = _tree(world["tools"], world["bin"])
+    os.rename(world["folder"], world["prev"])
+    shutil.copy2(world["bin"] / "erudition", world["tools"].parent / "erudition-mcp.prev-shim")
+    (world["bin"] / "erudition").write_text("half-written new shim\n", encoding="utf-8")
+    return before
+
+
+def test_a_rerun_after_a_hard_kill_restores_the_previous_install(world, capsys):
+    before = _killed_mid_install(world)
+    _set_pin(world, INSTALLED)
+
+    code, out = _upgrade(world, capsys)
+
+    assert out == [
+        f"↷ upgrade: restored {world['prev']} left by an interrupted run",
+        f"✅ upgrade: {INSTALLED} installed (pypi), matches the pin",
+    ]
+    assert code == 0
+    assert _tree(world["tools"], world["bin"]) == before
+    assert not world["prev"].exists()
+
+
+def test_check_after_a_hard_kill_only_reports_the_restore(world, capsys):
+    _killed_mid_install(world)
+    after_kill = _tree(world["tools"], world["tools"].parent, world["bin"])
+
+    code, out = _upgrade(world, capsys, "--check")
+
+    assert out == [
+        f"↷ upgrade: would restore {world['prev']} left by an interrupted run",
+        f"↷ upgrade: would install {PIN} (installed {INSTALLED}, pypi)",
+    ]
+    assert code == 0
+    assert _tree(world["tools"], world["tools"].parent, world["bin"]) == after_kill
+    assert _installs(world) == []
+
+
+def test_a_leftover_prev_beside_an_incomplete_folder_is_kept(world, capsys):
+    world["prev"].mkdir()
+    (world["prev"] / "uv-receipt.toml").write_text(PYPI_RECEIPT, encoding="utf-8")
+    shutil.rmtree(_site(world["folder"]))
+    before = _tree(world["tools"].parent)
+
+    code, out = _upgrade(world, capsys)
+
+    assert out == [
+        f"❌ upgrade: {world['folder']} is incomplete (no receipt or dist-info) and {world['prev']} "
+        "holds an earlier install; move one of them away, then rerun"
+    ]
+    assert code == 1
+    assert _tree(world["tools"].parent) == before and _installs(world) == []
+
+
+@pytest.mark.parametrize(("platform", "held", "plan", "code"), [
+    ("linux", False, "(will be removed)", 0),
+    ("win32", False, "(will be removed)", 0),
+    ("win32", True, "(in use: will refuse)", 1),
+])
+def test_check_names_a_leftover_prev_and_exits_as_the_run_would(world, capsys, platform, held, plan, code):
+    world["prev"].mkdir()
+    host = _host(world, platform=platform, in_use=lambda path: held)
+
+    check_code, out = _upgrade(world, capsys, "--check", host=host)
+
+    assert f"  leftover {world['prev']} from an earlier run {plan}" in out
+    assert check_code == code
+    if held:
+        assert out[-1] == f"❌ upgrade: {world['prev']} is still in use by an old session; close it and rerun"
+        run_code, run_out = _upgrade(world, capsys, host=host)
+        assert (run_code, run_out) == (1, [out[-1]])
+    assert world["prev"].exists()
+
+
+@pytest.mark.parametrize(("mode", "reason"), [
+    ("no-receipt", "uv wrote no uv-receipt.toml"),
+    ("wrong-version", f"the new install holds no erudition_mcp-{PIN}.dist-info"),
+])
+def test_uv_exiting_0_without_a_good_install_is_rolled_back(world, capsys, monkeypatch, mode, reason):
+    monkeypatch.setenv("FAKE_UV_MODE", mode)
+    before = _tree(world["tools"])
+
+    code, out = _upgrade(world, capsys)
+
+    assert out[-1] == f"❌ upgrade: install failed ({reason}); restored {INSTALLED}"
+    assert code == 1
+    assert _tree(world["tools"]) == before
+    assert not world["prev"].exists()
+
+
+def test_a_failed_restore_prints_both_errors_and_the_manual_line(world, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_UV_MODE", "fail")
+
+    def stuck(path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    code, out = _upgrade(world, capsys, host=_host(world, remove_tree=stuck))
+
+    assert out[-1] == (
+        f"❌ upgrade: install failed (error: boom); restoring {INSTALLED} failed too "
+        f"([Errno 13] Permission denied: '{world['folder']}'); "
+        f"repair by hand: uv tool install --force erudition-mcp=={PIN}"
+    )
+    assert code == 1
+
+
+def test_a_leftover_prev_is_deleted_first(world, capsys):
+    world["prev"].mkdir()
+    (world["prev"] / "junk").write_text("x", encoding="utf-8")
+    host = _host(world, platform="win32")
+
+    code, _ = _upgrade(world, capsys, host=host)
+
+    assert code == 0 and not world["prev"].exists()
+
+
+def test_a_leftover_prev_still_in_use_on_windows_is_refused(world, capsys):
+    world["prev"].mkdir()
+
+    def in_use(path):
+        raise PermissionError(5, "Access is denied", str(path))
+
+    code, out = _upgrade(world, capsys, host=_host(world, platform="win32", remove_tree=in_use))
+
+    assert out == [f"❌ upgrade: {world['prev']} is still in use by an old session; close it and rerun"]
+    assert code == 1
+    assert _installs(world) == [] and world["launched"] == []
+
+
+@posix_only
+def test_a_failing_doctor_keeps_the_install_and_exits_1(world, capsys, monkeypatch):
+    monkeypatch.setenv("FAKE_DOCTOR_EXIT", "1")
+
+    code, out = _upgrade(world, capsys)
+
+    assert out[-1] == f"❌ upgrade: {PIN} installed, but a doctor failed (see above)"
+    assert code == 1
+    assert f'"=={PIN}"' in _receipt_text(world)
+    assert not world["prev"].exists()
+
+
+# --- the work account ------------------------------------------------------
+
+
+def test_a_work_account_is_refused(scoped):  # noqa: F811
+    result = _cli(scoped, "upgrade", "--check", "--vault", str(scoped["vault"]), config_dir=scoped["config"])
+
+    assert result.returncode == 1
+    assert result.stdout == "Refused: only the personal account can run erudition upgrade (this is acme).\n"
+
+
+# --- Windows ---------------------------------------------------------------
+
+
+def _win_tree(world, *, others: bool) -> list[upgrade.Proc]:
+    """This upgrade's chain (shell → trampoline → venv launcher → base
+    interpreter, pid 300) and, with `others`, a session's server."""
+    trampoline = str(world["bin"] / "erudition.exe")
+    launcher = str(world["folder"] / "Scripts" / "python.exe")
+    base = "C:/uv/python/cpython-3.13/python.exe"
+    procs = [
+        upgrade.Proc(10, 1, "C:/Windows/System32/cmd.exe"),
+        upgrade.Proc(100, 10, trampoline),
+        upgrade.Proc(200, 100, launcher),
+        upgrade.Proc(300, 200, base),
+        upgrade.Proc(500, 1, base),
+    ]
+    if others:
+        procs += [upgrade.Proc(14092, 4092, trampoline), upgrade.Proc(2560, 14092, launcher),
+                  upgrade.Proc(22780, 2560, base), upgrade.Proc(2561, 14092, str(world["folder"] / "Scripts" / "pythonw.exe"))]
+    return procs
+
+
+def test_windows_with_other_erudition_processes_refuses_with_the_raw_uv_line(world, capsys):
+    host = _host(world, platform="win32", processes=lambda: _win_tree(world, others=True))
+
+    code, out = _upgrade(world, capsys, host=host)
+
+    assert out == [
+        "❌ upgrade: 3 erudition processes are running (14092, 2560, 2561); close every Claude session, "
+        f"then run in a plain terminal: uv tool install --force erudition-mcp=={PIN}"
+    ]
+    assert code == 1
+    assert _installs(world) == [] and world["launched"] == []
+
+
+def test_windows_check_counts_the_processes_and_fails_when_any_run(world, capsys):
+    busy = _host(world, platform="win32", processes=lambda: _win_tree(world, others=True))
+    idle = _host(world, platform="win32", processes=lambda: _win_tree(world, others=False))
+
+    busy_code, busy_out = _upgrade(world, capsys, "--check", host=busy)
+    idle_code, idle_out = _upgrade(world, capsys, "--check", host=idle)
+
+    plan = f"↷ upgrade: would install {PIN} (installed {INSTALLED}, pypi)"
+    assert busy_out[:2] == [plan, "  running erudition processes: 3"] and busy_out[2].startswith("❌ upgrade: 3 ")
+    assert busy_code == 1
+    assert (idle_code, idle_out) == (0, [plan, "  running erudition processes: 0"])
+
+
+def test_windows_alone_hands_the_install_to_a_detached_child(world, capsys):
+    host = _host(world, platform="win32", processes=lambda: _win_tree(world, others=False))
+    before = _tree(world["tools"], world["bin"])
+
+    code, out = _upgrade(world, capsys, host=host)
+
+    assert out == [
+        f"↷ upgrade: installing {PIN} (was {INSTALLED}, pypi)",
+        "↷ upgrade: finishing in the background; open a new terminal and run erudition doctor",
+    ]
+    assert code == 0
+    assert _installs(world) == [] and _doctor_calls(world) == []
+    assert _tree(world["tools"], world["bin"]) == before
+    [(argv, log_root)] = world["launched"]
+    script = world["tools"].parent / "erudition-mcp-upgrade.py"
+    assert argv[:3] == ["C:/uv/python/cpython-3.13/python.exe", "-I", str(script)]
+    assert script.read_text(encoding="utf-8") == Path(upgrade.__file__).read_text(encoding="utf-8")
+    options = dict(zip(argv[3::2], argv[4::2], strict=True))
+    assert options["--wait"] == "300,200,100"
+    assert (options["--version"], options["--was"], options["--tools"]) == (PIN, INSTALLED, str(world["tools"]))
+    assert Path(options["--uv"]).stem == "uv"
+    assert log_root == world["vault"].resolve()
+
+
+def test_the_default_launcher_uses_launch_py_creation_flags(monkeypatch, tmp_path):
+    flags = {"CREATE_NEW_PROCESS_GROUP": 0x200, "CREATE_NO_WINDOW": 0x08000000, "CREATE_BREAKAWAY_FROM_JOB": 0x01000000}
+    for name, value in flags.items():
+        monkeypatch.setattr(subprocess, name, value, raising=False)
+    started: list = []
+    monkeypatch.setattr(launch.subprocess, "Popen", lambda argv, **kwargs: started.append((argv, kwargs)))
+    monkeypatch.setattr(sys, "platform", "win32")
+
+    upgrade.launch_child(["base.exe", "-I", "script.py"], tmp_path)
+
+    [(argv, kwargs)] = started
+    assert argv == ["base.exe", "-I", "script.py"]
+    assert kwargs["creationflags"] == sum(flags.values())
+
+
+def test_the_base_interpreter_comes_from_pyvenv_cfg(tmp_path):
+    home = tmp_path / "cpython-3.13"
+    home.mkdir()
+    (home / "python.exe").write_text("", encoding="utf-8")
+    (tmp_path / "venv").mkdir()
+    (tmp_path / "venv" / "pyvenv.cfg").write_text(f"home = {home}\nversion = 3.13.5\n", encoding="utf-8")
+
+    assert upgrade.base_interpreter(tmp_path / "venv") == str(home / "python.exe")
+
+
+def _child_paths(world) -> upgrade.ToolPaths:
+    return upgrade.ToolPaths(world["tools"], world["bin"])
+
+
+def _uv() -> str:
+    found = shutil.which("uv")
+    assert found is not None
+    return found
+
+
+def _log_lines(world) -> list[str]:
+    return world["log"].read_text(encoding="utf-8").splitlines()
+
+
+def test_the_child_waits_for_the_chain_then_installs_and_logs(world):
+    script = world["tools"].parent / "erudition-mcp-upgrade.py"
+    shutil.copyfile(upgrade.__file__, script)
+    polls = {"n": 0}
+
+    def alive(pid):
+        polls["n"] += 1
+        return polls["n"] <= 3
+
+    code = upgrade.finish_in_background(_child_paths(world), PIN, INSTALLED, _uv(), [300, 200, 100],
+                                        alive=alive, sleep=lambda s: None, processes=lambda: [])
+
+    assert code == 0
+    assert polls["n"] > 3
+    assert not script.exists()
+    assert _installs(world) == [["tool", "install", "--force", f"erudition-mcp=={PIN}"]]
+    assert f'"=={PIN}"' in _receipt_text(world)
+    assert not world["prev"].exists()
+    assert re.fullmatch(rf"\S+ ok installed {re.escape(PIN)}", _log_lines(world)[-1])
+
+
+def test_the_child_restores_the_folder_when_the_install_fails(world, monkeypatch):
+    monkeypatch.setenv("FAKE_UV_MODE", "fail")
+    before = _tree(world["tools"])
+
+    code = upgrade.finish_in_background(_child_paths(world), PIN, INSTALLED, _uv(), [300],
+                                        alive=lambda pid: False, sleep=lambda s: None)
+
+    assert code == 1
+    assert _tree(world["tools"]) == before
+    assert re.fullmatch(rf"\S+ failed install failed \(error: boom\); restored {re.escape(INSTALLED)}",
+                        _log_lines(world)[-1])
+
+
+def test_the_child_gives_up_when_erudition_started_during_the_wait(world):
+    script = world["tools"].parent / "erudition-mcp-upgrade.py"
+    shutil.copyfile(upgrade.__file__, script)
+    before = _tree(world["tools"], world["bin"])
+    started = [upgrade.Proc(300, 1, "C:/uv/python/cpython-3.13/python.exe"),
+               upgrade.Proc(7000, 1, str(world["bin"] / "erudition.exe")),
+               upgrade.Proc(7001, 7000, str(world["folder"] / "Scripts" / "python.exe"))]
+
+    code = upgrade.finish_in_background(_child_paths(world), PIN, INSTALLED, _uv(), [300],
+                                        alive=lambda pid: False, sleep=lambda s: None, processes=lambda: started)
+
+    assert code == 1
+    assert _uv_calls(world) == []
+    assert _tree(world["tools"], world["bin"]) == before
+    assert re.fullmatch(r"\S+ failed gave up: 2 erudition processes started meanwhile \(7000, 7001\)",
+                        _log_lines(world)[-1])
+    assert not script.exists()
+
+
+def test_the_child_gives_up_when_a_pid_never_exits(world):
+    before = _tree(world["tools"], world["bin"])
+    clock = iter(range(0, 1000, 7))
+
+    code = upgrade.finish_in_background(_child_paths(world), PIN, INSTALLED, _uv(), [300, 200],
+                                        alive=lambda pid: pid == 200, sleep=lambda s: None, clock=lambda: next(clock))
+
+    assert code == 1
+    assert _uv_calls(world) == []
+    assert _tree(world["tools"], world["bin"]) == before
+    assert re.fullmatch(r"\S+ failed gave up after 60 s waiting for pid 200 to exit; nothing changed",
+                        _log_lines(world)[-1])
+
+
+def test_the_next_check_prints_the_child_result_once(world, capsys):
+    upgrade.finish_in_background(_child_paths(world), PIN, INSTALLED, _uv(), [300],
+                                 alive=lambda pid: False, sleep=lambda s: None)
+    host = _host(world, platform="win32")
+
+    _, first = _upgrade(world, capsys, "--check", host=host)
+    _, second = _upgrade(world, capsys, "--check", host=host)
+
+    assert re.fullmatch(rf"✅ upgrade: background run at \S+: installed {re.escape(PIN)}", first[0])
+    assert not any("background run" in line for line in second)
+    assert not world["log"].exists()
+    assert world["log"].with_name("erudition-mcp-upgrade.log.seen").exists()
+
+
+def test_the_child_script_runs_alone_on_a_bare_interpreter(world, tmp_path):
+    copy = tmp_path / "elsewhere" / "erudition-mcp-upgrade.py"
+    copy.parent.mkdir()
+    shutil.copyfile(upgrade.__file__, copy)
+    base = getattr(sys, "_base_executable", sys.executable)
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait(timeout=30)
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV")}
+
+    result = subprocess.run(
+        [base, "-I", str(copy), "--tools", str(world["tools"]), "--bin", str(world["bin"]),
+         "--version", PIN, "--was", INSTALLED, "--uv", _uv(), "--wait", str(gone.pid)],
+        capture_output=True, text=True, encoding="utf-8", timeout=120, cwd=tmp_path, env=env,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert f'"=={PIN}"' in _receipt_text(world)
+    assert _log_lines(world)[-1].endswith(f" ok installed {PIN}")
+
+
+def test_the_lister_runs_on_every_platform():
+    procs = upgrade.windows_processes()
+
+    if sys.platform == "win32":
+        assert procs
+    else:
+        assert procs == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the Toolhelp lister reads Windows processes")
+def test_the_windows_lister_finds_this_process_and_its_parent_chain():
+    procs = upgrade.windows_processes()
+    by_pid = {proc.pid: proc for proc in procs}
+
+    me = by_pid[os.getpid()]
+    chain = upgrade.parent_chain(procs, os.getpid())
+
+    assert me.image.lower().endswith(".exe")
+    assert chain[0] == os.getpid() and me.ppid in chain
+    assert upgrade.other_erudition_pids(procs, upgrade.ToolPaths(Path("C:/nowhere/tools"), Path("C:/nowhere/bin")),
+                                        os.getpid()) == []
+
+
+# --- erudition --version ---------------------------------------------------
+
+
+@pytest.mark.parametrize("flag", ["--version", "-V"])
+def test_version_prints_and_exits_without_starting_the_server(flag):
+    proc = subprocess.Popen([sys.executable, "-m", "erudition", flag], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        code = proc.wait(timeout=30)
+    finally:
+        proc.kill()
+        out, _ = proc.communicate(timeout=30)
+
+    assert code == 0
+    assert out.decode("utf-8").strip() == f"erudition {erudition.__version__}"
