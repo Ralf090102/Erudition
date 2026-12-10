@@ -177,6 +177,7 @@ class Facts(NamedTuple):
     changes_version: bool = False  # the commit's __version__ differs from its first parent's
     released_from: str | None = None  # the main commit that last changed __version__, when it is an earlier one
     inside_pr: tuple[int, str] | None = None  # (number, merge sha) of a merged PR holding this commit, not merged at it
+    release_pending: bool = False  # released_from's Tests run, or another Release run, hasn't finished
 
 
 class Decision(NamedTuple):
@@ -207,9 +208,13 @@ def decide(facts: Facts) -> Decision:
     elif facts.trigger == "dispatch":
         action, reason = "error", (f"dispatch sha {sha[:7]} is not a release merge (it doesn't change __version__); "
                                    "dispatch on the release merge")
-    elif facts.released_from is not None:
+    elif facts.released_from is not None and facts.release_pending:
         action, reason = "none", (f"{v} is released from {facts.released_from[:7]} "
                                   "(its own Release run publishes it; dispatch there if that run failed)")
+    elif facts.released_from is not None:
+        made = facts.released_from[:7]
+        state = f"{x} is on PyPI but untagged" if facts.on_pypi else f"{v} is unpublished"
+        action, reason = "error", f"{state} and its release merge {made} has no run pending: dispatch Release on {made}"
     elif not facts.on_pypi:
         action, reason = "error", f"{v} is unpublished: dispatch Release on the release merge"
     else:
@@ -280,7 +285,26 @@ def released_from(sha: str, root: Path) -> str | None:
     return found
 
 
-def gather_facts(trigger: str, sha: str, root: Path, opener, pulls_text: str | None) -> Facts:
+def release_pending(runs_text: str, release_sha: str, own_run_id: int) -> bool:
+    """Whether the release merge `release_sha` may still publish: its push Tests run hasn't finished, or it
+    passed and a Release run other than this one hasn't finished. A `workflow_run` Release run records main's
+    tip at its start as `head_sha`, not the commit it was triggered for, so Release runs are judged by status.
+    `runs_text` is the JSON of `actions/runs?branch=main`, newest first; a release merge older than it is over."""
+    try:
+        runs = json.loads(runs_text)["workflow_runs"]
+        tests = [r for r in runs if r["name"] == "Tests" and r["event"] == "push" and r["head_sha"] == release_sha]
+        others = [r for r in runs if r["name"] == "Release" and r["id"] != own_run_id]
+        if not tests:
+            return False
+        if tests[0]["status"] != "completed":
+            return True
+        return tests[0]["conclusion"] == "success" and any(r["status"] != "completed" for r in others)
+    except (ValueError, KeyError, TypeError) as error:
+        raise Unreachable(f"unreadable runs response ({error})") from error
+
+
+def gather_facts(trigger: str, sha: str, root: Path, opener, pulls_text: str | None,
+                 runs_text: str | None = None, own_run_id: int = 0) -> Facts:
     """Collect the facts for `decide`. Raises Failed (unreadable version) or Unreachable (PyPI, origin, gh)."""
     version = base_version(sha, root)
     if version is None or not SEMVER.match(version):
@@ -292,8 +316,10 @@ def gather_facts(trigger: str, sha: str, root: Path, opener, pulls_text: str | N
         raise Unreachable(f"PyPI unreachable ({error})") from error
     pr = pr_for(pulls_text or "[]", sha)
     changed = trigger == "dispatch" and changes_version(sha, version, root)
+    made = released_from(sha, root)
+    pending = made is not None and runs_text is not None and release_pending(runs_text, made, own_run_id)
     return Facts(sha, version, tag_sha, on_pypi, pr[0] if pr else None, pr[1] if pr else None, trigger, changed,
-                 released_from(sha, root), containing_pr(pulls_text or "[]", sha))
+                 made, containing_pr(pulls_text or "[]", sha), pending)
 
 
 def write_outputs(decision: Decision) -> None:
@@ -317,7 +343,8 @@ def decide_command(args: argparse.Namespace, opener) -> int:
         elif not FULL_SHA.match(args.sha):
             raise Failed(f"workflow_run sha {args.sha} is not a full commit id")
         pulls = Path(args.pulls).read_text(encoding="utf-8") if args.pulls else None
-        decision = decide(gather_facts(args.trigger, args.sha, root, opener, pulls))
+        runs = Path(args.runs).read_text(encoding="utf-8") if args.runs else None
+        decision = decide(gather_facts(args.trigger, args.sha, root, opener, pulls, runs, args.run_id))
     except Failed as error:
         say(str(error))
         return 1
@@ -408,6 +435,8 @@ def main(argv: list[str] | None = None, opener=urllib.request.urlopen) -> int:
     decide_parser.add_argument("--trigger", required=True, choices=["workflow_run", "dispatch"])
     decide_parser.add_argument("--sha", required=True, help="the commit: the workflow_run head SHA or the dispatch input")
     decide_parser.add_argument("--pulls", help="file with the JSON of commits/<sha>/pulls")
+    decide_parser.add_argument("--runs", help="file with the JSON of actions/runs?branch=main")
+    decide_parser.add_argument("--run-id", type=int, default=0, help="this Release run's id, left out of --runs")
     args = parser.parse_args(argv)
     if args.command == "pr":
         return pr_command(args, opener)
