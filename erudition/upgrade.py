@@ -218,7 +218,15 @@ def replace_install(
         os.rename(paths.folder, paths.prev)
     except OSError as exc:
         return Outcome(False, f"couldn't move {paths.folder} aside ({exc}); nothing changed")
-    reason = _save_shim(shim, paths) or _install(uv, version, paths)
+    try:
+        reason = _save_shim(shim, paths) or _install(uv, version, paths)
+    except BaseException as interrupted:
+        try:
+            _restore(paths, shim, remove_tree)
+        except OSError as exc:
+            interrupted.add_note(f"restoring {was} failed too ({exc}); "
+                                 f"repair by hand: uv tool install --force {PACKAGE}=={version}")
+        raise
     if reason is None:
         problems = [p for p in (_discard(paths.prev, remove_tree), _discard(paths.prev_shim, remove_tree)) if p]
         return Outcome(True, f"installed {version}", "; ".join(problems) or None)
@@ -278,11 +286,25 @@ def finish_in_background(
     clock: Callable[[], float] = time.monotonic,
     timeout: int = WAIT_SECONDS,
     remove_tree: Callable[[Path], None] = _rmtree,
+    processes: Callable[[], list[Proc]] | None = None,
 ) -> int:
     """The Windows child: wait until every pid in `wait_for` has exited (at
-    most `timeout` seconds, then give up with nothing touched), replace the
-    install, and log the result. The bin shim is left alone: it is the same
+    most `timeout` seconds, then give up with nothing touched), check that no
+    `erudition` started meanwhile, replace the install, log the result, and
+    delete its own script copy. The bin shim is left alone: it is the same
     file for every version."""
+    try:
+        return _finish(paths, version, was, uv, wait_for, alive, sleep, clock, timeout, remove_tree,
+                       processes or windows_processes)
+    finally:
+        _discard(paths.script, remove_tree)
+
+
+def _finish(
+    paths: ToolPaths, version: str, was: str, uv: str, wait_for: list[int], alive: Callable[[int], bool],
+    sleep: Callable[[float], None], clock: Callable[[], float], timeout: int,
+    remove_tree: Callable[[Path], None], processes: Callable[[], list[Proc]],
+) -> int:
     deadline = clock() + timeout
     while True:
         running = [pid for pid in wait_for if alive(pid)]
@@ -293,6 +315,15 @@ def finish_in_background(
                                       "nothing changed")
             return 1
         sleep(POLL_SECONDS)
+    try:
+        started = [proc.pid for proc in processes() if is_erudition(proc.image, paths)]
+    except OSError as exc:
+        _log_result(paths, False, f"gave up: couldn't list the running processes ({exc}); nothing changed")
+        return 1
+    if started:
+        _log_result(paths, False, f"gave up: {len(started)} erudition processes started meanwhile "
+                                  f"({', '.join(str(pid) for pid in started)})")
+        return 1
     outcome = replace_install(paths, version, was, uv, shim=None, remove_tree=remove_tree)
     _log_result(paths, outcome.ok, outcome.text + (f"; {outcome.warning}" if outcome.warning else ""))
     return 0 if outcome.ok else 1
@@ -442,6 +473,23 @@ def base_interpreter(venv: Path) -> str:
     return str(getattr(sys, "_base_executable", sys.executable))
 
 
+def held_by_a_process(folder: Path) -> bool:
+    """Whether a running process holds the venv launcher in `folder`, which
+    then can't be deleted. False off Windows, where nothing holds it."""
+    if sys.platform != "win32":
+        return False
+    for name in ("python.exe", "pythonw.exe"):
+        try:
+            fd = os.open(folder / "Scripts" / name, os.O_RDWR)
+        except PermissionError:
+            # platform: Windows refuses to open a running image for writing (a sharing violation)
+            return True
+        except OSError:
+            continue
+        os.close(fd)
+    return False
+
+
 def _base_python() -> str:
     return base_interpreter(Path(sys.prefix))
 
@@ -469,6 +517,7 @@ class Host:
     launch: Callable[[list[str], Path], None] = launch_child
     remove_tree: Callable[[Path], None] = _rmtree
     base_python: Callable[[], str] = _base_python
+    in_use: Callable[[Path], bool] = held_by_a_process
 
 
 def _vault(arg: str | None) -> Path | None:
@@ -509,24 +558,26 @@ def _uv_dir(uv: str, *extra: str) -> Path:
     return Path(result.stdout.strip())
 
 
-def _source(paths: ToolPaths, host: Host, target: str) -> str:
-    """`pypi` or `source (<where>)` for the running install. Refuses when
-    this process isn't running from the uv tool folder."""
+def _source(paths: ToolPaths, host: Host, target: str, folder: Path) -> str:
+    """`pypi` or `source (<where>)` for the install in `folder` (the tool
+    folder, or `.prev` while `--check` leaves a restore pending). Refuses
+    when this process isn't running from the uv tool folder."""
     from erudition import access
 
-    if not paths.receipt.is_file() or not access.same_folder(host.prefix, paths.folder):
+    receipt_path = folder / "uv-receipt.toml"
+    if not receipt_path.is_file() or not access.same_folder(host.prefix, paths.folder):
         raise Refusal(f"this erudition is not a uv tool install ({host.executable}); "
                       f"install it with: uv tool install {PACKAGE}=={target}")
-    for info in dist_infos(paths.folder):
+    for info in dist_infos(folder):
         try:
             url = json.loads((info / "direct_url.json").read_text(encoding="utf-8"))["url"]
         except (OSError, ValueError, KeyError, TypeError):
             continue
         return f"source ({url})"
     try:
-        receipt = tomllib.loads(paths.receipt.read_text(encoding="utf-8"))
+        receipt = tomllib.loads(receipt_path.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as exc:
-        raise Refusal(f"can't read {paths.receipt} ({exc})") from exc
+        raise Refusal(f"can't read {receipt_path} ({exc})") from exc
     for requirement in receipt.get("tool", {}).get("requirements", []):
         if isinstance(requirement, dict) and requirement.get("name") == PACKAGE:
             where = next((requirement[k] for k in _SOURCE_KEYS if isinstance(requirement.get(k), str)), None)
@@ -578,6 +629,45 @@ def _busy(others: list[int], target: str) -> str:
             f"close every Claude session, then run in a plain terminal: uv tool install --force {PACKAGE}=={target}")
 
 
+def _checks_out(folder: Path) -> bool:
+    return (folder / "uv-receipt.toml").is_file() and bool(dist_infos(folder))
+
+
+def _recover_interrupted(paths: ToolPaths, windows: bool, check: bool) -> Path:
+    """A run killed mid-install leaves the tool folder missing and the old
+    install in `.prev`: rename it back (`--check` only says it would). Returns
+    the folder holding the current install."""
+    if os.path.lexists(paths.folder) or not os.path.lexists(paths.prev):
+        return paths.folder
+    if check:
+        print(f"↷ upgrade: would restore {paths.prev} left by an interrupted run")
+        return paths.prev
+    try:
+        os.rename(paths.prev, paths.folder)
+        if not windows and os.path.lexists(paths.prev_shim):
+            os.replace(paths.prev_shim, paths.shim(False))
+    except OSError as exc:
+        raise Refusal(f"couldn't restore {paths.prev} left by an interrupted run ({exc})") from exc
+    print(f"↷ upgrade: restored {paths.prev} left by an interrupted run")
+    return paths.folder
+
+
+def _leftover_held(paths: ToolPaths, host: Host, windows: bool) -> bool | None:
+    """None when there is no leftover `.prev` beside the tool folder, else
+    whether an old session still holds it. Refuses when the tool folder
+    doesn't check out, since `.prev` may then be the only good install."""
+    if not os.path.lexists(paths.prev) or not os.path.lexists(paths.folder):
+        return None
+    if not _checks_out(paths.folder):
+        raise Refusal(f"{paths.folder} is incomplete (no receipt or dist-info) and {paths.prev} holds an earlier "
+                      "install; move one of them away, then rerun")
+    return windows and host.in_use(paths.prev)
+
+
+def _in_use(paths: ToolPaths) -> str:
+    return f"{paths.prev} is still in use by an old session; close it and rerun"
+
+
 def _clear_leftover(paths: ToolPaths, windows: bool, remove_tree: Callable[[Path], None]) -> None:
     for leftover in (paths.prev, paths.prev_shim):
         if not os.path.lexists(leftover):
@@ -586,7 +676,7 @@ def _clear_leftover(paths: ToolPaths, windows: bool, remove_tree: Callable[[Path
             _remove(leftover, remove_tree)
         except OSError as exc:
             if windows:
-                raise Refusal(f"{leftover} is still in use by an old session; close it and rerun") from exc
+                raise Refusal(_in_use(paths)) from exc
             raise Refusal(f"couldn't delete {leftover} ({exc})") from exc
 
 
@@ -677,13 +767,15 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
         raise Refusal(f"uv not found; install it from {UV_DOCS}")
     paths = ToolPaths(_uv_dir(uv), _uv_dir(uv, "--bin"))
     _report_background_run(paths)
-    source = _source(paths, host, target)
+    windows = host.platform == "win32"
+    current = _recover_interrupted(paths, windows, args.check)
+    held = _leftover_held(paths, host, windows)
+    source = _source(paths, host, target, current)
     if target == installed and source == "pypi":
         print(f"✅ upgrade: {target} installed (pypi), matches the pin")
         return 0
     _check_pypi(host, target)
     notes = _notes(target, installed, source)
-    windows = host.platform == "win32"
     others: list[int] = []
     chain: list[int] = []
     if windows:
@@ -697,13 +789,19 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
         print(f"↷ upgrade: would install {target} (installed {installed}, {source})")
         for note in notes:
             print(f"  {note}")
+        if held is not None:
+            print(f"  leftover {paths.prev} from an earlier run {'(in use: will refuse)' if held else '(will be removed)'}")
         if windows:
             print(f"  running erudition processes: {len(others)}")
         if others:
             raise Refusal(_busy(others, target))
+        if held:
+            raise Refusal(_in_use(paths))
         return 0
     if others:
         raise Refusal(_busy(others, target))
+    if held:
+        raise Refusal(_in_use(paths))
     _clear_leftover(paths, windows, host.remove_tree)
     print(f"↷ upgrade: installing {target} (was {installed}, {source})" + "".join(f", {note}" for note in notes))
     if windows:

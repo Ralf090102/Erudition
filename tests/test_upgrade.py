@@ -167,6 +167,7 @@ def _host(world, **overrides) -> upgrade.Host:
         "pid": 300,
         "launch": lambda argv, log_root: launched.append((argv, log_root)),
         "base_python": lambda: "C:/uv/python/cpython-3.13/python.exe",
+        "in_use": lambda path: False,
     }
     fields.update(overrides)
     host = upgrade.Host(**fields)
@@ -419,6 +420,101 @@ def test_uv_failing_restores_the_tool_folder_and_the_shim_byte_for_byte(world, c
     assert _doctor_calls(world) == []
 
 
+def test_an_interrupted_install_restores_the_tree_and_propagates(world, capsys, monkeypatch):
+    before = _tree(world["tools"], world["bin"])
+
+    def interrupted(uv, version, paths):
+        _site(paths.folder).mkdir(parents=True)
+        (world["bin"] / "erudition").write_text("half-written new shim\n", encoding="utf-8")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(upgrade, "_install", interrupted)
+
+    with pytest.raises(KeyboardInterrupt):
+        upgrade.run(["--vault", str(world["vault"])], _host(world))
+
+    assert _tree(world["tools"], world["bin"]) == before
+    assert not world["prev"].exists()
+    assert not (world["tools"].parent / "erudition-mcp.prev-shim").exists()
+
+
+def _killed_mid_install(world) -> dict[str, bytes | None]:
+    """The state a hard kill during the install leaves: the folder in
+    `.prev`, the shim copy beside it, the live shim overwritten. Returns the
+    tree as it was before."""
+    before = _tree(world["tools"], world["bin"])
+    os.rename(world["folder"], world["prev"])
+    shutil.copy2(world["bin"] / "erudition", world["tools"].parent / "erudition-mcp.prev-shim")
+    (world["bin"] / "erudition").write_text("half-written new shim\n", encoding="utf-8")
+    return before
+
+
+def test_a_rerun_after_a_hard_kill_restores_the_previous_install(world, capsys):
+    before = _killed_mid_install(world)
+    _set_pin(world, INSTALLED)
+
+    code, out = _upgrade(world, capsys)
+
+    assert out == [
+        f"↷ upgrade: restored {world['prev']} left by an interrupted run",
+        f"✅ upgrade: {INSTALLED} installed (pypi), matches the pin",
+    ]
+    assert code == 0
+    assert _tree(world["tools"], world["bin"]) == before
+    assert not world["prev"].exists()
+
+
+def test_check_after_a_hard_kill_only_reports_the_restore(world, capsys):
+    _killed_mid_install(world)
+    after_kill = _tree(world["tools"], world["tools"].parent, world["bin"])
+
+    code, out = _upgrade(world, capsys, "--check")
+
+    assert out == [
+        f"↷ upgrade: would restore {world['prev']} left by an interrupted run",
+        f"↷ upgrade: would install {PIN} (installed {INSTALLED}, pypi)",
+    ]
+    assert code == 0
+    assert _tree(world["tools"], world["tools"].parent, world["bin"]) == after_kill
+    assert _installs(world) == []
+
+
+def test_a_leftover_prev_beside_an_incomplete_folder_is_kept(world, capsys):
+    world["prev"].mkdir()
+    (world["prev"] / "uv-receipt.toml").write_text(PYPI_RECEIPT, encoding="utf-8")
+    shutil.rmtree(_site(world["folder"]))
+    before = _tree(world["tools"].parent)
+
+    code, out = _upgrade(world, capsys)
+
+    assert out == [
+        f"❌ upgrade: {world['folder']} is incomplete (no receipt or dist-info) and {world['prev']} "
+        "holds an earlier install; move one of them away, then rerun"
+    ]
+    assert code == 1
+    assert _tree(world["tools"].parent) == before and _installs(world) == []
+
+
+@pytest.mark.parametrize(("platform", "held", "plan", "code"), [
+    ("linux", False, "(will be removed)", 0),
+    ("win32", False, "(will be removed)", 0),
+    ("win32", True, "(in use: will refuse)", 1),
+])
+def test_check_names_a_leftover_prev_and_exits_as_the_run_would(world, capsys, platform, held, plan, code):
+    world["prev"].mkdir()
+    host = _host(world, platform=platform, in_use=lambda path: held)
+
+    check_code, out = _upgrade(world, capsys, "--check", host=host)
+
+    assert f"  leftover {world['prev']} from an earlier run {plan}" in out
+    assert check_code == code
+    if held:
+        assert out[-1] == f"❌ upgrade: {world['prev']} is still in use by an old session; close it and rerun"
+        run_code, run_out = _upgrade(world, capsys, host=host)
+        assert (run_code, run_out) == (1, [out[-1]])
+    assert world["prev"].exists()
+
+
 @pytest.mark.parametrize(("mode", "reason"), [
     ("no-receipt", "uv wrote no uv-receipt.toml"),
     ("wrong-version", f"the new install holds no erudition_mcp-{PIN}.dist-info"),
@@ -608,6 +704,8 @@ def _log_lines(world) -> list[str]:
 
 
 def test_the_child_waits_for_the_chain_then_installs_and_logs(world):
+    script = world["tools"].parent / "erudition-mcp-upgrade.py"
+    shutil.copyfile(upgrade.__file__, script)
     polls = {"n": 0}
 
     def alive(pid):
@@ -615,10 +713,11 @@ def test_the_child_waits_for_the_chain_then_installs_and_logs(world):
         return polls["n"] <= 3
 
     code = upgrade.finish_in_background(_child_paths(world), PIN, INSTALLED, _uv(), [300, 200, 100],
-                                        alive=alive, sleep=lambda s: None)
+                                        alive=alive, sleep=lambda s: None, processes=lambda: [])
 
     assert code == 0
     assert polls["n"] > 3
+    assert not script.exists()
     assert _installs(world) == [["tool", "install", "--force", f"erudition-mcp=={PIN}"]]
     assert f'"=={PIN}"' in _receipt_text(world)
     assert not world["prev"].exists()
@@ -636,6 +735,25 @@ def test_the_child_restores_the_folder_when_the_install_fails(world, monkeypatch
     assert _tree(world["tools"]) == before
     assert re.fullmatch(rf"\S+ failed install failed \(error: boom\); restored {re.escape(INSTALLED)}",
                         _log_lines(world)[-1])
+
+
+def test_the_child_gives_up_when_erudition_started_during_the_wait(world):
+    script = world["tools"].parent / "erudition-mcp-upgrade.py"
+    shutil.copyfile(upgrade.__file__, script)
+    before = _tree(world["tools"], world["bin"])
+    started = [upgrade.Proc(300, 1, "C:/uv/python/cpython-3.13/python.exe"),
+               upgrade.Proc(7000, 1, str(world["bin"] / "erudition.exe")),
+               upgrade.Proc(7001, 7000, str(world["folder"] / "Scripts" / "python.exe"))]
+
+    code = upgrade.finish_in_background(_child_paths(world), PIN, INSTALLED, _uv(), [300],
+                                        alive=lambda pid: False, sleep=lambda s: None, processes=lambda: started)
+
+    assert code == 1
+    assert _uv_calls(world) == []
+    assert _tree(world["tools"], world["bin"]) == before
+    assert re.fullmatch(r"\S+ failed gave up: 2 erudition processes started meanwhile \(7000, 7001\)",
+                        _log_lines(world)[-1])
+    assert not script.exists()
 
 
 def test_the_child_gives_up_when_a_pid_never_exits(world):
@@ -670,12 +788,13 @@ def test_the_child_script_runs_alone_on_a_bare_interpreter(world, tmp_path):
     copy = tmp_path / "elsewhere" / "erudition-mcp-upgrade.py"
     copy.parent.mkdir()
     shutil.copyfile(upgrade.__file__, copy)
+    base = getattr(sys, "_base_executable", sys.executable)
     gone = subprocess.Popen([sys.executable, "-c", "pass"])
     gone.wait(timeout=30)
-    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH",)}
+    env = {k: v for k, v in os.environ.items() if k not in ("PYTHONPATH", "VIRTUAL_ENV")}
 
     result = subprocess.run(
-        [sys.executable, "-I", str(copy), "--tools", str(world["tools"]), "--bin", str(world["bin"]),
+        [base, "-I", str(copy), "--tools", str(world["tools"]), "--bin", str(world["bin"]),
          "--version", PIN, "--was", INSTALLED, "--uv", _uv(), "--wait", str(gone.pid)],
         capture_output=True, text=True, encoding="utf-8", timeout=120, cwd=tmp_path, env=env,
     )
