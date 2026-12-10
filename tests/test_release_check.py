@@ -791,3 +791,15 @@ def test_containing_pr_ignores_the_pr_whose_merge_is_this_commit(rc):
     assert rc.containing_pr(json.dumps(pulls[:1]), SHA) == (1, OTHER)
     assert rc.containing_pr(json.dumps([pull(number=3, merged_at=None, merge_sha=OTHER)]), SHA) is None
     assert rc.containing_pr(json.dumps([pull(number=4, base="feat/x", merge_sha=OTHER)]), SHA) is None
+
+
+def test_wheel_reports_a_subprocess_that_cannot_start(rc, tmp_path, monkeypatch, capsys):
+    write_version(tmp_path, "0.9.0")
+
+    def missing(argv, timeout, **kwargs):
+        raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+    monkeypatch.setattr(rc, "checked", missing)
+    code, lines = run_wheel(rc, tmp_path, capsys)
+    assert code == 1
+    assert lines[-1].startswith("release-check: wheel failed (") and "No such file or directory" in lines[-1]

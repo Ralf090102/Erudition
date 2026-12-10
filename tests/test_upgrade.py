@@ -245,6 +245,14 @@ def test_to_the_installed_version_with_no_pin_says_the_vault_pins_nothing(world,
     assert (code, out) == (0, [f"✅ upgrade: {INSTALLED} installed (pypi), as asked (the vault pins nothing)"])
 
 
+def test_to_with_an_unreadable_manifest_proceeds_as_no_pin(world, capsys):
+    (world["vault"] / "System" / "machines.toml").write_text("this is [not toml\n", encoding="utf-8")
+
+    code, out = _upgrade(world, capsys, "--to", INSTALLED)
+
+    assert (code, out) == (0, [f"✅ upgrade: {INSTALLED} installed (pypi), as asked (the vault pins nothing)"])
+
+
 def _set_pin(world, version: str) -> None:
     path = world["vault"] / "System" / "machines.toml"
     text = path.read_text(encoding="utf-8")
@@ -652,6 +660,29 @@ def test_a_rollback_off_the_pin_with_another_failing_check_still_exits_1(world, 
     assert "❌ hooks: missing → run bootstrap" in out
     assert out[-1] == "❌ upgrade: 0.8.5 installed, but a doctor failed (see above)"
     assert code == 1
+
+
+@posix_only
+def test_a_rollback_whose_doctor_exits_1_with_no_failing_record_is_a_doctor_failure(world, capsys, monkeypatch):
+    _doctor_json(monkeypatch, VAULT_OK)
+    monkeypatch.setenv("FAKE_DOCTOR_EXIT", "1")
+
+    code, out = _upgrade(world, capsys, "--to", "0.8.5")
+
+    assert out[-1] == "❌ upgrade: 0.8.5 installed, but a doctor failed (see above)"
+    assert code == 1
+
+
+@posix_only
+def test_a_rollback_with_a_warning_beside_the_version_failure_still_warns_and_exits_0(world, capsys, monkeypatch):
+    drifted = {"id": "skills", "status": "warn", "subject": None, "detail": "one skill drifted", "fix": None}
+    _doctor_json(monkeypatch, VERSION_FAIL, drifted)
+
+    code, out = _upgrade(world, capsys, "--to", "0.8.5")
+
+    assert "⚠️ skills: one skill drifted" in out
+    assert out[-1] == f"⚠️ upgrade: 0.8.5 installed; the vault pins {PIN}, so doctor's version check fails until the pin changes"
+    assert code == 0
 
 
 @posix_only
