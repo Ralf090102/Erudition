@@ -6,7 +6,8 @@ notes), `digest` (transcripts and commits into Log lines), `pending` (review
 draft Log lines), `access` (see, approve, migrate, export or purge access),
 `zone` (add a zone, grant or revoke it), `scope` (v5 aliases), `upgrade`
 (install the version the vault pins). `--version` (or `-V`) prints the
-version. Anything else starts the MCP server. Subcommands are dispatched before erudition.server is imported, because that module resolves
+version. With no arguments it starts the MCP server; any other first
+argument exits 2 naming the commands. Subcommands are dispatched before erudition.server is imported, because that module resolves
 its config at import time and can't see the hook's project folder
 ($CLAUDE_PROJECT_DIR): importing it first would make a hook fail on a
 machine where the vault comes only from that folder.
@@ -14,6 +15,7 @@ machine where the vault comes only from that folder.
 
 from __future__ import annotations
 
+import importlib
 import sys
 from pathlib import Path
 
@@ -56,69 +58,52 @@ def personal_only_refusal(command: str, rest: list[str]) -> str | None:
     return f"Refused: only the personal account can run erudition {command} (this is {account.id})."
 
 
+RUNNERS: dict[str, tuple[str, str]] = {
+    "hook": ("erudition.hooks", "run_hook_cli"),
+    "bootstrap": ("erudition.bootstrap", "run"),
+    "doctor": ("erudition.doctor", "run"),
+    "lint": ("erudition.lint", "run"),
+    "digest": ("erudition.digest", "run"),
+    "pending": ("erudition.pending", "run"),
+    "access": ("erudition.access_cli", "run"),
+    "zone": ("erudition.access_cli", "run_zone"),
+    "scope": ("erudition.scope_cli", "run"),
+    "upgrade": ("erudition.upgrade", "run"),
+}
+COMMANDS = tuple(RUNNERS)
+
+
+def usage() -> str:
+    return (f"erudition commands: {', '.join(COMMANDS)}, --version, --help. "
+            "With no arguments it starts the MCP server.")
+
+
 def main(argv: list[str] | None = None) -> None:
+    """With no arguments, start the MCP server (how MCP clients launch it).
+    A known command runs; any other first argument exits 2 naming them."""
     args = sys.argv[1:] if argv is None else argv
-    if args and args[0] in ("--version", "-V"):
+    if not args:
+        from erudition import server
+
+        server.mcp.run()
+        return
+    command = args[0]
+    if command in ("--version", "-V"):
         import erudition
 
         print(f"erudition {erudition.__version__}")
         raise SystemExit(0)
-    if args and args[0] in (
-        "hook", "bootstrap", "doctor", "lint", "digest", "pending", "scope", "access", "zone", "upgrade",
-    ):
-        _utf8_output()
-    refusal = personal_only_refusal(args[0], args[1:]) if args else None
+    _utf8_output()
+    if command in ("--help", "-h"):
+        print(usage())
+        raise SystemExit(0)
+    if command not in RUNNERS:
+        print(f"erudition: unknown command {command}. {usage()}", file=sys.stderr)
+        raise SystemExit(2)
+    refusal = personal_only_refusal(command, args[1:])
     if refusal:
         print(refusal)
         raise SystemExit(1)
-    if args and args[0] == "hook":
-        from erudition.hooks import run_hook_cli
-
-        raise SystemExit(run_hook_cli(args))
-    if args and args[0] == "bootstrap":
-        from erudition import bootstrap
-
-        raise SystemExit(bootstrap.run(args[1:]))
-    if args and args[0] == "doctor":
-        from erudition import doctor
-
-        raise SystemExit(doctor.run(args[1:]))
-
-    if args and args[0] == "lint":
-        from erudition import lint
-
-        raise SystemExit(lint.run(args[1:]))
-
-    if args and args[0] == "digest":
-        from erudition import digest
-
-        raise SystemExit(digest.run(args[1:]))
-
-    if args and args[0] == "pending":
-        from erudition import pending
-
-        raise SystemExit(pending.run(args[1:]))
-
-    if args and args[0] == "scope":
-        from erudition import scope_cli
-
-        raise SystemExit(scope_cli.run(args[1:]))
-
-    if args and args[0] == "access":
-        from erudition import access_cli
-
-        raise SystemExit(access_cli.run(args[1:]))
-
-    if args and args[0] == "zone":
-        from erudition import access_cli
-
-        raise SystemExit(access_cli.run_zone(args[1:]))
-
-    if args and args[0] == "upgrade":
-        from erudition import upgrade
-
-        raise SystemExit(upgrade.run(args[1:]))
-
-    from erudition import server
-
-    server.mcp.run()
+    module, function = RUNNERS[command]
+    run = getattr(importlib.import_module(module), function)
+    raise SystemExit(run(args if command == "hook" else args[1:]))
