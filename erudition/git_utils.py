@@ -182,9 +182,9 @@ def _lost_to_another_commit(commit) -> bool:
     """Whether a commit that failed on every attempt kept answering "nothing
     to commit": another git process committed the changes each time, so they
     are in its commits and Stop has no failure to report. A held lock is not
-    that: nothing was committed."""
-    output = commit.stdout + commit.stderr
-    return any(marker in output for marker in _RACED_COMMIT if marker not in _LOCK_HELD)
+    that: nothing was committed. Only stdout counts: git prints that status
+    there, while a rejecting hook's message goes to stderr."""
+    return any(marker in commit.stdout for marker in _RACED_COMMIT if marker not in _LOCK_HELD)
 
 
 def _ahead_of_upstream(vault_path: Path) -> bool:

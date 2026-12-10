@@ -41,13 +41,6 @@ def test_an_existing_git_config_count_is_appended_to(tmp_path):
     assert _git(repo, "config", "--get", "maintenance.auto", env=merged) == "false"
 
 
-RACED_STATUS = (
-    "On branch main\nYour branch is ahead of 'origin/main' by 1 commit.\n\n"
-    "Changes not staged for commit:\n\tmodified:   note.md\n\n"
-    'no changes added to commit (use "git add" and/or "git commit -a")\n'
-)
-
-
 def _vault_with_remote(tmp_path):
     remote = tmp_path / "remote.git"
     vault = tmp_path / "vault"
@@ -62,27 +55,6 @@ def _vault_with_remote(tmp_path):
     _git(vault, "push", "-q", "-u", "origin", "main")
     (vault / "note.md").write_text("two\n", encoding="utf-8")
     return vault
-
-
-def test_stop_does_not_warn_when_another_git_keeps_committing_first(tmp_path, monkeypatch):
-    """obsidian-git commits Stop's staged changes and stages the next ones
-    between each of Stop's commit attempts: every attempt answers "no changes
-    added to commit" and the index is never clean. The changes are in
-    commits that git process made, so Stop has nothing to report."""
-    from erudition import git_utils
-
-    vault = _vault_with_remote(tmp_path)
-    real = git_utils.run_git
-
-    def raced(repo, *args, **kwargs):
-        if args[:1] == ("commit",):
-            return subprocess.CompletedProcess(args, 1, RACED_STATUS, "")
-        if args[:3] == ("diff", "--cached", "--quiet"):
-            return subprocess.CompletedProcess(args, 1, "", "")
-        return real(repo, *args, **kwargs)
-
-    monkeypatch.setattr(git_utils, "run_git", raced)
-    assert git_utils.sync_at_stop(vault) == []
 
 
 def test_stop_still_warns_when_the_commit_lock_stays_held(tmp_path, monkeypatch):
@@ -102,3 +74,53 @@ def test_stop_still_warns_when_the_commit_lock_stays_held(tmp_path, monkeypatch)
     monkeypatch.setattr(git_utils, "run_git", locked)
     monkeypatch.setattr(git_utils, "_LOCK_RETRY_SECONDS", 0)
     assert git_utils.sync_at_stop(vault) == [f"⚠️ git commit failed: {held.strip()}"]
+
+
+def _remote_head(vault):
+    return _git(vault, "ls-remote", "origin", "refs/heads/main").split()[0]
+
+
+def test_stop_pushes_what_another_real_git_committed_on_every_attempt(tmp_path, monkeypatch):
+    """Real git on both sides: before each of Stop's commits, a second git
+    process commits the index; after it, that process stages the next edit.
+    Every attempt fails with git's own "nothing to commit" output on stdout
+    and the index is never clean. Stop reports nothing and still pushes the
+    other process's commits."""
+    from erudition import git_utils
+
+    vault = _vault_with_remote(tmp_path)
+    real = git_utils.run_git
+    edits = iter(range(3, 100))
+    failed = []
+
+    def other_git_wins(repo, *args, **kwargs):
+        if args[:1] != ("commit",):
+            return real(repo, *args, **kwargs)
+        real(repo, "commit", "--quiet", "-m", "vault backup")
+        ours = real(repo, *args, **kwargs)
+        failed.append(ours)
+        (vault / "note.md").write_text(f"{next(edits)}\n", encoding="utf-8")
+        real(repo, "add", "-A")
+        return ours
+
+    monkeypatch.setattr(git_utils, "run_git", other_git_wins)
+    assert git_utils.sync_at_stop(vault) == []
+    assert len(failed) == git_utils._COMMIT_ATTEMPTS
+    assert all(c.returncode != 0 and "nothing" in c.stdout for c in failed)
+    assert _remote_head(vault) == _git(vault, "rev-parse", "HEAD")
+
+
+def test_stop_warns_when_a_pre_commit_hook_rejects_with_race_words_on_stderr(tmp_path):
+    """A hook's rejection is a real failure even when its message happens to
+    say "nothing to commit": git prints its own race output on stdout, so
+    only stdout is read for it. Nothing is pushed."""
+    from erudition import git_utils
+
+    vault = _vault_with_remote(tmp_path)
+    hook = vault / ".git" / "hooks" / "pre-commit"
+    hook.write_text("#!/bin/sh\necho 'nothing to commit: secrets found' >&2\nexit 1\n", encoding="utf-8", newline="\n")
+    hook.chmod(0o755)
+    before = _remote_head(vault)
+
+    assert git_utils.sync_at_stop(vault) == ["⚠️ git commit failed: nothing to commit: secrets found"]
+    assert _remote_head(vault) == before
