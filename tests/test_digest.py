@@ -263,6 +263,27 @@ def test_cli_lock_held(cli_env, world, capsys):
     assert "already running" in capsys.readouterr().out
 
 
+def _dead_pid() -> int:
+    proc = subprocess.Popen([sys.executable, "-c", "pass"])
+    proc.wait()
+    return proc.pid
+
+
+@pytest.mark.parametrize("holder, running", [("dead", False), ("alive", True), ("other host", True)])
+def test_cli_lock_of_a_dead_run_is_taken_over(cli_env, world, capsys, holder, running):
+    """A fresh lock whose run died on this machine doesn't block the next run
+    for the 10-minute stale age; a live holder, or one on another host, does."""
+    from erudition.manifest import machine_name
+
+    cli_env("[automation]\nenabled = true\n[automation.projects]\nWidget = \"WidgetApp\"\n")
+    pid = _dead_pid() if holder == "dead" else os.getpid()
+    host = "elsewhere" if holder == "other host" else machine_name()
+    write(world.vault / ".erudition" / digest.LOCK_NAME, f"{pid} {host} 1")
+
+    assert digest.run(["--backfill"]) == 0
+    assert ("already running" in capsys.readouterr().out) is running
+
+
 def test_cli_usage(capsys):
     assert digest.run([]) == 2
 

@@ -250,14 +250,16 @@ def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogRes
         if target.is_file():
             text, newline = dailynote.read(target)
             lines = text.split("\n")
-            for i, existing in enumerate(lines):
-                if pattern.match(existing):
-                    if existing.strip() == line:
-                        return LogResult("duplicate", f"Unchanged: ^{draft.id} in {rel}.", rel)
-                    lines[i] = line
-                    updated = "\n".join(lines)
-                    dailynote.write_atomic(vault, target, updated.replace("\n", newline), newline="")
-                    return LogResult("updated", f"Updated in {rel}: {line}", rel, updated)
+            # platform: git's union merge (Daily/** merge=union) keeps both machines' copies of a line they each updated.
+            copies = [i for i, existing in enumerate(lines) if pattern.match(existing)]
+            if copies:
+                first, extra = copies[0], set(copies[1:])
+                if lines[first].strip() == line and not extra:
+                    return LogResult("duplicate", f"Unchanged: ^{draft.id} in {rel}.", rel)
+                lines[first] = line
+                updated = "\n".join(existing for i, existing in enumerate(lines) if i not in extra)
+                dailynote.write_atomic(vault, target, updated.replace("\n", newline), newline="")
+                return LogResult("updated", f"Updated in {rel}: {line}", rel, updated)
         return append_log_line(
             vault, interface, draft.project, draft.what, draft.outcome, draft.source, draft.id, draft.date,
             draft.account,
@@ -351,25 +353,28 @@ def _pid_alive(pid: int) -> bool:
 
 
 def _holder_died(content: str) -> bool:
-    """Whether a lock's `<pid> <host>` names a process on this machine that is
-    no longer running. A lock without a host (written by 0.5.3) or not yet
-    written can't tell, so it waits for the stale age."""
-    pid, _, host = content.partition(" ")
+    """Whether a lock's `<pid> <host>` (the digest's run lock adds a third
+    token) names a process on this machine that is no longer running. A lock
+    without a host (written by 0.5.3, or a digest lock before 0.10.1) or not
+    yet written can't tell, so it waits for the stale age."""
+    pid, host = (content.split() + ["", ""])[:2]
     if not pid.isdigit() or host != machine_name():
         return False
     return not _pid_alive(int(pid))
 
 
-def _abandoned(path: Path) -> bool:
+def _abandoned(path: Path, stale_seconds: float | None = None) -> bool:
+    """Whether a lock is past `stale_seconds` (the writer lock's stale age
+    when None) or its holder died."""
     try:
-        if time.time() - path.stat().st_mtime > _STALE_LOCK_SECONDS:
+        if time.time() - path.stat().st_mtime > (_STALE_LOCK_SECONDS if stale_seconds is None else stale_seconds):
             return True
         return _holder_died(path.read_text(encoding="utf-8"))
     except OSError:
         return False
 
 
-def _take_over(path: Path) -> None:
+def _take_over(path: Path, stale_seconds: float | None = None) -> None:
     """Remove an abandoned lock (stale, or its holder died), never a live one.
     Takeovers run one at a time under `<lock>.takeover` and re-check inside
     it, so a lock another writer created after the caller's check is never
@@ -390,7 +395,7 @@ def _take_over(path: Path) -> None:
         return
     os.close(fd)
     try:
-        if _abandoned(path):
+        if _abandoned(path, stale_seconds):
             path.unlink()
     except OSError:
         pass
