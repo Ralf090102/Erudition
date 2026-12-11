@@ -33,10 +33,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
 
 from erudition import gitsource, logline, pending, state
-from erudition.gitsource import git_lines
 from erudition.interface import Interface
 from erudition.logline import Draft
-from erudition.manifest import AutomationSpec, Manifest, machine_name
+from erudition.manifest import AutomationSpec, machine_name
 from erudition.redact import redact
 from erudition.summarise import Summary, summarise
 from erudition.transcript import find_transcripts, logged_itself, parse, project_for, record_for_llm
@@ -48,15 +47,10 @@ if TYPE_CHECKING:
 LOCK_NAME = "digest.lock"
 # platform: one `claude -p` summary can take a minute; a live run touches its lock before each session.
 _STALE_LOCK_SECONDS = 600
-_GIT_OVERLAP = dt.timedelta(days=1)
 
 
 def os_tag() -> str:
-    if sys.platform == "win32":
-        return "win"
-    if sys.platform == "darwin":
-        return "mac"
-    return "linux"
+    return {"win32": "win", "darwin": "mac"}.get(sys.platform, "linux")
 
 
 @dataclass
@@ -191,21 +185,17 @@ def digest_session(ctx: Context, path: Path, report: Report, data: dict) -> None
         report.would_write.append(f"{day} pending: {draft.line()}")
         return
     result = pending.add_pending(ctx.vault, ctx.interface, draft)
+    if result.status == "refused":
+        report.errors.append(f"{key}: {result.message}")
+        return
+    logged = result.status == "duplicate" and "Already logged" in result.message
+    data["sessions"][key] = {"status": "approved" if logged else "pending", "last_seen": ended, "date": day}
     if result.status == "written":
         report.pending.append(key)
-        data["sessions"][key] = {"status": "pending", "last_seen": ended, "date": day}
     elif result.status == "updated":
         report.updated.append(key)
-        data["sessions"][key] = {"status": "pending", "last_seen": ended, "date": day}
-    elif result.status == "duplicate":
-        if "Already logged" in result.message:
-            data["sessions"][key] = {"status": "approved", "last_seen": ended, "date": day}
-            report.skip("reviewed")
-        else:
-            data["sessions"][key] = {"status": "pending", "last_seen": ended, "date": day}
-            report.skip("unchanged")
     else:
-        report.errors.append(f"{key}: {result.message}")
+        report.skip("reviewed" if logged else "unchanged")
 
 
 def shared_repo_project(cwd: str, ctx: Context) -> str | None:
@@ -262,7 +252,9 @@ def digest_git(ctx: Context, since: dt.datetime, report: Report) -> None:
     stored only after the Daily lines land, so a crash between the two
     recounts the same keys next run."""
     today = ctx.now.astimezone().date()
-    found = git_lines(ctx.projects_root, ctx.spec, since - _GIT_OVERLAP, ctx.vault, ctx.spec.deny_terms, today=today)
+    found = gitsource.git_lines(
+        ctx.projects_root, ctx.spec, since - dt.timedelta(days=1), ctx.vault, ctx.spec.deny_terms, today=today
+    )
     report.git_skipped.update(found.skipped)
     for draft in found.drafts:
         existing = logline.existing_line(ctx.vault, ctx.interface, draft.date, draft.id)
@@ -321,19 +313,17 @@ def run_digest(
     report = Report()
     data = state.load(ctx.vault)
     if session_id or transcript:
-        path = transcript
-        if path is None:
-            path = next((p for p in find_transcripts(ctx.transcripts_dir) if p.stem == session_id), None)
-        if path is None or not Path(path).is_file():
+        path = transcript or next((p for p in find_transcripts(ctx.transcripts_dir) if p.stem == session_id), None)
+        if path is None or not path.is_file():
             report.errors.append(f"no transcript for session {session_id}")
         else:
-            _guarded(digest_session, ctx, Path(path), report, data)
+            _guarded(ctx, path, report, data)
     if backfill:
         last = state._parse(data.get(ctx.last_run_key))
         since = last or (ctx.now - dt.timedelta(days=ctx.spec.backfill_days))
         report.since = _iso(since)
         for path in backfill_candidates(ctx, since):
-            _guarded(digest_session, ctx, path, report, data)
+            _guarded(ctx, path, report, data)
         if ctx.scope is None:
             try:
                 digest_git(ctx, since, report)
@@ -352,17 +342,17 @@ def run_digest(
     return report
 
 
-def _guarded(fn, ctx, path, report, data) -> None:
+def _guarded(ctx: Context, path: Path, report: Report, data: dict) -> None:
     ctx.heartbeat()
     try:
-        fn(ctx, path, report, data)
+        digest_session(ctx, path, report, data)
     except Exception as exc:  # noqa: BLE001
         report.errors.append(f"{path.name}: {exc.__class__.__name__}: {exc}")
 
 
 @contextmanager
-def _run_lock(vault: Path) -> Iterator[bool]:
-    """Yields whether this run got the lock. A lock past the stale age, or
+def _run_lock(vault: Path) -> Iterator[Path | None]:
+    """Yields the lock this run got, else None. A lock past the stale age, or
     whose run died on this machine, is taken over the way the writer lock
     is. On exit it removes only its own lock: if another run took over a
     lock it thought stale, deleting theirs would let a third one start."""
@@ -373,13 +363,13 @@ def _run_lock(vault: Path) -> Iterator[bool]:
             logline._take_over(path, _STALE_LOCK_SECONDS)
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except (FileExistsError, PermissionError):
-        yield False
+        yield None
         return
     mine = f"{os.getpid()} {machine_name()} {time.time_ns()}"
     try:
         os.write(fd, mine.encode())
         os.close(fd)
-        yield True
+        yield path
     finally:
         try:
             if path.read_text(encoding="utf-8") == mine:
@@ -401,7 +391,7 @@ def load_context(
     from erudition.manifest import load_manifest
 
     config = load_config()
-    manifest: Manifest = load_manifest(config.vault_path, config.manifest_path)
+    manifest = load_manifest(config.vault_path, config.manifest_path)
     spec = manifest.automation
     if not spec.enabled:
         return None, "automation is off ([automation] enabled = true in the manifest turns it on)"
@@ -432,18 +422,8 @@ def load_context(
         if folder is None:
             return None, f"account {name} has no config_dir"
         transcripts_dir = folder / "projects"
-    return (
-        Context(
-            vault=config.vault_path,
-            interface=interface,
-            spec=spec,
-            projects_root=Path(root).expanduser(),
-            transcripts_dir=transcripts_dir,
-            dry_run=dry_run,
-            scope=scope,
-        ),
-        "",
-    )
+    ctx = Context(config.vault_path, interface, spec, Path(root).expanduser(), transcripts_dir, dry_run, scope=scope)
+    return ctx, ""
 
 
 def _print_stats(days: int, args: list[str]) -> int:
@@ -500,11 +480,10 @@ def run(args: list[str]) -> int:
     if ctx is None:
         print(f"digest: {why}")
         return 0
-    with _run_lock(ctx.vault) as held:
-        if not held:
+    with _run_lock(ctx.vault) as ctx.lock_path:
+        if ctx.lock_path is None:
             print("digest: already running")
             return 0
-        ctx.lock_path = Path(ctx.vault) / ".erudition" / LOCK_NAME
         report = run_digest(
             ctx,
             session_id=opts.session,
