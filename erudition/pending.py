@@ -46,7 +46,6 @@ class ResolveReport:
     discarded: list[str] = field(default_factory=list)
     unknown: list[str] = field(default_factory=list)
     paths: list[str] = field(default_factory=list)
-    contents: dict[str, str] = field(default_factory=dict)
     unreadable: list[str] = field(default_factory=list)
     unrecorded: str = ""
 
@@ -65,16 +64,6 @@ class ResolveReport:
         return "\n".join(parts) or "Nothing to do."
 
 
-def _has_id(lines: list[str], bounds: tuple[int, int] | None, id: str) -> int | None:
-    if bounds is None:
-        return None
-    pattern = re.compile(rf"\^{re.escape(id)}(?=\s|$)")
-    for i in range(bounds[0] + 1, bounds[1]):
-        if pattern.search(lines[i]):
-            return i
-    return None
-
-
 def _copies(lines: list[str], id: str) -> list[int]:
     """Indexes of the pending lines that carry `id`, in file order. One id
     names one draft; any line after the first is a copy a merge left."""
@@ -89,10 +78,6 @@ def _copies(lines: list[str], id: str) -> list[int]:
 def _without(lines: list[str], drop: list[int]) -> list[str]:
     gone = set(drop)
     return [line for i, line in enumerate(lines) if i not in gone]
-
-
-def _read(target: Path) -> tuple[str, str]:
-    return dailynote.read(target)
 
 
 def _write(vault: Path, target: Path, text: str, newline: str) -> None:
@@ -117,37 +102,24 @@ def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:
 
     with logline.vault_lock(vault):
         if target.is_file():
-            text, newline = _read(target)
+            text, newline = dailynote.read(target)
         else:
             text, newline = logline._from_template(Path(vault), interface, day, target.stem), "\n"
         lines = text.split("\n")
-        if draft.id:
-            pending_at = _has_id(lines, dailynote.section(lines, PENDING), draft.id)
-            if pending_at is not None:
-                extra = _copies(lines, draft.id)[1:]
-                if lines[pending_at] == line and not extra:
-                    return LogResult("duplicate", f"Unchanged: ^{draft.id} is already pending in {rel}.", rel)
-                lines[pending_at] = line
-                lines = _without(lines, extra)
-                updated = "\n".join(lines)
-                _write(vault, target, updated, newline)
-                return LogResult("updated", f"Updated pending line in {rel}: {line}", rel, updated)
-            if re.search(rf"\^{re.escape(draft.id)}(?=\s|$)", text, re.MULTILINE):
-                return LogResult("duplicate", f"Already logged: ^{draft.id} is in {rel}. Nothing written.", rel)
+        copies = _copies(lines, draft.id) if draft.id else []
+        if copies:
+            at, *extra = copies
+            if lines[at] == line and not extra:
+                return LogResult("duplicate", f"Unchanged: ^{draft.id} is already pending in {rel}.", rel)
+            lines[at] = line
+            updated = "\n".join(_without(lines, extra))
+            _write(vault, target, updated, newline)
+            return LogResult("updated", f"Updated pending line in {rel}: {line}", rel, updated)
+        if draft.id and re.search(rf"\^{re.escape(draft.id)}(?=\s|$)", text, re.MULTILINE):
+            return LogResult("duplicate", f"Already logged: ^{draft.id} is in {rel}. Nothing written.", rel)
         updated = "\n".join(dailynote.insert_pending(lines, line))
         _write(vault, target, updated, newline)
     return LogResult("written", f"Pending in {rel}: {line}", rel, updated)
-
-
-def _recent_dailies(vault: Path, interface: Interface, days: int, today: dt.date | None) -> list[tuple[dt.date, str]]:
-    today = today or dt.date.today()
-    out = []
-    for back in range(days + 1):
-        day = today - dt.timedelta(days=back)
-        rel = interface.daily_path(day)
-        if (Path(vault) / rel).is_file():
-            out.append((day, rel))
-    return out
 
 
 def list_pending(
@@ -157,22 +129,25 @@ def list_pending(
     warning per Daily that couldn't be read."""
     found: list[Pending] = []
     errors: list[str] = []
-    for day, rel in _recent_dailies(vault, interface, days, today):
+    today = today or dt.date.today()
+    for back in range(days + 1):
+        day = today - dt.timedelta(days=back)
+        rel = interface.daily_path(day)
+        if not (Path(vault) / rel).is_file():
+            continue
         try:
-            text, _ = _read(Path(vault) / rel)
+            text, _ = dailynote.read(Path(vault) / rel)
         except (OSError, UnicodeDecodeError) as exc:
             errors.append(f"⚠️ {rel}: {exc}")
             continue
         lines = text.split("\n")
-        bounds = dailynote.section(lines, PENDING)
-        if bounds is None:
-            continue
-        seen: set[str] = set()
-        for i in range(bounds[0] + 1, bounds[1]):
-            id = pending_id(lines[i])
-            if id and id not in seen:
-                seen.add(id)
-                found.append(Pending(day.isoformat(), id, lines[i].strip(), rel))
+        start, end = dailynote.section(lines, PENDING) or (0, 0)
+        drafts: dict[str, Pending] = {}
+        for line in lines[start + 1 : end]:
+            id = pending_id(line)
+            if id:
+                drafts.setdefault(id, Pending(day.isoformat(), id, line.strip(), rel))
+        found += drafts.values()
     return found, errors
 
 
@@ -186,12 +161,8 @@ def pending_id(line: str) -> str | None:
 def scope_lines(lines: list[Pending], view: AccountView, projects_root: str = "01-Projects") -> list[Pending]:
     """The pending lines whose `[[project]]` is one the account may log to."""
     projects = {p.casefold() for p in view.projects(projects_root)}
-    kept = []
-    for item in lines:
-        match = _LINE_RE.match(item.line)
-        if match and match.group("project").strip().casefold() in projects:
-            kept.append(item)
-    return kept
+    matches = ((item, _LINE_RE.match(item.line)) for item in lines)
+    return [item for item, m in matches if m and m.group("project").strip().casefold() in projects]
 
 
 def unread_count(errors: list[str]) -> list[str]:
@@ -273,67 +244,48 @@ def resolve_pending(
     lines by id. `approve=["all"]` / `discard=["all"]` take every pending line.
     An edit for an id implies approving it; a non-personal `account`'s edit
     carries its tag."""
-    edits = dict(edits or {})
+    edits = edits or {}
     report = ResolveReport()
     items, _ = list_pending(vault, interface, days, today)
     by_id = {item.id: item for item in items}
     want_approve = list(by_id) if list(approve) == ["all"] else list(approve)
     want_discard = list(by_id) if list(discard) == ["all"] else list(discard)
     want_approve += [i for i in edits if i not in want_approve]
-    want_discard = [i for i in want_discard if i not in want_approve]
-    for id in want_approve + want_discard:
-        if id not in by_id:
-            report.unknown.append(id)
+    wanted = want_approve + [i for i in want_discard if i not in want_approve]
+    report.unknown += [id for id in wanted if id not in by_id]
 
-    paths = sorted({by_id[i].path for i in want_approve + want_discard if i in by_id})
     with logline.vault_lock(vault):
-        for rel in paths:
+        for rel in sorted({by_id[i].path for i in wanted if i in by_id}):
             target = Path(vault) / rel
             try:
-                text, newline = _read(target)
+                text, newline = dailynote.read(target)
             except (OSError, ValueError) as exc:
                 report.unreadable.append(f"{rel} ({exc.__class__.__name__})")
                 continue
             lines = text.split("\n")
-            approved_before, discarded_before = len(report.approved), len(report.discarded)
             resolved: list[tuple[str, str, str | None]] = []
-            for id in [i for i in want_approve if i in by_id and by_id[i].path == rel]:
-                at = _has_id(lines, dailynote.section(lines, PENDING), id)
-                if at is None:
+            for id in [i for i in wanted if i in by_id and by_id[i].path == rel]:
+                copies = _copies(lines, id)
+                if not copies:
                     report.unknown.append(id)
                     continue
-                line = draft = lines[at].strip()
-                lines = _without(lines, _copies(lines, id))
-                if id in edits:
-                    line = _edited(line, edits[id], account) or line
-                lines = dailynote.insert_log_line("\n".join(lines), line).split("\n")
-                report.approved.append(id)
-                resolved.append((id, draft, line))
-            for id in [i for i in want_discard if i in by_id and by_id[i].path == rel]:
-                at = _has_id(lines, dailynote.section(lines, PENDING), id)
-                if at is None:
-                    report.unknown.append(id)
-                    continue
-                resolved.append((id, lines[at].strip(), None))
-                lines = _without(lines, _copies(lines, id))
-                report.discarded.append(id)
-            lines = dailynote.drop_empty_pending(lines)
-            updated = "\n".join(lines)
-            file_approved = report.approved[approved_before:]
-            file_discarded = report.discarded[discarded_before:]
+                draft = lines[copies[0]].strip()
+                lines = _without(lines, copies)
+                final = None
+                if id in want_approve:
+                    final = (_edited(draft, edits[id], account) if id in edits else None) or draft
+                    lines = dailynote.insert_log_line("\n".join(lines), final).split("\n")
+                resolved.append((id, draft, final))
+            updated = "\n".join(dailynote.drop_empty_pending(lines))
             try:
                 _write(vault, target, updated, newline)
             except OSError as exc:
                 report.unreadable.append(f"{rel} ({exc.__class__.__name__}: not written)")
-                del report.approved[approved_before:]
-                del report.discarded[discarded_before:]
                 continue
             report.paths.append(rel)
-            report.contents[rel] = updated
-            for id in file_discarded:
-                state.mark(vault, id, "discarded")
-            for id in file_approved:
-                state.mark(vault, id, "approved")
+            for id, _, final in resolved:
+                (report.discarded if final is None else report.approved).append(id)
+                state.mark(vault, id, "discarded" if final is None else "approved")
             when = dt.datetime.now().astimezone().isoformat(timespec="seconds")
             records = [_verdict(by_id[id], draft, final, when) for id, draft, final in resolved]
             try:
@@ -377,9 +329,6 @@ def run(args: list[str]) -> int:
         print(format_list(*list_pending(config.vault_path, interface, days)))
         return 0
     ids = ["all"] if rest == ["--all"] else rest
-    if action == "approve":
-        report = resolve_pending(config.vault_path, interface, approve=ids)
-    else:
-        report = resolve_pending(config.vault_path, interface, discard=ids)
-    print(report.message())
+    approve, discard = (ids, []) if action == "approve" else ([], ids)
+    print(resolve_pending(config.vault_path, interface, approve, discard).message())
     return 0
