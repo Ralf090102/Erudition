@@ -23,29 +23,28 @@ import datetime as dt
 import json
 import re
 import subprocess
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
+from erudition import dailynote
 from erudition.git_utils import run_git
 from erudition.logline import Draft, neutralise
 from erudition.manifest import AutomationSpec
 from erudition.redact import redact
 from erudition.summarise import cut
 
-_TIMEOUT = 10
 _PATCH_ID_TIMEOUT = 60
 _SEP = "\x1f"
 _REC = "\x1e"
 RETENTION_DAYS = 45
-GITHUB_COMMITTER = "noreply@github.com"
-_SQUASH_TITLE = re.compile(r"^(?P<title>.*) \(#\d+\)$")
 
 Counted = dict[str, dict[str, list[dict[str, str]]]]
 
 
-class PatchIdFailed(Exception):
-    """`git patch-id` failed or timed out: the repo is skipped for this run."""
+class GitFailed(Exception):
+    """A git command failed or timed out: the repo is skipped for this run,
+    with the message as the reason."""
 
 
 @dataclass(frozen=True)
@@ -57,99 +56,74 @@ class Commit:
     sha: str
     date: dt.date
     subject: str
-    key: str = ""
-    committed: str = ""
-    squash: tuple[str, ...] | None = None
+    key: str
+    committed: str
+    squash: tuple[str, ...] | None
 
 
-def _git(repo: Path, *args: str, timeout: float = _TIMEOUT) -> subprocess.CompletedProcess | None:
+def _git(repo: Path, *args: str, timeout: float = 10, input: str | None = None) -> str | None:
+    """The command's output, or None when it failed, timed out or couldn't run."""
     try:
-        return run_git(repo, *args, timeout=timeout)
+        result = run_git(repo, *args, timeout=timeout, input=input)
     except (OSError, subprocess.TimeoutExpired):
         return None
+    return result.stdout if result.returncode == 0 else None
 
 
 def user_email(repo: Path) -> str | None:
-    result = _git(repo, "config", "user.email")
-    if result is None or result.returncode != 0:
-        return None
-    return result.stdout.strip() or None
+    return (_git(repo, "config", "user.email") or "").strip() or None
 
 
 def _worktree_heads(repo: Path) -> list[str]:
-    result = _git(repo, "worktree", "list", "--porcelain")
-    if result is None or result.returncode != 0:
-        return []
-    heads = [line.split(" ", 1)[1].strip() for line in result.stdout.splitlines() if line.startswith("HEAD ")]
+    listed = _git(repo, "worktree", "list", "--porcelain") or ""
+    heads = [line.split(" ", 1)[1].strip() for line in listed.splitlines() if line.startswith("HEAD ")]
     return [sha for sha in heads if sha.strip("0")]
 
 
 def _patch_ids(repo: Path, shas: list[str]) -> dict[str, str]:
     """Patch-ids of exactly `shas` (this user's commits), so other authors'
     diffs never reach the timeout."""
-    try:
-        log = run_git(repo, "log", "--no-walk=unsorted", "--stdin", "--format=commit %H", "-p", "--no-color",
-                      "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
-                      timeout=_PATCH_ID_TIMEOUT, input="\n".join(shas) + "\n")
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise PatchIdFailed from exc
-    if log.returncode != 0:
-        raise PatchIdFailed
-    try:
-        result = run_git(repo, "patch-id", "--stable", timeout=_PATCH_ID_TIMEOUT, input=log.stdout)
-    except (OSError, subprocess.TimeoutExpired) as exc:
-        raise PatchIdFailed from exc
-    if result.returncode != 0:
-        raise PatchIdFailed
-    ids: dict[str, str] = {}
-    for line in result.stdout.splitlines():
-        parts = line.split()
-        if len(parts) == 2:
-            ids[parts[1]] = parts[0]
-    return ids
+    log = _git(repo, "log", "--no-walk=unsorted", "--stdin", "--format=commit %H", "-p", "--no-color",
+               "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
+               timeout=_PATCH_ID_TIMEOUT, input="\n".join(shas) + "\n")
+    ids = None if log is None else _git(repo, "patch-id", "--stable", timeout=_PATCH_ID_TIMEOUT, input=log)
+    if ids is None:
+        raise GitFailed("patch-id failed")
+    return {parts[1]: parts[0] for parts in map(str.split, ids.splitlines()) if len(parts) == 2}
 
 
 def _squash_subjects(committer: str, subject: str, body: str) -> tuple[str, ...] | None:
-    m = _SQUASH_TITLE.match(subject)
-    if committer.strip().lower() != GITHUB_COMMITTER or not m:
+    m = re.match(r"^(?P<title>.*) \(#\d+\)$", subject)
+    if committer.strip().lower() != "noreply@github.com" or not m:
         return None
     bullets = [line[2:].rstrip() for line in body.splitlines() if line.startswith("* ")]
     return (m.group("title"), *bullets)
 
 
-def commits(repo: Path, since: dt.datetime, until: dt.datetime | None = None, email: str | None = None) -> list[Commit]:
+def commits(repo: Path, since: dt.datetime, email: str | None = None) -> list[Commit]:
     """This user's non-merge commits in `repo` since `since` on every local
     branch, `HEAD` and each linked worktree's `HEAD`, oldest first, dated by
-    committer date: the date `--since` filters on. Raises PatchIdFailed
-    when the keys can't be computed."""
+    committer date: the date `--since` filters on. Raises GitFailed when
+    the log can't be read or the keys can't be computed."""
     email = email or user_email(repo)
     if not email:
         return []
-    window = [f"--since={since.isoformat()}"] + ([f"--until={until.isoformat()}"] if until else [])
-    head = _git(repo, "rev-parse", "--verify", "-q", "HEAD")
-    revs = ["--branches", *(["HEAD"] if head is not None and head.returncode == 0 else []), *_worktree_heads(repo)]
+    head = ["HEAD"] if _git(repo, "rev-parse", "--verify", "-q", "HEAD") is not None else []
     fmt = _REC + _SEP.join(["%H", "%ae", "%ce", "%aI", "%cI", "%s", "%b"])
-    result = _git(repo, "log", "--no-merges", *window, f"--format={fmt}", *revs, "--")
-    if result is None or result.returncode != 0:
+    log = _git(repo, "log", "--no-merges", f"--since={since.isoformat()}", f"--format={fmt}", "--branches", *head,
+               *_worktree_heads(repo), "--")
+    if log is None:
+        raise GitFailed("git log failed")
+    rows = [parts for parts in (record.split(_SEP) for record in log.split(_REC))
+            if len(parts) == 7 and parts[1].strip().lower() == email.lower()]
+    if not rows:
         return []
-    found = []
-    for record in result.stdout.split(_REC):
-        parts = record.split(_SEP)
-        if len(parts) != 7 or parts[1].strip().lower() != email.lower():
-            continue
-        sha, _, committer, authored, committed, subject, body = parts
-        try:
-            when = dt.datetime.fromisoformat(committed).astimezone()
-        except ValueError:
-            continue
-        found.append((sha, when, subject, authored, committed, _squash_subjects(committer, subject, body)))
-    if not found:
-        return []
-    patch_ids = _patch_ids(repo, [f[0] for f in found])
+    patch_ids = _patch_ids(repo, [row[0] for row in rows])
     out = [
-        Commit(sha, when.date(), subject, _SEP.join([authored, subject, patch_ids.get(sha) or f"sha:{sha}"]),
-               committed, squash)
-        for sha, when, subject, authored, committed, squash in found
+        Commit(sha, dt.datetime.fromisoformat(committed).astimezone().date(), subject,
+               _SEP.join([authored, subject, patch_ids.get(sha) or f"sha:{sha}"]), committed,
+               _squash_subjects(committer, subject, body))
+        for sha, _, committer, authored, committed, subject, body in rows
     ]
     out.sort(key=lambda c: (dt.datetime.fromisoformat(c.committed), c.sha))
     return out
@@ -162,7 +136,7 @@ class GitReport:
 
     drafts: list[Draft]
     skipped: dict[str, str]
-    counted: Counted = field(default_factory=dict)
+    counted: Counted
 
 
 def rollup_id(day: dt.date, project: str) -> str:
@@ -188,54 +162,35 @@ def _read_day(path: Path) -> dict[str, list[dict[str, str]]]:
     }
 
 
-def load_counted(vault: Path, today: dt.date) -> Counted:
-    """Every retained day file, by ISO day."""
-    folder = counted_dir(vault)
-    if not folder.is_dir():
-        return {}
-    oldest = today - dt.timedelta(days=RETENTION_DAYS)
-    out: Counted = {}
-    for path in sorted(folder.glob("*.json")):
+def _day_files(vault: Path) -> list[tuple[dt.date, Path]]:
+    """Every day file named for a date, oldest first."""
+    found = []
+    for path in sorted(counted_dir(vault).glob("*.json")):
         try:
-            day = dt.date.fromisoformat(path.stem)
+            found.append((dt.date.fromisoformat(path.stem), path))
         except ValueError:
             continue
-        if day >= oldest:
-            out[path.stem] = _read_day(path)
-    return out
+    return found
+
+
+def load_counted(vault: Path, today: dt.date) -> Counted:
+    """Every retained day file, by ISO day."""
+    oldest = today - dt.timedelta(days=RETENTION_DAYS)
+    return {path.stem: _read_day(path) for day, path in _day_files(vault) if day >= oldest}
 
 
 def store_counted(vault: Path, counted: Counted, today: dt.date) -> None:
     """Write each day whose file differs from `counted`, atomically, then
     delete day files older than retention."""
-    folder = counted_dir(vault)
     for day, projects in sorted(counted.items()):
-        if not any(projects.values()):
-            continue
-        path = folder / f"{day}.json"
-        if path.is_file() and _read_day(path) == projects and _is_json(path):
-            continue
-        folder.mkdir(parents=True, exist_ok=True)
-        temp = path.with_suffix(".json.tmp")
-        temp.write_text(json.dumps(projects, ensure_ascii=False, indent=1, sort_keys=True) + "\n", encoding="utf-8")
-        temp.replace(path)
-    if folder.is_dir():
-        oldest = today - dt.timedelta(days=RETENTION_DAYS)
-        for path in folder.glob("*.json"):
-            try:
-                stale = dt.date.fromisoformat(path.stem) < oldest
-            except ValueError:
-                continue
-            if stale:
-                path.unlink(missing_ok=True)
-
-
-def _is_json(path: Path) -> bool:
-    try:
-        json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return False
-    return True
+        path = counted_dir(vault) / f"{day}.json"
+        if any(projects.values()) and _read_day(path) != projects:
+            text = json.dumps(projects, ensure_ascii=False, indent=1, sort_keys=True) + "\n"
+            dailynote.write_atomic(vault, path, text)
+    oldest = today - dt.timedelta(days=RETENTION_DAYS)
+    for date, path in _day_files(vault):
+        if date < oldest:
+            path.unlink(missing_ok=True)
 
 
 def _squash_of_counted(squash: tuple[str, ...], subjects: set[str]) -> bool:
@@ -259,7 +214,8 @@ def git_lines(
     since: dt.datetime,
     vault_path: str | Path,
     deny_terms: Iterable[str] = (),
-    today: dt.date | None = None,
+    *,
+    today: dt.date,
 ) -> GitReport:
     """One draft per allowlisted project per local day in the window that
     has counted commits: `N commits → latest: <subject>`. The window starts
@@ -268,7 +224,6 @@ def git_lines(
     `store_counted` writes after the drafts land."""
     root = Path(projects_root)
     vault = Path(vault_path).resolve()
-    today = today or dt.date.today()
     skipped: dict[str, str] = {}
     local_since = since.astimezone()
     start_day = max(local_since.date(), today - dt.timedelta(days=RETENTION_DAYS))
@@ -292,8 +247,8 @@ def git_lines(
             continue
         try:
             found = commits(repo, start, email=email)
-        except PatchIdFailed:
-            skipped[folder] = "patch-id failed"
+        except GitFailed as exc:
+            skipped[folder] = str(exc)
             continue
         subjects = {e["subject"] for days in counted.values() for e in days.get(project, [])}
         for c in found:
