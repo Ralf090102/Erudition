@@ -809,14 +809,13 @@ def scope_add(vault: Path, name: str, config_dir: str | None = None) -> str:
     _write_manifest(vault, text)
     adopted = ours and (vault / root / name / f"{name}.md").exists()
     created = _create_folders(vault, interface, root, name) if ours else []
-    lines = [f"Added account '{key}' with zone {zone_id} ({', '.join(zone_notes)}) and read on shared/reference; "
-             f"config_dir {folder}."]
-    if adopted:
-        lines.append(f"Adopted the existing {root}/{name} folder; its notes are unchanged.")
-    if created:
-        lines.append("Created " + ", ".join(created) + ".")
-    lines.append(f"Next: run `erudition access approve`, then `erudition bootstrap --scope {key}` on each machine.")
-    return "\n".join(lines)
+    return "\n".join([
+        f"Added account '{key}' with zone {zone_id} ({', '.join(zone_notes)}) and read on shared/reference; "
+        f"config_dir {folder}.",
+        *([f"Adopted the existing {root}/{name} folder; its notes are unchanged."] if adopted else []),
+        *(["Created " + ", ".join(created) + "."] if created else []),
+        f"Next: run `erudition access approve`, then `erudition bootstrap --scope {key}` on each machine.",
+    ])
 
 
 def _touched_names(text: str) -> list[str]:
