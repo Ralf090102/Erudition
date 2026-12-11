@@ -102,8 +102,7 @@ def _description(skill_md: Path) -> str:
         return ""
     if not lines or lines[0].strip() != "---":
         return ""
-    for i in range(1, len(lines)):
-        line = lines[i]
+    for i, line in enumerate(lines[1:], 2):
         if line.strip() in ("---", "..."):
             return ""
         if not line.startswith("description:"):
@@ -111,7 +110,7 @@ def _description(skill_md: Path) -> str:
         value = line.partition(":")[2].strip()
         if value in ("", ">", ">-", "|", "|-", ">+", "|+"):
             block = []
-            for nxt in lines[i + 1 :]:
+            for nxt in lines[i:]:
                 if nxt.strip() in ("---", "...") or (nxt and nxt[0] not in " \t"):
                     break
                 block.append(nxt.strip())

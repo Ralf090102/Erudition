@@ -134,13 +134,14 @@ class Report:
 
 
 
-def check_commands(r: Report, manifest: Manifest) -> None:
-    missing = [(cmd, hint) for cmd, hint in manifest.check_commands.items() if not shutil.which(cmd)]
-    for cmd, hint in missing:
-        r.fail("commands", f"{cmd} not found", f"install it: {hint}", subject=cmd)
+def check_listed(r: Report, check: str, hints: dict[str, str], found: Callable[[str], object], fix: str) -> None:
+    """One fail per name of `[checks.<table>]` that isn't found, its fix
+    `fix` and then the name's hint; else one ok line listing them."""
+    missing = [name for name in hints if not found(name)]
+    for name in missing:
+        r.fail(check, f"{name} not found", fix + hints[name], subject=name)
     if not missing:
-        listed = ", ".join(manifest.check_commands) or "none listed"
-        r.ok("commands", listed)
+        r.ok(check, ", ".join(hints) or "none listed")
 
 
 HELP_TIMEOUT_SECONDS = 15
@@ -322,15 +323,6 @@ def check_skills(r: Report, vault: Path, rel: str) -> None:
         r.warn("skills", "; ".join(drifted) + f" (not the vault copy; {BOOTSTRAP} relinks)")
     else:
         r.ok("skills", f"{linked} linked to the vault")
-
-
-def check_required_skills(r: Report, manifest: Manifest) -> None:
-    skills_home = r.home / ".claude" / "skills"
-    missing = [(name, hint) for name, hint in manifest.check_skills.items() if not (skills_home / name).is_dir()]
-    for name, hint in missing:
-        r.fail("required_skills", f"{name} not found", hint, subject=name)
-    if not missing:
-        r.ok("required_skills", ", ".join(manifest.check_skills) or "none listed")
 
 
 def _settings(path: Path, fix: str):
@@ -714,7 +706,7 @@ def _if_set(r: Report, check: str, value: object, run_check: Callable[..., None]
 
 def check_personal(r: Report, vault: Path, manifest: Manifest) -> None:
     setup = manifest.bootstrap
-    check_commands(r, manifest)
+    check_listed(r, "commands", manifest.check_commands, shutil.which, "install it: ")
     check_summarizer(r, manifest)
     check_version(r, manifest)
     check_user_config(r, vault)
@@ -722,7 +714,8 @@ def check_personal(r: Report, vault: Path, manifest: Manifest) -> None:
     _if_set(r, "mcp", setup.mcp, check_mcp, setup.mcp_name)
     _if_set(r, "claude_md", setup.claude_md_import, check_claude_md, vault, setup.claude_md_import)
     _if_set(r, "skills", setup.skills_dir, check_skills, vault, setup.skills_dir)
-    check_required_skills(r, manifest)
+    skills_home = r.home / ".claude" / "skills"
+    check_listed(r, "required_skills", manifest.check_skills, lambda name: (skills_home / name).is_dir(), "")
     _if_set(r, "settings", setup.settings_fragment, check_settings, vault, setup.settings_fragment,
             manifest.current_host()[1] or {})
     check_untracked(r, vault, manifest)
