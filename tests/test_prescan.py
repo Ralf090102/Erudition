@@ -16,7 +16,8 @@ ADD_KIOKU = ("zone", "add", "shared/kioku", "--notes", "01-Projects/Kioku", "--r
 
 
 @pytest.fixture
-def world(tmp_path):
+def world(tmp_path, monkeypatch):
+    monkeypatch.setenv("ERUDITION_HOST", "testbox")
     return build(tmp_path, WITHOUT_KIOKU)
 
 
@@ -90,7 +91,7 @@ def test_grant_on_a_professional_zone_is_not_scanned(world):
 def _scan(world, terms=("Exampleco",)) -> list[str]:
     text = WITHOUT_KIOKU.format(code=world.code.as_posix()) + '\n[zones."shared/kioku"]\nnotes = ["01-Projects/Kioku"]\nrepos = ["Kioku"]\n'
     table = access_cli.table_of(text)
-    return access_cli.prescan(world.vault, table, "shared/kioku", terms, "testbox")
+    return access_cli.prescan(world.vault, table, "shared/kioku", terms)
 
 
 def test_the_shared_notes_repo_names_and_account_ids_are_not_personal_terms(world):

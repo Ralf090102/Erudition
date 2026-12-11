@@ -37,12 +37,12 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
 
-from erudition import access
+from erudition import access, dailynote, logline
 from erudition.access import PERSONAL, AccessTable
 from erudition.git_utils import run_git
-from erudition.manifest import same_path_key
+from erudition.interface import load_interface
+from erudition.manifest import host_key, load_manifest, same_path_key
 from erudition.workdir import NAME as WORKDIR
-
 
 RULES_VERSION = 2
 """1: 0.7.0–0.7.1. 2: read-only repos keep their `Edit` rule (0.7.2)."""
@@ -64,7 +64,16 @@ class DenyRulesError(RuntimeError):
 
 
 def record_path(vault: Path, account_id: str) -> Path:
-    return Path(vault) / WORKDIR / f"deny-{account_id}.json"
+    return vault / WORKDIR / f"deny-{account_id}.json"
+
+
+def git_output(repo: Path, *args: str) -> str | None:
+    """`git <args>`'s stdout in `repo`, or None when git fails or can't run."""
+    try:
+        result = run_git(repo, *args)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout if result.returncode == 0 else None
 
 
 def origin_of(folder: Path) -> str | None:
@@ -72,11 +81,7 @@ def origin_of(folder: Path) -> str | None:
     or None when it has no `.git` or no origin."""
     if not (folder / ".git").exists():
         return None
-    try:
-        result = run_git(folder, "remote", "get-url", "origin")
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return (result.stdout.strip() or None) if result.returncode == 0 else None
+    return (git_output(folder, "remote", "get-url", "origin") or "").strip() or None
 
 
 def repo_folders(root: Path | None) -> list[Path]:
@@ -96,9 +101,6 @@ def survey(root: Path | None) -> Survey:
 def live_hints(vault: Path) -> tuple[Mapping[str, str], str]:
     """The live manifest's `[automation.projects]` and the note interface's
     projects folder; empty defaults when either can't be read."""
-    from erudition.interface import load_interface
-    from erudition.manifest import load_manifest
-
     try:
         manifest = load_manifest(vault)
     except Exception:  # noqa: BLE001
@@ -113,59 +115,34 @@ def live_hints(vault: Path) -> tuple[Mapping[str, str], str]:
 
 def path_rules(path: Path | str, windows: bool | None = None) -> list[str]:
     """`Read` and `Edit` denied on `path`."""
-    return [read_rule(path, windows), edit_rule(path, windows)]
-
-
-def read_rule(path: Path | str, windows: bool | None = None) -> str:
     from erudition.bootstrap import vault_rule
 
-    return f"Read({vault_rule(path, windows)}/**)"
+    rule = vault_rule(path, windows)
+    return [f"Read({rule}/**)", f"Edit({rule}/**)"]
 
 
-def edit_rule(path: Path | str, windows: bool | None = None) -> str:
-    from erudition.bootstrap import vault_rule
-
-    return f"Edit({vault_rule(path, windows)}/**)"
-
-
-def repo_denials(table: AccessTable, account_id: str, vault: Path, host: str | None,
-                 repos: Survey | None = None) -> list[tuple[Path, bool]]:
-    """Each folder under `projects_root` the account may not change, with
-    whether it may read it: personal or in a zone without `read` → False;
-    in a zone with `read` but not `write` → True. Unclaimed folders and
-    writable zones are left out."""
+def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | None,
+               windows: bool | None = None, repos: Survey | None = None) -> list[str]:
+    """Every rule Erudition wants in the account's `permissions.deny`, once
+    each: `Read` and `Edit` on the vault and on each folder under
+    `projects_root` that is personal or in a zone the account can't read,
+    `Edit` alone on a folder in a zone it can read but not write. Unclaimed
+    folders and writable zones get no rule."""
     account = table.accounts[account_id]
     root = table.projects_root(host)
+    rules = path_rules(vault, windows)
     if root is None:
-        return []
+        return rules
     hints, notes = live_hints(vault)
-    denied = []
     for folder, origin in survey(root) if repos is None else repos:
         zone = access.repo_zone(table, folder, origin, root, automation_projects=hints, vault=vault,
                                 projects_notes=notes)
         if zone is None:
             continue
         if zone == PERSONAL or not account.allows(zone, "read"):
-            denied.append((folder, False))
+            rules += path_rules(folder, windows)
         elif not account.allows(zone, "write"):
-            denied.append((folder, True))
-    return denied
-
-
-def denied_repos(table: AccessTable, account_id: str, vault: Path, host: str | None,
-                 repos: Survey | None = None) -> list[Path]:
-    """The folders under `projects_root` the account may not open: personal,
-    or in a zone it can't read."""
-    return [folder for folder, readable in repo_denials(table, account_id, vault, host, repos) if not readable]
-
-
-def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | None,
-               windows: bool | None = None, repos: Survey | None = None) -> list[str]:
-    """Every rule Erudition wants in the account's `permissions.deny`, once
-    each."""
-    rules = path_rules(vault, windows)
-    for folder, readable in repo_denials(table, account_id, vault, host, repos):
-        rules += [edit_rule(folder, windows)] if readable else path_rules(folder, windows)
+            rules += path_rules(folder, windows)[1:]
     return list(dict.fromkeys(rules))
 
 
@@ -178,8 +155,7 @@ def fingerprint(lock_sha: str, repos: Survey, vault: Path) -> str:
         origin = f"{remote.host}/{remote.owner}/{remote.repo}" if remote else (url or "")
         pairs.append((same_path_key(folder.name), origin))
     hints, notes = live_hints(vault)
-    body: list = [lock_sha, sorted(pairs), sorted((same_path_key(k), v) for k, v in hints.items()), notes]
-    body.append(RULES_VERSION)
+    body = [lock_sha, sorted(pairs), sorted((same_path_key(k), v) for k, v in hints.items()), notes, RULES_VERSION]
     return hashlib.sha256(json.dumps(body).encode("utf-8")).hexdigest()
 
 
@@ -195,28 +171,20 @@ def _read_json(path: Path) -> dict:
     return data
 
 
-def _deny_list(settings: dict) -> list[str]:
-    perms = settings.get("permissions")
-    deny = perms.get("deny") if isinstance(perms, dict) else None
-    return [r for r in deny if isinstance(r, str)] if isinstance(deny, list) else []
-
-
 def regenerate_account(vault: Path, table: AccessTable, account_id: str, settings: Path, lock_sha: str,
                        host: str | None, repos: Survey | None = None) -> list[Change]:
     """Bring one account's `settings` in line with `table`; returns what
     changed. Raises DenyRulesError for a file it can't read."""
-    from erudition import dailynote
-    from erudition.logline import vault_lock
-
-    vault = Path(vault)
     record_file = record_path(vault, account_id)
     if repos is None:
         repos = survey(table.projects_root(host))
     stamp = fingerprint(lock_sha, repos, vault)
-    with vault_lock(vault):
+    with logline.vault_lock(vault):
         record = _read_json(record_file)
         current = _read_json(settings)
-        deny = _deny_list(current)
+        perms = current.get("permissions")
+        perms = dict(perms) if isinstance(perms, dict) else {}
+        deny = [r for r in perms["deny"] if isinstance(r, str)] if isinstance(perms.get("deny"), list) else []
         same_target = record.get("settings") == str(settings)
         owned = {r for r in record.get("owned", []) if isinstance(r, str)} if same_target else set()
         wanted = {r for r in record.get("wanted", []) if isinstance(r, str)}
@@ -228,8 +196,6 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         changes = [Change(account_id, settings, r, False) for r in drop]
         changes += [Change(account_id, settings, r, True) for r in add]
         if changes:
-            old = current.get("permissions")
-            perms: dict = dict(old) if isinstance(old, dict) else {}
             perms["deny"] = [r for r in deny if r not in drop] + add
             text = json.dumps(dict(current, permissions=perms), indent=2, ensure_ascii=False) + "\n"
             dailynote.write_atomic(vault, settings, text, newline="\n")
@@ -270,16 +236,7 @@ def lock_sha(table: AccessTable) -> str:
 def refresh(vault: Path, host: str | None = None) -> list[Change]:
     """`regenerate` from the approved lock, as the hooks run it; nothing
     without a valid lock."""
-    from erudition.manifest import host_key
-
-    lock = access.load_lock(Path(vault))
+    lock = access.load_lock(vault)
     if not isinstance(lock, AccessTable):
         return []
-    return regenerate(Path(vault), lock, lock_sha(lock), host or host_key())
-
-
-__all__ = [
-    "RULES_VERSION", "Change", "DenyRulesError", "deny_rules", "denied_repos", "edit_rule", "fingerprint",
-    "live_hints", "lock_sha", "origin_of", "path_rules", "read_rule", "record_path", "refresh", "regenerate",
-    "regenerate_account", "repo_denials", "repo_folders", "survey",
-]
+    return regenerate(vault, lock, lock_sha(lock), host or host_key())
