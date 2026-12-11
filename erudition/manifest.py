@@ -10,6 +10,7 @@ gets defaults and nothing is enabled.
 
 from __future__ import annotations
 
+import dataclasses
 import functools
 import os
 import socket
@@ -62,13 +63,8 @@ class AutomationSpec:
         macOS)."""
         if folder in self.projects:
             return self.projects[folder]
-        if sys.platform.startswith("linux"):
-            return None
-        lowered = folder.casefold()
-        for name, note in self.projects.items():
-            if name.casefold() == lowered:
-                return note
-        return None
+        key = same_path_key(folder)
+        return next((note for name, note in self.projects.items() if same_path_key(name) == key), None)
 
     def transcripts_path(self, host_section: dict[str, str] | None) -> Path:
         raw = (host_section or {}).get("transcripts_dir") or self.transcripts_dir
@@ -159,7 +155,7 @@ def load_manifest(vault_path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) 
         automation=_automation(data.get("automation", {})),
         access_source={key: data[key] for key in ("access", "accounts", "zones", "hosts") if key in data},
     )
-    if any(key in data for key in ("access", "accounts", "zones")):
+    if manifest.access_source.keys() - {"hosts"}:
         _ = manifest.access
     return manifest
 
@@ -167,14 +163,6 @@ def load_manifest(vault_path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) 
 def _automation(raw: object) -> AutomationSpec:
     if not isinstance(raw, dict):
         raise ManifestError("automation must be a table")
-    defaults = AutomationSpec()
-
-    def typed(key: str, kind: type, default):
-        value = raw.get(key, default)
-        if not isinstance(value, kind) or (kind is int and isinstance(value, bool)):
-            raise ManifestError(f"automation.{key} must be a {kind.__name__}, got {value!r}")
-        return value
-
     projects = raw.get("projects", {})
     if not isinstance(projects, dict) or not all(
         isinstance(k, str) and isinstance(v, str) for k, v in projects.items()
@@ -183,15 +171,13 @@ def _automation(raw: object) -> AutomationSpec:
     deny = raw.get("deny_terms", [])
     if not isinstance(deny, list) or not all(isinstance(t, str) for t in deny):
         raise ManifestError("automation.deny_terms must be a list of strings")
-    return AutomationSpec(
-        enabled=typed("enabled", bool, False),
-        projects=dict(projects),
-        deny_terms=tuple(t for t in deny if t.strip()),
-        summarizer=typed("summarizer", str, defaults.summarizer),
-        transcripts_dir=typed("transcripts_dir", str, defaults.transcripts_dir),
-        backfill_days=typed("backfill_days", int, defaults.backfill_days),
-        quiet_minutes=typed("quiet_minutes", int, defaults.quiet_minutes),
-    )
+    scalars = {}
+    for f in dataclasses.fields(AutomationSpec):
+        if f.type in ("bool", "str", "int"):
+            scalars[f.name] = value = raw.get(f.name, f.default)
+            if type(value).__name__ != f.type:
+                raise ManifestError(f"automation.{f.name} must be a {f.type}, got {value!r}")
+    return AutomationSpec(projects=dict(projects), deny_terms=tuple(t for t in deny if t.strip()), **scalars)
 
 
 def same_path_key(rel: str) -> str:
@@ -206,9 +192,6 @@ def path_under(rel: str, folder: str) -> bool:
     return rel == folder or rel.startswith(folder + "/")
 
 
-_SCUTIL_TIMEOUT_SECONDS = 2.0
-
-
 def _macos_local_host_name() -> str | None:
     """The LocalHostName set in macOS System Settings, or None off macOS or when unset."""
     if sys.platform != "darwin":
@@ -217,7 +200,7 @@ def _macos_local_host_name() -> str | None:
         result = subprocess.run(
             ["/usr/sbin/scutil", "--get", "LocalHostName"],
             capture_output=True, text=True, encoding="utf-8",
-            timeout=_SCUTIL_TIMEOUT_SECONDS, check=False,
+            timeout=2.0, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None

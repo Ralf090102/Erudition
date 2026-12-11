@@ -129,13 +129,10 @@ class Interface:
 
     def is_exempt(self, path: str | Path) -> bool:
         rel = _rel(path)
-        for entry in self.exempt:
-            if entry.endswith("/"):
-                if rel.startswith(entry) or rel == entry.rstrip("/"):
-                    return True
-            elif _match(entry, rel):
-                return True
-        return False
+        return any(
+            rel.startswith(entry) or rel == entry.rstrip("/") if entry.endswith("/") else _match(entry, rel)
+            for entry in self.exempt
+        )
 
     def type_for(self, path: str | Path) -> str | None:
         """The note type a vault-relative path should have, or None when the
@@ -143,18 +140,13 @@ class Interface:
         rel = _rel(path)
         if self.is_exempt(rel):
             return None
-        for pattern, type_name in self.locations.items():
-            if _match(pattern, rel):
-                return type_name
-        return None
+        return next((type_name for pattern, type_name in self.locations.items() if _match(pattern, rel)), None)
 
     def tier_for(self, kind: str) -> Tier | None:
         """The size tier for a note type (through its `tier` key, else a
         tier of the same name) or for a non-type kind such as `CLAUDE.md`."""
         note_type = self.types.get(kind)
-        if note_type is not None and note_type.tier:
-            return self.tiers.get(note_type.tier)
-        return self.tiers.get(kind)
+        return self.tiers.get(note_type.tier if note_type and note_type.tier else kind)
 
     def daily_path(self, day: date) -> str:
         """The vault-relative path of the Daily note for `day`."""
@@ -169,10 +161,9 @@ class Interface:
         match = _daily_regex(self.folders.daily).fullmatch(_rel(path))
         if match is None:
             return None
-        groups = match.groupdict()
         try:
-            return date(int(groups["yyyy"]), int(groups["mm"]), int(groups["dd"]))
-        except (KeyError, ValueError):
+            return date(*(int(match[key]) for key in ("yyyy", "mm", "dd")))
+        except (IndexError, ValueError):
             return None
 
 
@@ -206,63 +197,49 @@ def _accounts(manifest: Manifest) -> frozenset[str] | None:
 
 
 def _parse(path: Path, data: dict[str, Any]) -> Interface:
-    folders = _table(data, "folders")
-    log = _table(data, "log")
-    memory = _table(data, "memory")
-    render = _table(data, "render")
+    folders, log, memory, render = (_table(data, key) for key in ("folders", "log", "memory", "render"))
 
     types = {}
     for name, spec in _table(data, "types").items():
         spec = _as_table(spec, f"types.{name}")
         enums = _as_table(spec.get("enums", {}), f"types.{name}.enums")
-        tier = spec.get("tier")
         types[name] = NoteType(
             name=name,
             required=_strs(spec.get("required", []), f"types.{name}.required"),
             enums={key: _strs(values, f"types.{name}.enums.{key}") for key, values in enums.items()},
-            sections=_strs(spec.get("sections", []), f"types.{name}.sections"),
-            optional_sections=_strs(spec.get("optional_sections", []), f"types.{name}.optional_sections"),
-            tier=_str(tier, f"types.{name}.tier") if tier is not None else None,
+            **_fields(NoteType, spec, f"types.{name}", "sections", "optional_sections", "tier"),
         )
 
     tiers = {}
     for kind, spec in _table(data, "tiers").items():
         spec = _as_table(spec, f"tiers.{kind}")
         try:
-            values = [float(spec[key]) for key in ("ideal", "caution", "action")]
+            tiers[kind] = Tier(*(float(spec[key]) for key in ("ideal", "caution", "action")))
         except KeyError as exc:
             raise ValueError(f"tiers.{kind} needs {exc.args[0]}") from None
-        tiers[kind] = Tier(*values)
 
-    for type_name in _table(data, "locations").values():
-        _str(type_name, "locations")
-
-    defaults_folders, defaults_log, defaults_memory, defaults_render = Folders(), LogSpec(), MemorySpec(), RenderSpec()
+    locations = {pattern: _str(type_name, "locations") for pattern, type_name in _table(data, "locations").items()}
     return Interface(
         path=path,
-        folders=Folders(
-            **{
-                key: _str(folders.get(key, getattr(defaults_folders, key)), f"folders.{key}")
-                for key in Folders.__dataclass_fields__
-            }
-        ),
-        locations=dict(_table(data, "locations")),
+        folders=Folders(**_fields(Folders, folders, "folders")),
+        locations=locations,
         types=types,
         tiers=tiers,
         exempt=_strs(_table(data, "exempt").get("paths", []), "exempt.paths"),
-        log=LogSpec(sources=_strs(log.get("sources", list(defaults_log.sources)), "log.sources")),
-        memory=MemorySpec(
-            require_sessions=_bool(memory.get("require_sessions", defaults_memory.require_sessions), "memory.require_sessions"),
-            require_provenance=_bool(memory.get("require_provenance", defaults_memory.require_provenance), "memory.require_provenance"),
-            types=_strs(memory.get("types", []), "memory.types"),
-        ),
-        render=RenderSpec(
-            **{
-                key: _str(render.get(key, getattr(defaults_render, key)), f"render.{key}")
-                for key in RenderSpec.__dataclass_fields__
-            }
-        ),
+        log=LogSpec(**_fields(LogSpec, log, "log")),
+        memory=MemorySpec(**_fields(MemorySpec, memory, "memory")),
+        render=RenderSpec(**_fields(RenderSpec, render, "render")),
     )
+
+
+def _fields(spec: type, table: dict[str, Any], where: str, *names: str) -> dict[str, Any]:
+    """The table's values for the dataclass's fields (all, or `names`), each
+    checked against the field's annotation; an omitted key keeps its default."""
+    return {
+        f.name: _CHECKS[str(f.type)](table[f.name], f"{where}.{f.name}")
+        for f in dataclasses.fields(spec)
+        if f.name in table and f.name in (names or table)
+    }
 
 
 def _table(data: dict[str, Any], key: str) -> dict[str, Any]:
@@ -293,6 +270,9 @@ def _bool(value: Any, where: str) -> bool:
     return value
 
 
+_CHECKS = {"str": _str, "str | None": _str, "bool": _bool, "tuple[str, ...]": _strs}
+
+
 def _rel(path: str | Path) -> str:
     """A vault-relative path in forward-slash form."""
     text = str(path).replace("\\", "/")
@@ -315,23 +295,16 @@ def _match_parts(pattern: list[str], parts: list[str], parent: str | None) -> bo
     if "{folder}" in head:
         if parent is None:
             return False
-        head = head.replace("{folder}", _glob_escape(parent))
+        head = head.replace("{folder}", re.sub(r"([*?\[])", r"[\1]", parent))
     return fnmatch.fnmatchcase(parts[0], head) and _match_parts(rest, parts[1:], parts[0])
 
 
-def _glob_escape(text: str) -> str:
-    """Escape fnmatch metacharacters so `text` matches only itself."""
-    return re.sub(r"([*?\[])", r"[\1]", text)
-
-
 def _daily_regex(pattern: str) -> re.Pattern[str]:
-    out, seen = [], set()
-    for piece in re.split(r"(\{yyyy\}|\{mm\}|\{dd\})", pattern):
-        if piece in ("{yyyy}", "{mm}", "{dd}"):
-            name = piece[1:-1]
-            digits = r"\d{4}" if name == "yyyy" else r"\d{2}"
-            out.append(f"(?P={name})" if name in seen else f"(?P<{name}>{digits})")
-            seen.add(name)
+    out, seen = "", set()
+    for index, piece in enumerate(re.split(r"\{(yyyy|mm|dd)\}", pattern)):
+        if index % 2 == 0:
+            out += re.escape(piece)
         else:
-            out.append(re.escape(piece))
-    return re.compile("".join(out))
+            out += f"(?P={piece})" if piece in seen else f"(?P<{piece}>\\d{{{len(piece)}}})"
+            seen.add(piece)
+    return re.compile(out)
