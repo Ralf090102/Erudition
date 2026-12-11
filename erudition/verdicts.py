@@ -48,7 +48,10 @@ def append(vault: Path, verdicts: list[Verdict]) -> None:
         return
     path = verdicts_path(vault)
     path.parent.mkdir(parents=True, exist_ok=True)
+    torn = path.is_file() and path.stat().st_size > 0 and not path.read_bytes().endswith(b"\n")
     with path.open("a", encoding="utf-8", newline="\n") as handle:
+        if torn:
+            handle.write("\n")
         for verdict in fresh:
             handle.write(json.dumps(asdict(verdict), ensure_ascii=False) + "\n")
 
@@ -74,7 +77,8 @@ def read(vault: Path) -> tuple[list[Verdict], int]:
         except (ValueError, KeyError, TypeError):
             skipped += 1
             continue
-        if record.verdict not in VERDICTS:
+        if record.verdict not in VERDICTS or not all(
+                isinstance(getattr(record, name), str) for name in ("id", "project", "draft", "date", "resolved_at")):
             skipped += 1
             continue
         records.append(record)

@@ -169,3 +169,24 @@ def test_stats_refuses_a_work_account(scoped):  # noqa: F811
 
     assert result.returncode == 1
     assert result.stdout == "Refused: only the personal account can run erudition digest --stats (this is acme).\n"
+
+
+# --- v9 bug sweep (PR #86) ------------------------------------------------------------
+
+def test_a_torn_last_line_doesnt_swallow_the_next_record(vault, interface):
+    _write(vault, ".erudition/verdicts.jsonl", '{"id": "torn", "proj')
+
+    pending.add_pending(vault, interface, draft())
+    pending.resolve_pending(vault, interface, approve=["aaaaaaaaaaaa"], today=TODAY)
+
+    text = (vault / ".erudition" / "verdicts.jsonl").read_text(encoding="utf-8")
+    assert json.loads(text.splitlines()[-1])["id"] == "aaaaaaaaaaaa"
+
+
+def test_a_record_with_a_wrong_field_type_is_unreadable_not_a_crash(stats):
+    bad = json.loads(_rec("Alpha", "approved"))
+    bad["project"] = None
+    code, out = stats([_rec("Beta", "approved"), json.dumps(bad)])
+
+    assert code == 0
+    assert out.splitlines()[-1] == "skipped 1 unreadable lines"

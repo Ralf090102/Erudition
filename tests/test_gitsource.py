@@ -322,3 +322,33 @@ def test_a_rerun_with_nothing_new_writes_nothing(widget):
     before = path.read_bytes(), path.stat().st_mtime_ns
     count(root, spec, vault)
     assert (path.read_bytes(), path.stat().st_mtime_ns) == before
+
+
+# --- v9 bug sweep (PR #86) ------------------------------------------------------------
+
+def test_latest_names_the_newest_commit_whatever_the_folder_order(tmp_path):
+    root = tmp_path / "Code"
+    one, two = make_repo(root / "One"), make_repo(root / "Two")
+    commit(one, "Later in one", when="2026-12-05T11:00:00+00:00")
+    commit(two, "Earlier in two", when="2026-12-05T10:00:00+00:00")
+    spec = AutomationSpec(enabled=True, projects={"One": "Widget", "Two": "Widget"})
+    assert lines(count(root, spec, tmp_path / "vault")) == [("2026-12-05", "2 commits", "latest: Later in one")]
+
+
+def test_a_cloud_squash_sharing_one_generic_subject_with_local_work_still_counts(widget):
+    root, repo, spec, vault = widget
+    commit(repo, "Address review comments", when="2026-12-05T09:00:00+00:00")
+    count(root, spec, vault)
+
+    _squash(repo, "Add export (#12)", "* Add export\n\n* Address review comments")
+    assert ("2026-12-05", "2 commits", "latest: Add export (#12)") in lines(count(root, spec, vault))
+
+
+def test_an_unborn_head_still_counts_the_other_branches(widget):
+    root, repo, spec, vault = widget
+    git(repo, "checkout", "-q", "-b", "feature")
+    commit(repo, "On feature", when="2026-12-05T10:00:00+00:00")
+    git(repo, "checkout", "-q", "--orphan", "docs")
+    report = count(root, spec, vault)
+    assert ("2026-12-05", "1 commit", "latest: On feature") in lines(report)
+    assert report.skipped == {}

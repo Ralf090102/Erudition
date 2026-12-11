@@ -84,10 +84,16 @@ def _worktree_heads(repo: Path) -> list[str]:
     return [sha for sha in heads if sha.strip("0")]
 
 
-def _patch_ids(repo: Path, revs: list[str], window: list[str]) -> dict[str, str]:
-    log = _git(repo, "log", "--no-merges", *window, "--format=commit %H", "-p", "--no-color", "--no-ext-diff",
-               "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/", *revs, "--", timeout=_PATCH_ID_TIMEOUT)
-    if log is None or log.returncode != 0:
+def _patch_ids(repo: Path, shas: list[str]) -> dict[str, str]:
+    """Patch-ids of exactly `shas` (this user's commits), so other authors'
+    diffs never reach the timeout."""
+    try:
+        log = run_git(repo, "log", "--no-walk=unsorted", "--stdin", "--format=commit %H", "-p", "--no-color",
+                      "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/",
+                      timeout=_PATCH_ID_TIMEOUT, input="\n".join(shas) + "\n")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        raise PatchIdFailed from exc
+    if log.returncode != 0:
         raise PatchIdFailed
     try:
         result = run_git(repo, "patch-id", "--stable", timeout=_PATCH_ID_TIMEOUT, input=log.stdout)
@@ -120,7 +126,8 @@ def commits(repo: Path, since: dt.datetime, until: dt.datetime | None = None, em
     if not email:
         return []
     window = [f"--since={since.isoformat()}"] + ([f"--until={until.isoformat()}"] if until else [])
-    revs = ["--branches", "HEAD", *_worktree_heads(repo)]
+    head = _git(repo, "rev-parse", "--verify", "-q", "HEAD")
+    revs = ["--branches", *(["HEAD"] if head is not None and head.returncode == 0 else []), *_worktree_heads(repo)]
     fmt = _REC + _SEP.join(["%H", "%ae", "%ce", "%aI", "%cI", "%s", "%b"])
     result = _git(repo, "log", "--no-merges", *window, f"--format={fmt}", *revs, "--")
     if result is None or result.returncode != 0:
@@ -138,7 +145,7 @@ def commits(repo: Path, since: dt.datetime, until: dt.datetime | None = None, em
         found.append((sha, when, subject, authored, committed, _squash_subjects(committer, subject, body)))
     if not found:
         return []
-    patch_ids = _patch_ids(repo, revs, window)
+    patch_ids = _patch_ids(repo, [f[0] for f in found])
     out = [
         Commit(sha, when.date(), subject, _SEP.join([authored, subject, patch_ids.get(sha) or f"sha:{sha}"]),
                committed, squash)
@@ -231,6 +238,21 @@ def _is_json(path: Path) -> bool:
     return True
 
 
+def _squash_of_counted(squash: tuple[str, ...], subjects: set[str]) -> bool:
+    """A squash stands for counted work when every `* ` line is a counted
+    subject, or, with no `* ` lines, its title is: one shared generic
+    subject ("Fix tests") doesn't hide a PR made elsewhere."""
+    title, *bullets = squash
+    return all(b in subjects for b in bullets) if bullets else title in subjects
+
+
+def _committed(entry: dict[str, str]) -> dt.datetime:
+    try:
+        return dt.datetime.fromisoformat(entry.get("committed", "")).astimezone(dt.timezone.utc)
+    except ValueError:
+        return dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+
+
 def git_lines(
     projects_root: str | Path,
     spec: AutomationSpec,
@@ -277,12 +299,15 @@ def git_lines(
         for c in found:
             if c.key in keys:
                 continue
-            if c.squash is not None and any(s in subjects for s in c.squash):
+            if c.squash is not None and _squash_of_counted(c.squash, subjects):
                 continue
             keys.add(c.key)
             subjects.add(c.subject)
             counted.setdefault(c.date.isoformat(), {}).setdefault(project, []).append(
                 {"key": c.key, "subject": c.subject, "committed": c.committed})
+    for projects in counted.values():
+        for entries in projects.values():
+            entries.sort(key=_committed)
     drafts: list[Draft] = []
     for project in dict.fromkeys(spec.projects.values()):
         for day in sorted(counted):
