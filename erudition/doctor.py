@@ -16,6 +16,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import datetime as dt
+import functools
 import json
 import os
 import re
@@ -24,7 +25,7 @@ import subprocess
 import sys
 import tomllib
 from pathlib import Path
-from typing import Literal
+from typing import Callable, Literal
 
 import erudition
 from erudition import access, bootstrap, summarise, workdir
@@ -111,31 +112,24 @@ class Report:
     def failed(self) -> bool:
         return any(record.status == "fail" for record in self.records)
 
-    def ok(self, check: str, detail: str, subject: str | None = None) -> None:
-        self._add(Record(check, "ok", subject, detail))
+    def add(self, status: Status, check: str, detail: str, subject: str | None = None, fix: str | None = None,
+            line: str | None = None) -> None:
+        """Record one result; in text mode print `line`, or the record's own."""
+        record = Record(check, status, subject, detail, fix)
+        self.records.append(record)
+        self.say(record.line() if line is None else line)
 
-    def warn(self, check: str, detail: str, subject: str | None = None) -> None:
-        self._add(Record(check, "warn", subject, detail))
+    ok = functools.partialmethod(add, "ok")
+    warn = functools.partialmethod(add, "warn")
+    info = functools.partialmethod(add, "info")
 
     def fail(self, check: str, reason: str, fix: str, subject: str | None = None) -> None:
-        self._add(Record(check, "fail", subject, reason, fix))
-
-    def info(self, check: str, detail: str, subject: str | None = None) -> None:
-        self._add(Record(check, "info", subject, detail))
-
-    def refuse(self, text: str, fix: str) -> None:
-        """The shell-scope refusal: a `scope` fail whose text line is the
-        bare refusal."""
-        self._add(Record("scope", "fail", None, text, fix), line=text)
+        self.add("fail", check, reason, subject, fix)
 
     def say(self, line: str) -> None:
         """A text-mode line that is no check (`Vault: <path>`)."""
         if self.echo:
             print(line)
-
-    def _add(self, record: Record, line: str | None = None) -> None:
-        self.records.append(record)
-        self.say(record.line() if line is None else line)
 
 
 
@@ -154,12 +148,8 @@ HELP_TIMEOUT_SECONDS = 15
 
 def _long_options(argv: list[str]) -> list[str]:
     """The long options among the words, each named up to any `=`, in order, once."""
-    found: list[str] = []
-    for word in argv:
-        name = word.split("=", 1)[0]
-        if name.startswith("--") and len(name) > 2 and name not in found:
-            found.append(name)
-    return found
+    names = (word.split("=", 1)[0] for word in argv)
+    return list(dict.fromkeys(name for name in names if name.startswith("--") and len(name) > 2))
 
 
 def _in_help(option: str, help_text: str) -> bool:
@@ -249,7 +239,7 @@ def check_version(r: Report, manifest: Manifest) -> None:
 
 
 def check_user_config(r: Report, vault: Path) -> None:
-    path = r.home / ".config" / "erudition" / "erudition.toml"
+    path = bootstrap.user_config_path(r.home)
     try:
         data = tomllib.loads(path.read_text(encoding="utf-8"))
     except OSError:
@@ -275,22 +265,14 @@ def check_host(r: Report, manifest: Manifest) -> None:
         r.ok("host", f"{key} is in {DEFAULT_MANIFEST_PATH}")
 
 
-def check_mcp(r: Report, manifest: Manifest) -> None:
-    if not manifest.bootstrap.mcp:
-        r.ok("mcp", "not set up by this manifest")
-        return
-    name = manifest.bootstrap.mcp_name
+def check_mcp(r: Report, name: str) -> None:
     claude = shutil.which("claude")
     if claude is None:
         r.fail("mcp", "claude not found", "install Claude Code")
         return
     env = bootstrap.claude_env(r.home if r.home_overridden else None, None)
     try:
-        result = subprocess.run(
-            [claude, "mcp", "get", name],
-            capture_output=True, text=True, encoding="utf-8", errors="replace",
-            env=env, cwd=r.home, timeout=60,
-        )
+        result = bootstrap.capture([claude, "mcp", "get", name], env, cwd=r.home)
     except (OSError, subprocess.TimeoutExpired) as exc:
         r.fail("mcp", f"claude mcp get failed: {exc}", f"run claude mcp get {name} by hand")
         return
@@ -307,11 +289,7 @@ def check_mcp(r: Report, manifest: Manifest) -> None:
         r.ok("mcp", f"{name} runs {command} (user scope)")
 
 
-def check_claude_md(r: Report, vault: Path, manifest: Manifest) -> None:
-    rel = manifest.bootstrap.claude_md_import
-    if not rel:
-        r.ok("claude_md", "not set up by this manifest")
-        return
+def check_claude_md(r: Report, vault: Path, rel: str) -> None:
     path = r.home / ".claude" / "CLAUDE.md"
     if bootstrap._read(path) == bootstrap.claude_md_text(r.home, vault, rel):
         r.ok("claude_md", f"imports {rel}")
@@ -321,11 +299,7 @@ def check_claude_md(r: Report, vault: Path, manifest: Manifest) -> None:
         r.fail("claude_md", f"{path} is missing", BOOTSTRAP)
 
 
-def check_skills(r: Report, vault: Path, manifest: Manifest) -> None:
-    rel = manifest.bootstrap.skills_dir
-    if not rel:
-        r.ok("skills", "not set up by this manifest")
-        return
+def check_skills(r: Report, vault: Path, rel: str) -> None:
     source = vault / rel
     if not source.is_dir():
         r.fail("skills", f"{rel} is not in the vault", "add it or fix [bootstrap] skills_dir")
@@ -359,27 +333,27 @@ def check_required_skills(r: Report, manifest: Manifest) -> None:
         r.ok("required_skills", ", ".join(manifest.check_skills) or "none listed")
 
 
-def check_settings(r: Report, vault: Path, manifest: Manifest) -> None:
-    rel = manifest.bootstrap.settings_fragment
-    if not rel:
-        r.ok("settings", "not set up by this manifest")
-        return
-    try:
-        fragment = bootstrap.filled_fragment(r.home, vault, rel, manifest.current_host()[1] or {})
-    except bootstrap.FragmentError as exc:
-        r.fail("settings", exc.reason, exc.fix)
-        return
-    path = r.home / ".claude" / "settings.json"
+def _settings(path: Path, fix: str):
+    """What the settings.json at `path` holds, or raises SettingsError: it is
+    missing (`fix` mends that) or isn't JSON."""
     text = bootstrap._read(path)
     if text is None:
-        r.fail("settings", f"{path} is missing", BOOTSTRAP)
-        return
+        raise bootstrap.SettingsError(f"{path} is missing", fix)
     try:
-        current = json.loads(text)
+        return json.loads(text)
     except ValueError as exc:
-        r.fail("settings", f"{path} isn't valid JSON ({exc})", "fix it by hand")
+        raise bootstrap.SettingsError(f"{path} isn't valid JSON ({exc})", "fix it by hand") from exc
+
+
+def check_settings(r: Report, vault: Path, rel: str, host: dict[str, str]) -> None:
+    path = r.home / ".claude" / "settings.json"
+    try:
+        fragment = bootstrap.filled_fragment(r.home, vault, rel, host)
+        current = _settings(path, BOOTSTRAP)
+    except bootstrap.SettingsError as exc:
+        r.fail("settings", exc.reason, exc.fix)
         return
-    if bootstrap.settings_include(current, fragment):
+    if bootstrap._merge(current, fragment) == current:
         r.ok("settings", f"include {rel}")
     else:
         r.fail("settings", f"{path} differs from {rel}", BOOTSTRAP)
@@ -415,11 +389,7 @@ def check_access(r: Report, vault: Path, manifest: Manifest) -> None:
         return
     from erudition.access_cli import refusal_summary
 
-    try:
-        table = manifest.access
-    except ManifestError as exc:
-        r.fail("access", str(exc), f"fix {DEFAULT_MANIFEST_PATH}")
-        return
+    table = manifest.access
     line = access.approval_line(vault, manifest)
     if line is None:
         r.ok("access", f"{access.LOCK_PATH} matches the live table")
@@ -458,7 +428,7 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> int:
         r.fail("scope", spec, "run `erudition access approve` as the personal account")
         return 1
     scope = Scope(spec, vault)
-    config_dir = bootstrap.scope_config_dir(r.home, r.home_overridden, scope)
+    config_dir = bootstrap.scope_config_dir(r.home, r.home_overridden, spec.config_dir)
     if config_dir is None:
         r.fail("scope", f"account {name} has no config_dir", f"add config_dir to [accounts.{name}]")
         return 1
@@ -472,22 +442,28 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> int:
 
     check_scope_claude_md(r, vault, manifest, scope, config_dir, fix)
     check_scope_skills(r, vault, manifest, scope, config_dir, fix)
-    settings = _scope_settings(r, config_dir, fix)
-    if settings is not None:
+    try:
+        settings = _settings(config_dir / "settings.json", fix)
+    except bootstrap.SettingsError as exc:
+        r.fail("settings", exc.reason, exc.fix)
+    else:
+        settings = settings if isinstance(settings, dict) else {}
         check_scope_hooks(r, settings, name, fix)
         check_scope_deny(r, settings, vault, name, fix)
     check_vault_project_hooks(r, vault, name)
-    entry = bootstrap.scope_mcp_entry(config_dir, manifest.bootstrap.mcp_name)
-    if bootstrap.scope_mcp_ok(entry, vault, scope):
-        r.ok("mcp", f"{manifest.bootstrap.mcp_name} runs erudition with ERUDITION_SCOPE={name}")
+    mcp = manifest.bootstrap.mcp_name
+    entry = bootstrap.mcp_entry(config_dir, mcp)
+    if bootstrap.mcp_ok(entry, bootstrap.scope_mcp_env(vault, name)):
+        r.ok("mcp", f"{mcp} runs erudition with ERUDITION_SCOPE={name}")
     elif entry is None:
-        r.fail("mcp", f"no {manifest.bootstrap.mcp_name} server in {config_dir / '.claude.json'}", fix)
+        r.fail("mcp", f"no {mcp} server in {config_dir / '.claude.json'}", fix)
     else:
-        r.fail("mcp", f"{manifest.bootstrap.mcp_name} has the wrong command or env", fix)
+        r.fail("mcp", f"{mcp} has the wrong command or env", fix)
     check_version(r, manifest)
     check_scope_access(r, vault, manifest, name)
     r.info("login", _login(config_dir))
-    check_identity(r, account_identity(vault, name, config_dir), personal_identity())
+    personal_env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
+    check_identity(r, account_identity(vault, name, config_dir), _identity(personal_env))
     return 1 if r.failed else 0
 
 
@@ -531,22 +507,10 @@ def _gh_login(env: dict[str, str]) -> str | None:
     if gh is None:
         return None
     try:
-        result = subprocess.run([gh, "auth", "status"], capture_output=True, text=True, encoding="utf-8",
-                                errors="replace", env=env, timeout=60)
+        result = bootstrap.capture([gh, "auth", "status"], env)
     except (OSError, subprocess.SubprocessError):
         return None
-    if result.returncode != 0:
-        return None
-    return gh_active_login(result.stdout + result.stderr)
-
-
-def _settings_env(config_dir: Path) -> dict[str, str]:
-    try:
-        data = json.loads((config_dir / "settings.json").read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    env = data.get("env") if isinstance(data, dict) else None
-    return {str(k): str(v) for k, v in env.items()} if isinstance(env, dict) else {}
+    return gh_active_login(result.stdout + result.stderr) if result.returncode == 0 else None
 
 
 def account_identity(vault: Path, name: str, config_dir: Path) -> Identity:
@@ -558,7 +522,7 @@ def account_identity(vault: Path, name: str, config_dir: Path) -> Identity:
     lock = access.load_lock(vault)
     repo = None
     if isinstance(lock, access.AccessTable):
-        root = lock.projects_root(access.host_key())
+        root = lock.projects_root(host_key())
         spec = lock.accounts.get(name)
         hints, notes = denyrules.live_hints(vault)
         for folder in denyrules.repo_folders(root):
@@ -568,19 +532,18 @@ def account_identity(vault: Path, name: str, config_dir: Path) -> Identity:
             if zone not in (None, access.PERSONAL) and spec is not None and spec.allows(zone, "write"):
                 repo = folder
                 break
-    env = {**os.environ, **_settings_env(config_dir), "CLAUDE_CONFIG_DIR": str(config_dir)}
-    where = repo or Path.home()
-    scope_args = () if repo else ("--global",)
-    email = env.get("GIT_AUTHOR_EMAIL") or _git_value(where, *scope_args, "user.email", env=env)
-    return Identity(email, _git_value(where, *scope_args, "credential.helper", env=env), _gh_login(env),
-                    repo.name if repo else None)
+    settings_env = (bootstrap.read_json(config_dir / "settings.json") or {}).get("env")
+    settings_env = {str(k): str(v) for k, v in settings_env.items()} if isinstance(settings_env, dict) else {}
+    return _identity({**os.environ, **settings_env, "CLAUDE_CONFIG_DIR": str(config_dir)}, repo)
 
 
-def personal_identity() -> Identity:
-    env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
-    home = Path.home()
-    email = env.get("GIT_AUTHOR_EMAIL") or _git_value(home, "--global", "user.email", env=env)
-    return Identity(email, _git_value(home, "--global", "credential.helper", env=env), _gh_login(env))
+def _identity(env: dict[str, str], repo: Path | None = None) -> Identity:
+    """The identity git and gh report under `env`: in `repo`, else the global
+    config's."""
+    where, level = (repo, ()) if repo else (Path.home(), ("--global",))
+    email = env.get("GIT_AUTHOR_EMAIL") or _git_value(where, *level, "user.email", env=env)
+    helper = _git_value(where, *level, "credential.helper", env=env)
+    return Identity(email, helper, _gh_login(env), repo.name if repo else None)
 
 
 def check_identity(r: Report, work: Identity, personal: Identity) -> None:
@@ -601,17 +564,18 @@ def check_scope_claude_md(r: Report, vault: Path, manifest: Manifest, scope: Sco
     if not rel:
         r.ok("claude_md", "the scope sets no claude_md")
         return
-    template = bootstrap._read(vault / rel)
-    if template is None:
+    wanted = bootstrap._render_scope_claude_md(vault, manifest, scope)
+    if wanted is None:
         r.fail("claude_md", f"{rel} is not in the vault", "add it or fix claude_md in [accounts]")
         return
-    current = bootstrap._read(config_dir / "CLAUDE.md")
-    if current == bootstrap.scope_claude_md(vault, scope, template, bootstrap.scope_projects_root(vault, manifest)):
+    path = config_dir / "CLAUDE.md"
+    current = bootstrap._read(path)
+    if current == wanted:
         r.ok("claude_md", f"matches {rel}")
     elif current is None:
-        r.fail("claude_md", f"{config_dir / 'CLAUDE.md'} is missing", fix)
+        r.fail("claude_md", f"{path} is missing", fix)
     else:
-        r.fail("claude_md", f"{config_dir / 'CLAUDE.md'} differs from the render of {rel}", fix)
+        r.fail("claude_md", f"{path} differs from the render of {rel}", fix)
 
 
 def check_scope_skills(r: Report, vault: Path, manifest: Manifest, scope: Scope, config_dir: Path, fix: str) -> None:
@@ -632,31 +596,15 @@ def check_scope_skills(r: Report, vault: Path, manifest: Manifest, scope: Scope,
         r.ok("skills", f"{len(scope.spec.skills)} linked to the vault")
 
 
-def _scope_settings(r: Report, config_dir: Path, fix: str) -> dict | None:
-    path = config_dir / "settings.json"
-    text = bootstrap._read(path)
-    if text is None:
-        r.fail("settings", f"{path} is missing", fix)
-        return None
-    try:
-        data = json.loads(text)
-    except ValueError as exc:
-        r.fail("settings", f"{path} isn't valid JSON ({exc})", "fix it by hand")
-        return None
-    return data if isinstance(data, dict) else {}
-
-
 def check_scope_hooks(r: Report, settings: dict, name: str, fix: str) -> None:
-    unscoped = bootstrap.unscoped_hook_commands(settings.get("hooks", {}), name)
+    hooks = {"hooks": settings.get("hooks", {})}
+    unscoped = bootstrap.unscoped_hook_commands(hooks["hooks"], name)
     if unscoped:
         r.fail("hooks", "runs without --scope (personal mode): " + ", ".join(unscoped), fix)
-    elif bootstrap.settings_include({"hooks": settings.get("hooks", {})}, {"hooks": bootstrap.scope_hooks(name)}):
+    elif bootstrap._merge(hooks, {"hooks": bootstrap.scope_hooks(name)}) == hooks:
         r.ok("hooks", f"carry --scope {name}")
     else:
         r.fail("hooks", f"settings.json lacks the --scope {name} hooks", fix)
-
-
-VAULT_PROJECT_SETTINGS = (".claude/settings.json", ".claude/settings.local.json")
 
 
 def check_vault_project_hooks(r: Report, vault: Path, name: str) -> None:
@@ -666,7 +614,7 @@ def check_vault_project_hooks(r: Report, vault: Path, name: str) -> None:
     reads nothing) skip in that account only because the hook checks
     CLAUDE_CONFIG_DIR; this surfaces them."""
     found: list[str] = []
-    for rel in VAULT_PROJECT_SETTINGS:
+    for rel in (".claude/settings.json", ".claude/settings.local.json"):
         text = bootstrap._read(vault / rel)
         try:
             data = json.loads(text) if text else {}
@@ -695,7 +643,7 @@ def check_scope_deny(r: Report, settings: dict, vault: Path, name: str, fix: str
     if not isinstance(lock, access.AccessTable):
         r.fail("deny", f"{access.LOCK_PATH} is {lock.kind}", "run `erudition access approve` as the personal account")
         return
-    host = access.host_key()
+    host = host_key()
     if lock.projects_root(host) is None:
         r.warn("deny", f"the approved lock has no projects_root for {host}: no repo is denied and {name} can't "
                        f"commit or push here; add [hosts.{host}] projects_root and run `erudition access approve`")
@@ -712,10 +660,7 @@ def _login(config_dir: Path) -> str:
     if claude is None:
         return "claude not found"
     try:
-        result = subprocess.run(
-            [claude, "auth", "status"], capture_output=True, text=True, encoding="utf-8", errors="replace",
-            env=bootstrap.claude_env(None, config_dir), timeout=60,
-        )
+        result = bootstrap.capture([claude, "auth", "status"], bootstrap.claude_env(None, config_dir))
         data = json.loads(result.stdout) if result.returncode == 0 else None
     except (OSError, subprocess.TimeoutExpired, ValueError):
         data = None
@@ -756,24 +701,30 @@ def _find_vault(arg: str | None, home: Path, home_given: bool = False) -> Path |
     here = Path.cwd().resolve() if in_vault else None
     if here is not None and not home_given:
         return here
-    try:
-        data = tomllib.loads((home / ".config" / "erudition" / "erudition.toml").read_text(encoding="utf-8"))
-    except (OSError, tomllib.TOMLDecodeError):
-        return here
-    return Path(data["vault_path"]).expanduser() if data.get("vault_path") else here
+    configured = bootstrap.user_config(home).get("vault_path")
+    return Path(configured).expanduser() if configured else here
+
+
+def _if_set(r: Report, check: str, value: object, run_check: Callable[..., None], *args: object) -> None:
+    if value:
+        run_check(r, *args)
+    else:
+        r.ok(check, "not set up by this manifest")
 
 
 def check_personal(r: Report, vault: Path, manifest: Manifest) -> None:
+    setup = manifest.bootstrap
     check_commands(r, manifest)
     check_summarizer(r, manifest)
     check_version(r, manifest)
     check_user_config(r, vault)
     check_host(r, manifest)
-    check_mcp(r, manifest)
-    check_claude_md(r, vault, manifest)
-    check_skills(r, vault, manifest)
+    _if_set(r, "mcp", setup.mcp, check_mcp, setup.mcp_name)
+    _if_set(r, "claude_md", setup.claude_md_import, check_claude_md, vault, setup.claude_md_import)
+    _if_set(r, "skills", setup.skills_dir, check_skills, vault, setup.skills_dir)
     check_required_skills(r, manifest)
-    check_settings(r, vault, manifest)
+    _if_set(r, "settings", setup.settings_fragment, check_settings, vault, setup.settings_fragment,
+            manifest.current_host()[1] or {})
     check_untracked(r, vault, manifest)
     check_access(r, vault, manifest)
 
@@ -783,7 +734,7 @@ def document(r: Report, scope: str | None, vault: Path | None) -> dict:
     return {
         "schema": SCHEMA,
         "erudition": erudition.__version__,
-        "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "generated_at": dt.datetime.now(dt.timezone.utc).strftime(CACHE_TIME),
         "host": host_key(),
         "scope": scope,
         "vault": str(vault.absolute()) if vault is not None else None,
@@ -796,12 +747,11 @@ def _dumps(doc: dict) -> str:
     return json.dumps(doc, ensure_ascii=False, indent=2) + "\n"
 
 
-CACHE_DIR = "doctor"
 _ACCOUNT_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 
-def cache_path(vault: Path, account: str) -> Path:
-    return vault / workdir.NAME / CACHE_DIR / host_key() / f"{account}.json"
+def cache_path(vault: Path, account: str, host: str | None = None) -> Path:
+    return vault / workdir.NAME / "doctor" / (host or host_key()) / f"{account}.json"
 
 
 def cache_account(vault: Path, scope: str | None) -> str | None:
@@ -838,7 +788,7 @@ def read_cached(vault: Path, host: str, account: str) -> dict | Literal["missing
     values."""
     if not _ACCOUNT_NAME.fullmatch(account) or Path(host).name != host or host in ("", ".", ".."):
         return "unreadable"
-    path = vault / workdir.NAME / CACHE_DIR / host / f"{account}.json"
+    path = cache_path(vault, account, host)
     if not path.is_file():
         return "missing"
     try:
@@ -849,12 +799,7 @@ def read_cached(vault: Path, host: str, account: str) -> dict | Literal["missing
             and type(doc["schema"]) is int
             and isinstance(doc["failed"], bool)
             and isinstance(doc["checks"], list)
-            and all(
-                isinstance(c, dict)
-                and isinstance(c["id"], str) and c["id"] in CHECK_IDS
-                and isinstance(c["status"], str) and c["status"] in MARKS
-                for c in doc["checks"]
-            )
+            and all(c["id"] in CHECK_IDS and c["status"] in MARKS for c in doc["checks"])
         )
     except (OSError, ValueError, KeyError, TypeError):
         return "unreadable"
@@ -882,8 +827,9 @@ def _check(r: Report, vault: Path | None, home: Path, scope: str | None) -> bool
         return True
     in_scope = bootstrap.shell_scope(manifest, home, r.home_overridden)
     if in_scope:
-        r.refuse(bootstrap.scope_refusal(in_scope),
-                 "run erudition doctor from the personal account (a shell without CLAUDE_CONFIG_DIR)")
+        refusal = bootstrap.scope_refusal(in_scope)
+        r.add("fail", "scope", refusal, line=refusal,
+              fix="run erudition doctor from the personal account (a shell without CLAUDE_CONFIG_DIR)")
         return False
     check_personal(r, vault, manifest)
     return True
@@ -904,16 +850,9 @@ def run(argv: list[str]) -> int:
     doc = document(r, args.scope, vault)
     if args.json:
         print(_dumps(doc), end="")
-    if checked and vault is not None and not args.home:
-        _cache(vault, args.scope, doc)
+    if checked and vault is not None and not args.home and (account := cache_account(vault, args.scope)) is not None:
+        try:
+            write_cache(vault, account, doc)
+        except OSError as exc:
+            print(f"erudition doctor: couldn't cache the result in {cache_path(vault, account)} ({exc})", file=sys.stderr)
     return 1 if r.failed else 0
-
-
-def _cache(vault: Path, scope: str | None, doc: dict) -> None:
-    account = cache_account(vault, scope)
-    if account is None:
-        return
-    try:
-        write_cache(vault, account, doc)
-    except OSError as exc:
-        print(f"erudition doctor: couldn't cache the result in {cache_path(vault, account)} ({exc})", file=sys.stderr)
