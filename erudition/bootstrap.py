@@ -971,7 +971,6 @@ def not_a_vault(path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) -> str |
     this catches a parent folder typed by mistake (say the projects root),
     which would otherwise be written to the user config and pass every
     check, since a missing manifest is valid."""
-    path = Path(path)
     if not path.is_dir():
         return f"{path} is not a folder"
     if any((path / rel).is_file() for rel in (manifest_path, DEFAULT_MANIFEST_PATH)) or (path / ".obsidian").is_dir():

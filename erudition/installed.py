@@ -36,8 +36,7 @@ _DESCRIPTION_MAX = 120
 def render_installed(
     vault: Path, manifest: Manifest, now: dt.datetime, host: str, home: Path | None = None
 ) -> str:
-    home = Path(home) if home is not None else Path.home()
-    vault = Path(vault)
+    home = home or Path.home()
     parts = [
         f"# Installed (rendered {now:%Y-%m-%d %H:%M}, {host})",
         _section("Skills", ["Skill", "Source", "Description"], _skills(home, vault)),
@@ -53,7 +52,7 @@ def write_installed(vault: Path, interface: Interface, manifest: Manifest, host:
     from erudition.render import _write
 
     text = render_installed(vault, manifest, dt.datetime.now(), host, home)
-    target = Path(vault) / interface.render.installed
+    target = vault / interface.render.installed
     _write(target, text)
     return target
 
