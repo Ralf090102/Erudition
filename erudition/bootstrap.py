@@ -1054,17 +1054,33 @@ def _scope_next_steps(config_dir: Path, name: str) -> None:
     print(f"  3. Check it: erudition doctor --scope {name}")
 
 
-def _find_vault(args, run: Run) -> Path | None:
-    """--vault, else the current folder when it passes the same test as the
-    vault check (a manifest, or an Obsidian vault), else ask."""
+def _find_vault(args, run: Run) -> tuple[Path | None, str]:
+    """The vault and where it came from: --vault, else the current folder when
+    it passes the same test as the vault check (a manifest, or an Obsidian
+    vault), else the vault this machine is configured for, else ask."""
     if args.vault:
-        return Path(args.vault).resolve()
+        return Path(args.vault).resolve(), ""
     if not_a_vault(Path.cwd(), configured_manifest_path(run.home)) is None:
-        return Path.cwd().resolve()
+        return Path.cwd().resolve(), ""
+    configured = configured_vault(run.home)
+    if configured is not None:
+        return configured, " (configured)"
     if run.yes:
-        return None
+        return None, ""
     answer = run.ask("Vault path: ").strip()
-    return Path(answer).expanduser().resolve() if answer else None
+    return (Path(answer).expanduser().resolve() if answer else None), ""
+
+
+def configured_vault(home: Path) -> Path | None:
+    """ERUDITION_VAULT_PATH, else `vault_path` from <home>'s user config."""
+    raw = os.environ.get("ERUDITION_VAULT_PATH")
+    if not raw:
+        try:
+            data = tomllib.loads((home / ".config" / "erudition" / "erudition.toml").read_text(encoding="utf-8"))
+        except (OSError, tomllib.TOMLDecodeError):
+            return None
+        raw = data.get("vault_path")
+    return Path(raw).expanduser().resolve() if isinstance(raw, str) and raw else None
 
 
 def configured_manifest_path(home: Path) -> str:
@@ -1096,7 +1112,7 @@ def not_a_vault(path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) -> str |
 
 def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
     parser = argparse.ArgumentParser(prog="erudition bootstrap")
-    parser.add_argument("--vault", help="the vault to set up (default: the current folder)")
+    parser.add_argument("--vault", help="the vault to set up (default: the current folder, else the configured vault)")
     parser.add_argument("--dry-run", action="store_true", help="print the plan, change nothing")
     parser.add_argument("--yes", action="store_true", help="never prompt")
     parser.add_argument("--home", help="use this folder instead of the home folder")
@@ -1107,7 +1123,7 @@ def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
     r = Run(home, args.dry_run, args.yes, ask)
     r.home_overridden = bool(args.home)
 
-    vault = _find_vault(args, r)
+    vault, origin = _find_vault(args, r)
     if vault is None:
         r.fail("vault", "no vault found", "pass --vault <path> or run from the vault folder")
         return 1
@@ -1120,7 +1136,7 @@ def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
     except ManifestError as exc:
         r.fail("vault", str(exc), f"fix {DEFAULT_MANIFEST_PATH}")
         return 1
-    r.same("vault", str(vault))
+    r.same("vault", f"{vault}{origin}")
     if args.scope:
         return run_scope(r, vault, manifest, args.scope)
     in_scope = shell_scope(manifest, home, r.home_overridden)

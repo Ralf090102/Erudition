@@ -565,6 +565,40 @@ def test_no_vault_found_under_yes_fails(setup, capsys):
     assert "❌ vault: no vault found" in capsys.readouterr().out
 
 
+def _configure_vault(setup, monkeypatch, source, vault):
+    if source == "env":
+        monkeypatch.setenv("ERUDITION_VAULT_PATH", str(vault))
+    else:
+        config = setup["home"] / ".config" / "erudition" / "erudition.toml"
+        config.parent.mkdir(parents=True)
+        config.write_text(f"vault_path = '{vault.as_posix()}'\n", encoding="utf-8")
+
+
+@pytest.mark.parametrize("source", ["env", "user config"])
+def test_vault_falls_back_to_the_configured_vault(setup, capsys, monkeypatch, tmp_path, source):
+    """Run from a folder that isn't a vault (the home folder, say), bootstrap
+    sets up the vault this machine is configured for and says where it came from."""
+    monkeypatch.chdir(tmp_path)
+    _configure_vault(setup, monkeypatch, source, setup["vault"])
+
+    exit_code = bootstrap.run(["--home", str(setup["home"]), "--yes"])
+
+    out = capsys.readouterr().out
+    assert exit_code == 0, out
+    assert f"vault: {setup['vault'].resolve()} (configured)" in out
+
+
+def test_a_configured_folder_that_is_not_a_vault_fails_naming_it(setup, capsys, monkeypatch, tmp_path):
+    not_vault = tmp_path / "Code"
+    monkeypatch.chdir(tmp_path)
+    _configure_vault(setup, monkeypatch, "user config", not_vault)
+
+    exit_code = bootstrap.run(["--home", str(setup["home"]), "--yes"])
+
+    assert exit_code == 1
+    assert f"❌ vault: {not_vault.resolve()} has neither" in capsys.readouterr().out
+
+
 def test_the_erudition_command_runs_bootstrap(setup):
     import subprocess
 
