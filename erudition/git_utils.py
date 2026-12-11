@@ -14,13 +14,12 @@ from __future__ import annotations
 import datetime
 import subprocess
 import time
+from collections import Counter
 from collections.abc import Mapping
 from pathlib import Path
 
-_GIT_TIMEOUT_SECONDS = 10
 
-
-def run_git(repo: Path, *args: str, timeout: float = _GIT_TIMEOUT_SECONDS,
+def run_git(repo: Path, *args: str, timeout: float = 10,
             env: Mapping[str, str] | None = None, input: str | None = None) -> subprocess.CompletedProcess:
     """`git -C <repo> <args>`, captured as text, with `env` in place of this
     process's environment when given and `input` on stdin. The one place
@@ -39,33 +38,32 @@ def run_git(repo: Path, *args: str, timeout: float = _GIT_TIMEOUT_SECONDS,
     )
 
 
+def _not_run(exc: Exception, timed_out: str) -> str:
+    """Why a git command never gave a return code, for a `skipped:` warning."""
+    if isinstance(exc, FileNotFoundError):
+        return "git is not installed or not on PATH"
+    return timed_out if isinstance(exc, subprocess.TimeoutExpired) else str(exc)
+
+
 def commit_write(vault_path: Path, vault_relative_path: str, action: str) -> str | None:
     """Best-effort `git add` + `git commit` for a single written note.
 
     Returns None on success, or a short human-readable warning string on failure.
     Never raises — a broken git setup should never block a write from succeeding.
     """
-    message = f"erudition: {action} {vault_relative_path}"
     try:
         add = run_git(vault_path, "add", "--", vault_relative_path)
         if add.returncode != 0:
             return f"auto-commit skipped: git add failed ({add.stderr.strip() or 'unknown error'})"
 
-        commit = run_git(vault_path, "commit", "-m", message)
+        commit = run_git(vault_path, "commit", "-m", f"erudition: {action} {vault_relative_path}")
         if commit.returncode != 0:
-            stderr = commit.stderr.strip() or commit.stdout.strip() or "unknown error"
-            return f"auto-commit skipped: git commit failed ({stderr})"
+            return f"auto-commit skipped: git commit failed ({_output(commit)})"
         return None
-    except FileNotFoundError:
-        return "auto-commit skipped: git is not installed or not on PATH"
-    except subprocess.TimeoutExpired:
-        return "auto-commit skipped: git command timed out (possible lock contention)"
-    except OSError as exc:
-        return f"auto-commit skipped: {exc}"
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"auto-commit skipped: {_not_run(exc, 'git command timed out (possible lock contention)')}"
 
 
-
-_FETCH_TIMEOUT_SECONDS = 10
 _PULL_PUSH_TIMEOUT_SECONDS = 20
 
 
@@ -81,18 +79,20 @@ def _git_retrying_lock(vault_path: Path, *args: str):
     every minute) holds `index.lock` or the branch's ref lock.
     """
     deadline = time.monotonic() + _LOCK_RETRY_SECONDS
-    result = run_git(vault_path, *args)
-    while result.returncode != 0 and any(m in result.stderr for m in _LOCK_HELD):
-        if time.monotonic() > deadline:
-            break
-        time.sleep(_LOCK_RETRY_DELAY_SECONDS)
+    while True:
         result = run_git(vault_path, *args)
-    return result
+        if result.returncode == 0 or time.monotonic() > deadline or not any(m in result.stderr for m in _LOCK_HELD):
+            return result
+        time.sleep(_LOCK_RETRY_DELAY_SECONDS)
+
+
+def _output(result) -> str:
+    return result.stderr.strip() or result.stdout.strip() or "unknown error"
 
 
 def _reason(result) -> str:
     """git's first output line: the `fatal:`/`error:` line, before its hints."""
-    return (result.stderr.strip() or result.stdout.strip() or "unknown error").splitlines()[0]
+    return _output(result).splitlines()[0]
 
 
 def conflicted_files(vault_path: Path) -> list[str]:
@@ -102,12 +102,16 @@ def conflicted_files(vault_path: Path) -> list[str]:
     Markdown heading underline, so matching it would flag ordinary notes.
     Installed Obsidian plugins are skipped: nobody hand-merges a bundle, and
     obsidian-git's own `main.js` ships example markers in a help string.
+    Raises OSError when the search itself fails.
     """
     result = run_git(
         vault_path, "grep", "--untracked", "-l", "-E", "-e", "^<<<<<<< ", "-e", "^>>>>>>> ",
         "--", ".", ":(exclude).obsidian/plugins/",
     )
-    return result.stdout.splitlines() if result.returncode == 0 else []
+    # platform: git grep exits 1 when nothing matches and higher when it could not search.
+    if result.returncode > 1:
+        raise OSError(f"git grep failed: {_reason(result)}")
+    return result.stdout.splitlines()
 
 
 def is_git_repo(vault_path: Path) -> bool:
@@ -122,39 +126,46 @@ def _markers_warning(files: list[str]) -> str:
     return f"⚠️ Conflict markers in {', '.join(files)}: git sync skipped"
 
 
+class ScanFailed(RuntimeError):
+    """The scan for unsafe Daily lines could not run: nothing says the
+    Dailies are safe to commit."""
+
+
 def unsafe_daily_lines(vault_path: Path, interface, deny_terms=()) -> list[str]:
     """Automated Log lines (`(auto:...)`) added to Daily notes since the last
     commit that trip a redaction rule: one "<file>: line(s) match <rules>"
-    per file, never the matched text. Hand-written lines are left alone."""
+    per file, never the matched text. Hand-written lines are left alone.
+    In a repo with no commit yet every line of a Daily is new. Raises
+    ScanFailed when git can't be run or `git status` or a `git diff` fails."""
     from erudition.redact import scan
 
-    status = run_git(vault_path, "status", "--porcelain", "-uall", "--no-renames")
-    if status.returncode != 0:
-        return []
+    def output_lines(*args: str) -> list[str]:
+        result = run_git(vault_path, *args)
+        if result.returncode != 0:
+            raise ScanFailed(f"git {args[0]} failed: {_reason(result)}")
+        return result.stdout.splitlines()
+
     problems = []
-    for entry in status.stdout.splitlines():
-        if len(entry) < 4:
-            continue
-        code, rel = entry[:2], entry[3:].strip().strip('"')
-        if interface.daily_date(rel) is None or "D" in code:
-            continue
-        if code == "??":
-            try:
-                added = (vault_path / rel).read_text(encoding="utf-8", errors="replace").splitlines()
-            except OSError:
+    try:
+        entries = output_lines("status", "--porcelain", "-uall", "--no-renames")
+        has_commit = run_git(vault_path, "rev-parse", "-q", "--verify", "HEAD").returncode == 0
+        for entry in entries:
+            code, rel = entry[:2], entry[3:].strip().strip('"')
+            if interface.daily_date(rel) is None or "D" in code:
                 continue
-        else:
-            diff = run_git(vault_path, "diff", "-U0", "HEAD", "--", rel)
-            added = [l[1:] for l in diff.stdout.splitlines() if l.startswith("+") and not l.startswith("+++")]
-        rules: list[str] = []
-        for line in added:
-            if "(auto:" not in line:
-                continue
-            for rule in scan(line, deny_terms):
-                if rule not in rules:
-                    rules.append(rule)
-        if rules:
-            problems.append(f"{rel}: line(s) match {', '.join(rules)}")
+            if has_commit and code != "??":
+                diff = output_lines("diff", "-U0", "HEAD", "--", rel)
+                added = [l[1:] for l in diff if l.startswith("+") and not l.startswith("+++")]
+            else:
+                try:
+                    added = (vault_path / rel).read_text(encoding="utf-8", errors="replace").splitlines()
+                except OSError:
+                    continue
+            rules = dict.fromkeys(rule for line in added if "(auto:" in line for rule in scan(line, deny_terms))
+            if rules:
+                problems.append(f"{rel}: line(s) match {', '.join(rules)}")
+    except (OSError, subprocess.SubprocessError) as exc:
+        raise ScanFailed(f"git did not run: {exc}") from exc
     return problems
 
 
@@ -172,46 +183,30 @@ _NOTHING_TO_COMMIT = ("nothing to commit", "nothing added to commit", "no change
 _RACED_COMMIT = (*_NOTHING_TO_COMMIT, *_LOCK_HELD)
 
 
-def _another_git_got_in_first(commit) -> bool:
-    """Whether a failed commit lost a race with another git process (it
-    committed the index, or still holds a lock), so a retry can succeed.
-    Any other failure (a hook's rejection, signing, identity) would fail
-    the same way again."""
-    output = commit.stdout + commit.stderr
-    return any(marker in output for marker in _RACED_COMMIT)
-
-
-def _lost_to_another_commit(commit) -> bool:
-    """Whether a commit that failed on every attempt kept answering "nothing
-    to commit": another git process committed the changes each time, so they
-    are in its commits and Stop has no failure to report. Only stdout counts:
-    git prints that status there, while hooks, locks and other errors go to
-    stderr."""
-    return any(marker in commit.stdout for marker in _NOTHING_TO_COMMIT)
-
-
-def _ahead_of_upstream(vault_path: Path) -> bool:
-    """Whether HEAD has commits its upstream lacks: another git process
-    (obsidian-git) committed the turn's changes, or an earlier push failed.
-    False without an upstream."""
-    ahead = run_git(vault_path, "rev-list", "--count", "@{u}..HEAD")
-    return ahead.returncode == 0 and ahead.stdout.strip() not in ("", "0")
-
-
 def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list[str]:
     """Commit everything the turn changed and push it. Returns warnings
     (for stderr); an empty list means done or nothing to do. Never raises.
+
+    With nothing staged it still pushes when HEAD is ahead of its upstream:
+    another git process (obsidian-git) committed the turn's changes, or an
+    earlier push failed. A failed commit is retried only while it lost a race
+    with another git process (that one committed the index, or still holds a
+    lock); any other failure (a hook's rejection, signing, identity) would
+    fail the same way again. A commit that answered "nothing to commit" on
+    every attempt is no failure: the changes are in the other process's
+    commits. Only stdout counts there: git prints that status on stdout,
+    while hooks, locks and other errors go to stderr.
     """
     try:
-        conflicted = conflicted_files(vault_path)
-        if conflicted:
+        if conflicted := conflicted_files(vault_path):
             return [_markers_warning(conflicted)]
 
         add = _git_retrying_lock(vault_path, "add", "-A")
         if add.returncode != 0:
             return [f"⚠️ git add failed: {_reason(add)}"]
         if _nothing_staged(vault_path):
-            if not _ahead_of_upstream(vault_path):
+            ahead = run_git(vault_path, "rev-list", "--count", "@{u}..HEAD")
+            if ahead.returncode != 0 or ahead.stdout.strip() in ("", "0"):
                 return []
         else:
             stamp = (now or datetime.datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
@@ -219,22 +214,18 @@ def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list
                 commit = _git_retrying_lock(vault_path, "commit", "--quiet", "-m", f"erudition: stop {stamp}")
                 if commit.returncode == 0 or _nothing_staged(vault_path):
                     break
-                if not _another_git_got_in_first(commit):
+                if not any(marker in commit.stdout + commit.stderr for marker in _RACED_COMMIT):
                     return [f"⚠️ git commit failed: {_reason(commit)}"]
             else:
-                if not _lost_to_another_commit(commit):
+                if not any(marker in commit.stdout for marker in _NOTHING_TO_COMMIT):
                     return [f"⚠️ git commit failed: {_reason(commit)}"]
 
         push = run_git(vault_path, "push", "--quiet", timeout=_PULL_PUSH_TIMEOUT_SECONDS)
         if push.returncode != 0:
             return [f"⚠️ git push failed: {_reason(push)}"]
         return []
-    except FileNotFoundError:
-        return ["⚠️ git sync skipped: git is not installed or not on PATH"]
-    except subprocess.TimeoutExpired:
-        return ["⚠️ git sync skipped: a git command timed out"]
-    except OSError as exc:
-        return [f"⚠️ git sync skipped: {exc}"]
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [f"⚠️ git sync skipped: {_not_run(exc, 'a git command timed out')}"]
 
 
 def sync_at_session_start(vault_path: Path) -> list[str]:
@@ -242,11 +233,10 @@ def sync_at_session_start(vault_path: Path) -> list[str]:
     lines to show the agent; warnings start with ⚠️. Never raises.
     """
     try:
-        conflicted = conflicted_files(vault_path)
-        if conflicted:
+        if conflicted := conflicted_files(vault_path):
             return [_markers_warning(conflicted)]
 
-        fetch = run_git(vault_path, "fetch", "--quiet", timeout=_FETCH_TIMEOUT_SECONDS)
+        fetch = run_git(vault_path, "fetch", "--quiet")
         if fetch.returncode != 0:
             return [f"⚠️ git fetch failed: {_reason(fetch)}"]
 
@@ -264,12 +254,8 @@ def sync_at_session_start(vault_path: Path) -> list[str]:
                 return ["⚠️ Pull conflicted and was aborted; resolve by hand"]
             return [f"⚠️ git pull failed: {_reason(pull)}"]
         return [f"Pulled {count} commit{'s' if count != 1 else ''}"]
-    except FileNotFoundError:
-        return ["⚠️ git sync skipped: git is not installed or not on PATH"]
-    except subprocess.TimeoutExpired:
-        return ["⚠️ git sync skipped: a git command timed out"]
-    except OSError as exc:
-        return [f"⚠️ git sync skipped: {exc}"]
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return [f"⚠️ git sync skipped: {_not_run(exc, 'a git command timed out')}"]
 
 
 def hot_spots(repo: Path, days: int = 30, limit: int = 5) -> list[tuple[str, int]] | None:
@@ -277,23 +263,13 @@ def hot_spots(repo: Path, days: int = 30, limit: int = 5) -> list[tuple[str, int
     (repo-relative path, commit count). Files under `specs/` and files git
     no longer tracks (deleted, or untracked since) are left out. None when git is missing or fails."""
     try:
-        result = run_git(repo, "log", f"--since={days}.days", "--name-only", "--format=", "--no-renames")
-    except (OSError, subprocess.SubprocessError):
-        return None
-    if result.returncode != 0:
-        return None
-    counts: dict[str, int] = {}
-    for line in result.stdout.splitlines():
-        path = line.strip()
-        if path and not path.startswith("specs/"):
-            counts[path] = counts.get(path, 0) + 1
-    try:
+        log = run_git(repo, "log", f"--since={days}.days", "--name-only", "--format=", "--no-renames")
         tracked = run_git(repo, "ls-files", "-z")
     except (OSError, subprocess.SubprocessError):
         return None
-    if tracked.returncode != 0:
+    if log.returncode != 0 or tracked.returncode != 0:
         return None
-    in_tree = set(tracked.stdout.split("\0"))
-    present = [(p, n) for p, n in counts.items() if p in in_tree]
-    present.sort(key=lambda item: (-item[1], item[0]))
-    return present[:limit]
+    in_tree = set(tracked.stdout.split("\0")) - {""}
+    paths = (line.strip() for line in log.stdout.splitlines())
+    counts = Counter(path for path in paths if path in in_tree and not path.startswith("specs/"))
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:limit]
