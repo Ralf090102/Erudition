@@ -135,27 +135,25 @@ def parse_frontmatter(text: str) -> tuple[dict, int]:
         stripped = raw.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        if raw[0] in " \t":
-            if key is None:
-                continue
-            if stripped.startswith("- ") or stripped == "-":
-                if not isinstance(data.get(key), list):
-                    data[key] = []
-                data[key].append(_unquote(stripped[1:].strip()))
-            elif ":" in stripped:
-                if not isinstance(data.get(key), dict):
-                    data[key] = {}
-                sub, value = stripped.split(":", 1)
-                data[key][sub.strip()] = _unquote(value.strip())
+        nested = raw[0] in " \t"
+        if nested and key is None:
             continue
-        if ":" not in raw:
+        if nested and (stripped.startswith("- ") or stripped == "-"):
+            if not isinstance(data[key], list):
+                data[key] = []
+            data[key].append(_unquote(stripped[1:].strip()))
             continue
-        name, value = raw.split(":", 1)
-        key, value = name.strip(), value.strip()
-        if value.startswith("[") and value.endswith("]"):
-            data[key] = [_unquote(v.strip()) for v in value[1:-1].split(",") if v.strip()]
+        name, colon, value = (part.strip() for part in stripped.partition(":"))
+        if not colon:
+            continue
+        if nested:
+            if not isinstance(data[key], dict):
+                data[key] = {}
+            data[key][name] = _unquote(value)
+        elif value.startswith("[") and value.endswith("]"):
+            key, data[name] = name, [_unquote(v.strip()) for v in value[1:-1].split(",") if v.strip()]
         else:
-            data[key] = _unquote(value)
+            key, data[name] = name, _unquote(value)
     return data, end + 1
 
 

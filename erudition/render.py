@@ -116,9 +116,7 @@ class LogLine:
     def subject(self) -> str | None:
         """The note a well-formed line is about: its leading `[[link]]`.
         Lines that don't start with one never count as activity (W3)."""
-        if not self.text.startswith("[[") or not self.targets:
-            return None
-        return self.targets[0]
+        return self.targets[0] if self.text.startswith("[[") and self.targets else None
 
 
 @dataclass
@@ -479,13 +477,9 @@ def render_dashboard(
     spots = _hot_spots(vault, [p for p in model.projects if p.repo_path is not None], today, hot_spot_fn)
     if spots:
         out += ["", "## Hot spots (30 days)"]
-        for name, files in spots:
-            if files is None:
-                out.append(f"- [[{name}]]: –")
-            elif not files:
-                out.append(f"- [[{name}]]: no changes")
-            else:
-                out.append(f"- [[{name}]]: " + ", ".join(f"`{path}` ({n})" for path, n in files))
+    for name, files in spots:
+        changes = "–" if files is None else ", ".join(f"`{path}` ({n})" for path, n in files) or "no changes"
+        out.append(f"- [[{name}]]: {changes}")
     return "\n".join(out) + "\n"
 
 
@@ -547,27 +541,25 @@ def _hot_spots(vault: Path, projects: list[Entry], today: dt.date, fn) -> list[t
         fresh = False
     repos = dict(cache.get("repos", {})) if fresh else {}
     missing = sorted({str(p.repo_path) for p in projects} - set(repos))
+
+    def lookup(repo: str):
+        try:
+            return fn(Path(repo))
+        except Exception as exc:  # noqa: BLE001
+            print(f"erudition: dashboard git lookup failed for {repo}: {exc}", file=sys.stderr)
+            return None
+
     if missing:
         from concurrent.futures import ThreadPoolExecutor
 
         with ThreadPoolExecutor(max_workers=min(8, len(missing))) as pool:
-            repos.update(zip(missing, pool.map(lambda k: _safe(fn, Path(k)), missing), strict=True))
+            repos.update(zip(missing, pool.map(lookup, missing), strict=True))
         try:
             ok = {key: files for key, files in repos.items() if files is not None}
             _write(cache_path, json.dumps({"date": today.isoformat(), "repos": ok}))
         except OSError:
             pass
-    return [
-        (p.name, None if (files := repos[str(p.repo_path)]) is None else [tuple(f) for f in files]) for p in projects
-    ]
-
-
-def _safe(fn, repo: Path):
-    try:
-        return fn(repo)
-    except Exception as exc:  # noqa: BLE001
-        print(f"erudition: dashboard git lookup failed for {repo}: {exc}", file=sys.stderr)
-        return None
+    return [(p.name, repos[str(p.repo_path)]) for p in projects]
 
 
 def dashboard_is_stale(vault: Path, interface: Interface) -> bool:

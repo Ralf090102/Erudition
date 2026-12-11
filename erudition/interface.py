@@ -18,11 +18,13 @@ from __future__ import annotations
 
 import dataclasses
 import fnmatch
+import functools
 import re
 import tomllib
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path, PurePosixPath
+from collections.abc import Callable
 from typing import Any
 
 from erudition.manifest import Manifest
@@ -246,16 +248,15 @@ def _table(data: dict[str, Any], key: str) -> dict[str, Any]:
     return _as_table(data.get(key, {}), key)
 
 
-def _as_table(value: Any, where: str) -> dict[str, Any]:
-    if not isinstance(value, dict):
-        raise TypeError(f"{where} must be a table")
+def _typed(kind: type, what: str, value: Any, where: str) -> Any:
+    if not isinstance(value, kind):
+        raise TypeError(f"{where} must be {what}")
     return value
 
 
-def _str(value: Any, where: str) -> str:
-    if not isinstance(value, str):
-        raise TypeError(f"{where} must be a string")
-    return value
+_as_table = functools.partial(_typed, dict, "a table")
+_str = functools.partial(_typed, str, "a string")
+_bool = functools.partial(_typed, bool, "true or false")
 
 
 def _strs(value: Any, where: str) -> tuple[str, ...]:
@@ -264,13 +265,7 @@ def _strs(value: Any, where: str) -> tuple[str, ...]:
     return tuple(value)
 
 
-def _bool(value: Any, where: str) -> bool:
-    if not isinstance(value, bool):
-        raise TypeError(f"{where} must be true or false")
-    return value
-
-
-_CHECKS = {"str": _str, "str | None": _str, "bool": _bool, "tuple[str, ...]": _strs}
+_CHECKS: dict[str, Callable[..., Any]] = {"str": _str, "str | None": _str, "bool": _bool, "tuple[str, ...]": _strs}
 
 
 def _rel(path: str | Path) -> str:
