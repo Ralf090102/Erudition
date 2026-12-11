@@ -546,6 +546,8 @@ def _target(to: str | None, pin: str | None) -> str:
     if to is not None:
         if not _VERSION.fullmatch(to):
             raise Refusal(f"--to takes a version like 1.2.3, not {to}")
+        if _version_key(to) < (0, 10, 0):
+            raise Refusal(f"0.12 can't install versions before 0.10.0; run uv tool install --force {PACKAGE}=={to}")
         return to
     if not pin:
         raise Refusal("the vault pins no erudition_version; pass --to <version>")
@@ -707,9 +709,6 @@ def _scoped_accounts(vault: Path | None) -> list[str]:
     return found
 
 
-JSON_DOCTOR_SINCE = "0.8.0"
-
-
 @dataclass(frozen=True)
 class DoctorRun:
     """One doctor run's verdict: `failing` holds the failing check IDs, or
@@ -787,7 +786,7 @@ def _install_here(paths: ToolPaths, target: str, installed: str, uv: str, host: 
     if outcome.warning:
         print(f"⚠️ upgrade: {outcome.warning}")
     off_pin = pin is not None and target != pin
-    runs = _run_doctors(paths.shim(False), vault, as_json=off_pin and _version_key(target) >= _version_key(JSON_DOCTOR_SINCE))
+    runs = _run_doctors(paths.shim(False), vault, as_json=off_pin)
     if all(run.ok for run in runs):
         print(f"✅ upgrade: {target} installed")
         return 0

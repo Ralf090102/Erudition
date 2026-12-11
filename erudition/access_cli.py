@@ -4,14 +4,13 @@ purge access.
     erudition access show <account> [--path REL]
     erudition access approve [--yes]
     erudition access suggest <zone>
-    erudition access migrate [--dry-run]
     erudition access export <zone> <out>
     erudition access purge <account> [--apply] [--yes]
     erudition zone add <kind>/<name> [--label L] [--notes P ...] [--repos R ...] [--remotes U ...] [--yes]
     erudition zone grant <account> <zone> <actions> [--yes]
     erudition zone revoke <account> <zone> [<actions>]
 
-Every command runs as the personal account only. `migrate`, `zone …` and
+Every command runs as the personal account only. `zone …` and
 `scope add` edit `System/machines.toml` as text: they insert, replace or
 remove whole tables and keep every other row (comments, host sections, key
 order, line endings) byte for byte, through a temp file and a rename. A
@@ -212,16 +211,6 @@ def set_table(text: str, key: tuple[str, ...], block: Mapping[str, object] | Non
     return "\n".join(rows)
 
 
-def remove_tables(text: str, first: str) -> str:
-    """`text` without any table whose key starts with `first`."""
-    rows = text.split("\n")
-    for start, end in reversed(_table_spans(rows, lambda key: key[:1] == (first,))):
-        del rows[start:end]
-        if 0 < start < len(rows) and not rows[start - 1].strip() and not rows[start].strip():
-            del rows[start]
-    return "\n".join(rows)
-
-
 def _manifest_path(vault: Path) -> Path:
     return vault / DEFAULT_MANIFEST_PATH
 
@@ -231,9 +220,14 @@ def _raw(vault: Path) -> tuple[str, dict]:
     path = _manifest_path(vault)
     text = dailynote.read(path)[0] if path.is_file() else ""
     try:
-        return text, tomllib.loads(text)
+        data = tomllib.loads(text)
     except tomllib.TOMLDecodeError as exc:
         raise AccessCliError(f"Can't read {DEFAULT_MANIFEST_PATH}: {exc}") from exc
+    try:
+        access.refuse_legacy(data, data.get("hosts"))
+    except ManifestError as exc:
+        raise ManifestError(f"{path}: {exc}") from exc
+    return text, data
 
 
 def table_of(text: str) -> AccessTable:
@@ -271,10 +265,7 @@ def _write_manifest(vault: Path, text: str) -> AccessTable:
 
 
 def _v6_text(text: str, data: dict) -> str:
-    """`text` ready for v6 tables: refuses a v5 `[scopes]` manifest and adds
-    `[access] schema = 2` when missing."""
-    if "scopes" in data:
-        raise AccessCliError("The manifest still has v5 [scopes]: run `erudition access migrate` first.")
+    """`text` ready for v6 tables: adds `[access] schema = 2` when missing."""
     if "access" in data:
         return text
     return set_table(text, ("access",), {"schema": access.SCHEMA})
@@ -433,13 +424,9 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
         lines = ["first approval"] if lock.kind == "missing" else [f"first approval (access.lock {lock.kind})"]
     print("\n".join(lines), flush=True)
     old = lock if isinstance(lock, AccessTable) else None
-    text, data = _raw(vault)
-    v5 = "scopes" in data
+    text, _ = _raw(vault)
     found = suggest.scan(vault, table, suggest.source_zones(old, table))
-    text, accepted, offered = _suggestions(vault, text, found, yes or v5, ask)
-    if v5 and offered:
-        print("The manifest still has v5 [scopes]: run `erudition access migrate` to accept suggestions.",
-              flush=True)
+    text, accepted, _ = _suggestions(vault, text, found, yes, ask)
     if accepted:
         _write_manifest(vault, text)
         table = load_manifest(vault).access
@@ -491,58 +478,6 @@ def _refresh_claude_mds(vault: Path, table: AccessTable) -> list[str]:
         elif rel := bootstrap.missing_scope_template(vault, manifest, account_id):
             out.append(f"CLAUDE.md: {account_id} has no template at {rel}")
     return out
-
-
-def _account_block(spec: access.AccountSpec) -> dict[str, object]:
-    block: dict[str, object] = {}
-    if spec.config_dir:
-        block["config_dir"] = spec.config_dir
-    block["grants"] = [{"zone": g.zone, "allow": list(g.allow)} for g in spec.grants]
-    if spec.deny:
-        block["deny"] = list(spec.deny)
-    if spec.skills:
-        block["skills"] = list(spec.skills)
-    if spec.claude_md:
-        block["claude_md"] = spec.claude_md
-    return block
-
-
-def _zone_block(zone: access.ZoneSpec) -> dict[str, object]:
-    block: dict[str, object] = {}
-    if zone.label != zone.name:
-        block["label"] = zone.label
-    block["notes"] = list(zone.notes)
-    if zone.repos:
-        block["repos"] = list(zone.repos)
-    if zone.remotes:
-        block["remotes"] = list(zone.remotes)
-    return block
-
-
-def migrate(vault: Path, dry_run: bool = False) -> str:
-    _require_personal(vault, "migrate access")
-    text, data = _raw(vault)
-    if "access" in data:
-        raise AccessCliError("Refused: the manifest already has an [access] table; nothing to migrate.")
-    if "scopes" not in data:
-        raise AccessCliError("Nothing to migrate: the manifest has no [scopes].")
-    try:
-        old = access.load_access(data, data.get("hosts", {}))
-    except ManifestError as exc:
-        raise AccessCliError(f"Not migrated: {exc}") from exc
-    new = set_table(remove_tables(text, "scopes"), ("access",), {"schema": access.SCHEMA})
-    for zone in old.zones.values():
-        new = set_table(new, ("zones", zone.id), _zone_block(zone))
-    for spec in old.accounts.values():
-        if spec.id != PERSONAL:
-            new = set_table(new, ("accounts", spec.id), _account_block(spec))
-    migrated = table_of(new)
-    if access.canonical(migrated) != access.canonical(old):
-        raise AccessCliError("Not migrated: the v6 tables would read as a different table (a bug; please report it).")
-    if dry_run:
-        return f"Dry run: {DEFAULT_MANIFEST_PATH} would become:\n\n{new}"
-    _write_manifest(vault, new)
-    return f"Migrated [scopes] to [access], [accounts] and [zones] in {DEFAULT_MANIFEST_PATH}.\nNext: erudition access approve"
 
 
 def _files_under(vault: Path, entries: Sequence[str]) -> list[Path]:
@@ -1200,8 +1135,6 @@ def run(argv: list[str]) -> int:
     p = sub.add_parser("suggest", parents=[_VAULT],
                        help="offer the files a shared zone's notes link to that its readers can't read")
     p.add_argument("zone")
-    p = sub.add_parser("migrate", parents=[_VAULT], help="rewrite v5 [scopes] as v6 tables")
-    p.add_argument("--dry-run", action="store_true")
     p = sub.add_parser("export", parents=[_VAULT], help="copy a zone's notes, Log lines and touched notes out of the vault")
     p.add_argument("zone")
     p.add_argument("out")
@@ -1220,8 +1153,6 @@ def _dispatch_access(vault: Path, args: argparse.Namespace) -> str:
         return approve(vault, args.yes)
     if args.action == "suggest":
         return suggest_zone(vault, args.zone)
-    if args.action == "migrate":
-        return migrate(vault, args.dry_run)
     if args.action == "export":
         return export(vault, args.zone, Path(args.out))
     return purge(vault, args.account, args.apply, args.yes)
@@ -1273,8 +1204,8 @@ def _run(dispatch: Callable[[Path], str], vault_arg: str | None) -> int:
 
 
 __all__ = [
-    "AccessCliError", "approve", "diff_lines", "export", "export_log_lines", "migrate", "prescan", "purge", "refusal_summary",
-    "remove_tables", "run", "run_zone", "scope_add", "set_table", "show", "suggest_zone", "table_of", "zone_add",
+    "AccessCliError", "approve", "diff_lines", "export", "export_log_lines", "prescan", "purge", "refusal_summary",
+    "run", "run_zone", "scope_add", "set_table", "show", "suggest_zone", "table_of", "zone_add",
     "zone_grant",
     "zone_revoke",
 ]

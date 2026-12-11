@@ -241,9 +241,7 @@ def test_approval_line(world):
     assert approval_line(vault, load_manifest(vault)) == 'access.lock missing: run "erudition access approve"'
 
 
-def test_no_approval_line_on_a_v5_vault_without_a_lock(tmp_path):
+def test_no_approval_line_on_a_vault_without_access_or_a_lock(tmp_path):
     (tmp_path / "System").mkdir()
-    write(tmp_path, '[scopes]\nshared = ["Memory/writing.md"]\n[scopes.tuncarp]\nnotes = ["01-Projects/Tuncarp"]\n')
-    assert approval_line(tmp_path, load_manifest(tmp_path)) is None
     write(tmp_path, 'erudition_version = "0.7.0"\n')
     assert approval_line(tmp_path, load_manifest(tmp_path)) is None

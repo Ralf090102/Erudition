@@ -1,8 +1,7 @@
 """The README's "Access" section, run (v6 ticket 08; v5 ticket 08 for
 "Scopes"): its manifest block loads and matches what `erudition scope add`
 writes, and every `$ ` command in its console blocks runs in a temp vault,
-in order, with the output it shows. The "Migrating from 0.6.x" commands run
-in a separate vault with a 0.6.x `[scopes]` manifest."""
+in order, with the output it shows."""
 
 from __future__ import annotations
 
@@ -16,7 +15,6 @@ from pathlib import Path
 
 
 ROOT = Path(__file__).resolve().parent.parent
-MIGRATION = "Migrating from 0.6.x"
 
 FAKE_CLAUDE = textwrap.dedent(
     """
@@ -62,13 +60,10 @@ def _blocks(lang: str, text: str | None = None) -> list[str]:
     return re.findall(rf"```{lang}\n(.*?)```", _section() if text is None else text, flags=re.DOTALL)
 
 
-def _console_steps(migration: bool = False) -> list[tuple[str, list[str]]]:
-    """(command, the output lines shown after it) for every `$ ` line, in
-    the migration subsection or in all the others."""
+def _console_steps() -> list[tuple[str, list[str]]]:
+    """(command, the output lines shown after it) for every `$ ` line."""
     steps: list[tuple[str, list[str]]] = []
-    for title, body in _subsections().items():
-        if (title == MIGRATION) != migration:
-            continue
+    for body in _subsections().values():
         for block in _blocks("console", body):
             for line in block.splitlines():
                 if line.startswith("$ "):
@@ -93,8 +88,6 @@ def test_the_section_has_its_examples():
         "erudition access purge acme",
         "erudition access purge acme --apply --yes",
     ]
-    assert [command for command, _ in _console_steps(migration=True)] == [
-        "erudition access migrate", "erudition access approve --yes"]
 
 
 INTERFACE = (
@@ -148,19 +141,6 @@ skills_dir = "System/Claude/skills"
 projects_root = '{code}'
 """
 
-SCOPES_065 = """\
-[notes]
-interface = "System/note-interface.toml"
-
-[scopes]
-shared = ["Memory/writing.md", "Templates"]
-
-[scopes.acme]
-notes = ["01-Projects/Acme", "00-Inbox/Acme"]
-config_dir = "~/.claude-acme/.claude"
-"""
-
-
 def _run(vault: Path, home: Path, env: dict[str, str], steps: list[tuple[str, list[str]]]) -> None:
     for command, shown in steps:
         args = [str(home) + a[1:] if a.startswith("~/") else a for a in command.split()[1:]]
@@ -188,15 +168,6 @@ def test_every_access_command_runs_as_shown(tmp_path):
     assert (home / ".claude-acme/.claude/settings.json").is_file()
     assert (home / "acme-export/README.md").is_file()
     assert "shared/garden" in (vault / "System/access.lock").read_text(encoding="utf-8")
-
-
-def test_the_migration_runs_as_shown(tmp_path):
-    vault, home, env = _world(tmp_path, SCOPES_065, {
-        "01-Projects/Acme/Acme.md": "---\ntype: project\n---\n\n# Acme\n",
-    })
-    _run(vault, home, env, _console_steps(migration=True))
-    written = tomllib.loads((vault / "System/machines.toml").read_text(encoding="utf-8"))
-    assert "scopes" not in written and written["accounts"]["acme"]["config_dir"] == "~/.claude-acme/.claude"
 
 
 def test_the_manifest_example_loads(tmp_path):

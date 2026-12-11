@@ -300,3 +300,31 @@ transcripts_dir = "~/elsewhere"
     )
     assert manifest.automation.transcripts_path(manifest.host("box")) == Path("~/elsewhere").expanduser()
     assert manifest.automation.transcripts_path(None) == Path("/srv/t")
+
+
+# --- the 0.6.x format is refused (v11 ticket 02) ---------------------------
+
+NO_SCOPES = (
+    "[scopes] is the 0.6.x format, which erudition 0.12 no longer reads. "
+    "Install erudition-mcp==0.11.0, run its access migrate command, then upgrade."
+)
+NO_SCOPE_CONFIG_DIR = "scope_config_dir is the 0.6.x key; rename it to account_config_dir."
+ONE_SCOPE = '[scopes.acme]\nnotes = ["01-Projects/Acme"]\n'
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (ONE_SCOPE, NO_SCOPES),
+        ('[hosts.box]\nscope_config_dir = { acme = "~/.claude-acme" }\n', NO_SCOPE_CONFIG_DIR),
+        ("[access]\nschema = 2\n\n" + ONE_SCOPE, NO_SCOPES),
+    ],
+    ids=["scopes", "scope_config_dir", "access-and-scopes"],
+)
+def test_a_0_6_x_manifest_is_refused_naming_the_file(tmp_path, text, message):
+    path = tmp_path / "System" / "machines.toml"
+    path.parent.mkdir()
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ManifestError) as excinfo:
+        load_manifest(tmp_path)
+    assert str(excinfo.value) == f"{path}: {message}"

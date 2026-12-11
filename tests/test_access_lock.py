@@ -157,9 +157,15 @@ def test_a_same_size_same_mtime_replacement_is_seen(world):
 def test_a_table_the_lock_reader_would_reject_is_not_approved(tmp_path, monkeypatch):
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     (tmp_path / "System").mkdir()
-    (tmp_path / "System/machines.toml").write_text('[scopes.work]\nnotes = ["System"]\n', encoding="utf-8")
+    table = AccessTable(
+        zones={"professional/work": access.ZoneSpec("professional/work", "professional", "work", "work", ("System",))},
+        accounts={
+            access.PERSONAL: access.PERSONAL_ACCOUNT,
+            "work": access.AccountSpec("work", grants=(access.Grant("professional/work", access.ACTIONS),)),
+        },
+    )
     with pytest.raises(access.ManifestError, match="can't be approved"):
-        write_lock(tmp_path, load_manifest(tmp_path).access)
+        write_lock(tmp_path, table)
     assert not (tmp_path / access.LOCK_PATH).exists()
 
 

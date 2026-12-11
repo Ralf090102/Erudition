@@ -458,7 +458,7 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> int:
         r.fail("scope", spec, "run `erudition access approve` as the personal account")
         return 1
     scope = Scope(spec, vault)
-    config_dir = bootstrap.scope_config_dir(r.home, r.home_overridden, scope, {})
+    config_dir = bootstrap.scope_config_dir(r.home, r.home_overridden, scope)
     if config_dir is None:
         r.fail("scope", f"account {name} has no config_dir", f"add config_dir to [accounts.{name}]")
         return 1
@@ -603,7 +603,7 @@ def check_scope_claude_md(r: Report, vault: Path, manifest: Manifest, scope: Sco
         return
     template = bootstrap._read(vault / rel)
     if template is None:
-        r.fail("claude_md", f"{rel} is not in the vault", "add it or fix claude_md in [scopes]")
+        r.fail("claude_md", f"{rel} is not in the vault", "add it or fix claude_md in [accounts]")
         return
     current = bootstrap._read(config_dir / "CLAUDE.md")
     if current == bootstrap.scope_claude_md(vault, scope, template, bootstrap.scope_projects_root(vault, manifest)):

@@ -3,7 +3,7 @@
 Subcommands: `hook <name>` (a Claude Code hook), `bootstrap` (set up this
 machine from a vault), `doctor` (check it), `lint` (check the vault's
 notes), `digest` (transcripts and commits into Log lines), `pending` (review
-draft Log lines), `access` (see, approve, migrate, export or purge access),
+draft Log lines), `access` (see, approve, export or purge access),
 `zone` (add a zone, grant or revoke it), `scope` (v5 aliases), `upgrade`
 (install the version the vault pins). `--version` (or `-V`) prints the
 version. With no arguments it starts the MCP server; any other first

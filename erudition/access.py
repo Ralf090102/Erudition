@@ -9,8 +9,7 @@ touch. The personal account may do anything inside the vault; every other
 account only what its grants allow, and never the hard-denied paths.
 
 `decide` is the one access question the rest of Erudition asks. The table
-comes from the manifest's `[access]`/`[accounts]`/`[zones]` (schema 2) or,
-until migrated, from a v5 `[scopes]` block read as the same thing.
+comes from the manifest's `[access]`/`[accounts]`/`[zones]` (schema 2).
 """
 
 from __future__ import annotations
@@ -33,7 +32,7 @@ from urllib.parse import urlsplit
 from erudition.dailynote import write_atomic
 from erudition.lint import parse_frontmatter
 from erudition.logline import vault_lock
-from erudition.manifest import Manifest, ManifestError, host_key, parse_scopes, path_under, same_path_key
+from erudition.manifest import Manifest, ManifestError, host_key, path_under, same_path_key
 
 Action = Literal["read", "write", "log"]
 ACTIONS: tuple[Action, ...] = ("read", "write", "log")
@@ -466,20 +465,29 @@ def repo_zone(
 
 
 
+def refuse_legacy(data: Mapping[str, object], hosts: object) -> None:
+    """Raise ManifestError for a manifest in the 0.6.x format: a `[scopes]`
+    table, or a host section with `scope_config_dir`."""
+    if "scopes" in data:
+        raise ManifestError(
+            "[scopes] is the 0.6.x format, which erudition 0.12 no longer reads. "
+            "Install erudition-mcp==0.11.0, run its access migrate command, then upgrade."
+        )
+    sections = hosts.values() if isinstance(hosts, Mapping) else ()
+    if any(isinstance(section, Mapping) and "scope_config_dir" in section for section in sections):
+        raise ManifestError("scope_config_dir is the 0.6.x key; rename it to account_config_dir.")
+
+
 def load_access(data: Mapping[str, object], hosts: Mapping[str, Mapping[str, object]]) -> AccessTable:
-    """The access table from a parsed manifest: `[access]` schema 2, a v5
-    `[scopes]` block read as accounts and zones, or neither (personal only)."""
+    """The access table from a parsed manifest: `[access]` schema 2, or none
+    (personal only). A 0.6.x manifest is refused (`refuse_legacy`)."""
+    refuse_legacy(data, hosts)
     has_v6 = any(key in data for key in ("access", "accounts", "zones"))
     if has_v6 and "access" not in data:
         raise ManifestError("[accounts] and [zones] need an [access] table with schema = 2")
-    if has_v6 and "scopes" in data:
-        raise ManifestError("[access] and [scopes] can't both be present; `erudition access migrate` rewrites [scopes]")
-    if has_v6:
-        table = _v6_table(data)
-    elif "scopes" in data:
-        table = _v5_table(data["scopes"])
-    else:
+    if not has_v6:
         return AccessTable()
+    table = _v6_table(data)
     table = _with_host_dirs(table, hosts)
     _validate(table, hosts)
     return table
@@ -592,53 +600,20 @@ def _grants(raw: object, where: str, zones: Mapping[str, ZoneSpec]) -> tuple[Gra
     return tuple(grants.values())
 
 
-def _v5_table(raw: object) -> AccessTable:
-    """A v5 `[scopes]` block as accounts and zones: each scope becomes account
-    `<n>` with zone `professional/<n>` (read, write, log) and, when the
-    defaults list `shared` entries, zone `shared/reference` (read)."""
-    parsed = parse_scopes(raw)
-    defaults, specs = parsed["scope_defaults"], parsed["scopes"]
-    zones: dict[str, ZoneSpec] = {}
-    if defaults.shared:
-        zones["shared/reference"] = ZoneSpec("shared/reference", "shared", "reference", "reference", defaults.shared)
-    accounts: dict[str, AccountSpec] = {PERSONAL: PERSONAL_ACCOUNT}
-    for name, spec in specs.items():
-        if spec.shared != defaults.shared:
-            raise ManifestError(
-                f"scopes.{name}: a per-scope `shared` list can't become the one shared/reference zone; "
-                f"move it into its own shared zone by hand"
-            )
-        _check_account_id(name)
-        if name == PERSONAL:
-            raise ManifestError("scopes.personal: `personal` is the personal account's ID; rename the scope")
-        zone_id = f"professional/{name}"
-        zones[zone_id] = ZoneSpec(zone_id, "professional", name, name, spec.notes)
-        grants = [Grant(zone_id, ACTIONS)]
-        if defaults.shared:
-            grants.append(Grant("shared/reference", ("read",)))
-        accounts[name] = AccountSpec(
-            id=name, config_dir=spec.config_dir, grants=tuple(grants),
-            skills=spec.skills, claude_md=spec.claude_md,
-        )
-    return AccessTable(SCHEMA, accounts, zones)
-
-
 def _with_host_dirs(table: AccessTable, hosts: Mapping[str, Mapping[str, object]]) -> AccessTable:
     """Fill each account's per-host config folders from `[hosts.<k>]`
-    `account_config_dir.<id>` (or v5's `scope_config_dir.<id>`, which the
-    v6 key overrides)."""
+    `account_config_dir.<id>`."""
     per_account: dict[str, dict[str, str]] = {}
     roots: dict[str, str] = {}
     for host, section in hosts.items():
         root = section.get("projects_root") if isinstance(section, Mapping) else None
         if isinstance(root, str) and root.strip():
             roots[host] = root.strip()
-        for key in ("scope_config_dir", "account_config_dir"):
-            overrides = section.get(key) if isinstance(section, Mapping) else None
-            if not isinstance(overrides, Mapping):
-                continue
-            for account_id, raw in overrides.items():
-                per_account.setdefault(str(account_id), {})[host] = _text(raw, f"hosts.{host}.{key}.{account_id}")
+        overrides = section.get("account_config_dir") if isinstance(section, Mapping) else None
+        if not isinstance(overrides, Mapping):
+            continue
+        for account_id, raw in overrides.items():
+            per_account.setdefault(str(account_id), {})[host] = _text(raw, f"hosts.{host}.account_config_dir.{account_id}")
     for account_id, by_host in per_account.items():
         if account_id not in table.accounts:
             host = sorted(by_host)[0]
@@ -1148,8 +1123,8 @@ def run_as(
 def approval_line(vault: Path, manifest: Manifest) -> str | None:
     """The one line `doctor` and the personal session-start show when the
     approved lock and the live manifest disagree; None when they agree, and
-    always None for a vault with no `[access]` table and no lock, so a v5
-    vault's personal output stays as it was."""
+    always None for a vault with no `[access]` table and no lock, so a
+    personal-only vault shows nothing."""
     lock_exists = (Path(vault) / LOCK_PATH).exists()
     if "access" not in manifest.access_source and not lock_exists:
         return None

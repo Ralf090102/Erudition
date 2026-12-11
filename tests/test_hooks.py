@@ -142,8 +142,7 @@ def test_run_hook_cli_survives_a_broken_vault_config(monkeypatch, tmp_path, caps
 
 
 def test_the_memory_mirror_refuses_a_v6_accounts_config_folder(tmp_path, monkeypatch):
-    """After `access migrate` the manifest has no [scopes]: the work
-    account's folder comes from [accounts] and the approved lock."""
+    """The work account's folder comes from [accounts] and the approved lock."""
     import types
 
     from erudition.access import write_lock

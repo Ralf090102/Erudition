@@ -8,7 +8,6 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from test_scope import EXAMPLE as V5_EXAMPLE
 from test_scope import READABLE_WRITABLE_CASES
 
 from erudition import access
@@ -283,49 +282,37 @@ def test_zone_of(table):
 
 # --- v5 compatibility -------------------------------------------------------
 
-V5_ONE_SCOPE = V5_EXAMPLE.split("[scopes.client-b]")[0] + V5_EXAMPLE.split('claude_md = "System/ClientB.md"\n')[1]
+ONE_SCOPE_MIGRATED = """
+[hosts.wingoat11]
+account_config_dir.tuncarp = "C:/Users/me/.claude-work/.claude"
 
+[access]
+schema = 2
 
-def test_v5_example_without_override_is_the_one_scope_manifest():
-    assert "client-b" not in V5_ONE_SCOPE and "[hosts.wingoat11]" in V5_ONE_SCOPE
+[zones."shared/reference"]
+notes = ["Memory/writing.md", "Memory/working-style.md", "System/Note-Interface.md", "Templates"]
+
+[zones."professional/tuncarp"]
+notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+
+[accounts.tuncarp]
+config_dir = "~/.claude-work/.claude"
+grants = [{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }, { zone = "shared/reference", allow = ["read"] }]
+skills = ["eru-catchup", "eru-session-end", "eru-note", "tdd"]
+claude_md = "System/Global-Claude-Setup/CLAUDE.scope.md"
+"""
 
 
 @pytest.mark.parametrize(("rel", "readable", "writable"), READABLE_WRITABLE_CASES)
 def test_v5_parity_through_decide(tmp_path, rel, readable, writable):
-    write_manifest(tmp_path, V5_ONE_SCOPE)
+    write_manifest(tmp_path, ONE_SCOPE_MIGRATED)
     table = load_manifest(tmp_path).access
     assert decide(table, "tuncarp", rel, "read", tmp_path).allowed is readable
     assert decide(table, "tuncarp", rel, "write", tmp_path).allowed is writable
 
 
-def test_v5_scope_becomes_account_and_zones(tmp_path):
-    write_manifest(tmp_path, V5_ONE_SCOPE)
-    table = load_manifest(tmp_path).access
-    account = table.accounts["tuncarp"]
-    assert account.skills == ("eru-catchup", "eru-session-end", "eru-note", "tdd")
-    assert account.claude_md == "System/Global-Claude-Setup/CLAUDE.scope.md"
-    assert access.account_config_dir(table, "tuncarp", "wingoat11") == Path("C:/Users/me/.claude-work/.claude")
-    assert table.zones["professional/tuncarp"].notes == ("01-Projects/Tuncarp", "00-Inbox/Tuncarp")
-    assert table.zones["shared/reference"].notes == (
-        "Memory/writing.md", "Memory/working-style.md", "System/Note-Interface.md", "Templates",
-    )
-    assert {(g.zone, g.allow) for g in account.grants} == {
-        ("professional/tuncarp", ("read", "write", "log")),
-        ("shared/reference", ("read",)),
-    }
-
-
-def test_v5_per_scope_shared_override_raises_naming_it(tmp_path):
-    write_manifest(tmp_path, V5_EXAMPLE)
-    manifest = load_manifest(tmp_path)
-    assert manifest.scopes["client-b"].shared == ("Memory/writing.md",)
-    with pytest.raises(ManifestError, match="client-b") as excinfo:
-        _ = manifest.access
-    assert "shared" in str(excinfo.value)
-
-
 def test_v5_log_name_collision_parity(tmp_path):
-    write_manifest(tmp_path, V5_ONE_SCOPE)
+    write_manifest(tmp_path, ONE_SCOPE_MIGRATED)
     table = load_manifest(tmp_path).access
     project_note(tmp_path, "01-Projects/Tuncarp/Tuncarp.md")
     project_note(tmp_path, "01-Projects/Tuncarp/Website/Website.md")
@@ -577,6 +564,15 @@ def test_hard_deny_cant_be_granted_through_a_zone(tmp_path):
         load_manifest(tmp_path)
 
 
+def test_load_access_refuses_the_0_6_x_format_without_a_path():
+    with pytest.raises(ManifestError) as excinfo:
+        access.load_access({"scopes": {}}, {})
+    assert str(excinfo.value).startswith("[scopes] is the 0.6.x format, which erudition 0.12 no longer reads.")
+    with pytest.raises(ManifestError) as excinfo:
+        access.load_access({"access": {"schema": 2}}, {"box": {"scope_config_dir": {"acme": "~/x"}}})
+    assert str(excinfo.value) == "scope_config_dir is the 0.6.x key; rename it to account_config_dir."
+
+
 def test_valid_edge_cases_load(tmp_path):
     write_manifest(tmp_path, _manifest(
         ACCOUNT + '[zones."shared/empty"]\nnotes = ["Not/Yet/There"]\n'
@@ -588,12 +584,6 @@ def test_valid_edge_cases_load(tmp_path):
 
 
 # --- review fixes (PR #51) -----------------------------------------------------
-
-
-def test_a_v5_scope_named_personal_is_rejected(tmp_path):
-    write_manifest(tmp_path, '[scopes.personal]\nnotes = ["01-Projects/Work"]\nconfig_dir = "~/.claude-work"\n')
-    with pytest.raises(ManifestError, match="personal"):
-        _ = load_manifest(tmp_path).access
 
 
 def test_a_symlink_loop_is_refused_not_raised(table, tmp_path):

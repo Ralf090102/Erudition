@@ -1,11 +1,9 @@
 """Scopes: a named slice of the vault for a work or client Claude account.
 
-A scope (`[scopes.<name>]` in the machine manifest) can read and write its
-`notes` folders and read its `shared` entries; nothing else in the vault
-exists for it. `ERUDITION_SCOPE` picks the scope; unset means personal mode,
-where nothing here applies. Every scope question the rest of Erudition asks
-(may this path be read, written, which projects may be logged to, where the
-scope's Claude config folder is) is answered by `Scope`.
+`ERUDITION_SCOPE` picks the account; unset means personal mode, where
+nothing here applies. The MCP server, the hooks and the digest ask every
+access question through `AccountView`; `Scope` is the account as the scope
+steps of `bootstrap` and `doctor` take it (`bootstrap.approved_scope`).
 """
 
 from __future__ import annotations
@@ -30,9 +28,8 @@ from erudition.access import (
     zone_of,
 )
 from erudition.access import _project_notes as project_notes
-from erudition.config import EruditionConfig
 from erudition.lint import parse_frontmatter
-from erudition.manifest import Manifest, ScopeSpec, path_under
+from erudition.manifest import ScopeSpec, path_under
 
 DEFAULT_PROJECTS_ROOT = "01-Projects"
 
@@ -40,7 +37,7 @@ FolderCover = Literal["inside", "contains", "outside"]
 
 __all__ = [
     "AccessRefused", "AccountView", "Scope", "requested_account", "ScopeError", "ScopeRefused", "env_config_dir", "inside",
-    "personal_config_dir", "resolve_scope", "same_folder", "scope_config_dirs",
+    "personal_config_dir", "same_folder",
 ]
 
 
@@ -71,28 +68,9 @@ class Scope:
     def name(self) -> str:
         return self.spec.name
 
-    def readable(self, rel: str | Path) -> bool:
-        """True for a path under a `notes` folder or at/under a `shared` entry,
-        both as written and with links followed."""
-        return self._passes(rel, self.spec.notes + self.spec.shared)
-
     def writable(self, rel: str | Path) -> bool:
         """True only under a `notes` folder, as written and with links followed."""
         return self._passes(rel, self.spec.notes)
-
-    def covers_folder(self, rel: str | Path) -> FolderCover:
-        """How a folder argument relates to what the scope can read:
-        "inside" a readable entry, "contains" one (an ancestor such as
-        `01-Projects`, or the vault root), or wholly "outside"."""
-        clean = normalise(rel)
-        if clean is None:
-            return "outside"
-        if self.readable(clean):
-            return "inside"
-        entries = self.spec.notes + self.spec.shared
-        if clean == "" or any(path_under(entry, clean) for entry in entries):
-            return "contains"
-        return "outside"
 
     def projects(self, projects_root: str = DEFAULT_PROJECTS_ROOT) -> list[str]:
         """Project note names the scope may log to: every writable
@@ -132,14 +110,6 @@ class Scope:
                     names.add(filename[:-3].casefold())
         return names
 
-    def config_dir(self, host_section: dict | None) -> Path | None:
-        """This scope's Claude config folder: the host's
-        `scope_config_dir.<name>` if set, else the scope's `config_dir`."""
-        overrides = (host_section or {}).get("scope_config_dir") or {}
-        raw = overrides.get(self.name) if isinstance(overrides, dict) else None
-        raw = raw or self.spec.config_dir
-        return Path(raw).expanduser() if raw else None
-
     def _passes(self, rel: str | Path, entries: tuple[str, ...]) -> bool:
         clean = normalise(rel)
         if clean is None or clean == "":
@@ -174,35 +144,10 @@ def _is_project(note: Path) -> bool:
 ScopeRefused = AccessRefused
 
 
-def scope_config_dirs(manifest: Manifest, vault_path: Path) -> dict[str, Path]:
-    """Every scope's config folder on this host, by scope name."""
-    host = manifest.current_host()[1]
-    found: dict[str, Path] = {}
-    for name, spec in manifest.scopes.items():
-        folder = Scope(spec, vault_path).config_dir(host)
-        if folder is not None:
-            found[name] = folder
-    return found
-
-
 def requested_account() -> str | None:
     """The account a process asks to run as: ERUDITION_SCOPE, which only
     narrows (`access.run_as`), or None."""
     return (os.environ.get("ERUDITION_SCOPE") or "").strip() or None
-
-
-def resolve_scope(config: EruditionConfig, manifest: Manifest) -> Scope | None:
-    """The active scope, or None in personal mode (ERUDITION_SCOPE unset or
-    empty). An undeclared name raises ScopeError listing the known ones."""
-    if not config.scope:
-        return None
-    spec = manifest.scopes.get(config.scope)
-    if spec is None:
-        known = ", ".join(sorted(manifest.scopes)) or "(none declared)"
-        raise ScopeError(
-            f"Unknown scope {config.scope!r} (ERUDITION_SCOPE). Known scopes: {known}"
-        )
-    return Scope(spec=spec, vault_path=config.vault_path)
 
 
 @dataclass(frozen=True)

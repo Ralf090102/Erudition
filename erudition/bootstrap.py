@@ -571,11 +571,10 @@ SCOPE_HOOKS = (
 )
 
 
-def scope_config_dir(home: Path, home_overridden: bool, scope: Scope, host: dict | None) -> Path | None:
+def scope_config_dir(home: Path, home_overridden: bool, scope: Scope) -> Path | None:
     """The scope's Claude config folder on this machine. With --home, a
     `~` in the manifest means that home."""
-    overrides = (host or {}).get("scope_config_dir") or {}
-    raw = (overrides.get(scope.name) if isinstance(overrides, dict) else None) or scope.spec.config_dir
+    raw = scope.spec.config_dir
     if not raw:
         return None
     if home_overridden and (raw == "~" or raw.startswith(("~/", "~\\"))):
@@ -597,7 +596,7 @@ def shell_scope(manifest: Manifest, home: Path, home_overridden: bool) -> str | 
         if name == access.PERSONAL:
             continue
         spec = ScopeSpec(name, (), config_dir=account.host_config_dirs.get(host) or account.config_dir)
-        folder = scope_config_dir(home, home_overridden, Scope(spec, Path(".")), {})
+        folder = scope_config_dir(home, home_overridden, Scope(spec, Path(".")))
         if folder is not None and same_folder(folder, Path(current)):
             return name
     return None
@@ -779,7 +778,7 @@ def run_scope(r: Run, vault: Path, manifest: Manifest, name: str) -> int:
         return 1
     scope = Scope(spec, vault)
     host = manifest.current_host()[1]
-    config_dir = scope_config_dir(r.home, r.home_overridden, scope, {})
+    config_dir = scope_config_dir(r.home, r.home_overridden, scope)
     if config_dir is None:
         r.fail("scope", f"account {name} has no config_dir", f"add config_dir to [accounts.{name}]")
         return 1
@@ -862,7 +861,7 @@ def step_scope_claude_md(r: Run, vault: Path, manifest: Manifest, scope: Scope, 
         return
     text = _render_scope_claude_md(vault, manifest, scope)
     if text is None:
-        r.fail("CLAUDE.md", f"{rel} is not in the vault", "add it or fix claude_md in [scopes]")
+        r.fail("CLAUDE.md", f"{rel} is not in the vault", "add it or fix claude_md in [accounts]")
         return
     path = config_dir / "CLAUDE.md"
     if _read(path) == text:

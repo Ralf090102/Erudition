@@ -1,0 +1,59 @@
+# A machine manifest shaped like a real one, with placeholder hosts and
+# paths: the tables 0.11.0's migration wrote for the 0.6.5 `[scopes]`
+# manifest this fixture replaced, with the host key renamed by hand.
+
+erudition_version = "0.6.5"
+
+[notes]
+# The note interface: lint, rendered views, append_log_line.
+interface = "System/note-interface.toml"
+
+[hosts.desk-a]
+projects_root = "C:/Code"
+files = 'C:\Users\someone\Files'
+
+[bootstrap]
+mcp = true
+mcp_name = "notes"
+claude_md_import = "System/Claude/CLAUDE.md"
+skills_dir = "System/Claude/skills"
+
+[git_sync]
+enabled = true
+
+[automation]
+# Transcript digest. deny_terms are redacted as whole words.
+enabled = true
+deny_terms = ["Example Client LLC", "Exampleco"]
+
+[automation.projects]
+# Allowlist: folder under projects_root = project note
+"Kioku" = "Kioku"
+"Playground" = "Amblee"
+
+[ticket_gate]
+# Projects the ticket gate skips.
+exempt = ["Kioku", "Orion"]
+
+[checks]
+untracked = [".erudition/", "CURRENT.md"]
+
+[hosts.laptop-b]
+files = '/Users/someone/Files'
+projects_root = "/Users/someone/Code"
+account_config_dir = { tuncarp = "~/work-claude/.claude" }
+
+[access]
+schema = 2
+
+[zones."shared/reference"]
+notes = ["Memory/writing.md", "Memory/working-style.md", "System/Note-Interface.md", "Templates"]
+
+[zones."professional/tuncarp"]
+notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+
+[accounts.tuncarp]
+config_dir = "~/.claude-work/.claude"
+grants = [{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }, { zone = "shared/reference", allow = ["read"] }]
+skills = ["eru-catchup", "tdd", "grilling"]
+claude_md = "System/Claude/CLAUDE.scope.md"

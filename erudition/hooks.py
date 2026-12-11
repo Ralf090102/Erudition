@@ -172,8 +172,8 @@ def _sync_vault_memory(config, transcript_path: str | None) -> tuple[bool, str]:
 
 def _mirror_refusal(config, target: Path) -> str | None:
     """Why the memory mirror must not write to `target`: it lies inside a
-    non-personal account's Claude config folder (from 0.6.x `[scopes]`, the
-    live `[accounts]` or the approved lock), or inside a CLAUDE_CONFIG_DIR
+    non-personal account's Claude config folder (from the live `[accounts]`
+    or the approved lock), or inside a CLAUDE_CONFIG_DIR
     other than the personal one. None when the target is fine."""
     from erudition import access, scope
     from erudition.manifest import load_manifest
@@ -182,7 +182,6 @@ def _mirror_refusal(config, target: Path) -> str | None:
     tables: list[access.AccessTable] = []
     try:
         manifest = load_manifest(config.vault_path, config.manifest_path)
-        folders = {f"scope {name}": folder for name, folder in scope.scope_config_dirs(manifest, config.vault_path).items()}
         tables.append(manifest.access)
     except Exception as exc:  # noqa: BLE001
         print(f"scope config folders unknown: {exc}", file=sys.stderr)

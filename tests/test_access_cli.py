@@ -5,7 +5,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import shutil
 import subprocess
 import sys
 import tomllib
@@ -14,13 +13,11 @@ from pathlib import Path
 import jsonschema
 import pytest
 from access_world import HOST, OLD, ROOT_FIXTURES, TAGGED, TODAY, build, cli, env, tree
-from test_scope import READABLE_WRITABLE_CASES
 
 from erudition import access, access_cli, refusals
 from erudition.manifest import load_manifest
-from erudition.scope import Scope
 
-V5_FIXTURE = ROOT_FIXTURES / "v5_manifest" / "machines.toml"
+MIGRATED_FIXTURE = ROOT_FIXTURES / "v6_manifest" / "machines.toml"
 
 
 def _ok(result: subprocess.CompletedProcess) -> str:
@@ -37,63 +34,6 @@ def world(tmp_path):
 def approved(world):
     _ok(cli(world, "access", "approve", "--yes"))
     return world
-
-
-@pytest.fixture
-def v5(tmp_path):
-    world = build(tmp_path)
-    shutil.copyfile(V5_FIXTURE, world.manifest)
-    return world
-
-
-def test_migrate_keeps_every_v5_answer(v5):
-    old = Scope(load_manifest(v5.vault).scopes["tuncarp"], v5.vault)
-    out = _ok(cli(v5, "access", "migrate"))
-    assert "Next: erudition access approve" in out
-    table = load_manifest(v5.vault).access
-    for rel, _, _ in READABLE_WRITABLE_CASES:
-        assert access.decide(table, "tuncarp", rel, "read", v5.vault).allowed is old.readable(rel), rel
-        assert access.decide(table, "tuncarp", rel, "write", v5.vault).allowed is old.writable(rel), rel
-
-
-def test_migrate_keeps_comments_and_hosts_byte_for_byte(v5):
-    before = v5.manifest.read_text(encoding="utf-8")
-    _ok(cli(v5, "access", "migrate"))
-    after = v5.manifest.read_text(encoding="utf-8")
-    assert after.startswith(before[: before.index("[scopes]")])
-    assert before[before.index("[ticket_gate]"):] in after
-    for host in ("[hosts.desk-a]", "[hosts.laptop-b]"):
-        block = before[before.index(host):].split("\n\n")[0]
-        assert block in after
-    assert "[scopes" not in after and "[access]\nschema = 2" in after
-    data = tomllib.loads(after)
-    assert data["accounts"]["tuncarp"]["skills"] == ["eru-catchup", "tdd", "grilling"]
-    assert set(data["zones"]) == {"professional/tuncarp", "shared/reference"}
-
-
-def test_migrate_dry_run_writes_nothing(v5):
-    before = v5.manifest.read_bytes()
-    out = _ok(cli(v5, "access", "migrate", "--dry-run"))
-    assert out.startswith("Dry run:") and '[zones."professional/tuncarp"]' in out
-    assert v5.manifest.read_bytes() == before
-
-
-def test_migrate_rerun_refuses(v5):
-    _ok(cli(v5, "access", "migrate"))
-    before = v5.manifest.read_bytes()
-    result = cli(v5, "access", "migrate")
-    assert result.returncode == 1 and "already has an [access] table" in result.stdout
-    assert v5.manifest.read_bytes() == before
-
-
-def test_migrate_refuses_a_per_scope_shared_list(v5):
-    text = v5.manifest.read_text(encoding="utf-8").replace(
-        'config_dir = "~/.claude-work/.claude"', 'config_dir = "~/.claude-work/.claude"\nshared = ["Memory/writing.md"]')
-    v5.manifest.write_text(text, encoding="utf-8")
-    result = cli(v5, "access", "migrate")
-    assert result.returncode == 1
-    assert "scopes.tuncarp" in result.stdout and "shared" in result.stdout
-    assert v5.manifest.read_text(encoding="utf-8") == text
 
 
 def test_approve_without_a_terminal_exits_2_and_writes_nothing(world):
@@ -177,8 +117,8 @@ def test_show_says_when_the_lock_is_behind(approved):
     assert "Lock: access table changed" in _ok(cli(approved, "access", "show", "tuncarp"))
 
 
-def test_show_without_a_lock_says_nothing_is_approved(v5):
-    out = _ok(cli(v5, "access", "show", "tuncarp"))
+def test_show_without_a_lock_says_nothing_is_approved(world):
+    out = _ok(cli(world, "access", "show", "tuncarp"))
     assert "Lock: missing: run `erudition access approve`" in out
 
 
@@ -220,11 +160,29 @@ def test_scope_add_twice_is_a_no_op(world):
     assert world.manifest.read_bytes() == before
 
 
-def test_scope_add_on_a_v5_manifest_points_to_migrate(v5):
-    before = v5.manifest.read_bytes()
-    result = cli(v5, "scope", "add", "Acme")
-    assert result.returncode == 1 and "erudition access migrate" in result.stdout
-    assert v5.manifest.read_bytes() == before
+NO_SCOPES = (
+    "[scopes] is the 0.6.x format, which erudition 0.12 no longer reads. "
+    "Install erudition-mcp==0.11.0, run its access migrate command, then upgrade."
+)
+
+
+@pytest.mark.parametrize("command", [
+    ("scope", "add", "Acme"),
+    ("zone", "add", "shared/kioku", "--notes", "01-Projects/Kioku", "--yes"),
+    ("zone", "grant", "tuncarp", "shared/kioku", "read", "--yes"),
+    ("zone", "revoke", "tuncarp", "shared/kioku"),
+    ("access", "suggest", "shared/kioku"),
+    ("access", "approve", "--yes"),
+    ("access", "show", "tuncarp"),
+])
+def test_a_command_on_a_0_6_x_manifest_is_refused_and_changes_nothing(world, command):
+    world.manifest.write_text(
+        '[scopes]\nshared = ["Memory/writing.md"]\n\n[scopes.tuncarp]\nnotes = ["01-Projects/Tuncarp"]\n', encoding="utf-8")
+    before = world.manifest.read_bytes()
+    result = cli(world, *command)
+    assert result.returncode == 1
+    assert result.stdout.strip().removeprefix("Nothing approved: ") == f"{world.manifest}: {NO_SCOPES}"
+    assert world.manifest.read_bytes() == before and not (world.vault / "System/access.lock").exists()
 
 
 def test_scope_show_and_export_alias_access(approved, tmp_path):
@@ -337,19 +295,18 @@ def _transcript(path: Path, text: str) -> Path:
     ("Your Fitness plan says run.", 1),
     ("Opened the Orion repo.", 0),
 ])
-def test_transcript_grep_by_account(v5, tmp_path, said, hits):
-    _ok(cli(v5, "access", "migrate"))
-    text = v5.manifest.read_text(encoding="utf-8")
-    v5.manifest.write_text(text.replace('"/Users/someone/Code"', f"'{v5.code.as_posix()}'").replace(
+def test_transcript_grep_by_account(world, tmp_path, said, hits):
+    text = MIGRATED_FIXTURE.read_text(encoding="utf-8")
+    world.manifest.write_text(text.replace('"/Users/someone/Code"', f"'{world.code.as_posix()}'").replace(
         "[hosts.laptop-b]", "[hosts.testbox]"), encoding="utf-8")
-    _ok(cli(v5, "zone", "add", "shared/kioku", "--notes", "01-Projects/Kioku", "--repos", "Kioku", "--yes"))
-    _ok(cli(v5, "zone", "grant", "tuncarp", "shared/kioku", "read,write,log", "--yes"))
-    _ok(cli(v5, "access", "approve", "--yes"))
+    _ok(cli(world, "zone", "add", "shared/kioku", "--notes", "01-Projects/Kioku", "--repos", "Kioku", "--yes"))
+    _ok(cli(world, "zone", "grant", "tuncarp", "shared/kioku", "read,write,log", "--yes"))
+    _ok(cli(world, "access", "approve", "--yes"))
     transcript = _transcript(tmp_path / "session.jsonl", said)
     script = Path(__file__).resolve().parent.parent / "scripts" / "transcript_grep.py"
     result = subprocess.run(
-        [sys.executable, str(script), str(transcript), "--vault", str(v5.vault), "--account", "tuncarp"],
-        capture_output=True, text=True, encoding="utf-8", env=env(v5), timeout=120,
+        [sys.executable, str(script), str(transcript), "--vault", str(world.vault), "--account", "tuncarp"],
+        capture_output=True, text=True, encoding="utf-8", env=env(world), timeout=120,
     )
     assert f"{hits} hits" in result.stdout, result.stdout + result.stderr
     assert result.returncode == (1 if hits else 0)
