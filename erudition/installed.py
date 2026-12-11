@@ -17,7 +17,6 @@ MCP `env` and `headers` are never read into the output: they hold secrets.
 from __future__ import annotations
 
 import datetime as dt
-import json
 import os
 import shutil
 import subprocess
@@ -26,20 +25,18 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from erudition.bootstrap import _is_link
+from erudition.bootstrap import _is_link, read_json
 from erudition.interface import Interface
 from erudition.manifest import Manifest
 
 VERSION_TIMEOUT = 2.0
-_NONE = "_none found_"
 _DESCRIPTION_MAX = 120
 
 
 def render_installed(
     vault: Path, manifest: Manifest, now: dt.datetime, host: str, home: Path | None = None
 ) -> str:
-    home = Path(home) if home is not None else Path.home()
-    vault = Path(vault)
+    home = home or Path.home()
     parts = [
         f"# Installed (rendered {now:%Y-%m-%d %H:%M}, {host})",
         _section("Skills", ["Skill", "Source", "Description"], _skills(home, vault)),
@@ -55,14 +52,14 @@ def write_installed(vault: Path, interface: Interface, manifest: Manifest, host:
     from erudition.render import _write
 
     text = render_installed(vault, manifest, dt.datetime.now(), host, home)
-    target = Path(vault) / interface.render.installed
+    target = vault / interface.render.installed
     _write(target, text)
     return target
 
 
 def _section(title: str, header: list[str], rows: list[list[str]] | None) -> str:
     if not rows:
-        return f"## {title}\n\n{_NONE}"
+        return f"## {title}\n\n_none found_"
     lines = ["| " + " | ".join(header) + " |", "|" + "---|" * len(header)]
     lines += ["| " + " | ".join(_cell(c) for c in row) + " |" for row in rows]
     return f"## {title}\n\n" + "\n".join(lines)
@@ -70,14 +67,6 @@ def _section(title: str, header: list[str], rows: list[list[str]] | None) -> str
 
 def _cell(text: str) -> str:
     return str(text).replace("|", "\\|").replace("\n", " ").strip() or "–"
-
-
-def _read_json(path: Path) -> dict | None:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
 
 
 
@@ -112,8 +101,7 @@ def _description(skill_md: Path) -> str:
         return ""
     if not lines or lines[0].strip() != "---":
         return ""
-    for i in range(1, len(lines)):
-        line = lines[i]
+    for i, line in enumerate(lines[1:], 2):
         if line.strip() in ("---", "..."):
             return ""
         if not line.startswith("description:"):
@@ -121,7 +109,7 @@ def _description(skill_md: Path) -> str:
         value = line.partition(":")[2].strip()
         if value in ("", ">", ">-", "|", "|-", ">+", "|+"):
             block = []
-            for nxt in lines[i + 1 :]:
+            for nxt in lines[i:]:
                 if nxt.strip() in ("---", "...") or (nxt and nxt[0] not in " \t"):
                     break
                 block.append(nxt.strip())
@@ -136,7 +124,7 @@ def _description(skill_md: Path) -> str:
 def _mcp_servers(home: Path) -> list[list[str]]:
     """One row per user-scope MCP server. Only `command`, `args`, `url` and
     `type` are read: `env` and `headers` hold secrets."""
-    data = _read_json(home / ".claude.json")
+    data = read_json(home / ".claude.json")
     servers = data.get("mcpServers") if data else None
     if not isinstance(servers, dict):
         return []
@@ -168,7 +156,7 @@ def _strip_query(url: str) -> str:
 
 
 def _plugins(home: Path) -> list[list[str]]:
-    data = _read_json(home / ".claude" / "plugins" / "installed_plugins.json")
+    data = read_json(home / ".claude" / "plugins" / "installed_plugins.json")
     plugins = data.get("plugins") if data else None
     if not isinstance(plugins, dict):
         return []
@@ -186,7 +174,7 @@ def _plugins(home: Path) -> list[list[str]]:
 def _hooks(home: Path, vault: Path) -> list[list[str]]:
     rows = []
     for path, label in ((home / ".claude" / "settings.json", "user"), (vault / ".claude" / "settings.json", "vault")):
-        data = _read_json(path)
+        data = read_json(path)
         events = data.get("hooks") if data else None
         if not isinstance(events, dict):
             continue
@@ -204,14 +192,11 @@ def _hooks(home: Path, vault: Path) -> list[list[str]]:
 
 def _clis(manifest: Manifest) -> list[list[str]]:
     commands = list(manifest.check_commands)
-    if not commands:
-        return []
-    with ThreadPoolExecutor(max_workers=len(commands)) as pool:
-        versions = list(pool.map(cli_version, commands))
-    return [[cmd, version] for cmd, version in zip(commands, versions, strict=True)]
+    with ThreadPoolExecutor(max_workers=len(commands) or 1) as pool:
+        return [[cmd, version] for cmd, version in zip(commands, pool.map(cli_version, commands), strict=True)]
 
 
-def cli_version(command: str, timeout: float = VERSION_TIMEOUT) -> str:
+def cli_version(command: str) -> str:
     """`<command> --version`'s first line, "missing", or "timed out".
 
     Output goes to a temp file, not a pipe: on Windows a `.cmd` shim's
@@ -230,7 +215,7 @@ def cli_version(command: str, timeout: float = VERSION_TIMEOUT) -> str:
         except OSError as exc:
             return f"failed ({exc})"
         try:
-            proc.wait(timeout=timeout)
+            proc.wait(timeout=VERSION_TIMEOUT)
         except subprocess.TimeoutExpired:
             proc.kill()
             try:

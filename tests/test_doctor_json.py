@@ -279,6 +279,18 @@ def test_a_folder_that_is_no_vault_is_a_vault_fail(tmp_path, capsys):
     assert [(r["id"], r["status"]) for r in doc["checks"]] == [("vault", "fail")]
 
 
+def test_no_vault_and_a_folder_that_is_no_vault_name_their_own_fix(tmp_path, capsys, monkeypatch):
+    empty = tmp_path / "nowhere"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+    assert doctor.run(["--home", str(empty)]) == 1
+    assert capsys.readouterr().out == "❌ vault: no vault found → pass --vault <path>, or run erudition bootstrap\n"
+
+    assert doctor.run(["--vault", str(empty), "--home", str(empty)]) == 1
+    fix = "run erudition bootstrap --vault <your vault> (it rewrites the user config's vault_path)"
+    assert capsys.readouterr().out == f"❌ vault: {empty.resolve()} has neither System/machines.toml nor .obsidian/: not a vault → {fix}\n"
+
+
 def test_a_bad_manifest_is_a_vault_fail(scoped, capsys):
     (scoped["vault"] / "System" / "machines.toml").write_text("[bootstrap\n", encoding="utf-8")
 

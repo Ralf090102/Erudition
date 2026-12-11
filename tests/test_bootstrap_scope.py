@@ -212,7 +212,7 @@ def test_scope_settings_hooks_deny_and_fragment(setup, capsys):
     [("D:\\GitHub\\Eru", True, "//d/GitHub/Eru"), ("/Users/me/GitHub/Eru", False, "//Users/me/GitHub/Eru")],
 )
 def test_deny_rule_absolute_form(vault, windows, expected):
-    assert bootstrap.scope_deny_rules(vault, windows=windows) == [f"Read({expected}/**)", f"Edit({expected}/**)"]
+    assert bootstrap.vault_rule(vault, windows=windows) == expected
 
 
 def test_old_hand_rules_and_vault_dirs_removed_unrelated_keys_kept(setup, capsys):
@@ -549,3 +549,13 @@ def test_identity_reads_the_accounts_git_env(setup, monkeypatch, tmp_path):
     (config / "settings.json").write_text(json.dumps({"env": {"GIT_AUTHOR_EMAIL": "author@work.example"}}),
                                           encoding="utf-8")
     assert doctor.account_identity(setup["vault"], "tuncarp", config).email == "author@work.example"
+
+
+def test_a_missing_scope_template_fails_bootstrap_and_doctor_with_the_fix(setup, capsys):
+    (setup["vault"] / "System/Claude/CLAUDE.scope.md").unlink()
+    line = "❌ CLAUDE.md: System/Claude/CLAUDE.scope.md is not in the vault → add it or fix claude_md in [accounts]"
+    code, out = _run(setup, capsys, "--scope", "tuncarp")
+    assert code == 1 and line in out.splitlines()
+    assert not (setup["config"] / "CLAUDE.md").exists()
+    code, out = _doctor(setup, capsys, "--scope", "tuncarp")
+    assert code == 1 and line in out.splitlines()
