@@ -842,7 +842,7 @@ def test_a_manifest_outside_the_vault_never_holds_the_stop(env, synced, tmp_path
     outside = tmp_path / "elsewhere/machines.toml"
     _write(outside, "x\n")
     config = SimpleNamespace(vault_path=env["vault"], manifest_path=outside)
-    assert hooks._access_files_changed(config) is False
+    assert hooks._access_hold(config) is None
 
 
 def test_scoped_stop_lint_never_names_a_denied_path(env, capsys):
@@ -1011,3 +1011,58 @@ def test_a_session_in_a_linked_worktree_is_digested_to_its_repos_project(env, mo
     assert digest.run(["--backfill", "--scope", "tuncarp"]) == 0
     text = (env["vault"] / f"Daily/{D0}.md").read_text(encoding="utf-8")
     assert "- [[Amblee]] fixed login (auto:session@" in text
+
+
+# --- v11/03 fallback fixes 1, 3 and 13 in a scoped hook --------------------------------
+
+
+def _local_head(vault) -> str:
+    return _git(vault, "rev-parse", "HEAD").stdout.strip()
+
+
+def test_scoped_stop_holds_the_commit_when_the_branch_has_no_upstream(env, synced, capsys):
+    """Fix 3: without an upstream git can't say the access files are the pushed ones."""
+    vault = env["vault"]
+    _git(vault, "branch", "--unset-upstream")
+    _write(vault / "01-Projects/Tuncarp/new.md", "x\n")
+    before = _local_head(vault)
+    _, out, _ = _hook(capsys, "stop", "--scope", "tuncarp")
+    assert json.loads(out)["systemMessage"] == "Vault commit held: the branch has no upstream; open a personal session."
+    assert _local_head(vault) == before
+
+
+def test_scoped_stop_holds_the_commit_when_the_daily_scan_cannot_run(env, synced, capsys, monkeypatch):
+    """Fix 1. The scan is faked; its error text must not reach the account."""
+    from erudition import git_utils, refusals
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("git status failed in Fitness")
+
+    monkeypatch.setattr(git_utils, "unsafe_daily_lines", boom)
+    vault = env["vault"]
+    _write(vault / "01-Projects/Tuncarp/new.md", "x\n")
+    before = _local_head(vault)
+    _, out, err = _hook(capsys, "stop", "--scope", "tuncarp")
+    assert json.loads(out)["systemMessage"] == "Vault commit held: a Daily line needs fixing; open a personal session."
+    assert _local_head(vault) == before
+    assert "Fitness" not in out + err
+    assert any("git status failed in Fitness" in entry["rule"] for entry in refusals.read(vault))
+
+
+def test_scoped_stop_holds_the_commit_when_the_note_interface_cannot_be_loaded(env, synced, capsys):
+    """Fix 1 (A6): the interface failing to load is not the same as a vault that declares none."""
+    vault = env["vault"]
+    _write(vault / "System/note-interface.toml", "[folders\n")
+    before = _local_head(vault)
+    _, out, _ = _hook(capsys, "stop", "--scope", "tuncarp")
+    assert json.loads(out)["systemMessage"] == "Vault commit held: a Daily line needs fixing; open a personal session."
+    assert _local_head(vault) == before
+
+
+def test_scoped_session_end_without_a_session_id_says_so(env, capsys, monkeypatch):
+    """Fix 13."""
+    calls = []
+    monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: calls.append(argv))
+    code, out, err = _hook(capsys, "session-end", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    assert code == 0 and json.loads(out) == {} and calls == []
+    assert "erudition hook session-end: no session_id in the hook input; nothing digested" in err.splitlines()

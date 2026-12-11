@@ -237,3 +237,13 @@ def test_a_worktree_under_projects_root_of_a_repo_outside_it_is_gated_by_its_fol
     worktree = _worktree(elsewhere, machine / "App-feature")
     code, err = _gate(capsys, worktree / "src" / "x.py")
     assert code == 2 and "TICKET GATE: App-feature has no version plan yet." in err
+
+
+def test_an_unreadable_plan_counts_as_the_latest_version(machine, capsys):
+    """v11/03 fix 10: a plan.md that can't be read is `unknown`, so the done v1 is not the latest."""
+    project = _project(machine, "App", {"v1": "done"})
+    (project / "specs" / "v2" / "plan.md").mkdir(parents=True)
+    (project / "a.py").write_text("x = 1\n", encoding="utf-8")
+    exit_code, err = _gate(capsys, project / "a.py")
+    assert exit_code == 2
+    assert "App v2 is still unknown." in err

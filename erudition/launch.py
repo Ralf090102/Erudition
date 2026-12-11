@@ -59,11 +59,10 @@ def launch_detached(argv: list[str], vault: Path, env: dict[str, str] | None = N
             flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
             try:
                 subprocess.Popen(argv, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **kwargs)
-                return
             except OSError:
                 # platform: the hook's Windows job forbids breakaway; a kill-on-close job then ends the digest too
                 subprocess.Popen(argv, creationflags=flags, **kwargs)
-                return
-        subprocess.Popen(argv, start_new_session=True, **kwargs)
+        else:
+            subprocess.Popen(argv, start_new_session=True, **kwargs)
     finally:
         out.close()

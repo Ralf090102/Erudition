@@ -185,7 +185,11 @@ def test_claude_project_slug_matches_claude_codes_folder_names():
 def test_stop_survives_garbage_stdin(vault, capsys, garbage):
     exit_code, payload, _ = _run(capsys, "stop", garbage)
 
-    assert (exit_code, payload) == (0, {})
+    assert exit_code == 0
+    if "42" in garbage:
+        assert payload["systemMessage"].startswith("memory sync failed: ")
+    else:
+        assert payload == {}
 
 
 def test_stop_fails_open_on_a_bad_vault(vault, capsys, tmp_path, monkeypatch):
@@ -193,8 +197,9 @@ def test_stop_fails_open_on_a_bad_vault(vault, capsys, tmp_path, monkeypatch):
 
     exit_code, payload, err = _run(capsys, "stop", "")
 
-    assert (exit_code, payload) == (0, {})
-    assert "erudition hook stop failed" in err
+    assert exit_code == 0
+    assert payload["systemMessage"].startswith("erudition hook stop failed: ")
+    assert payload["systemMessage"] in err.splitlines()
 
 
 def test_session_start_warns_instead_of_failing_on_a_broken_manifest(vault, capsys):

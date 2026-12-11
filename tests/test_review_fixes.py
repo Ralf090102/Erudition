@@ -464,3 +464,12 @@ def test_unsafe_daily_lines_ignores_lines_already_committed(vault, interface):
     git(vault, "commit", "-q", "-m", "seed")
     daily.write_text(daily.read_text(encoding="utf-8") + "- [[A]] clean line (auto:session@win) ^b2\n", encoding="utf-8")
     assert unsafe_daily_lines(vault, interface) == []
+
+
+def test_has_log_lines_reads_a_missing_daily_as_empty_and_raises_on_an_unreadable_one(tmp_path):
+    """v11/03 fix 11: only a Daily that isn't there is an empty Log."""
+    assert hooks._has_log_lines(tmp_path / "absent.md") is False
+    folder = tmp_path / "d.md"
+    folder.mkdir()
+    with pytest.raises(OSError):
+        hooks._has_log_lines(folder)

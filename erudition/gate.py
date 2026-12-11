@@ -45,9 +45,9 @@ def _settings() -> tuple[str | None, set[str], str]:
     return root, exempt, where
 
 
-def _case_insensitive(platform: str | None = None) -> bool:
+def _case_insensitive() -> bool:
     """Windows and macOS default filesystems ignore case; Linux's don't."""
-    return (platform or sys.platform) in ("win32", "darwin")
+    return sys.platform in ("win32", "darwin")
 
 
 def _norm(path: str) -> str:
@@ -77,7 +77,7 @@ def plan_statuses(project_dir: str) -> list[tuple[str, str]]:
             with open(plan, encoding="utf-8") as f:
                 text = f.read(2000)
         except OSError:
-            continue
+            text = ""
         m = re.search(r"^status:\s*(\S+)", text, re.MULTILINE)
         version = os.path.basename(os.path.dirname(plan))
         out.append((version, m.group(1).lower() if m else "unknown"))
@@ -90,9 +90,7 @@ def check(hook_input: dict) -> tuple[int, str]:
     edits to existing files pass as polish; a new file is the tripwire for a
     new feature sneaking in."""
     tool_input = hook_input.get("tool_input")
-    if not isinstance(tool_input, dict):
-        return ALLOW, ""
-    path = tool_input.get("file_path") or tool_input.get("notebook_path")
+    path = tool_input.get("file_path") or tool_input.get("notebook_path") if isinstance(tool_input, dict) else None
     if not isinstance(path, str) or not path:
         return ALLOW, ""
 
@@ -130,10 +128,7 @@ def check(hook_input: dict) -> tuple[int, str]:
             f"set {latest[0]}'s plan.md to `status: maintenance`."
         )
 
-    if latest is None:
-        state = f"{name} has no version plan yet."
-    else:
-        state = f"{name} {latest[0]} is still {latest[1]}."
+    state = f"{name} has no version plan yet." if latest is None else f"{name} {latest[0]} is still {latest[1]}."
     return BLOCK, (
         f"TICKET GATE: {state} Code edits wait until the version's plan is signed off. "
         "Invoke the `ticket` skill to plan it. Only on the user's explicit word: add the project to "
