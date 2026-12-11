@@ -17,13 +17,11 @@ NAME = ".erudition"
 def ensure(folder: Path) -> Path:
     """Create `folder` (and parents). When it is a `.erudition` folder, also
     its `.gitignore`. Returns `folder`."""
-    folder = Path(folder)
     folder.mkdir(parents=True, exist_ok=True)
-    if folder.name == NAME:
-        ignore = folder / ".gitignore"
-        if not ignore.exists():
-            try:
-                ignore.write_text("# Derived, per machine: never commit.\n*\n", encoding="utf-8")
-            except OSError:
-                pass
+    ignore = folder / ".gitignore"
+    if folder.name == NAME and not ignore.exists():
+        try:
+            ignore.write_text("# Derived, per machine: never commit.\n*\n", encoding="utf-8")
+        except OSError:
+            pass
     return folder

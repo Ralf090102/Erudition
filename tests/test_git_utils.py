@@ -68,3 +68,123 @@ def test_commit_write_never_raises_when_git_is_missing(tmp_path, monkeypatch):
 
     assert warning is not None
     assert "not installed" in warning
+
+
+# --- v11 fallback fix 1: a Daily scan that can't run says so ----------------------------
+
+
+@pytest.fixture
+def interface(tmp_path):
+    from erudition.interface import load_interface
+    from erudition.manifest import Manifest
+
+    (tmp_path / "System").mkdir()
+    (tmp_path / "System/note-interface.toml").write_text(
+        '[folders]\ndaily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"\n'
+        '[log]\nsources = ["manual", "auto:session@*"]\n',
+        encoding="utf-8",
+    )
+    return load_interface(tmp_path, Manifest(notes_interface="System/note-interface.toml"))
+
+
+UNSAFE_DAILY = "Daily/2026-12/2026-12-05.md"
+
+
+def _unsafe_daily(vault):
+    (vault / "Daily/2026-12").mkdir(parents=True)
+    (vault / UNSAFE_DAILY).write_text(
+        "## Log\n- [[A]] mailed me@example.com (auto:session@win) ^a1\n", encoding="utf-8"
+    )
+
+
+def test_daily_scan_raises_when_git_status_fails(tmp_path, interface):
+    from erudition.git_utils import ScanFailed, unsafe_daily_lines
+
+    _unsafe_daily(tmp_path)  # tmp_path is not a repo: `git status` exits 128
+
+    with pytest.raises(ScanFailed, match=r"git status failed: fatal: not a git repository"):
+        unsafe_daily_lines(tmp_path, interface)
+
+
+def test_daily_scan_raises_when_the_diff_of_a_changed_daily_fails(tmp_path, interface, monkeypatch):
+    """The failing `git diff` is faked (exit 128 with git's wording); every
+    other git call is the real one."""
+    from erudition import git_utils
+
+    _init_repo(tmp_path)
+    _unsafe_daily(tmp_path)
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+    subprocess.run(["git", "-c", "commit.gpgsign=false", "commit", "-q", "-m", "seed"], cwd=tmp_path, check=True)
+    with (tmp_path / UNSAFE_DAILY).open("a", encoding="utf-8") as f:
+        f.write("- [[A]] mailed you@example.com (auto:session@win) ^b2\n")
+    real = git_utils.run_git
+
+    def broken_diff(repo, *args, **kwargs):
+        if args[0] == "diff":
+            return subprocess.CompletedProcess(args, 128, "", "fatal: unable to read tree\nhint: x\n")
+        return real(repo, *args, **kwargs)
+
+    monkeypatch.setattr(git_utils, "run_git", broken_diff)
+
+    with pytest.raises(git_utils.ScanFailed, match=r"^git diff failed: fatal: unable to read tree$"):
+        git_utils.unsafe_daily_lines(tmp_path, interface)
+
+
+def test_daily_scan_raises_when_git_cannot_run(tmp_path, interface, monkeypatch):
+    from erudition import git_utils
+
+    def no_git(*args, **kwargs):
+        raise FileNotFoundError("git not found")
+
+    monkeypatch.setattr(git_utils.subprocess, "run", no_git)
+
+    with pytest.raises(git_utils.ScanFailed, match="git not found"):
+        git_utils.unsafe_daily_lines(tmp_path, interface)
+
+
+def test_daily_scan_reads_an_untracked_daily_in_a_repo_with_no_commit(tmp_path, interface):
+    from erudition.git_utils import unsafe_daily_lines
+
+    _init_repo(tmp_path)
+    _unsafe_daily(tmp_path)
+
+    assert unsafe_daily_lines(tmp_path, interface) == [f"{UNSAFE_DAILY}: line(s) match email"]
+
+
+def test_daily_scan_reads_a_staged_daily_whole_in_a_repo_with_no_commit(tmp_path, interface):
+    from erudition.git_utils import unsafe_daily_lines
+
+    _init_repo(tmp_path)
+    _unsafe_daily(tmp_path)
+    subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
+
+    assert unsafe_daily_lines(tmp_path, interface) == [f"{UNSAFE_DAILY}: line(s) match email"]
+
+
+# --- v11 fallback fix 8: a failed conflict-marker search skips the sync -----------------
+
+
+def test_conflicted_files_is_empty_when_git_grep_finds_nothing(tmp_path):
+    from erudition.git_utils import conflicted_files
+
+    _init_repo(tmp_path)
+    (tmp_path / "note.md").write_text("=======\nplain\n", encoding="utf-8")
+
+    assert conflicted_files(tmp_path) == []
+
+
+def test_conflicted_files_raises_when_git_grep_fails(tmp_path):
+    from erudition.git_utils import conflicted_files
+
+    with pytest.raises(OSError, match=r"^git grep failed: fatal: not a git repository"):
+        conflicted_files(tmp_path)  # not a repo: `git grep` exits 128
+
+
+def test_both_syncs_skip_with_a_warning_when_the_marker_search_fails(tmp_path):
+    from erudition.git_utils import sync_at_session_start, sync_at_stop
+
+    (tmp_path / "note.md").write_text("hello\n", encoding="utf-8")
+
+    for sync in (sync_at_stop, sync_at_session_start):
+        (warning,) = sync(tmp_path)
+        assert warning.startswith("⚠️ git sync skipped: git grep failed: fatal: not a git repository")

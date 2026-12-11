@@ -110,7 +110,7 @@ def read_log_lines(
             continue
         for raw in lines[bounds[0] + 1:bounds[1]]:
             line = raw.strip()
-            if not line.startswith("- ") or line == "-":
+            if not line.startswith("- "):
                 continue
             match = _SUBJECT_RE.match(line)
             project = match.group(1).strip() if match else None
@@ -139,9 +139,8 @@ def _dailies(vault: Path, interface: Interface, days: int | None, today: dt.date
 def neutralise(text: str) -> str:
     """Text that can't break a Log line's shape: no wikilink brackets, no
     arrow, no `^id`, one line."""
-    text = " ".join(text.split())
-    text = text.replace("[[", "[").replace("]]", "]").replace("→", "->")
-    return re.sub(r"(^|\s)\^(?=\S)", lambda m: m.group(1), text)
+    text = _one_line(text).replace("[[", "[").replace("]]", "]").replace("→", "->")
+    return re.sub(r"(^|\s)\^(?=\S)", r"\1", text)
 
 
 def split_source(tag: str) -> tuple[str, str | None]:
@@ -178,40 +177,7 @@ def append_log_line(
     """Append one Log line to the date's Daily. `account` is the
     non-personal account writing it, from the account resolver; the caller's
     `source` may never name one."""
-    project, what, outcome = _one_line(project), _one_line(what), _one_line(outcome)
-    source, id = source.strip(), id.strip()
-
-    refusal = _check(interface, project, what, source, id)
-    if refusal:
-        return LogResult("refused", f"Refused: {refusal}. Nothing written.")
-    try:
-        day = dt.date.fromisoformat(date) if date else dt.date.today()
-    except ValueError:
-        return LogResult("refused", f"Refused: date {date!r} is not YYYY-MM-DD. Nothing written.")
-
-    rel = interface.daily_path(day)
-    target = Path(vault) / rel
-    line = format_line(project, what, outcome, source, id, account)
-
-    with vault_lock(vault):
-        existed = target.is_file()
-        if existed:
-            text, newline = dailynote.read(target)
-        else:
-            raw = _from_template(Path(vault), interface, day, target.stem)
-            newline = "\r\n" if "\r\n" in raw else "\n"
-            text = raw.replace("\r\n", "\n")
-
-        if id and re.search(rf"\^{re.escape(id)}(?=\s|$)", text, re.MULTILINE):
-            return LogResult("duplicate", f"Already logged: ^{id} is in {rel}. Nothing written.", rel)
-
-        updated = dailynote.insert_log_line(text, line).replace("\n", newline)
-        dailynote.write_atomic(vault, target, updated, newline="")
-
-    message = f"Logged to {rel}{'' if existed else ' (created)'}: {line}"
-    if not _resolves(Path(vault), project):
-        message += f"\n⚠️ [[{project}]] links to no note in the vault."
-    return LogResult("written", message, rel, updated)
+    return _log(vault, interface, Draft(project, what, outcome, source, id, date, account), replace=False)
 
 
 def existing_line(vault: Path, interface: Interface, date: str, id: str) -> str | None:
@@ -230,40 +196,65 @@ def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogRes
     """Like append_log_line, but a line already carrying the draft's `^id` is
     replaced instead of skipped: for automated lines that grow during a day.
     Status "written", "updated" or "duplicate" (identical line present).
-    The append for a new id runs still under the (re-entrant) lock, so no
+    The append for a new id runs under the same hold of the lock, so no
     writer slips in between the search and the append."""
     if not draft.id:
         return LogResult("refused", "Refused: upsert needs an id. Nothing written.")
-    refusal = _check(interface, _one_line(draft.project), _one_line(draft.what), draft.source.strip(), draft.id.strip())
+    return _log(vault, interface, draft, replace=True)
+
+
+def _log(vault: Path, interface: Interface, draft: Draft, replace: bool) -> LogResult:
+    """Write the draft's line to its date's Daily, creating the note from the
+    template. With `replace`, a line of an existing Daily that ends in the
+    draft's `^id` is rewritten; otherwise an id already in the note is a
+    duplicate."""
+    project, what, outcome = _one_line(draft.project), _one_line(draft.what), _one_line(draft.outcome)
+    source, id = draft.source.strip(), draft.id.strip()
+
+    refusal = _check(interface, project, what, source, id)
     if refusal:
         return LogResult("refused", f"Refused: {refusal}. Nothing written.")
     try:
         day = dt.date.fromisoformat(draft.date) if draft.date else dt.date.today()
     except ValueError:
         return LogResult("refused", f"Refused: date {draft.date!r} is not YYYY-MM-DD. Nothing written.")
+
     rel = interface.daily_path(day)
     target = Path(vault) / rel
-    line = format_line(_one_line(draft.project), _one_line(draft.what), _one_line(draft.outcome), draft.source, draft.id,
-                       draft.account)
-    pattern = re.compile(rf"^(\s*)- .*\^{re.escape(draft.id)}\s*$")
+    line = format_line(project, what, outcome, source, id, draft.account)
+
     with vault_lock(vault):
-        if target.is_file():
+        existed = target.is_file()
+        if existed:
             text, newline = dailynote.read(target)
+        else:
+            raw = _from_template(Path(vault), interface, day, target.stem)
+            newline = "\r\n" if "\r\n" in raw else "\n"
+            text = raw.replace("\r\n", "\n")
+
+        if replace and existed:
             lines = text.split("\n")
             # platform: git's union merge (Daily/** merge=union) keeps both machines' copies of a line they each updated.
-            copies = [i for i, existing in enumerate(lines) if pattern.match(existing)]
+            copies = [i for i, existing in enumerate(lines) if re.match(rf"^\s*- .*\^{re.escape(id)}\s*$", existing)]
             if copies:
-                first, extra = copies[0], set(copies[1:])
+                first, extra = copies[0], copies[1:]
                 if lines[first].strip() == line and not extra:
-                    return LogResult("duplicate", f"Unchanged: ^{draft.id} in {rel}.", rel)
+                    return LogResult("duplicate", f"Unchanged: ^{id} in {rel}.", rel)
                 lines[first] = line
                 updated = "\n".join(existing for i, existing in enumerate(lines) if i not in extra)
                 dailynote.write_atomic(vault, target, updated.replace("\n", newline), newline="")
                 return LogResult("updated", f"Updated in {rel}: {line}", rel, updated)
-        return append_log_line(
-            vault, interface, draft.project, draft.what, draft.outcome, draft.source, draft.id, draft.date,
-            draft.account,
-        )
+
+        if id and re.search(rf"\^{re.escape(id)}(?=\s|$)", text, re.MULTILINE):
+            return LogResult("duplicate", f"Already logged: ^{id} is in {rel}. Nothing written.", rel)
+
+        updated = dailynote.insert_log_line(text, line).replace("\n", newline)
+        dailynote.write_atomic(vault, target, updated, newline="")
+
+    message = f"Logged to {rel}{'' if existed else ' (created)'}: {line}"
+    if not _resolves(Path(vault), project):
+        message += f"\n⚠️ [[{project}]] links to no note in the vault."
+    return LogResult("written", message, rel, updated)
 
 
 def _check(interface: Interface, project: str, what: str, source: str, id: str) -> str | None:
@@ -316,11 +307,9 @@ def _resolves(vault: Path, link: str) -> bool:
     name = target if target.endswith(".md") else f"{target}.md"
     if "/" in target and (vault / name).is_file():
         return True
-    basename = Path(name).name
-    for path in vault.rglob(basename):
-        if ".obsidian" not in path.parts and ".erudition" not in path.parts:
-            return True
-    return False
+    return any(
+        ".obsidian" not in path.parts and ".erudition" not in path.parts for path in vault.rglob(Path(name).name)
+    )
 
 
 _held = threading.local()
@@ -358,9 +347,7 @@ def _holder_died(content: str) -> bool:
     without a host (written by 0.5.3, or a digest lock before 0.10.1) or not
     yet written can't tell, so it waits for the stale age."""
     pid, host = (content.split() + ["", ""])[:2]
-    if not pid.isdigit() or host != machine_name():
-        return False
-    return not _pid_alive(int(pid))
+    return pid.isdigit() and host == machine_name() and not _pid_alive(int(pid))
 
 
 def _abandoned(path: Path, stale_seconds: float | None = None) -> bool:
@@ -442,9 +429,7 @@ def file_lock(path: Path) -> Iterator[None]:
     """An exclusive lock file holding `<pid> <host>`: created with O_EXCL,
     retried until free, taken over when stale or when its holder died. Re-entrant within one thread, so a writer that
     already holds it can call another writer (upsert → append)."""
-    held = getattr(_held, "paths", None)
-    if held is None:
-        held = _held.paths = set()
+    held = vars(_held).setdefault("paths", set())
     key = str(path)
     if key in held:
         yield
