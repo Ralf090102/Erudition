@@ -41,7 +41,6 @@ AMBIGUOUS = "ambiguous"
 NEVER_GRANTABLE = "never grantable"
 OTHER_ORG = "another org's zone"
 DENIED = "denied"
-PERSONAL_KIND = "personal"
 
 REPORT_LABELS = {
     UNRESOLVED: "unresolved",
@@ -50,9 +49,6 @@ REPORT_LABELS = {
     OTHER_ORG: "another org's zone: grant by hand",
     DENIED: "denied by an account's deny list: grant by hand",
 }
-
-_URL_RE = re.compile(r"^[A-Za-z][A-Za-z0-9+.-]*://")
-_ALIASES_RE = re.compile(r"^aliases\s*:")
 
 Readers = Callable[[AccessTable, str], tuple[str, ...]]
 
@@ -131,7 +127,7 @@ class Findings:
         """Each target not skipped, with its kind (`personal`, `zone <Z>`, or a report kind)."""
         out = {r.target: r.kind for r in self.reports}
         out.update({t: f"zone {o.zone}" for o in self.zone_offers for t in o.targets})
-        out.update({o.target: PERSONAL_KIND for o in self.personal_offers})
+        out.update({o.target: PERSONAL for o in self.personal_offers})
         return dict(sorted(out.items()))
 
 
@@ -169,7 +165,7 @@ def _without_aliases(text: str) -> str:
         return text
     i = 1
     while i < end:
-        if not _ALIASES_RE.match(rows[i]):
+        if not re.match(r"aliases\s*:", rows[i]):
             i += 1
             continue
         rows[i] = ""
@@ -185,8 +181,8 @@ def scan(vault: Path, table: AccessTable, zones: Iterable[str]) -> Scan:
     file set (`lint.file_mtimes`, which skips dot folders)."""
     files = lint.file_mtimes(vault)
     resolver = lint.Resolver(files)
-    links: dict[tuple[str, str], list[str]] = {}
-    reports: dict[tuple[str, str], list[str]] = {}
+    links: dict[tuple[str, str], dict[str, None]] = {}
+    reports: dict[tuple[str, str], dict[str, None]] = {}
     for zone_id in sorted(set(zones)):
         entries = table.zones[zone_id].notes
         for rel in sorted(f for f in files if f.endswith(".md") and any(path_under(f, e) for e in entries)):
@@ -197,30 +193,22 @@ def scan(vault: Path, table: AccessTable, zones: Iterable[str]) -> Scan:
             note = lint.parse_note(rel, _without_aliases(text), len(text))
             for _embed, raw in note.links:
                 target = lint.link_target(raw)
-                if not target or _URL_RE.match(target):
+                if not target or re.match(r"[A-Za-z][A-Za-z0-9+.-]*://", target):
                     continue
                 found = resolver.matches(target)
                 if not found:
-                    key = (UNRESOLVED, target)
+                    reports.setdefault((UNRESOLVED, target), {})[rel] = None
                 elif len(found) > 1:
-                    key = (AMBIGUOUS, target)
+                    reports.setdefault((AMBIGUOUS, target), {})[rel] = None
                 elif any(path_under(found[0], entry) for entry in access.HARD_DENY):
-                    key = (NEVER_GRANTABLE, found[0])
+                    reports.setdefault((NEVER_GRANTABLE, found[0]), {})[rel] = None
                 else:
-                    _add(links, (zone_id, found[0]), rel)
-                    continue
-                _add(reports, key, rel)
+                    links.setdefault((zone_id, found[0]), {})[rel] = None
     return Scan(
         tuple(Link(zone, target, tuple(sources)) for (zone, target), sources in sorted(links.items())),
         tuple(Report(kind, target, tuple(sources)) for (kind, target), sources in sorted(reports.items(),
                                                                                          key=lambda kv: kv[0][1])),
     )
-
-
-def _add(into: dict, key: tuple[str, str], source: str) -> None:
-    sources = into.setdefault(key, [])
-    if source not in sources:
-        sources.append(source)
 
 
 def classify(vault: Path, table: AccessTable, found: Scan, readers_of: Readers = readers) -> Findings:
@@ -261,9 +249,3 @@ def classify(vault: Path, table: AccessTable, found: Scan, readers_of: Readers =
 
 def find(vault: Path, table: AccessTable, zones: Iterable[str], readers_of: Readers = readers) -> Findings:
     return classify(vault, table, scan(vault, table, zones), readers_of)
-
-
-__all__ = [
-    "AMBIGUOUS", "DENIED", "NEVER_GRANTABLE", "OTHER_ORG", "PERSONAL_KIND", "UNRESOLVED", "Findings", "Link", "Offer",
-    "PersonalOffer", "Report", "Scan", "ZoneOffer", "classify", "find", "readers", "scan", "source_zones",
-]

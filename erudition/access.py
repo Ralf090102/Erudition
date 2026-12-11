@@ -791,7 +791,7 @@ def lock_text(table: AccessTable, approved_on: str, approved_at: str) -> str:
     """`System/access.lock`: who approved it and when, the sha256 of the
     canonical table, then the table in the manifest's own shape, so the
     same reader (`load_access`) checks it."""
-    q = _toml_string
+    q = _toml
     lines = [
         f"schema = {SCHEMA}",
         f"approved_at = {q(approved_at)}",
@@ -806,10 +806,10 @@ def lock_text(table: AccessTable, approved_on: str, approved_at: str) -> str:
         if account.config_dir:
             lines.append(f"config_dir = {q(account.config_dir)}")
         if account.id == PERSONAL:
-            lines.append(f"github = {_toml_list(account.github)}")
+            lines.append(f"github = {q(account.github)}")
             continue
-        grants = ", ".join(f"{{ zone = {q(g.zone)}, allow = {_toml_list(g.allow)} }}" for g in account.grants)
-        lines += [f"grants = [{grants}]", f"deny = {_toml_list(account.deny)}", f"skills = {_toml_list(account.skills)}"]
+        grants = ", ".join(f"{{ zone = {q(g.zone)}, allow = {q(g.allow)} }}" for g in account.grants)
+        lines += [f"grants = [{grants}]", f"deny = {q(account.deny)}", f"skills = {q(account.skills)}"]
         if account.claude_md:
             lines.append(f"claude_md = {q(account.claude_md)}")
     for zone in table.zones.values():
@@ -817,9 +817,9 @@ def lock_text(table: AccessTable, approved_on: str, approved_at: str) -> str:
             "",
             f"[zones.{q(zone.id)}]",
             f"label = {q(zone.label)}",
-            f"notes = {_toml_list(zone.notes)}",
-            f"repos = {_toml_list(zone.repos)}",
-            f"remotes = {_toml_list(zone.remotes)}",
+            f"notes = {q(zone.notes)}",
+            f"repos = {q(zone.repos)}",
+            f"remotes = {q(zone.remotes)}",
         ]
     hosts = sorted(set(table.projects_roots) | {h for a in table.accounts.values() for h in a.host_config_dirs})
     for host in hosts:
@@ -833,13 +833,10 @@ def lock_text(table: AccessTable, approved_on: str, approved_at: str) -> str:
     return "\n".join(lines) + "\n"
 
 
-def _toml_string(value: str) -> str:
-    """A TOML basic string: JSON's escapes are a subset of TOML's."""
+def _toml(value: str | tuple[str, ...]) -> str:
+    """A TOML basic string, or an array of them: JSON's escapes are a subset
+    of TOML's, and JSON writes a list of strings as TOML does."""
     return json.dumps(value, ensure_ascii=False)
-
-
-def _toml_list(values: tuple[str, ...]) -> str:
-    return "[" + ", ".join(_toml_string(v) for v in values) + "]"
 
 
 def write_lock(vault: Path, table: AccessTable, host: str | None = None, now: dt.datetime | None = None) -> Path:

@@ -27,11 +27,10 @@ FIELD_CAP = 1024
 
 
 def record(
-    vault: Path, *, account: str, action: str, path: str, zone: str | None, rule: str, surface: str,
-    now: dt.datetime | None = None,
+    vault: Path, *, account: str, action: str, path: str, zone: str | None, rule: str, surface: str
 ) -> None:
     entry = {
-        "ts": (now or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "ts": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "account": account,
         "action": action,
         "path": path[:FIELD_CAP],
@@ -79,6 +78,3 @@ def read(vault: Path) -> list[dict]:
         except ValueError:
             continue
     return entries
-
-
-__all__ = ["CAP_BYTES", "FIELD_CAP", "LOG_PATH", "read", "record"]
