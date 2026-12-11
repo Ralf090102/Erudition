@@ -27,10 +27,10 @@ from pathlib import Path
 from typing import Literal
 
 import erudition
-from erudition import access, bootstrap, workdir
+from erudition import access, bootstrap, summarise, workdir
 from erudition.dailynote import write_atomic
 from erudition.git_utils import run_git
-from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, load_manifest
+from erudition.manifest import DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, ManifestError, host_key, load_manifest
 from erudition.scope import Scope
 
 BOOTSTRAP = "erudition bootstrap"
@@ -41,6 +41,7 @@ SCHEMA = 1
 CHECK_IDS: dict[str, str] = {
     "vault": "vault",
     "commands": "commands",
+    "summarizer": "summarizer",
     "version": "version",
     "user_config": "user config",
     "host": "host",
@@ -146,6 +147,86 @@ def check_commands(r: Report, manifest: Manifest) -> None:
     if not missing:
         listed = ", ".join(manifest.check_commands) or "none listed"
         r.ok("commands", listed)
+
+
+HELP_TIMEOUT_SECONDS = 15
+
+
+def _long_options(argv: list[str]) -> list[str]:
+    """The long options among the words, each named up to any `=`, in order, once."""
+    found: list[str] = []
+    for word in argv:
+        name = word.split("=", 1)[0]
+        if name.startswith("--") and len(name) > 2 and name not in found:
+            found.append(name)
+    return found
+
+
+def _in_help(option: str, help_text: str) -> bool:
+    """True when `option` heads an entry of `claude --help`: two spaces, any
+    aliases (`-n, ` or `--allowedTools, `), then the option. Description lines
+    sit further in, so an option they mention doesn't count."""
+    pattern = rf"^  (?:-\w, |--[\w-]+, )*{re.escape(option)}(?=[ ,]|$)"
+    return re.search(pattern, help_text, re.MULTILINE) is not None
+
+
+def _claude_help(r: Report, claude: str) -> str:
+    """`claude --help`'s text, or raises ValueError with the reason it
+    couldn't be read."""
+    env = {**bootstrap.claude_env(r.home if r.home_overridden else None, None), "ERU_AUTOMATION": "1"}
+    try:
+        result = summarise._run([claude, "--help"], "", HELP_TIMEOUT_SECONDS, summarise.work_dir(), env)
+    except subprocess.TimeoutExpired:
+        raise ValueError("timed out") from None
+    except OSError as exc:
+        raise ValueError(f"failed to start: {exc.__class__.__name__}") from None
+    if result.returncode != 0:
+        raise ValueError(f"exited {result.returncode}")
+    if not re.search(r"^Options:$", result.stdout, re.MULTILINE):
+        raise ValueError("no Options: line")
+    return result.stdout
+
+
+def check_summarizer(r: Report, manifest: Manifest) -> None:
+    """When automation is on and the summarizer is `claude`, every long option
+    it passes must be one the installed CLI lists: a CLI that rejects one
+    exits 1, and every draft falls back to its title."""
+    automation = manifest.automation
+    if not automation.enabled:
+        return
+    try:
+        argv = summarise.parse_summarizer(automation.summarizer)
+    except ValueError:
+        r.fail("summarizer", "can't parse [automation] summarizer", "fix [automation] summarizer")
+        return
+    exe = shutil.which(argv[0])
+    if exe is None:
+        r.fail("summarizer", f"{argv[0]} not found", "install Claude Code, or set [automation] summarizer")
+        return
+    if not summarise.is_claude(exe):
+        r.ok("summarizer", "custom command, not checked")
+        return
+    try:
+        help_text = _claude_help(r, exe)
+    except ValueError as exc:
+        r.warn("summarizer", f"couldn't read claude --help ({exc})")
+        return
+    missing = [opt for opt in _long_options(argv) if not _in_help(opt, help_text)]
+    required = _long_options(summarise.parse_summarizer(DEFAULT_SUMMARIZER))
+    needed = [opt for opt in missing if opt in required]
+    if needed:
+        r.fail(
+            "summarizer",
+            f"claude has no {', '.join(needed)} (every draft would fall back)",
+            "update Claude Code (claude update), or set [automation] summarizer without them",
+        )
+    elif missing:
+        r.warn(
+            "summarizer",
+            f"claude --help doesn't list {', '.join(missing)} (it may be hidden; a draft falls back if claude rejects it)",
+        )
+    else:
+        r.ok("summarizer", automation.summarizer)
 
 
 def upgrade_fix(pin: str) -> str:
@@ -684,6 +765,7 @@ def _find_vault(arg: str | None, home: Path, home_given: bool = False) -> Path |
 
 def check_personal(r: Report, vault: Path, manifest: Manifest) -> None:
     check_commands(r, manifest)
+    check_summarizer(r, manifest)
     check_version(r, manifest)
     check_user_config(r, vault)
     check_host(r, manifest)

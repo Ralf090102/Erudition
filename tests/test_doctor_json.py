@@ -134,6 +134,7 @@ def test_text_of_the_scope_shell_refusal_is_unchanged(scoped, capsys, monkeypatc
 FROZEN_CHECK_IDS = {
     "vault": "vault",
     "commands": "commands",
+    "summarizer": "summarizer",
     "version": "version",
     "user_config": "user config",
     "host": "host",
