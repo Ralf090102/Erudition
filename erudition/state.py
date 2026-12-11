@@ -10,20 +10,15 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import os
 from contextlib import contextmanager
 from pathlib import Path
 from typing import Iterator
 
+from erudition import dailynote
 from erudition.logline import file_lock
-from erudition.workdir import ensure as ensure_workdir
-
-STATE_NAME = "digest-state.json"
-_PRUNE_DAYS = 60
-
 
 def state_path(vault: Path) -> Path:
-    return Path(vault) / ".erudition" / STATE_NAME
+    return Path(vault) / ".erudition" / "digest-state.json"
 
 
 def load(vault: Path) -> dict:
@@ -39,20 +34,15 @@ def load(vault: Path) -> dict:
     return data
 
 
-def save(vault: Path, data: dict, now: dt.datetime | None = None) -> None:
-    now = now or dt.datetime.now(dt.timezone.utc)
-    cutoff = now - dt.timedelta(days=_PRUNE_DAYS)
+def save(vault: Path, data: dict) -> None:
+    cutoff = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=60)
     sessions = {}
-    for key, entry in data.get("sessions", {}).items():
+    for key, entry in data["sessions"].items():
         seen = _parse(entry.get("last_seen")) if isinstance(entry, dict) else None
         if seen is None or seen >= cutoff:
             sessions[key] = entry
-    data = {**data, "sessions": sessions}
-    path = state_path(vault)
-    ensure_workdir(path.parent)
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1, sort_keys=True), encoding="utf-8")
-    os.replace(tmp, path)
+    text = json.dumps({**data, "sessions": sessions}, indent=1, sort_keys=True)
+    dailynote.write_atomic(vault, state_path(vault), text)
 
 
 @contextmanager
@@ -64,11 +54,11 @@ def editing(vault: Path) -> Iterator[dict]:
         save(vault, data)
 
 
-def mark(vault: Path, short_id: str, status: str, last_seen: str | None = None) -> None:
+def mark(vault: Path, short_id: str, status: str) -> None:
     with editing(vault) as data:
         entry = data["sessions"].setdefault(short_id, {})
         entry["status"] = status
-        entry["last_seen"] = last_seen or entry.get("last_seen") or dt.datetime.now(dt.timezone.utc).isoformat()
+        entry["last_seen"] = entry.get("last_seen") or dt.datetime.now(dt.timezone.utc).isoformat()
 
 
 def _parse(value) -> dt.datetime | None:
