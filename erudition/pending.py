@@ -50,18 +50,14 @@ class ResolveReport:
     unrecorded: str = ""
 
     def message(self) -> str:
-        parts = []
-        if self.unreadable:
-            parts.append(f"⚠️ Could not read, nothing changed there: {', '.join(self.unreadable)}")
-        if self.approved:
-            parts.append(f"Approved {len(self.approved)}: {', '.join(self.approved)}")
-        if self.discarded:
-            parts.append(f"Discarded {len(self.discarded)}: {', '.join(self.discarded)}")
-        if self.unknown:
-            parts.append(f"⚠️ No pending line with id: {', '.join(self.unknown)}")
-        if self.unrecorded:
-            parts.append(f"⚠️ {self.unrecorded}")
-        return "\n".join(parts) or "Nothing to do."
+        parts = [
+            (self.unreadable, f"⚠️ Could not read, nothing changed there: {', '.join(self.unreadable)}"),
+            (self.approved, f"Approved {len(self.approved)}: {', '.join(self.approved)}"),
+            (self.discarded, f"Discarded {len(self.discarded)}: {', '.join(self.discarded)}"),
+            (self.unknown, f"⚠️ No pending line with id: {', '.join(self.unknown)}"),
+            (self.unrecorded, f"⚠️ {self.unrecorded}"),
+        ]
+        return "\n".join(text for wanted, text in parts if wanted) or "Nothing to do."
 
 
 def _copies(lines: list[str], id: str) -> list[int]:

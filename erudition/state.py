@@ -21,13 +21,18 @@ def state_path(vault: Path) -> Path:
     return Path(vault) / ".erudition" / "digest-state.json"
 
 
-def load(vault: Path) -> dict:
+def read_json(path: Path) -> dict:
+    """The JSON object in `path`; empty when the file is missing, unreadable
+    or holds anything else."""
     try:
-        data = json.loads(state_path(vault).read_text(encoding="utf-8"))
+        data = json.loads(path.read_text(encoding="utf-8"))
     except (OSError, ValueError):
-        data = {}
-    if not isinstance(data, dict):
-        data = {}
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
+def load(vault: Path) -> dict:
+    data = read_json(state_path(vault))
     data.setdefault("last_run", None)
     if not isinstance(data.get("sessions"), dict):
         data["sessions"] = {}

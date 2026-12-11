@@ -27,7 +27,7 @@ import os
 import re
 import sys
 import time
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
@@ -114,10 +114,8 @@ class Context:
 
     def heartbeat(self) -> None:
         if self.lock_path is not None:
-            try:
+            with suppress(OSError):
                 os.utime(self.lock_path)
-            except OSError:
-                pass
 
 
 def _iso(stamp: dt.datetime) -> str:
@@ -211,9 +209,9 @@ def shared_repo_project(cwd: str, ctx: Context) -> str | None:
     scope = ctx.scope
     if scope is None or not cwd:
         return None
-    root = Path(ctx.projects_root)
+    root = ctx.projects_root
     judged = in_projects_root(cwd, root)[0]
-    if inside(judged, Path(ctx.vault)):
+    if inside(judged, ctx.vault):
         return None
     top = access._top_folder(judged, root)
     if top is None:
@@ -221,10 +219,10 @@ def shared_repo_project(cwd: str, ctx: Context) -> str | None:
     table = scope.table
     folder = root / top
     zone = access.repo_zone(table, folder, denyrules.origin_of(folder), root, automation_projects=ctx.spec.projects,
-                            vault=Path(ctx.vault), projects_notes=ctx.interface.folders.projects)
+                            vault=ctx.vault, projects_notes=ctx.interface.folders.projects)
     if zone is None or not zone.startswith("shared/") or not table.accounts[scope.account].allows(zone, "log"):
         return None
-    notes = [Path(rel).stem for rel in access._project_notes(Path(ctx.vault), ctx.interface.folders.projects)
+    notes = [Path(rel).stem for rel in access._project_notes(ctx.vault, ctx.interface.folders.projects)
              if any(path_under(rel, entry) for entry in table.zones[zone].notes)]
     named = [name for name in notes if name.casefold() == top.casefold()]
     if named:
@@ -329,16 +327,13 @@ def run_digest(
                 digest_git(ctx, since, report)
             except Exception as exc:  # noqa: BLE001 - one bad repo must not lose the sessions
                 report.errors.append(f"git: {exc}")
-        data[ctx.last_run_key] = _iso(ctx.now)
     if not ctx.dry_run:
         with state.editing(ctx.vault) as live:
             for key, entry in data["sessions"].items():
-                current = live["sessions"].get(key, {})
-                if current.get("status") in ("discarded", "approved"):
-                    continue
-                live["sessions"][key] = entry
+                if live["sessions"].get(key, {}).get("status") not in ("discarded", "approved"):
+                    live["sessions"][key] = entry
             if backfill:
-                live[ctx.last_run_key] = data[ctx.last_run_key]
+                live[ctx.last_run_key] = _iso(ctx.now)
     return report
 
 
@@ -371,11 +366,9 @@ def _run_lock(vault: Path) -> Iterator[Path | None]:
         os.close(fd)
         yield path
     finally:
-        try:
+        with suppress(OSError):
             if path.read_text(encoding="utf-8") == mine:
                 path.unlink()
-        except OSError:
-            pass
 
 
 def load_context(

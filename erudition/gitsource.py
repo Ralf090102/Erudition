@@ -32,6 +32,7 @@ from erudition.git_utils import run_git
 from erudition.logline import Draft, neutralise
 from erudition.manifest import AutomationSpec
 from erudition.redact import redact
+from erudition.state import read_json
 from erudition.summarise import cut
 
 _PATCH_ID_TIMEOUT = 60
@@ -150,15 +151,9 @@ def counted_dir(vault: Path) -> Path:
 
 
 def _read_day(path: Path) -> dict[str, list[dict[str, str]]]:
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(data, dict):
-        return {}
     return {
         str(project): [e for e in entries if isinstance(e, dict) and isinstance(e.get("key"), str)]
-        for project, entries in data.items() if isinstance(entries, list)
+        for project, entries in read_json(path).items() if isinstance(entries, list)
     }
 
 
