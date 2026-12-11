@@ -14,7 +14,7 @@ from erudition.interface import (
     Tier,
     load_interface,
 )
-from erudition.manifest import Manifest, load_manifest
+from erudition.manifest import Manifest, ManifestError, load_manifest
 
 FIXTURE_VAULT = Path(__file__).parent / "fixtures" / "vault"
 FIXTURE_REL = "System/note-interface.toml"
@@ -197,3 +197,14 @@ def test_daily_date_parses_back(interface):
 )
 def test_daily_date_rejects_non_daily_paths(interface, path):
     assert interface.daily_date(path) is None
+
+
+def test_a_broken_access_table_is_not_read_as_no_accounts(tmp_path):
+    """`load_manifest` refuses such a manifest, so this one is built by hand:
+    the access error reaches the caller instead of switching the account
+    checks (lint L15) off."""
+    _write(tmp_path, "i.toml", "")
+    manifest = Manifest(notes_interface="i.toml", access_source={"accounts": {}})
+
+    with pytest.raises(ManifestError, match=r"need an \[access\] table"):
+        load_interface(tmp_path, manifest)

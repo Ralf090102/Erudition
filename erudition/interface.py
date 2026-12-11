@@ -185,17 +185,9 @@ def load_interface(vault_path: Path, manifest: Manifest) -> Interface | None:
         interface = _parse(path, data)
     except (TypeError, ValueError) as exc:
         raise InterfaceError(f"Note interface {path}: {exc}") from exc
-    return dataclasses.replace(interface, accounts=_accounts(manifest))
-
-
-def _accounts(manifest: Manifest) -> frozenset[str] | None:
     from erudition.access import PERSONAL
 
-    try:
-        table = manifest.access
-    except Exception:  # noqa: BLE001
-        return None
-    return frozenset(name for name in table.accounts if name != PERSONAL)
+    return dataclasses.replace(interface, accounts=frozenset(manifest.access.accounts) - {PERSONAL})
 
 
 def _parse(path: Path, data: dict[str, Any]) -> Interface:
