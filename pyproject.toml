@@ -48,11 +48,10 @@ version = { attr = "erudition.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not smoke and not compat'"
+addopts = "-m 'not smoke'"
 markers = [
     "stress: real processes and real git, ~10 s (tests/test_stress.py); runs by default",
     "smoke: the installed erudition end to end (tests/test_smoke.py); pytest -m smoke",
-    "compat: this version's manifest and lock load in erudition-mcp 0.7.3 (tests/test_compat_lock.py); pytest -m compat",
 ]
 
 # The one-off mutation measurement (v4/07, .github/workflows/mutation.yml).
