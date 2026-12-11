@@ -10,7 +10,6 @@ import sys
 import tomllib
 from pathlib import Path
 
-import jsonschema
 import pytest
 from access_world import HOST, OLD, ROOT_FIXTURES, TAGGED, TODAY, build, cli, env, tree
 
@@ -132,7 +131,7 @@ def test_scope_add_writes_tables_that_validate(world):
     out = _ok(cli(world, "scope", "add", "Acme"))
     assert "erudition access approve" in out
     data = tomllib.loads(world.manifest.read_text(encoding="utf-8"))
-    jsonschema.validate({k: data[k] for k in ("access", "accounts", "zones")}, access.json_schema())
+    access.load_access({k: data[k] for k in ("access", "accounts", "zones")}, {})
     assert data["accounts"]["acme"] == {
         "config_dir": "~/.claude-acme/.claude",
         "grants": [{"zone": "professional/acme", "allow": ["read", "write", "log"]},

@@ -16,7 +16,6 @@ from pathlib import Path
 
 GENERIC = {"self", "profile", "index", "notes", "readme", "inbox", "career"}
 ALLOWED_NAMES = re.compile(r"^(eru|erudition|eruvoice|eru-.*|mcp__.*)$", re.IGNORECASE)
-_H1 = re.compile(r"^# (.+)$", re.MULTILINE)
 
 
 def title(note: Path) -> str:
@@ -25,14 +24,12 @@ def title(note: Path) -> str:
         text = note.read_text(encoding="utf-8", errors="replace")
     except OSError:
         return note.stem
-    match = _H1.search(text)
+    match = re.search(r"^# (.+)$", text, re.MULTILINE)
     found = match.group(1).strip() if match else note.stem
     return re.sub(r"\[\[|\]\]|[*_`]", "", found).strip()
 
 
 def notes_under(folder: Path, recursive: bool = True) -> list[Path]:
-    if not folder.is_dir():
-        return []
     found = folder.rglob("*.md") if recursive else folder.glob("*.md")
     return sorted(p for p in found if p.is_file())
 
@@ -64,6 +61,3 @@ def note_terms(notes: Iterable[Path], keep: Callable[[str], bool] = lambda _term
 
 def pattern(term: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![\w-]){re.escape(term)}(?![\w-])", re.IGNORECASE)
-
-
-__all__ = ["ALLOWED_NAMES", "GENERIC", "is_term", "note_terms", "notes_under", "pattern", "personal_notes", "title"]

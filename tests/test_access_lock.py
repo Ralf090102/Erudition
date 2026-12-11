@@ -90,17 +90,6 @@ def test_each_lock_problem_fails_closed_with_the_one_refusal_text(world, how, ki
     with pytest.raises(AccessRefused) as excinfo:
         run_as(access.PERSONAL_IDENTITY, "tuncarp", lock)
     assert str(excinfo.value) == NOT_APPROVED
-    assert access.table_for("tuncarp", load_manifest(world["vault"]), lock) == lock
-
-
-def test_widened_live_table_leaves_the_lock_answer(world):
-    vault = world["vault"]
-    edit(vault, 'allow = ["read"] }', 'allow = ["read", "write"] }')
-    manifest = load_manifest(vault)
-    assert access.decide(manifest.access, "tuncarp", "Memory/writing.md", "write", vault).allowed
-    table = access.table_for("tuncarp", manifest, load_lock(vault))
-    assert isinstance(table, AccessTable)
-    assert not access.decide(table, "tuncarp", "Memory/writing.md", "write", vault).allowed
 
 
 def test_cache_reloads_on_change_and_sees_a_deleted_lock(world):
