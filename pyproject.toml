@@ -61,7 +61,7 @@ markers = [
 # in one file), so all three are left out; the score is recorded, never gated.
 [tool.mutmut]
 source_paths = ["erudition/"]
-only_mutate = ["erudition/dailynote.py", "erudition/logline.py", "erudition/pending.py", "erudition/git_utils.py", "erudition/memory_sync.py"]
+also_copy = ["scripts", "README.md", ".github", "pyproject.toml", "erudition.example.toml"]
 pytest_add_cli_args = [
     "-m", "not stress and not smoke",
     "--deselect", "tests/test_model_concurrency.py",

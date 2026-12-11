@@ -2,6 +2,7 @@
 
     python specs/v11/oracle.py write   # record into specs/v11/oracle/
     python specs/v11/oracle.py check   # exit 1 and a diff when anything differs
+    python specs/v11/oracle.py strings # every string constant gone or new since the recording (always exit 0)
 
 Records the MCP tools (name, description, input schema) and, for every
 `erudition` command and each of its subcommands, `--help`'s output and exit
@@ -48,6 +49,29 @@ def subcommands(text: str) -> list[str]:
     return found.group(1).split(",") if found else []
 
 
+def strings() -> str:
+    """Every string constant in erudition/ that is not a docstring, with the
+    literal parts of f-strings, sorted, one per line with its count. A
+    message that changes shows up here even when no test asserts it."""
+    import ast
+    from collections import Counter
+
+    seen: Counter[str] = Counter()
+    for path in sorted((Path(__file__).parents[2] / "erudition").glob("*.py")):
+        tree = ast.parse(path.read_text(encoding="utf-8"))
+        prose = set()
+        for node in ast.walk(tree):
+            if isinstance(node, (ast.Module, ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef)) and node.body:
+                first = node.body[0]
+                if isinstance(first, ast.Expr) and isinstance(first.value, ast.Constant):
+                    prose.add(id(first.value))
+        for node in ast.walk(tree):
+            if isinstance(node, ast.Constant) and isinstance(node.value, str) and id(node) not in prose:
+                if node.value.strip():
+                    seen[node.value] += 1
+    return "".join(f"{count}\t{text!r}\n" for text, count in sorted(seen.items()))
+
+
 def record() -> dict[str, str]:
     from erudition.cli import COMMANDS
 
@@ -68,8 +92,17 @@ def record() -> dict[str, str]:
 
 def main() -> int:
     mode = sys.argv[1] if len(sys.argv) > 1 else "check"
+    recorded_strings = OUT.parent / "strings.txt"
+    if mode == "strings":
+        before = recorded_strings.read_text(encoding="utf-8") if recorded_strings.is_file() else ""
+        diff = [line for line in difflib.unified_diff(before.splitlines(True), strings().splitlines(True),
+                                                      "recorded", "now", n=0) if line[:1] in "+-" and line[:3] not in ("+++", "---")]
+        sys.stdout.writelines(diff)
+        print(f"strings: {sum(d[0] == '-' for d in diff)} gone or fewer, {sum(d[0] == '+' for d in diff)} new or more")
+        return 0
     now = record()
     if mode == "write":
+        recorded_strings.write_text(strings(), encoding="utf-8", newline="\n")
         OUT.mkdir(exist_ok=True)
         for stale in OUT.glob("*"):
             if stale.name not in now:

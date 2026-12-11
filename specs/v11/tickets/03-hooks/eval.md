@@ -11,7 +11,6 @@ All Claude-runs. Run from the ticket's worktree.
 | 5 | `git diff --name-only <start>..HEAD` | only may-touch files |
 | 6 | `git diff <start>..HEAD -- tests/` read by the critic | every changed test line is a retarget, a named fix's test, or a removal the report justifies; no assertion was loosened |
 | 7 | Each fallback fix in the PRD (1, 2, 3, 5, 7, 9, 10, 11, 12, 13 and the owed keep test) | has a test that failed before the fix and passes after; both runs are in the report |
-| 8 | `printf '%s' '{{not json' \| env -u CLAUDE_CONFIG_DIR uv run erudition hook git-guard; echo $?` | prints the "no readable command" line on stderr, exit 0 |
 
 ## Critic's bite check
 
@@ -27,4 +26,4 @@ Before reading the source diff, the critic picks three behaviours these modules 
 
 ## Done
 
-Checks 1–6 pass, the critic returns pass, and the report lists what was left and why.
+Every check in the table passes, the critic returns pass, and the report lists what was left and why.

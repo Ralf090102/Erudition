@@ -26,4 +26,4 @@ Before reading the source diff, the critic picks three behaviours these modules 
 
 ## Done
 
-Checks 1–6 pass, the critic returns pass, and the report lists what was left and why.
+Every check in the table passes, the critic returns pass, and the report lists what was left and why.

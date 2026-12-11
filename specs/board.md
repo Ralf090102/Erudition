@@ -137,7 +137,7 @@
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [baseline](v11/tickets/01-baseline/prd.md) | ready | – | 0 |
+| 01 | [baseline](v11/tickets/01-baseline/prd.md) | done 2026-12-12 (inline): `evidence/baseline.md` (1878 passed; erudition 11,917 code lines, 99,062 tokens); oracle repeatable; mutation baseline still running | – | 0 |
 | 02 | [legacy-removal](v11/tickets/02-legacy-removal/prd.md) | ready | 01 | 1 |
 | 03 | [hooks](v11/tickets/03-hooks/prd.md) | ready | 02 | 2 |
 | 04 | [access-core](v11/tickets/04-access-core/prd.md) | ready | 02 | 2 |
