@@ -1,16 +1,15 @@
 $ erudition access --help
 exit 0
 --- stdout
-usage: erudition access [-h] {show,approve,suggest,migrate,export,purge} ...
+usage: erudition access [-h] {show,approve,suggest,export,purge} ...
 
 See, change, approve, export or purge access.
 
 positional arguments:
-  {show,approve,suggest,migrate,export,purge}
+  {show,approve,suggest,export,purge}
     show                an account's zones, grants, lock status and refusals
     approve             approve the live access table (writes System/access.lock)
     suggest             offer the files a shared zone's notes link to that its readers can't read
-    migrate             rewrite v5 [scopes] as v6 tables
     export              copy a zone's notes, Log lines and touched notes out of the vault
     purge               report (and with --apply remove) what an account left in the vault
 
@@ -54,17 +53,6 @@ positional arguments:
 options:
   -h, --help     show this help message and exit
   --vault VAULT  the vault (default: the configured one)
---- stderr
-
-$ erudition access migrate --help
-exit 0
---- stdout
-usage: erudition access migrate [-h] [--vault VAULT] [--dry-run]
-
-options:
-  -h, --help     show this help message and exit
-  --vault VAULT  the vault (default: the configured one)
-  --dry-run
 --- stderr
 
 $ erudition access export --help

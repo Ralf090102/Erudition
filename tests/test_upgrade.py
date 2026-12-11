@@ -687,8 +687,21 @@ def test_a_rollback_with_a_warning_beside_the_version_failure_still_warns_and_ex
 
 
 @pytest.mark.parametrize("check", [(), ("--check",)])
-def test_to_a_version_before_0_10_0_is_refused_and_installs_nothing(world, capsys, check):
-    code, out = _upgrade(world, capsys, *check, "--to", "0.9.4")
+@pytest.mark.parametrize("version", ["0.9.4", "0.9.99"])
+def test_to_a_version_before_0_10_0_is_refused_and_installs_nothing(world, capsys, check, version):
+    code, out = _upgrade(world, capsys, *check, "--to", version)
+
+    assert out == [
+        f"❌ upgrade: 0.12 can't install versions before 0.10.0; run uv tool install --force erudition-mcp=={version}"
+    ]
+    assert code == 1
+    assert _installs(world) == []
+
+
+def test_a_pin_before_0_10_0_is_refused_like_to(world, capsys):
+    _set_pin(world, "0.9.4")
+
+    code, out = _upgrade(world, capsys)
 
     assert out == [
         "❌ upgrade: 0.12 can't install versions before 0.10.0; run uv tool install --force erudition-mcp==0.9.4"

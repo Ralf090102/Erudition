@@ -16,7 +16,6 @@ rename or remove them and retarget the tests. A module file itself (its path) is
 - `access.ACTIONS` ← access_cli
 - `access.AccessRefused` ← access_cli, digest, hooks, scope, server
 - `access.AccessTable` ← access_cli, bootstrap, denyrules, digest, doctor, hooks, manifest, scope, server, upgrade
-- `access.AccountSpec` ← access_cli
 - `access.Action` ← scope, server
 - `access.CONFIG_ERROR` ← hooks, server
 - `access.DEFAULT_PROJECTS_NOTES` ← access_cli, denyrules, hooks
@@ -44,6 +43,7 @@ rename or remove them and retarget the tests. A module file itself (its path) is
 - `access.load_lock` ← access_cli, bootstrap, denyrules, digest, doctor, hooks, upgrade
 - `access.normalise_remote` ← denyrules
 - `access.personal_config_dir` ← scope
+- `access.refuse_legacy` ← access_cli, manifest
 - `access.repo_zone` ← denyrules, digest, doctor, hooks
 - `access.run_as` ← digest, hooks, server
 - `access.same_folder` ← scope, upgrade
@@ -89,7 +89,6 @@ rename or remove them and retarget the tests. A module file itself (its path) is
 - `scope.projects` ← hooks
 - `scope.requested_account` ← hooks
 - `scope.same_folder` ← bootstrap, hooks
-- `scope.scope_config_dirs` ← hooks
 - `scope.zone_notes` ← hooks
 
 ## 06-server
@@ -97,7 +96,6 @@ rename or remove them and retarget the tests. A module file itself (its path) is
 - `__init__.__version__` ← doctor, hooks, upgrade
 - `cli.COMMANDS` ← specs/v11/oracle.py
 - `cli.account_refusal` ← digest
-- `config.EruditionConfig` ← scope
 - `config.EruditionConfigError` ← access_cli, digest, lint, pending
 - `config.configured_vault_path` ← hooks
 - `config.load_config` ← access_cli, digest, gate, hooks, lint, pending
@@ -134,13 +132,12 @@ rename or remove them and retarget the tests. A module file itself (its path) is
 - `manifest.AutomationSpec` ← digest, gitsource, transcript
 - `manifest.DEFAULT_MANIFEST_PATH` ← access_cli, bootstrap, config, doctor
 - `manifest.DEFAULT_SUMMARIZER` ← doctor
-- `manifest.Manifest` ← access, bootstrap, digest, doctor, installed, scope
+- `manifest.Manifest` ← access, bootstrap, digest, doctor, installed
 - `manifest.ManifestError` ← access, access_cli, bootstrap, digest, doctor, hooks, pending, server, upgrade
 - `manifest.ScopeSpec` ← bootstrap, scope
 - `manifest.host_key` ← access, access_cli, bootstrap, denyrules, doctor, hooks, upgrade
 - `manifest.load_manifest` ← access_cli, bootstrap, denyrules, digest, doctor, gate, hooks, pending, server, upgrade
 - `manifest.machine_name` ← digest, logline
-- `manifest.parse_scopes` ← access
 - `manifest.path_under` ← access, access_cli, digest, scope, suggest
 - `manifest.same_path_key` ← access, denyrules
 - `render._board_rows` ← hooks

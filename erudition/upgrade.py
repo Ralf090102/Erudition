@@ -543,15 +543,14 @@ def _pin(vault: Path | None, strict: bool) -> str | None:
 
 
 def _target(to: str | None, pin: str | None) -> str:
-    if to is not None:
-        if not _VERSION.fullmatch(to):
-            raise Refusal(f"--to takes a version like 1.2.3, not {to}")
-        if _version_key(to) < (0, 10, 0):
-            raise Refusal(f"0.12 can't install versions before 0.10.0; run uv tool install --force {PACKAGE}=={to}")
-        return to
-    if not pin:
+    if to is not None and not _VERSION.fullmatch(to):
+        raise Refusal(f"--to takes a version like 1.2.3, not {to}")
+    target = to or pin
+    if not target:
         raise Refusal("the vault pins no erudition_version; pass --to <version>")
-    return pin
+    if _VERSION.fullmatch(target) and _version_key(target) < (0, 10, 0):
+        raise Refusal(f"0.12 can't install versions before 0.10.0; run uv tool install --force {PACKAGE}=={target}")
+    return target
 
 
 def _uv_dir(uv: str, *extra: str) -> Path:

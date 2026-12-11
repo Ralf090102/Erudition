@@ -65,6 +65,7 @@ uv run python specs/v11/measure.py --files
 
 - A guard hook reads every Bash command's text. It blocks a command that contains the name of the vault's access lock file or machine manifest file, an `erudition access …`/`zone …`/`scope add|show|export` invocation, a force push, `reset --hard`, `clean -f`, `branch -D`, `checkout .` or `restore .`, even inside a quoted string, a heredoc or a commit message. To grep for such text or run such a script, put it in a file with the Write tool and run the file.
 - Tests run as the personal account: always `env -u CLAUDE_CONFIG_DIR uv run pytest …`.
+- **Python 3.11.** A fresh worktree's `uv sync` may pick a newer Python, on which docstrings are dedented and `oracle.py check` reports every MCP tool as changed. Start with `uv sync --python 3.11` and confirm `.venv/bin/python --version` says 3.11.
 - Never push, never switch the main checkout's branch, never touch another worktree. Commit on your worktree's branch with short messages and no co-author or "generated with" trailers.
 - A PostToolUse hook runs `ruff check` on every `.py` file you write and blocks on a finding; fix it and go on.
 

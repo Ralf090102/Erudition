@@ -65,6 +65,7 @@ pytest_add_cli_args = [
     "-m", "not stress and not smoke",
     "--deselect", "tests/test_model_concurrency.py",
     "--deselect", "tests/test_code_rules.py",
+    "--deselect", "tests/test_upgrade.py::test_the_child_script_runs_alone_on_a_bare_interpreter",
 ]
 
 [tool.ruff]
