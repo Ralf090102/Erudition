@@ -161,6 +161,30 @@ def test_no_lock_only_unset_or_dot_claude_is_personal(world):
     assert current_account(world["vault"], str(world["work"] / "projects/s.jsonl")) == access.FOREIGN
 
 
+@pytest.mark.parametrize("how", ["unreadable", "hash_mismatch"])
+def test_a_problem_lock_and_a_transcript_outside_the_personal_folder_is_foreign(world, how):
+    """With no readable lock no work folder is known, so a transcript outside
+    the personal folder may be a work account's: it is foreign, whatever
+    CLAUDE_CONFIG_DIR says. A vault with no lock has approved no account and
+    keeps the environment's answer."""
+    lock = world["vault"] / access.LOCK_PATH
+    text = lock.read_text(encoding="utf-8")
+    broken = "not = [valid" if how == "unreadable" else text.replace('allow = ["read"]', 'allow = ["read", "write"]')
+    lock.write_text(broken, encoding="utf-8")
+    assert load_lock(world["vault"]).kind == how
+    work_transcript = str(world["work"] / "projects/s.jsonl")
+    personal_transcript = str(world["home"] / ".claude/projects/s.jsonl")
+    for env in (None, world["home"] / ".claude"):
+        if env:
+            world["mp"].setenv("CLAUDE_CONFIG_DIR", str(env))
+        assert current_account(world["vault"], work_transcript) == access.FOREIGN
+        assert current_account(world["vault"], personal_transcript) == access.PERSONAL_IDENTITY
+        assert current_account(world["vault"]) == access.PERSONAL_IDENTITY
+    world["mp"].delenv("CLAUDE_CONFIG_DIR")
+    lock.unlink()
+    assert current_account(world["vault"], work_transcript) == access.PERSONAL_IDENTITY
+
+
 def test_live_manifest_making_the_work_folder_personal_changes_nothing(world):
     edit(world["vault"], f"config_dir = '{world['work'].as_posix()}'", "config_dir = '~/.claude-moved'")
     edit(world["vault"], "[accounts.personal]\n", f"[accounts.personal]\nconfig_dir = '{world['work'].as_posix()}'\n")

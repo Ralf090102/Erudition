@@ -1077,6 +1077,8 @@ def current_account(
                 return Account(account_id, "account")
         if any(inside(transcript, folder) for folder in personal):
             return PERSONAL_IDENTITY
+        if isinstance(found, LockProblem) and found.kind != "missing":
+            return FOREIGN
     env = env_config_dir()
     if env is None:
         return PERSONAL_IDENTITY
