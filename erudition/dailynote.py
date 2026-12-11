@@ -28,21 +28,24 @@ PENDING = "Log (pending)"
 _HEADING_RE = re.compile(r"^#{1,2}\s")
 
 
-def read(target: Path) -> tuple[str, str]:
-    """(text with `\\n` newlines, the newline the file uses), retried for a
-    moment while another writer's rename is in flight."""
+def _retrying(action, source: Path):
+    """`action()`, retried for a moment while it raises PermissionError (a
+    rename in flight, a reader holding the file open) and `source` exists."""
     deadline = time.monotonic() + _REPLACE_RETRY_SECONDS
     while True:
         try:
-            with target.open(encoding="utf-8", newline="") as f:
-                raw = f.read()
-            break
+            return action()
         except PermissionError:
-            if time.monotonic() > deadline or not target.exists():
+            if time.monotonic() > deadline or not source.exists():
                 raise
             time.sleep(0.005)
-    newline = "\r\n" if "\r\n" in raw else "\n"
-    return raw.replace("\r\n", "\n"), newline
+
+
+def read(target: Path) -> tuple[str, str]:
+    """(text with `\\n` newlines, the newline the file uses), retried for a
+    moment while another writer's rename is in flight."""
+    raw = _retrying(lambda: target.read_bytes().decode("utf-8"), target)
+    return raw.replace("\r\n", "\n"), "\r\n" if "\r\n" in raw else "\n"
 
 
 def write_atomic(vault: Path, target: Path, text: str, newline: str | None = None) -> None:
@@ -67,34 +70,15 @@ def write_atomic(vault: Path, target: Path, text: str, newline: str | None = Non
             f.write(text)
             f.flush()
             os.fsync(f.fileno())
-        _replace(temp, target)
+        _retrying(lambda: os.replace(temp, target), temp)
     finally:
         temp.unlink(missing_ok=True)
-
-
-def _replace(temp: Path, target: Path) -> None:
-    deadline = time.monotonic() + _REPLACE_RETRY_SECONDS
-    while True:
-        try:
-            os.replace(temp, target)
-            return
-        except PermissionError:
-            if time.monotonic() > deadline:
-                raise
-            time.sleep(0.005)
 
 
 def read_text(target: Path) -> str:
     """`target.read_text(encoding="utf-8")` for a reader that holds no lock:
     retried for a moment while a writer's rename is in flight."""
-    deadline = time.monotonic() + _REPLACE_RETRY_SECONDS
-    while True:
-        try:
-            return target.read_text(encoding="utf-8")
-        except PermissionError:
-            if time.monotonic() > deadline or not target.exists():
-                raise
-            time.sleep(0.005)
+    return _retrying(lambda: target.read_text(encoding="utf-8"), target)
 
 
 def insert_log_line(text: str, line: str) -> str:
@@ -104,18 +88,12 @@ def insert_log_line(text: str, line: str) -> str:
     lines = text.split("\n")
     start = find_heading(lines, "Log")
     if start is None:
-        lines, start = _add_log_section(lines)
-
-    end = start + 1
-    while end < len(lines) and not _HEADING_RE.match(lines[end]):
-        end += 1
-
-    body = [i for i in range(start + 1, end) if lines[i].strip()]
-    if len(body) == 1 and lines[body[0]].strip() == "-":
-        lines[body[0]] = line
+        start = _add_log_section(lines)
+    body = _body(lines, start, _end(lines, start))
+    if len(body) == 2 and lines[body[1]].strip() == "-":
+        lines[body[1]] = line
     else:
-        at = (body[-1] + 1) if body else start + 1
-        lines.insert(at, line)
+        lines.insert(body[-1] + 1, line)
     return "\n".join(lines)
 
 
@@ -126,57 +104,50 @@ def find_heading(lines: list[str], name: str) -> int | None:
     return None
 
 
-def _add_log_section(lines: list[str]) -> tuple[list[str], int]:
-    """(lines with an empty `## Log` added, its index): before the heading
-    that follows `## Goals` with a blank line between, else at the end."""
+def _end(lines: list[str], start: int) -> int:
+    """The index of the first heading after `start`, or len."""
+    return next((i for i in range(start + 1, len(lines)) if _HEADING_RE.match(lines[i])), len(lines))
+
+
+def _body(lines: list[str], start: int, end: int) -> list[int]:
+    """The indexes of a section's lines that hold text, its heading first."""
+    return [i for i in range(start, end) if lines[i].strip()]
+
+
+def _add_log_section(lines: list[str]) -> int:
+    """Add an empty `## Log` to `lines` and return its index: before the
+    heading that follows `## Goals` with a blank line between, else at the end."""
     goals = find_heading(lines, "Goals")
-    if goals is None:
-        while lines and not lines[-1].strip():
-            lines.pop()
-        lines += ["", "## Log", ""]
-        return lines, len(lines) - 2
-    at = goals + 1
-    while at < len(lines) and not _HEADING_RE.match(lines[at]):
-        at += 1
-    if at == len(lines):
-        while lines and not lines[-1].strip():
-            lines.pop()
-        lines += ["", "## Log", ""]
-        return lines, len(lines) - 2
-    lines[at:at] = ["## Log", ""]
-    return lines, at
+    at = len(lines) if goals is None else _end(lines, goals)
+    if at < len(lines):
+        lines[at:at] = ["## Log", ""]
+        return at
+    while lines and not lines[-1].strip():
+        lines.pop()
+    lines += ["", "## Log", ""]
+    return len(lines) - 2
 
 
 def section(lines: list[str], name: str) -> tuple[int, int] | None:
     """(heading index, index of the next heading or len) for `## name`."""
     start = find_heading(lines, name)
-    if start is None:
-        return None
-    end = start + 1
-    while end < len(lines) and not _HEADING_RE.match(lines[end]):
-        end += 1
-    return start, end
+    return None if start is None else (start, _end(lines, start))
 
 
 def insert_pending(lines: list[str], line: str) -> list[str]:
     pending = section(lines, PENDING)
     if pending:
-        body = [i for i in range(pending[0] + 1, pending[1]) if lines[i].strip()]
-        at = (body[-1] + 1) if body else pending[0] + 1
-        lines.insert(at, line)
+        lines.insert(_body(lines, *pending)[-1] + 1, line)
         return lines
-    log = section(lines, "Log")
-    if log is None:
-        lines = insert_log_line("\n".join(lines), "-").split("\n")
-        log = section(lines, "Log")
-    if log is None:
-        raise RuntimeError("insert_log_line did not create a ## Log section")
-    start, end = log
-    last = max([i for i in range(start, end) if lines[i].strip()] or [start])
+    start = find_heading(lines, "Log")
+    if start is None:
+        start = _add_log_section(lines)
+        lines.insert(start + 1, "-")
+    after = _body(lines, start, _end(lines, start))[-1] + 1
     block = ["", f"## {PENDING}", line]
-    if last + 1 < len(lines) and _HEADING_RE.match(lines[last + 1]):
+    if after < len(lines) and _HEADING_RE.match(lines[after]):
         block.append("")
-    lines[last + 1:last + 1] = block
+    lines[after:after] = block
     return lines
 
 
@@ -184,11 +155,9 @@ def drop_empty_pending(lines: list[str]) -> list[str]:
     """`lines` without an empty `## Log (pending)` section; the blank lines
     left at the join collapse into one (none at the end)."""
     bounds = section(lines, PENDING)
-    if bounds is None:
+    if bounds is None or len(_body(lines, *bounds)) > 1:
         return lines
     start, end = bounds
-    if any(lines[i].strip() for i in range(start + 1, end)):
-        return lines
     del lines[start:end]
     while start > 0 and not lines[start - 1].strip() and (start == len(lines) or not lines[start].strip()):
         del lines[start - 1]
