@@ -13,38 +13,25 @@ from dataclasses import dataclass
 
 @dataclass(frozen=True)
 class MemoryType:
-    name: str
     description: str
 
 
 DEFAULT_TAXONOMY: dict[str, MemoryType] = {
     "user": MemoryType(
-        name="user",
-        description=(
-            "Information about the user's role, goals, responsibilities, and knowledge, "
-            "used to tailor future behavior to who the user is."
-        ),
+        "Information about the user's role, goals, responsibilities, and knowledge, "
+        "used to tailor future behavior to who the user is."
     ),
     "feedback": MemoryType(
-        name="feedback",
-        description=(
-            "Guidance the user has given about how to approach work, both corrections and "
-            "confirmed approaches, used to avoid repeating mistakes or re-litigating settled calls."
-        ),
+        "Guidance the user has given about how to approach work, both corrections and "
+        "confirmed approaches, used to avoid repeating mistakes or re-litigating settled calls."
     ),
     "project": MemoryType(
-        name="project",
-        description=(
-            "Ongoing work, goals, decisions, and context within a project that isn't otherwise "
-            "derivable from the code or git history, used to understand the motivation behind requests."
-        ),
+        "Ongoing work, goals, decisions, and context within a project that isn't otherwise "
+        "derivable from the code or git history, used to understand the motivation behind requests."
     ),
     "reference": MemoryType(
-        name="reference",
-        description=(
-            "Pointers to where information lives in external systems, used to know where to "
-            "look for up-to-date information outside the vault."
-        ),
+        "Pointers to where information lives in external systems, used to know where to "
+        "look for up-to-date information outside the vault."
     ),
 }
 
@@ -70,5 +57,5 @@ def load_taxonomy(raw: dict | None) -> dict[str, MemoryType]:
                 f"Invalid taxonomy entry for '{type_name}' in erudition.toml: "
                 "expected a table with a 'description' key."
             )
-        taxonomy[type_name] = MemoryType(name=type_name, description=entry["description"])
+        taxonomy[type_name] = MemoryType(entry["description"])
     return taxonomy

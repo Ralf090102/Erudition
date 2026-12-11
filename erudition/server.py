@@ -19,6 +19,7 @@ import contextvars
 import datetime
 import difflib
 import functools
+import os
 import re
 import time
 from collections.abc import Callable
@@ -58,59 +59,58 @@ _SLOW_SEARCH_THRESHOLD_SECONDS = 0.3
 
 _MAX_DIFF_LINES = 50
 
-# platform: Dataview's taskCompletionUseEmojiShorthand stamps a checked GFM task `✅ yyyy-MM-dd`.
-_TASK_CHECKED_RE = re.compile(r"^\s*(?:[-*+]|\d+\.)\s*\[[xX]\]")
-_COMPLETION_STAMP_RE = re.compile(r"✅\s*\d{4}-\d{2}-\d{2}")
-
-
-class _AccessUnavailable(Exception):
-    """The session may not run as its account right now (lock missing or
-    changed, account not approved): every tool refuses."""
-
-    def __init__(self, account: str, message: str, rule: str) -> None:
-        super().__init__(message)
-        self.account, self.message, self.rule = account, message, rule
-
-
 _SURFACE: contextvars.ContextVar[str] = contextvars.ContextVar("surface", default="mcp")
-_REFUSAL_TEXT = {"read": "for this path", "write": "to write this path", "log": "to log to this project"}
+
+
+class _Refused(Exception):
+    """A tool call refused part-way: the message is the tool's result."""
+
+
+def _record(account: str, action: str, rule: str, path: str = "", zone: str | None = None) -> None:
+    refusals.record(VAULT_PATH, account=account, action=action, path=path, zone=zone, rule=rule,
+                    surface=_SURFACE.get())
 
 
 def _view() -> AccountView | None:
     """The account this session runs as, decided on every call from the
     approved lock (re-read when it changes), or None for the personal
-    account. Raises _AccessUnavailable when it may not run at all."""
+    account. When it may not run at all (lock missing or changed, account
+    not approved), logs that and raises the tool's refusal."""
     lock = _LOCKS.get()
     account = access.current_account(VAULT_PATH, lock=lock)
     try:
         name = access.run_as(account, REQUESTED_ACCOUNT, lock)
     except access.AccessRefused as exc:
-        rule = f"lock: {lock.kind}" if isinstance(lock, access.LockProblem) else exc.detail
-        raise _AccessUnavailable(account.id, str(exc), rule) from exc
+        _record(account.id, "use", f"lock: {lock.kind}" if isinstance(lock, access.LockProblem) else exc.detail)
+        raise _Refused(f"Refused: {exc}.") from exc
     if name is None:
         return None
-    if not isinstance(lock, access.AccessTable):
-        raise _AccessUnavailable(name, access.NOT_APPROVED, f"lock: {lock.kind}")
+    assert isinstance(lock, access.AccessTable)
     return AccountView(name, lock, VAULT_PATH)
 
 
-def _fail_closed(tool: Callable[..., str]) -> Callable[..., str]:
-    """Run the tool with its name as the refusal surface, and turn an account
-    that may not run into the tool's refusal."""
+def _fail_closed(tool: Callable[..., str], personal_only: bool = False) -> Callable[..., str]:
+    """Run the tool with its name as the refusal surface, and turn a refusal
+    raised inside it into its result. A `personal_only` tool (the memory
+    tools) refuses every other account."""
 
     @functools.wraps(tool)
     def wrapper(*args, **kwargs) -> str:
         token = _SURFACE.set(tool.__name__)
         try:
+            if personal_only and (view := _view()) is not None:
+                _record(view.account, "memory", "memory tools are personal-only")
+                return f"Refused: {view.account} has no grant for memory tools."
             return tool(*args, **kwargs)
-        except _AccessUnavailable as exc:
-            refusals.record(VAULT_PATH, account=exc.account, action="use", path="", zone=None,
-                            rule=exc.rule, surface=tool.__name__)
-            return f"Refused: {exc.message}."
+        except _Refused as refusal:
+            return str(refusal)
         finally:
             _SURFACE.reset(token)
 
     return wrapper
+
+
+_memory_tool = functools.partial(_fail_closed, personal_only=True)
 
 
 def _refuse(view: AccountView, action: access.Action, path: str, decision: access.Decision | None = None) -> str:
@@ -118,36 +118,24 @@ def _refuse(view: AccountView, action: access.Action, path: str, decision: acces
     which names only its own side (never the zone, the rule, or whether the
     path exists)."""
     found = decision or view.decision(path, action)
-    refusals.record(VAULT_PATH, account=view.account, action=action, path=path, zone=found.zone,
-                    rule=found.rule, surface=_SURFACE.get())
-    return f"Refused: {view.account} has no grant {_REFUSAL_TEXT[action]}."
-
-
-def _memory_refusal(view: AccountView) -> str:
-    refusals.record(VAULT_PATH, account=view.account, action="memory", path="", zone=None,
-                    rule="memory tools are personal-only", surface=_SURFACE.get())
-    return f"Refused: {view.account} has no grant for memory tools."
+    _record(view.account, action, found.rule, path, found.zone)
+    grant = {"read": "for this path", "write": "to write this path", "log": "to log to this project"}[action]
+    return f"Refused: {view.account} has no grant {grant}."
 
 
 def _visible(paths: list[str]) -> list[str]:
     """The vault-relative paths the account may read; all of them for the
     personal account. Every non-personal listing and search result passes here."""
     view = _view()
-    if view is None:
-        return list(paths)
-    return view.visible(paths)
+    return view.visible(paths) if view else list(paths)
 
 
-def _all_note_paths() -> list[str]:
+def _notes_under(base: Path) -> list[str]:
     return [
         _note_to_vault_path(n)
-        for n in sorted(VAULT_PATH.rglob("*.md"))
+        for n in sorted(base.rglob("*.md"))
         if ".obsidian" not in n.parts and ".erudition" not in n.parts
     ]
-
-
-def _projects_root(interface: Interface | None) -> str:
-    return interface.folders.projects if interface else DEFAULT_PROJECTS_ROOT
 
 
 def _resolve(path: str) -> Path:
@@ -158,7 +146,19 @@ def _resolve(path: str) -> Path:
     return resolved
 
 
-def _vault_interface() -> tuple[Interface | None, str | None]:
+def _scoped_folder(folder: str) -> tuple[AccountView | None, Path]:
+    """(the session's account, the folder to list or search), refusing a
+    folder wholly outside what the account may read, or one that isn't there."""
+    view = _view()
+    if view is not None and view.covers_folder(folder) == "outside":
+        raise _Refused(_refuse(view, "read", folder))
+    base = _resolve(folder) if folder else VAULT_PATH
+    if not base.exists():
+        raise _Refused(f"Folder not found: {folder}")
+    return view, base
+
+
+def _vault_interface(view: AccountView | None) -> tuple[Interface | None, str | None]:
     """The vault's note interface, read fresh each call (the file is small
     and may change mid-session), plus a one-line warning when the manifest
     or the interface can't be read: the error itself for the personal
@@ -166,14 +166,21 @@ def _vault_interface() -> tuple[Interface | None, str | None]:
     live manifest. (None, None): the vault declares none.
     """
     try:
-        manifest = load_manifest(VAULT_PATH, _config.manifest_path)
-        return load_interface(VAULT_PATH, manifest), None
+        return load_interface(VAULT_PATH, load_manifest(VAULT_PATH, _config.manifest_path)), None
     except (ManifestError, InterfaceError) as exc:
-        try:
-            personal = _view() is None
-        except _AccessUnavailable:
-            personal = False
-        return None, f"⚠️ {exc if personal else access.CONFIG_ERROR}"
+        return None, f"⚠️ {access.CONFIG_ERROR if view else exc}"
+
+
+def _log_session() -> tuple[AccountView | None, Interface]:
+    """(the session's account, the note interface the Log tools need), or
+    the calling tool's "is off" refusal when the vault declares no interface
+    or it can't be read."""
+    view = _view()
+    interface, warning = _vault_interface(view)
+    if interface is None:
+        reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
+        raise _Refused(f"{_SURFACE.get()} is off: {reason}")
+    return view, interface
 
 
 def _under(rel_path: str, folder: str) -> bool:
@@ -185,12 +192,6 @@ def _under(rel_path: str, folder: str) -> bool:
 def _note_to_vault_path(full_path: Path) -> str:
     """Convert absolute path to vault-relative string."""
     return str(full_path.relative_to(VAULT_PATH)).replace("\\", "/")
-
-
-def _slugify(name: str) -> str:
-    """Lowercase, hyphenate, and strip a name down to a filename-safe slug."""
-    slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower())
-    return slug.strip("-") or "untitled"
 
 
 def _diff_preview(old: str, new: str, path: str) -> str:
@@ -207,11 +208,8 @@ def _diff_preview(old: str, new: str, path: str) -> str:
             tofile=f"{path} (new)",
         )
     )
-    if not diff_lines:
-        return "(no changes)"
-    truncated = len(diff_lines) > _MAX_DIFF_LINES
     text = "".join(diff_lines[:_MAX_DIFF_LINES])
-    if truncated:
+    if len(diff_lines) > _MAX_DIFF_LINES:
         text += f"\n... diff truncated ({len(diff_lines) - _MAX_DIFF_LINES} more line(s))\n"
     return text
 
@@ -234,21 +232,15 @@ def _stamp_completed_tasks(old_content: str, new_content: str) -> str:
     """
     old_lines = set(old_content.split("\n"))
     today = datetime.date.today().isoformat()
-
-    def stamp(line: str) -> str:
-        if (
-            line not in old_lines
-            and _TASK_CHECKED_RE.match(line)
-            and not _COMPLETION_STAMP_RE.search(line)
-        ):
-            return f"{line} ✅ {today}"
-        return line
-
-    return "\n".join(stamp(line) for line in new_content.split("\n"))
-
-
-class _Refused(Exception):
-    """A write refused after reading the note: the message is the tool's result."""
+    # platform: Dataview's taskCompletionUseEmojiShorthand stamps a checked GFM task `✅ yyyy-MM-dd`.
+    return "\n".join(
+        f"{line} ✅ {today}"
+        if line not in old_lines
+        and re.match(r"^\s*(?:[-*+]|\d+\.)\s*\[[xX]\]", line)
+        and not re.search(r"✅\s*\d{4}-\d{2}-\d{2}", line)
+        else line
+        for line in new_content.split("\n")
+    )
 
 
 def _locked_message(path: str) -> str:
@@ -273,16 +265,21 @@ def _index_written(rel: str) -> str | None:
     return search_index.update_file(VAULT_PATH, rel, text, mtime)
 
 
+def _after_write(rel: str, action: str) -> str:
+    """What a tool adds to its result for a note it just wrote: the
+    search-index warning, then (with auto_commit) the commit warning, each
+    in brackets, or ""."""
+    warnings = [_index_written(rel), commit_write(VAULT_PATH, rel, action) if _config.auto_commit else None]
+    return "".join(f" ({warning})" for warning in warnings if warning)
+
+
 def _touched_by(text: str) -> tuple[set[str], tuple[int, int] | None, int | None]:
     """(names, (first, past-last) lines of the key, frontmatter end line) of
     a note's `touched_by`: inline `[a, b]`, a scalar, or a block list whose
     `- x` items may be indented or not. end is None without frontmatter."""
     lines = text.split("\n")
-    if not lines or lines[0].strip() != "---":
-        return set(), None, None
-    end = next((i for i in range(1, len(lines)) if lines[i].strip() in ("---", "...")), None)
-    if end is None:
-        return set(), None, None
+    fence = lines[0].strip() == "---"
+    end = next((i for i in range(1, len(lines)) if fence and lines[i].strip() in ("---", "...")), 0)
     for i in range(1, end):
         key = re.match(r"touched_by\s*:(.*)$", lines[i])
         if not key:
@@ -301,7 +298,7 @@ def _touched_by(text: str) -> tuple[set[str], tuple[int, int] | None, int | None
             items.append(value)
         names = {name.strip().strip("'\"") for name in items} - {""}
         return names, (i, stop), end
-    return set(), None, end
+    return set(), None, end or None
 
 
 def _with_touched_by(text: str, names: set[str]) -> str:
@@ -313,12 +310,10 @@ def _with_touched_by(text: str, names: set[str]) -> str:
         return text
     line = f"touched_by: [{', '.join(sorted(names))}]"
     if end is None:
-        return f"---\n{line}\n---\n" + text if names else text
+        return f"---\n{line}\n---\n" + text
     lines = text.split("\n")
-    if span is not None:
-        lines[span[0]:span[1]] = [line] if names else []
-    else:
-        lines.insert(end, line)
+    first, past = span or (end, end)
+    lines[first:past] = [line] if names else []
     return "\n".join(lines)
 
 
@@ -330,14 +325,12 @@ def _provenance(old: str, new: str, view: AccountView | None, rel: str) -> str:
     recorded = _touched_by(old)[0]
     if view is None:
         return _with_touched_by(new, recorded | _touched_by(new)[0]) if recorded else new
-    own = f"professional/{view.account}"
     zones = {access.zone_of(view.table, rel)}
     try:
-        zones.add(access.zone_of(view.table, (VAULT_PATH / rel).resolve().relative_to(VAULT_PATH.resolve()).as_posix()))
+        zones.add(access.zone_of(view.table, _resolve(rel).relative_to(VAULT_PATH.resolve()).as_posix()))
     except (OSError, RuntimeError, ValueError):
         zones.add("unresolved")
-    stamped = recorded | {view.account} if zones != {own} else recorded
-    return _with_touched_by(new, stamped)
+    return _with_touched_by(new, recorded if zones == {f"professional/{view.account}"} else recorded | {view.account})
 
 
 def _write_vault_file(
@@ -345,7 +338,7 @@ def _write_vault_file(
     content: str | Callable[[str | None], str],
     overwrite: bool,
     action: str,
-    dry_run: bool = False,
+    dry_run: bool,
 ) -> str:
     """Shared write path for anything that writes a whole file to the vault:
     resolves the path, enforces the overwrite guard, previews or writes, and
@@ -372,10 +365,7 @@ def _write_vault_file(
         with contextlib.nullcontext() if dry_run else logline.vault_lock(VAULT_PATH):
             existed = target.exists()
             old_content, newline = dailynote.read(target) if existed else ("", None)
-            try:
-                new_content = content(old_content if existed else None) if callable(content) else content
-            except _Refused as refusal:
-                return str(refusal)
+            new_content = content(old_content if existed else None) if callable(content) else content
             new_content = _stamp_completed_tasks(old_content, new_content)
             new_content = _provenance(old_content, new_content, view, normalise(path) or path)
 
@@ -394,19 +384,9 @@ def _write_vault_file(
     except PermissionError as exc:
         return f"Nothing written: {path}: {exc}"
 
-    index_warning = _index_written(path)
-
-    result = f"Written: {path}"
-    if index_warning:
-        result += f" ({index_warning})"
-    if _config.auto_commit:
-        warning = commit_write(VAULT_PATH, path, action)
-        if warning:
-            result += f" ({warning})"
-    if existed:
-        diff = _diff_preview(old_content, new_content, path)
-        if diff != "(no changes)":
-            result += f"\n\n{diff}"
+    result = f"Written: {path}" + _after_write(path, action)
+    if existed and old_content != new_content:
+        result += f"\n\n{_diff_preview(old_content, new_content, path)}"
     return result
 
 
@@ -423,16 +403,11 @@ def _append_index_entry(index_path: str, title: str, link_target: str, descripti
         if f"({link_target})" in existing:
             return
 
-        hook = description.strip().splitlines()[0] if description.strip() else ""
-        line = f"- [{title}]({link_target})"
-        if hook:
-            line += f": {hook}"
-
+        hook = "".join(f": {first}" for first in description.strip().splitlines()[:1])
         if existing and not existing.endswith("\n"):
             existing += "\n"
-        updated = existing + line + "\n"
 
-        _write_keeping_newline(target, updated, newline)
+        _write_keeping_newline(target, f"{existing}- [{title}]({link_target}){hook}\n", newline)
 
     if _config.auto_commit:
         commit_write(VAULT_PATH, index_path, "update index")
@@ -441,13 +416,8 @@ def _append_index_entry(index_path: str, title: str, link_target: str, descripti
 def _write_keeping_newline(target: Path, text: str, newline: str | None) -> None:
     """Write `text` (`\\n` newlines) with the newline the note already used,
     or the platform's for a new note, so an edit never rewrites every line."""
-    text = text.replace("\r\n", "\n")
-    if newline is None:
-        dailynote.write_atomic(VAULT_PATH, target, text)
-    else:
-        dailynote.write_atomic(VAULT_PATH, target, text.replace("\n", newline), newline="")
-
-
+    text = text.replace("\r\n", "\n").replace("\n", newline or os.linesep)
+    dailynote.write_atomic(VAULT_PATH, target, text, newline="")
 
 
 @mcp.tool()
@@ -459,9 +429,7 @@ def read_note(path: str) -> str:
     Args:
         path: Vault-relative path, e.g. "03-Resources/Claude/Claude-Code-Overview.md"
     """
-    path, refusal = _scoped_path(path, write=False)
-    if refusal:
-        return refusal
+    path = _scoped_path(path, "read")
     target = _resolve(path)
     if not target.exists():
         return f"Note not found: {path}"
@@ -479,65 +447,14 @@ def list_notes(folder: str = "") -> str:
     Args:
         folder: Vault-relative folder path. Empty string lists the entire vault.
     """
-    view = _view()
-    if view is not None and view.covers_folder(folder) == "outside":
-        return _refuse(view, "read", folder)
-    base = _resolve(folder) if folder else VAULT_PATH
-    if not base.exists():
-        return f"Folder not found: {folder}"
-
-    notes = sorted(base.rglob("*.md"))
-    notes = [n for n in notes if ".obsidian" not in n.parts and ".erudition" not in n.parts]
-    lines = _visible([_note_to_vault_path(n) for n in notes])
-
-    if not lines:
-        return "No notes found."
-    return "\n".join(lines)
+    return "\n".join(_visible(_notes_under(_scoped_folder(folder)[1]))) or "No notes found."
 
 
-def _line_matches(note_path: Path, query_lower: str) -> list[str]:
-    """Literal-substring line highlighting for the linear-scan fallback path,
-    where the query is matched exactly the way it's typed.
-    """
+def _matching_lines(rel: str, terms: list[str]) -> list[str]:
+    """The note's lines that contain any of `terms`, as `  L<n>: <line>`.
+    Picks lines to show; whether the note is a result was decided before."""
     try:
-        content = note_path.read_text(encoding="utf-8")
-    except OSError:
-        return []
-    return [
-        f"  L{i+1}: {line.strip()}"
-        for i, line in enumerate(content.splitlines())
-        if query_lower in line.lower()
-    ]
-
-
-_FTS_SPECIAL_CHARS = str.maketrans({"*": " ", '"': " "})
-_FTS_BOOLEAN_KEYWORDS = {"and", "or", "not"}
-
-
-def _extract_search_terms(query: str) -> list[str]:
-    """Best-effort plain-text terms pulled out of an FTS5 query, for the
-    secondary line-level highlight pass. This is deliberately not a full
-    FTS5 query parser: it strips prefix (*) and phrase (") markers and
-    boolean keywords, then splits into words. Good enough to highlight a
-    relevant line for most queries; if it can't find one, the file is still
-    shown as a result, just without a specific line singled out, rather than
-    silently dropped the way it would be under a literal-substring recheck.
-    """
-    stripped = query.translate(_FTS_SPECIAL_CHARS)
-    return [w.lower() for w in stripped.split() if w.lower() not in _FTS_BOOLEAN_KEYWORDS]
-
-
-def _line_matches_any(note_path: Path, terms: list[str]) -> list[str]:
-    """Line highlighting for the FTS-backed path: a line counts as a match
-    if it contains any of the query's extracted terms. Deliberately more
-    permissive than the FTS5 match itself (e.g. for a phrase or NOT query),
-    since this step is just picking a line to show, not deciding whether the
-    file is a match at all — the index already decided that.
-    """
-    if not terms:
-        return []
-    try:
-        content = note_path.read_text(encoding="utf-8")
+        content = (VAULT_PATH / rel).read_text(encoding="utf-8")
     except OSError:
         return []
     return [
@@ -545,33 +462,6 @@ def _line_matches_any(note_path: Path, terms: list[str]) -> list[str]:
         for i, line in enumerate(content.splitlines())
         if any(term in line.lower() for term in terms)
     ]
-
-
-def _index_only_match(rel_path: str) -> str:
-    """A result the index confirmed but no line shows (a phrase or NOT query
-    the line highlighter can't pinpoint): listed, never silently dropped."""
-    return f"{rel_path}\n  (matched by the search index; no single line to highlight)"
-
-
-def _search_notes_linear_scan(
-    base: Path, query_lower: str, skip_folder: str | None = None
-) -> tuple[list[str], int]:
-    """The original full linear scan, kept as the fallback for when the FTS5
-    index isn't available (e.g. a sqlite3 build without FTS5 compiled in).
-    """
-    candidates = [
-        _note_to_vault_path(note_path)
-        for note_path in sorted(base.rglob("*.md"))
-        if ".obsidian" not in note_path.parts and ".erudition" not in note_path.parts
-    ]
-    candidates = [rel for rel in candidates if not (skip_folder and _under(rel, skip_folder))]
-    candidates = _visible(candidates)
-    results = []
-    for rel in candidates:
-        matches = _line_matches(VAULT_PATH / rel, query_lower)
-        if matches:
-            results.append(f"{rel}\n" + "\n".join(matches))
-    return results, len(candidates)
 
 
 @mcp.tool()
@@ -592,46 +482,34 @@ def search_notes(query: str, folder: str = "", include_archive: bool = False) ->
             folder (from its note interface) are left out, unless `folder`
             itself is inside the archive.
     """
-    view = _view()
-    if view is not None and view.covers_folder(folder) == "outside":
-        return _refuse(view, "read", folder)
-    base = _resolve(folder) if folder else VAULT_PATH
-    if not base.exists():
-        return f"Folder not found: {folder}"
+    view, base = _scoped_folder(folder)
+    interface = None if include_archive else _vault_interface(view)[0]
+    archive = interface.folders.archive if interface else ""
+    if folder and _under(_note_to_vault_path(base), archive):
+        archive = ""
 
-    skip_archive = None
-    if not include_archive:
-        interface, _ = _vault_interface()
-        archive = interface.folders.archive if interface else ""
-        rel_base = _note_to_vault_path(base) if folder else ""
-        if archive and not _under(rel_base, archive):
-            skip_archive = archive
-
-    query_lower = query.lower()
     start = time.perf_counter()
-
+    # platform: an FTS5 query marks a prefix with `*` and a phrase with `"`, and AND/OR/NOT are operators, not words.
+    terms = [w for w in query.lower().replace("*", " ").replace('"', " ").split() if w not in ("and", "or", "not")]
+    unlit = ["  (matched by the search index; no single line to highlight)"]
     try:
-        matched_paths, note_count = search_index.search(VAULT_PATH, query)
-        terms = _extract_search_terms(query)
-        results = []
-        for rel_path in _visible(matched_paths):
-            note_path = VAULT_PATH / rel_path
-            if not note_path.is_relative_to(base):
-                continue
-            if skip_archive and _under(rel_path, skip_archive):
-                continue
-            matches = _line_matches_any(note_path, terms)
-            if matches:
-                results.append(f"{rel_path}\n" + "\n".join(matches))
-            else:
-                results.append(_index_only_match(rel_path))
+        indexed, note_count = search_index.search(VAULT_PATH, query)
+        paths = [rel for rel in indexed if (VAULT_PATH / rel).is_relative_to(base)]
     except SearchIndexUnavailable:
-        results, note_count = _search_notes_linear_scan(base, query_lower, skip_archive)
+        paths, note_count, terms, unlit = _notes_under(base), None, [query.lower()], []
+    candidates = [rel for rel in _visible(paths) if not _under(rel, archive)]
+    results = []
+    for rel in candidates:
+        lines = _matching_lines(rel, terms) or unlit
+        if lines:
+            results.append(f"{rel}\n" + "\n".join(lines))
 
     elapsed = time.perf_counter() - start
 
+    if note_count is None:
+        note_count = len(candidates)
     if view is not None and elapsed >= _SLOW_SEARCH_THRESHOLD_SECONDS:
-        note_count = len(_visible(_all_note_paths()))
+        note_count = len(_visible(_notes_under(VAULT_PATH)))
 
     if not results:
         output = f"No matches for account '{view.name}'." if view else f"No matches found for: {query}"
@@ -663,7 +541,7 @@ def rebuild_search_index() -> str:
     except SearchIndexUnavailable as exc:
         return f"Search index unavailable: {exc}"
     if view is not None:
-        return f"Rebuilt search index: {len(_visible(_all_note_paths()))} note(s) for account '{view.name}'."
+        return f"Rebuilt search index: {len(_visible(_notes_under(VAULT_PATH)))} note(s) for account '{view.name}'."
     return f"Rebuilt search index: {changed} note(s) indexed."
 
 
@@ -680,28 +558,25 @@ def write_note(path: str, content: str, overwrite: bool = False, dry_run: bool =
         dry_run: If True, write nothing and return a preview instead: the new
             content for a brand-new note, or a diff against the existing one.
     """
-    path, refusal = _scoped_path(path, write=True)
-    if refusal:
-        return refusal
+    path = _scoped_path(path, "write")
     action = "overwrite" if _resolve(path).exists() else "write"
-    return _write_vault_file(path, content, overwrite, action, dry_run=dry_run)
+    return _write_vault_file(path, content, overwrite, action, dry_run)
 
 
-def _scoped_path(path: str, write: bool) -> tuple[str, str | None]:
-    """`path` in the form the account's check saw it, plus the refusal when
-    the account may not read (or write) it. The tool then touches the checked
+def _scoped_path(path: str, action: access.Action) -> str:
+    """`path` in the form the account's check saw it, refusing when the
+    account may not read (or write) it. The tool then touches the checked
     path, never the raw one: on POSIX a backslash is a file-name character,
     so a backslash path can check as inside a notes folder yet open a
     personal note once `..` is applied."""
     view = _view()
     if view is None:
-        return path, None
-    action: access.Action = "write" if write else "read"
+        return path
     decision = view.decision(path, action)
     clean = normalise(path) if decision.allowed else None
     if clean is None:
-        return path, _refuse(view, action, path, decision)
-    return clean, None
+        raise _Refused(_refuse(view, action, path, decision))
+    return clean
 
 
 _LIST_ITEM_RE = re.compile(r"[ \t]*(?:[-*+]|\d+[.)])[ \t]")
@@ -721,9 +596,7 @@ def append_to_note(path: str, content: str, dry_run: bool = False) -> str:
         content: Markdown content to append
         dry_run: If True, write nothing and return a preview (diff) instead.
     """
-    path, refusal = _scoped_path(path, write=True)
-    if refusal:
-        return refusal
+    path = _scoped_path(path, "write")
     if not path.endswith(".md"):
         return "Error: path must end with .md"
 
@@ -737,7 +610,7 @@ def append_to_note(path: str, content: str, dry_run: bool = False) -> str:
                 existing += "\n"
         return existing + content
 
-    return _write_vault_file(path, appended, overwrite=True, action="append", dry_run=dry_run)
+    return _write_vault_file(path, appended, True, "append", dry_run)
 
 
 @mcp.tool()
@@ -763,9 +636,7 @@ def str_replace_in_note(
         new_string: The text to replace it with.
         dry_run: If True, write nothing and return a preview (diff) instead.
     """
-    path, refusal = _scoped_path(path, write=True)
-    if refusal:
-        return refusal
+    path = _scoped_path(path, "write")
 
     def replaced(old_content: str | None) -> str:
         if old_content is None:
@@ -780,7 +651,7 @@ def str_replace_in_note(
             )
         return old_content.replace(old_string, new_string, 1)
 
-    return _write_vault_file(path, replaced, overwrite=True, action="edit", dry_run=dry_run)
+    return _write_vault_file(path, replaced, True, "edit", dry_run)
 
 
 @mcp.tool()
@@ -813,34 +684,20 @@ def append_log_line(
             nothing is written.
         date: YYYY-MM-DD of the Daily note to write to (default: today).
     """
-    view = _view()
-    interface, warning = _vault_interface()
-    if interface is None:
-        reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
-        return f"append_log_line is off: {reason}"
+    view, interface = _log_session()
     if view is not None:
-        decision = access.decide_log(view.table, view.account, project.strip(), VAULT_PATH, _projects_root(interface))
+        root = interface.folders.projects
+        decision = access.decide_log(view.table, view.account, project.strip(), VAULT_PATH, root)
         if not decision.allowed:
             return _refuse(view, "log", f"[[{project.strip()}]]", decision)
-        project = view.project_named(project, _projects_root(interface)) or project
+        project = view.project_named(project, root) or project
 
     try:
         result = logline.append_log_line(VAULT_PATH, interface, project, what, outcome, source, id, date,
-                                         account=view.account if view is not None else "")
+                                         account=view.account if view else "")
     except TimeoutError as exc:
         return f"Not logged: {exc}. Try again."
-    if result.status != "written":
-        return result.message
-
-    message = result.message
-    index_warning = _index_written(result.path)
-    if index_warning:
-        message += f" ({index_warning})"
-    if _config.auto_commit:
-        commit_warning = commit_write(VAULT_PATH, result.path, "log")
-        if commit_warning:
-            message += f" ({commit_warning})"
-    return message
+    return result.message + (_after_write(result.path, "log") if result.status == "written" else "")
 
 
 @mcp.tool()
@@ -852,11 +709,7 @@ def list_pending(days: int = 14) -> str:
     writes one per work session; approve, edit or discard them with
     resolve_pending.
     """
-    view = _view()
-    interface, warning = _vault_interface()
-    if interface is None:
-        reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
-        return f"list_pending is off: {reason}"
+    view, interface = _log_session()
     items, errors = pending.list_pending(VAULT_PATH, interface, days)
     if view is not None:
         items = pending.scope_lines(items, view, interface.folders.projects)
@@ -882,11 +735,7 @@ def resolve_pending(
         edits: {id: "what → outcome"} to approve with new text; start the
             value with "[[Project]] " to change the project too.
     """
-    view = _view()
-    interface, warning = _vault_interface()
-    if interface is None:
-        reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
-        return f"resolve_pending is off: {reason}"
+    view, interface = _log_session()
     approve, discard, edits = approve or [], discard or [], edits or {}
     refused: list[str] = []
     if view is not None:
@@ -895,19 +744,10 @@ def resolve_pending(
             return "\n".join(refused) or f"Nothing to resolve for account '{view.name}'."
     try:
         report = pending.resolve_pending(VAULT_PATH, interface, approve, discard, edits,
-                                         account=view.account if view is not None else "")
+                                         account=view.account if view else "")
     except TimeoutError as exc:
         return f"Nothing changed: {exc}. Try again."
-    message = "\n".join(refused + [report.message()])
-    for rel in report.paths:
-        index_warning = _index_written(rel)
-        if index_warning:
-            message += f" ({index_warning})"
-        if _config.auto_commit:
-            commit_warning = commit_write(VAULT_PATH, rel, "review")
-            if commit_warning:
-                message += f" ({commit_warning})"
-    return message
+    return "\n".join(refused + [report.message()]) + "".join(_after_write(rel, "review") for rel in report.paths)
 
 
 def _scoped_review(
@@ -923,20 +763,14 @@ def _scoped_review(
     refused: list[str] = []
 
     def not_found(id: str) -> str:
-        refusals.record(VAULT_PATH, account=view.account, action="log", path=f"id {id}"[:64], zone=None,
-                        rule="pending id not among the account's lines", surface=_SURFACE.get())
+        _record(view.account, "log", "pending id not among the account's lines", f"id {id}"[:64])
         return f"Refused: id {id} not found."
 
     def keep(ids: list[str]) -> list[str]:
         if list(ids) == ["all"]:
             return list(allowed)
-        kept = []
-        for id in ids:
-            if id in allowed:
-                kept.append(id)
-            else:
-                refused.append(not_found(id))
-        return kept
+        refused.extend(not_found(id) for id in ids if id not in allowed)
+        return [id for id in ids if id in allowed]
 
     kept_approve, kept_discard = keep(approve), keep(discard)
     kept_edits = {}
@@ -946,7 +780,7 @@ def _scoped_review(
             continue
         lead = re.match(r"^\[\[([^\]]+)\]\]\s", " ".join(text.split()) + " ")
         if lead:
-            target = lead.group(1).replace("[", "").replace("]", "").replace("|", "").strip()
+            target = lead.group(1).replace("[", "").replace("|", "").strip()
             if target.casefold() not in projects:
                 decision = access.decide_log(view.table, view.account, target, VAULT_PATH, root)
                 refused.append(_refuse(view, "log", f"[[{target}]]", decision))
@@ -968,20 +802,16 @@ def recent_log(project: str = "", days: int = 14) -> str:
             Empty for all.
         days: How many days back to read (default 14).
     """
-    view = _view()
-    interface, warning = _vault_interface()
-    if interface is None:
-        reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
-        return f"recent_log is off: {reason}"
+    view, interface = _log_session()
     project = project.strip()
     projects: set[str] | None = {project} if project else None
     if view is not None:
-        allowed = set(view.projects(interface.folders.projects))
-        named = view.project_named(project, interface.folders.projects) if project else None
+        root = interface.folders.projects
+        named = view.project_named(project, root) if project else None
         if project and named is None:
-            decision = access.decide_log(view.table, view.account, project, VAULT_PATH, interface.folders.projects)
+            decision = access.decide_log(view.table, view.account, project, VAULT_PATH, root)
             return _refuse(view, "log", f"[[{project}]]", decision)
-        projects = {named} if named else allowed
+        projects = {named} if named else set(view.projects(root))
     entries = logline.read_log_lines(VAULT_PATH, interface, projects, days, "newest")
     if not entries:
         return f"No Log lines in the last {days} day(s)."
@@ -999,33 +829,30 @@ def scope_info() -> str:
     view = _view()
     if view is None:
         return "personal (full vault)"
-    interface, _ = _vault_interface()
+    interface = _vault_interface(view)[0]
+    root = interface.folders.projects if interface else DEFAULT_PROJECTS_ROOT
     account = view.table.accounts[view.account]
     zones = "; ".join(f"{g.zone} ({', '.join(g.allow)})" for g in account.grants) or "none"
     return "\n".join([
         f"Account: {view.name}",
         f"Zones: {zones}",
         f"Deny entries: {view.deny_count()}",
-        f"Projects: {', '.join(sorted(view.projects(_projects_root(interface)))) or 'none'}",
+        f"Projects: {', '.join(sorted(view.projects(root))) or 'none'}",
     ])
 
 
 @mcp.tool()
-@_fail_closed
+@_memory_tool
 def list_memory_types() -> str:
     """
     List the vault's configured memory taxonomy: the valid `type` values for
     save_memory, and what each one is for.
     """
-    view = _view()
-    if view is not None:
-        return _memory_refusal(view)
-    types = sorted(_config.taxonomy.values(), key=lambda t: t.name)
-    return "\n".join(f"{t.name}: {t.description}" for t in types)
+    return "\n".join(f"{name}: {kind.description}" for name, kind in sorted(_config.taxonomy.items()))
 
 
 @mcp.tool()
-@_fail_closed
+@_memory_tool
 def save_memory(
     type: str,
     name: str,
@@ -1060,14 +887,11 @@ def save_memory(
         dry_run: If True, write nothing (and don't touch the index) — return a
             preview instead.
     """
-    view = _view()
-    if view is not None:
-        return _memory_refusal(view)
     if type not in _config.taxonomy:
         valid = ", ".join(sorted(_config.taxonomy))
         return f"Unknown memory type '{type}'. Valid types: {valid}."
 
-    interface, warning = _vault_interface()
+    interface, warning = _vault_interface(None)
     sessions = sessions.strip()
     if interface is not None:
         if interface.memory.require_sessions and not sessions:
@@ -1082,11 +906,9 @@ def save_memory(
                 "(adopted YYYY-MM-DD) for something agreed in a session."
             )
 
-    slug = _slugify(name)
+    slug = re.sub(r"[^a-z0-9]+", "-", name.strip().lower()).strip("-") or "untitled"
     filename = f"{type}_{slug}.md"
-    memory_path = f"{_config.memory_folder}/{filename}"
-
-    frontmatter = (
+    text = (
         "---\n"
         f"name: {slug}\n"
         f"description: {description}\n"
@@ -1094,10 +916,9 @@ def save_memory(
         f"  type: {type}\n"
         + (f"sessions: {sessions}\n" if sessions else "")
         + f"updated: {datetime.date.today().isoformat()}\n"
-        "---\n\n"
+        "---\n\n" + content
     )
-    text = frontmatter + content
-    result = _write_vault_file(memory_path, text, overwrite, action="save memory", dry_run=dry_run)
+    result = _write_vault_file(f"{_config.memory_folder}/{filename}", text, overwrite, "save memory", dry_run)
 
     if result.startswith("Written:"):
         index_path = f"{_config.memory_folder}/MEMORY.md"
@@ -1108,39 +929,19 @@ def save_memory(
             result += f"; not indexed: {_locked_message(index_path)}"
         except PermissionError as exc:
             result += f"; not indexed: {index_path}: {exc}"
-    if interface is not None and result.startswith(("Written:", "Dry run")):
-        size_warning = _memory_size_warning(interface, text)
-        if size_warning:
-            result += f"\n{size_warning}"
+    tier = interface.tier_for("memory") if interface else None
+    if tier is not None and result.startswith(("Written:", "Dry run")):
+        kb = len(text.encode("utf-8")) / 1024
+        label, limit = ("action", tier.action) if kb > tier.action else ("caution", tier.caution)
+        if kb > limit:
+            result += f"\n⚠ {kb:.1f} KB past {label} ({limit:g} KB): split it or trim it"
     if warning:
         result += f"\n{warning} (memory checks off)"
     return result
 
 
-def _memory_size_warning(interface: Interface, text: str) -> str | None:
-    """`⚠ N KB past caution|action` against the memory size tier, else None."""
-    tier = interface.tier_for("memory")
-    if tier is None:
-        return None
-    kb = len(text.encode("utf-8")) / 1024
-    for label, limit in (("action", tier.action), ("caution", tier.caution)):
-        if kb > limit:
-            return f"⚠ {kb:.1f} KB past {label} ({limit:g} KB): split it or trim it"
-    return None
-
-
-def _sync_memory_impl() -> tuple[bool, str]:
-    """Implementation behind the sync_memory tool, returning (ok, message).
-    ok=False only when the sync refused (the vault's memory folder is
-    missing). The destination is local_memory_dir if configured, else Claude
-    Code's per-project memory folder for this vault (see memory_sync).
-    """
-    target = memory_sync.destination(_config.local_memory_dir, None, VAULT_PATH)
-    return memory_sync.mirror(_resolve(_config.memory_folder), target, _config.memory_folder)
-
-
 @mcp.tool()
-@_fail_closed
+@_memory_tool
 def sync_memory() -> str:
     """
     Mirror every file (including subfolders) in the vault's memory folder out
@@ -1153,21 +954,11 @@ def sync_memory() -> str:
     erudition.toml), else Claude Code's per-project memory folder for this
     vault. Refuses, changing nothing, if the vault's memory folder is missing.
     """
-    view = _view()
-    if view is not None:
-        return _memory_refusal(view)
-    _, message = _sync_memory_impl()
-    return message
-
-
-
-
-def main() -> None:
-    """`python -m erudition.server` is the `erudition` command."""
-    from erudition.cli import main as cli_main
-
-    cli_main()
+    target = memory_sync.destination(_config.local_memory_dir, None, VAULT_PATH)
+    return memory_sync.mirror(_resolve(_config.memory_folder), target, _config.memory_folder)[1]
 
 
 if __name__ == "__main__":
+    from erudition.cli import main
+
     main()

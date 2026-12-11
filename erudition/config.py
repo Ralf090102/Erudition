@@ -42,33 +42,34 @@ class EruditionConfig:
     memory_folder: str
     local_memory_dir: Path | None
     session_start_note: str
-    manifest_path: str = DEFAULT_MANIFEST_PATH
-    scope: str | None = None
+    manifest_path: str
+    scope: str | None
 
 
-def _find_config_file() -> Path | None:
+def _file_data(in_cwd: bool) -> dict:
+    """The config file's contents ({} without one): the file ERUDITION_CONFIG
+    names, which must exist; else `erudition.toml` in the working folder when
+    `in_cwd`; else the user-level file `erudition bootstrap` writes, the last
+    place Erudition looks, so a set-up machine needs no env vars at all. That
+    one is in the same location on every OS, so `--home` redirection and
+    tests behave the same everywhere."""
     explicit = os.environ.get("ERUDITION_CONFIG")
     if explicit:
         path = Path(explicit).expanduser()
         if not path.is_file():
             raise EruditionConfigError(f"ERUDITION_CONFIG points to a missing file: {path}")
-        return path
-
-    default = Path.cwd() / "erudition.toml"
-    if default.is_file():
-        return default
-
-    user_level = user_config_path()
-    return user_level if user_level.is_file() else None
+    elif not (in_cwd and (path := Path.cwd() / "erudition.toml").is_file()):
+        path = Path.home() / ".config" / "erudition" / "erudition.toml"
+        if not path.is_file():
+            return {}
+    return tomllib.loads(path.read_bytes().decode())
 
 
-def user_config_path() -> Path:
-    """The user-level config file `erudition bootstrap` writes: the last
-    place Erudition looks, so a set-up machine needs no env vars at all.
-    Same location on every OS, so `--home` redirection and tests behave the
-    same everywhere.
-    """
-    return Path.home() / ".config" / "erudition" / "erudition.toml"
+def _vault_dir(raw: str) -> Path:
+    vault = Path(raw).expanduser().resolve()
+    if not vault.is_dir():
+        raise EruditionConfigError(f"Configured vault path does not exist or is not a directory: {vault}")
+    return vault
 
 
 def configured_vault_path() -> Path | None:
@@ -77,33 +78,8 @@ def configured_vault_path() -> Path | None:
     `erudition.toml` in the working folder, which a session can write. None
     when none is configured. Raises EruditionConfigError when one is
     configured but missing, so a caller never falls back past it."""
-    raw = os.environ.get("ERUDITION_VAULT_PATH")
-    if not raw:
-        explicit = os.environ.get("ERUDITION_CONFIG")
-        source = Path(explicit).expanduser() if explicit else user_config_path()
-        if not source.is_file():
-            if explicit:
-                raise EruditionConfigError(f"ERUDITION_CONFIG points to a missing file: {source}")
-            return None
-        raw = _load_toml(source).get("vault_path")
-        if not raw:
-            return None
-    vault = Path(raw).expanduser().resolve()
-    if not vault.is_dir():
-        raise EruditionConfigError(f"Configured vault path does not exist or is not a directory: {vault}")
-    return vault
-
-
-def _load_toml(path: Path) -> dict:
-    with path.open("rb") as f:
-        return tomllib.load(f)
-
-
-def _resolve_bool_env(name: str) -> bool | None:
-    raw = os.environ.get(name)
-    if raw is None:
-        return None
-    return raw.strip().lower() in {"1", "true", "yes", "on"}
+    raw = os.environ.get("ERUDITION_VAULT_PATH") or _file_data(in_cwd=False).get("vault_path")
+    return _vault_dir(raw) if raw else None
 
 
 def load_config(project_dir: str | Path | None = None) -> EruditionConfig:
@@ -115,8 +91,7 @@ def load_config(project_dir: str | Path | None = None) -> EruditionConfig:
     below ERUDITION_VAULT_PATH and above every config file. The MCP server never
     passes it.
     """
-    config_file = _find_config_file()
-    file_data = _load_toml(config_file) if config_file else {}
+    file_data = _file_data(in_cwd=True)
 
     vault_path_raw = (
         os.environ.get("ERUDITION_VAULT_PATH")
@@ -129,41 +104,18 @@ def load_config(project_dir: str | Path | None = None) -> EruditionConfig:
             'ERUDITION_VAULT_PATH environment variable, or add `vault_path = "..."` to '
             "erudition.toml."
         )
-    vault_path = Path(vault_path_raw).expanduser().resolve()
-    if not vault_path.is_dir():
-        raise EruditionConfigError(
-            f"Configured vault path does not exist or is not a directory: {vault_path}"
-        )
-
-    env_auto_commit = _resolve_bool_env("ERUDITION_AUTO_COMMIT")
-    auto_commit = env_auto_commit if env_auto_commit is not None else bool(
-        file_data.get("auto_commit", False)
-    )
-
-    taxonomy = load_taxonomy(file_data.get("taxonomy"))
-
-    memory_folder = os.environ.get("ERUDITION_MEMORY_FOLDER") or file_data.get(
-        "memory_folder", "Memory"
-    )
-
-    local_memory_dir_raw = os.environ.get("ERUDITION_LOCAL_MEMORY_DIR") or file_data.get(
-        "local_memory_dir"
-    )
-    local_memory_dir = (
-        Path(local_memory_dir_raw).expanduser().resolve() if local_memory_dir_raw else None
-    )
-
-    session_start_note = os.environ.get("ERUDITION_SESSION_START_NOTE") or file_data.get(
-        "session_start_note", "Memory/CURRENT.md"
-    )
-
+    auto_commit = os.environ.get("ERUDITION_AUTO_COMMIT")
+    local_memory_dir = os.environ.get("ERUDITION_LOCAL_MEMORY_DIR") or file_data.get("local_memory_dir")
     return EruditionConfig(
-        vault_path=vault_path,
-        auto_commit=auto_commit,
-        taxonomy=taxonomy,
-        memory_folder=memory_folder,
-        local_memory_dir=local_memory_dir,
-        session_start_note=session_start_note,
+        vault_path=_vault_dir(vault_path_raw),
+        auto_commit=bool(file_data.get("auto_commit"))
+        if auto_commit is None
+        else auto_commit.strip().lower() in {"1", "true", "yes", "on"},
+        taxonomy=load_taxonomy(file_data.get("taxonomy")),
+        memory_folder=os.environ.get("ERUDITION_MEMORY_FOLDER") or file_data.get("memory_folder", "Memory"),
+        local_memory_dir=Path(local_memory_dir).expanduser().resolve() if local_memory_dir else None,
+        session_start_note=os.environ.get("ERUDITION_SESSION_START_NOTE")
+        or file_data.get("session_start_note", "Memory/CURRENT.md"),
         manifest_path=file_data.get("manifest_path", DEFAULT_MANIFEST_PATH),
         scope=(os.environ.get("ERUDITION_SCOPE") or "").strip() or None,
     )
