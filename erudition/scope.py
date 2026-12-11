@@ -11,34 +11,20 @@ from __future__ import annotations
 import os
 import posixpath
 import re
+from collections.abc import Iterator
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from erudition.access import (
-    AccessRefused,
-    AccessTable,
-    Action,
-    Decision,
-    decide,
-    env_config_dir,
-    inside,
-    personal_config_dir,
-    same_folder,
-    zone_of,
-)
+from erudition.access import AccessRefused as ScopeRefused
+from erudition.access import AccessTable, Action, Decision, decide, zone_of
 from erudition.access import _project_notes as project_notes
-from erudition.lint import parse_frontmatter
+from erudition.access import env_config_dir, inside, personal_config_dir, same_folder
 from erudition.manifest import ScopeSpec, path_under
 
 DEFAULT_PROJECTS_ROOT = "01-Projects"
 
-FolderCover = Literal["inside", "contains", "outside"]
-
-__all__ = [
-    "AccessRefused", "AccountView", "Scope", "requested_account", "ScopeError", "ScopeRefused", "env_config_dir", "inside",
-    "personal_config_dir", "same_folder",
-]
+__all__ = ["ScopeRefused", "env_config_dir", "inside", "personal_config_dir", "same_folder"]
 
 
 class ScopeError(RuntimeError):
@@ -52,9 +38,7 @@ def normalise(rel: str | Path) -> str | None:
     if text.startswith("/") or re.match(r"[A-Za-z]:", text):
         return None
     clean = posixpath.normpath(text) if text else "."
-    if clean == "..":
-        return None
-    if clean.startswith("../"):
+    if clean == ".." or clean.startswith("../"):
         return None
     return "" if clean == "." else clean
 
@@ -70,7 +54,14 @@ class Scope:
 
     def writable(self, rel: str | Path) -> bool:
         """True only under a `notes` folder, as written and with links followed."""
-        return self._passes(rel, self.spec.notes)
+        clean = normalise(rel)
+        if not clean or not _under_any(clean, self.spec.notes):
+            return False
+        vault = self.vault_path.resolve()
+        try:
+            return _under_any((vault / clean).resolve().relative_to(vault).as_posix(), self.spec.notes)
+        except (OSError, ValueError, RuntimeError):
+            return False
 
     def projects(self, projects_root: str = DEFAULT_PROJECTS_ROOT) -> list[str]:
         """Project note names the scope may log to: every writable
@@ -79,69 +70,26 @@ class Scope:
         shares (a Log line names its project by `[[name]]` only, so a shared
         name would let the scope see and resolve the other note's lines).
         Read from disk on every call."""
-        root = self.vault_path / projects_root
-        if not root.is_dir():
-            return []
-        found: list[str] = []
-        for first in sorted(p for p in root.iterdir() if p.is_dir()):
-            candidates = [first] + sorted(p for p in first.iterdir() if p.is_dir())
-            for folder in candidates:
-                note = folder / f"{folder.name}.md"
-                rel = note.relative_to(self.vault_path).as_posix()
-                if note.is_file() and self.writable(rel) and _is_project(note):
-                    found.append(folder.name)
+        found = [Path(note).stem for note in project_notes(self.vault_path, projects_root) if self.writable(note)]
         if not found:
             return found
-        taken = self._names_outside()
+        taken = {stem for rel, stem in _notes(self.vault_path) if not _under_any(rel, self.spec.notes)}
         return [name for name in found if name.casefold() not in taken]
-
-    def _names_outside(self) -> set[str]:
-        """Casefolded stems of the vault's `.md` files the scope can't write."""
-        vault = Path(self.vault_path)
-        names: set[str] = set()
-        for dirpath, dirnames, filenames in os.walk(vault):
-            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
-            rel_dir = Path(dirpath).relative_to(vault).as_posix()
-            for filename in filenames:
-                if not filename.endswith(".md"):
-                    continue
-                rel = filename if rel_dir == "." else f"{rel_dir}/{filename}"
-                if not _under_any(rel, self.spec.notes):
-                    names.add(filename[:-3].casefold())
-        return names
-
-    def _passes(self, rel: str | Path, entries: tuple[str, ...]) -> bool:
-        clean = normalise(rel)
-        if clean is None or clean == "":
-            return False
-        if not _under_any(clean, entries):
-            return False
-        resolved = self._resolved(clean)
-        return resolved is not None and _under_any(resolved, entries)
-
-    def _resolved(self, clean: str) -> str | None:
-        """The vault-relative path with symlinks and junctions followed, or
-        None when it lands outside the vault."""
-        vault = self.vault_path.resolve()
-        try:
-            return (vault / clean).resolve().relative_to(vault).as_posix()
-        except (OSError, ValueError, RuntimeError):
-            return None
 
 
 def _under_any(rel: str, entries: tuple[str, ...]) -> bool:
     return any(path_under(rel, entry) for entry in entries)
 
 
-def _is_project(note: Path) -> bool:
-    try:
-        text = note.read_text(encoding="utf-8")
-    except (OSError, UnicodeDecodeError):
-        return False
-    return parse_frontmatter(text)[0].get("type") == "project"
-
-
-ScopeRefused = AccessRefused
+def _notes(vault: Path) -> Iterator[tuple[str, str]]:
+    """(vault-relative path, casefolded stem) of every `.md` file outside
+    dot folders."""
+    for dirpath, dirnames, filenames in os.walk(vault):
+        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        rel_dir = Path(dirpath).relative_to(vault).as_posix()
+        for filename in filenames:
+            if filename.endswith(".md"):
+                yield filename if rel_dir == "." else f"{rel_dir}/{filename}", filename[:-3].casefold()
 
 
 def requested_account() -> str | None:
@@ -180,7 +128,7 @@ class AccountView:
             entry for zone in self.table.zones.values() if account.allows(zone.id, action) for entry in zone.notes
         )
 
-    def covers_folder(self, rel: str | Path) -> FolderCover:
+    def covers_folder(self, rel: str | Path) -> Literal["inside", "contains", "outside"]:
         """How a folder argument relates to what the account may read:
         "inside" a readable path, "contains" one (an ancestor, or the vault
         root), or wholly "outside"."""
@@ -196,29 +144,20 @@ class AccountView:
     def projects(self, projects_root: str = DEFAULT_PROJECTS_ROOT) -> list[str]:
         """Project note names the account may log to (`access.decide_log`'s
         rule), found with one walk of the vault. Read from disk on every call."""
-        vault = Path(self.vault_path)
-        candidates = project_notes(vault, projects_root)
+        candidates = project_notes(self.vault_path, projects_root)
         if not candidates:
             return []
         by_stem: dict[str, list[str]] = {}
-        for dirpath, dirnames, filenames in os.walk(vault):
-            dirnames[:] = [d for d in dirnames if not d.startswith(".")]
-            rel_dir = Path(dirpath).relative_to(vault).as_posix()
-            for filename in filenames:
-                if filename.endswith(".md"):
-                    rel = filename if rel_dir == "." else f"{rel_dir}/{filename}"
-                    by_stem.setdefault(filename[:-3].casefold(), []).append(rel)
+        for rel, stem in _notes(self.vault_path):
+            by_stem.setdefault(stem, []).append(rel)
         stems = [Path(c).stem.casefold() for c in candidates]
-        found: list[str] = []
-        for note, stem in zip(candidates, stems, strict=True):
-            if stems.count(stem) != 1:
-                continue
-            zone = zone_of(self.table, note)
-            if any(zone_of(self.table, rel) != zone for rel in by_stem.get(stem, [])):
-                continue
-            if self.may(note, "log"):
-                found.append(Path(note).stem)
-        return found
+        return [
+            Path(note).stem
+            for note, stem in zip(candidates, stems, strict=True)
+            if stems.count(stem) == 1
+            and all(zone_of(self.table, rel) == zone_of(self.table, note) for rel in by_stem.get(stem, []))
+            and self.may(note, "log")
+        ]
 
     def project_named(self, name: str, projects_root: str = DEFAULT_PROJECTS_ROOT) -> str | None:
         """The loggable project `name` refers to, as its note's own name, or
