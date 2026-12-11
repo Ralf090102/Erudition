@@ -35,6 +35,7 @@ from __future__ import annotations
 import argparse
 import dataclasses
 import datetime as dt
+import itertools
 import json
 import os
 import re
@@ -72,6 +73,10 @@ def _require_personal(vault: Path, what: str) -> None:
     account = access.current_account(vault)
     if account.kind != "personal":
         raise AccessCliError(f"Refused: only the personal account can {what} (this is {account.id}).")
+
+
+def _say(*lines: str) -> None:
+    print(*lines, sep="\n", flush=True)
 
 
 def _confirm(question: str, yes: bool, ask: Ask) -> bool:
@@ -118,9 +123,8 @@ def _header_key(row: str) -> tuple[str, ...] | None:
         return None
     key: list[str] = []
     while isinstance(data, dict) and len(data) == 1:
-        name = next(iter(data))
+        ((name, data),) = data.items()
         key.append(name)
-        data = data[name]
     return tuple(key)
 
 
@@ -328,34 +332,27 @@ def diff_lines(old: AccessTable, new: AccessTable) -> list[str]:
         was, now = a["projects_roots"].get(host), b["projects_roots"].get(host)
         if was != now:
             out.append(f"~ projects_root {host} {_shown(was)} -> {_shown(now)}")
-    for zone_id in sorted(set(a["zones"]) | set(b["zones"])):
-        was, now = a["zones"].get(zone_id), b["zones"].get(zone_id)
-        if was is None:
-            out.append(f"+ zone {zone_id}")
-        elif now is None:
-            out.append(f"- zone {zone_id}")
-        else:
-            out += [f"~ {key} {zone_id} {_shown(was.get(key))} -> {_shown(now[key])}"
-                    for key in sorted(now) if was.get(key) != now[key]]
-    for account_id in sorted(set(a["accounts"]) | set(b["accounts"])):
-        was, now = a["accounts"].get(account_id), b["accounts"].get(account_id)
-        if now is None:
-            out.append(f"- account {account_id}")
-            continue
-        if was is None:
-            out.append(f"+ account {account_id}")
-        old_grants = {g["zone"]: g["allow"] for g in (was or {}).get("grants", [])}
-        new_grants = {g["zone"]: g["allow"] for g in now["grants"]}
-        for zone_id in sorted(set(old_grants) | set(new_grants)):
-            if zone_id not in old_grants:
-                out.append(f"+ grant {account_id} {zone_id} {_shown(new_grants[zone_id])}")
-            elif zone_id not in new_grants:
-                out.append(f"- grant {account_id} {zone_id} {_shown(old_grants[zone_id])}")
-            elif old_grants[zone_id] != new_grants[zone_id]:
-                out.append(f"~ grant {account_id} {zone_id} {_shown(old_grants[zone_id])} -> {_shown(new_grants[zone_id])}")
-        if was is not None:
-            out += [f"~ {key} {account_id} {_shown(was.get(key))} -> {_shown(now[key])}"
-                    for key in sorted(now) if key != "grants" and was.get(key) != now[key]]
+    for kind in ("zone", "account"):
+        for ident in sorted(set(a[f"{kind}s"]) | set(b[f"{kind}s"])):
+            was, now = a[f"{kind}s"].get(ident), b[f"{kind}s"].get(ident)
+            if now is None:
+                out.append(f"- {kind} {ident}")
+                continue
+            if was is None:
+                out.append(f"+ {kind} {ident}")
+            old_grants = {g["zone"]: g["allow"] for g in (was or {}).get("grants", [])}
+            new_grants = {g["zone"]: g["allow"] for g in now.get("grants", [])}
+            for zone_id in sorted(set(old_grants) | set(new_grants)):
+                had, has = old_grants.get(zone_id), new_grants.get(zone_id)
+                if had is None:
+                    out.append(f"+ grant {ident} {zone_id} {_shown(has)}")
+                elif has is None:
+                    out.append(f"- grant {ident} {zone_id} {_shown(had)}")
+                elif had != has:
+                    out.append(f"~ grant {ident} {zone_id} {_shown(had)} -> {_shown(has)}")
+            if was is not None:
+                out += [f"~ {key} {ident} {_shown(was.get(key))} -> {_shown(now[key])}"
+                        for key in sorted(now) if key != "grants" and was.get(key) != now[key]]
     return out
 
 
@@ -375,7 +372,7 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
                               *_refresh_claude_mds(vault, lock)])
     else:
         lines = ["first approval"] if lock.kind == "missing" else [f"first approval (access.lock {lock.kind})"]
-    print("\n".join(lines), flush=True)
+    _say(*lines)
     old = lock if isinstance(lock, AccessTable) else None
     text, _ = _raw(vault)
     found = suggest.scan(vault, table, suggest.source_zones(old, table))
@@ -383,8 +380,7 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
     if accepted:
         _write_manifest(vault, text)
         table = load_manifest(vault).access
-        print("\n".join(["Diff with the accepted suggestions:", *(diff_lines(old, table) if old else lines)]),
-              flush=True)
+        _say("Diff with the accepted suggestions:", *(diff_lines(old, table) if old else lines))
     unwritten = (f"Manifest updated with {accepted} suggestion(s); the lock was not written. "
                  "Run `erudition access approve` again to apply it.")
     try:
@@ -438,13 +434,8 @@ def _files_under(vault: Path, entries: Sequence[str]) -> list[Path]:
     found: list[Path] = []
     for entry in entries:
         path = vault / entry
-        if path.is_file():
-            candidates = [path]
-        elif path.is_dir():
-            candidates = sorted(p for p in path.rglob("*") if p.is_file() and not p.name.startswith(".git"))
-        else:
-            continue
-        for candidate in candidates:
+        below = (p for p in path.rglob("*") if p.is_file() and not p.name.startswith(".git"))
+        for candidate in [path] if path.is_file() else sorted(below):
             try:
                 real = candidate.resolve().relative_to(root).as_posix()
             except (OSError, ValueError):
@@ -547,7 +538,7 @@ def _write_shared(vault: Path, text: str, zone_id: str, yes: bool, ask: Ask) -> 
     if table.zones[zone_id].kind == "shared":
         hits = prescan(vault, table, zone_id, load_manifest(vault).automation.deny_terms)
         if hits:
-            print("\n".join(hits), flush=True)
+            _say(*hits)
             if not _confirm(f"{len(hits)} hit(s) in what {zone_id} would share. Share anyway?", yes, ask):
                 raise AccessCliError(f"Not shared: {len(hits)} hit(s); nothing changed.")
     _write_manifest(vault, text)
@@ -572,23 +563,23 @@ def _offer_line(offer: suggest.Offer) -> str:
             f"(linked from {', '.join(offer.sources)})")
 
 
-def _offer_question(vault: Path, table: AccessTable, offer: suggest.Offer) -> str:
+def _offer_question(vault: Path, table: AccessTable, offer: suggest.Offer) -> list[str]:
     if isinstance(offer, suggest.ZoneOffer):
         count = len(_files_under(vault, table.zones[offer.zone].notes))
-        return "\n".join([
+        return [
             f"{offer.zone} ({count} file(s)) holds linked {', '.join(offer.targets)}",
             f"  linked from {', '.join(offer.sources)}",
             f"Grant read on {offer.zone} to {', '.join(offer.readers)}?",
-        ])
+        ]
     granted = [f"{account.id} ({','.join(grant.allow)})" for account in table.accounts.values()
                for grant in account.grants if grant.zone == offer.source_zone]
-    return "\n".join([
+    return [
         f"⚠ widens into personal: {offer.target}",
         f"  granted on {offer.source_zone}: {_list(granted)}",
         f"  access export {offer.source_zone} will carry this file",
         f"  linked from {', '.join(offer.sources)}",
         f"Add {offer.target} to {offer.source_zone}?",
-    ])
+    ]
 
 
 def _accepted_text(text: str, offer: suggest.Offer) -> str:
@@ -603,9 +594,7 @@ def _accepted_text(text: str, offer: suggest.Offer) -> str:
     if not isinstance(raw, dict):
         raise AccessCliError(f"Unknown zone {offer.source_zone!r}.")
     _require_plain(text, key)
-    block = dict(raw)
-    block["notes"] = [*block.get("notes", []), offer.target]
-    return set_table(text, key, block)
+    return set_table(text, key, {**raw, "notes": [*raw.get("notes", []), offer.target]})
 
 
 def _suggestions(vault: Path, text: str, found: suggest.Scan, yes: bool, ask: Ask) -> tuple[str, int, int]:
@@ -616,28 +605,27 @@ def _suggestions(vault: Path, text: str, found: suggest.Scan, yes: bool, ask: As
     table = _checked_table(text)
     first = suggest.classify(vault, table, found)
     if first.reports:
-        print("\n".join(["Links not offered:", *(f"  {r.line()}" for r in first.reports)]), flush=True)
+        _say("Links not offered:", *(f"  {r.line()}" for r in first.reports))
     offers = first.offers()
     accepted = 0
     for index, offer in enumerate(offers):
         live = suggest.classify(vault, table, found).same(offer)
         if live is None:
             continue
-        answer = _offered(_offer_question(vault, table, live), yes, ask)
+        answer = _offered("\n".join(_offer_question(vault, table, live)), yes, ask)
         if answer and isinstance(live, suggest.PersonalOffer):
             hits = _target_hits(vault, table, live.source_zone, live.target)
             if hits:
-                print("\n".join(hits), flush=True)
+                _say(*hits)
                 answer = _offered(f"{len(hits)} hit(s) in {live.target}. Share it anyway?", yes, ask)
         if answer is None:
-            print("\n".join(["Suggestions (not applied, needs an interactive run):",
-                             *map(_offer_line, offers[index:])]), flush=True)
+            _say("Suggestions (not applied, needs an interactive run):", *map(_offer_line, offers[index:]))
             break
         if answer:
             try:
                 text = _accepted_text(text, live)
             except AccessCliError as exc:
-                print(f"  not applied: {exc}", flush=True)
+                _say(f"  not applied: {exc}")
                 continue
             table = _checked_table(text)
             accepted += 1
@@ -651,7 +639,7 @@ def suggest_zone(vault: Path, zone: str, ask: Ask = input) -> str:
     text, _ = _live(vault)
     table = _checked_table(text)
     if zone not in table.zones or table.zones[zone].kind != "shared":
-        known = ", ".join(sorted(z for z, spec in table.zones.items() if spec.kind == "shared")) or "none"
+        known = _list(sorted(z for z, spec in table.zones.items() if spec.kind == "shared"))
         raise AccessCliError(f"{zone!r} is not a shared zone; suggestions are for shared zones: {known}", 2)
     new, accepted, offered = _suggestions(vault, text, suggest.scan(vault, table, [zone]), False, ask)
     if not offered:
@@ -892,7 +880,7 @@ def export(vault: Path, zone: str, out: Path) -> str:
     _require_personal(vault, "export access")
     table = load_manifest(vault).access
     if zone not in table.zones:
-        raise AccessCliError(f"Unknown zone {zone!r}. Known zones: {', '.join(sorted(table.zones)) or 'none'}")
+        raise AccessCliError(f"Unknown zone {zone!r}. Known zones: {_list(sorted(table.zones))}")
     spec = table.zones[zone]
     out = out.expanduser()
     if _inside(out, vault):
@@ -914,13 +902,8 @@ def export(vault: Path, zone: str, out: Path) -> str:
         shutil.copy2(source, target)
     entries = export_log_lines(vault, interface, spec)
     log = [f"# {spec.label}: Log", ""]
-    month = None
-    for item in entries:
-        key = f"{item.date:%Y-%m}"
-        if key != month:
-            month = key
-            log += ["", f"## {key}", ""]
-        log.append(f"{item.line} ({item.date.isoformat()})")
+    for month, items in itertools.groupby(entries, lambda item: f"{item.date:%Y-%m}"):
+        log += ["", f"## {month}", "", *(f"{item.line} ({item.date.isoformat()})" for item in items)]
     if not entries:
         log.append("No Log lines for this zone.")
     (out / "Log.md").write_text("\n".join(log).strip() + "\n", encoding="utf-8", newline="\n")
@@ -929,7 +912,7 @@ def export(vault: Path, zone: str, out: Path) -> str:
         "",
         f"- Exported: {dt.date.today().isoformat()}",
         f"- From vault: {vault.name}",
-        f"- Notes: {', '.join(spec.notes) or 'none'}",
+        f"- Notes: {_list(spec.notes)}",
         f"- Files copied: {len(copies)} ({touched} touched by {', '.join(sorted(granted)) or 'no account'})",
         f"- Log lines: {len(entries)} (in Log.md)",
     ]
@@ -993,7 +976,7 @@ def purge(vault: Path, account: str, apply: bool = False, yes: bool = False, ask
     zone_notes = [entry for g in (spec.grants if spec else ()) for entry in table.zones[g.zone].notes]
     projects = {Path(n).stem.casefold() for n in access._project_notes(vault, _projects_root(interface))
                 if any(path_under(n, entry) for entry in zone_notes)}
-    lines: dict[str, list[int]] = {}
+    lines: dict[str, list[str]] = {}
     untagged = 0
     for day, rel in logline._dailies(vault, interface, None, dt.date.today()):
         rows = dailynote.read((vault / rel))[0].split("\n")
@@ -1003,7 +986,7 @@ def purge(vault: Path, account: str, apply: bool = False, yes: bool = False, ask
                 continue
             for i in range(span[0] + 1, span[1]):
                 if _tagged(rows[i], account):
-                    lines.setdefault(rel, []).append(i)
+                    lines.setdefault(rel, []).append(rows[i].strip())
                 elif name == "Log" and first is not None and day < first:
                     match = re.match(r"^- \[\[([^\]|#]+)", rows[i])
                     if match and match.group(1).strip().casefold() in projects:
@@ -1013,9 +996,7 @@ def purge(vault: Path, account: str, apply: bool = False, yes: bool = False, ask
     report = [f"Purge report for {account}:"]
     count = sum(len(v) for v in lines.values())
     report.append(f"Tagged Log lines: {count}")
-    for rel, indexes in sorted(lines.items()):
-        rows = dailynote.read(vault / rel)[0].split("\n")
-        report += [f"  {rel}: {rows[i].strip()}" for i in indexes]
+    report += [f"  {rel}: {line}" for rel, found in sorted(lines.items()) for line in found]
     report.append(f"Notes it touched: {len(notes)}")
     report += [f"  {rel}" for rel in sorted(notes)]
     report.append(f"Touched only by {account}: {len(only)}")
@@ -1025,7 +1006,7 @@ def purge(vault: Path, account: str, apply: bool = False, yes: bool = False, ask
     if not apply:
         report.append("Nothing changed; rerun with --apply to remove the tagged lines and the touched_by entries.")
         return "\n".join(report)
-    print("\n".join(report), flush=True)
+    _say(*report)
     if not _confirm(f"Remove {count} line(s) and {account} from {len(notes)} note(s)?", yes, ask):
         raise AccessCliError("Not purged; nothing changed.")
     with logline.vault_lock(vault):
