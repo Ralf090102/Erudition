@@ -14,9 +14,6 @@ from collections import Counter
 from dataclasses import asdict, dataclass
 from pathlib import Path
 
-VERDICTS = ("approved", "edited", "discarded")
-
-
 @dataclass(frozen=True)
 class Verdict:
     id: str
@@ -32,23 +29,16 @@ def verdicts_path(vault: Path) -> Path:
     return Path(vault) / ".erudition" / "verdicts.jsonl"
 
 
-def recorded_ids(vault: Path) -> set[str]:
-    records, _ = read(vault)
-    return {record.id for record in records}
-
-
 def append(vault: Path, verdicts: list[Verdict]) -> None:
     """Append `verdicts`, skipping ids the file already holds. Raises
     OSError when the file can't be written."""
-    if not verdicts:
-        return
-    seen = recorded_ids(vault)
+    seen = {record.id for record in read(vault)[0]}
     fresh = [v for v in verdicts if v.id not in seen]
     if not fresh:
         return
     path = verdicts_path(vault)
     path.parent.mkdir(parents=True, exist_ok=True)
-    torn = path.is_file() and path.stat().st_size > 0 and not path.read_bytes().endswith(b"\n")
+    torn = path.is_file() and path.read_bytes()[-1:] not in (b"", b"\n")
     with path.open("a", encoding="utf-8", newline="\n") as handle:
         if torn:
             handle.write("\n")
@@ -65,24 +55,19 @@ def read(vault: Path) -> tuple[list[Verdict], int]:
         return [], 0
     except (OSError, UnicodeDecodeError):
         return [], 1
+    lines = [line for line in text.splitlines() if line.strip()]
     records: list[Verdict] = []
-    skipped = 0
-    for line in text.splitlines():
-        if not line.strip():
-            continue
+    for line in lines:
         try:
             data = json.loads(line)
             record = Verdict(**{k: data[k] for k in Verdict.__dataclass_fields__})
             dt.datetime.fromisoformat(record.resolved_at)
         except (ValueError, KeyError, TypeError):
-            skipped += 1
             continue
-        if record.verdict not in VERDICTS or not all(
+        if record.verdict in ("approved", "edited", "discarded") and all(
                 isinstance(getattr(record, name), str) for name in ("id", "project", "draft", "date", "resolved_at")):
-            skipped += 1
-            continue
-        records.append(record)
-    return records, skipped
+            records.append(record)
+    return records, len(lines) - len(records)
 
 
 def _counts(records: list[Verdict]) -> str:
@@ -90,17 +75,12 @@ def _counts(records: list[Verdict]) -> str:
     return f"{len(records)} ({c['approved']} approved, {c['edited']} edited, {c['discarded']} discarded)"
 
 
-def _resolved(record: Verdict) -> dt.datetime:
-    when = dt.datetime.fromisoformat(record.resolved_at)
-    return when if when.tzinfo else when.astimezone()
-
-
-def stats(vault: Path, days: int = 30, now: dt.datetime | None = None) -> str:
+def stats(vault: Path, days: int) -> str:
     records, skipped = read(vault)
     if not records and not skipped:
         return "no verdicts recorded yet"
-    now = now or dt.datetime.now(dt.timezone.utc)
-    recent = [r for r in records if _resolved(r) >= now - dt.timedelta(days=days)]
+    oldest = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)
+    recent = [r for r in records if dt.datetime.fromisoformat(r.resolved_at).astimezone() >= oldest]
     lines = [f"verdicts, last {days} days: {_counts(recent)}"]
     if recent:
         c = Counter(r.verdict for r in recent)

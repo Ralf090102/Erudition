@@ -292,6 +292,22 @@ def test_a_failing_patch_id_skips_the_repo_and_keys_nothing(widget, tmp_path, mo
     assert lines(count(root, spec, vault)) == [("2026-12-04", "1 commit", "latest: Base")]
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell wrapper stands in for a failing git log")
+def test_a_failing_git_log_skips_the_repo_and_says_so(widget, tmp_path, monkeypatch):
+    """The wrapper fakes only `git log` failing; every other git call is the real git."""
+    root, repo, spec, vault = widget
+    real = subprocess.run(["sh", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
+    bin_dir = tmp_path / "bin"
+    bin_dir.mkdir()
+    wrapper = bin_dir / "git"
+    wrapper.write_text(f'#!/bin/sh\n[ "$3" = "log" ] && exit 1\nexec "{real}" "$@"\n', encoding="utf-8")
+    wrapper.chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
+
+    report = count(root, spec, vault)
+    assert report.skipped == {"Widget": "git log failed"} and report.drafts == []
+
+
 def test_old_day_files_are_pruned_and_the_window_stops_at_retention(widget):
     root, repo, spec, vault = widget
     folder = vault / ".erudition" / "git-counted"

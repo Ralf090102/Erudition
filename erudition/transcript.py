@@ -27,20 +27,15 @@ from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath, PureWindowsPath
 
 from erudition.manifest import AutomationSpec
+from erudition.state import _parse as _timestamp
 
-_EDIT_TOOLS = {"Edit", "Write", "NotebookEdit", "MultiEdit"}
-_SHELL_TOOLS = {"Bash", "PowerShell"}
 LOG_TOOL = "append_log_line"
-LOG_CONFIRMED = ("Logged to ", "Already logged: ")
 # platform: Claude Code injects these blocks into user turns; none is the user talking.
 _DROP_BLOCKS = re.compile(
     r"<(system-reminder|local-command-stdout|local-command-stderr|local-command-caveat|"
     r"task-notification|bash-stdout|bash-stderr|bash-input|pasted_content|command-message)\b[^>]*>"
     r"[\s\S]*?</\1>",
 )
-_COMMAND_NAME = re.compile(r"<command-name>\s*([^<]*?)\s*</command-name>")
-_COMMAND_ARGS = re.compile(r"<command-args>([\s\S]*?)</command-args>")
-_ANY_TAG = re.compile(r"</?[a-z][a-z0-9_-]*(?:\s[^>]*)?>")
 
 
 @dataclass
@@ -48,7 +43,6 @@ class Session:
     session_id: str
     path: Path
     cwd: str = ""
-    started: dt.datetime | None = None
     ended: dt.datetime | None = None
     title: str = ""
     prompts: list[str] = field(default_factory=list)
@@ -104,13 +98,10 @@ def _take(session: Session, record: dict) -> None:
     if kind == "ai-title" and isinstance(record.get("aiTitle"), str):
         session.title = record["aiTitle"].strip()
         return
-    if record.get("isSidechain"):
-        return
-    if kind not in ("user", "assistant"):
+    if record.get("isSidechain") or kind not in ("user", "assistant"):
         return
     stamp = _timestamp(record.get("timestamp"))
     if stamp:
-        session.started = session.started or stamp
         session.ended = stamp
     if not session.cwd and isinstance(record.get("cwd"), str):
         session.cwd = record["cwd"]
@@ -147,37 +138,31 @@ def _prompt_text(content) -> str:
         )
     if not isinstance(content, str):
         return ""
-    command = _COMMAND_NAME.search(content)
+    command = re.search(r"<command-name>\s*([^<]*?)\s*</command-name>", content)
     if command:
-        args = _COMMAND_ARGS.search(content)
-        text = f"{command.group(1)} {args.group(1).strip() if args else ''}".strip()
-        return text
-    text = _DROP_BLOCKS.sub("", content)
-    text = _ANY_TAG.sub("", text)
-    return text.strip()
+        args = re.search(r"<command-args>([\s\S]*?)</command-args>", content)
+        return f"{command.group(1)} {args.group(1).strip() if args else ''}".strip()
+    return re.sub(r"</?[a-z][a-z0-9_-]*(?:\s[^>]*)?>", "", _DROP_BLOCKS.sub("", content)).strip()
 
 
-def is_log_tool(name) -> bool:
-    """`append_log_line` under any MCP server name (`mcp__<server>__…`)."""
-    return isinstance(name, str) and (name == LOG_TOOL or name.endswith("__" + LOG_TOOL))
-
-
-def _tool_use(session: Session, name, tool_input: dict, call_id=None) -> None:
+def _tool_use(session: Session, name, tool_input: dict, call_id) -> None:
+    """`append_log_line` counts under any MCP server name (`mcp__<server>__…`)."""
     if not isinstance(tool_input, dict):
         return
-    if name in _EDIT_TOOLS:
+    if name in ("Edit", "Write", "NotebookEdit", "MultiEdit"):
         target = tool_input.get("file_path") or tool_input.get("notebook_path")
         if isinstance(target, str) and target not in session.files:
             session.files.append(target)
         session.worked()
-    elif name in _SHELL_TOOLS and isinstance(tool_input.get("command"), str):
+    elif name in ("Bash", "PowerShell") and isinstance(tool_input.get("command"), str):
         found = commit_messages(tool_input["command"])
         session.commits.extend(found)
         if found:
             session.worked()
-    elif is_log_tool(name) and isinstance(tool_input.get("project"), str) and tool_input["project"].strip():
-        if isinstance(call_id, str):
-            session.log_calls[call_id] = (tool_input["project"].strip(), session.tick())
+    elif isinstance(name, str) and (name == LOG_TOOL or name.endswith("__" + LOG_TOOL)):
+        project = tool_input.get("project")
+        if isinstance(project, str) and project.strip() and isinstance(call_id, str):
+            session.log_calls[call_id] = (project.strip(), session.tick())
 
 
 def _log_results(session: Session, content) -> None:
@@ -191,7 +176,7 @@ def _log_results(session: Session, content) -> None:
             continue
         call_id = block.get("tool_use_id")
         call = session.log_calls.pop(call_id, None) if isinstance(call_id, str) else None
-        if call is None or not _result_text(block.get("content")).startswith(LOG_CONFIRMED):
+        if call is None or not _result_text(block.get("content")).startswith(("Logged to ", "Already logged: ")):
             continue
         project, made_at = call
         session.logged_projects.append(project)
@@ -257,28 +242,14 @@ def _argument_message(rest: str) -> str:
             words.append(token)
     except ValueError:  # platform: shlex raises on unbalanced quotes; the words read so far stand
         pass
-    for i, word in enumerate(words):
-        nxt = words[i + 1] if i + 1 < len(words) else ""
-        if word in ("-m", "--message"):
+    for word, nxt in zip(words, [*words[1:], ""], strict=True):
+        if word == "--message" or re.fullmatch(r"-[a-zA-Z]*m", word):  # platform: git commit's bundled short flags (-am, -qam)
             return _first_line(nxt)
         if word.startswith("--message="):
             return _first_line(word.split("=", 1)[1])
-        if re.fullmatch(r"-[a-zA-Z]*m", word):  # platform: git commit's bundled short flags (-am, -qam)
-            return _first_line(nxt)
         if word.startswith("-m") and not word.startswith("--"):
             return _first_line(word[2:])
     return ""
-
-
-def _timestamp(value) -> dt.datetime | None:
-    if not isinstance(value, str):
-        return None
-    try:
-        stamp = dt.datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
-        return None
-    return stamp if stamp.tzinfo else stamp.replace(tzinfo=dt.timezone.utc)
-
 
 
 def _pure(path: str):
@@ -325,10 +296,7 @@ def project_for(
 def find_transcripts(transcripts_dir: str | Path) -> list[Path]:
     """Every session file: `<dir>/<project slug>/<id>.jsonl`, top level only
     (subagent transcripts live in nested folders)."""
-    root = Path(transcripts_dir)
-    if not root.is_dir():
-        return []
-    return sorted(root.glob("*/*.jsonl"))
+    return sorted(Path(transcripts_dir).glob("*/*.jsonl"))
 
 
 def _cut(text: str, limit: int) -> str:
