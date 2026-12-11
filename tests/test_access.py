@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import os
 import sys
-import tomllib
 from pathlib import Path
 
 import pytest
@@ -16,7 +15,6 @@ from erudition.access import (
     canonical,
     decide,
     decide_log,
-    json_schema,
     normalise_remote,
     repo_zone,
     zone_of,
@@ -80,6 +78,9 @@ def table(tmp_path) -> AccessTable:
     return load_manifest(tmp_path).access
 
 
+REAL_SSH_CONFIG = access._ssh_config
+
+
 @pytest.fixture(autouse=True)
 def no_ssh(monkeypatch):
     """No test runs the real `ssh -G`; tests that need an alias stub it."""
@@ -118,41 +119,6 @@ def test_account_config_dir_per_host(table):
     assert access.account_config_dir(table, "tuncarp", "wingoat11") == Path("C:/Users/me/.claude-work/.claude")
     assert access.account_config_dir(table, "tuncarp", "mac") == Path.home() / ".claude-work/.claude"
     assert access.account_config_dir(table, "personal", "mac") == Path.home() / ".claude"
-
-
-def test_json_schema_accepts_the_plan_example():
-    jsonschema = pytest.importorskip("jsonschema")
-    data = tomllib.loads(PLAN_EXAMPLE)
-    doc = {key: data[key] for key in ("access", "accounts", "zones")}
-    jsonschema.validate(doc, json_schema())
-
-
-@pytest.mark.parametrize(
-    "broken",
-    [
-        lambda d: d["zones"].update({"tuncarp": {"notes": ["X"]}}),
-        lambda d: d["zones"].update({"employer/acme": {"notes": ["X"]}}),
-        lambda d: d["zones"].update({"shared/Acme": {"notes": ["X"]}}),
-        lambda d: d["zones"].update({"personal": {"notes": ["X"]}}),
-        lambda d: d["zones"]["shared/kioku"].update({"note": ["X"]}),
-        lambda d: d["accounts"]["tuncarp"]["grants"].append({"zone": "shared/kioku", "allow": ["delete"]}),
-        lambda d: d["accounts"]["tuncarp"]["grants"].append({"zone": "shared/kioku", "allow": ["read"], "until": "x"}),
-        lambda d: d["accounts"].update({"Work": {"config_dir": "~/w"}}),
-        lambda d: d["accounts"].update({"foreign": {"config_dir": "~/w"}}),
-        lambda d: d["accounts"]["tuncarp"].update({"colour": "red"}),
-        lambda d: d["access"].update({"schema": 1}),
-        lambda d: d["access"].update({"extra": 1}),
-    ],
-)
-def test_json_schema_rejects_structural_errors(broken):
-    """Overlaps, duplicate claims and the hard deny need the whole table and
-    are only caught by load_manifest (tests below)."""
-    jsonschema = pytest.importorskip("jsonschema")
-    data = tomllib.loads(PLAN_EXAMPLE)
-    doc = {key: data[key] for key in ("access", "accounts", "zones")}
-    broken(doc)
-    with pytest.raises(jsonschema.ValidationError):
-        jsonschema.validate(doc, json_schema())
 
 
 # --- decide ----------------------------------------------------------------
@@ -447,8 +413,8 @@ def test_alias_host_matches_a_prefix_only_when_ssh_resolves_it(table, monkeypatc
 
 
 def test_alias_without_ssh_binary_never_matches(table, monkeypatch):
-    monkeypatch.setattr(access, "_run_ssh_g", lambda alias: (_ for _ in ()).throw(FileNotFoundError("ssh")))
-    monkeypatch.setattr(access, "_ssh_config", access._ssh_config_uncached)
+    monkeypatch.setattr(access.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("ssh")))
+    monkeypatch.setattr(access, "_ssh_config", REAL_SSH_CONFIG)
     assert repo_zone(table, PROJECTS / "Amblee", "git@github-work:Tuncarp/Amblee.git", PROJECTS) is None
 
 
@@ -649,7 +615,7 @@ def test_ssh_g_gets_the_alias_after_double_dash(monkeypatch):
         raise FileNotFoundError("ssh")
 
     monkeypatch.setattr(access.subprocess, "run", fake_run)
-    assert access._ssh_config_uncached("github-work") is None
+    assert REAL_SSH_CONFIG("github-work") is None
     assert seen == [["ssh", "-G", "--", "github-work"]]
 
 

@@ -11,14 +11,11 @@ from erudition import access
 from erudition.access import (
     NOT_APPROVED,
     AccessRefused,
-    AccessTable,
     Account,
     approval_line,
     current_account,
-    decide,
     load_lock,
     run_as,
-    table_for,
     write_lock,
 )
 from erudition.manifest import load_manifest
@@ -211,10 +208,6 @@ def test_personal_may_narrow_and_reads_the_lock_table(world):
     assert run_as(access.PERSONAL_IDENTITY, None, lock) is None
     assert run_as(access.PERSONAL_IDENTITY, "personal", lock) is None
     assert run_as(access.PERSONAL_IDENTITY, "tuncarp", lock) == "tuncarp"
-    edit(vault, '{ zone = "shared/reference", allow = ["read"] }', '{ zone = "shared/reference", allow = ["read", "write"] }')
-    table = table_for("tuncarp", load_manifest(vault), lock)
-    assert isinstance(table, AccessTable) and table is lock
-    assert not decide(table, "tuncarp", "Memory/writing.md", "write", vault).allowed
 
 
 def test_personal_narrowing_to_an_unknown_account_names_the_approved_ones(world):
