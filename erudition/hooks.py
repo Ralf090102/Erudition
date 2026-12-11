@@ -43,18 +43,31 @@ ready-to-copy settings.json snippet.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
+import io
 import json
 import os
 import re
 import sys
 from pathlib import Path
-from typing import Callable
+
+import erudition
+from erudition import access, denyrules, git_utils, lint, refusals, scope
+from erudition.config import configured_vault_path, load_config
+from erudition.interface import InterfaceError, load_interface
+from erudition.manifest import ManifestError, host_key, load_manifest
 
 
-def session_start_payload(
-    vault_path: Path, session_start_note: str, lines: list[str] | None = None
-) -> dict:
+def _err(line: object) -> None:
+    print(line, file=sys.stderr)
+
+
+def _session_context(content: str) -> dict:
+    return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": content}}
+
+
+def session_start_payload(vault_path: Path, session_start_note: str, lines: list[str] | None = None) -> dict:
     """Build the SessionStart hook envelope: injects session_start_note's
     content as additionalContext so an agent doesn't have to manually read
     it (e.g. CURRENT.md) at the start of every session. Extra lines
@@ -64,50 +77,22 @@ def session_start_payload(
     A missing note returns an empty envelope rather than an error — a
     session should never fail to start because a checkpoint note doesn't
     exist yet (e.g. a brand-new vault). Extra lines still go out on their own.
+    A note that is there and can't be read adds a ⚠️ line naming it.
     """
     note_path = vault_path / session_start_note
+    lines = list(lines or [])
+    content = ""
     try:
         content = note_path.read_text(encoding="utf-8")
-    except OSError:
-        content = ""
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except OSError as exc:
+        lines.append(f"⚠️ {note_path}: {exc}")
     if lines:
         if content and not content.endswith("\n"):
             content += "\n"
         content += "".join(f"\n{line}" for line in lines) + "\n"
-    if not content:
-        return {}
-    return {
-        "hookSpecificOutput": {
-            "hookEventName": "SessionStart",
-            "additionalContext": content,
-        }
-    }
-
-
-def stop_payload(sync_memory_fn: Callable[[], tuple[bool, str]]) -> dict:
-    """Run sync_memory as a side effect of every turn ending, best-effort.
-
-    Stop fires after every turn, not just at clean session end, so this
-    keeps the local memory mirror current without anyone having to remember
-    to call sync_memory manually. Deliberately never raises or blocks: an
-    exception from sync_memory_fn itself (e.g. a filesystem error) is caught,
-    matching the same best-effort philosophy as the auto_commit git
-    durability toggle.
-
-    Problems are never silent, though: a refusal (ok=False, e.g. the vault's
-    memory folder is missing) or an exception is printed to stderr. That
-    exact silence once let a real sync-memory misconfiguration run unnoticed
-    for weeks (see the project's own history). stderr only, never stdout:
-    stdout must stay the clean JSON envelope Claude Code's hook protocol
-    parses.
-    """
-    try:
-        ok, message = sync_memory_fn()
-        if not ok:
-            print(message, file=sys.stderr)
-    except Exception as exc:  # noqa: BLE001
-        print(f"memory sync failed: {exc}", file=sys.stderr)
-    return {}
+    return _session_context(content) if content else {}
 
 
 def _read_stdin() -> str:
@@ -135,8 +120,6 @@ def _hook_config():
     vault unless ERUDITION_VAULT_PATH says otherwise, so a vault's own
     settings.json needs no env block.
     """
-    from erudition.config import load_config
-
     return load_config(project_dir=os.environ.get("CLAUDE_PROJECT_DIR") or None)
 
 
@@ -150,10 +133,18 @@ def _access_vault() -> Path:
     can write. So a personal session in a second vault is judged by the
     configured vault's lock too. Raises when the configured vault is missing.
     """
-    from erudition.config import configured_vault_path
-
     vault = configured_vault_path()
     return vault if vault is not None else _hook_config().vault_path
+
+
+def _manifest(config):
+    return load_manifest(config.vault_path, config.manifest_path)
+
+
+def _load_interface(config):
+    """The vault's note interface, or None when it declares none. Raises
+    ManifestError / InterfaceError for the caller to report."""
+    return load_interface(config.vault_path, _manifest(config))
 
 
 def _sync_vault_memory(config, transcript_path: str | None) -> tuple[bool, str]:
@@ -166,31 +157,31 @@ def _sync_vault_memory(config, transcript_path: str | None) -> tuple[bool, str]:
     refusal = _mirror_refusal(config, target)
     if refusal:
         return False, refusal
-    memory_dir = config.vault_path / config.memory_folder
-    return memory_sync.mirror(memory_dir, target, config.memory_folder)
+    return memory_sync.mirror(config.vault_path / config.memory_folder, target, config.memory_folder)
 
 
 def _mirror_refusal(config, target: Path) -> str | None:
     """Why the memory mirror must not write to `target`: it lies inside a
     non-personal account's Claude config folder (from the live `[accounts]`
     or the approved lock), or inside a CLAUDE_CONFIG_DIR
-    other than the personal one. None when the target is fine."""
-    from erudition import access, scope
-    from erudition.manifest import load_manifest
-
-    folders: dict[str, Path] = {}
+    other than the personal one; or neither the manifest nor the lock can say
+    which folders those are. None when the target is fine."""
     tables: list[access.AccessTable] = []
+    unknown = None
     try:
-        manifest = load_manifest(config.vault_path, config.manifest_path)
-        tables.append(manifest.access)
-    except Exception as exc:  # noqa: BLE001
-        print(f"scope config folders unknown: {exc}", file=sys.stderr)
+        tables.append(_manifest(config).access)
+    except ManifestError as exc:
+        _err(f"scope config folders unknown: {exc}")
+        unknown = exc
     lock = access.load_lock(config.vault_path)
     if isinstance(lock, access.AccessTable):
         tables.append(lock)
+    elif unknown is not None:
+        return f"sync refused: can't tell which Claude config folders belong to other accounts ({unknown})"
+    folders: dict[str, Path] = {}
     for table in tables:
         for account_id in table.accounts:
-            folder = access.account_config_dir(table, account_id, access.host_key())
+            folder = access.account_config_dir(table, account_id, host_key())
             if account_id != access.PERSONAL and folder is not None:
                 folders.setdefault(f"account {account_id}", folder)
     env_dir = scope.env_config_dir()
@@ -202,64 +193,88 @@ def _mirror_refusal(config, target: Path) -> str | None:
     return None
 
 
-def _git_sync_at_stop(config) -> str | None:
+def _daily_problems(config, manifest) -> list[str]:
+    """With the transcript digest on, the automated lines added to Daily
+    notes that must not be committed. Raises when the scan can't run (the
+    interface doesn't load, git fails): the caller then holds the commit."""
+    if not manifest.automation.enabled:
+        return []
+    interface = load_interface(config.vault_path, manifest)
+    if interface is None:
+        return []
+    return git_utils.unsafe_daily_lines(config.vault_path, interface, manifest.automation.deny_terms)
+
+
+def _git_sync_at_stop(config, say) -> None:
     """After the memory sync: commit and push the turn's changes when the
-    vault's manifest turns git sync on. Warnings go to stderr. With the
-    transcript digest on, automated lines added to Daily notes are scanned
-    first; a hit skips the commit and returns a message for the user.
+    vault's manifest turns git sync on. A scan hit, or a scan that can't
+    run, skips the commit. Every warning goes to `say`.
     """
-    from erudition.git_utils import is_git_repo, sync_at_stop
-    from erudition.manifest import ManifestError, load_manifest
-
     try:
-        manifest = load_manifest(config.vault_path, config.manifest_path)
+        manifest = _manifest(config)
     except ManifestError as exc:
-        print(f"git sync skipped: {exc}", file=sys.stderr)
-        return None
-    if not (manifest.git_sync_enabled and is_git_repo(config.vault_path)):
-        return None
-    if manifest.automation.enabled:
-        try:
-            from erudition.git_utils import unsafe_daily_lines
-
-            interface = _load_interface(config)
-            problems = unsafe_daily_lines(config.vault_path, interface, manifest.automation.deny_terms) if interface else []
-        except Exception as exc:  # noqa: BLE001
-            print(f"daily scan skipped: {exc}", file=sys.stderr)
-            problems = []
-        if problems:
-            message = "\n".join(
-                f"⚠️ {problem}; not committed. Fix the line, the next Stop commits it." for problem in problems
-            )
-            print(message, file=sys.stderr)
-            return message
-    for warning in sync_at_stop(config.vault_path):
-        print(warning, file=sys.stderr)
-    return None
-
-
-def _load_interface(config):
-    """The vault's note interface, or None when it declares none. Raises
-    ManifestError / InterfaceError for the caller to report."""
-    from erudition.interface import load_interface
-    from erudition.manifest import load_manifest
-
-    return load_interface(config.vault_path, load_manifest(config.vault_path, config.manifest_path))
+        say(f"git sync skipped: {exc}")
+        return
+    if not (manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path)):
+        return
+    try:
+        problems = _daily_problems(config, manifest)
+    except Exception as exc:  # noqa: BLE001
+        say(f"⚠️ Daily scan could not run ({exc}); not committed. The next Stop retries.")
+        return
+    held = [f"⚠️ {problem}; not committed. Fix the line, the next Stop commits it." for problem in problems]
+    for line in held or git_utils.sync_at_stop(config.vault_path):
+        say(line)
 
 
 def _lint_at_stop(config) -> str | None:
     """Lint the vault when it changed; a message for new findings in changed
-    files, else None. Every failure goes to stderr and yields None."""
-    try:
-        interface = _load_interface(config)
-        if interface is None:
-            return None
-        from erudition.lint import stop_check
+    files, else None."""
+    interface = _load_interface(config)
+    return lint.stop_check(config.vault_path, interface) if interface else None
 
-        return stop_check(config.vault_path, interface)
-    except Exception as exc:  # noqa: BLE001
-        print(f"lint skipped: {exc}", file=sys.stderr)
-        return None
+
+def _dashboard_at_stop(config) -> None:
+    """Re-render the Dashboard when a note changed since the last render."""
+    from erudition import render
+
+    interface = _load_interface(config)
+    if interface is not None and render.dashboard_is_stale(config.vault_path, interface):
+        render.write_dashboard(config.vault_path, interface, _manifest(config), host_key())
+
+
+def _personal_stop(hook_input: dict) -> dict:
+    """A personal Stop: mirror memory, lint, re-render the Dashboard, refresh
+    the deny rules, commit and push. Never raises. Every failure is a line
+    on stderr and in `systemMessage`, which is what the user sees: Claude
+    Code hides the stderr of a hook that exits 0."""
+    lines: list[str] = []
+
+    def say(line: str) -> None:
+        _err(line)
+        lines.append(line)
+
+    def attempt(label: str, step, *args):
+        try:
+            return step(*args)
+        except Exception as exc:  # noqa: BLE001
+            say(f"{label}: {exc}")
+            return None
+
+    try:
+        config = _hook_config()
+        synced = attempt("memory sync failed", _sync_vault_memory, config, hook_input.get("transcript_path"))
+        if synced and not synced[0]:
+            say(synced[1])
+        message = attempt("lint skipped", _lint_at_stop, config)
+        if message:
+            lines.append(message)
+        attempt("dashboard render skipped", _dashboard_at_stop, config)
+        _refresh_deny_rules(config.vault_path, say=say)
+        _git_sync_at_stop(config, say)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
+        say(f"erudition hook stop failed: {exc}")
+    return {"systemMessage": "\n".join(lines)} if lines else {}
 
 
 def _render_session_note(config, lines: list[str]) -> str:
@@ -267,20 +282,19 @@ def _render_session_note(config, lines: list[str]) -> str:
     CURRENT.md and inject it; if the render fails, the last render with a
     warning, else the threads file alone. Without one: session_start_note,
     as before. Warnings are appended to `lines`."""
+    interface = None
     try:
         interface = _load_interface(config)
     except Exception as exc:  # noqa: BLE001
         lines.append(f"⚠️ {exc}")
-        return config.session_start_note
     if interface is None:
         return config.session_start_note
 
     from erudition import render
-    from erudition.manifest import host_key, load_manifest
 
     target = interface.render.current
     try:
-        manifest = load_manifest(config.vault_path, config.manifest_path)
+        manifest = _manifest(config)
         model = render.build_model(config.vault_path, interface, manifest)
         render.write_current(config.vault_path, interface, manifest, host_key(), model)
     except Exception as exc:  # noqa: BLE001
@@ -302,58 +316,45 @@ def _render_session_note(config, lines: list[str]) -> str:
     return target
 
 
-def _dashboard_at_stop(config) -> None:
-    """Re-render the Dashboard when a note changed since the last render.
-    Failures go to stderr."""
-    try:
-        interface = _load_interface(config)
-        if interface is None:
-            return
-        from erudition import render
-
-        if not render.dashboard_is_stale(config.vault_path, interface):
-            return
-        from erudition.manifest import host_key, load_manifest
-
-        manifest = load_manifest(config.vault_path, config.manifest_path)
-        render.write_dashboard(config.vault_path, interface, manifest, host_key())
-    except Exception as exc:  # noqa: BLE001
-        print(f"dashboard render skipped: {exc}", file=sys.stderr)
+def _status_lines(config, manifest, scoped: bool) -> list[str]:
+    """The git sync result, then the version pin and unknown host warnings.
+    The pull runs first, so the note injected after it is the pulled one.
+    Only a manifest that lists hosts can be missing this one: a vault with
+    no [hosts.*] doesn't nag every session. A scoped session gets the fixed
+    SCOPE_STATUS strings instead of the details."""
+    lines = []
+    if manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path):
+        pulled = git_utils.sync_at_session_start(config.vault_path)
+        lines.extend(_scope_sync_status(pulled) if scoped else pulled)
+    installed, pinned = erudition.__version__, manifest.erudition_version
+    if pinned and pinned != installed:
+        lines.append(
+            scope_status("version", installed=installed, pin=pinned)
+            if scoped
+            else f"⚠️ Erudition {installed} is installed but this vault pins {pinned}: {_upgrade_hint(pinned)}"
+        )
+    key, section = manifest.current_host()
+    if manifest.hosts and section is None:
+        lines.append(
+            scope_status("host", host=key)
+            if scoped
+            else f"⚠️ Host {key} is not in {config.manifest_path}: run erudition bootstrap"
+        )
+    return lines
 
 
 def _session_lines(config) -> list[str]:
     """Lines to append after the session-start note, from the vault's
-    manifest: the git sync result, then ⚠️ warnings (version pin, unknown
-    host). The pull runs first, so the note injected after it is the pulled
-    one. Only a manifest that lists hosts can be missing this one: a vault
-    with no [hosts.*] doesn't nag every session. Never raises: a broken
+    manifest: `_status_lines`, then the doctor line. Never raises: a broken
     manifest becomes a warning itself.
     """
-    import erudition
-    from erudition.git_utils import is_git_repo, sync_at_session_start
-    from erudition.manifest import ManifestError, load_manifest
-
     try:
-        manifest = load_manifest(config.vault_path, config.manifest_path)
+        manifest = _manifest(config)
     except ManifestError as exc:
         return [f"⚠️ {exc}"]
-
-    lines = []
-    if manifest.git_sync_enabled and is_git_repo(config.vault_path):
-        lines.extend(sync_at_session_start(config.vault_path))
-
-    pinned = manifest.erudition_version
-    if pinned and pinned != erudition.__version__:
-        lines.append(f"⚠️ Erudition {erudition.__version__} is installed but this vault pins {pinned}: {_upgrade_hint(pinned)}")
-    key, section = manifest.current_host()
-    if manifest.hosts and section is None:
-        lines.append(
-            f"⚠️ Host {key} is not in {config.manifest_path}: run erudition bootstrap"
-        )
+    lines = _status_lines(config, manifest, scoped=False)
     line = _doctor_line_for(config.vault_path, None, quiet_when_missing=not manifest.hosts)
-    if line:
-        lines.append(line)
-    return lines
+    return lines + [line] if line else lines
 
 
 def _inside(child: str, parent: Path) -> bool:
@@ -367,24 +368,14 @@ def _launch(argv: list[str], vault: Path, env: dict[str, str] | None = None) -> 
     """Start a detached digest. A module attribute so tests can swap it."""
     from erudition.launch import launch_detached
 
-    if env is None:
-        launch_detached(argv, vault)
-    else:
-        launch_detached(argv, vault, env)
+    launch_detached(argv, vault, env)
 
 
-def _session_end(hook_input: dict) -> None:
-    """Global SessionEnd: launch the digest for the session that just ended,
-    then the backfill, detached. Config from the user-level file, never
-    $CLAUDE_PROJECT_DIR (this fires in every repo)."""
-    if os.environ.get("ERU_AUTOMATION") == "1":
-        return
-    from erudition.config import load_config
-    from erudition.launch import digest_command
-    from erudition.manifest import load_manifest
-
-    config = load_config()
-    manifest = load_manifest(config.vault_path, config.manifest_path)
+def _digest_session(hook_input: dict, config, manifest, account: str | None = None) -> None:
+    """Launch the digest for the session that just ended, then the backfill,
+    detached. For `account`, from its own transcripts folder; the digest
+    (and the summarizer it starts) then runs without CLAUDE_CONFIG_DIR, on
+    the personal login."""
     if not manifest.automation.enabled:
         return
     cwd = hook_input.get("cwd") or ""
@@ -392,27 +383,45 @@ def _session_end(hook_input: dict) -> None:
         return
     session_id = hook_input.get("session_id")
     if not session_id:
+        _err("erudition hook session-end: no session_id in the hook input; nothing digested")
         return
-    args = ["--session", str(session_id), "--then-backfill"]
-    if hook_input.get("transcript_path"):
-        args[2:2] = ["--transcript", str(hook_input["transcript_path"])]
-    _launch(digest_command(*args), config.vault_path)
+    from erudition.launch import digest_command
+
+    transcript = hook_input.get("transcript_path")
+    args = ["--session", str(session_id), *(["--transcript", str(transcript)] if transcript else []), "--then-backfill"]
+    if account:
+        env = {key: value for key, value in os.environ.items() if key != "CLAUDE_CONFIG_DIR"}
+        _launch(digest_command(*args, "--scope", account), config.vault_path, env)
+    else:
+        _launch(digest_command(*args), config.vault_path)
+
+
+def _session_end(hook_input: dict) -> None:
+    """Global SessionEnd. Config from the user-level file, never
+    $CLAUDE_PROJECT_DIR (this fires in every repo)."""
+    config = load_config()
+    _digest_session(hook_input, config, _manifest(config))
+    _refresh_deny_rules(_hook_config().vault_path)
+
+
+def _session_start(hook_input: dict) -> dict:
+    """The session-start lines come before the note, since they may pull."""
+    config = _hook_config()
+    lines = _session_lines(config)
+    _refresh_deny_rules(config.vault_path)
+    note = _render_session_note(config, lines)
+    _automation_at_start(config, lines)
+    return session_start_payload(config.vault_path, note, lines)
 
 
 def _automation_at_start(config, lines: list[str], today=None) -> None:
     """Vault SessionStart with the digest on: launch the backfill and add
     nudge lines for pending drafts and an empty Log yesterday."""
-    if os.environ.get("ERU_AUTOMATION") == "1":
-        return
-    import datetime as dt
-
-    from erudition.manifest import load_manifest
-
     try:
-        manifest = load_manifest(config.vault_path, config.manifest_path)
+        manifest = _manifest(config)
         if not manifest.automation.enabled:
             return
-        interface = _load_interface(config)
+        interface = load_interface(config.vault_path, manifest)
     except Exception as exc:  # noqa: BLE001
         lines.append(f"⚠️ digest skipped: {exc}")
         return
@@ -425,14 +434,12 @@ def _automation_at_start(config, lines: list[str], today=None) -> None:
     except Exception as exc:  # noqa: BLE001
         lines.append(f"⚠️ digest backfill not started: {exc}")
     try:
-        _nudges(config, interface, lines, today or dt.date.today())
+        _nudges(config, interface, lines, today or datetime.date.today())
     except Exception as exc:  # noqa: BLE001 - a nudge must never cost the session its context
         lines.append(f"⚠️ digest nudges skipped: {exc}")
 
 
 def _nudges(config, interface, lines: list[str], today) -> None:
-    import datetime as dt
-
     from erudition import pending, state
 
     items, errors = pending.list_pending(config.vault_path, interface, 14, today)
@@ -443,28 +450,28 @@ def _nudges(config, interface, lines: list[str], today) -> None:
             f"📝 {len(items)} pending Log line{'s' if len(items) != 1 else ''} ({', '.join(dates)}): "
             "review with list_pending / resolve_pending, or in the session-end routine."
         )
-    yesterday = today - dt.timedelta(days=1)
+    yesterday = today - datetime.timedelta(days=1)
     if yesterday.weekday() >= 5:
         return
-    active = False
-    for entry in state.load(config.vault_path)["sessions"].values():
+
+    def active(entry) -> bool:
         seen = state._parse(entry.get("last_seen")) if isinstance(entry, dict) else None
-        if seen and seen.astimezone().date() == yesterday:
-            active = True
-            break
-    if active and not _has_log_lines(config.vault_path / interface.daily_path(yesterday)):
+        return seen is not None and seen.astimezone().date() == yesterday
+
+    sessions = state.load(config.vault_path)["sessions"].values()
+    if any(map(active, sessions)) and not _has_log_lines(config.vault_path / interface.daily_path(yesterday)):
         lines.append("📝 Yesterday's Log is empty.")
 
 
 def _has_log_lines(path: Path) -> bool:
-    """Whether a Daily's `## Log` holds a real line. The section ends at the
-    next `#`/`##` heading, as in the writers; `###` sub-headings and
-    `#tags` stay inside it."""
+    """Whether a Daily's `## Log` holds a real line (a Daily that isn't
+    there holds none). The section ends at the next `#`/`##` heading, as in
+    the writers; `###` sub-headings and `#tags` stay inside it."""
     from erudition.dailynote import section
 
     try:
         lines = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n").split("\n")
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return False
     bounds = section(lines, "Log")
     if bounds is None:
@@ -482,18 +489,13 @@ SCOPE_STATUS = {
     "host": "Unknown host {host} in the manifest.",
     "held": "Vault commit held: a Daily line needs fixing; open a personal session.",
     "access": "stop: access files changed outside the personal account; not committed",
+    "upstream": "Vault commit held: the branch has no upstream; open a personal session.",
 }
 BRIEF_LIMIT = 4000
-_BRIEF_LOG_LINES = 4
-_BRIEF_NOW_ITEMS = 5
-_BRIEF_DECISIONS = 3
 _BRIEF_ITEM_CHARS = 120
 _BRIEF_WHERE_ITEMS = 6
 _BRIEF_GOTCHA_CHARS = 200
 _BRIEF_GOTCHAS_BYTES = 1000
-DOCTOR_LINE_BYTES = 200
-_DOCTOR_IDS = 3
-_DOCTOR_STALE_DAYS = 7
 WHERE_LABEL = "Where to look first"
 
 
@@ -502,31 +504,24 @@ def scope_status(kind: str, **values: str) -> str:
     return SCOPE_STATUS[kind].format(**values)
 
 
-def scope_skips_mirror(scope) -> bool:
+def scope_skips_mirror(view) -> bool:
     """A scoped Stop never mirrors the vault's memory folder."""
-    return scope is not None
+    return view is not None
 
 
 def _scope_from_argv(argv: list[str]) -> tuple[list[str], str | None]:
     """argv without `--scope <name>`, and the account asked for: the flag,
     else the environment's (scope.requested_account), else None (personal)."""
     rest, name = [], None
-    i = 0
-    while i < len(argv):
-        if argv[i] == "--scope" and i + 1 < len(argv):
-            name = argv[i + 1]
-            i += 2
-            continue
-        if argv[i].startswith("--scope="):
-            name = argv[i].split("=", 1)[1]
-            i += 1
-            continue
-        rest.append(argv[i])
-        i += 1
-    from erudition.scope import requested_account
-
-    name = (name or requested_account() or "").strip() or None
-    return rest, name
+    args = iter(argv)
+    for arg in args:
+        if arg.startswith("--scope="):
+            name = arg.split("=", 1)[1]
+        elif arg != "--scope" or (value := next(args, None)) is None:
+            rest.append(arg)
+        else:
+            name = value
+    return rest, (name or scope.requested_account() or "").strip() or None
 
 
 def _load_scope(name: str, surface: str):
@@ -535,20 +530,15 @@ def _load_scope(name: str, surface: str):
     never the project folder; the account's table comes from the approved
     lock. Raises ScopeError, logged as a refusal, when the lock doesn't
     approve the account."""
-    from erudition import access, refusals
-    from erudition.config import load_config
-    from erudition.manifest import load_manifest
-    from erudition.scope import AccountView, ScopeError
-
     config = load_config()
     lock = access.load_lock(config.vault_path)
     if not isinstance(lock, access.AccessTable) or name not in lock.accounts:
         problem = lock.kind if isinstance(lock, access.LockProblem) else "not in access.lock"
-        refusals.record(config.vault_path, account=name, action="use", path="", zone=None,
-                        rule=f"lock: {problem}", surface=surface)
-        raise ScopeError(f"{access.NOT_APPROVED} ({name}: {problem})")
-    manifest = load_manifest(config.vault_path, config.manifest_path)
-    return config, manifest, AccountView(name, lock, config.vault_path)
+        refusals.record(
+            config.vault_path, account=name, action="use", path="", zone=None, rule=f"lock: {problem}", surface=surface
+        )
+        raise scope.ScopeError(f"{access.NOT_APPROVED} ({name}: {problem})")
+    return config, _manifest(config), scope.AccountView(name, lock, config.vault_path)
 
 
 def _scope_sync_status(warnings: list[str]) -> list[str]:
@@ -556,17 +546,16 @@ def _scope_sync_status(warnings: list[str]) -> list[str]:
     zone's note paths, is not shown to the account."""
     out = []
     for warning in warnings:
-        if not warning.startswith("⚠️"):
-            continue
-        kind = "conflict" if "onflict" in warning else "sync"
-        if scope_status(kind) not in out:
-            out.append(scope_status(kind))
+        if warning.startswith("⚠️"):
+            status = scope_status("conflict" if "onflict" in warning else "sync")
+            if status not in out:
+                out.append(status)
     return out
 
 
 def doctor_line(result, account: str | None, now: datetime.datetime | None = None) -> str | None:
     """The one session-start line about doctor's cached `result` (what
-    `doctor.read_cached` returned), at most DOCTOR_LINE_BYTES. Only IDs that
+    `doctor.read_cached` returned), at most 200 bytes. Only IDs that
     `read_cached` checked against `doctor.CHECK_IDS` and the two marks are
     printed, never a record's detail or fix. None when nothing is wrong
     and the result is fresh."""
@@ -574,21 +563,23 @@ def doctor_line(result, account: str | None, now: datetime.datetime | None = Non
 
     named = f"erudition doctor --scope {account} from the personal account" if account else "erudition doctor"
     short = "erudition doctor --scope <this scope> from the personal account" if account else "erudition doctor"
-    now = now or datetime.datetime.now(datetime.timezone.utc)
     age = ""
     shown: list[str] = []
-    stale = False
     if isinstance(result, dict):
         made = datetime.datetime.strptime(result["generated_at"], doctor.CACHE_TIME).replace(
-            tzinfo=datetime.timezone.utc)
-        days = max((now - made).days, 0)
-        stale = days > _DOCTOR_STALE_DAYS
+            tzinfo=datetime.timezone.utc
+        )
+        days = max(((now or datetime.datetime.now(datetime.timezone.utc)) - made).days, 0)
+        stale = days > 7
         age = ("today" if days == 0 else f"{days}d ago") + (", stale" if stale else "")
-        for status, mark in (("fail", "❌"), ("warn", "⚠️")):
-            for record in result["checks"]:
-                item = f"{mark} {record['id']}"
-                if record["status"] == status and item not in shown:
-                    shown.append(item)
+        shown = list(
+            dict.fromkeys(
+                f"{mark} {record['id']}"
+                for status, mark in (("fail", "❌"), ("warn", "⚠️"))
+                for record in result["checks"]
+                if record["status"] == status
+            )
+        )
         if not shown and not stale:
             return None
 
@@ -605,9 +596,9 @@ def doctor_line(result, account: str | None, now: datetime.datetime | None = Non
 
     line = ""
     for run in (named, short):
-        for count in range(min(len(shown), _DOCTOR_IDS), -1, -1):
+        for count in range(min(len(shown), 3), -1, -1):
             line = build(run, count)
-            if len(line.encode("utf-8")) <= DOCTOR_LINE_BYTES:
+            if len(line.encode("utf-8")) <= 200:
                 return line
     return line
 
@@ -617,50 +608,31 @@ def _doctor_line_for(vault: Path, account: str | None, quiet_when_missing: bool 
     personal account); no line for a missing file when `quiet_when_missing`.
     Fails open: no line and one fixed stderr string."""
     from erudition import doctor
-    from erudition.manifest import host_key
 
     try:
         result = doctor.read_cached(vault, host_key(), account or "personal")
         return None if result == "missing" and quiet_when_missing else doctor_line(result, account)
     except Exception:  # noqa: BLE001
-        print("doctor line skipped", file=sys.stderr)
+        _err("doctor line skipped")
         return None
 
 
-def _scope_session_lines(config, manifest) -> list[str]:
-    import erudition
-    from erudition.git_utils import is_git_repo, sync_at_session_start
-
-    lines = []
-    if manifest.git_sync_enabled and is_git_repo(config.vault_path):
-        lines.extend(_scope_sync_status(sync_at_session_start(config.vault_path)))
-    pinned = manifest.erudition_version
-    if pinned and pinned != erudition.__version__:
-        lines.append(scope_status("version", installed=erudition.__version__, pin=pinned))
-    key, section = manifest.current_host()
-    if manifest.hosts and section is None:
-        lines.append(scope_status("host", host=key))
-    return lines
-
-
 def _scope_session_start(name: str, hook_input: dict) -> dict:
-    config, manifest, scope = _load_scope(name, "session-start")
-    lines = _scope_session_lines(config, manifest)
-    _refresh_deny_rules(config.vault_path, scope.name)
-    if _refresh_claude_md(config.vault_path, manifest, scope.name):
-        lines.append(CLAUDE_MD_REFRESHED)
+    config, manifest, view = _load_scope(name, "session-start")
+    lines = _status_lines(config, manifest, scoped=True)
+    _refresh_deny_rules(config.vault_path, name)
+    if _refresh_claude_md(config.vault_path, manifest, name):
+        lines.append("CLAUDE.md re-rendered for the approved access")
     try:
-        interface = _load_interface(config)
-        brief = scope_brief(config.vault_path, interface, manifest, scope, hook_input.get("cwd") or os.getcwd())
+        interface = load_interface(config.vault_path, manifest)
+        brief = scope_brief(config.vault_path, interface, manifest, view, hook_input.get("cwd") or os.getcwd())
     except Exception as exc:  # noqa: BLE001
-        print(f"scope brief skipped: {_scoped_error(exc, scope.name, 'session-start', config.vault_path)}",
-              file=sys.stderr)
-        brief = f"Scope {scope.name}"
-    content = brief + "".join(f"\n{line}" for line in lines) + "\n"
-    return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": content}}
+        _err(f"scope brief skipped: {_scoped_error(exc, name, 'session-start', config.vault_path)}")
+        brief = f"Scope {name}"
+    return _session_context(brief + "".join(f"\n{line}" for line in lines) + "\n")
 
 
-def scope_brief(vault: Path, interface, manifest, scope, cwd: str) -> str:
+def scope_brief(vault: Path, interface, manifest, view, cwd: str) -> str:
     """The scoped session-start brief, at most BRIEF_LIMIT bytes: a header
     naming the repo's project, its open `### Now` objectives, the
     `**Where to look first:**` list in its `## State`, its `## Gotchas`
@@ -669,37 +641,33 @@ def scope_brief(vault: Path, interface, manifest, scope, cwd: str) -> str:
     Log lines. A section the note lacks is left out; sections are dropped
     from the bottom to fit."""
     from erudition import logline
+
     root = interface.folders.projects if interface else "01-Projects"
-    projects = scope.projects(root)
+    projects = view.projects(root)
     repo, repo_dir = _repo_of(manifest, cwd)
     mapped = manifest.automation.project_for(repo) if repo else None
     if mapped not in projects:
-        mapped = _project_by_repo(vault, scope, root, projects, repo) if repo else None
-    project = mapped if mapped in projects else _index_project(scope, root, projects)
+        mapped = _project_by_repo(vault, view, root, projects, repo) if repo else None
+    project = mapped if mapped in projects else _index_project(view, root, projects)
 
-    header = f"Scope {scope.name} · repo {repo or Path(cwd).name or cwd} → [[{project or scope.name}]]"
-    status_line = _doctor_line_for(vault, scope.name)
+    header = f"Scope {view.name} · repo {repo or Path(cwd).name or cwd} → [[{project or view.name}]]"
+    status_line = _doctor_line_for(vault, view.name)
     head = [header, status_line] if status_line else [header]
-    sections: list[list[str]] = []
-    note = _project_note(vault, scope, root, project) if project else None
+    blocks: list[tuple[str, list[str]]] = []
+    note = _project_note(vault, view, root, project) if project else None
     if note is not None:
-        now = _now_items(note)
-        if now:
-            sections.append(["Now:"] + [f"- {_clip(item, _BRIEF_ITEM_CHARS)}" for item in now])
-        where = _where_to_look(note)
-        if where:
-            sections.append([f"{WHERE_LABEL}:"] + where)
-        gotchas = _gotchas(note)
-        if gotchas:
-            sections.append(["Gotchas:"] + gotchas)
-        decisions = _last_decisions(note)
-        if decisions:
-            sections.append(["Recent decisions:"] + decisions)
+        blocks = [
+            ("Now:", [f"- {_clip(item)}" for item in _now_items(note)]),
+            (f"{WHERE_LABEL}:", _where_to_look(note)),
+            ("Gotchas:", _gotchas(note)),
+            ("Recent decisions:", _last_decisions(note)),
+        ]
+    sections = [[title, *items] for title, items in blocks if items]
     ticket = _ready_ticket(repo_dir) if repo_dir else None
     if ticket:
         sections.append([f"Next ticket: {ticket}"])
     if interface is not None and projects:
-        entries = logline.read_log_lines(vault, interface, set(projects), 30, "newest")[:_BRIEF_LOG_LINES]
+        entries = logline.read_log_lines(vault, interface, set(projects), 30, "newest")[:4]
         if entries:
             sections.append(["Recent Log:"] + [f"- {e.date:%m-%d} {_clip(e.line[2:])}" for e in entries])
 
@@ -708,13 +676,10 @@ def scope_brief(vault: Path, interface, manifest, scope, cwd: str) -> str:
 
     while sections and len(text(sections).encode("utf-8")) > BRIEF_LIMIT:
         sections.pop()
-    out = text(sections)
-    if len(out.encode("utf-8")) > BRIEF_LIMIT:
-        out = out.encode("utf-8")[:BRIEF_LIMIT].decode("utf-8", errors="ignore")
-    return out
+    return text(sections).encode("utf-8")[:BRIEF_LIMIT].decode("utf-8", errors="ignore")
 
 
-def _clip(text: str, limit: int = 120) -> str:
+def _clip(text: str, limit: int = _BRIEF_ITEM_CHARS) -> str:
     text = " ".join(text.split())
     return text if len(text) <= limit else text[: limit - 1].rstrip() + "…"
 
@@ -745,33 +710,30 @@ def _index_project(view, root: str, projects: list[str]) -> str | None:
     for entry in ordered:
         if entry not in view.zone_notes("log"):
             continue
-        name = entry[len(prefix):] if entry.startswith(prefix) else ""
+        name = entry[len(prefix) :] if entry.startswith(prefix) else ""
         if name and "/" not in name and name in projects:
             return name
     return projects[0] if projects else None
 
 
-def _project_note(vault: Path, scope, root: str, name: str):
-    from erudition.lint import parse_note
-
+def _project_note(vault: Path, view, root: str, name: str):
     base = root.strip("/")
     candidates = [f"{base}/{name}/{name}.md"] + [
-        f"{p.relative_to(vault).as_posix()}/{name}/{name}.md"
-        for p in sorted((vault / base).glob("*")) if p.is_dir()
+        f"{p.relative_to(vault).as_posix()}/{name}/{name}.md" for p in sorted((vault / base).glob("*")) if p.is_dir()
     ]
     for rel in candidates:
         path = vault / rel
-        if scope.may(rel, "read") and path.is_file():
+        if view.may(rel, "read") and path.is_file():
             text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
-            return parse_note(rel, text, len(text.encode("utf-8")))
+            return lint.parse_note(rel, text, len(text.encode("utf-8")))
     return None
 
 
-def _project_by_repo(vault: Path, scope, root: str, projects: list[str], repo: str) -> str | None:
+def _project_by_repo(vault: Path, view, root: str, projects: list[str], repo: str) -> str | None:
     """The readable project whose note's `repo:` frontmatter names this repo
     folder (its last path part, without `.git`, case-insensitive), or None."""
     for name in projects:
-        note = _project_note(vault, scope, root, name)
+        note = _project_note(vault, view, root, name)
         value = note.frontmatter.get("repo") if note else None
         if not isinstance(value, str):
             continue
@@ -794,9 +756,7 @@ def _bullets_after(note, indexes: list[int]) -> list[str]:
         raw = note.lines[i]
         if raw.startswith(("- ", "* ")):
             out.append(raw.strip())
-        elif not raw.strip() or (out and raw.startswith((" ", "\t"))):
-            continue
-        else:
+        elif raw.strip() and not (out and raw.startswith((" ", "\t"))):
             break
     return out
 
@@ -817,8 +777,8 @@ def _where_to_look(note) -> list[str]:
     indexes = [i for i, _ in note.section("State")]
     for n, i in enumerate(indexes):
         if re.fullmatch(rf"\*\*{WHERE_LABEL}:?\*\*:?", note.lines[i].strip()):
-            items = _bullets_after(note, indexes[n + 1:])
-            shown = [_clip(item, _BRIEF_ITEM_CHARS) for item in items[:_BRIEF_WHERE_ITEMS]]
+            items = _bullets_after(note, indexes[n + 1 :])
+            shown = [_clip(item) for item in items[:_BRIEF_WHERE_ITEMS]]
             return shown + _more_line(items, shown, f"{Path(note.rel).stem}#State") if shown else []
     return []
 
@@ -826,29 +786,29 @@ def _where_to_look(note) -> list[str]:
 def _gotchas(note) -> list[str]:
     """`## Gotchas` bullets, each clipped, at most _BRIEF_GOTCHAS_BYTES; when
     any is clipped or left out, a last line links to the full section."""
-    items = [line.strip() for line in (note.lines[i] for i, _ in note.section("Gotchas"))
-             if line.startswith(("- ", "* "))]
+    items = [
+        line.strip() for line in (note.lines[i] for i, _ in note.section("Gotchas")) if line.startswith(("- ", "* "))
+    ]
     shown: list[str] = []
     size = 0
     for item in items:
         clipped = _clip(item, _BRIEF_GOTCHA_CHARS)
-        if size + len(clipped.encode("utf-8")) + 1 > _BRIEF_GOTCHAS_BYTES:
+        size += len(clipped.encode("utf-8")) + 1
+        if size > _BRIEF_GOTCHAS_BYTES:
             break
         shown.append(clipped)
-        size += len(clipped.encode("utf-8")) + 1
     return shown + _more_line(items, shown, f"{Path(note.rel).stem}#Gotchas") if shown else []
 
 
 def _now_items(note) -> list[str]:
     from erudition.render import _tasks
 
-    return [t.text for t in _tasks(note, "Objectives") if not t.done and t.bucket == "Now"][:_BRIEF_NOW_ITEMS]
+    return [t.text for t in _tasks(note, "Objectives") if not t.done and t.bucket == "Now"][:5]
 
 
 def _last_decisions(note) -> list[str]:
     lines = [note.lines[i].strip() for i, _ in note.section("Decisions")]
-    items = [_clip(line) for line in lines if line.startswith(("- ", "* "))]
-    return items[-_BRIEF_DECISIONS:]
+    return [_clip(line) for line in lines if line.startswith(("- ", "* "))][-3:]
 
 
 def _ready_ticket(repo_dir: Path) -> str | None:
@@ -874,160 +834,100 @@ def _ready_ticket(repo_dir: Path) -> str | None:
 
 def _scope_stop(name: str, hook_input: dict) -> dict:
     """A scoped Stop: lint the scope's notes against their own baseline,
-    then commit and push. No memory mirror, no Dashboard."""
-    from erudition.git_utils import is_git_repo, sync_at_stop
-    from erudition.lint import stop_check
-
-    config, manifest, scope = _load_scope(name, "stop")
-    _refresh_deny_rules(config.vault_path, scope.name)
-    payload: dict = {}
-    if not scope_skips_mirror(scope):
-        stop_payload(lambda: _sync_vault_memory(config, hook_input.get("transcript_path")))
+    then commit and push. No memory mirror, no Dashboard. The commit is
+    held for an unsafe Daily line, a Daily scan that can't run, or access
+    files that may differ from what the personal account pushed."""
+    config, manifest, view = _load_scope(name, "stop")
+    _refresh_deny_rules(config.vault_path, name)
+    if not scope_skips_mirror(view):
+        _sync_vault_memory(config, hook_input.get("transcript_path"))
     messages: list[str] = []
     try:
-        interface = _load_interface(config)
-        if interface is not None:
-            message = stop_check(config.vault_path, interface, only=scope.zone_notes("write"),
-                                 state_name=f"lint-{scope.name}", visible=lambda rel: scope.may(rel, "read"))
-            if message:
-                messages.append(message)
+        interface = load_interface(config.vault_path, manifest)
+        message = interface and lint.stop_check(
+            config.vault_path,
+            interface,
+            only=view.zone_notes("write"),
+            state_name=f"lint-{name}",
+            visible=lambda rel: view.may(rel, "read"),
+        )
+        if message:
+            messages.append(message)
     except Exception as exc:  # noqa: BLE001
-        print(f"lint skipped: {_scoped_error(exc, scope.name, 'stop', config.vault_path)}", file=sys.stderr)
-        interface = None
-    if manifest.git_sync_enabled and is_git_repo(config.vault_path):
-        held = False
-        if manifest.automation.enabled and interface is not None:
-            from erudition.git_utils import unsafe_daily_lines
-
-            try:
-                problems = unsafe_daily_lines(config.vault_path, interface, manifest.automation.deny_terms)
-            except Exception as exc:  # noqa: BLE001
-                print(f"daily scan skipped: {_scoped_error(exc, scope.name, 'stop', config.vault_path)}",
-                      file=sys.stderr)
-                problems = []
-            if problems:
-                held = True
-                messages.append(scope_status("held"))
-        if not held and _access_files_changed(config):
-            held = True
-            messages.append(scope_status("access"))
-        if not held:
-            messages.extend(_scope_sync_status(sync_at_stop(config.vault_path)))
-    if messages:
-        payload["systemMessage"] = "\n".join(messages)
-    return payload
+        _err(f"lint skipped: {_scoped_error(exc, name, 'stop', config.vault_path)}")
+    if manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path):
+        hold: str | None = "held"
+        try:
+            problems = _daily_problems(config, manifest)
+        except Exception as exc:  # noqa: BLE001
+            _err(f"daily scan skipped: {_scoped_error(exc, name, 'stop', config.vault_path)}")
+        else:
+            hold = "held" if problems else _access_hold(config)
+        messages.extend([scope_status(hold)] if hold else _scope_sync_status(git_utils.sync_at_stop(config.vault_path)))
+    return {"systemMessage": "\n".join(messages)} if messages else {}
 
 
-def _access_files_changed(config) -> bool:
-    """True when the manifest or the access lock differs from what the
+def _access_hold(config) -> str | None:
+    """Why a non-personal Stop must not commit, as a SCOPE_STATUS key:
+    "access" when the manifest or the access lock differs from what the
     personal account last pushed (uncommitted, or committed locally and not
-    yet upstream), or git can't tell: a non-personal Stop then leaves the
-    tree for the personal account to review instead of pushing a forged
-    access table. A manifest outside the vault is not the vault's to push."""
-    from erudition.access import LOCK_PATH
-    from erudition.git_utils import run_git
-    from erudition.scope import inside
-
-    paths = [LOCK_PATH]
+    yet upstream) or git can't tell, "upstream" when the branch has none to
+    compare with. The tree is then left for the personal account to review
+    instead of pushing a forged access table. None when both files are the
+    pushed ones. A manifest outside the vault is not the vault's to push."""
+    paths = [access.LOCK_PATH]
     manifest = Path(config.vault_path) / config.manifest_path
-    if inside(manifest, Path(config.vault_path)):
+    if scope.inside(manifest, Path(config.vault_path)):
         paths.insert(0, str(manifest))
     try:
-        result = run_git(config.vault_path, "status", "--porcelain", "--", *paths)
+        result = git_utils.run_git(config.vault_path, "status", "--porcelain", "--", *paths)
         if result.returncode == 0 and not result.stdout.strip():
-            upstream = run_git(config.vault_path, "rev-parse", "--verify", "-q", "@{upstream}")
-            if upstream.returncode != 0:
-                return False
-            result = run_git(config.vault_path, "diff", "--name-only", "@{upstream}...HEAD", "--", *paths)
+            if git_utils.run_git(config.vault_path, "rev-parse", "--verify", "-q", "@{upstream}").returncode != 0:
+                return "upstream"
+            result = git_utils.run_git(config.vault_path, "diff", "--name-only", "@{upstream}...HEAD", "--", *paths)
+        if result.returncode != 0:
+            raise RuntimeError(result.stderr)
     except Exception as exc:  # noqa: BLE001
-        print(f"access file check failed: {exc}", file=sys.stderr)
-        return True
-    if result.returncode != 0:
-        print(f"access file check failed: {result.stderr}", file=sys.stderr)
-        return True
-    return bool(result.stdout.strip())
+        _err(f"access file check failed: {exc}")
+        return "access"
+    return "access" if result.stdout.strip() else None
 
 
 def _scope_session_end(name: str, hook_input: dict) -> None:
     """A scoped SessionEnd: digest this session from the scope's own
-    transcripts folder, then backfill it. The digest (and the summarizer it
-    starts) runs without CLAUDE_CONFIG_DIR, on the personal login."""
-    from erudition.launch import digest_command
-
-    config, manifest, scope = _load_scope(name, "session-end")
-    _refresh_deny_rules(config.vault_path, scope.name)
-    if not manifest.automation.enabled:
-        return
-    cwd = hook_input.get("cwd") or ""
-    if cwd and _inside(cwd, config.vault_path):
-        return
-    session_id = hook_input.get("session_id")
-    if not session_id:
-        return
-    args = ["--session", str(session_id), "--then-backfill", "--scope", scope.name]
-    if hook_input.get("transcript_path"):
-        args[2:2] = ["--transcript", str(hook_input["transcript_path"])]
-    env = {key: value for key, value in os.environ.items() if key != "CLAUDE_CONFIG_DIR"}
-    _launch(digest_command(*args), config.vault_path, env)
+    transcripts folder, then backfill it."""
+    config, manifest, _ = _load_scope(name, "session-end")
+    _refresh_deny_rules(config.vault_path, name)
+    _digest_session(hook_input, config, manifest, name)
 
 
-def _scoped_error(exc: BaseException, account: str | None = None, surface: str = "hook",
-                  vault: Path | None = None) -> str:
+def _scoped_error(
+    exc: BaseException, account: str | None = None, surface: str = "hook", vault: Path | None = None
+) -> str:
     """What a hook's failure shows a non-personal session: never the error
     text, which can quote the live manifest, a note or another account. The
     full error goes to the vault's refusal log (when the vault is known),
-    which `erudition access show <account>` shows the personal account."""
-    from erudition import access, refusals
-    from erudition.interface import InterfaceError
-    from erudition.manifest import ManifestError
-
+    which `erudition access show <account>` shows the personal account.
+    With no vault to record it in, stderr gets the two error types."""
     where = vault
     if where is None:
         try:
             where = _access_vault()
         except Exception as lookup:  # noqa: BLE001
-            print(f"erudition hook: {type(exc).__name__}; no vault to record it in ({type(lookup).__name__})",
-                  file=sys.stderr)
+            _err(f"erudition hook: {type(exc).__name__}; no vault to record it in ({type(lookup).__name__})")
     if where is not None:
-        refusals.record(where, account=account or "unknown", action="hook", path="", zone=None,
-                        rule=f"{type(exc).__name__}: {exc}", surface=f"hook {surface}")
+        refusals.record(
+            where,
+            account=account or "unknown",
+            action="hook",
+            path="",
+            zone=None,
+            rule=f"{type(exc).__name__}: {exc}",
+            surface=f"hook {surface}",
+        )
     if isinstance(exc, (ManifestError, InterfaceError)):
         return access.CONFIG_ERROR
     return f"{type(exc).__name__} (the full error is in `erudition access show`, from the personal account)"
-
-
-def _run_scoped(subcommand: str | None, name: str, stdin_text: str | None) -> int:
-    """A hook run as scope `name`. An unknown scope prints the error to
-    stderr and nothing to stdout; a PreToolUse hook then allows."""
-    from erudition.scope import ScopeError
-
-    if subcommand in _PRE_TOOL_USE_HOOKS:
-        if subcommand == "ticket-gate":
-            return 0
-        return _run_pre_tool_use(subcommand, stdin_text)
-    if os.environ.get("ERU_AUTOMATION") == "1":
-        print(json.dumps({}))
-        return 0
-    try:
-        hook_input = _parse_hook_input(_read_stdin() if stdin_text is None else stdin_text)
-        if subcommand == "session-start":
-            payload = _scope_session_start(name, hook_input)
-        elif subcommand == "stop":
-            payload = _scope_stop(name, hook_input)
-        elif subcommand == "session-end":
-            _scope_session_end(name, hook_input)
-            payload = {}
-        else:
-            payload = {}
-    except ScopeError as exc:
-        print(f"erudition hook {subcommand}: {exc}", file=sys.stderr)
-        return 0
-    except (Exception, SystemExit) as exc:  # noqa: BLE001
-        print(f"erudition hook {subcommand or '<none>'} failed: {_scoped_error(exc, name, subcommand or 'hook')}",
-              file=sys.stderr)
-        payload = {}
-    print(json.dumps(payload))
-    return 0
 
 
 def _upgrade_hint(version: str) -> str:
@@ -1042,13 +942,14 @@ def _upgrade_hint(version: str) -> str:
 
 def _git_guard(hook_input: dict) -> tuple[int, str]:
     """The destructive-command check (fails open), then, for a non-personal
-    account, the repo and access checks (fail closed)."""
+    account, the repo and access checks (fail closed). A call with no
+    readable command says so, and is blocked for a non-personal account."""
     from erudition import guard
 
     try:
         code, message = guard.check(hook_input)
     except Exception as exc:  # noqa: BLE001
-        print(f"erudition hook git-guard failed (allowing): {exc}", file=sys.stderr)
+        _err(f"erudition hook git-guard failed (allowing): {exc}")
         code, message = guard.ALLOW, ""
     if code != guard.ALLOW:
         return code, message
@@ -1057,7 +958,7 @@ def _git_guard(hook_input: dict) -> tuple[int, str]:
     if command == "":
         return guard.ALLOW, ""
     if not isinstance(command, str):
-        print("erudition hook git-guard: no readable command in the hook input", file=sys.stderr)
+        _err("erudition hook git-guard: no readable command in the hook input")
         command = None
     try:
         return _account_guard(hook_input, command)
@@ -1065,46 +966,52 @@ def _git_guard(hook_input: dict) -> tuple[int, str]:
         return guard.BLOCK, f"BLOCKED: git-guard couldn't check this command ({_scoped_error(exc, None, 'git-guard')})."
 
 
-def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
-    """Allow for the personal account; otherwise judge the command with
-    `guard.account_block`. The account comes from `transcript_path`, which a
+def _account_of(hook_input: dict, quiet: bool):
+    """(the vault or None, its lock or the problem with it, the account this
+    process runs under). The account comes from `transcript_path`, which a
     shell can't unset; a hook never uses the live manifest's access table."""
-    from erudition import access, denyrules, guard
-
     vault: Path | None = None
     lock: access.AccessTable | access.LockProblem
     try:
         vault = _access_vault()
         lock = access.load_lock(vault)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
+        if not quiet:
+            _err(f"account check without a vault: {exc}")
         lock = access.LockProblem("unreadable", f"no vault: {exc}")
     transcript = hook_input.get("transcript_path")
-    account = access.current_account(vault or Path("."), transcript if isinstance(transcript, str) else None,
-                                     lock=lock)
+    account = access.current_account(vault or Path("."), transcript if isinstance(transcript, str) else None, lock=lock)
+    return vault, lock, account
+
+
+def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
+    """Allow for the personal account; otherwise judge the command with
+    `guard.account_block`."""
+    from erudition import guard
+
+    vault, lock, account = _account_of(hook_input, quiet=True)
     if account.kind == "personal":
         return guard.ALLOW, ""
     if command is None:
         return guard.BLOCK, "BLOCKED: git-guard couldn't read this command."
     table = lock if isinstance(lock, access.AccessTable) else None
-    host = access.host_key()
-
-    def projects_root() -> Path | None:
-        if table is not None:
-            return table.projects_root(host)
-        if vault is None:
-            raise RuntimeError("no vault, so no projects_root to judge the repo against")
-        from erudition.manifest import load_manifest
-
-        raw = (load_manifest(vault).host(host) or {}).get("projects_root")
-        return Path(raw).expanduser() if raw else None
+    host = host_key()
 
     def can_write(repo: Path) -> str | None:
         from erudition.worktree import in_projects_root
 
-        root = projects_root()
+        if table is not None:
+            root = table.projects_root(host)
+        elif vault is None:
+            raise RuntimeError("no vault, so no projects_root to judge the repo against")
+        else:
+            raw = (load_manifest(vault).host(host) or {}).get("projects_root")
+            root = Path(raw).expanduser() if raw else None
         if root is None:
-            return (f"{account.id} can't commit or push on {host}: the approved access has no projects_root for "
-                    f"{host}, so no repo can be judged (ask the user to add [hosts.{host}] and approve)")
+            return (
+                f"{account.id} can't commit or push on {host}: the approved access has no projects_root for "
+                f"{host}, so no repo can be judged (ask the user to add [hosts.{host}] and approve)"
+            )
         repo = in_projects_root(repo, root)[0]
         top = access._top_folder(repo, root)
         if top is None:
@@ -1114,8 +1021,15 @@ def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
             return f"{access.NOT_APPROVED} ({account.id}: access.lock {lock.kind}); no commit or push under {root}"
         hints, notes = denyrules.live_hints(vault) if vault is not None else ({}, access.DEFAULT_PROJECTS_NOTES)
         folder = root / top
-        zone = access.repo_zone(table, folder, denyrules.origin_of(folder), root, automation_projects=hints,
-                                vault=vault, projects_notes=notes)
+        zone = access.repo_zone(
+            table,
+            folder,
+            denyrules.origin_of(folder),
+            root,
+            automation_projects=hints,
+            vault=vault,
+            projects_notes=notes,
+        )
         spec = table.accounts.get(account.id)
         if zone is None or (zone != access.PERSONAL and spec is not None and spec.allows(zone, "write")):
             return None
@@ -1123,12 +1037,7 @@ def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
 
     cwd = hook_input.get("cwd")
     reason = guard.account_block(command, cwd if isinstance(cwd, str) else None, account.id, can_write)
-    if reason is None:
-        return guard.ALLOW, ""
-    return guard.BLOCK, f"BLOCKED: {reason}."
-
-
-CLAUDE_MD_REFRESHED = "CLAUDE.md re-rendered for the approved access"
+    return (guard.ALLOW, "") if reason is None else (guard.BLOCK, f"BLOCKED: {reason}.")
 
 
 def _refresh_claude_md(vault: Path, manifest, account: str) -> bool:
@@ -1141,37 +1050,32 @@ def _refresh_claude_md(vault: Path, manifest, account: str) -> bool:
     try:
         return bootstrap.refresh_scope_claude_md(vault, manifest, account)
     except Exception as exc:  # noqa: BLE001
-        print(f"CLAUDE.md not refreshed: {_scoped_error(exc, account, 'claude-md', vault)}", file=sys.stderr)
+        _err(f"CLAUDE.md not refreshed: {_scoped_error(exc, account, 'claude-md', vault)}")
         return False
 
 
-def _refresh_deny_rules(vault: Path, account: str | None = None) -> None:
+def _refresh_deny_rules(vault: Path, account: str | None = None, say=_err) -> None:
     """Rewrite the work accounts' deny rules from the approved lock; a
     no-op when the lock and the repos under projects_root haven't changed.
     Run by `account`'s scoped hook, it reports only how many of that
-    account's rules changed: the rules name other accounts and their repos."""
-    import contextlib
-    import io
-
-    from erudition import access, denyrules
-
+    account's rules changed: the rules name other accounts and their repos.
+    A failure goes to `say`."""
     quiet = io.StringIO()
     try:
         with contextlib.redirect_stderr(quiet) if account else contextlib.nullcontext():
             changes = denyrules.refresh(vault)
     except Exception as exc:  # noqa: BLE001
-        shown = _scoped_error(exc, account, "deny rules", vault) if account else exc
-        print(f"deny rules not refreshed: {shown}", file=sys.stderr)
+        say(f"deny rules not refreshed: {_scoped_error(exc, account, 'deny rules', vault) if account else exc}")
         return
     if account:
         mine = [c for c in changes if c.account == account]
         if mine:
-            print(f"deny rules: {len(mine)} change(s) for {account}", file=sys.stderr)
+            _err(f"deny rules: {len(mine)} change(s) for {account}")
         if f"deny rules for {account} not updated" in quiet.getvalue():
-            print(f"deny rules for {account} not updated: {access.CONFIG_ERROR}", file=sys.stderr)
+            _err(f"deny rules for {account} not updated: {access.CONFIG_ERROR}")
         return
     for change in changes:
-        print(f"deny rule {'added' if change.added else 'removed'} for {change.account}: {change.rule}", file=sys.stderr)
+        _err(f"deny rule {'added' if change.added else 'removed'} for {change.account}: {change.rule}")
 
 
 def _ticket_gate(hook_input: dict) -> tuple[int, str]:
@@ -1181,21 +1085,25 @@ def _ticket_gate(hook_input: dict) -> tuple[int, str]:
 
 
 _PRE_TOOL_USE_HOOKS = {"git-guard": _git_guard, "ticket-gate": _ticket_gate}
+_SESSION_HOOKS = {
+    "session-start": (_session_start, _scope_session_start),
+    "stop": (_personal_stop, _scope_stop),
+    "session-end": (_session_end, _scope_session_end),
+}
 
 
-def _run_pre_tool_use(subcommand: str, stdin_text: str | None) -> int:
+def _run_pre_tool_use(subcommand: str, stdin_text: str) -> int:
     """PreToolUse hooks speak in exit codes: 0 allows the tool call, 2 blocks
     it and shows stderr to Claude. Their own failures always allow: a broken
     guard must never stop work. Nothing goes to stdout.
     """
     try:
-        hook_input = _parse_hook_input(_read_stdin() if stdin_text is None else stdin_text)
-        exit_code, message = _PRE_TOOL_USE_HOOKS[subcommand](hook_input)
+        exit_code, message = _PRE_TOOL_USE_HOOKS[subcommand](_parse_hook_input(stdin_text))
     except (Exception, SystemExit) as exc:  # noqa: BLE001
-        print(f"erudition hook {subcommand} failed (allowing): {exc}", file=sys.stderr)
+        _err(f"erudition hook {subcommand} failed (allowing): {exc}")
         return 0
     if message:
-        print(message, file=sys.stderr)
+        _err(message)
     return exit_code
 
 
@@ -1204,26 +1112,15 @@ def _active_scope(requested: str | None, hook_input: dict, surface: str) -> str 
     account it runs under (access.current_account) and narrowed by
     `--scope`. Raises ScopeRefused, logged as a refusal when the vault is
     known, when the hook must do nothing."""
-    from erudition import access, refusals
-
-    vault: Path | None = None
-    lock: access.AccessTable | access.LockProblem
-    try:
-        vault = _access_vault()
-        lock = access.load_lock(vault)
-    except (Exception, SystemExit) as exc:  # noqa: BLE001
-        print(f"account check without a vault: {exc}", file=sys.stderr)
-        lock = access.LockProblem("unreadable", f"no vault: {exc}")
-    transcript = hook_input.get("transcript_path")
-    account = access.current_account(vault or Path("."), transcript if isinstance(transcript, str) else None,
-                                     lock=lock)
+    vault, lock, account = _account_of(hook_input, quiet=False)
     try:
         return access.run_as(account, requested, lock, hook=True)
     except access.AccessRefused as exc:
         if vault is not None:
             rule = f"lock: {lock.kind}" if isinstance(lock, access.LockProblem) else exc.detail
-            refusals.record(vault, account=requested or account.id, action="use", path="", zone=None,
-                            rule=rule, surface=surface)
+            refusals.record(
+                vault, account=requested or account.id, action="use", path="", zone=None, rule=rule, surface=surface
+            )
         raise
 
 
@@ -1236,78 +1133,55 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
 
     The guards run even in automation runs. Every other hook does nothing
     in the digest's own `claude -p` child (ERU_AUTOMATION=1): no render,
-    sync, pull or commit, whatever settings level installed the hook. The
-    session-start lines come before the note, since they may pull.
+    sync, pull or commit, whatever settings level installed the hook.
 
     stdin_text is the hook JSON Claude Code sends (session_id,
     transcript_path, cwd, …); None means read it from stdin.
+
+    A hook run as a scope (`_active_scope`) uses the scoped half of
+    `_SESSION_HOOKS`; an unknown scope prints the error to stderr and
+    nothing to stdout, and the ticket gate allows.
 
     Hooks resolve config themselves (with $CLAUDE_PROJECT_DIR) instead of
     importing erudition.server, whose import-time config can't see the
     project folder. SystemExit is still caught alongside Exception: the
     "always returns 0" contract is unconditional, not just for the failure
     modes this function already knows about by name. The failure is printed
-    to stderr rather than silently vanishing, for the same observability
-    reason as stop_payload above.
+    to stderr rather than silently vanishing: a silent memory-sync failure
+    once ran unnoticed for weeks. A scoped hook's failure shows only what
+    `_scoped_error` allows.
     """
-    from erudition.scope import ScopeRefused
-
     argv, requested = _scope_from_argv(argv)
     subcommand = argv[1] if len(argv) > 1 else None
-    if subcommand == "git-guard":
-        return _run_pre_tool_use(subcommand, stdin_text)
     if subcommand not in _PRE_TOOL_USE_HOOKS and os.environ.get("ERU_AUTOMATION") == "1":
         print(json.dumps({}))
         return 0
     if stdin_text is None:
         stdin_text = _read_stdin()
+    if subcommand == "git-guard":
+        return _run_pre_tool_use(subcommand, stdin_text)
+    hook_input = _parse_hook_input(stdin_text)
     try:
-        scope_name = _active_scope(requested, _parse_hook_input(stdin_text), subcommand or "<none>")
-    except ScopeRefused as exc:
+        account = _active_scope(requested, hook_input, subcommand or "<none>")
+    except scope.ScopeRefused as exc:
         if subcommand in _PRE_TOOL_USE_HOOKS:
             return 0
         why = f" ({exc.detail})" if exc.detail != str(exc) else ""
-        print(f"erudition hook {subcommand}: {exc}{why}", file=sys.stderr)
+        _err(f"erudition hook {subcommand}: {exc}{why}")
         print(json.dumps({}))
         return 0
-    if scope_name:
-        return _run_scoped(subcommand, scope_name, stdin_text)
     if subcommand in _PRE_TOOL_USE_HOOKS:
-        return _run_pre_tool_use(subcommand, stdin_text)
-    payload: dict = {}
+        return 0 if account else _run_pre_tool_use(subcommand, stdin_text)
+    payload: dict | None = None
     try:
-        if subcommand == "session-start":
-            config = _hook_config()
-            lines = _session_lines(config)
-            _refresh_deny_rules(config.vault_path)
-            note = _render_session_note(config, lines)
-            _automation_at_start(config, lines)
-            payload = session_start_payload(config.vault_path, note, lines)
-        elif subcommand == "session-end":
-            hook_input = _parse_hook_input(_read_stdin() if stdin_text is None else stdin_text)
-            _session_end(hook_input)
-            _refresh_deny_rules(_hook_config().vault_path)
-        elif subcommand == "stop":
-            config = _hook_config()
-            hook_input = _parse_hook_input(_read_stdin() if stdin_text is None else stdin_text)
-            payload = stop_payload(
-                lambda: _sync_vault_memory(config, hook_input.get("transcript_path"))
-            )
-            message = _lint_at_stop(config)
-            if message:
-                payload["systemMessage"] = message
-            _dashboard_at_stop(config)
-            _refresh_deny_rules(config.vault_path)
-            scan_message = _git_sync_at_stop(config)
-            if scan_message:
-                payload["systemMessage"] = "\n".join(x for x in (payload.get("systemMessage"), scan_message) if x)
+        if subcommand in _SESSION_HOOKS:
+            personal, scoped = _SESSION_HOOKS[subcommand]
+            payload = scoped(account, hook_input) if account else personal(hook_input)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
-        print(f"erudition hook {subcommand or '<none>'} failed: {exc}", file=sys.stderr)
-        payload = {}
-
-    print(json.dumps(payload))
+        if account and isinstance(exc, scope.ScopeError):
+            _err(f"erudition hook {subcommand}: {exc}")
+            return 0
+        shown = _scoped_error(exc, account, subcommand or "hook") if account else exc
+        _err(f"erudition hook {subcommand or '<none>'} failed: {shown}")
+    print(json.dumps(payload or {}))
     return 0
-
-
-if __name__ == "__main__":
-    raise SystemExit(run_hook_cli(sys.argv[1:]))

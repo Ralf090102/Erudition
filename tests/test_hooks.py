@@ -163,7 +163,7 @@ def test_the_memory_mirror_refuses_a_v6_accounts_config_folder(tmp_path, monkeyp
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     write_lock(vault, load_manifest(vault).access)
-    config = types.SimpleNamespace(vault_path=vault, manifest_path=None)
+    config = types.SimpleNamespace(vault_path=vault, manifest_path="System/machines.toml")
     refusal = hooks._mirror_refusal(config, home / ".claude-acme/.claude/projects/x/memory")
     assert refusal and "acme" in refusal
     assert hooks._mirror_refusal(config, home / ".claude/projects/x/memory") is None
@@ -201,7 +201,7 @@ def test_the_memory_mirror_is_refused_when_no_account_folder_can_be_read(tmp_pat
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    config = types.SimpleNamespace(vault_path=vault, manifest_path=None)
+    config = types.SimpleNamespace(vault_path=vault, manifest_path="System/machines.toml")
 
     refusal = hooks._mirror_refusal(config, home / ".claude/projects/x/memory")
 
@@ -216,13 +216,11 @@ def test_the_memory_mirror_check_does_not_swallow_an_unexpected_error(tmp_path, 
 
     import pytest
 
-    from erudition import manifest
-
     def boom(*args, **kwargs):
         raise RuntimeError("disk on fire")
 
-    monkeypatch.setattr(manifest, "load_manifest", boom)
-    config = types.SimpleNamespace(vault_path=tmp_path, manifest_path=None)
+    monkeypatch.setattr(hooks, "load_manifest", boom)
+    config = types.SimpleNamespace(vault_path=tmp_path, manifest_path="System/machines.toml")
 
     with pytest.raises(RuntimeError, match="disk on fire"):
         hooks._mirror_refusal(config, tmp_path / "memory")

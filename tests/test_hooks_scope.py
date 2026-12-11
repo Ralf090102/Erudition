@@ -842,7 +842,7 @@ def test_a_manifest_outside_the_vault_never_holds_the_stop(env, synced, tmp_path
     outside = tmp_path / "elsewhere/machines.toml"
     _write(outside, "x\n")
     config = SimpleNamespace(vault_path=env["vault"], manifest_path=outside)
-    assert hooks._access_files_changed(config) is False
+    assert hooks._access_hold(config) is None
 
 
 def test_scoped_stop_lint_never_names_a_denied_path(env, capsys):

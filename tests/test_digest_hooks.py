@@ -49,6 +49,7 @@ def vault(tmp_path, monkeypatch):
     v = tmp_path / "vault"
     write(v / "System/note-interface.toml", INTERFACE)
     write(v / "Templates/Daily.md", "---\ntype: daily\n---\n\n## Log\n-\n\n## Notes\n")
+    (v / "Memory").mkdir()
     monkeypatch.setenv("ERUDITION_VAULT_PATH", str(v))
     return v
 
@@ -307,7 +308,6 @@ def _prefixes(payload):
 
 def test_stop_reports_a_broken_interface_in_the_system_message(vault, capsys, monkeypatch):
     manifest(vault)
-    write(vault / "Memory/note.md", "x\n")
     write(vault / "System/note-interface.toml", "[folders\n")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
     _, payload, err = run(capsys, "stop")
@@ -316,11 +316,12 @@ def test_stop_reports_a_broken_interface_in_the_system_message(vault, capsys, mo
 
 
 def test_stop_reports_a_broken_manifest_in_the_system_message(vault, capsys, monkeypatch):
-    write(vault / "Memory/note.md", "x\n")
     write(vault / "System/machines.toml", "[notes\n")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
     _, payload, err = run(capsys, "stop")
     assert _prefixes(payload) == ["sync refused", "lint skipped", "dashboard render skipped", "git sync skipped"]
+    assert payload["systemMessage"].startswith(
+        "sync refused: can't tell which Claude config folders belong to other accounts (")
     for line in payload["systemMessage"].splitlines():
         assert line in err.splitlines()
 
@@ -332,7 +333,6 @@ def test_stop_reports_deny_rules_it_could_not_refresh(vault, capsys, monkeypatch
         raise RuntimeError("settings unreadable")
 
     manifest(vault)
-    write(vault / "Memory/note.md", "x\n")
     monkeypatch.setattr(denyrules, "refresh", boom)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
     _, payload, err = run(capsys, "stop")
@@ -348,6 +348,7 @@ def test_stop_keeps_the_lines_it_gathered_when_it_crashes(vault, capsys, monkeyp
         raise RuntimeError("git exploded")
 
     manifest(vault, sync=True)
+    (vault / "Memory").rmdir()
     monkeypatch.setattr(git_utils, "is_git_repo", boom)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
     _, payload, err = run(capsys, "stop")
@@ -359,7 +360,8 @@ def test_stop_keeps_the_lines_it_gathered_when_it_crashes(vault, capsys, monkeyp
 def test_stop_puts_the_lint_message_before_the_scan_hit(repo_vault, capsys, monkeypatch):
     """Order (plan A6): lint, then the git step's lines."""
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo_vault))
-    write(repo_vault / "Memory/note.md", "x\n")
     write(repo_vault / "System/note-interface.toml", "[folders\n")
     _, payload, _ = run(capsys, "stop")
-    assert _prefixes(payload) == ["lint skipped", "dashboard render skipped", "⚠️ Daily scan could not run (Invalid TOML in System/note-interface.toml"]
+    assert _prefixes(payload)[:2] == ["lint skipped", "dashboard render skipped"]
+    assert payload["systemMessage"].splitlines()[2].startswith("⚠️ Daily scan could not run (")
+    assert len(payload["systemMessage"].splitlines()) == 3
