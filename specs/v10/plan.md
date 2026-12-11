@@ -1,6 +1,7 @@
 ---
 version: v10
-status: planning
+status: building
+signed_off: 2026-12-11
 build: sequential
 ---
 
@@ -8,7 +9,7 @@ build: sequential
 
 **Goal:** every digest draft is written by the prompt and the `claude -p` environment the digest eval measured as better than today's: `PROMPT` becomes the eval's v13 text, and the default summarizer runs with `--safe-mode --tools=`.
 
-Scope source: the private digest eval's prompt hillclimb (its `plan.md`, "Step 9 hillclimb plan" and "Climb over" through "Owner side-by-side result", 2026-12-11), backlog "Digest summariser eval" (T4's flag half). Drafted by the design sub-agent on 2026-12-11; the owner's decisions are listed under "Decisions (pending sign-off)". No eval case, label or session text enters this repo.
+Scope source: the private digest eval's prompt hillclimb (its `plan.md`, "Step 9 hillclimb plan" and "Climb over" through "Owner side-by-side result", 2026-12-11), backlog "Digest summariser eval" (T4's flag half). Drafted by the design sub-agent on 2026-12-11; the owner signed it off on 2026-12-11, taking every recommended answer (D1–D8 below) and the known limits. No eval case, label or session text enters this repo.
 
 ## In scope
 
@@ -44,9 +45,19 @@ Measured by the private eval: the real `summarise()` per case, Haiku 5.5 served,
 - The eval ran `summarise.py` from commit `cf435b7`; `erudition/summarise.py` is unchanged on `main` since then (diff empty, 2026-12-11).
 - argv: the eval's summarizer string was `<shim named claude> -p --model claude-haiku-5-5 --no-session-persistence --safe-mode --tools=`; `_command` appended `--output-format text --disallowedTools <11 tools>` because the shim's basename is `claude` (the shim swapped `text` for `json` only to record usage, and printed `result` as `text` would). Production after 01: `claude -p --model haiku --no-session-persistence --safe-mode --tools= --output-format text --disallowedTools <11 tools>`. The one difference is the model alias (D3).
 
-## Decisions (pending sign-off)
+## Decisions (signed off 2026-12-11)
 
-Numbered as in the hand-off. Each line: the recommendation, why, and what it beat.
+Numbered as in the hand-off. Each line: the decision, why, and what it beat. The owner's answers, 2026-12-11:
+
+- D1 scope: the three tickets 01–03; the rest to the backlog.
+- D2 flags: in `DEFAULT_SUMMARIZER`.
+- D3 model: keep `haiku`.
+- D4 doctor: fails on a missing default option, warns on others.
+- D5 prompt lock: a sha256 test.
+- D6 version: 0.11.0.
+- D7 Windows: CI tests, plus a wingoat11 step after the release.
+- D8 build: sequential.
+
 
 - **D1 Scope:** three tickets (01–03); T1, the `build_cases.py` bug, main_work/T3 and "meaning first" go to the backlog. Beat: folding T1 in (it needs its own count first, v9 Q2).
 - **D2 Where the flags live:** in `DEFAULT_SUMMARIZER` (`manifest.py`). The opt-out is the existing `[automation] summarizer` key: a vault that sets it gets exactly its string. Beat: appending them in `_command` for every `claude` summarizer (no opt-out without a new key, and a custom summarizer would get flags it didn't ask for).
