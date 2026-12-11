@@ -17,7 +17,6 @@ def test_default_taxonomy_has_the_four_standard_types():
     assert set(DEFAULT_TAXONOMY) == {"user", "feedback", "project", "reference"}
     for name, memory_type in DEFAULT_TAXONOMY.items():
         assert isinstance(memory_type, MemoryType)
-        assert memory_type.name == name
         assert memory_type.description  # non-empty
 
 

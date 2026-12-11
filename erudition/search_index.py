@@ -89,12 +89,11 @@ def sync_index(conn: sqlite3.Connection, vault_path: Path) -> int:
     reindex anything new or changed, drop anything deleted. Returns the
     number of files reindexed.
     """
-    on_disk: dict[str, float] = {}
-    for note_path in vault_path.rglob("*.md"):
-        if ".obsidian" in note_path.parts or ".erudition" in note_path.parts:
-            continue
-        rel_path = str(note_path.relative_to(vault_path)).replace("\\", "/")
-        on_disk[rel_path] = note_path.stat().st_mtime
+    on_disk = {
+        str(note.relative_to(vault_path)).replace("\\", "/"): note.stat().st_mtime
+        for note in vault_path.rglob("*.md")
+        if ".obsidian" not in note.parts and ".erudition" not in note.parts
+    }
 
     indexed = dict(conn.execute("SELECT path, mtime FROM file_meta").fetchall())
 
