@@ -207,6 +207,14 @@ def test_scope_settings_hooks_deny_and_fragment(setup, capsys):
     assert "Bash(npm test:*)" in settings["permissions"]["allow"]
 
 
+@pytest.mark.parametrize(
+    ("vault", "windows", "expected"),
+    [("D:\\GitHub\\Eru", True, "//d/GitHub/Eru"), ("/Users/me/GitHub/Eru", False, "//Users/me/GitHub/Eru")],
+)
+def test_deny_rule_absolute_form(vault, windows, expected):
+    assert bootstrap.vault_rule(vault, windows=windows) == expected
+
+
 def test_old_hand_rules_and_vault_dirs_removed_unrelated_keys_kept(setup, capsys):
     vault = setup["vault"]
     rule = bootstrap.vault_rule(vault)
