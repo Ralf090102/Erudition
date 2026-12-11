@@ -202,7 +202,7 @@ def test_stop_skips_when_conflict_markers_exist(machines, capsys):
 
     exit_code, payload, err = _run(capsys, "stop")
 
-    assert (exit_code, payload) == (0, {})
+    assert exit_code == 0 and "Conflict markers in Notes/broken.md: git sync skipped" in payload["systemMessage"]
     assert _log(a) == before
     assert "Conflict markers in Notes/broken.md: git sync skipped" in err
 
@@ -229,7 +229,7 @@ def test_stop_commits_but_warns_when_the_push_is_rejected(machines, capsys):
 
     exit_code, payload, err = _run(capsys, "stop")
 
-    assert (exit_code, payload) == (0, {})
+    assert exit_code == 0 and "git push failed" in payload["systemMessage"]
     assert _log(a)[0].startswith("erudition: stop ")
     assert "git push failed" in err
 
@@ -257,7 +257,7 @@ def test_stop_warns_when_the_index_lock_never_clears(machines, capsys):
 
     exit_code, payload, err = _run(capsys, "stop")
 
-    assert (exit_code, payload) == (0, {})
+    assert exit_code == 0 and "index.lock" in payload["systemMessage"]
     assert "index.lock" in err
 
 
@@ -291,7 +291,7 @@ def test_stop_commits_and_warns_without_a_remote(machines, capsys):
 
     exit_code, payload, err = _run(capsys, "stop")
 
-    assert (exit_code, payload) == (0, {})
+    assert exit_code == 0 and "git push failed" in payload["systemMessage"]
     assert _log(a)[0].startswith("erudition: stop ")
     assert "git push failed" in err
 
@@ -395,7 +395,7 @@ def test_stop_does_not_rerun_a_commit_a_hook_rejected(machines, capsys):
 
     exit_code, payload, err = _run(capsys, "stop")
 
-    assert (exit_code, payload) == (0, {})
+    assert exit_code == 0 and "git commit failed: rejected by hook" in payload["systemMessage"]
     assert "git commit failed: rejected by hook" in err
     assert (a / ".git" / "hook-runs").read_text(encoding="utf-8").count("run") == 1
 

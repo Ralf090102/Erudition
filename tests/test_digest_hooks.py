@@ -245,3 +245,121 @@ def test_stop_commits_clean_and_manual_lines(repo_vault, capsys, monkeypatch):
     _, payload, _ = run(capsys, "stop")
     assert _head(repo_vault) != before
     assert "systemMessage" not in payload
+
+
+NO_SESSION_ID = "erudition hook session-end: no session_id in the hook input; nothing digested"
+
+
+def test_session_end_without_a_session_id_says_so(vault, launches, capsys):
+    """v11/03 fix 13."""
+    manifest(vault)
+    code, payload, err = run(capsys, "session-end", json.dumps({"cwd": "/x"}))
+    assert code == 0 and payload == {} and launches == []
+    assert NO_SESSION_ID in err.splitlines()
+
+
+def test_stop_holds_the_commit_when_the_daily_scan_cannot_run(repo_vault, capsys, monkeypatch):
+    """v11/03 fix 1. The scan itself is faked: any exception from it means it could not run."""
+    from erudition import git_utils
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("git status failed")
+
+    monkeypatch.setattr(git_utils, "unsafe_daily_lines", boom)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo_vault))
+    write(repo_vault / "Daily/2026-12/2026-12-06.md", "## Log\n- [[Widget]] fine (auto:session@win) ^a5\n")
+    before = _head(repo_vault)
+    _, payload, err = run(capsys, "stop")
+    line = "⚠️ Daily scan could not run (git status failed); not committed. The next Stop retries."
+    assert _head(repo_vault) == before
+    assert git(repo_vault, "status", "--porcelain").stdout.strip() != ""
+    assert payload["systemMessage"].splitlines()[-1] == line
+    assert line in err.splitlines()
+
+
+def test_stop_holds_the_commit_when_the_note_interface_cannot_be_loaded(repo_vault, capsys, monkeypatch):
+    """v11/03 fix 1 (A6): with the digest on, a scan that can't start for want of the interface holds too."""
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo_vault))
+    write(repo_vault / "System/note-interface.toml", "[folders\n")
+    before = _head(repo_vault)
+    _, payload, _ = run(capsys, "stop")
+    assert _head(repo_vault) == before
+    last = payload["systemMessage"].splitlines()[-1]
+    assert last.startswith("⚠️ Daily scan could not run (") and last.endswith("); not committed. The next Stop retries.")
+
+
+def test_stop_without_a_declared_interface_still_commits(repo_vault, capsys, monkeypatch):
+    """A6: a vault that declares no interface has no scan and syncs as before."""
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo_vault))
+    write(repo_vault / "System/machines.toml", "[git_sync]\nenabled = true\n[automation]\nenabled = true\n")
+    before = _head(repo_vault)
+    _, payload, _ = run(capsys, "stop")
+    assert _head(repo_vault) != before
+    assert "systemMessage" not in payload
+
+
+# --- v11/03 fix 7: a personal Stop's failures reach the user in systemMessage ---------
+
+
+def _prefixes(payload):
+    return [line.split(":", 1)[0] for line in payload.get("systemMessage", "").splitlines()]
+
+
+def test_stop_reports_a_broken_interface_in_the_system_message(vault, capsys, monkeypatch):
+    manifest(vault)
+    write(vault / "Memory/note.md", "x\n")
+    write(vault / "System/note-interface.toml", "[folders\n")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
+    _, payload, err = run(capsys, "stop")
+    assert _prefixes(payload) == ["lint skipped", "dashboard render skipped"]
+    assert payload["systemMessage"].splitlines() == [line for line in err.splitlines() if "skipped" in line]
+
+
+def test_stop_reports_a_broken_manifest_in_the_system_message(vault, capsys, monkeypatch):
+    write(vault / "Memory/note.md", "x\n")
+    write(vault / "System/machines.toml", "[notes\n")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
+    _, payload, err = run(capsys, "stop")
+    assert _prefixes(payload) == ["sync refused", "lint skipped", "dashboard render skipped", "git sync skipped"]
+    for line in payload["systemMessage"].splitlines():
+        assert line in err.splitlines()
+
+
+def test_stop_reports_deny_rules_it_could_not_refresh(vault, capsys, monkeypatch):
+    from erudition import denyrules
+
+    def boom(vault):
+        raise RuntimeError("settings unreadable")
+
+    manifest(vault)
+    write(vault / "Memory/note.md", "x\n")
+    monkeypatch.setattr(denyrules, "refresh", boom)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
+    _, payload, err = run(capsys, "stop")
+    assert payload == {"systemMessage": "deny rules not refreshed: settings unreadable"}
+    assert "deny rules not refreshed: settings unreadable" in err.splitlines()
+
+
+def test_stop_keeps_the_lines_it_gathered_when_it_crashes(vault, capsys, monkeypatch):
+    """The crash is faked at the last step (the git sync's repo check)."""
+    from erudition import git_utils
+
+    def boom(vault):
+        raise RuntimeError("git exploded")
+
+    manifest(vault, sync=True)
+    monkeypatch.setattr(git_utils, "is_git_repo", boom)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
+    _, payload, err = run(capsys, "stop")
+    assert payload["systemMessage"].splitlines() == [
+        f"sync refused: {vault / 'Memory'} missing", "erudition hook stop failed: git exploded"]
+    assert "erudition hook stop failed: git exploded" in err.splitlines()
+
+
+def test_stop_puts_the_lint_message_before_the_scan_hit(repo_vault, capsys, monkeypatch):
+    """Order (plan A6): lint, then the git step's lines."""
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo_vault))
+    write(repo_vault / "Memory/note.md", "x\n")
+    write(repo_vault / "System/note-interface.toml", "[folders\n")
+    _, payload, _ = run(capsys, "stop")
+    assert _prefixes(payload) == ["lint skipped", "dashboard render skipped", "⚠️ Daily scan could not run (Invalid TOML in System/note-interface.toml"]

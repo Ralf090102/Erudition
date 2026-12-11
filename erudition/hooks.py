@@ -985,8 +985,9 @@ def _scoped_error(exc: BaseException, account: str | None = None, surface: str =
     if where is None:
         try:
             where = _access_vault()
-        except Exception:  # noqa: BLE001
-            where = None
+        except Exception as lookup:  # noqa: BLE001
+            print(f"erudition hook: {type(exc).__name__}; no vault to record it in ({type(lookup).__name__})",
+                  file=sys.stderr)
     if where is not None:
         refusals.record(where, account=account or "unknown", action="hook", path="", zone=None,
                         rule=f"{type(exc).__name__}: {exc}", surface=f"hook {surface}")
@@ -1053,15 +1054,18 @@ def _git_guard(hook_input: dict) -> tuple[int, str]:
         return code, message
     tool_input = hook_input.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if not isinstance(command, str) or not command:
+    if command == "":
         return guard.ALLOW, ""
+    if not isinstance(command, str):
+        print("erudition hook git-guard: no readable command in the hook input", file=sys.stderr)
+        command = None
     try:
         return _account_guard(hook_input, command)
     except Exception as exc:  # noqa: BLE001
         return guard.BLOCK, f"BLOCKED: git-guard couldn't check this command ({_scoped_error(exc, None, 'git-guard')})."
 
 
-def _account_guard(hook_input: dict, command: str) -> tuple[int, str]:
+def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
     """Allow for the personal account; otherwise judge the command with
     `guard.account_block`. The account comes from `transcript_path`, which a
     shell can't unset; a hook never uses the live manifest's access table."""
@@ -1079,6 +1083,8 @@ def _account_guard(hook_input: dict, command: str) -> tuple[int, str]:
                                      lock=lock)
     if account.kind == "personal":
         return guard.ALLOW, ""
+    if command is None:
+        return guard.BLOCK, "BLOCKED: git-guard couldn't read this command."
     table = lock if isinstance(lock, access.AccessTable) else None
     host = access.host_key()
 

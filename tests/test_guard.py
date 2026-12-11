@@ -107,3 +107,39 @@ def test_never_blocks_on_its_own_bad_input(capsys, raw):
     exit_code, _ = _guard(capsys, raw=raw)
 
     assert exit_code == 0
+
+
+NO_COMMAND = "erudition hook git-guard: no readable command in the hook input"
+
+
+@pytest.mark.parametrize(
+    "raw", ["", "not json", "[]", '{"tool_input": null}', '{"tool_input": {"cmd": "git push -f"}}',
+            '{"tool_input": {"command": 5}}'],
+)
+def test_an_unreadable_command_is_named_and_allowed_for_the_personal_account(capsys, raw):
+    """v11/03 fix 2: no vault is configured here, so the account is the personal one."""
+    exit_code, captured = _guard(capsys, raw=raw)
+
+    assert exit_code == 0
+    assert captured.err.strip() == NO_COMMAND
+
+
+def test_no_stdin_at_all_counts_as_an_unreadable_command(capsys):
+    exit_code = hooks.run_hook_cli(["hook", "git-guard"])
+
+    assert exit_code == 0
+    assert capsys.readouterr().err.strip() == NO_COMMAND
+
+
+def test_a_crashing_destructive_check_allows_and_says_so(capsys, monkeypatch):
+    """The settled keep in docs/fallback-audit.md: the guard fails open, loudly."""
+    from erudition import guard
+
+    def boom(hook_input):
+        raise RuntimeError("guard blew up")
+
+    monkeypatch.setattr(guard, "check", boom)
+    exit_code, captured = _guard(capsys, "git push --force")
+
+    assert exit_code == 0
+    assert captured.err.strip() == "erudition hook git-guard failed (allowing): guard blew up"

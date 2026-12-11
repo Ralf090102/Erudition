@@ -77,7 +77,7 @@ def plan_statuses(project_dir: str) -> list[tuple[str, str]]:
             with open(plan, encoding="utf-8") as f:
                 text = f.read(2000)
         except OSError:
-            continue
+            text = ""
         m = re.search(r"^status:\s*(\S+)", text, re.MULTILINE)
         version = os.path.basename(os.path.dirname(plan))
         out.append((version, m.group(1).lower() if m else "unknown"))

@@ -33,31 +33,36 @@ def test_session_start_payload_missing_note_returns_empty(tmp_path):
 # ---------------------------------------------------------------------------
 
 
-def test_stop_payload_calls_sync_memory():
+def _stop_with_sync(reload_server, monkeypatch, capsys, sync_memory_fn):
+    """A personal Stop whose memory sync is `sync_memory_fn` (the seam `stop_payload` took as an argument)."""
+    reload_server()
+    monkeypatch.setattr(hooks, "_sync_vault_memory", lambda config, transcript_path: sync_memory_fn())
+    assert hooks.run_hook_cli(["hook", "stop"], stdin_text="") == 0
+    captured = capsys.readouterr()
+    return json.loads(captured.out), captured.err
+
+
+def test_stop_payload_calls_sync_memory(reload_server, monkeypatch, capsys):
     calls = []
-    payload = hooks.stop_payload(lambda: calls.append(1) or (True, "Synced 1 file(s)."))
+    payload, _ = _stop_with_sync(reload_server, monkeypatch, capsys, lambda: calls.append(1) or (True, "Synced 1 file(s)."))
     assert calls == [1]
     assert payload == {}
 
 
-def test_stop_payload_swallows_sync_memory_errors_but_reports_them(capsys):
+def test_stop_payload_swallows_sync_memory_errors_but_reports_them(reload_server, monkeypatch, capsys):
     def _broken():
         raise RuntimeError("sync_memory blew up")
 
-    payload = hooks.stop_payload(_broken)  # must not raise
-    assert payload == {}
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "sync_memory blew up" in captured.err
+    payload, err = _stop_with_sync(reload_server, monkeypatch, capsys, _broken)  # must not raise
+    assert payload == {"systemMessage": "memory sync failed: sync_memory blew up"}
+    assert "memory sync failed: sync_memory blew up" in err.splitlines()
 
 
-def test_stop_payload_prints_a_warning_to_stderr_when_sync_reports_a_problem(capsys):
-    payload = hooks.stop_payload(lambda: (False, "sync_memory is not configured."))
+def test_stop_payload_prints_a_warning_to_stderr_when_sync_reports_a_problem(reload_server, monkeypatch, capsys):
+    payload, err = _stop_with_sync(reload_server, monkeypatch, capsys, lambda: (False, "sync_memory is not configured."))
 
-    assert payload == {}
-    captured = capsys.readouterr()
-    assert captured.out == ""
-    assert "sync_memory is not configured" in captured.err
+    assert payload == {"systemMessage": "sync_memory is not configured."}
+    assert "sync_memory is not configured." in err.splitlines()
 
 
 # ---------------------------------------------------------------------------
@@ -78,7 +83,7 @@ def test_run_hook_cli_session_start_prints_context(reload_server, vault_path, ca
 
 
 def test_run_hook_cli_stop_refuses_when_the_vault_has_no_memory_folder(
-    reload_server, capsys, tmp_path
+    reload_server, vault_path, capsys, tmp_path
 ):
     # v1 (ticket 02) replaced "not configured" with a destination fallback, so
     # the remaining Stop failure worth surfacing is a missing source folder.
@@ -91,7 +96,7 @@ def test_run_hook_cli_stop_refuses_when_the_vault_has_no_memory_folder(
 
     captured = capsys.readouterr()
     assert exit_code == 0
-    assert json.loads(captured.out) == {}
+    assert json.loads(captured.out) == {"systemMessage": f"sync refused: {vault_path / 'Memory'} missing"}
     assert "sync refused" in captured.err
     assert (local_mem / "keep.md").read_text(encoding="utf-8") == "still here"
 
@@ -162,3 +167,62 @@ def test_the_memory_mirror_refuses_a_v6_accounts_config_folder(tmp_path, monkeyp
     refusal = hooks._mirror_refusal(config, home / ".claude-acme/.claude/projects/x/memory")
     assert refusal and "acme" in refusal
     assert hooks._mirror_refusal(config, home / ".claude/projects/x/memory") is None
+
+
+# ---------------------------------------------------------------------------
+# v11/03 fallback fixes 5 and 9
+# ---------------------------------------------------------------------------
+
+
+def test_session_start_payload_reports_a_note_it_cannot_read(tmp_path):
+    """Fix 9: a note that exists and can't be read (here: a folder) is named; the other lines still go out."""
+    note = tmp_path / "Memory" / "CURRENT.md"
+    note.mkdir(parents=True)
+
+    payload = hooks.session_start_payload(tmp_path, "Memory/CURRENT.md", ["status line"])
+
+    context = payload["hookSpecificOutput"]["additionalContext"]
+    assert context.startswith(f"\nstatus line\n⚠️ {note}: ")
+
+
+def test_session_start_payload_under_a_file_is_a_missing_note(tmp_path):
+    (tmp_path / "Memory").write_text("a file where the folder should be", encoding="utf-8")
+
+    assert hooks.session_start_payload(tmp_path, "Memory/CURRENT.md") == {}
+
+
+def test_the_memory_mirror_is_refused_when_no_account_folder_can_be_read(tmp_path, monkeypatch):
+    """Fix 5: a manifest that doesn't parse and no approved lock leave no folder list to judge by."""
+    import types
+
+    home, vault = tmp_path / "home", tmp_path / "vault"
+    (vault / "System").mkdir(parents=True)
+    (vault / "System/machines.toml").write_text("[access\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    config = types.SimpleNamespace(vault_path=vault, manifest_path=None)
+
+    refusal = hooks._mirror_refusal(config, home / ".claude/projects/x/memory")
+
+    assert refusal is not None
+    assert refusal.startswith("sync refused: can't tell which Claude config folders belong to other accounts (")
+    assert "machines.toml" in refusal
+
+
+def test_the_memory_mirror_check_does_not_swallow_an_unexpected_error(tmp_path, monkeypatch):
+    """Fix 5: only a manifest error is the manifest's; anything else reaches the Stop's own failure line."""
+    import types
+
+    import pytest
+
+    from erudition import manifest
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("disk on fire")
+
+    monkeypatch.setattr(manifest, "load_manifest", boom)
+    config = types.SimpleNamespace(vault_path=tmp_path, manifest_path=None)
+
+    with pytest.raises(RuntimeError, match="disk on fire"):
+        hooks._mirror_refusal(config, tmp_path / "memory")
