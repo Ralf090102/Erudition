@@ -171,14 +171,16 @@ def _vault_interface(view: AccountView | None) -> tuple[Interface | None, str | 
         return None, f"⚠️ {access.CONFIG_ERROR if view else exc}"
 
 
-def _log_interface(view: AccountView | None) -> Interface:
-    """The note interface the Log tools need, or the calling tool's "is off"
-    refusal when the vault declares none or it can't be read."""
+def _log_session() -> tuple[AccountView | None, Interface]:
+    """(the session's account, the note interface the Log tools need), or
+    the calling tool's "is off" refusal when the vault declares no interface
+    or it can't be read."""
+    view = _view()
     interface, warning = _vault_interface(view)
     if interface is None:
         reason = warning or "the vault declares no note interface ([notes] interface in its manifest)"
         raise _Refused(f"{_SURFACE.get()} is off: {reason}")
-    return interface
+    return view, interface
 
 
 def _under(rel_path: str, folder: str) -> bool:
@@ -308,12 +310,10 @@ def _with_touched_by(text: str, names: set[str]) -> str:
         return text
     line = f"touched_by: [{', '.join(sorted(names))}]"
     if end is None:
-        return f"---\n{line}\n---\n" + text if names else text
+        return f"---\n{line}\n---\n" + text
     lines = text.split("\n")
-    if span is not None:
-        lines[span[0]:span[1]] = [line] if names else []
-    else:
-        lines.insert(end, line)
+    first, past = span or (end, end)
+    lines[first:past] = [line] if names else []
     return "\n".join(lines)
 
 
@@ -684,8 +684,7 @@ def append_log_line(
             nothing is written.
         date: YYYY-MM-DD of the Daily note to write to (default: today).
     """
-    view = _view()
-    interface = _log_interface(view)
+    view, interface = _log_session()
     if view is not None:
         root = interface.folders.projects
         decision = access.decide_log(view.table, view.account, project.strip(), VAULT_PATH, root)
@@ -710,8 +709,7 @@ def list_pending(days: int = 14) -> str:
     writes one per work session; approve, edit or discard them with
     resolve_pending.
     """
-    view = _view()
-    interface = _log_interface(view)
+    view, interface = _log_session()
     items, errors = pending.list_pending(VAULT_PATH, interface, days)
     if view is not None:
         items = pending.scope_lines(items, view, interface.folders.projects)
@@ -737,8 +735,7 @@ def resolve_pending(
         edits: {id: "what → outcome"} to approve with new text; start the
             value with "[[Project]] " to change the project too.
     """
-    view = _view()
-    interface = _log_interface(view)
+    view, interface = _log_session()
     approve, discard, edits = approve or [], discard or [], edits or {}
     refused: list[str] = []
     if view is not None:
@@ -783,7 +780,7 @@ def _scoped_review(
             continue
         lead = re.match(r"^\[\[([^\]]+)\]\]\s", " ".join(text.split()) + " ")
         if lead:
-            target = lead.group(1).replace("[", "").replace("]", "").replace("|", "").strip()
+            target = lead.group(1).replace("[", "").replace("|", "").strip()
             if target.casefold() not in projects:
                 decision = access.decide_log(view.table, view.account, target, VAULT_PATH, root)
                 refused.append(_refuse(view, "log", f"[[{target}]]", decision))
@@ -805,8 +802,7 @@ def recent_log(project: str = "", days: int = 14) -> str:
             Empty for all.
         days: How many days back to read (default 14).
     """
-    view = _view()
-    interface = _log_interface(view)
+    view, interface = _log_session()
     project = project.strip()
     projects: set[str] | None = {project} if project else None
     if view is not None:
@@ -933,25 +929,15 @@ def save_memory(
             result += f"; not indexed: {_locked_message(index_path)}"
         except PermissionError as exc:
             result += f"; not indexed: {index_path}: {exc}"
-    if interface is not None and result.startswith(("Written:", "Dry run")):
-        size_warning = _memory_size_warning(interface, text)
-        if size_warning:
-            result += f"\n{size_warning}"
+    tier = interface.tier_for("memory") if interface else None
+    if tier is not None and result.startswith(("Written:", "Dry run")):
+        kb = len(text.encode("utf-8")) / 1024
+        label, limit = ("action", tier.action) if kb > tier.action else ("caution", tier.caution)
+        if kb > limit:
+            result += f"\n⚠ {kb:.1f} KB past {label} ({limit:g} KB): split it or trim it"
     if warning:
         result += f"\n{warning} (memory checks off)"
     return result
-
-
-def _memory_size_warning(interface: Interface, text: str) -> str | None:
-    """`⚠ N KB past caution|action` against the memory size tier, else None."""
-    tier = interface.tier_for("memory")
-    if tier is None:
-        return None
-    kb = len(text.encode("utf-8")) / 1024
-    for label, limit in (("action", tier.action), ("caution", tier.caution)):
-        if kb > limit:
-            return f"⚠ {kb:.1f} KB past {label} ({limit:g} KB): split it or trim it"
-    return None
 
 
 @mcp.tool()
