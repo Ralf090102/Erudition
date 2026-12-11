@@ -38,9 +38,18 @@ def personal_only_refusal(command: str, rest: list[str]) -> str | None:
     doctor, lint and pending read the whole vault and the live manifest, and
     upgrade replaces the install every account shares, so only the personal
     account runs them; a work shell reaches them through Bash."""
+    if command not in PERSONAL_ONLY:
+        return None
+    return account_refusal(f"erudition {command}", rest)
+
+
+def account_refusal(what: str, rest: list[str]) -> str | None:
+    """Why `what` may not run here, else None: it runs only for the
+    personal account (a shell without CLAUDE_CONFIG_DIR, or one whose
+    config folder resolves to it)."""
     from erudition import access
 
-    if command not in PERSONAL_ONLY or access.env_config_dir() is None:
+    if access.env_config_dir() is None:
         return None
     vault: Path | None = None
     if "--vault" in rest and rest.index("--vault") + 1 < len(rest):
@@ -55,7 +64,7 @@ def personal_only_refusal(command: str, rest: list[str]) -> str | None:
     account = access.current_account(vault or Path("."))
     if account.kind == "personal":
         return None
-    return f"Refused: only the personal account can run erudition {command} (this is {account.id})."
+    return f"Refused: only the personal account can run {what} (this is {account.id})."
 
 
 RUNNERS: dict[str, tuple[str, str]] = {

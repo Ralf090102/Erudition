@@ -214,6 +214,18 @@ def append_log_line(
     return LogResult("written", message, rel, updated)
 
 
+def existing_line(vault: Path, interface: Interface, date: str, id: str) -> str | None:
+    """The line carrying `^id` in the Daily for `date` (YYYY-MM-DD), if any.
+    Read only: the digest's dry run and its real run both ask it."""
+    try:
+        target = Path(vault) / interface.daily_path(dt.date.fromisoformat(date))
+        text, _ = dailynote.read(target)
+    except (OSError, ValueError):
+        return None
+    pattern = re.compile(rf"^\s*- .*\^{re.escape(id)}\s*$")
+    return next((line.strip() for line in text.split("\n") if pattern.match(line)), None)
+
+
 def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogResult:
     """Like append_log_line, but a line already carrying the draft's `^id` is
     replaced instead of skipped: for automated lines that grow during a day.

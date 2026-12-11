@@ -550,7 +550,7 @@ With `[memory] require_sessions`, `save_memory` refuses a memory without `sessio
 
 Optional, off by default, Claude-Code-specific. Work already leaves traces: every Claude Code session is a transcript on disk, and every commit is in git. The digest turns both into [Log lines](#append_log_line), so nobody has to ask for "log this".
 
-- **Commits** in allowlisted repos by this machine's git user become one line per project per day, written straight into `## Log` and updated as the day goes on: `- [[Project]] 4 commits → latest: Add export button (auto:git) ^git-20261205-project`.
+- **Commits** in allowlisted repos by this machine's git user become one line per project per day, written straight into `## Log` and updated as the day goes on: `- [[Project]] 4 commits → latest: Add export button (auto:git) ^git-20261205-project`. Every local branch counts, including the branches and detached checkouts of linked worktrees, so work shows before it merges. Each commit counts once: it is keyed by author date, subject and diff (`git patch-id`), so a rebased or cherry-picked copy adds nothing, and deleting a merged branch doesn't lower the count. A GitHub squash merge pulled into the main branch adds nothing when every `* ` line in its message (or, for a one-commit squash, its title) is a commit already counted; a squash of work made elsewhere counts. A line is never lowered: a higher count already in the Daily (from another machine, or from before 0.10.0) stays.
 - **Sessions** in allowlisted repos become one draft line each, summarised by a headless `claude -p` call, written to the Daily's `## Log (pending)` section: `- [[Project]] Fixed the login redirect → tests pass (auto:session@win) ^6a889e0fe621`. Drafts wait for review with `list_pending` / `resolve_pending` (or `erudition pending`); approving moves a line into `## Log`, discarding deletes it for good.
 - A session that **logged itself**, one whose last `append_log_line` call names its project with no prompt, file edit or commit after it, gets no draft: its own lines already cover the work.
 
@@ -578,7 +578,10 @@ The note interface must allow the sources (`[log] sources = [..., "auto:session@
 erudition digest --backfill [--dry-run] [--json]
 erudition digest --session <id> [--transcript <path>]
 erudition pending [list [DAYS] | approve (--all | ID...) | discard (--all | ID...)]
+erudition digest --stats [--days N]
 ```
+
+`--stats` reads `.erudition/verdicts.jsonl`, where every reviewed draft is kept with its verdict (approved, edited or discarded, with the draft and the line it became), and prints discard and edit rates for the last N days (default 30), overall and per project. Personal account only.
 
 **Safety:**
 
@@ -587,7 +590,7 @@ erudition pending [list [DAYS] | approve (--all | ID...) | discard (--all | ID..
 - *Drafts first:* a session line is never written into `## Log` without review.
 - *Stop check:* with git sync on, `stop` refuses to commit a Daily note whose newly added automated lines match a redaction rule, and says which file and rule (never the matched text).
 - *No recursion:* the summariser runs with every tool disallowed, `ERU_AUTOMATION=1` (the session hooks `session-start`, `stop` and `session-end`, and the digest itself, do nothing under it; the `git-guard` and `ticket-gate` guards stay on), and no saved session. The background digest is handed the vault its hook resolved, and Erudition's per-machine folder `.erudition/` carries its own `.gitignore`, so its state is never committed.
-- *State* (`.erudition/digest-state.json`) is per machine and untracked: which sessions were drafted, approved or discarded, and when the last run was.
+- *State* (`.erudition/digest-state.json`) is per machine and untracked: which sessions were drafted, approved or discarded, and when the last run was. So are `.erudition/git-counted/<day>.json` (the commits counted each day, kept 45 days; a run never reaches further back) and `.erudition/verdicts.jsonl`.
 
 ## Configuration
 
@@ -646,7 +649,7 @@ Every Release step is safe to repeat: files already on PyPI are skipped, and an 
 
 ## Status
 
-Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`; 0.9.0 publishes each release from a merged release PR and adds `erudition upgrade`. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
+Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`; 0.9.0 publishes each release from a merged release PR and adds `erudition upgrade`. 0.10.0 counts commits on every local branch and worktree once, and keeps each reviewed digest draft with its verdict. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
 
 ## License
 

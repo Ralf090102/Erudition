@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from erudition import dailynote, logline, state
+from erudition import dailynote, logline, state, verdicts
 from erudition.interface import Interface
 from erudition.logline import Draft, LogResult
 
@@ -48,6 +48,7 @@ class ResolveReport:
     paths: list[str] = field(default_factory=list)
     contents: dict[str, str] = field(default_factory=dict)
     unreadable: list[str] = field(default_factory=list)
+    unrecorded: str = ""
 
     def message(self) -> str:
         parts = []
@@ -59,6 +60,8 @@ class ResolveReport:
             parts.append(f"Discarded {len(self.discarded)}: {', '.join(self.discarded)}")
         if self.unknown:
             parts.append(f"⚠️ No pending line with id: {', '.join(self.unknown)}")
+        if self.unrecorded:
+            parts.append(f"⚠️ {self.unrecorded}")
         return "\n".join(parts) or "Nothing to do."
 
 
@@ -237,6 +240,25 @@ def _edited(original: str, edit: str, account: str = "") -> str | None:
     return logline.format_line(project, what, outcome, source, m.group("id") or "", account)
 
 
+def _untagged(line: str) -> str:
+    """`line` without a non-personal account's tag, for telling an edit
+    from an approve that only added the tag."""
+    m = _LINE_RE.match(line)
+    if not m:
+        return line
+    source = logline.split_source(m.group("source"))[0]
+    return f"- [[{m.group('project')}]] {m.group('body')} ({source})" + (f" ^{m.group('id')}" if m.group("id") else "")
+
+
+def _verdict(item: Pending, draft: str, final: str | None, when: str) -> verdicts.Verdict:
+    m = _LINE_RE.match(draft)
+    if final is None:
+        kind = "discarded"
+    else:
+        kind = "approved" if _untagged(final) == _untagged(draft) else "edited"
+    return verdicts.Verdict(item.id, m.group("project") if m else "", draft, final, kind, item.date, when)
+
+
 def resolve_pending(
     vault: Path,
     interface: Interface,
@@ -274,22 +296,25 @@ def resolve_pending(
                 continue
             lines = text.split("\n")
             approved_before, discarded_before = len(report.approved), len(report.discarded)
+            resolved: list[tuple[str, str, str | None]] = []
             for id in [i for i in want_approve if i in by_id and by_id[i].path == rel]:
                 at = _has_id(lines, dailynote.section(lines, PENDING), id)
                 if at is None:
                     report.unknown.append(id)
                     continue
-                line = lines[at].strip()
+                line = draft = lines[at].strip()
                 lines = _without(lines, _copies(lines, id))
                 if id in edits:
                     line = _edited(line, edits[id], account) or line
                 lines = dailynote.insert_log_line("\n".join(lines), line).split("\n")
                 report.approved.append(id)
+                resolved.append((id, draft, line))
             for id in [i for i in want_discard if i in by_id and by_id[i].path == rel]:
                 at = _has_id(lines, dailynote.section(lines, PENDING), id)
                 if at is None:
                     report.unknown.append(id)
                     continue
+                resolved.append((id, lines[at].strip(), None))
                 lines = _without(lines, _copies(lines, id))
                 report.discarded.append(id)
             lines = dailynote.drop_empty_pending(lines)
@@ -309,6 +334,14 @@ def resolve_pending(
                 state.mark(vault, id, "discarded")
             for id in file_approved:
                 state.mark(vault, id, "approved")
+            when = dt.datetime.now().astimezone().isoformat(timespec="seconds")
+            records = [_verdict(by_id[id], draft, final, when) for id, draft, final in resolved]
+            try:
+                verdicts.append(vault, records)
+            except OSError as exc:
+                ids = ", ".join(r.id for r in records)
+                note = f"Verdict not recorded for {ids} ({exc.__class__.__name__})"
+                report.unrecorded = f"{report.unrecorded}; {note}" if report.unrecorded else note
     return report
 
 

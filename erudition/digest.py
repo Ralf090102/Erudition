@@ -24,6 +24,7 @@ import argparse
 import datetime as dt
 import json
 import os
+import re
 import sys
 import time
 from contextlib import contextmanager
@@ -31,7 +32,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
 
-from erudition import logline, pending, state
+from erudition import gitsource, logline, pending, state
 from erudition.gitsource import git_lines
 from erudition.interface import Interface
 from erudition.logline import Draft
@@ -67,6 +68,7 @@ class Report:
     errors: list[str] = field(default_factory=list)
     git_written: int = 0
     git_duplicate: int = 0
+    git_kept: int = 0
     git_skipped: dict[str, str] = field(default_factory=dict)
     llm: int = 0
     fallback: dict[str, int] = field(default_factory=dict)
@@ -78,14 +80,14 @@ class Report:
 
     def text(self) -> str:
         sessions = sum(len(x) for x in (self.pending, self.updated, self.refused)) + sum(self.skipped.values())
-        if not sessions and not (self.git_written or self.git_duplicate or self.would_write or self.errors):
+        if not sessions and not (self.git_written or self.git_duplicate or self.git_kept or self.would_write or self.errors):
             return f"Nothing to digest since {self.since or 'the last run'}."
         skipped = ", ".join(f"{n} {why}" for why, n in sorted(self.skipped.items()))
         fallback = ", ".join(f"{n} {why}" for why, n in sorted(self.fallback.items()))
         lines = [
             f"sessions: {len(self.pending)} pending, {len(self.updated)} updated, "
             f"{sum(self.skipped.values())} skipped{f' ({skipped})' if skipped else ''}, {len(self.refused)} refused",
-            f"git: {self.git_written} written, {self.git_duplicate} duplicate",
+            f"git: {self.git_written} written, {self.git_duplicate} duplicate, {self.git_kept} kept",
             f"summariser: {self.llm} llm, {sum(self.fallback.values())} fallback{f' ({fallback})' if fallback else ''}",
         ]
         if self.git_skipped:
@@ -249,12 +251,31 @@ def scope_session_filter(project: str, scope: AccountView | None, projects_root:
     return scope.project_named(project, projects_root) is not None
 
 
+def _leading_count(line: str | None) -> int | None:
+    m = re.match(r"^- \[\[[^\]]+\]\] (\d+) commits?\b", line or "")
+    return int(m.group(1)) if m else None
+
+
 def digest_git(ctx: Context, since: dt.datetime, report: Report) -> None:
-    found = git_lines(ctx.projects_root, ctx.spec, since - _GIT_OVERLAP, ctx.vault, ctx.spec.deny_terms)
+    """Commit lines for the window. A line already in the Daily with a higher
+    count is kept (two machines, or the pre-v9 count); the day files are
+    stored only after the Daily lines land, so a crash between the two
+    recounts the same keys next run."""
+    today = ctx.now.astimezone().date()
+    found = git_lines(ctx.projects_root, ctx.spec, since - _GIT_OVERLAP, ctx.vault, ctx.spec.deny_terms, today=today)
     report.git_skipped.update(found.skipped)
     for draft in found.drafts:
+        existing = logline.existing_line(ctx.vault, ctx.interface, draft.date, draft.id)
+        have = _leading_count(existing)
+        drafted = _leading_count(draft.line())
+        if have is not None and drafted is not None and have > drafted:
+            report.git_kept += 1
+            continue
         if ctx.dry_run:
-            report.would_write.append(f"{draft.date} log: {draft.line()}")
+            if existing == draft.line():
+                report.git_duplicate += 1
+            else:
+                report.would_write.append(f"{draft.date} log: {draft.line()}")
             continue
         result = logline.upsert_log_line(ctx.vault, ctx.interface, draft)
         if result.status in ("written", "updated"):
@@ -263,6 +284,11 @@ def digest_git(ctx: Context, since: dt.datetime, report: Report) -> None:
             report.git_duplicate += 1
         else:
             report.errors.append(f"git {draft.id}: {result.message}")
+    if not ctx.dry_run:
+        try:
+            gitsource.store_counted(ctx.vault, found.counted, today)
+        except OSError as exc:
+            report.errors.append(f"git: counted commits not stored ({exc.__class__.__name__})")
 
 
 def backfill_candidates(ctx: Context, since: dt.datetime) -> list[Path]:
@@ -419,6 +445,27 @@ def load_context(
     )
 
 
+def _print_stats(days: int, args: list[str]) -> int:
+    """`erudition digest --stats`: needs only the vault, not automation or
+    the note interface. The records name personal projects, so only the
+    personal account reads them."""
+    from erudition import verdicts
+    from erudition.cli import account_refusal
+    from erudition.config import EruditionConfigError, load_config
+
+    refusal = account_refusal("erudition digest --stats", args)
+    if refusal:
+        print(refusal)
+        return 1
+    try:
+        vault = load_config().vault_path
+    except EruditionConfigError as exc:
+        print(f"⚠️ digest: {exc}")
+        return 1
+    print(verdicts.stats(vault, days))
+    return 0
+
+
 def run(args: list[str]) -> int:
     if os.environ.get("ERU_AUTOMATION") == "1":
         return 0
@@ -430,7 +477,11 @@ def run(args: list[str]) -> int:
     parser.add_argument("--dry-run", action="store_true", help="print what would be written; write nothing")
     parser.add_argument("--json", action="store_true", help="print the report as JSON")
     parser.add_argument("--scope", help="digest this scope's sessions (its config folder's transcripts, its projects only)")
+    parser.add_argument("--stats", action="store_true", help="print discard and edit rates of reviewed drafts")
+    parser.add_argument("--days", type=int, default=30, help="with --stats: the last N days (default 30)")
     opts = parser.parse_args(args)
+    if opts.stats:
+        return _print_stats(opts.days, args)
     if not (opts.session or opts.transcript or opts.backfill):
         parser.print_usage()
         return 2
