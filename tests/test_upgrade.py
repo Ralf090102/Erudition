@@ -564,7 +564,8 @@ def test_a_failed_restore_prints_both_errors_and_the_manual_line(world, capsys, 
     def stuck(path):
         raise PermissionError(13, "Permission denied", str(path))
 
-    code, out = _upgrade(world, capsys, host=_host(world, remove_tree=stuck))
+    monkeypatch.setattr(upgrade.shutil, "rmtree", stuck)
+    code, out = _upgrade(world, capsys)
 
     denied = PermissionError(13, "Permission denied", str(world["folder"]))
     assert out[-1] == (
@@ -585,13 +586,14 @@ def test_a_leftover_prev_is_deleted_first(world, capsys):
     assert code == 0 and not world["prev"].exists()
 
 
-def test_a_leftover_prev_still_in_use_on_windows_is_refused(world, capsys):
+def test_a_leftover_prev_still_in_use_on_windows_is_refused(world, capsys, monkeypatch):
     world["prev"].mkdir()
 
     def in_use(path):
         raise PermissionError(5, "Access is denied", str(path))
 
-    code, out = _upgrade(world, capsys, host=_host(world, platform="win32", remove_tree=in_use))
+    monkeypatch.setattr(upgrade.shutil, "rmtree", in_use)
+    code, out = _upgrade(world, capsys, host=_host(world, platform="win32"))
 
     assert out == [f"❌ upgrade: {world['prev']} is still in use by an old session; close it and rerun"]
     assert code == 1
