@@ -1,0 +1,67 @@
+$ erudition zone --help
+exit 0
+--- stdout
+usage: erudition zone [-h] {add,grant,revoke} ...
+
+Add a zone, or grant or revoke one.
+
+positional arguments:
+  {add,grant,revoke}
+    add               declare a zone (a shared zone is scanned first)
+    grant             grant an account actions on a zone
+    revoke            revoke an account's actions on a zone (all when none given)
+
+options:
+  -h, --help          show this help message and exit
+--- stderr
+
+$ erudition zone add --help
+exit 0
+--- stdout
+usage: erudition zone add [-h] [--vault VAULT] [--label LABEL] [--notes [NOTES ...]]
+                          [--repos [REPOS ...]] [--remotes [REMOTES ...]] [--yes]
+                          zone
+
+positional arguments:
+  zone
+
+options:
+  -h, --help            show this help message and exit
+  --vault VAULT         the vault (default: the configured one)
+  --label LABEL
+  --notes [NOTES ...]
+  --repos [REPOS ...]
+  --remotes [REMOTES ...]
+  --yes
+--- stderr
+
+$ erudition zone grant --help
+exit 0
+--- stdout
+usage: erudition zone grant [-h] [--vault VAULT] [--yes] account zone actions
+
+positional arguments:
+  account
+  zone
+  actions        comma-separated: read,write,log
+
+options:
+  -h, --help     show this help message and exit
+  --vault VAULT  the vault (default: the configured one)
+  --yes
+--- stderr
+
+$ erudition zone revoke --help
+exit 0
+--- stdout
+usage: erudition zone revoke [-h] [--vault VAULT] account zone [actions]
+
+positional arguments:
+  account
+  zone
+  actions
+
+options:
+  -h, --help     show this help message and exit
+  --vault VAULT  the vault (default: the configured one)
+--- stderr

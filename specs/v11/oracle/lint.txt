@@ -1,0 +1,14 @@
+$ erudition lint --help
+exit 0
+--- stdout
+usage: erudition lint [-h] [--vault VAULT] [paths ...]
+
+Check notes against the vault's interface.
+
+positional arguments:
+  paths          files or folders to report on (default: the whole vault)
+
+options:
+  -h, --help     show this help message and exit
+  --vault VAULT  the vault folder (default: the configured vault)
+--- stderr

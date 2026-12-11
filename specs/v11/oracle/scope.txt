@@ -1,0 +1,58 @@
+$ erudition scope --help
+exit 0
+--- stdout
+usage: erudition scope [-h] {add,show,export} ...
+
+Add, show or export an account (aliases of `erudition access`).
+
+positional arguments:
+  {add,show,export}
+    add              add an account with its own professional zone and folders
+    show             alias of `erudition access show <name>`
+    export           alias of `erudition access export professional/<name> <out>`
+
+options:
+  -h, --help         show this help message and exit
+--- stderr
+
+$ erudition scope add --help
+exit 0
+--- stdout
+usage: erudition scope add [-h] [--config-dir CONFIG_DIR] [--vault VAULT] name
+
+positional arguments:
+  name
+
+options:
+  -h, --help            show this help message and exit
+  --config-dir CONFIG_DIR
+                        its Claude config folder (default ~/.claude-<name>/.claude)
+  --vault VAULT
+--- stderr
+
+$ erudition scope show --help
+exit 0
+--- stdout
+usage: erudition scope show [-h] [--vault VAULT] name
+
+positional arguments:
+  name
+
+options:
+  -h, --help     show this help message and exit
+  --vault VAULT
+--- stderr
+
+$ erudition scope export --help
+exit 0
+--- stdout
+usage: erudition scope export [-h] --out OUT [--vault VAULT] name
+
+positional arguments:
+  name
+
+options:
+  -h, --help     show this help message and exit
+  --out OUT
+  --vault VAULT
+--- stderr

@@ -1,0 +1,5 @@
+$ erudition  --help
+exit 0
+--- stdout
+erudition commands: hook, bootstrap, doctor, lint, digest, pending, access, zone, scope, upgrade, --version, --help. With no arguments it starts the MCP server.
+--- stderr

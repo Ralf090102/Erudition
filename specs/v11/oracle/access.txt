@@ -1,0 +1,97 @@
+$ erudition access --help
+exit 0
+--- stdout
+usage: erudition access [-h] {show,approve,suggest,migrate,export,purge} ...
+
+See, change, approve, export or purge access.
+
+positional arguments:
+  {show,approve,suggest,migrate,export,purge}
+    show                an account's zones, grants, lock status and refusals
+    approve             approve the live access table (writes System/access.lock)
+    suggest             offer the files a shared zone's notes link to that its readers can't read
+    migrate             rewrite v5 [scopes] as v6 tables
+    export              copy a zone's notes, Log lines and touched notes out of the vault
+    purge               report (and with --apply remove) what an account left in the vault
+
+options:
+  -h, --help            show this help message and exit
+--- stderr
+
+$ erudition access show --help
+exit 0
+--- stdout
+usage: erudition access show [-h] [--vault VAULT] [--path PATH] account
+
+positional arguments:
+  account
+
+options:
+  -h, --help     show this help message and exit
+  --vault VAULT  the vault (default: the configured one)
+  --path PATH    the full decision for read, write and log on this vault path
+--- stderr
+
+$ erudition access approve --help
+exit 0
+--- stdout
+usage: erudition access approve [-h] [--vault VAULT] [--yes]
+
+options:
+  -h, --help     show this help message and exit
+  --vault VAULT  the vault (default: the configured one)
+  --yes
+--- stderr
+
+$ erudition access suggest --help
+exit 0
+--- stdout
+usage: erudition access suggest [-h] [--vault VAULT] zone
+
+positional arguments:
+  zone
+
+options:
+  -h, --help     show this help message and exit
+  --vault VAULT  the vault (default: the configured one)
+--- stderr
+
+$ erudition access migrate --help
+exit 0
+--- stdout
+usage: erudition access migrate [-h] [--vault VAULT] [--dry-run]
+
+options:
+  -h, --help     show this help message and exit
+  --vault VAULT  the vault (default: the configured one)
+  --dry-run
+--- stderr
+
+$ erudition access export --help
+exit 0
+--- stdout
+usage: erudition access export [-h] [--vault VAULT] zone out
+
+positional arguments:
+  zone
+  out
+
+options:
+  -h, --help     show this help message and exit
+  --vault VAULT  the vault (default: the configured one)
+--- stderr
+
+$ erudition access purge --help
+exit 0
+--- stdout
+usage: erudition access purge [-h] [--vault VAULT] [--apply] [--yes] account
+
+positional arguments:
+  account
+
+options:
+  -h, --help     show this help message and exit
+  --vault VAULT  the vault (default: the configured one)
+  --apply
+  --yes
+--- stderr

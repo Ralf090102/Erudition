@@ -1,0 +1,12 @@
+$ erudition doctor --help
+exit 0
+--- stdout
+usage: erudition doctor [-h] [--vault VAULT] [--home HOME] [--scope SCOPE] [--json]
+
+options:
+  -h, --help     show this help message and exit
+  --vault VAULT  the vault to check against (default: the current folder, else the user config's)
+  --home HOME    check this folder instead of the home folder
+  --scope SCOPE  check this scope's Claude config folder instead of the personal setup
+  --json         print the result as one JSON document (schema 1)
+--- stderr
