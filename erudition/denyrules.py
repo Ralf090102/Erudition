@@ -67,16 +67,21 @@ def record_path(vault: Path, account_id: str) -> Path:
     return vault / WORKDIR / f"deny-{account_id}.json"
 
 
+def git_output(repo: Path, *args: str) -> str | None:
+    """`git <args>`'s stdout in `repo`, or None when git fails or can't run."""
+    try:
+        result = run_git(repo, *args)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
 def origin_of(folder: Path) -> str | None:
     """The `origin` URL of the repo at `folder` itself (not a parent repo),
     or None when it has no `.git` or no origin."""
     if not (folder / ".git").exists():
         return None
-    try:
-        result = run_git(folder, "remote", "get-url", "origin")
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return (result.stdout.strip() or None) if result.returncode == 0 else None
+    return (git_output(folder, "remote", "get-url", "origin") or "").strip() or None
 
 
 def repo_folders(root: Path | None) -> list[Path]:

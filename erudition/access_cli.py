@@ -40,7 +40,6 @@ import json
 import os
 import re
 import shutil
-import subprocess
 import sys
 import tomllib
 from collections import Counter
@@ -49,7 +48,7 @@ from pathlib import Path
 
 from erudition import access, bootstrap, config, dailynote, denyrules, logline, refusals, suggest, terms
 from erudition.access import ACTIONS, PERSONAL, AccessTable
-from erudition.git_utils import run_git
+from erudition.denyrules import git_output
 from erudition.interface import Interface, InterfaceError, load_interface
 from erudition.lint import parse_frontmatter
 from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, host_key, load_manifest, path_under
@@ -155,12 +154,10 @@ def _toml_key(name: str) -> str:
 
 
 def _toml_value(value: object) -> str:
-    if isinstance(value, bool):
-        return "true" if value else "false"
+    if isinstance(value, (bool, str)):
+        return json.dumps(value, ensure_ascii=False)
     if isinstance(value, (int, float)):
         return str(value)
-    if isinstance(value, str):
-        return json.dumps(value, ensure_ascii=False)
     if isinstance(value, Mapping):
         return "{ " + ", ".join(f"{_toml_key(k)} = {_toml_value(v)}" for k, v in value.items()) + " }"
     if isinstance(value, (list, tuple)):
@@ -396,12 +393,12 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
         raise AccessCliError(f"{refused}. {unwritten}" if accepted else refused) from exc
     sha = denyrules.lock_sha(table)
     changes = denyrules.regenerate(vault, table, sha, host_key())
-    out = [f"Approved: wrote {access.LOCK_PATH} (sha256 {sha[:12]})."]
-    if changes:
-        out.append(f"Deny rules: {len(changes)} change(s).")
-    out += _refresh_claude_mds(vault, table)
-    out.append("Other machines pick it up on their next git pull.")
-    return "\n".join(out)
+    return "\n".join([
+        f"Approved: wrote {access.LOCK_PATH} (sha256 {sha[:12]}).",
+        *([f"Deny rules: {len(changes)} change(s)."] if changes else []),
+        *_refresh_claude_mds(vault, table),
+        "Other machines pick it up on their next git pull.",
+    ])
 
 
 def _refresh_claude_mds(vault: Path, table: AccessTable) -> list[str]:
@@ -473,14 +470,6 @@ def _read_small(path: Path) -> str | None:
     return data.decode("utf-8", errors="replace")
 
 
-def _git(repo: Path, *args: str) -> str | None:
-    try:
-        result = run_git(repo, *args)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return result.stdout if result.returncode == 0 else None
-
-
 def _file_hits(label: str, path: Path, checks: list[tuple[str, re.Pattern[str]]]) -> list[str]:
     hits = [f"{label}:0: secret file: {path.name}"] if _SECRET_NAME_RE.match(path.name) else []
     text = _read_small(path)
@@ -518,13 +507,13 @@ def prescan(vault: Path, table: AccessTable, zone_id: str, deny_terms: Sequence[
         if repo is None or not repo.is_dir():
             hits.append(f"{name}:0: repo: not found under projects_root; not scanned")
             continue
-        tracked = _git(repo, "ls-files", "-z")
+        tracked = git_output(repo, "ls-files", "-z")
         if tracked is None:
             hits.append(f"{name}:0: repo: not a git repository; not scanned")
             continue
         for rel in sorted(filter(None, tracked.split("\0"))):
             hits += _file_hits(f"{name}/{rel}", repo / rel, checks)
-        log = _git(repo, "log", "-50", "--format=%h%x00%B%x1e") or ""
+        log = git_output(repo, "log", "-50", "--format=%h%x00%B%x1e") or ""
         for record in filter(None, (r.strip("\n") for r in log.split("\x1e"))):
             sha, _, message = record.partition("\0")
             hits += _scan_text(f"{name}@{sha}", message, checks)
@@ -889,7 +878,7 @@ def export(vault: Path, zone: str, out: Path) -> str:
         raise AccessCliError(f"Refused: {out} exists and is not an empty folder.")
     interface = _need_interface(vault)
     granted = {a.id for a in table.accounts.values() if a.has_grant_on(zone)}
-    copies: dict[str, Path] = {p.relative_to(vault).as_posix(): p for p in _files_under(vault, spec.notes)}
+    copies = {p.relative_to(vault).as_posix(): p for p in _files_under(vault, spec.notes)}
     touched = 0
     for rel, names in _touched(vault):
         if rel not in copies and granted & set(names) and access.zone_of(table, rel) in (PERSONAL, zone):
@@ -928,7 +917,7 @@ def _tagged(line: str, account_id: str) -> bool:
 def _first_approval(vault: Path) -> dt.date | None:
     """The date `System/access.lock` was first committed, else its
     `approved_at`, else None."""
-    added = _git(vault, "log", "--diff-filter=A", "--format=%aI", "--", access.LOCK_PATH)
+    added = git_output(vault, "log", "--diff-filter=A", "--format=%aI", "--", access.LOCK_PATH)
     stamps = (added or "").split()
     if stamps:
         try:
@@ -993,16 +982,18 @@ def purge(vault: Path, account: str, apply: bool = False, yes: bool = False, ask
                         untagged += 1
     notes = {rel: names for rel, names in _touched(vault) if account in names}
     only = sorted(rel for rel, names in notes.items() if set(names) == {account})
-    report = [f"Purge report for {account}:"]
     count = sum(len(v) for v in lines.values())
-    report.append(f"Tagged Log lines: {count}")
-    report += [f"  {rel}: {line}" for rel, found in sorted(lines.items()) for line in found]
-    report.append(f"Notes it touched: {len(notes)}")
-    report += [f"  {rel}" for rel in sorted(notes)]
-    report.append(f"Touched only by {account}: {len(only)}")
-    report += [f"  {rel}" for rel in only]
     when = first.isoformat() if first else "the first approval (no lock found)"
-    report.append(f"Untagged Log lines on its projects before {when}: {untagged} (written before v6; can't be attributed)")
+    report = [
+        f"Purge report for {account}:",
+        f"Tagged Log lines: {count}",
+        *(f"  {rel}: {line}" for rel, found in sorted(lines.items()) for line in found),
+        f"Notes it touched: {len(notes)}",
+        *(f"  {rel}" for rel in sorted(notes)),
+        f"Touched only by {account}: {len(only)}",
+        *(f"  {rel}" for rel in only),
+        f"Untagged Log lines on its projects before {when}: {untagged} (written before v6; can't be attributed)",
+    ]
     if not apply:
         report.append("Nothing changed; rerun with --apply to remove the tagged lines and the touched_by entries.")
         return "\n".join(report)
