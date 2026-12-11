@@ -192,13 +192,11 @@ def _hooks(home: Path, vault: Path) -> list[list[str]]:
 
 def _clis(manifest: Manifest) -> list[list[str]]:
     commands = list(manifest.check_commands)
-    if not commands:
-        return []
-    with ThreadPoolExecutor(max_workers=len(commands)) as pool:
+    with ThreadPoolExecutor(max_workers=len(commands) or 1) as pool:
         return [[cmd, version] for cmd, version in zip(commands, pool.map(cli_version, commands), strict=True)]
 
 
-def cli_version(command: str, timeout: float = VERSION_TIMEOUT) -> str:
+def cli_version(command: str) -> str:
     """`<command> --version`'s first line, "missing", or "timed out".
 
     Output goes to a temp file, not a pipe: on Windows a `.cmd` shim's
@@ -217,7 +215,7 @@ def cli_version(command: str, timeout: float = VERSION_TIMEOUT) -> str:
         except OSError as exc:
             return f"failed ({exc})"
         try:
-            proc.wait(timeout=timeout)
+            proc.wait(timeout=VERSION_TIMEOUT)
         except subprocess.TimeoutExpired:
             proc.kill()
             try:

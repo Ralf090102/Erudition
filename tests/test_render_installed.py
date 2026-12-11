@@ -179,7 +179,7 @@ def test_a_hanging_version_is_cut_at_the_timeout(tmp_path, monkeypatch):
     _fake_cli(bin_dir, "hangcli", "import time; time.sleep(30)")
     monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
     start = time.perf_counter()
-    assert cli_version("hangcli", timeout=installed.VERSION_TIMEOUT) == "timed out"
+    assert cli_version("hangcli") == "timed out"
     assert time.perf_counter() - start < installed.VERSION_TIMEOUT + 2
 
 

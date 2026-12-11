@@ -978,6 +978,24 @@ def not_a_vault(path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) -> str |
     return f"{path} has neither {manifest_path} nor .obsidian/: not a vault"
 
 
+def vault_manifest(fail: Callable[[str, str, str], object], vault: Path | None, home: Path, missing: str,
+                   bad: str) -> Manifest | None:
+    """The vault's manifest, or None after one `vault` fail: no vault (fix
+    `missing`), not a vault (fix `bad`) or a manifest that doesn't load."""
+    if vault is None:
+        fail("vault", "no vault found", missing)
+        return None
+    why = not_a_vault(vault, configured_manifest_path(home))
+    if why:
+        fail("vault", why, bad)
+        return None
+    try:
+        return load_manifest(vault)
+    except ManifestError as exc:
+        fail("vault", str(exc), f"fix {DEFAULT_MANIFEST_PATH}")
+        return None
+
+
 def _if_set(r: Run, step: str, value: object, apply: Callable[..., None], *args: object) -> None:
     """Apply a step to the value the manifest's [bootstrap] table sets for it."""
     if value:
@@ -999,17 +1017,9 @@ def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
     r = Run(home, bool(args.home), args.dry_run, args.yes, ask)
 
     vault, origin = _find_vault(args, r)
-    if vault is None:
-        r.fail("vault", "no vault found", "pass --vault <path> or run from the vault folder")
-        return 1
-    why = not_a_vault(vault, configured_manifest_path(home))
-    if why:
-        r.fail("vault", why, "pass --vault <path> or run from the vault folder")
-        return 1
-    try:
-        manifest = load_manifest(vault)
-    except ManifestError as exc:
-        r.fail("vault", str(exc), f"fix {DEFAULT_MANIFEST_PATH}")
+    fix = "pass --vault <path> or run from the vault folder"
+    manifest = vault_manifest(r.fail, vault, home, fix, fix)
+    if vault is None or manifest is None:
         return 1
     r.same("vault", f"{vault}{origin}")
     if args.scope:

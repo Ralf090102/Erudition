@@ -31,7 +31,7 @@ import erudition
 from erudition import access, bootstrap, summarise, workdir
 from erudition.dailynote import write_atomic
 from erudition.git_utils import run_git
-from erudition.manifest import DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, ManifestError, host_key, load_manifest
+from erudition.manifest import DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, host_key
 from erudition.scope import Scope
 
 BOOTSTRAP = "erudition bootstrap"
@@ -112,7 +112,7 @@ class Report:
     def failed(self) -> bool:
         return any(record.status == "fail" for record in self.records)
 
-    def add(self, status: Status, check: str, detail: str, subject: str | None = None, fix: str | None = None) -> None:
+    def add(self, status: Status, check: str, detail: str, fix: str | None = None, subject: str | None = None) -> None:
         record = Record(check, status, subject, detail, fix)
         self.records.append(record)
         self.say(record.line())
@@ -120,9 +120,7 @@ class Report:
     ok = functools.partialmethod(add, "ok")
     warn = functools.partialmethod(add, "warn")
     info = functools.partialmethod(add, "info")
-
-    def fail(self, check: str, reason: str, fix: str, subject: str | None = None) -> None:
-        self.add("fail", check, reason, subject, fix)
+    fail = functools.partialmethod(add, "fail")
 
     def say(self, line: str) -> None:
         """A text-mode line that is no check (`Vault: <path>`)."""
@@ -800,17 +798,11 @@ def read_cached(vault: Path, host: str, account: str) -> dict | Literal["missing
 def _check(r: Report, vault: Path | None, home: Path, scope: str | None) -> bool:
     """Record every check. False when the run stopped before checking this
     machine against a vault: no vault, a bad one, or the scope-shell refusal."""
-    if vault is None:
-        r.fail("vault", "no vault found", f"pass --vault <path>, or run {BOOTSTRAP}")
-        return False
-    why = bootstrap.not_a_vault(vault, bootstrap.configured_manifest_path(home))
-    if why:
-        r.fail("vault", why, f"run {BOOTSTRAP} --vault <your vault> (it rewrites the user config's vault_path)")
-        return False
-    try:
-        manifest = load_manifest(vault)
-    except ManifestError as exc:
-        r.fail("vault", str(exc), f"fix {DEFAULT_MANIFEST_PATH}")
+    manifest = bootstrap.vault_manifest(
+        r.fail, vault, home, f"pass --vault <path>, or run {BOOTSTRAP}",
+        f"run {BOOTSTRAP} --vault <your vault> (it rewrites the user config's vault_path)",
+    )
+    if vault is None or manifest is None:
         return False
     r.say(f"Vault: {vault}")
     if scope:
