@@ -177,8 +177,7 @@ def load_interface(vault_path: Path, manifest: Manifest) -> Interface | None:
     if not path.is_file():
         raise InterfaceError(f"Note interface {path} not found ([notes] interface in the manifest)")
     try:
-        with path.open("rb") as f:
-            data = tomllib.load(f)
+        data = tomllib.loads(path.read_bytes().decode())
     except tomllib.TOMLDecodeError as exc:
         raise InterfaceError(f"Can't read the note interface {path}: {exc}") from exc
     try:

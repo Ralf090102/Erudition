@@ -123,8 +123,7 @@ def load_manifest(vault_path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) 
     if not path.is_file():
         return Manifest()
     try:
-        with path.open("rb") as f:
-            data = tomllib.load(f)
+        data = tomllib.loads(path.read_bytes().decode())
     except tomllib.TOMLDecodeError as exc:
         raise ManifestError(f"Can't read the machine manifest {path}: {exc}") from exc
     from erudition.access import refuse_legacy
