@@ -124,7 +124,7 @@ def parse_frontmatter(text: str) -> tuple[dict, int]:
     and one level of nested mapping. Returns (data, index of the first body
     line); ({}, 0) when there is no frontmatter."""
     lines = text.split("\n")
-    if not lines or lines[0].strip() != "---":
+    if lines[0].strip() != "---":
         return {}, 0
     end = next((i for i in range(1, len(lines)) if lines[i].strip() in ("---", "...")), None)
     if end is None:

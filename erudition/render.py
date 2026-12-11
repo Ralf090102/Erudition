@@ -282,7 +282,7 @@ def _log_lines(scan: VaultScan, interface: Interface) -> list[LogLine]:
     for day, note in sorted(dailies, key=lambda pair: pair[0]):
         for index, line in note.section("Log"):
             raw = note.lines[index].rstrip()
-            if raw.startswith("- ") and raw.strip() != "-":
+            if raw.startswith("- "):
                 targets = [m.group(2) for m in lint._WIKILINK_RE.finditer(line)]
                 out.append(LogLine(day=day, text=raw[2:].strip(), targets=targets))
     return out
@@ -501,7 +501,7 @@ def _dashboard_row(entry: Entry, kind: str, model: VaultModel, today: dt.date, o
         done = "–"
     else:
         since = today - dt.timedelta(days=29)
-        done = str(sum(1 for t in entry.tasks if t.done and t.done_on is not None and t.done_on >= since))
+        done = str(sum(1 for t in entry.tasks if t.done and t.done_on and t.done_on >= since))
     checked = sum(1 for m in entry.milestones if m.done)
     name = ("↳ " if entry.parent else "") + f"[[{entry.name}]]" + (" ⚠" if over_caution else "")
     cells = [
