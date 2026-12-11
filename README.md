@@ -562,8 +562,8 @@ Turn it on in the manifest:
 [automation]
 enabled = true
 deny_terms = ["ClientCo"]          # words a written line may never contain (client names)
-# summarizer = "claude -p --model haiku --no-session-persistence"   (default)
-# transcripts_dir = "~/.claude/projects"                            (default; a host section may override)
+# summarizer = "claude -p --model haiku --no-session-persistence --safe-mode --tools="   (default)
+# transcripts_dir = "~/.claude/projects"   (default; a host section may override)
 # backfill_days = 2                (first run looks this far back)
 # quiet_minutes = 15               (the backfill skips transcripts this fresh: probably still open)
 
@@ -571,6 +571,8 @@ deny_terms = ["ClientCo"]          # words a written line may never contain (cli
 "my-app" = "MyApp"
 "api-server" = "API"
 ```
+
+Setting `summarizer` replaces the whole command, flags included, so a vault that wants the summariser's old environment sets it without `--safe-mode --tools=`. The default prompt and flags were chosen by a private eval of the summariser's drafts. With automation on, `erudition doctor` checks the summarizer against the installed `claude --help`: it fails when the CLI lacks an option the default passes (`--model`, `--no-session-persistence`, `--safe-mode`, `--tools`), because every draft would then fall back to its title, and warns for any other option the help doesn't list (the CLI hides some real ones).
 
 The note interface must allow the sources (`[log] sources = [..., "auto:session@*", "auto:git"]`) and can list `"Log (pending)"` in the daily type's `optional_sections`. Each host section needs `projects_root`.
 
@@ -591,7 +593,7 @@ erudition digest --stats [--days N]
 - *Redaction, twice:* the session record is redacted before the summariser sees it (API keys and tokens, private keys, JWTs, bearer tokens, credentials in URLs, `*_KEY=` / `*_TOKEN=` / `password:` style assignments, email addresses, phone numbers, and `deny_terms`), and the summariser's reply is scanned again; a reply that still matches is not written.
 - *Drafts first:* a session line is never written into `## Log` without review.
 - *Stop check:* with git sync on, `stop` refuses to commit a Daily note whose newly added automated lines match a redaction rule, and says which file and rule (never the matched text).
-- *No recursion:* the summariser runs with every tool disallowed, `ERU_AUTOMATION=1` (the session hooks `session-start`, `stop` and `session-end`, and the digest itself, do nothing under it; the `git-guard` and `ticket-gate` guards stay on), and no saved session. The background digest is handed the vault its hook resolved, and Erudition's per-machine folder `.erudition/` carries its own `.gitignore`, so its state is never committed.
+- *No recursion:* the default summariser runs in safe mode with no tools (`--safe-mode --tools=`): user, project and plugin customizations (CLAUDE.md, skills, MCP servers, hooks, plugins) don't load, while admin-managed policy settings, the hooks of managed plugins and permissions still apply. Every tool stays disallowed as before, it runs with `ERU_AUTOMATION=1` (the session hooks `session-start`, `stop` and `session-end`, and the digest itself, do nothing under it) and saves no session. The `git-guard` and `ticket-gate` guards are user hooks, so they run only for a custom summarizer without `--safe-mode`; with no tools, nothing they guard can happen. The background digest is handed the vault its hook resolved, and Erudition's per-machine folder `.erudition/` carries its own `.gitignore`, so its state is never committed.
 - *State* (`.erudition/digest-state.json`) is per machine and untracked: which sessions were drafted, approved or discarded, and when the last run was. So are `.erudition/git-counted/<day>.json` (the commits counted each day, kept 45 days; a run never reaches further back) and `.erudition/verdicts.jsonl`.
 
 ## Configuration
@@ -651,7 +653,7 @@ Every Release step is safe to repeat: files already on PyPI are skipped, and an 
 
 ## Status
 
-Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`; 0.9.0 publishes each release from a merged release PR and adds `erudition upgrade`. 0.10.0 counts commits on every local branch and worktree once, and keeps each reviewed digest draft with its verdict. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
+Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`; 0.9.0 publishes each release from a merged release PR and adds `erudition upgrade`. 0.10.0 counts commits on every local branch and worktree once, and keeps each reviewed digest draft with its verdict. 0.11.0 drafts session lines with a prompt chosen by an eval of the summariser, in safe mode. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
 
 ## License
 

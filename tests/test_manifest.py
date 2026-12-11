@@ -232,7 +232,7 @@ def test_no_automation_table_means_off_with_defaults(tmp_path):
     assert spec.enabled is False
     assert spec.projects == {}
     assert spec.deny_terms == ()
-    assert spec.summarizer == "claude -p --model haiku --no-session-persistence"
+    assert spec.summarizer == "claude -p --model haiku --no-session-persistence --safe-mode --tools="
     assert spec.transcripts_dir == "~/.claude/projects"
     assert spec.backfill_days == 2
     assert spec.quiet_minutes == 15

@@ -7,6 +7,13 @@ and needs no API key. It runs with every tool disallowed, `ERU_AUTOMATION=1`
 any allowlisted repo). It only ever sees text the caller already redacted;
 its reply is scanned again, and a reply that trips a rule is refused.
 
+The default summarizer runs in safe mode with no tools (`--safe-mode
+--tools=`): user, project and plugin customizations (CLAUDE.md, skills, MCP
+servers, hooks, plugins) don't load; admin-managed policy settings, the hooks
+of managed plugins and permissions still apply. `PROMPT` and those flags are
+what a private eval of the summariser measured; change either only from a
+new measurement.
+
 When the call fails in any way, a deterministic line stands in: the
 session's title, else its first prompt.
 """
@@ -40,11 +47,29 @@ Reply with exactly one JSON object and nothing else:
 {{"what": "...", "outcome": "..."}}
 
 Rules:
-- "what": what was done, past tense, at most {what} characters, starting with a verb ("Added", "Fixed", "Planned").
-- "outcome": the result, at most {outcome} characters, or "" when there is none.
-- Plain text only: no markdown, no links, no quotes from files.
+- "what": what was done, past tense, one main clause, at most {what} characters, starting with a verb ("Added", "Fixed", "Planned").
+- "outcome": the result in one or two short phrases, at most {outcome} characters, or "" when there is none. Text past either limit is cut off.
+- Plain text only: no markdown, no backticks, no links, no quotes from files.
 - Never include names of people or companies, credentials, email addresses, or anything marked [REDACTED].
-- Describe the work at the level of features and decisions, not individual files.
+- Describe features and decisions. Never write a file name (like name.md) or an internal code or id; say what the item is.
+
+Main work:
+- "what" names the session's main piece of work across the whole session, often not the last prompt. If there were several pieces, name the largest one or two.
+- Sessions often end with a handoff, a side question or a small add-on: name the work before it first. A handoff is the main work only when it was the whole session.
+- Work another thread or an earlier session did, which this session only checked or recorded, is not this session's work.
+
+Only what was done:
+- A user prompt or slash command is a request, not evidence. Report work as done only when the commits, the changed files or the agent's replies show it.
+- Work handed off, still running, interrupted, or only planned is reported as exactly that ("Planned", "Started", "Handed off").
+- Don't overstate or guess delivery: "shipped", "released", "merged", "pushed" or "local" only when the record shows it; otherwise "committed".
+
+Leave out housekeeping:
+- Housekeeping is the session's bookkeeping about itself: wrapping up the session, logging to the daily log, updating notes about the session, catching up on context.
+- Never put it in "what" or "outcome" unless it was the whole session. When the final reply is a wrap-up, describe the work before it.
+
+The outcome:
+- What now works, was found or was decided. Never restate "what"; never bookkeeping ("nothing committed", "left uncommitted", "findings recorded").
+- Keep the record's key reference (short sha, PR number, version, test count), never a bare "Committed" or "Five PRs". Counts only as the record shows them.
 
 Project: {project}
 
@@ -79,21 +104,43 @@ def cut(text: str, limit: int) -> str:
     return head.rstrip(" ,;:-") + "…"
 
 
+def parse_summarizer(text: str) -> list[str]:
+    """Split an `[automation] summarizer` string into words the way the
+    summariser runs it. Raises ValueError when it doesn't parse or is empty."""
+    argv = shlex.split(text, posix=sys.platform != "win32")
+    if sys.platform == "win32":
+        argv = [a.strip('"') for a in argv]
+    if not argv or not argv[0]:
+        raise ValueError("empty summarizer")
+    return argv
+
+
+def is_claude(exe: str) -> bool:
+    """True when the executable is Claude Code's `claude` (any folder, any
+    extension), which gets the text output and disallowed-tools flags."""
+    return os.path.basename(exe).lower().split(".")[0] == "claude"
+
+
 def _command(summarizer: str) -> list[str] | None:
     try:
-        argv = shlex.split(summarizer, posix=sys.platform != "win32")
+        argv = parse_summarizer(summarizer)
     except ValueError:
         return None
-    if not argv:
-        return None
-    argv = [a.strip('"') if sys.platform == "win32" else a for a in argv]
     exe = shutil.which(argv[0])
     if exe is None:
         return None
     argv[0] = exe
-    if os.path.basename(exe).lower().split(".")[0] == "claude":
+    if is_claude(exe):
         argv += ["--output-format", "text", "--disallowedTools", *_DISALLOWED]
     return argv
+
+
+def work_dir() -> str:
+    """The summariser's one fixed working folder, created if missing."""
+    # platform: Claude Code makes a ~/.claude/projects folder per new cwd, so the cwd stays fixed.
+    cwd = os.path.join(tempfile.gettempdir(), "erudition-summarise")
+    os.makedirs(cwd, exist_ok=True)
+    return cwd
 
 
 def _parse_reply(stdout: str) -> tuple[str, str] | None:
@@ -132,9 +179,7 @@ def summarise(
         return fallback(title, first_prompt, "summarizer not found", deny_terms)
     prompt = PROMPT.format(what=WHAT_LIMIT, outcome=OUTCOME_LIMIT, project=project, record=record_text)
     env = {**os.environ, "ERU_AUTOMATION": "1"}
-    # platform: Claude Code makes a ~/.claude/projects folder per new cwd, so the cwd stays fixed.
-    cwd = os.path.join(tempfile.gettempdir(), "erudition-summarise")
-    os.makedirs(cwd, exist_ok=True)
+    cwd = work_dir()
     try:
         result = _run(argv, prompt, timeout, cwd, env)
     except subprocess.TimeoutExpired:

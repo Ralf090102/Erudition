@@ -43,7 +43,7 @@ class BootstrapSpec:
     settings_fragment: str | None = None
 
 
-DEFAULT_SUMMARIZER = "claude -p --model haiku --no-session-persistence"
+DEFAULT_SUMMARIZER = "claude -p --model haiku --no-session-persistence --safe-mode --tools="
 
 
 @dataclass(frozen=True)
