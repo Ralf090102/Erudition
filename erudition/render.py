@@ -387,12 +387,9 @@ def _short(text: str) -> str:
 def _threads(vault: Path, interface: Interface) -> str:
     try:
         text = (vault / interface.folders.threads).read_text(encoding="utf-8")
-    except OSError:
+    except (FileNotFoundError, NotADirectoryError):
         return "- none"
-    text = text.replace("\r\n", "\n")
-    _, start = parse_frontmatter(text)
-    body = "\n".join(text.split("\n")[start:]).strip()
-    return body or "- none"
+    return "\n".join(text.split("\n")[parse_frontmatter(text)[1] :]).strip() or "- none"
 
 
 def _action_line(note: Note, interface: Interface) -> str:
