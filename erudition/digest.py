@@ -36,7 +36,7 @@ from erudition import gitsource, logline, pending, state
 from erudition.gitsource import git_lines
 from erudition.interface import Interface
 from erudition.logline import Draft
-from erudition.manifest import AutomationSpec, Manifest
+from erudition.manifest import AutomationSpec, Manifest, machine_name
 from erudition.redact import redact
 from erudition.summarise import Summary, summarise
 from erudition.transcript import find_transcripts, logged_itself, parse, project_for, record_for_llm
@@ -362,19 +362,20 @@ def _guarded(fn, ctx, path, report, data) -> None:
 
 @contextmanager
 def _run_lock(vault: Path) -> Iterator[bool]:
-    """Yields whether this run got the lock. On exit it removes only its
-    own lock: if another run took over a lock it thought stale, deleting
-    theirs would let a third one start."""
+    """Yields whether this run got the lock. A lock past the stale age, or
+    whose run died on this machine, is taken over the way the writer lock
+    is. On exit it removes only its own lock: if another run took over a
+    lock it thought stale, deleting theirs would let a third one start."""
     path = Path(vault) / ".erudition" / LOCK_NAME
     ensure_workdir(path.parent)
     try:
-        if path.exists() and time.time() - path.stat().st_mtime > _STALE_LOCK_SECONDS:
-            path.unlink(missing_ok=True)
+        if path.exists():
+            logline._take_over(path, _STALE_LOCK_SECONDS)
         fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
     except (FileExistsError, PermissionError):
         yield False
         return
-    mine = f"{os.getpid()}-{time.time_ns()}"
+    mine = f"{os.getpid()} {machine_name()} {time.time_ns()}"
     try:
         os.write(fd, mine.encode())
         os.close(fd)
