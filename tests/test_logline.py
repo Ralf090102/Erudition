@@ -332,6 +332,33 @@ def test_upsert_replaces_by_id_and_keeps_crlf(vault, interface):
     assert same.status == "duplicate"
 
 
+@pytest.mark.parametrize("first_count", ["13 commits", "10 commits"])
+def test_upsert_collapses_copies_a_union_merge_left(vault, interface, first_count):
+    """Two machines' Dailies union-merged can hold one id twice; seen 2026-12-10
+    as ^git-20261210-erudition at 13 and 10 commits. One upsert leaves one line,
+    including when the first copy already reads as the new line."""
+    from erudition.logline import Draft, upsert_log_line
+
+    path = vault / DAILY
+    path.parent.mkdir(parents=True)
+    path.write_text(
+        "# x\n\n## Log\n"
+        f"- [[Alpha]] {first_count} → latest: a (auto:git) ^git-20261205-alpha\n"
+        "- [[Alpha]] fixed a thing (manual)\n"
+        "- [[Alpha]] 13 commits → latest: b (auto:git) ^git-20261205-alpha\n",
+        encoding="utf-8",
+    )
+
+    result = upsert_log_line(vault, interface, Draft("Alpha", "10 commits", "latest: a", "auto:git", "git-20261205-alpha", DAY))
+
+    assert result.status == "updated"
+    assert path.read_text(encoding="utf-8") == (
+        "# x\n\n## Log\n"
+        "- [[Alpha]] 10 commits → latest: a (auto:git) ^git-20261205-alpha\n"
+        "- [[Alpha]] fixed a thing (manual)\n"
+    )
+
+
 @pytest.mark.parametrize("newline", [b"\n", b"\r\n"])
 def test_append_keeps_the_dailys_line_endings(vault, interface, newline):
     path = vault / DAILY

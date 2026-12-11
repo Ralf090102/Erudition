@@ -250,14 +250,16 @@ def upsert_log_line(vault: Path, interface: Interface, draft: "Draft") -> LogRes
         if target.is_file():
             text, newline = dailynote.read(target)
             lines = text.split("\n")
-            for i, existing in enumerate(lines):
-                if pattern.match(existing):
-                    if existing.strip() == line:
-                        return LogResult("duplicate", f"Unchanged: ^{draft.id} in {rel}.", rel)
-                    lines[i] = line
-                    updated = "\n".join(lines)
-                    dailynote.write_atomic(vault, target, updated.replace("\n", newline), newline="")
-                    return LogResult("updated", f"Updated in {rel}: {line}", rel, updated)
+            # platform: git's union merge (Daily/** merge=union) keeps both machines' copies of a line they each updated.
+            copies = [i for i, existing in enumerate(lines) if pattern.match(existing)]
+            if copies:
+                first, extra = copies[0], set(copies[1:])
+                if lines[first].strip() == line and not extra:
+                    return LogResult("duplicate", f"Unchanged: ^{draft.id} in {rel}.", rel)
+                lines[first] = line
+                updated = "\n".join(existing for i, existing in enumerate(lines) if i not in extra)
+                dailynote.write_atomic(vault, target, updated.replace("\n", newline), newline="")
+                return LogResult("updated", f"Updated in {rel}: {line}", rel, updated)
         return append_log_line(
             vault, interface, draft.project, draft.what, draft.outcome, draft.source, draft.id, draft.date,
             draft.account,
