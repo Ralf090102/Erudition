@@ -31,22 +31,22 @@ for findings that are new in files that changed.
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
 from erudition import pending
 from erudition.logline import split_source
-from erudition.interface import Interface
-from erudition.manifest import path_under
+from erudition.interface import Interface, NoteType
+from erudition.manifest import DEFAULT_MANIFEST_PATH, path_under
 from erudition.workdir import ensure as ensure_workdir
 
-STATE_FILE = ".erudition/lint.json"
 _STATE_VERSION = 1
 _MAX_STOP_LINES = 5
 
@@ -59,8 +59,9 @@ _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _OPEN_TASK_RE = re.compile(r"^\s*[-*+]\s+\[ \]")
 _SOURCE_RE = re.compile(r"\((?P<source>[^()]+)\)(?:\s+\^(?P<id>[A-Za-z0-9-]+))?\s*$")
 _PROVENANCE_RE = re.compile(r"\((?:stated|adopted)\s+\d{4}-\d{2}-\d{2}\)")
-_ACCOUNT_RE = re.compile(r"[a-z0-9-]+")
 _ABSOLUTE_RE = re.compile(r"^(?:[A-Za-z]:[\\/]|[\\/]|~)")
+
+Found = Iterator[tuple[str, str, str]]
 
 
 @dataclass(frozen=True)
@@ -113,12 +114,9 @@ class Note:
 class VaultScan:
     """`files`: every file's vault-relative path and mtime. `notes`: every .md file."""
 
-    root: Path
     files: dict[str, float]
     notes: dict[str, Note]
     resolver: "Resolver"
-
-
 
 
 def parse_frontmatter(text: str) -> tuple[dict, int]:
@@ -126,7 +124,7 @@ def parse_frontmatter(text: str) -> tuple[dict, int]:
     and one level of nested mapping. Returns (data, index of the first body
     line); ({}, 0) when there is no frontmatter."""
     lines = text.split("\n")
-    if not lines or lines[0].strip() != "---":
+    if lines[0].strip() != "---":
         return {}, 0
     end = next((i for i in range(1, len(lines)) if lines[i].strip() in ("---", "...")), None)
     if end is None:
@@ -137,27 +135,25 @@ def parse_frontmatter(text: str) -> tuple[dict, int]:
         stripped = raw.strip()
         if not stripped or stripped.startswith("#"):
             continue
-        if raw[0] in " \t":
-            if key is None:
-                continue
-            if stripped.startswith("- ") or stripped == "-":
-                if not isinstance(data.get(key), list):
-                    data[key] = []
-                data[key].append(_unquote(stripped[1:].strip()))
-            elif ":" in stripped:
-                if not isinstance(data.get(key), dict):
-                    data[key] = {}
-                sub, value = stripped.split(":", 1)
-                data[key][sub.strip()] = _unquote(value.strip())
+        nested = raw[0] in " \t"
+        if nested and key is None:
             continue
-        if ":" not in raw:
+        if nested and (stripped.startswith("- ") or stripped == "-"):
+            if not isinstance(data[key], list):
+                data[key] = []
+            data[key].append(_unquote(stripped[1:].strip()))
             continue
-        name, value = raw.split(":", 1)
-        key, value = name.strip(), value.strip()
-        if value.startswith("[") and value.endswith("]"):
-            data[key] = [_unquote(v.strip()) for v in value[1:-1].split(",") if v.strip()]
+        name, colon, value = (part.strip() for part in stripped.partition(":"))
+        if not colon:
+            continue
+        if nested:
+            if not isinstance(data[key], dict):
+                data[key] = {}
+            data[key][name] = _unquote(value)
+        elif value.startswith("[") and value.endswith("]"):
+            key, data[name] = name, [_unquote(v.strip()) for v in value[1:-1].split(",") if v.strip()]
         else:
-            data[key] = _unquote(value)
+            key, data[name] = name, _unquote(value)
     return data, end + 1
 
 
@@ -174,26 +170,18 @@ def parse_note(rel: str, text: str, size: int) -> Note:
     in_fence = None
     for index, line in enumerate(text.split("\n")):
         fence = _FENCE_RE.match(line)
-        if fence:
-            marker = fence.group(1)
-            if in_fence is None:
-                in_fence = marker
-                continue
-            if marker == in_fence:
-                in_fence = None
-                continue
-        if in_fence is not None:
+        if fence and in_fence in (None, fence[1]):
+            in_fence = None if in_fence else fence[1]
+            continue
+        if in_fence:
             continue
         prose = _INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), line)
         note.prose.append((index, prose))
-        if index >= body_start:
-            heading = _HEADING_RE.match(prose)
-            if heading:
-                note.headings.append((index, len(heading.group(1)), heading.group(2)))
-        for match in _WIKILINK_RE.finditer(prose):
-            note.links.append((match.group(1) == "!", match.group(2)))
-        for match in _MD_EMBED_RE.finditer(prose):
-            note.md_embeds.append(match.group(1))
+        heading = _HEADING_RE.match(prose) if index >= body_start else None
+        if heading:
+            note.headings.append((index, len(heading[1]), heading[2]))
+        note.links += [(bang == "!", target) for bang, target in _WIKILINK_RE.findall(prose)]
+        note.md_embeds += _MD_EMBED_RE.findall(prose)
     return note
 
 
@@ -250,46 +238,52 @@ class Resolver:
         return []
 
 
-def file_mtimes(vault: Path) -> dict[str, float]:
-    """Every file's mtime, skipping dot folders: a stat-only walk."""
-    vault = Path(vault)
-    out: dict[str, float] = {}
+def _walk(vault: Path) -> Iterator[tuple[str, str, os.stat_result]]:
+    """Every file outside dot folders as (vault-relative path, full path,
+    stat), folder by folder, each in name order."""
     for dirpath, dirnames, filenames in os.walk(vault):
-        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
         rel_dir = Path(dirpath).relative_to(vault).as_posix()
-        for name in filenames:
+        for name in sorted(filenames):
+            full = os.path.join(dirpath, name)
             try:
-                out[name if rel_dir == "." else f"{rel_dir}/{name}"] = os.stat(os.path.join(dirpath, name)).st_mtime
+                stat = os.stat(full)
             except OSError:
                 continue
-    return out
+            yield name if rel_dir == "." else f"{rel_dir}/{name}", full, stat
+
+
+def file_mtimes(vault: Path) -> dict[str, float]:
+    """Every file's mtime, skipping dot folders: a stat-only walk."""
+    return {rel: stat.st_mtime for rel, _, stat in _walk(Path(vault))}
 
 
 def scan_vault(vault: Path) -> VaultScan:
     """Read every file in the vault once, skipping dot folders."""
-    vault = Path(vault)
     files: dict[str, float] = {}
     notes: dict[str, Note] = {}
-    for dirpath, dirnames, filenames in os.walk(vault):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-        base = Path(dirpath)
-        for name in sorted(filenames):
-            full = base / name
-            rel = full.relative_to(vault).as_posix()
+    for rel, full, stat in _walk(Path(vault)):
+        files[rel] = stat.st_mtime
+        if rel.endswith(".md"):
             try:
-                stat = full.stat()
+                text = Path(full).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            files[rel] = stat.st_mtime
-            if name.endswith(".md"):
-                try:
-                    text = full.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                notes[rel] = parse_note(rel, text, stat.st_size)
-    return VaultScan(root=vault, files=files, notes=notes, resolver=Resolver(files))
+            notes[rel] = parse_note(rel, text, stat.st_size)
+    return VaultScan(files=files, notes=notes, resolver=Resolver(files))
 
 
+def child_folders(scan: VaultScan, root: str, depth: int) -> list[str]:
+    """Folders under `root` that hold files, as paths relative to it, from
+    one to `depth` levels down; sorted, so a parent comes before its children."""
+    root = root.strip("/")
+    base = root.count("/") + 1
+    found: set[str] = set()
+    for rel in scan.files:
+        if rel.startswith(root + "/"):
+            parts = rel.split("/")[base:-1]
+            found.update("/".join(parts[:level]) for level in range(1, min(depth, len(parts)) + 1))
+    return sorted(found)
 
 
 def _under(rel: str, folder: str) -> bool:
@@ -299,9 +293,7 @@ def _under(rel: str, folder: str) -> bool:
 
 def is_linted(rel: str, interface: Interface) -> bool:
     rendered = {interface.render.current, interface.render.dashboard, interface.render.installed}
-    return not (
-        _under(rel, interface.folders.archive) or interface.is_exempt(rel) or rel in rendered
-    )
+    return not (_under(rel, interface.folders.archive) or interface.is_exempt(rel) or rel in rendered)
 
 
 def note_type(note: Note, interface: Interface) -> tuple[str | None, str | None]:
@@ -317,98 +309,84 @@ def note_type(note: Note, interface: Interface) -> tuple[str | None, str | None]
 
 def lint_vault(vault: Path, interface: Interface, scan: VaultScan | None = None) -> list[Finding]:
     scan = scan or scan_vault(vault)
-    findings: list[Finding] = []
-    inbound = _inbound_links(scan)
-
+    linked = _linked(scan)
+    findings = size_findings(scan, interface)
     for rel, note in scan.notes.items():
-        if not is_linted(rel, interface):
-            continue
-        expected, effective = note_type(note, interface)
-        findings += _frontmatter(note, interface, expected, effective)
-        findings += _touched_by(note, interface)
-        if effective in interface.types:
-            findings += _sections(note, interface, effective)
-        if effective == "daily" or interface.daily_date(rel) is not None:
-            findings += _log_lines(note, interface)
-            findings += _pending_lines(note, interface)
-        findings += _links(note, scan.resolver)
-        if effective == "resource" and not inbound.get(rel):
-            findings.append(Finding("warn", rel, "L8", "no note links to this resource"))
-        findings += _now_items(note)
-
-    findings += size_findings(scan, interface)
+        rules = [_memory(note, interface)]
+        if is_linted(rel, interface):
+            rules.append(_note_rules(note, interface, scan.resolver, linked))
+        findings += [Finding(level, rel, rule, message) for found in rules for level, rule, message in found]
     findings += _duplicate_names(scan, interface)
-    findings += _attachments(scan, interface, inbound)
-    findings += _memory(scan, interface)
+    findings += _attachments(scan, interface, linked)
     findings += _project_folders(scan, interface)
     return sorted(findings, key=lambda f: (f.path, f.rule, f.message))
+
+
+def _note_rules(note: Note, interface: Interface, resolver: Resolver, linked: set[str | None]) -> Found:
+    """The findings of one linted note, as (level, rule, message)."""
+    expected, effective = note_type(note, interface)
+    spec = interface.types[effective] if effective else None
+    yield from _frontmatter(note, expected, spec)
+    value = note.frontmatter.get("touched_by")
+    for name in value if isinstance(value, list) else [value] if isinstance(value, str) and value else []:
+        if _undeclared(interface, name):
+            yield "error", "L15", f"touched_by names {name!r}, an account the manifest doesn't declare"
+    if spec:
+        yield from _sections(note, spec)
+    if effective == "daily" or interface.daily_date(note.rel) is not None:
+        yield from _log_lines(note, interface)
+        yield from _pending_lines(note, interface)
+    seen = set()
+    for embed, raw in note.links:
+        target = link_target(raw)
+        if target and target not in seen and resolver.resolve(target) is None:
+            yield "warn", "L7", f"{'embed' if embed else 'link'} [[{target}]] points at no note"
+        seen.add(target)
+    if effective == "resource" and note.rel not in linked:
+        yield "warn", "L8", "no note links to this resource"
+    now = section_lines(note.section("Objectives"), note.headings, "Now", level=3)
+    count = sum(1 for _, line in now if _OPEN_TASK_RE.match(line))
+    if count > 5:
+        yield "warn", "L12", f"### Now has {count} open items (keep it to about 5)"
 
 
 def _undeclared(interface: Interface, account: str) -> bool:
     return interface.accounts is not None and account not in interface.accounts
 
 
-def _touched_by(note: Note, interface: Interface) -> list[Finding]:
-    value = note.frontmatter.get("touched_by")
-    names = value if isinstance(value, list) else [value] if isinstance(value, str) and value else []
-    return [
-        Finding("error", note.rel, "L15", f"touched_by names {name!r}, an account the manifest doesn't declare")
-        for name in names
-        if _undeclared(interface, name)
-    ]
-
-
-def _frontmatter(note: Note, interface: Interface, expected: str | None, effective: str | None) -> list[Finding]:
-    out = []
-    declared = note.frontmatter.get("type")
+def _frontmatter(note: Note, expected: str | None, spec: NoteType | None) -> Found:
+    frontmatter = note.frontmatter
+    declared = frontmatter.get("type")
     if expected and declared != expected:
         what = f"type is {declared!r}" if declared else "no type"
-        out.append(Finding("warn", note.rel, "L1", f"{what}; this location holds {expected!r} notes"))
-    spec = interface.types.get(effective) if effective else None
+        yield "warn", "L1", f"{what}; this location holds {expected!r} notes"
     if spec is None:
-        return out
+        return
     for name in spec.required:
-        if name not in note.frontmatter:
-            out.append(Finding("error", note.rel, "L1", f"frontmatter has no {name!r} ({spec.name})"))
+        if name not in frontmatter:
+            yield "error", "L1", f"frontmatter has no {name!r} ({spec.name})"
     for name, allowed in spec.enums.items():
-        value = note.frontmatter.get(name)
-        if name in note.frontmatter and value not in allowed:
-            out.append(
-                Finding("error", note.rel, "L1", f"{name} is {value!r}; expected one of {', '.join(allowed)}")
-            )
-    repo = note.frontmatter.get("repo")
+        if name in frontmatter and frontmatter[name] not in allowed:
+            yield "error", "L1", f"{name} is {frontmatter[name]!r}; expected one of {', '.join(allowed)}"
+    repo = frontmatter.get("repo")
     if isinstance(repo, str) and _ABSOLUTE_RE.match(repo) and "://" not in repo:
-        out.append(Finding("warn", note.rel, "L1", f"repo is an absolute path ({repo}); use the folder name"))
-    return out
+        yield "warn", "L1", f"repo is an absolute path ({repo}); use the folder name"
 
 
-def _sections(note: Note, interface: Interface, type_name: str) -> list[Finding]:
-    spec = interface.types[type_name]
-    if not spec.sections:
-        return []
+def _sections(note: Note, spec: NoteType) -> Found:
     actual = [title for _, level, title in note.headings if level == 2]
     required = [t for t in actual if t in spec.sections]
-    out = []
+    present = [t for t in spec.sections if t in actual]
     missing = [t for t in spec.sections if t not in actual]
     if missing:
-        out.append(Finding("warn", note.rel, "L2", f"missing section(s): {', '.join(missing)}"))
-    present = [t for t in spec.sections if t in actual]
+        yield "warn", "L2", f"missing section(s): {', '.join(missing)}"
     if required != present:
-        out.append(
-            Finding("warn", note.rel, "L2", f"sections out of order: {', '.join(required)} (expected {', '.join(present)})")
-        )
+        yield "warn", "L2", f"sections out of order: {', '.join(required)} (expected {', '.join(present)})"
     if present:
         last_required = max(i for i, t in enumerate(actual) if t in spec.sections)
-        extras = [
-            t
-            for t in actual[:last_required]
-            if t not in spec.sections and t not in spec.optional_sections
-        ]
+        extras = [t for t in actual[:last_required] if t not in spec.sections + spec.optional_sections]
         if extras:
-            out.append(
-                Finding("warn", note.rel, "L2", f"unexpected section(s) before {actual[last_required]}: {', '.join(extras)}")
-            )
-    return out
+            yield "warn", "L2", f"unexpected section(s) before {actual[last_required]}: {', '.join(extras)}"
 
 
 def size_kind(note: Note, interface: Interface) -> str | None:
@@ -424,8 +402,7 @@ def size_kind(note: Note, interface: Interface) -> str | None:
         return None
     if PurePosixPath(rel).name == "CLAUDE.md":
         return "CLAUDE.md"
-    _, effective = note_type(note, interface)
-    return effective if effective in interface.types else None
+    return note_type(note, interface)[1]
 
 
 def size_findings(scan: VaultScan, interface: Interface) -> list[Finding]:
@@ -433,180 +410,125 @@ def size_findings(scan: VaultScan, interface: Interface) -> list[Finding]:
     out = []
     for note in scan.notes.values():
         kind = size_kind(note, interface)
-        if kind:
-            out += _size(note, interface.tier_for(kind), kind)
+        tier = interface.tier_for(kind) if kind else None
+        if tier is None:
+            continue
+        kb = note.size / 1024
+        for level, name, limit in (("error", "action", tier.action), ("warn", "caution", tier.caution)):
+            if kb > limit:
+                message = f"{kb:.1f} KB is past the {kind} {name} size ({limit:g} KB)"
+                out.append(Finding(level, note.rel, "L3", message, ident=name))
+                break
     return out
 
 
-def _size(note: Note, tier, kind: str) -> list[Finding]:
-    if tier is None:
-        return []
-    kb = note.size / 1024
-    if kb > tier.action:
-        return [Finding("error", note.rel, "L3", f"{kb:.1f} KB is past the {kind} action size ({tier.action:g} KB)", ident="action")]
-    if kb > tier.caution:
-        return [Finding("warn", note.rel, "L3", f"{kb:.1f} KB is past the {kind} caution size ({tier.caution:g} KB)", ident="caution")]
-    return []
+def _short(raw: str) -> str:
+    return raw if len(raw) <= 60 else raw[:57] + "..."
 
 
-def _log_lines(note: Note, interface: Interface) -> list[Finding]:
-    out = []
+def _allowed_tag(raw: str, interface: Interface) -> re.Match[str] | None:
+    """The line's trailing `(source)` tag when the interface allows it."""
+    match = _SOURCE_RE.search(raw)
+    return match if match and interface.log.allows(match["source"].strip()) else None
+
+
+def _tag_account(interface: Interface, tag: re.Match[str], short: str) -> Found:
+    """L15 for a source tag the interface allows: its account, when it has
+    one, must be declared."""
+    account = split_source(tag["source"])[1]
+    if account and _undeclared(interface, account):
+        yield "error", "L15", f"Log tag names {account!r}, an account the manifest doesn't declare: {short}"
+
+
+def _log_lines(note: Note, interface: Interface) -> Found:
     for index, line in note.section("Log"):
         if not line.strip() or line[0] in " \t" or line.strip() == "-":
             continue
         raw = note.lines[index].rstrip()
-        short = raw if len(raw) <= 60 else raw[:57] + "..."
+        short = _short(raw)
         if not raw.startswith("- [["):
-            out.append(Finding("warn", note.rel, "L4", f"Log line doesn't start with '- [[': {short}"))
-        match = _SOURCE_RE.search(raw)
-        if not match or not interface.log.allows(match.group("source").strip()):
-            out.append(Finding("warn", note.rel, "L5", f"Log line has no source tag: {short}"))
-        else:
-            if match.group("source").startswith("auto:") and not match.group("id"):
-                out.append(Finding("warn", note.rel, "L5", f"automated Log line has no ^id: {short}"))
-            out += _tag_account(note, interface, match.group("source"), short)
-    return out
+            yield "warn", "L4", f"Log line doesn't start with '- [[': {short}"
+        tag = _allowed_tag(raw, interface)
+        if not tag:
+            yield "warn", "L5", f"Log line has no source tag: {short}"
+            continue
+        if tag["source"].startswith("auto:") and not tag["id"]:
+            yield "warn", "L5", f"automated Log line has no ^id: {short}"
+        yield from _tag_account(interface, tag, short)
 
 
-def _tag_account(note: Note, interface: Interface, tag: str, short: str) -> list[Finding]:
-    """L15 for a source tag the interface allows: its account, when it has
-    one in the account-ID shape, must be declared."""
-    account = split_source(tag)[1]
-    if not account or not _ACCOUNT_RE.fullmatch(account) or not _undeclared(interface, account):
-        return []
-    return [Finding("error", note.rel, "L15", f"Log tag names {account!r}, an account the manifest doesn't declare: {short}")]
-
-
-def _pending_lines(note: Note, interface: Interface) -> list[Finding]:
-    out = []
+def _pending_lines(note: Note, interface: Interface) -> Found:
     for index, _prose in note.section(pending.PENDING):
         raw = note.lines[index].strip()
-        match = _SOURCE_RE.search(raw)
-        if raw and match and interface.log.allows(match.group("source").strip()):
-            out += _tag_account(note, interface, match.group("source"), raw if len(raw) <= 60 else raw[:57] + "...")
-        if not raw or pending.pending_id(raw):
-            continue
-        short = raw if len(raw) <= 60 else raw[:57] + "..."
-        out.append(Finding("warn", note.rel, "L14", f"pending line list_pending can't see (no ^id): {short}"))
-    return out
+        tag = _allowed_tag(raw, interface)
+        if tag:
+            yield from _tag_account(interface, tag, _short(raw))
+        if raw and not pending.pending_id(raw):
+            yield "warn", "L14", f"pending line list_pending can't see (no ^id): {_short(raw)}"
 
 
-def _links(note: Note, resolver: Resolver) -> list[Finding]:
-    out, seen = [], set()
-    for embed, raw in note.links:
-        target = link_target(raw)
-        if not target or target in seen:
-            continue
-        seen.add(target)
-        if resolver.resolve(target) is None:
-            kind = "embed" if embed else "link"
-            out.append(Finding("warn", note.rel, "L7", f"{kind} [[{target}]] points at no note"))
-    return out
-
-
-def _now_items(note: Note) -> list[Finding]:
-    objectives = note.section("Objectives")
-    if not objectives:
-        return []
-    headings = [(i, lvl, t) for i, lvl, t in note.headings]
-    now = section_lines(objectives, headings, "Now", level=3)
-    count = sum(1 for _, line in now if _OPEN_TASK_RE.match(line))
-    if count > 5:
-        return [Finding("warn", note.rel, "L12", f"### Now has {count} open items (keep it to about 5)")]
-    return []
-
-
-def _inbound_links(scan: VaultScan) -> dict[str, set[str]]:
-    """Resolved target -> the notes that link or embed it."""
-    inbound: dict[str, set[str]] = {}
+def _linked(scan: VaultScan) -> set[str | None]:
+    """Every file some other note links or embeds."""
+    resolve = scan.resolver.resolve
+    linked: set[str | None] = set()
     for rel, note in scan.notes.items():
-        for _, raw in note.links:
-            target = scan.resolver.resolve(link_target(raw))
-            if target and target != rel:
-                inbound.setdefault(target, set()).add(rel)
-        for raw in note.md_embeds:
-            target = scan.resolver.resolve(raw) or scan.resolver.resolve(raw.rsplit("/", 1)[-1])
-            if target and target != rel:
-                inbound.setdefault(target, set()).add(rel)
-    return inbound
+        targets = [resolve(link_target(raw)) for _, raw in note.links]
+        targets += [resolve(raw) or resolve(raw.rsplit("/", 1)[-1]) for raw in note.md_embeds]
+        linked.update(target for target in targets if target != rel)
+    return linked
 
 
 def _duplicate_names(scan: VaultScan, interface: Interface) -> list[Finding]:
     by_name: dict[str, list[str]] = {}
     for rel in scan.notes:
         name = rel.rsplit("/", 1)[-1].lower()
-        if name == "readme.md" or not is_linted(rel, interface):
-            continue
-        by_name.setdefault(name, []).append(rel)
-    out = []
-    for paths in by_name.values():
-        if len(paths) < 2:
-            continue
-        for rel in paths:
-            others = ", ".join(p for p in paths if p != rel)
-            out.append(Finding("error", rel, "L6", f"shares its name with {others}"))
-    return out
+        if name != "readme.md" and is_linted(rel, interface):
+            by_name.setdefault(name, []).append(rel)
+    return [
+        Finding("error", rel, "L6", f"shares its name with {', '.join(p for p in paths if p != rel)}")
+        for paths in by_name.values()
+        if len(paths) > 1
+        for rel in paths
+    ]
 
 
-def _attachments(scan: VaultScan, interface: Interface, inbound: dict[str, set[str]]) -> list[Finding]:
+def _attachments(scan: VaultScan, interface: Interface, linked: set[str | None]) -> Iterator[Finding]:
     folder = interface.folders.attachments
-    out = []
     for rel in scan.files:
         if not _under(rel, folder) or not is_linted(rel, interface):
             continue
-        suffix = PurePosixPath(rel).suffix.lower()
-        if suffix not in _IMAGE_SUFFIXES:
-            out.append(Finding("warn", rel, "L9", f"not an image; {folder}/ holds images only"))
-        elif not inbound.get(rel):
-            out.append(Finding("warn", rel, "L9", "no note embeds this image"))
-    return out
+        if PurePosixPath(rel).suffix.lower() not in _IMAGE_SUFFIXES:
+            yield Finding("warn", rel, "L9", f"not an image; {folder}/ holds images only")
+        elif rel not in linked:
+            yield Finding("warn", rel, "L9", "no note embeds this image")
 
 
-def _memory(scan: VaultScan, interface: Interface) -> list[Finding]:
-    folder = interface.folders.memory
-    threads = interface.folders.threads
-    index = f"{folder.strip('/')}/MEMORY.md"
-    out = []
-    for rel, note in scan.notes.items():
-        if not _under(rel, folder) and rel != threads:
-            continue
-        body = [line for line in note.lines[parse_frontmatter(note.text)[1]:] if line.strip()]
-        if rel == threads:
-            if len(body) > 5:
-                out.append(Finding("warn", rel, "L11", f"{len(body)} lines; keep open threads to 5"))
-            continue
-        if rel == index:
-            if len(body) > 8:
-                out.append(Finding("warn", rel, "L10", f"{len(body)} lines; keep the memory index to 8"))
-            continue
-        body_text = "\n".join(body)
-        if interface.memory.require_provenance and not _PROVENANCE_RE.search(body_text):
-            out.append(Finding("warn", rel, "L10", "no rule carries a (stated YYYY-MM-DD) or (adopted YYYY-MM-DD) tag"))
-        if interface.memory.types:
-            meta = note.frontmatter.get("metadata")
-            value = note.frontmatter.get("type") or (meta.get("type") if isinstance(meta, dict) else None)
-            if value not in interface.memory.types:
-                out.append(
-                    Finding("warn", rel, "L10", f"memory type is {value!r}; expected one of {', '.join(interface.memory.types)}")
-                )
-    return out
+def _memory(note: Note, interface: Interface) -> Found:
+    rel, folder, threads = note.rel, interface.folders.memory, interface.folders.threads
+    if not _under(rel, folder) and rel != threads:
+        return
+    body = [line for line in note.lines[parse_frontmatter(note.text)[1] :] if line.strip()]
+    if rel == threads:
+        if len(body) > 5:
+            yield "warn", "L11", f"{len(body)} lines; keep open threads to 5"
+    elif rel == f"{folder.strip('/')}/MEMORY.md":
+        if len(body) > 8:
+            yield "warn", "L10", f"{len(body)} lines; keep the memory index to 8"
+    else:
+        if interface.memory.require_provenance and not _PROVENANCE_RE.search("\n".join(body)):
+            yield "warn", "L10", "no rule carries a (stated YYYY-MM-DD) or (adopted YYYY-MM-DD) tag"
+        meta = note.frontmatter.get("metadata")
+        value = note.frontmatter.get("type") or (meta.get("type") if isinstance(meta, dict) else None)
+        if interface.memory.types and value not in interface.memory.types:
+            yield "warn", "L10", f"memory type is {value!r}; expected one of {', '.join(interface.memory.types)}"
 
 
-def _project_folders(scan: VaultScan, interface: Interface) -> list[Finding]:
+def _project_folders(scan: VaultScan, interface: Interface) -> Iterator[Finding]:
     root = interface.folders.projects.strip("/")
-    folders = {
-        rel[len(root) + 1:].split("/", 1)[0]
-        for rel in scan.files
-        if rel.startswith(root + "/") and rel.count("/") > root.count("/") + 1
-    }
-    out = []
-    for name in sorted(folders):
+    for name in child_folders(scan, root, depth=1):
         folder = f"{root}/{name}"
         if f"{folder}/{name}.md" not in scan.notes and is_linted(folder, interface):
-            out.append(Finding("warn", folder + "/", "L13", f"project folder has no {name}.md"))
-    return out
-
-
+            yield Finding("warn", folder + "/", "L13", f"project folder has no {name}.md")
 
 
 def counts(findings: list[Finding]) -> tuple[int, int]:
@@ -614,8 +536,12 @@ def counts(findings: list[Finding]) -> tuple[int, int]:
     return errors, len(findings) - errors
 
 
+def count_text(errors: int, warnings: int) -> str:
+    return f"{errors} error{'s' if errors != 1 else ''}, {warnings} warning{'s' if warnings != 1 else ''}"
+
+
 def _state_path(vault: Path, state_name: str | None) -> Path:
-    return Path(vault) / (STATE_FILE if state_name is None else f".erudition/{state_name}.json")
+    return Path(vault) / f".erudition/{state_name or 'lint'}.json"
 
 
 def read_state(vault: Path, state_name: str | None = None) -> dict | None:
@@ -638,10 +564,7 @@ def write_state(
         "version": _STATE_VERSION,
         "errors": errors,
         "warnings": warnings,
-        "findings": [
-            {"level": f.level, "path": f.path, "rule": f.rule, "message": f.message, "ident": f.ident}
-            for f in findings
-        ],
+        "findings": [dataclasses.asdict(f) for f in findings],
         "mtimes": mtimes,
     }
     tmp = path.with_suffix(".tmp")
@@ -700,8 +623,6 @@ def stop_check(
     return f"Lint: {len(new)} new {noun} (erudition lint)\n" + "\n".join(lines)
 
 
-
-
 def run(argv: list[str]) -> int:
     """`erudition lint [paths…] [--vault <dir>]`. Exit 1 when any error."""
     import argparse
@@ -725,8 +646,7 @@ def run(argv: list[str]) -> int:
         else:
             config = load_config()
             vault, manifest_path = config.vault_path, config.manifest_path
-        manifest = load_manifest(vault, manifest_path) if manifest_path else load_manifest(vault)
-        interface = load_interface(vault, manifest)
+        interface = load_interface(vault, load_manifest(vault, manifest_path or DEFAULT_MANIFEST_PATH))
     except (EruditionConfigError, ManifestError, InterfaceError) as exc:
         print(f"⚠️ {exc}", file=sys.stderr)
         return 2
@@ -741,7 +661,7 @@ def run(argv: list[str]) -> int:
     for finding in findings:
         print(finding)
     errors, warnings = counts(findings)
-    print(f"{errors} error{'s' if errors != 1 else ''}, {warnings} warning{'s' if warnings != 1 else ''}")
+    print(count_text(errors, warnings))
     return 1 if errors else 0
 
 

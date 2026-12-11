@@ -216,6 +216,18 @@ def test_render_past_its_own_action_tier_warns_first(vault):
     assert lines[1].startswith("⚠ Action: CURRENT.md is ")
 
 
+def test_missing_threads_read_as_none_and_unreadable_threads_fail_the_render(vault):
+    """A folder at the threads path stands in for a file that exists and
+    can't be read; the session-start hook turns the error into its
+    "render failed" line."""
+    (vault / "Memory/threads.md").unlink()
+    assert "## Open threads\n- none\n" in _render(vault)
+
+    (vault / "Memory/threads.md").mkdir()
+    with pytest.raises(OSError):
+        _render(vault)
+
+
 def test_parse_board_reads_the_newest_table():
     board = parse_board(BOARD)
     assert (board.version, board.open, board.next) == ("v2", 2, "02 search")
