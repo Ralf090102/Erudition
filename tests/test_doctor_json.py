@@ -213,7 +213,7 @@ def _edit_manifest(world, old, new):
 
 def test_json_of_a_broken_machine_records_each_problem_and_exits_1(scoped, capsys):
     _bootstrap(scoped, capsys)
-    _edit_manifest(scoped, "[scopes]\n", '[checks.commands]\nno-such-tool-xyz = "https://example.com/x"\n\n[scopes]\n')
+    _edit_manifest(scoped, "[access]\n", '[checks.commands]\nno-such-tool-xyz = "https://example.com/x"\n\n[access]\n')
     bootstrap._remove_link(scoped["home"] / ".claude" / "skills" / "tdd")
     _edit_manifest(scoped, '"00-Inbox/Acme"]', '"00-Inbox/Acme", "03-Resources/Acme"]')
 

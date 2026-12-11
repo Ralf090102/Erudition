@@ -58,14 +58,20 @@ claude_md_import = "System/Claude/CLAUDE.md"
 skills_dir = "System/Claude/skills"
 settings_fragment = "System/Claude/settings.fragment.json"
 
-[scopes]
-shared = ["Memory/writing.md", "Templates"]
+[access]
+schema = 2
+
+[zones."shared/reference"]
+notes = ["Memory/writing.md", "Templates"]
+
+[zones."professional/tuncarp"]
+notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+
+[accounts.tuncarp]
+config_dir = "~/.claude-work/.claude"
+grants = [{{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }}, {{ zone = "shared/reference", allow = ["read"] }}]
 skills = ["eru-catchup", "tdd"]
 claude_md = "System/Claude/CLAUDE.scope.md"
-
-[scopes.tuncarp]
-notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
-config_dir = "~/.claude-work/.claude"
 """
 
 TEMPLATE = """\

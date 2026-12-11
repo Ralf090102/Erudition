@@ -56,12 +56,18 @@ deny_terms = ["Fitness"]
 Tuncarp-Playground = "Amblee"
 Personal-Repo = "Erudition"
 
-[scopes]
-shared = ["Memory/writing.md", "Templates"]
+[access]
+schema = 2
 
-[scopes.tuncarp]
+[zones."shared/reference"]
+notes = ["Memory/writing.md", "Templates"]
+
+[zones."professional/tuncarp"]
 notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+
+[accounts.tuncarp]
 config_dir = '{config}'
+grants = [{{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }}, {{ zone = "shared/reference", allow = ["read"] }}]
 """
 
 AMBLEE = """\
@@ -589,7 +595,10 @@ def _add_scope(env, name: str, config: Path) -> None:
     _write(env["vault"] / f"01-Projects/{name.title()}/{name.title()}.md", "---\ntype: project\nstatus: building\n---\n")
     manifest.write_text(
         manifest.read_text(encoding="utf-8")
-        + f"\n[scopes.{name}]\nnotes = ['01-Projects/{name.title()}']\nconfig_dir = '{config.as_posix()}'\n",
+        + f"\n[zones.\"professional/{name}\"]\nnotes = ['01-Projects/{name.title()}']\n"
+        f"\n[accounts.{name}]\nconfig_dir = '{config.as_posix()}'\n"
+        f'grants = [{{ zone = "professional/{name}", allow = ["read", "write", "log"] }}, '
+        '{ zone = "shared/reference", allow = ["read"] }]\n',
         encoding="utf-8",
     )
 
@@ -644,7 +653,7 @@ def test_a_host_override_config_dir_marks_the_account(env, capsys):
     manifest = env["vault"] / "System/machines.toml"
     manifest.write_text(
         manifest.read_text(encoding="utf-8").replace(
-            "[hosts.box]\n", f"[hosts.box]\nscope_config_dir = {{ tuncarp = '{other.as_posix()}' }}\n"),
+            "[hosts.box]\n", f"[hosts.box]\naccount_config_dir = {{ tuncarp = '{other.as_posix()}' }}\n"),
         encoding="utf-8",
     )
     approve(env["vault"])
@@ -840,8 +849,8 @@ def test_scoped_stop_lint_never_names_a_denied_path(env, capsys):
     vault = env["vault"]
     manifest = vault / "System/machines.toml"
     text = manifest.read_text(encoding="utf-8")
-    v5, config_line = text[text.index("[scopes]"):], text[text.index("config_dir = "):].splitlines()[0]
-    manifest.write_text(text.replace(v5, (
+    table, config_line = text[text.index("[access]"):], text[text.index("config_dir = "):].splitlines()[0]
+    manifest.write_text(text.replace(table, (
         "[access]\nschema = 2\n\n[accounts.tuncarp]\n" + config_line + "\n"
         'grants = [{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }]\n'
         'deny = ["01-Projects/Tuncarp/Secret"]\n\n'
