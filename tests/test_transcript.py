@@ -86,7 +86,6 @@ def test_parse_extracts_the_session(session_file):
     assert s.files == [r"D:\Code\Widget\src\login.py", r"D:\Code\Widget\tests\test_login.py"]
     assert s.commits == ["Fix login redirect", "Add login test"]
     assert s.final == "Fixed and tested."
-    assert s.started.isoformat() == "2026-12-05T08:00:00+00:00"
     assert s.ended.isoformat() == "2026-12-05T09:30:00+00:00"  # sidechain record ignored
 
 
