@@ -396,3 +396,27 @@ def test_a_prompt_that_reads_end_of_input_exits_2(world, monkeypatch):
         access_cli.approve(world.vault, ask=eof)
     assert caught.value.code == 2 and str(caught.value) == "rerun with --yes"
     assert not (world.vault / access.LOCK_PATH).exists()
+
+
+def test_approve_prints_removed_zones_grants_and_accounts_in_order(approved):
+    live = approved.manifest.read_text(encoding="utf-8")
+    text = live[:live.index('[zones."shared/kioku"]')]
+    text = text.replace('  { zone = "shared/kioku", allow = ["read", "write", "log"] },\n', "")
+    text = text.replace('[accounts.tuncarp]\n', '[accounts.tuncarp]\ndeny = ["01-Projects/Tuncarp/Private"]\n')
+    text += '\n[accounts.acme]\nconfig_dir = "~/.claude-acme/.claude"\ngrants = [{ zone = "shared/reference", allow = ["read"] }]\n'
+    approved.manifest.write_text(text, encoding="utf-8")
+    result = cli(approved, "access", "approve")
+    assert result.returncode == 2
+    assert result.stdout.splitlines()[:-1] == [
+        "- zone shared/kioku",
+        "+ account acme",
+        "+ grant acme shared/reference read",
+        "- grant tuncarp shared/kioku read,write,log",
+        "~ deny tuncarp none -> 01-Projects/Tuncarp/Private",
+    ]
+
+    start, end = live.index("[accounts.tuncarp]"), live.index('[zones."professional/tuncarp"]')
+    approved.manifest.write_text(live[:start] + live[end:], encoding="utf-8")
+    result = cli(approved, "access", "approve")
+    assert result.returncode == 2
+    assert result.stdout.splitlines()[:-1] == ["- account tuncarp"]
