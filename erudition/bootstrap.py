@@ -267,28 +267,33 @@ def mcp_ok(entry: dict | None, env: dict[str, str]) -> bool:
     )
 
 
-def step_mcp(run: Run, name: str, folder: Path, env: dict[str, str]) -> None:
+def step_mcp(run: Run, folder: Path, env: dict[str, str], name: str) -> None:
     """Register Erudition as a user-scope MCP server named `[bootstrap]
     mcp_name` (default `erudition`). The personal one has no env block: the
     server finds the vault through the user config. A scope's (a non-empty
     `env`) is kept in its config folder and carries `env`.
     """
     entry = mcp_entry(folder, name)
-    scoped = f" with ERUDITION_SCOPE={env.get('ERUDITION_SCOPE')}"
+    command = " ".join(MCP_COMMAND)
+    action = f"replace the old {name} entry" if entry is not None else f"add {name}"
+    if env:
+        scoped = f" with ERUDITION_SCOPE={env['ERUDITION_SCOPE']}"
+        same, plan = f"{name} runs {command}{scoped}", f"{action} under {folder}"
+        retry = "install Claude Code, then run erudition bootstrap --scope again"
+        done = f"{'replaced' if entry is not None else 'added'} {name}{scoped}"
+    else:
+        same, plan = f"{name} already runs {command}", f"{action}: claude mcp add -s user {name} -- {command}"
+        retry = "install Claude Code, then run erudition bootstrap again"
+        done = f"added {name}" if entry is None else f"replaced the old {name} entry"
     if mcp_ok(entry, env):
-        command = " ".join(MCP_COMMAND)
-        run.same("mcp", f"{name} runs {command}{scoped}" if env else f"{name} already runs {command}")
+        run.same("mcp", same)
         return
     claude = shutil.which("claude")
     if claude is None:
-        run.fail("mcp", "claude not found",
-                 "install Claude Code, then run erudition bootstrap --scope again" if env
-                 else "install Claude Code, then run erudition bootstrap again")
+        run.fail("mcp", "claude not found", retry)
         return
-    action = f"replace the old {name} entry" if entry is not None else f"add {name}"
     if run.dry_run:
-        run.plan("mcp", f"{action} under {folder}" if env
-                 else f"{action}: claude mcp add -s user {name} -- {' '.join(MCP_COMMAND)}")
+        run.plan("mcp", plan)
         return
     if entry is not None:
         removed = run.claude(claude, "mcp", "remove", "-s", "user", name)
@@ -300,10 +305,8 @@ def step_mcp(run: Run, name: str, folder: Path, env: dict[str, str]) -> None:
     added = run.claude(claude, "mcp", "add", "-s", "user", name, *env_args, "--", *MCP_COMMAND)
     if added.returncode != 0:
         run.fail("mcp", f"claude mcp add failed: {_first_line(added)}", "add it by hand")
-    elif env:
-        run.done("mcp", f"{'replaced' if entry is not None else 'added'} {name}{scoped}")
     else:
-        run.done("mcp", f"added {name}" if entry is None else f"replaced the old {name} entry")
+        run.done("mcp", done)
 
 
 def step_claude_md(run: Run, vault: Path, rel: str) -> None:
@@ -398,7 +401,7 @@ def link_skills(run: Run, source: Path, skills_home: Path, names: Sequence[str],
 _PLACEHOLDER = re.compile(r"\{([a-z][a-z0-9_]*)\}")
 
 
-def step_settings(run: Run, vault: Path, rel: str, host: dict[str, str]) -> None:
+def step_settings(run: Run, vault: Path, host: dict[str, str], rel: str) -> None:
     """Deep-merge the vault's settings fragment into <home>/.claude/settings.json.
 
     Placeholders are `{vault_path}`, `{home}`, and any key of this host's
@@ -761,7 +764,7 @@ def run_scope(r: Run, vault: Path, manifest: Manifest, name: str) -> int:
     else:
         r.same("skills", "none listed")
     step_scope_settings(r, vault, manifest, scope, config_dir, manifest.current_host()[1] or {})
-    step_mcp(r, manifest.bootstrap.mcp_name, config_dir, scope_mcp_env(vault, name))
+    step_mcp(r, config_dir, scope_mcp_env(vault, name), manifest.bootstrap.mcp_name)
 
     _summary(r, next_step=None)
     _scope_next_steps(config_dir, name)
@@ -976,9 +979,10 @@ def not_a_vault(path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) -> str |
     return f"{path} has neither {manifest_path} nor .obsidian/: not a vault"
 
 
-def _if_enabled(r: Run, step: str, enabled: object, apply: Callable[..., None], *args: object) -> None:
-    if enabled:
-        apply(r, *args)
+def _if_set(r: Run, step: str, value: object, apply: Callable[..., None], *args: object) -> None:
+    """Apply a step to the value the manifest's [bootstrap] table sets for it."""
+    if value:
+        apply(r, *args, value)
     else:
         r.same(step, "not enabled in the manifest")
 
@@ -1020,11 +1024,10 @@ def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
     manifest = step_host(r, vault, manifest)
     step_user_config(r, vault)
     setup = manifest.bootstrap
-    _if_enabled(r, "mcp", setup.mcp, step_mcp, setup.mcp_name, home, {})
-    _if_enabled(r, "CLAUDE.md", setup.claude_md_import, step_claude_md, vault, setup.claude_md_import)
-    _if_enabled(r, "skills", setup.skills_dir, step_skills, vault, setup.skills_dir)
-    _if_enabled(r, "settings", setup.settings_fragment, step_settings, vault, setup.settings_fragment,
-                manifest.current_host()[1] or {})
+    _if_set(r, "mcp", setup.mcp and setup.mcp_name, step_mcp, home, {})
+    _if_set(r, "CLAUDE.md", setup.claude_md_import, step_claude_md, vault)
+    _if_set(r, "skills", setup.skills_dir, step_skills, vault)
+    _if_set(r, "settings", setup.settings_fragment, step_settings, vault, manifest.current_host()[1] or {})
 
     _summary(r)
     return 1 if r.failed else 0

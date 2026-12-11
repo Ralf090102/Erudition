@@ -112,12 +112,10 @@ class Report:
     def failed(self) -> bool:
         return any(record.status == "fail" for record in self.records)
 
-    def add(self, status: Status, check: str, detail: str, subject: str | None = None, fix: str | None = None,
-            line: str | None = None) -> None:
-        """Record one result; in text mode print `line`, or the record's own."""
+    def add(self, status: Status, check: str, detail: str, subject: str | None = None, fix: str | None = None) -> None:
         record = Record(check, status, subject, detail, fix)
         self.records.append(record)
-        self.say(record.line() if line is None else line)
+        self.say(record.line())
 
     ok = functools.partialmethod(add, "ok")
     warn = functools.partialmethod(add, "warn")
@@ -337,7 +335,7 @@ def _settings(path: Path, fix: str):
         raise bootstrap.SettingsError(f"{path} isn't valid JSON ({exc})", "fix it by hand") from exc
 
 
-def check_settings(r: Report, vault: Path, rel: str, host: dict[str, str]) -> None:
+def check_settings(r: Report, vault: Path, host: dict[str, str], rel: str) -> None:
     path = r.home / ".claude" / "settings.json"
     try:
         fragment = bootstrap.filled_fragment(r.home, vault, rel, host)
@@ -698,8 +696,9 @@ def _find_vault(arg: str | None, home: Path, home_given: bool = False) -> Path |
 
 
 def _if_set(r: Report, check: str, value: object, run_check: Callable[..., None], *args: object) -> None:
+    """Run a check on the value the manifest's [bootstrap] table sets for it."""
     if value:
-        run_check(r, *args)
+        run_check(r, *args, value)
     else:
         r.ok(check, "not set up by this manifest")
 
@@ -711,13 +710,12 @@ def check_personal(r: Report, vault: Path, manifest: Manifest) -> None:
     check_version(r, manifest)
     check_user_config(r, vault)
     check_host(r, manifest)
-    _if_set(r, "mcp", setup.mcp, check_mcp, setup.mcp_name)
-    _if_set(r, "claude_md", setup.claude_md_import, check_claude_md, vault, setup.claude_md_import)
-    _if_set(r, "skills", setup.skills_dir, check_skills, vault, setup.skills_dir)
+    _if_set(r, "mcp", setup.mcp and setup.mcp_name, check_mcp)
+    _if_set(r, "claude_md", setup.claude_md_import, check_claude_md, vault)
+    _if_set(r, "skills", setup.skills_dir, check_skills, vault)
     skills_home = r.home / ".claude" / "skills"
     check_listed(r, "required_skills", manifest.check_skills, lambda name: (skills_home / name).is_dir(), "")
-    _if_set(r, "settings", setup.settings_fragment, check_settings, vault, setup.settings_fragment,
-            manifest.current_host()[1] or {})
+    _if_set(r, "settings", setup.settings_fragment, check_settings, vault, manifest.current_host()[1] or {})
     check_untracked(r, vault, manifest)
     check_access(r, vault, manifest)
 
@@ -821,8 +819,9 @@ def _check(r: Report, vault: Path | None, home: Path, scope: str | None) -> bool
     in_scope = bootstrap.shell_scope(manifest, home, r.home_overridden)
     if in_scope:
         refusal = bootstrap.scope_refusal(in_scope)
-        r.add("fail", "scope", refusal, line=refusal,
-              fix="run erudition doctor from the personal account (a shell without CLAUDE_CONFIG_DIR)")
+        fix = "run erudition doctor from the personal account (a shell without CLAUDE_CONFIG_DIR)"
+        r.records.append(Record("scope", "fail", None, refusal, fix))
+        r.say(refusal)
         return False
     check_personal(r, vault, manifest)
     return True
