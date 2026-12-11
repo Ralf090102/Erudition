@@ -108,10 +108,10 @@ def parse_summarizer(text: str) -> list[str]:
     """Split an `[automation] summarizer` string into words the way the
     summariser runs it. Raises ValueError when it doesn't parse or is empty."""
     argv = shlex.split(text, posix=sys.platform != "win32")
-    if not argv:
-        raise ValueError("empty summarizer")
     if sys.platform == "win32":
         argv = [a.strip('"') for a in argv]
+    if not argv or not argv[0]:
+        raise ValueError("empty summarizer")
     return argv
 
 
@@ -179,8 +179,9 @@ def summarise(
         return fallback(title, first_prompt, "summarizer not found", deny_terms)
     prompt = PROMPT.format(what=WHAT_LIMIT, outcome=OUTCOME_LIMIT, project=project, record=record_text)
     env = {**os.environ, "ERU_AUTOMATION": "1"}
+    cwd = work_dir()
     try:
-        result = _run(argv, prompt, timeout, work_dir(), env)
+        result = _run(argv, prompt, timeout, cwd, env)
     except subprocess.TimeoutExpired:
         return fallback(title, first_prompt, "summarizer timed out", deny_terms)
     except OSError as exc:

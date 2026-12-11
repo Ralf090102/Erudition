@@ -88,4 +88,6 @@ One fresh-context critic (read-only, strongest model), 17 items; each claim chec
 
 ## Amendments
 
+- 2026-12-11 (build, code review of PR #92): does `--safe-mode` drop auth or routing set in user `settings.json`? Spiked on CLI 2.1.339 with throwaway `CLAUDE_CONFIG_DIR`s holding no login: no settings → `Not logged in` in both modes; an `env` block with an unreachable `ANTHROPIC_BASE_URL` and a fake key → both modes hang on the dead URL (the `env` applies); an `apiKeyHelper` that touches a marker file → the marker appears in both modes. So the default keeps `env` and `apiKeyHelper` auth, as the help's "Auth … work normally" says; no README caveat or doctor warning added. Also from that review: a summariser work folder that can't be created raises again instead of drafting a fallback (as on `main`), and `parse_summarizer('""')` raises.
+
 ## Post-release

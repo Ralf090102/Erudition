@@ -7,6 +7,7 @@ import json
 import os
 import shutil
 import sys
+import tempfile
 
 import pytest
 
@@ -188,7 +189,17 @@ def test_a_set_summarizer_replaces_the_default_flags(tmp_path, fake_claude):
     assert "--safe-mode" not in argv and "--tools=" not in argv
 
 
-@pytest.mark.parametrize("text", ["", "   ", 'claude "-p'])
+def test_an_uncreatable_work_folder_raises_instead_of_drafting_a_fallback(fake, tmp_path, monkeypatch):
+    """As before v10: the session stays undrafted and is retried, rather
+    than getting a title-only draft that is never re-summarised."""
+    blocker = tmp_path / "not-a-folder"
+    blocker.write_text("", encoding="utf-8")
+    monkeypatch.setattr(tempfile, "gettempdir", lambda: str(blocker))
+    with pytest.raises(OSError):
+        run(fake, "json")
+
+
+@pytest.mark.parametrize("text", ["", "   ", 'claude "-p', '""'])
 def test_parse_summarizer_rejects_empty_or_unbalanced(text):
     with pytest.raises(ValueError):
         parse_summarizer(text)
