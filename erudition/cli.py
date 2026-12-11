@@ -20,29 +20,6 @@ import sys
 from pathlib import Path
 
 
-def _utf8_output() -> None:
-    """Piped output defaults to the ANSI code page on Windows (cp1252), which
-    can't encode the ✅/↷/⚠️ these commands print. Claude Code always reads
-    hooks through a pipe, so without this a warning would crash the hook.
-    """
-    for stream in (sys.stdout, sys.stderr):
-        if hasattr(stream, "reconfigure"):
-            stream.reconfigure(encoding="utf-8", errors="replace")
-
-
-PERSONAL_ONLY = ("bootstrap", "doctor", "lint", "pending", "upgrade")
-
-
-def personal_only_refusal(command: str, rest: list[str]) -> str | None:
-    """Why `erudition <command>` may not run here, else None. bootstrap,
-    doctor, lint and pending read the whole vault and the live manifest, and
-    upgrade replaces the install every account shares, so only the personal
-    account runs them; a work shell reaches them through Bash."""
-    if command not in PERSONAL_ONLY:
-        return None
-    return account_refusal(f"erudition {command}", rest)
-
-
 def account_refusal(what: str, rest: list[str]) -> str | None:
     """Why `what` may not run here, else None: it runs only for the
     personal account (a shell without CLAUDE_CONFIG_DIR, or one whose
@@ -51,8 +28,7 @@ def account_refusal(what: str, rest: list[str]) -> str | None:
 
     if access.env_config_dir() is None:
         return None
-    vault: Path | None = None
-    if "--vault" in rest and rest.index("--vault") + 1 < len(rest):
+    if "--vault" in rest[:-1]:
         vault = Path(rest[rest.index("--vault") + 1]).expanduser()
     else:
         try:
@@ -60,8 +36,8 @@ def account_refusal(what: str, rest: list[str]) -> str | None:
 
             vault = load_config().vault_path
         except Exception:  # noqa: BLE001
-            vault = None
-    account = access.current_account(vault or Path("."))
+            vault = Path(".")
+    account = access.current_account(vault)
     if account.kind == "personal":
         return None
     return f"Refused: only the personal account can run {what} (this is {account.id})."
@@ -80,16 +56,19 @@ RUNNERS: dict[str, tuple[str, str]] = {
     "upgrade": ("erudition.upgrade", "run"),
 }
 COMMANDS = tuple(RUNNERS)
-
-
-def usage() -> str:
-    return (f"erudition commands: {', '.join(COMMANDS)}, --version, --help. "
-            "With no arguments it starts the MCP server.")
+USAGE = (
+    f"erudition commands: {', '.join(COMMANDS)}, --version, --help. "
+    "With no arguments it starts the MCP server."
+)
 
 
 def main(argv: list[str] | None = None) -> None:
     """With no arguments, start the MCP server (how MCP clients launch it).
-    A known command runs; any other first argument exits 2 naming them."""
+    A known command runs; any other first argument exits 2 naming them.
+
+    bootstrap, doctor, lint and pending read the whole vault and the live
+    manifest, and upgrade replaces the install every account shares, so only
+    the personal account runs them; a work shell reaches them through Bash."""
     args = sys.argv[1:] if argv is None else argv
     if not args:
         from erudition import server
@@ -102,17 +81,22 @@ def main(argv: list[str] | None = None) -> None:
 
         print(f"erudition {erudition.__version__}")
         raise SystemExit(0)
-    _utf8_output()
+    # platform: piped output defaults to the ANSI code page on Windows (cp1252), which can't encode the ✅/↷/⚠️
+    # platform: these commands print; Claude Code reads hooks through a pipe, so a warning would crash the hook.
+    for stream in (sys.stdout, sys.stderr):
+        if hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
     if command in ("--help", "-h"):
-        print(usage())
+        print(USAGE)
         raise SystemExit(0)
     if command not in RUNNERS:
-        print(f"erudition: unknown command {command}. {usage()}", file=sys.stderr)
+        print(f"erudition: unknown command {command}. {USAGE}", file=sys.stderr)
         raise SystemExit(2)
-    refusal = personal_only_refusal(command, args[1:])
-    if refusal:
-        print(refusal)
-        raise SystemExit(1)
+    if command in ("bootstrap", "doctor", "lint", "pending", "upgrade"):
+        refusal = account_refusal(f"erudition {command}", args[1:])
+        if refusal:
+            print(refusal)
+            raise SystemExit(1)
     module, function = RUNNERS[command]
     run = getattr(importlib.import_module(module), function)
     raise SystemExit(run(args if command == "hook" else args[1:]))

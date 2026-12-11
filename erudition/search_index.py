@@ -12,6 +12,7 @@ for the reasoning and the token-based-matching trade-off worth knowing about.
 from __future__ import annotations
 
 import sqlite3
+from contextlib import closing
 from pathlib import Path
 
 from erudition.workdir import ensure as ensure_workdir
@@ -21,23 +22,6 @@ class SearchIndexUnavailable(RuntimeError):
     """Raised when the sqlite3 build in use doesn't have FTS5 compiled in."""
 
 
-_SCHEMA = """
-CREATE TABLE IF NOT EXISTS file_meta (
-    path TEXT PRIMARY KEY,
-    mtime REAL NOT NULL
-);
-"""
-
-_FTS_SCHEMA = """
-CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts
-USING fts5(path UNINDEXED, content, tokenize='porter unicode61');
-"""
-
-
-def _index_path(vault_path: Path) -> Path:
-    return vault_path / ".erudition" / "search.db"
-
-
 def open_index(vault_path: Path) -> sqlite3.Connection:
     """Open (creating if needed) the FTS index for a vault.
 
@@ -45,12 +29,13 @@ def open_index(vault_path: Path) -> sqlite3.Connection:
     have FTS5 compiled in — callers should catch this and fall back to a
     plain linear scan rather than let the server crash over it.
     """
-    db_path = _index_path(vault_path)
-    ensure_workdir(db_path.parent)
-    conn = sqlite3.connect(db_path)
+    conn = sqlite3.connect(ensure_workdir(vault_path / ".erudition") / "search.db")
     try:
-        conn.execute(_SCHEMA)
-        conn.execute(_FTS_SCHEMA)
+        conn.execute("CREATE TABLE IF NOT EXISTS file_meta (path TEXT PRIMARY KEY, mtime REAL NOT NULL)")
+        conn.execute(
+            "CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts "
+            "USING fts5(path UNINDEXED, content, tokenize='porter unicode61')"
+        )
         conn.commit()
     except sqlite3.OperationalError as exc:
         conn.close()
@@ -68,11 +53,6 @@ def _upsert_file(conn: sqlite3.Connection, rel_path: str, content: str, mtime: f
         "ON CONFLICT(path) DO UPDATE SET mtime = excluded.mtime",
         (rel_path, mtime),
     )
-
-
-def _remove_file(conn: sqlite3.Connection, rel_path: str) -> None:
-    conn.execute("DELETE FROM notes_fts WHERE path = ?", (rel_path,))
-    conn.execute("DELETE FROM file_meta WHERE path = ?", (rel_path,))
 
 
 def update_file(vault_path: Path, rel_path: str, content: str, mtime: float) -> str | None:
@@ -95,14 +75,13 @@ def update_file(vault_path: Path, rel_path: str, content: str, mtime: float) -> 
         conn = open_index(vault_path)
     except SearchIndexUnavailable:
         return None
-    try:
-        _upsert_file(conn, rel_path, content, mtime)
-        conn.commit()
-        return None
-    except sqlite3.OperationalError as exc:
-        return f"search index update skipped: {exc}"
-    finally:
-        conn.close()
+    with closing(conn):
+        try:
+            _upsert_file(conn, rel_path, content, mtime)
+            conn.commit()
+        except sqlite3.OperationalError as exc:
+            return f"search index update skipped: {exc}"
+    return None
 
 
 def sync_index(conn: sqlite3.Connection, vault_path: Path) -> int:
@@ -122,16 +101,16 @@ def sync_index(conn: sqlite3.Connection, vault_path: Path) -> int:
     changed = 0
     for rel_path, mtime in on_disk.items():
         if indexed.get(rel_path) != mtime:
-            note_path = vault_path / rel_path
             try:
-                content = note_path.read_text(encoding="utf-8")
+                content = (vault_path / rel_path).read_text(encoding="utf-8")
             except OSError:
                 continue
             _upsert_file(conn, rel_path, content, mtime)
             changed += 1
 
     for rel_path in set(indexed) - set(on_disk):
-        _remove_file(conn, rel_path)
+        conn.execute("DELETE FROM notes_fts WHERE path = ?", (rel_path,))
+        conn.execute("DELETE FROM file_meta WHERE path = ?", (rel_path,))
         changed += 1
 
     if changed:
@@ -143,14 +122,11 @@ def rebuild_index(vault_path: Path) -> int:
     """Full rebuild: drop everything and reindex from scratch. The manual
     escape hatch behind the rebuild_search_index tool.
     """
-    conn = open_index(vault_path)
-    try:
+    with closing(open_index(vault_path)) as conn:
         conn.execute("DELETE FROM notes_fts")
         conn.execute("DELETE FROM file_meta")
         conn.commit()
         return sync_index(conn, vault_path)
-    finally:
-        conn.close()
 
 
 def search(vault_path: Path, query: str) -> tuple[list[str], int]:
@@ -163,8 +139,8 @@ def search(vault_path: Path, query: str) -> tuple[list[str], int]:
     erroring out — most callers just want to search for some text, not
     write an FTS5 query expression.
     """
-    conn = open_index(vault_path)
-    try:
+    match = "SELECT path FROM notes_fts WHERE notes_fts MATCH ? ORDER BY rank"
+    with closing(open_index(vault_path)) as conn:
         try:
             sync_index(conn, vault_path)
         except sqlite3.OperationalError:
@@ -172,14 +148,7 @@ def search(vault_path: Path, query: str) -> tuple[list[str], int]:
             pass
         note_count = conn.execute("SELECT COUNT(*) FROM file_meta").fetchone()[0]
         try:
-            rows = conn.execute(
-                "SELECT path FROM notes_fts WHERE notes_fts MATCH ? ORDER BY rank", (query,)
-            ).fetchall()
+            rows = conn.execute(match, (query,)).fetchall()
         except sqlite3.OperationalError:
-            phrase = '"' + query.replace('"', '""') + '"'
-            rows = conn.execute(
-                "SELECT path FROM notes_fts WHERE notes_fts MATCH ? ORDER BY rank", (phrase,)
-            ).fetchall()
+            rows = conn.execute(match, ('"' + query.replace('"', '""') + '"',)).fetchall()
         return [row[0] for row in rows], note_count
-    finally:
-        conn.close()
