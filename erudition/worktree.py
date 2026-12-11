@@ -47,17 +47,9 @@ def in_projects_root(path: str | Path, projects_root: str | Path) -> tuple[Path,
     moved = main / Path(os.path.normpath(Path(path).expanduser())).relative_to(worktree)
     root = Path(os.path.abspath(Path(projects_root).expanduser()))
     for spelling in (root, Path(os.path.realpath(root))):
-        if _below(moved, spelling):
+        if spelling in moved.parents:
             return root / moved.relative_to(spelling), worktree
     return Path(path), None
-
-
-def _below(path: Path, root: Path) -> bool:
-    try:
-        path.relative_to(root)
-    except ValueError:
-        return False
-    return path != root
 
 
 def _main_of(folder: Path, dotgit: Path) -> tuple[Path, Path] | None:

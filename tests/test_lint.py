@@ -690,7 +690,7 @@ def test_stop_hook_lint_crash_goes_to_stderr(hook_vault, capsys, monkeypatch):
 
     monkeypatch.setattr(lint, "stop_check", boom)
     payload, err = _stop(capsys)
-    assert "systemMessage" not in payload
+    assert "lint skipped: kaboom" in payload["systemMessage"].splitlines()
     assert "lint skipped: kaboom" in err
 
 

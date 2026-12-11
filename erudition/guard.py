@@ -51,9 +51,7 @@ BLOCK = 2
 ALLOW = 0
 
 _GLOBAL_OPTIONS_TAKING_A_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
-_PUSH_FLAGS = {"-f", "--force", "--mirror", "--prune", "--delete", "-d"}
-_SEGMENT_SPLIT = re.compile(r"[;&|\n]+")
-_SEGMENT_SPLIT_KEEPING_JOINERS = re.compile(r"([;&|\n]+)")
+_JOINERS = re.compile(r"([;&|\n]+)")
 _STRIP = re.compile(r"[\"'`()$]")
 
 
@@ -61,9 +59,7 @@ def check(hook_input: dict) -> tuple[int, str]:
     """(exit code, stderr message) for one PreToolUse call."""
     tool_input = hook_input.get("tool_input")
     command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if not isinstance(command, str) or not command:
-        return ALLOW, ""
-    reason = dangerous(command)
+    reason = dangerous(command) if isinstance(command, str) else None
     if reason:
         return BLOCK, (
             f"BLOCKED: '{command}' matches dangerous pattern '{reason}'. "
@@ -74,13 +70,12 @@ def check(hook_input: dict) -> tuple[int, str]:
 
 def dangerous(command: str) -> str | None:
     """The blocked pattern the command matches, e.g. "git push --force", else None."""
-    for segment in _SEGMENT_SPLIT.split(_STRIP.sub(" ", command)):
+    for segment in _JOINERS.split(_STRIP.sub(" ", command))[::2]:
         words = segment.split()
         for i, word in enumerate(words):
-            if _is_git(word):
-                reason = _judge(words[i + 1 :])
-                if reason:
-                    return reason
+            reason = _judge(words[i + 1 :]) if _is_git(word) else None
+            if reason:
+                return reason
     return None
 
 
@@ -99,11 +94,12 @@ def _judge(args: list[str]) -> str | None:
 
     if sub == "push":
         for arg in rest:
-            if arg in _PUSH_FLAGS or arg.startswith("--force") or arg.startswith("--delete"):
-                return f"git push {arg}"
-            if re.fullmatch(r"-[A-Za-z]{2,}", arg) and set(arg[1:]) & {"f", "d"}:
-                return f"git push {arg}"
-            if arg.startswith("+") or (arg.startswith(":") and len(arg) > 1):
+            if (
+                arg in ("--mirror", "--prune")
+                or arg.startswith(("--force", "--delete", "+"))
+                or (re.fullmatch(r"-[A-Za-z]+", arg) and set(arg[1:]) & {"f", "d"})
+                or (arg.startswith(":") and len(arg) > 1)
+            ):
                 return f"git push {arg}"
     elif sub == "reset" and "--hard" in rest:
         return "git reset --hard"
@@ -226,7 +222,7 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
     redirected = bool(_GIT_ENV.search(command))
     here: Path | None = None if redirected else (Path(cwd) if cwd else None)
     changed_folder = False
-    parts = _SEGMENT_SPLIT_KEEPING_JOINERS.split(command)
+    parts = _JOINERS.split(command)
     for raw, joiner in zip(parts[::2], [*parts[1::2], ""], strict=True):
         words = re.sub(r"[\"'()]", " ", raw).split()
         if words and _plain_cd(raw, words):
