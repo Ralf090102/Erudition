@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 import subprocess
 import sys
 from pathlib import Path
@@ -131,17 +132,29 @@ def test_backfill_end_to_end(world):
     assert data["last_run"] == "2026-12-05T12:00:00+00:00"
     assert data["sessions"]["111111112222"]["status"] == "pending"
     assert "sessions: 1 pending" in report.text()
+    assert report.git_skipped == {"Notes": "vault"}
+    assert "git repos skipped: Notes (vault)" in report.text()
+    assert list((world.vault / ".erudition/git-counted").glob("2026-12-0*.json"))
+    assert digest.os_tag() in ("mac", "win", "linux")
 
 
 def test_rerun_resume_approve_discard(world):
     run_digest(world.ctx(), backfill=True)
     again = run_digest(world.ctx(), session_id=WIDGET_SID)
     assert again.skipped == {"unchanged": 1} and again.pending == []
+    assert again.llm == 0
 
     # Resumed: more records, later end -> pending line rewritten in place.
     transcript(world.tdir, WIDGET_SID, str(world.repo), "2026-12-05T04:00:00Z", prompts=("fix", "and more"))
     resumed = run_digest(world.ctx(), session_id=WIDGET_SID)
     assert resumed.updated == ["111111112222"]
+
+    # Its repo leaves the allowlist while the draft is pending: never summarised again.
+    transcript(world.tdir, WIDGET_SID, str(world.repo), "2026-12-05T04:30:00Z", prompts=("fix", "and more", "x"))
+    ctx = world.ctx()
+    ctx.spec = AutomationSpec(enabled=True, projects={"Notes": "Notes"}, summarizer=world.spec.summarizer)
+    dropped = run_digest(ctx, session_id=WIDGET_SID)
+    assert (dropped.skipped, dropped.llm, dropped.errors) == ({"not allowlisted": 1}, 0, [])
 
     pending.resolve_pending(world.vault, world.interface, discard=["111111112222"], today=dt.date(2026, 12, 5))
     transcript(world.tdir, WIDGET_SID, str(world.repo), "2026-12-05T05:00:00Z", prompts=("fix", "more", "most"))
@@ -163,6 +176,7 @@ def test_dry_run_writes_nothing(world):
     report = run_digest(world.ctx(dry_run=True), backfill=True)
     assert any("pending: - [[WidgetApp]] Fixed the widget" in l for l in report.would_write)
     assert sum("log: " in l for l in report.would_write) == 1
+    assert "would write: " in report.text()
     assert not (world.vault / "Daily").exists()
     assert not state.state_path(world.vault).exists()
 
@@ -185,6 +199,22 @@ def test_refused_summary_is_not_written(world, tmp_path):
     report = run_digest(ctx, session_id=WIDGET_SID)
     assert report.refused == ["111111112222 (email)"]
     assert not (world.vault / "Daily").exists()
+    assert report.errors == []
+    assert state.load(world.vault)["sessions"]["111111112222"]["status"] == "refused"
+
+
+def test_a_draft_the_interface_refuses_is_an_error_and_retried(world):
+    write(world.vault / "System/closed.toml", INTERFACE.replace('"auto:session@*", ', ""))
+    ctx = world.ctx()
+    ctx.interface = load_interface(world.vault, Manifest(notes_interface="System/closed.toml"))
+    report = run_digest(ctx, session_id=WIDGET_SID)
+    assert [e.split(":")[0] for e in report.errors] == ["111111112222"] and report.skipped == {}
+    assert "\n⚠️ 111111112222: " in report.text()
+    assert "111111112222" not in state.load(world.vault)["sessions"]
+
+    assert run_digest(world.ctx(), session_id=WIDGET_SID).pending == ["111111112222"]
+    state.state_path(world.vault).unlink()
+    assert run_digest(world.ctx(), session_id=WIDGET_SID).skipped == {"unchanged": 1}
 
 
 def test_redacts_before_the_summariser(world, tmp_path):
@@ -235,6 +265,16 @@ def test_cli_off_and_automation_env(cli_env, world, capsys, monkeypatch):
     cli_env("")
     assert digest.run(["--backfill"]) == 0
     assert "automation is off" in capsys.readouterr().out
+    cli_env("[automation]\nenabled = true\n")
+    assert digest.run(["--backfill"]) == 0
+    assert capsys.readouterr().out == "digest: no allowlisted projects ([automation.projects])\n"
+    monkeypatch.setenv("ERUDITION_HOST", "laptop")
+    assert digest.run(["--backfill"]) == 0
+    assert capsys.readouterr().out == "digest: no projects_root for host laptop in the manifest\n"
+    manifest = world.vault / "System/machines.toml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace("[notes]", "[other]"), encoding="utf-8")
+    assert digest.run(["--backfill"]) == 0
+    assert capsys.readouterr().out.startswith("digest: the vault declares no note interface")
     monkeypatch.setenv("ERU_AUTOMATION", "1")
     assert digest.run(["--backfill"]) == 0
     assert capsys.readouterr().out == ""
@@ -253,6 +293,9 @@ Widget = "WidgetApp"
     assert digest.run(["--backfill", "--json"]) == 0
     out = json.loads(capsys.readouterr().out)
     assert out["pending"] == ["111111112222"] and out["git_written"] == 1
+    assert not (world.vault / ".erudition" / digest.LOCK_NAME).exists()
+    assert digest.run(["--backfill"]) == 0
+    assert re.search(r"\] Nothing to digest since 20\d\d-\d\d-\d\dT[\d:.]+\+00:00\.$", capsys.readouterr().out)
 
 
 def test_cli_lock_held(cli_env, world, capsys):
@@ -261,6 +304,7 @@ def test_cli_lock_held(cli_env, world, capsys):
     write(lock, "123")
     assert digest.run(["--backfill"]) == 0
     assert "already running" in capsys.readouterr().out
+    assert not (world.vault / "Daily").exists() and not state.state_path(world.vault).exists()
 
 
 def _dead_pid() -> int:
@@ -286,6 +330,7 @@ def test_cli_lock_of_a_dead_run_is_taken_over(cli_env, world, capsys, holder, ru
 
 def test_cli_usage(capsys):
     assert digest.run([]) == 2
+    assert capsys.readouterr().out.startswith("usage: erudition digest")
 
 
 def test_git_line_grows_in_place(world):
