@@ -39,6 +39,7 @@ LEFT_OUT = ("tests/test_stress.py", "tests/test_smoke.py", "tests/test_model_con
 # platform: coverage stores per-test contexts through sqlite3.connect, which this test replaces process-wide.
 NOT_UNDER_COVERAGE = ("tests/test_search_index.py::test_open_index_raises_search_index_unavailable_without_fts5",)
 TEST_TIMEOUT = 600
+STATIC = ("uncovered", "subprocess-only")
 
 
 def collect() -> int:
@@ -160,6 +161,10 @@ def run_one(folder: Path, stmt: dict, tests: list[str]) -> dict:
     args_file = folder / ".probe-args"
     args_file.write_text("\n".join(sorted(tests)) + "\n", encoding="utf-8")
     env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "VIRTUAL_ENV")}
+    # platform: Python reuses a cached .pyc when the source's mtime (whole seconds) and size match, so two
+    # same-length deletions in one second would run the earlier one's bytecode.
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    shutil.rmtree(folder / "erudition" / "__pycache__", ignore_errors=True)
     started = time.monotonic()
     try:
         done = subprocess.run([str(folder / ".venv/bin/python"), "-m", "pytest", "-x", "-q", "-p", "no:cacheprovider",
@@ -173,14 +178,16 @@ def run_one(folder: Path, stmt: dict, tests: list[str]) -> dict:
         target.write_text(original, encoding="utf-8")
     verdict = {0: "survived", 1: "killed", -1: "timeout"}.get(code, f"error-{code}")
     return {"id": probe_id(stmt), **stmt, "tests": len(tests), "verdict": verdict, "tail": tail[:160],
-            "seconds": round(time.monotonic() - started, 1)}
+            "seconds": round(time.monotonic() - started, 1), "bytecode_safe": True}
 
 
 def run(workers: int, only: set[str]) -> int:
     cov = json.loads(COVERAGE_JSON.read_text(encoding="utf-8"))
     done = set()
     if RESULTS.exists():
-        done = {json.loads(line)["id"] for line in RESULTS.read_text(encoding="utf-8").splitlines() if line}
+        rows = [json.loads(line) for line in RESULTS.read_text(encoding="utf-8").splitlines() if line]
+        latest = {row["id"]: row for row in rows}
+        done = {i for i, row in latest.items() if row.get("bytecode_safe") or row["verdict"] in STATIC}
     jobs: queue.Queue = queue.Queue()
     static = []
     for path in sorted((ROOT / "erudition").glob("*.py")):
