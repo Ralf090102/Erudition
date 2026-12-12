@@ -102,6 +102,18 @@ def test_a_new_clone_changes_the_fingerprint_and_adds_its_rules(world):
     assert {c.rule for c in changes} == set(_rules(world.code / "Diary"))
 
 
+def test_a_moved_vault_gets_its_rules(world, tmp_path):
+    """The record moves with the vault, so the fingerprint must name the vault's path."""
+    import shutil
+
+    _refresh(world)
+    moved = shutil.copytree(world.vault, tmp_path / "moved-vault")
+    changes = denyrules.refresh(moved, HOST)
+    assert {(c.rule, c.added) for c in changes} == {(r, True) for r in _rules(moved)} | {
+        (r, False) for r in _rules(world.vault)}
+    assert _deny(world)[-2:] == _rules(moved)
+
+
 def test_a_deleted_rule_comes_back_even_with_the_same_fingerprint(world):
     _refresh(world)
     world.settings.write_text(json.dumps({"permissions": {"deny": []}}), encoding="utf-8")
