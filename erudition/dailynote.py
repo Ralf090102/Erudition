@@ -127,7 +127,10 @@ def insert_log_line(text: str, line: str) -> str:
 
 
 def find_heading(lines: list[str], name: str) -> int | None:
-    return next((i for i, text in enumerate(lines) if text.strip() == f"## {name}"), None)
+    for i, text in enumerate(lines):
+        if text.strip() == f"## {name}":
+            return i
+    return None
 
 
 def _end(lines: list[str], start: int) -> int:
