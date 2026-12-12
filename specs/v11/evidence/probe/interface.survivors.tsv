@@ -1,0 +1,6 @@
+141-142	survived	If	if self.is_exempt(rel):
+142-142	survived	Return	return None
+167-167	survived	Return	return None
+195-195	survived	Assign	spec = _as_table(spec, f"types.{name}")
+206-206	survived	Assign	spec = _as_table(spec, f"tiers.{kind}")
+280-281	survived	If	if parent is None:

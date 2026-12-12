@@ -33,3 +33,17 @@
 835-835	survived	Assign	table = []
 850-850	survived	Expr	_refresh_deny_rules(config.vault_path, name)
 866-866	survived	Expr	_err(f"lint skipped: {_scoped_error(exc, name, 'stop', config.vault_path)}")
+897-898	survived	If	if result.returncode != 0:
+909-909	survived	Expr	_refresh_deny_rules(config.vault_path, name)
+959-960	survived	If	if command == "":
+960-960	survived	Return	return guard.ALLOW, ""
+963-963	survived	Assign	command = None
+980-981	survived	If	if not quiet:
+981-981	survived	Expr	_err(f"account check without a vault: {exc}")
+1021-1021	survived	Assert	assert isinstance(lock, access.LockProblem)
+1023-1023	survived	Assert	assert vault is not None
+1068-1069	survived	If	if f"deny rules for {account} not updated" in quiet.getvalue():
+1071-1072	survived	For	for change in changes:
+1072-1072	survived	Expr	_err(f"deny rule {'added' if change.added else 'removed'} for {change.account}: {change.rule}")
+1097-1097	survived	Expr	_err(f"erudition hook {subcommand} failed (allowing): {exc}")
+1177-1179	survived	If	if account and isinstance(exc, access.ScopeError):
