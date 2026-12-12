@@ -112,6 +112,9 @@ def test_env_in_another_case_matches_off_linux(world):
 def test_transcript_inside_the_work_folder_is_tuncarp(world):
     transcript = world["work"] / "projects" / "-x" / "s.jsonl"
     assert current_account(world["vault"], str(transcript)) == TUNCARP
+    edit(world["vault"], f"config_dir = '{world['work'].as_posix()}'", "config_dir = '~/.claude/work'")
+    write_lock(world["vault"], load_manifest(world["vault"]).access)
+    assert current_account(world["vault"], str(world["home"] / ".claude/work/projects/s.jsonl")) == TUNCARP
 
 
 def test_transcript_beats_env(world):
