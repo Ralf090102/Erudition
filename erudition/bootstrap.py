@@ -420,7 +420,6 @@ class SettingsError(Exception):
     the `fix` to print."""
 
     def __init__(self, reason: str, fix: str):
-        super().__init__(reason)
         self.reason, self.fix = reason, fix
 
 
