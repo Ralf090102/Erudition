@@ -53,7 +53,7 @@ import sys
 from pathlib import Path
 
 import erudition
-from erudition import access, denyrules, git_utils, lint, refusals, scope
+from erudition import access, git_utils
 from erudition.config import configured_vault_path, load_config
 from erudition.interface import InterfaceError, load_interface
 from erudition.manifest import ManifestError, host_key, load_manifest
@@ -184,11 +184,11 @@ def _mirror_refusal(config, target: Path) -> str | None:
             folder = access.account_config_dir(table, account_id, host_key())
             if account_id != access.PERSONAL and folder is not None:
                 folders.setdefault(f"account {account_id}", folder)
-    env_dir = scope.env_config_dir()
-    if env_dir is not None and not scope.same_folder(env_dir, scope.personal_config_dir()):
+    env_dir = access.env_config_dir()
+    if env_dir is not None and not access.same_folder(env_dir, access.personal_config_dir()):
         folders["CLAUDE_CONFIG_DIR"] = env_dir
     for label, folder in folders.items():
-        if scope.inside(target, folder):
+        if access.inside(target, folder):
             return f"sync refused: {target} is inside {label}'s Claude config folder, not the personal one"
     return None
 
@@ -230,6 +230,8 @@ def _git_sync_at_stop(config, say) -> None:
 def _lint_at_stop(config) -> str | None:
     """Lint the vault when it changed; a message for new findings in changed
     files, else None."""
+    from erudition import lint
+
     interface = _load_interface(config)
     return lint.stop_check(config.vault_path, interface) if interface else None
 
@@ -328,10 +330,12 @@ def _status_lines(config, manifest, scoped: bool) -> list[str]:
         lines.extend(_scope_sync_status(pulled) if scoped else pulled)
     installed, pinned = erudition.__version__, manifest.erudition_version
     if pinned and pinned != installed:
+        from erudition.doctor import upgrade_fix
+
         lines.append(
             scope_status("version", installed=installed, pin=pinned)
             if scoped
-            else f"⚠️ Erudition {installed} is installed but this vault pins {pinned}: {_upgrade_hint(pinned)}"
+            else f"⚠️ Erudition {installed} is installed but this vault pins {pinned}: {upgrade_fix(pinned)}"
         )
     key, section = manifest.current_host()
     if manifest.hosts and section is None:
@@ -511,7 +515,7 @@ def scope_skips_mirror(view) -> bool:
 
 def _scope_from_argv(argv: list[str]) -> tuple[list[str], str | None]:
     """argv without `--scope <name>`, and the account asked for: the flag,
-    else the environment's (scope.requested_account), else None (personal)."""
+    else ERUDITION_SCOPE, else None (personal)."""
     rest, name = [], None
     args = iter(argv)
     for arg in args:
@@ -521,7 +525,7 @@ def _scope_from_argv(argv: list[str]) -> tuple[list[str], str | None]:
             rest.append(arg)
         else:
             name = value
-    return rest, (name or scope.requested_account() or "").strip() or None
+    return rest, (name or os.environ.get("ERUDITION_SCOPE") or "").strip() or None
 
 
 def _load_scope(name: str, surface: str):
@@ -530,6 +534,8 @@ def _load_scope(name: str, surface: str):
     never the project folder; the account's table comes from the approved
     lock. Raises ScopeError, logged as a refusal, when the lock doesn't
     approve the account."""
+    from erudition import refusals
+
     config = load_config()
     lock = access.load_lock(config.vault_path)
     if not isinstance(lock, access.AccessTable) or name not in lock.accounts:
@@ -537,8 +543,8 @@ def _load_scope(name: str, surface: str):
         refusals.record(
             config.vault_path, account=name, action="use", path="", zone=None, rule=f"lock: {problem}", surface=surface
         )
-        raise scope.ScopeError(f"{access.NOT_APPROVED} ({name}: {problem})")
-    return config, _manifest(config), scope.AccountView(name, lock, config.vault_path)
+        raise access.ScopeError(f"{access.NOT_APPROVED} ({name}: {problem})")
+    return config, _manifest(config), access.AccountView(name, lock, config.vault_path)
 
 
 def _scope_sync_status(warnings: list[str]) -> list[str]:
@@ -689,12 +695,11 @@ def _repo_of(manifest, cwd: str) -> tuple[str | None, Path | None]:
     that holds `cwd`, or (None, None). In a linked worktree, the name is its
     main checkout's and the checkout is the worktree."""
     from erudition.gate import project_of
-    from erudition.worktree import in_projects_root
 
     root = (manifest.current_host()[1] or {}).get("projects_root")
     if not root or not cwd:
         return None, None
-    judged, worktree = in_projects_root(os.path.join(cwd, "x"), Path(root).expanduser())
+    judged, worktree = git_utils.in_projects_root(os.path.join(cwd, "x"), Path(root).expanduser())
     found = project_of(str(Path(root).expanduser()), str(judged))
     if found is None:
         return None, None
@@ -717,6 +722,8 @@ def _index_project(view, root: str, projects: list[str]) -> str | None:
 
 
 def _project_note(vault: Path, view, root: str, name: str):
+    from erudition import lint
+
     base = root.strip("/")
     candidates = [f"{base}/{name}/{name}.md"] + [
         f"{p.relative_to(vault).as_posix()}/{name}/{name}.md" for p in sorted((vault / base).glob("*")) if p.is_dir()
@@ -837,6 +844,8 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
     then commit and push. No memory mirror, no Dashboard. The commit is
     held for an unsafe Daily line, a Daily scan that can't run, or access
     files that may differ from what the personal account pushed."""
+    from erudition import lint
+
     config, manifest, view = _load_scope(name, "stop")
     _refresh_deny_rules(config.vault_path, name)
     if not scope_skips_mirror(view):
@@ -877,7 +886,7 @@ def _access_hold(config) -> str | None:
     pushed ones. A manifest outside the vault is not the vault's to push."""
     paths = [access.LOCK_PATH]
     manifest = Path(config.vault_path) / config.manifest_path
-    if scope.inside(manifest, Path(config.vault_path)):
+    if access.inside(manifest, Path(config.vault_path)):
         paths.insert(0, str(manifest))
     try:
         result = git_utils.run_git(config.vault_path, "status", "--porcelain", "--", *paths)
@@ -909,6 +918,8 @@ def _scoped_error(
     full error goes to the vault's refusal log (when the vault is known),
     which `erudition access show <account>` shows the personal account.
     With no vault to record it in, stderr gets the two error types."""
+    from erudition import refusals
+
     where = vault
     if where is None:
         try:
@@ -928,16 +939,6 @@ def _scoped_error(
     if isinstance(exc, (ManifestError, InterfaceError)):
         return access.CONFIG_ERROR
     return f"{type(exc).__name__} (the full error is in `erudition access show`, from the personal account)"
-
-
-def _upgrade_hint(version: str) -> str:
-    """How to install `version`. On Windows a running `erudition` (every open
-    Claude session holds one) locks its .exe, so `erudition upgrade` refuses
-    inside a session and the hint is the raw uv line. `erudition upgrade`
-    also refuses outside a uv tool install, so the POSIX hint names that line."""
-    if sys.platform == "win32":
-        return f"close all Claude sessions, then run uv tool install --force erudition-mcp=={version}"
-    return f"run erudition upgrade (or, outside a uv tool install: uv tool install erudition-mcp=={version})"
 
 
 def _git_guard(hook_input: dict) -> tuple[int, str]:
@@ -998,7 +999,7 @@ def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
     host = host_key()
 
     def can_write(repo: Path) -> str | None:
-        from erudition.worktree import in_projects_root
+        from erudition import denyrules
 
         if table is not None:
             root = table.projects_root(host)
@@ -1012,24 +1013,15 @@ def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
                 f"{account.id} can't commit or push on {host}: the approved access has no projects_root for "
                 f"{host}, so no repo can be judged (ask the user to add [hosts.{host}] and approve)"
             )
-        repo = in_projects_root(repo, root)[0]
+        repo = git_utils.in_projects_root(repo, root)[0]
         top = access._top_folder(repo, root)
         if top is None:
             return None
         if table is None:
             assert isinstance(lock, access.LockProblem)
             return f"{access.NOT_APPROVED} ({account.id}: access.lock {lock.kind}); no commit or push under {root}"
-        hints, notes = denyrules.live_hints(vault) if vault is not None else ({}, access.DEFAULT_PROJECTS_NOTES)
-        folder = root / top
-        zone = access.repo_zone(
-            table,
-            folder,
-            denyrules.origin_of(folder),
-            root,
-            automation_projects=hints,
-            vault=vault,
-            projects_notes=notes,
-        )
+        assert vault is not None
+        zone = denyrules.folder_zone(table, root / top, root, vault)
         spec = table.accounts.get(account.id)
         if zone is None or (zone != access.PERSONAL and spec is not None and spec.allows(zone, "write")):
             return None
@@ -1060,6 +1052,8 @@ def _refresh_deny_rules(vault: Path, account: str | None = None, say=_err) -> No
     Run by `account`'s scoped hook, it reports only how many of that
     account's rules changed: the rules name other accounts and their repos.
     A failure goes to `say`."""
+    from erudition import denyrules
+
     quiet = io.StringIO()
     try:
         with contextlib.redirect_stderr(quiet) if account else contextlib.nullcontext():
@@ -1110,8 +1104,10 @@ def _run_pre_tool_use(subcommand: str, stdin_text: str) -> int:
 def _active_scope(requested: str | None, hook_input: dict, surface: str) -> str | None:
     """The scope hook `surface` runs as (None: personal), decided by the
     account it runs under (access.current_account) and narrowed by
-    `--scope`. Raises ScopeRefused, logged as a refusal when the vault is
+    `--scope`. Raises AccessRefused, logged as a refusal when the vault is
     known, when the hook must do nothing."""
+    from erudition import refusals
+
     vault, lock, account = _account_of(hook_input, quiet=False)
     try:
         return access.run_as(account, requested, lock, hook=True)
@@ -1163,7 +1159,7 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     hook_input = _parse_hook_input(stdin_text)
     try:
         account = _active_scope(requested, hook_input, subcommand or "<none>")
-    except scope.ScopeRefused as exc:
+    except access.AccessRefused as exc:
         if subcommand in _PRE_TOOL_USE_HOOKS:
             return 0
         why = f" ({exc.detail})" if exc.detail != str(exc) else ""
@@ -1178,7 +1174,7 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
             personal, scoped = _SESSION_HOOKS[subcommand]
             payload = scoped(account, hook_input) if account else personal(hook_input)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
-        if account and isinstance(exc, scope.ScopeError):
+        if account and isinstance(exc, access.ScopeError):
             _err(f"erudition hook {subcommand}: {exc}")
             return 0
         shown = _scoped_error(exc, account, subcommand or "hook") if account else exc

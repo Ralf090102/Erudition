@@ -15,15 +15,16 @@ from __future__ import annotations
 import datetime as dt
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
-from erudition.dailynote import write_atomic
+from erudition.dailynote import ensure_workdir, write_atomic
 from erudition.logline import vault_lock
-from erudition.workdir import ensure as ensure_workdir
 
 LOG_PATH = ".erudition/access-refusals.jsonl"
 CAP_BYTES = 1_000_000
 FIELD_CAP = 1024
+DAYS = 7
 
 
 def record(
@@ -78,3 +79,22 @@ def read(vault: Path) -> list[dict]:
         except ValueError:
             continue
     return entries
+
+
+def summary(vault: Path, account_id: str) -> tuple[int, Counter, Counter]:
+    """(total, by rule, by path) of the account's refusals in the last `DAYS` days."""
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=DAYS)
+    rules: Counter = Counter()
+    paths: Counter = Counter()
+    for entry in read(vault):
+        if entry.get("account") != account_id:
+            continue
+        try:
+            when = dt.datetime.strptime(str(entry.get("ts")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            continue
+        if when >= since:
+            rules[str(entry.get("rule"))] += 1
+            if entry.get("path"):
+                paths[str(entry.get("path"))] += 1
+    return rules.total(), rules, paths

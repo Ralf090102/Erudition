@@ -32,7 +32,6 @@ from typing import Literal
 from erudition import dailynote
 from erudition.interface import Interface
 from erudition.manifest import machine_name
-from erudition.workdir import ensure as ensure_workdir
 
 LOCK_NAME = "log.lock"
 _STALE_LOCK_SECONDS = 30.0
@@ -208,20 +207,11 @@ def _log(vault: Path, interface: Interface, draft: Draft, replace: bool) -> LogR
     template. With `replace`, a line of an existing Daily that ends in the
     draft's `^id` is rewritten; otherwise an id already in the note is a
     duplicate."""
-    project, what, outcome = _one_line(draft.project), _one_line(draft.what), _one_line(draft.outcome)
     source, id = draft.source.strip(), draft.id.strip()
-
-    refusal = _check(interface, project, what, source, id)
-    if refusal:
-        return LogResult("refused", f"Refused: {refusal}. Nothing written.")
-    try:
-        day = dt.date.fromisoformat(draft.date) if draft.date else dt.date.today()
-    except ValueError:
-        return LogResult("refused", f"Refused: date {draft.date!r} is not YYYY-MM-DD. Nothing written.")
-
-    rel = interface.daily_path(day)
-    target = Path(vault) / rel
-    line = format_line(project, what, outcome, source, id, draft.account)
+    prepared = _prepare(vault, interface, draft, source, id)
+    if isinstance(prepared, LogResult):
+        return prepared
+    day, rel, target, line = prepared
 
     with vault_lock(vault):
         existed = target.is_file()
@@ -252,9 +242,26 @@ def _log(vault: Path, interface: Interface, draft: Draft, replace: bool) -> LogR
         dailynote.write_atomic(vault, target, updated, newline="")
 
     message = f"Logged to {rel}{'' if existed else ' (created)'}: {line}"
-    if not _resolves(Path(vault), project):
-        message += f"\n⚠️ [[{project}]] links to no note in the vault."
+    if not _resolves(Path(vault), _one_line(draft.project)):
+        message += f"\n⚠️ [[{_one_line(draft.project)}]] links to no note in the vault."
     return LogResult("written", message, rel, updated)
+
+
+def _prepare(
+    vault: Path, interface: Interface, draft: Draft, source: str, id: str
+) -> LogResult | tuple[dt.date, str, Path, str]:
+    """The draft's (day, Daily path, file, Log line), each field on one line,
+    or the refusal when `_check` or its date refuses it."""
+    project, what, outcome = _one_line(draft.project), _one_line(draft.what), _one_line(draft.outcome)
+    refusal = _check(interface, project, what, source, id)
+    if refusal:
+        return LogResult("refused", f"Refused: {refusal}. Nothing written.")
+    try:
+        day = dt.date.fromisoformat(draft.date) if draft.date else dt.date.today()
+    except ValueError:
+        return LogResult("refused", f"Refused: date {draft.date!r} is not YYYY-MM-DD. Nothing written.")
+    rel = interface.daily_path(day)
+    return day, rel, Path(vault) / rel, format_line(project, what, outcome, source, id, draft.account)
 
 
 def _check(interface: Interface, project: str, what: str, source: str, id: str) -> str | None:
@@ -434,7 +441,7 @@ def file_lock(path: Path) -> Iterator[None]:
     if key in held:
         yield
         return
-    ensure_workdir(path.parent)
+    dailynote.ensure_workdir(path.parent)
     deadline = time.monotonic() + _LOCK_TIMEOUT_SECONDS
     while True:
         try:

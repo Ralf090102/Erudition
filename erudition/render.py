@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 
 from erudition import lint
+from erudition.dailynote import read_json
 from erudition.interface import Interface
 from erudition.lint import Note, VaultScan, parse_frontmatter, scan_vault
 from erudition.git_utils import hot_spots
@@ -531,12 +532,8 @@ def _hot_spots(vault: Path, projects: list[Entry], today: dt.date, fn) -> list[t
     if not projects:
         return []
     cache_path = Path(vault) / HOTSPOTS_FILE
-    try:
-        cache = json.loads(cache_path.read_text(encoding="utf-8"))
-        fresh = cache.get("date") == today.isoformat()
-    except (OSError, ValueError, AttributeError):
-        fresh = False
-    repos = dict(cache.get("repos", {})) if fresh else {}
+    cache = read_json(cache_path)
+    repos = dict(cache.get("repos", {})) if cache.get("date") == today.isoformat() else {}
     missing = sorted({str(p.repo_path) for p in projects} - set(repos))
 
     def lookup(repo: str):

@@ -29,8 +29,6 @@ from typing import Any
 
 from erudition.manifest import Manifest
 
-_ACCOUNT_ID = re.compile(r"[a-z0-9-]+")
-
 
 class InterfaceError(RuntimeError):
     """Raised when the interface file named by the manifest is missing or malformed."""
@@ -82,7 +80,7 @@ class LogSpec:
 
     def allows(self, source: str) -> bool:
         part, comma, account = (s.strip() for s in source.partition(","))
-        if comma and not _ACCOUNT_ID.fullmatch(account):
+        if comma and not re.fullmatch(r"[a-z0-9-]+", account):
             return False
         return any(fnmatch.fnmatchcase(part, pattern) for pattern in self.sources)
 

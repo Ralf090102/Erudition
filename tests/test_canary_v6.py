@@ -29,7 +29,7 @@ from pathlib import Path
 import pytest
 from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
-from erudition import access, access_cli, bootstrap, cli, denyrules, digest, doctor, hooks, scope, scope_cli
+from erudition import access, access_cli, bootstrap, cli, denyrules, digest, doctor, hooks
 from erudition import refusals
 from erudition.access import load_lock, write_lock
 from erudition.manifest import load_manifest
@@ -219,11 +219,11 @@ def sweep_cli(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
                                                          "--vault", vault]))
     _cli(world, "zone grant", lambda: access_cli.run_zone(["grant", account, "professional/acme", "read", "--yes",
                                                            "--vault", vault]))
-    _cli(world, "scope show", lambda: scope_cli.run(["show", account, "--vault", vault]))
+    _cli(world, "scope show", lambda: access_cli.run_scope(["show", account, "--vault", vault]))
     for command in (["pending", "list", "3650"], ["lint", "--vault", vault], ["doctor", "--vault", vault],
                     ["bootstrap", "--yes", "--vault", vault]):
         _cli(world, f"cli {command[0]}", lambda c=command: cli.main(c))
-    _cli(world, "scope export", lambda: scope_cli.run(["export", account, "--out", str(world.tmp / f"ex-{account}"),
+    _cli(world, "scope export", lambda: access_cli.run_scope(["export", account, "--out", str(world.tmp / f"ex-{account}"),
                                                        "--vault", vault]))
     with mp.context() as personal:
         personal.delenv("CLAUDE_CONFIG_DIR")
@@ -477,7 +477,6 @@ def test_decide_ignoring_deny_reaches_the_deny_marker(world, monkeypatch):
 
     def bite(mp, server):
         mp.setattr(access, "decide", no_deny)
-        mp.setattr(scope, "decide", no_deny)
 
     found = sweep(world, monkeypatch, "tuncarp", bite)
     assert any("DENY-secret-7f3a" in leak for leak in found), found

@@ -37,25 +37,22 @@ import dataclasses
 import datetime as dt
 import itertools
 import json
-import os
 import re
 import shutil
 import sys
 import tomllib
-from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
-from erudition import access, bootstrap, config, dailynote, denyrules, logline, refusals, suggest, terms
+from erudition import access, bootstrap, config, dailynote, denyrules, logline, refusals, suggest
 from erudition.access import ACTIONS, PERSONAL, AccessTable
-from erudition.denyrules import git_output
+from erudition.git_utils import git_output
 from erudition.interface import Interface, InterfaceError, load_interface
 from erudition.lint import parse_frontmatter
 from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, host_key, load_manifest, path_under
 
 Ask = Callable[[str], str]
 
-REFUSAL_DAYS = 7
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _SECRET_NAME_RE = re.compile(r"^(\.env.*|.*\.pem|.*\.key|credentials.*|id_rsa.*)$", re.IGNORECASE)
 
@@ -237,25 +234,6 @@ def _list(values: Sequence[str]) -> str:
     return ", ".join(values) or "none"
 
 
-def refusal_summary(vault: Path, account_id: str, now: dt.datetime | None = None) -> tuple[int, Counter, Counter]:
-    """(total, by rule, by path) of the account's refusals in the last 7 days."""
-    since = (now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(days=REFUSAL_DAYS)
-    rules: Counter = Counter()
-    paths: Counter = Counter()
-    for entry in refusals.read(vault):
-        if entry.get("account") != account_id:
-            continue
-        try:
-            when = dt.datetime.strptime(str(entry.get("ts")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
-        except ValueError:
-            continue
-        if when >= since:
-            rules[str(entry.get("rule"))] += 1
-            if entry.get("path"):
-                paths[str(entry.get("path"))] += 1
-    return rules.total(), rules, paths
-
-
 def show(vault: Path, account: str, path: str | None = None) -> str:
     _require_personal(vault, "see access")
     manifest = load_manifest(vault)
@@ -287,8 +265,8 @@ def show(vault: Path, account: str, path: str | None = None) -> str:
         out.append(f"Lock: {lock.kind}: run `erudition access approve` (until then every non-personal account is refused)")
     else:
         out.append(f"Lock: {access.approval_line(vault, manifest) or 'matches the live table'}")
-    total, rules, paths = refusal_summary(vault, account)
-    out.append(f"Refusals (last {REFUSAL_DAYS} days): {total}")
+    total, rules, paths = refusals.summary(vault, account)
+    out.append(f"Refusals (last {refusals.DAYS} days): {total}")
     out += [f"  {count} × {rule}" for rule, count in rules.most_common()]
     if paths:
         out.append("  top paths: " + ", ".join(f"{p} ({n})" for p, n in paths.most_common(5)))
@@ -489,10 +467,10 @@ def prescan(vault: Path, table: AccessTable, zone_id: str, deny_terms: Sequence[
     zone = table.zones[zone_id]
     root = _projects_root(_interface(vault))
     repo_names = {name.casefold() for name in zone.repos}
-    shared_notes = [n for n in terms.personal_notes(vault, root)
+    shared_notes = [n for n in access.personal_notes(vault, root)
                     if not any(path_under(n.relative_to(vault).as_posix(), entry) for entry in zone.notes)]
     visible = repo_names | {account.casefold() for account in table.accounts}
-    personal = terms.note_terms(shared_notes, keep=lambda term: term.casefold() not in visible)
+    personal = access.note_terms(shared_notes, keep=lambda term: term.casefold() not in visible)
     checks = [_words("deny term", deny_terms)] if deny_terms else []
     checks += [("email", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
                ("phone", re.compile(r"(?<![\w.])\+?\(?\d[\d ().-]{5,}\d(?![\w.])"))]
@@ -778,7 +756,7 @@ def scope_add(vault: Path, name: str, config_dir: str | None = None) -> str:
     inbox folders; read, write, log) and read on `shared/reference`."""
     _require_personal(vault, "change access")
     key = name.lower()
-    if not re.fullmatch(r"[a-z0-9-]+", key) or key in access.RESERVED_ACCOUNT_IDS or key == PERSONAL:
+    if not access._NAME.fullmatch(key) or key in access.RESERVED_ACCOUNT_IDS or key == PERSONAL:
         raise AccessCliError(
             f"Name {name!r} gives the account ID {key!r}; IDs are lowercase ASCII letters, digits "
             f"and '-', and not personal, {', '.join(sorted(access.RESERVED_ACCOUNT_IDS))}. Pick another name."
@@ -828,16 +806,13 @@ def _touched_names(text: str) -> list[str]:
 def _touched(vault: Path) -> Iterator[tuple[str, list[str]]]:
     """(vault path, `touched_by` names) of every readable `.md` file outside
     dot folders that is not a link."""
-    for dirpath, dirnames, filenames in os.walk(vault):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-        for filename in sorted(filenames):
-            note = Path(dirpath) / filename
-            if filename.endswith(".md") and not note.is_symlink():
-                try:
-                    text = note.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                yield note.relative_to(vault).as_posix(), _touched_names(text)
+    for rel, _stem in access._notes(vault):
+        if not (vault / rel).is_symlink():
+            try:
+                text = (vault / rel).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            yield rel, _touched_names(text)
 
 
 def _inside(path: Path, folder: Path) -> bool:
@@ -1070,6 +1045,27 @@ def run(argv: list[str]) -> int:
 
 def run_zone(argv: list[str]) -> int:
     return run_commands("erudition zone", "Add a zone, or grant or revoke one.", _ZONE, _OPTIONS, argv, "--vault")
+
+
+_SCOPE: Commands = {
+    "add": (scope_add, "name --config-dir --vault", "add an account with its own professional zone and folders"),
+    "show": (lambda vault, name: show(vault, name), "name --vault", "alias of `erudition access show <name>`"),
+    "export": (
+        lambda vault, name, out: export(vault, f"professional/{name}", out),
+        "name --out --vault",
+        "alias of `erudition access export professional/<name> <out>`",
+    ),
+}
+
+
+def run_scope(argv: list[str]) -> int:
+    """`erudition scope`, the v5 commands kept as aliases: `add` is
+    `scope_add`, `show` is `erudition access show <name>`, `export` is
+    `erudition access export professional/<name> <out>`."""
+    options: dict[str, dict] = {"--config-dir": {"help": "its Claude config folder (default ~/.claude-<name>/.claude)"},
+                                "--out": {"required": True, "type": Path}}
+    return run_commands("erudition scope", "Add, show or export an account (aliases of `erudition access`).", _SCOPE,
+                        options, argv)
 
 
 def _run(dispatch: Callable[[Path], str], vault_arg: str | None) -> int:

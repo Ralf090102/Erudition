@@ -33,7 +33,7 @@ from erudition.git_utils import commit_write
 from erudition.interface import Interface, InterfaceError, load_interface
 from erudition.lint import _PROVENANCE_RE as PROVENANCE_RE
 from erudition.manifest import ManifestError, load_manifest
-from erudition.scope import DEFAULT_PROJECTS_ROOT, AccountView, normalise
+from erudition.access import AccountView, normalise
 from erudition.search_index import SearchIndexUnavailable
 
 try:
@@ -830,13 +830,13 @@ def scope_info() -> str:
     if view is None:
         return "personal (full vault)"
     interface = _vault_interface(view)[0]
-    root = interface.folders.projects if interface else DEFAULT_PROJECTS_ROOT
+    root = interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
     account = view.table.accounts[view.account]
     zones = "; ".join(f"{g.zone} ({', '.join(g.allow)})" for g in account.grants) or "none"
     return "\n".join([
         f"Account: {view.name}",
         f"Zones: {zones}",
-        f"Deny entries: {view.deny_count()}",
+        f"Deny entries: {len(view.table.accounts[view.account].deny)}",
         f"Projects: {', '.join(sorted(view.projects(root))) or 'none'}",
     ])
 

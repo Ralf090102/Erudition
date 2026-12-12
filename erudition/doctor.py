@@ -28,11 +28,10 @@ from pathlib import Path
 from typing import Callable, Literal
 
 import erudition
-from erudition import access, bootstrap, summarise, workdir
-from erudition.dailynote import write_atomic
-from erudition.git_utils import run_git
+from erudition import access, bootstrap, refusals, summarise
+from erudition.dailynote import WORKDIR, read_json, write_atomic
+from erudition.git_utils import git_output, run_git
 from erudition.manifest import DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, host_key
-from erudition.scope import Scope
 
 BOOTSTRAP = "erudition bootstrap"
 
@@ -217,9 +216,11 @@ def check_summarizer(r: Report, manifest: Manifest) -> None:
 
 
 def upgrade_fix(pin: str) -> str:
-    """How to install the pinned version. `erudition upgrade` refuses on
-    Windows while any `erudition` runs, so there the fix is the raw line; it
-    also refuses outside a uv tool install, so the POSIX fix names that line."""
+    """How to install the pinned version, for doctor's fix and the
+    session-start warning. `erudition upgrade` refuses on Windows while any
+    `erudition` runs (every open Claude session holds one), so there the fix
+    is the raw line; it also refuses outside a uv tool install, so the POSIX
+    fix names that line."""
     if sys.platform == "win32":
         return f"close all Claude sessions, then run uv tool install --force erudition-mcp=={pin}"
     return f"run erudition upgrade (or, outside a uv tool install: uv tool install erudition-mcp=={pin})"
@@ -375,8 +376,6 @@ def check_access(r: Report, vault: Path, manifest: Manifest) -> None:
     count. Silent for a vault with no `[access]` table and no lock."""
     if "access" not in manifest.access_source and not (vault / access.LOCK_PATH).exists():
         return
-    from erudition.access_cli import refusal_summary
-
     table = manifest.access
     line = access.approval_line(vault, manifest)
     if line is None:
@@ -390,19 +389,17 @@ def check_access(r: Report, vault: Path, manifest: Manifest) -> None:
         r.ok("zones", f"{len(table.zones)} zone(s), every notes path exists")
     others = sorted(a for a in table.accounts if a != access.PERSONAL)
     if others:
-        counts = ", ".join(f"{a} {refusal_summary(vault, a)[0]}" for a in others)
+        counts = ", ".join(f"{a} {refusals.summary(vault, a)[0]}" for a in others)
         r.info("refusals", f"last 7 days: {counts}")
 
 
 def check_scope_access(r: Report, vault: Path, manifest: Manifest, name: str) -> None:
     """Lock status and the account's refusals; run from a non-personal
     account it shows totals only."""
-    from erudition.access_cli import refusal_summary
-
     line = access.approval_line(vault, manifest)
     if line is not None:
         r.warn("access", line)
-    total, rules, _ = refusal_summary(vault, name)
+    total, rules, _ = refusals.summary(vault, name)
     detail = f"{total} in the last 7 days"
     if rules and access.current_account(vault).kind == "personal":
         detail += ": " + ", ".join(f"{rule} {count}" for rule, count in rules.most_common())
@@ -411,22 +408,21 @@ def check_scope_access(r: Report, vault: Path, manifest: Manifest, name: str) ->
 
 def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> int:
     fix = f"{BOOTSTRAP} --scope {name}"
-    spec = bootstrap.approved_scope(vault, manifest, name)
-    if isinstance(spec, str):
-        r.fail("scope", spec, "run `erudition access approve` as the personal account")
+    scope = bootstrap.approved_scope(vault, manifest, name)
+    if isinstance(scope, str):
+        r.fail("scope", scope, "run `erudition access approve` as the personal account")
         return 1
-    scope = Scope(spec, vault)
-    config_dir = bootstrap.scope_config_dir(r.home, r.home_overridden, spec.config_dir)
+    config_dir = bootstrap.scope_config_dir(r.home, r.home_overridden, scope.config_dir)
     if config_dir is None:
         r.fail("scope", f"account {name} has no config_dir", f"add config_dir to [accounts.{name}]")
         return 1
     r.ok("scope", f"{name} → {config_dir}")
 
-    missing = [entry for entry in spec.notes if not (vault / entry).exists()]
+    missing = [entry for entry in scope.notes if not (vault / entry).exists()]
     if missing:
         r.fail("notes", "missing " + ", ".join(missing), "create them in the vault")
     else:
-        r.ok("notes", ", ".join(spec.notes))
+        r.ok("notes", ", ".join(scope.notes))
 
     check_scope_claude_md(r, vault, manifest, scope, config_dir, fix)
     check_scope_skills(r, vault, manifest, scope, config_dir, fix)
@@ -467,11 +463,7 @@ class Identity:
 
 
 def _git_value(folder: Path, *args: str, env: dict[str, str] | None = None) -> str | None:
-    try:
-        result = run_git(folder, "config", *args, env=env)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return (result.stdout.strip() or None) if result.returncode == 0 else None
+    return (git_output(folder, "config", *args, env=env) or "").strip() or None
 
 
 _GH_LOGIN = re.compile(r"Logged in to \S+ (?:account|as) ([A-Za-z0-9-]+)")
@@ -512,15 +504,13 @@ def account_identity(vault: Path, name: str, config_dir: Path) -> Identity:
     if isinstance(lock, access.AccessTable):
         root = lock.projects_root(host_key())
         spec = lock.accounts.get(name)
-        hints, notes = denyrules.live_hints(vault)
         for folder in denyrules.repo_folders(root):
             assert root is not None
-            zone = access.repo_zone(lock, folder, denyrules.origin_of(folder), root, automation_projects=hints,
-                                    vault=vault, projects_notes=notes)
+            zone = denyrules.folder_zone(lock, folder, root, vault)
             if zone not in (None, access.PERSONAL) and spec is not None and spec.allows(zone, "write"):
                 repo = folder
                 break
-    settings_env = (bootstrap.read_json(config_dir / "settings.json") or {}).get("env")
+    settings_env = read_json(config_dir / "settings.json").get("env")
     settings_env = {str(k): str(v) for k, v in settings_env.items()} if isinstance(settings_env, dict) else {}
     return _identity({**os.environ, **settings_env, "CLAUDE_CONFIG_DIR": str(config_dir)}, repo)
 
@@ -547,8 +537,8 @@ def check_identity(r: Report, work: Identity, personal: Identity) -> None:
         r.warn("identity", f"gh login {work.gh_login} is the personal one", subject="gh")
 
 
-def check_scope_claude_md(r: Report, vault: Path, manifest: Manifest, scope: Scope, config_dir: Path, fix: str) -> None:
-    rel = scope.spec.claude_md
+def check_scope_claude_md(r: Report, vault: Path, manifest: Manifest, scope: bootstrap.Scope, config_dir: Path, fix: str) -> None:
+    rel = scope.claude_md
     if not rel:
         r.ok("claude_md", "the scope sets no claude_md")
         return
@@ -566,22 +556,22 @@ def check_scope_claude_md(r: Report, vault: Path, manifest: Manifest, scope: Sco
         r.fail("claude_md", f"{path} differs from the render of {rel}", fix)
 
 
-def check_scope_skills(r: Report, vault: Path, manifest: Manifest, scope: Scope, config_dir: Path, fix: str) -> None:
+def check_scope_skills(r: Report, vault: Path, manifest: Manifest, scope: bootstrap.Scope, config_dir: Path, fix: str) -> None:
     rel = manifest.bootstrap.skills_dir
-    if not scope.spec.skills:
+    if not scope.skills:
         r.ok("skills", "none listed")
         return
     if not rel:
         r.fail("skills", "the manifest has no [bootstrap] skills_dir", "add it")
         return
     missing = [
-        name for name in scope.spec.skills
+        name for name in scope.skills
         if not bootstrap._points_at(config_dir / "skills" / name, vault / rel / name)
     ]
     if missing:
         r.fail("skills", "not linked: " + ", ".join(missing), fix)
     else:
-        r.ok("skills", f"{len(scope.spec.skills)} linked to the vault")
+        r.ok("skills", f"{len(scope.skills)} linked to the vault")
 
 
 def check_scope_hooks(r: Report, settings: dict, name: str, fix: str) -> None:
@@ -740,7 +730,7 @@ _ACCOUNT_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 
 def cache_path(vault: Path, account: str, host: str | None = None) -> Path:
-    return vault / workdir.NAME / "doctor" / (host or host_key()) / f"{account}.json"
+    return vault / WORKDIR / "doctor" / (host or host_key()) / f"{account}.json"
 
 
 def cache_account(vault: Path, scope: str | None) -> str | None:
@@ -761,8 +751,6 @@ def write_cache(vault: Path, account: str, doc: dict) -> Path:
     """Replace the account's cached result in one rename; `.erudition/`
     gets its `.gitignore` first, so git sync never commits it."""
     path = cache_path(vault, account)
-    workdir.ensure(vault / workdir.NAME)
-    workdir.ensure(path.parent)
     write_atomic(vault, path, _dumps(doc))
     return path
 

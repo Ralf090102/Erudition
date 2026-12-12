@@ -33,16 +33,16 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
 
 from erudition import gitsource, logline, pending, state
-from erudition.interface import Interface
+from erudition.interface import Interface, InterfaceError, load_interface
 from erudition.logline import Draft
-from erudition.manifest import AutomationSpec, machine_name
+from erudition.manifest import AutomationSpec, ManifestError, load_manifest, machine_name, path_under
 from erudition.redact import redact
 from erudition.summarise import Summary, summarise
 from erudition.transcript import find_transcripts, logged_itself, parse, project_for, record_for_llm
-from erudition.workdir import ensure as ensure_workdir
+from erudition.dailynote import ensure_workdir
 
 if TYPE_CHECKING:
-    from erudition.scope import AccountView
+    from erudition.access import AccountView
 
 LOCK_NAME = "digest.lock"
 # platform: one `claude -p` summary can take a minute; a live run touches its lock before each session.
@@ -202,16 +202,14 @@ def shared_repo_project(cwd: str, ctx: Context) -> str | None:
     the zone's project note named like the repo folder, else its only
     project note. None otherwise, and always for a cwd in the vault."""
     from erudition import access, denyrules
-    from erudition.manifest import path_under
-    from erudition.scope import inside
-    from erudition.worktree import in_projects_root
+    from erudition.git_utils import in_projects_root
 
     scope = ctx.scope
     if scope is None or not cwd:
         return None
     root = ctx.projects_root
     judged = in_projects_root(cwd, root)[0]
-    if inside(judged, ctx.vault):
+    if access.inside(judged, ctx.vault):
         return None
     top = access._top_folder(judged, root)
     if top is None:
@@ -380,8 +378,6 @@ def load_context(
     non-personal account the transcripts are its config folder's and only
     its projects are digested."""
     from erudition.config import load_config
-    from erudition.interface import load_interface
-    from erudition.manifest import load_manifest
 
     config = load_config()
     manifest = load_manifest(config.vault_path, config.manifest_path)
@@ -400,17 +396,16 @@ def load_context(
     scope = None
     transcripts_dir = spec.transcripts_path(host)
     from erudition import access
-    from erudition.scope import AccountView, ScopeError
 
     lock = access.load_lock(config.vault_path)
     try:
         name = access.run_as(access.current_account(config.vault_path, transcript, lock=lock), scope_name, lock)
     except access.AccessRefused as exc:
-        raise ScopeError(f"{exc} ({exc.detail})") from exc
+        raise access.ScopeError(f"{exc} ({exc.detail})") from exc
     if name is not None:
         if not isinstance(lock, access.AccessTable):
-            raise ScopeError(f"{access.NOT_APPROVED} ({lock.kind})")
-        scope = AccountView(name, lock, config.vault_path)
+            raise access.ScopeError(f"{access.NOT_APPROVED} ({lock.kind})")
+        scope = access.AccountView(name, lock, config.vault_path)
         folder = access.account_config_dir(lock, name, key)
         if folder is None:
             return None, f"account {name} has no config_dir"
@@ -460,10 +455,8 @@ def run(args: list[str]) -> int:
         parser.print_usage()
         return 2
 
+    from erudition.access import ScopeError
     from erudition.config import EruditionConfigError
-    from erudition.interface import InterfaceError
-    from erudition.manifest import ManifestError
-    from erudition.scope import ScopeError
 
     try:
         ctx, why = load_context(opts.dry_run, opts.scope, opts.transcript)

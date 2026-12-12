@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -39,10 +38,9 @@ from pathlib import Path
 
 from erudition import access, dailynote, logline
 from erudition.access import PERSONAL, AccessTable
-from erudition.git_utils import run_git
+from erudition.git_utils import git_output
 from erudition.interface import load_interface
 from erudition.manifest import host_key, load_manifest, same_path_key
-from erudition.workdir import NAME as WORKDIR
 
 RULES_VERSION = 2
 """1: 0.7.0–0.7.1. 2: read-only repos keep their `Edit` rule (0.7.2)."""
@@ -64,16 +62,7 @@ class DenyRulesError(RuntimeError):
 
 
 def record_path(vault: Path, account_id: str) -> Path:
-    return vault / WORKDIR / f"deny-{account_id}.json"
-
-
-def git_output(repo: Path, *args: str) -> str | None:
-    """`git <args>`'s stdout in `repo`, or None when git fails or can't run."""
-    try:
-        result = run_git(repo, *args)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return result.stdout if result.returncode == 0 else None
+    return vault / dailynote.WORKDIR / f"deny-{account_id}.json"
 
 
 def origin_of(folder: Path) -> str | None:
@@ -113,16 +102,24 @@ def live_hints(vault: Path) -> tuple[Mapping[str, str], str]:
     return manifest.automation.projects, notes
 
 
-def path_rules(path: Path | str, windows: bool | None = None) -> list[str]:
+def folder_zone(table: AccessTable, folder: Path, root: Path, vault: Path) -> str | None:
+    """`access.repo_zone` of the repo at `folder` under `root`, judged with
+    its origin and the vault's live hints."""
+    hints, notes = live_hints(vault)
+    return access.repo_zone(table, folder, origin_of(folder), root, automation_projects=hints, vault=vault,
+                            projects_notes=notes)
+
+
+def path_rules(path: Path | str) -> list[str]:
     """`Read` and `Edit` denied on `path`."""
     from erudition.bootstrap import vault_rule
 
-    rule = vault_rule(path, windows)
+    rule = vault_rule(path)
     return [f"Read({rule}/**)", f"Edit({rule}/**)"]
 
 
 def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | None,
-               windows: bool | None = None, repos: Survey | None = None) -> list[str]:
+               repos: Survey | None = None) -> list[str]:
     """Every rule Erudition wants in the account's `permissions.deny`, once
     each: `Read` and `Edit` on the vault and on each folder under
     `projects_root` that is personal or in a zone the account can't read,
@@ -130,7 +127,7 @@ def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | Non
     folders and writable zones get no rule."""
     account = table.accounts[account_id]
     root = table.projects_root(host)
-    rules = path_rules(vault, windows)
+    rules = path_rules(vault)
     if root is None:
         return rules
     hints, notes = live_hints(vault)
@@ -140,9 +137,9 @@ def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | Non
         if zone is None:
             continue
         if zone == PERSONAL or not account.allows(zone, "read"):
-            rules += path_rules(folder, windows)
+            rules += path_rules(folder)
         elif not account.allows(zone, "write"):
-            rules += path_rules(folder, windows)[1:]
+            rules += path_rules(folder)[1:]
     return list(dict.fromkeys(rules))
 
 

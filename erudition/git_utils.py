@@ -12,6 +12,7 @@ section for the full reasoning.
 from __future__ import annotations
 
 import datetime
+import os
 import subprocess
 import time
 from collections import Counter
@@ -36,6 +37,15 @@ def run_git(repo: Path, *args: str, timeout: float = 10,
         env=dict(env) if env is not None else None,
         input=input,
     )
+
+
+def git_output(repo: Path, *args: str, **options) -> str | None:
+    """`run_git`'s stdout, or None when git fails, times out or can't run."""
+    try:
+        result = run_git(repo, *args, **options)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout if result.returncode == 0 else None
 
 
 def _not_run(exc: Exception, timed_out: str) -> str:
@@ -115,11 +125,7 @@ def conflicted_files(vault_path: Path) -> list[str]:
 
 
 def is_git_repo(vault_path: Path) -> bool:
-    try:
-        result = run_git(vault_path, "rev-parse", "--is-inside-work-tree")
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return result.returncode == 0 and result.stdout.strip() == "true"
+    return (git_output(vault_path, "rev-parse", "--is-inside-work-tree") or "").strip() == "true"
 
 
 def _markers_warning(files: list[str]) -> str:
@@ -183,7 +189,7 @@ _NOTHING_TO_COMMIT = ("nothing to commit", "nothing added to commit", "no change
 _RACED_COMMIT = (*_NOTHING_TO_COMMIT, *_LOCK_HELD)
 
 
-def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list[str]:
+def sync_at_stop(vault_path: Path) -> list[str]:
     """Commit everything the turn changed and push it. Returns warnings
     (for stderr); an empty list means done or nothing to do. Never raises.
 
@@ -209,7 +215,7 @@ def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list
             if ahead.returncode != 0 or ahead.stdout.strip() in ("", "0"):
                 return []
         else:
-            stamp = (now or datetime.datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
+            stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             for _ in range(_COMMIT_ATTEMPTS):
                 commit = _git_retrying_lock(vault_path, "commit", "--quiet", "-m", f"erudition: stop {stamp}")
                 if commit.returncode == 0 or _nothing_staged(vault_path):
@@ -258,18 +264,78 @@ def sync_at_session_start(vault_path: Path) -> list[str]:
         return [f"⚠️ git sync skipped: {_not_run(exc, 'a git command timed out')}"]
 
 
-def hot_spots(repo: Path, days: int = 30, limit: int = 5) -> list[tuple[str, int]] | None:
-    """The files changed in the most commits over the last `days`, most first:
+def hot_spots(repo: Path) -> list[tuple[str, int]] | None:
+    """The five files changed in the most commits over the last 30 days, most first:
     (repo-relative path, commit count). Files under `specs/` and files git
     no longer tracks (deleted, or untracked since) are left out. None when git is missing or fails."""
-    try:
-        log = run_git(repo, "log", f"--since={days}.days", "--name-only", "--format=", "--no-renames")
-        tracked = run_git(repo, "ls-files", "-z")
-    except (OSError, subprocess.SubprocessError):
+    log = git_output(repo, "log", "--since=30.days", "--name-only", "--format=", "--no-renames")
+    tracked = None if log is None else git_output(repo, "ls-files", "-z")
+    if log is None or tracked is None:
         return None
-    if log.returncode != 0 or tracked.returncode != 0:
-        return None
-    in_tree = set(tracked.stdout.split("\0")) - {""}
-    paths = (line.strip() for line in log.stdout.splitlines())
+    in_tree = set(tracked.split("\0")) - {""}
+    paths = (line.strip() for line in log.splitlines())
     counts = Counter(path for path in paths if path in in_tree and not path.startswith("specs/"))
-    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:limit]
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:5]
+
+
+def linked_worktree(path: str | Path) -> tuple[Path, Path] | None:
+    """(worktree root, main checkout) when the absolute `path` is inside a
+    linked worktree of a repo that has a main checkout; None for a relative
+    path, a main checkout, a submodule, a worktree of a bare repo, a path
+    outside git, or a `.git` file that can't be read.
+
+    A linked worktree (`git worktree add`, T3 Code's `~/.t3/worktrees/...`, a
+    repo's own `.worktrees/`) is the same repo as its main checkout, but its
+    folder can live anywhere and be named anything. Everything that maps a path
+    to a repo by its folder under `projects_root` asks `in_projects_root` first, so
+    a session in a worktree gets the project, zone and access of its main
+    checkout. Git's own files are read instead of running git, because the
+    ticket gate asks on every edit.
+    """
+    given = Path(path).expanduser()
+    if not given.is_absolute():
+        return None
+    here = Path(os.path.normpath(given))
+    for folder in (here, *here.parents):
+        dotgit = folder / ".git"
+        if dotgit.is_dir():
+            return None
+        if dotgit.is_file():
+            return _main_of(folder, dotgit)
+    return None
+
+
+def in_projects_root(path: str | Path, projects_root: str | Path) -> tuple[Path, Path | None]:
+    """(the path to judge `path` by, its linked worktree's root or None).
+    A path in a linked worktree whose main checkout is under
+    `projects_root` moves to the same place in that checkout, spelled from
+    `projects_root` even when git recorded it through resolved symlinks;
+    any other path, including a worktree of a repo outside `projects_root`,
+    is judged as given."""
+    found = linked_worktree(path)
+    if found is None:
+        return Path(path), None
+    worktree, main = found
+    moved = main / Path(os.path.normpath(Path(path).expanduser())).relative_to(worktree)
+    root = Path(os.path.abspath(Path(projects_root).expanduser()))
+    for spelling in (root, Path(os.path.realpath(root))):
+        if spelling in moved.parents:
+            return root / moved.relative_to(spelling), worktree
+    return Path(path), None
+
+
+def _main_of(folder: Path, dotgit: Path) -> tuple[Path, Path] | None:
+    # platform: git, a linked worktree's `.git` file holds `gitdir: <repo>/.git/worktrees/<name>`
+    # platform: git, that folder's `commondir` names the shared `.git`; a submodule's gitdir has none
+    try:
+        line = dotgit.read_text(encoding="utf-8").strip()
+        if not line.startswith("gitdir:"):
+            return None
+        gitdir = Path(os.path.normpath(folder / line[len("gitdir:"):].strip()))
+        common = (gitdir / "commondir").read_text(encoding="utf-8").strip()
+    except (OSError, UnicodeDecodeError):
+        return None
+    shared = Path(os.path.normpath(gitdir / common))
+    if shared.name != ".git" or not shared.is_dir():
+        return None
+    return folder, shared.parent

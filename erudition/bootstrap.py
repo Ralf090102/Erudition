@@ -19,12 +19,13 @@ import shutil
 import subprocess
 import sys
 import tomllib
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
 from erudition import access
-from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, ScopeSpec, host_key, load_manifest
-from erudition.scope import Scope, same_folder
+from erudition.dailynote import read_json, write_atomic
+from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, load_manifest, path_under
 
 
 class Run:
@@ -98,16 +99,6 @@ def _read(path: Path) -> str | None:
         return path.read_text(encoding="utf-8")
     except OSError:
         return None
-
-
-def read_json(path: Path) -> dict | None:
-    """The JSON object in `path`; None when the file is missing, unreadable
-    or holds anything else."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
 
 
 def step_prerequisites(run: Run, manifest: Manifest) -> None:
@@ -255,7 +246,7 @@ def mcp_entry(folder: Path, name: str) -> dict | None:
     """The user-scope entry `name` from <folder>/.claude.json, where Claude
     Code keeps it: the home folder, or the config folder when
     CLAUDE_CONFIG_DIR is set."""
-    entry = ((read_json(folder / ".claude.json") or {}).get("mcpServers") or {}).get(name)
+    entry = (read_json(folder / ".claude.json").get("mcpServers") or {}).get(name)
     return entry if isinstance(entry, dict) else None
 
 
@@ -614,12 +605,55 @@ def shell_scope(manifest: Manifest, home: Path, home_overridden: bool) -> str | 
     host = host_key()
     for name, account in manifest.access.accounts.items():
         folder = scope_config_dir(home, home_overridden, account.host_config_dirs.get(host) or account.config_dir)
-        if name != access.PERSONAL and folder is not None and same_folder(folder, Path(current)):
+        if name != access.PERSONAL and folder is not None and access.same_folder(folder, Path(current)):
             return name
     return None
 
 
-def approved_scope(vault: Path, manifest: Manifest, name: str) -> ScopeSpec | str:
+@dataclass(frozen=True)
+class Scope:
+    """An account as the scope steps of `bootstrap` and `doctor` take it
+    (`approved_scope`). Paths are vault-relative, forward slashes, no
+    trailing slash."""
+
+    name: str
+    notes: tuple[str, ...]
+    vault_path: Path
+    shared: tuple[str, ...] = ()
+    skills: tuple[str, ...] = ()
+    claude_md: str | None = None
+    config_dir: str | None = None
+
+    def writable(self, rel: str | Path) -> bool:
+        """True only under a `notes` folder, as written and with links followed."""
+        clean = access.normalise(rel)
+        if not clean or not _under_any(clean, self.notes):
+            return False
+        vault = self.vault_path.resolve()
+        try:
+            return _under_any((vault / clean).resolve().relative_to(vault).as_posix(), self.notes)
+        except (OSError, ValueError, RuntimeError):
+            return False
+
+    def projects(self, projects_root: str = access.DEFAULT_PROJECTS_NOTES) -> list[str]:
+        """Project note names the scope may log to: every writable
+        `<dir>/<dir>.md` with `type: project`, one or two folders below the
+        projects root, whose name no note outside the scope's `notes` folders
+        shares (a Log line names its project by `[[name]]` only, so a shared
+        name would let the scope see and resolve the other note's lines).
+        Read from disk on every call."""
+        found = [Path(note).stem for note in access._project_notes(self.vault_path, projects_root) if self.writable(note)]
+        if not found:
+            return found
+        taken = {stem for rel, stem in access._notes(self.vault_path) if not _under_any(rel, self.notes)}
+        return [name for name in found if name.casefold() not in taken]
+
+
+def _under_any(rel: str, entries: tuple[str, ...]) -> bool:
+    return any(path_under(rel, entry) for entry in entries)
+
+
+def approved_scope(vault: Path, manifest: Manifest, name: str) -> Scope | str:
     """Account `name` as the approved lock grants it, in the shape the
     scope steps take: zones it may write are `notes`, zones it may only read
     are `shared`, and its config folder is this host's. A string is the
@@ -635,8 +669,8 @@ def approved_scope(vault: Path, manifest: Manifest, name: str) -> ScopeSpec | st
     notes = [e for g in account.grants if "write" in g.allow for e in lock.zones[g.zone].notes]
     shared = [e for g in account.grants if "write" not in g.allow and "read" in g.allow
               for e in lock.zones[g.zone].notes if e not in notes]
-    return ScopeSpec(
-        name, tuple(dict.fromkeys(notes)), tuple(dict.fromkeys(shared)), account.skills, account.claude_md,
+    return Scope(
+        name, tuple(dict.fromkeys(notes)), vault, tuple(dict.fromkeys(shared)), account.skills, account.claude_md,
         account.host_config_dirs.get(host_key()) or account.config_dir,
     )
 
@@ -740,12 +774,11 @@ def _under_vault(path: str, vault: Path) -> bool:
 
 
 def run_scope(r: Run, vault: Path, manifest: Manifest, name: str) -> int:
-    spec = approved_scope(vault, manifest, name)
-    if isinstance(spec, str):
-        r.fail("scope", f"Refused: {spec}", "run `erudition access approve` as the personal account")
+    scope = approved_scope(vault, manifest, name)
+    if isinstance(scope, str):
+        r.fail("scope", f"Refused: {scope}", "run `erudition access approve` as the personal account")
         return 1
-    scope = Scope(spec, vault)
-    config_dir = scope_config_dir(r.home, r.home_overridden, spec.config_dir)
+    config_dir = scope_config_dir(r.home, r.home_overridden, scope.config_dir)
     if config_dir is None:
         r.fail("scope", f"account {name} has no config_dir", f"add config_dir to [accounts.{name}]")
         return 1
@@ -758,8 +791,8 @@ def run_scope(r: Run, vault: Path, manifest: Manifest, name: str) -> int:
     step_scope_claude_md(r, vault, manifest, scope, config_dir)
     rel = manifest.bootstrap.skills_dir
     if rel:
-        link_skills(r, vault / rel, config_dir / "skills", spec.skills, rel, scoped=True)
-    elif spec.skills:
+        link_skills(r, vault / rel, config_dir / "skills", scope.skills, rel, scoped=True)
+    elif scope.skills:
         r.fail("skills", "the manifest has no [bootstrap] skills_dir", "add it")
     else:
         r.same("skills", "none listed")
@@ -779,7 +812,7 @@ def _render_scope_claude_md(vault: Path, manifest: Manifest, scope: Scope) -> st
     as the MCP server does."""
     from erudition.interface import InterfaceError, load_interface
 
-    template = _read(vault / scope.spec.claude_md) if scope.spec.claude_md else None
+    template = _read(vault / scope.claude_md) if scope.claude_md else None
     if template is None:
         return None
     try:
@@ -789,14 +822,14 @@ def _render_scope_claude_md(vault: Path, manifest: Manifest, scope: Scope) -> st
     projects_root = interface.folders.projects.strip("/") if interface else "01-Projects"
     root = projects_root + "/"
     top = next(
-        (entry[len(root):] for entry in scope.spec.notes if entry.startswith(root) and "/" not in entry[len(root):]),
+        (entry[len(root):] for entry in scope.notes if entry.startswith(root) and "/" not in entry[len(root):]),
         scope.name.capitalize(),
     )
     values = {
         "scope": scope.name,
         "Scope": top,
-        "notes": "\n".join(f"- {entry}" for entry in scope.spec.notes),
-        "shared": "\n".join(f"- {entry}" for entry in scope.spec.shared) or "- none",
+        "notes": "\n".join(f"- {entry}" for entry in scope.notes),
+        "shared": "\n".join(f"- {entry}" for entry in scope.shared) or "- none",
         "projects": ", ".join(sorted(scope.projects(projects_root))) or "none",
         "vault": vault.as_posix(),
     }
@@ -811,10 +844,8 @@ def render_scope_claude_md(vault: Path, manifest: Manifest, account: str) -> str
     """What `bootstrap --scope <account>` renders into the account's
     CLAUDE.md, from the approved lock. None when the account sets no
     claude_md, its template is missing, or the lock isn't valid and approved."""
-    spec = approved_scope(vault, manifest, account)
-    if isinstance(spec, str):
-        return None
-    return _render_scope_claude_md(vault, manifest, Scope(spec, vault))
+    scope = approved_scope(vault, manifest, account)
+    return None if isinstance(scope, str) else _render_scope_claude_md(vault, manifest, scope)
 
 
 def missing_scope_template(vault: Path, manifest: Manifest, account: str) -> str | None:
@@ -842,20 +873,18 @@ def refresh_scope_claude_md(vault: Path, manifest: Manifest, account: str) -> bo
     the render differs from the file; returns whether it wrote. Comparing the
     render (no fingerprint) also catches a template edit or a new project
     folder a pull brought. A hand edit is overwritten, as bootstrap does."""
-    from erudition import dailynote
-
     path = scope_claude_md_path(vault, account)
     if path is None:
         return False
     text = render_scope_claude_md(vault, manifest, account)
     if text is None or _read(path) == text:
         return False
-    dailynote.write_atomic(vault, path, text, newline="\n")
+    write_atomic(vault, path, text, newline="\n")
     return True
 
 
 def step_scope_claude_md(r: Run, vault: Path, manifest: Manifest, scope: Scope, config_dir: Path) -> None:
-    rel = scope.spec.claude_md
+    rel = scope.claude_md
     if not rel:
         r.same("CLAUDE.md", "the scope sets no claude_md")
         return

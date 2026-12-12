@@ -16,7 +16,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-from erudition.workdir import ensure as ensure_workdir
+from erudition.dailynote import ensure_workdir
 
 LOG_NAME = "digest.log"
 _KEEP_LINES = 200

@@ -8,9 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from erudition.bootstrap import Scope
 from erudition.config import load_config
-from erudition.manifest import ScopeSpec
-from erudition.scope import Scope
 
 def note(vault: Path, rel: str, note_type: str = "project") -> None:
     path = vault / rel
@@ -20,7 +19,7 @@ def note(vault: Path, rel: str, note_type: str = "project") -> None:
 
 @pytest.fixture
 def tuncarp(tmp_path) -> Scope:
-    return Scope(spec=ScopeSpec("tuncarp", ("01-Projects/Tuncarp", "00-Inbox/Tuncarp")), vault_path=tmp_path)
+    return Scope("tuncarp", ("01-Projects/Tuncarp", "00-Inbox/Tuncarp"), vault_path=tmp_path)
 
 
 # --- readable / writable ---------------------------------------------------
