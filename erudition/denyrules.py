@@ -103,6 +103,14 @@ def live_hints(vault: Path) -> tuple[Mapping[str, str], str]:
     return manifest.automation.projects, notes
 
 
+def folder_zone(table: AccessTable, folder: Path, root: Path, vault: Path) -> str | None:
+    """`access.repo_zone` of the repo at `folder` under `root`, judged with
+    its origin and the vault's live hints."""
+    hints, notes = live_hints(vault)
+    return access.repo_zone(table, folder, origin_of(folder), root, automation_projects=hints, vault=vault,
+                            projects_notes=notes)
+
+
 def path_rules(path: Path | str) -> list[str]:
     """`Read` and `Edit` denied on `path`."""
     from erudition.bootstrap import vault_rule

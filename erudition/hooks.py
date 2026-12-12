@@ -1011,17 +1011,8 @@ def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
         if table is None:
             assert isinstance(lock, access.LockProblem)
             return f"{access.NOT_APPROVED} ({account.id}: access.lock {lock.kind}); no commit or push under {root}"
-        hints, notes = denyrules.live_hints(vault) if vault is not None else ({}, access.DEFAULT_PROJECTS_NOTES)
-        folder = root / top
-        zone = access.repo_zone(
-            table,
-            folder,
-            denyrules.origin_of(folder),
-            root,
-            automation_projects=hints,
-            vault=vault,
-            projects_notes=notes,
-        )
+        assert vault is not None
+        zone = denyrules.folder_zone(table, root / top, root, vault)
         spec = table.accounts.get(account.id)
         if zone is None or (zone != access.PERSONAL and spec is not None and spec.allows(zone, "write")):
             return None

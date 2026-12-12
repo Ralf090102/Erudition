@@ -504,11 +504,9 @@ def account_identity(vault: Path, name: str, config_dir: Path) -> Identity:
     if isinstance(lock, access.AccessTable):
         root = lock.projects_root(host_key())
         spec = lock.accounts.get(name)
-        hints, notes = denyrules.live_hints(vault)
         for folder in denyrules.repo_folders(root):
             assert root is not None
-            zone = access.repo_zone(lock, folder, denyrules.origin_of(folder), root, automation_projects=hints,
-                                    vault=vault, projects_notes=notes)
+            zone = denyrules.folder_zone(lock, folder, root, vault)
             if zone not in (None, access.PERSONAL) and spec is not None and spec.allows(zone, "write"):
                 repo = folder
                 break
