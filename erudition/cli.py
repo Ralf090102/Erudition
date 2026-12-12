@@ -52,7 +52,7 @@ RUNNERS: dict[str, tuple[str, str]] = {
     "pending": ("erudition.pending", "run"),
     "access": ("erudition.access_cli", "run"),
     "zone": ("erudition.access_cli", "run_zone"),
-    "scope": ("erudition.scope_cli", "run"),
+    "scope": ("erudition.access_cli", "run_scope"),
     "upgrade": ("erudition.upgrade", "run"),
 }
 COMMANDS = tuple(RUNNERS)

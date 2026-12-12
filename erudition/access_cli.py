@@ -1072,6 +1072,27 @@ def run_zone(argv: list[str]) -> int:
     return run_commands("erudition zone", "Add a zone, or grant or revoke one.", _ZONE, _OPTIONS, argv, "--vault")
 
 
+_SCOPE: Commands = {
+    "add": (scope_add, "name --config-dir --vault", "add an account with its own professional zone and folders"),
+    "show": (lambda vault, name: show(vault, name), "name --vault", "alias of `erudition access show <name>`"),
+    "export": (
+        lambda vault, name, out: export(vault, f"professional/{name}", out),
+        "name --out --vault",
+        "alias of `erudition access export professional/<name> <out>`",
+    ),
+}
+
+
+def run_scope(argv: list[str]) -> int:
+    """`erudition scope`, the v5 commands kept as aliases: `add` is
+    `scope_add`, `show` is `erudition access show <name>`, `export` is
+    `erudition access export professional/<name> <out>`."""
+    options = {"--config-dir": {"help": "its Claude config folder (default ~/.claude-<name>/.claude)"},
+               "--out": {"required": True, "type": Path}}
+    return run_commands("erudition scope", "Add, show or export an account (aliases of `erudition access`).", _SCOPE,
+                        options, argv)
+
+
 def _run(dispatch: Callable[[Path], str], vault_arg: str | None) -> int:
     try:
         print(dispatch(Path(vault_arg).expanduser().resolve() if vault_arg else config.load_config().vault_path))

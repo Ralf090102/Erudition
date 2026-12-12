@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from erudition import access_cli, bootstrap, digest, doctor, hooks, logline, pending, scope_cli
+from erudition import access_cli, bootstrap, digest, doctor, hooks, logline, pending
 from conftest import approve
 
 from erudition import access
@@ -391,8 +391,8 @@ def sweep_cli(world: World) -> None:
         world.add(surface, f"exit {code}\n{out.getvalue()}")
 
     vault = str(world.vault)
-    cli("scope show", lambda: scope_cli.run(["show", "tuncarp", "--vault", vault]))
-    cli("scope export", lambda: scope_cli.run(["export", "tuncarp", "--out", str(world.tmp / "export"), "--vault", vault]))
+    cli("scope show", lambda: access_cli.run_scope(["show", "tuncarp", "--vault", vault]))
+    cli("scope export", lambda: access_cli.run_scope(["export", "tuncarp", "--out", str(world.tmp / "export"), "--vault", vault]))
 
     def no_prompt(question: str) -> str:
         raise AssertionError(f"unexpected prompt: {question}")
