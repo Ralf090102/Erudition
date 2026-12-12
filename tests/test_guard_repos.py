@@ -368,6 +368,9 @@ def test_a_cd_followed_only_by_and_and_carries(tmp_path):
     command = f"cd {work} && git add . && git commit -m x && git push"
     assert git_guard.account_block(command, (tmp_path / "personal").as_posix(), "tuncarp", can_write) is None
     assert asked == ["work", "work"]
+    asked.clear()  # a bare `cd` goes home
+    assert git_guard.account_block("cd && git commit -m x", work, "tuncarp", can_write) is None
+    assert asked == [Path.home().name]
 
 
 @pytest.mark.parametrize(("command", "repos"), [

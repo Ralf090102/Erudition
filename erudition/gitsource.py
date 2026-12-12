@@ -90,14 +90,11 @@ def _squash_subjects(committer: str, subject: str, body: str) -> tuple[str, ...]
     return (m.group("title"), *bullets)
 
 
-def commits(repo: Path, since: dt.datetime, email: str | None = None) -> list[Commit]:
-    """This user's non-merge commits in `repo` since `since` on every local
+def commits(repo: Path, since: dt.datetime, email: str) -> list[Commit]:
+    """This user's (`email`'s) non-merge commits in `repo` since `since` on every local
     branch, `HEAD` and each linked worktree's `HEAD`, oldest first, dated by
     committer date: the date `--since` filters on. Raises GitFailed when
     the log can't be read or the keys can't be computed."""
-    email = email or user_email(repo)
-    if not email:
-        return []
     head = ["HEAD"] if _git(repo, "rev-parse", "--verify", "-q", "HEAD") is not None else []
     fmt = _REC + _SEP.join(["%H", "%ae", "%ce", "%aI", "%cI", "%s", "%b"])
     log = _git(repo, "log", "--no-merges", f"--since={since.isoformat()}", f"--format={fmt}", "--branches", *head,
