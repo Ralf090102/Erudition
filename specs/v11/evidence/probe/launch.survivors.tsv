@@ -1,0 +1,2 @@
+47-47	survived	Expr	_trim(log)
+68-68	survived	Expr	out.close()
