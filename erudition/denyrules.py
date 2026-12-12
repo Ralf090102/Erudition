@@ -153,9 +153,8 @@ def fingerprint(lock_sha: str, repos: Survey, vault: Path) -> str:
         origin = f"{remote.host}/{remote.owner}/{remote.repo}" if remote else (url or "")
         pairs.append((same_path_key(folder.name), origin))
     hints, notes = live_hints(vault)
-    body = [lock_sha, sorted(pairs), sorted((same_path_key(k), v) for k, v in hints.items()), notes, RULES_VERSION,
-            str(vault)]
-    return hashlib.sha256(json.dumps(body).encode("utf-8")).hexdigest()
+    body = [lock_sha, sorted(pairs), sorted((same_path_key(k), v) for k, v in hints.items()), notes, RULES_VERSION]
+    return hashlib.sha256(json.dumps([*body, str(vault)]).encode("utf-8")).hexdigest()
 
 
 def _read_json(path: Path) -> dict:
