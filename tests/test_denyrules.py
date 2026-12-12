@@ -206,7 +206,8 @@ def test_a_new_automation_mapping_to_a_personal_note_is_picked_up(world):
     assert {c.rule for c in changes} == set(_rules(world.code / "ThirdParty"))
 
 
-def test_one_unreadable_settings_file_does_not_stop_the_others(world, capsys):
+@pytest.mark.parametrize("unreadable", ["{ not json", "[]"])
+def test_one_unreadable_settings_file_does_not_stop_the_others(world, capsys, unreadable):
     world.manifest.write_text(world.manifest.read_text(encoding="utf-8") + (
         '\n[accounts.acme]\nconfig_dir = "~/.claude-acme/.claude"\n'
         'grants = [{ zone = "professional/acme", allow = ["read"] }]\n'
@@ -214,7 +215,7 @@ def test_one_unreadable_settings_file_does_not_stop_the_others(world, capsys):
     world.approve()
     acme = world.home / ".claude-acme" / ".claude"
     acme.mkdir(parents=True)
-    (acme / "settings.json").write_text("{ not json", encoding="utf-8")
+    (acme / "settings.json").write_text(unreadable, encoding="utf-8")
     world.settings.write_text("{}", encoding="utf-8")
     changes = _refresh(world)
     assert {c.account for c in changes} == {"tuncarp"}
