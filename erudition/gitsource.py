@@ -22,13 +22,12 @@ from __future__ import annotations
 import datetime as dt
 import json
 import re
-import subprocess
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable
 
 from erudition import dailynote
-from erudition.git_utils import run_git
+from erudition.git_utils import git_output as _git
 from erudition.logline import Draft, neutralise
 from erudition.manifest import AutomationSpec
 from erudition.redact import redact
@@ -60,15 +59,6 @@ class Commit:
     key: str
     committed: str
     squash: tuple[str, ...] | None
-
-
-def _git(repo: Path, *args: str, timeout: float = 10, input: str | None = None) -> str | None:
-    """The command's output, or None when it failed, timed out or couldn't run."""
-    try:
-        result = run_git(repo, *args, timeout=timeout, input=input)
-    except (OSError, subprocess.TimeoutExpired):
-        return None
-    return result.stdout if result.returncode == 0 else None
 
 
 def user_email(repo: Path) -> str | None:

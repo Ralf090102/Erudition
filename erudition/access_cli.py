@@ -47,7 +47,7 @@ from pathlib import Path
 
 from erudition import access, bootstrap, config, dailynote, denyrules, logline, refusals, suggest, terms
 from erudition.access import ACTIONS, PERSONAL, AccessTable
-from erudition.denyrules import git_output
+from erudition.git_utils import git_output
 from erudition.interface import Interface, InterfaceError, load_interface
 from erudition.lint import parse_frontmatter
 from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, host_key, load_manifest, path_under

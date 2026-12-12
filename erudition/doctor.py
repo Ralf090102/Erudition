@@ -30,7 +30,7 @@ from typing import Callable, Literal
 import erudition
 from erudition import access, bootstrap, refusals, summarise, workdir
 from erudition.dailynote import write_atomic
-from erudition.git_utils import run_git
+from erudition.git_utils import git_output, run_git
 from erudition.manifest import DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, host_key
 
 BOOTSTRAP = "erudition bootstrap"
@@ -216,9 +216,11 @@ def check_summarizer(r: Report, manifest: Manifest) -> None:
 
 
 def upgrade_fix(pin: str) -> str:
-    """How to install the pinned version. `erudition upgrade` refuses on
-    Windows while any `erudition` runs, so there the fix is the raw line; it
-    also refuses outside a uv tool install, so the POSIX fix names that line."""
+    """How to install the pinned version, for doctor's fix and the
+    session-start warning. `erudition upgrade` refuses on Windows while any
+    `erudition` runs (every open Claude session holds one), so there the fix
+    is the raw line; it also refuses outside a uv tool install, so the POSIX
+    fix names that line."""
     if sys.platform == "win32":
         return f"close all Claude sessions, then run uv tool install --force erudition-mcp=={pin}"
     return f"run erudition upgrade (or, outside a uv tool install: uv tool install erudition-mcp=={pin})"
@@ -461,11 +463,7 @@ class Identity:
 
 
 def _git_value(folder: Path, *args: str, env: dict[str, str] | None = None) -> str | None:
-    try:
-        result = run_git(folder, "config", *args, env=env)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return (result.stdout.strip() or None) if result.returncode == 0 else None
+    return (git_output(folder, "config", *args, env=env) or "").strip() or None
 
 
 _GH_LOGIN = re.compile(r"Logged in to \S+ (?:account|as) ([A-Za-z0-9-]+)")

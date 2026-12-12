@@ -31,7 +31,6 @@ from __future__ import annotations
 
 import hashlib
 import json
-import subprocess
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass
@@ -39,7 +38,7 @@ from pathlib import Path
 
 from erudition import access, dailynote, logline
 from erudition.access import PERSONAL, AccessTable
-from erudition.git_utils import run_git
+from erudition.git_utils import git_output
 from erudition.interface import load_interface
 from erudition.manifest import host_key, load_manifest, same_path_key
 from erudition.workdir import NAME as WORKDIR
@@ -65,15 +64,6 @@ class DenyRulesError(RuntimeError):
 
 def record_path(vault: Path, account_id: str) -> Path:
     return vault / WORKDIR / f"deny-{account_id}.json"
-
-
-def git_output(repo: Path, *args: str) -> str | None:
-    """`git <args>`'s stdout in `repo`, or None when git fails or can't run."""
-    try:
-        result = run_git(repo, *args)
-    except (OSError, subprocess.SubprocessError):
-        return None
-    return result.stdout if result.returncode == 0 else None
 
 
 def origin_of(folder: Path) -> str | None:

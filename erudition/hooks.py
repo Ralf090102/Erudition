@@ -328,10 +328,12 @@ def _status_lines(config, manifest, scoped: bool) -> list[str]:
         lines.extend(_scope_sync_status(pulled) if scoped else pulled)
     installed, pinned = erudition.__version__, manifest.erudition_version
     if pinned and pinned != installed:
+        from erudition.doctor import upgrade_fix
+
         lines.append(
             scope_status("version", installed=installed, pin=pinned)
             if scoped
-            else f"⚠️ Erudition {installed} is installed but this vault pins {pinned}: {_upgrade_hint(pinned)}"
+            else f"⚠️ Erudition {installed} is installed but this vault pins {pinned}: {upgrade_fix(pinned)}"
         )
     key, section = manifest.current_host()
     if manifest.hosts and section is None:
@@ -928,16 +930,6 @@ def _scoped_error(
     if isinstance(exc, (ManifestError, InterfaceError)):
         return access.CONFIG_ERROR
     return f"{type(exc).__name__} (the full error is in `erudition access show`, from the personal account)"
-
-
-def _upgrade_hint(version: str) -> str:
-    """How to install `version`. On Windows a running `erudition` (every open
-    Claude session holds one) locks its .exe, so `erudition upgrade` refuses
-    inside a session and the hint is the raw uv line. `erudition upgrade`
-    also refuses outside a uv tool install, so the POSIX hint names that line."""
-    if sys.platform == "win32":
-        return f"close all Claude sessions, then run uv tool install --force erudition-mcp=={version}"
-    return f"run erudition upgrade (or, outside a uv tool install: uv tool install erudition-mcp=={version})"
 
 
 def _git_guard(hook_input: dict) -> tuple[int, str]:

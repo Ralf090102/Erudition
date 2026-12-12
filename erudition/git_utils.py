@@ -38,6 +38,15 @@ def run_git(repo: Path, *args: str, timeout: float = 10,
     )
 
 
+def git_output(repo: Path, *args: str, **options) -> str | None:
+    """`run_git`'s stdout, or None when git fails, times out or can't run."""
+    try:
+        result = run_git(repo, *args, **options)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    return result.stdout if result.returncode == 0 else None
+
+
 def _not_run(exc: Exception, timed_out: str) -> str:
     """Why a git command never gave a return code, for a `skipped:` warning."""
     if isinstance(exc, FileNotFoundError):
@@ -115,11 +124,7 @@ def conflicted_files(vault_path: Path) -> list[str]:
 
 
 def is_git_repo(vault_path: Path) -> bool:
-    try:
-        result = run_git(vault_path, "rev-parse", "--is-inside-work-tree")
-    except (OSError, subprocess.TimeoutExpired):
-        return False
-    return result.returncode == 0 and result.stdout.strip() == "true"
+    return (git_output(vault_path, "rev-parse", "--is-inside-work-tree") or "").strip() == "true"
 
 
 def _markers_warning(files: list[str]) -> str:
@@ -262,14 +267,11 @@ def hot_spots(repo: Path) -> list[tuple[str, int]] | None:
     """The five files changed in the most commits over the last 30 days, most first:
     (repo-relative path, commit count). Files under `specs/` and files git
     no longer tracks (deleted, or untracked since) are left out. None when git is missing or fails."""
-    try:
-        log = run_git(repo, "log", "--since=30.days", "--name-only", "--format=", "--no-renames")
-        tracked = run_git(repo, "ls-files", "-z")
-    except (OSError, subprocess.SubprocessError):
+    log = git_output(repo, "log", "--since=30.days", "--name-only", "--format=", "--no-renames")
+    tracked = None if log is None else git_output(repo, "ls-files", "-z")
+    if log is None or tracked is None:
         return None
-    if log.returncode != 0 or tracked.returncode != 0:
-        return None
-    in_tree = set(tracked.stdout.split("\0")) - {""}
-    paths = (line.strip() for line in log.stdout.splitlines())
+    in_tree = set(tracked.split("\0")) - {""}
+    paths = (line.strip() for line in log.splitlines())
     counts = Counter(path for path in paths if path in in_tree and not path.startswith("specs/"))
     return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:5]
