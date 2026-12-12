@@ -1,0 +1,42 @@
+# Tests the v1-v10 evals name (ticket 13 check 3)
+
+Grep of `test_` names in specs/v1..v10 eval.md, at the start of ticket 13. A name is a test function or a test file. Each must still exist after the reduction.
+
+- `test_access`
+- `test_access_account`
+- `test_access_cli`
+- `test_access_lock`
+- `test_bootstrap`
+- `test_bootstrap_scope`
+- `test_bug_sweep_v6`
+- `test_canary`
+- `test_canary_v6`
+- `test_ci_flakes`
+- `test_code_rules`
+- `test_concurrency_accounts`
+- `test_denyrules`
+- `test_digest`
+- `test_doctor`
+- `test_export_takes_the_zone_its_log_and_notes_the_account_touched`
+- `test_gitsource`
+- `test_guard`
+- `test_guard_repos`
+- `test_hooks_scope`
+- `test_lint`
+- `test_logline`
+- `test_manifest`
+- `test_personal_snapshot`
+- `test_portable_hooks`
+- `test_prescan`
+- `test_provenance`
+- `test_readme_examples`
+- `test_redact`
+- `test_refusals`
+- `test_release_check`
+- `test_review_fixes`
+- `test_scope`
+- `test_scope_cli`
+- `test_server_scope`
+- `test_stress`
+- `test_summarise`
+- `test_upgrade`
