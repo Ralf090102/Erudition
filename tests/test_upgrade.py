@@ -9,6 +9,7 @@ injected through `upgrade.Host`. Nothing real is installed, and the real
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -340,6 +341,8 @@ def test_an_editable_receipt_is_a_source_install(world, capsys):
     _, out = _upgrade(world, capsys, "--check")
 
     assert out[0] == f"↷ upgrade: would install {PIN} (installed {INSTALLED}, source (D:/GitHub/Erudition))"
+    _install_current(world, "[tool]\nrequirements = []\n")
+    assert _upgrade(world, capsys, "--check")[1][0] == f"↷ upgrade: would install {PIN} (installed {INSTALLED}, pypi)"
 
 
 def test_to_an_older_version_says_downgrading(world, capsys):
@@ -374,6 +377,9 @@ def test_no_receipt_is_not_a_uv_tool_install(world, capsys):
         f"install it with: uv tool install erudition-mcp=={PIN}"
     ]
     assert code == 1 and _installs(world) == []
+    (world["folder"] / "uv-receipt.toml").write_text("this is [not toml\n", encoding="utf-8")
+    code, (refusal,) = _upgrade(world, capsys, host=host)
+    assert code == 1 and refusal.startswith(f"❌ upgrade: can't read {world['folder'] / 'uv-receipt.toml'} (")
 
 
 def test_a_process_outside_the_tool_folder_is_not_a_uv_tool_install(world, capsys):
@@ -413,6 +419,14 @@ def test_uv_missing_is_refused(world, capsys, monkeypatch):
     monkeypatch.setattr(upgrade, "_run", lambda argv, timeout: subprocess.CompletedProcess(argv, 2, "", "error: no dir\n"))
     assert _upgrade(world, capsys) == (1, ["❌ upgrade: `uv tool dir` failed (error: no dir)"])
 
+    def unstartable(argv, timeout):
+        raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+    monkeypatch.setattr(upgrade, "_run", unstartable)
+    uv = shutil.which("uv")
+    assert _upgrade(world, capsys) == (
+        1, [f"❌ upgrade: `uv tool dir` failed ([Errno 2] No such file or directory: {uv!r})"])
+
 
 def test_a_version_pypi_does_not_have_is_refused(world, capsys):
     code, out = _upgrade(world, capsys, host=_host(world, pypi=lambda version: False))
@@ -445,6 +459,15 @@ def test_pypi_lookup_maps_404_to_false_and_other_errors_to_unreachable(monkeypat
     monkeypatch.setattr(upgrade.urllib.request, "urlopen", raising(urllib.error.URLError("no route")))
     with pytest.raises(upgrade.PyPIUnreachable, match="no route"):
         upgrade.pypi_has("9.9.9")
+    monkeypatch.setattr(upgrade.urllib.request, "urlopen",
+                        raising(urllib.error.HTTPError("u", 503, "Unavailable", None, None)))  # type: ignore[arg-type]
+    with pytest.raises(upgrade.PyPIUnreachable, match="^HTTP 503$"):
+        upgrade.pypi_has("9.9.9")
+    monkeypatch.setattr(upgrade.urllib.request, "urlopen", raising(TimeoutError("timed out")))
+    with pytest.raises(upgrade.PyPIUnreachable, match="^timed out$"):
+        upgrade.pypi_has("9.9.9")
+    monkeypatch.setattr(upgrade.urllib.request, "urlopen", lambda url, timeout: contextlib.nullcontext())
+    assert upgrade.pypi_has("9.9.9") is True
 
 
 # --- failure and rollback --------------------------------------------------
@@ -577,6 +600,51 @@ def test_uv_exiting_0_without_a_good_install_is_rolled_back(world, capsys, monke
     assert not world["prev"].exists()
 
 
+def _raise(error: BaseException):
+    def raising(*args, **kwargs):
+        raise error
+    return raising
+
+
+@pytest.mark.parametrize(("target", "error", "reason"), [
+    ("_run", subprocess.TimeoutExpired("uv", 600), "uv timed out after 600 s"),
+    ("_run", FileNotFoundError(2, "No such file or directory"), "uv didn't start: [Errno 2] No such file or directory"),
+    ("copy2", PermissionError(13, "Permission denied"), "couldn't copy {shim} aside ([Errno 13] Permission denied)"),
+])
+def test_an_install_that_cannot_run_is_rolled_back(world, capsys, monkeypatch, target, error, reason):
+    """The timeout, the missing uv and the failed shim copy are faked; uv tool dir still runs the fake uv."""
+    before = _tree(world["tools"], world["bin"])
+    if target == "_run":
+        real = upgrade._run
+        monkeypatch.setattr(upgrade, "_run", lambda argv, timeout: (
+            _raise(error)() if argv[1:3] == ["tool", "install"] else real(argv, timeout)))
+    else:
+        monkeypatch.setattr(upgrade.shutil, "copy2", _raise(error))
+
+    code, out = _upgrade(world, capsys)
+
+    reason = reason.format(shim=world["bin"] / "erudition")
+    assert (code, out[-1]) == (1, f"❌ upgrade: install failed ({reason}); restored {INSTALLED}")
+    assert _tree(world["tools"], world["bin"]) == before
+    assert not world["prev"].exists()
+
+
+def test_an_interrupted_install_whose_restore_fails_notes_the_manual_line(world, monkeypatch):
+    def interrupted(uv, version, paths):
+        paths.folder.mkdir()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(upgrade, "_install", interrupted)
+    monkeypatch.setattr(upgrade.shutil, "rmtree", _raise(PermissionError(13, "Permission denied")))
+
+    with pytest.raises(KeyboardInterrupt) as raised:
+        upgrade.replace_install(_child_paths(world), PIN, INSTALLED, "uv", shim=None)
+
+    assert raised.value.__notes__ == [
+        f"restoring {INSTALLED} failed too ([Errno 13] Permission denied); "
+        f"repair by hand: uv tool install --force erudition-mcp=={PIN}"]
+
+
 def test_a_failed_restore_prints_both_errors_and_the_manual_line(world, capsys, monkeypatch):
     monkeypatch.setenv("FAKE_UV_MODE", "fail")
 
@@ -629,6 +697,30 @@ def test_a_failing_doctor_keeps_the_install_and_exits_1(world, capsys, monkeypat
     assert code == 1
     assert f'"=={PIN}"' in _receipt_text(world)
     assert not world["prev"].exists()
+
+
+@pytest.mark.parametrize(("doctor", "lines", "last", "code"), [
+    (_raise(subprocess.TimeoutExpired("doctor", 120)), ["(timed out after 120 s)"],
+     f"❌ upgrade: {PIN} installed, but a doctor failed (see above)", 1),
+    (_raise(OSError(8, "Exec format error")), ["(didn't start: [Errno 8] Exec format error)"],
+     f"❌ upgrade: {PIN} installed, but a doctor failed (see above)", 1),
+    (lambda argv, timeout: subprocess.CompletedProcess(argv, 0, "doctor ran\n", ""), ["doctor ran"],
+     f"✅ upgrade: {PIN} installed", 0),
+], ids=["timeout", "unstartable", "prev-undeletable"])
+def test_after_the_install_doctor_and_cleanup_failures_are_reported(world, capsys, monkeypatch, doctor, lines, last,
+                                                                     code):
+    """Each doctor run is faked; the third case also fails deleting `.prev` after a good install."""
+    real = upgrade._run
+    monkeypatch.setattr(upgrade, "_run", lambda argv, timeout: (
+        doctor(argv, timeout) if argv[1] == "doctor" else real(argv, timeout)))
+    warning = []
+    if code == 0:
+        monkeypatch.setattr(upgrade.shutil, "rmtree", _raise(PermissionError(13, "Permission denied")))
+        warning = [f"⚠️ upgrade: couldn't delete {world['prev']} ([Errno 13] Permission denied)"]
+
+    assert _upgrade(world, capsys) == (code, [
+        f"↷ upgrade: installing {PIN} (was {INSTALLED}, pypi)", *warning,
+        "── doctor ──", *lines, "── doctor --scope acme ──", *lines, last])
 
 
 def _doctor_json(monkeypatch, *checks: dict, vault: str = "/v") -> None:
@@ -825,6 +917,21 @@ def test_windows_alone_hands_the_install_to_a_detached_child(world, capsys):
     assert log_root == world["vault"].resolve()
 
 
+@pytest.mark.parametrize(("failing", "refusal"), [
+    ("processes", "❌ upgrade: couldn't list the running processes ([Errno 1] Snapshot failed)"),
+    ("launch", "❌ upgrade: couldn't start the background install ([Errno 1] Snapshot failed); nothing changed"),
+])
+def test_windows_refuses_when_it_cannot_list_processes_or_start_the_child(world, capsys, failing, refusal):
+    """The Toolhelp snapshot and the detached start are faked to fail."""
+    overrides = {"processes": lambda: _win_tree(world, others=False), failing: _raise(OSError(1, "Snapshot failed"))}
+    before = _tree(world["tools"], world["bin"])
+
+    code, out = _upgrade(world, capsys, host=_host(world, platform="win32", **overrides))
+
+    assert (code, out[-1]) == (1, refusal)
+    assert _installs(world) == [] and _tree(world["tools"], world["bin"]) == before
+
+
 def test_the_default_launcher_uses_launch_py_creation_flags(monkeypatch, tmp_path):
     flags = {"CREATE_NEW_PROCESS_GROUP": 0x200, "CREATE_NO_WINDOW": 0x08000000, "CREATE_BREAKAWAY_FROM_JOB": 0x01000000}
     for name, value in flags.items():
@@ -848,6 +955,7 @@ def test_the_base_interpreter_comes_from_pyvenv_cfg(tmp_path):
     (tmp_path / "venv" / "pyvenv.cfg").write_text(f"home = {home}\nversion = 3.13.5\n", encoding="utf-8")
 
     assert upgrade.base_interpreter(tmp_path / "venv") == str(home / "python.exe")
+    assert upgrade.base_interpreter(tmp_path / "no-venv") == getattr(sys, "_base_executable", sys.executable)
 
 
 def _child_paths(world) -> upgrade.ToolPaths:
@@ -931,6 +1039,30 @@ def test_the_child_gives_up_when_a_pid_never_exits(world):
                         _log_lines(world)[-1])
 
 
+@pytest.mark.parametrize(("case", "reason"), [
+    ("no-listing", "gave up: couldn't list the running processes ([Errno 1] Snapshot failed); nothing changed"),
+    ("prev-exists", "{prev} still exists; nothing changed"),
+    ("folder-gone", "couldn't move {folder} aside ("),
+])
+def test_the_child_gives_up_and_changes_nothing(world, case, reason):
+    if case == "prev-exists":
+        world["prev"].mkdir()
+    if case == "folder-gone":
+        shutil.rmtree(world["folder"])
+    before = _tree(world["tools"].parent, world["bin"])
+
+    code = upgrade.finish_in_background(_child_paths(world), PIN, INSTALLED, _uv(), [], alive=lambda pid: False,
+                                        processes=_raise(OSError(1, "Snapshot failed")) if case == "no-listing"
+                                        else lambda: [])
+
+    assert code == 1 and _installs(world) == []
+    line = _log_lines(world)[-1]
+    assert f" failed {reason.format(prev=world['prev'], folder=world['folder'])}" in line
+    assert line.endswith("; nothing changed")
+    world["log"].unlink()
+    assert _tree(world["tools"].parent, world["bin"]) == before
+
+
 def test_the_next_check_prints_the_child_result_once(world, capsys):
     upgrade.finish_in_background(_child_paths(world), PIN, INSTALLED, _uv(), [300],
                                  alive=lambda pid: False, sleep=lambda s: None)
@@ -943,6 +1075,29 @@ def test_the_next_check_prints_the_child_result_once(world, capsys):
     assert not any("background run" in line for line in second)
     assert not world["log"].exists()
     assert world["log"].with_name("erudition-mcp-upgrade.log.seen").exists()
+
+
+def test_a_log_that_cannot_be_marked_seen_is_printed_with_a_warning(world, capsys):
+    upgrade.finish_in_background(_child_paths(world), PIN, INSTALLED, _uv(), [], alive=lambda pid: False)
+    seen = world["log"].with_name("erudition-mcp-upgrade.log.seen")
+    (seen / "blocker").mkdir(parents=True)
+
+    code, out = _upgrade(world, capsys, "--check", host=_host(world, platform="win32"))
+
+    assert re.fullmatch(rf"✅ upgrade: background run at \S+: installed {re.escape(PIN)}", out[0])
+    assert out[1].startswith(f"⚠️ upgrade: couldn't rename {world['log']} (")
+    assert code == 0 and world["log"].exists()
+
+
+def test_an_interrupted_run_that_cannot_be_restored_is_refused(world, capsys, monkeypatch):
+    _killed_mid_install(world)
+    monkeypatch.setattr(upgrade.os, "rename", _raise(PermissionError(13, "Permission denied")))
+
+    code, out = _upgrade(world, capsys)
+
+    assert (code, out) == (1, [
+        f"❌ upgrade: couldn't restore {world['prev']} left by an interrupted run ([Errno 13] Permission denied)"])
+    assert world["prev"].exists() and not world["folder"].exists()
 
 
 def test_the_child_script_runs_alone_on_a_bare_interpreter(world, tmp_path):
@@ -963,6 +1118,31 @@ def test_the_child_script_runs_alone_on_a_bare_interpreter(world, tmp_path):
     assert result.returncode == 0, result.stderr
     assert f'"=={PIN}"' in _receipt_text(world)
     assert _log_lines(world)[-1].endswith(f" ok installed {PIN}")
+
+
+def test_alive_tells_a_running_pid_from_an_exited_one():
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait(timeout=30)
+
+    assert upgrade._alive(os.getpid()) is True
+    assert upgrade._alive(gone.pid) is False
+    if sys.platform != "win32":
+        assert upgrade._alive(1) is True  # init or launchd: a pid this user may not signal still counts
+
+
+def test_a_held_launcher_is_seen_only_on_windows(tmp_path, monkeypatch):
+    """A running image is faked by an `os.open` that refuses, as Windows does."""
+    (tmp_path / "Scripts").mkdir()
+    (tmp_path / "Scripts" / "python.exe").write_bytes(b"")
+
+    real_open = os.open
+    monkeypatch.setattr(upgrade.os, "open", _raise(PermissionError(13, "Permission denied")))
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert upgrade.held_by_a_process(tmp_path) is False
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert upgrade.held_by_a_process(tmp_path) is True
+    monkeypatch.setattr(upgrade.os, "open", real_open)
+    assert upgrade.held_by_a_process(tmp_path) is False
 
 
 def test_the_lister_runs_on_every_platform():
