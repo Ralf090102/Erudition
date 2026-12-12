@@ -21,6 +21,9 @@ def test_session_start_payload_reads_configured_note(tmp_path):
 
     assert payload["hookSpecificOutput"]["hookEventName"] == "SessionStart"
     assert payload["hookSpecificOutput"]["additionalContext"] == "Where we left off.\n"
+    (tmp_path / "Memory" / "CURRENT.md").write_text("Where we left off.", encoding="utf-8")
+    payload = hooks.session_start_payload(tmp_path, "Memory/CURRENT.md", ["status line"])
+    assert payload["hookSpecificOutput"]["additionalContext"] == "Where we left off.\n\nstatus line\n"
 
 
 def test_session_start_payload_missing_note_returns_empty(tmp_path):
@@ -101,8 +104,19 @@ def test_run_hook_cli_stop_refuses_when_the_vault_has_no_memory_folder(
     assert (local_mem / "keep.md").read_text(encoding="utf-8") == "still here"
 
 
-def test_run_hook_cli_unknown_subcommand_returns_empty_payload(reload_server, capsys):
+def test_run_hook_cli_unknown_subcommand_returns_empty_payload(reload_server, capsys, monkeypatch):
     reload_server()
+
+    class Terminal:
+        """A hook run by hand from a terminal: reading it would wait for typing."""
+
+        def isatty(self):
+            return True
+
+        def read(self):
+            raise AssertionError("read a terminal")
+
+    monkeypatch.setattr(sys, "stdin", Terminal())
 
     exit_code = hooks.run_hook_cli(["hook", "nonsense"])
 
@@ -146,8 +160,9 @@ def test_run_hook_cli_survives_a_broken_vault_config(monkeypatch, tmp_path, caps
     # and (re)import it fresh regardless of whether it's already cached.
 
 
-def test_the_memory_mirror_refuses_a_v6_accounts_config_folder(tmp_path, monkeypatch):
-    """The work account's folder comes from [accounts] and the approved lock."""
+def test_the_memory_mirror_refuses_a_v6_accounts_config_folder(tmp_path, monkeypatch, capsys):
+    """The work account's folder comes from [accounts] and the approved lock,
+    the lock alone when the manifest doesn't parse."""
     import types
 
     from erudition.access import write_lock
@@ -167,6 +182,10 @@ def test_the_memory_mirror_refuses_a_v6_accounts_config_folder(tmp_path, monkeyp
     refusal = hooks._mirror_refusal(config, home / ".claude-acme/.claude/projects/x/memory")
     assert refusal and "acme" in refusal
     assert hooks._mirror_refusal(config, home / ".claude/projects/x/memory") is None
+    (vault / "System/machines.toml").write_text("[access\n", encoding="utf-8")
+    refusal = hooks._mirror_refusal(config, home / ".claude-acme/.claude/projects/x/memory")
+    assert refusal and "account acme" in refusal
+    assert capsys.readouterr().err.startswith("scope config folders unknown: ")
 
 
 # ---------------------------------------------------------------------------
@@ -183,6 +202,8 @@ def test_session_start_payload_reports_a_note_it_cannot_read(tmp_path):
 
     context = payload["hookSpecificOutput"]["additionalContext"]
     assert context.startswith(f"\nstatus line\n⚠️ {note}: ")
+    alone = hooks.session_start_payload(tmp_path, "Memory/CURRENT.md")["hookSpecificOutput"]["additionalContext"]
+    assert alone.startswith(f"\n⚠️ {note}: ")
 
 
 def test_session_start_payload_under_a_file_is_a_missing_note(tmp_path):
