@@ -417,19 +417,17 @@ def _write(target: Path, text: str) -> None:
     tmp.replace(target)
 
 
-def _write_view(render, rel: str, vault: Path, interface: Interface, manifest: Manifest, host: str, model) -> Path:
-    target = Path(vault) / rel
-    _write(target, render(vault, interface, manifest, dt.datetime.now(), host, model))
-    return target
+def _write_view(render, rel: str, vault: Path, interface: Interface, manifest: Manifest, host: str, model) -> None:
+    _write(Path(vault) / rel, render(vault, interface, manifest, dt.datetime.now(), host, model))
 
 
-def write_current(vault: Path, interface: Interface, manifest: Manifest, host: str, model: VaultModel | None = None) -> Path:
+def write_current(vault: Path, interface: Interface, manifest: Manifest, host: str, model: VaultModel | None = None) -> None:
     """Render CURRENT.md and write it (atomically) where the interface says."""
-    return _write_view(render_current, interface.render.current, vault, interface, manifest, host, model)
+    _write_view(render_current, interface.render.current, vault, interface, manifest, host, model)
 
 
-def write_dashboard(vault: Path, interface: Interface, manifest: Manifest, host: str, model: VaultModel | None = None) -> Path:
-    return _write_view(render_dashboard, interface.render.dashboard, vault, interface, manifest, host, model)
+def write_dashboard(vault: Path, interface: Interface, manifest: Manifest, host: str, model: VaultModel | None = None) -> None:
+    _write_view(render_dashboard, interface.render.dashboard, vault, interface, manifest, host, model)
 
 
 HOTSPOTS_FILE = ".erudition/hotspots.json"
@@ -541,7 +539,6 @@ def _hot_spots(vault: Path, projects: list[Entry], today: dt.date, fn) -> list[t
             return fn(Path(repo))
         except Exception as exc:  # noqa: BLE001
             print(f"erudition: dashboard git lookup failed for {repo}: {exc}", file=sys.stderr)
-            return None
 
     if missing:
         from concurrent.futures import ThreadPoolExecutor
