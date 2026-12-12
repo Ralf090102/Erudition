@@ -64,6 +64,7 @@ def _gate(capsys, path, tool="Edit"):
 
 def test_paths_outside_the_projects_root_pass(machine, capsys, tmp_path):
     assert _gate(capsys, tmp_path / "elsewhere" / "x.py") == (0, "")
+    assert _gate(capsys, machine / "notes.md") == (0, "")
 
 
 def test_no_projects_root_for_this_machine_gates_nothing(machine, capsys, monkeypatch):
@@ -142,13 +143,27 @@ def test_done_version_blocks_new_files(machine, capsys):
     )
 
 
-def test_v10_is_newer_than_v2(machine, capsys):
+def test_v10_is_newer_than_v2(machine, capsys, monkeypatch):
     project = _project(machine, "App", {"v2": "building", "v10": "done"})
     # v10 is the latest and done, but v2 is still open, so edits pass.
     assert _gate(capsys, project / "new.py") == (0, "")
     project = _project(machine, "App2", {"v2": "done", "v10": "planning"})
     exit_code, err = _gate(capsys, project / "new.py")
     assert exit_code == 2 and "App2 v10 is still planning." in err
+    import glob
+
+    listed = glob.glob
+    monkeypatch.setattr(glob, "glob", lambda *a, **k: sorted(listed(*a, **k)))  # v10 listed before v2
+    exit_code, err = _gate(capsys, project / "new.py")
+    assert exit_code == 2 and "App2 v10 is still planning." in err
+
+
+def test_macos_paths_match_the_root_in_any_case(machine, capsys, monkeypatch):
+    monkeypatch.setattr(sys, "platform", "darwin")
+    project = _project(machine, "NewApp")
+
+    assert _gate(capsys, str(project / "app.py").lower())[0] == 2
+    assert _gate(capsys, str(project / "Specs" / "v1" / "plan.md")) == (0, "")
 
 
 def test_notebook_edits_are_gated_too(machine, capsys):
@@ -164,6 +179,7 @@ def test_never_blocks_on_its_own_bad_input(machine, capsys, raw):
     exit_code = hooks.run_hook_cli(["hook", "ticket-gate"], stdin_text=raw)
 
     assert exit_code == 0
+    assert capsys.readouterr().err == ""
 
 
 @pytest.mark.skipif(not __import__("sys").platform.startswith("win"), reason="Windows paths")
