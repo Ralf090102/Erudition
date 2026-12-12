@@ -41,7 +41,7 @@ Facts the verdicts lean on:
 | 471 | caught | timeout | None. |
 | 472-473 | equivalent | The heartbeat is a daemon thread already told to stop (`released.set()`); not joining it only lets it exit a moment later. A late `utime` on a removed lock hits OSError and returns; on a new holder's lock it only refreshes a live lock. | None. |
 
-Tally: dead 1, gap-high 2 (420, 424), gap-low 9, equivalent 6, caught 4.
+Tally: dead 1, gap-high 2 (420, 424), gap-low 8, equivalent 5, caught 4.
 
 ## erudition/manifest.py
 
