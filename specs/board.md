@@ -148,7 +148,7 @@
 | 09 | [notes](v11/tickets/09-notes/prd.md) | done 2026-12-12: critic PASS; merged `53d5a36`, merged-tree gates `1889 passed`, oracle identical; numbers and bites in `evidence/wave2.md`. `orchestrated · fable→opus · 1 critic round · pass · 0 conflicts` | 02 | 2 |
 | 10 | [digest](v11/tickets/10-digest/prd.md) | done 2026-12-12: critic PASS; merged `53d5a36`, merged-tree gates `1889 passed`, oracle identical; numbers and bites in `evidence/wave2.md`. `orchestrated · fable→opus · 1 critic round · pass · 0 conflicts` | 02 | 2 |
 | 11 | [writes](v11/tickets/11-writes/prd.md) | done 2026-12-12: critic PASS; merged `53d5a36`, merged-tree gates `1889 passed`, oracle identical; numbers and bites in `evidence/wave2.md`. `orchestrated · fable→opus · 1 critic round · pass · 0 conflicts` | 02 | 2 |
-| 12 | [consolidate](v11/tickets/12-consolidate/prd.md) | ready | 03–11 | 3 |
+| 12 | [consolidate](v11/tickets/12-consolidate/prd.md) | done 2026-12-12: `f6803c7`, critic PASS (gates rerun by the critic: `1892 passed`, ruff, mypy, oracle identical, smoke; entry points and every module import checked; 10 bites caught, 3 uncaught gaps listed for 13). erudition 41 → 35 files, 9,889 → 9,753 code lines, 87,130 → 86,092 tokens; scripts 958 → 945; `import erudition.hooks` 14.4 ms median. Report `evidence/reports/12.md`. `orchestrated · opus · 1 critic round · pass · 0 conflicts` | 03–11 | 3 |
 | 13 | [test-floor](v11/tickets/13-test-floor/prd.md) | ready | 12 | 4 |
 | 14 | [floor-report](v11/tickets/14-floor-report/prd.md) | ready | 12 (13 if finished) | 5 |
 | 15 | [release-smoke](v11/tickets/15-release-smoke/prd.md) | ready | 12, 14 | 6 |

@@ -164,4 +164,4 @@ If the catch-all fires, the lines gathered so far are kept and `erudition hook s
 
 **A26.** After fix 8, a vault whose repo stops being one mid-turn gets `⚠️ git sync skipped: git grep failed: …` from either sync, instead of the `git add`/`git fetch` failure line. Accepted as a consequence of fix 8.
 
-**A27.** The mutation runs leave out `tests/test_canary.py::test_tools_over_stdio_never_output_a_canary` and `tests/test_upgrade.py::test_the_child_script_runs_alone_on_a_bare_interpreter` (`pyproject.toml`): under mutmut the first's pipes close and the second's bare interpreter can't import the mutated package. Both run in every normal suite run.
+**A27.** The mutation runs leave out the MCP-over-stdio tests (`tests/test_canary.py::test_tools_over_stdio_never_output_a_canary`, `tests/test_concurrency_accounts.py::test_two_accounts_and_the_stop_loop_lose_nothing`; the smoke test is already out) and `tests/test_upgrade.py::test_the_child_script_runs_alone_on_a_bare_interpreter` (`pyproject.toml`): under mutmut the MCP client's stderr is closed and the bare interpreter can't import the mutated package. Both run in every normal suite run.
