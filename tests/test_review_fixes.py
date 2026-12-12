@@ -269,6 +269,7 @@ def test_launch_passes_the_vault(tmp_path):
     vault = tmp_path / "v"
     vault.mkdir()
     code = f"import os; open(r'{out}', 'w').write(os.environ.get('ERUDITION_VAULT_PATH', ''))"
+    log = write(vault / ".erudition" / launch.LOG_NAME, "".join(f"{i}\n" for i in range(300)))
     launch.launch_detached([sys.executable, "-c", code], vault)
     for _ in range(100):
         if out.exists() and out.read_text():
@@ -276,6 +277,7 @@ def test_launch_passes_the_vault(tmp_path):
         time.sleep(0.1)
     assert out.read_text() == str(vault)
     assert (vault / ".erudition" / launch.LOG_NAME).exists()
+    assert len(log.read_text().splitlines()) == 200
 
 
 def test_trim_keeps_last_lines(tmp_path):
