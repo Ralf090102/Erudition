@@ -365,3 +365,22 @@ def test_stop_puts_the_lint_message_before_the_scan_hit(repo_vault, capsys, monk
     assert _prefixes(payload)[:2] == ["lint skipped", "dashboard render skipped"]
     assert payload["systemMessage"].splitlines()[2].startswith("⚠️ Daily scan could not run (")
     assert len(payload["systemMessage"].splitlines()) == 3
+
+
+def test_stop_holds_the_commit_when_git_status_really_fails(repo_vault, capsys, monkeypatch):
+    """v11 fixes 1 end to end (hooks and git_utils together): a corrupt index
+    makes the real `git status` fail, and the Stop holds the commit and says so."""
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo_vault))
+    before = _head(repo_vault)
+    daily = repo_vault / "Daily/2026-12/2026-12-05.md"
+    daily.write_text(daily.read_text(encoding="utf-8") + "- a line\n", encoding="utf-8")
+    (repo_vault / ".git" / "index").write_bytes(b"not an index")
+
+    code, payload, _ = run(capsys, "stop")
+
+    assert code == 0
+    assert "⚠️ Daily scan could not run (" in payload["systemMessage"]
+    assert "; not committed. The next Stop retries." in payload["systemMessage"]
+    (repo_vault / ".git" / "index").unlink()
+    git(repo_vault, "reset", "-q")
+    assert _head(repo_vault) == before
