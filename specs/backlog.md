@@ -168,3 +168,12 @@ The eval's v13 prompt ships in v10; these came out of the climb and wait for a l
 - **The eval's trivial rule miscounts (`build_cases.py`, private harness).** It counts `[Request interrupted by user]` as a prompt and misses `--resume`, so at least 2 trivial cases are tagged as drafted. Fix it before T1 copies the rule into `digest.py`, and port it as a fixture test there. Deferred: a change to the frozen case set needs the owner's harness re-approval.
 - **main_work is a record question (T3).** The commonest zero-scoring class in the climb names the last or a side item, or another thread's work, as the session's main work; four prompt rounds didn't move it. Next lever is `record_for_llm` (T3), measured on the eval. Deferred: out of a prompt climb's levers.
 - **Outcome states the result's meaning first, at most one reference (owner, blind side-by-side 2026-12-11).** In the 7 of 20 items where the owner preferred v1, v13's outcome listed PR numbers or shas where v1 said what the result means. A next climb tries "meaning first, at most one reference" against v13; the judge's `concrete` rewards references and would need the owner's labels to agree first. Deferred: v13 cleared the ship rule as is.
+
+## From the v11 deletion probe (2026-12-13)
+
+Found while pinning what the probe left unpinned; each was already in 0.11.0 and is left for a later version.
+
+- **`bootstrap._toml_string` writes invalid TOML for a value with a newline.** Reached only by a vault folder whose name holds a newline. Fix: escape control characters as TOML basic strings do (`\n`, `\t`, `\uXXXX`).
+- **`resolve_pending` drops the Daily's trailing newline** when it empties a pending section at the end of the file. Pinned as current behaviour in `tests/test_pending.py`; flip that assertion with the fix.
+- **The share prescan skips a file it can't read without saying so** (`access_cli` prescan). An unreadable file in a zone about to be shared is never scanned; the same OS user reads both sides, so the leak needs a file both accounts can't read. Fix: list skipped files in the prescan's output.
+- **The git guard refuses a commit after two `cd`s when the first is dynamic** (`cd $X`, then `cd` to an absolute work path, then commit: "can't tell which repo") though the second `cd` places it. Fails closed.
