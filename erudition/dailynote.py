@@ -20,13 +20,31 @@ import threading
 import time
 from pathlib import Path
 
-from erudition.workdir import NAME as WORKDIR
-from erudition.workdir import ensure as ensure_workdir
-
+WORKDIR = ".erudition"
 # platform: Windows can't replace a file a reader has open without FILE_SHARE_DELETE, as Python's open() does.
 _REPLACE_RETRY_SECONDS = 5.0
 PENDING = "Log (pending)"
 _HEADING_RE = re.compile(r"^#{1,2}\s")
+
+
+def ensure_workdir(folder: Path) -> Path:
+    """Create `folder` (and parents). When it is a `.erudition` folder, also
+    its `.gitignore` of `*`. Returns `folder`.
+
+    `.erudition/` holds everything Erudition derives per machine (search
+    index, lint and render caches, locks, digest state and log). Nothing in
+    it may be committed: it differs per machine and would conflict the
+    moment two machines share the vault. The `.gitignore` makes that hold
+    even in a vault whose own `.gitignore` doesn't list it and whose git sync
+    runs `git add -A`."""
+    folder.mkdir(parents=True, exist_ok=True)
+    ignore = folder / ".gitignore"
+    if folder.name == WORKDIR and not ignore.exists():
+        try:
+            ignore.write_text("# Derived, per machine: never commit.\n*\n", encoding="utf-8")
+        except OSError:
+            pass
+    return folder
 
 
 def _retrying(action, source: Path):

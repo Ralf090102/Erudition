@@ -18,9 +18,8 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from erudition.dailynote import write_atomic
+from erudition.dailynote import ensure_workdir, write_atomic
 from erudition.logline import vault_lock
-from erudition.workdir import ensure as ensure_workdir
 
 LOG_PATH = ".erudition/access-refusals.jsonl"
 CAP_BYTES = 1_000_000

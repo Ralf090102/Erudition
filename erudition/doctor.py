@@ -28,8 +28,8 @@ from pathlib import Path
 from typing import Callable, Literal
 
 import erudition
-from erudition import access, bootstrap, refusals, summarise, workdir
-from erudition.dailynote import read_json, write_atomic
+from erudition import access, bootstrap, refusals, summarise
+from erudition.dailynote import WORKDIR, read_json, write_atomic
 from erudition.git_utils import git_output, run_git
 from erudition.manifest import DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, host_key
 
@@ -730,7 +730,7 @@ _ACCOUNT_NAME = re.compile(r"[a-z0-9][a-z0-9-]*")
 
 
 def cache_path(vault: Path, account: str, host: str | None = None) -> Path:
-    return vault / workdir.NAME / "doctor" / (host or host_key()) / f"{account}.json"
+    return vault / WORKDIR / "doctor" / (host or host_key()) / f"{account}.json"
 
 
 def cache_account(vault: Path, scope: str | None) -> str | None:
@@ -751,8 +751,6 @@ def write_cache(vault: Path, account: str, doc: dict) -> Path:
     """Replace the account's cached result in one rename; `.erudition/`
     gets its `.gitignore` first, so git sync never commits it."""
     path = cache_path(vault, account)
-    workdir.ensure(vault / workdir.NAME)
-    workdir.ensure(path.parent)
     write_atomic(vault, path, _dumps(doc))
     return path
 

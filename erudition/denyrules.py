@@ -41,7 +41,6 @@ from erudition.access import PERSONAL, AccessTable
 from erudition.git_utils import git_output
 from erudition.interface import load_interface
 from erudition.manifest import host_key, load_manifest, same_path_key
-from erudition.workdir import NAME as WORKDIR
 
 RULES_VERSION = 2
 """1: 0.7.0–0.7.1. 2: read-only repos keep their `Edit` rule (0.7.2)."""
@@ -63,7 +62,7 @@ class DenyRulesError(RuntimeError):
 
 
 def record_path(vault: Path, account_id: str) -> Path:
-    return vault / WORKDIR / f"deny-{account_id}.json"
+    return vault / dailynote.WORKDIR / f"deny-{account_id}.json"
 
 
 def origin_of(folder: Path) -> str | None:

@@ -289,7 +289,7 @@ def test_trim_keeps_last_lines(tmp_path):
 
 
 def test_workdir_ignores_itself(tmp_path):
-    from erudition.workdir import ensure
+    from erudition.dailynote import ensure_workdir as ensure
 
     ensure(tmp_path / ".erudition")
     assert (tmp_path / ".erudition" / ".gitignore").read_text(encoding="utf-8").splitlines()[-1] == "*"

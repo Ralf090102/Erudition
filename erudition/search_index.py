@@ -15,7 +15,7 @@ import sqlite3
 from contextlib import closing
 from pathlib import Path
 
-from erudition.workdir import ensure as ensure_workdir
+from erudition.dailynote import ensure_workdir
 
 
 class SearchIndexUnavailable(RuntimeError):

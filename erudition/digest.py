@@ -39,7 +39,7 @@ from erudition.manifest import AutomationSpec, machine_name
 from erudition.redact import redact
 from erudition.summarise import Summary, summarise
 from erudition.transcript import find_transcripts, logged_itself, parse, project_for, record_for_llm
-from erudition.workdir import ensure as ensure_workdir
+from erudition.dailynote import ensure_workdir
 
 if TYPE_CHECKING:
     from erudition.access import AccountView

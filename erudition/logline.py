@@ -32,7 +32,6 @@ from typing import Literal
 from erudition import dailynote
 from erudition.interface import Interface
 from erudition.manifest import machine_name
-from erudition.workdir import ensure as ensure_workdir
 
 LOCK_NAME = "log.lock"
 _STALE_LOCK_SECONDS = 30.0
@@ -434,7 +433,7 @@ def file_lock(path: Path) -> Iterator[None]:
     if key in held:
         yield
         return
-    ensure_workdir(path.parent)
+    dailynote.ensure_workdir(path.parent)
     deadline = time.monotonic() + _LOCK_TIMEOUT_SECONDS
     while True:
         try:
