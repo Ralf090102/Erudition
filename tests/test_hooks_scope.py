@@ -1119,3 +1119,17 @@ def test_scoped_session_end_without_a_session_id_says_so(env, capsys, monkeypatc
     code, out, err = _hook(capsys, "session-end", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
     assert code == 0 and json.loads(out) == {} and calls == []
     assert "erudition hook session-end: no session_id in the hook input; nothing digested" in err.splitlines()
+
+
+def test_a_scoped_hook_never_takes_its_vault_from_the_working_folder(env, capsys, monkeypatch):
+    decoy = env["tmp"] / "decoy"
+    for rel in ("System/access.lock", "System/machines.toml", "System/note-interface.toml"):
+        _write(decoy / rel, (env["vault"] / rel).read_text(encoding="utf-8"))
+    before = sorted(p.relative_to(decoy) for p in decoy.rglob("*"))
+    monkeypatch.delenv("ERUDITION_VAULT_PATH")
+    _write(Path.home() / ".config/erudition/erudition.toml", f'vault_path = "{env["vault"].as_posix()}"\n')
+    _write(env["repo"] / "erudition.toml", f'vault_path = "{decoy.as_posix()}"\n')
+    monkeypatch.chdir(env["repo"])
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    assert "- fix the login flow" in _context(out)
+    assert sorted(p.relative_to(decoy) for p in decoy.rglob("*")) == before

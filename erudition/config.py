@@ -136,16 +136,17 @@ def configured_vault_path() -> Path | None:
     return _vault_dir(raw) if raw else None
 
 
-def load_config(project_dir: str | Path | None = None) -> EruditionConfig:
+def load_config(project_dir: str | Path | None = None, in_cwd: bool = True) -> EruditionConfig:
     """Resolve Erudition's configuration. Raises EruditionConfigError with a clear
     message if no vault path is configured or the configured path doesn't exist.
 
     project_dir is for hooks: they pass Claude Code's $CLAUDE_PROJECT_DIR so a
     vault's own hooks bind to that vault with no env block in settings. It ranks
     below ERUDITION_VAULT_PATH and above every config file. The MCP server never
-    passes it.
+    passes it. `in_cwd=False` skips `erudition.toml` in the working folder,
+    which a scoped session can write.
     """
-    file_data = _file_data(in_cwd=True)
+    file_data = _file_data(in_cwd)
 
     vault_path_raw = (
         os.environ.get("ERUDITION_VAULT_PATH")

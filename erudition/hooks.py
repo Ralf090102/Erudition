@@ -535,7 +535,7 @@ def _load_scope(name: str, surface: str):
     approve the account."""
     from erudition import refusals
 
-    config = load_config()
+    config = load_config(in_cwd=False)
     lock = access.load_lock(config.vault_path)
     if not isinstance(lock, access.AccessTable) or name not in lock.accounts:
         problem = lock.kind if isinstance(lock, access.LockProblem) else "not in access.lock"
