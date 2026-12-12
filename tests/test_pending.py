@@ -187,7 +187,7 @@ def test_find_heading_is_exact():
     (drop_empty_pending, ["## Log", "- a", "## Log (pending)", "## Notes"], ["## Log", "- a", "", "## Notes"]),
 ])
 def test_the_pending_section_keeps_one_blank_line_before_a_heading(change, before, after):
-    assert change(before) == after
+    assert change(list(before)) == after
 
 
 # --- surfaces -----------------------------------------------------------------
