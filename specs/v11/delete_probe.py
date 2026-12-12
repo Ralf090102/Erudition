@@ -36,6 +36,8 @@ WORK = ROOT / ".erudition-probe"
 COVERAGE_JSON = WORK / "coverage.json"
 RESULTS = WORK / "results.jsonl"
 LEFT_OUT = ("tests/test_stress.py", "tests/test_smoke.py", "tests/test_model_concurrency.py")
+# platform: coverage stores per-test contexts through sqlite3.connect, which this test replaces process-wide.
+NOT_UNDER_COVERAGE = ("tests/test_search_index.py::test_open_index_raises_search_index_unavailable_without_fts5",)
 TEST_TIMEOUT = 600
 
 
@@ -46,7 +48,7 @@ def collect() -> int:
     env["COVERAGE_FILE"] = str(data)
     subprocess.run(["uv", "run", "--with", "pytest-cov", "pytest", "-q", "-p", "no:cacheprovider",
                     "--cov=erudition", "--cov-context=test", "--cov-report=", "-m", "not stress and not smoke",
-                    *[f"--deselect={p}" for p in LEFT_OUT]], cwd=ROOT, env=env, check=False, timeout=7200)
+                    *[f"--deselect={p}" for p in LEFT_OUT + NOT_UNDER_COVERAGE]], cwd=ROOT, env=env, check=False, timeout=7200)
     subprocess.run(["uv", "run", "--with", "pytest-cov", "coverage", "json", "--show-contexts", "-o",
                     str(COVERAGE_JSON)], cwd=ROOT, env=env, check=True, timeout=600)
     print(f"wrote {COVERAGE_JSON}")
