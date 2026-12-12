@@ -1,0 +1,8 @@
+39-39	survived	Expr	conn.commit()
+81-81	survived	Expr	conn.commit()
+84-84	survived	Return	return None
+111-111	survived	Expr	conn.execute("DELETE FROM notes_fts WHERE path = ?", (rel_path,))
+115-116	survived	If	if changed:
+116-116	survived	Expr	conn.commit()
+125-125	survived	Expr	conn.execute("DELETE FROM notes_fts")
+127-127	survived	Expr	conn.commit()

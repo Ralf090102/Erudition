@@ -1,0 +1,12 @@
+149-150	survived	If	if account.id == PERSONAL:
+150-150	survived	Continue	continue
+161-162	survived	If	if not rows or rows[0].strip() != "---":
+162-162	survived	Return	return text
+164-165	survived	If	if end is None:
+169-169	timeout	AugAssign	i += 1
+170-170	survived	Continue	continue
+171-171	survived	Assign	rows[i] = ""
+175-175	survived	AugAssign	i += 1
+222-223	survived	If	if zone_id == link.source_zone:
+223-223	survived	Continue	continue
+238-238	survived	Expr	sources.update(link.sources)
