@@ -124,14 +124,23 @@ def test_doctor_writes_nothing(healthy, capsys):
 
 
 def test_doctor_writes_nothing_on_a_broken_machine(healthy, capsys):
+    import shutil
+
     (healthy["home"] / ".claude" / "settings.json").unlink()
     (healthy["home"] / ".claude.json").unlink()
+    (healthy["home"] / ".claude" / "CLAUDE.md").unlink()
+    shutil.rmtree(healthy["vault"] / "System" / "Claude" / "skills")
+    shutil.rmtree(healthy["vault"] / ".git")
     before = _snapshot(healthy["home"], healthy["vault"])
 
-    code, _ = _doctor(healthy, capsys)
+    code, out = _doctor(healthy, capsys)
 
     assert code == 1
     assert _snapshot(healthy["home"], healthy["vault"]) == before
+    assert _line(out, "settings").startswith("❌ settings: ") and "is missing" in _line(out, "settings")
+    assert _line(out, "CLAUDE.md").startswith("❌ CLAUDE.md: ") and "is missing" in _line(out, "CLAUDE.md")
+    assert _line(out, "skills").startswith("❌ skills: System/Claude/skills is not in the vault")
+    assert _line(out, "untracked").startswith("⚠️ untracked: can't list tracked files")
 
 
 def _append_manifest(setup, text):
@@ -240,6 +249,7 @@ def test_missing_mcp_entry_fails(healthy, capsys):
 
     assert code == 1
     assert _line(out, "mcp").startswith("❌") and _line(out, "mcp").endswith("→ erudition bootstrap")
+    assert "no erudition server (No MCP server found with name: erudition)" in _line(out, "mcp")
 
 
 def test_mcp_check_looks_up_the_manifests_name(healthy, capsys):
@@ -282,6 +292,7 @@ def test_claude_missing_from_path_fails_the_mcp_check(healthy, capsys, monkeypat
 
     assert code == 1
     assert _line(out, "mcp").startswith("❌ mcp: claude not found")
+    assert _line(out, "untracked") == "❌ untracked: git not found → install git"
 
 
 def test_a_changed_claude_md_fails(healthy, capsys):

@@ -431,6 +431,10 @@ def test_a_missing_zone_entry_fails_notes_with_the_create_fix(scoped, capsys):
     _, out = _text(scoped, capsys, "--scope", ACCOUNT)
 
     assert "❌ notes: missing 00-Inbox/Acme → create them in the vault" in out, out
+    # Never bootstrapped for the scope: its config folder holds nothing.
+    assert "❌ settings: " in out and "settings.json is missing → erudition bootstrap --scope acme" in out
+    assert "❌ CLAUDE.md: " in out and "CLAUDE.md is missing → erudition bootstrap --scope acme" in out
+    assert "❌ mcp: no eru server in " in out
 
 
 # --- the CLI ---------------------------------------------------------------
