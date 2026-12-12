@@ -146,3 +146,9 @@ def test_a_crashing_destructive_check_allows_and_says_so(capsys, monkeypatch):
 
     assert exit_code == 0
     assert captured.err.strip() == "erudition hook git-guard failed (allowing): guard blew up"
+
+    from erudition import gate
+
+    monkeypatch.setattr(gate, "check", boom)
+    assert hooks.run_hook_cli(["hook", "ticket-gate"], stdin_text="{}") == 0
+    assert "erudition hook ticket-gate failed (allowing): guard blew up" in capsys.readouterr().err.splitlines()

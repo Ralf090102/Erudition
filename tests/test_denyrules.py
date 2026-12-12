@@ -9,7 +9,7 @@ import json
 import pytest
 from repo_world import HOST, build, clone, with_grant
 
-from erudition import denyrules, doctor, hooks
+from erudition import access, denyrules, doctor, hooks
 from erudition.access import load_lock
 from erudition.bootstrap import vault_rule
 from erudition.manifest import load_manifest
@@ -155,6 +155,8 @@ def test_session_start_regenerates_from_a_newer_lock(world, capsys):
     world.approve()
     hooks.run_hook_cli(["hook", "session-start"], stdin_text=json.dumps({"cwd": str(world.home)}))
     assert _rules(world.code / "Kioku")[0] not in _deny(world)
+    err = capsys.readouterr().err.splitlines()
+    assert f"deny rule removed for tuncarp: {_rules(world.code / 'Kioku')[0]}" in err
 
 
 def test_a_widened_live_manifest_changes_nothing_until_approved(world, capsys):
@@ -220,6 +222,8 @@ def test_one_unreadable_settings_file_does_not_stop_the_others(world, capsys, un
     changes = _refresh(world)
     assert {c.account for c in changes} == {"tuncarp"}
     assert "acme" in capsys.readouterr().err
+    hooks._refresh_deny_rules(world.vault, "acme")
+    assert capsys.readouterr().err.splitlines() == [f"deny rules for acme not updated: {access.CONFIG_ERROR}"]
 
 
 def test_approve_reports_an_unreadable_settings_file_without_a_traceback(world, capsys):

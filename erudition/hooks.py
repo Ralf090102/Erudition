@@ -261,7 +261,6 @@ def _personal_stop(hook_input: dict) -> dict:
             return step(*args)
         except Exception as exc:  # noqa: BLE001
             say(f"{label}: {exc}")
-            return None
 
     try:
         config = _hook_config()
@@ -405,7 +404,7 @@ def _session_end(hook_input: dict) -> None:
     $CLAUDE_PROJECT_DIR (this fires in every repo)."""
     config = load_config()
     _digest_session(hook_input, config, _manifest(config))
-    _refresh_deny_rules(_hook_config().vault_path)
+    _refresh_deny_rules(config.vault_path)
 
 
 def _session_start(hook_input: dict) -> dict:
@@ -569,7 +568,6 @@ def doctor_line(result, account: str | None, now: datetime.datetime | None = Non
 
     named = f"erudition doctor --scope {account} from the personal account" if account else "erudition doctor"
     short = "erudition doctor --scope <this scope> from the personal account" if account else "erudition doctor"
-    age = ""
     shown: list[str] = []
     if isinstance(result, dict):
         made = datetime.datetime.strptime(result["generated_at"], doctor.CACHE_TIME).replace(
@@ -600,7 +598,6 @@ def doctor_line(result, account: str | None, now: datetime.datetime | None = Non
         items = shown[:count] + ([f"+{rest} more"] if rest else [])
         return f"doctor ({age}): {', '.join(items)} → run {run}"
 
-    line = ""
     for run in (named, short):
         for count in range(min(len(shown), 3), -1, -1):
             line = build(run, count)
@@ -1018,9 +1015,7 @@ def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
         if top is None:
             return None
         if table is None:
-            assert isinstance(lock, access.LockProblem)
             return f"{access.NOT_APPROVED} ({account.id}: access.lock {lock.kind}); no commit or push under {root}"
-        assert vault is not None
         zone = denyrules.folder_zone(table, root / top, root, vault)
         spec = table.accounts.get(account.id)
         if zone is None or (zone != access.PERSONAL and spec is not None and spec.allows(zone, "write")):

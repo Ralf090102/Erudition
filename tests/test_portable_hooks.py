@@ -210,6 +210,7 @@ def test_session_start_warns_instead_of_failing_on_a_broken_manifest(vault, caps
     assert exit_code == 0
     assert _context(payload).startswith("Checkpoint.\n")
     assert "machines.toml" in _context(payload)
+    assert "\n⚠️ digest skipped: " in _context(payload)
 
 
 def test_the_erudition_command_runs_hooks_without_any_erudition_env(vault, tmp_path):
