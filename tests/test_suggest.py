@@ -477,6 +477,10 @@ def test_access_suggest_without_a_terminal_lists_and_exits_0(tmp_path):
     assert "Suggestions (not applied, needs an interactive run):" in result.stdout
     assert "⚠ widens into personal: Notes/Linked.md" in result.stdout
     assert world.manifest.read_bytes() == before
+    link_from_alpha(world, "[[Nowhere]]")
+    result = cli(world, "access", "suggest", "shared/alpha")
+    assert ("Links not offered:\n  Nowhere: unresolved (linked from Shared/Alpha/Alpha.md)\n"
+            "No suggestions for shared/alpha.") in result.stdout
 
 
 @pytest.mark.parametrize("zone", ["personal", "professional/acme", "professional/x", "shared/nope"])

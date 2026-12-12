@@ -96,6 +96,11 @@ def _scan(world, terms=("Exampleco",)) -> list[str]:
 
 def test_the_shared_notes_repo_names_and_account_ids_are_not_personal_terms(world):
     assert _scan(world) == []
+    kioku = world.vault / "01-Projects/Kioku"
+    (kioku / "build.md").write_text("Build 12345678 done.\n", encoding="utf-8")
+    (kioku / "big.md").write_text("someone@example.com\n" + "x\n" * 500_001, encoding="utf-8")
+    (kioku / "blob.md").write_bytes(b"\x00 someone@example.com\n")
+    assert _scan(world) == []
 
 
 def test_repo_commit_messages_are_scanned(world):
@@ -133,5 +138,7 @@ def test_a_missing_repo_is_reported_not_skipped(world):
         os.chmod(path, stat.S_IWRITE)
         func(path)
 
+    shutil.rmtree(world.code / "Kioku" / ".git", onerror=writable_then_retry)
+    assert _scan(world) == ["Kioku:0: repo: not a git repository; not scanned"]
     shutil.rmtree(world.code / "Kioku", onerror=writable_then_retry)
     assert _scan(world) == ["Kioku:0: repo: not found under projects_root; not scanned"]
