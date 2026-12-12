@@ -64,6 +64,7 @@ def test_macos_key_stays_put_when_the_network_renames_the_host(monkeypatch):
     "scutil",
     [
         pytest.param({"returncode": 1}, id="LocalHostName not set"),
+        pytest.param({"returncode": 1, "stdout": "junk\n"}, id="scutil fails with output"),
         pytest.param({"stdout": "  \n"}, id="empty answer"),
         pytest.param({"raises": FileNotFoundError("scutil")}, id="no scutil"),
         pytest.param({"raises": subprocess.TimeoutExpired("scutil", 2)}, id="scutil hangs"),
@@ -268,6 +269,7 @@ def test_project_for_case_follows_the_filesystem():
     spec = AutomationSpec(enabled=True, projects={"Job-Application-Tracker": "JAT"})
     expected = None if sys.platform.startswith("linux") else "JAT"
     assert spec.project_for("job-application-tracker") == expected
+    assert AutomationSpec(projects={"Foo": "A", "foo": "B"}).project_for("foo") == "B"
 
 
 @pytest.mark.parametrize(

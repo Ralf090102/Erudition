@@ -177,13 +177,23 @@ def test_stale_takeover_puts_back_a_lock_that_turned_out_fresh(tmp_path):
     assert list(tmp_path.iterdir()) == [lock]
 
 
+def _next_fd() -> int:
+    """The fd number the next open gets: the lowest free one, so it moves
+    when a call leaves an fd open."""
+    fd = os.open(os.devnull, os.O_RDONLY)
+    os.close(fd)
+    return fd
+
+
 def test_stale_takeover_removes_a_stale_lock(tmp_path):
     lock = tmp_path / "log.lock"
     lock.write_text("123", encoding="utf-8")
     old = time.time() - logline._STALE_LOCK_SECONDS - 5
     os.utime(lock, (old, old))
+    before = _next_fd()
     logline._take_over(lock)
     assert list(tmp_path.iterdir()) == []
+    assert _next_fd() == before
 
 
 def _record_moves_of(lock, monkeypatch):
@@ -270,9 +280,34 @@ def _leave_lock(vault, content: str):
 
 
 def test_the_lock_names_its_holder(tmp_path):
+    before = _next_fd()
     with logline.vault_lock(tmp_path):
         content = (tmp_path / ".erudition" / logline.LOCK_NAME).read_text(encoding="utf-8")
     assert content == f"{os.getpid()} {machine_name()}"
+    assert _next_fd() == before
+
+
+def test_releasing_retries_a_refused_delete_and_never_removes_the_next_holders_lock(tmp_path, monkeypatch):
+    """The refused delete stands in for Windows, where a waiter reading the
+    holder keeps the file open; the re-created file stands in for another
+    writer taking the lock right after the release."""
+    lock = tmp_path / "log.lock"
+    lock.write_text("1 here", encoding="utf-8")
+    real_unlink = type(lock).unlink
+    calls = []
+
+    def unlink(self, *a, **k):
+        calls.append(self)
+        if len(calls) == 1:
+            raise PermissionError("in use")
+        real_unlink(self, *a, **k)
+        if len(calls) == 2:
+            self.write_text("2 next", encoding="utf-8")
+
+    monkeypatch.setattr(type(lock), "unlink", unlink)
+    logline._remove_lock(lock)
+    assert len(calls) == 2
+    assert lock.read_text(encoding="utf-8") == "2 next"
 
 
 def test_a_lock_whose_holder_died_is_taken_over_at_once(tmp_path, monkeypatch):

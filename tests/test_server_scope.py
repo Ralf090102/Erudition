@@ -266,6 +266,7 @@ def test_append_log_line_scope_projects_only(scoped_server, vault):
 def test_list_pending_hides_personal_lines(scoped_server):
     result = scoped_server.list_pending()
     assert "work1111" in result and "home2222" not in result and "stretched" not in result
+    assert "couldn't be read" not in result
 
 
 def test_list_pending_warning_names_no_personal_daily(scoped_server, vault):
@@ -322,9 +323,17 @@ def test_recent_log_named_project(scoped_server):
     assert scoped_server.recent_log(project="Fitness") == "Refused: tuncarp has no grant to log to this project."
 
 
-def test_recent_log_personal_mode_sees_everything(personal):
+def test_recent_log_personal_mode_sees_everything(personal, vault):
+    three_days_ago = (TODAY - dt.timedelta(days=3)).isoformat()
+    (vault / f"Daily/{three_days_ago}.md").write_text("---\ntype: daily\n---\n\n## Notes\nno log\n", encoding="utf-8")
     result = personal.recent_log()
     assert "ran 5k" in result and "kickoff call" in result
+    assert result.splitlines() == [
+        f"{D0} - [[Fitness]] ran 5k (manual)",
+        f"{D0} - [[Tuncarp]] kickoff call (manual)",
+        f"{D1} - [[Amblee]] fixed deploy (manual)",
+        f"{D2} - [[Tuncarp]] old line (manual)",
+    ]
     assert "ran 5k" in personal.recent_log(project="Fitness")
 
 
