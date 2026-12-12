@@ -2,6 +2,7 @@
 --home tmp_path (the healthy baseline), breaks one thing, and reads the report.
 """
 
+import fnmatch
 import json
 import os
 import subprocess
@@ -231,6 +232,32 @@ def test_user_config_pointing_elsewhere_fails(healthy, capsys):
 
     assert code == 1
     assert _line(out, "user config").startswith("❌")
+
+
+@pytest.mark.parametrize(("target", "text", "expected"), [
+    ("config", "vault_path = [\n",  # the parser's wording varies by Python version
+     "❌ user config: {config} isn't valid TOML (*) → fix it, or delete it and run erudition bootstrap"),
+    ("config", "editor = 'vim'\n", "❌ user config: {config} has no vault_path → erudition bootstrap"),
+    ("config", "vault_path = '{tmp}/no-such-vault'\n",
+     "❌ user config: vault_path is {tmp}/no-such-vault, not this vault → erudition bootstrap"),
+    ("settings", "{{", "❌ settings: {settings} isn't valid JSON (Expecting property name enclosed in double quotes:"
+                      " line 1 column 2 (char 1)) → fix it by hand"),
+    ("manifest", 'settings_fragment = "System/Claude/settings.fragment.json"\n',
+     "✅ settings: not set up by this manifest"),
+], ids=["config not TOML", "config without vault_path", "config naming a missing folder", "settings not JSON",
+        "settings unset"])
+def test_a_broken_or_unset_file_gets_its_own_line(healthy, capsys, target, text, expected):
+    paths = {"config": healthy["home"] / ".config" / "erudition" / "erudition.toml",
+             "settings": healthy["home"] / ".claude" / "settings.json"}
+    tmp = healthy["tmp"].as_posix()
+    if target == "manifest":
+        _set_manifest(healthy, text, "")
+    else:
+        paths[target].write_text(text.format(tmp=tmp), encoding="utf-8")
+
+    _, out = _doctor(healthy, capsys)
+
+    assert fnmatch.filter(out.splitlines(), expected.format(tmp=tmp, **paths)), out
 
 
 def test_unknown_host_fails(healthy, capsys, monkeypatch):
