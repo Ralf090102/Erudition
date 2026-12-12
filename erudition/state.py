@@ -1,7 +1,7 @@
 """The digest's per-machine state: `.erudition/digest-state.json` in the vault.
 
 Untracked (everything under `.erudition/` is), so two machines never merge
-it. Shape: `{"last_run": iso | null, "sessions": {short_id: {"last_seen":
+it. Shape: `{"last_run": iso (from the first backfill on), "sessions": {short_id: {"last_seen":
 iso, "status": str}}}`. Reads never fail: a missing or corrupt file is an
 empty state. Writes go through a lock and an atomic replace.
 """
@@ -23,7 +23,6 @@ def state_path(vault: Path) -> Path:
 
 def load(vault: Path) -> dict:
     data = dailynote.read_json(state_path(vault))
-    data.setdefault("last_run", None)
     if not isinstance(data.get("sessions"), dict):
         data["sessions"] = {}
     return data
