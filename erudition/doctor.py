@@ -88,8 +88,6 @@ class Record:
     def __post_init__(self) -> None:
         if self.id not in CHECK_IDS:
             raise KeyError(f"doctor check {self.id!r} is not in CHECK_IDS")
-        if self.status not in MARKS or (self.fix is not None) != (self.status == "fail"):
-            raise ValueError(f"doctor record {self.id}: status {self.status!r} with fix {self.fix!r}")
 
     def line(self) -> str:
         text = f"{MARKS[self.status]} {CHECK_IDS[self.id]}: {self.detail}"
@@ -406,16 +404,16 @@ def check_scope_access(r: Report, vault: Path, manifest: Manifest, name: str) ->
     r.info("refusals", detail)
 
 
-def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> int:
+def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> None:
     fix = f"{BOOTSTRAP} --scope {name}"
     scope = bootstrap.approved_scope(vault, manifest, name)
     if isinstance(scope, str):
         r.fail("scope", scope, "run `erudition access approve` as the personal account")
-        return 1
+        return
     config_dir = bootstrap.scope_config_dir(r.home, r.home_overridden, scope.config_dir)
     if config_dir is None:
         r.fail("scope", f"account {name} has no config_dir", f"add config_dir to [accounts.{name}]")
-        return 1
+        return
     r.ok("scope", f"{name} → {config_dir}")
 
     missing = [entry for entry in scope.notes if not (vault / entry).exists()]
@@ -448,7 +446,6 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> int:
     r.info("login", _login(config_dir))
     personal_env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
     check_identity(r, account_identity(vault, name, config_dir), _identity(personal_env))
-    return 1 if r.failed else 0
 
 
 @dataclasses.dataclass(frozen=True)
