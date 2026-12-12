@@ -163,6 +163,17 @@ def test_search_notes_leaves_out_a_note_it_cannot_read(server, vault_path, monke
     assert result.startswith("Found 1 note(s) matching 'widgets':\n\nopen.md")
 
 
+@pytest.mark.parametrize("linear", [False, True], ids=["index", "linear-scan"])
+def test_a_note_that_is_not_utf8_is_still_searched(server, vault_path, monkeypatch, linear):
+    server.write_note("open.md", "widgets\n")
+    (vault_path / "latin1.md").write_bytes("café widgets\n".encode("latin-1"))
+    if linear:
+        _force_linear_scan(server, monkeypatch)
+    result = server.search_notes("widgets")
+    assert result.startswith("Found 2 note(s) matching 'widgets':")
+    assert "latin1.md" in result and "open.md" in result
+
+
 # ---------------------------------------------------------------------------
 # write_note
 # ---------------------------------------------------------------------------

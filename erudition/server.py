@@ -452,7 +452,7 @@ def _matching_lines(rel: str, terms: list[str]) -> list[str]:
     """The note's lines that contain any of `terms`, as `  L<n>: <line>`.
     Picks lines to show; whether the note is a result was decided before."""
     try:
-        content = (VAULT_PATH / rel).read_text(encoding="utf-8")
+        content = (VAULT_PATH / rel).read_text(encoding="utf-8", errors="replace")
     except OSError:
         return []
     return [

@@ -100,7 +100,7 @@ def sync_index(conn: sqlite3.Connection, vault_path: Path) -> int:
     for rel_path, mtime in on_disk.items():
         if indexed.get(rel_path) != mtime:
             try:
-                content = (vault_path / rel_path).read_text(encoding="utf-8")
+                content = (vault_path / rel_path).read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
             _upsert_file(conn, rel_path, content, mtime)
