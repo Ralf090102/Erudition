@@ -32,7 +32,7 @@ from erudition import access_cli, bootstrap, digest, doctor, hooks, logline, pen
 from conftest import approve
 
 from erudition import access
-from erudition.scope import AccountView
+from erudition.access import AccountView
 from erudition.summarise import Summary
 
 ROOT = Path(__file__).resolve().parent.parent

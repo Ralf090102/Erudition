@@ -72,19 +72,6 @@ class AutomationSpec:
 
 
 @dataclass(frozen=True)
-class ScopeSpec:
-    """An account as the scope steps of `bootstrap` and `doctor` take it. Paths
-    are vault-relative, forward slashes, no trailing slash."""
-
-    name: str
-    notes: tuple[str, ...]
-    shared: tuple[str, ...] = ()
-    skills: tuple[str, ...] = ()
-    claude_md: str | None = None
-    config_dir: str | None = None
-
-
-@dataclass(frozen=True)
 class Manifest:
     erudition_version: str | None = None
     hosts: dict[str, dict[str, str]] = field(default_factory=dict)

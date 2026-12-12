@@ -29,7 +29,7 @@ from pathlib import Path
 import pytest
 from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
-from erudition import access, access_cli, bootstrap, cli, denyrules, digest, doctor, hooks, scope, scope_cli
+from erudition import access, access_cli, bootstrap, cli, denyrules, digest, doctor, hooks, scope_cli
 from erudition import refusals
 from erudition.access import load_lock, write_lock
 from erudition.manifest import load_manifest
@@ -477,7 +477,6 @@ def test_decide_ignoring_deny_reaches_the_deny_marker(world, monkeypatch):
 
     def bite(mp, server):
         mp.setattr(access, "decide", no_deny)
-        mp.setattr(scope, "decide", no_deny)
 
     found = sweep(world, monkeypatch, "tuncarp", bite)
     assert any("DENY-secret-7f3a" in leak for leak in found), found

@@ -42,7 +42,7 @@ from erudition.transcript import find_transcripts, logged_itself, parse, project
 from erudition.workdir import ensure as ensure_workdir
 
 if TYPE_CHECKING:
-    from erudition.scope import AccountView
+    from erudition.access import AccountView
 
 LOCK_NAME = "digest.lock"
 # platform: one `claude -p` summary can take a minute; a live run touches its lock before each session.
@@ -203,7 +203,6 @@ def shared_repo_project(cwd: str, ctx: Context) -> str | None:
     project note. None otherwise, and always for a cwd in the vault."""
     from erudition import access, denyrules
     from erudition.manifest import path_under
-    from erudition.scope import inside
     from erudition.worktree import in_projects_root
 
     scope = ctx.scope
@@ -211,7 +210,7 @@ def shared_repo_project(cwd: str, ctx: Context) -> str | None:
         return None
     root = ctx.projects_root
     judged = in_projects_root(cwd, root)[0]
-    if inside(judged, ctx.vault):
+    if access.inside(judged, ctx.vault):
         return None
     top = access._top_folder(judged, root)
     if top is None:
@@ -400,7 +399,7 @@ def load_context(
     scope = None
     transcripts_dir = spec.transcripts_path(host)
     from erudition import access
-    from erudition.scope import AccountView, ScopeError
+    from erudition.access import AccountView, ScopeError
 
     lock = access.load_lock(config.vault_path)
     try:
@@ -463,7 +462,7 @@ def run(args: list[str]) -> int:
     from erudition.config import EruditionConfigError
     from erudition.interface import InterfaceError
     from erudition.manifest import ManifestError
-    from erudition.scope import ScopeError
+    from erudition.access import ScopeError
 
     try:
         ctx, why = load_context(opts.dry_run, opts.scope, opts.transcript)

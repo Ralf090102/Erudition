@@ -24,7 +24,7 @@ from erudition.interface import Interface
 from erudition.logline import Draft, LogResult
 
 if TYPE_CHECKING:
-    from erudition.scope import AccountView
+    from erudition.access import AccountView
 
 PENDING = dailynote.PENDING
 _LINE_RE = re.compile(

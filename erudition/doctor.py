@@ -32,7 +32,6 @@ from erudition import access, bootstrap, summarise, workdir
 from erudition.dailynote import write_atomic
 from erudition.git_utils import run_git
 from erudition.manifest import DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, host_key
-from erudition.scope import Scope
 
 BOOTSTRAP = "erudition bootstrap"
 
@@ -411,22 +410,21 @@ def check_scope_access(r: Report, vault: Path, manifest: Manifest, name: str) ->
 
 def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> int:
     fix = f"{BOOTSTRAP} --scope {name}"
-    spec = bootstrap.approved_scope(vault, manifest, name)
-    if isinstance(spec, str):
-        r.fail("scope", spec, "run `erudition access approve` as the personal account")
+    scope = bootstrap.approved_scope(vault, manifest, name)
+    if isinstance(scope, str):
+        r.fail("scope", scope, "run `erudition access approve` as the personal account")
         return 1
-    scope = Scope(spec, vault)
-    config_dir = bootstrap.scope_config_dir(r.home, r.home_overridden, spec.config_dir)
+    config_dir = bootstrap.scope_config_dir(r.home, r.home_overridden, scope.config_dir)
     if config_dir is None:
         r.fail("scope", f"account {name} has no config_dir", f"add config_dir to [accounts.{name}]")
         return 1
     r.ok("scope", f"{name} → {config_dir}")
 
-    missing = [entry for entry in spec.notes if not (vault / entry).exists()]
+    missing = [entry for entry in scope.notes if not (vault / entry).exists()]
     if missing:
         r.fail("notes", "missing " + ", ".join(missing), "create them in the vault")
     else:
-        r.ok("notes", ", ".join(spec.notes))
+        r.ok("notes", ", ".join(scope.notes))
 
     check_scope_claude_md(r, vault, manifest, scope, config_dir, fix)
     check_scope_skills(r, vault, manifest, scope, config_dir, fix)
@@ -547,8 +545,8 @@ def check_identity(r: Report, work: Identity, personal: Identity) -> None:
         r.warn("identity", f"gh login {work.gh_login} is the personal one", subject="gh")
 
 
-def check_scope_claude_md(r: Report, vault: Path, manifest: Manifest, scope: Scope, config_dir: Path, fix: str) -> None:
-    rel = scope.spec.claude_md
+def check_scope_claude_md(r: Report, vault: Path, manifest: Manifest, scope: bootstrap.Scope, config_dir: Path, fix: str) -> None:
+    rel = scope.claude_md
     if not rel:
         r.ok("claude_md", "the scope sets no claude_md")
         return
@@ -566,22 +564,22 @@ def check_scope_claude_md(r: Report, vault: Path, manifest: Manifest, scope: Sco
         r.fail("claude_md", f"{path} differs from the render of {rel}", fix)
 
 
-def check_scope_skills(r: Report, vault: Path, manifest: Manifest, scope: Scope, config_dir: Path, fix: str) -> None:
+def check_scope_skills(r: Report, vault: Path, manifest: Manifest, scope: bootstrap.Scope, config_dir: Path, fix: str) -> None:
     rel = manifest.bootstrap.skills_dir
-    if not scope.spec.skills:
+    if not scope.skills:
         r.ok("skills", "none listed")
         return
     if not rel:
         r.fail("skills", "the manifest has no [bootstrap] skills_dir", "add it")
         return
     missing = [
-        name for name in scope.spec.skills
+        name for name in scope.skills
         if not bootstrap._points_at(config_dir / "skills" / name, vault / rel / name)
     ]
     if missing:
         r.fail("skills", "not linked: " + ", ".join(missing), fix)
     else:
-        r.ok("skills", f"{len(scope.spec.skills)} linked to the vault")
+        r.ok("skills", f"{len(scope.skills)} linked to the vault")
 
 
 def check_scope_hooks(r: Report, settings: dict, name: str, fix: str) -> None:
