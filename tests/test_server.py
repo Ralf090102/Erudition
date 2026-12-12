@@ -84,8 +84,11 @@ def test_search_notes_no_matches(server):
     assert "No matches found for: zzz" in server.search_notes("zzz")
 
 
-def test_search_notes_appends_hint_once_threshold_crossed(server, monkeypatch):
+@pytest.mark.parametrize("linear", [False, True], ids=["index", "linear-scan"])
+def test_search_notes_appends_hint_once_threshold_crossed(server, monkeypatch, linear):
     server.write_note("notes.md", "widgets\n")
+    if linear:
+        _force_linear_scan(server, monkeypatch)
     monkeypatch.setattr(server, "_SLOW_SEARCH_THRESHOLD_SECONDS", -1)
     result = server.search_notes("widgets")
     assert "Took" in result and "across 1 note(s)" in result
@@ -111,6 +114,10 @@ def test_search_notes_written_note_is_immediately_searchable(server):
     result = server.search_notes("widgets AND gadgets")
     assert "Found 1 note(s)" in result
     assert "notes.md" in result
+    server.write_note("stem.md", "running\n")
+    assert server.search_notes("runs") == (
+        "Found 1 note(s) matching 'runs':\n\nstem.md\n  (matched by the search index; no single line to highlight)"
+    )
 
 
 def test_search_notes_excludes_erudition_cache_folder(server):
@@ -140,6 +147,7 @@ def test_write_note_creates_a_new_note(server):
 
 def test_write_note_requires_md_extension(server):
     assert "must end with .md" in server.write_note("idea.txt", "content")
+    assert server.append_to_note("../idea.txt", "content") == "Error: path must end with .md"
 
 
 def test_write_note_surfaces_index_warning_but_still_succeeds(server, monkeypatch):
@@ -189,6 +197,11 @@ def test_write_note_dry_run_overwrite_shows_diff_and_writes_nothing(server):
     assert "Dry run" in result
     assert "-line2" in result and "+CHANGED" in result
     assert server.read_note("idea.md") == "line1\nline2\n"  # unchanged
+    same = server.write_note("idea.md", "line1\nline2\n", overwrite=True, dry_run=True)
+    assert same == "Dry run: would overwrite idea.md\n\n(no changes)"
+    server.write_note("big.md", "".join(f"{i}\n" for i in range(60)))
+    big = server.write_note("big.md", "".join(f"x{i}\n" for i in range(60)), overwrite=True, dry_run=True)
+    assert big.endswith("\n... diff truncated (73 more line(s))\n")
 
 
 def test_write_note_dry_run_still_respects_overwrite_false(server):
@@ -391,7 +404,9 @@ def test_list_memory_types_returns_default_taxonomy(server):
         assert name in result
 
 
-def test_save_memory_writes_note_and_index_entry(server):
+def test_save_memory_writes_note_and_index_entry(server, vault_path):
+    (vault_path / "Memory").mkdir()
+    (vault_path / "Memory" / "MEMORY.md").write_text("- [Old](old.md): kept", encoding="utf-8")
     result = server.save_memory("feedback", "Testing preference", "Short hook.", "Body.")
     assert "Written: Memory/feedback_testing-preference.md" in result
     assert "indexed in Memory/MEMORY.md" in result
@@ -402,6 +417,7 @@ def test_save_memory_writes_note_and_index_entry(server):
     assert "Body." in note
 
     index = server.read_note("Memory/MEMORY.md")
+    assert index.splitlines()[0] == "- [Old](old.md): kept"
     assert "[Testing preference](feedback_testing-preference.md)" in index
     assert "Short hook." in index
 
@@ -452,6 +468,7 @@ def test_save_memory_requires_sessions(server, vault_path):
     _memory_interface(vault_path)
     result = server.save_memory("feedback", "Diffs", "d", TAGGED)
     assert result.startswith("Not saved:") and "sessions" in result
+    assert server.save_memory("feedback", "Diffs", "d", TAGGED, sessions="   ").startswith("Not saved:")
     assert "Note not found" in server.read_note("Memory/feedback_diffs.md")
 
 
@@ -615,16 +632,24 @@ def _init_repo(path):
     subprocess.run(["git", "config", "user.name", "Test"], cwd=path, check=True)
 
 
-def test_write_note_auto_commit_produces_a_tagged_commit(reload_server, vault_path):
+@pytest.mark.parametrize(
+    ("write", "message"),
+    [
+        (lambda s: s.write_note("idea.md", "# Idea\n"), "erudition: write idea.md"),
+        (lambda s: s.save_memory("user", "Fact", "d", "Body."), "erudition: update index Memory/MEMORY.md"),
+    ],
+    ids=["write_note", "save_memory-index"],
+)
+def test_write_note_auto_commit_produces_a_tagged_commit(reload_server, vault_path, write, message):
     _init_repo(vault_path)
     server = reload_server(ERUDITION_AUTO_COMMIT="true")
 
-    server.write_note("idea.md", "# Idea\n")
+    write(server)
 
     log = subprocess.run(
         ["git", "log", "--oneline", "-1"], cwd=vault_path, capture_output=True, text=True
     ).stdout
-    assert "erudition: write idea.md" in log
+    assert message in log
 
 
 def test_str_replace_in_note_auto_commit_produces_a_tagged_commit(reload_server, vault_path):
@@ -690,8 +715,10 @@ def test_search_notes_skips_the_archive_by_default(server, vault_path, monkeypat
     assert "04-Archive/Old/old.md" in server.search_notes("zanzibar", folder="04-Archive/Old")
 
 
-def test_search_notes_archive_prefix_does_not_hide_lookalike_folders(server, vault_path):
+@pytest.mark.parametrize("archive", ["04-Archive", "04-Archive/"])
+def test_search_notes_archive_prefix_does_not_hide_lookalike_folders(server, vault_path, archive):
     _archive_vault(server, vault_path)
+    _with_interface(vault_path, body=f'[folders]\narchive = "{archive}"\n')
     server.write_note("04-Archive-notes/x.md", "zanzibar again")
 
     result = server.search_notes("zanzibar")
