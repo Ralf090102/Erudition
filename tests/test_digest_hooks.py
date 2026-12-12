@@ -93,10 +93,17 @@ def test_session_end_launches_one_digest(vault, launches, capsys):
 
 
 def test_session_end_ignores_project_dir(vault, launches, capsys, monkeypatch, tmp_path):
+    from erudition import denyrules
+
+    refreshed = []
+    monkeypatch.setattr(denyrules, "refresh", lambda where: refreshed.append(where) or [])
     manifest(vault)
+    monkeypatch.delenv("ERUDITION_VAULT_PATH")
+    write(tmp_path / "home/.config/erudition/erudition.toml", f"vault_path = {json.dumps(str(vault))}\n")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(tmp_path))  # some other repo
     run(capsys, "session-end", END)
     assert launches and launches[0][1] == vault.resolve()
+    assert refreshed == [vault.resolve()]
 
 
 @pytest.mark.parametrize("case", ["off", "vault-cwd", "automation-env", "no-id"])
@@ -174,11 +181,17 @@ def test_yesterday_empty_nudge(vault, launches):
     assert not any("Yesterday" in l for l in lines)
 
 
-def test_session_start_without_automation_adds_nothing(vault, launches, capsys, monkeypatch):
-    manifest(vault, enabled=False)
+@pytest.mark.parametrize("interface", [True, False])
+def test_session_start_without_automation_adds_nothing(vault, launches, capsys, monkeypatch, interface):
+    """Without a declared interface the digest has nowhere to write, so it is off too."""
+    if interface:
+        manifest(vault, enabled=False)
+    else:
+        write(vault / "System/machines.toml", "[automation]\nenabled = true\n")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
-    run(capsys, "session-start")
+    _, payload, _ = run(capsys, "session-start")
     assert launches == []
+    assert "digest" not in json.dumps(payload)
 
 
 # --- stop scan ---------------------------------------------------------------------
@@ -297,6 +310,13 @@ def test_stop_without_a_declared_interface_still_commits(repo_vault, capsys, mon
     _, payload, _ = run(capsys, "stop")
     assert _head(repo_vault) != before
     assert "systemMessage" not in payload
+
+    # With the digest off there are no automated lines to scan: a broken interface doesn't hold the commit.
+    manifest(repo_vault, enabled=False, sync=True)
+    write(repo_vault / "System/note-interface.toml", "[folders\n")
+    before = _head(repo_vault)
+    run(capsys, "stop")
+    assert _head(repo_vault) != before
 
 
 # --- v11/03 fix 7: a personal Stop's failures reach the user in systemMessage ---------

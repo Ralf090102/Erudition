@@ -405,7 +405,7 @@ def _session_end(hook_input: dict) -> None:
     $CLAUDE_PROJECT_DIR (this fires in every repo)."""
     config = load_config()
     _digest_session(hook_input, config, _manifest(config))
-    _refresh_deny_rules(_hook_config().vault_path)
+    _refresh_deny_rules(config.vault_path)
 
 
 def _session_start(hook_input: dict) -> dict:
