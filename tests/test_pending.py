@@ -8,7 +8,7 @@ import pytest
 
 from erudition import pending, state
 from erudition.interface import load_interface
-from erudition.dailynote import find_heading
+from erudition.dailynote import drop_empty_pending, find_heading, insert_pending
 from erudition.logline import Draft
 from erudition.manifest import Manifest
 
@@ -85,6 +85,8 @@ def test_add_to_daily_without_log_section(vault, interface):
     pending.add_pending(vault, interface, draft())
     text = daily(vault)
     assert text.index("## Log\n") < text.index("## Log (pending)")
+    assert text.endswith("## Notes\nhi\n\n## Log\n-\n\n## Log (pending)\n- [[Alpha]] Fixed login → tests pass"
+                         " (auto:session@win) ^aaaaaaaaaaaa\n")
     assert "^aaaaaaaaaaaa" in text
 
 
@@ -150,6 +152,7 @@ def test_approve_edit_discard(vault, interface):
     sessions = state.load(vault)["sessions"]
     assert sessions["c3"]["status"] == "discarded"
     assert sessions["a1"]["status"] == "approved"
+    assert dt.datetime.fromisoformat(sessions["c3"]["last_seen"]).tzinfo  # the 60-day pruning needs a stamp
 
 
 def test_approve_all(vault, interface):
@@ -173,6 +176,17 @@ def test_crlf_preserved(vault, interface):
 
 def test_find_heading_is_exact():
     assert find_heading(["## Log (pending)", "## Log"], "Log") == 1
+
+
+@pytest.mark.parametrize(("change", "before", "after"), [
+    (lambda lines: insert_pending(lines, "- L"), ["## Log", "- a", "## Notes"],
+     ["## Log", "- a", "", "## Log (pending)", "- L", "", "## Notes"]),
+    (drop_empty_pending, ["## Log", "- a", "", "## Log (pending)", "", "## Notes"], ["## Log", "- a", "", "## Notes"]),
+    (drop_empty_pending, ["## Log", "- a", "", "## Log (pending)", ""], ["## Log", "- a"]),
+    (drop_empty_pending, ["## Log", "- a", "## Log (pending)", "## Notes"], ["## Log", "- a", "", "## Notes"]),
+])
+def test_the_pending_section_keeps_one_blank_line_before_a_heading(change, before, after):
+    assert change(before) == after
 
 
 # --- surfaces -----------------------------------------------------------------
