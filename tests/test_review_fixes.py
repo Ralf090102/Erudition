@@ -118,7 +118,7 @@ def test_session_start_keeps_context_with_a_broken_daily(vault, monkeypatch, cap
     assert f"⚠️ {rel}" in context
 
 
-def test_resolve_skips_unreadable_daily(vault, interface):
+def test_resolve_skips_unreadable_daily(vault, interface, monkeypatch):
     pending.add_pending(vault, interface, Draft("A", "did", "", "auto:session@win", "a1", "2026-12-05"))
     target = vault / "Daily/2026-12/2026-12-05.md"
     broken = target.read_bytes().replace(b"did", b"d\xe9d")  # Latin-1 byte: not UTF-8
@@ -126,6 +126,19 @@ def test_resolve_skips_unreadable_daily(vault, interface):
     report = pending.resolve_pending(vault, interface, approve=["a1"], today=dt.date(2026, 12, 5))
     assert report.approved == [] and report.unknown == ["a1"]
     assert target.read_bytes() == broken
+
+    pending.add_pending(vault, interface, Draft("A", "did", "", "auto:session@win", "b2", "2026-12-06"))
+    later = vault / "Daily/2026-12/2026-12-06.md"
+    listed = pending.list_pending
+
+    def then_broken(*args, **kwargs):  # the Daily turns unreadable between the listing and the lock
+        found = listed(*args, **kwargs)
+        later.write_bytes(later.read_bytes().replace(b"did", b"d\xe9d"))
+        return found
+
+    monkeypatch.setattr(pending, "list_pending", then_broken)
+    report = pending.resolve_pending(vault, interface, approve=["b2"], today=dt.date(2026, 12, 6))
+    assert report.approved == [] and report.unreadable == ["Daily/2026-12/2026-12-06.md (UnicodeDecodeError)"]
 
 
 # --- B15: edits can't break the line shape; bad DAYS is a usage error --------------

@@ -385,6 +385,8 @@ def test_unknown_scope_exits_0_with_no_output(env, capsys):
     for name in ("session-start", "stop", "session-end"):
         code, out, err = _hook(capsys, name, "--scope", "nope")
         assert code == 0 and json.loads(out) == {} and "tuncarp" in err
+    code, out, err = _hook(capsys, "session-start", "--scope=nope")
+    assert code == 0 and json.loads(out) == {} and "tuncarp" in err
 
 
 # --- stop ------------------------------------------------------------------
@@ -1043,6 +1045,9 @@ def test_a_linked_worktree_gets_its_main_checkouts_brief(env, capsys):
     board.write_text(board.read_text(encoding="utf-8").replace("| 02 | [login-fix](y) | ready", "| 02 | [login-fix](y) | done"),
                      encoding="utf-8")
     assert "Next ticket: 03 later" in _brief(env, capsys, cwd=worktree)
+    board.write_text(board.read_text(encoding="utf-8").replace("| 03 | [later](z) | ready", "| 03 | [later](z) | done"),
+                     encoding="utf-8")
+    assert "Next ticket" not in _brief(env, capsys, cwd=worktree)
 
 
 def test_a_session_in_a_linked_worktree_is_digested_to_its_repos_project(env, monkeypatch):

@@ -414,3 +414,42 @@ def test_the_dry_run_reports_what_the_real_run_writes(world):
     assert any(next_day in w for w in git_dry)
     again = run_digest(world.ctx(now=now, dry_run=True), backfill=True)
     assert [w for w in again.would_write if "(auto:git)" in w] == [] and again.git_duplicate == len(git_dry)
+
+
+def test_each_failure_is_reported_and_the_run_carries_on(world, monkeypatch):
+    """The git and step failures are faked by raising; this proves what the
+    report says and that the rest of the run goes on, not why they fail."""
+    from erudition import gitsource
+
+    assert run_digest(world.ctx(), session_id="nope").errors == ["no transcript for session nope"]
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("boom")
+
+    with monkeypatch.context() as mp:
+        mp.setattr(digest, "digest_session", boom)
+        mp.setattr(gitsource, "git_lines", boom)
+        report = run_digest(world.ctx(), backfill=True)
+    assert sorted(report.errors) == sorted(
+        [f"{sid}.jsonl: RuntimeError: boom" for sid in (WIDGET_SID, OTHER_SID, VAULT_SID)] + ["git: boom"])
+
+    with state.editing(world.vault) as data:
+        data["last_run"] = "not a time"
+    write(world.vault / "System/closed.toml", INTERFACE.replace(', "auto:git"', ""))
+    ctx = world.ctx()
+    ctx.interface = load_interface(world.vault, Manifest(notes_interface="System/closed.toml"))
+    ctx.spec = AutomationSpec(enabled=True, projects={"Widget": "WidgetApp"},
+                              summarizer=f'"{sys.executable}" -c "raise SystemExit(1)"')
+
+    def unwritable(*args, **kwargs):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(gitsource, "store_counted", unwritable)
+    report = run_digest(ctx, backfill=True)
+    assert report.since == "2026-12-03T12:00:00+00:00"
+    assert report.pending == ["111111112222"] and report.fallback == {"summarizer exited 1": 1}
+    assert report.errors == [
+        f"git git-{_local_day().replace('-', '')}-widgetapp: Refused: source 'auto:git' is not one of the vault's log sources "
+        "(manual, auto:session@*). Nothing written.",
+        "git: counted commits not stored (PermissionError)",
+    ]

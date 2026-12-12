@@ -341,3 +341,42 @@ def test_pid_alive(sleeper):
     assert logline._pid_alive(os.getpid())
     assert logline._pid_alive(sleeper)
     assert not logline._pid_alive(_exited_pid())
+    if sys.platform != "win32":  # pid 1 is root's: os.kill refuses a non-root caller, and the holder still counts
+        assert logline._pid_alive(1)
+
+
+def test_windows_refusals_are_retried_then_surface(tmp_path, monkeypatch):
+    """PermissionError stands in for Windows refusing an O_EXCL create while
+    the last holder's delete is pending, a delete while a waiter holds the
+    lock open, and a read while a rename is in flight. It proves the retry
+    and the give-up, not that Windows raises exactly there."""
+    path = tmp_path / "log.lock"
+    real_open = os.open
+    refusals = [1]
+
+    def refusing_open(file, *args, **kwargs):
+        if str(file) == str(path) and refusals[0]:
+            refusals[0] -= 1
+            raise PermissionError(13, "delete pending")
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", refusing_open)
+    with logline.file_lock(path):
+        assert path.exists() and refusals == [0]
+    monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 0.0)
+    refusals[0] = 10**6
+    with pytest.raises(PermissionError):
+        with logline.file_lock(path):
+            pass
+
+    lock = tmp_path / "held.lock"
+    lock.write_text("1 here", encoding="utf-8")
+    monkeypatch.setattr(logline, "_REMOVE_RETRY_SECONDS", 0.0)
+    monkeypatch.setattr(type(lock), "unlink", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("in use")))
+    logline._remove_lock(lock)
+    assert lock.exists()
+
+    monkeypatch.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 0.0)
+    monkeypatch.setattr(type(lock), "open", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("renaming")))
+    with pytest.raises(PermissionError, match="renaming"):
+        dailynote.read(lock)
