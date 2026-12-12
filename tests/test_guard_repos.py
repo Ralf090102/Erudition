@@ -391,7 +391,8 @@ def test_a_linked_worktree_is_judged_as_its_main_checkout(world, capsys, tmp_pat
 # --- v11/03: an unreadable command, a crashing destructive check, no vault ----------
 
 
-@pytest.mark.parametrize("raw", ["not json", "[]", '{{"transcript_path": {transcript}, "tool_input": {{"cmd": "git push"}}}}'])
+@pytest.mark.parametrize("raw", ["not json", "[]", '{{"transcript_path": {transcript}, "tool_input": {{"cmd": "git push"}}}}',
+                                 '{{"transcript_path": {transcript}, "tool_input": {{"command": 7}}}}'])
 def test_an_unreadable_command_is_blocked_for_a_work_account(world, capsys, monkeypatch, raw):
     import json
 
