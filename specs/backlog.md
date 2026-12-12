@@ -157,7 +157,7 @@ A private eval of the digest summariser (52 real redacted sessions, runner on th
 
 ## Left from v9 at close (2026-12-11, user)
 
-- Install 0.10.0 on the Windows machine (personal account, plain terminal, every Claude session closed): `uv tool install --force erudition-mcp==0.10.0`, `erudition bootstrap --yes --scope tuncarp --vault <vault>`, `erudition doctor`, `erudition doctor --scope tuncarp`.
+- **Done 2026-12-12 (0.11.0 instead).** Install 0.10.0 on the Windows machine (personal account, plain terminal, every Claude session closed): `uv tool install --force erudition-mcp==0.10.0`, `erudition bootstrap --yes --scope tuncarp --vault <vault>`, `erudition doctor`, `erudition doctor --scope tuncarp`.
 - **Fixed in 0.10.1.** **`bootstrap` doesn't fall back to the configured vault.** Run from the home folder, `erudition bootstrap --yes --scope tuncarp` says `❌ vault: no vault found → pass --vault <path> or run from the vault folder` (Windows, 2026-12-11), though the user config names the vault and other commands resolve it. `_find_vault` checks only `--vault` and the current folder. Fix: after those, use the configured vault (env, then user config) when it passes `not_a_vault`, and say which one it took. Check: a test from a non-vault folder with the vault in the user config.
 
 ## From the digest prompt climb (deferred 2026-12-11, v10 planning)
@@ -168,3 +168,8 @@ The eval's v13 prompt ships in v10; these came out of the climb and wait for a l
 - **The eval's trivial rule miscounts (`build_cases.py`, private harness).** It counts `[Request interrupted by user]` as a prompt and misses `--resume`, so at least 2 trivial cases are tagged as drafted. Fix it before T1 copies the rule into `digest.py`, and port it as a fixture test there. Deferred: a change to the frozen case set needs the owner's harness re-approval.
 - **main_work is a record question (T3).** The commonest zero-scoring class in the climb names the last or a side item, or another thread's work, as the session's main work; four prompt rounds didn't move it. Next lever is `record_for_llm` (T3), measured on the eval. Deferred: out of a prompt climb's levers.
 - **Outcome states the result's meaning first, at most one reference (owner, blind side-by-side 2026-12-11).** In the 7 of 20 items where the owner preferred v1, v13's outcome listed PR numbers or shas where v1 said what the result means. A next climb tries "meaning first, at most one reference" against v13; the judge's `concrete` rewards references and would need the owner's labels to agree first. Deferred: v13 cleared the ship rule as is.
+
+## Left from v10 at close (2026-12-12, user)
+
+- **Mac, first real draft on 0.11.0.** After a session in an allowlisted repo ends, `tail -n 3 <vault>/.erudition/digest.log` reads `summariser: N llm, 0 fallback` with N ≥ 1, and the owner reads two or three of the new drafts (v10/03 step 3).
+- **wingoat11 checks after the 0.11.0 install.** If not run yet: `erudition bootstrap --yes --scope tuncarp --vault <vault>` and `erudition bootstrap --yes` from a plain terminal; then from a personal-account session `erudition doctor --json` (`summarizer` ok), `erudition doctor --scope tuncarp --json` (`failed: false` or only the known warns), and one `digest.log` line as above (v10/03 step 4).
