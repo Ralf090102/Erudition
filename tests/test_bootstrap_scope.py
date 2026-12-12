@@ -10,6 +10,7 @@ import os
 import sys
 import textwrap
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -168,6 +169,7 @@ def _settings(setup):
 def test_scope_bootstrap_builds_the_config_folder(setup, capsys):
     code, out = _run(setup, capsys, "--scope", "tuncarp")
     assert code == 0, out
+    assert "\n\nChanged: CLAUDE.md, skills, settings, deny, mcp.\n" in out
     config = setup["config"]
 
     claude_md = (config / "CLAUDE.md").read_text(encoding="utf-8")
@@ -198,6 +200,10 @@ def test_scope_settings_hooks_deny_and_fragment(setup, capsys):
     for name in ("session-start", "stop", "session-end", "git-guard", "ticket-gate"):
         assert f"erudition hook {name} --scope tuncarp" in commands
     assert set(settings["hooks"]) == {"SessionStart", "Stop", "SessionEnd", "PreToolUse"}
+    assert {g["matcher"]: [h["command"] for h in g["hooks"]] for g in settings["hooks"]["PreToolUse"]} == {
+        "Bash": ["erudition hook git-guard --scope tuncarp"],
+        "Edit|Write|NotebookEdit": ["erudition hook ticket-gate --scope tuncarp"],
+    }
 
     rule = bootstrap.vault_rule(setup["vault"])
     assert f"Read({rule}/**)" in settings["permissions"]["deny"]
@@ -211,8 +217,10 @@ def test_scope_settings_hooks_deny_and_fragment(setup, capsys):
     ("vault", "windows", "expected"),
     [("D:\\GitHub\\Eru", True, "//d/GitHub/Eru"), ("/Users/me/GitHub/Eru", False, "//Users/me/GitHub/Eru")],
 )
-def test_deny_rule_absolute_form(vault, windows, expected):
+def test_deny_rule_absolute_form(vault, windows, expected, monkeypatch):
     assert bootstrap.vault_rule(vault, windows=windows) == expected
+    monkeypatch.setattr(bootstrap, "os", SimpleNamespace(name="nt" if windows else "posix"))
+    assert bootstrap.vault_rule(vault) == expected
 
 
 def test_old_hand_rules_and_vault_dirs_removed_unrelated_keys_kept(setup, capsys):
@@ -241,10 +249,13 @@ def test_unscoped_erudition_hooks_are_dropped_and_doctor_flags_them(setup, capsy
     personal_start = {"type": "command", "command": "erudition hook session-start"}
     other = {"type": "command", "command": "echo hi"}
     (setup["config"] / "settings.json").write_text(json.dumps({
-        "hooks": {"SessionStart": [{"hooks": [personal_start, other]}]},
+        "hooks": {"SessionStart": [{"hooks": [personal_start, other]}], "Notification": "x",
+                  "PreToolUse": [{"matcher": "Read", "hooks": [{"type": "command", "command": "erudition hook stop"}]}]},
     }), encoding="utf-8")
     code, out = _run(setup, capsys, "--scope", "tuncarp")
     assert code == 0, out
+    assert _settings(setup)["hooks"]["Notification"] == "x"
+    assert [g.get("matcher") for g in _settings(setup)["hooks"]["PreToolUse"]] == ["Bash", "Edit|Write|NotebookEdit"]
     commands = [h["command"] for g in _settings(setup)["hooks"]["SessionStart"] for h in g["hooks"]]
     assert "erudition hook session-start" not in commands
     assert "echo hi" in commands and "erudition hook session-start --scope tuncarp" in commands
@@ -287,6 +298,8 @@ def test_second_scope_run_changes_nothing(setup, capsys):
     assert _hash_tree(setup["config"]) == before
     assert not [c for c in _calls(setup)[calls:] if c["args"][0] == "mcp"]
     assert "✅" not in out and "Nothing to change" in out
+    assert [line.split(":")[0] for line in out.splitlines() if line[:1] in ("✅", "↷", "❌", "•")] == [
+        "↷ vault", "↷ scope", "↷ prerequisites", "↷ CLAUDE.md", "↷ skills", "↷ settings", "↷ deny", "↷ mcp"]
 
 
 def test_changed_template_backs_up_and_replaces_claude_md(setup, capsys):
@@ -304,7 +317,8 @@ def test_stale_vault_skill_link_removed_others_kept(setup, capsys):
     own = setup["tmp"] / "own-skill"
     own.mkdir()
     bootstrap._make_link(skills / "mine", own)
-    _run(setup, capsys, "--scope", "tuncarp")
+    _, out = _run(setup, capsys, "--scope", "tuncarp")
+    assert "✅ skills: removed eru-daily" in out
     assert not os.path.lexists(skills / "eru-daily")
     assert bootstrap._points_at(skills / "mine", own)
 
@@ -370,6 +384,9 @@ def test_next_steps_printed(setup, capsys):
     _, out = _run(setup, capsys, "--scope", "tuncarp")
     assert "CLAUDE_CONFIG_DIR" in out and "/login" in out
     assert str(setup["config"]) in out
+    assert "\n\nNext steps (bootstrap does not do these):\n" in out
+    assert f"  2. T3 Code: add a provider with driver Claude, a display name (e.g. Claude tuncarp) and CLAUDE_CONFIG_DIR path {setup['config']}\n" in out
+    assert out.endswith("  3. Check it: erudition doctor --scope tuncarp\n")
 
 
 def test_claude_missing_fails_mcp_other_steps_run(setup, capsys, monkeypatch):
@@ -469,10 +486,14 @@ def test_doctor_scope_missing_notes_folder_and_drifted_parts(setup, capsys):
 
 
 def test_scope_dry_run_says_what_it_would_link(setup, capsys):
+    vault = _hash_tree(setup["vault"])
     code, out = _run(setup, capsys, "--scope", "tuncarp", "--dry-run")
     assert code == 0, out
     assert "• skills: would link eru-catchup, tdd" in out
     assert not (setup["config"] / "skills").exists()
+    assert not setup["config"].exists() and _hash_tree(setup["vault"]) == vault
+    assert [line.split(":")[0] for line in out.splitlines() if line.startswith("•")] == [
+        "• CLAUDE.md", "• skills", "• settings", "• deny", "• mcp"]
 
 
 def test_bootstrap_and_doctor_agree_on_repo_deny_rules(setup, capsys):
@@ -556,6 +577,7 @@ def test_a_missing_scope_template_fails_bootstrap_and_doctor_with_the_fix(setup,
     line = "❌ CLAUDE.md: System/Claude/CLAUDE.scope.md is not in the vault → add it or fix claude_md in [accounts]"
     code, out = _run(setup, capsys, "--scope", "tuncarp")
     assert code == 1 and line in out.splitlines()
+    assert "↷ CLAUDE.md" not in out
     assert not (setup["config"] / "CLAUDE.md").exists()
     code, out = _doctor(setup, capsys, "--scope", "tuncarp")
     assert code == 1 and line in out.splitlines()

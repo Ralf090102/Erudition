@@ -5,6 +5,7 @@ and a fixture vault; `claude` is a fake on PATH that records its arguments.
 import json
 import os
 import re
+import shutil
 import sys
 import textwrap
 import tomllib
@@ -120,6 +121,7 @@ def test_fresh_home_writes_the_user_config(setup, capsys):
     assert exit_code == 0, out
     assert "✅ user config" in out
     assert "erudition doctor" in out
+    assert "\n\nChanged: user config, mcp, CLAUDE.md, skills, settings.\n" in out
 
 
 def test_fresh_home_registers_the_mcp_server(setup, capsys):
@@ -212,10 +214,12 @@ def test_an_existing_claude_md_is_backed_up(setup, capsys):
 def test_a_missing_import_target_fails_the_step(setup, capsys):
     (setup["vault"] / "System" / "Claude" / "CLAUDE.md").unlink()
 
+    shutil.rmtree(setup["vault"] / "System" / "Claude" / "skills")
     exit_code, out = _run(setup, capsys)
 
     assert exit_code == 1
     assert "❌ CLAUDE.md:" in out and "System/Claude/CLAUDE.md" in out
+    assert "❌ skills: System/Claude/skills is not in the vault" in out and "✅ settings" in out
     assert not (setup["home"] / ".claude" / "CLAUDE.md").exists()
 
 
@@ -246,12 +250,13 @@ def test_a_real_skill_folder_is_moved_aside_before_linking(setup, capsys):
     old.mkdir(parents=True)
     (old / "SKILL.md").write_text("my local tdd\n", encoding="utf-8")
 
-    _run(setup, capsys)
+    _, out = _run(setup, capsys)
 
     assert _is_link(_skills(setup) / "tdd")
     moved = list((_skills(setup) / ".bak").glob("tdd-*"))
     assert len(moved) == 1
     assert (moved[0] / "SKILL.md").read_text(encoding="utf-8") == "my local tdd\n"
+    assert f"Backup: {moved[0]}" in out
 
 
 def test_skills_not_in_the_vault_are_left_alone(setup, capsys):
@@ -399,6 +404,9 @@ def test_a_known_host_is_asked_for_a_missing_key_and_it_goes_in_its_section(setu
     _use_fragment(setup, FILES="{eru_files}")
     text = _manifest_text(setup).replace("[hosts.otherbox]", "# other machine\n[hosts.otherbox]")
     (setup["vault"] / "System" / "machines.toml").write_text(text, encoding="utf-8")
+    exit_code, out = _run(setup, capsys, "--dry-run")
+    assert "• host: would ask for eru_files and add eru_files to [hosts.thisbox]" in out
+    assert _manifest_text(setup) == text
     questions = []
 
     def ask(question):
@@ -418,7 +426,7 @@ def test_a_known_host_is_asked_for_a_missing_key_and_it_goes_in_its_section(setu
 
 
 def test_a_required_key_left_blank_twice_fails_and_writes_nothing(setup, capsys):
-    _use_fragment(setup, FILES="{eru_files}")
+    _use_fragment(setup, FILES="{eru_files}", MORE="{more_files}")
     before = _manifest_text(setup)
     asked = []
 
@@ -451,6 +459,7 @@ def test_a_new_host_is_not_asked_for_built_ins(setup, capsys, monkeypatch):
 
 def test_unknown_host_is_asked_for_and_appended(setup, capsys, monkeypatch):
     monkeypatch.setenv("ERUDITION_HOST", "newbox")
+    (setup["vault"] / "System" / "machines.toml").write_text(_manifest_text(setup).rstrip("\n"), encoding="utf-8")
     answers = {"eru_files": "E:/Files", "projects_root": "E:/Code"}
     asked = []
 
@@ -466,6 +475,7 @@ def test_unknown_host_is_asked_for_and_appended(setup, capsys, monkeypatch):
     manifest = tomllib.loads((setup["vault"] / "System" / "machines.toml").read_text(encoding="utf-8"))
     assert manifest["hosts"]["newbox"] == answers
     assert manifest["hosts"]["thisbox"]  # the rest of the file is intact
+    assert '"https://git-scm.com/downloads"\n\n[hosts.newbox]\n' in _manifest_text(setup)
     assert _settings(setup)["env"]["PROJECTS"] == "E:/Code"
     assert "✅ host" in out
 
@@ -479,6 +489,20 @@ def test_unknown_host_under_yes_fails_and_appends_nothing(setup, capsys, monkeyp
     assert exit_code == 1
     assert "❌ host: newbox is not in" in out
     assert (setup["vault"] / "System" / "machines.toml").read_bytes() == before
+
+
+@pytest.mark.parametrize("extra", [["--yes"], []])
+def test_a_manifest_without_hosts_skips_the_host_step(setup, capsys, extra):
+    _use_fragment(setup, HOME_DIR="{home}")
+    text = "[bootstrap]" + _manifest_text(setup).split("[bootstrap]")[1].replace("mcp = true", "mcp = false")
+    (setup["vault"] / "System" / "machines.toml").write_text(text, encoding="utf-8")
+
+    exit_code, out = _run(setup, capsys, *extra)
+
+    assert exit_code == 0, out
+    assert "↷ host: System/machines.toml lists no hosts\n" in out
+    assert "↷ mcp: not enabled in the manifest\n" in out
+    assert _manifest_text(setup) == text
 
 
 def test_known_host_is_left_alone(setup, capsys):
@@ -516,6 +540,9 @@ def test_second_run_changes_nothing(setup, capsys):
 
     assert exit_code == 0
     assert all(line.startswith("↷") for line in _status_lines(out)), out
+    assert [line.split(":")[0] for line in _status_lines(out)] == [
+        "↷ vault", "↷ prerequisites", "↷ host", "↷ user config", "↷ mcp", "↷ CLAUDE.md", "↷ skills", "↷ settings"]
+    assert "↷ skills: 2 already linked" in out
     assert _snapshot(setup["home"], setup["vault"]) == before
     assert len(_claude_calls(setup)) == calls
     assert "Backup:" not in out

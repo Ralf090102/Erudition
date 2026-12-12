@@ -168,6 +168,7 @@ def test_approve_skips_an_account_whose_config_folder_is_not_on_this_host(acme):
 
     assert "CLAUDE.md" not in out
     assert not acme["config"].exists()
+    assert bootstrap.refresh_scope_claude_md(acme["vault"], load_manifest(acme["vault"]), "acme") is False
 
 
 def test_approve_writes_into_the_hosts_config_folder_override(acme):
