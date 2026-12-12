@@ -8,3 +8,4 @@ erudition.toml
 .pytest_cache/
 mutants/
 .coverage*
+.erudition-probe/
