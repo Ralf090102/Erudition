@@ -300,6 +300,8 @@ def test_second_scope_run_changes_nothing(setup, capsys):
     assert "✅" not in out and "Nothing to change" in out
     assert [line.split(":")[0] for line in out.splitlines() if line[:1] in ("✅", "↷", "❌", "•")] == [
         "↷ vault", "↷ scope", "↷ prerequisites", "↷ CLAUDE.md", "↷ skills", "↷ settings", "↷ deny", "↷ mcp"]
+    _, out = _run(setup, capsys, "--scope", "tuncarp", "--dry-run")
+    assert "↷ deny: rules match the approved lock\n" in out
 
 
 def test_changed_template_backs_up_and_replaces_claude_md(setup, capsys):
@@ -583,3 +585,53 @@ def test_a_missing_scope_template_fails_bootstrap_and_doctor_with_the_fix(setup,
     assert not (setup["config"] / "CLAUDE.md").exists()
     code, out = _doctor(setup, capsys, "--scope", "tuncarp")
     assert code == 1 and line in out.splitlines()
+
+
+@pytest.mark.parametrize(("case", "lines", "code"), [
+    ("no config_dir", ["❌ scope: account tuncarp has no config_dir → add config_dir to [accounts.tuncarp]"], 1),
+    ("no skills_dir", ["❌ skills: the manifest has no [bootstrap] skills_dir → add it"], 1),
+    ("skills is a file", ["❌ skills: can't link eru-catchup: ", "❌ skills: can't link tdd: "], 1),
+    ("bad settings", ["❌ settings: {config}/settings.json isn't valid JSON ("], 1),
+    ("bad deny record", ["❌ deny: can't read "], 1),
+    ("lock gone mid-run", ["❌ deny: System/access.lock is missing → run `erudition access approve` as the personal account"], 1),
+    ("broken interface", [], 0),
+])
+def test_scope_steps_that_cant_finish_say_why(setup, capsys, monkeypatch, case, lines, code):
+    vault, config = setup["vault"], setup["config"]
+    manifest = vault / "System" / "machines.toml"
+    text = manifest.read_text(encoding="utf-8")
+    if case == "no config_dir":
+        manifest.write_text(text.replace('config_dir = "~/.claude-work/.claude"\n', ""), encoding="utf-8")
+        approve(vault)
+    elif case == "no skills_dir":
+        manifest.write_text(text.replace('skills_dir = "System/Claude/skills"\n', ""), encoding="utf-8")
+    elif case == "broken interface":
+        manifest.write_text(text + '\n[notes]\ninterface = "System/nope.toml"\n', encoding="utf-8")
+    elif case == "lock gone mid-run":
+        scope = bootstrap.approved_scope(vault, None, "tuncarp")
+        monkeypatch.setattr(bootstrap, "approved_scope", lambda *args: scope)
+        (vault / "System" / "access.lock").unlink()
+    else:
+        config.mkdir(parents=True)
+        if case == "skills is a file":
+            (config / "skills").write_text("x\n", encoding="utf-8")
+        elif case == "bad settings":
+            (config / "settings.json").write_text("{not json", encoding="utf-8")
+        else:
+            from erudition import denyrules
+
+            record = denyrules.record_path(vault, "tuncarp")
+            record.parent.mkdir(parents=True, exist_ok=True)
+            record.write_text("{not json", encoding="utf-8")
+
+    got, out = _run(setup, capsys, "--scope", "tuncarp")
+
+    assert got == code, out
+    failed = [line for line in out.splitlines() if line.startswith("❌")]
+    assert len(failed) == len(lines), out
+    for line, expected in zip(failed, lines, strict=True):
+        assert line.startswith(expected.format(config=config)), out
+    if case == "skills is a file":
+        assert "↷ skills: 0 already linked" in out
+    if case == "broken interface":
+        assert "Projects: Amblee, Tuncarp" in (config / "CLAUDE.md").read_text(encoding="utf-8")

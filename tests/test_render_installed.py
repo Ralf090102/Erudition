@@ -85,9 +85,12 @@ def test_block_scalar_and_long_descriptions(env):
     _skill(home / ".claude/skills/long", "description: " + "word " * 60)
     _write(home, ".claude/skills/nofm/SKILL.md", "# No frontmatter\ndescription: in body\n")
     _write(home, ".claude/skills/late/SKILL.md", "---\nname: late\n---\ndescription: after\n")
+    _write(home, ".claude/skills/open/SKILL.md", "---\nname: open\n")
+    (home / ".claude/skills/bare").mkdir()
     text = _section(_render(vault, home), "Skills")
     assert "| folded | public | First line second line |" in text
     assert "| nofm | public | – |" in text and "| late | public | – |" in text
+    assert "| open | public | – |" in text and "| bare | public | – |" in text
     (long_row,) = [line for line in text.splitlines() if line.startswith("| long |")]
     assert long_row.endswith("… |") and len(long_row) < 160
 
@@ -101,12 +104,15 @@ def test_mcp_env_and_headers_never_appear(env):
         "local": {"type": "stdio", "command": "srv", "args": [], "env": {"API_KEY": SECRET}},
         "remote": {"type": "http", "url": f"https://user:{SECRET}@mcp.example.com/v1?token={SECRET}#{SECRET}",
                    "headers": {"Authorization": f"Bearer {SECRET}"}},
+        "bad-url": {"type": "http", "url": f"https://[{SECRET}/v1?token={SECRET}"},
+        "bare": {"type": "stdio"},
     }})
     text = _render(vault, home)
     assert SECRET not in text
     section = _section(text, "MCP servers")
     assert "| local | `srv` |" in section
     assert "| remote | `http https://mcp.example.com/v1` |" in section
+    assert "| bad-url | `http ` |" in section and "| bare | – |" in section
 
 
 # --- missing / corrupt sources ------------------------------------------------------
@@ -175,13 +181,17 @@ def test_cli_versions(env, tmp_path, monkeypatch):
     vault, home = env
     bin_dir = tmp_path / "bin"
     _fake_cli(bin_dir, "goodcli", "print(); print('goodcli 1.2.3'); print('more')")
+    bad = bin_dir / ("badcli.exe" if os.name == "nt" else "badcli")
+    bad.write_bytes(b"not a program\n")
+    bad.chmod(0o755)
     monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
     _write(vault, "System/machines.toml",
            '[notes]\ninterface = "System/note-interface.toml"\n\n'
-           '[checks.commands]\ngoodcli = "x"\nnosuchcli-zz = "y"\n')
+           '[checks.commands]\ngoodcli = "x"\nnosuchcli-zz = "y"\nbadcli = "z"\n')
     section = _section(_render(vault, home), "CLIs")
     assert "| goodcli | goodcli 1.2.3 |" in section
     assert "| nosuchcli-zz | missing |" in section
+    assert "| badcli | failed (" in section
 
 
 def test_a_hanging_version_is_cut_at_the_timeout(tmp_path, monkeypatch):

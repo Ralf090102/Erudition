@@ -370,6 +370,25 @@ def test_launch_has_a_hidden_console(tmp_path):
     assert out.read_text() == "True False"
 
 
+def test_launch_starts_inside_the_job_when_it_forbids_breakaway(tmp_path, monkeypatch):
+    """A fake Popen stands in for a Windows job that refuses breakaway: green
+    proves the retry's flags, not that Windows accepts them."""
+    flags = {"CREATE_NEW_PROCESS_GROUP": 0x200, "CREATE_NO_WINDOW": 0x8000000, "CREATE_BREAKAWAY_FROM_JOB": 0x1000000}
+    for name, value in flags.items():
+        monkeypatch.setattr(launch.subprocess, name, value, raising=False)
+    monkeypatch.setattr(launch.sys, "platform", "win32")
+    seen = []
+
+    def popen(argv, creationflags, **kwargs):
+        seen.append(creationflags)
+        if creationflags & 0x1000000:
+            raise PermissionError("Access is denied")
+
+    monkeypatch.setattr(launch.subprocess, "Popen", popen)
+    launch.launch_detached(["x"], tmp_path)
+    assert seen == [0x9000200, 0x8000200]
+
+
 # --- sweep leftovers: current-folder detection, summariser process tree --------------
 
 

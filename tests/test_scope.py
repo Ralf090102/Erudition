@@ -82,6 +82,10 @@ def test_a_link_inside_notes_pointing_outside_is_neither(tmp_path, tuncarp):
     assert (link / "secret.md").is_file()
     assert not tuncarp.writable("01-Projects/Tuncarp/escape/secret.md")
     assert not tuncarp.writable("01-Projects/Tuncarp/escape/new.md")
+    outside = tmp_path.parent / f"{tmp_path.name}-outside"
+    outside.mkdir()
+    _link_dir(link.parent / "away", outside)
+    assert tuncarp.writable("01-Projects/Tuncarp/away/new.md") is False
 
 
 # --- projects --------------------------------------------------------------

@@ -188,6 +188,9 @@ def test_malformed_manifest_error_names_the_file(tmp_path):
 
     with pytest.raises(ManifestError, match="machines.toml"):
         load_manifest(tmp_path)
+    _write_manifest(tmp_path, "automation = 3\n")
+    with pytest.raises(ManifestError, match="^automation must be a table$"):
+        load_manifest(tmp_path)
 
 
 def test_host_returns_known_section_or_none(tmp_path):

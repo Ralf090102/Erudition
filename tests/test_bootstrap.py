@@ -20,6 +20,8 @@ FAKE_CLAUDE = textwrap.dedent(
     args = sys.argv[1:]
     with open(os.environ["FAKE_CLAUDE_LOG"], "a", encoding="utf-8") as f:
         f.write(json.dumps(args) + "\\n")
+    if os.environ.get("FAKE_CLAUDE_FAIL") == args[1]:
+        sys.exit("boom")
     home = os.environ.get("USERPROFILE") if os.name == "nt" else os.environ["HOME"]
     path = os.path.join(home, ".claude.json")
     data = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
@@ -641,3 +643,124 @@ def test_the_erudition_command_runs_bootstrap(setup):
     assert result.returncode == 0, result.stderr
     assert "Dry run: nothing was changed." in result.stdout
     assert "↷ vault:" in result.stdout
+
+
+# --- failure paths (v11 unreached probe) -------------------------------------
+
+
+def test_a_host_table_without_its_header_fails_and_writes_nothing(setup, capsys):
+    _use_fragment(setup, FILES="{eru_files}")
+    text = _manifest_text(setup).replace("[hosts.thisbox]\nprojects_root", "hosts.thisbox.projects_root")
+    (setup["vault"] / "System" / "machines.toml").write_text(text, encoding="utf-8")
+
+    exit_code, out = _run(setup, capsys, ask=lambda question: "/data/files")
+
+    assert exit_code == 1
+    assert ("❌ host: can't find the [hosts.thisbox] header to add eru_files → "
+            "add them to [hosts.thisbox] in System/machines.toml by hand") in out
+    assert _manifest_text(setup) == text
+
+
+def test_a_user_config_without_vault_path_keeps_its_other_keys(setup, capsys):
+    config = setup["home"] / ".config" / "erudition" / "erudition.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text("auto_commit = true\n", encoding="utf-8")
+
+    _run(setup, capsys)
+
+    assert config.read_text(encoding="utf-8") == f"vault_path = '{setup['vault'].as_posix()}'\nauto_commit = true\n"
+    for value in ("it's", 'C:\\Users\\o\'brien "x"'):
+        assert tomllib.loads(f"v = {bootstrap._toml_string(value)}")["v"] == value
+
+
+@pytest.mark.parametrize(("fail", "line", "calls"), [
+    ("remove", "❌ mcp: claude mcp remove failed: boom → remove erudition by hand", ["remove"]),
+    ("add", "❌ mcp: claude mcp add failed: boom → add it by hand", ["remove", "add"]),
+])
+def test_a_failing_claude_mcp_command_fails_the_step(setup, capsys, monkeypatch, fail, line, calls):
+    (setup["home"] / ".claude.json").write_text(
+        json.dumps({"mcpServers": {"erudition": {"type": "stdio", "command": "python", "args": []}}}), encoding="utf-8")
+    monkeypatch.setenv("FAKE_CLAUDE_FAIL", fail)
+
+    exit_code, out = _run(setup, capsys)
+
+    assert exit_code == 1
+    assert line in out.splitlines()
+    assert [call[1] for call in _claude_calls(setup)] == calls
+
+
+def test_a_skill_link_that_cant_be_made_stops_the_skills_step(setup, capsys):
+    (setup["home"] / ".claude").mkdir()
+    (setup["home"] / ".claude" / "skills").write_text("not a folder\n", encoding="utf-8")
+
+    exit_code, out = _run(setup, capsys)
+
+    assert exit_code == 1
+    (line,) = [line for line in out.splitlines() if line.startswith("❌ skills:")]
+    assert line.startswith("❌ skills: can't link tdd: ")
+    assert line.endswith(f"→ link {_skills(setup) / 'tdd'} → {_vault_skill(setup, 'tdd')} by hand")
+    assert "✅ settings" in out
+
+
+@pytest.mark.parametrize(("break_it", "reason"), [
+    ("settings", "{settings} isn't valid JSON ("),
+    ("missing fragment", "System/Claude/settings.fragment.json is not in the vault → "
+                         "add it or fix [bootstrap] settings_fragment"),
+    ("bad fragment", "System/Claude/settings.fragment.json isn't valid JSON ("),
+])
+def test_unreadable_settings_or_fragment_fail_and_write_nothing(setup, capsys, break_it, reason):
+    settings = setup["home"] / ".claude" / "settings.json"
+    fragment = setup["vault"] / "System" / "Claude" / "settings.fragment.json"
+    if break_it == "settings":
+        settings.parent.mkdir()
+        settings.write_text("{not json", encoding="utf-8")
+    elif break_it == "missing fragment":
+        fragment.unlink()
+    else:
+        fragment.write_text("{not json", encoding="utf-8")
+
+    exit_code, out = _run(setup, capsys)
+
+    assert exit_code == 1
+    assert "❌ settings: " + reason.format(settings=settings) in out
+    assert "↷ host: thisbox" in out
+    assert (settings.read_text(encoding="utf-8") if settings.exists() else None) == (
+        "{not json" if break_it == "settings" else None)
+
+
+def test_a_hook_already_there_in_another_shape_is_not_added_again(setup, capsys):
+    stop = {"type": "command", "command": "erudition hook stop", "timeout": 30}
+    _write_settings(setup, {"hooks": {"Stop": [{"hooks": [stop]}]}})
+    (setup["vault"] / "System" / "Claude" / "settings.fragment.json").write_text(
+        json.dumps(dict(FRAGMENT, cleanupPeriodDays=30, includeCoAuthoredBy=False)), encoding="utf-8")
+
+    _run(setup, capsys)
+
+    settings = _settings(setup)
+    assert settings["hooks"]["Stop"] == [{"hooks": [stop]}]
+    assert (settings["cleanupPeriodDays"], settings["includeCoAuthoredBy"]) == (30, False)
+
+
+def test_a_failed_junction_raises_mklinks_first_line(tmp_path, monkeypatch):
+    """`capture` stands in for `cmd /c mklink /J`: green proves the handling
+    of a refusal, not what Windows prints."""
+    import subprocess
+    from types import SimpleNamespace
+
+    monkeypatch.setattr(bootstrap, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(bootstrap, "capture", lambda argv, timeout: subprocess.CompletedProcess(
+        argv, 1, "", "Cannot create a file when that file already exists.\nmore\n"))
+
+    with pytest.raises(OSError, match=r"^Cannot create a file when that file already exists\.$"):
+        bootstrap._make_link(tmp_path / "link", tmp_path)
+
+
+def test_no_vault_found_asks_for_one(setup, capsys):
+    nowhere = setup["tmp"] / "nowhere"
+    asked = []
+    for answer, line in (("", "❌ vault: no vault found"), (str(nowhere), f"❌ vault: {nowhere.resolve()} is not a folder")):
+        exit_code = bootstrap.run(["--home", str(setup["home"])], ask=lambda q, a=answer: asked.append(q) or a)
+
+        assert exit_code == 1
+        assert line in capsys.readouterr().out
+    assert asked == ["Vault path: ", "Vault path: "]

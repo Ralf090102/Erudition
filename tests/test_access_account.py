@@ -148,6 +148,10 @@ def test_lock_recorded_custom_personal_folder_is_personal(world):
     world["mp"].setenv("CLAUDE_CONFIG_DIR", str(world["work"]))
     assert cli.account_refusal("erudition doctor", []) == (
         "Refused: only the personal account can run erudition doctor (this is tuncarp).")
+    world["mp"].delenv("ERUDITION_VAULT_PATH")
+    world["mp"].chdir(world["vault"])
+    assert cli.account_refusal("erudition doctor", []) == (
+        "Refused: only the personal account can run erudition doctor (this is tuncarp).")
 
 
 def test_unknown_folder_is_foreign(world):
