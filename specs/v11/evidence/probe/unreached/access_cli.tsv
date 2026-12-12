@@ -1,0 +1,39 @@
+105-105	return None
+119-119	return None
+162-162	raise AccessCliError(f"can't write {value!r} to the manifest")
+185-185	raise AccessCliError(f"Can't read {DEFAULT_MANIFEST_PATH}: {exc}") from exc
+226-229	if original is None:
+227-227	path.unlink()
+229-229	dailynote.write_atomic(vault, path, original[0].replace("\n", original[1]), newline="")
+230-230	raise AccessCliError(f"Nothing changed, manifest restored: {exc}") from exc
+246-246	out.append("Zones: every zone (the personal account holds every grant)")
+309-309	out.append(f"~ projects_root {host} {_shown(was)} -> {_shown(now)}")
+370-370	refused = f"Refused: {exc} ({exc.detail})"
+371-371	raise AccessCliError(f"{refused}. {unwritten}" if accepted else refused) from exc
+417-417	continue
+434-434	continue
+442-442	return None
+445-445	return None
+447-447	return None
+490-490	hits.append(f"{name}:0: repo: not a git repository; not scanned")
+491-491	continue
+562-562	raise AccessCliError(f"Unknown zone {offer.source_zone!r}.")
+613-613	return f"No suggestions for {zone}."
+625-625	raise AccessCliError(f"Zone {zone} already exists.")
+646-646	raise AccessCliError("The personal account holds every grant; nothing to change.")
+648-648	raise AccessCliError(f"Unknown account {account_id!r}; add it with `erudition scope add <Name>`.")
+670-670	raise AccessCliError(f"Unknown zone {zone!r}; add it with `erudition zone add`.")
+706-706	return f"{account} has no grant on {zone}; nothing changed."
+724-724	return f"---\ntype: project\nstatus: building\n---\n\n# {name}\n"
+814-814	continue
+822-822	return False
+828-828	raise AccessCliError("Refused: the vault declares no note interface, so its Daily notes can't be rea
+846-846	raise AccessCliError(f"Unknown zone {zone!r}. Known zones: {_list(sorted(table.zones))}")
+897-900	try:
+898-898	return dt.datetime.fromisoformat(stamps[-1]).date()
+906-906	return None
+913-913	return text
+920-920	stop += 1
+924-924	return text
+934-934	raise AccessCliError("The personal account's lines and notes are the vault itself; nothing to purge.
+976-976	raise AccessCliError("Not purged; nothing changed.")

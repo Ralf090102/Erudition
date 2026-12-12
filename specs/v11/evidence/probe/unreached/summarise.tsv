@@ -1,0 +1,7 @@
+112-112	argv = [a.strip('"') for a in argv]
+128-128	return None
+153-153	return None
+155-155	return None
+188-188	return fallback(title, first_prompt, f"summarizer failed to start ({exc.__class__.__name__})", deny_
+211-211	flags = subprocess.CREATE_NO_WINDOW
+240-246	subprocess.run(

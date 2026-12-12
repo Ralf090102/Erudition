@@ -1,0 +1,4 @@
+41-41	conn.close()
+42-44	raise SearchIndexUnavailable(
+77-77	return None
+106-106	continue

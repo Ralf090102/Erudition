@@ -1,0 +1,24 @@
+93-93	content += "\n"
+104-104	return ""
+368-368	return False
+373-373	from erudition.launch import launch_detached
+375-375	launch_detached(argv, vault, env)
+433-433	return
+439-439	lines.append(f"⚠️ digest backfill not started: {exc}")
+443-443	lines.append(f"⚠️ digest nudges skipped: {exc}")
+523-523	name = arg.split("=", 1)[1]
+542-542	problem = lock.kind if isinstance(lock, access.LockProblem) else "not in access.lock"
+543-545	refusals.record(
+546-546	raise access.ScopeError(f"{access.NOT_APPROVED} ({name}: {problem})")
+609-609	return line
+684-684	sections.pop()
+721-721	return projects[0] if projects else None
+736-736	return None
+839-839	return None
+898-898	raise RuntimeError(result.stderr)
+900-900	_err(f"access file check failed: {exc}")
+901-901	return "access"
+975-975	lock: access.AccessTable | access.LockProblem
+1069-1069	_err(f"deny rules for {account} not updated: {access.CONFIG_ERROR}")
+1178-1178	_err(f"erudition hook {subcommand}: {exc}")
+1179-1179	return 0

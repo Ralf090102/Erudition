@@ -1,0 +1,14 @@
+202-202	return "(no changes)"
+213-213	text += f"\n... diff truncated ({len(diff_lines) - _MAX_DIFF_LINES} more line(s))\n"
+264-264	return None
+298-298	items.append(value)
+332-332	zones.add("unresolved")
+408-408	existing += "\n"
+413-413	commit_write(VAULT_PATH, index_path, "update index")
+459-459	return []
+512-512	note_count = len(_visible(_notes_under(VAULT_PATH)))
+542-542	return f"Search index unavailable: {exc}"
+749-749	return f"Nothing changed: {exc}. Try again."
+817-817	return f"No Log lines in the last {days} day(s)."
+929-929	result += f"; not indexed: {_locked_message(index_path)}"
+931-931	result += f"; not indexed: {index_path}: {exc}"

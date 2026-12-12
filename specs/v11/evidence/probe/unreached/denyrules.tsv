@@ -1,0 +1,2 @@
+78-78	return []
+167-167	raise DenyRulesError(f"{path} isn't a JSON object")

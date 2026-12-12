@@ -1,0 +1,6 @@
+71-71	return f"auto-commit skipped: git commit failed ({_output(commit)})"
+169-169	continue
+261-261	return [f"⚠️ git pull failed: {_reason(pull)}"]
+333-333	return None
+337-337	return None
+340-340	return None

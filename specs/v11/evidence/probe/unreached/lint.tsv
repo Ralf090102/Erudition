@@ -1,0 +1,9 @@
+140-140	continue
+148-148	continue
+224-224	target = target[2:] if target.startswith("./") else target[1:]
+252-252	continue
+271-271	continue
+632-632	print(f"Not a folder: {vault}", file=sys.stderr)
+633-633	return 2
+636-636	config = load_config()
+637-637	vault, manifest_path = config.vault_path, config.manifest_path
