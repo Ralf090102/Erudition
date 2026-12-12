@@ -37,7 +37,6 @@ import dataclasses
 import datetime as dt
 import itertools
 import json
-import os
 import re
 import shutil
 import sys
@@ -807,16 +806,13 @@ def _touched_names(text: str) -> list[str]:
 def _touched(vault: Path) -> Iterator[tuple[str, list[str]]]:
     """(vault path, `touched_by` names) of every readable `.md` file outside
     dot folders that is not a link."""
-    for dirpath, dirnames, filenames in os.walk(vault):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-        for filename in sorted(filenames):
-            note = Path(dirpath) / filename
-            if filename.endswith(".md") and not note.is_symlink():
-                try:
-                    text = note.read_text(encoding="utf-8", errors="replace")
-                except OSError:
-                    continue
-                yield note.relative_to(vault).as_posix(), _touched_names(text)
+    for rel, _stem in access._notes(vault):
+        if not (vault / rel).is_symlink():
+            try:
+                text = (vault / rel).read_text(encoding="utf-8", errors="replace")
+            except OSError:
+                continue
+            yield rel, _touched_names(text)
 
 
 def _inside(path: Path, folder: Path) -> bool:

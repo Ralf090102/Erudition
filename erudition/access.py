@@ -260,11 +260,11 @@ def _project_notes(vault: Path, projects_notes: str) -> list[str]:
 
 def _notes(vault: Path) -> Iterator[tuple[str, str]]:
     """(vault-relative path, casefolded stem) of every `.md` file outside
-    dot folders."""
+    dot folders, folder by folder, each in name order."""
     for dirpath, dirnames, filenames in os.walk(vault):
-        dirnames[:] = [d for d in dirnames if not d.startswith(".")]
+        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
         rel_dir = Path(dirpath).relative_to(vault).as_posix()
-        for filename in filenames:
+        for filename in sorted(filenames):
             if filename.endswith(".md"):
                 yield filename if rel_dir == "." else f"{rel_dir}/{filename}", filename[:-3].casefold()
 
