@@ -82,6 +82,9 @@ def test_each_rule_hits_and_misses(rule, positive, near_miss):
         "keybindings.json maps ctrl+s",
         "tokenizer: cl100k_base_encoding",
         "monkey=bananas1234",
+        "auth_tokens_model = cl100k_base",
+        "author_key = jane-doe-2026",
+        "ticket 12 345 6789",
     ],
 )
 def test_benign_text_is_untouched(text):

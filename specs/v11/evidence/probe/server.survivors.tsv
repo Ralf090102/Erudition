@@ -1,0 +1,25 @@
+88-88	survived	Assert	assert isinstance(lock, access.AccessTable)
+102-102	survived	Expr	_record(view.account, "memory", "memory tools are personal-only")
+108-108	survived	Expr	_SURFACE.reset(token)
+156-157	survived	If	if not base.exists():
+188-188	survived	Assign	rel_path, folder = rel_path.replace("\\", "/").strip("/"), folder.replace("\\", "/").strip("/")
+201-202	survived	If	if old == new:
+212-213	survived	If	if len(diff_lines) > _MAX_DIFF_LINES:
+294-294	timeout	AugAssign	stop += 1
+297-298	survived	If	elif value:
+309-310	survived	If	if have == names and (span is not None or not names):
+310-310	survived	Return	return text
+376-378	survived	If	if not existed:
+378-378	survived	Return	return f"Dry run: would create {path}\n\n{preview}"
+407-408	survived	If	if existing and not existing.endswith("\n"):
+412-413	survived	If	if _config.auto_commit:
+494-494	survived	Assign	unlit = ["  (matched by the search index; no single line to highlight)"]
+509-510	survived	If	if note_count is None:
+510-510	survived	Assign	note_count = len(candidates)
+511-512	survived	If	if view is not None and elapsed >= _SLOW_SEARCH_THRESHOLD_SECONDS:
+600-601	survived	If	if not path.endswith(".md"):
+601-601	survived	Return	return "Error: path must end with .md"
+779-779	survived	Expr	refused.append(not_found(id))
+806-806	survived	Assign	project = project.strip()
+816-817	survived	If	if not entries:
+895-895	survived	Assign	sessions = sessions.strip()

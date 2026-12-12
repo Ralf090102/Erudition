@@ -1,0 +1,6 @@
+45-45	survived	Expr	ensure_workdir(target.parent)
+47-47	survived	Expr	f.seek(0, 2)
+80-80	survived	Continue	continue
+90-91	survived	If	if entry.get("account") != account_id:
+98-99	survived	If	if entry.get("path"):
+99-99	survived	AugAssign	paths[str(entry.get("path"))] += 1
