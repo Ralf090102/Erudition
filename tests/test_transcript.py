@@ -109,6 +109,8 @@ def test_parse_tolerates_odd_records(tmp_path):
         user([{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}, {"type": "text", "text": "noise"}]),
         assistant([{"type": "tool_use", "id": "log1", "name": "mcp__eru__append_log_line", "input": {"project": "Widget"}}]),
         user([{"type": "tool_result", "tool_use_id": "log1", "content": "Logged to Daily/x.md: - [[Widget]] Fixed it"}]),
+        assistant([{"type": "tool_use", "id": "log2", "name": "mcp__eru__append_log_line", "input": {"project": "Other"}}]),
+        user([{"type": "tool_result", "tool_use_id": "log2"}]),
         user([{"type": "text", "text": "thanks"}]),
     ])
     s = parse(str(path))

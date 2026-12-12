@@ -38,6 +38,8 @@ elif mode == "empty":
     print('{"what": "  ", "outcome": ""}')
 elif mode == "nowhat":
     print('{"outcome": "tests pass"}')
+elif mode == "badjson":
+    print('{what: unquoted}')
 '''
 
 
@@ -77,7 +79,8 @@ def test_fenced_reply(fake):
 
 @pytest.mark.parametrize(
     ("mode", "reason"),
-    [("garbage", "unreadable"), ("nowhat", "unreadable"), ("fail", "exited 3"), ("empty", "empty")],
+    [("garbage", "unreadable"), ("nowhat", "unreadable"), ("badjson", "unreadable"), ("fail", "exited 3"),
+     ("empty", "empty")],
 )
 def test_fallback_uses_title(fake, mode, reason):
     out = run(fake, mode)
@@ -98,6 +101,16 @@ def test_timeout_falls_back(fake):
 def test_missing_executable_falls_back():
     out = summarise("r", "W", "definitely-not-a-real-binary-xyz -p", title="T")
     assert out == Summary("T", "", "fallback", "summarizer not found")
+    assert summarise("r", "W", 'claude "-p', title="T") == Summary("T", "", "fallback", "summarizer not found")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX exec of a file with no interpreter line")
+def test_a_summarizer_that_cannot_start_falls_back(tmp_path):
+    exe = tmp_path / "not-a-program"
+    exe.write_bytes(b"\x00\x01 not a program")
+    exe.chmod(0o755)
+    out = summarise("r", "W", str(exe), title="T")
+    assert out == Summary("T", "", "fallback", "summarizer failed to start (OSError)")
 
 
 def test_secret_or_deny_term_in_reply_is_refused(fake):
