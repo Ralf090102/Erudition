@@ -120,7 +120,7 @@ def covering_tests(cov: dict, stmt: dict) -> tuple[set[str], bool]:
             if not ctx:
                 untagged = True
                 continue
-            tests.add(ctx.split("|", 1)[0])
+            tests.add(ctx.rsplit("|", 1)[0])
     return tests, untagged
 
 
