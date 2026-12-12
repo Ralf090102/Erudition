@@ -153,3 +153,15 @@ If the catch-all fires, the lines gathered so far are kept and `erudition hook s
 **A21. Ticket 12 also collapses** what ticket 02 left of `Scope`/`ScopeSpec` (built only from the lock in `bootstrap` and `doctor`).
 
 **A22. Ticket 01** is complete when `specs/v11/evidence/baseline.md` exists with the test run and the measure table; the mutation table is appended when its run finishes.
+
+### 2026-12-12: wave-2 rulings (coordinator, from the critics' reports; evidence in `evidence/wave2.md`)
+
+**A23.** Fix 4 applies on the hooks' "no vault found" path too (the hook passes an `unreadable` lock): it is the same rule and fails closed.
+
+**A24.** Ticket 09's two mask fixes stand: a broken access table raises to `load_interface`'s caller instead of reading as "no accounts" (which silently disabled lint L15), and an unreadable (not missing) threads file fails the CURRENT render, which SessionStart already reports as a ⚠️ line.
+
+**A25.** Ticket 10's mask fix stands: a failing `git log` skips the repo with `git log failed` in the digest report's skipped list instead of counting zero commits.
+
+**A26.** After fix 8, a vault whose repo stops being one mid-turn gets `⚠️ git sync skipped: git grep failed: …` from either sync, instead of the `git add`/`git fetch` failure line. Accepted as a consequence of fix 8.
+
+**A27.** The mutation runs leave out `tests/test_canary.py::test_tools_over_stdio_never_output_a_canary` and `tests/test_upgrade.py::test_the_child_script_runs_alone_on_a_bare_interpreter` (`pyproject.toml`): under mutmut the first's pipes close and the second's bare interpreter can't import the mutated package. Both run in every normal suite run.

@@ -139,15 +139,15 @@
 |---|---|---|---|---|
 | 01 | [baseline](v11/tickets/01-baseline/prd.md) | done 2026-12-12 (inline): `evidence/baseline.md` (1878 passed; erudition 11,917 code lines, 99,062 tokens); oracle repeatable; mutation baseline still running | – | 0 |
 | 02 | [legacy-removal](v11/tickets/02-legacy-removal/prd.md) | done 2026-12-12: `cc52b1c` + coordinator follow-up (a pin below 0.10.0 is refused like `--to`; boundary test at 0.9.99). Builder gates: `1852 passed, 8 skipped, 1 deselected`, ruff and mypy clean, oracle diff = `migrate` only; erudition 11,917 → 11,702 code lines, 99,062 → 97,104 tokens. `orchestrated · fable · 1 critic round · pass · 0 conflicts`. Critic bites: refusal no-op → 13 tests fail; open notes: no test pins the `[accounts]` fix text, none pins the mirror refusal from the live table alone (both to ticket 13) | 01 | 1 |
-| 03 | [hooks](v11/tickets/03-hooks/prd.md) | ready | 02 | 2 |
-| 04 | [access-core](v11/tickets/04-access-core/prd.md) | ready | 02 | 2 |
-| 05 | [access-cli](v11/tickets/05-access-cli/prd.md) | ready | 02 | 2 |
-| 06 | [server](v11/tickets/06-server/prd.md) | ready | 02 | 2 |
-| 07 | [setup](v11/tickets/07-setup/prd.md) | ready | 02 | 2 |
-| 08 | [upgrade](v11/tickets/08-upgrade/prd.md) | ready | 02 | 2 |
-| 09 | [notes](v11/tickets/09-notes/prd.md) | ready | 02 | 2 |
-| 10 | [digest](v11/tickets/10-digest/prd.md) | ready | 02 | 2 |
-| 11 | [writes](v11/tickets/11-writes/prd.md) | ready | 02 | 2 |
+| 03 | [hooks](v11/tickets/03-hooks/prd.md) | done 2026-12-12: critic PASS; merged `53d5a36`, merged-tree gates `1889 passed`, oracle identical; numbers and bites in `evidence/wave2.md`. `orchestrated · fable→opus · 1 critic round · pass · 0 conflicts` | 02 | 2 |
+| 04 | [access-core](v11/tickets/04-access-core/prd.md) | done 2026-12-12: critic PASS; merged `53d5a36`, merged-tree gates `1889 passed`, oracle identical; numbers and bites in `evidence/wave2.md`. `orchestrated · fable→opus · 1 critic round · pass · 0 conflicts` | 02 | 2 |
+| 05 | [access-cli](v11/tickets/05-access-cli/prd.md) | done 2026-12-12: critic PASS; merged `53d5a36`, merged-tree gates `1889 passed`, oracle identical; numbers and bites in `evidence/wave2.md`. `orchestrated · fable→opus · 1 critic round · pass · 0 conflicts` | 02 | 2 |
+| 06 | [server](v11/tickets/06-server/prd.md) | done 2026-12-12: critic PASS; merged `53d5a36`, merged-tree gates `1889 passed`, oracle identical; numbers and bites in `evidence/wave2.md`. `orchestrated · fable→opus · 1 critic round · pass · 0 conflicts` | 02 | 2 |
+| 07 | [setup](v11/tickets/07-setup/prd.md) | done 2026-12-12: critic PASS; merged `53d5a36`, merged-tree gates `1889 passed`, oracle identical; numbers and bites in `evidence/wave2.md`. `orchestrated · fable→opus · 1 critic round · pass · 0 conflicts` | 02 | 2 |
+| 08 | [upgrade](v11/tickets/08-upgrade/prd.md) | done 2026-12-12: critic PASS; merged `53d5a36`, merged-tree gates `1889 passed`, oracle identical; numbers and bites in `evidence/wave2.md`. `orchestrated · fable→opus · 1 critic round · pass · 0 conflicts` | 02 | 2 |
+| 09 | [notes](v11/tickets/09-notes/prd.md) | done 2026-12-12: critic PASS; merged `53d5a36`, merged-tree gates `1889 passed`, oracle identical; numbers and bites in `evidence/wave2.md`. `orchestrated · fable→opus · 1 critic round · pass · 0 conflicts` | 02 | 2 |
+| 10 | [digest](v11/tickets/10-digest/prd.md) | done 2026-12-12: critic PASS; merged `53d5a36`, merged-tree gates `1889 passed`, oracle identical; numbers and bites in `evidence/wave2.md`. `orchestrated · fable→opus · 1 critic round · pass · 0 conflicts` | 02 | 2 |
+| 11 | [writes](v11/tickets/11-writes/prd.md) | done 2026-12-12: critic PASS; merged `53d5a36`, merged-tree gates `1889 passed`, oracle identical; numbers and bites in `evidence/wave2.md`. `orchestrated · fable→opus · 1 critic round · pass · 0 conflicts` | 02 | 2 |
 | 12 | [consolidate](v11/tickets/12-consolidate/prd.md) | ready | 03–11 | 3 |
 | 13 | [test-floor](v11/tickets/13-test-floor/prd.md) | ready | 12 | 4 |
 | 14 | [floor-report](v11/tickets/14-floor-report/prd.md) | ready | 12 (13 if finished) | 5 |
