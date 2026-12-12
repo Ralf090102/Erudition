@@ -30,9 +30,6 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
-from erudition.dailynote import write_atomic
-from erudition.lint import parse_frontmatter
-from erudition.logline import vault_lock
 from erudition.manifest import Manifest, ManifestError, host_key, path_under, same_path_key
 
 Action = Literal["read", "write", "log"]
@@ -271,6 +268,8 @@ def _notes(vault: Path) -> Iterator[tuple[str, str]]:
 
 
 def _is_project(note: Path) -> bool:
+    from erudition.lint import parse_frontmatter
+
     try:
         text = note.read_text(encoding="utf-8")
     except (OSError, UnicodeDecodeError):
@@ -850,6 +849,9 @@ def write_lock(vault: Path, table: AccessTable, host: str | None = None, now: dt
     if isinstance(check, LockProblem) or canonical(check) != canonical(table):
         detail = check.detail if isinstance(check, LockProblem) else "it reads back as another table"
         raise ManifestError(f"this access table can't be approved: {detail}")
+    from erudition.dailynote import write_atomic
+    from erudition.logline import vault_lock
+
     target = Path(vault) / LOCK_PATH
     with vault_lock(Path(vault)):
         write_atomic(Path(vault), target, text, newline="\n")

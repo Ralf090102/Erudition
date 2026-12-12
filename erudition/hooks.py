@@ -53,7 +53,7 @@ import sys
 from pathlib import Path
 
 import erudition
-from erudition import access, denyrules, git_utils, lint, refusals
+from erudition import access, git_utils
 from erudition.config import configured_vault_path, load_config
 from erudition.interface import InterfaceError, load_interface
 from erudition.manifest import ManifestError, host_key, load_manifest
@@ -230,6 +230,8 @@ def _git_sync_at_stop(config, say) -> None:
 def _lint_at_stop(config) -> str | None:
     """Lint the vault when it changed; a message for new findings in changed
     files, else None."""
+    from erudition import lint
+
     interface = _load_interface(config)
     return lint.stop_check(config.vault_path, interface) if interface else None
 
@@ -532,6 +534,8 @@ def _load_scope(name: str, surface: str):
     never the project folder; the account's table comes from the approved
     lock. Raises ScopeError, logged as a refusal, when the lock doesn't
     approve the account."""
+    from erudition import refusals
+
     config = load_config()
     lock = access.load_lock(config.vault_path)
     if not isinstance(lock, access.AccessTable) or name not in lock.accounts:
@@ -719,6 +723,8 @@ def _index_project(view, root: str, projects: list[str]) -> str | None:
 
 
 def _project_note(vault: Path, view, root: str, name: str):
+    from erudition import lint
+
     base = root.strip("/")
     candidates = [f"{base}/{name}/{name}.md"] + [
         f"{p.relative_to(vault).as_posix()}/{name}/{name}.md" for p in sorted((vault / base).glob("*")) if p.is_dir()
@@ -839,6 +845,8 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
     then commit and push. No memory mirror, no Dashboard. The commit is
     held for an unsafe Daily line, a Daily scan that can't run, or access
     files that may differ from what the personal account pushed."""
+    from erudition import lint
+
     config, manifest, view = _load_scope(name, "stop")
     _refresh_deny_rules(config.vault_path, name)
     if not scope_skips_mirror(view):
@@ -911,6 +919,8 @@ def _scoped_error(
     full error goes to the vault's refusal log (when the vault is known),
     which `erudition access show <account>` shows the personal account.
     With no vault to record it in, stderr gets the two error types."""
+    from erudition import refusals
+
     where = vault
     if where is None:
         try:
@@ -990,6 +1000,7 @@ def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
     host = host_key()
 
     def can_write(repo: Path) -> str | None:
+        from erudition import denyrules
         from erudition.worktree import in_projects_root
 
         if table is not None:
@@ -1043,6 +1054,8 @@ def _refresh_deny_rules(vault: Path, account: str | None = None, say=_err) -> No
     Run by `account`'s scoped hook, it reports only how many of that
     account's rules changed: the rules name other accounts and their repos.
     A failure goes to `say`."""
+    from erudition import denyrules
+
     quiet = io.StringIO()
     try:
         with contextlib.redirect_stderr(quiet) if account else contextlib.nullcontext():
@@ -1095,6 +1108,8 @@ def _active_scope(requested: str | None, hook_input: dict, surface: str) -> str 
     account it runs under (access.current_account) and narrowed by
     `--scope`. Raises AccessRefused, logged as a refusal when the vault is
     known, when the hook must do nothing."""
+    from erudition import refusals
+
     vault, lock, account = _account_of(hook_input, quiet=False)
     try:
         return access.run_as(account, requested, lock, hook=True)
