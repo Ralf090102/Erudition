@@ -23,7 +23,7 @@ import posixpath
 import re
 import subprocess
 import tomllib
-from collections.abc import Iterator, Mapping
+from collections.abc import Callable, Iterable, Iterator, Mapping
 import datetime as dt
 from dataclasses import dataclass, field, replace
 from pathlib import Path
@@ -39,6 +39,8 @@ SCHEMA = 2
 HARD_DENY = ("System/machines.toml", "System/access.lock", ".erudition")
 DEFAULT_PROJECTS_NOTES = "01-Projects"
 RESERVED_ACCOUNT_IDS = {"foreign", "skills"}
+GENERIC = {"self", "profile", "index", "notes", "readme", "inbox", "career"}
+ALLOWED_NAMES = re.compile(r"^(eru|erudition|eruvoice|eru-.*|mcp__.*)$", re.IGNORECASE)
 
 _NAME = re.compile(r"[a-z0-9-]+")
 
@@ -1082,3 +1084,58 @@ class AccountView:
         None. Names compare case-insensitively, like `decide_log`."""
         wanted = name.strip().casefold()
         return next((p for p in self.projects(projects_root) if p.casefold() == wanted), None)
+
+
+def title(note: Path) -> str:
+    """A note's H1 without link brackets or emphasis, else its file name."""
+    try:
+        text = note.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        return note.stem
+    match = re.search(r"^# (.+)$", text, re.MULTILINE)
+    found = match.group(1).strip() if match else note.stem
+    return re.sub(r"\[\[|\]\]|[*_`]", "", found).strip()
+
+
+def notes_under(folder: Path, recursive: bool = True) -> list[Path]:
+    found = folder.rglob("*.md") if recursive else folder.glob("*.md")
+    return sorted(p for p in found if p.is_file())
+
+
+def personal_notes(vault: Path, projects_root: str = DEFAULT_PROJECTS_NOTES) -> list[Path]:
+    """Every note the personal-term list is built from.
+
+    Terms that mark a note as personal: the H1 and the file name of every note
+    under `02-Areas/`, `05-Self/`, top-level `00-Inbox/` and every project
+    folder. `scripts/transcript_grep.py` greps a work session's transcript for
+    them; `erudition zone add`/`grant` scan a zone about to be shared for them.
+
+    Matching is whole-word and case-insensitive. Titles shorter than three
+    characters, a few generic words that would match ordinary code, and tool,
+    skill and MCP names (`Erudition`, `mcp__*`, `ALLOWED_NAMES`) are never terms.
+    """
+    notes = notes_under(vault / "02-Areas") + notes_under(vault / "05-Self") + notes_under(vault / "00-Inbox", False)
+    projects = vault / projects_root
+    if projects.is_dir():
+        for folder in sorted(p for p in projects.iterdir() if p.is_dir()):
+            notes += notes_under(folder)
+    return notes
+
+
+def is_term(text: str) -> bool:
+    return len(text) >= 3 and text.lower() not in GENERIC and not ALLOWED_NAMES.match(text)
+
+
+def note_terms(notes: Iterable[Path], keep: Callable[[str], bool]) -> list[str]:
+    """The H1 and file name of each note that `is_term` and `keep` accept,
+    deduplicated case-insensitively, sorted."""
+    found: dict[str, str] = {}
+    for note in notes:
+        for candidate in {title(note), note.stem}:
+            if is_term(candidate) and keep(candidate):
+                found.setdefault(candidate.lower(), candidate)
+    return sorted(found.values(), key=str.lower)
+
+
+def pattern(term: str) -> re.Pattern[str]:
+    return re.compile(rf"(?<![\w-]){re.escape(term)}(?![\w-])", re.IGNORECASE)

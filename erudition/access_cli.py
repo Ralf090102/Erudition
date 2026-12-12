@@ -45,7 +45,7 @@ import tomllib
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
-from erudition import access, bootstrap, config, dailynote, denyrules, logline, refusals, suggest, terms
+from erudition import access, bootstrap, config, dailynote, denyrules, logline, refusals, suggest
 from erudition.access import ACTIONS, PERSONAL, AccessTable
 from erudition.git_utils import git_output
 from erudition.interface import Interface, InterfaceError, load_interface
@@ -468,10 +468,10 @@ def prescan(vault: Path, table: AccessTable, zone_id: str, deny_terms: Sequence[
     zone = table.zones[zone_id]
     root = _projects_root(_interface(vault))
     repo_names = {name.casefold() for name in zone.repos}
-    shared_notes = [n for n in terms.personal_notes(vault, root)
+    shared_notes = [n for n in access.personal_notes(vault, root)
                     if not any(path_under(n.relative_to(vault).as_posix(), entry) for entry in zone.notes)]
     visible = repo_names | {account.casefold() for account in table.accounts}
-    personal = terms.note_terms(shared_notes, keep=lambda term: term.casefold() not in visible)
+    personal = access.note_terms(shared_notes, keep=lambda term: term.casefold() not in visible)
     checks = [_words("deny term", deny_terms)] if deny_terms else []
     checks += [("email", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
                ("phone", re.compile(r"(?<![\w.])\+?\(?\d[\d ().-]{5,}\d(?![\w.])"))]
