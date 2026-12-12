@@ -155,6 +155,15 @@ def test_missing_command_fails_with_its_install_hint(healthy, capsys):
     assert "❌ commands: no-such-tool-xyz not found → install it: https://example.com/x" in out
 
 
+def test_a_hint_that_is_not_a_string_is_shown_as_written(healthy, capsys):
+    _set_manifest(healthy, "[checks.commands]\n", "[checks.commands]\nno-such-tool-xyz = 1\n")
+
+    code, out = _doctor(healthy, capsys)
+
+    assert code == 1
+    assert "❌ commands: no-such-tool-xyz not found → install it: 1" in out
+
+
 def test_no_version_pin_warns(healthy, capsys):
     _set_manifest(healthy, f'erudition_version = "{erudition.__version__}"\n', "")
 

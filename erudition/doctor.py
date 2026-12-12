@@ -135,7 +135,7 @@ def check_listed(r: Report, check: str, hints: dict[str, str], found: Callable[[
     `fix` and then the name's hint; else one ok line listing them."""
     missing = [name for name in hints if not found(name)]
     for name in missing:
-        r.fail(check, f"{name} not found", fix + hints[name], subject=name)
+        r.fail(check, f"{name} not found", f"{fix}{hints[name]}", subject=name)
     if not missing:
         r.ok(check, ", ".join(hints) or "none listed")
 

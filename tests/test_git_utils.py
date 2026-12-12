@@ -188,3 +188,14 @@ def test_both_syncs_skip_with_a_warning_when_the_marker_search_fails(tmp_path):
     for sync in (sync_at_stop, sync_at_session_start):
         (warning,) = sync(tmp_path)
         assert warning.startswith("⚠️ git sync skipped: git grep failed: fatal: not a git repository")
+
+
+def test_a_git_grep_killed_by_a_signal_is_a_failed_search(tmp_path, monkeypatch):
+    import subprocess
+
+    from erudition import git_utils
+
+    killed = subprocess.CompletedProcess(["git"], -9, stdout="partial.md\n", stderr="")
+    monkeypatch.setattr(git_utils, "run_git", lambda *a, **k: killed)
+    with pytest.raises(OSError, match=r"^git grep failed"):
+        git_utils.conflicted_files(tmp_path)

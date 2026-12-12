@@ -108,8 +108,8 @@ def conflicted_files(vault_path: Path) -> list[str]:
         vault_path, "grep", "--untracked", "-l", "-E", "-e", "^<<<<<<< ", "-e", "^>>>>>>> ",
         "--", ".", ":(exclude).obsidian/plugins/",
     )
-    # platform: git grep exits 1 when nothing matches and higher when it could not search.
-    if result.returncode > 1:
+    # platform: git grep exits 1 when nothing matches, higher when it could not search, negative when killed.
+    if result.returncode not in (0, 1):
         raise OSError(f"git grep failed: {_reason(result)}")
     return result.stdout.splitlines()
 
