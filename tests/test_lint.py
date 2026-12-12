@@ -534,14 +534,30 @@ def test_lint_leaves_the_vault_byte_identical(vault):
     assert snapshot() == before
 
 
+@pytest.mark.skipif(os.name == "nt" or os.geteuid() == 0, reason="POSIX symlinks; chmod 000 denies reads only for non-root")
+def test_scan_vault_skips_a_broken_link_and_keeps_an_unreadable_file_out_of_notes(vault):
+    _write(vault, "Notes/locked.md", "# Locked\n")
+    os.symlink(vault / "nowhere.md", vault / "Notes" / "gone.md")
+    (vault / "Notes" / "locked.md").chmod(0)
+    try:
+        scan = lint.scan_vault(vault)
+    finally:
+        (vault / "Notes" / "locked.md").chmod(0o644)
+    assert "Notes/gone.md" not in scan.files
+    assert "Notes/locked.md" in scan.files and "Notes/locked.md" not in scan.notes
+
+
 # --- CLI ------------------------------------------------------------------------------
 
 
-def test_cli_warnings_only_exit_0(vault, capsys):
+def test_cli_warnings_only_exit_0(vault, capsys, monkeypatch):
     _write(vault, "Notes/x.md", "[[Missing]]")
     assert lint.run(["--vault", str(vault)]) == 0
     out = capsys.readouterr().out.splitlines()
     assert out == ["warn Notes/x.md: L7 link [[Missing]] points at no note", "0 errors, 1 warning"]
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(vault))
+    assert lint.run([]) == 0
+    assert capsys.readouterr().out.splitlines() == out
 
 
 def test_cli_error_exit_1(vault, capsys):

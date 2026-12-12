@@ -122,6 +122,11 @@ def test_a_held_lock_writes_nothing_and_says_so(daily_server, vault_path, held_l
     assert _daily(vault_path) == BODY
 
 
+def test_resolve_pending_under_a_held_lock_changes_nothing(daily_server, vault_path, held_lock):
+    assert daily_server.resolve_pending(approve=["all"]) == f"Nothing changed: Log lock {held_lock} held for over 0s. Try again."
+    assert _daily(vault_path) == BODY
+
+
 def test_dry_run_takes_no_lock(daily_server, held_lock):
     assert daily_server.append_to_note(DAILY, "more\n", dry_run=True).startswith("Dry run")
 
