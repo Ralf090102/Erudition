@@ -1,0 +1,97 @@
+142-144	survived	If	if end < len(rows):
+143-144	survived	While	while end > start + 1 and (not rows[end - 1].strip() or rows[end - 1].lstrip().startswith("#")):
+144-144	timeout	AugAssign	end -= 1
+156-157	survived	If	if isinstance(value, (int, float)):
+186-189	survived	Try	try:
+187-187	survived	Expr	access.refuse_legacy(data, data.get("hosts"))
+218-218	survived	Expr	_checked_table(text)
+223-230	survived	Try	try:
+224-224	survived	Expr	load_manifest(vault)
+242-243	survived	If	if spec is None:
+264-267	survived	If	if isinstance(lock, access.LockProblem):
+265-265	survived	Expr	out.append(f"Lock: {lock.kind}: run `erudition access approve` (until then every non-personal accoun
+267-267	survived	Expr	out.append(f"Lock: {access.approval_line(vault, manifest) or 'matches the live table'}")
+269-269	survived	Expr	out.append(f"Refusals (last {refusals.DAYS} days): {total}")
+270-270	survived	AugAssign	out += [f"  {count} × {rule}" for rule, count in rules.most_common()]
+271-272	survived	If	if paths:
+272-272	survived	Expr	out.append("  top paths: " + ", ".join(f"{p} ({n})" for p, n in paths.most_common(5)))
+273-277	survived	If	if path is not None:
+293-294	survived	If	if value is None:
+294-294	survived	Return	return "none"
+297-298	survived	If	if isinstance(value, dict):
+298-298	survived	Return	return ",".join(f"{k}={v}" for k, v in value.items()) or "none"
+299-299	survived	Return	return str(value)
+306-309	survived	For	for host in sorted(set(a["projects_roots"]) | set(b["projects_roots"])):
+308-309	survived	If	if was != now:
+313-315	survived	If	if now is None:
+316-317	survived	If	if was is None:
+317-317	survived	Expr	out.append(f"+ {kind} {ident}")
+324-327	survived	If	elif has is None:
+326-327	survived	If	elif had != has:
+391-392	survived	If	if account_id == access.PERSONAL or bootstrap.scope_claude_md_path(vault, account_id) is None:
+392-392	survived	Continue	continue
+433-434	survived	If	if kind == "phone" and not _phone(match.group(0)):
+441-442	survived	If	if path.stat().st_size > 1_000_000:
+446-447	survived	If	if b"\x00" in data[:8192]:
+489-491	survived	If	if tracked is None:
+561-562	survived	If	if not isinstance(raw, dict):
+563-563	survived	Expr	_require_plain(text, key)
+574-575	survived	If	if first.reports:
+575-575	survived	Expr	_say("Links not offered:", *(f"  {r.line()}" for r in first.reports))
+586-586	survived	Expr	_say(*hits)
+596-596	survived	Continue	continue
+605-605	survived	Expr	_require_personal(vault, "change access")
+608-610	survived	If	if zone not in table.zones or table.zones[zone].kind != "shared":
+612-613	survived	If	if not offered:
+622-622	survived	Expr	_require_personal(vault, "change access")
+624-625	survived	If	if zone in (data.get("zones") or {}):
+636-637	survived	If	if unknown or not wanted:
+645-646	survived	If	if account_id == PERSONAL:
+647-648	survived	If	if not isinstance(raw, dict):
+668-668	survived	Expr	_account_raw(text, data, account)
+669-670	survived	If	if zone not in (data.get("zones") or {}):
+678-679	survived	If	if not accepted:
+679-679	survived	Return	return done
+688-688	survived	Assign	raw["grants"] = [dict(g) for g in raw.get("grants", [])]
+801-802	survived	If	if isinstance(value, list):
+802-802	survived	Return	return [str(v) for v in value]
+819-822	survived	Try	try:
+820-820	survived	Return	return path.resolve().is_relative_to(folder.resolve())
+827-828	survived	If	if interface is None:
+845-846	survived	If	if zone not in table.zones:
+848-848	survived	Assign	out = out.expanduser()
+849-850	survived	If	if _inside(out, vault):
+851-852	survived	If	if out.exists() and (not out.is_dir() or any(out.iterdir())):
+857-860	survived	For	for rel, names in _touched(vault):
+858-860	survived	If	if rel not in copies and granted & set(names) and access.zone_of(table, rel) in (PERSONAL, zone):
+861-861	survived	Expr	out.mkdir(parents=True, exist_ok=True)
+862-865	survived	For	for rel, source in sorted(copies.items()):
+865-865	survived	Expr	shutil.copy2(source, target)
+870-871	survived	If	if not entries:
+882-882	survived	Expr	(out / "README.md").write_text("\n".join(readme) + "\n", encoding="utf-8", newline="\n")
+883-883	survived	Return	return f"Exported {zone} to {out}: {len(copies)} file(s), {len(entries)} Log line(s), README.md."
+896-900	survived	If	if stamps:
+901-906	survived	Try	try:
+904-904	survived	Return	return stamp.replace(tzinfo=dt.timezone.utc).astimezone().date()
+912-913	survived	If	if not rows or rows[0].strip() != "---":
+915-923	survived	For	for i in range(1, end or 0):
+916-917	survived	If	if not re.match(r"touched_by\s*:", rows[i]):
+917-917	survived	Continue	continue
+919-920	survived	While	while stop < (end or 0) and (rows[stop][:1] in (" ", "\t") or rows[stop].lstrip().startswith("-")):
+922-922	survived	Assign	rows[i:stop] = [f"touched_by: [{', '.join(left)}]"] if left else []
+923-923	survived	Return	return "\n".join(rows)
+932-932	survived	Expr	_require_personal(vault, "purge access")
+933-934	survived	If	if account == PERSONAL:
+953-956	survived	If	elif name == "Log" and first is not None and day < first:
+955-956	survived	If	if match and match.group(1).strip().casefold() in projects:
+956-956	survived	AugAssign	untagged += 1
+971-973	survived	If	if not apply:
+974-974	survived	Expr	_say(*report)
+987-990	survived	For	for rel in notes:
+988-988	survived	Assign	target = vault / rel
+989-989	survived	Assign	text, newline = dailynote.read(target)
+990-990	survived	Expr	dailynote.write_atomic(vault, target, _drop_name(text, account).replace("\n", newline), newline="")
+991-991	survived	Return	return f"Purged {account}: removed {count} Log line(s); dropped it from touched_by in {len(notes)} n
+1042-1043	survived	Return	return run_commands("erudition access", "See, change, approve, export or purge access.", _ACCESS, _O
+1047-1047	survived	Return	return run_commands("erudition zone", "Add a zone, or grant or revoke one.", _ZONE, _OPTIONS, argv, 
+1075-1075	survived	Expr	print(exc)

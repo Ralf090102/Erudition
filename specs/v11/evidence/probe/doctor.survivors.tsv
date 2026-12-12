@@ -1,0 +1,36 @@
+91-92	survived	If	if self.status not in MARKS or (self.fix is not None) != (self.status == "fail"):
+277-279	survived	If	if result.returncode != 0:
+297-297	survived	Expr	r.fail("claude_md", f"{path} is missing", BOOTSTRAP)
+302-304	survived	If	if not source.is_dir():
+343-343	survived	Expr	r.fail("settings", exc.reason, exc.fix)
+356-358	survived	If	if shutil.which("git") is None:
+357-357	survived	Expr	r.fail("untracked", "git not found", "install git")
+358-358	survived	Return	return
+364-366	survived	If	if result.returncode != 0:
+400-401	survived	If	if line is not None:
+401-401	survived	Expr	r.warn("access", line)
+413-413	survived	Expr	r.fail("scope", scope, "run `erudition access approve` as the personal account")
+416-418	survived	If	if config_dir is None:
+432-432	survived	Expr	r.fail("settings", exc.reason, exc.fix)
+434-434	survived	Assign	settings = settings if isinstance(settings, dict) else {}
+442-445	survived	If	elif entry is None:
+443-443	survived	Expr	r.fail("mcp", f"no {mcp} server in {config_dir / '.claude.json'}", fix)
+451-451	survived	Return	return 1 if r.failed else 0
+487-488	survived	If	if gh is None:
+493-493	survived	Return	return gh_active_login(result.stdout + result.stderr) if result.returncode == 0 else None
+504-512	survived	If	if isinstance(lock, access.AccessTable):
+507-512	survived	For	for folder in denyrules.repo_folders(root):
+508-508	survived	Assert	assert root is not None
+510-512	survived	If	if zone not in (None, access.PERSONAL) and spec is not None and spec.allows(zone, "write"):
+511-511	survived	Assign	repo = folder
+512-512	survived	Break	break
+543-543	survived	Expr	r.ok("claude_md", "the scope sets no claude_md")
+548-548	survived	Return	return
+554-554	survived	Expr	r.fail("claude_md", f"{path} is missing", fix)
+562-562	survived	Expr	r.ok("skills", "none listed")
+564-566	survived	If	if not rel:
+621-623	survived	If	if not isinstance(lock, access.AccessTable):
+638-639	survived	If	if claude is None:
+645-646	survived	If	if data is None:
+740-741	survived	If	if access.current_account(vault).kind != "personal":
+766-767	survived	If	if not _ACCOUNT_NAME.fullmatch(account) or Path(host).name != host or host in ("", ".", ".."):

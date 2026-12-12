@@ -1,0 +1,35 @@
+83-83	survived	Assign	lines = list(lines or [])
+92-93	survived	If	if content and not content.endswith("\n"):
+103-104	survived	If	if sys.stdin is None or sys.stdin.isatty():
+174-174	survived	Expr	_err(f"scope config folders unknown: {exc}")
+178-178	survived	Expr	tables.append(lock)
+193-193	survived	Return	return None
+200-201	survived	If	if not manifest.automation.enabled:
+201-201	survived	Return	return []
+264-264	survived	Return	return None
+408-408	survived	Expr	_refresh_deny_rules(_hook_config().vault_path)
+430-430	survived	Expr	lines.append(f"⚠️ digest skipped: {exc}")
+432-433	survived	If	if interface is None:
+537-537	survived	ImportFrom	from erudition import refusals
+541-546	survived	If	if not isinstance(lock, access.AccessTable) or name not in lock.accounts:
+572-572	survived	Assign	age = ""
+603-603	survived	Assign	line = ""
+623-623	survived	Return	return None
+630-631	survived	If	if _refresh_claude_md(config.vault_path, manifest, name):
+631-631	survived	Expr	lines.append("CLAUDE.md re-rendered for the approved access")
+636-636	survived	Expr	_err(f"scope brief skipped: {_scoped_error(exc, name, 'session-start', config.vault_path)}")
+637-637	survived	Assign	brief = f"Scope {name}"
+662-662	survived	AnnAssign	blocks: list[tuple[str, list[str]]] = []
+683-684	survived	While	while sections and len(text(sections).encode("utf-8")) > BRIEF_LIMIT:
+700-701	survived	If	if not root or not cwd:
+701-701	survived	Return	return None, None
+715-720	survived	For	for entry in ordered:
+716-717	survived	If	if entry not in view.zone_notes("log"):
+717-717	survived	Continue	continue
+719-720	survived	If	if name and "/" not in name and name in projects:
+720-720	survived	Return	return name
+750-750	survived	Return	return None
+790-790	survived	Return	return []
+835-835	survived	Assign	table = []
+850-850	survived	Expr	_refresh_deny_rules(config.vault_path, name)
+866-866	survived	Expr	_err(f"lint skipped: {_scoped_error(exc, name, 'stop', config.vault_path)}")

@@ -1,0 +1,56 @@
+161-162	survived	If	if not first.allowed:
+162-162	survived	Return	return first
+166-167	survived	If	if resolved == clean:
+167-167	survived	Return	return first
+195-196	survived	If	if full.is_symlink():
+199-199	survived	Return	return None
+213-214	survived	If	if account_id == PERSONAL:
+214-214	survived	Return	return Decision(True, None, "personal account")
+237-238	survived	If	if not wanted or "/" in wanted or "\\" in wanted:
+238-238	survived	Return	return None
+239-239	survived	Assign	vault = Path(vault)
+265-265	survived	Assign	dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
+286-287	survived	If	if account is None:
+289-290	survived	If	if raw is None and account_id == PERSONAL:
+290-290	survived	Assign	raw = "~/.claude"
+311-312	survived	If	if not text:
+312-312	survived	Return	return None
+349-349	survived	Return	return None
+371-371	survived	Return	return None
+424-424	survived	Return	return None
+456-456	survived	Expr	_no_unknown(defaults, {"skills", "claude_md"}, "accounts")
+528-529	survived	If	if not isinstance(raw, list):
+535-536	survived	If	if zone == PERSONAL:
+536-536	survived	Raise	raise ManifestError(f"{where}.grants: the personal zone can't be granted")
+539-540	survived	If	if zone in grants:
+542-543	survived	If	if not isinstance(allow, list) or not allow:
+557-558	survived	If	if not isinstance(section, Mapping):
+589-593	survived	For	for account in table.accounts.values():
+590-593	survived	If	if account.id != PERSONAL and account.config_dir and _folder_key(account.config_dir) == personal_hom
+591-593	survived	Raise	raise ManifestError(
+598-599	survived	If	if folder is None:
+599-599	survived	Continue	continue
+620-621	survived	If	if not isinstance(raw, dict):
+632-633	survived	If	if not isinstance(raw, str) or not raw.strip():
+638-639	survived	If	if not isinstance(raw, list) or not all(isinstance(item, str) and item.strip() for item in raw):
+644-645	survived	If	if not isinstance(raw, list):
+652-653	survived	If	if not isinstance(raw, str) or not raw.strip():
+653-653	survived	Raise	raise ManifestError(f"{where}: {raw!r} is the vault root or empty")
+675-676	survived	If	if segments and segments[-1].endswith(".git"):
+766-767	survived	If	if "\x00" in str(a) or "\x00" in str(b):
+767-767	survived	Return	return False
+780-781	survived	If	if "\x00" in str(child) or "\x00" in str(parent):
+781-781	survived	Return	return False
+860-860	survived	Return	return target
+881-882	survived	If	if re.search(r"^(<{7}|={7}|>{7})( |$)", text, re.MULTILINE):
+882-882	survived	Return	return LockProblem("unreadable", "git conflict markers")
+890-891	survived	If	if schema != SCHEMA or "access" not in data:
+952-952	survived	Expr	folders.sort(key=lambda known: known[0] is PERSONAL_IDENTITY)
+1004-1004	survived	Return	return None
+1014-1014	survived	Return	return None
+1056-1057	survived	If	if clean is None:
+1058-1059	survived	If	if self.may(clean, "read"):
+1059-1059	survived	Return	return "inside"
+1068-1069	survived	If	if not candidates:
+1071-1072	survived	For	for rel, stem in _notes(self.vault_path):
+1072-1072	survived	Expr	by_stem.setdefault(stem, []).append(rel)

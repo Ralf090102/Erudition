@@ -1,0 +1,74 @@
+48-48	survived	Expr	self.changed.append(step)
+101-101	survived	Return	return None
+107-107	survived	Expr	run.same("prerequisites", "none listed")
+112-112	survived	Expr	run.same("prerequisites", "all found: " + ", ".join(manifest.check_commands))
+128-130	survived	If	if not manifest.hosts and not fields:
+129-129	survived	Expr	run.same("host", f"{DEFAULT_MANIFEST_PATH} lists no hosts")
+130-130	survived	Return	return manifest
+143-145	survived	If	if run.dry_run:
+153-153	survived	Return	return manifest
+160-161	survived	If	if text and not text.endswith("\n"):
+166-169	survived	If	if inserted is None:
+190-190	survived	Return	return None
+200-201	survived	If	if start is None:
+204-204	timeout	AugAssign	end -= 1
+234-234	survived	Expr	run.same("user config", f"{path} already points at the vault")
+291-293	survived	If	if removed.returncode != 0:
+313-313	survived	Expr	run.same("CLAUDE.md", "already imports the vault's CLAUDE.md")
+318-318	survived	Expr	run.done("CLAUDE.md", f"imports {rel}")
+338-340	survived	If	if not source.is_dir():
+355-355	survived	Expr	kept.append(name)
+365-365	survived	Expr	aside.parent.mkdir(exist_ok=True)
+367-367	survived	Expr	moved.append(aside)
+374-374	survived	Expr	linked.append(name)
+375-375	survived	Expr	run.backups.extend(moved)
+383-383	survived	Expr	removed.append(link.name)
+389-389	survived	Expr	run.same("skills", f"{len(kept)} already linked")
+410-410	survived	Expr	run.same("settings", "already include the vault's fragment")
+423-423	survived	Expr	super().__init__(reason)
+463-463	survived	Assign	windows = os.name == "nt" if windows is None else windows
+531-534	survived	If	if isinstance(item, dict) and "command" in item and any(
+572-572	survived	Return	return ((result.stderr or result.stdout or "").strip().splitlines() or ["unknown error"])[0]
+610-610	survived	Return	return None
+646-647	survived	If	if not found:
+647-647	survived	Return	return found
+689-690	survived	If	if matcher:
+690-690	survived	Assign	group = {"matcher": matcher, **group}
+744-746	survived	If	if not isinstance(groups, list):
+751-752	survived	If	if not inner:
+767-767	survived	Assign	text = re.sub(r"^([A-Za-z]):(?=/|$)", r"\1", text)
+782-784	survived	If	if config_dir is None:
+786-786	survived	Expr	r.same("scope", f"{name} → {config_dir}")
+788-788	survived	Expr	step_prerequisites(r, manifest)
+789-790	survived	If	if not r.dry_run:
+790-790	survived	Expr	config_dir.mkdir(parents=True, exist_ok=True)
+795-798	survived	If	elif scope.skills:
+798-798	survived	Expr	r.same("skills", "none listed")
+877-878	survived	If	if path is None:
+878-878	survived	Return	return False
+889-889	survived	Expr	r.same("CLAUDE.md", "the scope sets no claude_md")
+894-894	survived	Return	return
+897-897	survived	Expr	r.same("CLAUDE.md", f"already rendered from {rel}")
+899-899	survived	Expr	r.plan("CLAUDE.md", f"render {rel} into {path}")
+902-902	survived	Expr	r.done("CLAUDE.md", f"rendered from {rel}")
+917-917	survived	Expr	r.same("settings", "hooks and fragment already in place")
+919-919	survived	Expr	r.plan("settings", f"{'back up and ' if path.exists() else ''}update {path}")
+922-922	survived	Expr	r.done("settings", f"scope hooks{', ' + rel if fragment else ''}")
+933-935	survived	If	if not isinstance(lock, access.AccessTable):
+937-944	survived	If	if r.dry_run:
+940-943	survived	If	if missing:
+941-941	survived	Expr	r.plan("deny", f"add {len(missing)} rule(s) to {path}")
+944-944	survived	Return	return
+950-954	survived	If	if changes:
+952-952	survived	Expr	r.done("deny", f"{added} added, {len(changes) - added} removed, from the approved lock")
+954-954	survived	Expr	r.same("deny", "rules match the approved lock")
+962-962	survived	Expr	print()
+963-963	survived	Expr	print("Next steps (bootstrap does not do these):")
+968-969	survived	Expr	print("  2. T3 Code: add a provider with driver Claude, a display name "
+970-970	survived	Expr	print(f"  3. Check it: erudition doctor --scope {name}")
+1003-1004	survived	If	if not path.is_dir():
+1025-1025	survived	Return	return None
+1033-1033	survived	Expr	r.same(step, "not enabled in the manifest")
+1075-1075	survived	Expr	print()
+1077-1077	survived	Expr	print("Dry run: nothing was changed.")
+1079-1079	survived	Expr	print("Changed: " + ", ".join(run.changed) + ".")

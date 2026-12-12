@@ -1,0 +1,13 @@
+55-60	timeout	Try	try:
+56-56	timeout	Return	return action()
+58-59	survived	If	if time.monotonic() > deadline or not source.exists():
+60-60	survived	Expr	time.sleep(0.005)
+90-90	survived	Expr	f.flush()
+91-91	survived	Expr	os.fsync(f.fileno())
+133-133	survived	Return	return None
+155-155	timeout	Expr	lines.pop()
+174-174	survived	Expr	lines.insert(start + 1, "-")
+177-178	survived	If	if after < len(lines) and _HEADING_RE.match(lines[after]):
+191-193	survived	While	while start > 0 and not lines[start - 1].strip() and (start == len(lines) or not lines[start].strip(
+192-192	survived	Delete	del lines[start - 1]
+194-195	survived	If	if start < len(lines) and start > 0 and lines[start - 1].strip() and _HEADING_RE.match(lines[start])

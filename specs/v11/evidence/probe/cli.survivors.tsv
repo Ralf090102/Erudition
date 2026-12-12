@@ -1,0 +1,12 @@
+29-30	survived	If	if access.env_config_dir() is None:
+30-30	survived	Return	return None
+35-35	survived	ImportFrom	from erudition.config import load_config
+41-42	survived	If	if account.kind == "personal":
+73-77	survived	If	if not args:
+79-83	survived	If	if command in ("--version", "-V"):
+86-88	survived	For	for stream in (sys.stdout, sys.stderr):
+87-88	survived	If	if hasattr(stream, "reconfigure"):
+88-88	survived	Expr	stream.reconfigure(encoding="utf-8", errors="replace")
+89-91	survived	If	if command in ("--help", "-h"):
+92-94	survived	If	if command not in RUNNERS:
+98-98	survived	Expr	print(refusal)

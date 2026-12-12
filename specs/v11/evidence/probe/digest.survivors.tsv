@@ -1,0 +1,41 @@
+53-53	survived	Return	return {"win32": "win", "darwin": "mac"}.get(sys.platform, "linux")
+77-78	survived	If	if not sessions and not (self.git_written or self.git_duplicate or self.git_kept or self.would_write
+78-78	survived	Return	return f"Nothing to digest since {self.since or 'the last run'}."
+87-88	survived	If	if self.git_skipped:
+88-88	survived	Expr	lines.append("git repos skipped: " + ", ".join(f"{k} ({v})" for k, v in sorted(self.git_skipped.item
+89-89	survived	AugAssign	lines += [f"would write: {line}" for line in self.would_write]
+90-90	survived	AugAssign	lines += [f"⚠️ {e}" for e in self.errors]
+131-133	survived	If	if session is None:
+139-139	survived	Return	return
+155-157	survived	If	if seen and session.ended and seen >= session.ended and entry.get("status") in ("pending", "refused"
+171-172	survived	If	if not ctx.dry_run:
+172-172	survived	Assign	data["sessions"][key] = {"status": "refused", "last_seen": ended}
+173-173	survived	Return	return
+186-188	survived	If	if result.status == "refused":
+196-196	survived	Expr	report.skip("reviewed" if logged else "unchanged")
+208-209	survived	If	if scope is None or not cwd:
+212-213	survived	If	if access.inside(judged, ctx.vault):
+215-216	survived	If	if top is None:
+221-222	survived	If	if zone is None or not zone.startswith("shared/") or not table.accounts[scope.account].allows(zone, 
+222-222	survived	Return	return None
+226-227	survived	If	if named:
+227-227	survived	Return	return named[0]
+254-254	survived	Expr	report.git_skipped.update(found.skipped)
+275-279	survived	If	if not ctx.dry_run:
+276-279	survived	Try	try:
+277-277	survived	Expr	gitsource.store_counted(ctx.vault, found.counted, today)
+320-320	survived	Assign	report.since = _iso(since)
+339-339	survived	Expr	ctx.heartbeat()
+364-364	survived	Expr	os.close(fd)
+388-389	survived	If	if interface is None:
+392-393	survived	If	if not root:
+394-395	survived	If	if not spec.projects:
+395-395	survived	Return	return None, "no allowlisted projects ([automation.projects])"
+406-407	survived	If	if not isinstance(lock, access.AccessTable):
+410-411	survived	If	if folder is None:
+426-428	survived	If	if refusal:
+440-440	survived	Return	return 0
+455-455	survived	Expr	parser.print_usage()
+472-472	survived	Return	return 0
+480-481	survived	If	if dropped:
+481-481	survived	Expr	print(f"digest: {dropped} session(s) dropped: no log grant on their project", file=sys.stderr)

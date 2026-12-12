@@ -1,0 +1,17 @@
+79-79	survived	Return	return None
+90-90	timeout	AugAssign	i += 2 if args[i] in _GLOBAL_OPTIONS_TAKING_A_VALUE else 1
+91-92	survived	If	if i >= len(args):
+118-118	survived	Return	return None
+173-173	survived	Return	return False
+193-193	survived	Assign	target = native
+195-196	survived	If	if path.is_absolute():
+196-196	survived	Return	return Path(os.path.normpath(path))
+201-202	survived	If	if target is None:
+203-204	survived	If	if here is None or target == "-":
+204-204	survived	Return	return None
+232-233	survived	If	if _ENV_CHDIR.search(raw):
+234-234	survived	Assign	after_git = False
+240-240	survived	Assign	after_git = True
+245-245	survived	Return	return None
+277-277	timeout	AugAssign	i += 2 if takes_value else 1
+278-279	survived	If	if i >= len(args):

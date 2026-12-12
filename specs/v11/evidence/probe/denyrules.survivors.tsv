@@ -1,0 +1,14 @@
+71-72	survived	If	if not (folder / ".git").exists():
+72-72	survived	Return	return None
+77-78	survived	If	if root is None or not root.is_dir():
+96-96	survived	Return	return {}, access.DEFAULT_PROJECTS_NOTES
+100-100	survived	Assign	interface = None
+131-132	survived	If	if root is None:
+132-132	survived	Return	return rules
+166-167	survived	If	if not isinstance(data, dict):
+188-189	survived	If	if same_target and record.get("fingerprint") == stamp and "wanted" in record and wanted <= set(deny)
+189-189	survived	Return	return []
+215-216	survived	If	if account_id == PERSONAL:
+216-216	survived	Continue	continue
+220-221	survived	If	if repos is None:
+221-221	survived	Assign	repos = survey(table.projects_root(host))
