@@ -164,7 +164,6 @@ def _unquote(value: str) -> str:
 
 
 def parse_note(rel: str, text: str, size: int) -> Note:
-    text = text.replace("\r\n", "\n")
     frontmatter, body_start = parse_frontmatter(text)
     note = Note(rel=rel, text=text, size=size, frontmatter=frontmatter)
     in_fence = None
