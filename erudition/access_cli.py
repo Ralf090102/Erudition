@@ -757,7 +757,7 @@ def scope_add(vault: Path, name: str, config_dir: str | None = None) -> str:
     inbox folders; read, write, log) and read on `shared/reference`."""
     _require_personal(vault, "change access")
     key = name.lower()
-    if not re.fullmatch(r"[a-z0-9-]+", key) or key in access.RESERVED_ACCOUNT_IDS or key == PERSONAL:
+    if not access._NAME.fullmatch(key) or key in access.RESERVED_ACCOUNT_IDS or key == PERSONAL:
         raise AccessCliError(
             f"Name {name!r} gives the account ID {key!r}; IDs are lowercase ASCII letters, digits "
             f"and '-', and not personal, {', '.join(sorted(access.RESERVED_ACCOUNT_IDS))}. Pick another name."
