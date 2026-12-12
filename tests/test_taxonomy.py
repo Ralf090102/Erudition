@@ -2,7 +2,7 @@
 
 import pytest
 
-from erudition.taxonomy import DEFAULT_TAXONOMY, MemoryType, load_taxonomy
+from erudition.config import DEFAULT_TAXONOMY, MemoryType, load_taxonomy
 
 
 def test_load_taxonomy_falls_back_to_default_when_none_given():
