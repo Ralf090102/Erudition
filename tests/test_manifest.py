@@ -191,6 +191,10 @@ def test_malformed_manifest_error_names_the_file(tmp_path):
     _write_manifest(tmp_path, "automation = 3\n")
     with pytest.raises(ManifestError, match="^automation must be a table$"):
         load_manifest(tmp_path)
+    for text in ("hosts = 1\n", "[hosts]\nbox = 1\n"):
+        _write_manifest(tmp_path, text)
+        with pytest.raises(ManifestError, match=r"machines\.toml: \[hosts\] entries must be tables"):
+            load_manifest(tmp_path)
 
 
 def test_host_returns_known_section_or_none(tmp_path):

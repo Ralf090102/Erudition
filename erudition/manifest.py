@@ -115,8 +115,11 @@ def load_manifest(vault_path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) 
         raise ManifestError(f"Can't read the machine manifest {path}: {exc}") from exc
     from erudition.access import refuse_legacy
 
+    hosts = data.get("hosts", {})
+    if not isinstance(hosts, dict) or not all(isinstance(values, dict) for values in hosts.values()):
+        raise ManifestError(f"{path}: [hosts] entries must be tables")
     try:
-        refuse_legacy(data, data.get("hosts"))
+        refuse_legacy(data, hosts)
     except ManifestError as exc:
         raise ManifestError(f"{path}: {exc}") from exc
 
@@ -124,7 +127,7 @@ def load_manifest(vault_path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) 
     checks = data.get("checks", {})
     manifest = Manifest(
         erudition_version=data.get("erudition_version"),
-        hosts={key: dict(values) for key, values in data.get("hosts", {}).items()},
+        hosts={key: dict(values) for key, values in hosts.items()},
         bootstrap=BootstrapSpec(
             mcp=bool(boot.get("mcp", False)),
             mcp_name=str(boot.get("mcp_name") or "erudition"),
