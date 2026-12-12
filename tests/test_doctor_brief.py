@@ -104,6 +104,7 @@ def test_a_json_list_is_unreadable(env, capsys):
     path = _cache(env, "tuncarp", [("ok", "vault", None)])
     path.write_text("[1]", encoding="utf-8")
     assert _unreadable(env, capsys)
+    assert doctor.read_cached(env["vault"], "..", "tuncarp") == "unreadable"  # a host name that is a path
 
 
 def test_scoped_brief_ignores_personal_file_and_never_shows_details(env, capsys):
