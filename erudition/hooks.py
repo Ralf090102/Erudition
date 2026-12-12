@@ -598,12 +598,8 @@ def doctor_line(result, account: str | None, now: datetime.datetime | None = Non
         items = shown[:count] + ([f"+{rest} more"] if rest else [])
         return f"doctor ({age}): {', '.join(items)} → run {run}"
 
-    for run in (named, short):
-        for count in range(min(len(shown), 3), -1, -1):
-            line = build(run, count)
-            if len(line.encode("utf-8")) <= 200:
-                return line
-    return line
+    lines = (build(run, count) for run in (named, short) for count in range(min(len(shown), 3), -1, -1))
+    return next(line for line in lines if len(line.encode("utf-8")) <= 200)
 
 
 def _doctor_line_for(vault: Path, account: str | None, quiet_when_missing: bool = False) -> str | None:
@@ -969,7 +965,6 @@ def _account_of(hook_input: dict, quiet: bool):
     process runs under). The account comes from `transcript_path`, which a
     shell can't unset; a hook never uses the live manifest's access table."""
     vault: Path | None = None
-    lock: access.AccessTable | access.LockProblem
     try:
         vault = _access_vault()
         lock = access.load_lock(vault)

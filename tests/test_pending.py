@@ -262,6 +262,9 @@ def test_cli_approve_all_list_days_and_usage(vault, interface, monkeypatch, caps
     code, out = run("approve", "--all")
     assert code == 0 and out.startswith("Approved 2")
     assert pending.list_pending(vault, interface)[0] == []
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(vault / "missing"))
+    code, out = run("list")
+    assert code == 1 and out.startswith("⚠️ Configured vault path does not exist")
 
 
 def test_resolve_keeps_the_draft_for_edits_it_cannot_use_and_reports_an_id_named_twice(vault, interface):

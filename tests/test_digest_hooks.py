@@ -194,6 +194,24 @@ def test_session_start_without_automation_adds_nothing(vault, launches, capsys, 
     assert "digest" not in json.dumps(payload)
 
 
+def test_session_start_keeps_its_context_when_the_backfill_and_the_nudges_fail(vault, capsys, monkeypatch):
+    """The failures are faked (a spawn error, a nudge that raises): this
+    proves the hook's handling, not what makes either fail for real."""
+    manifest(vault)
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
+
+    def boom(*args, **kwargs):
+        raise OSError("no spawn")
+
+    monkeypatch.setattr(hooks, "_launch", boom)
+    monkeypatch.setattr(pending, "list_pending", lambda *a, **k: 1 / 0)
+    code, payload, _ = run(capsys, "session-start")
+    context = payload["hookSpecificOutput"]["additionalContext"]
+    assert code == 0
+    assert "⚠️ digest backfill not started: no spawn" in context
+    assert "⚠️ digest nudges skipped: division by zero" in context
+
+
 # --- stop scan ---------------------------------------------------------------------
 
 

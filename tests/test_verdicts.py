@@ -143,8 +143,11 @@ def test_stats_days_window(stats):
     assert out.splitlines()[0] == "verdicts, last 1 days: 1 (1 approved, 0 edited, 0 discarded)"
 
 
-def test_stats_with_no_file(stats):
+def test_stats_with_no_file(stats, vault, monkeypatch):
     assert stats(None) == (0, "no verdicts recorded yet\n")
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(vault / "missing"))
+    code, out = stats(None)
+    assert code == 1 and out.startswith("⚠️ digest: Configured vault path does not exist")
 
 
 def test_stats_skips_and_reports_unreadable_lines(stats):
