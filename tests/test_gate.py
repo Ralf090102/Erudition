@@ -220,8 +220,10 @@ def _worktree(project, outside):
 
 
 @pytest.mark.parametrize(("worktree_status", "blocked"), [("planning", True), ("building", False)])
-def test_a_linked_worktree_is_gated_by_its_own_plan_under_its_repos_name(machine, capsys, tmp_path,
+def test_a_linked_worktree_is_gated_by_its_own_plan_under_its_repos_name(machine, capsys, tmp_path, monkeypatch,
                                                                         worktree_status, blocked):
+    import subprocess
+
     project = _project(machine, "NewApp", {"v1": "planning"})
     worktree = _worktree(project, tmp_path / "t3-worktrees" / "t3-1234")
     (worktree / "specs/v1/plan.md").write_text(f"---\nversion: v1\nstatus: {worktree_status}\n---\n",
@@ -232,6 +234,12 @@ def test_a_linked_worktree_is_gated_by_its_own_plan_under_its_repos_name(machine
     else:
         assert (code, err) == (0, "")
     assert _gate(capsys, worktree / "specs" / "v1" / "plan.md") == (0, "")
+    inner = worktree / "vendor" / "lib"  # a repo of its own inside the worktree
+    inner.mkdir(parents=True)
+    subprocess.run(["git", "init", "-q", str(inner)], capture_output=True, check=True, timeout=30)
+    assert _gate(capsys, inner / "a.py") == (0, "")
+    monkeypatch.chdir(worktree)  # a relative path is judged as given, not from the cwd
+    assert _gate(capsys, "src/app.py") == (0, "")
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="symlinked folders need admin rights on Windows")
