@@ -244,14 +244,21 @@ def test_user_config_pointing_elsewhere_fails(healthy, capsys):
                       " line 1 column 2 (char 1)) → fix it by hand"),
     ("manifest", 'settings_fragment = "System/Claude/settings.fragment.json"\n',
      "✅ settings: not set up by this manifest"),
+    ("git", "", "⚠️ untracked: can't list tracked files (Command * timed out after 10 seconds)"),
 ], ids=["config not TOML", "config without vault_path", "config naming a missing folder", "settings not JSON",
-        "settings unset"])
-def test_a_broken_or_unset_file_gets_its_own_line(healthy, capsys, target, text, expected):
+        "settings unset", "git hangs"])
+def test_a_broken_or_unset_file_gets_its_own_line(healthy, capsys, monkeypatch, target, text, expected):
     paths = {"config": healthy["home"] / ".config" / "erudition" / "erudition.toml",
              "settings": healthy["home"] / ".claude" / "settings.json"}
     tmp = healthy["tmp"].as_posix()
     if target == "manifest":
         _set_manifest(healthy, text, "")
+    elif target == "git":  # stands in for a git that hangs past run_git's timeout
+
+        def hang(repo, *args, **kwargs):
+            raise subprocess.TimeoutExpired(["git", *args], 10)
+
+        monkeypatch.setattr(doctor, "run_git", hang)
     else:
         paths[target].write_text(text.format(tmp=tmp), encoding="utf-8")
 

@@ -532,6 +532,14 @@ def _no_gh(world, monkeypatch):
     monkeypatch.setenv("PATH", str(world["tmp"] / "empty"))
 
 
+def _gh_that_cannot_start(world, monkeypatch):
+    _no_gh(world, monkeypatch)
+    gh = world["tmp"] / "empty" / ("gh.exe" if os.name == "nt" else "gh")
+    gh.parent.mkdir()
+    gh.write_text("not a program\n", encoding="utf-8")  # found on PATH, but the OS won't run it
+    gh.chmod(0o755)
+
+
 @pytest.mark.parametrize(("breaks", "scope", "expected"), [
     (_no_config_dir, ACCOUNT, "❌ scope: account acme has no config_dir → add config_dir to [accounts.acme]"),
     (_mcp_env_changed, ACCOUNT, "❌ mcp: eru has the wrong command or env → erudition bootstrap --scope acme"),
@@ -547,8 +555,9 @@ def _no_gh(world, monkeypatch):
     (_claude_answering("sys.exit(1)"), ACCOUNT, "ℹ️ login: unknown (claude auth status failed)"),
     (_no_claude, ACCOUNT, "ℹ️ login: claude not found"),
     (_no_gh, ACCOUNT, "ℹ️ gh login: not logged in (or gh not found)"),
+    (_gh_that_cannot_start, ACCOUNT, "ℹ️ gh login: not logged in (or gh not found)"),
 ], ids=["no config_dir", "mcp env", "no skills_dir", "no hooks", "vault settings", "lock gone", "zones",
-        "logged in", "auth not json", "auth fails", "no claude", "no gh"])
+        "logged in", "auth not json", "auth fails", "no claude", "no gh", "gh can't start"])
 def test_each_broken_part_gets_its_own_line(scoped, capsys, monkeypatch, breaks, scope, expected):
     _bootstrap(scoped, capsys)
     _bootstrap(scoped, capsys, "--scope", ACCOUNT)
