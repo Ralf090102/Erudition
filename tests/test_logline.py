@@ -121,6 +121,7 @@ def test_title_placeholder_is_the_file_name(vault, interface):
     _write(vault, "Templates/Daily.md", "# {{title}}\n\n## Log\n")
     _log(vault, interface)
     assert _daily(vault).startswith("# 2026-12-05\n")
+    assert logline._from_template(vault, interface, date(2026, 12, 5), "Fri 5") == "# Fri 5\n\n## Log\n"
 
 
 def test_line_lands_at_the_end_of_the_log_before_the_next_section(vault, interface):

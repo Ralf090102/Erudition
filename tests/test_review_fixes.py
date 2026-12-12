@@ -259,6 +259,8 @@ def test_stale_lock_is_taken_over(tmp_path):
 def test_upsert_validates(vault, interface):
     bad = logline.upsert_log_line(vault, interface, Draft("A", "x", "", "nope", "git-1", "2026-12-05"))
     assert bad.status == "refused"
+    no_id = logline.upsert_log_line(vault, interface, Draft("A", "x", "", "manual", "", "2026-12-05"))
+    assert no_id.message == "Refused: upsert needs an id. Nothing written."
 
 
 # --- B11: the detached digest gets the hook's vault ---------------------------------
