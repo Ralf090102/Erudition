@@ -223,9 +223,7 @@ def _write_manifest(vault: Path, text: str) -> None:
     try:
         load_manifest(vault)
     except ManifestError as exc:
-        if original is None:
-            path.unlink()
-        else:
+        if original is not None:
             dailynote.write_atomic(vault, path, original[0].replace("\n", original[1]), newline="")
         raise AccessCliError(f"Nothing changed, manifest restored: {exc}") from exc
 
@@ -892,10 +890,7 @@ def _first_approval(vault: Path) -> dt.date | None:
     added = git_output(vault, "log", "--diff-filter=A", "--format=%aI", "--", access.LOCK_PATH)
     stamps = (added or "").split()
     if stamps:
-        try:
-            return dt.datetime.fromisoformat(stamps[-1]).date()
-        except ValueError:
-            pass
+        return dt.datetime.fromisoformat(stamps[-1]).date()
     try:
         head = tomllib.loads((vault / access.LOCK_PATH).read_text(encoding="utf-8"))
         stamp = dt.datetime.strptime(str(head["approved_at"]), "%Y-%m-%dT%H:%M:%SZ")

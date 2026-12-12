@@ -580,6 +580,7 @@ def test_a_symlink_loop_is_refused_not_raised(table, tmp_path):
     except OSError as exc:
         pytest.skip(f"can't create a symlink here: {exc}")
     assert not decide(table, "tuncarp", "01-Projects/Tuncarp/loop", "read", tmp_path).allowed
+    assert repo_zone(table, folder / "loop", None, tmp_path / "elsewhere") is None
 
 
 def test_repo_under_a_symlinked_projects_root_is_judged(table, tmp_path):
@@ -670,6 +671,9 @@ def test_account_view_folders_and_projects(table, tmp_path):
     view = access.AccountView("tuncarp", table, tmp_path)
     assert view.covers_folder("01-Projects/Tuncarp/Sub") == "inside"
     assert view.covers_folder("../x") == "outside"
+    (tmp_path / "01-Projects/Tuncarp").mkdir(parents=True)
+    (tmp_path / "01-Projects/Tuncarp/Tuncarp.md").write_bytes(b"---\ntype: project\n---\n\xff\n")
+    assert view.projects() == []
     project_note(tmp_path, "01-Projects/Tuncarp/Tuncarp.md")
     assert view.projects() == ["Tuncarp"]
     project_note(tmp_path, "02-Areas/Tuncarp.md", note_type="area")

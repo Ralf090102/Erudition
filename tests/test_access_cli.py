@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from access_world import HOST, OLD, ROOT_FIXTURES, TAGGED, TODAY, build, cli, env, tree
+from access_world import HOST, OLD, ROOT_FIXTURES, TAGGED, TODAY, build, cli, env, make_repo, tree
 
 from erudition import access, access_cli, refusals
 from erudition.manifest import load_manifest
@@ -94,6 +94,17 @@ def test_approve_calls_regenerate_once_with_the_lock_hash(world, monkeypatch):
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     calls = []
     monkeypatch.setattr(access_cli.denyrules, "regenerate", lambda *args: calls.append(args) or [])
+    write_lock = access.write_lock
+
+    def refused(*_args):
+        raise access.AccessRefused("only the personal account can approve access", "current account: tuncarp")
+
+    monkeypatch.setattr(access, "write_lock", refused)
+    with pytest.raises(access_cli.AccessCliError) as caught:
+        access_cli.approve(world.vault, yes=True)
+    assert str(caught.value) == "Refused: only the personal account can approve access (current account: tuncarp)"
+    assert calls == [] and not (world.vault / access.LOCK_PATH).exists()
+    monkeypatch.setattr(access, "write_lock", write_lock)
     access_cli.approve(world.vault, yes=True)
     table = load_manifest(world.vault).access
     assert calls == [(world.vault, table, hashlib.sha256(access.canonical(table)).hexdigest(), HOST)]
@@ -108,6 +119,7 @@ def test_show_lists_zones_lock_and_the_path_decision(approved):
                              approved.vault)
     assert f"  read ✗ zone {decision.zone}: {decision.rule}" in out
     assert "Refusals (last 7 days): 0" in out
+    assert "Zones: every zone (the personal account holds every grant)" in _ok(cli(approved, "access", "show", "personal"))
 
 
 def test_show_counts_refusals_by_rule_and_path(approved):
@@ -148,6 +160,7 @@ def test_changing_commands_refuse_a_work_account(approved, command):
 
 
 def test_scope_add_writes_tables_that_validate(world):
+    (world.vault / "Templates/Project.md").unlink()
     out = _ok(cli(world, "scope", "add", "Acme"))
     assert "erudition access approve" in out
     data = tomllib.loads(world.manifest.read_text(encoding="utf-8"))
@@ -160,6 +173,8 @@ def test_scope_add_writes_tables_that_validate(world):
     assert data["zones"]["professional/acme"] == {"notes": ["01-Projects/Acme", "00-Inbox/Acme"]}
     assert (world.vault / "01-Projects/Acme/Acme.md").is_file() and (world.vault / "00-Inbox/Acme/.gitkeep").is_file()
     assert world.manifest.read_text(encoding="utf-8").startswith("# Machine manifest: this comment stays.\n")
+    assert (world.vault / "01-Projects/Acme/Acme.md").read_text(encoding="utf-8") == (
+        "---\ntype: project\nstatus: building\n---\n\n# Acme\n")
 
 
 def test_scope_add_creates_shared_reference_when_missing(world):
@@ -252,9 +267,14 @@ def test_export_into_the_vault_refuses(approved):
     result = cli(approved, "access", "export", "shared/nope", str(approved.vault.parent / "out"))
     assert result.returncode == 1
     assert "Known zones: professional/tuncarp, shared/kioku, shared/reference" in result.stdout
+    (approved.vault / "System/note-interface.toml").write_text("[not toml", encoding="utf-8")
+    result = cli(approved, "access", "export", "professional/tuncarp", str(approved.vault.parent / "out"))
+    assert result.returncode == 1
+    assert result.stdout.strip() == "Refused: the vault declares no note interface, so its Daily notes can't be read."
+    assert not (approved.vault.parent / "out").exists()
 
 
-def test_purge_reports_and_changes_nothing(approved):
+def test_purge_reports_and_changes_nothing(approved, monkeypatch):
     before = tree(approved.vault)
     out = _ok(cli(approved, "access", "purge", "tuncarp"))
     assert tree(approved.vault) == before
@@ -266,12 +286,28 @@ def test_purge_reports_and_changes_nothing(approved):
     assert "Untagged Log lines on its projects before" in out and ": 1 (written before v6" in out
     result = cli(approved, "access", "purge", "personal")
     assert result.returncode == 1 and "nothing to purge" in result.stdout
+    lock = approved.vault / access.LOCK_PATH
+    text = lock.read_text(encoding="utf-8")
+    lock.unlink()
+    assert "before the first approval (no lock found): 0 (written" in _ok(cli(approved, "access", "purge", "tuncarp"))
+    lock.write_text(text, encoding="utf-8")
+    monkeypatch.setenv("GIT_AUTHOR_DATE", "2020-01-02T10:00:00+00:00")
+    make_repo(approved.vault, {})
+    assert "before 2020-01-02: 0 (written" in _ok(cli(approved, "access", "purge", "tuncarp"))
 
 
-def test_purge_apply_without_a_terminal_exits_2(approved):
+def test_purge_apply_without_a_terminal_exits_2(approved, monkeypatch):
     before = tree(approved.vault)
     result = cli(approved, "access", "purge", "tuncarp", "--apply")
     assert result.returncode == 2 and "rerun with --yes" in result.stdout
+    assert tree(approved.vault) == before
+    for key, value in env(approved).items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    monkeypatch.setattr(access_cli.sys.stdin, "isatty", lambda: True, raising=False)
+    with pytest.raises(access_cli.AccessCliError) as caught:
+        access_cli.purge(approved.vault, "tuncarp", apply=True, ask=lambda _question: "n")
+    assert str(caught.value) == "Not purged; nothing changed."
     assert tree(approved.vault) == before
 
 
@@ -295,6 +331,8 @@ def test_purge_apply_removes_the_tags_and_keeps_every_note(approved):
 
 
 def test_zone_grant_and_revoke_edit_only_the_account_table(world):
+    world.manifest.write_text(world.manifest.read_text(encoding="utf-8") + "\n[extra]\nmatrix = [\n  [1, 2]\n]\n",
+                              encoding="utf-8")
     before = world.manifest.read_text(encoding="utf-8")
     _ok(cli(world, "zone", "add", "professional/side", "--notes", "01-Projects/Orion"))
     assert _ok(cli(world, "zone", "grant", "tuncarp", "professional/side", "read")).startswith("Granted read")
@@ -303,7 +341,7 @@ def test_zone_grant_and_revoke_edit_only_the_account_table(world):
     _ok(cli(world, "zone", "revoke", "tuncarp", "professional/side"))
     after = world.manifest.read_text(encoding="utf-8")
     assert after.startswith(before[: before.index("[accounts.tuncarp]")])
-    assert ']\n\n[zones."professional/tuncarp"]' in after
+    assert ']\n\n[zones."professional/tuncarp"]' in after and "\n[extra]\nmatrix = [\n  [1, 2]\n]\n" in after
     assert not load_manifest(world.vault).access.accounts["tuncarp"].has_grant_on("professional/side")
 
 
@@ -315,6 +353,26 @@ def test_zone_grant_with_an_unknown_action_changes_nothing(world):
     result = cli(world, "zone", "add", "shared/kioku", "--notes", "01-Projects/Orion")
     assert result.returncode == 1 and "Zone shared/kioku already exists." in result.stdout
     assert world.manifest.read_bytes() == before
+    for args, code, said in [
+        (("grant", "personal", "shared/kioku", "read"), 1, "The personal account holds every grant; nothing to change."),
+        (("grant", "nobody", "shared/kioku", "read"), 1,
+         "Unknown account 'nobody'; add it with `erudition scope add <Name>`."),
+        (("grant", "tuncarp", "shared/nope", "read"), 1, "Unknown zone 'shared/nope'; add it with `erudition zone add`."),
+        (("revoke", "tuncarp", "shared/nope"), 0, "tuncarp has no grant on shared/nope; nothing changed."),
+    ]:
+        result = cli(world, "zone", *args)
+        assert (result.returncode, result.stdout.strip()) == (code, said)
+        assert world.manifest.read_bytes() == before
+    dated = before.decode("utf-8").replace("[accounts.tuncarp]\n", "[accounts.tuncarp]\nsince = 2024-01-01\n")
+    world.manifest.write_text(dated, encoding="utf-8")
+    result = cli(world, "zone", "grant", "tuncarp", "shared/kioku", "read")
+    assert (result.returncode, result.stdout.strip()) == (1, "can't write datetime.date(2024, 1, 1) to the manifest")
+    assert world.manifest.read_text(encoding="utf-8") == dated
+    world.manifest.write_text("[not toml", encoding="utf-8")
+    result = cli(world, "zone", "add", "professional/side", "--notes", "01-Projects/Orion")
+    assert result.returncode == 1 and result.stdout.startswith(f"Can't read {world.manifest.relative_to(world.vault).as_posix()}: ")
+    assert world.manifest.read_text(encoding="utf-8") == "[not toml"
+    world.manifest.write_bytes(before)
     world.manifest.write_text(before.decode("utf-8").replace('deny_terms = ["Exampleco"]', "deny_terms = 5"), encoding="utf-8")
     broken = world.manifest.read_bytes()
     result = cli(world, "zone", "add", "professional/side", "--notes", "01-Projects/Orion")
@@ -371,10 +429,14 @@ def test_export_skips_a_link_out_of_the_zone(approved, tmp_path):
         link.symlink_to(approved.vault / "02-Areas/Fitness/Fitness.md")
     except OSError as exc:
         pytest.skip(f"can't create a link here: {exc}")
+    outside = tmp_path / "outside.md"
+    outside.write_text("# Outside\n\nSecret plan.\n", encoding="utf-8")
+    (approved.vault / "01-Projects/Tuncarp/away.md").symlink_to(outside)
     out = tmp_path / "export"
     _ok(cli(approved, "access", "export", "professional/tuncarp", str(out)))
-    assert not (out / "01-Projects/Tuncarp/link.md").exists()
+    assert not (out / "01-Projects/Tuncarp/link.md").exists() and not (out / "01-Projects/Tuncarp/away.md").exists()
     assert "Running plan" not in "".join(p.read_text(encoding="utf-8") for p in out.rglob("*.md"))
+    assert "Secret plan" not in "".join(p.read_text(encoding="utf-8") for p in out.rglob("*.md"))
 
 
 def test_export_and_purge_survive_a_note_that_is_not_utf8(approved, tmp_path):
