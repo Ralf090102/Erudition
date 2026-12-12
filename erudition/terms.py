@@ -48,7 +48,7 @@ def is_term(text: str) -> bool:
     return len(text) >= 3 and text.lower() not in GENERIC and not ALLOWED_NAMES.match(text)
 
 
-def note_terms(notes: Iterable[Path], keep: Callable[[str], bool] = lambda _term: True) -> list[str]:
+def note_terms(notes: Iterable[Path], keep: Callable[[str], bool]) -> list[str]:
     """The H1 and file name of each note that `is_term` and `keep` accept,
     deduplicated case-insensitively, sorted."""
     found: dict[str, str] = {}

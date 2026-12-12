@@ -183,7 +183,7 @@ _NOTHING_TO_COMMIT = ("nothing to commit", "nothing added to commit", "no change
 _RACED_COMMIT = (*_NOTHING_TO_COMMIT, *_LOCK_HELD)
 
 
-def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list[str]:
+def sync_at_stop(vault_path: Path) -> list[str]:
     """Commit everything the turn changed and push it. Returns warnings
     (for stderr); an empty list means done or nothing to do. Never raises.
 
@@ -209,7 +209,7 @@ def sync_at_stop(vault_path: Path, now: datetime.datetime | None = None) -> list
             if ahead.returncode != 0 or ahead.stdout.strip() in ("", "0"):
                 return []
         else:
-            stamp = (now or datetime.datetime.now()).strftime("%Y-%m-%d %H:%M:%S")
+            stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
             for _ in range(_COMMIT_ATTEMPTS):
                 commit = _git_retrying_lock(vault_path, "commit", "--quiet", "-m", f"erudition: stop {stamp}")
                 if commit.returncode == 0 or _nothing_staged(vault_path):
@@ -258,12 +258,12 @@ def sync_at_session_start(vault_path: Path) -> list[str]:
         return [f"⚠️ git sync skipped: {_not_run(exc, 'a git command timed out')}"]
 
 
-def hot_spots(repo: Path, days: int = 30, limit: int = 5) -> list[tuple[str, int]] | None:
-    """The files changed in the most commits over the last `days`, most first:
+def hot_spots(repo: Path) -> list[tuple[str, int]] | None:
+    """The five files changed in the most commits over the last 30 days, most first:
     (repo-relative path, commit count). Files under `specs/` and files git
     no longer tracks (deleted, or untracked since) are left out. None when git is missing or fails."""
     try:
-        log = run_git(repo, "log", f"--since={days}.days", "--name-only", "--format=", "--no-renames")
+        log = run_git(repo, "log", "--since=30.days", "--name-only", "--format=", "--no-renames")
         tracked = run_git(repo, "ls-files", "-z")
     except (OSError, subprocess.SubprocessError):
         return None
@@ -272,4 +272,4 @@ def hot_spots(repo: Path, days: int = 30, limit: int = 5) -> list[tuple[str, int
     in_tree = set(tracked.stdout.split("\0")) - {""}
     paths = (line.strip() for line in log.stdout.splitlines())
     counts = Counter(path for path in paths if path in in_tree and not path.startswith("specs/"))
-    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:limit]
+    return sorted(counts.items(), key=lambda item: (-item[1], item[0]))[:5]

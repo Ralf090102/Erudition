@@ -924,8 +924,7 @@ class LockCache:
 
 
 def current_account(
-    vault: Path, transcript_path: str | None = None, host: str | None = None,
-    lock: AccessTable | LockProblem | None = None,
+    vault: Path, transcript_path: str | None = None, lock: AccessTable | LockProblem | None = None,
 ) -> Account:
     """The account this process runs under, identified from the approved
     lock, never the live manifest.
@@ -939,7 +938,7 @@ def current_account(
     environment says.
     """
     found = load_lock(vault) if lock is None else lock
-    host = host or host_key()
+    host = host_key()
     folders = [(PERSONAL_IDENTITY, personal_config_dir())]
     if isinstance(found, AccessTable):
         for account_id in found.accounts:

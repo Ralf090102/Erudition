@@ -42,7 +42,6 @@ import re
 import shutil
 import sys
 import tomllib
-from collections import Counter
 from collections.abc import Callable, Iterator, Mapping, Sequence
 from pathlib import Path
 
@@ -55,7 +54,6 @@ from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, host_key, l
 
 Ask = Callable[[str], str]
 
-REFUSAL_DAYS = 7
 _DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
 _SECRET_NAME_RE = re.compile(r"^(\.env.*|.*\.pem|.*\.key|credentials.*|id_rsa.*)$", re.IGNORECASE)
 
@@ -237,25 +235,6 @@ def _list(values: Sequence[str]) -> str:
     return ", ".join(values) or "none"
 
 
-def refusal_summary(vault: Path, account_id: str, now: dt.datetime | None = None) -> tuple[int, Counter, Counter]:
-    """(total, by rule, by path) of the account's refusals in the last 7 days."""
-    since = (now or dt.datetime.now(dt.timezone.utc)) - dt.timedelta(days=REFUSAL_DAYS)
-    rules: Counter = Counter()
-    paths: Counter = Counter()
-    for entry in refusals.read(vault):
-        if entry.get("account") != account_id:
-            continue
-        try:
-            when = dt.datetime.strptime(str(entry.get("ts")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
-        except ValueError:
-            continue
-        if when >= since:
-            rules[str(entry.get("rule"))] += 1
-            if entry.get("path"):
-                paths[str(entry.get("path"))] += 1
-    return rules.total(), rules, paths
-
-
 def show(vault: Path, account: str, path: str | None = None) -> str:
     _require_personal(vault, "see access")
     manifest = load_manifest(vault)
@@ -287,8 +266,8 @@ def show(vault: Path, account: str, path: str | None = None) -> str:
         out.append(f"Lock: {lock.kind}: run `erudition access approve` (until then every non-personal account is refused)")
     else:
         out.append(f"Lock: {access.approval_line(vault, manifest) or 'matches the live table'}")
-    total, rules, paths = refusal_summary(vault, account)
-    out.append(f"Refusals (last {REFUSAL_DAYS} days): {total}")
+    total, rules, paths = refusals.summary(vault, account)
+    out.append(f"Refusals (last {refusals.DAYS} days): {total}")
     out += [f"  {count} × {rule}" for rule, count in rules.most_common()]
     if paths:
         out.append("  top paths: " + ", ".join(f"{p} ({n})" for p, n in paths.most_common(5)))
@@ -1087,8 +1066,8 @@ def run_scope(argv: list[str]) -> int:
     """`erudition scope`, the v5 commands kept as aliases: `add` is
     `scope_add`, `show` is `erudition access show <name>`, `export` is
     `erudition access export professional/<name> <out>`."""
-    options = {"--config-dir": {"help": "its Claude config folder (default ~/.claude-<name>/.claude)"},
-               "--out": {"required": True, "type": Path}}
+    options: dict[str, dict] = {"--config-dir": {"help": "its Claude config folder (default ~/.claude-<name>/.claude)"},
+                                "--out": {"required": True, "type": Path}}
     return run_commands("erudition scope", "Add, show or export an account (aliases of `erudition access`).", _SCOPE,
                         options, argv)
 

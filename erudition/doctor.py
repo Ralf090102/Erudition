@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Callable, Literal
 
 import erudition
-from erudition import access, bootstrap, summarise, workdir
+from erudition import access, bootstrap, refusals, summarise, workdir
 from erudition.dailynote import write_atomic
 from erudition.git_utils import run_git
 from erudition.manifest import DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, host_key
@@ -374,8 +374,6 @@ def check_access(r: Report, vault: Path, manifest: Manifest) -> None:
     count. Silent for a vault with no `[access]` table and no lock."""
     if "access" not in manifest.access_source and not (vault / access.LOCK_PATH).exists():
         return
-    from erudition.access_cli import refusal_summary
-
     table = manifest.access
     line = access.approval_line(vault, manifest)
     if line is None:
@@ -389,19 +387,17 @@ def check_access(r: Report, vault: Path, manifest: Manifest) -> None:
         r.ok("zones", f"{len(table.zones)} zone(s), every notes path exists")
     others = sorted(a for a in table.accounts if a != access.PERSONAL)
     if others:
-        counts = ", ".join(f"{a} {refusal_summary(vault, a)[0]}" for a in others)
+        counts = ", ".join(f"{a} {refusals.summary(vault, a)[0]}" for a in others)
         r.info("refusals", f"last 7 days: {counts}")
 
 
 def check_scope_access(r: Report, vault: Path, manifest: Manifest, name: str) -> None:
     """Lock status and the account's refusals; run from a non-personal
     account it shows totals only."""
-    from erudition.access_cli import refusal_summary
-
     line = access.approval_line(vault, manifest)
     if line is not None:
         r.warn("access", line)
-    total, rules, _ = refusal_summary(vault, name)
+    total, rules, _ = refusals.summary(vault, name)
     detail = f"{total} in the last 7 days"
     if rules and access.current_account(vault).kind == "personal":
         detail += ": " + ", ".join(f"{rule} {count}" for rule, count in rules.most_common())

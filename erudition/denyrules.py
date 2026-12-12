@@ -113,16 +113,16 @@ def live_hints(vault: Path) -> tuple[Mapping[str, str], str]:
     return manifest.automation.projects, notes
 
 
-def path_rules(path: Path | str, windows: bool | None = None) -> list[str]:
+def path_rules(path: Path | str) -> list[str]:
     """`Read` and `Edit` denied on `path`."""
     from erudition.bootstrap import vault_rule
 
-    rule = vault_rule(path, windows)
+    rule = vault_rule(path)
     return [f"Read({rule}/**)", f"Edit({rule}/**)"]
 
 
 def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | None,
-               windows: bool | None = None, repos: Survey | None = None) -> list[str]:
+               repos: Survey | None = None) -> list[str]:
     """Every rule Erudition wants in the account's `permissions.deny`, once
     each: `Read` and `Edit` on the vault and on each folder under
     `projects_root` that is personal or in a zone the account can't read,
@@ -130,7 +130,7 @@ def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | Non
     folders and writable zones get no rule."""
     account = table.accounts[account_id]
     root = table.projects_root(host)
-    rules = path_rules(vault, windows)
+    rules = path_rules(vault)
     if root is None:
         return rules
     hints, notes = live_hints(vault)
@@ -140,9 +140,9 @@ def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | Non
         if zone is None:
             continue
         if zone == PERSONAL or not account.allows(zone, "read"):
-            rules += path_rules(folder, windows)
+            rules += path_rules(folder)
         elif not account.allows(zone, "write"):
-            rules += path_rules(folder, windows)[1:]
+            rules += path_rules(folder)[1:]
     return list(dict.fromkeys(rules))
 
 
