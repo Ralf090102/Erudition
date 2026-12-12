@@ -202,3 +202,37 @@ def test_a_git_grep_killed_by_a_signal_is_a_failed_search(tmp_path, monkeypatch)
     monkeypatch.setattr(git_utils, "run_git", lambda *a, **k: killed)
     with pytest.raises(OSError, match=r"^git grep failed"):
         git_utils.conflicted_files(tmp_path)
+
+
+@pytest.mark.parametrize("shape", ["linked worktree", "submodule", "worktree of a bare repo", "corrupt .git file"])
+def test_only_a_linked_worktree_of_a_main_checkout_is_found(tmp_path, shape):
+    """`linked_worktree` on repos git built: a submodule's gitdir has no
+    `commondir`, a bare repo's shared folder isn't a `.git`, and a `.git`
+    file must start with `gitdir:`."""
+    from erudition.git_utils import linked_worktree
+
+    def git(cwd, *args):
+        subprocess.run(["git", "-c", "protocol.file.allow=always", *args], cwd=cwd, check=True, capture_output=True)
+
+    main = tmp_path / "main"
+    main.mkdir()
+    _init_repo(main)
+    (main / "a.txt").write_text("a\n", encoding="utf-8")
+    git(main, "add", "-A")
+    git(main, "commit", "-q", "-m", "init")
+    if shape == "submodule":
+        git(main, "submodule", "add", "-q", str(main), "sub")
+        folder = main / "sub"
+    elif shape == "worktree of a bare repo":
+        git(tmp_path, "clone", "-q", "--bare", str(main), "bare.git")
+        git(tmp_path / "bare.git", "worktree", "add", "-q", "--detach", str(tmp_path / "wt"))
+        folder = tmp_path / "wt"
+    else:
+        git(main, "worktree", "add", "-q", "--detach", str(tmp_path / "wt"))
+        folder = tmp_path / "wt"
+    if shape == "corrupt .git file":
+        dotgit = folder / ".git"
+        dotgit.write_text(dotgit.read_text(encoding="utf-8").replace("gitdir:", "garbage"), encoding="utf-8")
+
+    found = linked_worktree(folder / "a.txt")
+    assert found == ((folder, main) if shape == "linked worktree" else None)

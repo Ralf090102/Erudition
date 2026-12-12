@@ -408,3 +408,16 @@ def test_session_start_counts_the_commits_it_pulled(machines, capsys):
     _, payload, _ = _run(capsys, "session-start")
 
     assert "Pulled 2 commits" in _context(payload)
+
+
+def test_a_pull_that_fails_without_starting_a_merge_is_reported(machines, capsys):
+    """An untracked file the pull would overwrite stops git before any merge."""
+    a, b, _ = machines
+    _push_change_from(b, "Notes/new.md", "made on b\n")
+    _write(a, "Notes/new.md", "untracked on a\n")
+
+    _, payload, _ = _run(capsys, "session-start")
+
+    assert _context(payload) == ("Checkpoint.\n\n⚠️ git pull failed: error: The following untracked working tree "
+                                 "files would be overwritten by merge:\n")
+    assert (a / "Notes" / "new.md").read_text(encoding="utf-8") == "untracked on a\n"
