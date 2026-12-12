@@ -96,7 +96,7 @@ def _fail_closed(tool: Callable[..., str], personal_only: bool = False) -> Calla
 
     @functools.wraps(tool)
     def wrapper(*args, **kwargs) -> str:
-        token = _SURFACE.set(tool.__name__)
+        _SURFACE.set(tool.__name__)
         try:
             if personal_only and (view := _view()) is not None:
                 _record(view.account, "memory", "memory tools are personal-only")
@@ -104,8 +104,6 @@ def _fail_closed(tool: Callable[..., str], personal_only: bool = False) -> Calla
             return tool(*args, **kwargs)
         except _Refused as refusal:
             return str(refusal)
-        finally:
-            _SURFACE.reset(token)
 
     return wrapper
 
