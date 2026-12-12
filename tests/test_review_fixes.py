@@ -309,6 +309,7 @@ def test_not_a_vault(tmp_path):
     from erudition.bootstrap import not_a_vault
 
     assert "not a vault" in not_a_vault(tmp_path)
+    assert not_a_vault(tmp_path / "missing") == f"{tmp_path / 'missing'} is not a folder"
     (tmp_path / ".obsidian").mkdir()
     assert not_a_vault(tmp_path) is None
     other = tmp_path / "m"

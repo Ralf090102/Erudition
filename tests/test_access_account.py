@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from erudition import access
+from erudition import access, cli
 from erudition.access import (
     NOT_APPROVED,
     AccessRefused,
@@ -139,6 +139,12 @@ def test_lock_recorded_custom_personal_folder_is_personal(world):
     write_lock(world["vault"], load_manifest(world["vault"]).access)
     world["mp"].setenv("CLAUDE_CONFIG_DIR", str(custom))
     assert current_account(world["vault"]) == access.PERSONAL_IDENTITY
+    world["mp"].setenv("ERUDITION_VAULT_PATH", str(world["vault"]))
+    world["mp"].chdir(world["tmp"])
+    assert cli.account_refusal("erudition doctor", []) is None
+    world["mp"].setenv("CLAUDE_CONFIG_DIR", str(world["work"]))
+    assert cli.account_refusal("erudition doctor", []) == (
+        "Refused: only the personal account can run erudition doctor (this is tuncarp).")
 
 
 def test_unknown_folder_is_foreign(world):
@@ -153,6 +159,7 @@ def test_no_lock_only_unset_or_dot_claude_is_personal(world):
     assert current_account(world["vault"]) == access.PERSONAL_IDENTITY
     world["mp"].setenv("CLAUDE_CONFIG_DIR", str(world["home"] / ".claude"))
     assert current_account(world["vault"]) == access.PERSONAL_IDENTITY
+    assert cli.account_refusal("erudition doctor", ["--vault", str(world["vault"])]) is None
     world["mp"].setenv("CLAUDE_CONFIG_DIR", str(world["work"]))
     assert current_account(world["vault"]) == access.FOREIGN
     assert current_account(world["vault"], str(world["work"] / "projects/s.jsonl")) == access.FOREIGN
