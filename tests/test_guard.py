@@ -49,6 +49,9 @@ def _guard(capsys, command=None, raw=None):
         ("echo $(git reset --hard)", "git reset --hard"),
         ("/usr/bin/git push --force", "git push --force"),
         ("rtk git push --force", "git push --force"),
+        # A bare `git` word (or a path ending in /git) doesn't end the scan.
+        ("echo git; git push --force", "git push --force"),
+        ("cd ~/src/git && git reset --hard", "git reset --hard"),
     ],
 )
 def test_blocks_each_dangerous_command(capsys, command, pattern):
