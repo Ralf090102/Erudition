@@ -58,7 +58,7 @@ def test_only_my_non_merge_commits(tmp_path):
     commit(repo, "Mine two", when="2026-12-05T12:00:00+08:00")
     git(repo, "merge", "-q", "--no-ff", "side", "-m", "Merge side",
         env={"GIT_AUTHOR_EMAIL": ME, "GIT_COMMITTER_DATE": "2026-12-05T13:00:00+08:00", "GIT_AUTHOR_DATE": "2026-12-05T13:00:00+08:00"})
-    subjects = [c.subject for c in commits(repo, SINCE)]
+    subjects = [c.subject for c in commits(repo, SINCE, ME)]
     assert sorted(subjects) == ["Mine on side", "Mine one", "Mine two"]
 
 
@@ -66,7 +66,7 @@ def test_since_is_honoured_and_dates_are_local(tmp_path):
     repo = make_repo(tmp_path / "Widget")
     commit(repo, "Old", when="2026-11-01T10:00:00+00:00")
     commit(repo, "New", when="2026-12-05T23:30:00+00:00")
-    found = commits(repo, SINCE)
+    found = commits(repo, SINCE, ME)
     assert [c.subject for c in found] == ["New"]
     expected = dt.datetime(2026, 12, 5, 23, 30, tzinfo=dt.timezone.utc).astimezone().date()
     assert found[0].date == expected
@@ -159,7 +159,7 @@ def test_commits_on_a_linked_worktrees_branch_count(tmp_path):
     commit(repo, "On main")
     git(repo, "worktree", "add", "-q", "-b", "t3-thread", str(tmp_path / "t3-1234"))
     commit(tmp_path / "t3-1234", "In the worktree", when="2026-12-05T11:00:00+08:00")
-    assert [c.subject for c in commits(repo, SINCE)] == ["On main", "In the worktree"]
+    assert [c.subject for c in commits(repo, SINCE, ME)] == ["On main", "In the worktree"]
 
 
 @pytest.mark.parametrize("name", ["HEAD", "head"])
@@ -168,7 +168,7 @@ def test_a_commit_on_a_detached_head_counts_with_a_file_named_head(tmp_path, nam
     commit(repo, "On main", filename=name)
     git(repo, "checkout", "-q", "--detach")
     commit(repo, "Detached", when="2026-12-05T11:00:00+08:00")
-    assert [c.subject for c in commits(repo, SINCE)] == ["On main", "Detached"]
+    assert [c.subject for c in commits(repo, SINCE, ME)] == ["On main", "Detached"]
 
 
 def test_a_commit_on_a_detached_linked_worktree_counts(tmp_path):
@@ -176,7 +176,7 @@ def test_a_commit_on_a_detached_linked_worktree_counts(tmp_path):
     commit(repo, "On main")
     git(repo, "worktree", "add", "-q", "--detach", str(tmp_path / "t3-5678"))
     commit(tmp_path / "t3-5678", "Detached worktree", when="2026-12-05T11:00:00+08:00")
-    assert [c.subject for c in commits(repo, SINCE)] == ["On main", "Detached worktree"]
+    assert [c.subject for c in commits(repo, SINCE, ME)] == ["On main", "Detached worktree"]
 
 
 def test_a_deleted_branch_keeps_its_count_and_new_commits_still_add(widget, tmp_path):
@@ -317,11 +317,12 @@ def test_old_day_files_are_pruned_and_the_window_stops_at_retention(widget):
     folder = vault / ".erudition" / "git-counted"
     folder.mkdir(parents=True)
     (folder / "2026-10-01.json").write_text("{}", encoding="utf-8")
+    (folder / "notes.json").write_text("{}", encoding="utf-8")  # not named for a day: neither read nor pruned
     commit(repo, "Too old", when="2026-10-15T10:00:00+00:00")
 
     report = count(root, spec, vault, since=dt.datetime(2026, 10, 7, tzinfo=dt.timezone.utc))
 
-    assert not (folder / "2026-10-01.json").exists()
+    assert not (folder / "2026-10-01.json").exists() and (folder / "notes.json").exists()
     assert [d for d in lines(report) if d[0] < "2026-10-22"] == []
 
 
@@ -332,6 +333,11 @@ def test_a_corrupt_day_file_is_read_as_empty(widget):
     (folder / "2026-12-04.json").write_text("{not json", encoding="utf-8")
     assert lines(count(root, spec, vault)) == [("2026-12-04", "1 commit", "latest: Base")]
     assert json.loads((folder / "2026-12-04.json").read_text(encoding="utf-8"))["Widget"][0]["subject"] == "Base"
+    # An entry with no commit time (written by hand, or before the field) sorts first.
+    stored = json.loads((folder / "2026-12-04.json").read_text(encoding="utf-8"))
+    stored["Widget"].append({"key": "hand", "subject": "No time"})
+    (folder / "2026-12-04.json").write_text(json.dumps(stored), encoding="utf-8")
+    assert lines(count(root, spec, vault)) == [("2026-12-04", "2 commits", "latest: Base")]
 
 
 def test_a_rerun_with_nothing_new_writes_nothing(widget):
