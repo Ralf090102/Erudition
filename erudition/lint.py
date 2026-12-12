@@ -42,10 +42,10 @@ from pathlib import Path, PurePosixPath
 from urllib.parse import unquote
 
 from erudition import pending
+from erudition.dailynote import read_json, write_atomic
 from erudition.logline import split_source
 from erudition.interface import Interface, NoteType
 from erudition.manifest import DEFAULT_MANIFEST_PATH, path_under
-from erudition.workdir import ensure as ensure_workdir
 
 _STATE_VERSION = 1
 _MAX_STOP_LINES = 5
@@ -545,21 +545,14 @@ def _state_path(vault: Path, state_name: str | None) -> Path:
 
 
 def read_state(vault: Path, state_name: str | None = None) -> dict | None:
-    try:
-        data = json.loads(_state_path(vault, state_name).read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    if not isinstance(data, dict) or data.get("version") != _STATE_VERSION:
-        return None
-    return data
+    data = read_json(_state_path(vault, state_name))
+    return data if data.get("version") == _STATE_VERSION else None
 
 
 def write_state(
     vault: Path, findings: list[Finding], mtimes: dict[str, float], state_name: str | None = None
 ) -> None:
     errors, warnings = counts(findings)
-    path = _state_path(vault, state_name)
-    ensure_workdir(path.parent)
     data = {
         "version": _STATE_VERSION,
         "errors": errors,
@@ -567,9 +560,7 @@ def write_state(
         "findings": [dataclasses.asdict(f) for f in findings],
         "mtimes": mtimes,
     }
-    tmp = path.with_suffix(".tmp")
-    tmp.write_text(json.dumps(data, indent=1), encoding="utf-8")
-    os.replace(tmp, path)
+    write_atomic(vault, _state_path(vault, state_name), json.dumps(data, indent=1))
 
 
 def stop_check(

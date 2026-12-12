@@ -25,7 +25,8 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urlsplit, urlunsplit
 
-from erudition.bootstrap import _is_link, read_json
+from erudition.bootstrap import _is_link
+from erudition.dailynote import read_json
 from erudition.interface import Interface
 from erudition.manifest import Manifest
 
@@ -121,8 +122,7 @@ def _description(skill_md: Path) -> str:
 def _mcp_servers(home: Path) -> list[list[str]]:
     """One row per user-scope MCP server. Only `command`, `args`, `url` and
     `type` are read: `env` and `headers` hold secrets."""
-    data = read_json(home / ".claude.json")
-    servers = data.get("mcpServers") if data else None
+    servers = read_json(home / ".claude.json").get("mcpServers")
     if not isinstance(servers, dict):
         return []
     rows = []
@@ -153,8 +153,7 @@ def _strip_query(url: str) -> str:
 
 
 def _plugins(home: Path) -> list[list[str]]:
-    data = read_json(home / ".claude" / "plugins" / "installed_plugins.json")
-    plugins = data.get("plugins") if data else None
+    plugins = read_json(home / ".claude" / "plugins" / "installed_plugins.json").get("plugins")
     if not isinstance(plugins, dict):
         return []
     rows = []
@@ -171,8 +170,7 @@ def _plugins(home: Path) -> list[list[str]]:
 def _hooks(home: Path, vault: Path) -> list[list[str]]:
     rows = []
     for path, label in ((home / ".claude" / "settings.json", "user"), (vault / ".claude" / "settings.json", "vault")):
-        data = read_json(path)
-        events = data.get("hooks") if data else None
+        events = read_json(path).get("hooks")
         if not isinstance(events, dict):
             continue
         for event, groups in events.items():

@@ -24,6 +24,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from erudition import access
+from erudition.dailynote import read_json
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, load_manifest, path_under
 
 
@@ -98,16 +99,6 @@ def _read(path: Path) -> str | None:
         return path.read_text(encoding="utf-8")
     except OSError:
         return None
-
-
-def read_json(path: Path) -> dict | None:
-    """The JSON object in `path`; None when the file is missing, unreadable
-    or holds anything else."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, dict) else None
 
 
 def step_prerequisites(run: Run, manifest: Manifest) -> None:
@@ -255,7 +246,7 @@ def mcp_entry(folder: Path, name: str) -> dict | None:
     """The user-scope entry `name` from <folder>/.claude.json, where Claude
     Code keeps it: the home folder, or the config folder when
     CLAUDE_CONFIG_DIR is set."""
-    entry = ((read_json(folder / ".claude.json") or {}).get("mcpServers") or {}).get(name)
+    entry = (read_json(folder / ".claude.json").get("mcpServers") or {}).get(name)
     return entry if isinstance(entry, dict) else None
 
 

@@ -29,7 +29,7 @@ from typing import Callable, Literal
 
 import erudition
 from erudition import access, bootstrap, refusals, summarise, workdir
-from erudition.dailynote import write_atomic
+from erudition.dailynote import read_json, write_atomic
 from erudition.git_utils import git_output, run_git
 from erudition.manifest import DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, host_key
 
@@ -510,7 +510,7 @@ def account_identity(vault: Path, name: str, config_dir: Path) -> Identity:
             if zone not in (None, access.PERSONAL) and spec is not None and spec.allows(zone, "write"):
                 repo = folder
                 break
-    settings_env = (bootstrap.read_json(config_dir / "settings.json") or {}).get("env")
+    settings_env = read_json(config_dir / "settings.json").get("env")
     settings_env = {str(k): str(v) for k, v in settings_env.items()} if isinstance(settings_env, dict) else {}
     return _identity({**os.environ, **settings_env, "CLAUDE_CONFIG_DIR": str(config_dir)}, repo)
 
