@@ -375,6 +375,8 @@ def test_doctor_scope_reports_refusals(setup, capsys):
     for _ in range(2):
         refusals.record(setup["vault"], account="tuncarp", surface="read_note", path="Memory/user_profile.md",
                         action="read", rule="no grant", zone=None)
+    refusals.record(setup["vault"], account="other", surface="read_note", path="Memory/user_profile.md",
+                    action="read", rule="no grant", zone=None)
     doctor.run(["--vault", str(setup["vault"]), "--home", str(setup["home"]), "--scope", "tuncarp"])
     out = capsys.readouterr().out
     assert "refusals: 2 in the last 7 days: no grant 2" in out

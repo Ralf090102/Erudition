@@ -123,7 +123,8 @@ def test_a_wiki_link_to_a_personal_note_is_a_personal_suggestion(world):
     ("![[Linked]]", "Notes/Linked.md"),
     ("![[pic.png]]", "Notes/pic.png"),
     ("[[Notes/Linked]]", "Notes/Linked.md"),
-], ids=["wiki", "alias", "heading", "block", "md-embed", "png-embed", "path"])
+    ("x\naliases: [[Linked]]\n---\ny", "Notes/Linked.md"),
+], ids=["wiki", "alias", "heading", "block", "md-embed", "png-embed", "path", "body-aliases-line"])
 def test_counted_link_forms(world, body, target):
     link_from_alpha(world, f"See {body} here.")
     assert kinds(world) == {target: "personal"}
@@ -133,6 +134,9 @@ def test_a_frontmatter_property_link_counts(world):
     (world.vault / "Shared/Alpha/Alpha.md").write_text(
         '---\nrelated: "[[Linked]]"\n---\n\n# Alpha\n', encoding="utf-8")
     assert kinds(world) == {"Notes/Linked.md": "personal"}
+    for text in ('---\ntype: note\nrelated: "[[Linked]]"\n---\n', "---\nSee [[Linked]], no closing line\n"):
+        (world.vault / "Shared/Alpha/Alpha.md").write_text(text, encoding="utf-8")
+        assert kinds(world) == {"Notes/Linked.md": "personal"}
 
 
 @pytest.mark.parametrize("body", [
@@ -151,6 +155,9 @@ def test_frontmatter_aliases_are_not_links(world):
     (world.vault / "Shared/Alpha/Alpha.md").write_text(
         "---\naliases:\n  - \"[[Linked]]\"\n---\n\n# Alpha\n", encoding="utf-8")
     assert kinds(world) == {}
+    for text in ('---\naliases: ["[[Linked]]"]\n---\n', '---\naliases:\n  - Other\n  - "[[Linked]]"\n---\n'):
+        (world.vault / "Shared/Alpha/Alpha.md").write_text(text, encoding="utf-8")
+        assert kinds(world) == {}
 
 
 def test_unresolved_targets_are_listed_once_including_dot_folders(world):
@@ -186,6 +193,11 @@ def test_a_professional_target_is_another_orgs_zone(world):
 
 def test_own_zone_and_reachable_targets_are_skipped(world):
     link_from_alpha(world, "[[Other]] [[Acme]]")
+    assert kinds(world) == {}
+    grants = '  { zone = "shared/alpha", allow = ["read", "write"] },\n]\n'
+    text = world.manifest.read_text(encoding="utf-8")
+    world.manifest.write_text(text.replace(grants, grants + 'deny = ["Shared/Alpha/Other.md"]\n'), encoding="utf-8")
+    assert load_manifest(world.vault).access.accounts["acme"].deny == ("Shared/Alpha/Other.md",)
     assert kinds(world) == {}
 
 
@@ -267,6 +279,7 @@ def test_two_targets_in_one_shared_zone_are_one_prompt_unioned_with_a_log_grant(
     access_cli.suggest_zone(world.vault, "shared/alpha", ask=answers)
     assert len(answers.prompts) == 1
     assert "shared/beta (2 file(s))" in answers.prompts[0] and "Grant read on shared/beta to acme?" in answers.prompts[0]
+    assert "\n  linked from Shared/Alpha/Alpha.md\n" in answers.prompts[0]
     assert grant(world, "acme", "shared/beta") == ("read", "log")
 
 

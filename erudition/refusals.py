@@ -18,7 +18,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-from erudition.dailynote import ensure_workdir, write_atomic
+from erudition.dailynote import write_atomic
 from erudition.logline import vault_lock
 
 LOG_PATH = ".erudition/access-refusals.jsonl"
@@ -42,9 +42,7 @@ def record(
     try:
         target = Path(vault) / LOG_PATH
         with vault_lock(Path(vault)):
-            ensure_workdir(target.parent)
             with target.open("a+b") as f:
-                f.seek(0, 2)
                 torn = f.tell() > 0 and (f.seek(-1, 2), f.read(1))[1] != b"\n"
                 f.write(("\n" if torn else "").encode() + json.dumps(entry).encode("ascii") + b"\n")
             if target.stat().st_size > CAP_BYTES:

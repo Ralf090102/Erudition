@@ -188,6 +188,7 @@ def test_recent_cuts_long_lines_at_a_word(vault):
     assert long_line.endswith("…")
     assert len(long_line.removeprefix("- 12-05 ")) <= 120
     assert long_line.removesuffix("…").split()[-1].startswith("word")
+    assert long_line.removesuffix("…").split()[-1] in words.split()
 
 
 def test_not_migrated_line_is_omitted_when_empty(vault):
@@ -236,6 +237,8 @@ def test_parse_board_reads_the_newest_table():
 def test_parse_board_all_done_and_garbage():
     assert parse_board(BOARD.replace("| ready |", "| done |").replace("| draft |", "| done x |")).next is None
     assert parse_board("# nothing here") is None
+    later = "\n## Notes\n\n| a | b |\n|---|---|\n| 1 | 2 |\n\n## Later\nprose\n"
+    assert parse_board(BOARD + later) == parse_board(BOARD)
 
 
 # --- the SessionStart hook -----------------------------------------------------------
