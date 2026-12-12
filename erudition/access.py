@@ -994,11 +994,7 @@ def approval_line(vault: Path, manifest: Manifest) -> str | None:
     lock = load_lock(vault)
     if isinstance(lock, LockProblem):
         return f"access.lock {lock.kind}: {APPROVE_HINT}"
-    try:
-        live = manifest.access
-    except ManifestError as exc:
-        return f"access table unreadable ({exc}): fix System/machines.toml, then {APPROVE_HINT}"
-    if canonical(live) != canonical(lock):
+    if canonical(manifest.access) != canonical(lock):
         return f"access table changed: {APPROVE_HINT}"
     return None
 

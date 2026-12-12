@@ -70,12 +70,15 @@ def _break(world, how):
         path.write_text(text.replace("schema = 2\napproved_at", "approved_at"), encoding="utf-8")
     elif how == "garbage":
         path.write_text("not = [valid", encoding="utf-8")
+    elif how == "binary":
+        path.write_bytes(text.encode("utf-8") + b"\xff")
 
 
 @pytest.mark.parametrize(
     ("how", "kind"),
     [("missing", "missing"), ("conflict", "unreadable"), ("edited", "hash_mismatch"),
-     ("newer", "newer_schema"), ("garbage", "unreadable"), ("unversioned", "unreadable")],
+     ("newer", "newer_schema"), ("garbage", "unreadable"), ("unversioned", "unreadable"),
+     ("binary", "unreadable")],
 )
 def test_each_lock_problem_fails_closed_with_the_one_refusal_text(world, how, kind):
     _break(world, how)
@@ -123,6 +126,16 @@ def test_a_transient_read_failure_is_retried_not_cached(world, monkeypatch):
             return LockProblem("unreadable", "sharing violation", transient=True)
         return real(vault)
 
+    read_text = access.Path.read_text
+
+    def refused(path, *args, **kwargs):
+        if path.name == "access.lock":
+            raise PermissionError("sharing violation")
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(access.Path, "read_text", refused)
+    assert real(world["vault"]) == LockProblem("unreadable", "sharing violation", transient=True)
+    monkeypatch.setattr(access.Path, "read_text", read_text)
     monkeypatch.setattr(access, "load_lock", flaky)
     cache = LockCache(world["vault"])
     assert isinstance(cache.get(), LockProblem)
