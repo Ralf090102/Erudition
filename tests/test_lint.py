@@ -162,6 +162,8 @@ def test_frontmatter_subset():
     assert text.split("\n")[start] == "body"
     assert parse_frontmatter("no frontmatter") == ({}, 0)
     assert parse_frontmatter("---\nunclosed: yes\n") == ({}, 0)
+    assert parse_frontmatter("# T\nkey: v\n---\nbody") == ({}, 0)
+    assert parse_frontmatter("---\n  x: 1\nstatus\nlinks:\n  - https://x\n---")[0] == {"links": ["https://x"]}
 
 
 # --- L1 ---------------------------------------------------------------------------
@@ -305,6 +307,9 @@ def test_log_lines(vault):
             "- [[Alpha]] committed (auto:git)",
             "- [[Alpha]] odd source (auto:cron) ^x1",
             "`- [[Alpha]] in code`",
+            "~~~",
+            "not a log line",
+            "~~~",
         ]
     )
     _write(vault, "Daily/2026-12/2026-12-05.md", DAILY.format(lines=lines))
@@ -398,6 +403,9 @@ def test_l7_link_forms(vault):
             "[[Fenced Missing]]",
             "```",
             "[[Missing Note]]",
+            "[[Missing Note]]",
+            "[[/01-Projects/Alpha/Alpha]]",
+            "[[./01-Projects/Alpha/Alpha]]",
             "![[missing.png]]",
         ]
     )
@@ -472,6 +480,8 @@ def test_l11_threads(vault):
     _write(vault, "Memory/threads.md", "\n".join(f"- t{i}" for i in range(6)))
     (finding,) = [f for f in _lint(vault) if f.rule == "L11"]
     assert finding.message == "6 lines; keep open threads to 5"
+    _write(vault, "Memory/threads.md", "- " + "x" * 4200)
+    assert [f for f in _lint(vault) if f.rule == "L3"] == []
 
 
 # --- L12 / L13 ----------------------------------------------------------------------
@@ -493,6 +503,7 @@ def test_l13_project_folder_without_its_note(vault):
     _write(vault, "01-Projects/loose-file.md", "not a folder")
     l13 = [(f.path, f.message) for f in _lint(vault) if f.rule == "L13"]
     assert l13 == [("01-Projects/Legacy/", "project folder has no Legacy.md")]
+    assert lint.child_folders(lint.scan_vault(vault), "01-Projects/", depth=1) == ["Alpha", "Legacy"]
 
 
 # --- scope --------------------------------------------------------------------------
@@ -502,6 +513,8 @@ def test_archive_exempt_and_rendered_files_produce_nothing(vault):
     broken = "---\ntype: project\nstatus: nope\n---\n[[Nowhere]]\n" + "x" * 20000
     for rel in ("04-Archive/Old/Old.md", "00-Inbox/Idea.md", "Templates/Project.md", "CURRENT.md", "Dashboard.md"):
         _write(vault, rel, broken)
+    assert _lint(vault) == []
+    _write(vault, "System/note-interface.toml", INTERFACE.replace('archive = "04-Archive"', 'archive = "04-Archive/"'))
     assert _lint(vault) == []
 
 
@@ -556,6 +569,8 @@ def test_cli_with_a_broken_interface_exits_2(vault, capsys):
     _write(vault, "System/note-interface.toml", "[types\n")
     assert lint.run(["--vault", str(vault)]) == 2
     assert "note-interface.toml" in capsys.readouterr().err
+    assert lint.run(["--vault", str(vault / "missing")]) == 2
+    assert "Not a folder" in capsys.readouterr().err
 
 
 def test_cli_entry_point_dispatches_lint(vault, capsys):
