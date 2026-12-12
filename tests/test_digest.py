@@ -185,8 +185,11 @@ def test_backfill_skips_quiet_window_and_advances(world):
     fresh = transcript(world.tdir, "12121212-3434-5656-7878-909090909090", str(world.repo), "2026-12-05T11:58:00Z")
     near = dt.datetime(2026, 12, 5, 11, 55, tzinfo=dt.timezone.utc).timestamp()
     os.utime(fresh, (near, near))
+    empty = write(world.tdir / "slug" / "00000000-0000-0000-0000-000000000000.jsonl", "")
+    os.utime(empty, (near - 3600, near - 3600))
     report = run_digest(world.ctx(), backfill=True)
     assert report.pending == ["111111112222"]
+    assert report.skipped["no prompts"] == 1 and report.errors == []
     second = run_digest(world.ctx(now=dt.datetime(2026, 12, 5, 13, 0, tzinfo=dt.timezone.utc)), backfill=True)
     assert second.pending == ["121212123434"]
 
