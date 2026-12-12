@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from erudition import access
-from erudition.dailynote import read_json
+from erudition.dailynote import read_json, write_atomic
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, load_manifest, path_under
 
 
@@ -873,15 +873,13 @@ def refresh_scope_claude_md(vault: Path, manifest: Manifest, account: str) -> bo
     the render differs from the file; returns whether it wrote. Comparing the
     render (no fingerprint) also catches a template edit or a new project
     folder a pull brought. A hand edit is overwritten, as bootstrap does."""
-    from erudition import dailynote
-
     path = scope_claude_md_path(vault, account)
     if path is None:
         return False
     text = render_scope_claude_md(vault, manifest, account)
     if text is None or _read(path) == text:
         return False
-    dailynote.write_atomic(vault, path, text, newline="\n")
+    write_atomic(vault, path, text, newline="\n")
     return True
 
 

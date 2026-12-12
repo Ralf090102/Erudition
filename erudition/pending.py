@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from erudition import dailynote, logline, state, verdicts
-from erudition.interface import Interface
+from erudition.interface import Interface, InterfaceError, load_interface
 from erudition.logline import Draft, LogResult
 
 if TYPE_CHECKING:
@@ -291,7 +291,6 @@ _USAGE = "usage: erudition pending [list [DAYS] | approve (--all | ID...) | disc
 
 def run(args: list[str]) -> int:
     from erudition.config import EruditionConfigError, load_config
-    from erudition.interface import InterfaceError, load_interface
     from erudition.manifest import ManifestError, load_manifest
 
     action = args[0] if args else "list"

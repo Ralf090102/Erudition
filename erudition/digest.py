@@ -33,9 +33,9 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
 
 from erudition import gitsource, logline, pending, state
-from erudition.interface import Interface
+from erudition.interface import Interface, InterfaceError, load_interface
 from erudition.logline import Draft
-from erudition.manifest import AutomationSpec, machine_name
+from erudition.manifest import AutomationSpec, ManifestError, load_manifest, machine_name, path_under
 from erudition.redact import redact
 from erudition.summarise import Summary, summarise
 from erudition.transcript import find_transcripts, logged_itself, parse, project_for, record_for_llm
@@ -202,7 +202,6 @@ def shared_repo_project(cwd: str, ctx: Context) -> str | None:
     the zone's project note named like the repo folder, else its only
     project note. None otherwise, and always for a cwd in the vault."""
     from erudition import access, denyrules
-    from erudition.manifest import path_under
     from erudition.worktree import in_projects_root
 
     scope = ctx.scope
@@ -379,8 +378,6 @@ def load_context(
     non-personal account the transcripts are its config folder's and only
     its projects are digested."""
     from erudition.config import load_config
-    from erudition.interface import load_interface
-    from erudition.manifest import load_manifest
 
     config = load_config()
     manifest = load_manifest(config.vault_path, config.manifest_path)
@@ -399,17 +396,16 @@ def load_context(
     scope = None
     transcripts_dir = spec.transcripts_path(host)
     from erudition import access
-    from erudition.access import AccountView, ScopeError
 
     lock = access.load_lock(config.vault_path)
     try:
         name = access.run_as(access.current_account(config.vault_path, transcript, lock=lock), scope_name, lock)
     except access.AccessRefused as exc:
-        raise ScopeError(f"{exc} ({exc.detail})") from exc
+        raise access.ScopeError(f"{exc} ({exc.detail})") from exc
     if name is not None:
         if not isinstance(lock, access.AccessTable):
-            raise ScopeError(f"{access.NOT_APPROVED} ({lock.kind})")
-        scope = AccountView(name, lock, config.vault_path)
+            raise access.ScopeError(f"{access.NOT_APPROVED} ({lock.kind})")
+        scope = access.AccountView(name, lock, config.vault_path)
         folder = access.account_config_dir(lock, name, key)
         if folder is None:
             return None, f"account {name} has no config_dir"
@@ -459,10 +455,8 @@ def run(args: list[str]) -> int:
         parser.print_usage()
         return 2
 
-    from erudition.config import EruditionConfigError
-    from erudition.interface import InterfaceError
-    from erudition.manifest import ManifestError
     from erudition.access import ScopeError
+    from erudition.config import EruditionConfigError
 
     try:
         ctx, why = load_context(opts.dry_run, opts.scope, opts.transcript)

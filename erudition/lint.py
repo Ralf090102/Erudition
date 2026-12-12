@@ -44,8 +44,8 @@ from urllib.parse import unquote
 from erudition import pending
 from erudition.dailynote import read_json, write_atomic
 from erudition.logline import split_source
-from erudition.interface import Interface, NoteType
-from erudition.manifest import DEFAULT_MANIFEST_PATH, path_under
+from erudition.interface import Interface, InterfaceError, NoteType, load_interface
+from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, load_manifest, path_under
 
 _STATE_VERSION = 1
 _MAX_STOP_LINES = 5
@@ -619,8 +619,6 @@ def run(argv: list[str]) -> int:
     import argparse
 
     from erudition.config import EruditionConfigError, load_config
-    from erudition.interface import InterfaceError, load_interface
-    from erudition.manifest import ManifestError, load_manifest
 
     parser = argparse.ArgumentParser(prog="erudition lint", description="Check notes against the vault's interface.")
     parser.add_argument("paths", nargs="*", help="files or folders to report on (default: the whole vault)")
