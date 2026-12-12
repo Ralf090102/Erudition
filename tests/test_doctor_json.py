@@ -23,7 +23,7 @@ from test_bootstrap import setup  # noqa: F401  (a fixture healthy uses)
 from test_bootstrap_scope import FAKE_CLAUDE as SCOPE_FAKE_CLAUDE
 from test_bootstrap_scope import MANIFEST as SCOPE_MANIFEST
 from test_bootstrap_scope import SCOPE_FRAGMENT, TEMPLATE
-from test_doctor import healthy  # noqa: F401  (a fixture)
+from test_doctor import _executable, healthy  # noqa: F401  (a fixture)
 
 GOLDEN = Path(__file__).parent / "fixtures" / "doctor_golden"
 ACCOUNT = "acme"
@@ -460,3 +460,100 @@ def test_help_lists_json(scoped):
     result = _cli(scoped, "doctor", "--help")
 
     assert result.returncode == 0 and "--json" in result.stdout
+
+
+# --- what a run reports for each part it finds broken ------------------------------
+
+
+def _no_config_dir(world, monkeypatch):
+    _edit_manifest(world, 'config_dir = "~/.claude-work/.claude"\n', "")
+    approve(world["vault"])
+
+
+def _mcp_env_changed(world, monkeypatch):
+    path = world["config"] / ".claude.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["mcpServers"]["eru"]["env"]["ERUDITION_SCOPE"] = "other"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _no_skills_dir(world, monkeypatch):
+    _edit_manifest(world, 'skills_dir = "System/Claude/skills"\n', "")
+
+
+def _hooks_removed(world, monkeypatch):
+    path = world["config"] / "settings.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["hooks"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _vault_settings_not_json(world, monkeypatch):
+    (world["vault"] / ".claude").mkdir()
+    (world["vault"] / ".claude" / "settings.json").write_text("{", encoding="utf-8")
+
+
+def _lock_gone_after_the_scope_was_read(world, monkeypatch):
+    """The lock disappears between run_scope's read of it and the deny check's."""
+    from erudition.manifest import load_manifest
+
+    vault = world["vault"]
+    scope = bootstrap.approved_scope(vault, load_manifest(vault), ACCOUNT)
+    monkeypatch.setattr(bootstrap, "approved_scope", lambda *args: scope)
+    (vault / access.LOCK_PATH).unlink()
+
+
+def _every_zone_entry_exists(world, monkeypatch):
+    (world["vault"] / "Memory").mkdir()
+    (world["vault"] / "Memory" / "writing.md").write_text("x\n", encoding="utf-8")
+    (world["vault"] / "Templates").mkdir()
+
+
+def _claude_answering(auth_status_py):
+    """A `claude` first on PATH whose every call runs `auth_status_py`."""
+    def make(world, monkeypatch):
+        bin_dir = world["tmp"] / "bin2"
+        bin_dir.mkdir()
+        (bin_dir / "fake.py").write_text(f"import json, sys\n{auth_status_py}\n", encoding="utf-8")
+        _executable(bin_dir, "claude", bin_dir / "fake.py")
+        monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ["PATH"])
+    return make
+
+
+def _no_claude(world, monkeypatch):
+    monkeypatch.setenv("PATH", str(world["tmp"] / "empty"))
+
+
+_REAL_GH_LOGIN = doctor._gh_login  # `scoped` stubs it
+
+
+def _no_gh(world, monkeypatch):
+    monkeypatch.setattr(doctor, "_gh_login", _REAL_GH_LOGIN)
+    monkeypatch.setenv("PATH", str(world["tmp"] / "empty"))
+
+
+@pytest.mark.parametrize(("breaks", "scope", "expected"), [
+    (_no_config_dir, ACCOUNT, "❌ scope: account acme has no config_dir → add config_dir to [accounts.acme]"),
+    (_mcp_env_changed, ACCOUNT, "❌ mcp: eru has the wrong command or env → erudition bootstrap --scope acme"),
+    (_no_skills_dir, ACCOUNT, "❌ skills: the manifest has no [bootstrap] skills_dir → add it"),
+    (_hooks_removed, ACCOUNT, "❌ hooks: settings.json lacks the --scope acme hooks → erudition bootstrap --scope acme"),
+    (_vault_settings_not_json, ACCOUNT, "⚠️ vault hooks: .claude/settings.json isn't valid JSON; can't check it"),
+    (_lock_gone_after_the_scope_was_read, ACCOUNT,
+     f"❌ deny: {access.LOCK_PATH} is missing → run `erudition access approve` as the personal account"),
+    (_every_zone_entry_exists, None, "✅ zones: 2 zone(s), every notes path exists"),
+    (_claude_answering('print(json.dumps({"loggedIn": True, "orgName": "Acme Org"}))'), ACCOUNT,
+     "ℹ️ login: logged in to Acme Org"),
+    (_claude_answering('print("not json")'), ACCOUNT, "ℹ️ login: unknown (claude auth status failed)"),
+    (_claude_answering("sys.exit(1)"), ACCOUNT, "ℹ️ login: unknown (claude auth status failed)"),
+    (_no_claude, ACCOUNT, "ℹ️ login: claude not found"),
+    (_no_gh, ACCOUNT, "ℹ️ gh login: not logged in (or gh not found)"),
+], ids=["no config_dir", "mcp env", "no skills_dir", "no hooks", "vault settings", "lock gone", "zones",
+        "logged in", "auth not json", "auth fails", "no claude", "no gh"])
+def test_each_broken_part_gets_its_own_line(scoped, capsys, monkeypatch, breaks, scope, expected):
+    _bootstrap(scoped, capsys)
+    _bootstrap(scoped, capsys, "--scope", ACCOUNT)
+    breaks(scoped, monkeypatch)
+
+    _, out = _text(scoped, capsys, *(["--scope", scope] if scope else []))
+
+    assert expected in out.splitlines(), out
