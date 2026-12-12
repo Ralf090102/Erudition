@@ -84,17 +84,10 @@ def add_pending(vault: Path, interface: Interface, draft: Draft) -> LogResult:
     """Write `draft` into its Daily's pending section. Status "written",
     "updated" (same id was pending, replaced), "duplicate" (already in the
     Log) or "refused"."""
-    project, what, outcome = (" ".join(x.split()) for x in (draft.project, draft.what, draft.outcome))
-    refusal = logline._check(interface, project, what, draft.source, draft.id)
-    if refusal:
-        return LogResult("refused", f"Refused: {refusal}. Nothing written.")
-    try:
-        day = dt.date.fromisoformat(draft.date) if draft.date else dt.date.today()
-    except ValueError:
-        return LogResult("refused", f"Refused: date {draft.date!r} is not YYYY-MM-DD. Nothing written.")
-    rel = interface.daily_path(day)
-    target = Path(vault) / rel
-    line = logline.format_line(project, what, outcome, draft.source, draft.id, draft.account)
+    prepared = logline._prepare(vault, interface, draft, draft.source, draft.id)
+    if isinstance(prepared, LogResult):
+        return prepared
+    day, rel, target, line = prepared
 
     with logline.vault_lock(vault):
         if target.is_file():
