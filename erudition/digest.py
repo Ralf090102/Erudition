@@ -403,8 +403,7 @@ def load_context(
     except access.AccessRefused as exc:
         raise access.ScopeError(f"{exc} ({exc.detail})") from exc
     if name is not None:
-        if not isinstance(lock, access.AccessTable):
-            raise access.ScopeError(f"{access.NOT_APPROVED} ({lock.kind})")
+        assert isinstance(lock, access.AccessTable)
         scope = access.AccountView(name, lock, config.vault_path)
         folder = access.account_config_dir(lock, name, key)
         if folder is None:

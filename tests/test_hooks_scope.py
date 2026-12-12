@@ -547,6 +547,7 @@ def test_scoped_digest_writes_one_amblee_draft(env, transcripts, capsys):
     assert len(pending) == 1
     assert pending[0].startswith("- [[Amblee]] worked on it (auto:session@")
     print(pending[0])
+    assert "digest: 1 session(s) dropped: no log grant on their project\n" in capsys.readouterr().err
 
 
 def test_scoped_backfill_keeps_the_personal_watermark(env, transcripts):
@@ -567,6 +568,12 @@ def test_personal_backfill_still_runs_git(env, transcripts):
 def test_unknown_scope_digest_fails_cleanly(env, capsys):
     assert digest.run(["--backfill", "--scope", "nope"]) == 1
     assert "tuncarp" in capsys.readouterr().out
+    manifest = env["vault"] / "System/machines.toml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        f"config_dir = '{env['config'].as_posix()}'\n", ""), encoding="utf-8")
+    approve(env["vault"])
+    assert digest.run(["--backfill", "--scope", "tuncarp"]) == 0
+    assert capsys.readouterr().out == "digest: account tuncarp has no config_dir\n"
 
 
 # --- the running account decides the scope (0.6.5) ---------------------------
@@ -916,19 +923,23 @@ repos = ["Kioku"]
 
 @pytest.mark.parametrize("in_worktree", [False, True])
 @pytest.mark.parametrize(("allow", "drafted"), [('"read", "write", "log"', True), ('"read", "write"', False)])
-def test_a_shared_repo_session_logs_to_its_project_with_the_account_tag(env, monkeypatch, allow, drafted, in_worktree):
+def test_a_shared_repo_session_logs_to_its_project_with_the_account_tag(env, monkeypatch, allow, drafted, in_worktree,
+                                                                         capsys):
     vault = env["vault"]
     _write(vault / "System/machines.toml", SHARED_KIOKU.format(
         code=env["code"].as_posix(), config=env["config"].as_posix(), allow=allow))
     _write(vault / "01-Projects/Kioku/Kioku.md", "---\ntype: project\nstatus: building\n---\n\n## Why\nx\n")
+    _write(vault / "01-Projects/Kioku/Decks/Decks.md", "---\ntype: project\nstatus: building\n---\n\n## Why\nx\n")
     kioku = env["code"] / "Kioku"
     _write(kioku / "README.md", "x\n")
     approve(vault)
     cwd = _worktrees(kioku, env["tmp"] / "t3-worktrees")[1] if in_worktree else kioku
     _transcript(env["config"] / "projects", "33333333-aaaa-bbbb-cccc-000000000003", cwd, "add decks")
+    _transcript(env["config"] / "projects", "55555555-aaaa-bbbb-cccc-000000000005", env["tmp"] / "elsewhere", "x")
     monkeypatch.setattr(digest, "summarise", lambda record, project, *a, **k: Summary("added decks", "", "llm"))
     monkeypatch.setattr(digest, "digest_git", lambda *a, **k: None)
     assert digest.run(["--backfill", "--scope", "tuncarp"]) == 0
+    assert f" skipped ({1 if drafted else 2} not allowlisted)," in capsys.readouterr().out
     text = (vault / f"Daily/{D0}.md").read_text(encoding="utf-8")
     kioku = [line for line in text.splitlines() if line.startswith("- [[Kioku]]")]
     if drafted:

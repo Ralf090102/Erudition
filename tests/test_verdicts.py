@@ -190,3 +190,7 @@ def test_a_record_with_a_wrong_field_type_is_unreadable_not_a_crash(stats):
 
     assert code == 0
     assert out.splitlines()[-1] == "skipped 1 unreadable lines"
+    undated = {**json.loads(_rec("Alpha", "approved")), "resolved_at": "nope"}
+    assert stats([_rec("Beta", "approved"), json.dumps(undated)]) == (
+        0, "verdicts, last 30 days: 1 (1 approved, 0 edited, 0 discarded)\ndiscard rate 0%, edit rate 0%\n"
+           "- Beta: 1 (1 approved, 0 edited, 0 discarded)\nskipped 1 unreadable lines\n")
