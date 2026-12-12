@@ -695,12 +695,11 @@ def _repo_of(manifest, cwd: str) -> tuple[str | None, Path | None]:
     that holds `cwd`, or (None, None). In a linked worktree, the name is its
     main checkout's and the checkout is the worktree."""
     from erudition.gate import project_of
-    from erudition.worktree import in_projects_root
 
     root = (manifest.current_host()[1] or {}).get("projects_root")
     if not root or not cwd:
         return None, None
-    judged, worktree = in_projects_root(os.path.join(cwd, "x"), Path(root).expanduser())
+    judged, worktree = git_utils.in_projects_root(os.path.join(cwd, "x"), Path(root).expanduser())
     found = project_of(str(Path(root).expanduser()), str(judged))
     if found is None:
         return None, None
@@ -1001,7 +1000,6 @@ def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
 
     def can_write(repo: Path) -> str | None:
         from erudition import denyrules
-        from erudition.worktree import in_projects_root
 
         if table is not None:
             root = table.projects_root(host)
@@ -1015,7 +1013,7 @@ def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
                 f"{account.id} can't commit or push on {host}: the approved access has no projects_root for "
                 f"{host}, so no repo can be judged (ask the user to add [hosts.{host}] and approve)"
             )
-        repo = in_projects_root(repo, root)[0]
+        repo = git_utils.in_projects_root(repo, root)[0]
         top = access._top_folder(repo, root)
         if top is None:
             return None

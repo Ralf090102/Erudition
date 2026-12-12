@@ -277,7 +277,7 @@ def project_for(
     """The project note a session's work belongs to, or None when it must be
     dropped: cwd in the vault, outside projects_root, or not allowlisted.
     A cwd in a linked worktree counts as its main checkout."""
-    from erudition.worktree import in_projects_root
+    from erudition.git_utils import in_projects_root
 
     if not session.cwd:
         return None

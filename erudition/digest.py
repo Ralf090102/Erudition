@@ -202,7 +202,7 @@ def shared_repo_project(cwd: str, ctx: Context) -> str | None:
     the zone's project note named like the repo folder, else its only
     project note. None otherwise, and always for a cwd in the vault."""
     from erudition import access, denyrules
-    from erudition.worktree import in_projects_root
+    from erudition.git_utils import in_projects_root
 
     scope = ctx.scope
     if scope is None or not cwd:

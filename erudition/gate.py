@@ -97,7 +97,7 @@ def check(hook_input: dict) -> tuple[int, str]:
     root, exempt, exempt_where = _settings()
     if not root:
         return ALLOW, ""
-    from erudition.worktree import in_projects_root
+    from erudition.git_utils import in_projects_root
 
     judged, worktree = in_projects_root(path, root)
     found = project_of(root, str(judged))
