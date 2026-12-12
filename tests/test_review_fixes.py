@@ -259,6 +259,8 @@ def test_stale_lock_is_taken_over(tmp_path):
 def test_upsert_validates(vault, interface):
     bad = logline.upsert_log_line(vault, interface, Draft("A", "x", "", "nope", "git-1", "2026-12-05"))
     assert bad.status == "refused"
+    no_id = logline.upsert_log_line(vault, interface, Draft("A", "x", "", "manual", "", "2026-12-05"))
+    assert no_id.message == "Refused: upsert needs an id. Nothing written."
 
 
 # --- B11: the detached digest gets the hook's vault ---------------------------------
@@ -269,6 +271,7 @@ def test_launch_passes_the_vault(tmp_path):
     vault = tmp_path / "v"
     vault.mkdir()
     code = f"import os; open(r'{out}', 'w').write(os.environ.get('ERUDITION_VAULT_PATH', ''))"
+    log = write(vault / ".erudition" / launch.LOG_NAME, "".join(f"{i}\n" for i in range(300)))
     launch.launch_detached([sys.executable, "-c", code], vault)
     for _ in range(100):
         if out.exists() and out.read_text():
@@ -276,6 +279,7 @@ def test_launch_passes_the_vault(tmp_path):
         time.sleep(0.1)
     assert out.read_text() == str(vault)
     assert (vault / ".erudition" / launch.LOG_NAME).exists()
+    assert len(log.read_text().splitlines()) == 200
 
 
 def test_trim_keeps_last_lines(tmp_path):
@@ -309,6 +313,7 @@ def test_not_a_vault(tmp_path):
     from erudition.bootstrap import not_a_vault
 
     assert "not a vault" in not_a_vault(tmp_path)
+    assert not_a_vault(tmp_path / "missing") == f"{tmp_path / 'missing'} is not a folder"
     (tmp_path / ".obsidian").mkdir()
     assert not_a_vault(tmp_path) is None
     other = tmp_path / "m"

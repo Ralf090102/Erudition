@@ -144,8 +144,9 @@ def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | Non
 
 
 def fingerprint(lock_sha: str, repos: Survey, vault: Path) -> str:
-    """sha256 of the lock, every (folder, origin) pair, the live hints and,
-    from `RULES_VERSION` 2 on, the rules version."""
+    """sha256 of the lock, every (folder, origin) pair, the live hints, the
+    rules version and the vault's path (the record moves with the vault, and
+    a moved vault needs its new path denied)."""
     pairs = []
     for folder, url in repos:
         remote = access.normalise_remote(url)
@@ -153,7 +154,7 @@ def fingerprint(lock_sha: str, repos: Survey, vault: Path) -> str:
         pairs.append((same_path_key(folder.name), origin))
     hints, notes = live_hints(vault)
     body = [lock_sha, sorted(pairs), sorted((same_path_key(k), v) for k, v in hints.items()), notes, RULES_VERSION]
-    return hashlib.sha256(json.dumps(body).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps([*body, str(vault)]).encode("utf-8")).hexdigest()
 
 
 def _read_json(path: Path) -> dict:

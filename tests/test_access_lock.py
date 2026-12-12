@@ -66,6 +66,8 @@ def _break(world, how):
         path.write_text(text.replace('allow = ["read"]', 'allow = ["read", "write"]'), encoding="utf-8")
     elif how == "newer":
         path.write_text(text.replace("schema = 2\napproved_at", "schema = 3\napproved_at"), encoding="utf-8")
+    elif how == "unversioned":
+        path.write_text(text.replace("schema = 2\napproved_at", "approved_at"), encoding="utf-8")
     elif how == "garbage":
         path.write_text("not = [valid", encoding="utf-8")
 
@@ -73,7 +75,7 @@ def _break(world, how):
 @pytest.mark.parametrize(
     ("how", "kind"),
     [("missing", "missing"), ("conflict", "unreadable"), ("edited", "hash_mismatch"),
-     ("newer", "newer_schema"), ("garbage", "unreadable")],
+     ("newer", "newer_schema"), ("garbage", "unreadable"), ("unversioned", "unreadable")],
 )
 def test_each_lock_problem_fails_closed_with_the_one_refusal_text(world, how, kind):
     _break(world, how)

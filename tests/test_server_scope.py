@@ -11,6 +11,8 @@ import sys
 import pytest
 from conftest import approve
 
+from erudition import refusals
+
 TODAY = dt.date.today()
 D0 = TODAY.isoformat()
 D1 = (TODAY - dt.timedelta(days=1)).isoformat()
@@ -200,9 +202,11 @@ def test_a_slow_search_keeps_the_exact_no_match_text(scoped_server, no_slow_noti
     assert scoped_server.search_notes("Fitness") == "No matches for account 'tuncarp'."
 
 
-def test_search_finds_scope_hits(scoped_server):
+def test_search_finds_scope_hits(scoped_server, monkeypatch):
     result = scoped_server.search_notes("Agency")
     assert "01-Projects/Tuncarp/Tuncarp.md" in result
+    monkeypatch.setattr(scoped_server, "_SLOW_SEARCH_THRESHOLD_SECONDS", -1)
+    assert "across 6 note(s)" in scoped_server.search_notes("Agency")
 
 
 def test_search_folder_outside_refuses(scoped_server):
@@ -243,11 +247,13 @@ def test_writes_outside_notes_refuse(scoped_server, vault, path):
     assert before == after
 
 
-def test_memory_tools_refuse(scoped_server):
+def test_memory_tools_refuse(scoped_server, vault):
     expected = "Refused: tuncarp has no grant for memory tools."
     assert scoped_server.list_memory_types() == expected
     assert scoped_server.save_memory("feedback", "x", "y", "z (stated 2026-01-01)") == expected
     assert scoped_server.sync_memory() == expected
+    logged = [(e["action"], e["surface"]) for e in refusals.read(vault) if e["action"] == "memory"]
+    assert logged == [("memory", "list_memory_types"), ("memory", "save_memory"), ("memory", "sync_memory")]
 
 
 # --- Log -------------------------------------------------------------------
@@ -266,6 +272,7 @@ def test_append_log_line_scope_projects_only(scoped_server, vault):
 def test_list_pending_hides_personal_lines(scoped_server):
     result = scoped_server.list_pending()
     assert "work1111" in result and "home2222" not in result and "stretched" not in result
+    assert "couldn't be read" not in result
 
 
 def test_list_pending_warning_names_no_personal_daily(scoped_server, vault):
@@ -287,6 +294,7 @@ def test_resolve_pending_personal_and_unknown_ids_refuse_alike(scoped_server, va
     assert scoped_server.resolve_pending(approve=["home2222"]) == "Refused: id home2222 not found."
     assert scoped_server.resolve_pending(approve=["zzzz"]) == "Refused: id zzzz not found."
     assert scoped_server.resolve_pending(discard=["home2222"]) == "Refused: id home2222 not found."
+    assert scoped_server.resolve_pending(edits={"home2222": "moved"}) == "Refused: id home2222 not found."
     assert "^home2222" in (vault / f"Daily/{D0}.md").read_text(encoding="utf-8")
 
 
@@ -322,10 +330,20 @@ def test_recent_log_named_project(scoped_server):
     assert scoped_server.recent_log(project="Fitness") == "Refused: tuncarp has no grant to log to this project."
 
 
-def test_recent_log_personal_mode_sees_everything(personal):
+def test_recent_log_personal_mode_sees_everything(personal, vault):
+    three_days_ago = (TODAY - dt.timedelta(days=3)).isoformat()
+    (vault / f"Daily/{three_days_ago}.md").write_text("---\ntype: daily\n---\n\n## Notes\nno log\n", encoding="utf-8")
     result = personal.recent_log()
     assert "ran 5k" in result and "kickoff call" in result
+    assert result.splitlines() == [
+        f"{D0} - [[Fitness]] ran 5k (manual)",
+        f"{D0} - [[Tuncarp]] kickoff call (manual)",
+        f"{D1} - [[Amblee]] fixed deploy (manual)",
+        f"{D2} - [[Tuncarp]] old line (manual)",
+    ]
     assert "ran 5k" in personal.recent_log(project="Fitness")
+    assert "ran 5k" in personal.recent_log(project=" Fitness ")
+    assert personal.recent_log(project="Erudition") == "No Log lines in the last 14 day(s)."
 
 
 def test_scope_info(scoped_server, personal):

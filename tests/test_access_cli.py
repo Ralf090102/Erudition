@@ -71,6 +71,14 @@ def test_approve_prints_one_line_per_change(approved):
 
 def test_approve_with_nothing_changed_says_so(approved):
     assert "already approved" in _ok(cli(approved, "access", "approve"))
+    code, text = approved.code.as_posix(), approved.manifest.read_text(encoding="utf-8")
+    approved.manifest.write_text(text.replace(f"projects_root = '{code}'", f"projects_root = '{code}2'"), encoding="utf-8")
+    assert f"~ projects_root {HOST} {code} -> {code}2" in _ok(cli(approved, "access", "approve", "--yes"))
+    assert access.canonical(access.load_lock(approved.vault)) == access.canonical(load_manifest(approved.vault).access)
+    approved.manifest.write_text(text.replace(f"projects_root = '{code}'", 'account_config_dir.tuncarp = "~/x"'),
+                                 encoding="utf-8")
+    out = cli(approved, "access", "approve").stdout
+    assert f"~ projects_root {HOST} {code}2 -> none" in out and f"~ host_config_dirs tuncarp none -> {HOST}=~/x" in out
 
 
 def test_approve_from_a_work_config_folder_refuses(approved):
@@ -125,6 +133,18 @@ def test_show_from_a_work_account_refuses(approved):
     result = cli(approved, "access", "show", "tuncarp", CLAUDE_CONFIG_DIR=str(approved.work_config))
     assert result.returncode == 1 and "only the personal account" in result.stdout
     assert "professional/tuncarp" not in result.stdout
+
+
+@pytest.mark.parametrize("command", [
+    ("access", "suggest", "shared/kioku"),
+    ("zone", "add", "shared/new", "--notes", "01-Projects/Orion", "--yes"),
+    ("access", "purge", "tuncarp", "--apply", "--yes"),
+])
+def test_changing_commands_refuse_a_work_account(approved, command):
+    before = tree(approved.vault)
+    result = cli(approved, *command, CLAUDE_CONFIG_DIR=str(approved.work_config))
+    assert result.returncode == 1 and "only the personal account" in result.stdout
+    assert tree(approved.vault) == before
 
 
 def test_scope_add_writes_tables_that_validate(world):
@@ -196,7 +216,7 @@ def test_export_takes_the_zone_its_log_and_notes_the_account_touched(approved, t
     personal.parent.mkdir()
     personal.write_text("---\ntouched_by: [tuncarp]\n---\n\n# Idea\n", encoding="utf-8")
     out = tmp_path / "export"
-    _ok(cli(approved, "access", "export", "professional/tuncarp", str(out)))
+    assert f"Exported professional/tuncarp to {out}: " in _ok(cli(approved, "access", "export", "professional/tuncarp", str(out)))
     files = set(tree(out))
     assert {"01-Projects/Tuncarp/Tuncarp.md", "01-Projects/Tuncarp/Amblee/Amblee.md",
             "Scratch/idea.md", "Log.md", "README.md"} <= files
@@ -229,6 +249,9 @@ def test_export_of_a_shared_zone_leaves_out_another_shared_zones_touched_notes(a
 def test_export_into_the_vault_refuses(approved):
     result = cli(approved, "access", "export", "professional/tuncarp", str(approved.vault / "out"))
     assert result.returncode == 1 and "inside the vault" in result.stdout
+    result = cli(approved, "access", "export", "shared/nope", str(approved.vault.parent / "out"))
+    assert result.returncode == 1
+    assert "Known zones: professional/tuncarp, shared/kioku, shared/reference" in result.stdout
 
 
 def test_purge_reports_and_changes_nothing(approved):
@@ -241,6 +264,8 @@ def test_purge_reports_and_changes_nothing(approved):
     assert "Notes it touched: 2\n  01-Projects/Kioku/decks.md\n  01-Projects/Tuncarp/Tuncarp.md\n" in out
     assert "Touched only by tuncarp: 1\n  01-Projects/Kioku/decks.md\n" in out
     assert "Untagged Log lines on its projects before" in out and ": 1 (written before v6" in out
+    result = cli(approved, "access", "purge", "personal")
+    assert result.returncode == 1 and "nothing to purge" in result.stdout
 
 
 def test_purge_apply_without_a_terminal_exits_2(approved):
@@ -251,8 +276,13 @@ def test_purge_apply_without_a_terminal_exits_2(approved):
 
 
 def test_purge_apply_removes_the_tags_and_keeps_every_note(approved):
+    block = approved.vault / "Scratch" / "block.md"
+    block.parent.mkdir()
+    block.write_text("---\ntouched_by:\n  - personal\n  - tuncarp\n---\n\n# Block\n", encoding="utf-8")
     notes = {p for p in tree(approved.vault) if p.endswith(".md")}
-    _ok(cli(approved, "access", "purge", "tuncarp", "--apply", "--yes"))
+    out = _ok(cli(approved, "access", "purge", "tuncarp", "--apply", "--yes"))
+    assert "Purge report for tuncarp:" in out and "Purged tuncarp: removed 3 Log line(s)" in out
+    assert "touched_by: [personal]\n---" in block.read_text(encoding="utf-8")
     assert {p for p in tree(approved.vault) if p.endswith(".md")} == notes
     daily = (approved.vault / f"Daily/{TODAY.isoformat()}.md").read_text(encoding="utf-8")
     assert not any(line in daily for line in TAGGED)
@@ -267,12 +297,13 @@ def test_purge_apply_removes_the_tags_and_keeps_every_note(approved):
 def test_zone_grant_and_revoke_edit_only_the_account_table(world):
     before = world.manifest.read_text(encoding="utf-8")
     _ok(cli(world, "zone", "add", "professional/side", "--notes", "01-Projects/Orion"))
-    _ok(cli(world, "zone", "grant", "tuncarp", "professional/side", "read"))
+    assert _ok(cli(world, "zone", "grant", "tuncarp", "professional/side", "read")).startswith("Granted read")
     table = load_manifest(world.vault).access
     assert table.accounts["tuncarp"].allows("professional/side", "read")
     _ok(cli(world, "zone", "revoke", "tuncarp", "professional/side"))
     after = world.manifest.read_text(encoding="utf-8")
     assert after.startswith(before[: before.index("[accounts.tuncarp]")])
+    assert ']\n\n[zones."professional/tuncarp"]' in after
     assert not load_manifest(world.vault).access.accounts["tuncarp"].has_grant_on("professional/side")
 
 
@@ -281,6 +312,14 @@ def test_zone_grant_with_an_unknown_action_changes_nothing(world):
     result = cli(world, "zone", "grant", "tuncarp", "shared/reference", "read,delete")
     assert result.returncode == 1 and "read, write, log" in result.stdout
     assert world.manifest.read_bytes() == before
+    result = cli(world, "zone", "add", "shared/kioku", "--notes", "01-Projects/Orion")
+    assert result.returncode == 1 and "Zone shared/kioku already exists." in result.stdout
+    assert world.manifest.read_bytes() == before
+    world.manifest.write_text(before.decode("utf-8").replace('deny_terms = ["Exampleco"]', "deny_terms = 5"), encoding="utf-8")
+    broken = world.manifest.read_bytes()
+    result = cli(world, "zone", "add", "professional/side", "--notes", "01-Projects/Orion")
+    assert result.returncode == 1 and "Nothing changed, manifest restored" in result.stdout
+    assert world.manifest.read_bytes() == broken
 
 
 def _transcript(path: Path, text: str) -> Path:

@@ -95,6 +95,28 @@ def test_promptless_file_is_none(tmp_path):
     assert parse(tmp_path / "missing.jsonl") is None
 
 
+def test_parse_tolerates_odd_records(tmp_path):
+    """Shapes the format doesn't promise are skipped, a bad line after a
+    prompt doesn't repeat it, a tool turn's text is no prompt, a user prompt
+    is never the final reply, and a plain-string log result still counts."""
+    path = write_jsonl(tmp_path / "p" / "odd.jsonl", [
+        user("fix the widget"),
+        "{not json",
+        {"type": "user"},
+        {"type": "user", "message": {}},
+        {"type": "assistant", "message": {}},
+        assistant(["x", {"type": "tool_use", "id": "t1", "name": "Edit", "input": "x"}]),
+        user([{"type": "tool_result", "tool_use_id": "t1", "content": "ok"}, {"type": "text", "text": "noise"}]),
+        assistant([{"type": "tool_use", "id": "log1", "name": "mcp__eru__append_log_line", "input": {"project": "Widget"}}]),
+        user([{"type": "tool_result", "tool_use_id": "log1", "content": "Logged to Daily/x.md: - [[Widget]] Fixed it"}]),
+        user([{"type": "text", "text": "thanks"}]),
+    ])
+    s = parse(str(path))
+    assert s.prompts == ["fix the widget", "thanks"]
+    assert s.final == ""
+    assert s.logged_projects == ["Widget"]
+
+
 @pytest.mark.parametrize(
     ("command", "expected"),
     [
@@ -105,6 +127,9 @@ def test_promptless_file_is_none(tmp_path):
         ('git commit --message "Five"', ["Five"]),
         ('git status && git commit -m "Six" && git commit -m "Seven"', ["Six", "Seven"]),
         ("echo git committed", []),
+        ("git commit -m fix:typo", ["fix:typo"]),
+        ('git commit -m"Fix it"', ["Fix it"]),
+        ("git commit -F msg.txt && git tag -a v1 -m 'Release'", []),
     ],
 )
 def test_commit_messages(command, expected):
@@ -138,10 +163,15 @@ def test_project_for_ignores_case_on_windows_and_mac():
     assert project_for(Session(SID, Path("x"), cwd=r"d:\code\widget"), ROOT, SPEC, VAULT) == "WidgetApp"
 
 
-def test_project_for_posix_paths():
+def test_project_for_posix_paths(monkeypatch):
     spec = AutomationSpec(enabled=True, projects={"Widget": "WidgetApp"})
     s = Session(SID, Path("x"), cwd="/Users/me/GitHub/Widget/app")
     assert project_for(s, "/Users/me/GitHub", spec, "/Users/me/Vault") == "WidgetApp"
+    assert project_for(s, "/Users/me/GitHub", spec, "/Users/me") is None  # projects_root inside the vault
+    assert project_for(s, "/Users/me/GitHub", spec, "/Users/me/GitHub/Widget/notes") is None  # vault inside the project
+    monkeypatch.setattr(sys, "platform", "linux")
+    other_case = Session(SID, Path("x"), cwd="/users/me/github/Widget/app")
+    assert project_for(other_case, "/Users/me/GitHub", spec, "/Users/me/Vault") is None
 
 
 def test_find_transcripts_top_level_only(tmp_path, session_file):
@@ -161,3 +191,8 @@ def test_record_for_llm_limits(session_file):
     assert all(len(line) <= 302 for line in text.splitlines() if line.startswith("- prompt"))
     assert "Final reply: Fixed and tested." in text
     assert len(record_for_llm(s, ROOT, limit=500)) <= 500
+    assert "\nUser prompts:\n- prompt 0 " in text
+    assert "\nFiles changed:\n- src/login.py\n- tests/test_login.py\n" in text
+    assert "\nCommits:\n- Fix login redirect\n- Add login test\n" in text
+    s.prompts = ["two\nlines"]
+    assert "\n- two lines\n" in record_for_llm(s, ROOT)

@@ -36,6 +36,8 @@ elif mode == "deny":
     print('{"what": "Shipped the AcmeCorp dashboard", "outcome": ""}')
 elif mode == "empty":
     print('{"what": "  ", "outcome": ""}')
+elif mode == "nowhat":
+    print('{"outcome": "tests pass"}')
 '''
 
 
@@ -75,7 +77,7 @@ def test_fenced_reply(fake):
 
 @pytest.mark.parametrize(
     ("mode", "reason"),
-    [("garbage", "unreadable"), ("fail", "exited 3"), ("empty", "empty")],
+    [("garbage", "unreadable"), ("nowhat", "unreadable"), ("fail", "exited 3"), ("empty", "empty")],
 )
 def test_fallback_uses_title(fake, mode, reason):
     out = run(fake, mode)

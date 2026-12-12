@@ -184,6 +184,10 @@ def test_destructive_rules_are_unchanged_for_both(world, capsys, who):
     "GIT_DIR={code}/JAT/.git git push",
     "env GIT_DIR={code}/JAT/.git GIT_WORK_TREE={code}/JAT git commit -am x",
     "export GIT_DIR={code}/JAT/.git; git push",
+    "env -C {code}/JAT git commit -am x",
+    "env --chdir={code}/JAT git push",
+    "git status; (cd {code}/JAT && git commit -m x)",
+    "cd {code}/JAT && cd {code}/Playground && cd - && git commit -m x",
 ])
 def test_a_repo_the_guard_cant_follow_blocks_commit_and_push(world, capsys, command):
     start = world.code / ("JAT" if "Playground" in command else "Playground")
@@ -366,6 +370,27 @@ def test_a_cd_followed_only_by_and_and_carries(tmp_path):
     assert asked == ["work", "work"]
 
 
+@pytest.mark.parametrize(("command", "repos"), [
+    ("cd $X && git -C {work} commit -m x", ["work"]),
+    ("cd && git status", []),
+    ('git commit -m "cd docs" && git push', ["personal", "personal"]),
+    ("which git", []),
+    ("ls ~/src/git", []),
+])
+def test_commands_the_guard_can_place_are_not_refused(tmp_path, command, repos):
+    """An absolute `-C` places the repo from an unknown folder, a bare `cd` goes home,
+    a `cd` inside git's arguments moves nothing, and a bare `git` word is no git call."""
+    asked: list[str] = []
+
+    def can_write(repo: Path) -> str | None:
+        asked.append(repo.name)
+        return None
+
+    command = command.format(work=(tmp_path / "work").as_posix())
+    assert git_guard.account_block(command, (tmp_path / "personal").as_posix(), "tuncarp", can_write) is None
+    assert asked == repos
+
+
 @pytest.mark.skipif(sys.platform == "win32", reason="on POSIX /d and /srv are ordinary folders")
 @pytest.mark.parametrize(("command", "repo"), [
     ("git -C /d/GitHub/personal-repo commit -m x", "/d/GitHub/personal-repo"),
@@ -391,7 +416,8 @@ def test_a_linked_worktree_is_judged_as_its_main_checkout(world, capsys, tmp_pat
 # --- v11/03: an unreadable command, a crashing destructive check, no vault ----------
 
 
-@pytest.mark.parametrize("raw", ["not json", "[]", '{{"transcript_path": {transcript}, "tool_input": {{"cmd": "git push"}}}}'])
+@pytest.mark.parametrize("raw", ["not json", "[]", '{{"transcript_path": {transcript}, "tool_input": {{"cmd": "git push"}}}}',
+                                 '{{"transcript_path": {transcript}, "tool_input": {{"command": 7}}}}'])
 def test_an_unreadable_command_is_blocked_for_a_work_account(world, capsys, monkeypatch, raw):
     import json
 

@@ -97,7 +97,6 @@ def _take(session: Session, record: dict) -> None:
     kind = record.get("type")
     if kind == "ai-title" and isinstance(record.get("aiTitle"), str):
         session.title = record["aiTitle"].strip()
-        return
     if record.get("isSidechain") or kind not in ("user", "assistant"):
         return
     stamp = _timestamp(record.get("timestamp"))

@@ -94,8 +94,8 @@ class SummaryRefused:
 
 
 def cut(text: str, limit: int) -> str:
-    """One line, at most `limit` characters, cut at a word with `…`."""
-    text = " ".join(text.split())
+    """`text` (already one line, as `neutralise` leaves it), at most `limit`
+    characters, cut at a word with `…`."""
     if len(text) <= limit:
         return text
     head = text[: limit - 1]
@@ -151,7 +151,7 @@ def _parse_reply(stdout: str) -> tuple[str, str] | None:
         data = json.loads(match.group(0))
     except ValueError:
         return None
-    if not isinstance(data, dict) or not isinstance(data.get("what"), str):
+    if not isinstance(data.get("what"), str):
         return None
     outcome: str = data["outcome"] if isinstance(data.get("outcome"), str) else ""
     return data["what"], outcome
@@ -173,7 +173,6 @@ def summarise(
     timeout: float = TIMEOUT_SECONDS,
 ) -> Summary | SummaryRefused:
     """`record_text` must already be redacted."""
-    deny_terms = list(deny_terms)
     argv = _command(summarizer)
     if argv is None:
         return fallback(title, first_prompt, "summarizer not found", deny_terms)

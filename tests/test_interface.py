@@ -1,5 +1,6 @@
 """Unit tests for erudition/interface.py: the vault's declared note interface."""
 
+import dataclasses
 from datetime import date
 from pathlib import Path
 
@@ -109,6 +110,8 @@ def test_malformed_toml_names_the_path(tmp_path):
         ("[memory]\nrequire_sessions = \"yes\"\n", "memory.require_sessions"),
         ("folders = 3\n", "folders must be a table"),
         ("[locations]\n\"a/*.md\" = 1\n", "locations"),
+        ("[types]\nproject = 1\n", "types.project must be a table"),
+        ("[tiers]\nnote = 1\n", "tiers.note must be a table"),
     ],
 )
 def test_wrong_shapes_raise_one_line_error_with_path(tmp_path, body, where):
@@ -154,16 +157,18 @@ def test_type_for(interface, path, expected):
 
 
 def test_folder_names_with_glob_characters_match_literally(tmp_path):
-    _write(tmp_path, "i.toml", '[locations]\n"P/*/{folder}.md" = "project"\n')
+    _write(tmp_path, "i.toml", '[locations]\n"P/*/{folder}.md" = "project"\n"**/{folder}.md" = "area"\n')
     loaded = load_interface(tmp_path, Manifest(notes_interface="i.toml"))
 
     assert loaded.type_for("P/[x]/[x].md") == "project"
     assert loaded.type_for("P/[x]/x.md") is None
+    assert loaded.type_for("top.md") is None
 
 
 def test_is_exempt_covers_the_folder_itself(interface):
     assert interface.is_exempt("00-Inbox")
     assert not interface.is_exempt("00-Inbox-old/x.md")
+    assert dataclasses.replace(interface, exempt=("03-Resources/",)).type_for("03-Resources/Top.md") is None
 
 
 def test_tier_for_type_and_kind(interface):

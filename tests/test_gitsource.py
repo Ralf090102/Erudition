@@ -83,9 +83,11 @@ def test_git_lines_skips_what_it_must(tmp_path):
     vault = make_repo(root / "Notes")
     commit(vault, "Vault commit")
     make_repo(root / "NoMail", email="")
+    make_repo(root / "Empty")
     spec = AutomationSpec(
         enabled=True,
-        projects={"Widget": "Widget App", "Plain": "Plain", "Missing": "Missing", "Notes": "Notes", "NoMail": "NoMail"},
+        projects={"Widget": "Widget App", "Plain": "Plain", "Missing": "Missing", "Notes": "Notes", "NoMail": "NoMail",
+                  "Empty": "Empty"},
     )
     # `since` mid-day: the day is still counted whole.
     report = git_lines(root, spec, dt.datetime(2026, 12, 5, 9, 30, tzinfo=dt.timezone.utc), vault, today=dt.date(2026, 12, 6))
@@ -234,13 +236,15 @@ def _squash(repo, title, body, when="2026-12-05T15:00:00+00:00"):
     })
 
 
-def test_a_github_squash_of_counted_work_adds_nothing(widget):
+@pytest.mark.parametrize("counted_first", [True, False])
+def test_a_github_squash_of_counted_work_adds_nothing(widget, counted_first):
     root, repo, spec, vault = widget
     git(repo, "checkout", "-q", "-b", "feature")
     commit(repo, "a", when="2026-12-05T10:00:00+00:00")
     commit(repo, "b", when="2026-12-05T11:00:00+00:00")
     git(repo, "checkout", "-q", "main")
-    count(root, spec, vault)
+    if counted_first:
+        count(root, spec, vault)
 
     _squash(repo, "Feature x (#9)", "* a\n\n* b")
     assert ("2026-12-05", "2 commits", "latest: b") in lines(count(root, spec, vault))

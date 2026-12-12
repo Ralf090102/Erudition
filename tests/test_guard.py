@@ -49,6 +49,9 @@ def _guard(capsys, command=None, raw=None):
         ("echo $(git reset --hard)", "git reset --hard"),
         ("/usr/bin/git push --force", "git push --force"),
         ("rtk git push --force", "git push --force"),
+        # A bare `git` word (or a path ending in /git) doesn't end the scan.
+        ("echo git; git push --force", "git push --force"),
+        ("cd ~/src/git && git reset --hard", "git reset --hard"),
     ],
 )
 def test_blocks_each_dangerous_command(capsys, command, pattern):
@@ -143,3 +146,9 @@ def test_a_crashing_destructive_check_allows_and_says_so(capsys, monkeypatch):
 
     assert exit_code == 0
     assert captured.err.strip() == "erudition hook git-guard failed (allowing): guard blew up"
+
+    from erudition import gate
+
+    monkeypatch.setattr(gate, "check", boom)
+    assert hooks.run_hook_cli(["hook", "ticket-gate"], stdin_text="{}") == 0
+    assert "erudition hook ticket-gate failed (allowing): guard blew up" in capsys.readouterr().err.splitlines()

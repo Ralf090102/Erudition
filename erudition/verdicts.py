@@ -37,7 +37,6 @@ def append(vault: Path, verdicts: list[Verdict]) -> None:
     if not fresh:
         return
     path = verdicts_path(vault)
-    path.parent.mkdir(parents=True, exist_ok=True)
     torn = path.is_file() and path.read_bytes()[-1:] not in (b"", b"\n")
     with path.open("a", encoding="utf-8", newline="\n") as handle:
         if torn:

@@ -36,7 +36,6 @@ def open_index(vault_path: Path) -> sqlite3.Connection:
             "CREATE VIRTUAL TABLE IF NOT EXISTS notes_fts "
             "USING fts5(path UNINDEXED, content, tokenize='porter unicode61')"
         )
-        conn.commit()
     except sqlite3.OperationalError as exc:
         conn.close()
         raise SearchIndexUnavailable(

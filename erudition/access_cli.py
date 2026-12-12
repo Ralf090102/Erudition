@@ -557,9 +557,7 @@ def _accepted_text(text: str, offer: suggest.Offer) -> str:
             text = _with_grant(text, tomllib.loads(text), reader, offer.zone, ["read"])
         return text
     key = ("zones", offer.source_zone)
-    raw = (tomllib.loads(text).get("zones") or {}).get(offer.source_zone)
-    if not isinstance(raw, dict):
-        raise AccessCliError(f"Unknown zone {offer.source_zone!r}.")
+    raw = tomllib.loads(text)["zones"][offer.source_zone]
     _require_plain(text, key)
     return set_table(text, key, {**raw, "notes": [*raw.get("notes", []), offer.target]})
 

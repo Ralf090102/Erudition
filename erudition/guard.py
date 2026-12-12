@@ -45,6 +45,7 @@ import os
 import re
 import sys
 from collections.abc import Callable
+from itertools import accumulate
 from pathlib import Path, PureWindowsPath
 
 BLOCK = 2
@@ -165,12 +166,7 @@ def windows_target(target: str) -> str | None:
 def _climbs_above_drive(path: PureWindowsPath) -> bool:
     """True when a `..` in `path` goes above its drive root, where Git Bash
     lands in its own install folder (`/c/..`) instead of staying on `C:\\`."""
-    depth = 0
-    for part in path.parts[1:]:
-        depth += -1 if part == ".." else 1
-        if depth < 0:
-            return True
-    return False
+    return any(depth < 0 for depth in accumulate(-1 if part == ".." else 1 for part in path.parts[1:]))
 
 
 def _place(base: Path | None, target: str) -> Path | None:
@@ -190,7 +186,6 @@ def _place(base: Path | None, target: str) -> Path | None:
             return None if _climbs_above_drive(pure) else Path(os.path.normpath(native))
         if base is not None and not native.startswith("~") and _climbs_above_drive(PureWindowsPath(str(base)) / pure):
             return None
-        target = native
     path = Path(target).expanduser()
     if path.is_absolute():
         return Path(os.path.normpath(path))

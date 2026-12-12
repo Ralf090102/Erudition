@@ -22,7 +22,7 @@ import pytest
 
 import erudition
 from conftest import approve
-from erudition import launch, upgrade
+from erudition import access, launch, upgrade
 from test_bootstrap_scope import MANIFEST as SCOPE_MANIFEST
 from test_doctor_json import _cli, scoped  # noqa: F401  (scoped is a fixture)
 
@@ -251,6 +251,9 @@ def test_to_with_an_unreadable_manifest_proceeds_as_no_pin(world, capsys):
     code, out = _upgrade(world, capsys, "--to", INSTALLED)
 
     assert (code, out) == (0, [f"✅ upgrade: {INSTALLED} installed (pypi), as asked (the vault pins nothing)"])
+    code, (refusal,) = _upgrade(world, capsys)
+    manifest = (world["vault"] / "System" / "machines.toml").resolve()
+    assert code == 1 and refusal.startswith(f"❌ upgrade: Can't read the machine manifest {manifest}: ")
 
 
 def _set_pin(world, version: str) -> None:
@@ -287,6 +290,20 @@ def test_a_newer_pin_installs_it_and_runs_both_doctors_from_the_bin_dir(world, c
     assert f'"=={PIN}"' in _receipt_text(world)
     assert not world["prev"].exists()
     assert not (world["tools"].parent / "erudition-mcp.prev-shim").exists()
+
+
+@posix_only
+@pytest.mark.parametrize("vault", [False, True], ids=["no-vault", "vault-without-lock"])
+def test_without_a_vault_or_an_approved_lock_only_the_personal_doctor_runs(world, capsys, vault):
+    """No vault found (cwd isn't one, no user config), or a vault that never approved a lock."""
+    (world["vault"] / access.LOCK_PATH).unlink()
+    on_vault = ["--vault", str(world["vault"])] if vault else []
+
+    code = upgrade.run(["--to", PIN, *on_vault], _host(world))
+
+    assert (code, capsys.readouterr().out.splitlines()) == (0, [
+        f"↷ upgrade: installing {PIN} (was {INSTALLED}, pypi)", "── doctor ──", "doctor ran", f"✅ upgrade: {PIN} installed"])
+    assert [call["argv"] for call in _doctor_calls(world)] == [["doctor", *on_vault]]
 
 
 @posix_only
@@ -388,11 +405,13 @@ def test_a_malformed_to_is_refused(world, capsys):
     assert _uv_calls(world) == []
 
 
-def test_uv_missing_is_refused(world, capsys):
+def test_uv_missing_is_refused(world, capsys, monkeypatch):
     code, out = _upgrade(world, capsys, host=_host(world, which=lambda name: None))
 
     assert (code, out) == (1, ["❌ upgrade: uv not found; install it from https://docs.astral.sh/uv/"])
     assert _uv_calls(world) == []
+    monkeypatch.setattr(upgrade, "_run", lambda argv, timeout: subprocess.CompletedProcess(argv, 2, "", "error: no dir\n"))
+    assert _upgrade(world, capsys) == (1, ["❌ upgrade: `uv tool dir` failed (error: no dir)"])
 
 
 def test_a_version_pypi_does_not_have_is_refused(world, capsys):

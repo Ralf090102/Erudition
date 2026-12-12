@@ -163,8 +163,6 @@ def decide(table: AccessTable, account_id: str, rel_path: str | Path, action: Ac
     resolved = _resolved(vault, clean)
     if resolved is None:
         return Decision(False, zone, "link leads outside the vault", path_refusal(account_id))
-    if resolved == clean:
-        return first
     second = _judge(table, account, resolved, action)
     if not second.allowed:
         return Decision(False, zone, f"{second.rule} (through a link)", second.message)
@@ -210,8 +208,6 @@ def decide_log(
     ungranted name all give the same message, so a refusal never tells
     which names exist.
     """
-    if account_id == PERSONAL:
-        return Decision(True, None, "personal account")
     refusal = f"{account_id} has no grant to log to this project"
     note = project_note(table, vault, project, projects_notes)
     if note is None:
@@ -236,7 +232,6 @@ def project_note(
     wanted = name.strip().casefold()
     if not wanted or "/" in wanted or "\\" in wanted:
         return None
-    vault = Path(vault)
     candidates = [rel for rel in _project_notes(vault, projects_notes) if Path(rel).stem.casefold() == wanted]
     if len(candidates) != 1:
         return None
@@ -308,8 +303,6 @@ def normalise_remote(url: str | None) -> Remote | None:
     `ssh://git@host[:port]/Owner/Repo` and alias hosts; None for anything
     else (a local path, an owner with no repo)."""
     text = (url or "").strip()
-    if not text:
-        return None
     if "://" in text:
         parts = urlsplit(text)
         host, path = (parts.hostname or ""), parts.path
@@ -763,8 +756,6 @@ def env_config_dir() -> Path | None:
 def same_folder(a: Path, b: Path) -> bool:
     """One folder however it is spelled: `~`, a trailing slash, letter case
     where the filesystem ignores it, or a link to it."""
-    if "\x00" in str(a) or "\x00" in str(b):
-        return False
     try:
         return os.path.samefile(a, b)
     except (OSError, ValueError):
@@ -839,7 +830,7 @@ def _toml(value: str | tuple[str, ...]) -> str:
     return json.dumps(value, ensure_ascii=False)
 
 
-def write_lock(vault: Path, table: AccessTable, host: str | None = None, now: dt.datetime | None = None) -> Path:
+def write_lock(vault: Path, table: AccessTable, host: str | None = None, now: dt.datetime | None = None) -> None:
     """Approve `table`: write `System/access.lock` in one rename, under the
     vault writer lock. Only the personal account may; any other raises."""
     account = current_account(vault)
@@ -854,10 +845,8 @@ def write_lock(vault: Path, table: AccessTable, host: str | None = None, now: dt
     from erudition.dailynote import write_atomic
     from erudition.logline import vault_lock
 
-    target = Path(vault) / LOCK_PATH
     with vault_lock(Path(vault)):
-        write_atomic(Path(vault), target, text, newline="\n")
-    return target
+        write_atomic(Path(vault), Path(vault) / LOCK_PATH, text, newline="\n")
 
 
 def load_lock(vault: Path) -> AccessTable | LockProblem:

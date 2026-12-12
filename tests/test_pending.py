@@ -8,7 +8,7 @@ import pytest
 
 from erudition import pending, state
 from erudition.interface import load_interface
-from erudition.dailynote import find_heading
+from erudition.dailynote import drop_empty_pending, find_heading, insert_pending
 from erudition.logline import Draft
 from erudition.manifest import Manifest
 
@@ -85,6 +85,8 @@ def test_add_to_daily_without_log_section(vault, interface):
     pending.add_pending(vault, interface, draft())
     text = daily(vault)
     assert text.index("## Log\n") < text.index("## Log (pending)")
+    assert text.endswith("## Notes\nhi\n\n## Log\n-\n\n## Log (pending)\n- [[Alpha]] Fixed login → tests pass"
+                         " (auto:session@win) ^aaaaaaaaaaaa\n")
     assert "^aaaaaaaaaaaa" in text
 
 
@@ -116,6 +118,7 @@ def test_list_newest_first_across_dailies(vault, interface):
     assert errors == []
     text = pending.format_list(items, errors)
     assert text.startswith("2026-12-05 (Daily/2026-12/2026-12-05.md):")
+    assert text.count("2026-12-05 (") == 1
 
 
 def test_list_empty_and_overflow(vault, interface):
@@ -150,6 +153,7 @@ def test_approve_edit_discard(vault, interface):
     sessions = state.load(vault)["sessions"]
     assert sessions["c3"]["status"] == "discarded"
     assert sessions["a1"]["status"] == "approved"
+    assert dt.datetime.fromisoformat(sessions["c3"]["last_seen"]).tzinfo  # the 60-day pruning needs a stamp
 
 
 def test_approve_all(vault, interface):
@@ -173,6 +177,17 @@ def test_crlf_preserved(vault, interface):
 
 def test_find_heading_is_exact():
     assert find_heading(["## Log (pending)", "## Log"], "Log") == 1
+
+
+@pytest.mark.parametrize(("change", "before", "after"), [
+    (lambda lines: insert_pending(lines, "- L"), ["## Log", "- a", "## Notes"],
+     ["## Log", "- a", "", "## Log (pending)", "- L", "", "## Notes"]),
+    (drop_empty_pending, ["## Log", "- a", "", "## Log (pending)", "", "## Notes"], ["## Log", "- a", "", "## Notes"]),
+    (drop_empty_pending, ["## Log", "- a", "", "## Log (pending)", ""], ["## Log", "- a"]),
+    (drop_empty_pending, ["## Log", "- a", "## Log (pending)", "## Notes"], ["## Log", "- a", "", "## Notes"]),
+])
+def test_the_pending_section_keeps_one_blank_line_before_a_heading(change, before, after):
+    assert change(before) == after
 
 
 # --- surfaces -----------------------------------------------------------------
@@ -199,15 +214,22 @@ def test_mcp_tools_off_without_interface(reload_server):
 
 
 def test_cli(vault, interface, monkeypatch, capsys):
-    _manifest(vault)
     monkeypatch.setenv("ERUDITION_VAULT_PATH", str(vault))
-    pending.add_pending(vault, interface, draft(date=dt.date.today().isoformat()))
     from erudition.cli import main
 
     with pytest.raises(SystemExit) as exit_info:
         main(["pending", "list"])
+    assert exit_info.value.code == 1
+    assert capsys.readouterr().out.startswith("pending is off: ")
+    _manifest(vault)
+    pending.add_pending(vault, interface, draft(date=dt.date.today().isoformat()))
+
+    with pytest.raises(SystemExit) as exit_info:
+        main(["pending", "list"])
     assert exit_info.value.code == 0
-    assert "^aaaaaaaaaaaa" in capsys.readouterr().out
+    out = capsys.readouterr().out
+    assert "^aaaaaaaaaaaa" in out
+    assert out == pending.format_list(*pending.list_pending(vault, interface)) + "\n"
     with pytest.raises(SystemExit):
         main(["pending", "discard", "aaaaaaaaaaaa"])
     assert "Discarded 1" in capsys.readouterr().out
@@ -233,13 +255,35 @@ def test_cli_approve_all_list_days_and_usage(vault, interface, monkeypatch, caps
     assert code == 0 and "^a1" in out and "^b2" not in out
     code, out = run("list")
     assert code == 0 and "^a1" in out and "^b2" in out
-    assert run("list", "two")[0] == 2
+    assert run("list", "two") == (2, pending._USAGE + "\n")
     assert run("frobnicate")[0] == 2
     code, out = run("--help")
     assert code == 0 and out.startswith("usage: erudition pending")
     code, out = run("approve", "--all")
     assert code == 0 and out.startswith("Approved 2")
     assert pending.list_pending(vault, interface)[0] == []
+
+
+def test_resolve_keeps_the_draft_for_edits_it_cannot_use_and_reports_an_id_named_twice(vault, interface):
+    _write(vault, DAILY, "## Log\n-\n\n## Log (pending)\n"
+           "- [[Alpha]] hand-edited, no source ^a1\n"
+           "- [[Alpha]] drafted (auto:session@win) ^a1\n"
+           "- [[Alpha]] second (auto:session@win) ^b2\n"
+           "- [[Alpha]] third (auto:session@win) ^c3\n"
+           "- [[Alpha]] fourth (auto:session@win, tuncarp) ^d4\n")
+    report = pending.resolve_pending(
+        vault, interface, approve=["a1", "a1"],
+        edits={"a1": "new", "b2": "[[Beta]] moved\n project", "c3": "→ ", "d4": "fourth, edited"},
+        today=TODAY, account="tuncarp",
+    )
+    assert (report.approved, report.unknown, report.paths) == (["a1", "b2", "c3", "d4"], ["a1"], [DAILY])
+    assert daily(vault) == (
+        "## Log\n"
+        "- [[Alpha]] hand-edited, no source ^a1\n"
+        "- [[Beta]] moved project (auto:session@win, tuncarp) ^b2\n"
+        "- [[Alpha]] third (auto:session@win) ^c3\n"
+        "- [[Alpha]] fourth, edited (auto:session@win, tuncarp) ^d4"
+    )
 
 
 def test_approving_the_last_line_removes_the_pending_section_cleanly(vault, interface):

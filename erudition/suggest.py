@@ -146,8 +146,6 @@ def source_zones(old: AccessTable | None, new: AccessTable) -> list[str]:
         if set(zone.notes) - set(before.notes if before else ()):
             found.add(zone_id)
     for account in new.accounts.values():
-        if account.id == PERSONAL:
-            continue
         was = old.accounts.get(account.id) if old else None
         for grant in account.grants:
             if "read" in grant.allow and not (was and was.allows(grant.zone, "read")):

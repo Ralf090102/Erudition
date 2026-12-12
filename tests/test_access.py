@@ -119,6 +119,7 @@ def test_account_config_dir_per_host(table):
     assert access.account_config_dir(table, "tuncarp", "wingoat11") == Path("C:/Users/me/.claude-work/.claude")
     assert access.account_config_dir(table, "tuncarp", "mac") == Path.home() / ".claude-work/.claude"
     assert access.account_config_dir(table, "personal", "mac") == Path.home() / ".claude"
+    assert access.account_config_dir(table, "acme", "mac") is None
 
 
 # --- decide ----------------------------------------------------------------
@@ -395,6 +396,9 @@ def test_folder_name_claim_beats_remote_claim(tmp_path):
     write_manifest(tmp_path, PLAN_EXAMPLE.replace('repos = ["Kioku"]', 'repos = ["Amblee"]'))
     table = load_manifest(tmp_path).access
     assert repo_zone(table, PROJECTS / "Amblee", "git@github.com:Tuncarp/Amblee.git", PROJECTS) == "shared/kioku"
+    write_manifest(tmp_path, PLAN_EXAMPLE.replace('"github.com/Tuncarp/"', '"github.com/Tuncarp/Amblee.git"'))
+    table = load_manifest(tmp_path).access
+    assert repo_zone(table, PROJECTS / "X", "git@github.com:Tuncarp/Amblee.git", PROJECTS) == "professional/tuncarp"
 
 
 def test_alias_host_matches_a_prefix_only_when_ssh_resolves_it(table, monkeypatch):
@@ -494,6 +498,19 @@ def _manifest(body: str) -> str:
         (ACCOUNT + '[accounts.beta]\nconfig_dir = "~/.claude-beta"\n'
          '[hosts.box]\naccount_config_dir.beta = "~/.claude-acme"\n', "box"),
         ('[zones."shared/a"]\nnotes = ["A"]\ncolour = "red"\n', "colour"),
+        (ACCOUNT + '[hosts.box]\naccount_config_dir.acme = "~/.claude"\n', "box"),
+        ('[accounts.personal]\nconfig_dir = "~/elsewhere"\n[accounts.me]\nconfig_dir = "~/.claude"\n',
+         "its ID must be `personal`"),
+        (ACCOUNT + 'deny = "Private"\n', "acme.deny"),
+        (ACCOUNT + 'deny = [5]\n', "acme.deny"),
+        ('[accounts]\nskill = ["x"]\n', "skill"),
+        (ACCOUNT + 'grants = 5\n', "acme.grants"),
+        (ACCOUNT + 'grants = [{ zone = "shared/a", allow = ["read"] }, { zone = "shared/a", allow = ["write"] }]\n'
+         '[zones."shared/a"]\nnotes = ["A"]\n', "two grants"),
+        (ACCOUNT + 'grants = [{ zone = "shared/a" }]\n[zones."shared/a"]\nnotes = ["A"]\n', "non-empty allow"),
+        (ACCOUNT + 'grants = [{ zone = "shared/a", allow = [] }]\n[zones."shared/a"]\nnotes = ["A"]\n', "non-empty allow"),
+        ('[accounts.acme]\nconfig_dir = ""\n', "config_dir"),
+        (ACCOUNT + 'skills = "abc"\n', "acme.skills"),
     ],
 )
 def test_invalid_access_raises_naming_the_entry(tmp_path, body, names):
@@ -512,6 +529,7 @@ def test_invalid_access_raises_naming_the_entry(tmp_path, body, names):
         ('[access]\nschema = 2\n[scopes.acme]\nnotes = ["A"]\n', "scopes"),
         ('[zones."shared/a"]\nnotes = ["A"]\n', "[access]"),
         ('[accounts.acme]\nconfig_dir = "~/x"\n', "[access]"),
+        ("access = 2\n", "access must be a table"),
     ],
 )
 def test_invalid_top_level_raises(tmp_path, text, names):
@@ -547,6 +565,8 @@ def test_valid_edge_cases_load(tmp_path):
     table = load_manifest(tmp_path).access
     assert table.accounts["acme"].grants == ()
     assert not decide(table, "acme", "Not/Yet/There/x.md", "read", tmp_path).allowed
+    write_manifest(tmp_path, _manifest("[accounts.a]\n[accounts.b]\n"))
+    assert set(load_manifest(tmp_path).access.accounts) == {"personal", "a", "b"}
 
 
 # --- review fixes (PR #51) -----------------------------------------------------
@@ -584,6 +604,8 @@ def test_config_folder_case_variants_collide_off_linux(tmp_path):
 def test_same_name_notes_inside_one_zone_still_log(table, tmp_path):
     project_note(tmp_path, "01-Projects/Tuncarp/Kioku2/Kioku2.md")
     project_note(tmp_path, "01-Projects/Tuncarp/Archive/Kioku2.md", note_type="resource")
+    assert decide_log(table, "tuncarp", "Kioku2", tmp_path).allowed
+    project_note(tmp_path, ".trash/Kioku2.md", note_type="area")
     assert decide_log(table, "tuncarp", "Kioku2", tmp_path).allowed
     project_note(tmp_path, "02-Areas/Kioku2.md", note_type="area")
     assert not decide_log(table, "tuncarp", "Kioku2", tmp_path).allowed
@@ -642,3 +664,13 @@ def test_canonical_dedupes_lists(tmp_path):
         'deny = ["01-Projects/Tuncarp/Secret"]', 'deny = ["01-Projects/Tuncarp/Secret", "01-Projects/Tuncarp/Secret/"]'
     ))
     assert canonical(load_manifest(a).access) == canonical(load_manifest(b).access)
+
+
+def test_account_view_folders_and_projects(table, tmp_path):
+    view = access.AccountView("tuncarp", table, tmp_path)
+    assert view.covers_folder("01-Projects/Tuncarp/Sub") == "inside"
+    assert view.covers_folder("../x") == "outside"
+    project_note(tmp_path, "01-Projects/Tuncarp/Tuncarp.md")
+    assert view.projects() == ["Tuncarp"]
+    project_note(tmp_path, "02-Areas/Tuncarp.md", note_type="area")
+    assert view.projects() == []

@@ -45,6 +45,7 @@ def test_commit_write_tags_the_action_label(tmp_path):
         ["git", "log", "--oneline", "-1"], cwd=tmp_path, capture_output=True, text=True
     ).stdout
     assert "erudition: append note.md" in log
+    assert commit_write(tmp_path, "note.md", "append").startswith("auto-commit skipped: git commit failed")
 
 
 def test_commit_write_never_raises_when_not_a_git_repo(tmp_path):
@@ -56,6 +57,7 @@ def test_commit_write_never_raises_when_not_a_git_repo(tmp_path):
 
     assert warning is not None
     assert "auto-commit skipped" in warning
+    assert warning.startswith("auto-commit skipped: git add failed")
 
 
 def test_commit_write_never_raises_when_git_is_missing(tmp_path, monkeypatch):
@@ -147,6 +149,7 @@ def test_daily_scan_reads_an_untracked_daily_in_a_repo_with_no_commit(tmp_path, 
 
     _init_repo(tmp_path)
     _unsafe_daily(tmp_path)
+    (tmp_path / "Project.md").write_text((tmp_path / UNSAFE_DAILY).read_text(encoding="utf-8"), encoding="utf-8")
 
     assert unsafe_daily_lines(tmp_path, interface) == [f"{UNSAFE_DAILY}: line(s) match email"]
 
