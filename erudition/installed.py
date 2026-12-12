@@ -81,7 +81,6 @@ def _skills(home: Path, vault: Path) -> list[list[str]]:
             continue
         if _is_link(entry) and not entry.exists():
             rows.append([entry.name, "broken", f"links to {os.path.realpath(entry)}, which is missing"])
-            continue
         if not entry.is_dir():
             continue
         real = os.path.normcase(os.path.realpath(entry))
