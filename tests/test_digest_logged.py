@@ -70,55 +70,47 @@ def _digest(w):
     return run_digest(w.ctx(), session_id=WIDGET_SID)
 
 
-def test_a_session_ending_in_its_own_log_gets_no_draft(world):
-    _session(world, [_user("fix the widget"), *_edit(), _user("/eru-session-end"), *_log(), *_bookkeeping()])
+def _both(log, edit):
+    """One assistant message carrying a log call and an edit."""
+    return {"type": "assistant", "timestamp": STAMP, "message": {"role": "assistant", "content": [
+        log[0]["message"]["content"][0], edit[0]["message"]["content"][0]]}}
+
+
+@pytest.mark.parametrize("records", [
+    [_user("fix the widget"), *_edit(), _user("/eru-session-end"), *_log(), *_bookkeeping()],
+    [_user("fix the widget"), *_log(project="widgetapp")],  # the project matches case-insensitively
+    [_user("fix the widget"), *_log(text="Already logged: ^abc is in Daily/x.md. Nothing written.")],
+])
+def test_a_session_ending_in_its_own_log_gets_no_draft(world, records):
+    _session(world, records)
     report = _digest(world)
     assert report.pending == [] and report.skipped == {"logged in session": 1}
     assert state.load(world.vault)["sessions"]["111111112222"]["status"] == "logged"
 
 
-def test_the_project_matches_case_insensitively(world):
-    _session(world, [_user("fix the widget"), *_log(project="widgetapp")])
-    assert _digest(world).skipped == {"logged in session": 1}
-
-
-def test_a_prompt_after_the_log_keeps_the_draft(world):
-    _session(world, [_user("fix the widget"), *_log(), _user("now the gadget")])
-    assert _digest(world).pending == ["111111112222"]
-
-
-def test_an_edit_after_the_log_keeps_the_draft(world):
-    _session(world, [_user("fix the widget"), *_log(), *_edit("e2")])
-    assert _digest(world).pending == ["111111112222"]
-
-
-def test_a_commit_after_the_log_keeps_the_draft(world):
-    _session(world, [_user("fix the widget"), *_log(),
-                     _call("Bash", {"command": 'git commit -m "more widget"'}, "c1"), _result("c1")])
-    assert _digest(world).pending == ["111111112222"]
-
-
-def test_a_log_for_another_project_keeps_the_draft(world):
-    _session(world, [_user("fix the widget"), *_log(project="Elsewhere")])
-    assert _digest(world).pending == ["111111112222"]
-
-
-def test_an_errored_log_call_keeps_the_draft(world):
-    _session(world, [_user("fix the widget"), *_log(error=True)])
-    assert _digest(world).pending == ["111111112222"]
-
-
-def test_text_that_only_mentions_the_tool_keeps_the_draft(world):
-    _session(world, [_user("call append_log_line for WidgetApp later"),
-                     {"type": "assistant", "timestamp": STAMP, "message": {"role": "assistant", "content": [
-                         {"type": "text", "text": "I'll use mcp__eru__append_log_line(project='WidgetApp')."}]}},
-                     _call("Bash", {"command": "echo append_log_line WidgetApp"}, "b9"), _result("b9")])
-    assert _digest(world).pending == ["111111112222"]
-
-
-def test_a_subagent_log_doesnt_count(world):
-    side = dict(_log()[0], isSidechain=True)
-    _session(world, [_user("fix the widget"), side])
+@pytest.mark.parametrize("records", [
+    [_user("fix the widget"), *_log(), _user("now the gadget")],
+    [_user("fix the widget"), *_log(), *_edit("e2")],
+    [_user("fix the widget"), *_log(), _call("Bash", {"command": 'git commit -m "more widget"'}, "c1"), _result("c1")],
+    [_user("fix the widget"), *_log(project="Elsewhere")],
+    [_user("fix the widget"), *_log(error=True)],
+    [_user("call append_log_line for WidgetApp later"),  # text that only mentions the tool
+     {"type": "assistant", "timestamp": STAMP, "message": {"role": "assistant", "content": [
+         {"type": "text", "text": "I'll use mcp__eru__append_log_line(project='WidgetApp')."}]}},
+     _call("Bash", {"command": "echo append_log_line WidgetApp"}, "b9"), _result("b9")],
+    [_user("fix the widget"), dict(_log()[0], isSidechain=True)],  # a subagent's log
+    *([_user("fix the widget"), *_log(text=text)] for text in [  # a log reported as failed text
+        "Not logged: the vault lock is busy. Try again.",
+        "Refused: tuncarp has no grant to log here.",
+        "append_log_line is off: the vault declares no note interface"]),
+    [_user("fix the widget"), _log()[0]],  # a log call with no result
+    [_user("fix the widget"), _both(_log(), _edit()), _log()[1], _edit()[1]],  # an edit sent with the log call
+    [_user("fix the widget"), *_log(), _both(_log(call_id="log2"), _edit("e5")),  # a failed second log
+     _log(call_id="log2", error=True)[1], _edit("e5")[1]],
+])
+def test_work_after_the_log_or_a_log_that_missed_keeps_the_draft(world, records):
+    """Work after the log, or a log that didn't land for this project, keeps the draft."""
+    _session(world, records)
     assert _digest(world).pending == ["111111112222"]
 
 
@@ -150,35 +142,3 @@ def test_a_session_with_a_pending_draft_keeps_it_current_instead_of_skipping(wor
     assert state.load(world.vault)["sessions"]["111111112222"]["status"] == "pending"
     daily = next(world.vault.glob("Daily/*/*.md")).read_text(encoding="utf-8")
     assert "^111111112222" in daily
-
-
-@pytest.mark.parametrize("text", ["Not logged: the vault lock is busy. Try again.",
-                                  "Refused: tuncarp has no grant to log here.",
-                                  "append_log_line is off: the vault declares no note interface"])
-def test_a_log_reported_as_failed_text_keeps_the_draft(world, text):
-    _session(world, [_user("fix the widget"), *_log(text=text)])
-    assert _digest(world).pending == ["111111112222"]
-
-
-def test_a_log_call_with_no_result_keeps_the_draft(world):
-    _session(world, [_user("fix the widget"), _log()[0]])
-    assert _digest(world).pending == ["111111112222"]
-
-
-def test_an_already_logged_result_counts(world):
-    _session(world, [_user("fix the widget"), *_log(text="Already logged: ^abc is in Daily/x.md. Nothing written.")])
-    assert _digest(world).skipped == {"logged in session": 1}
-
-
-def test_an_edit_sent_with_the_log_call_counts_as_after(world):
-    both = {"type": "assistant", "timestamp": STAMP, "message": {"role": "assistant", "content": [
-        _log()[0]["message"]["content"][0], _edit()[0]["message"]["content"][0]]}}
-    _session(world, [_user("fix the widget"), both, _log()[1], _edit()[1]])
-    assert _digest(world).pending == ["111111112222"]
-
-
-def test_a_failed_second_log_doesnt_hide_work_sent_with_it(world):
-    second = {"type": "assistant", "timestamp": STAMP, "message": {"role": "assistant", "content": [
-        _log(call_id="log2")[0]["message"]["content"][0], _edit("e5")[0]["message"]["content"][0]]}}
-    _session(world, [_user("fix the widget"), *_log(), second, _log(call_id="log2", error=True)[1], _edit("e5")[1]])
-    assert _digest(world).pending == ["111111112222"]

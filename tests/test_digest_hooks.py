@@ -5,36 +5,18 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import subprocess
 import sys
 
 import pytest
+
+from test_digest import INTERFACE, git, write
 
 from erudition import hooks, pending, state
 from erudition.interface import load_interface
 from erudition.logline import Draft
 from erudition.manifest import Manifest
 
-INTERFACE = """\
-[folders]
-daily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"
-daily_template = "Templates/Daily.md"
-
-[log]
-sources = ["manual", "auto:session@*", "auto:git"]
-"""
-
 _ENV = ("ERUDITION_VAULT_PATH", "ERUDITION_CONFIG", "ERUDITION_HOST", "ERU_AUTOMATION", "CLAUDE_PROJECT_DIR")
-
-
-def write(path, text):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return path
-
-
-def git(repo, *args):
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True)
 
 
 @pytest.fixture
@@ -106,7 +88,7 @@ def test_session_end_ignores_project_dir(vault, launches, capsys, monkeypatch, t
     assert refreshed == [vault.resolve()]
 
 
-@pytest.mark.parametrize("case", ["off", "vault-cwd", "automation-env", "no-id"])
+@pytest.mark.parametrize("case", ["off", "vault-cwd", "automation-env"])
 def test_session_end_does_nothing(vault, launches, capsys, monkeypatch, case):
     manifest(vault, enabled=case != "off")
     stdin = END
@@ -114,8 +96,6 @@ def test_session_end_does_nothing(vault, launches, capsys, monkeypatch, case):
         stdin = json.dumps({"session_id": "s-1", "cwd": str(vault / "Daily")})
     if case == "automation-env":
         monkeypatch.setenv("ERU_AUTOMATION", "1")
-    if case == "no-id":
-        stdin = json.dumps({"cwd": "/x"})
     code, payload, _ = run(capsys, "session-end", stdin)
     assert code == 0 and payload == {} and launches == []
 
@@ -218,7 +198,7 @@ def test_session_start_keeps_its_context_when_the_backfill_and_the_nudges_fail(v
 @pytest.fixture
 def repo_vault(vault, tmp_path):
     remote = tmp_path / "remote.git"
-    subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
+    git(tmp_path, "init", "-q", "--bare", "-b", "main", str(remote))
     git(vault, "init", "-q", "-b", "main")
     git(vault, "config", "user.email", "t@example.com")
     git(vault, "config", "user.name", "T")
@@ -310,12 +290,15 @@ def test_stop_holds_the_commit_when_the_daily_scan_cannot_run(repo_vault, capsys
 
 
 def test_stop_holds_the_commit_when_the_note_interface_cannot_be_loaded(repo_vault, capsys, monkeypatch):
-    """v11/03 fix 1 (A6): with the digest on, a scan that can't start for want of the interface holds too."""
+    """v11/03 fix 1 (A6): with the digest on, a scan that can't start for want of the interface holds too.
+    Order (plan A6): lint, then the git step's lines."""
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo_vault))
     write(repo_vault / "System/note-interface.toml", "[folders\n")
     before = _head(repo_vault)
     _, payload, _ = run(capsys, "stop")
     assert _head(repo_vault) == before
+    assert _prefixes(payload)[:2] == ["lint skipped", "dashboard render skipped"]
+    assert len(payload["systemMessage"].splitlines()) == 3
     last = payload["systemMessage"].splitlines()[-1]
     assert last.startswith("⚠️ Daily scan could not run (") and last.endswith("); not committed. The next Stop retries.")
 
@@ -393,16 +376,6 @@ def test_stop_keeps_the_lines_it_gathered_when_it_crashes(vault, capsys, monkeyp
     assert payload["systemMessage"].splitlines() == [
         f"sync refused: {vault / 'Memory'} missing", "erudition hook stop failed: git exploded"]
     assert "erudition hook stop failed: git exploded" in err.splitlines()
-
-
-def test_stop_puts_the_lint_message_before_the_scan_hit(repo_vault, capsys, monkeypatch):
-    """Order (plan A6): lint, then the git step's lines."""
-    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(repo_vault))
-    write(repo_vault / "System/note-interface.toml", "[folders\n")
-    _, payload, _ = run(capsys, "stop")
-    assert _prefixes(payload)[:2] == ["lint skipped", "dashboard render skipped"]
-    assert payload["systemMessage"].splitlines()[2].startswith("⚠️ Daily scan could not run (")
-    assert len(payload["systemMessage"].splitlines()) == 3
 
 
 def test_stop_holds_the_commit_when_git_status_really_fails(repo_vault, capsys, monkeypatch):

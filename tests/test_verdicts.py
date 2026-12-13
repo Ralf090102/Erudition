@@ -40,31 +40,18 @@ def test_an_approve_records_the_draft_and_the_line_it_became(vault, interface):
     assert dt.datetime.fromisoformat(rec["resolved_at"])
 
 
-def test_an_edit_records_edited_with_the_new_line(vault, interface):
-    _, recs = _one(vault, interface, edits={"aaaaaaaaaaaa": "Fixed the login form → all tests pass"})
+@pytest.mark.parametrize(("resolve", "expected"), [
+    ({"edits": {"aaaaaaaaaaaa": "Fixed the login form → all tests pass"}},
+     ("edited", "- [[Alpha]] Fixed the login form → all tests pass (auto:session@win) ^aaaaaaaaaaaa")),
+    ({"discard": ["aaaaaaaaaaaa"]}, ("discarded", None)),
+    ({"edits": {"aaaaaaaaaaaa": "Fixed login → tests pass"}}, ("approved", LINE)),  # identical to the draft
+    ({"edits": {"aaaaaaaaaaaa": "Fixed login → tests pass"}, "account": "acme"},  # scoped, text unchanged
+     ("approved", "- [[Alpha]] Fixed login → tests pass (auto:session@win, acme) ^aaaaaaaaaaaa")),
+])
+def test_an_edit_records_edited_with_the_new_line(vault, interface, resolve, expected):
+    _, recs = _one(vault, interface, **resolve)
 
-    assert [(r["verdict"], r["draft"], r["final"]) for r in recs] == [
-        ("edited", LINE, "- [[Alpha]] Fixed the login form → all tests pass (auto:session@win) ^aaaaaaaaaaaa"),
-    ]
-
-
-def test_a_discard_records_no_final_line(vault, interface):
-    _, recs = _one(vault, interface, discard=["aaaaaaaaaaaa"])
-
-    assert [(r["verdict"], r["draft"], r["final"]) for r in recs] == [("discarded", LINE, None)]
-
-
-def test_an_edit_identical_to_the_draft_is_an_approve(vault, interface):
-    _, recs = _one(vault, interface, edits={"aaaaaaaaaaaa": "Fixed login → tests pass"})
-
-    assert [r["verdict"] for r in recs] == ["approved"]
-
-
-def test_a_scoped_approve_with_unchanged_text_is_an_approve(vault, interface):
-    _, recs = _one(vault, interface, edits={"aaaaaaaaaaaa": "Fixed login → tests pass"}, account="acme")
-
-    assert [r["verdict"] for r in recs] == ["approved"]
-    assert recs[0]["final"].endswith("(auto:session@win, acme) ^aaaaaaaaaaaa")
+    assert [(r["verdict"], r["draft"], r["final"]) for r in recs] == [(expected[0], LINE, expected[1])]
 
 
 def test_merged_copies_leave_one_record_and_a_reappearing_id_adds_none(vault, interface):

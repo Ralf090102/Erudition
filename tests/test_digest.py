@@ -301,34 +301,28 @@ Widget = "WidgetApp"
     assert re.search(r"\] Nothing to digest since 20\d\d-\d\d-\d\dT[\d:.]+\+00:00\.$", capsys.readouterr().out)
 
 
-def test_cli_lock_held(cli_env, world, capsys):
-    cli_env("[automation]\nenabled = true\n[automation.projects]\nWidget = \"WidgetApp\"\n")
-    lock = world.vault / ".erudition" / digest.LOCK_NAME
-    write(lock, "123")
-    assert digest.run(["--backfill"]) == 0
-    assert "already running" in capsys.readouterr().out
-    assert not (world.vault / "Daily").exists() and not state.state_path(world.vault).exists()
-
-
 def _dead_pid() -> int:
     proc = subprocess.Popen([sys.executable, "-c", "pass"])
     proc.wait()
     return proc.pid
 
 
-@pytest.mark.parametrize("holder, running", [("dead", False), ("alive", True), ("other host", True)])
+@pytest.mark.parametrize("holder, running", [("dead", False), ("alive", True), ("other host", True), ("pid only", True)])
 def test_cli_lock_of_a_dead_run_is_taken_over(cli_env, world, capsys, holder, running):
     """A fresh lock whose run died on this machine doesn't block the next run
-    for the 10-minute stale age; a live holder, or one on another host, does."""
+    for the 10-minute stale age; a live holder, one on another host, or a
+    lock holding only a pid, does, and the blocked run writes nothing."""
     from erudition.manifest import machine_name
 
     cli_env("[automation]\nenabled = true\n[automation.projects]\nWidget = \"WidgetApp\"\n")
     pid = _dead_pid() if holder == "dead" else os.getpid()
     host = "elsewhere" if holder == "other host" else machine_name()
-    write(world.vault / ".erudition" / digest.LOCK_NAME, f"{pid} {host} 1")
+    write(world.vault / ".erudition" / digest.LOCK_NAME, "123" if holder == "pid only" else f"{pid} {host} 1")
 
     assert digest.run(["--backfill"]) == 0
     assert ("already running" in capsys.readouterr().out) is running
+    if running:
+        assert not (world.vault / "Daily").exists() and not state.state_path(world.vault).exists()
 
 
 def test_cli_usage(capsys):

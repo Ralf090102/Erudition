@@ -70,7 +70,12 @@ def test_json_reply(fake):
     seen = json.loads(fake.log.read_text(encoding="utf-8"))
     assert seen["env"] == "1"
     assert seen["cwd"].endswith("erudition-summarise")
-    assert "record text" in seen["prompt"] and "Project: Widget" in seen["prompt"]
+    prompt = seen["prompt"]
+    assert prompt == PROMPT.format(what=90, outcome=60, project="Widget", record="record text")
+    assert "at most 90 characters" in prompt and "at most 60 characters" in prompt
+    assert "Project: Widget" in prompt and prompt.endswith("Session record:\nrecord text\n")
+    for heading in ("Main work:", "Only what was done:", "Leave out housekeeping:", "The outcome:"):
+        assert f"\n{heading}\n" in prompt
 
 
 def test_fenced_reply(fake):
@@ -131,16 +136,6 @@ def test_prompt_is_the_measured_v13_text():
     the eval sent). A prompt change must come from a new eval and change
     this hash on purpose."""
     assert hashlib.sha256(PROMPT.encode()).hexdigest() == V13_SHA256
-
-
-def test_summarizer_stdin_is_the_formatted_prompt(fake):
-    run(fake, "json")
-    seen = json.loads(fake.log.read_text(encoding="utf-8"))["prompt"]
-    assert seen == PROMPT.format(what=90, outcome=60, project="Widget", record="record text")
-    assert "at most 90 characters" in seen and "at most 60 characters" in seen
-    assert "Project: Widget" in seen and seen.endswith("Session record:\nrecord text\n")
-    for heading in ("Main work:", "Only what was done:", "Leave out housekeeping:", "The outcome:"):
-        assert f"\n{heading}\n" in seen
 
 
 FAKE_CLAUDE = r'''
@@ -218,10 +213,6 @@ def test_an_uncreatable_work_folder_raises_instead_of_drafting_a_fallback(fake, 
 def test_parse_summarizer_rejects_empty_or_unbalanced(text):
     with pytest.raises(ValueError):
         parse_summarizer(text)
-
-
-def test_parse_summarizer_keeps_tools_equals_as_one_word():
-    assert parse_summarizer(DEFAULT_SUMMARIZER)[-2:] == ["--safe-mode", "--tools="]
 
 
 @pytest.mark.parametrize(

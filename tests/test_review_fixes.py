@@ -9,30 +9,16 @@ import os
 import subprocess
 import sys
 import time
-from pathlib import Path
 
 import pytest
 
+from test_digest import INTERFACE, git, write
+
 from erudition import digest, hooks, launch, logline, pending, state
+from erudition.git_utils import unsafe_daily_lines
 from erudition.interface import load_interface
 from erudition.logline import Draft
 from erudition.manifest import AutomationSpec, Manifest
-from erudition.transcript import commit_messages
-
-INTERFACE = """\
-[folders]
-daily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"
-daily_template = "Templates/Daily.md"
-
-[log]
-sources = ["manual", "auto:session@*", "auto:git"]
-"""
-
-
-def write(path: Path, text: str) -> Path:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    return path
 
 
 @pytest.fixture
@@ -47,43 +33,23 @@ def interface(vault):
     return load_interface(vault, Manifest(notes_interface="System/note-interface.toml"))
 
 
-# --- B3: commit messages from PowerShell and quoted operators ----------------------
-
-
-@pytest.mark.parametrize(
-    ("command", "expected"),
-    [
-        ("git commit -m @'\nAdd thing\n\nBody\n'@", ["Add thing"]),
-        ('git commit -m @"\nPS double\n"@ ; git push', ["PS double"]),
-        ('git commit -m "fix; tidy"', ["fix; tidy"]),
-        ('git commit -m "a && b" && git push', ["a && b"]),
-        ('git add -A; git commit -m "one"; git commit -m "two"', ["one", "two"]),
-        ('git commit -qam "clustered"', ["clustered"]),
-        ("git commit --amend --no-edit", []),
-        ('git commit -m "unbalanced', []),  # never ran: the shell rejects it
-    ],
-)
-def test_commit_messages_shells(command, expected):
-    assert commit_messages(command) == expected
-
-
 # --- B1: the Stop scan survives emoji on Windows ------------------------------------
 
 
-def git(repo, *args):
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True)
-
-
-def test_unsafe_daily_lines_reads_emoji(vault, interface):
-    from erudition.git_utils import unsafe_daily_lines
-
+def _seeded(vault, rel, text):
+    """`vault` as a git repo whose one commit holds `rel` with `text`."""
     git(vault, "init", "-q", "-b", "main")
     git(vault, "config", "user.email", "t@example.com")
     git(vault, "config", "user.name", "T")
     git(vault, "config", "commit.gpgsign", "false")
-    daily = write(vault / "Daily/2026-12/2026-12-05.md", "## Log\n- [[A]] ⚠️ 📝 old (manual)\n")
+    path = write(vault / rel, text)
     git(vault, "add", "-A")
     git(vault, "commit", "-q", "-m", "seed")
+    return path
+
+
+def test_unsafe_daily_lines_reads_emoji(vault, interface):
+    daily = _seeded(vault, "Daily/2026-12/2026-12-05.md", "## Log\n- [[A]] ⚠️ 📝 old (manual)\n")
     daily.write_text(
         daily.read_text(encoding="utf-8") + "- [[A]] 📝 mailed me@example.com ⚠️ (auto:session@win) ^a1\n",
         encoding="utf-8",
@@ -141,7 +107,7 @@ def test_resolve_skips_unreadable_daily(vault, interface, monkeypatch):
     assert report.approved == [] and report.unreadable == ["Daily/2026-12/2026-12-06.md (UnicodeDecodeError)"]
 
 
-# --- B15: edits can't break the line shape; bad DAYS is a usage error --------------
+# --- B15: edits can't break the line shape (bad DAYS: test_pending's CLI test) ------
 
 
 def test_edit_is_neutralised(vault, interface):
@@ -151,11 +117,6 @@ def test_edit_is_neutralised(vault, interface):
     )
     text = (vault / "Daily/2026-12/2026-12-05.md").read_text(encoding="utf-8")
     assert "- [[Balias]] used [X] and ref → done -> twice (auto:session@win) ^a1" in text
-
-
-def test_pending_list_bad_days_is_usage(capsys):
-    assert pending.run(["list", "abc"]) == 2
-    assert pending.run(["list", "²"]) == 2  # a digit int() rejects
 
 
 # --- B6: ### sub-headings and #tags stay inside ## Log -----------------------------
@@ -308,15 +269,10 @@ def test_trim_keeps_last_lines(tmp_path):
 def test_workdir_ignores_itself(tmp_path):
     from erudition.dailynote import ensure_workdir as ensure
 
-    ensure(tmp_path / ".erudition")
+    state.save(tmp_path, {"last_run": None, "sessions": {}})
     assert (tmp_path / ".erudition" / ".gitignore").read_text(encoding="utf-8").splitlines()[-1] == "*"
     ensure(tmp_path / "other")
     assert not (tmp_path / "other" / ".gitignore").exists()
-
-
-def test_state_save_creates_ignored_workdir(tmp_path):
-    state.save(tmp_path, {"last_run": None, "sessions": {}})
-    assert (tmp_path / ".erudition" / ".gitignore").exists()
 
 
 # --- bootstrap / doctor refuse a folder that isn't a vault --------------------------
@@ -476,29 +432,13 @@ def test_summariser_timeout_kills_the_whole_tree(tmp_path):
 
 
 def test_unsafe_daily_lines_sees_an_untracked_daily_in_a_new_folder(vault, interface):
-    from erudition.git_utils import unsafe_daily_lines
-
-    git(vault, "init", "-q", "-b", "main")
-    git(vault, "config", "user.email", "t@example.com")
-    git(vault, "config", "user.name", "T")
-    git(vault, "config", "commit.gpgsign", "false")
-    write(vault / "seed.md", "seed\n")
-    git(vault, "add", "-A")
-    git(vault, "commit", "-q", "-m", "seed")
+    _seeded(vault, "seed.md", "seed\n")
     write(vault / "Daily/2026-12/2026-12-05.md", "## Log\n- [[A]] mailed me@example.com (auto:session@win) ^a1\n")
     assert unsafe_daily_lines(vault, interface) == ["Daily/2026-12/2026-12-05.md: line(s) match email"]
 
 
 def test_unsafe_daily_lines_ignores_lines_already_committed(vault, interface):
-    from erudition.git_utils import unsafe_daily_lines
-
-    git(vault, "init", "-q", "-b", "main")
-    git(vault, "config", "user.email", "t@example.com")
-    git(vault, "config", "user.name", "T")
-    git(vault, "config", "commit.gpgsign", "false")
-    daily = write(vault / "Daily/2026-12/2026-12-05.md", "## Log\n- [[A]] mailed me@example.com (auto:session@win) ^a1\n")
-    git(vault, "add", "-A")
-    git(vault, "commit", "-q", "-m", "seed")
+    daily = _seeded(vault, "Daily/2026-12/2026-12-05.md", "## Log\n- [[A]] mailed me@example.com (auto:session@win) ^a1\n")
     daily.write_text(daily.read_text(encoding="utf-8") + "- [[A]] clean line (auto:session@win) ^b2\n", encoding="utf-8")
     assert unsafe_daily_lines(vault, interface) == []
 

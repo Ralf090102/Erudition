@@ -8,18 +8,13 @@ import subprocess
 
 import pytest
 
+from test_digest import git
+
 from erudition.gitsource import commits, git_lines, rollup_id
 from erudition.logline import neutralise
 from erudition.manifest import AutomationSpec
 
 ME = "me@example.com"
-
-
-def git(repo, *args, env=None):
-    import os
-
-    full_env = {**os.environ, **(env or {})}
-    return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True, env=full_env)
 
 
 def make_repo(path, email=ME):
@@ -153,11 +148,12 @@ def widget(tmp_path):
     return root, repo, AutomationSpec(enabled=True, projects={"Widget": "Widget"}), tmp_path / "vault"
 
 
-def test_commits_on_a_linked_worktrees_branch_count(tmp_path):
-    """A T3 thread commits on its worktree's branch, which the main checkout never checks out."""
+@pytest.mark.parametrize("how", [("-b", "t3-thread"), ("--detach",)])
+def test_commits_on_a_linked_worktrees_branch_count(tmp_path, how):
+    """A T3 thread commits on its worktree's branch (or a detached HEAD), which the main checkout never checks out."""
     repo = make_repo(tmp_path / "Widget")
     commit(repo, "On main")
-    git(repo, "worktree", "add", "-q", "-b", "t3-thread", str(tmp_path / "t3-1234"))
+    git(repo, "worktree", "add", "-q", *how, str(tmp_path / "t3-1234"))
     commit(tmp_path / "t3-1234", "In the worktree", when="2026-12-05T11:00:00+08:00")
     assert [c.subject for c in commits(repo, SINCE, ME)] == ["On main", "In the worktree"]
 
@@ -169,14 +165,6 @@ def test_a_commit_on_a_detached_head_counts_with_a_file_named_head(tmp_path, nam
     git(repo, "checkout", "-q", "--detach")
     commit(repo, "Detached", when="2026-12-05T11:00:00+08:00")
     assert [c.subject for c in commits(repo, SINCE, ME)] == ["On main", "Detached"]
-
-
-def test_a_commit_on_a_detached_linked_worktree_counts(tmp_path):
-    repo = make_repo(tmp_path / "Widget")
-    commit(repo, "On main")
-    git(repo, "worktree", "add", "-q", "--detach", str(tmp_path / "t3-5678"))
-    commit(tmp_path / "t3-5678", "Detached worktree", when="2026-12-05T11:00:00+08:00")
-    assert [c.subject for c in commits(repo, SINCE, ME)] == ["On main", "Detached worktree"]
 
 
 def test_a_deleted_branch_keeps_its_count_and_new_commits_still_add(widget, tmp_path):
@@ -267,49 +255,36 @@ def test_a_squash_of_a_pr_made_elsewhere_counts(widget):
     assert ("2026-12-05", "1 commit", "latest: Cloud work (#11)") in lines(count(root, spec, vault))
 
 
-def test_two_folders_of_one_project_share_one_line(tmp_path):
+@pytest.mark.parametrize(("one_at", "two_at", "latest"), [("10", "11", "In two"), ("11", "10", "In one")])
+def test_two_folders_of_one_project_share_one_line(tmp_path, one_at, two_at, latest):
+    """`latest` names the newest commit whatever the folder order."""
     root = tmp_path / "Code"
     one, two = make_repo(root / "One"), make_repo(root / "Two")
-    commit(one, "In one", when="2026-12-05T10:00:00+00:00")
-    commit(two, "In two", when="2026-12-05T11:00:00+00:00")
+    commit(one, "In one", when=f"2026-12-05T{one_at}:00:00+00:00")
+    commit(two, "In two", when=f"2026-12-05T{two_at}:00:00+00:00")
     spec = AutomationSpec(enabled=True, projects={"One": "Widget", "Two": "Widget"})
-    assert lines(count(root, spec, tmp_path / "vault")) == [("2026-12-05", "2 commits", "latest: In two")]
+    assert lines(count(root, spec, tmp_path / "vault")) == [("2026-12-05", "2 commits", f"latest: {latest}")]
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell wrapper stands in for a failing git patch-id")
-def test_a_failing_patch_id_skips_the_repo_and_keys_nothing(widget, tmp_path, monkeypatch):
-    """The wrapper fakes only `git patch-id` failing; every other git call is the real git."""
+@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell wrapper stands in for a failing git command")
+@pytest.mark.parametrize(("command", "reason"), [("patch-id", "patch-id failed"), ("log", "git log failed")])
+def test_a_failing_patch_id_skips_the_repo_and_keys_nothing(widget, tmp_path, monkeypatch, command, reason):
+    """The wrapper fakes only `git <command>` failing; every other git call is the real git."""
     root, repo, spec, vault = widget
     real = subprocess.run(["sh", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
     bin_dir = tmp_path / "bin"
     bin_dir.mkdir()
     wrapper = bin_dir / "git"
-    wrapper.write_text(f'#!/bin/sh\n[ "$3" = "patch-id" ] && exit 1\nexec "{real}" "$@"\n', encoding="utf-8")
+    wrapper.write_text(f'#!/bin/sh\n[ "$3" = "{command}" ] && exit 1\nexec "{real}" "$@"\n', encoding="utf-8")
     wrapper.chmod(0o755)
     monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
 
     report = count(root, spec, vault)
-    assert report.skipped == {"Widget": "patch-id failed"} and report.drafts == []
-    assert not (vault / ".erudition" / "git-counted").exists()
-
-    monkeypatch.undo()
-    assert lines(count(root, spec, vault)) == [("2026-12-04", "1 commit", "latest: Base")]
-
-
-@pytest.mark.skipif(sys.platform == "win32", reason="a POSIX shell wrapper stands in for a failing git log")
-def test_a_failing_git_log_skips_the_repo_and_says_so(widget, tmp_path, monkeypatch):
-    """The wrapper fakes only `git log` failing; every other git call is the real git."""
-    root, repo, spec, vault = widget
-    real = subprocess.run(["sh", "-c", "command -v git"], capture_output=True, text=True).stdout.strip()
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    wrapper = bin_dir / "git"
-    wrapper.write_text(f'#!/bin/sh\n[ "$3" = "log" ] && exit 1\nexec "{real}" "$@"\n', encoding="utf-8")
-    wrapper.chmod(0o755)
-    monkeypatch.setenv("PATH", f"{bin_dir}{os.pathsep}{os.environ['PATH']}")
-
-    report = count(root, spec, vault)
-    assert report.skipped == {"Widget": "git log failed"} and report.drafts == []
+    assert report.skipped == {"Widget": reason} and report.drafts == []
+    if command == "patch-id":
+        assert not (vault / ".erudition" / "git-counted").exists()
+        monkeypatch.undo()
+        assert lines(count(root, spec, vault)) == [("2026-12-04", "1 commit", "latest: Base")]
 
 
 def test_old_day_files_are_pruned_and_the_window_stops_at_retention(widget):
@@ -351,15 +326,6 @@ def test_a_rerun_with_nothing_new_writes_nothing(widget):
 
 
 # --- v9 bug sweep (PR #86) ------------------------------------------------------------
-
-def test_latest_names_the_newest_commit_whatever_the_folder_order(tmp_path):
-    root = tmp_path / "Code"
-    one, two = make_repo(root / "One"), make_repo(root / "Two")
-    commit(one, "Later in one", when="2026-12-05T11:00:00+00:00")
-    commit(two, "Earlier in two", when="2026-12-05T10:00:00+00:00")
-    spec = AutomationSpec(enabled=True, projects={"One": "Widget", "Two": "Widget"})
-    assert lines(count(root, spec, tmp_path / "vault")) == [("2026-12-05", "2 commits", "latest: Later in one")]
-
 
 def test_a_cloud_squash_sharing_one_generic_subject_with_local_work_still_counts(widget):
     root, repo, spec, vault = widget

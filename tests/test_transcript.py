@@ -132,6 +132,15 @@ def test_parse_tolerates_odd_records(tmp_path):
         ("git commit -m fix:typo", ["fix:typo"]),
         ('git commit -m"Fix it"', ["Fix it"]),
         ("git commit -F msg.txt && git tag -a v1 -m 'Release'", []),
+        # PowerShell here-strings and quoted operators (review B3)
+        ("git commit -m @'\nAdd thing\n\nBody\n'@", ["Add thing"]),
+        ('git commit -m @"\nPS double\n"@ ; git push', ["PS double"]),
+        ('git commit -m "fix; tidy"', ["fix; tidy"]),
+        ('git commit -m "a && b" && git push', ["a && b"]),
+        ('git add -A; git commit -m "one"; git commit -m "two"', ["one", "two"]),
+        ('git commit -qam "clustered"', ["clustered"]),
+        ("git commit --amend --no-edit", []),
+        ('git commit -m "unbalanced', []),  # never ran: the shell rejects it
     ],
 )
 def test_commit_messages(command, expected):

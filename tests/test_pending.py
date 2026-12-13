@@ -6,19 +6,13 @@ import datetime as dt
 
 import pytest
 
+from test_digest import INTERFACE
+
 from erudition import pending, state
 from erudition.interface import load_interface
 from erudition.dailynote import drop_empty_pending, find_heading, insert_pending
 from erudition.logline import Draft
 from erudition.manifest import Manifest
-
-INTERFACE = """[folders]
-daily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"
-daily_template = "Templates/Daily.md"
-
-[log]
-sources = ["manual", "auto:session@*", "auto:git"]
-"""
 
 TEMPLATE = """---
 type: daily
@@ -74,10 +68,15 @@ def daily(vault, rel=DAILY):
 
 
 def test_add_creates_daily_with_pending_after_log(vault, interface):
+    """Then approving the last line removes the pending section cleanly."""
     result = pending.add_pending(vault, interface, draft())
     assert result.status == "written"
     text = daily(vault)
     assert "## Log\n-\n\n## Log (pending)\n- [[Alpha]] Fixed login → tests pass (auto:session@win) ^aaaaaaaaaaaa\n\n## AI News" in text
+    pending.resolve_pending(vault, interface, approve=["aaaaaaaaaaaa"], today=TODAY)
+    text = daily(vault)
+    assert "## Log (pending)" not in text
+    assert "## Log\n- [[Alpha]] Fixed login → tests pass (auto:session@win) ^aaaaaaaaaaaa\n\n## AI News\n" in text
 
 
 def test_add_to_daily_without_log_section(vault, interface):
@@ -256,6 +255,7 @@ def test_cli_approve_all_list_days_and_usage(vault, interface, monkeypatch, caps
     code, out = run("list")
     assert code == 0 and "^a1" in out and "^b2" in out
     assert run("list", "two") == (2, pending._USAGE + "\n")
+    assert run("list", "abc")[0] == run("list", "²")[0] == 2  # "²": a digit int() rejects
     assert run("frobnicate")[0] == 2
     code, out = run("--help")
     assert code == 0 and out.startswith("usage: erudition pending")
@@ -287,14 +287,6 @@ def test_resolve_keeps_the_draft_for_edits_it_cannot_use_and_reports_an_id_named
         "- [[Alpha]] third (auto:session@win) ^c3\n"
         "- [[Alpha]] fourth, edited (auto:session@win, tuncarp) ^d4"
     )
-
-
-def test_approving_the_last_line_removes_the_pending_section_cleanly(vault, interface):
-    pending.add_pending(vault, interface, draft())
-    pending.resolve_pending(vault, interface, approve=["aaaaaaaaaaaa"], today=TODAY)
-    text = daily(vault)
-    assert "## Log (pending)" not in text
-    assert "## Log\n- [[Alpha]] Fixed login → tests pass (auto:session@win) ^aaaaaaaaaaaa\n\n## AI News\n" in text
 
 
 # --- a union merge of two machines' Dailies can leave one id on two pending lines ---
