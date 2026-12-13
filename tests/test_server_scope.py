@@ -110,29 +110,18 @@ def test_read_note_outside_refuses_without_content(scoped_server):
     assert result == "Refused: tuncarp has no grant for this path."
     assert "Fitness plan" not in result
     assert "private" not in scoped_server.read_note("Memory/user_profile.md")
-
-
-@pytest.mark.parametrize(
-    "path", ["../outside.md", "01-Projects/Tuncarp/../../02-Areas/Fitness/Fitness.md", "/etc/passwd"]
-)
-def test_read_note_path_tricks_refuse(scoped_server, path):
-    assert scoped_server.read_note(path).startswith("Refused: ")
+    assert scoped_server.read_note("02-Areas/Nope/Nope.md") == "Refused: tuncarp has no grant for this path."
+    for trick in ("../outside.md", "01-Projects/Tuncarp/../../02-Areas/Fitness/Fitness.md", "/etc/passwd"):
+        assert scoped_server.read_note(trick).startswith("Refused: "), trick
 
 
 BACKSLASH_TRICK = "01-Projects\\Tuncarp\\x/../02-Areas/Fitness/Fitness.md"
 
 
-def test_read_note_backslash_path_never_opens_a_personal_note(scoped_server):
-    assert "Fitness plan" not in scoped_server.read_note(BACKSLASH_TRICK)
-
-
 def test_write_note_backslash_path_never_writes_a_personal_note(scoped_server, vault):
+    assert "Fitness plan" not in scoped_server.read_note(BACKSLASH_TRICK)
     scoped_server.write_note(BACKSLASH_TRICK, "overwritten\n", overwrite=True)
     assert "Fitness plan" in (vault / "02-Areas/Fitness/Fitness.md").read_text(encoding="utf-8")
-
-
-def test_read_note_missing_and_existing_outside_refuse_alike(scoped_server):
-    assert scoped_server.read_note("02-Areas/Nope/Nope.md") == "Refused: tuncarp has no grant for this path."
 
 
 def test_read_note_through_a_link_to_areas_refuses(scoped_server, vault):
@@ -163,14 +152,8 @@ def test_list_notes_root_lists_notes_and_shared_only(scoped_server):
         "Templates/Daily.md",
         "Templates/Project.md",
     ]
-
-
-def test_list_notes_of_an_ancestor_returns_scope_paths_under_it(scoped_server):
     listed = scoped_server.list_notes("01-Projects").splitlines()
     assert listed and all(p.startswith("01-Projects/Tuncarp/") for p in listed)
-
-
-def test_list_notes_outside_refuses_identically_existing_or_not(scoped_server):
     assert scoped_server.list_notes("02-Areas") == REFUSE_AREAS
     assert scoped_server.list_notes("02-Nope") == "Refused: tuncarp has no grant for this path."
 
@@ -187,6 +170,7 @@ def no_slow_notice(scoped_server, monkeypatch):
 
 def test_search_hides_personal_hits(scoped_server, no_slow_notice):
     assert scoped_server.search_notes("Fitness") == "No matches for account 'tuncarp'."
+    assert scoped_server.search_notes("Fitness", folder="02-Areas") == REFUSE_AREAS
 
 
 def test_a_slow_search_keeps_the_exact_no_match_text(scoped_server, no_slow_notice, monkeypatch):
@@ -207,10 +191,6 @@ def test_search_finds_scope_hits(scoped_server, monkeypatch):
     assert "01-Projects/Tuncarp/Tuncarp.md" in result
     monkeypatch.setattr(scoped_server, "_SLOW_SEARCH_THRESHOLD_SECONDS", -1)
     assert "across 6 note(s)" in scoped_server.search_notes("Agency")
-
-
-def test_search_folder_outside_refuses(scoped_server):
-    assert scoped_server.search_notes("Fitness", folder="02-Areas") == REFUSE_AREAS
 
 
 def test_search_fallback_scan_is_filtered(scoped_server, no_slow_notice, monkeypatch):
@@ -236,15 +216,15 @@ def test_writes_inside_notes_work(scoped_server, vault):
     assert result.startswith("Written:")
 
 
-@pytest.mark.parametrize("path", ["Templates/x.md", "Memory/writing.md", "02-Areas/Fitness/Fitness.md", "Daily/x.md"])
-def test_writes_outside_notes_refuse(scoped_server, vault, path):
-    before = (vault / path).read_text(encoding="utf-8") if (vault / path).exists() else None
+def test_writes_outside_notes_refuse(scoped_server, vault):
     expected = "Refused: tuncarp has no grant to write this path."
-    assert scoped_server.write_note(path, "x\n", overwrite=True) == expected
-    assert scoped_server.append_to_note(path, "x\n") == expected
-    assert scoped_server.str_replace_in_note(path, "a", "b") == expected
-    after = (vault / path).read_text(encoding="utf-8") if (vault / path).exists() else None
-    assert before == after
+    for path in ["Templates/x.md", "Memory/writing.md", "02-Areas/Fitness/Fitness.md", "Daily/x.md"]:
+        before = (vault / path).read_text(encoding="utf-8") if (vault / path).exists() else None
+        assert scoped_server.write_note(path, "x\n", overwrite=True) == expected, path
+        assert scoped_server.append_to_note(path, "x\n") == expected, path
+        assert scoped_server.str_replace_in_note(path, "a", "b") == expected, path
+        after = (vault / path).read_text(encoding="utf-8") if (vault / path).exists() else None
+        assert before == after, path
 
 
 def test_memory_tools_refuse(scoped_server, vault):
@@ -269,13 +249,10 @@ def test_append_log_line_scope_projects_only(scoped_server, vault):
     assert "- [[Amblee]] shipped (manual, tuncarp)" in text and "- [[Tuncarp]] billed (manual, tuncarp)" in text
 
 
-def test_list_pending_hides_personal_lines(scoped_server):
+def test_list_pending_hides_personal_lines(scoped_server, vault):
     result = scoped_server.list_pending()
     assert "work1111" in result and "home2222" not in result and "stretched" not in result
     assert "couldn't be read" not in result
-
-
-def test_list_pending_warning_names_no_personal_daily(scoped_server, vault):
     (vault / f"Daily/{D1}.md").write_bytes(b"## Log (pending)\n- caf\xe9\n")
     result = scoped_server.list_pending()
     assert "work1111" in result
@@ -296,9 +273,9 @@ def test_resolve_pending_personal_and_unknown_ids_refuse_alike(scoped_server, va
     assert scoped_server.resolve_pending(discard=["home2222"]) == "Refused: id home2222 not found."
     assert scoped_server.resolve_pending(edits={"home2222": "moved"}) == "Refused: id home2222 not found."
     assert "^home2222" in (vault / f"Daily/{D0}.md").read_text(encoding="utf-8")
-
-
-def test_resolve_pending_mixed_ids_proceed_individually(scoped_server):
+    result = scoped_server.resolve_pending(edits={"work1111": "[[Fitness]] moved"})
+    assert result == "Refused: tuncarp has no grant to log to this project."
+    assert "^work1111" in (vault / f"Daily/{D0}.md").read_text(encoding="utf-8").split("## Log (pending)")[1]
     result = scoped_server.resolve_pending(approve=["home2222", "work1111"])
     assert result.splitlines() == [
         "Refused: id home2222 not found.",
@@ -306,25 +283,13 @@ def test_resolve_pending_mixed_ids_proceed_individually(scoped_server):
     ]
 
 
-def test_resolve_pending_edit_to_a_personal_project_refuses(scoped_server, vault):
-    result = scoped_server.resolve_pending(edits={"work1111": "[[Fitness]] moved"})
-    assert result == "Refused: tuncarp has no grant to log to this project."
-    assert "^work1111" in (vault / f"Daily/{D0}.md").read_text(encoding="utf-8").split("## Log (pending)")[1]
-
-
 def test_recent_log_scope_lines_only(scoped_server):
     result = scoped_server.recent_log()
     assert "kickoff call" in result and "fixed deploy" in result
     assert "ran 5k" not in result and "Fitness" not in result
     assert result.index("kickoff call") < result.index("fixed deploy")
-
-
-def test_recent_log_counts_calendar_days(scoped_server):
     result = scoped_server.recent_log(days=1)
     assert "kickoff call" in result and "fixed deploy" in result and "old line" not in result
-
-
-def test_recent_log_named_project(scoped_server):
     assert "fixed deploy" in scoped_server.recent_log(project="Amblee")
     assert "kickoff" not in scoped_server.recent_log(project="Amblee")
     assert scoped_server.recent_log(project="Fitness") == "Refused: tuncarp has no grant to log to this project."
@@ -468,24 +433,21 @@ def test_v6_refusals_never_tell_whether_a_path_exists(v6_server):
         v6_server.read_note(".erudition/search.db"),
     }
     assert texts == {"Refused: tuncarp has no grant for this path."}
+    assert v6_server.append_log_line("Fitness", "ran") == v6_server.append_log_line("NoSuchProject", "ran") == (
+        "Refused: tuncarp has no grant to log to this project."
+    )
+    listed = v6_server.list_notes("01-Projects").splitlines()
+    assert listed and all(p.startswith(("01-Projects/Tuncarp/", "01-Projects/Kioku/")) for p in listed)
+    assert "01-Projects/Kioku/Kioku.md" in listed and "01-Projects/Tuncarp/Secret/plan.md" not in listed
+    info = v6_server.scope_info()
+    assert "Deny entries: 1" in info and "Secret" not in info
+    assert "shared/kioku (read, write, log)" in info
 
 
 def test_v6_granted_shared_zone_is_writable_and_loggable(v6_server, vault_path):
     assert v6_server.str_replace_in_note("01-Projects/Kioku/Kioku.md", "Japanese", "Kanji").startswith("Written:")
     assert v6_server.append_log_line("Kioku", "added decks").startswith("Logged to ")
     assert "[[Kioku]] added decks" in (vault_path / f"Daily/{D0}.md").read_text(encoding="utf-8")
-
-
-def test_v6_list_notes_shows_only_granted_projects(v6_server):
-    listed = v6_server.list_notes("01-Projects").splitlines()
-    assert listed and all(p.startswith(("01-Projects/Tuncarp/", "01-Projects/Kioku/")) for p in listed)
-    assert "01-Projects/Kioku/Kioku.md" in listed and "01-Projects/Tuncarp/Secret/plan.md" not in listed
-
-
-def test_v6_scope_info_counts_deny_entries_without_paths(v6_server):
-    info = v6_server.scope_info()
-    assert "Deny entries: 1" in info and "Secret" not in info
-    assert "shared/kioku (read, write, log)" in info
 
 
 def test_v6_each_refusal_is_logged_with_its_full_rule(v6_server, vault_path):
@@ -527,12 +489,6 @@ def test_personal_mode_logs_no_refusals(personal, vault):
     personal.read_note("Memory/user_profile.md")
     personal.list_notes("02-Areas")
     assert _refusals(vault) == []
-
-
-def test_v6_unknown_and_ungranted_projects_refuse_alike(v6_server):
-    assert v6_server.append_log_line("Fitness", "ran") == v6_server.append_log_line("NoSuchProject", "ran") == (
-        "Refused: tuncarp has no grant to log to this project."
-    )
 
 
 def test_v6_a_log_line_in_any_case_is_visible_to_its_writer(v6_server, vault_path):

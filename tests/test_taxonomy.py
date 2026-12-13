@@ -20,13 +20,6 @@ def test_default_taxonomy_has_the_four_standard_types():
         assert memory_type.description  # non-empty
 
 
-def test_load_taxonomy_builds_a_custom_schema():
-    raw = {"decision": {"description": "A one-off architectural decision."}}
-    taxonomy = load_taxonomy(raw)
-    assert set(taxonomy) == {"decision"}
-    assert taxonomy["decision"].description == "A one-off architectural decision."
-
-
 def test_load_taxonomy_custom_schema_fully_replaces_default():
     # A vault that defines its own taxonomy loses the default types entirely —
     # this is documented behavior (list every type you want), not a bug.
