@@ -67,14 +67,12 @@ def test_paths_outside_the_projects_root_pass(machine, capsys, tmp_path):
     assert _gate(capsys, machine / "notes.md") == (0, "")
 
 
-def test_no_projects_root_for_this_machine_gates_nothing(machine, capsys, monkeypatch):
+def test_no_projects_root_or_no_vault_gates_nothing(machine, capsys, tmp_path, monkeypatch):
     monkeypatch.setenv("ERUDITION_HOST", "otherbox")
     project = _project(machine, "NewApp")
 
     assert _gate(capsys, project / "app.py") == (0, "")
-
-
-def test_no_vault_configured_gates_nothing(machine, capsys, tmp_path, monkeypatch):
+    monkeypatch.setenv("ERUDITION_HOST", "thisbox")
     monkeypatch.setenv("HOME", str(tmp_path / "empty-home"))
     monkeypatch.setenv("USERPROFILE", str(tmp_path / "empty-home"))
     project = _project(machine, "NewApp")
@@ -84,13 +82,10 @@ def test_no_vault_configured_gates_nothing(machine, capsys, tmp_path, monkeypatc
     assert exit_code == 0
 
 
-def test_exempt_project_without_specs_passes(machine, capsys):
+def test_exempt_project_passes_until_it_has_specs(machine, capsys):
     project = _project(machine, "OldApp")
 
     assert _gate(capsys, project / "app.py") == (0, "")
-
-
-def test_exempt_project_with_specs_is_gated_again(machine, capsys):
     project = _project(machine, "OldApp", {"v1": "planning"})
 
     exit_code, err = _gate(capsys, project / "app.py")
@@ -125,16 +120,11 @@ def test_a_plan_still_being_planned_blocks(machine, capsys):
     assert "[ticket_gate] exempt in" in err and "machines.toml" in err
 
 
-def test_done_version_allows_polish_to_existing_files(machine, capsys):
+def test_done_version_allows_polish_and_blocks_new_files(machine, capsys):
     project = _project(machine, "App", {"v1": "done"})
     (project / "app.py").write_text("x = 1\n", encoding="utf-8")
 
     assert _gate(capsys, project / "app.py") == (0, "")
-
-
-def test_done_version_blocks_new_files(machine, capsys):
-    project = _project(machine, "App", {"v1": "done"})
-
     exit_code, err = _gate(capsys, project / "feature.py", tool="Write")
 
     assert exit_code == 2
@@ -166,14 +156,6 @@ def test_macos_paths_match_the_root_in_any_case(machine, capsys, monkeypatch):
     assert _gate(capsys, str(project / "Specs" / "v1" / "plan.md")) == (0, "")
 
 
-def test_notebook_edits_are_gated_too(machine, capsys):
-    project = _project(machine, "NewApp")
-
-    exit_code, _ = _gate(capsys, project / "nb.ipynb", tool="NotebookEdit")
-
-    assert exit_code == 2
-
-
 @pytest.mark.parametrize("raw", ["", "not json", '{"tool_input": "x"}', '{"tool_input": {}}'])
 def test_never_blocks_on_its_own_bad_input(machine, capsys, raw):
     exit_code = hooks.run_hook_cli(["hook", "ticket-gate"], stdin_text=raw)
@@ -201,6 +183,7 @@ def test_blocks_code_edits_in_a_project_with_no_plan(machine, capsys):
         "TICKET GATE: NewApp has no version plan yet. Code edits wait until the version's "
         "plan is signed off. Invoke the `ticket` skill to plan it."
     )
+    assert _gate(capsys, project / "nb.ipynb", tool="NotebookEdit")[0] == 2  # notebook edits are gated too
 
 
 def _worktree(project, outside):

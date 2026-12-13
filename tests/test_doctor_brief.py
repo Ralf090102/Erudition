@@ -42,9 +42,14 @@ def _line(env, capsys):
     return lines[0] if lines else None
 
 
-def test_all_ok_gives_no_line(env, capsys):
+def test_missing_then_all_ok_then_stale(env, capsys):
+    assert _line(env, capsys) == (
+        f"doctor: no result on this host yet → run erudition doctor --scope tuncarp {TAIL}")
     _cache(env, "tuncarp", [("ok", "vault", None), ("info", "host", None)])
     assert _line(env, capsys) is None
+    _cache(env, "tuncarp", [("ok", "vault", None)], age_days=8)
+    assert _line(env, capsys) == (
+        f"doctor (8d ago, stale): no problems then → rerun erudition doctor --scope tuncarp {TAIL}")
 
 
 def test_problems_list_fails_first_each_id_once_three_at_most(env, capsys):
@@ -52,17 +57,6 @@ def test_problems_list_fails_first_each_id_once_three_at_most(env, capsys):
                             ("warn", "hooks", None), ("fail", "commands", "uv"), ("ok", "vault", None)])
     assert _line(env, capsys) == (
         f"doctor (today): ❌ commands, ❌ skills, ⚠️ settings, +1 more → run erudition doctor --scope tuncarp {TAIL}")
-
-
-def test_missing_file(env, capsys):
-    assert _line(env, capsys) == (
-        f"doctor: no result on this host yet → run erudition doctor --scope tuncarp {TAIL}")
-
-
-def test_stale_all_ok(env, capsys):
-    _cache(env, "tuncarp", [("ok", "vault", None)], age_days=8)
-    assert _line(env, capsys) == (
-        f"doctor (8d ago, stale): no problems then → rerun erudition doctor --scope tuncarp {TAIL}")
 
 
 def test_age_is_whole_days_and_stale_after_seven(env, capsys):
@@ -80,12 +74,6 @@ def _unreadable(env, capsys):
     return _line(env, capsys) == f"doctor: last result unreadable → rerun erudition doctor --scope tuncarp {TAIL}"
 
 
-def test_bad_json_is_unreadable(env, capsys):
-    path = _cache(env, "tuncarp", [("ok", "vault", None)])
-    path.write_text("{not json", encoding="utf-8")
-    assert _unreadable(env, capsys)
-
-
 @pytest.mark.parametrize("mutate", [
     lambda d: d.update(schema=2),
     lambda d: d["checks"].append({"id": "made_up", "status": "fail", "subject": None, "detail": "", "fix": ""}),
@@ -100,8 +88,10 @@ def test_invalid_documents_are_unreadable(env, capsys, mutate):
     assert _unreadable(env, capsys)
 
 
-def test_a_json_list_is_unreadable(env, capsys):
+def test_bad_json_or_a_json_list_is_unreadable(env, capsys):
     path = _cache(env, "tuncarp", [("ok", "vault", None)])
+    path.write_text("{not json", encoding="utf-8")
+    assert _unreadable(env, capsys)
     path.write_text("[1]", encoding="utf-8")
     assert _unreadable(env, capsys)
     assert doctor.read_cached(env["vault"], "..", "tuncarp") == "unreadable"  # a host name that is a path
@@ -174,20 +164,16 @@ def test_a_failing_reader_fails_open(env, capsys, monkeypatch):
 
 def test_personal_line(env):
     config = hooks._hook_config()
+    assert hooks._session_lines(config) == ["doctor: no result on this host yet → run erudition doctor"]
+    path = _cache(env, "personal", [("ok", "vault", None)])
+    path.write_text("nope", encoding="utf-8")
+    assert hooks._session_lines(config) == ["doctor: last result unreadable → rerun erudition doctor"]
     _cache(env, "personal", [("fail", "skills", None)])
     assert hooks._session_lines(config) == ["doctor (today): ❌ skills → run erudition doctor"]
     _cache(env, "personal", [("ok", "vault", None)])
     assert hooks._session_lines(config) == []
     _cache(env, "personal", [("ok", "vault", None)], age_days=9)
     assert hooks._session_lines(config) == ["doctor (9d ago, stale): no problems then → rerun erudition doctor"]
-
-
-def test_personal_missing_and_unreadable(env):
-    config = hooks._hook_config()
-    assert hooks._session_lines(config) == ["doctor: no result on this host yet → run erudition doctor"]
-    path = _cache(env, "personal", [("ok", "vault", None)])
-    path.write_text("nope", encoding="utf-8")
-    assert hooks._session_lines(config) == ["doctor: last result unreadable → rerun erudition doctor"]
 
 
 def test_the_real_hook_as_a_subprocess(env):
@@ -215,15 +201,11 @@ def _without_hosts(env):
     assert not load_manifest(env["vault"]).hosts
 
 
-def test_personal_line_shows_a_cached_fail_in_a_vault_without_hosts(env):
-    _without_hosts(env)
-    _cache(env, "personal", [("fail", "skills", None)])
-    assert hooks._session_lines(hooks._hook_config()) == ["doctor (today): ❌ skills → run erudition doctor"]
-
-
-def test_personal_vault_without_hosts_and_no_file_is_quiet(env):
+def test_personal_vault_without_hosts_is_quiet_until_a_cached_fail(env):
     _without_hosts(env)
     assert hooks._session_lines(hooks._hook_config()) == []
+    _cache(env, "personal", [("fail", "skills", None)])
+    assert hooks._session_lines(hooks._hook_config()) == ["doctor (today): ❌ skills → run erudition doctor"]
 
 
 @pytest.mark.parametrize("kind", ["problems", "missing", "unreadable", "stale"])

@@ -19,60 +19,47 @@ def world(tmp_path, monkeypatch):
     return build(tmp_path, monkeypatch)
 
 
-def _as(world, who: str) -> str:
-    return world.work_transcript if who == "tuncarp" else world.personal_transcript
-
-
-def test_push_in_an_unclaimed_personal_repo_is_blocked(world, capsys):
-    code, err = guard(capsys, "git push", world.code / "Kioku", _as(world, "tuncarp"))
-    assert code == 2 and "tuncarp can't commit to Kioku: it is not in a zone tuncarp can write" in err
-
-
 def test_push_is_allowed_once_a_zone_claims_the_repo_with_write(world, capsys):
+    code, err = guard(capsys, "git push", world.code / "Kioku", world.work_transcript)
+    assert code == 2 and "tuncarp can't commit to Kioku: it is not in a zone tuncarp can write" in err
+    world.write_manifest(with_grant("shared/kioku", '"read"'))  # a read-only grant does not allow a commit
+    world.approve()
+    assert guard(capsys, "git commit -m x", world.code / "Kioku", world.work_transcript)[0] == 2
     world.write_manifest(with_grant("shared/kioku", '"read", "write", "log"'))
     world.approve()
-    assert guard(capsys, "git push", world.code / "Kioku", _as(world, "tuncarp"))[0] == 0
-
-
-def test_a_read_only_grant_does_not_allow_a_commit(world, capsys):
-    world.write_manifest(with_grant("shared/kioku", '"read"'))
-    world.approve()
-    assert guard(capsys, "git commit -m x", world.code / "Kioku", _as(world, "tuncarp"))[0] == 2
+    assert guard(capsys, "git push", world.code / "Kioku", world.work_transcript)[0] == 0
 
 
 def test_commit_with_dash_c_into_a_personal_repo_is_blocked(world, capsys):
     code, err = guard(capsys, f"git -C {(world.code / 'JAT').as_posix()} commit -m x", world.home,
-                      _as(world, "tuncarp"))
+                      world.work_transcript)
     assert code == 2 and "can't commit to JAT" in err
 
 
 @pytest.mark.parametrize("command", ["git push", "git commit -m 'fix'", "git add . && git commit -m x && git push"])
 def test_work_repo_is_allowed(world, capsys, command):
-    assert guard(capsys, command, world.code / "Playground", _as(world, "tuncarp"))[0] == 0
+    assert guard(capsys, command, world.code / "Playground", world.work_transcript)[0] == 0
 
 
 def test_nested_folder_is_judged_by_its_top_folder(world, capsys):
     nested = world.code / "JAT" / "packages" / "x"
     nested.mkdir(parents=True)
-    assert guard(capsys, "git commit -m x", nested, _as(world, "tuncarp"))[0] == 2
-    assert guard(capsys, "cd ../../.. && cd Playground && git push", nested, _as(world, "tuncarp"))[0] == 0
+    assert guard(capsys, "git commit -m x", nested, world.work_transcript)[0] == 2
+    assert guard(capsys, "cd ../../.. && cd Playground && git push", nested, world.work_transcript)[0] == 0
 
 
-def test_a_third_party_clone_is_not_judged(world, capsys):
-    assert guard(capsys, "git push", world.code / "ThirdParty", _as(world, "tuncarp"))[0] == 0
-
-
-def test_outside_projects_root_is_not_judged(world, capsys, tmp_path):
-    assert guard(capsys, "git commit -m x", tmp_path, _as(world, "tuncarp"))[0] == 0
+def test_a_third_party_clone_or_outside_projects_root_is_not_judged(world, capsys, tmp_path):
+    assert guard(capsys, "git push", world.code / "ThirdParty", world.work_transcript)[0] == 0
+    assert guard(capsys, "git commit -m x", tmp_path, world.work_transcript)[0] == 0
 
 
 def test_a_new_repo_without_a_remote_is_personal(world, capsys):
     (world.code / "Fresh").mkdir()
-    assert guard(capsys, "git init && git commit -m x", world.code / "Fresh", _as(world, "tuncarp"))[0] == 2
+    assert guard(capsys, "git init && git commit -m x", world.code / "Fresh", world.work_transcript)[0] == 2
 
 
 def test_cd_into_a_variable_cant_be_placed(world, capsys):
-    code, err = guard(capsys, 'cd "$X" && git push', world.code / "Playground", _as(world, "tuncarp"))
+    code, err = guard(capsys, 'cd "$X" && git push', world.code / "Playground", world.work_transcript)
     assert code == 2 and "can't tell which repo" in err
 
 
@@ -82,7 +69,7 @@ def test_cd_into_a_variable_cant_be_placed(world, capsys):
     "cp /tmp/x '../vault/System/access.lock'",
 ])
 def test_the_access_files_are_off_limits(world, capsys, command):
-    code, err = guard(capsys, command, world.vault, _as(world, "tuncarp"))
+    code, err = guard(capsys, command, world.vault, world.work_transcript)
     assert code == 2 and "the access files are the personal account's" in err
 
 
@@ -101,13 +88,13 @@ def test_the_access_files_are_off_limits(world, capsys, command):
     "env -u CLAUDE_CONFIG_DIR erudition scope export acme /tmp/out",
 ])
 def test_access_changes_are_blocked(world, capsys, command):
-    code, err = guard(capsys, command, world.home, _as(world, "tuncarp"))
+    code, err = guard(capsys, command, world.home, world.work_transcript)
     assert code == 2 and "only the personal account changes access" in err
 
 
 @pytest.mark.parametrize("command", ["erudition access --help", "erudition doctor --scope tuncarp"])
 def test_reading_access_is_not_blocked(world, capsys, command):
-    assert guard(capsys, command, world.home, _as(world, "tuncarp"))[0] == 0
+    assert guard(capsys, command, world.home, world.work_transcript)[0] == 0
 
 
 @pytest.mark.parametrize("command", [
@@ -123,21 +110,21 @@ def test_reading_access_is_not_blocked(world, capsys, command):
     "git config -e",
 ])
 def test_remote_rewrites_are_blocked(world, capsys, command):
-    code, err = guard(capsys, command.format(jat=world.code / "JAT"), world.code / "Playground", _as(world, "tuncarp"))
+    code, err = guard(capsys, command.format(jat=world.code / "JAT"), world.code / "Playground", world.work_transcript)
     assert code == 2 and "can't change a repo's remotes" in err
 
 
 @pytest.mark.parametrize("command", ["git config --get remote.origin.url", "git remote -v", "git config user.email"])
 def test_remote_reads_are_allowed(world, capsys, command):
-    assert guard(capsys, command, world.code / "Playground", _as(world, "tuncarp"))[0] == 0
+    assert guard(capsys, command, world.code / "Playground", world.work_transcript)[0] == 0
 
 
 def test_without_a_lock_every_commit_under_projects_root_is_blocked(world, capsys, monkeypatch):
     (world.vault / access.LOCK_PATH).unlink()
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.work_config))
-    code, err = guard(capsys, "git commit -m x", world.code / "Playground", _as(world, "tuncarp"))
+    code, err = guard(capsys, "git commit -m x", world.code / "Playground", world.work_transcript)
     assert code == 2 and access.NOT_APPROVED in err
-    assert guard(capsys, "git commit -m x", world.home, _as(world, "tuncarp"))[0] == 0
+    assert guard(capsys, "git commit -m x", world.home, world.work_transcript)[0] == 0
 
 
 def test_a_repo_check_that_raises_fails_closed_for_the_account_only(world, capsys, monkeypatch):
@@ -145,9 +132,9 @@ def test_a_repo_check_that_raises_fails_closed_for_the_account_only(world, capsy
         raise RuntimeError("boom")
 
     monkeypatch.setattr(access, "repo_zone", broken)
-    code, err = guard(capsys, "git push", world.code / "Playground", _as(world, "tuncarp"))
+    code, err = guard(capsys, "git push", world.code / "Playground", world.work_transcript)
     assert code == 2 and "git-guard couldn't check this command" in err
-    assert guard(capsys, "git push", world.code / "Playground", _as(world, "personal"))[0] == 0
+    assert guard(capsys, "git push", world.code / "Playground", world.personal_transcript)[0] == 0
 
 
 ALL_BLOCKED = [
@@ -165,13 +152,13 @@ ALL_BLOCKED = [
 @pytest.mark.parametrize(("command", "where"), ALL_BLOCKED)
 def test_the_personal_account_is_never_blocked(world, capsys, command, where):
     command = command.format(code=world.code)
-    assert guard(capsys, command, world.code / where, _as(world, "personal"))[0] == 0
+    assert guard(capsys, command, world.code / where, world.personal_transcript)[0] == 0
     assert guard(capsys, command, world.code / where, None)[0] == 0
 
 
-@pytest.mark.parametrize("who", ["tuncarp", "personal"])
+@pytest.mark.parametrize("who", ["work_transcript", "personal_transcript"])
 def test_destructive_rules_are_unchanged_for_both(world, capsys, who):
-    code, err = guard(capsys, "git push --force", world.code / "Playground", _as(world, who))
+    code, err = guard(capsys, "git push --force", world.code / "Playground", getattr(world, who))
     assert code == 2 and "matches dangerous pattern 'git push --force'" in err
 
 
@@ -191,7 +178,7 @@ def test_destructive_rules_are_unchanged_for_both(world, capsys, who):
 ])
 def test_a_repo_the_guard_cant_follow_blocks_commit_and_push(world, capsys, command):
     start = world.code / ("JAT" if "Playground" in command else "Playground")
-    code, err = guard(capsys, command.format(code=world.code), start, _as(world, "tuncarp"))
+    code, err = guard(capsys, command.format(code=world.code), start, world.work_transcript)
     assert code == 2, err
 
 
@@ -206,13 +193,13 @@ def test_a_repo_the_guard_cant_follow_blocks_commit_and_push(world, capsys, comm
     "git config url.git@github.com:Ralf090102/.insteadOf git@github.com:Tuncarp/",
 ])
 def test_more_remote_redirects_are_blocked(world, capsys, command):
-    code, err = guard(capsys, command, world.code / "Playground", _as(world, "tuncarp"))
+    code, err = guard(capsys, command, world.code / "Playground", world.work_transcript)
     assert code == 2 and "can't change a repo's remotes" in err, err
 
 
 @pytest.mark.parametrize("command", ["git config -f .git/config --get remote.origin.url", "git config --list"])
 def test_config_reads_with_options_are_allowed(world, capsys, command):
-    assert guard(capsys, command, world.code / "Playground", _as(world, "tuncarp"))[0] == 0
+    assert guard(capsys, command, world.code / "Playground", world.work_transcript)[0] == 0
 
 
 def _git_bash(path: Path, prefix: str = "") -> str:
@@ -230,7 +217,7 @@ def _git_bash(path: Path, prefix: str = "") -> str:
 ])
 def test_a_git_bash_drive_path_into_a_personal_repo_is_blocked(world, capsys, command):
     command = command.format(jat=_git_bash(world.code / "JAT"), cyg_jat=_git_bash(world.code / "JAT", "/cygdrive"))
-    code, err = guard(capsys, command, world.home, _as(world, "tuncarp"))
+    code, err = guard(capsys, command, world.home, world.work_transcript)
     assert code == 2 and "can't commit to JAT" in err, err
 
 
@@ -238,7 +225,7 @@ def test_a_git_bash_drive_path_into_a_personal_repo_is_blocked(world, capsys, co
 def test_a_git_bash_drive_path_into_a_work_repo_is_allowed(world, capsys):
     playground = _git_bash(world.code / "Playground")
     for command in (f"git -C {playground} push", f"cd {playground} && git commit -m x"):
-        assert guard(capsys, command, world.home, _as(world, "tuncarp"))[0] == 0, command
+        assert guard(capsys, command, world.home, world.work_transcript)[0] == 0, command
 
 
 @pytest.mark.parametrize(("target", "native"), [
@@ -264,6 +251,17 @@ def test_a_git_bash_drive_path_into_a_work_repo_is_allowed(world, capsys):
 ])
 def test_windows_paths_are_mapped_to_a_drive_or_refused(target, native):
     assert git_guard.windows_target(target) == native
+
+
+def _recorder():
+    """A `can_write` that allows every repo and records each one asked about by name."""
+    asked: list[str] = []
+
+    def can_write(repo: Path) -> str | None:
+        asked.append(repo.name)
+        return None
+
+    return asked, can_write
 
 
 def _placed_repos(monkeypatch, platform: str, command: str, cwd: str) -> tuple[str | None, list[str]]:
@@ -347,23 +345,13 @@ def test_a_cd_that_may_have_failed_leaves_the_repo_unknown(tmp_path, command):
     """Only `&&` runs the next command in the folder a `cd` reached: after
     `;`, `||`, `&`, `|` or a newline it may run where the shell started."""
     command = command.format(nowhere=(tmp_path / "nowhere").as_posix(), work=(tmp_path / "work").as_posix())
-    asked: list[str] = []
-
-    def can_write(repo: Path) -> str | None:
-        asked.append(repo.name)
-        return None
-
+    asked, can_write = _recorder()
     reason = git_guard.account_block(command, (tmp_path / "personal").as_posix(), "tuncarp", can_write)
     assert reason is not None and "can't tell which repo" in reason, (reason, asked)
 
 
 def test_a_cd_followed_only_by_and_and_carries(tmp_path):
-    asked: list[str] = []
-
-    def can_write(repo: Path) -> str | None:
-        asked.append(repo.name)
-        return None
-
+    asked, can_write = _recorder()
     work = (tmp_path / "work").as_posix()
     command = f"cd {work} && git add . && git commit -m x && git push"
     assert git_guard.account_block(command, (tmp_path / "personal").as_posix(), "tuncarp", can_write) is None
@@ -383,12 +371,7 @@ def test_a_cd_followed_only_by_and_and_carries(tmp_path):
 def test_commands_the_guard_can_place_are_not_refused(tmp_path, command, repos):
     """An absolute `-C` places the repo from an unknown folder, a bare `cd` goes home,
     a `cd` inside git's arguments moves nothing, and a bare `git` word is no git call."""
-    asked: list[str] = []
-
-    def can_write(repo: Path) -> str | None:
-        asked.append(repo.name)
-        return None
-
+    asked, can_write = _recorder()
     command = command.format(work=(tmp_path / "work").as_posix())
     assert git_guard.account_block(command, (tmp_path / "personal").as_posix(), "tuncarp", can_write) is None
     assert asked == repos
@@ -412,7 +395,7 @@ def test_a_linked_worktree_is_judged_as_its_main_checkout(world, capsys, tmp_pat
     git(kioku, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-q", "--allow-empty", "-m", "init")
     worktree = tmp_path / "t3-worktrees" / "t3-1234"
     git(kioku, "worktree", "add", "-q", "-b", "thread", str(worktree))
-    code, err = guard(capsys, "git push", worktree, _as(world, "tuncarp"))
+    code, err = guard(capsys, "git push", worktree, world.work_transcript)
     assert code == 2 and "tuncarp can't commit to Kioku" in err
 
 
@@ -441,7 +424,7 @@ def test_a_crashing_destructive_check_still_judges_the_repo_for_a_work_account(w
         raise RuntimeError("guard blew up")
 
     monkeypatch.setattr(git_guard, "check", boom)
-    code, err = guard(capsys, "git commit -m x", world.code / "Kioku", _as(world, "tuncarp"))
+    code, err = guard(capsys, "git commit -m x", world.code / "Kioku", world.work_transcript)
     assert code == 2
     assert "erudition hook git-guard failed (allowing): guard blew up" in err
     assert "tuncarp can't commit to Kioku" in err

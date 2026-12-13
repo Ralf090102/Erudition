@@ -27,8 +27,9 @@ def test_session_start_payload_reads_configured_note(tmp_path):
 
 
 def test_session_start_payload_missing_note_returns_empty(tmp_path):
-    payload = hooks.session_start_payload(tmp_path, "Memory/CURRENT.md")
-    assert payload == {}
+    assert hooks.session_start_payload(tmp_path, "Memory/CURRENT.md") == {}
+    (tmp_path / "Memory").write_text("a file where the folder should be", encoding="utf-8")
+    assert hooks.session_start_payload(tmp_path, "Memory/CURRENT.md") == {}
 
 
 # ---------------------------------------------------------------------------
@@ -45,25 +46,19 @@ def _stop_with_sync(reload_server, monkeypatch, capsys, sync_memory_fn):
     return json.loads(captured.out), captured.err
 
 
-def test_stop_payload_calls_sync_memory(reload_server, monkeypatch, capsys):
+def test_stop_payload_calls_sync_memory_and_reports_its_problems(reload_server, monkeypatch, capsys):
     calls = []
     payload, _ = _stop_with_sync(reload_server, monkeypatch, capsys, lambda: calls.append(1) or (True, "Synced 1 file(s)."))
     assert calls == [1]
     assert payload == {}
 
-
-def test_stop_payload_swallows_sync_memory_errors_but_reports_them(reload_server, monkeypatch, capsys):
     def _broken():
         raise RuntimeError("sync_memory blew up")
 
     payload, err = _stop_with_sync(reload_server, monkeypatch, capsys, _broken)  # must not raise
     assert payload == {"systemMessage": "memory sync failed: sync_memory blew up"}
     assert "memory sync failed: sync_memory blew up" in err.splitlines()
-
-
-def test_stop_payload_prints_a_warning_to_stderr_when_sync_reports_a_problem(reload_server, monkeypatch, capsys):
     payload, err = _stop_with_sync(reload_server, monkeypatch, capsys, lambda: (False, "sync_memory is not configured."))
-
     assert payload == {"systemMessage": "sync_memory is not configured."}
     assert "sync_memory is not configured." in err.splitlines()
 
@@ -162,7 +157,8 @@ def test_run_hook_cli_survives_a_broken_vault_config(monkeypatch, tmp_path, caps
 
 def test_the_memory_mirror_refuses_a_v6_accounts_config_folder(tmp_path, monkeypatch, capsys):
     """The work account's folder comes from [accounts] and the approved lock,
-    the lock alone when the manifest doesn't parse."""
+    the lock alone when the manifest doesn't parse. Fix 5: a manifest that doesn't
+    parse and no approved lock leave no folder list to judge by."""
     import types
 
     from erudition.access import write_lock
@@ -170,15 +166,20 @@ def test_the_memory_mirror_refuses_a_v6_accounts_config_folder(tmp_path, monkeyp
 
     home, vault = tmp_path / "home", tmp_path / "vault"
     (vault / "System").mkdir(parents=True)
+    (vault / "System/machines.toml").write_text("[access\n", encoding="utf-8")
+    monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    config = types.SimpleNamespace(vault_path=vault, manifest_path="System/machines.toml")
+    refusal = hooks._mirror_refusal(config, home / ".claude/projects/x/memory")
+    assert refusal is not None
+    assert refusal.startswith("sync refused: can't tell which Claude config folders belong to other accounts (")
+    assert "machines.toml" in refusal
     (vault / "System/machines.toml").write_text(
         '[access]\nschema = 2\n\n[accounts.acme]\nconfig_dir = "~/.claude-acme/.claude"\n'
         'grants = [{ zone = "professional/acme", allow = ["read"] }]\n\n'
         '[zones."professional/acme"]\nnotes = ["01-Projects/Acme"]\n', encoding="utf-8")
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
-    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     write_lock(vault, load_manifest(vault).access)
-    config = types.SimpleNamespace(vault_path=vault, manifest_path="System/machines.toml")
     refusal = hooks._mirror_refusal(config, home / ".claude-acme/.claude/projects/x/memory")
     assert refusal and "acme" in refusal
     assert hooks._mirror_refusal(config, home / ".claude/projects/x/memory") is None
@@ -204,31 +205,6 @@ def test_session_start_payload_reports_a_note_it_cannot_read(tmp_path):
     assert context.startswith(f"\nstatus line\n⚠️ {note}: ")
     alone = hooks.session_start_payload(tmp_path, "Memory/CURRENT.md")["hookSpecificOutput"]["additionalContext"]
     assert alone.startswith(f"\n⚠️ {note}: ")
-
-
-def test_session_start_payload_under_a_file_is_a_missing_note(tmp_path):
-    (tmp_path / "Memory").write_text("a file where the folder should be", encoding="utf-8")
-
-    assert hooks.session_start_payload(tmp_path, "Memory/CURRENT.md") == {}
-
-
-def test_the_memory_mirror_is_refused_when_no_account_folder_can_be_read(tmp_path, monkeypatch):
-    """Fix 5: a manifest that doesn't parse and no approved lock leave no folder list to judge by."""
-    import types
-
-    home, vault = tmp_path / "home", tmp_path / "vault"
-    (vault / "System").mkdir(parents=True)
-    (vault / "System/machines.toml").write_text("[access\n", encoding="utf-8")
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
-    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    config = types.SimpleNamespace(vault_path=vault, manifest_path="System/machines.toml")
-
-    refusal = hooks._mirror_refusal(config, home / ".claude/projects/x/memory")
-
-    assert refusal is not None
-    assert refusal.startswith("sync refused: can't tell which Claude config folders belong to other accounts (")
-    assert "machines.toml" in refusal
 
 
 def test_the_memory_mirror_check_does_not_swallow_an_unexpected_error(tmp_path, monkeypatch):

@@ -77,18 +77,7 @@ def test_blocks_each_dangerous_command(capsys, command, pattern):
         "git -C D:/GitHub/Erudition push",
         "git push --tags",
         "git push origin v0.4.1",
-    ],
-)
-def test_lets_safe_commands_through(capsys, command):
-    exit_code, captured = _guard(capsys, command)
-
-    assert exit_code == 0, captured.err
-    assert captured.err == ""
-
-
-@pytest.mark.parametrize(
-    "command",
-    [
+        # Non-destructive relatives of the blocked commands.
         "git reset --soft HEAD~1",
         "git clean -n",
         "git branch -d merged",
@@ -99,17 +88,11 @@ def test_lets_safe_commands_through(capsys, command):
         "git pull --rebase",
     ],
 )
-def test_non_destructive_relatives_go_through(capsys, command):
+def test_lets_safe_commands_through(capsys, command):
     exit_code, captured = _guard(capsys, command)
 
     assert exit_code == 0, captured.err
-
-
-@pytest.mark.parametrize("raw", ["", "not json", "[]", '{"tool_input": null}'])
-def test_never_blocks_on_its_own_bad_input(capsys, raw):
-    exit_code, _ = _guard(capsys, raw=raw)
-
-    assert exit_code == 0
+    assert captured.err == ""
 
 
 NO_COMMAND = "erudition hook git-guard: no readable command in the hook input"
