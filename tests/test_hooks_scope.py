@@ -196,8 +196,7 @@ def test_session_start_brief_for_a_mapped_repo(env, capsys):
 def test_unmapped_repo_gets_the_index_note_brief(env, capsys):
     other = env["code"] / "Other-Repo"
     other.mkdir()
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(other)})
-    brief = _context(out)
+    brief = _brief(env, capsys, other)
     assert brief.startswith("Scope tuncarp · repo Other-Repo → [[Tuncarp]]")
     assert "onboard properly" in brief and "fix the login flow" not in brief
     assert "Next ticket" not in brief
@@ -205,23 +204,17 @@ def test_unmapped_repo_gets_the_index_note_brief(env, capsys):
         code=env["code"].as_posix(), config=env["config"].as_posix(), allow='"read", "write", "log"'))
     _write(env["vault"] / "01-Projects/Kioku/Kioku.md", "---\ntype: project\nstatus: building\n---\n\n## Why\nx\n")
     approve(env["vault"])
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(other)})
-    assert _context(out).startswith("Scope tuncarp · repo Other-Repo → [[Tuncarp]]")
+    assert _brief(env, capsys, other).startswith("Scope tuncarp · repo Other-Repo → [[Tuncarp]]")
 
 
-def test_repo_mapped_outside_the_scope_gets_the_index_note(env, capsys):
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["code"] / "Personal-Repo")})
-    assert "→ [[Tuncarp]]" in _context(out).splitlines()[0]
-    assert "Erudition" not in _context(out).split("\n", 1)[1]
-
-
-def test_cwd_outside_projects_root_gets_the_index_note(env, capsys):
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["tmp"])})
-    assert "→ [[Tuncarp]]" in _context(out).splitlines()[0]
+def test_repo_mapped_outside_the_scope_or_cwd_outside_projects_root_gets_the_index_note(env, capsys):
+    brief = _brief(env, capsys, env["code"] / "Personal-Repo")
+    assert "→ [[Tuncarp]]" in brief.splitlines()[0]
+    assert "Erudition" not in brief.split("\n", 1)[1]
+    assert "→ [[Tuncarp]]" in _brief(env, capsys, env["tmp"]).splitlines()[0]
     for rel in ("01-Projects/Tuncarp/Tuncarp.md", "01-Projects/Tuncarp/Amblee/Amblee.md"):
         (env["vault"] / rel).unlink()
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["tmp"])})
-    assert _context(out).splitlines()[0] == f"Scope tuncarp · repo {env['tmp'].name} → [[tuncarp]]"
+    assert _brief(env, capsys, env["tmp"]).splitlines()[0] == f"Scope tuncarp · repo {env['tmp'].name} → [[tuncarp]]"
 
 
 def test_oversize_brief_is_capped_and_keeps_the_header(env, capsys):
@@ -235,8 +228,7 @@ def test_oversize_brief_is_capped_and_keeps_the_header(env, capsys):
     board = env["repo"] / "specs/board.md"
     board.write_text(board.read_text(encoding="utf-8").replace("[login-fix](y)", "login-fix " + "w" * 3000),
                      encoding="utf-8")
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
-    brief = _context(out)
+    brief = _brief(env, capsys)
     assert len(brief.encode("utf-8")) <= hooks.BRIEF_LIMIT + 1
     assert "Next ticket" not in brief and "Recent Log" not in brief
     assert brief.endswith("- 2026-12-04 Deploy on Fly.\n")
@@ -281,11 +273,14 @@ def _brief(env, capsys, cwd=None) -> str:
     return _context(out)
 
 
+def _block(brief: str, label: str) -> list[str]:
+    return brief.split(f"{label}:\n", 1)[1].split("\n\n", 1)[0].splitlines()
+
+
 def test_brief_has_where_to_look_first_after_now(env, capsys):
     _amblee(env, state=AMBLEE_STATE)
     brief = _brief(env, capsys)
-    block = brief.split("Where to look first:\n", 1)[1].split("\n\n", 1)[0].splitlines()
-    assert block == [
+    assert _block(brief, "Where to look first") == [
         "- Hand-offs: [[Amblee-Architecture#Surface hand-offs]].",
         "- Deploys: `scripts/environments.json`, `docs/ops/`.",
         "- Before refactoring: [[Amblee-Architecture-Review]].",
@@ -294,24 +289,24 @@ def test_brief_has_where_to_look_first_after_now(env, capsys):
     assert "Size:" not in brief and "not part of the list" not in brief
 
 
-def test_brief_without_where_block_or_state_skips_it(env, capsys):
+def test_brief_without_where_block_or_state_or_gotchas_skips_them(env, capsys):
     _amblee(env, state="\n## State\nOnboarded.\n- **Size:** large.\n")
     assert "Where to look first" not in _brief(env, capsys)
     _amblee(env)
     brief = _brief(env, capsys)
     assert "Where to look first" not in brief and "fix the login flow" in brief
-
-
-def test_where_label_outside_state_is_ignored(env, capsys):
-    _amblee(env, gotchas="## Gotchas\n**Where to look first:**\n- wrong place\n\n")
+    _amblee(env, gotchas="## Gotchas\n**Where to look first:**\n- wrong place\n\n")  # a label outside State
     assert "\nWhere to look first:\n" not in _brief(env, capsys)
+    _amblee(env, state=AMBLEE_STATE)
+    assert "Gotchas" not in _brief(env, capsys)
+    _amblee(env, gotchas="## Gotchas\n\n")
+    assert "Gotchas" not in _brief(env, capsys)
 
 
 def test_brief_has_gotchas_after_where(env, capsys):
     _amblee(env, state=AMBLEE_STATE, gotchas=AMBLEE_GOTCHAS)
     brief = _brief(env, capsys)
-    block = brief.split("Gotchas:\n", 1)[1].split("\n\n", 1)[0].splitlines()
-    assert block == [
+    assert _block(brief, "Gotchas") == [
         "- **Environment names are swapped.** Read the environments file, never the names.",
         "- **No code comments** in the source folders.",
     ]
@@ -319,19 +314,11 @@ def test_brief_has_gotchas_after_where(env, capsys):
     assert "full text in" not in brief
 
 
-def test_brief_without_gotchas_skips_them(env, capsys):
-    _amblee(env, state=AMBLEE_STATE)
-    assert "Gotchas" not in _brief(env, capsys)
-    _amblee(env, gotchas="## Gotchas\n\n")
-    assert "Gotchas" not in _brief(env, capsys)
-
-
 def test_gotchas_are_capped_with_a_pointer_to_the_note(env, capsys):
     many = "## Gotchas\n" + "".join(f"- **Gotcha {i}.** " + "detail " * 60 + "\n" for i in range(30)) + "\n"
     _amblee(env, state=AMBLEE_STATE, gotchas=many)
     brief = _brief(env, capsys)
-    block = brief.split("Gotchas:\n", 1)[1].split("\n\n", 1)[0].splitlines()
-    *items, pointer = block
+    *items, pointer = _block(brief, "Gotchas")
     assert len("\n".join(items).encode("utf-8")) <= hooks._BRIEF_GOTCHAS_BYTES
     assert all(len(item) <= hooks._BRIEF_GOTCHA_CHARS and item.endswith("…") for item in items)
     assert items[0].startswith("- **Gotcha 0.**")
@@ -341,8 +328,10 @@ def test_gotchas_are_capped_with_a_pointer_to_the_note(env, capsys):
 
 def test_one_clipped_gotcha_still_points_to_the_note(env, capsys):
     _amblee(env, gotchas="## Gotchas\n- **Long.** " + "word " * 80 + "\n\n")
-    block = _brief(env, capsys).split("Gotchas:\n", 1)[1].split("\n\n", 1)[0].splitlines()
-    assert block[1] == "- (full text in [[Amblee#Gotchas]])"
+    assert _block(_brief(env, capsys), "Gotchas")[1] == "- (full text in [[Amblee#Gotchas]])"
+    _amblee(env, gotchas="## Gotchas\n- **Env.**  Two spaces here.\n\n")  # an inner double space is no clip
+    brief = _brief(env, capsys)
+    assert "- **Env.** Two spaces here." in brief and "full text in" not in brief
 
 
 def test_nested_project_matched_by_repo_frontmatter(env, capsys):
@@ -355,10 +344,10 @@ def test_nested_project_matched_by_repo_frontmatter(env, capsys):
     brief = _brief(env, capsys, cwd=repo)
     assert brief.startswith("Scope tuncarp · repo Rewrite-Repo → [[Rewrite]]")
     assert "- port auth" in brief and "- the rewrite map" in brief and "- **Old names.** Keep them." in brief
-
-
-def test_repo_frontmatter_outside_the_scope_is_not_matched(env, capsys):
-    repo = env["code"] / "Private-Repo"
+    _write(env["vault"] / "01-Projects/Tuncarp/Rewrite/Rewrite.md",
+           "---\ntype: project\nstatus: building\nrepo: https://github.com/org/Rewrite-Repo.git\n---\n\n## Why\nx\n")
+    assert _brief(env, capsys, cwd=repo).startswith("Scope tuncarp · repo Rewrite-Repo → [[Rewrite]]")
+    repo = env["code"] / "Private-Repo"  # frontmatter outside the scope is not matched
     repo.mkdir()
     _write(env["vault"] / "02-Areas/Fitness/Plan/Plan.md",
            "---\ntype: project\nstatus: building\nrepo: Private-Repo\n---\n\n## Gotchas\n- Fitness secret\n")
@@ -428,6 +417,11 @@ def _git(repo, *args):
     return subprocess.run(["git", "-C", str(repo), *args], capture_output=True, text=True, check=True)
 
 
+def _head_files(remote) -> str:
+    return subprocess.run(["git", "--git-dir", str(remote), "log", "-1", "--name-only", "--format=%s", "main"],
+                          capture_output=True, text=True, check=True).stdout
+
+
 @pytest.fixture
 def synced(env):
     vault, remote = env["vault"], env["tmp"] / "remote.git"
@@ -448,8 +442,7 @@ def test_scoped_stop_commits_and_pushes(env, synced, capsys):
     _write(env["vault"] / "01-Projects/Tuncarp/new.md", "x\n")
     code, out, _ = _hook(capsys, "stop", "--scope", "tuncarp")
     assert code == 0
-    log = subprocess.run(["git", "--git-dir", str(synced), "log", "-1", "--name-only", "--format=%s", "main"],
-                         capture_output=True, text=True, check=True).stdout
+    log = _head_files(synced)
     assert "01-Projects/Tuncarp/new.md" in log
     assert log.startswith("erudition: stop ")
 
@@ -460,8 +453,7 @@ def test_status_text_is_fixed_strings(env, synced, capsys):
     _, out, err = _hook(capsys, "stop", "--scope", "tuncarp")
     assert json.loads(out)["systemMessage"] == "Vault has unresolved conflicts; open a personal session."
     assert "Fitness" not in err
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
-    brief = _context(out)
+    brief = _brief(env, capsys)
     assert brief.rstrip().endswith("Vault has unresolved conflicts; open a personal session.")
     assert "Fitness" not in brief and "02-Areas" not in brief
 
@@ -480,8 +472,7 @@ def test_version_and_host_status(env, capsys):
     manifest = env["vault"] / "System/machines.toml"
     manifest.write_text('erudition_version = "0.0.1"\n' + manifest.read_text(encoding="utf-8"), encoding="utf-8")
     env["mp"].setenv("ERUDITION_HOST", "stranger")
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
-    lines = _context(out).splitlines()
+    lines = _brief(env, capsys).splitlines()
     import erudition
 
     assert lines[0] == "Scope tuncarp · repo Tuncarp-Playground → [[Tuncarp]]"
@@ -530,6 +521,8 @@ def test_ticket_gate_allows_in_scope_mode(env, capsys):
     assert code == 2
     code, out, err = _hook(capsys, "ticket-gate", "--scope", "tuncarp", stdin=edit)
     assert (code, out, err) == (0, "", "")
+    _work_account(env, project_dir=False)  # unscoped, in a scoped account
+    assert _hook(capsys, "ticket-gate", stdin=edit) == (0, "", "")
 
 
 # --- digest ----------------------------------------------------------------
@@ -565,20 +558,15 @@ def transcripts(env, monkeypatch):
     return git_calls
 
 
-def test_scoped_digest_writes_one_amblee_draft(env, transcripts, capsys):
+def test_scoped_digest_writes_one_amblee_draft_and_keeps_the_personal_watermark(env, transcripts, capsys):
+    with state.editing(env["vault"]) as live:
+        live["last_run"] = "2020-01-01T00:00:00+00:00"
     assert digest.run(["--backfill", "--scope", "tuncarp"]) == 0
     text = (env["vault"] / f"Daily/{D0}.md").read_text(encoding="utf-8")
     pending = [line for line in text.split("## Log (pending)")[1].splitlines() if line.startswith("- ")]
     assert len(pending) == 1
     assert pending[0].startswith("- [[Amblee]] worked on it (auto:session@")
-    print(pending[0])
     assert "digest: 1 session(s) dropped: no log grant on their project\n" in capsys.readouterr().err
-
-
-def test_scoped_backfill_keeps_the_personal_watermark(env, transcripts):
-    with state.editing(env["vault"]) as live:
-        live["last_run"] = "2020-01-01T00:00:00+00:00"
-    digest.run(["--backfill", "--scope", "tuncarp"])
     data = state.load(env["vault"])
     assert data["last_run"] == "2020-01-01T00:00:00+00:00"
     assert data["last_run_tuncarp"]
@@ -635,7 +623,7 @@ def _add_scope(env, name: str, config: Path) -> None:
     )
 
 
-def test_unscoped_session_start_in_a_scoped_account_injects_nothing(env, capsys):
+def test_unscoped_session_start_and_stop_in_a_scoped_account_do_nothing(env, capsys):
     _work_account(env)
     current = env["vault"] / "Memory/CURRENT.md"
     before = current.stat().st_mtime_ns
@@ -643,10 +631,6 @@ def test_unscoped_session_start_in_a_scoped_account_injects_nothing(env, capsys)
     assert code == 0 and json.loads(out) == {}
     assert "tuncarp" in err
     assert current.stat().st_mtime_ns == before
-
-
-def test_unscoped_stop_in_a_scoped_account_mirrors_nothing(env, capsys):
-    _work_account(env)
     transcript = _work_transcript(env)
     code, out, _ = _hook(capsys, "stop", stdin={"transcript_path": str(transcript), "cwd": str(env["vault"])})
     assert code == 0 and json.loads(out) == {}
@@ -697,8 +681,7 @@ def test_a_host_override_config_dir_marks_the_account(env, capsys):
 
 def test_the_scope_flag_matching_the_account_runs_scoped(env, capsys):
     _work_account(env, project_dir=False)
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
-    assert _context(out).startswith("Scope tuncarp")
+    assert _brief(env, capsys).startswith("Scope tuncarp")
 
 
 def test_another_scope_flag_in_a_scoped_account_does_nothing(env, capsys):
@@ -712,8 +695,7 @@ def test_another_scope_flag_in_a_scoped_account_does_nothing(env, capsys):
 
 def test_the_personal_account_may_narrow_to_a_scope(env, capsys):
     env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
-    assert _context(out).startswith("Scope tuncarp")
+    assert _brief(env, capsys).startswith("Scope tuncarp")
 
 
 def test_an_unknown_config_dir_runs_no_unscoped_hook(env, capsys):
@@ -747,22 +729,6 @@ def test_an_unreadable_manifest_in_a_non_personal_account_fails_closed(env, caps
     assert json.loads(out) == {}
 
 
-def test_the_explicit_personal_config_dir_is_personal(env, capsys):
-    personal = Path(os.environ["HOME"]) / ".claude"
-    env["mp"].setenv("CLAUDE_CONFIG_DIR", str(personal))
-    env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
-    transcript = personal / "projects" / "-vault" / "s1.jsonl"
-    _hook(capsys, "stop", stdin={"transcript_path": str(transcript)})
-    assert (transcript.parent / "memory" / "user_profile.md").is_file()
-
-
-def test_unscoped_ticket_gate_in_a_scoped_account_allows(env, capsys):
-    _write(env["repo"] / "specs/v1/plan.md", "---\nstatus: planning\n---\n")
-    edit = {"tool_name": "Edit", "tool_input": {"file_path": str(env["repo"] / "src/app.py")}}
-    _work_account(env, project_dir=False)
-    assert _hook(capsys, "ticket-gate", stdin=edit) == (0, "", "")
-
-
 def test_git_guard_runs_in_every_account(env, capsys):
     _work_account(env)
     push = {"tool_name": "Bash", "tool_input": {"command": "git push " + "--force origin main"}}
@@ -774,9 +740,12 @@ def test_git_guard_runs_in_every_account(env, capsys):
 
 def test_stop_mirrors_into_the_personal_config(env, capsys):
     env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
-    transcript = Path(os.environ["HOME"]) / ".claude" / "projects" / "-vault" / "s1.jsonl"
-    _hook(capsys, "stop", stdin={"transcript_path": str(transcript)})
-    assert (transcript.parent / "memory" / "user_profile.md").is_file()
+    personal = Path(os.environ["HOME"]) / ".claude"
+    for project in ("-vault", "-explicit"):  # then with CLAUDE_CONFIG_DIR naming the personal folder
+        transcript = personal / "projects" / project / "s1.jsonl"
+        _hook(capsys, "stop", stdin={"transcript_path": str(transcript)})
+        assert (transcript.parent / "memory" / "user_profile.md").is_file()
+        env["mp"].setenv("CLAUDE_CONFIG_DIR", str(personal))
 
 
 def test_stop_never_mirrors_into_a_scope_config_dir(env, capsys):
@@ -828,11 +797,6 @@ def test_without_a_vault_no_lock_from_cwd_is_trusted(env, capsys, monkeypatch):
 def test_a_nul_byte_transcript_fails_open(env, capsys):
     code, out, _ = _hook(capsys, "stop", stdin={"transcript_path": str(env["tmp"] / "a\x00b.jsonl")})
     assert code == 0
-
-
-def _head_files(remote) -> str:
-    return subprocess.run(["git", "--git-dir", str(remote), "log", "-1", "--name-only", "--format=%s", "main"],
-                          capture_output=True, text=True, check=True).stdout
 
 
 @pytest.mark.parametrize("rel", ["System/access.lock", "System/machines.toml"])
@@ -984,38 +948,16 @@ def test_a_shared_repo_session_logs_to_its_project_with_the_account_tag(env, mon
         assert kioku == []
 
 
-def test_where_list_with_blank_lines_between_bullets_is_read_whole(env, capsys):
+def test_where_list_shapes(env, capsys):
+    """Blank lines between bullets are read whole, a code fence ends the list, a long one points to State."""
     _amblee(env, state="\n## State\n**Where to look first:**\n\n- A\n\n- B\n\n- C\n\nAfter.\n- D\n")
-    block = _brief(env, capsys).split("Where to look first:\n", 1)[1].split("\n\n", 1)[0].splitlines()
-    assert block == ["- A", "- B", "- C"]
-
-
-def test_where_list_ends_at_a_code_fence(env, capsys):
+    assert _block(_brief(env, capsys), "Where to look first") == ["- A", "- B", "- C"]
     _amblee(env, state="\n## State\n**Where to look first:**\n- A\n```\ncode\n```\n- unrelated\n")
-    block = _brief(env, capsys).split("Where to look first:\n", 1)[1].split("\n\n", 1)[0].splitlines()
-    assert block == ["- A"]
-
-
-def test_long_where_list_points_to_the_state_section(env, capsys):
+    assert _block(_brief(env, capsys), "Where to look first") == ["- A"]
     items = "".join(f"- look {i}\n" for i in range(9))
     _amblee(env, state=f"\n## State\n**Where to look first:**\n{items}")
-    block = _brief(env, capsys).split("Where to look first:\n", 1)[1].split("\n\n", 1)[0].splitlines()
-    assert block == [f"- look {i}" for i in range(hooks._BRIEF_WHERE_ITEMS)] + [
+    assert _block(_brief(env, capsys), "Where to look first") == [f"- look {i}" for i in range(hooks._BRIEF_WHERE_ITEMS)] + [
         f"- ({9 - hooks._BRIEF_WHERE_ITEMS} more, and full text in [[Amblee#State]])"]
-
-
-def test_gotcha_with_inner_double_space_is_not_reported_clipped(env, capsys):
-    _amblee(env, gotchas="## Gotchas\n- **Env.**  Two spaces here.\n\n")
-    brief = _brief(env, capsys)
-    assert "- **Env.** Two spaces here." in brief and "full text in" not in brief
-
-
-def test_repo_frontmatter_url_with_dot_git_matches(env, capsys):
-    repo = env["code"] / "Rewrite-Repo"
-    repo.mkdir()
-    _write(env["vault"] / "01-Projects/Tuncarp/Rewrite/Rewrite.md",
-           "---\ntype: project\nstatus: building\nrepo: https://github.com/org/Rewrite-Repo.git\n---\n\n## Why\nx\n")
-    assert _brief(env, capsys, cwd=repo).startswith("Scope tuncarp · repo Rewrite-Repo → [[Rewrite]]")
 
 
 # --- linked worktrees ------------------------------------------------------
@@ -1135,6 +1077,5 @@ def test_a_scoped_hook_never_takes_its_vault_from_the_working_folder(env, capsys
     _write(Path.home() / ".config/erudition/erudition.toml", f'vault_path = "{env["vault"].as_posix()}"\n')
     _write(env["repo"] / "erudition.toml", f'vault_path = "{decoy.as_posix()}"\n')
     monkeypatch.chdir(env["repo"])
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
-    assert "- fix the login flow" in _context(out)
+    assert "- fix the login flow" in _brief(env, capsys)
     assert sorted(p.relative_to(decoy) for p in decoy.rglob("*")) == before

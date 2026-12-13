@@ -35,24 +35,19 @@ def in_repo(world, monkeypatch):
     return enter
 
 
-def test_git_guard_in_a_work_repo_allows_the_work_account(world, in_repo, capsys):
+def test_git_guard_in_a_repo_judges_the_work_account(world, in_repo, capsys):
     repo = in_repo("Playground")
     code, err = guard(capsys, "git commit -m x", repo, world.work_transcript)
     assert (code, err) == (0, "")
-
-
-def test_git_guard_in_a_personal_repo_names_the_work_account(world, in_repo, capsys):
     repo = in_repo("Kioku")
     code, err = guard(capsys, "git commit -m x", repo, world.work_transcript)
     assert code == 2 and "tuncarp can't commit to Kioku" in err
 
 
-def test_a_scoped_hook_in_a_repo_runs_as_the_work_account(world, in_repo):
+def test_a_scoped_hook_in_a_repo_runs_as_the_work_account(world, in_repo, monkeypatch, tmp_path):
     in_repo("Playground")
     assert hooks._active_scope("tuncarp", {"transcript_path": world.work_transcript}, "session-start") == "tuncarp"
-
-
-def test_without_a_configured_vault_the_project_folder_is_still_the_vault(world, monkeypatch, tmp_path):
+    # Without a configured vault the project folder is still the vault.
     (world.home / ".config" / "erudition" / "erudition.toml").unlink()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(world.vault))
