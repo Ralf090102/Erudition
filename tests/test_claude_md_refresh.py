@@ -212,7 +212,7 @@ def test_bootstrap_and_the_refresh_write_the_same_bytes(acme):
     assert bootstrap.refresh_scope_claude_md(acme["vault"], load_manifest(acme["vault"]), "acme") is False
 
 
-def test_the_render_is_none_without_a_valid_lock(acme):
+def test_the_render_is_none_without_a_valid_lock_and_session_start_writes_nothing_and_still_starts(acme):
     lock = acme["vault"] / access.LOCK_PATH
     lock.write_text(lock.read_text(encoding="utf-8").replace("sha256 = \"", "sha256 = \"0"), encoding="utf-8")
     manifest = load_manifest(acme["vault"])
@@ -222,6 +222,11 @@ def test_the_render_is_none_without_a_valid_lock(acme):
 
     assert bootstrap.render_scope_claude_md(acme["vault"], manifest, "acme") is None
     assert bootstrap.refresh_scope_claude_md(acme["vault"], manifest, "acme") is False
+    assert _claude_md(acme) == before
+
+    done = _hook_run(acme)
+
+    assert REFRESHED not in done.stdout
     assert _claude_md(acme) == before
 
 
@@ -254,19 +259,6 @@ def test_session_start_ignores_a_grant_that_is_not_approved(acme):
     context, _ = _hook(acme)
 
     assert REFRESHED not in context
-    assert _claude_md(acme) == before
-
-
-def test_session_start_with_a_bad_lock_writes_nothing_and_still_starts(acme):
-    lock = acme["vault"] / access.LOCK_PATH
-    lock.write_text(lock.read_text(encoding="utf-8").replace("sha256 = \"", "sha256 = \"0"), encoding="utf-8")
-    before = _claude_md(acme)
-    template = acme["vault"] / "System/Claude/CLAUDE.scope.md"
-    template.write_text("changed\n", encoding="utf-8")
-
-    done = _hook_run(acme)
-
-    assert REFRESHED not in done.stdout
     assert _claude_md(acme) == before
 
 

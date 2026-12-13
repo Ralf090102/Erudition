@@ -108,19 +108,14 @@ CHECKS = ["commands", "version", "user config", "host", "mcp", "CLAUDE.md",
           "skills", "required skills", "settings", "untracked"]
 
 
-def test_a_freshly_bootstrapped_machine_passes_every_check(healthy, capsys):
+def test_a_freshly_bootstrapped_machine_passes_every_check_and_doctor_writes_nothing(healthy, capsys):
+    before = _snapshot(healthy["home"], healthy["vault"])
+
     code, out = _doctor(healthy, capsys)
 
     for check in CHECKS:
         assert _line(out, check).startswith("✅"), out
     assert code == 0
-
-
-def test_doctor_writes_nothing(healthy, capsys):
-    before = _snapshot(healthy["home"], healthy["vault"])
-
-    _doctor(healthy, capsys)
-
     assert _snapshot(healthy["home"], healthy["vault"]) == before
 
 

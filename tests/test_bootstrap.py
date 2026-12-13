@@ -9,6 +9,7 @@ import shutil
 import sys
 import textwrap
 import tomllib
+from types import SimpleNamespace
 
 import pytest
 
@@ -114,7 +115,7 @@ def _claude_calls(setup):
     return [json.loads(line) for line in setup["log"].read_text(encoding="utf-8").splitlines()]
 
 
-def test_fresh_home_writes_the_user_config(setup, capsys):
+def test_fresh_home_is_set_up(setup, capsys):
     exit_code, out = _run(setup, capsys)
 
     config = setup["home"] / ".config" / "erudition" / "erudition.toml"
@@ -124,12 +125,20 @@ def test_fresh_home_writes_the_user_config(setup, capsys):
     assert "✅ user config" in out
     assert "erudition doctor" in out
     assert "\n\nChanged: user config, mcp, CLAUDE.md, skills, settings.\n" in out
-
-
-def test_fresh_home_registers_the_mcp_server(setup, capsys):
-    _run(setup, capsys)
-
+    assert "↷ host: thisbox" in out
     assert _claude_calls(setup) == [["mcp", "add", "-s", "user", "erudition", "--", "erudition"]]
+    text = (setup["home"] / ".claude" / "CLAUDE.md").read_text(encoding="utf-8")
+    assert text == f"@{setup['vault'].as_posix()}/System/Claude/CLAUDE.md\n"
+    for name in ("tdd", "ticket"):
+        link = _skills(setup) / name
+        assert _is_link(link)
+        assert os.path.samefile(link, _vault_skill(setup, name))
+    assert (_skills(setup) / "tdd" / "SKILL.md").read_text(encoding="utf-8") == "tdd\n"
+    settings = _settings(setup)
+    vault, home, root = (setup[k].as_posix() for k in ("vault", "home", "root"))
+    assert settings["permissions"]["allow"] == ["Bash(git status:*)", f"Read({vault}/**)"]
+    assert settings["env"] == {"PROJECTS": root, "HOME_DIR": home}
+    assert settings["hooks"]["Stop"][0]["hooks"][0]["command"] == "erudition hook stop"
 
 
 def test_an_old_eru_entry_is_replaced(setup, capsys):
@@ -183,13 +192,6 @@ def test_missing_claude_cli_fails_the_mcp_step_and_the_run_goes_on(setup, capsys
     assert "✅ user config" in out
 
 
-def test_fresh_home_gets_the_claude_md_import(setup, capsys):
-    _run(setup, capsys)
-
-    text = (setup["home"] / ".claude" / "CLAUDE.md").read_text(encoding="utf-8")
-    assert text == f"@{setup['vault'].as_posix()}/System/Claude/CLAUDE.md\n"
-
-
 def test_claude_md_also_imports_rtk_when_present(setup, capsys):
     (setup["home"] / ".claude").mkdir()
     (setup["home"] / ".claude" / "RTK.md").write_text("rtk\n", encoding="utf-8")
@@ -235,16 +237,6 @@ def _vault_skill(setup, name):
 
 def _is_link(path):
     return os.path.realpath(path) != os.path.abspath(path)
-
-
-def test_fresh_home_links_each_vault_skill(setup, capsys):
-    _run(setup, capsys)
-
-    for name in ("tdd", "ticket"):
-        link = _skills(setup) / name
-        assert _is_link(link)
-        assert os.path.samefile(link, _vault_skill(setup, name))
-    assert (_skills(setup) / "tdd" / "SKILL.md").read_text(encoding="utf-8") == "tdd\n"
 
 
 def test_a_real_skill_folder_is_moved_aside_before_linking(setup, capsys):
@@ -293,16 +285,6 @@ def _settings(setup):
 def _write_settings(setup, data):
     (setup["home"] / ".claude").mkdir(exist_ok=True)
     (setup["home"] / ".claude" / "settings.json").write_text(json.dumps(data), encoding="utf-8")
-
-
-def test_fresh_home_gets_the_fragment_with_placeholders_filled(setup, capsys):
-    _run(setup, capsys)
-
-    settings = _settings(setup)
-    vault, home, root = (setup[k].as_posix() for k in ("vault", "home", "root"))
-    assert settings["permissions"]["allow"] == ["Bash(git status:*)", f"Read({vault}/**)"]
-    assert settings["env"] == {"PROJECTS": root, "HOME_DIR": home}
-    assert settings["hooks"]["Stop"][0]["hooks"][0]["command"] == "erudition hook stop"
 
 
 def test_settings_merge_into_what_is_already_there(setup, capsys):
@@ -377,8 +359,10 @@ def _use_fragment(setup, **env):
         ("/home/me/eru", False, "//home/me/eru"),
     ],
 )
-def test_vault_rule_per_os(path, windows, rule):
+def test_vault_rule_per_os(path, windows, rule, monkeypatch):
     assert bootstrap.vault_rule(path, windows=windows) == rule
+    monkeypatch.setattr(bootstrap, "os", SimpleNamespace(name="nt" if windows else "posix"))
+    assert bootstrap.vault_rule(path) == rule
 
 
 def test_vault_rule_is_built_in(setup, capsys):
@@ -507,12 +491,6 @@ def test_a_manifest_without_hosts_skips_the_host_step(setup, capsys, extra):
     assert _manifest_text(setup) == text
 
 
-def test_known_host_is_left_alone(setup, capsys):
-    _, out = _run(setup, capsys)
-
-    assert "↷ host: thisbox" in out
-
-
 def _snapshot(*roots):
     """Every path under the roots with its bytes and mtime (links not followed)."""
     state = {}
@@ -585,13 +563,6 @@ def test_vault_defaults_to_the_current_folder(setup, capsys, monkeypatch):
 
     assert exit_code == 0
     assert (setup["home"] / ".config" / "erudition" / "erudition.toml").is_file()
-
-
-def test_no_vault_found_under_yes_fails(setup, capsys):
-    exit_code = bootstrap.run(["--home", str(setup["home"]), "--yes"])
-
-    assert exit_code == 1
-    assert "❌ vault: no vault found" in capsys.readouterr().out
 
 
 def _configure_vault(setup, monkeypatch, source, vault):
@@ -755,7 +726,10 @@ def test_a_failed_junction_raises_mklinks_first_line(tmp_path, monkeypatch):
         bootstrap._make_link(tmp_path / "link", tmp_path)
 
 
-def test_no_vault_found_asks_for_one(setup, capsys):
+def test_no_vault_found_fails_under_yes_and_asks_for_one_without(setup, capsys):
+    assert bootstrap.run(["--home", str(setup["home"]), "--yes"]) == 1
+    assert "❌ vault: no vault found" in capsys.readouterr().out
+
     nowhere = setup["tmp"] / "nowhere"
     asked = []
     for answer, line in (("", "❌ vault: no vault found"), (str(nowhere), f"❌ vault: {nowhere.resolve()} is not a folder")):

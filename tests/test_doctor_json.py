@@ -291,7 +291,7 @@ def test_no_vault_and_a_folder_that_is_no_vault_name_their_own_fix(tmp_path, cap
     assert capsys.readouterr().out == f"❌ vault: {empty.resolve()} has neither System/machines.toml nor .obsidian/: not a vault → {fix}\n"
 
 
-def test_a_bad_manifest_is_a_vault_fail(scoped, capsys):
+def test_a_bad_manifest_is_a_vault_fail_and_caches_nothing_for_the_personal_account(scoped, capsys):
     (scoped["vault"] / "System" / "machines.toml").write_text("[bootstrap\n", encoding="utf-8")
 
     code, doc, _ = _json(scoped, capsys)
@@ -299,6 +299,13 @@ def test_a_bad_manifest_is_a_vault_fail(scoped, capsys):
     _assert_schema_1(doc, code)
     assert [(r["id"], r["status"]) for r in doc["checks"]] == [("vault", "fail")]
     assert doc["vault"] == str(scoped["vault"].absolute())
+    assert access.current_account(scoped["vault"]).kind == "personal"
+
+    code = doctor.run(["--vault", str(scoped["vault"]), "--json"])
+
+    doc = json.loads(capsys.readouterr().out)
+    assert [(r["id"], r["status"]) for r in doc["checks"]] == [("vault", "fail")] and code == 1
+    assert not (scoped["vault"] / ".erudition" / "doctor").exists()
 
 
 def test_the_scope_shell_refusal_is_a_scope_fail_and_caches_nothing(scoped, capsys, monkeypatch):
@@ -313,17 +320,6 @@ def test_the_scope_shell_refusal_is_a_scope_fail_and_caches_nothing(scoped, caps
     [record] = doc["checks"]
     assert record["id"] == "scope" and record["status"] == "fail"
     assert record["detail"] == bootstrap.scope_refusal(ACCOUNT)
-    assert not (scoped["vault"] / ".erudition" / "doctor").exists()
-
-
-def test_a_bad_manifest_caches_nothing_for_the_personal_account(scoped, capsys):
-    (scoped["vault"] / "System" / "machines.toml").write_text("[bootstrap\n", encoding="utf-8")
-    assert access.current_account(scoped["vault"]).kind == "personal"
-
-    code = doctor.run(["--vault", str(scoped["vault"]), "--json"])
-
-    doc = json.loads(capsys.readouterr().out)
-    assert [(r["id"], r["status"]) for r in doc["checks"]] == [("vault", "fail")] and code == 1
     assert not (scoped["vault"] / ".erudition" / "doctor").exists()
 
 
@@ -353,7 +349,22 @@ def _without_time(doc):
     return {k: v for k, v in doc.items() if k != "generated_at"}
 
 
-def test_a_personal_json_run_caches_what_it_printed(scoped, capsys):
+def test_no_cache_for_another_home_a_bad_scope_name_or_an_unknown_account(scoped, capsys):
+    for extra in (["--home", str(scoped["home"])], ["--scope", "../x"], ["--scope", "globex"], ["--scope", "personal"]):
+        doctor.run(["--vault", str(scoped["vault"]), *extra])
+
+        assert not (scoped["vault"] / ".erudition" / "doctor").exists(), extra
+        assert not (scoped["vault"] / ".erudition" / "x.json").exists()
+        assert not (scoped["tmp"] / "x.json").exists()
+
+
+def test_a_scope_run_caches_under_the_account_and_a_personal_run_caches_what_it_printed(scoped, capsys):
+    doctor.run(["--vault", str(scoped["vault"]), "--json", "--scope", ACCOUNT])
+    printed = json.loads(capsys.readouterr().out)
+
+    assert _without_time(_cached(scoped, ACCOUNT)) == _without_time(printed)
+    assert printed["scope"] == ACCOUNT and _cached(scoped, "personal") is None
+
     code = doctor.run(["--vault", str(scoped["vault"]), "--json"])
     printed = json.loads(capsys.readouterr().out)
 
@@ -361,38 +372,12 @@ def test_a_personal_json_run_caches_what_it_printed(scoped, capsys):
     assert (scoped["vault"] / ".erudition" / ".gitignore").is_file()
     assert code == (1 if printed["failed"] else 0)
 
-
-def test_a_personal_text_run_caches_too(scoped, capsys):
     code = doctor.run(["--vault", str(scoped["vault"])])
 
     out = capsys.readouterr().out
     cached = _cached(scoped, "personal")
     _assert_schema_1(cached, code)
     assert out.startswith("Vault: ") and len(out.splitlines()) == len(cached["checks"]) + 1
-
-
-def test_a_scope_run_caches_under_the_account(scoped, capsys):
-    doctor.run(["--vault", str(scoped["vault"]), "--json", "--scope", ACCOUNT])
-    printed = json.loads(capsys.readouterr().out)
-
-    assert _without_time(_cached(scoped, ACCOUNT)) == _without_time(printed)
-    assert printed["scope"] == ACCOUNT and _cached(scoped, "personal") is None
-
-
-@pytest.mark.parametrize("extra", [
-    ["--home", "<home>"],
-    ["--scope", "../x"],
-    ["--scope", "globex"],
-    ["--scope", "personal"],
-])
-def test_no_cache_for_another_home_a_bad_scope_name_or_an_unknown_account(scoped, capsys, extra):
-    extra = [str(scoped["home"]) if arg == "<home>" else arg for arg in extra]
-
-    doctor.run(["--vault", str(scoped["vault"]), *extra])
-
-    assert not (scoped["vault"] / ".erudition" / "doctor").exists()
-    assert not (scoped["vault"] / ".erudition" / "x.json").exists()
-    assert not (scoped["tmp"] / "x.json").exists()
 
 
 def test_a_failed_cache_write_is_one_stderr_line_and_keeps_the_exit_code(scoped, capsys, monkeypatch):
