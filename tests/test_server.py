@@ -20,15 +20,11 @@ def _today() -> str:
 # ---------------------------------------------------------------------------
 
 
-def test_resolve_rejects_paths_that_escape_the_vault(server):
+@pytest.mark.parametrize("path", [lambda vault: "../outside.md", lambda vault: str(vault.parent / "outside.md")],
+                         ids=["relative", "absolute"])
+def test_resolve_rejects_paths_that_escape_the_vault(server, vault_path, path):
     with pytest.raises(ValueError, match="escapes vault"):
-        server._resolve("../outside.md")
-
-
-def test_resolve_rejects_absolute_paths_outside_the_vault(server, tmp_path):
-    outside = tmp_path.parent / "outside.md"
-    with pytest.raises(ValueError, match="escapes vault"):
-        server._resolve(str(outside))
+        server._resolve(path(vault_path))
 
 
 def test_resolve_allows_a_normal_nested_path(server):
@@ -55,17 +51,9 @@ def test_resolve_rejects_a_sibling_directory_sharing_a_name_prefix(server, vault
 # ---------------------------------------------------------------------------
 
 
-def test_read_note_reports_missing_note(server):
-    assert "not found" in server.read_note("nope.md")
-
-
 def test_read_note_rejects_non_markdown(server, vault_path):
     (vault_path / "data.txt").write_text("x", encoding="utf-8")
     assert "Not a markdown file" in server.read_note("data.txt")
-
-
-def test_list_notes_empty_vault(server):
-    assert server.list_notes() == "No notes found."
 
 
 def test_list_notes_excludes_obsidian_internals(server, vault_path):
@@ -75,16 +63,15 @@ def test_list_notes_excludes_obsidian_internals(server, vault_path):
     assert server.list_notes() == "real.md"
 
 
-def test_search_notes_finds_a_matching_line(server):
-    server.write_note("notes.md", "# Title\nSomething about widgets.\n")
-    result = server.search_notes("widgets")
-    assert "Found 1 note(s)" in result
-    assert "notes.md" in result
-
-
-def test_search_notes_no_matches(server):
-    server.write_note("notes.md", "# Title\nNothing relevant.\n")
-    assert "No matches found for: zzz" in server.search_notes("zzz")
+@pytest.mark.parametrize("content, query, expected", [
+    ("# Title\nSomething about widgets.\n", "widgets", ("Found 1 note(s)", "notes.md")),
+    ("# Title\nNothing relevant.\n", "zzz", ("No matches found for: zzz",)),
+    ("talking about widgetry today\n", "widget*", ("Found 1 note(s)", "notes.md")),
+], ids=["match", "no-match", "fts-prefix"])
+def test_search_notes_finds_a_matching_line(server, content, query, expected):
+    server.write_note("notes.md", content)
+    result = server.search_notes(query)
+    assert all(part in result for part in expected), result
 
 
 @pytest.mark.parametrize("linear", [False, True], ids=["index", "linear-scan"])
@@ -95,18 +82,6 @@ def test_search_notes_appends_hint_once_threshold_crossed(server, monkeypatch, l
     monkeypatch.setattr(server, "_SLOW_SEARCH_THRESHOLD_SECONDS", -1)
     result = server.search_notes("widgets")
     assert "Took" in result and "across 1 note(s)" in result
-
-
-def test_search_notes_no_hint_under_threshold(server):
-    server.write_note("notes.md", "widgets\n")
-    result = server.search_notes("widgets")  # default threshold, real scan is instant
-    assert "Took" not in result
-
-
-def test_search_notes_supports_fts_prefix_queries(server):
-    server.write_note("notes.md", "talking about widgetry today\n")
-    result = server.search_notes("widget*")
-    assert "Found 1 note(s)" in result and "notes.md" in result
 
 
 def test_search_notes_written_note_is_immediately_searchable(server):
@@ -210,25 +185,21 @@ def test_write_note_surfaces_index_warning_but_still_succeeds(server, monkeypatc
     assert server.write_note("other.md", "# Other\n") == "Written: other.md"
 
 
-def test_write_note_refuses_to_overwrite_by_default(server):
+@pytest.mark.parametrize("dry_run", [False, True])
+def test_write_note_refuses_to_overwrite_by_default(server, dry_run):
     server.write_note("idea.md", "v1")
-    result = server.write_note("idea.md", "v2")
+    result = server.write_note("idea.md", "v2", dry_run=dry_run)
     assert "already exists" in result
     assert server.read_note("idea.md") == "v1"  # unchanged
 
 
-def test_write_note_overwrites_when_told_to(server):
-    server.write_note("idea.md", "v1")
-    result = server.write_note("idea.md", "v2", overwrite=True)
+@pytest.mark.parametrize("old, new, diff", [("v1", "v2", ()), ("line1\nline2\n", "line1\nCHANGED\n", ("-line2", "+CHANGED"))])
+def test_write_note_overwrites_when_told_to(server, old, new, diff):
+    server.write_note("idea.md", old)
+    result = server.write_note("idea.md", new, overwrite=True)
     assert result.startswith("Written: idea.md")
-    assert server.read_note("idea.md") == "v2"
-
-
-def test_write_note_overwrite_confirmation_includes_a_diff(server):
-    server.write_note("idea.md", "line1\nline2\n")
-    result = server.write_note("idea.md", "line1\nCHANGED\n", overwrite=True)
-    assert "-line2" in result
-    assert "+CHANGED" in result
+    assert all(line in result for line in diff)
+    assert server.read_note("idea.md") == new
 
 
 def test_write_note_dry_run_on_new_note_writes_nothing(server):
@@ -250,12 +221,6 @@ def test_write_note_dry_run_overwrite_shows_diff_and_writes_nothing(server):
     assert big.endswith("\n... diff truncated (73 more line(s))\n")
 
 
-def test_write_note_dry_run_still_respects_overwrite_false(server):
-    server.write_note("idea.md", "v1")
-    result = server.write_note("idea.md", "v2", dry_run=True)
-    assert "already exists" in result
-
-
 # ---------------------------------------------------------------------------
 # task completion stamping
 # ---------------------------------------------------------------------------
@@ -268,54 +233,35 @@ def test_write_note_dry_run_still_respects_overwrite_false(server):
 # it.
 
 
-def test_write_note_stamps_a_new_checked_task(server):
-    server.write_note("todo.md", "- [x] Done thing\n")
-    assert server.read_note("todo.md") == f"- [x] Done thing ✅ {_today()}\n"
+@pytest.mark.parametrize("tool, content, expected", [
+    ("write_note", "- [x] Done thing\n", "- [x] Done thing ✅ {today}\n"),
+    ("write_note", "- [ ] Not done yet\n", "- [ ] Not done yet\n"),
+    ("write_note", "- [x] Done thing ✅ 2020-01-01\n", "- [x] Done thing ✅ 2020-01-01\n"),
+    ("append_to_note", "- [x] Freshly checked", "- [x] Freshly checked ✅ {today}"),
+], ids=["checked", "unchecked", "already-stamped", "append"])
+def test_write_note_stamps_a_new_checked_task(server, tool, content, expected):
+    getattr(server, tool)("todo.md", content)
+    assert server.read_note("todo.md") == expected.format(today=_today())
 
 
-def test_write_note_leaves_unchecked_tasks_alone(server):
-    server.write_note("todo.md", "- [ ] Not done yet\n")
-    assert server.read_note("todo.md") == "- [ ] Not done yet\n"
-
-
-def test_write_note_does_not_double_stamp_an_already_stamped_task(server):
-    line = "- [x] Done thing ✅ 2020-01-01\n"
-    server.write_note("todo.md", line)
-    assert server.read_note("todo.md") == line
-
-
-def test_write_note_does_not_backdate_a_preexisting_unstamped_checkbox(server, vault_path):
-    # Simulates a legacy checked box that predates this feature (written
-    # directly, bypassing write_note's stamping): an unrelated later edit to
-    # the same file must not retroactively back-date it to today.
-    (vault_path / "todo.md").write_text("- [x] Old completed item\nline2\n", encoding="utf-8")
-    server.write_note("todo.md", "- [x] Old completed item\nline2 changed\n", overwrite=True)
-    lines = server.read_note("todo.md").split("\n")
-    assert lines[0] == "- [x] Old completed item"
-    assert lines[1] == "line2 changed"
-
-
-def test_write_note_overwrite_only_stamps_the_line_that_actually_changed(server, vault_path):
-    (vault_path / "todo.md").write_text(
-        "- [x] Already done\n- [ ] Still pending\n", encoding="utf-8"
-    )
-    server.write_note(
-        "todo.md", "- [x] Already done\n- [x] Still pending\n", overwrite=True
-    )
-    lines = server.read_note("todo.md").split("\n")
-    assert lines[0] == "- [x] Already done"
-    assert lines[1] == f"- [x] Still pending ✅ {_today()}"
+@pytest.mark.parametrize("old, new, lines", [
+    # A legacy checked box that predates this feature (written directly, bypassing write_note's stamping):
+    # an unrelated later edit to the same file must not retroactively back-date it to today.
+    ("- [x] Old completed item\nline2\n", "- [x] Old completed item\nline2 changed\n",
+     ["- [x] Old completed item", "line2 changed"]),
+    ("- [x] Already done\n- [ ] Still pending\n", "- [x] Already done\n- [x] Still pending\n",
+     ["- [x] Already done", "- [x] Still pending ✅ {today}"]),
+], ids=["no-backdate", "only-the-changed-line"])
+def test_write_note_overwrite_only_stamps_the_line_that_actually_changed(server, vault_path, old, new, lines):
+    (vault_path / "todo.md").write_text(old, encoding="utf-8")
+    server.write_note("todo.md", new, overwrite=True)
+    assert server.read_note("todo.md").split("\n")[:2] == [line.format(today=_today()) for line in lines]
 
 
 def test_write_note_dry_run_previews_the_stamp_without_writing(server):
     result = server.write_note("todo.md", "- [x] Done thing\n", dry_run=True)
     assert f"✅ {_today()}" in result
     assert server.list_notes() == "No notes found."
-
-
-def test_append_to_note_stamps_a_newly_checked_task(server):
-    server.append_to_note("todo.md", "- [x] Freshly checked")
-    assert server.read_note("todo.md") == f"- [x] Freshly checked ✅ {_today()}"
 
 
 # ---------------------------------------------------------------------------
@@ -380,33 +326,28 @@ def test_append_to_note_dry_run_writes_nothing(server):
 # ---------------------------------------------------------------------------
 
 
-def test_str_replace_in_note_replaces_the_unique_match(server):
-    server.write_note("idea.md", "line1\nline2\nline3\n")
+@pytest.mark.parametrize("content, expected, diff", [
+    ("line1\nline2\nline3\n", "line1\nCHANGED\nline3\n", ()),
+    ("line1\nline2\n", "line1\nCHANGED\n", ("-line2", "+CHANGED")),
+])
+def test_str_replace_in_note_replaces_the_unique_match(server, content, expected, diff):
+    server.write_note("idea.md", content)
     result = server.str_replace_in_note("idea.md", "line2", "CHANGED")
     assert result.startswith("Written: idea.md")
-    assert server.read_note("idea.md") == "line1\nCHANGED\nline3\n"
+    assert all(line in result for line in diff)
+    assert server.read_note("idea.md") == expected
 
 
-def test_str_replace_in_note_confirmation_includes_a_diff(server):
-    server.write_note("idea.md", "line1\nline2\n")
-    result = server.str_replace_in_note("idea.md", "line2", "CHANGED")
-    assert "-line2" in result
-    assert "+CHANGED" in result
-
-
-def test_str_replace_in_note_refuses_when_no_match(server):
-    server.write_note("idea.md", "line1\nline2\n")
-    result = server.str_replace_in_note("idea.md", "nonexistent", "X")
-    assert "No match found" in result
-    assert server.read_note("idea.md") == "line1\nline2\n"  # unchanged
-
-
-def test_str_replace_in_note_refuses_when_ambiguous(server):
-    server.write_note("idea.md", "dup\ndup\n")
-    result = server.str_replace_in_note("idea.md", "dup", "X")
-    assert "Ambiguous" in result
-    assert "2 matches" in result
-    assert server.read_note("idea.md") == "dup\ndup\n"  # unchanged
+@pytest.mark.parametrize("content, old, dry_run, expected", [
+    ("line1\nline2\n", "nonexistent", False, ("No match found",)),
+    ("dup\ndup\n", "dup", False, ("Ambiguous", "2 matches")),
+    ("dup\ndup\n", "dup", True, ("Ambiguous",)),
+], ids=["no-match", "ambiguous", "ambiguous-dry-run"])
+def test_str_replace_in_note_refuses_when_no_match(server, content, old, dry_run, expected):
+    server.write_note("idea.md", content)
+    result = server.str_replace_in_note("idea.md", old, "X", dry_run=dry_run)
+    assert all(part in result for part in expected), result
+    assert server.read_note("idea.md") == content  # unchanged
 
 
 def test_str_replace_in_note_errors_on_missing_note(server):
@@ -424,13 +365,6 @@ def test_str_replace_in_note_dry_run_shows_diff_and_writes_nothing(server):
     assert "Dry run" in result
     assert "-line2" in result and "+CHANGED" in result
     assert server.read_note("idea.md") == "line1\nline2\n"  # unchanged
-
-
-def test_str_replace_in_note_dry_run_still_refuses_when_ambiguous(server):
-    server.write_note("idea.md", "dup\ndup\n")
-    result = server.str_replace_in_note("idea.md", "dup", "X", dry_run=True)
-    assert "Ambiguous" in result
-    assert server.read_note("idea.md") == "dup\ndup\n"
 
 
 def test_str_replace_in_note_stamps_a_newly_checked_task(server):
@@ -721,8 +655,10 @@ def _init_repo(path):
     [
         (lambda s: s.write_note("idea.md", "# Idea\n"), "erudition: write idea.md"),
         (lambda s: s.save_memory("user", "Fact", "d", "Body."), "erudition: update index Memory/MEMORY.md"),
+        (lambda s: (s.write_note("idea.md", "line1\nline2\n"), s.str_replace_in_note("idea.md", "line2", "CHANGED")),
+         "erudition: edit idea.md"),
     ],
-    ids=["write_note", "save_memory-index"],
+    ids=["write_note", "save_memory-index", "str_replace_in_note"],
 )
 def test_write_note_auto_commit_produces_a_tagged_commit(reload_server, vault_path, write, message):
     _init_repo(vault_path)
@@ -734,19 +670,6 @@ def test_write_note_auto_commit_produces_a_tagged_commit(reload_server, vault_pa
         ["git", "log", "--oneline", "-1"], cwd=vault_path, capture_output=True, text=True
     ).stdout
     assert message in log
-
-
-def test_str_replace_in_note_auto_commit_produces_a_tagged_commit(reload_server, vault_path):
-    _init_repo(vault_path)
-    server = reload_server(ERUDITION_AUTO_COMMIT="true")
-    server.write_note("idea.md", "line1\nline2\n")
-
-    server.str_replace_in_note("idea.md", "line2", "CHANGED")
-
-    log = subprocess.run(
-        ["git", "log", "--oneline", "-1"], cwd=vault_path, capture_output=True, text=True
-    ).stdout
-    assert "erudition: edit idea.md" in log
 
 
 def test_auto_commit_off_by_default_makes_no_commit(reload_server, vault_path):

@@ -97,24 +97,14 @@ def test_sync_index_excludes_obsidian_and_erudition_folders(tmp_path):
     assert paths == {"real.md"}
 
 
-def test_search_finds_exact_term(tmp_path):
-    (tmp_path / "a.md").write_text("something about widgets\n", encoding="utf-8")
-    matched, count = search_index.search(tmp_path, "widgets")
-    assert matched == ["a.md"]
-    assert count == 1
-
-
-def test_search_supports_prefix_queries(tmp_path):
-    (tmp_path / "a.md").write_text("talking about widgetry today\n", encoding="utf-8")
-    matched, _ = search_index.search(tmp_path, "widget*")
-    assert matched == ["a.md"]
-
-
-def test_search_no_match_returns_empty(tmp_path):
-    (tmp_path / "a.md").write_text("nothing relevant\n", encoding="utf-8")
-    matched, count = search_index.search(tmp_path, "zzz")
-    assert matched == []
-    assert count == 1
+@pytest.mark.parametrize("content, query, matched", [
+    ("something about widgets\n", "widgets", ["a.md"]),
+    ("talking about widgetry today\n", "widget*", ["a.md"]),
+    ("nothing relevant\n", "zzz", []),
+], ids=["exact", "prefix", "no-match"])
+def test_search_finds_exact_term(tmp_path, content, query, matched):
+    (tmp_path / "a.md").write_text(content, encoding="utf-8")
+    assert search_index.search(tmp_path, query) == (matched, 1)
 
 
 def test_search_falls_back_to_phrase_on_invalid_fts5_syntax(tmp_path):
