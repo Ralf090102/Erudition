@@ -79,19 +79,11 @@ TUNCARP = Account("tuncarp", "account")
 # --- current_account ------------------------------------------------------------
 
 
-def test_unset_env_is_personal(world):
-    assert current_account(world["vault"]) == access.PERSONAL_IDENTITY
-
-
-def test_env_naming_the_work_folder_is_tuncarp(world):
-    world["mp"].setenv("CLAUDE_CONFIG_DIR", str(world["work"]))
-    assert current_account(world["vault"]) == TUNCARP
-
-
-@pytest.mark.parametrize("spell", ["{work}/", "{work}//", "{work}/./"])
+@pytest.mark.parametrize("spell", [None, "{work}", "{work}/", "{work}//", "{work}/./"])
 def test_env_spellings_of_the_work_folder(world, spell):
-    world["mp"].setenv("CLAUDE_CONFIG_DIR", spell.format(work=world["work"]))
-    assert current_account(world["vault"]) == TUNCARP
+    if spell:
+        world["mp"].setenv("CLAUDE_CONFIG_DIR", spell.format(work=world["work"]))
+    assert current_account(world["vault"]) == (TUNCARP if spell else access.PERSONAL_IDENTITY)
 
 
 def test_tilde_env_matches(world):
@@ -216,35 +208,20 @@ def test_an_account_in_the_manifest_but_not_the_lock_is_foreign(world):
 # --- run_as ---------------------------------------------------------------------------
 
 
-def test_personal_may_narrow_and_reads_the_lock_table(world):
-    vault = world["vault"]
-    lock = load_lock(vault)
+def test_run_as_narrows_only_the_personal_account(world):
+    lock = load_lock(world["vault"])
     assert run_as(access.PERSONAL_IDENTITY, None, lock) is None
     assert run_as(access.PERSONAL_IDENTITY, "personal", lock) is None
     assert run_as(access.PERSONAL_IDENTITY, "tuncarp", lock) == "tuncarp"
-
-
-def test_personal_narrowing_to_an_unknown_account_names_the_approved_ones(world):
     with pytest.raises(AccessRefused, match="approved accounts: tuncarp"):
-        run_as(access.PERSONAL_IDENTITY, "acme", load_lock(world["vault"]))
-
-
-def test_tuncarp_runs_only_as_itself(world):
-    lock = load_lock(world["vault"])
+        run_as(access.PERSONAL_IDENTITY, "acme", lock)
     assert run_as(TUNCARP, None, lock) == "tuncarp"
     assert run_as(TUNCARP, "tuncarp", lock) == "tuncarp"
     for other in ("personal", "acme"):
         with pytest.raises(AccessRefused, match="this Claude account is tuncarp"):
             run_as(TUNCARP, other, lock)
-
-
-def test_a_hook_asked_for_personal_mode_in_tuncarp_does_nothing(world):
     with pytest.raises(AccessRefused, match="personal mode skipped: this Claude account is tuncarp"):
-        run_as(TUNCARP, None, load_lock(world["vault"]), hook=True)
-
-
-def test_foreign_never_narrows(world):
-    lock = load_lock(world["vault"])
+        run_as(TUNCARP, None, lock, hook=True)
     with pytest.raises(AccessRefused) as excinfo:
         run_as(access.FOREIGN, "tuncarp", lock)
     assert str(excinfo.value) == NOT_APPROVED
@@ -270,9 +247,5 @@ def test_approval_line(world):
     assert approval_line(vault, load_manifest(vault)) == 'access table changed: run "erudition access approve"'
     (vault / access.LOCK_PATH).unlink()
     assert approval_line(vault, load_manifest(vault)) == 'access.lock missing: run "erudition access approve"'
-
-
-def test_no_approval_line_on_a_vault_without_access_or_a_lock(tmp_path):
-    (tmp_path / "System").mkdir()
-    write(tmp_path, 'erudition_version = "0.7.0"\n')
-    assert approval_line(tmp_path, load_manifest(tmp_path)) is None
+    write(vault, 'erudition_version = "0.7.0"\n')
+    assert approval_line(vault, load_manifest(vault)) is None

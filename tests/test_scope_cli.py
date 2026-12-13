@@ -18,18 +18,23 @@ def world(tmp_path):
     return w
 
 
-def test_add_fills_the_project_template(world):
+def test_add_fills_the_template_keeps_the_manifest_and_a_rerun_after_a_crash_finishes_the_folders(world, tmp_path):
+    """A crash after the manifest write leaves the tables but no folders; the
+    rerun creates them and leaves the manifest alone."""
+    manifest = world.manifest.read_text(encoding="utf-8")
     result = cli(world, "scope", "add", "Acme")
     assert result.returncode == 0, result.stdout
     note = (world.vault / "01-Projects/Acme/Acme.md").read_text(encoding="utf-8")
     assert "# Acme" in note and f"- {TODAY.isoformat()}: x" in note and "{{" not in note
     assert "erudition bootstrap --scope acme" in result.stdout
-
-
-def test_add_rerun_after_a_crash_finishes_the_folders(world):
-    """A crash after the manifest write leaves the tables but no folders; the
-    rerun creates them and leaves the manifest alone."""
-    assert cli(world, "scope", "add", "Acme").returncode == 0
+    after = world.manifest.read_text(encoding="utf-8")
+    assert after.startswith(manifest.rstrip("\n"))
+    assert tomllib.loads(after)["accounts"]["acme"]["config_dir"] == "~/.claude-acme/.claude"
+    out = tmp_path / "out"
+    result = cli(world, "scope", "export", "acme", "--out", str(out))
+    assert result.returncode == 0, result.stdout
+    assert "No Log lines for this zone." in (out / "Log.md").read_text(encoding="utf-8")
+    assert {"01-Projects/Acme/Acme.md", "README.md", "Log.md"} <= set(tree(out))
     for rel in ("01-Projects/Acme/Acme.md", "00-Inbox/Acme/.gitkeep"):
         (world.vault / rel).unlink()
     (world.vault / "00-Inbox/Acme").rmdir()
@@ -48,41 +53,18 @@ def test_add_adopts_an_existing_folder(world):
     assert (world.vault / "01-Projects/Beta/Beta.md").read_text(encoding="utf-8") == "mine\n"
 
 
-def test_add_overlapping_an_existing_zone_fails_and_restores(world):
+def test_add_of_an_overlapping_zone_or_a_name_that_is_no_account_id_fails_and_restores(world):
     before = world.manifest.read_bytes()
-    result = cli(world, "scope", "add", "Kioku")
-    assert result.returncode == 1 and "Nothing changed" in result.stdout
-    assert world.manifest.read_bytes() == before
-
-
-@pytest.mark.parametrize("name", ["Café", "personal", "Skills"])
-def test_add_rejects_a_name_that_is_no_account_id(world, name):
-    before = world.manifest.read_bytes()
-    result = cli(world, "scope", "add", name)
-    assert result.returncode == 1 and "Pick another name" in result.stdout
-    assert world.manifest.read_bytes() == before
-
-
-def test_add_keeps_the_rest_of_the_manifest(world):
-    before = world.manifest.read_text(encoding="utf-8")
-    assert cli(world, "scope", "add", "Acme").returncode == 0
-    after = world.manifest.read_text(encoding="utf-8")
-    assert after.startswith(before.rstrip("\n"))
-    assert tomllib.loads(after)["accounts"]["acme"]["config_dir"] == "~/.claude-acme/.claude"
+    for name, said in [("Kioku", "Nothing changed"), ("Café", "Pick another name"), ("personal", "Pick another name"),
+                       ("Skills", "Pick another name")]:
+        result = cli(world, "scope", "add", name)
+        assert result.returncode == 1 and said in result.stdout
+        assert world.manifest.read_bytes() == before
 
 
 def test_show_unknown_account_fails(world):
     result = cli(world, "scope", "show", "nope")
     assert result.returncode == 1 and "Known accounts: personal, tuncarp" in result.stdout
-
-
-def test_export_with_no_log_lines(world, tmp_path):
-    assert cli(world, "scope", "add", "Acme").returncode == 0
-    out = tmp_path / "out"
-    result = cli(world, "scope", "export", "acme", "--out", str(out))
-    assert result.returncode == 0, result.stdout
-    assert "No Log lines for this zone." in (out / "Log.md").read_text(encoding="utf-8")
-    assert {"01-Projects/Acme/Acme.md", "README.md", "Log.md"} <= set(tree(out))
 
 
 def test_export_into_a_non_empty_folder_refuses(world, tmp_path):

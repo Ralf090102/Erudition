@@ -11,7 +11,7 @@ import tomllib
 from pathlib import Path
 
 import pytest
-from access_world import HOST, OLD, ROOT_FIXTURES, TAGGED, TODAY, build, cli, env, make_repo, tree
+from access_world import HOST, OLD, ROOT_FIXTURES, TAGGED, TODAY, as_personal, build, cli, env, make_repo, tree
 
 from erudition import access, access_cli, refusals
 from erudition.manifest import load_manifest
@@ -35,14 +35,11 @@ def approved(world):
     return world
 
 
-def test_approve_without_a_terminal_exits_2_and_writes_nothing(world):
+def test_approve_without_a_terminal_exits_2_and_with_yes_writes_a_lock_whose_hash_matches_canonical(world):
     result = cli(world, "access", "approve")
     assert result.returncode == 2
     assert "first approval" in result.stdout and "rerun with --yes" in result.stdout
     assert not (world.vault / access.LOCK_PATH).exists()
-
-
-def test_approve_writes_a_lock_whose_hash_matches_canonical(world):
     out = _ok(cli(world, "access", "approve", "--yes"))
     table = load_manifest(world.vault).access
     sha = hashlib.sha256(access.canonical(table)).hexdigest()
@@ -81,17 +78,8 @@ def test_approve_with_nothing_changed_says_so(approved):
     assert f"~ projects_root {HOST} {code}2 -> none" in out and f"~ host_config_dirs tuncarp none -> {HOST}=~/x" in out
 
 
-def test_approve_from_a_work_config_folder_refuses(approved):
-    lock = (approved.vault / access.LOCK_PATH).read_bytes()
-    result = cli(approved, "access", "approve", "--yes", CLAUDE_CONFIG_DIR=str(approved.work_config))
-    assert result.returncode == 1 and "only the personal account" in result.stdout and "tuncarp" in result.stdout
-    assert (approved.vault / access.LOCK_PATH).read_bytes() == lock
-
-
-def test_approve_calls_regenerate_once_with_the_lock_hash(world, monkeypatch):
-    for key, value in env(world).items():
-        monkeypatch.setenv(key, value)
-    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+def test_approve_calls_regenerate_once_with_the_lock_hash_even_with_nothing_changed(world, monkeypatch):
+    as_personal(world, monkeypatch)
     calls = []
     monkeypatch.setattr(access_cli.denyrules, "regenerate", lambda *args: calls.append(args) or [])
     write_lock = access.write_lock
@@ -108,9 +96,14 @@ def test_approve_calls_regenerate_once_with_the_lock_hash(world, monkeypatch):
     access_cli.approve(world.vault, yes=True)
     table = load_manifest(world.vault).access
     assert calls == [(world.vault, table, hashlib.sha256(access.canonical(table)).hexdigest(), HOST)]
+    assert "already approved" in access_cli.approve(world.vault)
+    assert len(calls) == 2
 
 
-def test_show_lists_zones_lock_and_the_path_decision(approved):
+def test_show_lists_zones_lock_the_path_decision_and_refusals(world):
+    assert "Lock: missing: run `erudition access approve`" in _ok(cli(world, "access", "show", "tuncarp"))
+    approved = world
+    _ok(cli(approved, "access", "approve", "--yes"))
     out = _ok(cli(approved, "access", "show", "tuncarp", "--path", "Memory/user_profile.md"))
     assert "  professional/tuncarp (read, write, log): notes 01-Projects/Tuncarp, 00-Inbox/Tuncarp" in out
     assert "Commits to: repos Kioku" in out
@@ -120,34 +113,19 @@ def test_show_lists_zones_lock_and_the_path_decision(approved):
     assert f"  read ✗ zone {decision.zone}: {decision.rule}" in out
     assert "Refusals (last 7 days): 0" in out
     assert "Zones: every zone (the personal account holds every grant)" in _ok(cli(approved, "access", "show", "personal"))
-
-
-def test_show_counts_refusals_by_rule_and_path(approved):
     for path in ("Memory/user_profile.md", "Memory/user_profile.md", "02-Areas/Fitness/Fitness.md"):
         refusals.record(approved.vault, account="tuncarp", action="read", path=path, zone=None, rule="no grant",
                         surface="read_note")
     out = _ok(cli(approved, "access", "show", "tuncarp"))
     assert "Refusals (last 7 days): 3" in out and "  3 × no grant" in out
     assert "top paths: Memory/user_profile.md (2), 02-Areas/Fitness/Fitness.md (1)" in out
-
-
-def test_show_says_when_the_lock_is_behind(approved):
     _ok(cli(approved, "zone", "revoke", "tuncarp", "shared/kioku"))
     assert "Lock: access table changed" in _ok(cli(approved, "access", "show", "tuncarp"))
 
 
-def test_show_without_a_lock_says_nothing_is_approved(world):
-    out = _ok(cli(world, "access", "show", "tuncarp"))
-    assert "Lock: missing: run `erudition access approve`" in out
-
-
-def test_show_from_a_work_account_refuses(approved):
-    result = cli(approved, "access", "show", "tuncarp", CLAUDE_CONFIG_DIR=str(approved.work_config))
-    assert result.returncode == 1 and "only the personal account" in result.stdout
-    assert "professional/tuncarp" not in result.stdout
-
-
 @pytest.mark.parametrize("command", [
+    ("access", "approve", "--yes"),
+    ("access", "show", "tuncarp"),
     ("access", "suggest", "shared/kioku"),
     ("zone", "add", "shared/new", "--notes", "01-Projects/Orion", "--yes"),
     ("access", "purge", "tuncarp", "--apply", "--yes"),
@@ -155,7 +133,8 @@ def test_show_from_a_work_account_refuses(approved):
 def test_changing_commands_refuse_a_work_account(approved, command):
     before = tree(approved.vault)
     result = cli(approved, *command, CLAUDE_CONFIG_DIR=str(approved.work_config))
-    assert result.returncode == 1 and "only the personal account" in result.stdout
+    assert result.returncode == 1 and "only the personal account" in result.stdout and "tuncarp" in result.stdout
+    assert "professional/tuncarp" not in result.stdout
     assert tree(approved.vault) == before
 
 
@@ -175,6 +154,9 @@ def test_scope_add_writes_tables_that_validate(world):
     assert world.manifest.read_text(encoding="utf-8").startswith("# Machine manifest: this comment stays.\n")
     assert (world.vault / "01-Projects/Acme/Acme.md").read_text(encoding="utf-8") == (
         "---\ntype: project\nstatus: building\n---\n\n# Acme\n")
+    before = world.manifest.read_bytes()
+    assert _ok(cli(world, "scope", "add", "Acme")).strip() == "Account 'acme' already exists."
+    assert world.manifest.read_bytes() == before
 
 
 def test_scope_add_creates_shared_reference_when_missing(world):
@@ -187,36 +169,29 @@ def test_scope_add_creates_shared_reference_when_missing(world):
     assert data["zones"]["shared/reference"] == {"notes": ["Memory/writing.md", "Templates"]}
 
 
-def test_scope_add_twice_is_a_no_op(world):
-    _ok(cli(world, "scope", "add", "Acme"))
-    before = world.manifest.read_bytes()
-    assert _ok(cli(world, "scope", "add", "Acme")).strip() == "Account 'acme' already exists."
-    assert world.manifest.read_bytes() == before
-
-
 NO_SCOPES = (
     "[scopes] is the 0.6.x format, which erudition 0.12 no longer reads. "
     "Install erudition-mcp==0.11.0, run its access migrate command, then upgrade."
 )
 
 
-@pytest.mark.parametrize("command", [
-    ("scope", "add", "Acme"),
-    ("zone", "add", "shared/kioku", "--notes", "01-Projects/Kioku", "--yes"),
-    ("zone", "grant", "tuncarp", "shared/kioku", "read", "--yes"),
-    ("zone", "revoke", "tuncarp", "shared/kioku"),
-    ("access", "suggest", "shared/kioku"),
-    ("access", "approve", "--yes"),
-    ("access", "show", "tuncarp"),
-])
-def test_a_command_on_a_0_6_x_manifest_is_refused_and_changes_nothing(world, command):
+def test_a_command_on_a_0_6_x_manifest_is_refused_and_changes_nothing(world):
     world.manifest.write_text(
         '[scopes]\nshared = ["Memory/writing.md"]\n\n[scopes.tuncarp]\nnotes = ["01-Projects/Tuncarp"]\n', encoding="utf-8")
     before = world.manifest.read_bytes()
-    result = cli(world, *command)
-    assert result.returncode == 1
-    assert result.stdout.strip().removeprefix("Nothing approved: ") == f"{world.manifest}: {NO_SCOPES}"
-    assert world.manifest.read_bytes() == before and not (world.vault / "System/access.lock").exists()
+    for command in [
+        ("scope", "add", "Acme"),
+        ("zone", "add", "shared/kioku", "--notes", "01-Projects/Kioku", "--yes"),
+        ("zone", "grant", "tuncarp", "shared/kioku", "read", "--yes"),
+        ("zone", "revoke", "tuncarp", "shared/kioku"),
+        ("access", "suggest", "shared/kioku"),
+        ("access", "approve", "--yes"),
+        ("access", "show", "tuncarp"),
+    ]:
+        result = cli(world, *command)
+        assert result.returncode == 1, command
+        assert result.stdout.strip().removeprefix("Nothing approved: ") == f"{world.manifest}: {NO_SCOPES}"
+        assert world.manifest.read_bytes() == before and not (world.vault / "System/access.lock").exists()
 
 
 def test_scope_show_and_export_alias_access(approved, tmp_path):
@@ -227,6 +202,8 @@ def test_scope_show_and_export_alias_access(approved, tmp_path):
 
 
 def test_export_takes_the_zone_its_log_and_notes_the_account_touched(approved, tmp_path):
+    (approved.vault / "05-Self").mkdir()
+    (approved.vault / "05-Self/bin.md").write_bytes(b"\xff\xfe\x00junk")
     personal = approved.vault / "Scratch" / "idea.md"
     personal.parent.mkdir()
     personal.write_text("---\ntouched_by: [tuncarp]\n---\n\n# Idea\n", encoding="utf-8")
@@ -275,6 +252,8 @@ def test_export_into_the_vault_refuses(approved):
 
 
 def test_purge_reports_and_changes_nothing(approved, monkeypatch):
+    (approved.vault / "05-Self").mkdir()
+    (approved.vault / "05-Self/bin.md").write_bytes(b"\xff\xfe\x00junk")
     before = tree(approved.vault)
     out = _ok(cli(approved, "access", "purge", "tuncarp"))
     assert tree(approved.vault) == before
@@ -296,22 +275,17 @@ def test_purge_reports_and_changes_nothing(approved, monkeypatch):
     assert "before 2020-01-02: 0 (written" in _ok(cli(approved, "access", "purge", "tuncarp"))
 
 
-def test_purge_apply_without_a_terminal_exits_2(approved, monkeypatch):
+def test_purge_apply_asks_then_removes_the_tags_and_keeps_every_note(approved, monkeypatch):
     before = tree(approved.vault)
     result = cli(approved, "access", "purge", "tuncarp", "--apply")
     assert result.returncode == 2 and "rerun with --yes" in result.stdout
     assert tree(approved.vault) == before
-    for key, value in env(approved).items():
-        monkeypatch.setenv(key, value)
-    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    as_personal(approved, monkeypatch)
     monkeypatch.setattr(access_cli.sys.stdin, "isatty", lambda: True, raising=False)
     with pytest.raises(access_cli.AccessCliError) as caught:
         access_cli.purge(approved.vault, "tuncarp", apply=True, ask=lambda _question: "n")
     assert str(caught.value) == "Not purged; nothing changed."
     assert tree(approved.vault) == before
-
-
-def test_purge_apply_removes_the_tags_and_keeps_every_note(approved):
     block = approved.vault / "Scratch" / "block.md"
     block.parent.mkdir()
     block.write_text("---\ntouched_by:\n  - personal\n  - tuncarp\n---\n\n# Block\n", encoding="utf-8")
@@ -386,26 +360,22 @@ def _transcript(path: Path, text: str) -> Path:
     return path
 
 
-@pytest.mark.parametrize(("said", "hits"), [
-    ("Kioku decks are ready.", 0),
-    ("Your Fitness plan says run.", 1),
-    ("Opened the Orion repo.", 0),
-])
-def test_transcript_grep_by_account(world, tmp_path, said, hits):
+def test_transcript_grep_by_account(world, tmp_path):
     text = MIGRATED_FIXTURE.read_text(encoding="utf-8")
     world.manifest.write_text(text.replace('"/Users/someone/Code"', f"'{world.code.as_posix()}'").replace(
         "[hosts.laptop-b]", "[hosts.testbox]"), encoding="utf-8")
     _ok(cli(world, "zone", "add", "shared/kioku", "--notes", "01-Projects/Kioku", "--repos", "Kioku", "--yes"))
     _ok(cli(world, "zone", "grant", "tuncarp", "shared/kioku", "read,write,log", "--yes"))
     _ok(cli(world, "access", "approve", "--yes"))
-    transcript = _transcript(tmp_path / "session.jsonl", said)
     script = Path(__file__).resolve().parent.parent / "scripts" / "transcript_grep.py"
-    result = subprocess.run(
-        [sys.executable, str(script), str(transcript), "--vault", str(world.vault), "--account", "tuncarp"],
-        capture_output=True, text=True, encoding="utf-8", env=env(world), timeout=120,
-    )
-    assert f"{hits} hits" in result.stdout, result.stdout + result.stderr
-    assert result.returncode == (1 if hits else 0)
+    for said, hits in [("Kioku decks are ready.", 0), ("Your Fitness plan says run.", 1), ("Opened the Orion repo.", 0)]:
+        transcript = _transcript(tmp_path / "session.jsonl", said)
+        result = subprocess.run(
+            [sys.executable, str(script), str(transcript), "--vault", str(world.vault), "--account", "tuncarp"],
+            capture_output=True, text=True, encoding="utf-8", env=env(world), timeout=120,
+        )
+        assert f"{hits} hits" in result.stdout, result.stdout + result.stderr
+        assert result.returncode == (1 if hits else 0)
 
 
 def test_zone_grant_and_revoke_refuse_an_account_not_written_as_one_table(world):
@@ -439,13 +409,6 @@ def test_export_skips_a_link_out_of_the_zone(approved, tmp_path):
     assert "Secret plan" not in "".join(p.read_text(encoding="utf-8") for p in out.rglob("*.md"))
 
 
-def test_export_and_purge_survive_a_note_that_is_not_utf8(approved, tmp_path):
-    (approved.vault / "05-Self").mkdir()
-    (approved.vault / "05-Self/bin.md").write_bytes(b"\xff\xfe\x00junk")
-    _ok(cli(approved, "access", "export", "professional/tuncarp", str(tmp_path / "export")))
-    _ok(cli(approved, "access", "purge", "tuncarp"))
-
-
 def test_scope_add_rerun_leaves_an_account_with_other_notes_alone(world):
     _ok(cli(world, "zone", "add", "professional/acme", "--notes", "01-Projects/Orion"))
     text = world.manifest.read_text(encoding="utf-8")
@@ -464,16 +427,6 @@ def test_scope_add_over_an_existing_zone_reports_its_notes(world):
     assert not (world.vault / "01-Projects/Acme").exists() and not (world.vault / "00-Inbox/Acme").exists()
 
 
-def test_approve_with_nothing_changed_still_regenerates_deny_rules(approved, monkeypatch):
-    for key, value in env(approved).items():
-        monkeypatch.setenv(key, value)
-    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
-    calls = []
-    monkeypatch.setattr(access_cli.denyrules, "regenerate", lambda *args: calls.append(args) or [])
-    assert "already approved" in access_cli.approve(approved.vault)
-    assert len(calls) == 1
-
-
 def test_manifest_edits_keep_crlf_line_endings(world):
     world.manifest.write_bytes(world.manifest.read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n"))
     _ok(cli(world, "zone", "add", "professional/side", "--notes", "01-Projects/Orion"))
@@ -484,9 +437,7 @@ def test_manifest_edits_keep_crlf_line_endings(world):
 
 def test_a_prompt_that_reads_end_of_input_exits_2(world, monkeypatch):
     """Windows reports NUL as a terminal; the prompt then reads EOF."""
-    for key, value in env(world).items():
-        monkeypatch.setenv(key, value)
-    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    as_personal(world, monkeypatch)
     monkeypatch.setattr(access_cli.sys.stdin, "isatty", lambda: True, raising=False)
 
     def eof(_question):

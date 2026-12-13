@@ -177,6 +177,14 @@ def env(world: World, **extra: str) -> dict[str, str]:
     return out
 
 
+def as_personal(world: World, monkeypatch) -> World:
+    """This process runs as the personal account in `world`'s environment."""
+    for key, value in env(world).items():
+        monkeypatch.setenv(key, value)
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    return world
+
+
 def cli(world: World, *args: str, **extra_env: str) -> subprocess.CompletedProcess:
     """`erudition <args> --vault <vault>` with stdin closed: no terminal."""
     return subprocess.run(

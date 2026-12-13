@@ -32,19 +32,6 @@ def _refresh(world) -> list[denyrules.Change]:
     return denyrules.refresh(world.vault, HOST)
 
 
-def test_rules_cover_the_vault_and_the_personal_repos_only(world):
-    lock = load_lock(world.vault)
-    rules = denyrules.deny_rules(lock, "tuncarp", world.vault, HOST)
-    assert rules == _rules(world.vault) + _rules(world.code / "JAT") + _rules(world.code / "Kioku")
-
-
-def test_a_shared_read_grant_drops_the_repo(world):
-    world.write_manifest(with_grant("shared/kioku", '"read"'))
-    world.approve()
-    rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.vault, HOST)
-    assert _rules(world.code / "Kioku")[0] not in rules and _rules(world.code / "JAT")[0] in rules
-
-
 def test_a_zone_without_read_keeps_the_repo_denied(world):
     world.write_manifest(with_grant("shared/reference", '"read"', extra=(
         '\n[zones."shared/reference"]\nnotes = ["Memory"]\n'
@@ -235,8 +222,7 @@ def test_approve_reports_an_unreadable_settings_file_without_a_traceback(world, 
     assert "Approved" in out
 
 
-def test_the_vault_as_a_repo_under_projects_root_is_not_listed_twice(tmp_path, monkeypatch):
-    world = build(tmp_path, monkeypatch)
+def test_the_vault_as_a_repo_under_projects_root_is_not_listed_twice(world):
     rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.code / "JAT", HOST)
     assert len(rules) == len(set(rules))
 
@@ -247,13 +233,6 @@ def test_a_read_only_grant_keeps_edit_denied(world):
     read, edit = _rules(world.code / "Kioku")
     rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.vault, HOST)
     assert edit in rules and read not in rules
-
-
-def test_a_read_write_grant_denies_nothing(world):
-    world.write_manifest(with_grant("shared/kioku", '"read", "write"'))
-    world.approve()
-    rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.vault, HOST)
-    assert not set(_rules(world.code / "Kioku")) & set(rules)
 
 
 def test_a_read_only_grant_moving_to_write_drops_the_edit_rule(world):

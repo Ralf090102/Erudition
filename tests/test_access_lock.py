@@ -45,6 +45,9 @@ def test_lock_header(world):
     assert (data["schema"], data["approved_at"], data["approved_on"]) == (2, "2026-12-08T13:00:00Z", "box")
     assert data["sha256"] == hashlib.sha256(canonical(load_manifest(world["vault"]).access)).hexdigest()
     assert not list((world["vault"] / ".erudition").glob("*.tmp"))
+    plus8 = dt.timezone(dt.timedelta(hours=8))
+    write_lock(world["vault"], load_manifest(world["vault"]).access, now=dt.datetime(2026, 12, 8, 13, 0, tzinfo=plus8))
+    assert tomllib.loads(lock_path(world).read_text(encoding="utf-8"))["approved_at"] == "2026-12-08T05:00:00Z"
 
 
 def test_odd_strings_survive_the_lock(world):
@@ -171,13 +174,6 @@ def test_a_table_the_lock_reader_would_reject_is_not_approved(tmp_path, monkeypa
     with pytest.raises(access.ManifestError, match="can't be approved"):
         write_lock(tmp_path, table)
     assert not (tmp_path / access.LOCK_PATH).exists()
-
-
-def test_approved_at_is_utc(world):
-    plus8 = dt.timezone(dt.timedelta(hours=8))
-    write_lock(world["vault"], load_manifest(world["vault"]).access, now=dt.datetime(2026, 12, 8, 13, 0, tzinfo=plus8))
-    data = tomllib.loads(lock_path(world).read_text(encoding="utf-8"))
-    assert data["approved_at"] == "2026-12-08T05:00:00Z"
 
 
 def test_a_nul_byte_path_is_never_inside_and_never_crashes(world):
