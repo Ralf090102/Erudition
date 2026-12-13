@@ -487,20 +487,20 @@ def test_bootstrap_and_doctor_agree_on_repo_deny_rules(setup, capsys):
     assert "✅ deny: 4 rule(s) match the approved lock" in out, out
 
 
-def test_identity_warns_only_when_work_and_personal_match(capsys):
-    for work, personal, warned in [
-        (("me@work.com", "jdoe-work"), ("me@home.com", "jdoe"), []),
-        (("Me@Home.com", "jdoe-work"), ("me@home.com", "jdoe"), ["git email Me@Home.com is the personal one"]),
-        (("me@work.com", "jdoe"), ("me@home.com", "jdoe"), ["gh login jdoe is the personal one"]),
-        ((None, None), (None, None), []),
-    ]:
-        report = doctor.Report(Path("."), False)
-        doctor.check_identity(report, doctor.Identity(work[0], "osxkeychain", work[1], "Playground"),
-                              doctor.Identity(personal[0], None, personal[1]))
-        out = capsys.readouterr().out
-        assert [line.split("identity: ", 1)[1] for line in out.splitlines() if "identity:" in line] == warned
-        assert f"git email: {work[0] or 'not set'}" in out and "credential helper: osxkeychain" in out
-        assert not report.failed
+@pytest.mark.parametrize(("work", "personal", "warned"), [
+    (("me@work.com", "jdoe-work"), ("me@home.com", "jdoe"), []),
+    (("Me@Home.com", "jdoe-work"), ("me@home.com", "jdoe"), ["git email Me@Home.com is the personal one"]),
+    (("me@work.com", "jdoe"), ("me@home.com", "jdoe"), ["gh login jdoe is the personal one"]),
+    ((None, None), (None, None), []),
+])
+def test_identity_warns_only_when_work_and_personal_match(capsys, work, personal, warned):
+    report = doctor.Report(Path("."), False)
+    doctor.check_identity(report, doctor.Identity(work[0], "osxkeychain", work[1], "Playground"),
+                          doctor.Identity(personal[0], None, personal[1]))
+    out = capsys.readouterr().out
+    assert [line.split("identity: ", 1)[1] for line in out.splitlines() if "identity:" in line] == warned
+    assert f"git email: {work[0] or 'not set'}" in out and "credential helper: osxkeychain" in out
+    assert not report.failed
 
 
 def test_doctor_scope_prints_the_identity_lines(setup, capsys, monkeypatch):

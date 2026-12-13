@@ -49,10 +49,9 @@ READABLE_WRITABLE_CASES = [
 ]
 
 
-def test_readable_writable_truth_table(tuncarp):
-    """The readable column is test_access.py's (decide's parity check)."""
-    for rel, _, writable in READABLE_WRITABLE_CASES:
-        assert tuncarp.writable(rel) is writable, rel
+@pytest.mark.parametrize(("rel", "readable", "writable"), READABLE_WRITABLE_CASES)
+def test_readable_writable_truth_table(tuncarp, rel, readable, writable):
+    assert tuncarp.writable(rel) is writable
 
 
 @pytest.mark.skipif(sys.platform.startswith("linux"), reason="case-sensitive filesystem")
@@ -132,8 +131,12 @@ def env(tmp_path, monkeypatch):
     return monkeypatch
 
 
-def test_unset_or_empty_scope_is_personal_mode(tmp_path, env):
-    assert load_config().scope is None
+def test_unset_scope_is_personal_mode(tmp_path, env):
+    config = load_config()
+    assert config.scope is None
+
+
+def test_empty_scope_counts_as_unset(tmp_path, env):
     env.setenv("ERUDITION_SCOPE", "  ")
     assert load_config().scope is None
 

@@ -258,21 +258,31 @@ def test_recording_an_unregistered_id_raises(capsys):
 # --- early exits -----------------------------------------------------------
 
 
-def test_no_vault_and_a_folder_that_is_no_vault_name_their_own_fix(tmp_path, capsys, monkeypatch):
-    code = doctor.run(["--vault", str(tmp_path), "--home", str(tmp_path), "--json"])
-    doc = json.loads(capsys.readouterr().out)
-    _assert_schema_1(doc, code)
-    assert [(r["id"], r["status"]) for r in doc["checks"]] == [("vault", "fail")]
-
+def test_no_vault_is_one_vault_fail_with_a_null_vault(tmp_path, capsys, monkeypatch):
     empty = tmp_path / "nowhere"
     empty.mkdir()
     monkeypatch.chdir(empty)
+
     code = doctor.run(["--home", str(empty), "--json"])
+
     doc = json.loads(capsys.readouterr().out)
     _assert_schema_1(doc, code)
     assert doc["vault"] is None and code == 1
     assert [(r["id"], r["status"]) for r in doc["checks"]] == [("vault", "fail")]
 
+
+def test_a_folder_that_is_no_vault_is_a_vault_fail(tmp_path, capsys):
+    code = doctor.run(["--vault", str(tmp_path), "--home", str(tmp_path), "--json"])
+
+    doc = json.loads(capsys.readouterr().out)
+    _assert_schema_1(doc, code)
+    assert [(r["id"], r["status"]) for r in doc["checks"]] == [("vault", "fail")]
+
+
+def test_no_vault_and_a_folder_that_is_no_vault_name_their_own_fix(tmp_path, capsys, monkeypatch):
+    empty = tmp_path / "nowhere"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
     assert doctor.run(["--home", str(empty)]) == 1
     assert capsys.readouterr().out == "❌ vault: no vault found → pass --vault <path>, or run erudition bootstrap\n"
 

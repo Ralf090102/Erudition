@@ -350,16 +350,19 @@ def _use_fragment(setup, **env):
     )
 
 
-def test_vault_rule_per_os(monkeypatch):
-    for path, windows, rule in [
+@pytest.mark.parametrize(
+    ("path", "windows", "rule"),
+    [
         ("D:\\GitHub\\Eru", True, "//d/GitHub/Eru"),
         ("C:/Users/me/My Vault", True, "//c/Users/me/My Vault"),
         ("/Users/me/GitHub/Eru", False, "//Users/me/GitHub/Eru"),
         ("/home/me/eru", False, "//home/me/eru"),
-    ]:
-        assert bootstrap.vault_rule(path, windows=windows) == rule
-        monkeypatch.setattr(bootstrap, "os", SimpleNamespace(name="nt" if windows else "posix"))
-        assert bootstrap.vault_rule(path) == rule
+    ],
+)
+def test_vault_rule_per_os(path, windows, rule, monkeypatch):
+    assert bootstrap.vault_rule(path, windows=windows) == rule
+    monkeypatch.setattr(bootstrap, "os", SimpleNamespace(name="nt" if windows else "posix"))
+    assert bootstrap.vault_rule(path) == rule
 
 
 def test_vault_rule_is_built_in(setup, capsys):

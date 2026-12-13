@@ -1156,15 +1156,15 @@ def test_the_windows_lister_finds_this_process_and_its_parent_chain():
 # --- erudition --version ---------------------------------------------------
 
 
-def test_version_prints_and_exits_without_starting_the_server():
-    for flag in ["--version", "-V"]:
-        proc = subprocess.Popen([sys.executable, "-m", "erudition", flag], stdin=subprocess.PIPE,
-                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-        try:
-            code = proc.wait(timeout=30)
-        finally:
-            proc.kill()
-            out, _ = proc.communicate(timeout=30)
+@pytest.mark.parametrize("flag", ["--version", "-V"])
+def test_version_prints_and_exits_without_starting_the_server(flag):
+    proc = subprocess.Popen([sys.executable, "-m", "erudition", flag], stdin=subprocess.PIPE,
+                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        code = proc.wait(timeout=30)
+    finally:
+        proc.kill()
+        out, _ = proc.communicate(timeout=30)
 
-        assert code == 0
-        assert out.decode("utf-8").strip() == f"erudition {erudition.__version__}"
+    assert code == 0
+    assert out.decode("utf-8").strip() == f"erudition {erudition.__version__}"

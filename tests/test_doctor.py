@@ -193,15 +193,17 @@ def test_a_different_version_pin_fails_with_the_upgrade_command(healthy, capsys)
     assert line.startswith("❌") and line.endswith(f"→ {fix}")
 
 
-def test_the_version_fix_is_upgrade_except_on_windows(tmp_path, capsys, monkeypatch):
+@pytest.mark.parametrize(("platform", "fix"), [("linux", POSIX_FIX), ("darwin", POSIX_FIX),
+                                               ("win32", WINDOWS_FIX)])
+def test_the_version_fix_is_upgrade_except_on_windows(tmp_path, capsys, monkeypatch, platform, fix):
     from erudition.manifest import Manifest
 
-    for platform, fix in [("linux", POSIX_FIX), ("darwin", POSIX_FIX), ("win32", WINDOWS_FIX)]:
-        monkeypatch.setattr(sys, "platform", platform)
+    monkeypatch.setattr(sys, "platform", platform)
+    r = doctor.Report(tmp_path, False)
 
-        doctor.check_version(doctor.Report(tmp_path, False), Manifest(erudition_version="9.9.9"))
+    doctor.check_version(r, Manifest(erudition_version="9.9.9"))
 
-        assert capsys.readouterr().out.rstrip("\n").endswith(f"→ {fix}")
+    assert capsys.readouterr().out.rstrip("\n").endswith(f"→ {fix}")
 
 
 def test_missing_user_config_fails(healthy, capsys):
