@@ -25,4 +25,15 @@ scripts                                3    1110     952     7061      98
 
 ## Mutation score
 
-Full package, mutmut 3.10.0, in a separate checkout of `5a35ca2` (`~/GitHub/.erudition-v11-work/mut-baseline`, log `mutmut.log`). Running; the table is appended here when it finishes.
+Full package, mutmut 3.10.0, in a separate checkout of `5a35ca2` (`~/GitHub/.erudition-v11-work/mut-baseline`), Python 3.11, with the tests `pyproject.toml`'s `[tool.mutmut]` leaves out (stress, smoke, model concurrency, code rules, the stdio canary and concurrency-accounts files, the bare-interpreter child test). Finished 2026-12-13. Per-mutant results: `mutants-baseline.txt`.
+
+| status | mutants |
+|---|---|
+| killed | 20,372 |
+| timeout (counted as killed) | 8 |
+| survived | 5,845 |
+| no tests | 634 |
+| suspicious | 7 |
+| **total** | **26,866** |
+
+Score: (killed + timeout) / total = 20,380 / 26,866 = **75.9%**; over mutants some test reaches (total − no tests) = 20,380 / 26,232 = **77.7%**.
