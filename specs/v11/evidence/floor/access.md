@@ -19,6 +19,31 @@ test_suggest 488/4133 → 442/3657; test_denyrules 247/2643 → 232/2443; test_a
 test_access_lock 165/1451 → 163/1442; test_prescan 115/958 → 107/899; test_refusals 76/687 → 71/635;
 test_scope_cli 67/682 → 61/583; access_world 169/839 → 174/885; test_bug_sweep_v6 and v7 unchanged.
 
+## Loops and the setup each builds once (coordinator ruling)
+
+| Loop | Rows | Setup built once instead of per row |
+|---|---:|---|
+| `test_a_command_on_a_0_6_x_manifest_is_refused_and_changes_nothing` | 7 | `access_world.build` (vault + `git init`/commit of the Kioku repo) |
+| `test_transcript_grep_by_account` | 3 | `access_world.build` + three CLI subprocesses (`zone add`, `zone grant`, `access approve`) |
+| `access suggest` zone refusals, in `test_access_suggest_without_a_terminal_lists_and_exits_0` | 4 | the suggest vault build (shared with the test's own world) |
+| `test_add_of_an_overlapping_zone_or_a_name_that_is_no_account_id_fails_and_restores` | 4 | `access_world.build` (vault + Kioku git repo) and the template write |
+| `test_run_as_narrows_only_the_personal_account` | 5 | no parametrize table: five separate tests merged; they share the `world` fixture (vault build + approved lock) |
+
+Every loop saves a vault build, so none goes back to parametrize.
+
+## Distinct cases checked
+
+A case is a collected test, a loop row, or a former test that now runs as a section of a merged test.
+
+| | before | after |
+|---|---:|---:|
+| tests collected | 382 | 333 |
+| rows moved from parametrize into the four loops (beyond one test each) | 0 | 15 |
+| former tests now run as sections of merged tests | 0 | 28 |
+| distinct cases checked | 382 | 376 |
+
+The 6 fewer cases are the 6 removals below, each subsumed by a named test.
+
 ## Merges (old names → new name)
 
 - test_access: `test_decide_log_ignores_a_note_that_is_not_a_project` → `test_decide_log` (Brand resource note joins the
