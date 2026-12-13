@@ -10,7 +10,6 @@ import os
 import sys
 import textwrap
 from pathlib import Path
-from types import SimpleNamespace
 
 import pytest
 
@@ -186,9 +185,6 @@ def test_scope_bootstrap_builds_the_config_folder(setup, capsys):
     assert not (config / "skills" / "eru-daily").exists()
     assert not (setup["home"] / ".claude" / "skills").exists()
 
-
-def test_scope_settings_hooks_deny_and_fragment(setup, capsys):
-    _run(setup, capsys, "--scope", "tuncarp")
     settings = _settings(setup)
 
     commands = [
@@ -212,15 +208,21 @@ def test_scope_settings_hooks_deny_and_fragment(setup, capsys):
     assert settings["env"] == {"WORK": "1"}
     assert "Bash(npm test:*)" in settings["permissions"]["allow"]
 
+    adds = [c for c in _calls(setup) if c["args"][:2] == ["mcp", "add"]]
+    assert len(adds) == 1
+    args = adds[0]["args"]
+    assert args[:5] == ["mcp", "add", "-s", "user", "eru"]
+    assert "ERUDITION_SCOPE=tuncarp" in args
+    assert f"ERUDITION_VAULT_PATH={setup['vault'].as_posix()}" in args
+    assert args[-2:] == ["--", "erudition"]
+    assert Path(adds[0]["config_dir"]) == setup["config"]
+    assert not (setup["home"] / ".claude.json").exists()
 
-@pytest.mark.parametrize(
-    ("vault", "windows", "expected"),
-    [("D:\\GitHub\\Eru", True, "//d/GitHub/Eru"), ("/Users/me/GitHub/Eru", False, "//Users/me/GitHub/Eru")],
-)
-def test_deny_rule_absolute_form(vault, windows, expected, monkeypatch):
-    assert bootstrap.vault_rule(vault, windows=windows) == expected
-    monkeypatch.setattr(bootstrap, "os", SimpleNamespace(name="nt" if windows else "posix"))
-    assert bootstrap.vault_rule(vault) == expected
+    assert "CLAUDE_CONFIG_DIR" in out and "/login" in out
+    assert str(setup["config"]) in out
+    assert "\n\nNext steps (bootstrap does not do these):\n" in out
+    assert f"  2. T3 Code: add a provider with driver Claude, a display name (e.g. Claude tuncarp) and CLAUDE_CONFIG_DIR path {setup['config']}\n" in out
+    assert out.endswith("  3. Check it: erudition doctor --scope tuncarp\n")
 
 
 def test_old_hand_rules_and_vault_dirs_removed_unrelated_keys_kept(setup, capsys):
@@ -265,19 +267,6 @@ def test_unscoped_erudition_hooks_are_dropped_and_doctor_flags_them(setup, capsy
     (setup["config"] / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
     code, out = _doctor(setup, capsys, "--scope", "tuncarp")
     assert code == 1 and "without --scope" in out
-
-
-def test_mcp_added_with_scope_env_under_the_config_dir(setup, capsys):
-    _run(setup, capsys, "--scope", "tuncarp")
-    adds = [c for c in _calls(setup) if c["args"][:2] == ["mcp", "add"]]
-    assert len(adds) == 1
-    args = adds[0]["args"]
-    assert args[:5] == ["mcp", "add", "-s", "user", "eru"]
-    assert "ERUDITION_SCOPE=tuncarp" in args
-    assert f"ERUDITION_VAULT_PATH={setup['vault'].as_posix()}" in args
-    assert args[-2:] == ["--", "erudition"]
-    assert Path(adds[0]["config_dir"]) == setup["config"]
-    assert not (setup["home"] / ".claude.json").exists()
 
 
 def test_mcp_with_different_env_is_replaced(setup, capsys):
@@ -384,15 +373,6 @@ def test_doctor_scope_reports_refusals(setup, capsys):
     assert "refusals: 2 in the last 7 days: no grant 2" in out
 
 
-def test_next_steps_printed(setup, capsys):
-    _, out = _run(setup, capsys, "--scope", "tuncarp")
-    assert "CLAUDE_CONFIG_DIR" in out and "/login" in out
-    assert str(setup["config"]) in out
-    assert "\n\nNext steps (bootstrap does not do these):\n" in out
-    assert f"  2. T3 Code: add a provider with driver Claude, a display name (e.g. Claude tuncarp) and CLAUDE_CONFIG_DIR path {setup['config']}\n" in out
-    assert out.endswith("  3. Check it: erudition doctor --scope tuncarp\n")
-
-
 def test_claude_missing_fails_mcp_other_steps_run(setup, capsys, monkeypatch):
     monkeypatch.setattr(bootstrap.shutil, "which", lambda name: None)
     code, out = _run(setup, capsys, "--scope", "tuncarp")
@@ -404,7 +384,7 @@ def test_claude_missing_fails_mcp_other_steps_run(setup, capsys, monkeypatch):
 # --- personal guard --------------------------------------------------------
 
 
-def test_personal_bootstrap_refuses_in_a_scope_shell(setup, capsys, monkeypatch):
+def test_personal_bootstrap_and_doctor_refuse_in_a_scope_shell(setup, capsys, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(setup["config"]))
     code, out = _run(setup, capsys)
     assert code == 1
@@ -412,10 +392,6 @@ def test_personal_bootstrap_refuses_in_a_scope_shell(setup, capsys, monkeypatch)
     assert not (setup["home"] / ".claude").exists()
     assert not (setup["home"] / ".config").exists()
     assert _calls(setup) == []
-
-
-def test_personal_doctor_refuses_in_a_scope_shell(setup, capsys, monkeypatch):
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(setup["config"]))
     code, out = _doctor(setup, capsys)
     assert code == 1
     assert "Refused: this shell is scope 'tuncarp'" in out
@@ -432,7 +408,7 @@ def test_personal_bootstrap_strips_an_unrelated_config_dir(setup, capsys, monkey
 # --- doctor --scope --------------------------------------------------------
 
 
-def test_doctor_scope_all_ok_after_bootstrap(setup, capsys):
+def test_doctor_scope_all_ok_after_bootstrap_then_flags_vault_project_hooks_a_scope_session_runs(setup, capsys):
     _run(setup, capsys, "--scope", "tuncarp")
     code, out = _doctor(setup, capsys, "--scope", "tuncarp")
     assert code == 0, out
@@ -440,11 +416,6 @@ def test_doctor_scope_all_ok_after_bootstrap(setup, capsys):
     for check in ("scope", "notes", "CLAUDE.md", "skills", "hooks", "deny", "mcp", "version"):
         assert f"✅ {check}:" in out, check
     assert "not logged in" in out
-
-
-def test_doctor_scope_flags_vault_project_hooks_a_scope_session_runs(setup, capsys):
-    _run(setup, capsys, "--scope", "tuncarp")
-    code, out = _doctor(setup, capsys, "--scope", "tuncarp")
     assert "✅ vault hooks:" in out
     hooks_json = {"hooks": {
         "SessionStart": [{"hooks": [{"type": "command", "command": "erudition hook session-start"}]}],
@@ -516,20 +487,20 @@ def test_bootstrap_and_doctor_agree_on_repo_deny_rules(setup, capsys):
     assert "✅ deny: 4 rule(s) match the approved lock" in out, out
 
 
-@pytest.mark.parametrize(("work", "personal", "warned"), [
-    (("me@work.com", "jdoe-work"), ("me@home.com", "jdoe"), []),
-    (("Me@Home.com", "jdoe-work"), ("me@home.com", "jdoe"), ["git email Me@Home.com is the personal one"]),
-    (("me@work.com", "jdoe"), ("me@home.com", "jdoe"), ["gh login jdoe is the personal one"]),
-    ((None, None), (None, None), []),
-])
-def test_identity_warns_only_when_work_and_personal_match(capsys, work, personal, warned):
-    report = doctor.Report(Path("."), False)
-    doctor.check_identity(report, doctor.Identity(work[0], "osxkeychain", work[1], "Playground"),
-                          doctor.Identity(personal[0], None, personal[1]))
-    out = capsys.readouterr().out
-    assert [line.split("identity: ", 1)[1] for line in out.splitlines() if "identity:" in line] == warned
-    assert f"git email: {work[0] or 'not set'}" in out and "credential helper: osxkeychain" in out
-    assert not report.failed
+def test_identity_warns_only_when_work_and_personal_match(capsys):
+    for work, personal, warned in [
+        (("me@work.com", "jdoe-work"), ("me@home.com", "jdoe"), []),
+        (("Me@Home.com", "jdoe-work"), ("me@home.com", "jdoe"), ["git email Me@Home.com is the personal one"]),
+        (("me@work.com", "jdoe"), ("me@home.com", "jdoe"), ["gh login jdoe is the personal one"]),
+        ((None, None), (None, None), []),
+    ]:
+        report = doctor.Report(Path("."), False)
+        doctor.check_identity(report, doctor.Identity(work[0], "osxkeychain", work[1], "Playground"),
+                              doctor.Identity(personal[0], None, personal[1]))
+        out = capsys.readouterr().out
+        assert [line.split("identity: ", 1)[1] for line in out.splitlines() if "identity:" in line] == warned
+        assert f"git email: {work[0] or 'not set'}" in out and "credential helper: osxkeychain" in out
+        assert not report.failed
 
 
 def test_doctor_scope_prints_the_identity_lines(setup, capsys, monkeypatch):

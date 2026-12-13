@@ -117,11 +117,6 @@ def test_a_claude_that_lists_every_default_option_passes(world, capsys):
 
     assert _line(out, "summarizer") == DEFAULT_LINE
     assert code == 0
-
-
-def test_the_summarizer_line_comes_right_after_commands(world, capsys):
-    _, out = _doctor(world, capsys)
-
     lines = [line for line in out.splitlines() if not line.startswith("Vault: ")]
     assert lines[0].startswith("✅ commands:") and lines[1] == DEFAULT_LINE
 
@@ -156,39 +151,14 @@ def test_every_missing_default_option_is_named(world, capsys):
     assert _line(out, "summarizer").startswith("❌ summarizer: claude has no --safe-mode, --tools (")
 
 
-def test_an_alias_in_a_two_name_entry_is_found(world, capsys):
-    _summarizer(world, "claude -p --model haiku --allowed-tools Read")
-
-    code, out = _doctor(world, capsys)
-
-    assert _line(out, "summarizer") == "✅ summarizer: claude -p --model haiku --allowed-tools Read"
-    assert code == 0
-
-
-def test_another_option_missing_from_help_only_warns(world, capsys):
-    _summarizer(world, "claude -p --model haiku --max-turns 1")
-
-    code, out = _doctor(world, capsys)
-
-    assert _line(out, "summarizer") == (
-        "⚠️ summarizer: claude --help doesn't list --max-turns"
-        " (it may be hidden; a draft falls back if claude rejects it)"
-    )
-    assert code == 0
-
-
-@pytest.mark.parametrize(
-    ("mode", "reason"),
-    [("exit1", "exited 1"), ("empty", "no Options: line"), ("sleep", "timed out")],
-)
-def test_an_unreadable_help_warns(world, capsys, monkeypatch, mode, reason):
-    monkeypatch.setenv("FAKE_HELP_MODE", mode)
+def test_an_unreadable_help_warns(world, capsys, monkeypatch):
     monkeypatch.setattr(doctor, "HELP_TIMEOUT_SECONDS", 1)
+    for mode, reason in [("exit1", "exited 1"), ("empty", "no Options: line"), ("sleep", "timed out")]:
+        monkeypatch.setenv("FAKE_HELP_MODE", mode)
 
-    code, out = _doctor(world, capsys)
+        code, out = _doctor(world, capsys)
 
-    assert _line(out, "summarizer") == f"⚠️ summarizer: couldn't read claude --help ({reason})"
-    assert code == 0
+        assert (_line(out, "summarizer"), code) == (f"⚠️ summarizer: couldn't read claude --help ({reason})", 0)
 
 
 def test_automation_off_records_no_summarizer_check(healthy, capsys):
@@ -197,36 +167,29 @@ def test_automation_off_records_no_summarizer_check(healthy, capsys):
     assert "summarizer" not in out
 
 
-def test_a_custom_summarizer_is_not_checked(world, capsys):
-    _summarizer(world, "git --version")
-
-    code, out = _doctor(world, capsys)
-
-    assert _line(out, "summarizer") == "✅ summarizer: custom command, not checked"
-    assert code == 0
+PARSE_FAIL = "❌ summarizer: can't parse [automation] summarizer → fix [automation] summarizer"
 
 
-def test_a_summarizer_not_on_path_fails(world, capsys):
-    _summarizer(world, "no-such-summarizer-xyz -p")
-
-    code, out = _doctor(world, capsys)
-
-    assert _line(out, "summarizer") == (
-        "❌ summarizer: no-such-summarizer-xyz not found → install Claude Code, or set [automation] summarizer"
-    )
-    assert code == 1
-
-
-@pytest.mark.parametrize("text", ["", 'claude "-p'])
-def test_an_empty_or_unparsable_summarizer_fails(world, capsys, text):
+@pytest.mark.parametrize(("text", "line", "code"), [
+    ("claude -p --model haiku --allowed-tools Read", "✅ summarizer: claude -p --model haiku --allowed-tools Read", 0),
+    ("git --version", "✅ summarizer: custom command, not checked", 0),
+    ("no-such-summarizer-xyz -p",
+     "❌ summarizer: no-such-summarizer-xyz not found → install Claude Code, or set [automation] summarizer", 1),
+    ("", PARSE_FAIL, 1),
+    ('claude "-p', PARSE_FAIL, 1),
+], ids=["alias", "custom", "not on path", "empty", "unparsable"])
+def test_a_set_summarizer_gets_its_line(world, capsys, text, line, code):
     _summarizer(world, text)
 
-    code, out = _doctor(world, capsys)
+    got, out = _doctor(world, capsys)
 
-    assert _line(out, "summarizer") == (
-        "❌ summarizer: can't parse [automation] summarizer → fix [automation] summarizer"
-    )
-    assert code == 1
+    assert (_line(out, "summarizer"), got) == (line, code)
+
+
+def test_another_option_missing_from_help_only_warns(world, capsys):
+    test_a_set_summarizer_gets_its_line(world, capsys, "claude -p --model haiku --max-turns 1", (
+        "⚠️ summarizer: claude --help doesn't list --max-turns (it may be hidden; a draft falls back if claude rejects it)"
+    ), 0)
 
 
 def test_json_carries_the_summarizer_record(world, capsys):

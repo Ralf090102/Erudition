@@ -108,19 +108,14 @@ CHECKS = ["commands", "version", "user config", "host", "mcp", "CLAUDE.md",
           "skills", "required skills", "settings", "untracked"]
 
 
-def test_a_freshly_bootstrapped_machine_passes_every_check(healthy, capsys):
+def test_a_freshly_bootstrapped_machine_passes_every_check_and_doctor_writes_nothing(healthy, capsys):
+    before = _snapshot(healthy["home"], healthy["vault"])
+
     code, out = _doctor(healthy, capsys)
 
     for check in CHECKS:
         assert _line(out, check).startswith("✅"), out
     assert code == 0
-
-
-def test_doctor_writes_nothing(healthy, capsys):
-    before = _snapshot(healthy["home"], healthy["vault"])
-
-    _doctor(healthy, capsys)
-
     assert _snapshot(healthy["home"], healthy["vault"]) == before
 
 
@@ -198,17 +193,15 @@ def test_a_different_version_pin_fails_with_the_upgrade_command(healthy, capsys)
     assert line.startswith("❌") and line.endswith(f"→ {fix}")
 
 
-@pytest.mark.parametrize(("platform", "fix"), [("linux", POSIX_FIX), ("darwin", POSIX_FIX),
-                                               ("win32", WINDOWS_FIX)])
-def test_the_version_fix_is_upgrade_except_on_windows(tmp_path, capsys, monkeypatch, platform, fix):
+def test_the_version_fix_is_upgrade_except_on_windows(tmp_path, capsys, monkeypatch):
     from erudition.manifest import Manifest
 
-    monkeypatch.setattr(sys, "platform", platform)
-    r = doctor.Report(tmp_path, False)
+    for platform, fix in [("linux", POSIX_FIX), ("darwin", POSIX_FIX), ("win32", WINDOWS_FIX)]:
+        monkeypatch.setattr(sys, "platform", platform)
 
-    doctor.check_version(r, Manifest(erudition_version="9.9.9"))
+        doctor.check_version(doctor.Report(tmp_path, False), Manifest(erudition_version="9.9.9"))
 
-    assert capsys.readouterr().out.rstrip("\n").endswith(f"→ {fix}")
+        assert capsys.readouterr().out.rstrip("\n").endswith(f"→ {fix}")
 
 
 def test_missing_user_config_fails(healthy, capsys):

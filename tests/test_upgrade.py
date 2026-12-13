@@ -237,9 +237,14 @@ def test_to_the_installed_version_off_the_pin_does_not_claim_the_pin(world, caps
     assert _installs(world) == []
 
 
-def test_to_the_installed_version_with_no_pin_says_the_vault_pins_nothing(world, capsys):
+def test_no_pin_and_no_to_is_refused_and_to_the_installed_version_says_the_vault_pins_nothing(world, capsys):
     path = world["vault"] / "System" / "machines.toml"
     path.write_text(re.sub(r'erudition_version = "[^"]*"\n', "", path.read_text(encoding="utf-8")), encoding="utf-8")
+
+    code, out = _upgrade(world, capsys)
+
+    assert (code, out) == (1, ["❌ upgrade: the vault pins no erudition_version; pass --to <version>"])
+    assert _uv_calls(world) == []
 
     code, out = _upgrade(world, capsys, "--to", INSTALLED)
 
@@ -345,14 +350,6 @@ def test_an_editable_receipt_is_a_source_install(world, capsys):
     assert _upgrade(world, capsys, "--check")[1][0] == f"↷ upgrade: would install {PIN} (installed {INSTALLED}, pypi)"
 
 
-def test_to_an_older_version_says_downgrading(world, capsys):
-    code, out = _upgrade(world, capsys, "--check", "--to", "0.10.0")
-
-    assert out == [f"↷ upgrade: would install 0.10.0 (installed {INSTALLED}, pypi)", "  downgrading"]
-    assert code == 0
-    assert _installs(world) == []
-
-
 def test_check_prints_the_plan_and_installs_nothing(world, capsys):
     before = _tree(world["tools"], world["bin"])
 
@@ -361,6 +358,12 @@ def test_check_prints_the_plan_and_installs_nothing(world, capsys):
     assert (code, out) == (0, [f"↷ upgrade: would install {PIN} (installed {INSTALLED}, pypi)"])
     assert _installs(world) == []
     assert _tree(world["tools"], world["bin"]) == before
+
+    code, out = _upgrade(world, capsys, "--check", "--to", "0.10.0")
+
+    assert out == [f"↷ upgrade: would install 0.10.0 (installed {INSTALLED}, pypi)", "  downgrading"]
+    assert code == 0
+    assert _installs(world) == []
 
 
 # --- refusals --------------------------------------------------------------
@@ -394,16 +397,6 @@ def test_a_process_outside_the_tool_folder_is_not_a_uv_tool_install(world, capsy
     assert code == 1
 
 
-def test_no_pin_and_no_to_is_refused(world, capsys):
-    path = world["vault"] / "System" / "machines.toml"
-    path.write_text(re.sub(r'erudition_version = "[^"]*"\n', "", path.read_text(encoding="utf-8")), encoding="utf-8")
-
-    code, out = _upgrade(world, capsys)
-
-    assert (code, out) == (1, ["❌ upgrade: the vault pins no erudition_version; pass --to <version>"])
-    assert _uv_calls(world) == []
-
-
 def test_a_malformed_to_is_refused(world, capsys):
     code, out = _upgrade(world, capsys, "--to", "latest")
 
@@ -428,14 +421,12 @@ def test_uv_missing_is_refused(world, capsys, monkeypatch):
         1, [f"❌ upgrade: `uv tool dir` failed ([Errno 2] No such file or directory: {uv!r})"])
 
 
-def test_a_version_pypi_does_not_have_is_refused(world, capsys):
+def test_a_version_pypi_does_not_have_or_pypi_unreachable_is_refused(world, capsys):
     code, out = _upgrade(world, capsys, host=_host(world, pypi=lambda version: False))
 
     assert (code, out) == (1, [f"❌ upgrade: erudition-mcp {PIN} is not on PyPI (yet?)"])
     assert _installs(world) == []
 
-
-def test_pypi_unreachable_is_refused(world, capsys):
     def offline(version):
         raise upgrade.PyPIUnreachable("Name or service not known")
 
@@ -564,40 +555,40 @@ def test_a_leftover_prev_beside_an_incomplete_folder_is_kept(world, capsys):
     assert _tree(world["tools"].parent) == before and _installs(world) == []
 
 
-@pytest.mark.parametrize(("platform", "held", "plan", "code"), [
-    ("linux", False, "(will be removed)", 0),
-    ("win32", False, "(will be removed)", 0),
-    ("win32", True, "(in use: will refuse)", 1),
-])
-def test_check_names_a_leftover_prev_and_exits_as_the_run_would(world, capsys, platform, held, plan, code):
+def test_check_names_a_leftover_prev_and_exits_as_the_run_would(world, capsys):
     world["prev"].mkdir()
-    host = _host(world, platform=platform, in_use=lambda path: held)
+    for platform, held, plan, code in [
+        ("linux", False, "(will be removed)", 0),
+        ("win32", False, "(will be removed)", 0),
+        ("win32", True, "(in use: will refuse)", 1),
+    ]:
+        host = _host(world, platform=platform, in_use=lambda path, held=held: held)
 
-    check_code, out = _upgrade(world, capsys, "--check", host=host)
+        check_code, out = _upgrade(world, capsys, "--check", host=host)
 
-    assert f"  leftover {world['prev']} from an earlier run {plan}" in out
-    assert check_code == code
-    if held:
-        assert out[-1] == f"❌ upgrade: {world['prev']} is still in use by an old session; close it and rerun"
-        run_code, run_out = _upgrade(world, capsys, host=host)
-        assert (run_code, run_out) == (1, [out[-1]])
-    assert world["prev"].exists()
+        assert f"  leftover {world['prev']} from an earlier run {plan}" in out
+        assert check_code == code
+        if held:
+            assert out[-1] == f"❌ upgrade: {world['prev']} is still in use by an old session; close it and rerun"
+            run_code, run_out = _upgrade(world, capsys, host=host)
+            assert (run_code, run_out) == (1, [out[-1]])
+        assert world["prev"].exists()
 
 
-@pytest.mark.parametrize(("mode", "reason"), [
-    ("no-receipt", "uv wrote no uv-receipt.toml"),
-    ("wrong-version", f"the new install holds no erudition_mcp-{PIN}.dist-info"),
-])
-def test_uv_exiting_0_without_a_good_install_is_rolled_back(world, capsys, monkeypatch, mode, reason):
-    monkeypatch.setenv("FAKE_UV_MODE", mode)
+def test_uv_exiting_0_without_a_good_install_is_rolled_back(world, capsys, monkeypatch):
     before = _tree(world["tools"])
+    for mode, reason in [
+        ("no-receipt", "uv wrote no uv-receipt.toml"),
+        ("wrong-version", f"the new install holds no erudition_mcp-{PIN}.dist-info"),
+    ]:
+        monkeypatch.setenv("FAKE_UV_MODE", mode)
 
-    code, out = _upgrade(world, capsys)
+        code, out = _upgrade(world, capsys)
 
-    assert out[-1] == f"❌ upgrade: install failed ({reason}); restored {INSTALLED}"
-    assert code == 1
-    assert _tree(world["tools"]) == before
-    assert not world["prev"].exists()
+        assert out[-1] == f"❌ upgrade: install failed ({reason}); restored {INSTALLED}"
+        assert code == 1
+        assert _tree(world["tools"]) == before
+        assert not world["prev"].exists()
 
 
 def _raise(error: BaseException):
@@ -606,27 +597,28 @@ def _raise(error: BaseException):
     return raising
 
 
-@pytest.mark.parametrize(("target", "error", "reason"), [
-    ("_run", subprocess.TimeoutExpired("uv", 600), "uv timed out after 600 s"),
-    ("_run", FileNotFoundError(2, "No such file or directory"), "uv didn't start: [Errno 2] No such file or directory"),
-    ("copy2", PermissionError(13, "Permission denied"), "couldn't copy {shim} aside ([Errno 13] Permission denied)"),
-])
-def test_an_install_that_cannot_run_is_rolled_back(world, capsys, monkeypatch, target, error, reason):
+def test_an_install_that_cannot_run_is_rolled_back(world, capsys, monkeypatch):
     """The timeout, the missing uv and the failed shim copy are faked; uv tool dir still runs the fake uv."""
     before = _tree(world["tools"], world["bin"])
-    if target == "_run":
-        real = upgrade._run
-        monkeypatch.setattr(upgrade, "_run", lambda argv, timeout: (
-            _raise(error)() if argv[1:3] == ["tool", "install"] else real(argv, timeout)))
-    else:
-        monkeypatch.setattr(upgrade.shutil, "copy2", _raise(error))
+    real = upgrade._run
+    for target, error, reason in [
+        ("_run", subprocess.TimeoutExpired("uv", 600), "uv timed out after 600 s"),
+        ("_run", FileNotFoundError(2, "No such file or directory"), "uv didn't start: [Errno 2] No such file or directory"),
+        ("copy2", PermissionError(13, "Permission denied"), "couldn't copy {shim} aside ([Errno 13] Permission denied)"),
+    ]:
+        with monkeypatch.context() as patch:
+            if target == "_run":
+                patch.setattr(upgrade, "_run", lambda argv, timeout, error=error: (
+                    _raise(error)() if argv[1:3] == ["tool", "install"] else real(argv, timeout)))
+            else:
+                patch.setattr(upgrade.shutil, "copy2", _raise(error))
 
-    code, out = _upgrade(world, capsys)
+            code, out = _upgrade(world, capsys)
 
-    reason = reason.format(shim=world["bin"] / "erudition")
-    assert (code, out[-1]) == (1, f"❌ upgrade: install failed ({reason}); restored {INSTALLED}")
-    assert _tree(world["tools"], world["bin"]) == before
-    assert not world["prev"].exists()
+        reason = reason.format(shim=world["bin"] / "erudition")
+        assert (code, out[-1]) == (1, f"❌ upgrade: install failed ({reason}); restored {INSTALLED}")
+        assert _tree(world["tools"], world["bin"]) == before
+        assert not world["prev"].exists()
 
 
 def test_an_interrupted_install_whose_restore_fails_notes_the_manual_line(world, monkeypatch):
@@ -663,28 +655,24 @@ def test_a_failed_restore_prints_both_errors_and_the_manual_line(world, capsys, 
     assert code == 1
 
 
-def test_a_leftover_prev_is_deleted_first(world, capsys):
+def test_a_leftover_prev_still_in_use_on_windows_is_refused_else_deleted_first(world, capsys, monkeypatch):
     world["prev"].mkdir()
     (world["prev"] / "junk").write_text("x", encoding="utf-8")
-    host = _host(world, platform="win32")
-
-    code, _ = _upgrade(world, capsys, host=host)
-
-    assert code == 0 and not world["prev"].exists()
-
-
-def test_a_leftover_prev_still_in_use_on_windows_is_refused(world, capsys, monkeypatch):
-    world["prev"].mkdir()
 
     def in_use(path):
         raise PermissionError(5, "Access is denied", str(path))
 
-    monkeypatch.setattr(upgrade.shutil, "rmtree", in_use)
-    code, out = _upgrade(world, capsys, host=_host(world, platform="win32"))
+    with monkeypatch.context() as patch:
+        patch.setattr(upgrade.shutil, "rmtree", in_use)
+        code, out = _upgrade(world, capsys, host=_host(world, platform="win32"))
 
     assert out == [f"❌ upgrade: {world['prev']} is still in use by an old session; close it and rerun"]
     assert code == 1
     assert _installs(world) == [] and world["launched"] == []
+
+    code, _ = _upgrade(world, capsys, host=_host(world, platform="win32"))
+
+    assert code == 0 and not world["prev"].exists()
 
 
 @posix_only
@@ -799,19 +787,17 @@ def test_a_rollback_with_a_warning_beside_the_version_failure_still_warns_and_ex
     assert code == 0
 
 
-@pytest.mark.parametrize("check", [(), ("--check",)])
-@pytest.mark.parametrize("version", ["0.9.4", "0.9.99"])
-def test_to_a_version_before_0_10_0_is_refused_and_installs_nothing(world, capsys, check, version):
-    code, out = _upgrade(world, capsys, *check, "--to", version)
+def test_to_or_a_pin_before_0_10_0_is_refused_and_installs_nothing(world, capsys):
+    for check in [(), ("--check",)]:
+        for version in ["0.9.4", "0.9.99"]:
+            code, out = _upgrade(world, capsys, *check, "--to", version)
 
-    assert out == [
-        f"❌ upgrade: 0.12 can't install versions before 0.10.0; run uv tool install --force erudition-mcp=={version}"
-    ]
-    assert code == 1
-    assert _installs(world) == []
+            assert out == [
+                f"❌ upgrade: 0.12 can't install versions before 0.10.0; run uv tool install --force erudition-mcp=={version}"
+            ]
+            assert code == 1
+            assert _installs(world) == []
 
-
-def test_a_pin_before_0_10_0_is_refused_like_to(world, capsys):
     _set_pin(world, "0.9.4")
 
     code, out = _upgrade(world, capsys)
@@ -867,7 +853,7 @@ def _win_tree(world, *, others: bool) -> list[upgrade.Proc]:
     return procs
 
 
-def test_windows_with_other_erudition_processes_refuses_with_the_raw_uv_line(world, capsys):
+def test_windows_with_other_erudition_processes_refuses_and_check_counts_them(world, capsys):
     host = _host(world, platform="win32", processes=lambda: _win_tree(world, others=True))
 
     code, out = _upgrade(world, capsys, host=host)
@@ -879,8 +865,6 @@ def test_windows_with_other_erudition_processes_refuses_with_the_raw_uv_line(wor
     assert code == 1
     assert _installs(world) == [] and world["launched"] == []
 
-
-def test_windows_check_counts_the_processes_and_fails_when_any_run(world, capsys):
     busy = _host(world, platform="win32", processes=lambda: _win_tree(world, others=True))
     idle = _host(world, platform="win32", processes=lambda: _win_tree(world, others=False))
 
@@ -917,19 +901,19 @@ def test_windows_alone_hands_the_install_to_a_detached_child(world, capsys):
     assert log_root == world["vault"].resolve()
 
 
-@pytest.mark.parametrize(("failing", "refusal"), [
-    ("processes", "❌ upgrade: couldn't list the running processes ([Errno 1] Snapshot failed)"),
-    ("launch", "❌ upgrade: couldn't start the background install ([Errno 1] Snapshot failed); nothing changed"),
-])
-def test_windows_refuses_when_it_cannot_list_processes_or_start_the_child(world, capsys, failing, refusal):
+def test_windows_refuses_when_it_cannot_list_processes_or_start_the_child(world, capsys):
     """The Toolhelp snapshot and the detached start are faked to fail."""
-    overrides = {"processes": lambda: _win_tree(world, others=False), failing: _raise(OSError(1, "Snapshot failed"))}
     before = _tree(world["tools"], world["bin"])
+    for failing, refusal in [
+        ("processes", "❌ upgrade: couldn't list the running processes ([Errno 1] Snapshot failed)"),
+        ("launch", "❌ upgrade: couldn't start the background install ([Errno 1] Snapshot failed); nothing changed"),
+    ]:
+        overrides = {"processes": lambda: _win_tree(world, others=False), failing: _raise(OSError(1, "Snapshot failed"))}
 
-    code, out = _upgrade(world, capsys, host=_host(world, platform="win32", **overrides))
+        code, out = _upgrade(world, capsys, host=_host(world, platform="win32", **overrides))
 
-    assert (code, out[-1]) == (1, refusal)
-    assert _installs(world) == [] and _tree(world["tools"], world["bin"]) == before
+        assert (code, out[-1]) == (1, refusal)
+        assert _installs(world) == [] and _tree(world["tools"], world["bin"]) == before
 
 
 def test_the_default_launcher_uses_launch_py_creation_flags(monkeypatch, tmp_path):
@@ -1039,28 +1023,29 @@ def test_the_child_gives_up_when_a_pid_never_exits(world):
                         _log_lines(world)[-1])
 
 
-@pytest.mark.parametrize(("case", "reason"), [
-    ("no-listing", "gave up: couldn't list the running processes ([Errno 1] Snapshot failed); nothing changed"),
-    ("prev-exists", "{prev} still exists; nothing changed"),
-    ("folder-gone", "couldn't move {folder} aside ("),
-])
-def test_the_child_gives_up_and_changes_nothing(world, case, reason):
-    if case == "prev-exists":
-        world["prev"].mkdir()
-    if case == "folder-gone":
-        shutil.rmtree(world["folder"])
-    before = _tree(world["tools"].parent, world["bin"])
+def test_the_child_gives_up_and_changes_nothing(world):
+    for case, reason in [
+        ("no-listing", "gave up: couldn't list the running processes ([Errno 1] Snapshot failed); nothing changed"),
+        ("prev-exists", "{prev} still exists; nothing changed"),
+        ("folder-gone", "couldn't move {folder} aside ("),
+    ]:
+        if case == "prev-exists":
+            world["prev"].mkdir()
+        if case == "folder-gone":
+            world["prev"].rmdir()
+            shutil.rmtree(world["folder"])
+        before = _tree(world["tools"].parent, world["bin"])
 
-    code = upgrade.finish_in_background(_child_paths(world), PIN, INSTALLED, _uv(), [], alive=lambda pid: False,
-                                        processes=_raise(OSError(1, "Snapshot failed")) if case == "no-listing"
-                                        else lambda: [])
+        code = upgrade.finish_in_background(_child_paths(world), PIN, INSTALLED, _uv(), [], alive=lambda pid: False,
+                                            processes=_raise(OSError(1, "Snapshot failed")) if case == "no-listing"
+                                            else lambda: [])
 
-    assert code == 1 and _installs(world) == []
-    line = _log_lines(world)[-1]
-    assert f" failed {reason.format(prev=world['prev'], folder=world['folder'])}" in line
-    assert line.endswith("; nothing changed")
-    world["log"].unlink()
-    assert _tree(world["tools"].parent, world["bin"]) == before
+        assert code == 1 and _installs(world) == []
+        line = _log_lines(world)[-1]
+        assert f" failed {reason.format(prev=world['prev'], folder=world['folder'])}" in line
+        assert line.endswith("; nothing changed")
+        world["log"].unlink()
+        assert _tree(world["tools"].parent, world["bin"]) == before
 
 
 def test_the_next_check_prints_the_child_result_once(world, capsys):
@@ -1171,15 +1156,15 @@ def test_the_windows_lister_finds_this_process_and_its_parent_chain():
 # --- erudition --version ---------------------------------------------------
 
 
-@pytest.mark.parametrize("flag", ["--version", "-V"])
-def test_version_prints_and_exits_without_starting_the_server(flag):
-    proc = subprocess.Popen([sys.executable, "-m", "erudition", flag], stdin=subprocess.PIPE,
-                            stdout=subprocess.PIPE, stderr=subprocess.PIPE)
-    try:
-        code = proc.wait(timeout=30)
-    finally:
-        proc.kill()
-        out, _ = proc.communicate(timeout=30)
+def test_version_prints_and_exits_without_starting_the_server():
+    for flag in ["--version", "-V"]:
+        proc = subprocess.Popen([sys.executable, "-m", "erudition", flag], stdin=subprocess.PIPE,
+                                stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+        try:
+            code = proc.wait(timeout=30)
+        finally:
+            proc.kill()
+            out, _ = proc.communicate(timeout=30)
 
-    assert code == 0
-    assert out.decode("utf-8").strip() == f"erudition {erudition.__version__}"
+        assert code == 0
+        assert out.decode("utf-8").strip() == f"erudition {erudition.__version__}"

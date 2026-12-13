@@ -118,15 +118,12 @@ def test_mcp_env_and_headers_never_appear(env):
 # --- missing / corrupt sources ------------------------------------------------------
 
 
-def test_empty_home_says_none_found_everywhere(env):
+def test_empty_home_or_corrupt_json_says_none_found(env):
     vault, home = env
     text = _render(vault, home)
     for title in ("Skills", "MCP servers", "Plugins", "Hooks", "CLIs"):
         assert _section(text, title).strip() == "_none found_", title
 
-
-def test_corrupt_json_says_none_found(env):
-    vault, home = env
     _write(home, ".claude.json", "{not json")
     _write(home, ".claude/plugins/installed_plugins.json", "[1, 2]")
     _write(home, ".claude/settings.json", {"hooks": "nonsense"})

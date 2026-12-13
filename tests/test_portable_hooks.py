@@ -181,15 +181,12 @@ def test_claude_project_slug_matches_claude_codes_folder_names():
     assert claude_project_slug(PurePosixPath("/Users/me/my_vault")) == "-Users-me-my-vault"
 
 
-@pytest.mark.parametrize("garbage", ["not json", "[1, 2]", '{"transcript_path": 42}'])
-def test_stop_survives_garbage_stdin(vault, capsys, garbage):
-    exit_code, payload, _ = _run(capsys, "stop", garbage)
-
+def test_stop_survives_garbage_stdin(vault, capsys):
+    for garbage in ["not json", "[1, 2]"]:
+        assert _run(capsys, "stop", garbage)[:2] == (0, {})
+    exit_code, payload, _ = _run(capsys, "stop", '{"transcript_path": 42}')
     assert exit_code == 0
-    if "42" in garbage:
-        assert payload["systemMessage"].startswith("memory sync failed: ")
-    else:
-        assert payload == {}
+    assert payload["systemMessage"].startswith("memory sync failed: ")
 
 
 def test_stop_fails_open_on_a_bad_vault(vault, capsys, tmp_path, monkeypatch):
