@@ -7,7 +7,6 @@ import pytest
 
 from erudition import logline
 from erudition.interface import load_interface
-from erudition.dailynote import insert_log_line
 from erudition.logline import append_log_line, format_line
 from erudition.manifest import Manifest
 
@@ -132,44 +131,34 @@ def test_line_lands_at_the_end_of_the_log_before_the_next_section(vault, interfa
     assert "## Log\n- [[Alpha]] first (manual)\n- [[Alpha]] second (manual)\n\n## AI News" in text
 
 
-def test_missing_log_is_inserted_after_goals(vault, interface):
-    _write(vault, DAILY, "# 2026-12-05\n\n## Goals\n1. Ship\n\n## Notes\nstuff\n")
+LINE = "- [[Alpha]] did a thing (manual)\n"
 
+
+@pytest.mark.parametrize(
+    ("before", "after"),
+    [
+        pytest.param(
+            "# 2026-12-05\n\n## Goals\n1. Ship\n\n## Notes\nstuff\n",
+            f"# 2026-12-05\n\n## Goals\n1. Ship\n\n## Log\n{LINE}\n## Notes\nstuff\n",
+            id="missing Log goes after Goals",
+        ),
+        pytest.param(
+            "# 2026-12-05\n\nfree text\n\n",
+            f"# 2026-12-05\n\nfree text\n\n## Log\n{LINE}",
+            id="no Log or Goals: at the end",
+        ),
+        pytest.param("## Goals\n- a\n", f"## Goals\n- a\n\n## Log\n{LINE}", id="Goals is the last section"),
+        pytest.param(
+            "## Log\n### Morning\n- a\n\n## Notes\n",
+            f"## Log\n### Morning\n- a\n{LINE}\n## Notes\n",
+            id="level-three headings stay inside the Log",
+        ),
+    ],
+)
+def test_where_the_line_lands_in_an_existing_daily(vault, interface, before, after):
+    _write(vault, DAILY, before)
     _log(vault, interface)
-
-    assert _daily(vault) == (
-        "# 2026-12-05\n\n## Goals\n1. Ship\n\n## Log\n- [[Alpha]] did a thing (manual)\n\n## Notes\nstuff\n"
-    )
-
-
-def test_missing_log_and_goals_goes_at_the_end(vault, interface):
-    _write(vault, DAILY, "# 2026-12-05\n\nfree text\n\n")
-
-    _log(vault, interface)
-
-    assert _daily(vault) == "# 2026-12-05\n\nfree text\n\n## Log\n- [[Alpha]] did a thing (manual)\n"
-
-
-def test_goals_as_last_section_gets_log_after_it(vault, interface):
-    _write(vault, DAILY, "## Goals\n- a\n")
-    _log(vault, interface)
-    assert _daily(vault) == "## Goals\n- a\n\n## Log\n- [[Alpha]] did a thing (manual)\n"
-
-
-def test_level_three_headings_stay_inside_the_log():
-    text = "## Log\n### Morning\n- a\n\n## Notes\n"
-    assert insert_log_line(text, "- b") == "## Log\n### Morning\n- a\n- b\n\n## Notes\n"
-
-
-def test_crlf_files_stay_crlf(vault, interface):
-    _write(vault, DAILY, "")
-    (vault / DAILY).write_bytes(b"## Log\r\n- a (manual)\r\n\r\n## Notes\r\n")
-
-    _log(vault, interface)
-
-    assert (vault / DAILY).read_bytes() == (
-        b"## Log\r\n- a (manual)\r\n- [[Alpha]] did a thing (manual)\r\n\r\n## Notes\r\n"
-    )
+    assert _daily(vault) == after
 
 
 def test_date_defaults_to_today(vault, interface):
@@ -364,14 +353,11 @@ def test_upsert_collapses_copies_a_union_merge_left(vault, interface, first_coun
 def test_append_keeps_the_dailys_line_endings(vault, interface, newline):
     path = vault / DAILY
     path.parent.mkdir(parents=True)
-    path.write_bytes(newline.join([b"# x", b"", b"## Log", b"- [[Alpha]] old (manual)", b"", b"## Notes", b""]))
+    lines = [b"# x", b"", b"## Log", b"- [[Alpha]] old (manual)", b"", b"## Notes", b""]
+    path.write_bytes(newline.join(lines))
     assert _log(vault, interface).status == "written"
-    raw = path.read_bytes()
-    assert b"did a thing" in raw
-    if newline == b"\n":
-        assert b"\r" not in raw, raw
-    else:
-        assert b"\n" not in raw.replace(b"\r\n", b""), raw
+    lines.insert(4, b"- [[Alpha]] did a thing (manual)")
+    assert path.read_bytes() == newline.join(lines)
 
 
 def test_a_project_note_only_under_obsidian_or_erudition_does_not_resolve(vault, interface):

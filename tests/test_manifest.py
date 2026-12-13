@@ -2,11 +2,12 @@
 
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 
 from erudition import manifest as manifest_module
-from erudition.manifest import ManifestError, host_key, load_manifest
+from erudition.manifest import AutomationSpec, ManifestError, host_key, load_manifest
 
 
 @pytest.fixture(autouse=True)
@@ -114,6 +115,14 @@ def test_missing_manifest_gives_defaults_with_nothing_enabled(tmp_path):
     assert manifest.ticket_gate_exempt == []
     assert manifest.check_commands == {}
     assert manifest.check_skills == {}
+    spec = manifest.automation
+    assert spec.enabled is False
+    assert spec.projects == {}
+    assert spec.deny_terms == ()
+    assert spec.summarizer == "claude -p --model haiku --no-session-persistence --safe-mode --tools="
+    assert spec.transcripts_dir == "~/.claude/projects"
+    assert spec.backfill_days == 2
+    assert spec.quiet_minutes == 15
 
 
 FULL_MANIFEST = r"""
@@ -158,7 +167,7 @@ def _write_manifest(vault, body, rel="System/machines.toml"):
     return path
 
 
-def test_full_manifest_parses_into_typed_fields(tmp_path):
+def test_full_manifest_parses_into_typed_fields(tmp_path, monkeypatch):
     _write_manifest(tmp_path, FULL_MANIFEST)
 
     manifest = load_manifest(tmp_path)
@@ -181,6 +190,12 @@ def test_full_manifest_parses_into_typed_fields(tmp_path):
     }
     assert manifest.check_skills == {"tdd": "npx skills add someone/skills --skill tdd"}
     assert manifest.check_untracked == ["Dashboard.md", ".obsidian/workspace.json"]
+    assert manifest.host("laptop") == {"files_dir": "/Users/me/OneDrive/Files"}
+    assert manifest.host("stranger") is None
+    monkeypatch.setenv("ERUDITION_HOST", "WorkPC")
+    key, section = manifest.current_host()
+    assert key == "workpc"
+    assert section == {"projects_root": "D:\\Code", "files_dir": "C:\\Users\\me\\OneDrive\\Files"}
 
 
 def test_malformed_manifest_error_names_the_file(tmp_path):
@@ -197,24 +212,6 @@ def test_malformed_manifest_error_names_the_file(tmp_path):
             load_manifest(tmp_path)
 
 
-def test_host_returns_known_section_or_none(tmp_path):
-    _write_manifest(tmp_path, FULL_MANIFEST)
-    manifest = load_manifest(tmp_path)
-
-    assert manifest.host("laptop") == {"files_dir": "/Users/me/OneDrive/Files"}
-    assert manifest.host("stranger") is None
-
-
-def test_current_host_uses_this_machines_key(tmp_path, monkeypatch):
-    _write_manifest(tmp_path, FULL_MANIFEST)
-    monkeypatch.setenv("ERUDITION_HOST", "WorkPC")
-
-    key, section = load_manifest(tmp_path).current_host()
-
-    assert key == "workpc"
-    assert section == {"projects_root": "D:\\Code", "files_dir": "C:\\Users\\me\\OneDrive\\Files"}
-
-
 def test_custom_manifest_path(tmp_path):
     _write_manifest(tmp_path, 'erudition_version = "9.9.9"\n', rel="machines.toml")
 
@@ -223,27 +220,10 @@ def test_custom_manifest_path(tmp_path):
 
 # --- v3 ticket 01: [automation] ---
 
-import sys
-from pathlib import Path
-
-from erudition.manifest import AutomationSpec
-
 
 def _automation_manifest(tmp_path, text):
-    (tmp_path / "System").mkdir(exist_ok=True)
-    (tmp_path / "System" / "machines.toml").write_text(text, encoding="utf-8")
+    _write_manifest(tmp_path, text)
     return load_manifest(tmp_path)
-
-
-def test_no_automation_table_means_off_with_defaults(tmp_path):
-    spec = load_manifest(tmp_path).automation
-    assert spec.enabled is False
-    assert spec.projects == {}
-    assert spec.deny_terms == ()
-    assert spec.summarizer == "claude -p --model haiku --no-session-persistence --safe-mode --tools="
-    assert spec.transcripts_dir == "~/.claude/projects"
-    assert spec.backfill_days == 2
-    assert spec.quiet_minutes == 15
 
 
 def test_full_automation_table_parses(tmp_path):
@@ -331,9 +311,7 @@ ONE_SCOPE = '[scopes.acme]\nnotes = ["01-Projects/Acme"]\n'
     ids=["scopes", "scope_config_dir", "access-and-scopes"],
 )
 def test_a_0_6_x_manifest_is_refused_naming_the_file(tmp_path, text, message):
-    path = tmp_path / "System" / "machines.toml"
-    path.parent.mkdir()
-    path.write_text(text, encoding="utf-8")
+    path = _write_manifest(tmp_path, text)
     with pytest.raises(ManifestError) as excinfo:
         load_manifest(tmp_path)
     assert str(excinfo.value) == f"{path}: {message}"

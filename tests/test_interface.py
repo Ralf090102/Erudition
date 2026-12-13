@@ -66,9 +66,7 @@ def test_fixture_sections_are_typed(interface):
     assert interface.log.allows("auto:session@win")
     assert not interface.log.allows("auto:cron")
     assert interface.render.current == "CURRENT.md"
-
-
-def test_defaults_fill_omitted_keys(interface):
+    # Keys the fixture omits take their defaults.
     assert interface.folders.memory == Folders.memory
     assert interface.folders.archive == Folders.archive
     assert interface.folders.threads == Folders.threads
@@ -95,16 +93,10 @@ def test_missing_file_names_the_path(tmp_path):
         load_interface(tmp_path, Manifest(notes_interface="System/nope.toml"))
 
 
-def test_malformed_toml_names_the_path(tmp_path):
-    _write(tmp_path, "System/bad.toml", "[types.project\n")
-
-    with pytest.raises(InterfaceError, match="bad.toml"):
-        load_interface(tmp_path, Manifest(notes_interface="System/bad.toml"))
-
-
 @pytest.mark.parametrize(
     ("body", "where"),
     [
+        ("[types.project\n", "iface.toml"),  # malformed TOML
         ("[types.project]\nrequired = \"type\"\n", "types.project.required"),
         ("[tiers.note]\nideal = 4\ncaution = 8\n", "tiers.note needs action"),
         ("[memory]\nrequire_sessions = \"yes\"\n", "memory.require_sessions"),
