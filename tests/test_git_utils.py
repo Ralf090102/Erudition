@@ -13,17 +13,18 @@ def _init_repo(path):
     subprocess.run(["git", "config", "user.name", "Test"], cwd=path, check=True)
 
 
-def test_commit_write_succeeds_in_a_real_git_repo(tmp_path):
+def test_commit_write_succeeds_in_a_real_git_repo_and_tags_the_action_label(tmp_path):
     _init_repo(tmp_path)
-    (tmp_path / "note.md").write_text("hello\n", encoding="utf-8")
+    for label in ("write", "append"):
+        (tmp_path / "note.md").write_text(f"{label}\n", encoding="utf-8")
 
-    warning = commit_write(tmp_path, "note.md", "write")
-    assert warning is None
+        assert commit_write(tmp_path, "note.md", label) is None
 
-    log = subprocess.run(
-        ["git", "log", "--oneline", "-1"], cwd=tmp_path, capture_output=True, text=True
-    ).stdout
-    assert "erudition: write note.md" in log
+        log = subprocess.run(
+            ["git", "log", "--oneline", "-1"], cwd=tmp_path, capture_output=True, text=True
+        ).stdout
+        assert f"erudition: {label} note.md" in log
+    assert commit_write(tmp_path, "note.md", "append").startswith("auto-commit skipped: git commit failed")
 
 
 @pytest.mark.filterwarnings("error::pytest.PytestUnhandledThreadExceptionWarning")
@@ -33,19 +34,6 @@ def test_commit_write_decodes_git_output_as_utf8(tmp_path):
     (tmp_path / "あ.md").write_text("hello\n", encoding="utf-8")
 
     assert commit_write(tmp_path, "あ.md", "write") is None
-
-
-def test_commit_write_tags_the_action_label(tmp_path):
-    _init_repo(tmp_path)
-    (tmp_path / "note.md").write_text("hello\n", encoding="utf-8")
-
-    commit_write(tmp_path, "note.md", "append")
-
-    log = subprocess.run(
-        ["git", "log", "--oneline", "-1"], cwd=tmp_path, capture_output=True, text=True
-    ).stdout
-    assert "erudition: append note.md" in log
-    assert commit_write(tmp_path, "note.md", "append").startswith("auto-commit skipped: git commit failed")
 
 
 def test_commit_write_never_raises_when_not_a_git_repo(tmp_path):
@@ -144,7 +132,7 @@ def test_daily_scan_raises_when_git_cannot_run(tmp_path, interface, monkeypatch)
         git_utils.unsafe_daily_lines(tmp_path, interface)
 
 
-def test_daily_scan_reads_an_untracked_daily_in_a_repo_with_no_commit(tmp_path, interface):
+def test_daily_scan_reads_an_untracked_then_staged_daily_whole_in_a_repo_with_no_commit(tmp_path, interface):
     from erudition.git_utils import unsafe_daily_lines
 
     _init_repo(tmp_path)
@@ -152,15 +140,7 @@ def test_daily_scan_reads_an_untracked_daily_in_a_repo_with_no_commit(tmp_path, 
     (tmp_path / "Project.md").write_text((tmp_path / UNSAFE_DAILY).read_text(encoding="utf-8"), encoding="utf-8")
 
     assert unsafe_daily_lines(tmp_path, interface) == [f"{UNSAFE_DAILY}: line(s) match email"]
-
-
-def test_daily_scan_reads_a_staged_daily_whole_in_a_repo_with_no_commit(tmp_path, interface):
-    from erudition.git_utils import unsafe_daily_lines
-
-    _init_repo(tmp_path)
-    _unsafe_daily(tmp_path)
     subprocess.run(["git", "add", "-A"], cwd=tmp_path, check=True)
-
     assert unsafe_daily_lines(tmp_path, interface) == [f"{UNSAFE_DAILY}: line(s) match email"]
 
 

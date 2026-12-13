@@ -21,14 +21,11 @@ def _repo(tmp_path):
     return tmp_path
 
 
-def test_a_subprocess_git_reads_background_maintenance_off(tmp_path):
+def test_a_subprocess_git_reads_background_maintenance_off_and_an_existing_count_is_appended_to(tmp_path):
     repo = _repo(tmp_path)
     assert _git(repo, "config", "--get", "maintenance.auto") == "false"
     assert _git(repo, "config", "--get", "gc.auto") == "0"
 
-
-def test_an_existing_git_config_count_is_appended_to(tmp_path):
-    repo = _repo(tmp_path)
     env = {
         "GIT_CONFIG_COUNT": "1",
         "GIT_CONFIG_KEY_0": "user.name",

@@ -332,10 +332,6 @@ def test_dashboard_is_stale(vault):
 def hook_env(vault, tmp_path, monkeypatch):
     for name in ("ERUDITION_VAULT_PATH", "ERUDITION_CONFIG", "ERUDITION_LOCAL_MEMORY_DIR"):
         monkeypatch.delenv(name, raising=False)
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
     (vault / "Memory").mkdir(exist_ok=True)

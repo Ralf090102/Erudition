@@ -353,11 +353,6 @@ def test_l14_flags_pending_lines_list_pending_cannot_see(vault):
     ]
 
 
-def test_l14_ignores_a_daily_without_pending_lines(vault):
-    _write(vault, "Daily/2026-12/2026-12-05.md", DAILY.format(lines="- [[Alpha]] ok (manual)"))
-    assert _for(vault, "Daily/2026-12/2026-12-05.md", "L14") == []
-
-
 def test_clean_daily_has_no_findings(vault):
     _write(vault, "Daily/2026-12/2026-12-05.md", DAILY.format(lines="- [[Alpha]] ok (manual)"))
     assert _for(vault, "Daily/2026-12/2026-12-05.md") == []
@@ -629,22 +624,18 @@ def test_stop_reports_a_new_finding_in_a_changed_file(vault):
     assert old.exists()
 
 
-def test_stop_is_silent_for_an_unchanged_files_old_finding(vault):
+@pytest.mark.parametrize(
+    ("touched", "text"),
+    [("Notes/other.md", "still fine"), ("Notes/old.md", "[[Missing Old]] and more text")],
+    ids=["unchanged file's old finding", "old finding in a changed file"],
+)
+def test_stop_is_silent_for_an_old_finding(vault, touched, text):
     _write(vault, "Notes/old.md", "[[Missing Old]]")
-    other = _write(vault, "Notes/other.md", "fine")
+    _write(vault, "Notes/other.md", "fine")
     interface = _interface(vault)
     stop_check(vault, interface)
 
-    _touch(other, "still fine")
-    assert stop_check(vault, interface) is None
-
-
-def test_stop_is_silent_for_an_old_finding_in_a_changed_file(vault):
-    note = _write(vault, "Notes/old.md", "[[Missing Old]]")
-    interface = _interface(vault)
-    stop_check(vault, interface)
-
-    _touch(note, "[[Missing Old]] and more text")
+    _touch(vault / touched, text)
     assert stop_check(vault, interface) is None
 
 
@@ -690,10 +681,6 @@ def test_stop_project_folder_finding_counts_as_changed(vault):
 def hook_vault(vault, tmp_path, monkeypatch):
     for name in ("ERUDITION_VAULT_PATH", "ERUDITION_CONFIG", "ERUDITION_LOCAL_MEMORY_DIR", "ERUDITION_HOST"):
         monkeypatch.delenv(name, raising=False)
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
     (vault / "Memory").mkdir(exist_ok=True)

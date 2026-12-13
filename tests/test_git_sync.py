@@ -51,10 +51,6 @@ def machines(tmp_path, monkeypatch):
     """(a, b, remote): two clones of one vault. CLAUDE_PROJECT_DIR is `a`."""
     for name in _ENV_VARS:
         monkeypatch.delenv(name, raising=False)
-    home = tmp_path / "home"
-    home.mkdir()
-    monkeypatch.setenv("HOME", str(home))
-    monkeypatch.setenv("USERPROFILE", str(home))
 
     remote = tmp_path / "remote.git"
     subprocess.run(["git", "init", "-q", "--bare", "-b", "main", str(remote)], check=True)
@@ -97,13 +93,15 @@ def _push_change_from(b, rel, text, message="from b"):
 
 def test_session_start_pulls_when_behind(machines, capsys):
     a, b, _ = machines
-    _push_change_from(b, "Notes/new.md", "made on b\n")
+    for count, pulled in [(1, "Pulled 1 commit"), (2, "Pulled 2 commits")]:
+        for n in range(count):
+            _push_change_from(b, f"Notes/{count}-{n}.md", "made on b\n", f"from b {count}-{n}")
 
-    exit_code, payload, _ = _run(capsys, "session-start")
+        exit_code, payload, _ = _run(capsys, "session-start")
 
-    assert exit_code == 0
-    assert (a / "Notes" / "new.md").read_text(encoding="utf-8") == "made on b\n"
-    assert "Pulled 1 commit" in _context(payload)
+        assert exit_code == 0
+        assert (a / "Notes" / f"{count}-0.md").read_text(encoding="utf-8") == "made on b\n"
+        assert pulled in _context(payload)
 
 
 def test_nothing_happens_when_sync_is_off(machines, capsys):
@@ -222,32 +220,42 @@ def test_markers_inside_obsidian_plugin_bundles_are_ignored(machines, capsys):
     assert _log(remote, "main")[0].startswith("erudition: stop ")
 
 
-def test_stop_commits_but_warns_when_the_push_is_rejected(machines, capsys):
-    a, b, remote = machines
-    _push_change_from(b, "Notes/new.md", "made on b\n")  # remote moves ahead
-    _write(a, "Notes/mine.md", "made on a\n")
+def test_stop_commits_but_warns_when_the_push_fails(machines, capsys):
+    a, b, _ = machines
+    for cause in ("push rejected", "no remote"):
+        if cause == "push rejected":
+            _push_change_from(b, "Notes/new.md", "made on b\n")  # remote moves ahead
+        else:
+            git(a, "remote", "remove", "origin")
+        _write(a, f"Notes/{cause}.md", "made on a\n")
+        before = _log(a)
 
-    exit_code, payload, err = _run(capsys, "stop")
+        exit_code, payload, err = _run(capsys, "stop")
 
-    assert exit_code == 0 and "git push failed" in payload["systemMessage"]
-    assert _log(a)[0].startswith("erudition: stop ")
-    assert "git push failed" in err
+        assert exit_code == 0 and "git push failed" in payload["systemMessage"], cause
+        assert _log(a)[0].startswith("erudition: stop ") and len(_log(a)) == len(before) + 1
+        assert "git push failed" in err
 
 
-def test_stop_retries_past_a_briefly_held_index_lock(machines, capsys):
+def test_stop_retries_past_a_briefly_held_lock(machines, capsys):
+    """Another git process (e.g. obsidian-git) holds the index, then is updating main."""
     a, _, remote = machines
-    _write(a, "Notes/mine.md", "made on a\n")
-    lock = a / ".git" / "index.lock"
-    lock.write_text("", encoding="utf-8")  # another git process (e.g. obsidian-git)
-    timer = threading.Timer(0.8, lock.unlink)
-    timer.start()
-    try:
-        exit_code, _, err = _run(capsys, "stop")
-    finally:
-        timer.join()
+    for held in ("index.lock", "refs/heads/main.lock"):
+        before = _log(remote, "main")
+        _write(a, f"Notes/{held}.md", "made on a\n")
+        lock = a / ".git" / held
+        lock.write_text("", encoding="utf-8")
+        timer = threading.Timer(0.8, lock.unlink)
+        timer.start()
+        try:
+            exit_code, _, err = _run(capsys, "stop")
+        finally:
+            timer.join()
 
-    assert exit_code == 0
-    assert _log(remote, "main")[0].startswith("erudition: stop "), err
+        assert exit_code == 0
+        assert "failed" not in err, err
+        assert _log(remote, "main")[0].startswith("erudition: stop "), err
+        assert len(_log(remote, "main")) == len(before) + 1
 
 
 def test_stop_warns_when_the_index_lock_never_clears(machines, capsys):
@@ -282,18 +290,6 @@ def test_stop_with_a_clean_tree_and_no_upstream_stays_quiet(machines, capsys):
     exit_code, payload, err = _run(capsys, "stop")
 
     assert (exit_code, payload, err) == (0, {}, "")
-
-
-def test_stop_commits_and_warns_without_a_remote(machines, capsys):
-    a, _, _ = machines
-    git(a, "remote", "remove", "origin")
-    _write(a, "Notes/mine.md", "made on a\n")
-
-    exit_code, payload, err = _run(capsys, "stop")
-
-    assert exit_code == 0 and "git push failed" in payload["systemMessage"]
-    assert _log(a)[0].startswith("erudition: stop ")
-    assert "git push failed" in err
 
 
 def test_a_vault_that_is_not_a_git_repo_is_left_alone(tmp_path, monkeypatch, capsys):
@@ -367,23 +363,6 @@ def test_stop_counts_changes_another_git_process_committed_first(machines, capsy
     assert _log(remote, "main")[0] == "obsidian-git"
 
 
-def test_stop_retries_past_a_briefly_held_ref_lock(machines, capsys):
-    a, _, remote = machines
-    _write(a, "Notes/mine.md", "made on a\n")
-    lock = a / ".git" / "refs" / "heads" / "main.lock"
-    lock.write_text("", encoding="utf-8")  # another git process updating main
-    timer = threading.Timer(0.8, lock.unlink)
-    timer.start()
-    try:
-        exit_code, _, err = _run(capsys, "stop")
-    finally:
-        timer.join()
-
-    assert exit_code == 0
-    assert "failed" not in err, err
-    assert _log(remote, "main")[0].startswith("erudition: stop ")
-
-
 def test_stop_does_not_rerun_a_commit_a_hook_rejected(machines, capsys):
     """Only a commit another git process got in ahead of is retried; a
     pre-commit hook's rejection is reported after one run."""
@@ -398,16 +377,6 @@ def test_stop_does_not_rerun_a_commit_a_hook_rejected(machines, capsys):
     assert exit_code == 0 and "git commit failed: rejected by hook" in payload["systemMessage"]
     assert "git commit failed: rejected by hook" in err
     assert (a / ".git" / "hook-runs").read_text(encoding="utf-8").count("run") == 1
-
-
-def test_session_start_counts_the_commits_it_pulled(machines, capsys):
-    a, b, _ = machines
-    _push_change_from(b, "Notes/one.md", "1\n", "one")
-    _push_change_from(b, "Notes/two.md", "2\n", "two")
-
-    _, payload, _ = _run(capsys, "session-start")
-
-    assert "Pulled 2 commits" in _context(payload)
 
 
 def test_a_pull_that_fails_without_starting_a_merge_is_reported(machines, capsys):

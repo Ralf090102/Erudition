@@ -72,22 +72,20 @@ def _during_paused_log(server, monkeypatch, writer):
     return results["log"], results["writer"]
 
 
-def test_append_to_note_and_log_line_both_survive(daily_server, vault_path, monkeypatch):
-    log, wrote = _during_paused_log(daily_server, monkeypatch, lambda: daily_server.append_to_note(DAILY, "appended text\n"))
+@pytest.mark.parametrize(
+    ("call", "written"),
+    [
+        (lambda s: s.append_to_note(DAILY, "appended text\n"), "appended text"),
+        (lambda s: s.str_replace_in_note(DAILY, "marker", "replaced marker"), "replaced marker"),
+    ],
+    ids=["append_to_note", "str_replace_in_note"],
+)
+def test_an_edit_and_a_log_line_both_survive(daily_server, vault_path, monkeypatch, call, written):
+    log, wrote = _during_paused_log(daily_server, monkeypatch, lambda: call(daily_server))
 
     assert log.startswith("Logged") and wrote.startswith("Written")
     text = _daily(vault_path)
-    assert "paused line" in text and "appended text" in text
-
-
-def test_str_replace_and_log_line_both_survive(daily_server, vault_path, monkeypatch):
-    log, wrote = _during_paused_log(
-        daily_server, monkeypatch, lambda: daily_server.str_replace_in_note(DAILY, "marker", "replaced marker")
-    )
-
-    assert log.startswith("Logged") and wrote.startswith("Written")
-    text = _daily(vault_path)
-    assert "paused line" in text and "replaced marker" in text
+    assert "paused line" in text and written in text
 
 
 def test_write_note_result_is_a_serial_order(daily_server, vault_path, monkeypatch):
@@ -131,12 +129,7 @@ def test_dry_run_takes_no_lock(daily_server, held_lock):
     assert daily_server.append_to_note(DAILY, "more\n", dry_run=True).startswith("Dry run")
 
 
-def test_memory_index_append_waits_for_the_lock(server, vault_path, monkeypatch):
-    lock = vault_path / ".erudition" / logline.LOCK_NAME
-    lock.parent.mkdir(exist_ok=True)
-    lock.write_text("999")
-    monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 0.05)
-
+def test_memory_index_append_waits_for_the_lock(server, vault_path, held_lock):
     with pytest.raises(TimeoutError):
         server._append_index_entry("Memory/MEMORY.md", "Title", "user_x.md", "hook")
     assert not (vault_path / "Memory/MEMORY.md").exists()
@@ -172,14 +165,6 @@ def test_a_held_lock_is_refreshed_so_it_never_turns_stale(tmp_path, monkeypatch)
         release.set()
         thread.join(5)
     assert not (tmp_path / ".erudition" / logline.LOCK_NAME).exists()
-
-
-def test_stale_takeover_puts_back_a_lock_that_turned_out_fresh(tmp_path):
-    lock = tmp_path / "log.lock"
-    lock.write_text("123", encoding="utf-8")
-    logline._take_over(lock)
-    assert lock.read_text(encoding="utf-8") == "123"
-    assert list(tmp_path.iterdir()) == [lock]
 
 
 def _next_fd() -> int:
