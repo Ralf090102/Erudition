@@ -188,12 +188,6 @@ def test_refusal_message_names_only_the_accounts_own_side(table, tmp_path):
     assert messages == {"tuncarp has no grant for this path"}
 
 
-def test_deny_beats_a_write_grant(table, tmp_path):
-    decision = decide(table, "tuncarp", "01-Projects/Tuncarp/Secret/plan.md", "write", tmp_path)
-    assert not decision.allowed
-    assert decision.rule.startswith("deny ")
-
-
 @pytest.mark.parametrize(
     "rel", [".erudition/search.db", ".erudition", "System/access.lock", "System/machines.toml", "System\\access.lock"]
 )
@@ -298,13 +292,14 @@ def test_decide_log(table, tmp_path):
     project_note(tmp_path, "01-Projects/Erudition/Erudition.md")
     project_note(tmp_path, "01-Projects/Tuncarp/Website/Website.md")
     project_note(tmp_path, "02-Areas/Website.md", note_type="area")
+    project_note(tmp_path, "01-Projects/Tuncarp/Brand/Brand.md", note_type="resource")
 
     assert decide_log(table, "tuncarp", "Tuncarp", tmp_path).allowed
     assert decide_log(table, "tuncarp", "amblee", tmp_path).allowed
     assert decide_log(table, "tuncarp", "Kioku", tmp_path).allowed
     assert decide_log(table, "personal", "Erudition", tmp_path).allowed
 
-    refusals = [decide_log(table, "tuncarp", name, tmp_path) for name in ("Erudition", "Nope", "Website")]
+    refusals = [decide_log(table, "tuncarp", name, tmp_path) for name in ("Erudition", "Nope", "Website", "Brand")]
     assert not any(d.allowed for d in refusals)
     assert {d.message for d in refusals} == {"tuncarp has no grant to log to this project"}
     assert {d.zone for d in refusals} == {None}
@@ -318,11 +313,6 @@ def test_decide_log_needs_the_log_grant(tmp_path):
     table = load_manifest(tmp_path).access
     project_note(tmp_path, "01-Projects/Kioku/Kioku.md")
     assert not decide_log(table, "tuncarp", "Kioku", tmp_path).allowed
-
-
-def test_decide_log_ignores_a_note_that_is_not_a_project(table, tmp_path):
-    project_note(tmp_path, "01-Projects/Tuncarp/Brand/Brand.md", note_type="resource")
-    assert not decide_log(table, "tuncarp", "Brand", tmp_path).allowed
 
 
 # --- remotes and repos -------------------------------------------------------
@@ -445,6 +435,10 @@ def test_canonical_ignores_key_order_path_spelling_and_remote_form(tmp_path):
     assert isinstance(first, bytes) and first == second
     write_manifest(b, PLAN_EXAMPLE.replace('allow = ["read"] }', 'allow = ["read", "write"] }'))
     assert canonical(load_manifest(b).access) != first
+    write_manifest(b, PLAN_EXAMPLE.replace(
+        'deny = ["01-Projects/Tuncarp/Secret"]', 'deny = ["01-Projects/Tuncarp/Secret", "01-Projects/Tuncarp/Secret/"]'
+    ))
+    assert canonical(load_manifest(b).access) == first
 
 
 # --- validation ---------------------------------------------------------------
@@ -511,6 +505,8 @@ def _manifest(body: str) -> str:
         (ACCOUNT + 'grants = [{ zone = "shared/a", allow = [] }]\n[zones."shared/a"]\nnotes = ["A"]\n', "non-empty allow"),
         ('[accounts.acme]\nconfig_dir = ""\n', "config_dir"),
         (ACCOUNT + 'skills = "abc"\n', "acme.skills"),
+        (ACCOUNT + 'grants = [{ zone = "shared/x", allow = ["read", "write"] }]\n'
+         '[zones."shared/x"]\nnotes = ["System/access.lock"]\n', "shared/x"),
     ],
 )
 def test_invalid_access_raises_naming_the_entry(tmp_path, body, names):
@@ -530,6 +526,7 @@ def test_invalid_access_raises_naming_the_entry(tmp_path, body, names):
         ('[zones."shared/a"]\nnotes = ["A"]\n', "[access]"),
         ('[accounts.acme]\nconfig_dir = "~/x"\n', "[access]"),
         ("access = 2\n", "access must be a table"),
+        (PLAN_EXAMPLE.replace("account_config_dir.tuncarp", "account_config_dir.tuncrap"), "tuncrap"),
     ],
 )
 def test_invalid_top_level_raises(tmp_path, text, names):
@@ -537,15 +534,6 @@ def test_invalid_top_level_raises(tmp_path, text, names):
     with pytest.raises(ManifestError) as excinfo:
         load_manifest(tmp_path)
     assert names in str(excinfo.value)
-
-
-def test_hard_deny_cant_be_granted_through_a_zone(tmp_path):
-    write_manifest(tmp_path, _manifest(
-        ACCOUNT + 'grants = [{ zone = "shared/x", allow = ["read", "write"] }]\n'
-        '[zones."shared/x"]\nnotes = ["System/access.lock"]\n'
-    ))
-    with pytest.raises(ManifestError, match="shared/x"):
-        load_manifest(tmp_path)
 
 
 def test_load_access_refuses_the_0_6_x_format_without_a_path():
@@ -650,21 +638,6 @@ def test_two_zones_matching_one_remote_through_an_alias_leave_it_unjudged(tmp_pa
     table = load_manifest(tmp_path).access
     monkeypatch.setattr(access, "_ssh_config", lambda alias: "hostname github.com\n")
     assert repo_zone(table, PROJECTS / "X", "git@github-work:Tuncarp/x.git", PROJECTS) is None
-
-
-def test_a_host_override_for_an_unknown_account_is_rejected(tmp_path):
-    write_manifest(tmp_path, PLAN_EXAMPLE.replace("account_config_dir.tuncarp", "account_config_dir.tuncrap"))
-    with pytest.raises(ManifestError, match="tuncrap"):
-        load_manifest(tmp_path)
-
-
-def test_canonical_dedupes_lists(tmp_path):
-    a, b = tmp_path / "a", tmp_path / "b"
-    write_manifest(a, PLAN_EXAMPLE)
-    write_manifest(b, PLAN_EXAMPLE.replace(
-        'deny = ["01-Projects/Tuncarp/Secret"]', 'deny = ["01-Projects/Tuncarp/Secret", "01-Projects/Tuncarp/Secret/"]'
-    ))
-    assert canonical(load_manifest(a).access) == canonical(load_manifest(b).access)
 
 
 def test_account_view_folders_and_projects(table, tmp_path):

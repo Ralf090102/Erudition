@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from erudition import refusals
 
 
@@ -21,6 +23,7 @@ def test_one_json_line_per_refusal(tmp_path):
 
 
 def test_past_the_cap_the_newest_half_is_kept(tmp_path, monkeypatch):
+    assert refusals.CAP_BYTES == 1_000_000
     monkeypatch.setattr(refusals, "CAP_BYTES", 2_000)
     for n in range(60):
         _record(tmp_path, n, path="p" * 20)
@@ -32,20 +35,18 @@ def test_past_the_cap_the_newest_half_is_kept(tmp_path, monkeypatch):
     assert len(kept) < 60 and int(kept[0][20:]) > 0
 
 
-def test_one_megabyte_default_cap():
-    assert refusals.CAP_BYTES == 1_000_000
-
-
 def test_a_write_failure_never_raises(tmp_path, capsys):
     (tmp_path / ".erudition").write_text("not a folder", encoding="utf-8")
     _record(tmp_path, 1)
     assert "refusal not logged" in capsys.readouterr().err
 
 
-def test_unreadable_lines_are_skipped(tmp_path):
+@pytest.mark.parametrize("torn", ["{torn\n", '{"torn": '])
+def test_unreadable_lines_are_skipped(tmp_path, torn):
+    """A torn line, with or without its newline, loses only itself."""
     _record(tmp_path, 1)
     with (tmp_path / refusals.LOG_PATH).open("a", encoding="utf-8") as f:
-        f.write("{torn\n")
+        f.write(torn)
     _record(tmp_path, 2)
     assert [e["path"] for e in refusals.read(tmp_path)] == ["x.md1", "x.md2"]
     with (tmp_path / refusals.LOG_PATH).open("a", encoding="utf-8") as f:
@@ -67,11 +68,3 @@ def test_a_huge_path_never_empties_the_log(tmp_path):
     entries = refusals.read(tmp_path)
     assert entries and entries[-1]["path"].startswith("p")
     assert len(entries[-1]["path"]) <= refusals.FIELD_CAP and len(entries[-1]["rule"]) <= refusals.FIELD_CAP
-
-
-def test_a_torn_last_line_loses_only_itself(tmp_path):
-    _record(tmp_path, 1)
-    with (tmp_path / refusals.LOG_PATH).open("a", encoding="utf-8") as f:
-        f.write('{"torn": ')
-    _record(tmp_path, 2)
-    assert [e["path"] for e in refusals.read(tmp_path)] == ["x.md1", "x.md2"]
