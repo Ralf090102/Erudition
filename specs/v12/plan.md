@@ -78,3 +78,4 @@ One fresh-context critic (Opus) read the plan and every ticket: 13 findings, all
 ## Amendments
 
 - 2026-12-14: `v12/measure` branches from the signed-off plan commit, not `main`, so the ticket gate in its checkout sees `status: building`; its draft PR therefore also shows `specs/` (closed unmerged either way).
+- 2026-12-14 (02): the Windows temp paths are written with forward slashes (`D:/t`, `--basetemp=D:/t/pt`). The first PR run passed `--basetemp=D:\t\pt` through `PYTEST_ADDOPTS`, which pytest splits like a shell line, so it became the relative `D:tpt` inside the checkout and 8 not-a-git-repo tests failed on windows 3.13 (run 49214817206).

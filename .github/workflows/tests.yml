@@ -59,7 +59,9 @@ jobs:
         shell: bash
         run: |
           mkdir -p /d/t
-          printf '%s\n' 'TEMP=D:\t' 'TMP=D:\t' 'PYTEST_ADDOPTS=--basetemp=D:\t\pt' >> "$GITHUB_ENV"
+          # platform: PYTEST_ADDOPTS is split like a shell line, so a backslash path loses its
+          # backslashes (D:\t\pt became the relative D:tpt, inside the checkout); use forward slashes.
+          printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
       - run: pytest --timeout 300
 
   smoke:
@@ -86,7 +88,9 @@ jobs:
         shell: bash
         run: |
           mkdir -p /d/t
-          printf '%s\n' 'TEMP=D:\t' 'TMP=D:\t' 'PYTEST_ADDOPTS=--basetemp=D:\t\pt' >> "$GITHUB_ENV"
+          # platform: PYTEST_ADDOPTS is split like a shell line, so a backslash path loses its
+          # backslashes (D:\t\pt became the relative D:tpt, inside the checkout); use forward slashes.
+          printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
       - run: pytest -m smoke --timeout 300
 
   lint:
