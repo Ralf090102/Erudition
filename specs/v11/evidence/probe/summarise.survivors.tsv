@@ -1,0 +1,9 @@
+98-98	survived	Assign	text = " ".join(text.split())
+111-112	survived	If	if sys.platform == "win32":
+154-155	survived	If	if not isinstance(data, dict) or not isinstance(data.get("what"), str):
+176-176	survived	Assign	deny_terms = list(deny_terms)
+210-211	survived	If	if sys.platform == "win32":
+229-232	survived	Try	try:
+230-230	survived	Expr	proc.communicate(timeout=5)
+251-254	survived	Try	try:
+252-252	survived	Expr	proc.kill()

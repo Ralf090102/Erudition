@@ -1,0 +1,14 @@
+160-161	survived	If	if not errors:
+161-161	survived	Return	return []
+173-173	survived	Assign	current = item.date
+185-186	survived	If	if not m:
+188-188	survived	Assign	edit = " ".join(edit.split())
+195-196	survived	If	if not what or not project:
+198-199	survived	If	if account:
+199-199	survived	Assign	source = logline.split_source(source)[0]
+207-208	survived	If	if not m:
+258-260	survived	If	if not copies:
+274-274	survived	Expr	report.paths.append(rel)
+303-303	survived	Expr	print(_USAGE)
+312-314	survived	If	if interface is None:
+318-318	survived	Return	return 0

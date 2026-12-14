@@ -1,0 +1,32 @@
+79-79	survived	Assign	path = Path(path)
+90-90	survived	Continue	continue
+100-100	survived	Return	return
+109-110	survived	If	if not isinstance(message, dict):
+120-120	survived	Return	return
+121-122	survived	If	if not isinstance(content, list):
+124-125	survived	If	if not isinstance(block, dict):
+134-135	survived	If	if any(isinstance(b, dict) and b.get("type") == "tool_result" for b in content):
+135-135	survived	Return	return ""
+139-140	survived	If	if not isinstance(content, str):
+150-151	survived	If	if not isinstance(tool_input, dict):
+172-173	survived	If	if not isinstance(content, list):
+173-173	survived	Return	return
+187-188	survived	If	if isinstance(content, str):
+229-229	survived	Return	return ""
+236-236	survived	Assign	lexer.whitespace_split = True
+240-241	survived	If	if token and set(token) <= set(";&|"):
+241-241	survived	Break	break
+250-251	survived	If	if word.startswith("-m") and not word.startswith("--"):
+252-252	survived	Return	return ""
+261-262	survived	If	if sys.platform.startswith("linux"):
+282-283	survived	If	if not session.cwd:
+283-283	survived	Return	return None
+286-287	survived	If	if _inside(cwd, str(vault_path)) is not None:
+287-287	survived	Return	return None
+291-292	survived	If	if _inside(str(vault_path), str(Path(projects_root) / below[0])) is not None:
+303-303	survived	Assign	text = " ".join(text.split())
+316-316	survived	Expr	lines.append("User prompts:")
+319-319	survived	Expr	lines.append("Files changed:")
+327-329	survived	If	if session.commits:
+328-328	survived	Expr	lines.append("Commits:")
+329-329	survived	AugAssign	lines += [f"- {_cut(c, 200)}" for c in session.commits[:20]]

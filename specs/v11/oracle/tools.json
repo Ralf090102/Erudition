@@ -1,0 +1,367 @@
+[
+ {
+  "description": "\n    Log one event to a Daily note's `## Log` as\n    `- [[project]] what → outcome (source) ^id`. Creates the Daily note from\n    the vault's template if it doesn't exist and adds a `## Log` section if\n    it's missing. Needs the vault's note interface (`[notes] interface` in\n    its manifest).\n\n    Args:\n        project: The project or area note the event belongs to, as a link\n            target (e.g. \"Erudition\"). A name that matches no note is still\n            written, with a warning.\n        what: What happened, one line.\n        outcome: What it led to (optional), written after \"→\".\n        source: \"manual\" for a line written in a live session (default), or\n            one of the vault's automated sources such as \"auto:git\".\n        id: A session id or commit sha. Required for automated sources; an id\n            already in that Daily note means the event is already logged and\n            nothing is written.\n        date: YYYY-MM-DD of the Daily note to write to (default: today).\n    ",
+  "name": "append_log_line",
+  "schema": {
+   "properties": {
+    "date": {
+     "default": "",
+     "title": "Date",
+     "type": "string"
+    },
+    "id": {
+     "default": "",
+     "title": "Id",
+     "type": "string"
+    },
+    "outcome": {
+     "default": "",
+     "title": "Outcome",
+     "type": "string"
+    },
+    "project": {
+     "title": "Project",
+     "type": "string"
+    },
+    "source": {
+     "default": "manual",
+     "title": "Source",
+     "type": "string"
+    },
+    "what": {
+     "title": "What",
+     "type": "string"
+    }
+   },
+   "required": [
+    "project",
+    "what"
+   ],
+   "title": "append_log_lineArguments",
+   "type": "object"
+  }
+ },
+ {
+  "description": "\n    Append content to the end of a note, creating it (and any parent folders)\n    if it doesn't exist yet. A single blank line is inserted between existing\n    content and the appended content, except when list items are appended to\n    a note that ends in a list item: they join that list directly.\n\n    Args:\n        path: Vault-relative path, e.g. \"Memory/CURRENT.md\"\n        content: Markdown content to append\n        dry_run: If True, write nothing and return a preview (diff) instead.\n    ",
+  "name": "append_to_note",
+  "schema": {
+   "properties": {
+    "content": {
+     "title": "Content",
+     "type": "string"
+    },
+    "dry_run": {
+     "default": false,
+     "title": "Dry Run",
+     "type": "boolean"
+    },
+    "path": {
+     "title": "Path",
+     "type": "string"
+    }
+   },
+   "required": [
+    "path",
+    "content"
+   ],
+   "title": "append_to_noteArguments",
+   "type": "object"
+  }
+ },
+ {
+  "description": "\n    List the vault's configured memory taxonomy: the valid `type` values for\n    save_memory, and what each one is for.\n    ",
+  "name": "list_memory_types",
+  "schema": {
+   "properties": {},
+   "title": "list_memory_typesArguments",
+   "type": "object"
+  }
+ },
+ {
+  "description": "\n    List all markdown notes in a vault folder (recursive).\n\n    Args:\n        folder: Vault-relative folder path. Empty string lists the entire vault.\n    ",
+  "name": "list_notes",
+  "schema": {
+   "properties": {
+    "folder": {
+     "default": "",
+     "title": "Folder",
+     "type": "string"
+    }
+   },
+   "title": "list_notesArguments",
+   "type": "object"
+  }
+ },
+ {
+  "description": "\n    List draft Log lines waiting for review: the `## Log (pending)` sections\n    of the last `days` days' Daily notes, newest first. The transcript digest\n    writes one per work session; approve, edit or discard them with\n    resolve_pending.\n    ",
+  "name": "list_pending",
+  "schema": {
+   "properties": {
+    "days": {
+     "default": 14,
+     "title": "Days",
+     "type": "integer"
+    }
+   },
+   "title": "list_pendingArguments",
+   "type": "object"
+  }
+ },
+ {
+  "description": "\n    Read the contents of a note in the vault.\n\n    Args:\n        path: Vault-relative path, e.g. \"03-Resources/Claude/Claude-Code-Overview.md\"\n    ",
+  "name": "read_note",
+  "schema": {
+   "properties": {
+    "path": {
+     "title": "Path",
+     "type": "string"
+    }
+   },
+   "required": [
+    "path"
+   ],
+   "title": "read_noteArguments",
+   "type": "object"
+  }
+ },
+ {
+  "description": "\n    Force a full rebuild of the search index from scratch. search_notes\n    already self-heals from a cheap per-search staleness check, so this is\n    mostly a manual escape hatch: recovery after something unexpected, or\n    just peace of mind after a large batch of external edits.\n    ",
+  "name": "rebuild_search_index",
+  "schema": {
+   "properties": {},
+   "title": "rebuild_search_indexArguments",
+   "type": "object"
+  }
+ },
+ {
+  "description": "\n    Read recent Log lines: the `## Log` lines (not pending drafts) of the\n    Daily notes from the last `days` days, today included, newest first, as\n    written. In a scoped session only the scope's projects are shown.\n\n    Args:\n        project: Only lines about this project or area (e.g. \"Erudition\").\n            Empty for all.\n        days: How many days back to read (default 14).\n    ",
+  "name": "recent_log",
+  "schema": {
+   "properties": {
+    "days": {
+     "default": 14,
+     "title": "Days",
+     "type": "integer"
+    },
+    "project": {
+     "default": "",
+     "title": "Project",
+     "type": "string"
+    }
+   },
+   "title": "recent_logArguments",
+   "type": "object"
+  }
+ },
+ {
+  "description": "\n    Review draft Log lines by id (the `^id` at the end of each line from\n    list_pending). Approving moves a line to the end of its Daily's `## Log`;\n    discarding deletes it, and the digest never writes it again.\n\n    Args:\n        approve: Ids to approve, or [\"all\"].\n        discard: Ids to discard, or [\"all\"].\n        edits: {id: \"what → outcome\"} to approve with new text; start the\n            value with \"[[Project]] \" to change the project too.\n    ",
+  "name": "resolve_pending",
+  "schema": {
+   "properties": {
+    "approve": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Approve"
+    },
+    "discard": {
+     "anyOf": [
+      {
+       "items": {
+        "type": "string"
+       },
+       "type": "array"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Discard"
+    },
+    "edits": {
+     "anyOf": [
+      {
+       "additionalProperties": {
+        "type": "string"
+       },
+       "type": "object"
+      },
+      {
+       "type": "null"
+      }
+     ],
+     "default": null,
+     "title": "Edits"
+    }
+   },
+   "title": "resolve_pendingArguments",
+   "type": "object"
+  }
+ },
+ {
+  "description": "\n    Save a typed memory to the vault, enforcing the configured taxonomy\n    instead of freeform write_note. Writes \"{memory_folder}/{type}_{slug}.md\"\n    with standard memory frontmatter (name, description, metadata.type, plus\n    sessions and updated), then adds a one-line pointer to\n    \"{memory_folder}/MEMORY.md\" if one isn't already there for this file.\n\n    When the vault declares a note interface, its [memory] table can require\n    `sessions` and a provenance tag in the body; a memory missing either is\n    refused. A file past the memory size tier is still written, with a warning.\n\n    Args:\n        type: Must be one of the vault's configured taxonomy types (see the\n            list_memory_types tool, or the erudition.toml [taxonomy.*] tables).\n        name: Short, descriptive title for this memory (used to derive the filename).\n        description: One-line summary — becomes the MEMORY.md index entry's hook.\n        content: The memory's body content (markdown). Each rule should carry\n            where it came from: \"(stated YYYY-MM-DD)\" for something the user\n            said, \"(adopted YYYY-MM-DD)\" for something agreed in a session.\n        sessions: The sessions this memory came from (e.g. dates or session\n            ids), written to the frontmatter.\n        overwrite: If False (default), refuses to overwrite an existing memory file.\n        dry_run: If True, write nothing (and don't touch the index) — return a\n            preview instead.\n    ",
+  "name": "save_memory",
+  "schema": {
+   "properties": {
+    "content": {
+     "title": "Content",
+     "type": "string"
+    },
+    "description": {
+     "title": "Description",
+     "type": "string"
+    },
+    "dry_run": {
+     "default": false,
+     "title": "Dry Run",
+     "type": "boolean"
+    },
+    "name": {
+     "title": "Name",
+     "type": "string"
+    },
+    "overwrite": {
+     "default": false,
+     "title": "Overwrite",
+     "type": "boolean"
+    },
+    "sessions": {
+     "default": "",
+     "title": "Sessions",
+     "type": "string"
+    },
+    "type": {
+     "title": "Type",
+     "type": "string"
+    }
+   },
+   "required": [
+    "type",
+    "name",
+    "description",
+    "content"
+   ],
+   "title": "save_memoryArguments",
+   "type": "object"
+  }
+ },
+ {
+  "description": "\n    Which part of the vault this session can see: \"personal (full vault)\",\n    or the account's ID, its zones with the actions granted on each, how\n    many deny entries it has, and the projects it may log to.\n    ",
+  "name": "scope_info",
+  "schema": {
+   "properties": {},
+   "title": "scope_infoArguments",
+   "type": "object"
+  }
+ },
+ {
+  "description": "\n    Search note contents for a query string (case-insensitive). Backed by a\n    rebuildable SQLite FTS5 index, so it's token-based, not raw substring\n    matching: \"wid*\" matches \"widgets\", a bare \"idget\" does not the way a\n    plain substring scan would. Supports FTS5 phrase (\"exact phrase\") and\n    boolean (AND/OR/NOT) syntax. Returns matching file paths and the lines\n    that matched.\n\n    Args:\n        query: Text to search for\n        folder: Limit search to this vault-relative folder (optional)\n        include_archive: If False (default), notes in the vault's archive\n            folder (from its note interface) are left out, unless `folder`\n            itself is inside the archive.\n    ",
+  "name": "search_notes",
+  "schema": {
+   "properties": {
+    "folder": {
+     "default": "",
+     "title": "Folder",
+     "type": "string"
+    },
+    "include_archive": {
+     "default": false,
+     "title": "Include Archive",
+     "type": "boolean"
+    },
+    "query": {
+     "title": "Query",
+     "type": "string"
+    }
+   },
+   "required": [
+    "query"
+   ],
+   "title": "search_notesArguments",
+   "type": "object"
+  }
+ },
+ {
+  "description": "\n    Replace one exact, uniquely-matching string within an existing note, in\n    place. Unlike append_to_note (adds to the end) or write_note (replaces\n    the whole file), this edits just the matched span — for a small\n    correction to one part of a note without disturbing the rest. Refuses\n    rather than guessing when old_string doesn't appear exactly once: a\n    silent first-match or replace-all here could quietly corrupt content\n    nobody meant to touch, which cuts against the same durability-over-\n    cleverness posture the rest of this module follows (see write_note's\n    overwrite guard).\n\n    Args:\n        path: Vault-relative path to an existing .md note.\n        old_string: The exact text to find. Must appear exactly once in the\n            note, or the call is refused.\n        new_string: The text to replace it with.\n        dry_run: If True, write nothing and return a preview (diff) instead.\n    ",
+  "name": "str_replace_in_note",
+  "schema": {
+   "properties": {
+    "dry_run": {
+     "default": false,
+     "title": "Dry Run",
+     "type": "boolean"
+    },
+    "new_string": {
+     "title": "New String",
+     "type": "string"
+    },
+    "old_string": {
+     "title": "Old String",
+     "type": "string"
+    },
+    "path": {
+     "title": "Path",
+     "type": "string"
+    }
+   },
+   "required": [
+    "path",
+    "old_string",
+    "new_string"
+   ],
+   "title": "str_replace_in_noteArguments",
+   "type": "object"
+  }
+ },
+ {
+  "description": "\n    Mirror every file (including subfolders) in the vault's memory folder out\n    to a local memory directory (e.g. Claude Code's own per-project memory\n    folder), so writing a memory once in the vault doesn't also require a\n    manual second write elsewhere. One-way: vault to local, since the vault\n    is the source of truth — local files with no vault-side counterpart are\n    deleted so the local folder stays a true mirror rather than only ever\n    growing. Goes to local_memory_dir if configured (env var or\n    erudition.toml), else Claude Code's per-project memory folder for this\n    vault. Refuses, changing nothing, if the vault's memory folder is missing.\n    ",
+  "name": "sync_memory",
+  "schema": {
+   "properties": {},
+   "title": "sync_memoryArguments",
+   "type": "object"
+  }
+ },
+ {
+  "description": "\n    Write a note to the vault.\n\n    Args:\n        path: Vault-relative path, e.g. \"00-Inbox/my-idea.md\"\n        content: Full markdown content to write\n        overwrite: If False (default), refuses to overwrite an existing note\n        dry_run: If True, write nothing and return a preview instead: the new\n            content for a brand-new note, or a diff against the existing one.\n    ",
+  "name": "write_note",
+  "schema": {
+   "properties": {
+    "content": {
+     "title": "Content",
+     "type": "string"
+    },
+    "dry_run": {
+     "default": false,
+     "title": "Dry Run",
+     "type": "boolean"
+    },
+    "overwrite": {
+     "default": false,
+     "title": "Overwrite",
+     "type": "boolean"
+    },
+    "path": {
+     "title": "Path",
+     "type": "string"
+    }
+   },
+   "required": [
+    "path",
+    "content"
+   ],
+   "title": "write_noteArguments",
+   "type": "object"
+  }
+ }
+]

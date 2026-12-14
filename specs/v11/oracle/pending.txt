@@ -1,0 +1,5 @@
+$ erudition pending --help
+exit 0
+--- stdout
+usage: erudition pending [list [DAYS] | approve (--all | ID...) | discard (--all | ID...)]
+--- stderr

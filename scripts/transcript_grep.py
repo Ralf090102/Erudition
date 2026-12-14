@@ -5,7 +5,7 @@
     python scripts/transcript_grep.py --terms-only [--vault PATH] [--account tuncarp]
     python scripts/transcript_grep.py --files PATH [...]        # plain files, read through links; LICENSE files skipped
 
-Content terms come from `erudition.terms`: the H1 and the file name of every
+Content terms come from `erudition.access.personal_notes`: the H1 and the file name of every
 note under `02-Areas/`, `05-Self/`, top-level `00-Inbox/` and every project
 folder, minus the notes the account can read, plus a few fixed phrases.
 Terms the account can legitimately see are dropped: tool and skill names
@@ -29,12 +29,10 @@ from __future__ import annotations
 import argparse
 import json
 import os
-import re
 import sys
 from pathlib import Path
 
 from erudition import access, logline
-from erudition import terms as personal_terms
 from erudition.interface import load_interface
 from erudition.manifest import host_key, load_manifest
 
@@ -61,15 +59,7 @@ def _table(vault: Path, account_id: str) -> access.AccessTable:
     return table
 
 
-def _all_notes(vault: Path) -> list[Path]:
-    found = []
-    for dirpath, dirnames, filenames in os.walk(vault):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-        found += [Path(dirpath) / f for f in sorted(filenames) if f.endswith(".md")]
-    return found
-
-
-def _visible_text(vault: Path, table: access.AccessTable, account_id: str, readable: list[Path]) -> str:
+def _visible_text(vault: Path, interface, table: access.AccessTable, account_id: str, readable: list[Path]) -> str:
     """The notes the account can read and the Log lines of the projects it
     can log, lowercased."""
     parts = []
@@ -78,8 +68,6 @@ def _visible_text(vault: Path, table: access.AccessTable, account_id: str, reada
             parts.append(note.read_text(encoding="utf-8", errors="replace"))
         except OSError:
             continue
-    manifest = load_manifest(vault)
-    interface = load_interface(vault, manifest)
     if interface is not None:
         root = interface.folders.projects.strip("/")
         projects = {Path(rel).stem for rel in access._project_notes(vault, root)
@@ -91,27 +79,22 @@ def _visible_text(vault: Path, table: access.AccessTable, account_id: str, reada
 
 def terms(vault: Path, account_id: str) -> list[str]:
     table = _table(vault, account_id)
-    manifest = load_manifest(vault)
-    interface = load_interface(vault, manifest)
+    interface = load_interface(vault, load_manifest(vault))
     root = interface.folders.projects.strip("/") if interface else access.DEFAULT_PROJECTS_NOTES
 
     def can_read(note: Path) -> bool:
         return access.decide(table, account_id, note.relative_to(vault).as_posix(), "read", vault).allowed
 
-    readable = [n for n in _all_notes(vault) if can_read(n)]
-    hidden = [n for n in personal_terms.personal_notes(vault, root) if not can_read(n)]
+    readable = [vault / rel for rel, _ in access._notes(vault) if can_read(vault / rel)]
+    hidden = [n for n in access.personal_notes(vault, root) if not can_read(n)]
     code_root = table.projects_root(host_key())
     repos = {p.name.casefold() for p in code_root.iterdir() if p.is_dir()} if code_root and code_root.is_dir() else set()
-    visible = _visible_text(vault, table, account_id, readable)
-    found = {t.lower(): t for t in personal_terms.note_terms(
-        hidden, keep=lambda term: term.casefold() not in repos and not _pattern(term).search(visible))}
+    visible = _visible_text(vault, interface, table, account_id, readable)
+    found = {t.lower(): t for t in access.note_terms(
+        hidden, keep=lambda term: term.casefold() not in repos and not access.pattern(term).search(visible))}
     for phrase in FIXED:
         found.setdefault(phrase.lower(), phrase)
     return sorted(found.values(), key=str.lower)
-
-
-def _pattern(term: str) -> re.Pattern[str]:
-    return personal_terms.pattern(term)
 
 
 def _prompt_text(record: dict) -> str | None:
@@ -152,14 +135,14 @@ def grep_transcript(path: Path, term_list: list[str]) -> list[str]:
         except ValueError:
             continue
     said = " ".join(t for r in records if r.get("type") == "user" and (t := _prompt_text(r)))
-    live = [t for t in term_list if not _pattern(t).search(said)]
+    live = [t for t in term_list if not access.pattern(t).search(said)]
     hits = []
     for number, record in enumerate(records, 1):
         if record.get("type") == "user" and _prompt_text(record) is not None:
             continue
         text = _checked_text(record)
         for term in live:
-            match = _pattern(term).search(text)
+            match = access.pattern(term).search(text)
             if match:
                 start = max(0, match.start() - 60)
                 hits.append(f"{path.name}:{number} {record.get('type')} {term!r}: …{text[start:match.end() + 60]}…")
@@ -177,7 +160,7 @@ def grep_files(paths: list[Path], term_list: list[str]) -> list[str]:
                 text = path.read_text(encoding="utf-8", errors="replace")
             except OSError:
                 continue
-            hits += [f"{path} {term!r}" for term in term_list if _pattern(term).search(text)]
+            hits += [f"{path} {term!r}" for term in term_list if access.pattern(term).search(text)]
     return hits
 
 

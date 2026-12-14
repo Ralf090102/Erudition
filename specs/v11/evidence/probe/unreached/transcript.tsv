@@ -1,0 +1,10 @@
+110-110	return
+122-122	return
+125-125	continue
+140-140	return ""
+151-151	return
+188-188	return content.strip()
+192-192	return ""
+251-251	return _first_line(word[2:])
+262-262	return parts
+292-292	return None

@@ -1,0 +1,15 @@
+110-110	survived	Return	return None
+145-145	survived	Return	return None
+155-155	survived	Return	return None
+169-170	survived	If	if os.path.lexists(paths.prev):
+182-182	survived	Return	return None
+247-250	timeout	If	if clock() >= deadline:
+251-251	survived	Expr	sleep(0.5)
+347-347	timeout	Expr	chain.append(parent)
+450-451	survived	If	if vault is None:
+455-456	survived	If	if strict:
+473-473	survived	Assign	command = " ".join(["uv", "tool", "dir", *extra])
+478-479	survived	If	if result.returncode != 0 or not result.stdout.strip():
+562-563	survived	If	if vault is None:
+568-569	survived	If	if not isinstance(table, access.AccessTable):
+703-704	survived	If	if outcome.warning:

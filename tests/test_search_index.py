@@ -3,6 +3,7 @@ server/config involved.
 """
 
 import sqlite3
+from contextlib import closing
 
 import pytest
 
@@ -77,6 +78,7 @@ def test_sync_index_drops_deleted_files(tmp_path):
 
     assert changed == 1
     assert conn.execute("SELECT * FROM file_meta").fetchall() == []
+    assert conn.execute("SELECT * FROM notes_fts").fetchall() == []
     conn.close()
 
 
@@ -131,6 +133,8 @@ def test_update_file_makes_a_write_immediately_searchable(tmp_path):
     note = tmp_path / "new.md"
     note.write_text("brand new gizmology content", encoding="utf-8")
     search_index.update_file(tmp_path, "new.md", "brand new gizmology content", note.stat().st_mtime)
+    with closing(search_index.open_index(tmp_path)) as conn:
+        assert conn.execute("SELECT path FROM notes_fts").fetchall() == [("new.md",)]
     matched, _ = search_index.search(tmp_path, "gizmology")
     assert matched == ["new.md"]
 
@@ -173,5 +177,9 @@ def test_search_degrades_gracefully_when_sync_index_is_locked(tmp_path, monkeypa
 def test_rebuild_index_reindexes_everything(tmp_path):
     (tmp_path / "a.md").write_text("hello\n", encoding="utf-8")
     (tmp_path / "b.md").write_text("world\n", encoding="utf-8")
+    (tmp_path / "c.md").write_text("gone soon\n", encoding="utf-8")
+    search_index.search(tmp_path, "gone")
+    (tmp_path / "c.md").unlink()
     changed = search_index.rebuild_index(tmp_path)
     assert changed == 2
+    assert search_index.search(tmp_path, "gone") == ([], 2)

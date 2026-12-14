@@ -48,11 +48,10 @@ version = { attr = "erudition.__version__" }
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-addopts = "-m 'not smoke and not compat'"
+addopts = "-m 'not smoke'"
 markers = [
     "stress: real processes and real git, ~10 s (tests/test_stress.py); runs by default",
     "smoke: the installed erudition end to end (tests/test_smoke.py); pytest -m smoke",
-    "compat: this version's manifest and lock load in erudition-mcp 0.7.3 (tests/test_compat_lock.py); pytest -m compat",
 ]
 
 # The one-off mutation measurement (v4/07, .github/workflows/mutation.yml).
@@ -61,11 +60,14 @@ markers = [
 # in one file), so all three are left out; the score is recorded, never gated.
 [tool.mutmut]
 source_paths = ["erudition/"]
-only_mutate = ["erudition/dailynote.py", "erudition/logline.py", "erudition/pending.py", "erudition/git_utils.py", "erudition/memory_sync.py"]
+also_copy = ["scripts", "README.md", ".github", "pyproject.toml", "erudition.example.toml"]
 pytest_add_cli_args = [
     "-m", "not stress and not smoke",
     "--deselect", "tests/test_model_concurrency.py",
     "--deselect", "tests/test_code_rules.py",
+    "--deselect", "tests/test_canary.py::test_tools_over_stdio_never_output_a_canary",
+    "--deselect", "tests/test_concurrency_accounts.py",
+    "--deselect", "tests/test_upgrade.py::test_the_child_script_runs_alone_on_a_bare_interpreter",
 ]
 
 [tool.ruff]

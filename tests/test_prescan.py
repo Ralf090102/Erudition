@@ -16,7 +16,8 @@ ADD_KIOKU = ("zone", "add", "shared/kioku", "--notes", "01-Projects/Kioku", "--r
 
 
 @pytest.fixture
-def world(tmp_path):
+def world(tmp_path, monkeypatch):
+    monkeypatch.setenv("ERUDITION_HOST", "testbox")
     return build(tmp_path, WITHOUT_KIOKU)
 
 
@@ -90,10 +91,15 @@ def test_grant_on_a_professional_zone_is_not_scanned(world):
 def _scan(world, terms=("Exampleco",)) -> list[str]:
     text = WITHOUT_KIOKU.format(code=world.code.as_posix()) + '\n[zones."shared/kioku"]\nnotes = ["01-Projects/Kioku"]\nrepos = ["Kioku"]\n'
     table = access_cli.table_of(text)
-    return access_cli.prescan(world.vault, table, "shared/kioku", terms, "testbox")
+    return access_cli.prescan(world.vault, table, "shared/kioku", terms)
 
 
 def test_the_shared_notes_repo_names_and_account_ids_are_not_personal_terms(world):
+    assert _scan(world) == []
+    kioku = world.vault / "01-Projects/Kioku"
+    (kioku / "build.md").write_text("Build 12345678 done.\n", encoding="utf-8")
+    (kioku / "big.md").write_text("someone@example.com\n" + "x\n" * 500_001, encoding="utf-8")
+    (kioku / "blob.md").write_bytes(b"\x00 someone@example.com\n")
     assert _scan(world) == []
 
 
@@ -132,5 +138,7 @@ def test_a_missing_repo_is_reported_not_skipped(world):
         os.chmod(path, stat.S_IWRITE)
         func(path)
 
+    shutil.rmtree(world.code / "Kioku" / ".git", onerror=writable_then_retry)
+    assert _scan(world) == ["Kioku:0: repo: not a git repository; not scanned"]
     shutil.rmtree(world.code / "Kioku", onerror=writable_then_retry)
     assert _scan(world) == ["Kioku:0: repo: not found under projects_root; not scanned"]

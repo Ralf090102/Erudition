@@ -1,0 +1,44 @@
+144-144	run.plan("host", f"ask for {', '.join(fields)} and {action}")
+145-145	return manifest
+161-161	text += "\n"
+167-168	run.fail("host", f"can't find the [hosts.{key}] header to add {', '.join(answers)}",
+169-169	return manifest
+201-201	return None
+232-232	new = line + "\n" + current
+292-292	run.fail("mcp", f"claude mcp remove failed: {_first_line(removed)}", f"remove {name} by hand")
+293-293	return
+298-298	run.fail("mcp", f"claude mcp add failed: {_first_line(added)}", "add it by hand")
+339-339	run.fail("skills", f"{rel} is not in the vault", "add it or fix [bootstrap] skills_dir")
+340-340	return
+370-370	run.fail("skills", f"can't link {name}: {exc}", f"link {link} → {folder} by hand")
+371-372	if scoped:
+372-372	continue
+373-373	return
+433-433	raise SettingsError(f"{path} isn't valid JSON ({exc})", "fix it by hand, then run again") from exc
+441-441	raise SettingsError(f"{rel} is not in the vault", "add it or fix [bootstrap] settings_fragment") fro
+443-443	raise SettingsError(f"{rel} isn't valid JSON ({exc})", f"fix {rel}") from exc
+480-480	return set()
+497-497	return value
+534-534	continue
+557-558	if result.returncode != 0:
+558-558	raise OSError(_first_line(result))
+578-578	return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+636-636	return False
+745-745	out[event] = groups
+746-746	continue
+752-752	continue
+783-783	r.fail("scope", f"account {name} has no config_dir", f"add config_dir to [accounts.{name}]")
+784-784	return 1
+796-796	r.fail("skills", "the manifest has no [bootstrap] skills_dir", "add it")
+821-821	interface = None
+913-913	r.fail("settings", exc.reason, exc.fix)
+914-914	return
+934-934	r.fail("deny", f"{access.LOCK_PATH} is {lock.kind}", "run `erudition access approve` as the personal
+935-935	return
+943-943	r.same("deny", "rules match the approved lock")
+948-948	r.fail("deny", str(exc), "fix the file by hand, then run again")
+949-949	return
+965-965	print(f'  1. Log in: $env:CLAUDE_CONFIG_DIR="{config_dir}"; claude   then /login')
+987-987	answer = run.ask("Vault path: ").strip()
+988-988	return (Path(answer).expanduser().resolve() if answer else None), ""
+1004-1004	return f"{path} is not a folder"

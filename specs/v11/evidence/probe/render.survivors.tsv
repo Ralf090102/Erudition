@@ -1,0 +1,14 @@
+195-196	survived	If	if isinstance(value, list):
+229-230	survived	If	if not projects_root:
+230-230	survived	Return	return
+253-254	survived	If	if tickets is None:
+257-257	survived	Return	return None
+262-263	survived	If	if len(cells) < 2:
+265-266	survived	If	if "status" not in header or "ticket" not in header:
+379-380	survived	If	if " " in head:
+380-380	survived	Assign	head = head.rsplit(" ", 1)[0]
+423-423	survived	Return	return target
+532-533	survived	If	if not projects:
+533-533	survived	Return	return []
+543-543	survived	Expr	print(f"erudition: dashboard git lookup failed for {repo}: {exc}", file=sys.stderr)
+544-544	survived	Return	return None

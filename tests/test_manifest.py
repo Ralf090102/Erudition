@@ -64,6 +64,7 @@ def test_macos_key_stays_put_when_the_network_renames_the_host(monkeypatch):
     "scutil",
     [
         pytest.param({"returncode": 1}, id="LocalHostName not set"),
+        pytest.param({"returncode": 1, "stdout": "junk\n"}, id="scutil fails with output"),
         pytest.param({"stdout": "  \n"}, id="empty answer"),
         pytest.param({"raises": FileNotFoundError("scutil")}, id="no scutil"),
         pytest.param({"raises": subprocess.TimeoutExpired("scutil", 2)}, id="scutil hangs"),
@@ -187,6 +188,13 @@ def test_malformed_manifest_error_names_the_file(tmp_path):
 
     with pytest.raises(ManifestError, match="machines.toml"):
         load_manifest(tmp_path)
+    _write_manifest(tmp_path, "automation = 3\n")
+    with pytest.raises(ManifestError, match="^automation must be a table$"):
+        load_manifest(tmp_path)
+    for text in ("hosts = 1\n", "[hosts]\nbox = 1\n"):
+        _write_manifest(tmp_path, text)
+        with pytest.raises(ManifestError, match=r"machines\.toml: \[hosts\] entries must be tables"):
+            load_manifest(tmp_path)
 
 
 def test_host_returns_known_section_or_none(tmp_path):
@@ -268,6 +276,7 @@ def test_project_for_case_follows_the_filesystem():
     spec = AutomationSpec(enabled=True, projects={"Job-Application-Tracker": "JAT"})
     expected = None if sys.platform.startswith("linux") else "JAT"
     assert spec.project_for("job-application-tracker") == expected
+    assert AutomationSpec(projects={"Foo": "A", "foo": "B"}).project_for("foo") == "B"
 
 
 @pytest.mark.parametrize(
@@ -300,3 +309,31 @@ transcripts_dir = "~/elsewhere"
     )
     assert manifest.automation.transcripts_path(manifest.host("box")) == Path("~/elsewhere").expanduser()
     assert manifest.automation.transcripts_path(None) == Path("/srv/t")
+
+
+# --- the 0.6.x format is refused (v11 ticket 02) ---------------------------
+
+NO_SCOPES = (
+    "[scopes] is the 0.6.x format, which erudition 0.12 no longer reads. "
+    "Install erudition-mcp==0.11.0, run its access migrate command, then upgrade."
+)
+NO_SCOPE_CONFIG_DIR = "scope_config_dir is the 0.6.x key; rename it to account_config_dir."
+ONE_SCOPE = '[scopes.acme]\nnotes = ["01-Projects/Acme"]\n'
+
+
+@pytest.mark.parametrize(
+    ("text", "message"),
+    [
+        (ONE_SCOPE, NO_SCOPES),
+        ('[hosts.box]\nscope_config_dir = { acme = "~/.claude-acme" }\n', NO_SCOPE_CONFIG_DIR),
+        ("[access]\nschema = 2\n\n" + ONE_SCOPE, NO_SCOPES),
+    ],
+    ids=["scopes", "scope_config_dir", "access-and-scopes"],
+)
+def test_a_0_6_x_manifest_is_refused_naming_the_file(tmp_path, text, message):
+    path = tmp_path / "System" / "machines.toml"
+    path.parent.mkdir()
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ManifestError) as excinfo:
+        load_manifest(tmp_path)
+    assert str(excinfo.value) == f"{path}: {message}"

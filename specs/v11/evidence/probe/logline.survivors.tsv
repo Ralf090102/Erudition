@@ -1,0 +1,23 @@
+108-109	survived	If	if bounds is None:
+112-113	survived	If	if not line.startswith("- "):
+113-113	survived	Continue	continue
+200-201	survived	If	if not draft.id:
+281-281	survived	Return	return None
+296-297	survived	If	if match.group(1) == "title":
+297-297	survived	Return	return title
+312-313	survived	If	if not target:
+315-316	survived	If	if "/" in target and (vault / name).is_file():
+316-316	survived	Return	return True
+328-341	survived	If	if sys.platform == "win32":
+388-388	survived	Expr	time.sleep(0.01)
+390-390	survived	Expr	os.close(fd)
+420-420	survived	Assign	deadline = time.monotonic() + _REMOVE_RETRY_SECONDS
+422-431	timeout	Try	try:
+424-424	survived	Return	return
+447-461	timeout	Try	try:
+452-452	timeout	Expr	_take_over(path)
+453-453	survived	Continue	continue
+456-456	survived	Expr	time.sleep(0.01)
+467-467	survived	Expr	os.close(fd)
+471-471	timeout	Expr	released.set()
+472-473	survived	If	if heartbeat.is_alive():

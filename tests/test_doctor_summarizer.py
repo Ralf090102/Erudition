@@ -14,6 +14,7 @@ doctor reads that layout, not that a future CLI keeps it.
 from __future__ import annotations
 
 import json
+import sys
 import textwrap
 
 import pytest
@@ -252,3 +253,16 @@ def test_a_scope_run_records_no_summarizer_check(scoped, capsys):
 
     assert doc["scope"] == "acme"
     assert "summarizer" not in [r["id"] for r in doc["checks"]]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a file with no #! line fails to start only on POSIX")
+def test_a_claude_that_cannot_start_warns_the_summarizer_and_fails_mcp(world, capsys):
+    claude = world["tmp"] / "bin" / "claude"
+    claude.write_text("not a program\n", encoding="utf-8")  # executable, but exec() refuses it
+
+    code, out = _doctor(world, capsys)
+
+    assert _line(out, "summarizer") == "⚠️ summarizer: couldn't read claude --help (failed to start: OSError)"
+    assert _line(out, "mcp") == (f"❌ mcp: claude mcp get failed: [Errno 8] Exec format error: '{claude}'"
+                                 " → run claude mcp get erudition by hand")
+    assert code == 1

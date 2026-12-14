@@ -1,0 +1,2 @@
+39-39	vault = Path(".")
+42-42	return None

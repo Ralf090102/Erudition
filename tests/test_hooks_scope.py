@@ -12,7 +12,7 @@ import pytest
 
 from conftest import approve
 
-from erudition import digest, hooks, state
+from erudition import access, digest, hooks, state
 from erudition.summarise import Summary
 
 TODAY = dt.date.today()
@@ -56,12 +56,18 @@ deny_terms = ["Fitness"]
 Tuncarp-Playground = "Amblee"
 Personal-Repo = "Erudition"
 
-[scopes]
-shared = ["Memory/writing.md", "Templates"]
+[access]
+schema = 2
 
-[scopes.tuncarp]
+[zones."shared/reference"]
+notes = ["Memory/writing.md", "Templates"]
+
+[zones."professional/tuncarp"]
 notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+
+[accounts.tuncarp]
 config_dir = '{config}'
+grants = [{{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }}, {{ zone = "shared/reference", allow = ["read"] }}]
 """
 
 AMBLEE = """\
@@ -168,6 +174,9 @@ def _context(out: str) -> str:
 
 
 def test_session_start_brief_for_a_mapped_repo(env, capsys):
+    board = env["repo"] / "specs/board.md"
+    legend = "| Status | Meaning |\n|---|---|\n| ready | can start |\n\n"
+    board.write_text(legend + board.read_text(encoding="utf-8"), encoding="utf-8")
     code, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
     assert code == 0
     brief = _context(out)
@@ -192,6 +201,12 @@ def test_unmapped_repo_gets_the_index_note_brief(env, capsys):
     assert brief.startswith("Scope tuncarp · repo Other-Repo → [[Tuncarp]]")
     assert "onboard properly" in brief and "fix the login flow" not in brief
     assert "Next ticket" not in brief
+    _write(env["vault"] / "System/machines.toml", SHARED_KIOKU.format(
+        code=env["code"].as_posix(), config=env["config"].as_posix(), allow='"read", "write", "log"'))
+    _write(env["vault"] / "01-Projects/Kioku/Kioku.md", "---\ntype: project\nstatus: building\n---\n\n## Why\nx\n")
+    approve(env["vault"])
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(other)})
+    assert _context(out).startswith("Scope tuncarp · repo Other-Repo → [[Tuncarp]]")
 
 
 def test_repo_mapped_outside_the_scope_gets_the_index_note(env, capsys):
@@ -203,6 +218,10 @@ def test_repo_mapped_outside_the_scope_gets_the_index_note(env, capsys):
 def test_cwd_outside_projects_root_gets_the_index_note(env, capsys):
     _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["tmp"])})
     assert "→ [[Tuncarp]]" in _context(out).splitlines()[0]
+    for rel in ("01-Projects/Tuncarp/Tuncarp.md", "01-Projects/Tuncarp/Amblee/Amblee.md"):
+        (env["vault"] / rel).unlink()
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["tmp"])})
+    assert _context(out).splitlines()[0] == f"Scope tuncarp · repo {env['tmp'].name} → [[tuncarp]]"
 
 
 def test_oversize_brief_is_capped_and_keeps_the_header(env, capsys):
@@ -213,9 +232,14 @@ def test_oversize_brief_is_capped_and_keeps_the_header(env, capsys):
     note.write_text(AMBLEE.replace("- [ ] fix the login flow", long_now)
                     .replace("## Why\nClient app.\n", f"## Why\nClient app.\n\n## State\n**Where to look first:**\n{where}\n")
                     .replace("## Links\n", f"## Gotchas\n{gotchas}\n\n## Links\n"), encoding="utf-8")
+    board = env["repo"] / "specs/board.md"
+    board.write_text(board.read_text(encoding="utf-8").replace("[login-fix](y)", "login-fix " + "w" * 3000),
+                     encoding="utf-8")
     _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
     brief = _context(out)
     assert len(brief.encode("utf-8")) <= hooks.BRIEF_LIMIT + 1
+    assert "Next ticket" not in brief and "Recent Log" not in brief
+    assert brief.endswith("- 2026-12-04 Deploy on Fly.\n")
     assert brief.startswith("Scope tuncarp · repo Tuncarp-Playground → [[Amblee]]")
     assert "Now:" in brief and "x" * (hooks._BRIEF_ITEM_CHARS + 1) not in brief
     assert "- (14 more, and full text in [[Amblee#State]])" in brief
@@ -361,6 +385,8 @@ def test_unknown_scope_exits_0_with_no_output(env, capsys):
     for name in ("session-start", "stop", "session-end"):
         code, out, err = _hook(capsys, name, "--scope", "nope")
         assert code == 0 and json.loads(out) == {} and "tuncarp" in err
+    code, out, err = _hook(capsys, "session-start", "--scope=nope")
+    assert code == 0 and json.loads(out) == {} and "tuncarp" in err
 
 
 # --- stop ------------------------------------------------------------------
@@ -369,8 +395,10 @@ def test_unknown_scope_exits_0_with_no_output(env, capsys):
 def test_scoped_stop_mirrors_no_memory(env, capsys):
     target = env["tmp"] / "mirror"
     env["mp"].setenv("ERUDITION_LOCAL_MEMORY_DIR", str(target))
+    env["config"].mkdir()
     _hook(capsys, "stop", "--scope", "tuncarp")
     assert not target.exists() or not any(target.iterdir())
+    assert "permissions" in json.loads((env["config"] / "settings.json").read_text(encoding="utf-8"))
 
 
 def test_scoped_stop_lints_only_scope_notes(env, capsys):
@@ -456,6 +484,7 @@ def test_version_and_host_status(env, capsys):
     lines = _context(out).splitlines()
     import erudition
 
+    assert lines[0] == "Scope tuncarp · repo Tuncarp-Playground → [[Tuncarp]]"
     assert f"Erudition {erudition.__version__} differs from the pinned 0.0.1." in lines
     assert "Unknown host stranger in the manifest." in lines
 
@@ -467,8 +496,10 @@ def test_scoped_session_end_launches_the_scope_digest_without_config_dir(env, ca
     calls = []
     monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: calls.append((argv, vault, env)))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env["config"]))
+    env["config"].mkdir()
     _hook(capsys, "session-end", "--scope", "tuncarp",
           stdin={"session_id": "abc", "transcript_path": "t.jsonl", "cwd": str(env["repo"])})
+    assert "permissions" in json.loads((env["config"] / "settings.json").read_text(encoding="utf-8"))
     (argv, _, launch_env), = calls
     assert argv[-7:] == ["--session", "abc", "--transcript", "t.jsonl", "--then-backfill", "--scope", "tuncarp"]
     assert launch_env is not None and "CLAUDE_CONFIG_DIR" not in launch_env
@@ -541,6 +572,7 @@ def test_scoped_digest_writes_one_amblee_draft(env, transcripts, capsys):
     assert len(pending) == 1
     assert pending[0].startswith("- [[Amblee]] worked on it (auto:session@")
     print(pending[0])
+    assert "digest: 1 session(s) dropped: no log grant on their project\n" in capsys.readouterr().err
 
 
 def test_scoped_backfill_keeps_the_personal_watermark(env, transcripts):
@@ -561,6 +593,12 @@ def test_personal_backfill_still_runs_git(env, transcripts):
 def test_unknown_scope_digest_fails_cleanly(env, capsys):
     assert digest.run(["--backfill", "--scope", "nope"]) == 1
     assert "tuncarp" in capsys.readouterr().out
+    manifest = env["vault"] / "System/machines.toml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        f"config_dir = '{env['config'].as_posix()}'\n", ""), encoding="utf-8")
+    approve(env["vault"])
+    assert digest.run(["--backfill", "--scope", "tuncarp"]) == 0
+    assert capsys.readouterr().out == "digest: account tuncarp has no config_dir\n"
 
 
 # --- the running account decides the scope (0.6.5) ---------------------------
@@ -589,7 +627,10 @@ def _add_scope(env, name: str, config: Path) -> None:
     _write(env["vault"] / f"01-Projects/{name.title()}/{name.title()}.md", "---\ntype: project\nstatus: building\n---\n")
     manifest.write_text(
         manifest.read_text(encoding="utf-8")
-        + f"\n[scopes.{name}]\nnotes = ['01-Projects/{name.title()}']\nconfig_dir = '{config.as_posix()}'\n",
+        + f"\n[zones.\"professional/{name}\"]\nnotes = ['01-Projects/{name.title()}']\n"
+        f"\n[accounts.{name}]\nconfig_dir = '{config.as_posix()}'\n"
+        f'grants = [{{ zone = "professional/{name}", allow = ["read", "write", "log"] }}, '
+        '{ zone = "shared/reference", allow = ["read"] }]\n',
         encoding="utf-8",
     )
 
@@ -644,7 +685,7 @@ def test_a_host_override_config_dir_marks_the_account(env, capsys):
     manifest = env["vault"] / "System/machines.toml"
     manifest.write_text(
         manifest.read_text(encoding="utf-8").replace(
-            "[hosts.box]\n", f"[hosts.box]\nscope_config_dir = {{ tuncarp = '{other.as_posix()}' }}\n"),
+            "[hosts.box]\n", f"[hosts.box]\naccount_config_dir = {{ tuncarp = '{other.as_posix()}' }}\n"),
         encoding="utf-8",
     )
     approve(env["vault"])
@@ -781,6 +822,7 @@ def test_without_a_vault_no_lock_from_cwd_is_trusted(env, capsys, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env["config"]))
     _, out, err = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["tmp"])})
     assert json.loads(out) == {} and "access not approved" in err
+    assert "account check without a vault: no vault" in err.splitlines()
 
 
 def test_a_nul_byte_transcript_fails_open(env, capsys):
@@ -827,21 +869,24 @@ def test_scoped_stop_never_pushes_a_committed_access_change(env, synced, capsys)
     assert _head_files(synced).startswith("init")
 
 
-def test_a_manifest_outside_the_vault_never_holds_the_stop(env, synced, tmp_path):
+def test_a_manifest_outside_the_vault_never_holds_the_stop(env, synced, tmp_path, capsys):
     from types import SimpleNamespace
 
     outside = tmp_path / "elsewhere/machines.toml"
     _write(outside, "x\n")
     config = SimpleNamespace(vault_path=env["vault"], manifest_path=outside)
-    assert hooks._access_files_changed(config) is False
+    assert hooks._access_hold(config) is None
+    (tmp_path / "plain").mkdir()
+    assert hooks._access_hold(SimpleNamespace(vault_path=tmp_path / "plain", manifest_path=outside)) == "access"
+    assert capsys.readouterr().err.startswith("access file check failed: ")
 
 
 def test_scoped_stop_lint_never_names_a_denied_path(env, capsys):
     vault = env["vault"]
     manifest = vault / "System/machines.toml"
     text = manifest.read_text(encoding="utf-8")
-    v5, config_line = text[text.index("[scopes]"):], text[text.index("config_dir = "):].splitlines()[0]
-    manifest.write_text(text.replace(v5, (
+    table, config_line = text[text.index("[access]"):], text[text.index("config_dir = "):].splitlines()[0]
+    manifest.write_text(text.replace(table, (
         "[access]\nschema = 2\n\n[accounts.tuncarp]\n" + config_line + "\n"
         'grants = [{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }]\n'
         'deny = ["01-Projects/Tuncarp/Secret"]\n\n'
@@ -862,6 +907,12 @@ def test_a_refused_hook_is_logged(env, capsys):
     _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
     entry = refusals.read(env["vault"])[-1]
     assert (entry["account"], entry["rule"], entry["surface"]) == ("tuncarp", "lock: missing", "session-start")
+    # The lock is read again when the scope loads: one that went away after the account was judged still refuses.
+    env["mp"].setattr(hooks, "_active_scope", lambda requested, hook_input, surface: "tuncarp")
+    assert _hook(capsys, "stop", "--scope", "tuncarp") == (
+        0, "", f"erudition hook stop: {access.NOT_APPROVED} (tuncarp: missing)\n")
+    entry = refusals.read(env["vault"])[-1]
+    assert (entry["account"], entry["rule"], entry["surface"]) == ("tuncarp", "lock: missing", "stop")
 
 
 def test_digest_takes_the_account_from_the_transcript_location(env):
@@ -907,19 +958,23 @@ repos = ["Kioku"]
 
 @pytest.mark.parametrize("in_worktree", [False, True])
 @pytest.mark.parametrize(("allow", "drafted"), [('"read", "write", "log"', True), ('"read", "write"', False)])
-def test_a_shared_repo_session_logs_to_its_project_with_the_account_tag(env, monkeypatch, allow, drafted, in_worktree):
+def test_a_shared_repo_session_logs_to_its_project_with_the_account_tag(env, monkeypatch, allow, drafted, in_worktree,
+                                                                         capsys):
     vault = env["vault"]
     _write(vault / "System/machines.toml", SHARED_KIOKU.format(
         code=env["code"].as_posix(), config=env["config"].as_posix(), allow=allow))
     _write(vault / "01-Projects/Kioku/Kioku.md", "---\ntype: project\nstatus: building\n---\n\n## Why\nx\n")
+    _write(vault / "01-Projects/Kioku/Decks/Decks.md", "---\ntype: project\nstatus: building\n---\n\n## Why\nx\n")
     kioku = env["code"] / "Kioku"
     _write(kioku / "README.md", "x\n")
     approve(vault)
     cwd = _worktrees(kioku, env["tmp"] / "t3-worktrees")[1] if in_worktree else kioku
     _transcript(env["config"] / "projects", "33333333-aaaa-bbbb-cccc-000000000003", cwd, "add decks")
+    _transcript(env["config"] / "projects", "55555555-aaaa-bbbb-cccc-000000000005", env["tmp"] / "elsewhere", "x")
     monkeypatch.setattr(digest, "summarise", lambda record, project, *a, **k: Summary("added decks", "", "llm"))
     monkeypatch.setattr(digest, "digest_git", lambda *a, **k: None)
     assert digest.run(["--backfill", "--scope", "tuncarp"]) == 0
+    assert f" skipped ({1 if drafted else 2} not allowlisted)," in capsys.readouterr().out
     text = (vault / f"Daily/{D0}.md").read_text(encoding="utf-8")
     kioku = [line for line in text.splitlines() if line.startswith("- [[Kioku]]")]
     if drafted:
@@ -990,6 +1045,9 @@ def test_a_linked_worktree_gets_its_main_checkouts_brief(env, capsys):
     board.write_text(board.read_text(encoding="utf-8").replace("| 02 | [login-fix](y) | ready", "| 02 | [login-fix](y) | done"),
                      encoding="utf-8")
     assert "Next ticket: 03 later" in _brief(env, capsys, cwd=worktree)
+    board.write_text(board.read_text(encoding="utf-8").replace("| 03 | [later](z) | ready", "| 03 | [later](z) | done"),
+                     encoding="utf-8")
+    assert "Next ticket" not in _brief(env, capsys, cwd=worktree)
 
 
 def test_a_session_in_a_linked_worktree_is_digested_to_its_repos_project(env, monkeypatch):
@@ -1002,3 +1060,81 @@ def test_a_session_in_a_linked_worktree_is_digested_to_its_repos_project(env, mo
     assert digest.run(["--backfill", "--scope", "tuncarp"]) == 0
     text = (env["vault"] / f"Daily/{D0}.md").read_text(encoding="utf-8")
     assert "- [[Amblee]] fixed login (auto:session@" in text
+
+
+# --- v11/03 fallback fixes 1, 3 and 13 in a scoped hook --------------------------------
+
+
+def _local_head(vault) -> str:
+    return _git(vault, "rev-parse", "HEAD").stdout.strip()
+
+
+def test_scoped_stop_holds_the_commit_when_the_branch_has_no_upstream(env, synced, capsys):
+    """Fix 3: without an upstream git can't say the access files are the pushed ones."""
+    vault = env["vault"]
+    _git(vault, "branch", "--unset-upstream")
+    _write(vault / "01-Projects/Tuncarp/new.md", "x\n")
+    before = _local_head(vault)
+    _, out, _ = _hook(capsys, "stop", "--scope", "tuncarp")
+    assert json.loads(out)["systemMessage"] == "Vault commit held: the branch has no upstream; open a personal session."
+    assert _local_head(vault) == before
+
+
+def test_scoped_stop_holds_the_commit_when_the_daily_scan_cannot_run(env, synced, capsys, monkeypatch):
+    """Fix 1. The scan is faked; its error text must not reach the account."""
+    from erudition import git_utils, refusals
+
+    def boom(*args, **kwargs):
+        raise RuntimeError("git status failed in Fitness")
+
+    monkeypatch.setattr(git_utils, "unsafe_daily_lines", boom)
+    vault = env["vault"]
+    _write(vault / "01-Projects/Tuncarp/new.md", "x\n")
+    before = _local_head(vault)
+    _, out, err = _hook(capsys, "stop", "--scope", "tuncarp")
+    assert json.loads(out)["systemMessage"] == "Vault commit held: a Daily line needs fixing; open a personal session."
+    assert _local_head(vault) == before
+    assert "Fitness" not in out + err
+    assert any("git status failed in Fitness" in entry["rule"] for entry in refusals.read(vault))
+
+
+def test_scoped_stop_holds_the_commit_when_the_note_interface_cannot_be_loaded(env, synced, capsys):
+    """Fix 1 (A6): the interface failing to load is not the same as a vault that declares none."""
+    vault = env["vault"]
+    _write(vault / "System/note-interface.toml", "[folders\n")
+    before = _local_head(vault)
+    _, out, err = _hook(capsys, "stop", "--scope", "tuncarp")
+    assert json.loads(out)["systemMessage"] == "Vault commit held: a Daily line needs fixing; open a personal session."
+    assert _local_head(vault) == before
+    assert f"lint skipped: {access.CONFIG_ERROR}" in err.splitlines()
+
+
+def test_a_scoped_brief_that_cannot_be_built_is_the_header_alone(env, capsys):
+    """The settled keep in docs/fallback-audit.md: a fixed stderr line, and the session still starts."""
+    _write(env["vault"] / "System/note-interface.toml", "[folders\n")
+    _, out, err = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    assert _context(out) == "Scope tuncarp\n"
+    assert err == f"scope brief skipped: {access.CONFIG_ERROR}\n"
+
+
+def test_scoped_session_end_without_a_session_id_says_so(env, capsys, monkeypatch):
+    """Fix 13."""
+    calls = []
+    monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: calls.append(argv))
+    code, out, err = _hook(capsys, "session-end", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    assert code == 0 and json.loads(out) == {} and calls == []
+    assert "erudition hook session-end: no session_id in the hook input; nothing digested" in err.splitlines()
+
+
+def test_a_scoped_hook_never_takes_its_vault_from_the_working_folder(env, capsys, monkeypatch):
+    decoy = env["tmp"] / "decoy"
+    for rel in ("System/access.lock", "System/machines.toml", "System/note-interface.toml"):
+        _write(decoy / rel, (env["vault"] / rel).read_text(encoding="utf-8"))
+    before = sorted(p.relative_to(decoy) for p in decoy.rglob("*"))
+    monkeypatch.delenv("ERUDITION_VAULT_PATH")
+    _write(Path.home() / ".config/erudition/erudition.toml", f'vault_path = "{env["vault"].as_posix()}"\n')
+    _write(env["repo"] / "erudition.toml", f'vault_path = "{decoy.as_posix()}"\n')
+    monkeypatch.chdir(env["repo"])
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    assert "- fix the login flow" in _context(out)
+    assert sorted(p.relative_to(decoy) for p in decoy.rglob("*")) == before

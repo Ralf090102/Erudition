@@ -1,0 +1,13 @@
+$ erudition upgrade --help
+exit 0
+--- stdout
+usage: erudition upgrade [-h] [--check] [--to TO] [--vault VAULT]
+
+Install the erudition version the vault pins.
+
+options:
+  -h, --help     show this help message and exit
+  --check        print what would happen, and install nothing
+  --to TO        install this version (x.y.z) instead of the pin
+  --vault VAULT  the vault whose pin to read (default: as erudition doctor finds it)
+--- stderr

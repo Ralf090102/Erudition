@@ -99,6 +99,8 @@ def test_recent_log_matches_a_project_spelled_in_another_case(tmp_path):
     interface = load_interface(world.vault, load_manifest(world.vault))
     found = logline.read_log_lines(world.vault, interface, {"Tuncarp"}, 1, today=TODAY)
     assert [entry.line for entry in found] == ["- [[tuncarp]] lower (manual)"]
+    (world.vault / f"Daily/{TODAY.fromordinal(TODAY.toordinal() - 1)}.md").write_bytes(b"## Log\n- [[Tuncarp]] caf\xe9\n")
+    assert logline.read_log_lines(world.vault, interface, {"Tuncarp"}, 2, today=TODAY) == found
 
 
 def test_purge_removes_the_tagged_lines_after_a_line_lands_above_them(tmp_path, monkeypatch):

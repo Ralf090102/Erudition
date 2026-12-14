@@ -101,14 +101,20 @@ interface = "System/note-interface.toml"
 claude_md_import = "System/Claude/CLAUDE.md"
 skills_dir = "System/Claude/skills"
 
-[scopes]
-shared = ["Memory/writing.md", "Templates"]
+[access]
+schema = 2
+
+[zones."shared/reference"]
+notes = ["Memory/writing.md", "Templates"]
+
+[zones."professional/tuncarp"]
+notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+
+[accounts.tuncarp]
+config_dir = "~/.claude-tuncarp/.claude"
+grants = [{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }, { zone = "shared/reference", allow = ["read"] }]
 skills = ["tdd"]
 claude_md = "System/Claude/CLAUDE.scope.md"
-
-[scopes.tuncarp]
-notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
-config_dir = "~/.claude-tuncarp/.claude"
 """
 
 CANARY_RENDER = '\n[render]\ncurrent = "Memory/CURRENT.md"\ndashboard = "Dashboard.md"\n'

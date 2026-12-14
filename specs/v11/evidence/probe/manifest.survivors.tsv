@@ -1,0 +1,4 @@
+65-65	survived	Return	return self.projects[folder]
+150-151	survived	If	if not isinstance(raw, dict):
+193-194	survived	If	if result.returncode != 0:
+194-194	survived	Return	return None

@@ -1,0 +1,24 @@
+105-105	continue
+109-109	continue
+201-201	return LogResult("refused", "Refused: upsert needs an id. Nothing written.")
+313-313	return False
+330-330	import ctypes
+332-332	kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+333-333	query_limited_information, still_active, access_denied = 0x1000, 259, 5
+334-334	handle = kernel32.OpenProcess(query_limited_information, False, pid)
+335-336	if not handle:
+336-336	return ctypes.get_last_error() == access_denied
+337-341	try:
+338-338	code = ctypes.c_ulong()
+339-339	return not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value == still_active
+341-341	kernel32.CloseHandle(handle)
+347-347	return True
+414-414	continue
+416-416	return
+427-428	if time.monotonic() > deadline:
+428-428	return
+429-429	time.sleep(0.005)
+431-431	return
+459-460	if time.monotonic() > deadline:
+460-460	raise
+461-461	time.sleep(0.01)

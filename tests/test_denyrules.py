@@ -9,7 +9,7 @@ import json
 import pytest
 from repo_world import HOST, build, clone, with_grant
 
-from erudition import denyrules, doctor, hooks
+from erudition import access, denyrules, doctor, hooks
 from erudition.access import load_lock
 from erudition.bootstrap import vault_rule
 from erudition.manifest import load_manifest
@@ -54,7 +54,10 @@ def test_a_zone_without_read_keeps_the_repo_denied(world):
 
 
 def test_regenerate_writes_the_rules_and_its_record(world):
+    (world.home / ".claude").mkdir()
     changes = _refresh(world)
+    assert not denyrules.record_path(world.vault, "personal").exists()
+    assert not (world.home / ".claude" / "settings.json").exists()
     assert {c.rule for c in changes if c.added} == set(_rules(world.vault) + _rules(world.code / "JAT")
                                                          + _rules(world.code / "Kioku"))
     assert _deny(world) == _rules(world.vault) + _rules(world.code / "JAT") + _rules(world.code / "Kioku")
@@ -91,8 +94,11 @@ def test_own_stale_rules_are_removed(world):
 def test_a_matching_fingerprint_changes_nothing(world):
     _refresh(world)
     before = world.settings.stat().st_mtime_ns, world.settings.read_bytes()
+    record = denyrules.record_path(world.vault, "tuncarp")
+    record_before = record.stat().st_mtime_ns
     assert _refresh(world) == []
     assert (world.settings.stat().st_mtime_ns, world.settings.read_bytes()) == before
+    assert record.stat().st_mtime_ns == record_before
 
 
 def test_a_new_clone_changes_the_fingerprint_and_adds_its_rules(world):
@@ -100,6 +106,36 @@ def test_a_new_clone_changes_the_fingerprint_and_adds_its_rules(world):
     clone(world.code, "Diary", "https://github.com/Ralf090102/diary.git")
     changes = _refresh(world)
     assert {c.rule for c in changes} == set(_rules(world.code / "Diary"))
+
+
+def test_a_moved_vault_gets_its_rules(world, tmp_path):
+    """The record moves with the vault, so the fingerprint must name the vault's path."""
+    import shutil
+
+    _refresh(world)
+    moved = shutil.copytree(world.vault, tmp_path / "moved-vault")
+    changes = denyrules.refresh(moved, HOST)
+    assert {(c.rule, c.added) for c in changes} == {(r, True) for r in _rules(moved)} | {
+        (r, False) for r in _rules(world.vault)}
+    assert _deny(world)[-2:] == _rules(moved)
+
+
+@pytest.mark.parametrize("broken", ["manifest", "interface", "host"])
+def test_rules_come_from_the_lock_when_the_live_hints_or_the_root_are_missing(world, broken):
+    """A broken live manifest or note interface, or a host the lock gives no
+    projects_root, still denies what the lock says."""
+    host = "otherbox" if broken == "host" else HOST
+    if broken != "host":
+        path = world.manifest if broken == "manifest" else world.vault / "System" / "note-interface.toml"
+        path.write_text("[not toml", encoding="utf-8")
+    denyrules.refresh(world.vault, host)
+    repos = [] if broken == "host" else _rules(world.code / "JAT") + _rules(world.code / "Kioku")
+    assert _deny(world) == _rules(world.vault) + repos
+
+
+def test_a_folder_without_git_has_no_origin_even_inside_a_repo(world):
+    (world.code / "JAT" / "docs").mkdir()
+    assert denyrules.origin_of(world.code / "JAT" / "docs") is None
 
 
 def test_a_deleted_rule_comes_back_even_with_the_same_fingerprint(world):
@@ -119,6 +155,8 @@ def test_session_start_regenerates_from_a_newer_lock(world, capsys):
     world.approve()
     hooks.run_hook_cli(["hook", "session-start"], stdin_text=json.dumps({"cwd": str(world.home)}))
     assert _rules(world.code / "Kioku")[0] not in _deny(world)
+    err = capsys.readouterr().err.splitlines()
+    assert f"deny rule removed for tuncarp: {_rules(world.code / 'Kioku')[0]}" in err
 
 
 def test_a_widened_live_manifest_changes_nothing_until_approved(world, capsys):
@@ -170,7 +208,8 @@ def test_a_new_automation_mapping_to_a_personal_note_is_picked_up(world):
     assert {c.rule for c in changes} == set(_rules(world.code / "ThirdParty"))
 
 
-def test_one_unreadable_settings_file_does_not_stop_the_others(world, capsys):
+@pytest.mark.parametrize("unreadable", ["{ not json", "[]"])
+def test_one_unreadable_settings_file_does_not_stop_the_others(world, capsys, unreadable):
     world.manifest.write_text(world.manifest.read_text(encoding="utf-8") + (
         '\n[accounts.acme]\nconfig_dir = "~/.claude-acme/.claude"\n'
         'grants = [{ zone = "professional/acme", allow = ["read"] }]\n'
@@ -178,11 +217,13 @@ def test_one_unreadable_settings_file_does_not_stop_the_others(world, capsys):
     world.approve()
     acme = world.home / ".claude-acme" / ".claude"
     acme.mkdir(parents=True)
-    (acme / "settings.json").write_text("{ not json", encoding="utf-8")
+    (acme / "settings.json").write_text(unreadable, encoding="utf-8")
     world.settings.write_text("{}", encoding="utf-8")
     changes = _refresh(world)
     assert {c.account for c in changes} == {"tuncarp"}
     assert "acme" in capsys.readouterr().err
+    hooks._refresh_deny_rules(world.vault, "acme")
+    assert capsys.readouterr().err.splitlines() == [f"deny rules for acme not updated: {access.CONFIG_ERROR}"]
 
 
 def test_approve_reports_an_unreadable_settings_file_without_a_traceback(world, capsys):

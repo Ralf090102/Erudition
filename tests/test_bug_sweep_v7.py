@@ -1,5 +1,5 @@
 """Regressions from the v7 bug sweep (`main...v7/build`): grant suggestions
-on a v5 manifest, a deny-only target, an offer that can't be written, and
+on a 0.6.x manifest, a deny-only target, an offer that can't be written, and
 approve's exits after suggestions were written."""
 
 from __future__ import annotations
@@ -27,18 +27,21 @@ config_dir = "~/.claude-acme/.claude"
 """
 
 
-def test_approve_on_a_v5_manifest_lists_suggestions_and_still_approves(tmp_path, monkeypatch, terminal, capsys):  # noqa: F811
+def test_approve_on_a_0_6_x_manifest_approves_nothing_and_says_why(tmp_path, monkeypatch, terminal):  # noqa: F811
     world = make(tmp_path, monkeypatch, SCOPES_V5, {"Shared/Alpha/Alpha.md": "# Alpha\n\n[[Linked]]\n"})
+    manifest = world.vault / "System/machines.toml"
+    before = manifest.read_bytes()
     answers = Answers("y", "y")
 
-    out = access_cli.approve(world.vault, ask=answers)
+    with pytest.raises(access_cli.AccessCliError) as excinfo:
+        access_cli.approve(world.vault, ask=answers)
 
-    assert out.startswith("Approved: wrote")
-    printed = capsys.readouterr().out
-    assert "Suggestions (not applied, needs an interactive run):" in printed
-    assert "run `erudition access migrate` to accept suggestions" in printed
-    assert [p for p in answers.prompts if "widens into personal" in p] == []
-    assert "[scopes]" in (world.vault / "System/machines.toml").read_text(encoding="utf-8")
+    assert str(excinfo.value) == (
+        f"Nothing approved: {manifest}: [scopes] is the 0.6.x format, which erudition 0.12 no longer reads. "
+        "Install erudition-mcp==0.11.0, run its access migrate command, then upgrade."
+    )
+    assert answers.prompts == []
+    assert manifest.read_bytes() == before and not (world.vault / access.LOCK_PATH).exists()
 
 
 def test_a_target_denied_to_a_reader_of_its_zone_is_reported_not_offered(tmp_path, monkeypatch):

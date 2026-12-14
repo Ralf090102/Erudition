@@ -1,0 +1,21 @@
+132-132	report.skip("no prompts")
+133-133	return
+177-177	report.fallback[summary.reason] = report.fallback.get(summary.reason, 0) + 1
+187-187	report.errors.append(f"{key}: {result.message}")
+188-188	return
+209-209	return None
+213-213	return None
+216-216	return None
+228-228	return notes[0] if len(notes) == 1 else None
+274-274	report.errors.append(f"git {draft.id}: {result.message}")
+279-279	report.errors.append(f"git: counted commits not stored ({exc.__class__.__name__})")
+294-294	continue
+314-314	report.errors.append(f"no transcript for session {session_id}")
+327-327	report.errors.append(f"git: {exc}")
+343-343	report.errors.append(f"{path.name}: {exc.__class__.__name__}: {exc}")
+389-389	return None, "the vault declares no note interface ([notes] interface in its manifest)"
+393-393	return None, f"no projects_root for host {key} in the manifest"
+407-407	raise access.ScopeError(f"{access.NOT_APPROVED} ({lock.kind})")
+411-411	return None, f"account {name} has no config_dir"
+432-432	print(f"⚠️ digest: {exc}")
+433-433	return 1

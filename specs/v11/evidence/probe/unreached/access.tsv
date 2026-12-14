@@ -1,0 +1,23 @@
+196-196	return None
+278-278	return False
+287-287	return None
+339-339	return result.stdout if result.returncode == 0 else None
+387-387	return _absolute(path)
+529-529	raise ManifestError(f"{where}.grants must be a list of {{ zone, allow }} tables")
+540-540	raise ManifestError(f"{where}.grants: two grants on zone {zone}")
+543-543	raise ManifestError(f"{where}.grants: zone {zone} needs a non-empty allow list")
+558-558	continue
+621-621	raise ManifestError(f"{where} must be a table")
+633-633	raise ManifestError(f"{where} must be a non-empty string, got {raw!r}")
+639-639	raise ManifestError(f"{where} must be a list of non-empty strings, got {raw!r}")
+645-645	raise ManifestError(f"{where} must be a list, got {raw!r}")
+676-676	segments[-1] = segments[-1][:-4]
+774-774	return False
+786-786	return False
+873-873	return LockProblem("unreadable", str(exc), transient=True)
+875-875	return LockProblem("unreadable", str(exc))
+891-891	return LockProblem("unreadable", f"schema {schema!r}")
+1011-1011	return f"access table unreadable ({exc}): fix System/machines.toml, then {APPROVE_HINT}"
+1057-1057	return "outside"
+1069-1069	return []
+1094-1094	return note.stem

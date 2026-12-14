@@ -1,0 +1,16 @@
+66-67	survived	If	if add.returncode != 0:
+67-67	survived	Return	return f"auto-commit skipped: git add failed ({add.stderr.strip() or 'unknown error'})"
+70-71	survived	If	if commit.returncode != 0:
+72-72	survived	Return	return None
+94-95	timeout	If	if result.returncode == 0 or time.monotonic() > deadline or not any(m in result.stderr for m in _LOC
+95-95	timeout	Return	return result
+96-96	survived	Expr	time.sleep(_LOCK_RETRY_DELAY_SECONDS)
+160-161	survived	If	if interface.daily_date(rel) is None or "D" in code:
+161-161	survived	Continue	continue
+296-297	survived	If	if not given.is_absolute():
+297-297	survived	Return	return None
+301-302	survived	If	if dotgit.is_dir():
+302-302	survived	Return	return None
+305-305	survived	Return	return None
+332-333	survived	If	if not line.startswith("gitdir:"):
+339-340	survived	If	if shared.name != ".git" or not shared.is_dir():

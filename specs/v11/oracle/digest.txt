@@ -1,0 +1,23 @@
+$ erudition digest --help
+exit 0
+--- stdout
+usage: erudition digest [-h] [--session SESSION] [--transcript TRANSCRIPT] [--backfill]
+                        [--then-backfill] [--dry-run] [--json] [--scope SCOPE] [--stats]
+                        [--days DAYS]
+
+Digest Claude Code sessions and commits into Daily Log lines.
+
+options:
+  -h, --help            show this help message and exit
+  --session SESSION     session id to digest
+  --transcript TRANSCRIPT
+                        the session's transcript path (found by id when omitted)
+  --backfill            every session and commit since the last run
+  --then-backfill       after --session, run the backfill too
+  --dry-run             print what would be written; write nothing
+  --json                print the report as JSON
+  --scope SCOPE         digest this scope's sessions (its config folder's transcripts, its
+                        projects only)
+  --stats               print discard and edit rates of reviewed drafts
+  --days DAYS           with --stats: the last N days (default 30)
+--- stderr

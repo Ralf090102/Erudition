@@ -1,0 +1,11 @@
+186-186	return None
+196-196	return None
+208-208	return line
+252-252	report.unreadable.append(f"{rel} ({exc.__class__.__name__})")
+253-253	continue
+259-259	report.unknown.append(id)
+260-260	continue
+310-310	print(f"⚠️ {exc}")
+311-311	return 1
+313-313	print("pending is off: the vault declares no note interface ([notes] interface in its manifest)")
+314-314	return 1

@@ -79,6 +79,8 @@ def test_own_professional_zone_is_never_stamped(tuncarp, vault):
     before = _text(vault, "01-Projects/Tuncarp/Tuncarp.md")
     tuncarp.str_replace_in_note("01-Projects/Tuncarp/Tuncarp.md", "Agency", "Studio")
     assert _text(vault, "01-Projects/Tuncarp/Tuncarp.md") == before.replace("Agency", "Studio")
+    tuncarp.write_note("01-Projects/Tuncarp/plain.md", "no frontmatter\n")
+    assert _text(vault, "01-Projects/Tuncarp/plain.md") == "no frontmatter\n"
 
 
 def test_a_second_professional_zone_is_stamped(tuncarp, vault):
@@ -86,9 +88,10 @@ def test_a_second_professional_zone_is_stamped(tuncarp, vault):
     assert _touched(vault, "01-Projects/Acme/Acme.md") == ["tuncarp"]
 
 
-def test_the_stamp_is_a_sorted_union_never_duplicated(tuncarp, vault):
+@pytest.mark.parametrize("key", ["touched_by:\n  - zeta", "touched_by: zeta"], ids=["block", "scalar"])
+def test_the_stamp_is_a_sorted_union_never_duplicated(tuncarp, vault, key):
     path = vault / KIOKU
-    path.write_text("---\ntype: project\nstatus: building\ntouched_by:\n  - zeta\n---\n\n## Why\nstep1\n", encoding="utf-8")
+    path.write_text(f"---\ntype: project\nstatus: building\n{key}\n---\n\n## Why\nstep1\n", encoding="utf-8")
     tuncarp.str_replace_in_note(KIOKU, "step1", "step2")
     tuncarp.str_replace_in_note(KIOKU, "step2", "step3")
     assert _text(vault, KIOKU) == "---\ntype: project\nstatus: building\ntouched_by: [tuncarp, zeta]\n---\n\n## Why\nstep3\n"

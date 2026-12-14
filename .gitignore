@@ -6,3 +6,7 @@ build/
 dist/
 erudition.toml
 .pytest_cache/
+mutants/
+.coverage*
+.erudition-probe/
+.claude/worktrees/

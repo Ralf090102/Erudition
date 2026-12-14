@@ -15,23 +15,23 @@ from __future__ import annotations
 import datetime as dt
 import json
 import sys
+from collections import Counter
 from pathlib import Path
 
 from erudition.dailynote import write_atomic
 from erudition.logline import vault_lock
-from erudition.workdir import ensure as ensure_workdir
 
 LOG_PATH = ".erudition/access-refusals.jsonl"
 CAP_BYTES = 1_000_000
 FIELD_CAP = 1024
+DAYS = 7
 
 
 def record(
-    vault: Path, *, account: str, action: str, path: str, zone: str | None, rule: str, surface: str,
-    now: dt.datetime | None = None,
+    vault: Path, *, account: str, action: str, path: str, zone: str | None, rule: str, surface: str
 ) -> None:
     entry = {
-        "ts": (now or dt.datetime.now(dt.timezone.utc)).astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
+        "ts": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "account": account,
         "action": action,
         "path": path[:FIELD_CAP],
@@ -42,9 +42,7 @@ def record(
     try:
         target = Path(vault) / LOG_PATH
         with vault_lock(Path(vault)):
-            ensure_workdir(target.parent)
             with target.open("a+b") as f:
-                f.seek(0, 2)
                 torn = f.tell() > 0 and (f.seek(-1, 2), f.read(1))[1] != b"\n"
                 f.write(("\n" if torn else "").encode() + json.dumps(entry).encode("ascii") + b"\n")
             if target.stat().st_size > CAP_BYTES:
@@ -81,4 +79,20 @@ def read(vault: Path) -> list[dict]:
     return entries
 
 
-__all__ = ["CAP_BYTES", "FIELD_CAP", "LOG_PATH", "read", "record"]
+def summary(vault: Path, account_id: str) -> tuple[int, Counter, Counter]:
+    """(total, by rule, by path) of the account's refusals in the last `DAYS` days."""
+    since = dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=DAYS)
+    rules: Counter = Counter()
+    paths: Counter = Counter()
+    for entry in read(vault):
+        if entry.get("account") != account_id:
+            continue
+        try:
+            when = dt.datetime.strptime(str(entry.get("ts")), "%Y-%m-%dT%H:%M:%SZ").replace(tzinfo=dt.timezone.utc)
+        except ValueError:
+            continue
+        if when >= since:
+            rules[str(entry.get("rule"))] += 1
+            if entry.get("path"):
+                paths[str(entry.get("path"))] += 1
+    return rules.total(), rules, paths

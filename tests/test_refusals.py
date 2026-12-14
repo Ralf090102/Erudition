@@ -48,6 +48,9 @@ def test_unreadable_lines_are_skipped(tmp_path):
         f.write("{torn\n")
     _record(tmp_path, 2)
     assert [e["path"] for e in refusals.read(tmp_path)] == ["x.md1", "x.md2"]
+    with (tmp_path / refusals.LOG_PATH).open("a", encoding="utf-8") as f:
+        f.write(json.dumps({"account": "tuncarp", "ts": "yesterday", "rule": "no grant on personal"}) + "\n")
+    assert refusals.summary(tmp_path, "tuncarp")[0] == 2
 
 
 def test_a_lone_surrogate_in_the_path_is_still_logged(tmp_path):

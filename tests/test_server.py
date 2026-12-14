@@ -2,8 +2,11 @@
 throwaway temp vault via the `server` / `reload_server` fixtures.
 """
 
+import contextlib
 import datetime
+import os
 import subprocess
+import sys
 
 import pytest
 
@@ -84,8 +87,11 @@ def test_search_notes_no_matches(server):
     assert "No matches found for: zzz" in server.search_notes("zzz")
 
 
-def test_search_notes_appends_hint_once_threshold_crossed(server, monkeypatch):
+@pytest.mark.parametrize("linear", [False, True], ids=["index", "linear-scan"])
+def test_search_notes_appends_hint_once_threshold_crossed(server, monkeypatch, linear):
     server.write_note("notes.md", "widgets\n")
+    if linear:
+        _force_linear_scan(server, monkeypatch)
     monkeypatch.setattr(server, "_SLOW_SEARCH_THRESHOLD_SECONDS", -1)
     result = server.search_notes("widgets")
     assert "Took" in result and "across 1 note(s)" in result
@@ -111,6 +117,10 @@ def test_search_notes_written_note_is_immediately_searchable(server):
     result = server.search_notes("widgets AND gadgets")
     assert "Found 1 note(s)" in result
     assert "notes.md" in result
+    server.write_note("stem.md", "running\n")
+    assert server.search_notes("runs") == (
+        "Found 1 note(s) matching 'runs':\n\nstem.md\n  (matched by the search index; no single line to highlight)"
+    )
 
 
 def test_search_notes_excludes_erudition_cache_folder(server):
@@ -127,6 +137,43 @@ def test_rebuild_search_index_reports_count(server):
     assert "Rebuilt search index: 2 note(s) indexed." == result
 
 
+def test_without_fts5_a_write_still_succeeds_and_rebuild_says_why(server, monkeypatch):
+    """Fakes a sqlite3 build without FTS5 at open_index, where the real one fails."""
+
+    def no_fts5(vault):
+        raise server.SearchIndexUnavailable("no fts5")
+
+    monkeypatch.setattr(server.search_index, "open_index", no_fts5)
+    assert server.write_note("a.md", "hello\n") == "Written: a.md"
+    assert server.rebuild_search_index() == "Search index unavailable: no fts5"
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="chmod 000 denies reads only on POSIX non-root")
+@pytest.mark.parametrize("linear", [False, True], ids=["index", "linear-scan"])
+def test_search_notes_leaves_out_a_note_it_cannot_read(server, vault_path, monkeypatch, linear):
+    server.write_note("open.md", "widgets\n")
+    (vault_path / "locked.md").write_text("widgets\n", encoding="utf-8")
+    if linear:
+        _force_linear_scan(server, monkeypatch)
+    (vault_path / "locked.md").chmod(0)
+    try:
+        result = server.search_notes("widgets")
+    finally:
+        (vault_path / "locked.md").chmod(0o644)
+    assert result.startswith("Found 1 note(s) matching 'widgets':\n\nopen.md")
+
+
+@pytest.mark.parametrize("linear", [False, True], ids=["index", "linear-scan"])
+def test_a_note_that_is_not_utf8_is_still_searched(server, vault_path, monkeypatch, linear):
+    server.write_note("open.md", "widgets\n")
+    (vault_path / "latin1.md").write_bytes("café widgets\n".encode("latin-1"))
+    if linear:
+        _force_linear_scan(server, monkeypatch)
+    result = server.search_notes("widgets")
+    assert result.startswith("Found 2 note(s) matching 'widgets':")
+    assert "latin1.md" in result and "open.md" in result
+
+
 # ---------------------------------------------------------------------------
 # write_note
 # ---------------------------------------------------------------------------
@@ -140,6 +187,7 @@ def test_write_note_creates_a_new_note(server):
 
 def test_write_note_requires_md_extension(server):
     assert "must end with .md" in server.write_note("idea.txt", "content")
+    assert server.append_to_note("../idea.txt", "content") == "Error: path must end with .md"
 
 
 def test_write_note_surfaces_index_warning_but_still_succeeds(server, monkeypatch):
@@ -154,6 +202,12 @@ def test_write_note_surfaces_index_warning_but_still_succeeds(server, monkeypatc
 
     assert result == "Written: idea.md (search index update skipped: locked)"
     assert server.read_note("idea.md") == "# Idea\n"
+
+    def unreadable(path):
+        raise OSError("gone")
+
+    monkeypatch.setattr(server.dailynote, "read_text", unreadable)
+    assert server.write_note("other.md", "# Other\n") == "Written: other.md"
 
 
 def test_write_note_refuses_to_overwrite_by_default(server):
@@ -189,6 +243,11 @@ def test_write_note_dry_run_overwrite_shows_diff_and_writes_nothing(server):
     assert "Dry run" in result
     assert "-line2" in result and "+CHANGED" in result
     assert server.read_note("idea.md") == "line1\nline2\n"  # unchanged
+    same = server.write_note("idea.md", "line1\nline2\n", overwrite=True, dry_run=True)
+    assert same == "Dry run: would overwrite idea.md\n\n(no changes)"
+    server.write_note("big.md", "".join(f"{i}\n" for i in range(60)))
+    big = server.write_note("big.md", "".join(f"x{i}\n" for i in range(60)), overwrite=True, dry_run=True)
+    assert big.endswith("\n... diff truncated (73 more line(s))\n")
 
 
 def test_write_note_dry_run_still_respects_overwrite_false(server):
@@ -391,7 +450,9 @@ def test_list_memory_types_returns_default_taxonomy(server):
         assert name in result
 
 
-def test_save_memory_writes_note_and_index_entry(server):
+def test_save_memory_writes_note_and_index_entry(server, vault_path):
+    (vault_path / "Memory").mkdir()
+    (vault_path / "Memory" / "MEMORY.md").write_text("- [Old](old.md): kept", encoding="utf-8")
     result = server.save_memory("feedback", "Testing preference", "Short hook.", "Body.")
     assert "Written: Memory/feedback_testing-preference.md" in result
     assert "indexed in Memory/MEMORY.md" in result
@@ -402,8 +463,47 @@ def test_save_memory_writes_note_and_index_entry(server):
     assert "Body." in note
 
     index = server.read_note("Memory/MEMORY.md")
+    assert index.splitlines()[0] == "- [Old](old.md): kept"
     assert "[Testing preference](feedback_testing-preference.md)" in index
     assert "Short hook." in index
+
+
+@pytest.mark.parametrize(
+    "blocker",
+    [
+        "lock",
+        pytest.param("unreadable", marks=pytest.mark.skipif(
+            sys.platform == "win32" or os.geteuid() == 0, reason="chmod 000 denies reads only on POSIX non-root")),
+    ],
+)
+def test_save_memory_keeps_the_note_when_the_index_cannot_be_updated(server, vault_path, monkeypatch, blocker):
+    index = vault_path / "Memory" / "MEMORY.md"
+    index.parent.mkdir()
+    index.write_text("- [Old](old.md): kept\n", encoding="utf-8")
+    if blocker == "lock":
+        # Another writer takes the vault lock between the note write and the index append.
+        real_lock = server.logline.vault_lock
+
+        @contextlib.contextmanager
+        def lock_then_other_writer(vault):
+            with real_lock(vault):
+                yield
+            (vault_path / ".erudition" / server.logline.LOCK_NAME).write_text("999")
+
+        monkeypatch.setattr(server.logline, "vault_lock", lock_then_other_writer)
+        monkeypatch.setattr(server.logline, "_LOCK_TIMEOUT_SECONDS", 0.05)
+        expected = ("Written: Memory/feedback_x.md; not indexed: Nothing written: Memory/MEMORY.md is locked "
+                    "by another Erudition writer (.erudition/log.lock). Try again.")
+    else:
+        index.chmod(0)
+        expected = f"Written: Memory/feedback_x.md; not indexed: Memory/MEMORY.md: [Errno 13] Permission denied: '{index}'"
+    try:
+        result = server.save_memory("feedback", "X", "hook", "Body.")
+    finally:
+        index.chmod(0o644)
+    assert result == expected
+    assert (vault_path / "Memory" / "feedback_x.md").is_file()
+    assert index.read_text(encoding="utf-8") == "- [Old](old.md): kept\n"
 
 
 def test_save_memory_rejects_unknown_type(server):
@@ -452,6 +552,7 @@ def test_save_memory_requires_sessions(server, vault_path):
     _memory_interface(vault_path)
     result = server.save_memory("feedback", "Diffs", "d", TAGGED)
     assert result.startswith("Not saved:") and "sessions" in result
+    assert server.save_memory("feedback", "Diffs", "d", TAGGED, sessions="   ").startswith("Not saved:")
     assert "Note not found" in server.read_note("Memory/feedback_diffs.md")
 
 
@@ -615,16 +716,24 @@ def _init_repo(path):
     subprocess.run(["git", "config", "user.name", "Test"], cwd=path, check=True)
 
 
-def test_write_note_auto_commit_produces_a_tagged_commit(reload_server, vault_path):
+@pytest.mark.parametrize(
+    ("write", "message"),
+    [
+        (lambda s: s.write_note("idea.md", "# Idea\n"), "erudition: write idea.md"),
+        (lambda s: s.save_memory("user", "Fact", "d", "Body."), "erudition: update index Memory/MEMORY.md"),
+    ],
+    ids=["write_note", "save_memory-index"],
+)
+def test_write_note_auto_commit_produces_a_tagged_commit(reload_server, vault_path, write, message):
     _init_repo(vault_path)
     server = reload_server(ERUDITION_AUTO_COMMIT="true")
 
-    server.write_note("idea.md", "# Idea\n")
+    write(server)
 
     log = subprocess.run(
         ["git", "log", "--oneline", "-1"], cwd=vault_path, capture_output=True, text=True
     ).stdout
-    assert "erudition: write idea.md" in log
+    assert message in log
 
 
 def test_str_replace_in_note_auto_commit_produces_a_tagged_commit(reload_server, vault_path):
@@ -690,8 +799,10 @@ def test_search_notes_skips_the_archive_by_default(server, vault_path, monkeypat
     assert "04-Archive/Old/old.md" in server.search_notes("zanzibar", folder="04-Archive/Old")
 
 
-def test_search_notes_archive_prefix_does_not_hide_lookalike_folders(server, vault_path):
+@pytest.mark.parametrize("archive", ["04-Archive", "04-Archive/"])
+def test_search_notes_archive_prefix_does_not_hide_lookalike_folders(server, vault_path, archive):
     _archive_vault(server, vault_path)
+    _with_interface(vault_path, body=f'[folders]\narchive = "{archive}"\n')
     server.write_note("04-Archive-notes/x.md", "zanzibar again")
 
     result = server.search_notes("zanzibar")

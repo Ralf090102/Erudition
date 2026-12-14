@@ -122,6 +122,11 @@ def test_a_held_lock_writes_nothing_and_says_so(daily_server, vault_path, held_l
     assert _daily(vault_path) == BODY
 
 
+def test_resolve_pending_under_a_held_lock_changes_nothing(daily_server, vault_path, held_lock):
+    assert daily_server.resolve_pending(approve=["all"]) == f"Nothing changed: Log lock {held_lock} held for over 0s. Try again."
+    assert _daily(vault_path) == BODY
+
+
 def test_dry_run_takes_no_lock(daily_server, held_lock):
     assert daily_server.append_to_note(DAILY, "more\n", dry_run=True).startswith("Dry run")
 
@@ -177,13 +182,23 @@ def test_stale_takeover_puts_back_a_lock_that_turned_out_fresh(tmp_path):
     assert list(tmp_path.iterdir()) == [lock]
 
 
+def _next_fd() -> int:
+    """The fd number the next open gets: the lowest free one, so it moves
+    when a call leaves an fd open."""
+    fd = os.open(os.devnull, os.O_RDONLY)
+    os.close(fd)
+    return fd
+
+
 def test_stale_takeover_removes_a_stale_lock(tmp_path):
     lock = tmp_path / "log.lock"
     lock.write_text("123", encoding="utf-8")
     old = time.time() - logline._STALE_LOCK_SECONDS - 5
     os.utime(lock, (old, old))
+    before = _next_fd()
     logline._take_over(lock)
     assert list(tmp_path.iterdir()) == []
+    assert _next_fd() == before
 
 
 def _record_moves_of(lock, monkeypatch):
@@ -270,9 +285,34 @@ def _leave_lock(vault, content: str):
 
 
 def test_the_lock_names_its_holder(tmp_path):
+    before = _next_fd()
     with logline.vault_lock(tmp_path):
         content = (tmp_path / ".erudition" / logline.LOCK_NAME).read_text(encoding="utf-8")
     assert content == f"{os.getpid()} {machine_name()}"
+    assert _next_fd() == before
+
+
+def test_releasing_retries_a_refused_delete_and_never_removes_the_next_holders_lock(tmp_path, monkeypatch):
+    """The refused delete stands in for Windows, where a waiter reading the
+    holder keeps the file open; the re-created file stands in for another
+    writer taking the lock right after the release."""
+    lock = tmp_path / "log.lock"
+    lock.write_text("1 here", encoding="utf-8")
+    real_unlink = type(lock).unlink
+    calls = []
+
+    def unlink(self, *a, **k):
+        calls.append(self)
+        if len(calls) == 1:
+            raise PermissionError("in use")
+        real_unlink(self, *a, **k)
+        if len(calls) == 2:
+            self.write_text("2 next", encoding="utf-8")
+
+    monkeypatch.setattr(type(lock), "unlink", unlink)
+    logline._remove_lock(lock)
+    assert len(calls) == 2
+    assert lock.read_text(encoding="utf-8") == "2 next"
 
 
 def test_a_lock_whose_holder_died_is_taken_over_at_once(tmp_path, monkeypatch):
@@ -306,3 +346,42 @@ def test_pid_alive(sleeper):
     assert logline._pid_alive(os.getpid())
     assert logline._pid_alive(sleeper)
     assert not logline._pid_alive(_exited_pid())
+    if sys.platform != "win32":  # pid 1 is root's: os.kill refuses a non-root caller, and the holder still counts
+        assert logline._pid_alive(1)
+
+
+def test_windows_refusals_are_retried_then_surface(tmp_path, monkeypatch):
+    """PermissionError stands in for Windows refusing an O_EXCL create while
+    the last holder's delete is pending, a delete while a waiter holds the
+    lock open, and a read while a rename is in flight. It proves the retry
+    and the give-up, not that Windows raises exactly there."""
+    path = tmp_path / "log.lock"
+    real_open = os.open
+    refusals = [1]
+
+    def refusing_open(file, *args, **kwargs):
+        if str(file) == str(path) and refusals[0]:
+            refusals[0] -= 1
+            raise PermissionError(13, "delete pending")
+        return real_open(file, *args, **kwargs)
+
+    monkeypatch.setattr(os, "open", refusing_open)
+    with logline.file_lock(path):
+        assert path.exists() and refusals == [0]
+    monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 0.0)
+    refusals[0] = 10**6
+    with pytest.raises(PermissionError):
+        with logline.file_lock(path):
+            pass
+
+    lock = tmp_path / "held.lock"
+    lock.write_text("1 here", encoding="utf-8")
+    monkeypatch.setattr(logline, "_REMOVE_RETRY_SECONDS", 0.0)
+    monkeypatch.setattr(type(lock), "unlink", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("in use")))
+    logline._remove_lock(lock)
+    assert lock.exists()
+
+    monkeypatch.setattr(dailynote, "_REPLACE_RETRY_SECONDS", 0.0)
+    monkeypatch.setattr(type(lock), "open", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError("renaming")))
+    with pytest.raises(PermissionError, match="renaming"):
+        dailynote.read(lock)

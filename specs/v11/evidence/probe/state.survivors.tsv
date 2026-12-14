@@ -1,0 +1,2 @@
+26-26	survived	Expr	data.setdefault("last_run", None)
+56-56	survived	Assign	entry["last_seen"] = entry.get("last_seen") or dt.datetime.now(dt.timezone.utc).isoformat()

@@ -1,0 +1,18 @@
+127-128	survived	If	if lines[0].strip() != "---":
+128-128	survived	Return	return {}, 0
+133-133	survived	Assign	key = None
+139-140	survived	If	if nested and key is None:
+145-145	survived	Continue	continue
+147-148	survived	If	if not colon:
+167-167	survived	Assign	text = text.replace("\r\n", "\n")
+175-175	survived	Continue	continue
+223-224	survived	While	while target.startswith(("./", "/")):
+225-226	survived	If	if not target:
+226-226	survived	Return	return []
+238-238	survived	Return	return []
+279-279	survived	Assign	root = root.strip("/")
+290-290	survived	Assign	folder = folder.strip("/")
+344-344	survived	Expr	seen.add(target)
+398-399	survived	If	if rel == interface.folders.threads:
+399-399	survived	Return	return None
+631-633	survived	If	if not vault.is_dir():

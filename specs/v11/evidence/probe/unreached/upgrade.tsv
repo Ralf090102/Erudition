@@ -1,0 +1,97 @@
+136-136	return f"uv timed out after {INSTALL_TIMEOUT} s"
+138-138	return f"uv didn't start: {exc}"
+154-154	return f"couldn't copy {shim} aside ({exc})"
+170-170	return Outcome(False, f"{paths.prev} still exists; nothing changed")
+174-174	return Outcome(False, f"couldn't move {paths.folder} aside ({exc}); nothing changed")
+188-188	interrupted.add_note(failure)
+198-211	if sys.platform == "win32":
+200-200	import ctypes
+202-202	kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+203-203	query_limited_information, still_active, access_denied = 0x1000, 259, 5
+204-204	handle = kernel32.OpenProcess(query_limited_information, False, pid)
+205-206	if not handle:
+206-206	return ctypes.get_last_error() == access_denied
+207-211	try:
+208-208	code = ctypes.c_ulong()
+209-209	return not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value == still_active
+211-211	kernel32.CloseHandle(handle)
+212-217	try:
+213-213	os.kill(pid, 0)
+215-215	return False
+217-217	return True
+218-218	return True
+255-256	return _log_result(
+267-267	parser = argparse.ArgumentParser(prog=f"{PACKAGE}-upgrade")
+268-269	for option in ("--tools", "--bin", "--version", "--was", "--uv"):
+269-269	parser.add_argument(option, required=True)
+270-270	parser.add_argument("--wait", default="")
+271-271	args = parser.parse_args(argv)
+272-272	pids = [int(pid) for pid in args.wait.split(",") if pid.strip()]
+273-273	return finish_in_background(ToolPaths(Path(args.tools), Path(args.bin)), args.version, args.was, arg
+282-282	import ctypes
+283-283	from ctypes import wintypes
+286-297	_fields_ = [
+299-299	kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+300-300	kernel32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
+301-301	kernel32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+302-304	for name in ("Process32FirstW", "Process32NextW"):
+303-303	getattr(kernel32, name).argtypes = [wintypes.HANDLE, ctypes.POINTER(Entry)]
+304-304	getattr(kernel32, name).restype = wintypes.BOOL
+305-305	kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+306-306	kernel32.OpenProcess.restype = wintypes.HANDLE
+307-308	kernel32.QueryFullProcessImageNameW.argtypes = [
+309-309	kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+310-310	kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+311-311	snapshot_processes, query_limited_information = 0x2, 0x1000
+314-314	handle = kernel32.OpenProcess(query_limited_information, False, pid)
+315-316	if not handle:
+316-316	return ""
+317-324	try:
+318-318	size = wintypes.DWORD(32768)
+319-319	buffer = ctypes.create_unicode_buffer(size.value)
+320-321	if not kernel32.QueryFullProcessImageNameW(handle, 0, buffer, ctypes.byref(size)):
+321-321	return ""
+322-322	return buffer.value
+324-324	kernel32.CloseHandle(handle)
+326-326	snapshot = kernel32.CreateToolhelp32Snapshot(snapshot_processes, 0)
+327-328	if not snapshot or snapshot == ctypes.c_void_p(-1).value:
+328-328	raise OSError(ctypes.get_last_error(), "CreateToolhelp32Snapshot failed")
+329-329	procs: list[Proc] = []
+330-338	try:
+331-331	entry = Entry()
+332-332	entry.dwSize = ctypes.sizeof(Entry)
+333-333	more = kernel32.Process32FirstW(snapshot, ctypes.byref(entry))
+334-336	while more:
+335-335	procs.append(Proc(entry.th32ProcessID, entry.th32ParentProcessID, image(entry.th32ProcessID)))
+336-336	more = kernel32.Process32NextW(snapshot, ctypes.byref(entry))
+338-338	kernel32.CloseHandle(snapshot)
+339-339	return procs
+375-375	return True
+379-379	raise PyPIUnreachable(f"HTTP {exc.code}") from exc
+383-383	raise PyPIUnreachable(str(exc)) from exc
+392-392	text = ""
+400-400	return str(getattr(sys, "_base_executable", sys.executable))
+406-407	if sys.platform != "win32":
+407-407	return False
+408-416	for name in ("python.exe", "pythonw.exe"):
+409-415	try:
+410-410	fd = os.open(folder / "Scripts" / name, os.O_RDWR)
+413-413	return True
+415-415	continue
+416-416	os.close(fd)
+417-417	return False
+451-451	return None
+456-456	raise Refusal(str(exc)) from exc
+477-477	raise Refusal(f"`{command}` failed ({exc})") from exc
+479-479	raise Refusal(f"`{command}` failed ({_last_line(result.stderr) or f'exit {result.returncode}'})")
+502-502	raise Refusal(f"can't read {receipt_path} ({exc})") from exc
+507-507	return "pypi"
+528-528	print(f"⚠️ upgrade: couldn't rename {paths.log} ({exc})")
+543-543	raise Refusal(f"couldn't restore {paths.prev} left by an interrupted run ({exc})") from exc
+563-563	return []
+569-569	return []
+610-610	lines, failing = [f"(timed out after {DOCTOR_TIMEOUT} s)"], {"exit"}
+612-612	lines, failing = [f"(didn't start: {exc})"], {"exit"}
+662-662	raise Refusal(f"couldn't list the running processes ({exc})") from exc
+695-695	raise Refusal(f"couldn't start the background install ({exc}); nothing changed") from exc
+704-704	print(f"⚠️ upgrade: {outcome.warning}")

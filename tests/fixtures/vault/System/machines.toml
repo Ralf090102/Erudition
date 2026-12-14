@@ -18,10 +18,14 @@ git = "https://git-scm.com/downloads"
 
 # A scope for the bootstrap-smoke job's `--scope ci-scope` run. The job
 # creates the notes folder (git keeps no empty folders).
-[scopes]
+[access]
+schema = 2
+
+[zones."professional/ci-scope"]
+notes = ["01-Projects/CiScope"]
+
+[accounts.ci-scope]
+config_dir = "~/.claude-ci-scope"
+grants = [{ zone = "professional/ci-scope", allow = ["read", "write", "log"] }]
 skills = ["example"]
 claude_md = "System/Claude/CLAUDE.scope.md"
-
-[scopes.ci-scope]
-notes = ["01-Projects/CiScope"]
-config_dir = "~/.claude-ci-scope"

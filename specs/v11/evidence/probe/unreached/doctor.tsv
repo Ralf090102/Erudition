@@ -1,0 +1,36 @@
+92-92	raise ValueError(f"doctor record {self.id}: status {self.status!r} with fix {self.fix!r}")
+168-168	raise ValueError(f"failed to start: {exc.__class__.__name__}") from None
+247-247	r.fail("user_config", f"{path} isn't valid TOML ({exc})", f"fix it, or delete it and run {BOOTSTRAP}
+248-248	return
+251-251	r.fail("user_config", f"{path} has no vault_path", BOOTSTRAP)
+275-275	r.fail("mcp", f"claude mcp get failed: {exc}", f"run claude mcp get {name} by hand")
+276-276	return
+303-303	r.fail("skills", f"{rel} is not in the vault", "add it or fix [bootstrap] skills_dir")
+304-304	return
+334-334	raise bootstrap.SettingsError(f"{path} isn't valid JSON ({exc})", "fix it by hand") from exc
+362-362	r.warn("untracked", f"can't list tracked files ({exc})")
+363-363	return
+365-365	r.warn("untracked", f"can't list tracked files ({bootstrap._first_line(result)})")
+366-366	return
+388-389	elif table.zones:
+389-389	r.ok("zones", f"{len(table.zones)} zone(s), every notes path exists")
+417-417	r.fail("scope", f"account {name} has no config_dir", f"add config_dir to [accounts.{name}]")
+418-418	return 1
+445-445	r.fail("mcp", f"{mcp} has the wrong command or env", fix)
+488-488	return None
+492-492	return None
+565-565	r.fail("skills", "the manifest has no [bootstrap] skills_dir", "add it")
+566-566	return
+585-585	r.fail("hooks", f"settings.json lacks the --scope {name} hooks", fix)
+600-600	r.warn("vault_hooks", f"{rel} isn't valid JSON; can't check it", subject=rel)
+601-601	continue
+622-622	r.fail("deny", f"{access.LOCK_PATH} is {lock.kind}", "run `erudition access approve` as the personal
+623-623	return
+639-639	return "claude not found"
+644-644	data = None
+646-646	return "unknown (claude auth status failed)"
+649-649	return f"logged in to {data.get('orgName') or 'an unnamed org'}"
+666-666	return os.path.normcase(os.path.abspath(a)) == os.path.normcase(os.path.abspath(b))
+691-691	r.ok(check, "not set up by this manifest")
+741-741	return None
+767-767	return "unreadable"

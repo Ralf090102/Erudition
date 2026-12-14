@@ -1,0 +1,1 @@
+151-151	raise ManifestError("automation must be a table")

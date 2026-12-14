@@ -55,10 +55,11 @@ def _section(text, title):
 def test_every_section_from_a_fixture_home(env):
     vault, home = env
     _skill(home / ".claude/skills/public-one", 'description: "Does a thing | well"')
-    _write(home, ".claude.json", {"mcpServers": {"notes": {"type": "stdio", "command": "uvx", "args": ["notes-mcp", "--vault", "x"]}}})
+    _write(home, ".claude.json", {"mcpServers": {"notes": {"type": "stdio", "command": "uvx", "args": ["notes-mcp", "--vault", "x"]}, "junk": "x"}})
     _write(home, ".claude/plugins/installed_plugins.json", {
         "version": 2,
-        "plugins": {"lsp@market": [{"scope": "user", "version": "1.0.0", "installPath": "p"}]},
+        "plugins": {"lsp@market": [{"scope": "user", "version": "1.0.0", "installPath": "p"}],
+                    "old@market": {"scope": "user", "version": "0.9"}, "odd@market": ["x"]},
     })
     _write(home, ".claude/settings.json", {"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "guard"}]}]}})
     _write(vault, ".claude/settings.json", {"hooks": {"SessionStart": [{"hooks": [{"type": "command", "command": "start"}]}]}})
@@ -68,7 +69,10 @@ def test_every_section_from_a_fixture_home(env):
     assert text.startswith("# Installed (rendered 2026-12-05 09:14, box)\n")
     assert "| public-one | public | Does a thing \\| well |" in _section(text, "Skills")
     assert "| notes | `uvx notes-mcp --vault x` |" in _section(text, "MCP servers")
+    assert "junk" not in _section(text, "MCP servers")
     assert "| lsp@market | 1.0.0 | user |" in _section(text, "Plugins")
+    assert "| old@market | 0.9 | user |" in _section(text, "Plugins")
+    assert "| odd@market | – | – |" in _section(text, "Plugins")
     hooks_section = _section(text, "Hooks")
     assert "| PreToolUse | Bash | `guard` | user |" in hooks_section
     assert "| SessionStart | – | `start` | vault |" in hooks_section
@@ -79,8 +83,14 @@ def test_block_scalar_and_long_descriptions(env):
     vault, home = env
     _skill(home / ".claude/skills/folded", "description: >-\n  First line\n  second line\nlicense: x")
     _skill(home / ".claude/skills/long", "description: " + "word " * 60)
+    _write(home, ".claude/skills/nofm/SKILL.md", "# No frontmatter\ndescription: in body\n")
+    _write(home, ".claude/skills/late/SKILL.md", "---\nname: late\n---\ndescription: after\n")
+    _write(home, ".claude/skills/open/SKILL.md", "---\nname: open\n")
+    (home / ".claude/skills/bare").mkdir()
     text = _section(_render(vault, home), "Skills")
     assert "| folded | public | First line second line |" in text
+    assert "| nofm | public | – |" in text and "| late | public | – |" in text
+    assert "| open | public | – |" in text and "| bare | public | – |" in text
     (long_row,) = [line for line in text.splitlines() if line.startswith("| long |")]
     assert long_row.endswith("… |") and len(long_row) < 160
 
@@ -94,12 +104,15 @@ def test_mcp_env_and_headers_never_appear(env):
         "local": {"type": "stdio", "command": "srv", "args": [], "env": {"API_KEY": SECRET}},
         "remote": {"type": "http", "url": f"https://user:{SECRET}@mcp.example.com/v1?token={SECRET}#{SECRET}",
                    "headers": {"Authorization": f"Bearer {SECRET}"}},
+        "bad-url": {"type": "http", "url": f"https://[{SECRET}/v1?token={SECRET}"},
+        "bare": {"type": "stdio"},
     }})
     text = _render(vault, home)
     assert SECRET not in text
     section = _section(text, "MCP servers")
     assert "| local | `srv` |" in section
     assert "| remote | `http https://mcp.example.com/v1` |" in section
+    assert "| bad-url | `http ` |" in section and "| bare | – |" in section
 
 
 # --- missing / corrupt sources ------------------------------------------------------
@@ -137,6 +150,8 @@ def test_vault_public_and_broken_skills(env, tmp_path):
     _make_link(skills / "mine", vault / "System/skills/mine")
     _make_link(skills / "dangling", gone)
     shutil.rmtree(gone)
+    _skill(skills / ".hidden", "description: Hidden")
+    _write(skills, "notes.txt", "not a skill")
 
     section = _section(_render(vault, home), "Skills")
 
@@ -144,6 +159,7 @@ def test_vault_public_and_broken_skills(env, tmp_path):
     assert "| theirs | public | Public skill |" in section
     (broken,) = [line for line in section.splitlines() if line.startswith("| dangling |")]
     assert "| broken |" in broken and "missing" in broken
+    assert ".hidden" not in section and "notes.txt" not in section
 
 
 # --- CLIs ---------------------------------------------------------------------------
@@ -165,22 +181,30 @@ def test_cli_versions(env, tmp_path, monkeypatch):
     vault, home = env
     bin_dir = tmp_path / "bin"
     _fake_cli(bin_dir, "goodcli", "print(); print('goodcli 1.2.3'); print('more')")
+    bad = bin_dir / ("badcli.exe" if os.name == "nt" else "badcli")
+    bad.write_bytes(b"not a program\n")
+    bad.chmod(0o755)
     monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
     _write(vault, "System/machines.toml",
            '[notes]\ninterface = "System/note-interface.toml"\n\n'
-           '[checks.commands]\ngoodcli = "x"\nnosuchcli-zz = "y"\n')
+           '[checks.commands]\ngoodcli = "x"\nnosuchcli-zz = "y"\nbadcli = "z"\n')
     section = _section(_render(vault, home), "CLIs")
     assert "| goodcli | goodcli 1.2.3 |" in section
     assert "| nosuchcli-zz | missing |" in section
+    assert "| badcli | failed (" in section
 
 
 def test_a_hanging_version_is_cut_at_the_timeout(tmp_path, monkeypatch):
     bin_dir = tmp_path / "bin"
-    _fake_cli(bin_dir, "hangcli", "import time; time.sleep(30)")
+    pid_file = tmp_path / "pid"
+    _fake_cli(bin_dir, "hangcli", f"import os, time; open(r'{pid_file}', 'w').write(str(os.getpid())); time.sleep(30)")
     monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ.get("PATH", ""))
     start = time.perf_counter()
-    assert cli_version("hangcli", timeout=installed.VERSION_TIMEOUT) == "timed out"
+    assert cli_version("hangcli") == "timed out"
     assert time.perf_counter() - start < installed.VERSION_TIMEOUT + 2
+    if os.name != "nt":  # a Windows .cmd shim's python grandchild outlives the shim's kill
+        with pytest.raises(ProcessLookupError):
+            os.kill(int(pid_file.read_text()), 0)
 
 
 # --- SessionStart -------------------------------------------------------------------

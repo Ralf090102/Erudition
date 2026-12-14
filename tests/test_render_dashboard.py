@@ -134,8 +134,10 @@ def test_row_values(vault):
 
 def test_blocked_cell_and_empty_values(vault):
     _write(vault, "01-Projects/Beta/Beta.md", _project(status="paused", blocked="waiting on a | pipe"))
+    _write(vault, "01-Projects/Gamma/Gamma.md", _project(blocked="[vendor, legal]"))
     text = _render(vault)
     assert "| [[Beta]] | paused | – | 0 | 0 | – | waiting on a \\| pipe | – | 0 |" in text
+    assert _row(text, "Gamma")[6] == "vendor, legal"
 
 
 def test_caution_size_marks_the_name(vault):
@@ -223,6 +225,9 @@ def test_repo_forms(vault, tmp_path):
     assert sorted(seen) == ["Plain", "Ticketed"]
     assert "- [[Plain]]: `src/a.py` (3)" in text
     assert "[[Hosted]]:" not in text.split("## Hot spots")[1]
+    no_root = render.Entry("Plain", "p.md", repo="Plain")
+    render._attach_board(no_root, None)
+    assert (no_root.repo_missing, no_root.repo_path) == (False, None)
 
 
 def test_not_migrated_line(vault):
@@ -269,7 +274,7 @@ def test_hot_spots_without_git_or_repo(tmp_path, monkeypatch):
     assert git_utils.hot_spots(tmp_path) is None
 
 
-def test_hot_spot_failure_renders_a_dash(vault, tmp_path):
+def test_hot_spot_failure_renders_a_dash(vault, tmp_path, capsys):
     (tmp_path / "code" / "Plain").mkdir()
     _write(vault, "01-Projects/Plain/Plain.md", _project(repo="Plain"))
 
@@ -277,6 +282,7 @@ def test_hot_spot_failure_renders_a_dash(vault, tmp_path):
         raise RuntimeError("git broke")
 
     assert "- [[Plain]]: –" in _render(vault, hot_spot_fn=boom)
+    assert f"erudition: dashboard git lookup failed for {tmp_path / 'code' / 'Plain'}: git broke" in capsys.readouterr().err
     (vault / render.HOTSPOTS_FILE).unlink()
     assert "- [[Plain]]: –" in _render(vault, hot_spot_fn=lambda repo: None)
 

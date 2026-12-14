@@ -118,7 +118,7 @@ def test_session_start_keeps_context_with_a_broken_daily(vault, monkeypatch, cap
     assert f"⚠️ {rel}" in context
 
 
-def test_resolve_skips_unreadable_daily(vault, interface):
+def test_resolve_skips_unreadable_daily(vault, interface, monkeypatch):
     pending.add_pending(vault, interface, Draft("A", "did", "", "auto:session@win", "a1", "2026-12-05"))
     target = vault / "Daily/2026-12/2026-12-05.md"
     broken = target.read_bytes().replace(b"did", b"d\xe9d")  # Latin-1 byte: not UTF-8
@@ -126,6 +126,19 @@ def test_resolve_skips_unreadable_daily(vault, interface):
     report = pending.resolve_pending(vault, interface, approve=["a1"], today=dt.date(2026, 12, 5))
     assert report.approved == [] and report.unknown == ["a1"]
     assert target.read_bytes() == broken
+
+    pending.add_pending(vault, interface, Draft("A", "did", "", "auto:session@win", "b2", "2026-12-06"))
+    later = vault / "Daily/2026-12/2026-12-06.md"
+    listed = pending.list_pending
+
+    def then_broken(*args, **kwargs):  # the Daily turns unreadable between the listing and the lock
+        found = listed(*args, **kwargs)
+        later.write_bytes(later.read_bytes().replace(b"did", b"d\xe9d"))
+        return found
+
+    monkeypatch.setattr(pending, "list_pending", then_broken)
+    report = pending.resolve_pending(vault, interface, approve=["b2"], today=dt.date(2026, 12, 6))
+    assert report.approved == [] and report.unreadable == ["Daily/2026-12/2026-12-06.md (UnicodeDecodeError)"]
 
 
 # --- B15: edits can't break the line shape; bad DAYS is a usage error --------------
@@ -259,6 +272,8 @@ def test_stale_lock_is_taken_over(tmp_path):
 def test_upsert_validates(vault, interface):
     bad = logline.upsert_log_line(vault, interface, Draft("A", "x", "", "nope", "git-1", "2026-12-05"))
     assert bad.status == "refused"
+    no_id = logline.upsert_log_line(vault, interface, Draft("A", "x", "", "manual", "", "2026-12-05"))
+    assert no_id.message == "Refused: upsert needs an id. Nothing written."
 
 
 # --- B11: the detached digest gets the hook's vault ---------------------------------
@@ -269,6 +284,7 @@ def test_launch_passes_the_vault(tmp_path):
     vault = tmp_path / "v"
     vault.mkdir()
     code = f"import os; open(r'{out}', 'w').write(os.environ.get('ERUDITION_VAULT_PATH', ''))"
+    log = write(vault / ".erudition" / launch.LOG_NAME, "".join(f"{i}\n" for i in range(300)))
     launch.launch_detached([sys.executable, "-c", code], vault)
     for _ in range(100):
         if out.exists() and out.read_text():
@@ -276,6 +292,7 @@ def test_launch_passes_the_vault(tmp_path):
         time.sleep(0.1)
     assert out.read_text() == str(vault)
     assert (vault / ".erudition" / launch.LOG_NAME).exists()
+    assert len(log.read_text().splitlines()) == 200
 
 
 def test_trim_keeps_last_lines(tmp_path):
@@ -289,7 +306,7 @@ def test_trim_keeps_last_lines(tmp_path):
 
 
 def test_workdir_ignores_itself(tmp_path):
-    from erudition.workdir import ensure
+    from erudition.dailynote import ensure_workdir as ensure
 
     ensure(tmp_path / ".erudition")
     assert (tmp_path / ".erudition" / ".gitignore").read_text(encoding="utf-8").splitlines()[-1] == "*"
@@ -309,6 +326,7 @@ def test_not_a_vault(tmp_path):
     from erudition.bootstrap import not_a_vault
 
     assert "not a vault" in not_a_vault(tmp_path)
+    assert not_a_vault(tmp_path / "missing") == f"{tmp_path / 'missing'} is not a folder"
     (tmp_path / ".obsidian").mkdir()
     assert not_a_vault(tmp_path) is None
     other = tmp_path / "m"
@@ -363,6 +381,25 @@ def test_launch_has_a_hidden_console(tmp_path):
             break
         time.sleep(0.1)
     assert out.read_text() == "True False"
+
+
+def test_launch_starts_inside_the_job_when_it_forbids_breakaway(tmp_path, monkeypatch):
+    """A fake Popen stands in for a Windows job that refuses breakaway: green
+    proves the retry's flags, not that Windows accepts them."""
+    flags = {"CREATE_NEW_PROCESS_GROUP": 0x200, "CREATE_NO_WINDOW": 0x8000000, "CREATE_BREAKAWAY_FROM_JOB": 0x1000000}
+    for name, value in flags.items():
+        monkeypatch.setattr(launch.subprocess, name, value, raising=False)
+    monkeypatch.setattr(launch.sys, "platform", "win32")
+    seen = []
+
+    def popen(argv, creationflags, **kwargs):
+        seen.append(creationflags)
+        if creationflags & 0x1000000:
+            raise PermissionError("Access is denied")
+
+    monkeypatch.setattr(launch.subprocess, "Popen", popen)
+    launch.launch_detached(["x"], tmp_path)
+    assert seen == [0x9000200, 0x8000200]
 
 
 # --- sweep leftovers: current-folder detection, summariser process tree --------------
@@ -464,3 +501,12 @@ def test_unsafe_daily_lines_ignores_lines_already_committed(vault, interface):
     git(vault, "commit", "-q", "-m", "seed")
     daily.write_text(daily.read_text(encoding="utf-8") + "- [[A]] clean line (auto:session@win) ^b2\n", encoding="utf-8")
     assert unsafe_daily_lines(vault, interface) == []
+
+
+def test_has_log_lines_reads_a_missing_daily_as_empty_and_raises_on_an_unreadable_one(tmp_path):
+    """v11/03 fix 11: only a Daily that isn't there is an empty Log."""
+    assert hooks._has_log_lines(tmp_path / "absent.md") is False
+    folder = tmp_path / "d.md"
+    folder.mkdir()
+    with pytest.raises(OSError):
+        hooks._has_log_lines(folder)

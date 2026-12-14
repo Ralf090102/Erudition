@@ -184,6 +184,10 @@ def test_destructive_rules_are_unchanged_for_both(world, capsys, who):
     "GIT_DIR={code}/JAT/.git git push",
     "env GIT_DIR={code}/JAT/.git GIT_WORK_TREE={code}/JAT git commit -am x",
     "export GIT_DIR={code}/JAT/.git; git push",
+    "env -C {code}/JAT git commit -am x",
+    "env --chdir={code}/JAT git push",
+    "git status; (cd {code}/JAT && git commit -m x)",
+    "cd {code}/JAT && cd {code}/Playground && cd - && git commit -m x",
 ])
 def test_a_repo_the_guard_cant_follow_blocks_commit_and_push(world, capsys, command):
     start = world.code / ("JAT" if "Playground" in command else "Playground")
@@ -364,6 +368,30 @@ def test_a_cd_followed_only_by_and_and_carries(tmp_path):
     command = f"cd {work} && git add . && git commit -m x && git push"
     assert git_guard.account_block(command, (tmp_path / "personal").as_posix(), "tuncarp", can_write) is None
     assert asked == ["work", "work"]
+    asked.clear()  # a bare `cd` goes home
+    assert git_guard.account_block("cd && git commit -m x", work, "tuncarp", can_write) is None
+    assert asked == [Path.home().name]
+
+
+@pytest.mark.parametrize(("command", "repos"), [
+    ("cd $X && git -C {work} commit -m x", ["work"]),
+    ("cd && git status", []),
+    ('git commit -m "cd docs" && git push', ["personal", "personal"]),
+    ("which git", []),
+    ("ls ~/src/git", []),
+])
+def test_commands_the_guard_can_place_are_not_refused(tmp_path, command, repos):
+    """An absolute `-C` places the repo from an unknown folder, a bare `cd` goes home,
+    a `cd` inside git's arguments moves nothing, and a bare `git` word is no git call."""
+    asked: list[str] = []
+
+    def can_write(repo: Path) -> str | None:
+        asked.append(repo.name)
+        return None
+
+    command = command.format(work=(tmp_path / "work").as_posix())
+    assert git_guard.account_block(command, (tmp_path / "personal").as_posix(), "tuncarp", can_write) is None
+    assert asked == repos
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="on POSIX /d and /srv are ordinary folders")
@@ -386,3 +414,49 @@ def test_a_linked_worktree_is_judged_as_its_main_checkout(world, capsys, tmp_pat
     git(kioku, "worktree", "add", "-q", "-b", "thread", str(worktree))
     code, err = guard(capsys, "git push", worktree, _as(world, "tuncarp"))
     assert code == 2 and "tuncarp can't commit to Kioku" in err
+
+
+# --- v11/03: an unreadable command, a crashing destructive check, no vault ----------
+
+
+@pytest.mark.parametrize("raw", ["not json", "[]", '{{"transcript_path": {transcript}, "tool_input": {{"cmd": "git push"}}}}',
+                                 '{{"transcript_path": {transcript}, "tool_input": {{"command": 7}}}}'])
+def test_an_unreadable_command_is_blocked_for_a_work_account(world, capsys, monkeypatch, raw):
+    import json
+
+    from erudition import hooks
+
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.work_config))
+    stdin = raw.format(transcript=json.dumps(world.work_transcript)) if raw.startswith("{") else raw
+    code = hooks.run_hook_cli(["hook", "git-guard"], stdin_text=stdin)
+    assert code == 2
+    assert capsys.readouterr().err.splitlines() == [
+        "erudition hook git-guard: no readable command in the hook input",
+        "BLOCKED: git-guard couldn't read this command.",
+    ]
+
+
+def test_a_crashing_destructive_check_still_judges_the_repo_for_a_work_account(world, capsys, monkeypatch):
+    def boom(hook_input):
+        raise RuntimeError("guard blew up")
+
+    monkeypatch.setattr(git_guard, "check", boom)
+    code, err = guard(capsys, "git commit -m x", world.code / "Kioku", _as(world, "tuncarp"))
+    assert code == 2
+    assert "erudition hook git-guard failed (allowing): guard blew up" in err
+    assert "tuncarp can't commit to Kioku" in err
+
+
+def test_a_guard_failure_with_no_vault_says_the_error_was_recorded_nowhere(world, capsys, monkeypatch):
+    """v11/03 fix 12: the full error has no refusal log to go to, so stderr names its type."""
+    from erudition import hooks
+
+    def no_vault():
+        raise LookupError("vault path with a private name")
+
+    monkeypatch.setattr(hooks, "_access_vault", no_vault)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.home / "elsewhere"))
+    code, err = guard(capsys, "git commit -m x", world.code / "Kioku", None)
+    assert code == 2
+    assert "erudition hook: RuntimeError; no vault to record it in (LookupError)" in err.splitlines()
+    assert "private name" not in err

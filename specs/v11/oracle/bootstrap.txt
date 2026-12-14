@@ -1,0 +1,13 @@
+$ erudition bootstrap --help
+exit 0
+--- stdout
+usage: erudition bootstrap [-h] [--vault VAULT] [--dry-run] [--yes] [--home HOME] [--scope SCOPE]
+
+options:
+  -h, --help     show this help message and exit
+  --vault VAULT  the vault to set up (default: the current folder, else the configured vault)
+  --dry-run      print the plan, change nothing
+  --yes          never prompt
+  --home HOME    use this folder instead of the home folder
+  --scope SCOPE  set up this scope's Claude config folder instead of the personal one
+--- stderr

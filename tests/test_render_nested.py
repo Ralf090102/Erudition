@@ -75,7 +75,7 @@ def test_model_records_parent_and_children(vault):
 
     assert set(by_name) == {"Tuncarp", "Amblee", "Amblee-Rewrite", "Zeta"}
     assert by_name["Amblee"].parent == "Tuncarp"
-    assert sorted(by_name["Tuncarp"].children) == ["Amblee", "Amblee-Rewrite"]
+    assert sorted(p.name for p in model.projects if p.parent == "Tuncarp") == ["Amblee", "Amblee-Rewrite"]
     assert by_name["Zeta"].parent is None
     assert model.not_migrated == []
 

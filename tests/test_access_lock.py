@@ -66,14 +66,19 @@ def _break(world, how):
         path.write_text(text.replace('allow = ["read"]', 'allow = ["read", "write"]'), encoding="utf-8")
     elif how == "newer":
         path.write_text(text.replace("schema = 2\napproved_at", "schema = 3\napproved_at"), encoding="utf-8")
+    elif how == "unversioned":
+        path.write_text(text.replace("schema = 2\napproved_at", "approved_at"), encoding="utf-8")
     elif how == "garbage":
         path.write_text("not = [valid", encoding="utf-8")
+    elif how == "binary":
+        path.write_bytes(text.encode("utf-8") + b"\xff")
 
 
 @pytest.mark.parametrize(
     ("how", "kind"),
     [("missing", "missing"), ("conflict", "unreadable"), ("edited", "hash_mismatch"),
-     ("newer", "newer_schema"), ("garbage", "unreadable")],
+     ("newer", "newer_schema"), ("garbage", "unreadable"), ("unversioned", "unreadable"),
+     ("binary", "unreadable")],
 )
 def test_each_lock_problem_fails_closed_with_the_one_refusal_text(world, how, kind):
     _break(world, how)
@@ -90,17 +95,6 @@ def test_each_lock_problem_fails_closed_with_the_one_refusal_text(world, how, ki
     with pytest.raises(AccessRefused) as excinfo:
         run_as(access.PERSONAL_IDENTITY, "tuncarp", lock)
     assert str(excinfo.value) == NOT_APPROVED
-    assert access.table_for("tuncarp", load_manifest(world["vault"]), lock) == lock
-
-
-def test_widened_live_table_leaves_the_lock_answer(world):
-    vault = world["vault"]
-    edit(vault, 'allow = ["read"] }', 'allow = ["read", "write"] }')
-    manifest = load_manifest(vault)
-    assert access.decide(manifest.access, "tuncarp", "Memory/writing.md", "write", vault).allowed
-    table = access.table_for("tuncarp", manifest, load_lock(vault))
-    assert isinstance(table, AccessTable)
-    assert not access.decide(table, "tuncarp", "Memory/writing.md", "write", vault).allowed
 
 
 def test_cache_reloads_on_change_and_sees_a_deleted_lock(world):
@@ -132,6 +126,16 @@ def test_a_transient_read_failure_is_retried_not_cached(world, monkeypatch):
             return LockProblem("unreadable", "sharing violation", transient=True)
         return real(vault)
 
+    read_text = access.Path.read_text
+
+    def refused(path, *args, **kwargs):
+        if path.name == "access.lock":
+            raise PermissionError("sharing violation")
+        return read_text(path, *args, **kwargs)
+
+    monkeypatch.setattr(access.Path, "read_text", refused)
+    assert real(world["vault"]) == LockProblem("unreadable", "sharing violation", transient=True)
+    monkeypatch.setattr(access.Path, "read_text", read_text)
     monkeypatch.setattr(access, "load_lock", flaky)
     cache = LockCache(world["vault"])
     assert isinstance(cache.get(), LockProblem)
@@ -157,9 +161,15 @@ def test_a_same_size_same_mtime_replacement_is_seen(world):
 def test_a_table_the_lock_reader_would_reject_is_not_approved(tmp_path, monkeypatch):
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     (tmp_path / "System").mkdir()
-    (tmp_path / "System/machines.toml").write_text('[scopes.work]\nnotes = ["System"]\n', encoding="utf-8")
+    table = AccessTable(
+        zones={"professional/work": access.ZoneSpec("professional/work", "professional", "work", "work", ("System",))},
+        accounts={
+            access.PERSONAL: access.PERSONAL_ACCOUNT,
+            "work": access.AccountSpec("work", grants=(access.Grant("professional/work", access.ACTIONS),)),
+        },
+    )
     with pytest.raises(access.ManifestError, match="can't be approved"):
-        write_lock(tmp_path, load_manifest(tmp_path).access)
+        write_lock(tmp_path, table)
     assert not (tmp_path / access.LOCK_PATH).exists()
 
 

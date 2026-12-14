@@ -23,7 +23,7 @@ from test_bootstrap import setup  # noqa: F401  (a fixture healthy uses)
 from test_bootstrap_scope import FAKE_CLAUDE as SCOPE_FAKE_CLAUDE
 from test_bootstrap_scope import MANIFEST as SCOPE_MANIFEST
 from test_bootstrap_scope import SCOPE_FRAGMENT, TEMPLATE
-from test_doctor import healthy  # noqa: F401  (a fixture)
+from test_doctor import _executable, healthy  # noqa: F401  (a fixture)
 
 GOLDEN = Path(__file__).parent / "fixtures" / "doctor_golden"
 ACCOUNT = "acme"
@@ -213,7 +213,7 @@ def _edit_manifest(world, old, new):
 
 def test_json_of_a_broken_machine_records_each_problem_and_exits_1(scoped, capsys):
     _bootstrap(scoped, capsys)
-    _edit_manifest(scoped, "[scopes]\n", '[checks.commands]\nno-such-tool-xyz = "https://example.com/x"\n\n[scopes]\n')
+    _edit_manifest(scoped, "[access]\n", '[checks.commands]\nno-such-tool-xyz = "https://example.com/x"\n\n[access]\n')
     bootstrap._remove_link(scoped["home"] / ".claude" / "skills" / "tdd")
     _edit_manifest(scoped, '"00-Inbox/Acme"]', '"00-Inbox/Acme", "03-Resources/Acme"]')
 
@@ -277,6 +277,18 @@ def test_a_folder_that_is_no_vault_is_a_vault_fail(tmp_path, capsys):
     doc = json.loads(capsys.readouterr().out)
     _assert_schema_1(doc, code)
     assert [(r["id"], r["status"]) for r in doc["checks"]] == [("vault", "fail")]
+
+
+def test_no_vault_and_a_folder_that_is_no_vault_name_their_own_fix(tmp_path, capsys, monkeypatch):
+    empty = tmp_path / "nowhere"
+    empty.mkdir()
+    monkeypatch.chdir(empty)
+    assert doctor.run(["--home", str(empty)]) == 1
+    assert capsys.readouterr().out == "❌ vault: no vault found → pass --vault <path>, or run erudition bootstrap\n"
+
+    assert doctor.run(["--vault", str(empty), "--home", str(empty)]) == 1
+    fix = "run erudition bootstrap --vault <your vault> (it rewrites the user config's vault_path)"
+    assert capsys.readouterr().out == f"❌ vault: {empty.resolve()} has neither System/machines.toml nor .obsidian/: not a vault → {fix}\n"
 
 
 def test_a_bad_manifest_is_a_vault_fail(scoped, capsys):
@@ -419,6 +431,10 @@ def test_a_missing_zone_entry_fails_notes_with_the_create_fix(scoped, capsys):
     _, out = _text(scoped, capsys, "--scope", ACCOUNT)
 
     assert "❌ notes: missing 00-Inbox/Acme → create them in the vault" in out, out
+    # Never bootstrapped for the scope: its config folder holds nothing.
+    assert "❌ settings: " in out and "settings.json is missing → erudition bootstrap --scope acme" in out
+    assert "❌ CLAUDE.md: " in out and "CLAUDE.md is missing → erudition bootstrap --scope acme" in out
+    assert "❌ mcp: no eru server in " in out
 
 
 # --- the CLI ---------------------------------------------------------------
@@ -444,3 +460,109 @@ def test_help_lists_json(scoped):
     result = _cli(scoped, "doctor", "--help")
 
     assert result.returncode == 0 and "--json" in result.stdout
+
+
+# --- what a run reports for each part it finds broken ------------------------------
+
+
+def _no_config_dir(world, monkeypatch):
+    _edit_manifest(world, 'config_dir = "~/.claude-work/.claude"\n', "")
+    approve(world["vault"])
+
+
+def _mcp_env_changed(world, monkeypatch):
+    path = world["config"] / ".claude.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    data["mcpServers"]["eru"]["env"]["ERUDITION_SCOPE"] = "other"
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _no_skills_dir(world, monkeypatch):
+    _edit_manifest(world, 'skills_dir = "System/Claude/skills"\n', "")
+
+
+def _hooks_removed(world, monkeypatch):
+    path = world["config"] / "settings.json"
+    data = json.loads(path.read_text(encoding="utf-8"))
+    del data["hooks"]
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def _vault_settings_not_json(world, monkeypatch):
+    (world["vault"] / ".claude").mkdir()
+    (world["vault"] / ".claude" / "settings.json").write_text("{", encoding="utf-8")
+
+
+def _lock_gone_after_the_scope_was_read(world, monkeypatch):
+    """The lock disappears between run_scope's read of it and the deny check's."""
+    from erudition.manifest import load_manifest
+
+    vault = world["vault"]
+    scope = bootstrap.approved_scope(vault, load_manifest(vault), ACCOUNT)
+    monkeypatch.setattr(bootstrap, "approved_scope", lambda *args: scope)
+    (vault / access.LOCK_PATH).unlink()
+
+
+def _every_zone_entry_exists(world, monkeypatch):
+    (world["vault"] / "Memory").mkdir()
+    (world["vault"] / "Memory" / "writing.md").write_text("x\n", encoding="utf-8")
+    (world["vault"] / "Templates").mkdir()
+
+
+def _claude_answering(auth_status_py):
+    """A `claude` first on PATH whose every call runs `auth_status_py`."""
+    def make(world, monkeypatch):
+        bin_dir = world["tmp"] / "bin2"
+        bin_dir.mkdir()
+        (bin_dir / "fake.py").write_text(f"import json, sys\n{auth_status_py}\n", encoding="utf-8")
+        _executable(bin_dir, "claude", bin_dir / "fake.py")
+        monkeypatch.setenv("PATH", str(bin_dir) + os.pathsep + os.environ["PATH"])
+    return make
+
+
+def _no_claude(world, monkeypatch):
+    monkeypatch.setenv("PATH", str(world["tmp"] / "empty"))
+
+
+_REAL_GH_LOGIN = doctor._gh_login  # `scoped` stubs it
+
+
+def _no_gh(world, monkeypatch):
+    monkeypatch.setattr(doctor, "_gh_login", _REAL_GH_LOGIN)
+    monkeypatch.setenv("PATH", str(world["tmp"] / "empty"))
+
+
+def _gh_that_cannot_start(world, monkeypatch):
+    _no_gh(world, monkeypatch)
+    gh = world["tmp"] / "empty" / ("gh.exe" if os.name == "nt" else "gh")
+    gh.parent.mkdir()
+    gh.write_text("not a program\n", encoding="utf-8")  # found on PATH, but the OS won't run it
+    gh.chmod(0o755)
+
+
+@pytest.mark.parametrize(("breaks", "scope", "expected"), [
+    (_no_config_dir, ACCOUNT, "❌ scope: account acme has no config_dir → add config_dir to [accounts.acme]"),
+    (_mcp_env_changed, ACCOUNT, "❌ mcp: eru has the wrong command or env → erudition bootstrap --scope acme"),
+    (_no_skills_dir, ACCOUNT, "❌ skills: the manifest has no [bootstrap] skills_dir → add it"),
+    (_hooks_removed, ACCOUNT, "❌ hooks: settings.json lacks the --scope acme hooks → erudition bootstrap --scope acme"),
+    (_vault_settings_not_json, ACCOUNT, "⚠️ vault hooks: .claude/settings.json isn't valid JSON; can't check it"),
+    (_lock_gone_after_the_scope_was_read, ACCOUNT,
+     f"❌ deny: {access.LOCK_PATH} is missing → run `erudition access approve` as the personal account"),
+    (_every_zone_entry_exists, None, "✅ zones: 2 zone(s), every notes path exists"),
+    (_claude_answering('print(json.dumps({"loggedIn": True, "orgName": "Acme Org"}))'), ACCOUNT,
+     "ℹ️ login: logged in to Acme Org"),
+    (_claude_answering('print("not json")'), ACCOUNT, "ℹ️ login: unknown (claude auth status failed)"),
+    (_claude_answering("sys.exit(1)"), ACCOUNT, "ℹ️ login: unknown (claude auth status failed)"),
+    (_no_claude, ACCOUNT, "ℹ️ login: claude not found"),
+    (_no_gh, ACCOUNT, "ℹ️ gh login: not logged in (or gh not found)"),
+    (_gh_that_cannot_start, ACCOUNT, "ℹ️ gh login: not logged in (or gh not found)"),
+], ids=["no config_dir", "mcp env", "no skills_dir", "no hooks", "vault settings", "lock gone", "zones",
+        "logged in", "auth not json", "auth fails", "no claude", "no gh", "gh can't start"])
+def test_each_broken_part_gets_its_own_line(scoped, capsys, monkeypatch, breaks, scope, expected):
+    _bootstrap(scoped, capsys)
+    _bootstrap(scoped, capsys, "--scope", ACCOUNT)
+    breaks(scoped, monkeypatch)
+
+    _, out = _text(scoped, capsys, *(["--scope", scope] if scope else []))
+
+    assert expected in out.splitlines(), out

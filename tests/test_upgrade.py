@@ -9,6 +9,7 @@ injected through `upgrade.Host`. Nothing real is installed, and the real
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
 import re
@@ -22,12 +23,12 @@ import pytest
 
 import erudition
 from conftest import approve
-from erudition import launch, upgrade
+from erudition import access, launch, upgrade
 from test_bootstrap_scope import MANIFEST as SCOPE_MANIFEST
 from test_doctor_json import _cli, scoped  # noqa: F401  (scoped is a fixture)
 
-INSTALLED = "0.9.0"
-PIN = "0.9.1"
+INSTALLED = "0.11.0"
+PIN = "0.11.1"
 
 FAKE_UV = textwrap.dedent(
     """
@@ -251,6 +252,9 @@ def test_to_with_an_unreadable_manifest_proceeds_as_no_pin(world, capsys):
     code, out = _upgrade(world, capsys, "--to", INSTALLED)
 
     assert (code, out) == (0, [f"✅ upgrade: {INSTALLED} installed (pypi), as asked (the vault pins nothing)"])
+    code, (refusal,) = _upgrade(world, capsys)
+    manifest = (world["vault"] / "System" / "machines.toml").resolve()
+    assert code == 1 and refusal.startswith(f"❌ upgrade: Can't read the machine manifest {manifest}: ")
 
 
 def _set_pin(world, version: str) -> None:
@@ -290,6 +294,20 @@ def test_a_newer_pin_installs_it_and_runs_both_doctors_from_the_bin_dir(world, c
 
 
 @posix_only
+@pytest.mark.parametrize("vault", [False, True], ids=["no-vault", "vault-without-lock"])
+def test_without_a_vault_or_an_approved_lock_only_the_personal_doctor_runs(world, capsys, vault):
+    """No vault found (cwd isn't one, no user config), or a vault that never approved a lock."""
+    (world["vault"] / access.LOCK_PATH).unlink()
+    on_vault = ["--vault", str(world["vault"])] if vault else []
+
+    code = upgrade.run(["--to", PIN, *on_vault], _host(world))
+
+    assert (code, capsys.readouterr().out.splitlines()) == (0, [
+        f"↷ upgrade: installing {PIN} (was {INSTALLED}, pypi)", "── doctor ──", "doctor ran", f"✅ upgrade: {PIN} installed"])
+    assert [call["argv"] for call in _doctor_calls(world)] == [["doctor", *on_vault]]
+
+
+@posix_only
 def test_a_source_receipt_at_the_same_version_is_replaced(world, capsys):
     source = str(world["tmp"] / "src" / "Erudition")
     _install_current(world, _receipt(f'directory = "{source}"'))
@@ -323,12 +341,14 @@ def test_an_editable_receipt_is_a_source_install(world, capsys):
     _, out = _upgrade(world, capsys, "--check")
 
     assert out[0] == f"↷ upgrade: would install {PIN} (installed {INSTALLED}, source (D:/GitHub/Erudition))"
+    _install_current(world, "[tool]\nrequirements = []\n")
+    assert _upgrade(world, capsys, "--check")[1][0] == f"↷ upgrade: would install {PIN} (installed {INSTALLED}, pypi)"
 
 
 def test_to_an_older_version_says_downgrading(world, capsys):
-    code, out = _upgrade(world, capsys, "--check", "--to", "0.8.0")
+    code, out = _upgrade(world, capsys, "--check", "--to", "0.10.0")
 
-    assert out == [f"↷ upgrade: would install 0.8.0 (installed {INSTALLED}, pypi)", "  downgrading"]
+    assert out == [f"↷ upgrade: would install 0.10.0 (installed {INSTALLED}, pypi)", "  downgrading"]
     assert code == 0
     assert _installs(world) == []
 
@@ -357,6 +377,9 @@ def test_no_receipt_is_not_a_uv_tool_install(world, capsys):
         f"install it with: uv tool install erudition-mcp=={PIN}"
     ]
     assert code == 1 and _installs(world) == []
+    (world["folder"] / "uv-receipt.toml").write_text("this is [not toml\n", encoding="utf-8")
+    code, (refusal,) = _upgrade(world, capsys, host=host)
+    assert code == 1 and refusal.startswith(f"❌ upgrade: can't read {world['folder'] / 'uv-receipt.toml'} (")
 
 
 def test_a_process_outside_the_tool_folder_is_not_a_uv_tool_install(world, capsys):
@@ -388,11 +411,21 @@ def test_a_malformed_to_is_refused(world, capsys):
     assert _uv_calls(world) == []
 
 
-def test_uv_missing_is_refused(world, capsys):
+def test_uv_missing_is_refused(world, capsys, monkeypatch):
     code, out = _upgrade(world, capsys, host=_host(world, which=lambda name: None))
 
     assert (code, out) == (1, ["❌ upgrade: uv not found; install it from https://docs.astral.sh/uv/"])
     assert _uv_calls(world) == []
+    monkeypatch.setattr(upgrade, "_run", lambda argv, timeout: subprocess.CompletedProcess(argv, 2, "", "error: no dir\n"))
+    assert _upgrade(world, capsys) == (1, ["❌ upgrade: `uv tool dir` failed (error: no dir)"])
+
+    def unstartable(argv, timeout):
+        raise FileNotFoundError(2, "No such file or directory", argv[0])
+
+    monkeypatch.setattr(upgrade, "_run", unstartable)
+    uv = shutil.which("uv")
+    assert _upgrade(world, capsys) == (
+        1, [f"❌ upgrade: `uv tool dir` failed ([Errno 2] No such file or directory: {uv!r})"])
 
 
 def test_a_version_pypi_does_not_have_is_refused(world, capsys):
@@ -426,6 +459,15 @@ def test_pypi_lookup_maps_404_to_false_and_other_errors_to_unreachable(monkeypat
     monkeypatch.setattr(upgrade.urllib.request, "urlopen", raising(urllib.error.URLError("no route")))
     with pytest.raises(upgrade.PyPIUnreachable, match="no route"):
         upgrade.pypi_has("9.9.9")
+    monkeypatch.setattr(upgrade.urllib.request, "urlopen",
+                        raising(urllib.error.HTTPError("u", 503, "Unavailable", None, None)))  # type: ignore[arg-type]
+    with pytest.raises(upgrade.PyPIUnreachable, match="^HTTP 503$"):
+        upgrade.pypi_has("9.9.9")
+    monkeypatch.setattr(upgrade.urllib.request, "urlopen", raising(TimeoutError("timed out")))
+    with pytest.raises(upgrade.PyPIUnreachable, match="^timed out$"):
+        upgrade.pypi_has("9.9.9")
+    monkeypatch.setattr(upgrade.urllib.request, "urlopen", lambda url, timeout: contextlib.nullcontext())
+    assert upgrade.pypi_has("9.9.9") is True
 
 
 # --- failure and rollback --------------------------------------------------
@@ -558,13 +600,59 @@ def test_uv_exiting_0_without_a_good_install_is_rolled_back(world, capsys, monke
     assert not world["prev"].exists()
 
 
+def _raise(error: BaseException):
+    def raising(*args, **kwargs):
+        raise error
+    return raising
+
+
+@pytest.mark.parametrize(("target", "error", "reason"), [
+    ("_run", subprocess.TimeoutExpired("uv", 600), "uv timed out after 600 s"),
+    ("_run", FileNotFoundError(2, "No such file or directory"), "uv didn't start: [Errno 2] No such file or directory"),
+    ("copy2", PermissionError(13, "Permission denied"), "couldn't copy {shim} aside ([Errno 13] Permission denied)"),
+])
+def test_an_install_that_cannot_run_is_rolled_back(world, capsys, monkeypatch, target, error, reason):
+    """The timeout, the missing uv and the failed shim copy are faked; uv tool dir still runs the fake uv."""
+    before = _tree(world["tools"], world["bin"])
+    if target == "_run":
+        real = upgrade._run
+        monkeypatch.setattr(upgrade, "_run", lambda argv, timeout: (
+            _raise(error)() if argv[1:3] == ["tool", "install"] else real(argv, timeout)))
+    else:
+        monkeypatch.setattr(upgrade.shutil, "copy2", _raise(error))
+
+    code, out = _upgrade(world, capsys)
+
+    reason = reason.format(shim=world["bin"] / "erudition")
+    assert (code, out[-1]) == (1, f"❌ upgrade: install failed ({reason}); restored {INSTALLED}")
+    assert _tree(world["tools"], world["bin"]) == before
+    assert not world["prev"].exists()
+
+
+def test_an_interrupted_install_whose_restore_fails_notes_the_manual_line(world, monkeypatch):
+    def interrupted(uv, version, paths):
+        paths.folder.mkdir()
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(upgrade, "_install", interrupted)
+    monkeypatch.setattr(upgrade.shutil, "rmtree", _raise(PermissionError(13, "Permission denied")))
+
+    with pytest.raises(KeyboardInterrupt) as raised:
+        upgrade.replace_install(_child_paths(world), PIN, INSTALLED, "uv", shim=None)
+
+    assert raised.value.__notes__ == [
+        f"restoring {INSTALLED} failed too ([Errno 13] Permission denied); "
+        f"repair by hand: uv tool install --force erudition-mcp=={PIN}"]
+
+
 def test_a_failed_restore_prints_both_errors_and_the_manual_line(world, capsys, monkeypatch):
     monkeypatch.setenv("FAKE_UV_MODE", "fail")
 
     def stuck(path):
         raise PermissionError(13, "Permission denied", str(path))
 
-    code, out = _upgrade(world, capsys, host=_host(world, remove_tree=stuck))
+    monkeypatch.setattr(upgrade.shutil, "rmtree", stuck)
+    code, out = _upgrade(world, capsys)
 
     denied = PermissionError(13, "Permission denied", str(world["folder"]))
     assert out[-1] == (
@@ -585,13 +673,14 @@ def test_a_leftover_prev_is_deleted_first(world, capsys):
     assert code == 0 and not world["prev"].exists()
 
 
-def test_a_leftover_prev_still_in_use_on_windows_is_refused(world, capsys):
+def test_a_leftover_prev_still_in_use_on_windows_is_refused(world, capsys, monkeypatch):
     world["prev"].mkdir()
 
     def in_use(path):
         raise PermissionError(5, "Access is denied", str(path))
 
-    code, out = _upgrade(world, capsys, host=_host(world, platform="win32", remove_tree=in_use))
+    monkeypatch.setattr(upgrade.shutil, "rmtree", in_use)
+    code, out = _upgrade(world, capsys, host=_host(world, platform="win32"))
 
     assert out == [f"❌ upgrade: {world['prev']} is still in use by an old session; close it and rerun"]
     assert code == 1
@@ -610,17 +699,41 @@ def test_a_failing_doctor_keeps_the_install_and_exits_1(world, capsys, monkeypat
     assert not world["prev"].exists()
 
 
+@pytest.mark.parametrize(("doctor", "lines", "last", "code"), [
+    (_raise(subprocess.TimeoutExpired("doctor", 120)), ["(timed out after 120 s)"],
+     f"❌ upgrade: {PIN} installed, but a doctor failed (see above)", 1),
+    (_raise(OSError(8, "Exec format error")), ["(didn't start: [Errno 8] Exec format error)"],
+     f"❌ upgrade: {PIN} installed, but a doctor failed (see above)", 1),
+    (lambda argv, timeout: subprocess.CompletedProcess(argv, 0, "doctor ran\n", ""), ["doctor ran"],
+     f"✅ upgrade: {PIN} installed", 0),
+], ids=["timeout", "unstartable", "prev-undeletable"])
+def test_after_the_install_doctor_and_cleanup_failures_are_reported(world, capsys, monkeypatch, doctor, lines, last,
+                                                                     code):
+    """Each doctor run is faked; the third case also fails deleting `.prev` after a good install."""
+    real = upgrade._run
+    monkeypatch.setattr(upgrade, "_run", lambda argv, timeout: (
+        doctor(argv, timeout) if argv[1] == "doctor" else real(argv, timeout)))
+    warning = []
+    if code == 0:
+        monkeypatch.setattr(upgrade.shutil, "rmtree", _raise(PermissionError(13, "Permission denied")))
+        warning = [f"⚠️ upgrade: couldn't delete {world['prev']} ([Errno 13] Permission denied)"]
+
+    assert _upgrade(world, capsys) == (code, [
+        f"↷ upgrade: installing {PIN} (was {INSTALLED}, pypi)", *warning,
+        "── doctor ──", *lines, "── doctor --scope acme ──", *lines, last])
+
+
 def _doctor_json(monkeypatch, *checks: dict, vault: str = "/v") -> None:
     """Make the fake doctor's `--json` print a schema-1 document of `checks`
     and exit as doctor would."""
     failed = any(check["status"] == "fail" for check in checks)
-    doc = {"schema": 1, "erudition": "0.8.5", "generated_at": "2026-12-10T00:00:00Z", "host": "thisbox",
+    doc = {"schema": 1, "erudition": "0.10.5", "generated_at": "2026-12-10T00:00:00Z", "host": "thisbox",
            "scope": None, "vault": vault, "checks": list(checks), "failed": failed}
     monkeypatch.setenv("FAKE_DOCTOR_JSON", json.dumps(doc))
     monkeypatch.setenv("FAKE_DOCTOR_EXIT", "1" if failed else "0")
 
 
-VERSION_FAIL = {"id": "version", "status": "fail", "subject": None, "detail": f"0.8.5 installed, the vault expects {PIN}",
+VERSION_FAIL = {"id": "version", "status": "fail", "subject": None, "detail": f"0.10.5 installed, the vault expects {PIN}",
                 "fix": "run erudition upgrade"}
 VAULT_OK = {"id": "vault", "status": "ok", "subject": None, "detail": "found", "fix": None}
 
@@ -629,19 +742,19 @@ VAULT_OK = {"id": "vault", "status": "ok", "subject": None, "detail": "found", "
 def test_a_rollback_off_the_pin_whose_only_failure_is_the_version_check_warns_and_exits_0(world, capsys, monkeypatch):
     _doctor_json(monkeypatch, VAULT_OK, VERSION_FAIL)
 
-    code, out = _upgrade(world, capsys, "--to", "0.8.5")
+    code, out = _upgrade(world, capsys, "--to", "0.10.5")
 
     assert out == [
-        f"↷ upgrade: installing 0.8.5 (was {INSTALLED}, pypi), downgrading",
+        f"↷ upgrade: installing 0.10.5 (was {INSTALLED}, pypi), downgrading",
         "── doctor ──",
         "Vault: /v",
         "✅ vault: found",
-        f"❌ version: 0.8.5 installed, the vault expects {PIN} → run erudition upgrade",
+        f"❌ version: 0.10.5 installed, the vault expects {PIN} → run erudition upgrade",
         "── doctor --scope acme ──",
         "Vault: /v",
         "✅ vault: found",
-        f"❌ version: 0.8.5 installed, the vault expects {PIN} → run erudition upgrade",
-        f"⚠️ upgrade: 0.8.5 installed; the vault pins {PIN}, so doctor's version check fails until the pin changes",
+        f"❌ version: 0.10.5 installed, the vault expects {PIN} → run erudition upgrade",
+        f"⚠️ upgrade: 0.10.5 installed; the vault pins {PIN}, so doctor's version check fails until the pin changes",
     ]
     assert code == 0
     vault = str(world["vault"].resolve())
@@ -656,10 +769,10 @@ def test_a_rollback_off_the_pin_with_another_failing_check_still_exits_1(world, 
     hooks_fail = {"id": "hooks", "status": "fail", "subject": None, "detail": "missing", "fix": "run bootstrap"}
     _doctor_json(monkeypatch, VERSION_FAIL, hooks_fail)
 
-    code, out = _upgrade(world, capsys, "--to", "0.8.5")
+    code, out = _upgrade(world, capsys, "--to", "0.10.5")
 
     assert "❌ hooks: missing → run bootstrap" in out
-    assert out[-1] == "❌ upgrade: 0.8.5 installed, but a doctor failed (see above)"
+    assert out[-1] == "❌ upgrade: 0.10.5 installed, but a doctor failed (see above)"
     assert code == 1
 
 
@@ -668,9 +781,9 @@ def test_a_rollback_whose_doctor_exits_1_with_no_failing_record_is_a_doctor_fail
     _doctor_json(monkeypatch, VAULT_OK)
     monkeypatch.setenv("FAKE_DOCTOR_EXIT", "1")
 
-    code, out = _upgrade(world, capsys, "--to", "0.8.5")
+    code, out = _upgrade(world, capsys, "--to", "0.10.5")
 
-    assert out[-1] == "❌ upgrade: 0.8.5 installed, but a doctor failed (see above)"
+    assert out[-1] == "❌ upgrade: 0.10.5 installed, but a doctor failed (see above)"
     assert code == 1
 
 
@@ -679,22 +792,35 @@ def test_a_rollback_with_a_warning_beside_the_version_failure_still_warns_and_ex
     drifted = {"id": "skills", "status": "warn", "subject": None, "detail": "one skill drifted", "fix": None}
     _doctor_json(monkeypatch, VERSION_FAIL, drifted)
 
-    code, out = _upgrade(world, capsys, "--to", "0.8.5")
+    code, out = _upgrade(world, capsys, "--to", "0.10.5")
 
     assert "⚠️ skills: one skill drifted" in out
-    assert out[-1] == f"⚠️ upgrade: 0.8.5 installed; the vault pins {PIN}, so doctor's version check fails until the pin changes"
+    assert out[-1] == f"⚠️ upgrade: 0.10.5 installed; the vault pins {PIN}, so doctor's version check fails until the pin changes"
     assert code == 0
 
 
-@posix_only
-def test_a_rollback_below_0_8_0_runs_the_text_doctor_it_has(world, capsys, monkeypatch):
-    monkeypatch.setenv("FAKE_DOCTOR_EXIT", "1")
+@pytest.mark.parametrize("check", [(), ("--check",)])
+@pytest.mark.parametrize("version", ["0.9.4", "0.9.99"])
+def test_to_a_version_before_0_10_0_is_refused_and_installs_nothing(world, capsys, check, version):
+    code, out = _upgrade(world, capsys, *check, "--to", version)
 
-    code, out = _upgrade(world, capsys, "--to", "0.7.4")
-
-    assert all("--json" not in call["argv"] for call in _doctor_calls(world))
-    assert out[-1] == "❌ upgrade: 0.7.4 installed, but a doctor failed (see above)"
+    assert out == [
+        f"❌ upgrade: 0.12 can't install versions before 0.10.0; run uv tool install --force erudition-mcp=={version}"
+    ]
     assert code == 1
+    assert _installs(world) == []
+
+
+def test_a_pin_before_0_10_0_is_refused_like_to(world, capsys):
+    _set_pin(world, "0.9.4")
+
+    code, out = _upgrade(world, capsys)
+
+    assert out == [
+        "❌ upgrade: 0.12 can't install versions before 0.10.0; run uv tool install --force erudition-mcp==0.9.4"
+    ]
+    assert code == 1
+    assert _installs(world) == []
 
 
 @posix_only
@@ -702,10 +828,10 @@ def test_a_rollback_whose_doctor_prints_no_json_is_a_doctor_failure(world, capsy
     monkeypatch.setenv("FAKE_DOCTOR_JSON", "Traceback (most recent call last):")
     monkeypatch.setenv("FAKE_DOCTOR_EXIT", "1")
 
-    code, out = _upgrade(world, capsys, "--to", "0.8.5")
+    code, out = _upgrade(world, capsys, "--to", "0.10.5")
 
     assert "Traceback (most recent call last):" in out
-    assert out[-1] == "❌ upgrade: 0.8.5 installed, but a doctor failed (see above)"
+    assert out[-1] == "❌ upgrade: 0.10.5 installed, but a doctor failed (see above)"
     assert code == 1
 
 
@@ -791,6 +917,21 @@ def test_windows_alone_hands_the_install_to_a_detached_child(world, capsys):
     assert log_root == world["vault"].resolve()
 
 
+@pytest.mark.parametrize(("failing", "refusal"), [
+    ("processes", "❌ upgrade: couldn't list the running processes ([Errno 1] Snapshot failed)"),
+    ("launch", "❌ upgrade: couldn't start the background install ([Errno 1] Snapshot failed); nothing changed"),
+])
+def test_windows_refuses_when_it_cannot_list_processes_or_start_the_child(world, capsys, failing, refusal):
+    """The Toolhelp snapshot and the detached start are faked to fail."""
+    overrides = {"processes": lambda: _win_tree(world, others=False), failing: _raise(OSError(1, "Snapshot failed"))}
+    before = _tree(world["tools"], world["bin"])
+
+    code, out = _upgrade(world, capsys, host=_host(world, platform="win32", **overrides))
+
+    assert (code, out[-1]) == (1, refusal)
+    assert _installs(world) == [] and _tree(world["tools"], world["bin"]) == before
+
+
 def test_the_default_launcher_uses_launch_py_creation_flags(monkeypatch, tmp_path):
     flags = {"CREATE_NEW_PROCESS_GROUP": 0x200, "CREATE_NO_WINDOW": 0x08000000, "CREATE_BREAKAWAY_FROM_JOB": 0x01000000}
     for name, value in flags.items():
@@ -814,6 +955,7 @@ def test_the_base_interpreter_comes_from_pyvenv_cfg(tmp_path):
     (tmp_path / "venv" / "pyvenv.cfg").write_text(f"home = {home}\nversion = 3.13.5\n", encoding="utf-8")
 
     assert upgrade.base_interpreter(tmp_path / "venv") == str(home / "python.exe")
+    assert upgrade.base_interpreter(tmp_path / "no-venv") == getattr(sys, "_base_executable", sys.executable)
 
 
 def _child_paths(world) -> upgrade.ToolPaths:
@@ -897,6 +1039,30 @@ def test_the_child_gives_up_when_a_pid_never_exits(world):
                         _log_lines(world)[-1])
 
 
+@pytest.mark.parametrize(("case", "reason"), [
+    ("no-listing", "gave up: couldn't list the running processes ([Errno 1] Snapshot failed); nothing changed"),
+    ("prev-exists", "{prev} still exists; nothing changed"),
+    ("folder-gone", "couldn't move {folder} aside ("),
+])
+def test_the_child_gives_up_and_changes_nothing(world, case, reason):
+    if case == "prev-exists":
+        world["prev"].mkdir()
+    if case == "folder-gone":
+        shutil.rmtree(world["folder"])
+    before = _tree(world["tools"].parent, world["bin"])
+
+    code = upgrade.finish_in_background(_child_paths(world), PIN, INSTALLED, _uv(), [], alive=lambda pid: False,
+                                        processes=_raise(OSError(1, "Snapshot failed")) if case == "no-listing"
+                                        else lambda: [])
+
+    assert code == 1 and _installs(world) == []
+    line = _log_lines(world)[-1]
+    assert f" failed {reason.format(prev=world['prev'], folder=world['folder'])}" in line
+    assert line.endswith("; nothing changed")
+    world["log"].unlink()
+    assert _tree(world["tools"].parent, world["bin"]) == before
+
+
 def test_the_next_check_prints_the_child_result_once(world, capsys):
     upgrade.finish_in_background(_child_paths(world), PIN, INSTALLED, _uv(), [300],
                                  alive=lambda pid: False, sleep=lambda s: None)
@@ -909,6 +1075,29 @@ def test_the_next_check_prints_the_child_result_once(world, capsys):
     assert not any("background run" in line for line in second)
     assert not world["log"].exists()
     assert world["log"].with_name("erudition-mcp-upgrade.log.seen").exists()
+
+
+def test_a_log_that_cannot_be_marked_seen_is_printed_with_a_warning(world, capsys):
+    upgrade.finish_in_background(_child_paths(world), PIN, INSTALLED, _uv(), [], alive=lambda pid: False)
+    seen = world["log"].with_name("erudition-mcp-upgrade.log.seen")
+    (seen / "blocker").mkdir(parents=True)
+
+    code, out = _upgrade(world, capsys, "--check", host=_host(world, platform="win32"))
+
+    assert re.fullmatch(rf"✅ upgrade: background run at \S+: installed {re.escape(PIN)}", out[0])
+    assert out[1].startswith(f"⚠️ upgrade: couldn't rename {world['log']} (")
+    assert code == 0 and world["log"].exists()
+
+
+def test_an_interrupted_run_that_cannot_be_restored_is_refused(world, capsys, monkeypatch):
+    _killed_mid_install(world)
+    monkeypatch.setattr(upgrade.os, "rename", _raise(PermissionError(13, "Permission denied")))
+
+    code, out = _upgrade(world, capsys)
+
+    assert (code, out) == (1, [
+        f"❌ upgrade: couldn't restore {world['prev']} left by an interrupted run ([Errno 13] Permission denied)"])
+    assert world["prev"].exists() and not world["folder"].exists()
 
 
 def test_the_child_script_runs_alone_on_a_bare_interpreter(world, tmp_path):
@@ -929,6 +1118,31 @@ def test_the_child_script_runs_alone_on_a_bare_interpreter(world, tmp_path):
     assert result.returncode == 0, result.stderr
     assert f'"=={PIN}"' in _receipt_text(world)
     assert _log_lines(world)[-1].endswith(f" ok installed {PIN}")
+
+
+def test_alive_tells_a_running_pid_from_an_exited_one():
+    gone = subprocess.Popen([sys.executable, "-c", "pass"])
+    gone.wait(timeout=30)
+
+    assert upgrade._alive(os.getpid()) is True
+    assert upgrade._alive(gone.pid) is False
+    if sys.platform != "win32":
+        assert upgrade._alive(1) is True  # init or launchd: a pid this user may not signal still counts
+
+
+def test_a_held_launcher_is_seen_only_on_windows(tmp_path, monkeypatch):
+    """A running image is faked by an `os.open` that refuses, as Windows does."""
+    (tmp_path / "Scripts").mkdir()
+    (tmp_path / "Scripts" / "python.exe").write_bytes(b"")
+
+    real_open = os.open
+    monkeypatch.setattr(upgrade.os, "open", _raise(PermissionError(13, "Permission denied")))
+    monkeypatch.setattr(sys, "platform", "linux")
+    assert upgrade.held_by_a_process(tmp_path) is False
+    monkeypatch.setattr(sys, "platform", "win32")
+    assert upgrade.held_by_a_process(tmp_path) is True
+    monkeypatch.setattr(upgrade.os, "open", real_open)
+    assert upgrade.held_by_a_process(tmp_path) is False
 
 
 def test_the_lister_runs_on_every_platform():

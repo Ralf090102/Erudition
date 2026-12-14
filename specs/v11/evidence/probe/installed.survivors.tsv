@@ -1,0 +1,11 @@
+80-81	survived	If	if entry.name.startswith("."):
+84-84	survived	Continue	continue
+85-86	survived	If	if not entry.is_dir():
+100-101	survived	If	if not lines or lines[0].strip() != "---":
+103-104	survived	If	if line.strip() in ("---", "..."):
+131-132	survived	If	if not isinstance(spec, dict):
+162-162	survived	Assign	installs = installs if isinstance(installs, list) else [installs]
+164-164	survived	Assign	install = install if isinstance(install, dict) else {}
+215-215	survived	Expr	proc.kill()
+216-219	survived	Try	try:
+217-217	survived	Expr	proc.wait(timeout=1)

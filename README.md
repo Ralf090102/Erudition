@@ -177,7 +177,7 @@ remotes = ["github.com/acme-corp"]             # every clone of the org's repos 
 notes = ["Memory/writing.md", "Templates"]
 ```
 
-A zone can also claim single repos by folder name under `projects_root` (`repos = ["Garden"]`). An account table can set `skills` and `claude_md`, as v5 scopes did. A machine whose config folder lives elsewhere sets `account_config_dir = { acme = "D:/claude-acme/.claude" }` in its `[hosts.<name>]` section (0.6.x's `scope_config_dir` still works).
+A zone can also claim single repos by folder name under `projects_root` (`repos = ["Garden"]`). An account table can set `skills` and `claude_md`, as v5 scopes did. A machine whose config folder lives elsewhere sets `account_config_dir = { acme = "D:/claude-acme/.claude" }` in its `[hosts.<name>]` section.
 
 ### What a work account gets
 
@@ -257,23 +257,9 @@ $ erudition access purge acme --apply --yes
 
 `access export` copies the zone's notes, its Log lines and the notes the zone's accounts touched into a folder outside the vault, with a README. A touched note that another zone claims stays out, so one client's export never carries another zone's notes; a touched personal note goes with it. `access purge --apply` removes the account's tagged Log lines and its `touched_by` entries; without it, lint flags them once the account is gone. Then move `01-Projects/Acme` to the archive, drop the account, its zone and any `account_config_dir` entry for it in `[hosts.*]` from the manifest, approve, and delete `~/.claude-acme`.
 
-### Migrating from 0.6.x
-
-0.7.0 reads access from the lock, so a work account refuses every call between installing 0.7.0 and approving. Upgrade in this order:
-
-1. Install 0.7.0 on every machine.
-2. On one machine, from the personal account, turn the `[scopes]` tables into `[access]`, `[accounts]` and `[zones]`, approve, and commit both files together:
-
-```console
-$ erudition access migrate
-Migrated [scopes] to [access], [accounts] and [zones] in System/machines.toml.
-$ erudition access approve --yes
-first approval
-```
-
-3. Pull on every other machine, then run `erudition bootstrap --scope <name>` there for each account.
-
 `erudition scope show` and `scope export` still work as aliases of `access show` and `access export`.
+
+A manifest still in the 0.6.x format (a `[scopes]` table, or `scope_config_dir` in a `[hosts.<name>]` section) is refused with an error naming the file. 0.11.0 is the last version that can migrate it: install `erudition-mcp==0.11.0`, run its `access migrate` command, then upgrade.
 
 ## The taxonomy
 
@@ -640,13 +626,13 @@ Pushing a tag by hand starts nothing.
 Every Release step is safe to repeat: files already on PyPI are skipped, and an existing tag at the same commit passes. A rerun finishes only what is missing.
 
 - **A failed or partial Release run.** Rerun it, or run Release with `workflow_dispatch` and the release merge's full 40-character SHA, from `main`. A shortened SHA, or a commit that isn't on `main`, is refused: `release-check: dispatch sha <sha> is not a full commit on main`. So is a commit that isn't a release merge (its merged PR isn't `release/*` and it doesn't change `__version__`), because publishing it would put a later tree under the version: `release-check: dispatch sha <short> is not a release merge (it doesn't change __version__); dispatch on the release merge`. A commit inside a merged PR that isn't its merge (an earlier commit of a rebase-merged PR) is refused too, since that tree lacks the PR's later commits: `release-check: dispatch sha <short> is inside PR #<n>, not its merge; dispatch on <merge short>`.
-- **No Release run, or a skipped one, after a release merge.** Tests on that merge failed or was cancelled; this includes the non-required `compat` job. Rerun Tests on the merge, or dispatch Release on it.
+- **No Release run, or a skipped one, after a release merge.** Tests on that merge failed or was cancelled. Rerun Tests on the merge, or dispatch Release on it.
 - **`release-check: none: v<x> is released from <short> (its own Release run publishes it; dispatch there if that run failed)`** (an ordinary merge landed on top of a release merge that isn't tagged yet, while that merge's Tests run was still going or had passed under 10 minutes before, or its own Release run, titled `Release <sha>`, was still going). Nothing to do unless that run then fails; if it does, dispatch Release on `<short>`'s full SHA, not on the later commit.
 - **`release-check: v<x> is unpublished and its release merge <short> has no run pending: dispatch Release on <short>`** (the same, but that merge's runs are over: its Tests failed, or its Release run finished without publishing). Dispatch Release on `<short>`'s full SHA. The sibling `<x> is on PyPI but untagged and its release merge <short> has no run pending: dispatch Release on <short>` has the same fix.
 - **`v<x> is unpublished: dispatch Release on the release merge`** (no tag for `<x>`, and no earlier commit on `main` changed `__version__`, so the commit that did wasn't seen as a release merge). Dispatch Release on the release merge. The sibling line `<x> is on PyPI but untagged: dispatch Release on the release merge` has the same fix.
 - **`tag v<x> exists but PyPI has no <x>; investigate`.** The Release run tags only after publishing, so this tag was pushed by hand. Check where it points, delete it (`gh api -X DELETE repos/<owner>/<repo>/git/refs/tags/v<x>`), then dispatch Release on the release merge.
 - **A bad release.** Yank it on PyPI, then open a new release PR with the next patch version. A version number is never reused.
-- **Rolling a machine back.** `erudition upgrade --to <previous>`. It prints `downgrading` in its plan. While the vault still pins the newer version, doctor's version check fails. For a target of 0.8.0 or later (which has `doctor --json`), the run then ends with `⚠️ upgrade: <previous> installed; the vault pins <pin>, so doctor's version check fails until the pin changes` and exits 0; any other failing doctor check still exits 1. Below 0.8.0 the doctors run as text and that failure exits 1, though the install stays. Change the pin to `<previous>` to clear it.
+- **Rolling a machine back.** `erudition upgrade --to <previous>`. It prints `downgrading` in its plan. While the vault still pins the newer version, doctor's version check fails. The run then ends with `⚠️ upgrade: <previous> installed; the vault pins <pin>, so doctor's version check fails until the pin changes` and exits 0; any other failing doctor check still exits 1. A target below 0.10.0 is refused before anything is installed; install it with `uv tool install --force erudition-mcp==<previous>`. Change the pin to `<previous>` to clear it.
 - **The tool folder is missing after a killed upgrade.** If `erudition` can't start, and `erudition-mcp.prev` sits beside the uv tools folder (`uv tool dir`, one level up), the upgrade was killed between moving the old install aside and finishing the new one. Rename `erudition-mcp.prev` back to `erudition-mcp` inside the tools folder, or reinstall: `uv tool install --force erudition-mcp==<x>`. If you reinstall instead of renaming back, the next `erudition upgrade` removes the leftover `erudition-mcp.prev`.
 - **The tool folder is present but has no `uv-receipt.toml`, and `erudition-mcp.prev` sits beside the tools folder.** The upgrade was killed while uv was installing. `erudition upgrade` refuses to choose between them, so delete the incomplete `erudition-mcp` folder and rename `erudition-mcp.prev` back, or run `uv tool install --force erudition-mcp==<x>` and then `erudition upgrade` to clear the leftover.
 - **The tool folder is present but broken** (Windows): use the `uv pip install --python` repair under [Upgrading](#upgrading).
