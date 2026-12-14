@@ -18,6 +18,9 @@ import pytest
 from erudition import dailynote, logline
 from erudition.manifest import machine_name
 
+# Real processes, locks and timing: never two of this group at once under xdist (v12 D8).
+pytestmark = pytest.mark.xdist_group("serial-locks")
+
 INTERFACE = """\
 [folders]
 daily = "Daily/{yyyy}-{mm}/{yyyy}-{mm}-{dd}.md"

@@ -20,6 +20,9 @@ import pytest
 
 from erudition import logline
 
+# Real processes, locks and timing: never two of this group at once under xdist (v12 D8).
+pytestmark = pytest.mark.xdist_group("serial-locks")
+
 DAY = "2026-12-05"
 DAILY = "Daily/2026-12/2026-12-05.md"
 MARKER = "<!--m-->"

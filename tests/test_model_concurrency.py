@@ -35,6 +35,9 @@ from erudition.interface import load_interface
 from erudition.logline import Draft
 from erudition.manifest import load_manifest
 
+# Real processes, locks and timing: never two of this group at once under xdist (v12 D8).
+pytestmark = pytest.mark.xdist_group("serial-model")
+
 DAY = "2026-12-05"
 DAILY = "Daily/2026-12/2026-12-05.md"
 MARKER = "<!--m-->"

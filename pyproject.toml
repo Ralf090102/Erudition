@@ -30,7 +30,7 @@ dependencies = [
 # A dependency group (PEP 735), not an extra: `uv run` installs the `dev`
 # group by default, so `uv run pytest` works on a fresh checkout. pip: `--group dev`.
 [dependency-groups]
-dev = ["pytest>=7.0", "ruff>=0.17", "mypy>=1.10", "hypothesis>=6.100", "pytest-timeout>=2.3"]
+dev = ["pytest>=7.0", "ruff>=0.17", "mypy>=1.10", "hypothesis>=6.100", "pytest-timeout>=2.3", "pytest-xdist>=3.6"]
 
 [project.urls]
 Homepage = "https://github.com/Ralf090102/Erudition"
