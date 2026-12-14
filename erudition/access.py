@@ -30,6 +30,7 @@ from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
 
+from erudition import dailynote
 from erudition.manifest import Manifest, ManifestError, host_key, path_under, same_path_key
 
 Action = Literal["read", "write", "log"]
@@ -268,7 +269,7 @@ def _is_project(note: Path) -> bool:
     from erudition.lint import parse_frontmatter
 
     try:
-        text = note.read_text(encoding="utf-8")
+        text = dailynote.read_text(note)
     except (OSError, UnicodeDecodeError):
         return False
     return parse_frontmatter(text)[0].get("type") == "project"
