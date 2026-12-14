@@ -91,7 +91,7 @@ The sanctioned changes (decision D10 and the "or better" of D1), each test-first
   with a warning instead of reading as "no conflicts"; an unreadable session-start note, plan or Daily is reported
   instead of read as empty; a scoped hook with no vault prints why; a SessionEnd without a session id says so.
 - **Legacy removed** (D2): the 0.6.x `[scopes]`/`scope_config_dir` readers and `access migrate` (a 0.6.x vault gets
-  one error naming 0.11.0 as the last version that migrates it), the `erudition scope` aliases, the 0.7.3 lock
+  one error naming 0.11.0 as the last version that migrates it), the 0.7.3 lock
   compatibility test, and upgrade handling for versions before 0.10.
 - **Bugs the probe found, all present in 0.11.0, fixed:**
   1. After the vault moved, the deny-rule refresh said "no change", so the new vault path was never denied to a
