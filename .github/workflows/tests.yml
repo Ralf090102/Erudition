@@ -41,9 +41,17 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
+      # Windows runs each Python version as two shards (pytest-split on .test_durations); the
+      # other OSes run whole, as shard 1. `Tests summary` proves the shards ran every test once.
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
         python-version: ["3.11", "3.13"]
+        shard: [1, 2]
+        exclude:
+          - os: macos-latest
+            shard: 2
+          - os: ubuntu-latest
+            shard: 2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -63,10 +71,61 @@ jobs:
           # backslashes (D:\t\pt became the relative D:tpt, inside the checkout); use forward slashes.
           printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
       - name: Collected here (the parallel run below must report the same item count)
-        run: pytest --collect-only -q | tail -1
+        shell: bash
+        run: pytest --collect-only -q > collected.txt; tail -1 collected.txt
       # Parallel on every cell; the tests marked xdist_group run one at a time per group. A red run
       # blocks the merge, a crashed worker fails it (--max-worker-restart 0), and nothing is rerun.
-      - run: pytest -n auto --dist loadgroup --max-worker-restart 0 --timeout 300 --durations=25
+      - name: pytest
+        if: runner.os != 'Windows'
+        run: pytest -n auto --dist loadgroup --max-worker-restart 0 --timeout 300 --durations=25
+      # platform: pytest finds its config file before plugins register their options, so a plugin
+      # option's value given after a space reads as a test path and can move the rootdir off the
+      # repo, dropping addopts (-m 'not smoke'). Plugin options with a value take `=`.
+      - name: pytest (shard ${{ matrix.shard }} of 2)
+        if: runner.os == 'Windows'
+        run: >-
+          pytest -n auto --dist loadgroup --max-worker-restart 0 --timeout 300 --durations=25
+          --splits 2 --group ${{ matrix.shard }} --splitting-algorithm least_duration
+          --report-log=shard.jsonl
+      - uses: actions/upload-artifact@v4
+        if: runner.os == 'Windows'
+        with:
+          name: shard-${{ matrix.python-version }}-${{ matrix.shard }}
+          path: |
+            collected.txt
+            shard.jsonl
+
+  tests-summary:
+    # Every test job passed, and on Windows the two shards of each Python version together ran
+    # exactly the tests that cell collected: none missing, none twice (scripts/shard_union.py).
+    # Not on a cancelled run, so a superseded PR run doesn't leave it red.
+    name: Tests summary
+    needs: [test]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - name: Every test job passed
+        run: test "${{ needs.test.result }}" = success
+      - uses: actions/download-artifact@v4
+        with:
+          pattern: shard-*
+          path: shards
+      - name: The Windows shards ran every collected test once
+        run: |
+          for py in 3.11 3.13; do
+            echo "windows $py"
+            for shard in 1 2; do
+              for file in collected.txt shard.jsonl; do
+                test -f "shards/shard-$py-$shard/$file" || { echo "missing: windows $py shard $shard's $file (the shard didn't run or upload)"; exit 1; }
+              done
+            done
+            # Same test IDs in both shards' collections (the summary line carries a timing).
+            diff <(grep :: "shards/shard-$py-1/collected.txt") <(grep :: "shards/shard-$py-2/collected.txt")
+            python3 scripts/shard_union.py "shards/shard-$py-1/collected.txt" \
+              "shards/shard-$py-1/shard.jsonl" "shards/shard-$py-2/shard.jsonl"
+          done
 
   smoke:
     # The installed `erudition` end to end (tests/test_smoke.py): MCP over
