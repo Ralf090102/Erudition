@@ -52,9 +52,6 @@ jobs:
             shard: 2
           - os: ubuntu-latest
             shard: 2
-          - os: windows-latest
-            python-version: "3.13"
-            shard: 2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -119,6 +116,11 @@ jobs:
         run: |
           for py in 3.11 3.13; do
             echo "windows $py"
+            for shard in 1 2; do
+              for file in collected.txt shard.jsonl; do
+                test -f "shards/shard-$py-$shard/$file" || { echo "missing: windows $py shard $shard's $file (the shard didn't run or upload)"; exit 1; }
+              done
+            done
             # Same test IDs in both shards' collections (the summary line carries a timing).
             diff <(grep :: "shards/shard-$py-1/collected.txt") <(grep :: "shards/shard-$py-2/collected.txt")
             python3 scripts/shard_union.py "shards/shard-$py-1/collected.txt" \
