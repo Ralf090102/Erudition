@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -327,8 +328,26 @@ def test_decide_log_waits_out_a_project_note_mid_replace(table, tmp_path, monkey
         return real_read_text(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "read_text", read_text)
+    monkeypatch.setattr(access.sys, "platform", "win32")
     assert decide_log(table, "tuncarp", "Kioku", tmp_path).allowed
     assert len(refusals) == 2
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="mode 000 blocks reads only for a non-root POSIX user")
+def test_an_unreadable_note_costs_no_wait_off_windows(table, tmp_path):
+    """Only Windows refuses a read while another writer replaces the note, so
+    elsewhere an unreadable note is "not a project" at once: one such note
+    must not hold up every log decision."""
+    project_note(tmp_path, "01-Projects/Kioku/Kioku.md")
+    project_note(tmp_path, "01-Projects/Locked/Locked.md")
+    locked = tmp_path / "01-Projects/Locked/Locked.md"
+    locked.chmod(0)
+    try:
+        started = time.monotonic()
+        assert decide_log(table, "tuncarp", "Kioku", tmp_path).allowed
+        assert time.monotonic() - started < 1.0
+    finally:
+        locked.chmod(0o644)
 
 
 def test_decide_log_needs_the_log_grant(tmp_path):

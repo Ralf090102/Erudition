@@ -5,9 +5,10 @@ subprocesses on Windows, which threads in one process can't reproduce. Eight
 workers append Log lines and edit one shared note through the MCP tools,
 the Stop hook runs in a loop, an obsidian-git stand-in commits in a loop, and
 one more worker is killed while it holds the writer lock, which the others
-take over at once because its holder is dead. The victim may take the lock
-only after the eight are done, so one late worker starts after the kill and
-always has a dead holder's lock to take over. Capped at 60 s.
+take over at once because its holder is dead. If the eight finish before
+the victim holds the lock, a late worker started after the kill still takes
+it over, so a dead holder's lock never outlives the run. Capped at 60 s; a
+failure part-way stops every process the test started.
 """
 
 from __future__ import annotations
@@ -177,19 +178,32 @@ def test_real_processes_lose_nothing(world):
     start = time.monotonic()
     deadline = start + CAP_SECONDS
 
-    background = {
-        "obsidian-git": _spawn(OBSIDIAN_GIT, env, str(vault), str(stop_flag)),
-        "stop-hook": _spawn(STOP_LOOP, env, str(stop_flag)),
-    }
-    victim = _spawn(VICTIM, env)
-    workers = {f"worker {n}": _spawn(WORKER, env, str(n), str(LINES)) for n in range(WORKERS)}
+    started: list[subprocess.Popen] = []
 
-    _kill_while_holding_the_lock(victim)
-    workers["worker late"] = _spawn(WORKER, env, str(WORKERS), str(LINES))
+    def spawn(code: str, *args: str) -> subprocess.Popen:
+        started.append(_spawn(code, env, *args))
+        return started[-1]
 
-    results = {name: _finish(proc, deadline) for name, proc in workers.items()}
-    stop_flag.write_text("done", encoding="utf-8")
-    results.update({name: _finish(proc, deadline) for name, proc in background.items()})
+    try:
+        background = {
+            "obsidian-git": spawn(OBSIDIAN_GIT, str(vault), str(stop_flag)),
+            "stop-hook": spawn(STOP_LOOP, str(stop_flag)),
+        }
+        victim = spawn(VICTIM)
+        workers = {f"worker {n}": spawn(WORKER, str(n), str(LINES)) for n in range(WORKERS)}
+
+        _kill_while_holding_the_lock(victim)
+        workers["worker late"] = spawn(WORKER, str(WORKERS), str(LINES))
+
+        results = {name: _finish(proc, deadline) for name, proc in workers.items()}
+        stop_flag.write_text("done", encoding="utf-8")
+        results.update({name: _finish(proc, deadline) for name, proc in background.items()})
+    finally:
+        stop_flag.write_text("done", encoding="utf-8")
+        for proc in started:
+            if proc.poll() is None:
+                proc.kill()
+                proc.communicate(timeout=10)
     elapsed = time.monotonic() - start
 
     failed = {name: err[-500:] for name, (code, err) in results.items() if code != 0}

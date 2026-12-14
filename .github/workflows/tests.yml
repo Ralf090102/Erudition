@@ -70,22 +70,27 @@ jobs:
           # platform: PYTEST_ADDOPTS is split like a shell line, so a backslash path loses its
           # backslashes (D:\t\pt became the relative D:tpt, inside the checkout); use forward slashes.
           printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
-      - name: Collected here (the parallel run below must report the same item count)
+      - name: Collected here (every test below must run exactly once)
         shell: bash
         run: pytest --collect-only -q > collected.txt; tail -1 collected.txt
       # Parallel on every cell; the tests marked xdist_group run one at a time per group. A red run
-      # blocks the merge, a crashed worker fails it (--max-worker-restart 0), and nothing is rerun.
+      # blocks the merge, a crashed worker fails it (--max-worker-restart=0), and nothing is rerun.
+      # platform: pytest finds its config file before plugins register their options, so an option
+      # value given after a space reads as a test path and can move the rootdir off the repo,
+      # dropping addopts (-m 'not smoke'). Every option with a value takes `=`.
       - name: pytest
         if: runner.os != 'Windows'
-        run: pytest -n auto --dist loadgroup --max-worker-restart 0 --timeout 300 --durations=25
-      # platform: pytest finds its config file before plugins register their options, so a plugin
-      # option's value given after a space reads as a test path and can move the rootdir off the
-      # repo, dropping addopts (-m 'not smoke'). Plugin options with a value take `=`.
+        run: >-
+          pytest --numprocesses=auto --dist=loadgroup --max-worker-restart=0 --timeout=300 --durations=25
+          --report-log=run.jsonl
+      - name: The run executed every collected test once
+        if: runner.os != 'Windows'
+        run: python scripts/shard_union.py collected.txt run.jsonl
       - name: pytest (shard ${{ matrix.shard }} of 2)
         if: runner.os == 'Windows'
         run: >-
-          pytest -n auto --dist loadgroup --max-worker-restart 0 --timeout 300 --durations=25
-          --splits 2 --group ${{ matrix.shard }} --splitting-algorithm least_duration
+          pytest --numprocesses=auto --dist=loadgroup --max-worker-restart=0 --timeout=300 --durations=25
+          --splits=2 --group=${{ matrix.shard }} --splitting-algorithm=least_duration
           --report-log=shard.jsonl
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
@@ -114,7 +119,10 @@ jobs:
           path: shards
       - name: The Windows shards ran every collected test once
         run: |
-          for py in 3.11 3.13; do
+          # Every Windows Python version that uploaded a shard, so a version added to the matrix is checked too.
+          versions=$(find shards -mindepth 1 -maxdepth 1 -type d -name 'shard-*' | sed -n 's|^shards/shard-\(.*\)-[12]$|\1|p' | sort -u)
+          test -n "$versions" || { echo "missing: no Windows shard uploaded anything"; exit 1; }
+          for py in $versions; do
             echo "windows $py"
             for shard in 1 2; do
               for file in collected.txt shard.jsonl; do
@@ -154,7 +162,7 @@ jobs:
           # platform: PYTEST_ADDOPTS is split like a shell line, so a backslash path loses its
           # backslashes (D:\t\pt became the relative D:tpt, inside the checkout); use forward slashes.
           printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
-      - run: pytest -m smoke --timeout 300
+      - run: pytest -m smoke --timeout=300
 
   lint:
     runs-on: ubuntu-latest

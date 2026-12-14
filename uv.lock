@@ -336,7 +336,7 @@ dev = [
     { name = "pytest-reportlog", specifier = ">=0.4" },
     { name = "pytest-split", specifier = ">=0.10" },
     { name = "pytest-timeout", specifier = ">=2.3" },
-    { name = "pytest-xdist", specifier = ">=3.6" },
+    { name = "pytest-xdist", specifier = ">=3.7" },
     { name = "ruff", specifier = ">=0.17" },
 ]
 
