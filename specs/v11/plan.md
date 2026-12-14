@@ -1,6 +1,6 @@
 ---
 version: v11
-status: building
+status: done
 signed_off: 2026-12-12
 build: orchestrated
 ---
