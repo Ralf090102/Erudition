@@ -116,7 +116,8 @@ jobs:
         run: |
           for py in 3.11 3.13; do
             echo "windows $py"
-            cmp "shards/shard-$py-1/collected.txt" "shards/shard-$py-2/collected.txt"
+            # Same test IDs in both shards' collections (the summary line carries a timing).
+            diff <(grep :: "shards/shard-$py-1/collected.txt") <(grep :: "shards/shard-$py-2/collected.txt")
             python3 scripts/shard_union.py "shards/shard-$py-1/collected.txt" \
               "shards/shard-$py-1/shard.jsonl" "shards/shard-$py-2/shard.jsonl"
           done
