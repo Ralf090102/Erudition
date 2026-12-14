@@ -157,7 +157,7 @@
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [measure-windows](v12/tickets/01-measure-windows/prd.md) | ready | – | 1 |
+| 01 | [measure-windows](v12/tickets/01-measure-windows/prd.md) | done 2026-12-14: Measure run 49211531275 on draft PR #99 (closed unmerged, branch deleted). Windows py3.13 pytest medians: serial 603 s, `-n auto` on C: 405 s, TEMP on D: 170 s, Dev Drive 173 s → D: kept (58% faster), Dev Drive dropped. Flake list: one, `test_model_concurrency::test_writers_never_lose_an_acknowledged_write` passed 300 s on C: and pytest-timeout ended its worker (already in the `serial` group). Count baseline from main run 49195687682: windows 2017/25, macos 2034/8, ubuntu 2027/15 (passed/skipped). The `serial` group is ~112 s against ~170 s parallel: 03 splits it. `evidence/measure.md` | – | 1 |
 | 02 | [cheap-wins](v12/tickets/02-cheap-wins/prd.md) | ready | 01 | 2 |
 | 03 | [xdist](v12/tickets/03-xdist/prd.md) | ready | 01, 02 | 3 |
 | 04 | [shard-windows](v12/tickets/04-shard-windows/prd.md) (conditional: Windows job > 5 min after 03) | ready | 03 | 4 |
