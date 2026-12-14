@@ -28,6 +28,9 @@ from erudition import access
 from erudition.access import write_lock
 from erudition.manifest import load_manifest
 
+# Real processes, locks and timing: never two of this group at once under xdist (v12 D8).
+pytestmark = pytest.mark.xdist_group("serial-accounts")
+
 N = 50
 NOTE = "01-Projects/Kioku/Kioku.md"
 UNLOCKED = """\

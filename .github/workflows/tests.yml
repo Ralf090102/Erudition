@@ -62,7 +62,11 @@ jobs:
           # platform: PYTEST_ADDOPTS is split like a shell line, so a backslash path loses its
           # backslashes (D:\t\pt became the relative D:tpt, inside the checkout); use forward slashes.
           printf '%s\n' 'TEMP=D:/t' 'TMP=D:/t' 'PYTEST_ADDOPTS=--basetemp=D:/t/pt' >> "$GITHUB_ENV"
-      - run: pytest --timeout 300
+      - name: Collected here (the parallel run below must report the same item count)
+        run: pytest --collect-only -q | tail -1
+      # Parallel on every cell; the tests marked xdist_group run one at a time per group. A red run
+      # blocks the merge, a crashed worker fails it (--max-worker-restart 0), and nothing is rerun.
+      - run: pytest -n auto --dist loadgroup --max-worker-restart 0 --timeout 300 --durations=25
 
   smoke:
     # The installed `erudition` end to end (tests/test_smoke.py): MCP over
