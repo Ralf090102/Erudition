@@ -310,6 +310,27 @@ def test_decide_log(table, tmp_path):
     assert {d.zone for d in refusals} == {None}
 
 
+def test_decide_log_waits_out_a_project_note_mid_replace(table, tmp_path, monkeypatch):
+    """A note another writer is replacing reads as a PermissionError for a
+    moment on Windows (Python opens without FILE_SHARE_DELETE); the log grant
+    must not read that as "not a project". The fake stands in for that
+    sharing violation, raised by the first two reads of the note; it doesn't
+    prove the real Windows timing (tests/test_concurrency_accounts.py races
+    the real thing)."""
+    project_note(tmp_path, "01-Projects/Kioku/Kioku.md")
+    real_read_text, refusals = Path.read_text, []
+
+    def read_text(self, *args, **kwargs):
+        if self.name == "Kioku.md" and len(refusals) < 2:
+            refusals.append(self)
+            raise PermissionError(13, "The process cannot access the file", str(self))
+        return real_read_text(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "read_text", read_text)
+    assert decide_log(table, "tuncarp", "Kioku", tmp_path).allowed
+    assert len(refusals) == 2
+
+
 def test_decide_log_needs_the_log_grant(tmp_path):
     write_manifest(tmp_path, PLAN_EXAMPLE.replace(
         '{ zone = "shared/kioku",         allow = ["read", "write", "log"] }',
