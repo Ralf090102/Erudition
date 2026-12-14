@@ -1,0 +1,75 @@
+name: Measure
+
+# v12 ticket 01: where the Windows test job's time goes, and what fails under xdist.
+# Lives only on the v12/measure draft PR, which is closed unmerged.
+
+on:
+  pull_request:
+    paths: [.github/workflows/measure.yml]
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  measure:
+    name: ${{ matrix.mode }} ${{ matrix.run }} (py${{ matrix.python }})
+    runs-on: windows-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { mode: serial, run: 1, python: "3.13" }
+          - { mode: xdist, run: 1, python: "3.13" }
+          - { mode: xdist, run: 2, python: "3.13" }
+          - { mode: xdist, run: 3, python: "3.13" }
+          - { mode: xdist, run: 4, python: "3.13" }
+          - { mode: xdist, run: 5, python: "3.13" }
+          - { mode: temp-d, run: 1, python: "3.13" }
+          - { mode: temp-d, run: 2, python: "3.13" }
+          - { mode: temp-d, run: 3, python: "3.13" }
+          - { mode: devdrive, run: 1, python: "3.13" }
+          - { mode: devdrive, run: 2, python: "3.13" }
+          - { mode: devdrive, run: 3, python: "3.13" }
+          - { mode: xdist, run: 1, python: "3.11" }
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python }}
+      - run: python -m pip install -U pip
+      - run: pip install -e . --group dev pytest-xdist pytest-timeout
+      - name: Dev Drive
+        if: matrix.mode == 'devdrive'
+        uses: samypr100/setup-dev-drive@562171fe8df7401fdf582d766cd3b6ab80d5b1a0 # v4.1.0
+        with:
+          drive-size: 4GB
+          trusted-dev-drive: true
+      - name: Pick the temp folder
+        run: |
+          case "${{ matrix.mode }}" in
+            temp-d)
+              if ! pwsh -NoProfile -Command 'if (Test-Path D:\) { exit 0 } else { exit 1 }'; then
+                echo "VERDICT: no D: drive on this runner"; exit 1
+              fi
+              dir='D:\t' ;;
+            devdrive) dir="${DEV_DRIVE}\\t" ;;
+            *) exit 0 ;;
+          esac
+          mkdir -p "$(cygpath -u "$dir")"
+          echo "TEMP=$dir" >> "$GITHUB_ENV"
+          echo "TMP=$dir" >> "$GITHUB_ENV"
+          echo "BASETEMP=--basetemp=$dir\\pt" >> "$GITHUB_ENV"
+      - name: pytest
+        run: |
+          if [ "${{ matrix.mode }}" = serial ]; then
+            args="--durations=50"
+          else
+            args="-n auto --timeout 300 -rfE"
+          fi
+          start=$(date +%s)
+          status=0
+          pytest -p no:cacheprovider $args $BASETEMP || status=$?
+          echo "PYTEST_SECONDS=$(( $(date +%s) - start )) mode=${{ matrix.mode }} run=${{ matrix.run }} py=${{ matrix.python }} exit=$status"
+          exit $status
