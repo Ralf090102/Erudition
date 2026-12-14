@@ -153,7 +153,7 @@
 | 14 | [floor-report](v11/tickets/14-floor-report/prd.md) | done 2026-12-14: `docs/v11-floor.md`; full suite 2034 passed, 8 skipped, ruff and mypy clean, oracle identical | 12 (13 if finished) | 5 |
 | 15 | [release-smoke](v11/tickets/15-release-smoke/prd.md) | done 2026-12-14: #96 merged after Windows fixes (5 tests; `project_for` joined the root with the native path flavour), release #97, Release run 49193819172 "releasing 0.12.0" green, tag `v0.12.0`; clean PyPI install passes `pytest -m smoke`. Left to the user: pin 0.12.0 on the real vault, `erudition doctor` on the Mac and wingoat11 | 12, 14 | 6 |
 
-## v12: fast CI, same proof (no release; planning 2026-12-14)
+## v12: fast CI, same proof (no release; sequential, signed off 2026-12-14)
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|

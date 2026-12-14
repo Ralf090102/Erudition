@@ -1,6 +1,8 @@
 ---
 version: v12
-status: planning
+status: building
+signed_off: 2026-12-14
+build: sequential
 ---
 
 # v12: fast CI, same proof (no release)
@@ -74,3 +76,5 @@ One fresh-context critic (Opus) read the plan and every ticket: 13 findings, all
 - 03: `test_stress.py` has no `pytestmark`; the shared `.hypothesis/` folder under xdist is accepted (only the serial-group model test uses it).
 
 ## Amendments
+
+- 2026-12-14: `v12/measure` branches from the signed-off plan commit, not `main`, so the ticket gate in its checkout sees `status: building`; its draft PR therefore also shows `specs/` (closed unmerged either way).
