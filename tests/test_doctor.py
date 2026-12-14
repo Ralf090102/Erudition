@@ -5,6 +5,7 @@
 import fnmatch
 import json
 import os
+import stat
 import subprocess
 import sys
 import textwrap
@@ -131,7 +132,7 @@ def test_doctor_writes_nothing_on_a_broken_machine(healthy, capsys):
     (healthy["home"] / ".claude.json").unlink()
     (healthy["home"] / ".claude" / "CLAUDE.md").unlink()
     shutil.rmtree(healthy["vault"] / "System" / "Claude" / "skills")
-    shutil.rmtree(healthy["vault"] / ".git")
+    shutil.rmtree(healthy["vault"] / ".git", onerror=_writable_then_retry)
     before = _snapshot(healthy["home"], healthy["vault"])
 
     code, out = _doctor(healthy, capsys)
@@ -142,6 +143,12 @@ def test_doctor_writes_nothing_on_a_broken_machine(healthy, capsys):
     assert _line(out, "CLAUDE.md").startswith("❌ CLAUDE.md: ") and "is missing" in _line(out, "CLAUDE.md")
     assert _line(out, "skills").startswith("❌ skills: System/Claude/skills is not in the vault")
     assert _line(out, "untracked").startswith("⚠️ untracked: can't list tracked files")
+
+
+def _writable_then_retry(func, path, _exc):
+    # platform: git writes its objects read-only, and Windows won't delete a read-only file.
+    os.chmod(path, stat.S_IWRITE)
+    func(path)
 
 
 def _append_manifest(setup, text):

@@ -232,7 +232,10 @@ def test_only_a_linked_worktree_of_a_main_checkout_is_found(tmp_path, shape):
         folder = tmp_path / "wt"
     if shape == "corrupt .git file":
         dotgit = folder / ".git"
-        dotgit.write_text(dotgit.read_text(encoding="utf-8").replace("gitdir:", "garbage"), encoding="utf-8")
+        text = dotgit.read_text(encoding="utf-8")
+        # platform: git for Windows marks a worktree's .git file hidden, and Windows refuses to open a hidden file for writing.
+        dotgit.unlink()
+        dotgit.write_text(text.replace("gitdir:", "garbage"), encoding="utf-8")
 
     found = linked_worktree(folder / "a.txt")
     assert found == ((folder, main) if shape == "linked worktree" else None)

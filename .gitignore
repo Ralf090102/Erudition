@@ -9,3 +9,4 @@ erudition.toml
 mutants/
 .coverage*
 .erudition-probe/
+.claude/worktrees/

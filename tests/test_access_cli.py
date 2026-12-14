@@ -363,11 +363,14 @@ def test_zone_grant_with_an_unknown_action_changes_nothing(world):
         result = cli(world, "zone", *args)
         assert (result.returncode, result.stdout.strip()) == (code, said)
         assert world.manifest.read_bytes() == before
-    dated = before.decode("utf-8").replace("[accounts.tuncarp]\n", "[accounts.tuncarp]\nsince = 2024-01-01\n")
-    world.manifest.write_text(dated, encoding="utf-8")
+    newline = b"\r\n" if b"\r\n" in before else b"\n"
+    header = b"[accounts.tuncarp]" + newline
+    assert header in before
+    dated = before.replace(header, header + b"since = 2024-01-01" + newline)
+    world.manifest.write_bytes(dated)
     result = cli(world, "zone", "grant", "tuncarp", "shared/kioku", "read")
     assert (result.returncode, result.stdout.strip()) == (1, "can't write datetime.date(2024, 1, 1) to the manifest")
-    assert world.manifest.read_text(encoding="utf-8") == dated
+    assert world.manifest.read_bytes() == dated
     world.manifest.write_text("[not toml", encoding="utf-8")
     result = cli(world, "zone", "add", "professional/side", "--notes", "01-Projects/Orion")
     assert result.returncode == 1 and result.stdout.startswith(f"Can't read {world.manifest.relative_to(world.vault).as_posix()}: ")

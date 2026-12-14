@@ -287,7 +287,7 @@ def project_for(
     below = _inside(cwd, str(projects_root))
     if not below:
         return None
-    if _inside(str(vault_path), str(Path(projects_root) / below[0])) is not None:
+    if _inside(str(vault_path), str(_pure(str(projects_root)) / below[0])) is not None:
         return None
     return spec.project_for(below[0])
 

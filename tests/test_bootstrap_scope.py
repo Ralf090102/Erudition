@@ -591,7 +591,7 @@ def test_a_missing_scope_template_fails_bootstrap_and_doctor_with_the_fix(setup,
     ("no config_dir", ["❌ scope: account tuncarp has no config_dir → add config_dir to [accounts.tuncarp]"], 1),
     ("no skills_dir", ["❌ skills: the manifest has no [bootstrap] skills_dir → add it"], 1),
     ("skills is a file", ["❌ skills: can't link eru-catchup: ", "❌ skills: can't link tdd: "], 1),
-    ("bad settings", ["❌ settings: {config}/settings.json isn't valid JSON ("], 1),
+    ("bad settings", ["❌ settings: {settings} isn't valid JSON ("], 1),
     ("bad deny record", ["❌ deny: can't read "], 1),
     ("lock gone mid-run", ["❌ deny: System/access.lock is missing → run `erudition access approve` as the personal account"], 1),
     ("broken interface", [], 0),
@@ -630,7 +630,7 @@ def test_scope_steps_that_cant_finish_say_why(setup, capsys, monkeypatch, case, 
     failed = [line for line in out.splitlines() if line.startswith("❌")]
     assert len(failed) == len(lines), out
     for line, expected in zip(failed, lines, strict=True):
-        assert line.startswith(expected.format(config=config)), out
+        assert line.startswith(expected.format(config=config, settings=config / "settings.json")), out
     if case == "skills is a file":
         assert "↷ skills: 0 already linked" in out
     if case == "broken interface":
