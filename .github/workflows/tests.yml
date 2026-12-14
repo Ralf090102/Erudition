@@ -52,6 +52,9 @@ jobs:
             shard: 2
           - os: ubuntu-latest
             shard: 2
+          - os: windows-latest
+            python-version: "3.13"
+            shard: 2
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
