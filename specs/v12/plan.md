@@ -1,0 +1,76 @@
+---
+version: v12
+status: planning
+---
+
+# v12: fast CI, same proof (no release)
+
+**Goal:** a PR's Tests run finishes in 5 minutes or less, with every test still running on every OS and Python version of the matrix.
+
+Scope source: the user's ask ("With 1,800+ tests a small change runs a 12-min CI job"), the council's verdict and the planning thread, 2026-12-14 (round 1 Q1–Q9 and round 2 Q1–Q8, every recommendation accepted). Planned as "v11.1" and named v12 because the ticket gate orders versions by their digits only (`erudition/gate.py` `plan_statuses`): `v11.1` would read as 111 and outrank every later `v12`, `v13`.
+
+## Baseline (two green `main` runs of `.github/workflows/tests.yml`, before v12)
+
+| Job | Duration |
+|---|---|
+| test, windows (3.11, 3.13) | 761–856 s (pytest alone ~700 s) |
+| test, macos | 229–384 s |
+| test, ubuntu | 129–152 s |
+| smoke ×3 | 21–58 s |
+| lint / bootstrap-smoke / release-check | ~20 / ~17 / ~16 s |
+| **PR wall clock** | **~13–14 min**, set by the two Windows jobs |
+
+Locally (Mac, 10 cores, 2026-12-14): serial ~225 s; `pytest -n auto` three runs in a row `2034 passed, 8 skipped` in 49.8 / 44.4 / 50.5 s, no failure. 2,042 tests collected.
+
+## Decisions (the user's, 2026-12-14)
+
+| # | Decision |
+|---|---|
+| D1 | Every test runs on every matrix cell, on PRs and on `main`: no test-impact selection, no cell dropped, no test removed. The test-count cut (v11 ticket 13) is not this version's lever. |
+| D2 | No PyPI release. `__version__` doesn't change; new tools go only into the `dev` dependency group, which the wheel doesn't carry. |
+| D3 | Version number v12, not v11.1 (the gate's digit sort above). The dotted-version sort goes to the backlog. |
+| D4 | Install with `astral-sh/setup-uv` (cache on) and `uv pip install --system -e . --group dev`, which resolves fresh dependencies as pip does today. Not `uv sync --locked`: CI keeps proving the package against what a fresh install gets. `bootstrap-smoke` and `release-check` stay on pip because they prove a plain pip install. |
+| D5 | A Dev Drive or `TEMP` on `D:\` for Windows is kept only if measure-windows shows it saves at least 15% of pytest time. |
+| D6 | Flake rule (into `CLAUDE.md` Conventions): a red run under xdist blocks the merge; a flaky test is fixed or pinned to the `serial` xdist group in the same PR; no automatic reruns (`pytest-rerunfailures` stays out); `--max-worker-restart 0`, so a crashed worker fails the run. |
+| D7 | `-n auto --dist loadgroup --max-worker-restart 0 --timeout 300` go on the CI command line only; `addopts` is unchanged, so `mutation.yml` and a plain `uv run pytest` behave as before. `CLAUDE.md` names `uv run pytest -q -n auto` for local runs. |
+| D8 | The `serial` group starts with `test_model_concurrency`, `test_concurrency_accounts`, `test_single_lock`, `test_stress`; a test joins it only on evidence of a flake under xdist. If the group runs longer than half the parallel pytest time, that is fixed before the merge. |
+| D9 | Cancel superseded runs with `concurrency`, cancel-in-progress on `pull_request` events only. A `main` run is never cancelled: Release waits for it. Every test-running job gets `timeout-minutes: 20`. |
+| D10 | Ticket 04 runs only if a Windows test job is still over 5 minutes (median of 3 PR runs) after 03; otherwise it closes "not needed" with the numbers. If it runs: `pytest-split` with a committed `.test_durations` refreshed by hand, 2 shards per Windows cell (3 only if a shard is still over 5 minutes), and a `Tests summary` job that needs every shard and fails unless the union of their test IDs equals `--collect-only` on that cell. |
+| D11 | One PR per ticket (02, 03, 04), merged in order through the merge gate after the user's "ship"; each PR's own CI run is its ticket's evidence. Measure-windows runs from a draft PR on `v12/measure` that is closed unmerged (the user approved that push and draft PR in round 2). |
+| D12 | Evidence is GitHub's own timings (jobs API): each job's duration, the PR wall clock (run created → completed), passed/skipped per cell, against the baseline above. |
+
+Facts these rest on: Release triggers on the `Tests` workflow's push run by name and reads it by path (`scripts/release_check.py` `TESTS_WORKFLOW`), so jobs added inside `tests.yml` change nothing for it; the workflow keeps its `name: Tests` and its path. The merge gate (`merge_gate.py`) needs every check run on the head commit green, so every new job counts automatically. `tests/conftest.py` already keeps tests out of the real home and git's background maintenance, and no test opens a network port, so xdist's processes share nothing but CPU.
+
+## In scope
+
+| # | Ticket | Wave |
+|---|---|---|
+| 01 | measure-windows: where Windows' 700 s goes, what flakes under xdist, whether TEMP/Dev Drive helps | 1 |
+| 02 | cheap-wins: uv + cache, PR-only cancel, timeouts, the 01-proven Windows disk step | 2 |
+| 03 | xdist on every OS, the `serial` group, the flake rule | 3 |
+| 04 | shard-windows (conditional, D10) | 4 |
+| 05 | smoke: the target met on real PR runs, `main` green, Release says none | 5 |
+
+## Non-goals
+
+- Fewer tests, test-impact selection, a smaller matrix on PRs (D1).
+- Template git fixtures, Windows hook import time, a `pytest -n auto --lf` pre-push habit (backlog).
+- Larger or self-hosted runners.
+- Any change under `erudition/`, to `release.yml`, or to the workflow's name or path.
+
+## Known limits
+
+- GitHub's runner speed varies from run to run; the target is a median over 5 runs, not every run.
+- Fresh dependency resolution (D4) can still turn CI red on an upstream release; that is the proof CI keeps on purpose.
+
+## Spec critic (2026-12-14)
+
+One fresh-context critic (Opus) read the plan and every ticket: 13 findings, all fixed in the tickets.
+- 05, 03: a rerun is a new attempt of the same run, so timings come from the attempts API, `run_started_at` → `updated_at`.
+- 04: shard as a real matrix axis with `exclude`, since `include` would overwrite `shard: 1`; `Tests summary` runs on `!cancelled()`, not `always()`; node IDs come from `pytest-reportlog`, not junitxml; `pytest-split` is proven with xdist locally first, with `pytest-split-ng` as the named fallback and the user's call if neither works.
+- 02: no job-level `if` that is false on PRs, since a `skipped` check run blocks the merge gate; what a Windows timeout looks like (thread method, crashed worker) is checked.
+- 03, 05: passed and skipped counts are compared separately, and against a collect-only count printed in the same job, so a test turning skipped or a stale baseline can't hide a loss; xdist's `N workers [M items]` line is the worker check; `--durations=25` added to the CI line (print only).
+- 01: no `D:` drive is a recorded verdict; `measure.md` is committed in 02's PR.
+- 03: `test_stress.py` has no `pytestmark`; the shared `.hypothesis/` folder under xdist is accepted (only the serial-group model test uses it).
+
+## Amendments

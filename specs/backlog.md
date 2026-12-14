@@ -186,3 +186,10 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 
 - **Mac, first real draft on 0.11.0.** After a session in an allowlisted repo ends, `tail -n 3 <vault>/.erudition/digest.log` reads `summariser: N llm, 0 fallback` with N ≥ 1, and the owner reads two or three of the new drafts (v10/03 step 3).
 - **wingoat11 checks after the 0.11.0 install.** If not run yet: `erudition bootstrap --yes --scope tuncarp --vault <vault>` and `erudition bootstrap --yes` from a plain terminal; then from a personal-account session `erudition doctor --json` (`summarizer` ok), `erudition doctor --scope tuncarp --json` (`failed: false` or only the known warns), and one `digest.log` line as above (v10/03 step 4).
+
+## From v12 planning (deferred 2026-12-14, user)
+
+- **Template git fixtures.** Build each fixture repo and its bare remote once per session and `copytree` it per test, instead of `git init` + commits per test. Deferred: the parallel run (v12) is the first lever; this one changes many fixtures.
+- **Hook import time on Windows.** Process spawn dominates Windows test time and hook latency alike; trimming `erudition.hooks`' import graph is product work, not CI work.
+- **An agent-side `pytest -n auto --lf` before pushing.** A habit in the skills, not in this repo's CI.
+- **The ticket gate sorts versions by their digits only** (`erudition/gate.py` `plan_statuses`): a dotted version such as `v11.1` reads as 111 and outranks `v12`. This is why v12 isn't called v11.1. Fix: parse `v<major>[.<minor>]` as a tuple.
