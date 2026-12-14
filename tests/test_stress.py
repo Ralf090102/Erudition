@@ -5,7 +5,9 @@ subprocesses on Windows, which threads in one process can't reproduce. Eight
 workers append Log lines and edit one shared note through the MCP tools,
 the Stop hook runs in a loop, an obsidian-git stand-in commits in a loop, and
 one more worker is killed while it holds the writer lock, which the others
-take over at once because its holder is dead. Capped at 60 s.
+take over at once because its holder is dead. The victim may take the lock
+only after the eight are done, so one late worker starts after the kill and
+always has a dead holder's lock to take over. Capped at 60 s.
 """
 
 from __future__ import annotations
@@ -183,6 +185,7 @@ def test_real_processes_lose_nothing(world):
     workers = {f"worker {n}": _spawn(WORKER, env, str(n), str(LINES)) for n in range(WORKERS)}
 
     _kill_while_holding_the_lock(victim)
+    workers["worker late"] = _spawn(WORKER, env, str(WORKERS), str(LINES))
 
     results = {name: _finish(proc, deadline) for name, proc in workers.items()}
     stop_flag.write_text("done", encoding="utf-8")
@@ -202,7 +205,7 @@ def test_real_processes_lose_nothing(world):
 
     text = (vault / DAILY).read_text(encoding="utf-8")
     assert text.startswith("---\n") and "\n## Log\n" in text and MARKER in text, f"torn Daily note:\n{text[:500]}"
-    for n in range(WORKERS):
+    for n in range(WORKERS + 1):
         for i in range(LINES):
             assert text.count(logline.format_line("Alpha", f"w{n}-line{i}")) == 1, f"w{n}-line{i}"
         assert text.count(f"marker-w{n}\n") == 1, f"marker-w{n}"
