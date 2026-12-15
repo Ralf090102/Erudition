@@ -22,6 +22,7 @@ import os
 import posixpath
 import re
 import subprocess
+import sys
 import tomllib
 from collections.abc import Callable, Iterable, Iterator, Mapping
 import datetime as dt
@@ -44,6 +45,8 @@ GENERIC = {"self", "profile", "index", "notes", "readme", "inbox", "career"}
 ALLOWED_NAMES = re.compile(r"^(eru|erudition|eruvoice|eru-.*|mcp__.*)$", re.IGNORECASE)
 
 _NAME = re.compile(r"[a-z0-9-]+")
+# platform: only Windows refuses to open a note while another writer replaces it, and only briefly.
+_NOTE_REPLACE_SECONDS = 1.0
 
 
 @dataclass(frozen=True)
@@ -269,7 +272,7 @@ def _is_project(note: Path) -> bool:
     from erudition.lint import parse_frontmatter
 
     try:
-        text = dailynote.read_text(note)
+        text = dailynote.read_text(note, within=_NOTE_REPLACE_SECONDS if sys.platform == "win32" else 0)
     except (OSError, UnicodeDecodeError):
         return False
     return parse_frontmatter(text)[0].get("type") == "project"

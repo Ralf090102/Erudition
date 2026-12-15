@@ -47,10 +47,11 @@ def ensure_workdir(folder: Path) -> Path:
     return folder
 
 
-def _retrying(action, source: Path):
-    """`action()`, retried for a moment while it raises PermissionError (a
-    rename in flight, a reader holding the file open) and `source` exists."""
-    deadline = time.monotonic() + _REPLACE_RETRY_SECONDS
+def _retrying(action, source: Path, within: float = _REPLACE_RETRY_SECONDS):
+    """`action()`, retried for up to `within` seconds while it raises
+    PermissionError (a rename in flight, a reader holding the file open) and
+    `source` exists."""
+    deadline = time.monotonic() + within
     while True:
         try:
             return action()
@@ -104,10 +105,10 @@ def read_json(path: Path) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def read_text(target: Path) -> str:
+def read_text(target: Path, within: float = _REPLACE_RETRY_SECONDS) -> str:
     """`target.read_text(encoding="utf-8")` for a reader that holds no lock:
-    retried for a moment while a writer's rename is in flight."""
-    return _retrying(lambda: target.read_text(encoding="utf-8"), target)
+    retried for up to `within` seconds while a writer's rename is in flight."""
+    return _retrying(lambda: target.read_text(encoding="utf-8"), target, within)
 
 
 def insert_log_line(text: str, line: str) -> str:
