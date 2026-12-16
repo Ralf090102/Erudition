@@ -89,7 +89,7 @@ function needItem(item) {
     h("div", {class: "body"}, h("p", {class: bad ? "bad" : ""}, h("b", {}, item.title), tag(item.account)),
       item.detail ? cut(key, "small muted lines", item.kind === "blocked" ? plain(item.detail) : item.detail) : null,
       more ? muted(more) : null, item.command ? h("p", {}, h("code", {}, item.command)) : null),
-    h("div", {class: "acts"}, item.command ? copyButton(item.command, `copy ${key}`) : null,
+    h("div", {class: "acts"}, item.command && (!item.host || item.host === S.home.host) ? copyButton(item.command, `copy ${key}`) : null,
       item.note ? noteLink(item.note, "Open note") : null));
 }
 function draftItem(item, key) {
@@ -191,10 +191,11 @@ function toasts() {
 }
 
 function needsPanel(panel) {
-  const items = needs();
-  const [shown, more] = limited("needs", items, MAX_ITEMS);
+  const items = needs(), drafts = items.filter(item => item.kind === "draft");
+  const [shown, more] = limited("needs", items.filter(item => item.kind !== "draft"), MAX_ITEMS);
   return h("section", {id: "needs"}, h("h2", {}, items.length ? `Needs you (${items.length})` : "Needs you"),
-    panel.state !== "ok" ? stateText(panel, "needs") : items.length ? [bulkBar(items), shown.map(needItem), more] : h("p", {class: "muted"}, "Nothing needs you."));
+    panel.state !== "ok" ? stateText(panel, "needs") : items.length ? [shown.map(needItem), more,
+      drafts.length ? [h("h3", {}, `Drafts (${drafts.length})`), bulkBar(drafts), drafts.map(needItem)] : null] : h("p", {class: "muted"}, "Nothing needs you."));
 }
 
 function logLine(line, day) {
@@ -283,7 +284,7 @@ function draw() {
   $("app").replaceChildren(
     h("div", {class: "top"}, h("h1", {}, DAY.format(asDay(today()))), h("span", {class: "small muted"}, `As of ${TIME.format(new Date(home.generated_at))}`),
       btn("Refresh", () => load(true), "refresh")),
-    needsPanel(home.needs_you), activityPanel(home.activity), healthPanel(home.health), accessPanel(home.access), projectsPanel(home.projects));
+    needsPanel(home.needs_you), h("div", {}, activityPanel(home.activity), healthPanel(home.health), accessPanel(home.access), projectsPanel(home.projects)));
   $("app").setAttribute("aria-busy", "false");
   document.title = count ? `(${count}) Erudition` : "Erudition";
   fit();

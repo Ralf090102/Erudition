@@ -82,16 +82,21 @@ def test_the_document(vault):
          "command": "erudition bootstrap", "fix": "erudition bootstrap", **here},
         {"kind": "check", "title": "Commands failed on this machine", "detail": "git not found", "note": None,
          "command": None, "fix": "install it: brew install git", **here},
-        {"kind": "check", "title": "Settings failed on desk-pc", "detail": "Run this on desk-pc.", "note": None,
+        {"kind": "check", "title": "Settings failed on desk-pc", "note": None,
+         "detail": "This is my-laptop. Run it on desk-pc; the result arrives with the vault's next sync.",
          "command": "erudition doctor", "fix": None, "host": "desk-pc", "account": "personal",
          "checked_at": "2026-03-09T20:00:00Z"},
         {"kind": "access", "title": "An access change waits for your approval", "note": None,
          "command": "erudition access approve"},
         {"kind": "blocked", "title": "Bakery is blocked", "detail": "Waiting for the price list",
          "note": note("01-Projects/Bakery/Bakery.md"), "command": None},
-        {"kind": "machine", "title": "attic has never reported", "detail": "Run this on attic.", "note": None,
+        {"kind": "machine", "title": "attic has never reported", "note": None, "detail": (
+            "This is my-laptop. Run it on attic, with Erudition 0.13.0 or newer; the result arrives with the vault's next "
+            "sync.\nIf attic was renamed or is gone, remove [hosts.attic] from System/machines.toml."),
          "command": "erudition doctor", "host": "attic", "checked_at": None},
-        {"kind": "machine", "title": "old-pc has stopped reporting", "detail": "Run this on old-pc.", "note": None,
+        {"kind": "machine", "title": "old-pc has stopped reporting", "note": None, "detail": (
+            "This is my-laptop. Run it on old-pc, with Erudition 0.13.0 or newer; the result arrives with the vault's next "
+            "sync.\nIf old-pc was renamed or is gone, remove [hosts.old-pc] from System/machines.toml."),
          "command": "erudition doctor", "host": "old-pc", "checked_at": "2026-03-01T07:00:00Z"},
         {"kind": "draft", "title": "Planned the holiday menu", "detail": None, "note": note("Daily/2026-03-05.md"),
          "command": None, "id": "d1", "date": "2026-03-05", "project": "Bakery", "what": "Planned the holiday menu",

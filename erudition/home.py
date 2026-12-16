@@ -32,6 +32,7 @@ NEW_VISIT_AFTER = dt.timedelta(minutes=30)
 NEXT_OBJECTIVES = 3
 APPROVE = "erudition access approve"
 RUN_DOCTOR = "erudition doctor"
+REPORTS_SINCE = "0.13.0"
 _STATUS_ORDER = {"active": 0, "building": 0, "paused": 1, "done": 3}
 _COMMITS = re.compile(r"(\d+) commits?")
 _COMMAND = re.compile(r"(?:erudition|git) [^();]+")
@@ -65,6 +66,10 @@ def _panel(build_panel: Callable[[], dict[str, Any]]) -> dict[str, Any]:
         return {"state": "off", "message": str(exc), "fix": None}
     except Exception as exc:  # noqa: BLE001
         return {"state": "error", "message": _reason(exc), "fix": None}
+
+
+def _run_there(host: str, version: str = "") -> str:
+    return f"This is {host_key()}. Run it on {host}{version}; the result arrives with the vault's next sync."
 
 
 def _reason(exc: Exception) -> str:
@@ -142,7 +147,7 @@ class _Home:
                 continue
             for account, entry in machine.accounts.items():
                 for check in entry.failed:
-                    yield _item("check", f"{_check_name(check)} failed on {machine.host}", f"Run this on {machine.host}.",
+                    yield _item("check", f"{_check_name(check)} failed on {machine.host}", _run_there(machine.host),
                                 command=_doctor_command(account), fix=None, host=machine.host, account=account,
                                 checked_at=entry.checked_at)
 
@@ -177,8 +182,14 @@ class _Home:
                 continue
             last = max((entry.checked_at for entry in machine.accounts.values()), default=None)
             title = f"{machine.host} has never reported" if last is None else f"{machine.host} has stopped reporting"
-            yield _item("machine", title, f"Run this on {machine.host}.", command=RUN_DOCTOR, host=machine.host,
+            yield _item("machine", title, self._report_again(machine.host), command=RUN_DOCTOR, host=machine.host,
                         checked_at=last)
+
+    def _report_again(self, host: str) -> str:
+        """A machine on an older version runs doctor and still reports
+        nothing; a renamed one keeps its old entry in the manifest."""
+        return (f"{_run_there(host, f', with Erudition {REPORTS_SINCE} or newer')}\n"
+                f"If {host} was renamed or is gone, remove [hosts.{host}] from {self.manifest_path}.")
 
     def _drafts(self) -> Iterator[dict[str, Any]]:
         found, unread = pending.list_pending(self.vault, self.interface, DRAFT_DAYS, self.today)
