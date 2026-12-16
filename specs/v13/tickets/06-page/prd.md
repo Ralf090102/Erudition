@@ -1,6 +1,6 @@
 # 06 page
 
-The layout the user picked in 01, on real data, read-only.
+Layout A of 01 (one column, plan A1), on real data, read-only. A first version: no visual work beyond the prototype.
 
 ## Behaviour
 
@@ -27,7 +27,7 @@ None in the browser.
 - **Loading:** panel outlines, no spinner over the page. A refresh leaves the old content in place.
 - **Empty:** "Nothing needs you." Activity: "No activity in the last 14 days."
 - **Off / error:** the panel's message and its fix; the other panels work.
-- **Overflow:** 8 items per panel, then "Show all (n)". Text over 3 lines is cut, with "more".
+- **Overflow:** 8 items per panel (12 lines in Activity), then "Show all (n)". Text over 3 lines is cut, with "more".
 - **Server gone:** a bar saying "Erudition has stopped. Run `erudition ui` again." The content stays, marked with the time it is from.
 
 ## Edge cases

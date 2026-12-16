@@ -167,7 +167,7 @@
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [prototype](v13/tickets/01-prototype/prd.md) | built 2026-12-16, waiting for the user's pick: `prototype/layouts.html`; 48 page states (3 layouts × 4 data × light/dark × 1440/900 px) with no console error and no horizontal scrolling; Needs you ends within 900 px in all three; Tab reaches every button; approve, edit, discard and undo work; 0 private names | – | 1 |
+| 01 | [prototype](v13/tickets/01-prototype/prd.md) | done 2026-12-16, the user picked A (one column) as a first version (plan A1): `prototype/layouts.html`; 48 page states (3 layouts × 4 data × light/dark × 1440/900 px) with no console error and no horizontal scrolling; Needs you ends within 900 px in all three; Tab reaches every button; approve, edit, discard and undo work; 0 private names | – | 1 |
 | 02 | [memory-mirror](v13/tickets/02-memory-mirror/prd.md) | ready | – | 1 |
 | 03 | [health](v13/tickets/03-health/prd.md) | ready | – | 1 |
 | 04 | [home-data](v13/tickets/04-home-data/prd.md) | ready | 03 | 2 |
