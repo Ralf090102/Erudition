@@ -33,10 +33,12 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import erudition
-from erudition import access, cli, doctor, home, logline
+from erudition import access, cli, doctor, home, logline, pending
 from erudition.config import EruditionConfig, load_config
 from erudition.dailynote import WORKDIR, ensure_workdir, read_json
-from erudition.manifest import host_key
+from erudition.git_utils import commit_write
+from erudition.interface import load_interface
+from erudition.manifest import host_key, load_manifest
 
 LOOPBACK = "127.0.0.1"
 STATE = "ui.json"
@@ -255,6 +257,29 @@ class Server(ThreadingHTTPServer):
             document["health"]["message"] = self.doctor.problem
         return document
 
+    def resolve_drafts(self, body: dict[str, Any]) -> dict[str, Any]:
+        """Approve, edit or discard drafts as the MCP tool does, and say
+        what became of each id."""
+        request = _DraftRequest.read(body)
+        vault, ids = self.config.vault_path, [*request.approve, *request.discard]
+        interface = load_interface(vault, load_manifest(vault, self.config.manifest_path))
+        if interface is None:
+            raise Refused(400, "The vault declares no note interface.")
+        today = dt.datetime.now().date()
+        try:
+            report = pending.resolve_pending(vault, interface, request.approve, request.discard, request.edits,
+                                             home.DRAFT_DAYS, today, expected=request.expected)
+        except TimeoutError:
+            failed = dict.fromkeys(ids, "another program is writing to the vault; try again")
+            return _draft_answer(pending.ResolveReport(failed=failed), [])
+        if report.unknown:
+            _, unread = pending.list_pending(vault, interface, home.DRAFT_DAYS, today)
+            if unread:
+                report.failed |= dict.fromkeys(report.unknown, unread[0].removeprefix("⚠️ "))
+                report.unknown = []
+        warnings = [commit_write(vault, rel, "review") for rel in report.paths] if self.config.auto_commit else []
+        return _draft_answer(report, [report.unrecorded, *warnings])
+
     def process_request(self, request: Any, client_address: Any) -> None:
         with self.idle:
             self.busy += 1
@@ -286,6 +311,45 @@ class Refused(Exception):
     def __init__(self, status: int, why: str):
         super().__init__(why)
         self.status = status
+
+
+@dataclass(frozen=True)
+class _DraftRequest:
+    approve: list[str]
+    discard: list[str]
+    edits: dict[str, str]
+    expected: dict[str, str]
+
+    @classmethod
+    def read(cls, body: dict[str, Any]) -> _DraftRequest:
+        """The checked request. `resolve_pending` takes "all", approves the
+        old text for an empty edit, and moves a draft to the project an edit
+        starts with: the page means none of these, so they are refused."""
+        approve, discard = body.get("approve", []), body.get("discard", [])
+        edits, expected = body.get("edits", {}), body.get("expected", {})
+        if not all(isinstance(ids, list) and all(isinstance(id, str) for id in ids) for ids in (approve, discard)):
+            raise Refused(400, "approve and discard are lists of ids.")
+        if not all(isinstance(texts, dict) and all(isinstance(text, str) for text in texts.values())
+                   for texts in (edits, expected)):
+            raise Refused(400, "edits and expected map ids to texts.")
+        approve = list(dict.fromkeys([*approve, *edits]))
+        ids = [*approve, *discard]
+        if not ids or "all" in ids or len(set(ids)) != len(ids):
+            raise Refused(400, "Name each draft once.")
+        if any(id not in expected for id in ids):
+            raise Refused(400, "expected lacks a draft's line.")
+        for edit in edits.values():
+            if edit.lstrip().startswith("[["):
+                raise Refused(400, "An edit can't change the project.")
+            if not logline.neutralise(edit.partition("→")[0]):
+                raise Refused(400, "Say what happened.")
+        return cls(approve, discard, edits, expected)
+
+
+def _draft_answer(report: pending.ResolveReport, warnings: list[str | None]) -> dict[str, Any]:
+    return {"approved": report.approved, "discarded": report.discarded, "changed": report.changed, "gone": report.unknown,
+            "failed": [{"id": id, "reason": reason} for id, reason in report.failed.items()],
+            "warnings": [warning for warning in warnings if warning]}
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -376,6 +440,8 @@ class Handler(BaseHTTPRequestHandler):
             document = self.server.document()
             self.server.doctor.start_if_failed(document)
             return self._json(self.server.with_doctor(document))
+        if path == "/api/drafts":
+            return self._json(self.server.resolve_drafts(body))
         if path not in ("/api/ping", "/api/bye"):
             raise Refused(404, "Nothing here.")
         page = body.get("page")

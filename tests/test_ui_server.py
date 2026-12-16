@@ -25,7 +25,10 @@ from erudition.access import write_lock
 from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
 
 CHILD = """\
-import json, sys
+import json, os, sys
+if "UI_WORLD_CLOCK" in os.environ:
+    import ui_world
+    ui_world.shift_clock()
 from erudition import ui
 limits, doctor, argv = (json.loads(arg) for arg in sys.argv[1:])
 sys.exit(ui.run(argv, ui.Limits(**limits), tuple(doctor) or ui.DOCTOR))

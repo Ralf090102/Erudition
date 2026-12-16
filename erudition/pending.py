@@ -45,12 +45,15 @@ class ResolveReport:
     paths: list[str] = field(default_factory=list)
     unreadable: list[str] = field(default_factory=list)
     unrecorded: str = ""
+    changed: list[str] = field(default_factory=list)
+    failed: dict[str, str] = field(default_factory=dict)
 
     def message(self) -> str:
         parts = [
             (self.unreadable, f"⚠️ Could not read, nothing changed there: {', '.join(self.unreadable)}"),
             (self.approved, f"Approved {len(self.approved)}: {', '.join(self.approved)}"),
             (self.discarded, f"Discarded {len(self.discarded)}: {', '.join(self.discarded)}"),
+            (self.changed, f"⚠️ Changed since it was read, left alone: {', '.join(self.changed)}"),
             (self.unknown, f"⚠️ No pending line with id: {', '.join(self.unknown)}"),
             (self.unrecorded, f"⚠️ {self.unrecorded}"),
         ]
@@ -219,11 +222,13 @@ def resolve_pending(
     days: int = 60,
     today: dt.date | None = None,
     account: str = "",
+    expected: dict[str, str] | None = None,
 ) -> ResolveReport:
     """Approve (move to `## Log`, edited text if given) or discard pending
     lines by id. `approve=["all"]` / `discard=["all"]` take every pending line.
     An edit for an id implies approving it; a non-personal `account`'s edit
-    carries its tag."""
+    carries its tag. With `expected` (id to the line its reader saw), an id
+    whose line differs by now is left alone and reported as `changed`."""
     edits = edits or {}
     report = ResolveReport()
     items, _ = list_pending(vault, interface, days, today)
@@ -241,6 +246,8 @@ def resolve_pending(
                 text, newline = dailynote.read(target)
             except (OSError, ValueError) as exc:
                 report.unreadable.append(f"{rel} ({exc.__class__.__name__})")
+                report.failed |= {i: f"{rel} can't be read ({exc.__class__.__name__})"
+                                  for i in wanted if i in by_id and by_id[i].path == rel}
                 continue
             lines = text.split("\n")
             resolved: list[tuple[str, str, str | None]] = []
@@ -250,17 +257,23 @@ def resolve_pending(
                     report.unknown.append(id)
                     continue
                 draft = lines[copies[0]].strip()
+                if expected is not None and draft != expected.get(id):
+                    report.changed.append(id)
+                    continue
                 lines = _without(lines, copies)
                 final = None
                 if id in want_approve:
                     final = (_edited(draft, edits[id], account) if id in edits else None) or draft
                     lines = dailynote.insert_log_line("\n".join(lines), final).split("\n")
                 resolved.append((id, draft, final))
+            if expected is not None and not resolved:
+                continue
             updated = "\n".join(dailynote.drop_empty_pending(lines))
             try:
                 _write(vault, target, updated, newline)
             except OSError as exc:
                 report.unreadable.append(f"{rel} ({exc.__class__.__name__}: not written)")
+                report.failed |= {id: f"{rel} can't be written ({exc.__class__.__name__})" for id, _, _ in resolved}
                 continue
             report.paths.append(rel)
             for id, _, final in resolved:

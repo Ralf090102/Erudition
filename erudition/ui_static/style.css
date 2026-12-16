@@ -48,6 +48,11 @@ section { border-top: 1px solid var(--line); padding: 12px 0 16px; }
 .item .slot { width: 13px; flex: none; }
 .acts { display: flex; gap: 5px; flex: none; }
 .clamp { display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden; }
+.bulk { position: sticky; top: 0; background: var(--bg); display: flex; gap: 8px; align-items: center; padding: 6px 0; }
+.edit { display: grid; gap: 5px; margin-top: 5px; }
+.edit input { width: 100%; background: var(--surface); border: 1px solid var(--muted); border-radius: 6px; padding: 4px 8px; }
+#toasts { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); display: grid; gap: 6px; }
+.toast { background: var(--ink); color: var(--bg); border-radius: 8px; padding: 8px 14px; display: flex; gap: 16px; }
 .log { padding: 3px 0; }
 .day { margin-top: 10px; }
 summary { cursor: pointer; padding: 2px 0; }

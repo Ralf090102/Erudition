@@ -29,18 +29,16 @@ sys.path[:0] = [str(REPO), str(REPO / "tests")]
 
 import ui_world  # noqa: E402
 from axe_playwright_python.sync_playwright import Axe  # noqa: E402
-from playwright.sync_api import Browser, Page, sync_playwright  # noqa: E402
+from playwright.sync_api import Browser, Locator, Page, sync_playwright  # noqa: E402
+
+from erudition import logline, pending, verdicts  # noqa: E402
+from erudition.interface import load_interface  # noqa: E402
+from erudition.manifest import load_manifest  # noqa: E402
 
 CHILD = """\
-import datetime, sys
+import sys
 import ui_world
-real = datetime.datetime
-late = real.now(datetime.timezone.utc) - ui_world.NOW
-class Shifted(real):
-    @classmethod
-    def now(cls, tz=None):
-        return real.now(tz) - late
-datetime.datetime = Shifted
+ui_world.shift_clock()
 from erudition import ui
 sys.exit(ui.run(["--no-open"], ui.Limits(), (sys.executable, "-c", "print('{}')")))
 """
@@ -294,6 +292,173 @@ def check_a_reload_keeps_it_and_a_closed_tab_stops_it(site: Callable[..., Site])
     assert not s.ended(12), "closing one of two tabs stopped the server"
     second.close()
     assert s.ended(15) and s.process.returncode == 0
+
+
+# --- drafts -------------------------------------------------------------------
+
+MARCH_5, MARCH_10 = "Daily/2026-03-05.md", "Daily/2026-03-10.md"
+D1, D2 = ui_world.DRAFTS["2026-03-05"].strip(), ui_world.DRAFTS["2026-03-10"].strip()
+
+
+def reviewing(site: Callable[..., Site]) -> Site:
+    """The normal vault with both drafts in view: one is the ninth item."""
+    s = site(normal)
+    s.page.get_by_role("button", name="Show all (9)").click()
+    return s
+
+
+def draft(site: Site, words: str) -> Locator:
+    return site.page.locator("#needs .item", has_text=words)
+
+
+def log_of(site: Site, rel: str) -> str:
+    return (site.vault / rel).read_text(encoding="utf-8").split("## Log (pending)")[0]
+
+
+def waiting_in(site: Site, rel: str) -> str:
+    return (site.vault / rel).read_text(encoding="utf-8").partition("## Log (pending)")[2]
+
+
+def until(holds: Callable[[], bool], within: float = 12) -> None:
+    end = time.monotonic() + within
+    while not holds():
+        assert time.monotonic() < end, "never happened"
+        time.sleep(0.1)
+
+
+def answered(site: Site) -> None:
+    """The undo time is over and the server has answered."""
+    with site.page.expect_response("**/api/drafts", timeout=12_000):
+        pass
+    site.page.locator(".toast", has_text="Saving").wait_for(state="detached")
+
+
+def check_approve_edit_and_discard(site: Callable[..., Site]) -> None:
+    s = reviewing(site)
+    draft(s, "Planned the holiday menu").get_by_role("button", name="Edit").click()
+    assert s.page.evaluate("document.activeElement.value") == "Planned the holiday menu"
+    s.page.keyboard.press("ControlOrMeta+a")
+    s.page.keyboard.type("Planned the spring menu")
+    s.page.get_by_label("Outcome").fill("Two questions")
+    s.page.get_by_role("button", name="Save and approve").click()
+    draft(s, "Labelled the photos").get_by_role("button", name="Discard").click()
+    assert s.page.locator("#needs h2").inner_text() == "Needs you (7)" and s.page.title() == "(7) Erudition"
+    assert s.page.locator(".toast").all_inner_texts() == ["Approved.\nUndo", "Discarded.\nUndo"]
+    assert D1 in waiting_in(s, MARCH_5), "sent before the undo time was over"
+    until(lambda: not waiting_in(s, MARCH_5) and not waiting_in(s, MARCH_10))
+    assert "- [[Bakery]] Planned the spring menu → Two questions (auto:session, acme) ^d1" in log_of(s, MARCH_5)
+    assert "^d2" not in log_of(s, MARCH_10)
+    assert [(r.id, r.verdict) for r in verdicts.read(s.vault)[0]] == [("d1", "edited"), ("d2", "discarded")]
+
+
+def check_an_untouched_edit_is_an_approval(site: Callable[..., Site]) -> None:
+    """The fields show links without their brackets; saving them untouched
+    must keep the links."""
+    line = "- [[Garden]] Labelled the [[Bakery|shop]] photos → 41 photos (auto:session) ^d2"
+    s = site(lambda vault: ui_world.daily(vault, "2026-03-10", "", f"{line}\n"))
+    s.page.get_by_role("button", name="Show all (9)").click()
+    draft(s, "Labelled").get_by_role("button", name="Edit").click()
+    assert s.page.get_by_label("What happened").input_value() == "Labelled the shop photos"
+    s.page.keyboard.press("Enter")
+    answered(s)
+    assert line in log_of(s, MARCH_10) and verdicts.read(s.vault)[0][0].verdict == "approved"
+
+
+def check_an_empty_text_is_not_saved(site: Callable[..., Site]) -> None:
+    s = reviewing(site)
+    draft(s, "Labelled").get_by_role("button", name="Edit").click()
+    s.page.keyboard.press("ControlOrMeta+a")
+    s.page.keyboard.press("Backspace")
+    s.page.keyboard.press("Enter")
+    s.page.get_by_text("Say what happened.").wait_for()
+    s.page.keyboard.press("Escape")
+    assert draft(s, "Labelled the photos").count() == 1 and s.page.locator(".toast").count() == 0
+
+
+def check_typing_survives_a_refresh(site: Callable[..., Site]) -> None:
+    s = reviewing(site)
+    draft(s, "Labelled").get_by_role("button", name="Edit").click()
+    s.page.keyboard.press("Home")
+    s.page.keyboard.type("We ")
+    with s.page.expect_response("**/api/home"):
+        s.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    s.page.wait_for_timeout(300)
+    s.page.keyboard.type("all ")
+    assert s.page.get_by_label("What happened").input_value() == "We all Labelled the photos"
+
+
+def check_two_ticked_at_once(site: Callable[..., Site]) -> None:
+    s = reviewing(site)
+    for box in s.page.get_by_role("checkbox").all():
+        box.check()
+    assert squeeze(s.page.locator(".bulk").inner_text()) == "2 selected: Approve Discard"
+    s.page.locator(".bulk").get_by_role("button", name="Approve").click()
+    assert s.page.locator(".toast").inner_text() == "Approved 2 drafts.\nUndo" and s.page.locator(".bulk").count() == 0
+    answered(s)
+    assert D1 in log_of(s, MARCH_5) and D2 in log_of(s, MARCH_10)
+
+
+def check_undo_changes_nothing(site: Callable[..., Site]) -> None:
+    s = reviewing(site)
+    before = [(s.vault / rel).read_bytes() for rel in (MARCH_5, MARCH_10)]
+    draft(s, "Planned").get_by_role("button", name="Approve").click()
+    draft(s, "Labelled").get_by_role("button", name="Discard").click()
+    with s.page.expect_response("**/api/home"):
+        s.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
+    s.page.wait_for_timeout(300)
+    assert draft(s, "Labelled").count() == draft(s, "Planned").count() == 0, "a refresh brought a waiting draft back"
+    for _ in range(2):
+        s.page.get_by_role("button", name="Undo").first.click()
+    assert draft(s, "Labelled").count() == draft(s, "Planned").count() == 1
+    s.page.wait_for_timeout(7000)
+    assert [(s.vault / rel).read_bytes() for rel in (MARCH_5, MARCH_10)] == before
+
+
+def check_closing_the_tab_saves_what_waits(site: Callable[..., Site]) -> None:
+    s = reviewing(site)
+    draft(s, "Labelled").get_by_role("button", name="Approve").click()
+    s.page.wait_for_timeout(2000)
+    s.page.close()
+    until(lambda: D2 in log_of(s, MARCH_10), within=3)
+    assert s.ended(15) and s.process.returncode == 0
+
+
+def check_a_changed_draft_comes_back(site: Callable[..., Site]) -> None:
+    s = reviewing(site)
+    draft(s, "Labelled").get_by_role("button", name="Approve").click()
+    note = s.vault / MARCH_10
+    note.write_text(note.read_text(encoding="utf-8").replace("41 photos", "42 photos"), encoding="utf-8")
+    answered(s)
+    back = draft(s, "42 photos")
+    back.wait_for()
+    assert "This draft changed. Read it again." in back.inner_text() and "42 photos" not in log_of(s, MARCH_10)
+
+
+def check_a_draft_handled_elsewhere_is_said(site: Callable[..., Site]) -> None:
+    s = reviewing(site)
+    draft(s, "Labelled").get_by_role("button", name="Approve").click()
+    interface = load_interface(s.vault, load_manifest(s.vault))
+    pending.resolve_pending(s.vault, interface, ["d2"], today=ui_world.NOW.date())
+    s.page.locator(".toast", has_text="Already handled elsewhere.").wait_for(timeout=12_000)
+    assert draft(s, "Labelled").count() == 0 and log_of(s, MARCH_10).count("^d2") == 1
+
+
+def check_a_busy_vault_gives_the_draft_back(site: Callable[..., Site]) -> None:
+    s = reviewing(site)
+    draft(s, "Labelled").get_by_role("button", name="Approve").click()
+    with logline.vault_lock(s.vault):
+        s.page.get_by_text("Not saved: another program is writing to the vault; try again.").wait_for(timeout=25_000)
+    assert draft(s, "Labelled").count() == 1 and D2 in waiting_in(s, MARCH_10)
+
+
+def check_a_stopped_server_gives_the_draft_back(site: Callable[..., Site]) -> None:
+    s = reviewing(site)
+    draft(s, "Labelled").get_by_role("button", name="Approve").click()
+    s.process.send_signal(signal.SIGINT)
+    assert s.ended(10)
+    s.page.get_by_text("Not saved: Erudition has stopped.").wait_for(timeout=12_000)
+    assert s.page.locator("#gone").is_visible() and draft(s, "Labelled").count() == 1
+    s.trouble[:] = [text for text in s.trouble if "ERR_CONNECTION_REFUSED" not in text]
 
 
 # --- running ------------------------------------------------------------------

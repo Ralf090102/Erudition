@@ -160,5 +160,19 @@ def drop_interface(vault: Path) -> None:
                         encoding="utf-8")
 
 
+def shift_clock() -> None:
+    """Make `datetime.now()` start at NOW and run on from there, so a child
+    process that serves this vault finds its notes recent."""
+    real = dt.datetime
+    late = real.now(dt.timezone.utc) - NOW
+
+    class Shifted(real):
+        @classmethod
+        def now(cls, tz=None):
+            return real.now(tz) - late
+
+    dt.datetime = Shifted
+
+
 def config() -> EruditionConfig:
     return load_config(in_cwd=False)

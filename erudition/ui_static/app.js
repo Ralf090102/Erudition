@@ -1,9 +1,10 @@
 "use strict";
 
 const MAX_ITEMS = 8, MAX_LINES = 12;
-const PING_MS = 30_000, DOCTOR_MS = 5_000;
+const PING_MS = 30_000, DOCTOR_MS = 5_000, UNDO_MS = 6_000;
 const PAGE = crypto.randomUUID();
-const S = {home: null, gone: false, all: new Set(), open: new Set(), asked: 0, drawn: 0, doctorTimer: 0};
+const S = {home: null, gone: false, all: new Set(), open: new Set(), focus: null, asked: 0, drawn: 0, doctorTimer: 0,
+  waiting: [], done: new Set(), ticked: new Set(), edit: null, told: new Map(), notices: []};
 const $ = id => document.getElementById(id);
 
 /* --- elements. Text only ever goes in as text: nothing here parses HTML. --- */
@@ -21,7 +22,8 @@ const btn = (label, onclick, key, cls) => h("button", {type: "button", class: cl
 const muted = (...kids) => h("p", {class: "small muted"}, ...kids);
 const tag = account => account && account !== "personal" ? [" ", h("span", {class: "tag"}, account)] : null;
 const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
-const plain = text => text.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1").replace(/\*\*(.+?)\*\*/g, "$1").replaceAll("`", "");
+const plain = text => unlinked(text).replace(/\*\*(.+?)\*\*/g, "$1").replaceAll("`", "");
+const unlinked = text => text.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1");
 const noteLink = (path, ...kids) => path ? h("a", {href: `obsidian://open?path=${encodeURIComponent(path)}`}, ...kids) : kids;
 
 /* Text cut after three lines. `fit` shows the button only where text is cut. */
@@ -91,15 +93,108 @@ function needItem(item) {
       item.note ? noteLink(item.note, "Open note") : null));
 }
 function draftItem(item, key) {
-  return h("div", {class: "item"}, h("span", {class: "slot"}), h("div", {class: "body"},
+  const editing = S.edit?.id === item.id;
+  const box = h("input", {type: "checkbox", "data-k": `tick ${item.id}`, "aria-label": `Select the draft: ${plain(item.what).slice(0, 60)}`,
+    onchange: event => { event.target.checked ? S.ticked.add(item.id) : S.ticked.delete(item.id); draw(); }});
+  box.checked = S.ticked.has(item.id);
+  return h("div", {class: "item"}, box, h("div", {class: "body"},
     h("p", {class: "small muted"}, "Draft, ", noteLink(item.note, SHORT.format(asDay(item.date))), ", ", h("b", {}, item.project), tag(item.account)),
-    cut(key, "", plain(item.what), item.outcome ? h("span", {class: "muted"}, ` → ${plain(item.outcome)}`) : null)));
+    editing ? editor(item) : cut(key, "", plain(item.what), item.outcome ? h("span", {class: "muted"}, ` → ${plain(item.outcome)}`) : null),
+    S.told.has(item.id) ? h("p", {class: "bad small", role: "status"}, S.told.get(item.id)) : null),
+    editing ? null : h("div", {class: "acts"},
+      btn("Approve", () => act("approve", [item]), `approve ${item.id}`, "main"),
+      btn("Edit", () => { S.edit = {id: item.id, what: unlinked(item.what), outcome: unlinked(item.outcome)}; S.focus = `what ${item.id}`; draw(); }, `edit ${item.id}`),
+      btn("Discard", () => act("discard", [item]), `discard ${item.id}`)));
 }
+function editor(item) {
+  const field = (name, label) => {
+    const input = h("input", {type: "text", "data-k": `${name} ${item.id}`, "aria-label": label, oninput: event => { S.edit[name] = event.target.value; }});
+    input.value = S.edit[name];
+    return input;
+  };
+  const what = field("what", "What happened"), close = () => { S.edit = null; S.focus = `edit ${item.id}`; draw(); };
+  const save = event => {
+    event.preventDefault();
+    if (!S.edit.what.trim()) {
+      S.told.set(item.id, "Say what happened.");
+      S.focus = `what ${item.id}`;
+      return draw();
+    }
+    const same = S.edit.what === unlinked(item.what) && S.edit.outcome === unlinked(item.outcome);
+    const text = [S.edit.what, S.edit.outcome].map(part => part.replaceAll("→", "->").trim()).filter(Boolean).join(" → ");
+    act("approve", [item], same ? {} : {[item.id]: text});
+  };
+  return h("form", {class: "edit", onsubmit: save, onkeydown: event => { if (event.key === "Escape") close(); }}, what, field("outcome", "Outcome"),
+    h("div", {class: "acts"}, h("button", {class: "main", "data-k": `save ${item.id}`}, "Save and approve"), btn("Cancel", close, `cancel ${item.id}`)));
+}
+function bulkBar(items) {
+  const ticked = items.filter(item => item.kind === "draft" && S.ticked.has(item.id));
+  return ticked.length ? h("div", {class: "bulk"}, `${ticked.length} selected:`, btn("Approve", () => act("approve", ticked), "bulk approve", "main"),
+    btn("Discard", () => act("discard", ticked), "bulk discard")) : null;
+}
+
+/* --- acting on drafts. An action leaves the list at once and is sent when its
+   undo time is over, or when the page is left. The server moves only a draft
+   whose line is still the one shown here. --- */
+
+const hidden = id => S.done.has(id) || S.waiting.some(action => action.items.some(item => item.id === id));
+const needs = () => (S.home.needs_you.items ?? []).filter(item => item.kind !== "draft" || !hidden(item.id));
+
+function act(verb, items, edits = {}) {
+  const ids = items.map(item => item.id), drafts = needs().filter(item => item.kind === "draft");
+  const next = drafts[drafts.findIndex(item => item.id === ids.at(-1)) + 1];
+  const action = {verb, items, edits, sent: false};
+  action.timer = setTimeout(() => send(action), UNDO_MS);
+  S.waiting.push(action);
+  ids.forEach(id => { S.ticked.delete(id); S.told.delete(id); });
+  S.edit = null;
+  S.focus = next ? `${verb} ${next.id}` : `undo ${ids[0]}`;
+  draw();
+}
+function undo(action) {
+  clearTimeout(action.timer);
+  S.waiting = S.waiting.filter(other => other !== action);
+  S.focus = `${action.verb} ${action.items[0].id}`;
+  draw();
+}
+async function send(action, leaving = false) {
+  clearTimeout(action.timer);
+  action.sent = true;
+  toasts();
+  const ids = action.items.map(item => item.id);
+  const answer = await ask("/api/drafts", {approve: action.verb === "approve" ? ids : [], discard: action.verb === "discard" ? ids : [],
+    edits: action.edits, expected: Object.fromEntries(action.items.map(item => [item.id, item.line]))}, leaving);
+  const said = answer ? await answer.json().catch(() => ({error: "no answer"})) : {error: "Erudition has stopped"};
+  S.waiting = S.waiting.filter(other => other !== action);
+  if (said.error) {
+    ids.forEach(id => S.told.set(id, `Not saved: ${said.error}.`));
+  } else {
+    [...said.approved, ...said.discarded, ...said.gone].forEach(id => S.done.add(id));
+    said.changed.forEach(id => S.told.set(id, "This draft changed. Read it again."));
+    said.failed.forEach(({id, reason}) => S.told.set(id, `Not saved: ${reason}.`));
+    if (said.gone.length) notify(said.gone.length === 1 ? "Already handled elsewhere." : `${said.gone.length} already handled elsewhere.`);
+    said.warnings.forEach(notify);
+  }
+  draw();
+  if (answer) load();
+}
+function notify(text) {
+  S.notices.push(text);
+  setTimeout(() => { S.notices.splice(S.notices.indexOf(text), 1); toasts(); }, UNDO_MS);
+}
+function toasts() {
+  $("toasts").replaceChildren(...S.waiting.map(action => {
+    const word = action.verb === "approve" ? "Approved" : "Discarded", count = action.items.length;
+    return h("div", {class: "toast"}, action.sent ? "Saving…" : count > 1 ? `${word} ${count} drafts.` : `${word}.`,
+      action.sent ? null : btn("Undo", () => undo(action), `undo ${action.items[0].id}`, "text"));
+  }), ...S.notices.map(text => h("div", {class: "toast"}, text)));
+}
+
 function needsPanel(panel) {
-  const items = panel.items ?? [];
+  const items = needs();
   const [shown, more] = limited("needs", items, MAX_ITEMS);
   return h("section", {id: "needs"}, h("h2", {}, items.length ? `Needs you (${items.length})` : "Needs you"),
-    panel.state !== "ok" ? stateText(panel, "needs") : items.length ? [shown.map(needItem), more] : h("p", {class: "muted"}, "Nothing needs you."));
+    panel.state !== "ok" ? stateText(panel, "needs") : items.length ? [bulkBar(items), shown.map(needItem), more] : h("p", {class: "muted"}, "Nothing needs you."));
 }
 
 function logLine(line, day) {
@@ -182,8 +277,9 @@ function projectsPanel(panel) {
 
 function draw() {
   if (!S.home) return;
-  const key = document.activeElement?.dataset?.k, top = scrollY, home = S.home;
-  const count = home.needs_you.items?.length ?? 0;
+  const at = document.activeElement, key = S.focus ?? at?.dataset?.k, top = scrollY, home = S.home;
+  const caret = S.focus ? null : [at?.selectionStart, at?.selectionEnd], count = needs().length;
+  S.focus = null;
   $("app").replaceChildren(
     h("div", {class: "top"}, h("h1", {}, DAY.format(asDay(today()))), h("span", {class: "small muted"}, `As of ${TIME.format(new Date(home.generated_at))}`),
       btn("Refresh", () => load(true), "refresh")),
@@ -191,7 +287,12 @@ function draw() {
   $("app").setAttribute("aria-busy", "false");
   document.title = count ? `(${count}) Erudition` : "Erudition";
   fit();
-  if (key) [...document.querySelectorAll("[data-k]")].find(el => el.dataset.k === key)?.focus({preventScroll: true});
+  toasts();
+  const back = key && [...document.querySelectorAll("[data-k]")].find(el => el.dataset.k === key);
+  if (back && back !== document.activeElement) {
+    back.focus({preventScroll: true});
+    if (back.type === "text" && caret?.[0] != null) back.setSelectionRange(...caret);
+  }
   if (scrollY !== top) scrollTo(scrollX, top);
 }
 function setGone(gone) {
@@ -233,7 +334,7 @@ async function load(refresh = false) {
 const ping = () => ask("/api/ping", {page: PAGE});
 
 addEventListener("pageshow", event => { ping(); if (event.persisted) load(); });
-addEventListener("pagehide", () => { ask("/api/bye", {page: PAGE}, true); });
+addEventListener("pagehide", () => { S.waiting.filter(action => !action.sent).forEach(action => send(action, true)); ask("/api/bye", {page: PAGE}, true); });
 addEventListener("resize", fit);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") load(); });
 setInterval(ping, PING_MS);
