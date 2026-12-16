@@ -5,7 +5,7 @@ machine from a vault), `doctor` (check it), `lint` (check the vault's
 notes), `digest` (transcripts and commits into Log lines), `pending` (review
 draft Log lines), `access` (see, approve, export or purge access),
 `zone` (add a zone, grant or revoke it), `scope` (v5 aliases), `upgrade`
-(install the version the vault pins). `--version` (or `-V`) prints the
+(install the version the vault pins), `ui` (the home screen in the browser). `--version` (or `-V`) prints the
 version. With no arguments it starts the MCP server; any other first
 argument exits 2 naming the commands. Subcommands are dispatched before erudition.server is imported, because that module resolves
 its config at import time and can't see the hook's project folder
@@ -40,7 +40,11 @@ def account_refusal(what: str, rest: list[str]) -> str | None:
     account = access.current_account(vault)
     if account.kind == "personal":
         return None
-    return f"Refused: only the personal account can run {what} (this is {account.id})."
+    return refusal(what, account.id)
+
+
+def refusal(what: str, account_id: str) -> str:
+    return f"Refused: only the personal account can run {what} (this is {account_id})."
 
 
 RUNNERS: dict[str, tuple[str, str]] = {
@@ -54,6 +58,7 @@ RUNNERS: dict[str, tuple[str, str]] = {
     "zone": ("erudition.access_cli", "run_zone"),
     "scope": ("erudition.access_cli", "run_scope"),
     "upgrade": ("erudition.upgrade", "run"),
+    "ui": ("erudition.ui", "run"),
 }
 COMMANDS = tuple(RUNNERS)
 USAGE = (
@@ -66,7 +71,7 @@ def main(argv: list[str] | None = None) -> None:
     """With no arguments, start the MCP server (how MCP clients launch it).
     A known command runs; any other first argument exits 2 naming them.
 
-    bootstrap, doctor, lint and pending read the whole vault and the live
+    bootstrap, doctor, lint, pending and ui read the whole vault and the live
     manifest, and upgrade replaces the install every account shares, so only
     the personal account runs them; a work shell reaches them through Bash."""
     args = sys.argv[1:] if argv is None else argv
@@ -92,10 +97,10 @@ def main(argv: list[str] | None = None) -> None:
     if command not in RUNNERS:
         print(f"erudition: unknown command {command}. {USAGE}", file=sys.stderr)
         raise SystemExit(2)
-    if command in ("bootstrap", "doctor", "lint", "pending", "upgrade"):
-        refusal = account_refusal(f"erudition {command}", args[1:])
-        if refusal:
-            print(refusal)
+    if command in ("bootstrap", "doctor", "lint", "pending", "upgrade", "ui"):
+        refused = account_refusal(f"erudition {command}", args[1:])
+        if refused:
+            print(refused)
             raise SystemExit(1)
     module, function = RUNNERS[command]
     run = getattr(importlib.import_module(module), function)

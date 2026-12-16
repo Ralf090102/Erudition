@@ -417,8 +417,11 @@ def wheel_command(args: argparse.Namespace) -> int:
             checked([str(python), "-m", "pip", "install", "--quiet", wheels[0]], 600)
             # Imports only: a bare `erudition` starts the MCP server and waits on stdin.
             # erudition.server resolves its vault at import, so it gets an empty one.
-            code = "import erudition, erudition.cli, erudition.server; print(erudition.__version__)"
-            result = checked([str(python), "-c", code], 120, env={**os.environ, "ERUDITION_VAULT_PATH": str(vault)})
+            # static_files reads every file the home screen serves: a wheel built without one fails naming it.
+            code = ("import erudition, erudition.cli, erudition.server, erudition.ui; erudition.ui.static_files(); "
+                    "print(erudition.__version__)")
+            # cwd: `-c` puts the working folder first on the path, so from the repo this would import the source tree.
+            result = checked([str(python), "-c", code], 120, cwd=tmp, env={**os.environ, "ERUDITION_VAULT_PATH": str(vault)})
             printed = result.stdout.strip().splitlines()
             if not printed:
                 raise Failed("the installed wheel's import printed no version")
