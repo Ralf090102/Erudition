@@ -945,15 +945,14 @@ def sync_memory() -> str:
     Mirror every file (including subfolders) in the vault's memory folder out
     to a local memory directory (e.g. Claude Code's own per-project memory
     folder), so writing a memory once in the vault doesn't also require a
-    manual second write elsewhere. One-way: vault to local, since the vault
-    is the source of truth — local files with no vault-side counterpart are
-    deleted so the local folder stays a true mirror rather than only ever
-    growing. Goes to local_memory_dir if configured (env var or
+    manual second write elsewhere. One-way: vault to local. A copy whose
+    memory is gone from the vault is deleted; a local file Erudition didn't
+    write, or that was edited since, is left alone and named. Goes to local_memory_dir if configured (env var or
     erudition.toml), else Claude Code's per-project memory folder for this
     vault. Refuses, changing nothing, if the vault's memory folder is missing.
     """
     target = memory_sync.destination(_config.local_memory_dir, None, VAULT_PATH)
-    return memory_sync.mirror(_resolve(_config.memory_folder), target, _config.memory_folder)[1]
+    return memory_sync.mirror(_resolve(_config.memory_folder), target, _config.memory_folder, VAULT_PATH).message
 
 
 if __name__ == "__main__":

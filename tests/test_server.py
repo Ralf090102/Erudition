@@ -679,12 +679,17 @@ def test_sync_memory_removes_orphaned_local_files(reload_server, vault_path, tmp
     (vault_path / "Memory").mkdir()
     (vault_path / "Memory" / "keep.md").write_text("keep me", encoding="utf-8")
 
-    (local_mem / "Orion").mkdir(parents=True)
-    (local_mem / "stale.md").write_text("stale", encoding="utf-8")
-    (local_mem / "Orion" / "stale2.md").write_text("stale2", encoding="utf-8")
-
+    (vault_path / "Memory" / "Orion").mkdir()
+    for stale in (vault_path / "Memory" / "stale.md", vault_path / "Memory" / "Orion" / "stale2.md"):
+        stale.write_text("stale", encoding="utf-8")
     server.sync_memory()
+    (local_mem / "own.md").write_text("the agent's own", encoding="utf-8")
+    for stale in (vault_path / "Memory" / "stale.md", vault_path / "Memory" / "Orion" / "stale2.md"):
+        stale.unlink()
 
+    assert "Deleted 2" in server.sync_memory()
+
+    assert (local_mem / "own.md").exists()
     assert not (local_mem / "stale.md").exists()
     assert not (local_mem / "Orion" / "stale2.md").exists()
     assert (local_mem / "keep.md").exists()

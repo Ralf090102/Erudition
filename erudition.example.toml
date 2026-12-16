@@ -27,9 +27,15 @@ auto_commit = false
 memory_folder = "Memory"
 
 # Optional. Where sync_memory mirrors the memory folder to — e.g. an agent's
-# own local/per-project memory directory. Leave unset (or omit this line) if
-# you don't use sync_memory; it errors clearly instead of doing nothing silently.
+# own local/per-project memory directory. Unset, they go to Claude Code's
+# memory folder for the vault.
 # local_memory_dir = "/path/to/local/memory/dir"
+
+# Optional. Which sessions the Stop hook copies the vault's memories into:
+# "vault" (the default) for sessions opened in the vault, "everywhere" for
+# every repo. Files Claude Code wrote itself are never changed either way.
+# Env: ERUDITION_MEMORY_MIRROR.
+# memory_mirror = "vault"
 
 # Only used by the optional `erudition hook session-start` CLI subcommand (see
 # README's "Hooks" section). Vault-relative

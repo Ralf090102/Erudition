@@ -71,3 +71,5 @@ One branch `v13/build`, one PR to `main` after 08 and 09 steps 1–4. The releas
 ## Amendments
 
 **A1 (2026-12-16, user). Layout A, one column, as a first version.** The real UI design hasn't been brainstormed yet and comes later as its own work. So 06 builds A as the prototype shows it and spends nothing on visual polish; the data API (04, 05) is what must last, and `ui_static/` must be replaceable without touching it. Activity shows 12 lines before "Show all", as in the prototype; the other panels show 8.
+
+**A2 (2026-12-16, ticket 02).** The mirror's record keeps the last index block's text (`index_block`), not a hash of it, so lines Claude added inside the block are found without git. Two files off 02's list changed: `erudition/dailynote.py` (`write_bytes_atomic`, so the mirror copies bytes with the vault's one atomic writer) and `tests/conftest.py` (clears the new setting's variable).

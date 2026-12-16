@@ -162,7 +162,7 @@ class Writers(RuleBasedStateMachine):
             result = self.server.save_memory(
                 "user", f"note {token}", "hook", f"{token} (stated {DAY})", sessions=DAY
             )
-            ok, _ = memory_sync.mirror(self.vault / "Memory", self.memory_target, "Memory")
+            ok = memory_sync.mirror(self.vault / "Memory", self.memory_target, "Memory").ok
             return result.startswith("Written") and ok
         raise AssertionError(kind)
 
@@ -305,7 +305,10 @@ class Writers(RuleBasedStateMachine):
             return
         source = {p.relative_to(self.vault / "Memory"): p.read_bytes() for p in (self.vault / "Memory").rglob("*.md")}
         target = {p.relative_to(self.memory_target): p.read_bytes() for p in self.memory_target.rglob("*.md")}
+        index, block = source.pop(Path("MEMORY.md"), None), target.pop(Path("MEMORY.md"), None)
         assert source == target
+        assert (index is None) == (block is None)
+        assert index is None or index.strip() in block
 
 
 def test_writers_never_lose_an_acknowledged_write(template, monkeypatch, tmp_path):

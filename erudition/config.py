@@ -98,6 +98,7 @@ class EruditionConfig:
     session_start_note: str
     manifest_path: str
     scope: str | None
+    memory_mirror: str = "vault"
 
 
 def _file_data(in_cwd: bool) -> dict:
@@ -160,6 +161,9 @@ def load_config(project_dir: str | Path | None = None, in_cwd: bool = True) -> E
             "erudition.toml."
         )
     auto_commit = os.environ.get("ERUDITION_AUTO_COMMIT")
+    memory_mirror = os.environ.get("ERUDITION_MEMORY_MIRROR") or file_data.get("memory_mirror", "vault")
+    if memory_mirror not in ("vault", "everywhere"):
+        raise EruditionConfigError(f'memory_mirror is {memory_mirror!r}; it must be "vault" or "everywhere"')
     local_memory_dir = os.environ.get("ERUDITION_LOCAL_MEMORY_DIR") or file_data.get("local_memory_dir")
     return EruditionConfig(
         vault_path=_vault_dir(vault_path_raw),
@@ -173,4 +177,5 @@ def load_config(project_dir: str | Path | None = None, in_cwd: bool = True) -> E
         or file_data.get("session_start_note", "Memory/CURRENT.md"),
         manifest_path=file_data.get("manifest_path", DEFAULT_MANIFEST_PATH),
         scope=(os.environ.get("ERUDITION_SCOPE") or "").strip() or None,
+        memory_mirror=memory_mirror,
     )
