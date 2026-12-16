@@ -41,7 +41,8 @@ def vault(tmp_path, monkeypatch):
     monkeypatch.chdir(elsewhere)
 
     vault = tmp_path / "vault"
-    (vault / "Memory").mkdir(parents=True)
+    (vault / ".obsidian").mkdir(parents=True)
+    (vault / "Memory").mkdir()
     (vault / "Memory" / "CURRENT.md").write_text("Checkpoint.\n", encoding="utf-8")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
     return vault

@@ -1,0 +1,505 @@
+"""`erudition ui` (v13/05): the real process on `ui_world`, spoken to over
+HTTP. `Ui` starts `ui.run` in a child with short limits and a stand-in
+doctor that counts its runs; one test uses the real doctor. What a browser
+does with cookies, reloads and closed tabs is checked in scripts/ui_check.py."""
+
+from __future__ import annotations
+
+import datetime as dt
+import http.client
+import json
+import os
+import signal
+import subprocess
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+import erudition
+import ui_world
+from erudition import doctor, ui
+from erudition.access import write_lock
+from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
+
+CHILD = """\
+import json, os, sys
+if "UI_WORLD_CLOCK" in os.environ:
+    import ui_world
+    ui_world.shift_clock()
+from erudition import ui
+limits, doctor, argv = (json.loads(arg) for arg in sys.argv[1:])
+sys.exit(ui.run(argv, ui.Limits(**limits), tuple(doctor) or ui.DOCTOR))
+"""
+STUB = """\
+import os, sys
+with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as f:
+    f.write(" ".join(sys.argv[1:]) + "\\n")
+print(os.environ.get("STUB_PRINTS", "{}"))
+sys.exit(1)
+"""
+
+
+class Ui:
+    """One `erudition ui` process and a client that knows its link."""
+
+    def __init__(self, tmp: Path, *argv: str, cwd: Path | None = None, real_doctor: bool = False, **limits: float):
+        stub = tmp / "stub.py"
+        stub.write_text(STUB, encoding="utf-8")
+        self.log = tmp / "doctor-runs.txt"
+        command = [] if real_doctor else [sys.executable, str(stub)]
+        flags = subprocess.CREATE_NEW_PROCESS_GROUP if sys.platform == "win32" else 0
+        self.process = subprocess.Popen(
+            [sys.executable, "-c", CHILD, json.dumps({"tick": 0.05, **limits}), json.dumps(command),
+             json.dumps(argv or ["--no-open"])],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", cwd=cwd or tmp,
+            env={**os.environ, "STUB_LOG": str(self.log), "PYTHONIOENCODING": "utf-8"}, creationflags=flags)
+        self.link, self.cookie, self.port = "", "", 0
+
+    def ready(self) -> Ui:
+        seen = []
+        assert self.process.stdout is not None
+        for line in self.process.stdout:
+            seen.append(line)
+            if line.startswith("http://"):
+                self.link = line.strip()
+                self.port = int(self.link.split(":")[2].split("/")[0])
+                return self
+        raise AssertionError(f"no link: {''.join(seen)}")
+
+    @property
+    def login_path(self) -> str:
+        return self.link.split(str(self.port), 1)[1]
+
+    def ask(self, method: str, path: str, body: object = None, **headers: str | None) -> tuple[int, str, dict[str, str]]:
+        host = f"127.0.0.1:{self.port}"
+        sent: dict[str, str | None] = {"Host": host, "Cookie": self.cookie or None}
+        if method == "POST":
+            sent |= {"Origin": f"http://{host}", "Content-Type": "application/json"}
+        sent |= {name.replace("_", "-"): value for name, value in headers.items()}
+        data = None if body is None else body if isinstance(body, bytes) else json.dumps(body).encode()
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=20)
+        try:
+            connection.putrequest(method, path, skip_host=True, skip_accept_encoding=True)
+            for name, value in sent.items():
+                if value is not None:
+                    connection.putheader(name, value)
+            if method == "POST":
+                connection.putheader("Content-Length", str(len(data or b"")))
+            connection.endheaders(data)
+            answer = connection.getresponse()
+            return answer.status, answer.read().decode(), {k.lower(): v for k, v in answer.getheaders()}
+        finally:
+            connection.close()
+
+    def login(self) -> Ui:
+        self.ready()
+        status, _, headers = self.ask("GET", self.login_path)
+        assert status == 200
+        self.cookie = headers["set-cookie"].split(";")[0]
+        return self
+
+    def home(self) -> dict:
+        status, text, _ = self.ask("GET", "/api/home")
+        assert status == 200, text
+        return json.loads(text)
+
+    def settled(self) -> dict:
+        """The document once no doctor runs."""
+        for _ in range(400):
+            document = self.home()
+            if not document["doctor_running"]:
+                return document
+            time.sleep(0.05)
+        raise AssertionError("doctor never ended")
+
+    def runs(self) -> list[str]:
+        return self.log.read_text(encoding="utf-8").splitlines() if self.log.exists() else []
+
+    def ends(self, within: float = 15) -> int:
+        return self.process.wait(within)
+
+
+def result_from(vault: Path, hours_ago: float, failed: bool = True) -> None:
+    """This machine's doctor result, dated from the real clock the server uses."""
+    stamp = (dt.datetime.now(dt.timezone.utc) - dt.timedelta(hours=hours_ago)).strftime(doctor.CACHE_TIME)
+    checks = [ui_world.check("skills", "fail" if failed else "ok", "not linked: recipes", "erudition bootstrap")]
+    doctor.write_cache(vault, "personal", {
+        "schema": 1, "erudition": "0.13.0", "generated_at": stamp, "checks": checks, "host": ui_world.HOST,
+        "scope": None, "vault": str(vault), "failed": failed})
+
+
+@pytest.fixture
+def vault(tmp_path, monkeypatch):
+    vault = ui_world.build(tmp_path, monkeypatch)
+    result_from(vault, hours_ago=1)
+    return vault
+
+
+@pytest.fixture
+def start(tmp_path, vault):
+    started: list[Ui] = []
+
+    def _start(*argv: str, **options) -> Ui:
+        started.append(Ui(tmp_path, *argv, **options))
+        return started[-1]
+
+    yield _start
+    for running in started:
+        running.process.kill()
+        running.process.wait(10)
+        if running.process.stdout:
+            running.process.stdout.close()
+
+
+def state(vault: Path) -> dict:
+    return json.loads((vault / ".erudition/ui.json").read_text(encoding="utf-8"))
+
+
+# --- login and refusals ----------------------------------------------------------
+
+
+def test_the_link_works_once_and_gives_the_page(start):
+    server = start().login()
+
+    document = server.home()
+    assert document["schema"] == 1 and document["activity"]["state"] == "ok" and document["doctor_running"] is False
+    status, text, headers = server.ask("GET", "/")
+    assert status == 200 and "<title>Erudition</title>" in text
+    assert headers["content-security-policy"] == "default-src 'self'; frame-ancestors 'none'"
+    assert (headers["cache-control"], headers["x-content-type-options"], headers["referrer-policy"]) == (
+        "no-store", "nosniff", "no-referrer")
+
+    again, text, _ = server.ask("GET", server.login_path, Cookie=None)
+    assert again == 403 and "Run `erudition ui` again" in text
+
+
+def test_the_login_answer_sets_a_strict_cookie_and_moves_on(start):
+    server = start().ready()
+    status, text, headers = server.ask("GET", server.login_path)
+    assert status == 200 and 'content="0;url=/"' in text
+    assert headers["set-cookie"].startswith(f"erudition_{server.port}=")
+    assert "HttpOnly" in headers["set-cookie"] and "SameSite=Strict" in headers["set-cookie"]
+
+
+def test_a_login_link_expires(start):
+    server = start(login=0.1).ready()
+    time.sleep(0.3)
+    assert server.ask("GET", server.login_path)[0] == 403
+
+
+@pytest.mark.parametrize("method, path, body, headers, status", [
+    ("GET", "/api/home", None, {"Cookie": None}, 403),
+    ("GET", "/", None, {"Cookie": None}, 403),
+    ("GET", "/api/home", None, {"Cookie": "erudition_{port}=wrong"}, 403),
+    ("GET", "/api/home", None, {"Host": "localhost:{port}"}, 403),
+    ("GET", "/api/home", None, {"Host": "evil.example"}, 403),
+    ("GET", "/..%2f..%2fpyproject.toml", None, {}, 404),
+    ("GET", "/../../pyproject.toml", None, {}, 404),
+    ("GET", "/api/nothing", None, {}, 404),
+    ("PUT", "/api/home", None, {}, 501),
+    ("POST", "/api/ping", {"page": "a"}, {"Cookie": None}, 403),
+    ("POST", "/api/ping", {"page": "a"}, {"Origin": "http://evil.example"}, 403),
+    ("POST", "/api/ping", {"page": "a"}, {"Origin": None}, 403),
+    ("POST", "/api/ping", {"page": "a"}, {"Host": "evil.example"}, 403),
+    ("POST", "/api/ping", b"page=a", {"Content_Type": "application/x-www-form-urlencoded"}, 415),
+    ("POST", "/api/ping", b'{"page": "' + b"a" * 70_000 + b'"}', {}, 413),
+    ("POST", "/api/ping", b"[1]", {}, 400),
+    ("POST", "/api/ping", b"{", {}, 400),
+    ("POST", "/api/ping", {"page": 3}, {}, 400),
+    ("POST", "/api/ping", {"page": "a" * 65}, {}, 400),
+    ("POST", "/control/stop", {}, {}, 403),
+    ("POST", "/control/login-link", {}, {"X_Erudition_Control": "wrong"}, 403),
+])
+def test_a_request_that_is_refused(start, method, path, body, headers, status):
+    server = start().login()
+    headers = {name: value and value.format(port=server.port) for name, value in headers.items()}
+    got, text, _ = server.ask(method, path, body, **headers)
+    assert got == status, text
+    if path.startswith("/api/") and method != "PUT":
+        assert "error" in json.loads(text)
+    server.home()
+
+
+def test_the_server_listens_on_loopback_only(vault):
+    server = ui.Server(ui_world.config(), ui.Limits(), ("true",))
+    try:
+        assert server.socket.getsockname()[0] == "127.0.0.1"
+    finally:
+        server.server_close()
+
+
+# --- one server per vault -----------------------------------------------------------
+
+
+def test_a_second_start_gives_a_new_link_to_the_running_server(start, vault):
+    first = start().login()
+    second = start().ready()
+    assert second.ends() == 0 and second.port == first.port and second.link != first.link
+    assert second.ask("GET", second.login_path)[0] == 200
+    assert state(vault)["pid"] == first.process.pid
+    first.home()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+def test_the_state_file_is_private(start, vault):
+    start().ready()
+    assert (vault / ".erudition/ui.json").stat().st_mode & 0o777 == 0o600
+
+
+def test_two_starts_at_once_leave_one_server(start):
+    both = [start(), start()]
+    threads = [threading.Thread(target=server.ready) for server in both]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(30)
+    assert both[0].port == both[1].port != 0
+    time.sleep(0.5)
+    assert sorted(server.process.poll() is None for server in both) == [False, True]
+
+
+def test_the_second_of_two_starts_waits_for_the_first_to_be_findable(vault, monkeypatch):
+    """The first is held between opening its port and writing ui.json, where
+    a second start would find nobody."""
+    made, real_init, real_write = [], ui.Server.__init__, ui._write_state
+
+    def init(self, *args):
+        made.append(self)
+        real_init(self, *args)
+
+    def write(*args):
+        time.sleep(0.5)
+        real_write(*args)
+
+    monkeypatch.setattr(ui.Server, "__init__", init)
+    monkeypatch.setattr(ui, "_write_state", write)
+    limits = ui.Limits(no_page=1, tick=0.05)
+    threads = [threading.Thread(target=ui.serve, args=(ui_world.config(), True, limits, ("true",))) for _ in range(2)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+    assert len(made) == 1
+
+
+def test_a_killed_server_is_replaced(start, vault):
+    dead = start().ready()
+    dead.process.kill()
+    dead.process.wait(10)
+    assert state(vault)["pid"] == dead.process.pid
+    start().login().home()
+    assert state(vault)["pid"] != dead.process.pid
+
+
+def test_a_server_of_another_version_is_replaced(start, vault):
+    old = start().login()
+    path = vault / ".erudition/ui.json"
+    path.write_text(json.dumps({**state(vault), "version": "0.1.0"}), encoding="utf-8")
+    new = start().login()
+    assert old.ends() == 0
+    new.home()
+    assert state(vault)["pid"] == new.process.pid and state(vault)["version"] == erudition.__version__
+
+
+# --- stopping --------------------------------------------------------------------------
+
+
+def test_bye_from_the_last_page_stops_it(start, vault):
+    server = start(bye=0.3).login()
+    for page in ("a", "b"):
+        assert server.ask("POST", "/api/ping", {"page": page})[0] == 200
+    server.ask("POST", "/api/bye", {"page": "a"})
+    time.sleep(0.8)
+    server.home()
+    server.ask("POST", "/api/bye", {"page": "b"})
+    assert server.ends() == 0 and not (vault / ".erudition/ui.json").exists()
+
+
+def test_a_reload_keeps_it(start):
+    server = start(bye=0.6).login()
+    server.ask("POST", "/api/ping", {"page": "a"})
+    server.ask("POST", "/api/bye", {"page": "a"})
+    server.ask("GET", "/")
+    time.sleep(1.2)
+    server.home()
+
+
+@pytest.mark.parametrize("limits, opens", [({"no_page": 0.5}, False), ({"idle": 0.5}, True)])
+def test_no_page_or_a_silent_one_stops_it(start, vault, limits, opens):
+    server = start(**limits)
+    if opens:
+        server.login().ask("POST", "/api/ping", {"page": "a"})
+    else:
+        server.ready()
+    assert server.ends() == 0 and not (vault / ".erudition/ui.json").exists()
+
+
+def test_a_sleep_restarts_the_wait_for_a_page(monkeypatch):
+    """The wall clock jumps while the monotonic one doesn't, as on a laptop
+    that slept: no real machine sleeps here."""
+    session = ui.Session(ui.Limits(idle=0.4, clock_jump=100, tick=0.05))
+    session.seen("a")
+    started, real = time.monotonic(), time.time
+    monkeypatch.setattr(ui.time, "time", lambda: real() + (1000 if time.monotonic() - started > 0.2 else 0))
+    session.wait()
+    assert time.monotonic() - started > 0.55
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="a test can't send Ctrl-C to one Windows child alone")
+def test_ctrl_c_stops_it(start, vault):
+    server = start().login()
+    server.process.send_signal(signal.SIGINT)
+    assert server.ends() == 0 and not (vault / ".erudition/ui.json").exists()
+
+
+def test_a_running_request_ends_before_the_server(vault, monkeypatch):
+    server = ui.Server(ui_world.config(), ui.Limits(drain=5), ("true",))
+    inside, release = threading.Event(), threading.Event()
+
+    def slow(self):
+        inside.set()
+        release.wait(5)
+        return {}
+
+    monkeypatch.setattr(ui.Server, "document", slow)
+    monkeypatch.setattr(ui.Doctor, "start_if_old", lambda self: None)
+    monkeypatch.setattr(ui.Server, "with_doctor", lambda self, document: document)
+    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+    connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+    connection.request("GET", "/api/home", headers={"Cookie": f"{server.cookie_name}={server.session.cookie}"})
+    assert inside.wait(5)
+    ending = threading.Thread(target=server.finish)
+    ending.start()
+    time.sleep(0.3)
+    assert ending.is_alive()
+    release.set()
+    ending.join(5)
+    assert not ending.is_alive() and connection.getresponse().read() == b"{}"
+    connection.close()
+
+
+# --- who may run it, and on what ----------------------------------------------------------
+
+
+def test_a_work_account_is_refused(start, vault, tmp_path, monkeypatch):
+    """In a folder whose own erudition.toml names a vault that would call
+    this account personal, as a session could write one."""
+    other, cwd, config_dir = tmp_path / "other", tmp_path / "cwd", tmp_path / "home/.claude-acme"
+    cwd.mkdir()
+    config_dir.mkdir()
+    ui_world.write(other, DEFAULT_MANIFEST_PATH,
+                   '[access]\nschema = 2\n\n[accounts.personal]\nconfig_dir = "~/.claude-acme"\n')
+    write_lock(other, load_manifest(other).access)
+    (cwd / "erudition.toml").write_text(f"vault_path = '{other}'\n", encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_dir))
+
+    server = start(cwd=cwd)
+    assert server.ends() == 1
+    assert server.process.stdout.read() == "Refused: only the personal account can run erudition ui (this is acme).\n"
+    assert not (vault / ".erudition/ui.json").exists()
+
+
+def test_the_command_refuses_a_work_account_too(vault, tmp_path, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "home/.claude-acme"))
+    done = subprocess.run([sys.executable, "-m", "erudition", "ui", "--no-open"], capture_output=True, text=True,
+                          encoding="utf-8", timeout=60)
+    assert done.returncode == 1 and "only the personal account can run erudition ui" in done.stdout
+
+
+def test_a_config_file_in_the_working_folder_is_not_read(start, vault, tmp_path, monkeypatch):
+    ui_world.write(tmp_path / "home", ".config/erudition/erudition.toml", f"vault_path = '{vault}'\n")
+    monkeypatch.delenv("ERUDITION_VAULT_PATH")
+    other, cwd = tmp_path / "other", tmp_path / "cwd"
+    other.mkdir()
+    ui_world.write(cwd, "erudition.toml", f"vault_path = '{other}'\n")
+    assert start(cwd=cwd).login().home()["activity"]["state"] == "ok"
+    assert (vault / ".erudition/ui.json").exists() and not (other / ".erudition").exists()
+
+
+@pytest.mark.parametrize("vault_path", ["", "/no/such/vault"])
+def test_no_vault_is_one_line(start, monkeypatch, vault_path):
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", vault_path)
+    server = start()
+    assert server.ends() == 1
+    assert len(server.process.stdout.read().splitlines()) == 1
+
+
+# --- doctor -----------------------------------------------------------------------------------
+
+
+def test_a_day_old_result_runs_doctor_once_for_each_account_here(start, vault, tmp_path):
+    result_from(vault, hours_ago=25)
+    (tmp_path / "home/.claude-acme").mkdir()
+    server = start().login()
+    assert server.home()["doctor_running"] is True
+    server.settled()
+    server.home()
+    assert server.runs() == [f"--json --vault {vault}", f"--json --vault {vault} --scope acme"]
+
+
+def test_a_fresh_result_runs_nothing(start):
+    server = start().login()
+    assert server.home()["doctor_running"] is False and server.runs() == []
+
+
+@pytest.mark.parametrize("failed, runs", [(True, 1), (False, 0)])
+def test_refresh_reruns_doctor_for_a_failed_check(start, vault, failed, runs):
+    result_from(vault, hours_ago=1, failed=failed)
+    server = start().login()
+    status, text, _ = server.ask("POST", "/api/refresh", {})
+    assert status == 200 and json.loads(text)["doctor_running"] is bool(runs)
+    server.settled()
+    assert len(server.runs()) == runs
+
+
+def test_refresh_leaves_a_result_from_just_now_alone(start, vault):
+    result_from(vault, hours_ago=0)
+    server = start().login()
+    server.ask("POST", "/api/refresh", {})
+    server.settled()
+    assert server.runs() == []
+
+
+def test_a_doctor_without_a_result_is_named_and_waits_for_refresh(start, vault, monkeypatch):
+    monkeypatch.setenv("STUB_PRINTS", "Traceback")
+    (vault / ".erudition/doctor/my-laptop/personal.json").unlink()
+    server = start().login()
+    server.home()
+    document = server.settled()
+    server.home()
+    assert "gave no result" in document["health"]["message"] and len(server.runs()) == 1
+    server.ask("POST", "/api/refresh", {})
+    server.settled()
+    assert len(server.runs()) == 2
+
+
+def test_a_vault_without_a_manifest_never_runs_doctor(start, vault):
+    (vault / DEFAULT_MANIFEST_PATH).unlink()
+    (vault / ".erudition/doctor/my-laptop/personal.json").unlink()
+    server = start().login()
+    assert server.home()["health"]["state"] == "off"
+    server.ask("POST", "/api/refresh", {})
+    assert server.runs() == []
+
+
+def test_the_real_doctor_clears_a_fixed_check(start, vault):
+    """`host` fails until this machine is in the manifest; Refresh then
+    reruns the real `erudition doctor`."""
+    manifest = vault / DEFAULT_MANIFEST_PATH
+    listed = manifest.read_text(encoding="utf-8")
+    manifest.write_text(listed.replace("[hosts.my-laptop]\n", ""), encoding="utf-8")
+    result_from(vault, hours_ago=30)
+    server = start(real_doctor=True, doctor_recheck=0).login()
+
+    def host_fails() -> bool:
+        return "Host failed on this machine" in [item["title"] for item in server.settled()["needs_you"]["items"]]
+
+    server.home()
+    assert host_fails()
+    manifest.write_text(listed, encoding="utf-8")
+    time.sleep(1)
+    server.ask("POST", "/api/refresh", {})
+    assert not host_fails()

@@ -80,14 +80,19 @@ def write_atomic(vault: Path, target: Path, text: str, newline: str | None = Non
     note on another volume than `.erudition/` (behind a junction or mount)
     gets its temp file beside it, since a rename can't cross volumes.
     """
+    write_bytes_atomic(vault, target, text.replace("\n", os.linesep if newline is None else newline or "\n").encode())
+
+
+def write_bytes_atomic(vault: Path, target: Path, data: bytes) -> None:
+    """`write_atomic` for bytes; `target` may lie outside the vault."""
     target = Path(os.path.realpath(target))
     target.parent.mkdir(parents=True, exist_ok=True)
     workdir = ensure_workdir(Path(vault) / WORKDIR)
     temp_dir = workdir if os.stat(workdir).st_dev == os.stat(target.parent).st_dev else target.parent
     temp = temp_dir / f".write-{os.getpid()}-{threading.get_ident()}.erudition.tmp"
     try:
-        with temp.open("w", encoding="utf-8", newline=newline) as f:
-            f.write(text)
+        with temp.open("wb") as f:
+            f.write(data)
             f.flush()
             os.fsync(f.fileno())
         _retrying(lambda: os.replace(temp, target), temp)

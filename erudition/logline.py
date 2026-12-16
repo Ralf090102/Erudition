@@ -81,6 +81,40 @@ class LogEntry:
     path: str
 
 
+@dataclass(frozen=True)
+class ParsedLine:
+    """The parts of one line `format_line` wrote. `project` is the link as
+    written, alias included."""
+
+    project: str
+    body: str
+    source: str
+    account: str
+    id: str
+
+    @property
+    def what(self) -> str:
+        return self.body.partition(" → ")[0]
+
+    @property
+    def outcome(self) -> str:
+        return self.body.partition(" → ")[2]
+
+
+_LINE_RE = re.compile(
+    r"^- \[\[(?P<project>[^\]]+)\]\] (?P<body>.*?) \((?P<source>[^()\s,]+(?:, [^()\s,]+)?)\)(?: \^(?P<id>[A-Za-z0-9-]+))?\s*$"
+)
+
+
+def parse_line(line: str) -> ParsedLine | None:
+    """The reverse of `format_line`; None for a line of another shape."""
+    m = _LINE_RE.match(line)
+    if not m:
+        return None
+    source, account = split_source(m["source"])
+    return ParsedLine(m["project"], m["body"], source, account or "", m["id"] or "")
+
+
 _SUBJECT_RE = re.compile(r"^- \[\[([^\]|#]+)")
 
 

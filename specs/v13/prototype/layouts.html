@@ -1,0 +1,329 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Home screen layouts</title>
+<style>
+:root {
+  color-scheme: light dark;
+  --bg: light-dark(#fbfbfa, #171717);
+  --surface: light-dark(#ffffff, #1f1f1f);
+  --ink: light-dark(#1c1c1b, #ececea);
+  --muted: light-dark(#5f5f5b, #a9a9a4);
+  --line: light-dark(#dededa, #373735);
+  --bad: light-dark(#a8201a, #ff9a91);
+  --new: light-dark(#0b5cad, #8cc2ff);
+  --pick: light-dark(#eeeeeb, #2b2b2a);
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--ink); font: 15px/1.45 system-ui, sans-serif; }
+button, input { font: inherit; color: inherit; }
+button { background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 3px 10px; cursor: pointer; }
+button:hover { border-color: var(--muted); }
+button[aria-pressed="true"], button.main { background: var(--ink); color: var(--bg); border-color: var(--ink); }
+button.text { border: 0; background: none; padding: 2px 0; text-decoration: underline; text-underline-offset: 3px; }
+:focus-visible { outline: 2px solid var(--new); outline-offset: 2px; }
+h1 { font-size: 20px; margin: 0; }
+h2 { font-size: 16px; margin: 0 0 6px; }
+h3 { font-size: 14px; margin: 12px 0 2px; }
+p { margin: 0; }
+code { font: 13px ui-monospace, monospace; overflow-wrap: anywhere; }
+.muted { color: var(--muted); }
+.small { font-size: 13px; }
+.bad { color: var(--bad); font-weight: 600; }
+.new { color: var(--new); font-weight: 600; font-size: 13px; }
+.tag { border: 1px solid var(--line); border-radius: 4px; padding: 0 5px; font-size: 12px; color: var(--muted); }
+
+.proto { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center; padding: 8px 20px; border-bottom: 1px dashed var(--muted); font-size: 13px; }
+.proto div { display: flex; flex-wrap: wrap; gap: 5px; align-items: center; }
+#bet { flex-basis: 100%; color: var(--muted); }
+
+.top { display: flex; align-items: baseline; gap: 14px; padding: 14px 0 12px; }
+.top .muted { flex: 1; }
+main { margin: 0 auto; padding: 0 20px 90px; }
+.A main { max-width: 820px; }
+.B main { max-width: 1360px; }
+.C main { max-width: 1360px; }
+section { border-top: 1px solid var(--line); padding: 12px 0 16px; }
+
+.item { display: flex; gap: 10px; align-items: flex-start; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.item:last-of-type { border-bottom: 0; }
+.item .body { flex: 1; min-width: 0; }
+.item input { margin: 4px 0 0; }
+.item .slot { width: 13px; flex: none; }
+.acts { display: flex; gap: 5px; flex: none; }
+.clamp { display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.edit { display: grid; gap: 5px; margin-top: 5px; }
+.edit input { width: 100%; background: var(--surface); border: 1px solid var(--line); border-radius: 6px; padding: 4px 8px; margin: 0; }
+.log { padding: 3px 0; overflow-wrap: anywhere; }
+summary { cursor: pointer; padding: 2px 0; }
+details > div { padding: 6px 0 2px 16px; }
+table { border-collapse: collapse; width: 100%; }
+td { padding: 4px 12px 4px 0; vertical-align: top; border-bottom: 1px solid var(--line); }
+.bulk { display: flex; gap: 8px; align-items: center; padding: 6px 0; }
+
+.B .cols { display: grid; grid-template-columns: minmax(0, 1.65fr) minmax(0, 1fr); gap: 0 40px; }
+.C .cols { display: grid; grid-template-columns: 370px minmax(0, 1fr); gap: 0 32px; border-top: 1px solid var(--line); }
+.C nav { border-right: 1px solid var(--line); padding: 10px 14px 10px 0; }
+.C nav h2 { margin: 12px 0 4px; }
+.C nav h2:first-child { margin-top: 0; }
+.row { display: flex; gap: 8px; width: 100%; text-align: left; border: 0; background: none; padding: 5px 8px; border-radius: 6px; }
+.row span:first-child { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row.state span:first-child { flex: none; }
+.row.state span:last-child { flex: 1; min-width: 0; text-align: right; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.row:hover { background: var(--pick); }
+.row[aria-current="true"] { background: var(--pick); font-weight: 600; }
+.pane { padding: 16px 0; max-width: 720px; }
+.pane h2 { font-size: 19px; }
+.pane .big { font-size: 16px; margin: 10px 0 16px; overflow-wrap: anywhere; }
+.pane section { border: 0; padding: 0; }
+@media (max-width: 960px) {
+  .B .cols { grid-template-columns: minmax(0, 1fr); }
+  .C .cols { grid-template-columns: 270px minmax(0, 1fr); gap: 0 20px; }
+}
+#toasts { position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); display: grid; gap: 6px; }
+.toast { background: var(--ink); color: var(--bg); border-radius: 8px; padding: 8px 14px; display: flex; gap: 16px; }
+</style>
+</head>
+<body>
+<div class="proto" role="group" aria-label="Prototype switches">
+  <strong>Prototype, made-up data</strong>
+  <div id="layouts"></div>
+  <div id="states"></div>
+  <p id="bet"></p>
+</div>
+<main id="app"></main>
+<div id="toasts" role="status"></div>
+
+<script>
+const BETS = {
+  A: "A, one column: read from top to bottom, nothing beside it. Good for a quick morning read. Costs: activity starts below the fold when a lot needs you.",
+  B: "B, two columns: what needs you and what happened on the left, the state of things on the right. Good for seeing everything at once. Costs: more on screen at the same time.",
+  C: "C, list and detail: pick an item on the left, read and act on the right. Good for long drafts and many of them. Costs: one more click, and activity is never all in view.",
+};
+const LONG = "Compared three ways to store the watering schedule, kept the plain text one because it survives a lost phone, moved the old entries over, and wrote down which two beds still use the old timer and need a visit before the first frost";
+
+function draftSet(n) {
+  const base = [
+    ["Garden", "Moved the seed list into one note", "Old list archived", ""],
+    ["Bakery", "Fixed the order form rejecting long names", "Live since the afternoon, two old orders resent", "acme"],
+    ["Garden", LONG, "Two beds left to check", ""],
+    ["Book club", "Drafted the spring reading list", "Waiting for votes", ""],
+  ];
+  return Array.from({length: n}, (_, i) => {
+    const [project, what, outcome, account] = base[i % 4];
+    return {kind: "draft", id: "d" + i, date: i < 2 ? "14 Dec" : "15 Dec", project, what: i > 3 ? `${what} (${i + 1})` : what, outcome, account};
+  });
+}
+const FIXED = [
+  {kind: "check", id: "n1", title: "A check failed on this machine", detail: "Skills: 1 not linked (recipes). Checked today, 08:02.", command: "erudition bootstrap"},
+  {kind: "access", id: "n2", title: "An access change waits for your approval", detail: "+ grant acme shared/recipes: read", command: "erudition access approve"},
+  {kind: "blocked", id: "n3", title: "Bakery is blocked", detail: "Waiting for the supplier's price list", note: true},
+  {kind: "machine", id: "n4", title: "desk-pc hasn't reported for 9 days", detail: "Last report 7 Dec, all checks passed. Run this on desk-pc.", command: "erudition doctor"},
+];
+const ACTIVITY = [
+  {date: "Today", projects: [
+    {name: "Bakery", commits: 22, lines: [
+      {what: "Fixed the order form rejecting long names", outcome: "Live, two old orders resent", account: "acme", isNew: true},
+      {what: "Added a weekly total to the sales page", outcome: "Checked against last week's numbers", account: "acme", isNew: true},
+      {what: "Planned the holiday menu page", outcome: "Three open questions for you", isNew: true}]},
+    {name: "Garden", commits: 0, lines: [
+      {what: "Moved the seed list into one note", outcome: "Old list archived"},
+      {what: "Checked the frost dates", outcome: "First frost likely on 3 January"}]},
+  ]},
+  {date: "Yesterday", projects: [
+    {name: "Garden", commits: 3, lines: [
+      {what: "Compared three ways to store the watering schedule", outcome: "Kept plain text"},
+      {what: "Labelled the photos from autumn", outcome: "41 photos"},
+      {what: "Removed the old timer settings", outcome: ""}]},
+    {name: "Book club", commits: 0, lines: [
+      {what: "Drafted the spring reading list", outcome: "Waiting for votes"},
+      {what: "Collected the notes from November", outcome: "One page"}]},
+    {name: "Home repairs", commits: 1, lines: [
+      {what: "Compared two quotes for the roof", outcome: "The second is cheaper and starts later"},
+      {what: "Wrote the list of small repairs", outcome: "9 items, 2 urgent"}]},
+  ]},
+];
+const PROJECTS = [
+  ["Bakery", "blocked", "Holiday menu page", 6], ["Garden", "active", "Check the two beds on the old timer", 4],
+  ["Home repairs", "active", "Accept the second roof quote", 9], ["Book club", "active", "Count the votes", 2],
+  ["Photo archive", "paused", "Sort 2019", 12], ["Travel notes", "idle", "None", 0],
+];
+
+const S = {layout: "A", data: "normal", sel: new Set(), edit: null, all: new Set(), open: new Set(), pick: null, items: [], waiting: []};
+const h = (tag, props = {}, ...kids) => {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props)) {
+    if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else if (v !== false && v != null) el.setAttribute(k, v === true ? "" : v);
+  }
+  el.append(...kids.flat(Infinity).filter(k => k != null && k !== false));
+  return el;
+};
+const btn = (label, fn, cls, key) => h("button", {type: "button", class: cls, onclick: fn, "data-k": key || label}, label);
+
+function reset() {
+  const n = S.data === "much" ? 40 : 4;
+  S.items = S.data === "empty" ? [] : [...FIXED, ...draftSet(n)];
+  S.sel.clear(); S.all.clear(); S.open.clear(); S.edit = null; S.pick = null;
+  S.waiting.forEach(w => clearTimeout(w.timer)); S.waiting = [];
+}
+function activity() {
+  if (S.data !== "much") return ACTIVITY;
+  return Array.from({length: 10}, (_, d) => ({date: d < 2 ? ACTIVITY[d].date : `${16 - d} Dec`,
+    projects: ACTIVITY[d % 2].projects.concat(d % 2 ? [] : ACTIVITY[1].projects.slice(0, 2)).map(p => ({...p, lines: p.lines.map(l => ({...l, isNew: l.isNew && d === 0}))}))}));
+}
+const newCount = () => activity().flatMap(d => d.projects).flatMap(p => p.lines).filter(l => l.isNew).length;
+
+function resolve(ids, word) {
+  const gone = S.items.map((item, at) => ({item, at})).filter(x => ids.includes(x.item.id));
+  const next = S.items.find((item, i) => i > gone[0].at && !ids.includes(item.id));
+  S.items = S.items.filter(i => !ids.includes(i.id));
+  ids.forEach(i => S.sel.delete(i));
+  S.edit = null;
+  if (ids.includes(S.pick)) S.pick = next ? next.id : null;
+  const w = {gone, text: ids.length > 1 ? `${word} ${ids.length} drafts` : word};
+  w.timer = setTimeout(() => { S.waiting = S.waiting.filter(x => x !== w); toasts(); }, 6000);
+  S.waiting.push(w);
+  draw();
+}
+function undo(w) {
+  clearTimeout(w.timer);
+  S.waiting = S.waiting.filter(x => x !== w);
+  w.gone.forEach(({item, at}) => S.items.splice(at, 0, item));
+  draw();
+}
+function toasts() {
+  document.getElementById("toasts").replaceChildren(...S.waiting.map(w => h("div", {class: "toast"}, w.text + ".", btn("Undo", () => undo(w), "text"))));
+}
+
+const draftText = d => d.what + (d.outcome ? " → " + d.outcome : "");
+function draftActs(d) {
+  return h("div", {class: "acts"},
+    btn("Approve", () => resolve([d.id], "Approved"), "main", "ap" + d.id),
+    btn("Edit", () => { S.edit = d.id; draw(); }, "", "ed" + d.id),
+    btn("Discard", () => resolve([d.id], "Discarded"), "", "di" + d.id));
+}
+function editor(d) {
+  const what = h("input", {value: d.what, "aria-label": "What happened"});
+  const out = h("input", {value: d.outcome, "aria-label": "Outcome"});
+  return h("div", {class: "edit"}, what, out, h("div", {class: "acts"},
+    btn("Save and approve", () => { if (what.value.trim()) { d.what = what.value; d.outcome = out.value; resolve([d.id], "Approved"); } else what.focus(); }, "main"),
+    btn("Cancel", () => { S.edit = null; draw(); })));
+}
+function meta(d) {
+  return h("span", {class: "small muted"}, `Draft, ${d.date}, `, h("b", {}, d.project), d.account ? " " : "", d.account ? h("span", {class: "tag"}, d.account) : "");
+}
+function command(i) {
+  if (i.note) return h("div", {class: "acts"}, btn("Open note", () => {}, "", "no" + i.id));
+  return h("div", {class: "acts"}, btn("Copy command", e => { e.target.textContent = "Copied"; }, "", "co" + i.id));
+}
+function needItem(i) {
+  if (i.kind !== "draft") {
+    return h("div", {class: "item"}, h("span", {class: "slot"}), h("div", {class: "body"},
+      h("p", {class: i.kind === "check" ? "bad" : ""}, h("b", {}, i.title)),
+      h("p", {class: "small muted"}, i.detail, i.command ? " " : "", i.command ? h("code", {}, i.command) : "")), command(i));
+  }
+  const box = h("input", {type: "checkbox", "aria-label": `Select draft: ${i.what.slice(0, 60)}`, "data-k": "cb" + i.id, onchange: e => { e.target.checked ? S.sel.add(i.id) : S.sel.delete(i.id); draw(); }});
+  box.checked = S.sel.has(i.id);
+  return h("div", {class: "item"}, box,
+    h("div", {class: "body"}, meta(i), S.edit === i.id ? editor(i) : [h("p", {class: S.open.has(i.id) ? "" : "clamp"}, draftText(i)), draftText(i).length > 160 ? btn(S.open.has(i.id) ? "Less" : "More", () => { S.open.has(i.id) ? S.open.delete(i.id) : S.open.add(i.id); draw(); }, "text small", "mo" + i.id) : null]),
+    S.edit === i.id ? null : draftActs(i));
+}
+const bulk = () => S.sel.size ? h("div", {class: "bulk"}, `${S.sel.size} selected:`,
+  btn("Approve", () => resolve([...S.sel], "Approved"), "main", "bap"), btn("Discard", () => resolve([...S.sel], "Discarded"), "", "bdi")) : null;
+function limited(key, list, max) {
+  const shown = S.all.has(key) ? list : list.slice(0, max);
+  return [shown, list.length > max && !S.all.has(key) ? btn(`Show all (${list.length})`, () => { S.all.add(key); draw(); }, "text", "all" + key) : null];
+}
+function needs() {
+  const [shown, more] = limited("needs", S.items, 8);
+  return h("section", {id: "needs"}, h("h2", {}, S.items.length ? `Needs you (${S.items.length})` : "Needs you"),
+    S.items.length ? null : h("p", {class: "muted"}, "Nothing needs you."), bulk(), shown.map(needItem), more);
+}
+const logLine = l => h("p", {class: "log"}, l.isNew ? h("span", {class: "new"}, "New ") : "", l.what, l.outcome ? h("span", {class: "muted"}, " → " + l.outcome) : "", l.account ? " " : "", l.account ? h("span", {class: "tag"}, l.account) : "");
+const commits = p => p.commits ? h("span", {class: "small muted"}, `, ${p.commits} commit${p.commits > 1 ? "s" : ""}`) : "";
+const failed = () => h("div", {}, h("p", {class: "bad"}, "This part couldn't be read."), h("p", {class: "small muted"}, "Two Daily notes have a merge conflict (14 and 15 December). Fix them in your notes app, then refresh."));
+function activityPanel() {
+  let left = S.all.has("act") ? Infinity : 12;
+  const total = activity().flatMap(d => d.projects).flatMap(p => p.lines).length;
+  const days = [];
+  for (const d of activity()) {
+    if (left <= 0) break;
+    const ps = [];
+    for (const p of d.projects) {
+      if (left <= 0) break;
+      const lines = p.lines.slice(0, left); left -= lines.length;
+      ps.push(h("h3", {}, p.name, commits(p)), ...lines.map(logLine));
+    }
+    days.push(h("p", {class: "small muted", style: "margin-top:10px"}, d.date), ...ps);
+  }
+  return h("section", {}, h("h2", {}, "Activity", S.data === "failed" ? "" : h("span", {class: "new"}, ` ${newCount()} new since yesterday`)),
+    S.data === "failed" ? failed() : [...days, total > 12 && !S.all.has("act") ? btn(`Show all (${total})`, () => { S.all.add("act"); draw(); }, "text", "allact") : null]);
+}
+const tbl = rows => h("table", {}, h("tbody", {}, rows.map(r => h("tr", {}, r.map(c => h("td", {}, c))))));
+const healthBody = () => tbl(S.data === "empty"
+  ? [["my-laptop", "personal, acme: fine", "0.13.0"], ["desk-pc", "personal, acme: fine", "0.13.0"]]
+  : [["my-laptop", h("span", {}, h("span", {class: "bad"}, "1 failed"), ", 2 warnings"), "0.13.0"], ["desk-pc", "silent for 9 days", "0.12.0, expected 0.13.0"]]);
+const healthLine = () => S.data === "empty" ? "Both machines fine" : "1 check failed, 1 machine silent";
+const accessBody = () => tbl([["personal", "everything"], ["acme", "Bakery: read, write, log. Recipes: read."]]);
+const accessLine = () => S.data === "empty" ? "2 accounts, nothing to approve" : "2 accounts, 1 change to approve";
+function fold(key, title, line, body) {
+  const d = h("details", {open: S.open.has(key), ontoggle: e => { e.target.open ? S.open.add(key) : S.open.delete(key); }},
+    h("summary", {"data-k": "sum" + key}, h("b", {}, title), h("span", {class: "muted"}, "  " + line)), h("div", {class: "small"}, body));
+  return h("section", {}, d);
+}
+const projectsBody = () => tbl(PROJECTS.map(([n, s, next, open]) => [h("b", {}, n), s === "blocked" && S.data === "empty" ? "active" : s, next, `${open} open`]));
+const projectsPanel = () => h("section", {}, h("h2", {}, "Projects"), h("div", {class: "small"}, projectsBody()));
+const header = () => h("div", {class: "top"}, h("h1", {}, "Wednesday, 16 December"), h("span", {class: "small muted"}, "Last visit yesterday, 08:15"), btn("Refresh", () => {}));
+
+function layoutC() {
+  const row = (key, label, side) => h("button", {type: "button", class: key.startsWith("s:") ? "row state" : "row", "data-k": "row" + key, "aria-current": String(S.pick === key), onclick: () => { S.pick = key; S.edit = null; draw(); }}, h("span", {}, label), h("span", {class: "small muted"}, side || ""));
+  const [shown, more] = limited("needs", S.items, 8);
+  const acts = activity().slice(0, S.all.has("act") ? 99 : 2);
+  const actKeys = acts.flatMap(d => d.projects.map(p => ({key: `a:${d.date}:${p.name}`, d, p})));
+  if (!S.pick || !(S.items.some(i => i.id === S.pick) || actKeys.some(a => a.key === S.pick) || S.pick.startsWith("s:"))) S.pick = S.items[0] ? S.items[0].id : actKeys[0].key;
+  const nav = h("nav", {"aria-label": "Items"},
+    h("div", {id: "needs"}, h("h2", {}, S.items.length ? `Needs you (${S.items.length})` : "Needs you"), S.items.length ? null : h("p", {class: "muted"}, "Nothing needs you."),
+      shown.map(i => row(i.id, i.kind === "draft" ? `${i.project}: ${i.what}` : i.title, i.kind === "draft" ? "draft" : "")), more),
+    h("h2", {}, "Activity"), S.data === "failed" ? row("s:fail", "Couldn't be read", "") : actKeys.map(a => { const n = a.p.lines.filter(l => l.isNew).length; return row(a.key, a.p.name, n ? `${n} new` : a.d.date); }),
+    S.data === "much" && !S.all.has("act") ? btn("Show all (10 days)", () => { S.all.add("act"); draw(); }, "text", "allact") : null,
+    h("h2", {}, "State"), row("s:health", "Health", healthLine()), row("s:access", "Access", accessLine()), row("s:projects", "Projects", "6"));
+  const item = S.items.find(i => i.id === S.pick), act = actKeys.find(a => a.key === S.pick);
+  let pane;
+  if (item && item.kind === "draft") pane = [h("h2", {}, item.project), meta(item), S.edit === item.id ? editor(item) : [h("p", {class: "big"}, draftText(item)), draftActs(item)]];
+  else if (item) pane = [h("h2", {}, item.title), h("p", {class: "big"}, item.detail), item.command ? h("p", {}, h("code", {}, item.command)) : null, h("p", {}, " "), command(item)];
+  else if (act) pane = [h("h2", {}, act.p.name, commits(act.p)), h("p", {class: "small muted"}, act.d.date), act.p.lines.map(logLine)];
+  else if (S.pick === "s:fail") pane = [h("h2", {}, "Activity"), failed()];
+  else if (S.pick === "s:health") pane = [h("h2", {}, "Health"), healthBody()];
+  else if (S.pick === "s:access") pane = [h("h2", {}, "Access"), accessBody()];
+  else pane = [h("h2", {}, "Projects"), projectsBody()];
+  return h("div", {class: "cols"}, nav, h("div", {class: "pane"}, pane));
+}
+
+function draw() {
+  const key = document.activeElement && document.activeElement.dataset ? document.activeElement.dataset.k : null;
+  document.body.className = S.layout;
+  const set = (id, opts, cur, fn) => document.getElementById(id).replaceChildren(...opts.map(([v, label]) => {
+    const b = btn(label, () => { fn(v); draw(); }, "", id + v); b.setAttribute("aria-pressed", String(cur === v)); return b;
+  }));
+  set("layouts", [["A", "A: one column"], ["B", "B: two columns"], ["C", "C: list and detail"]], S.layout, v => { S.layout = v; });
+  set("states", [["normal", "Normal"], ["empty", "Nothing needs you"], ["failed", "One part failed"], ["much", "A lot"]], S.data, v => { S.data = v; reset(); });
+  document.getElementById("bet").textContent = BETS[S.layout];
+  const health = fold("health", "Health", healthLine(), healthBody()), access = fold("access", "Access", accessLine(), accessBody());
+  const body = S.layout === "A" ? [needs(), activityPanel(), health, access, projectsPanel()]
+    : S.layout === "B" ? [h("div", {class: "cols"}, h("div", {}, needs(), activityPanel()), h("div", {}, health, access, projectsPanel()))]
+    : [layoutC()];
+  document.getElementById("app").replaceChildren(header(), ...body);
+  document.title = S.items.length ? `(${S.items.length}) Home screen layouts` : "Home screen layouts";
+  toasts();
+  if (key) { const el = [...document.querySelectorAll("[data-k]")].find(e => e.dataset.k === key); if (el) el.focus({preventScroll: true}); }
+}
+const q = new URLSearchParams(location.hash.slice(1));
+if (BETS[q.get("layout")]) S.layout = q.get("layout");
+if (["normal", "empty", "failed", "much"].includes(q.get("data"))) S.data = q.get("data");
+reset(); draw();
+</script>
+</body>
+</html>

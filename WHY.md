@@ -57,6 +57,10 @@ A shared note that links to a personal note looks like an invitation to follow t
 
 The lock's format stayed the same for this. Machines upgrade at different times, and a lock written by a newer version that an older one can't read would make every work account on the older machine refuse everything. Suggestions therefore write only what the lock could already express, and CI loads a lock written by the new version in the previous release.
 
+## The home screen: a local page that decides little
+
+Agents do most of the reading and writing in a vault, so the notes are shaped for them, and the person who owns it had no place to see what they did or what was waiting. `erudition ui` is that place. It is a page served from your own machine and gone when you close it, because the vault is already there: a hosted one would need a copy of your notes, an account and a sync. It has no editor, because Obsidian is a better one and a second editor would be one more writer that can overwrite a note. And it acts on drafts only. A draft line is small, waits for a person by design, and is moved only if it still reads as the page showed it. Approving access or fixing a machine stays a command you run yourself, where you see what it does.
+
 ## What Erudition isn't trying to be
 
 Not a hosted product, there's no server beyond the one on your own machine. Not a "chat with your notes" retrieval plugin, that's a different category, and Erudition is specifically about agent memory, not general document search. And not a replacement for the agent it plugs into: a full custom agent application built on this memory layer is possible, but that's a different, bigger project, better built separately as something that consumes Erudition, not merged into it.

@@ -31,7 +31,7 @@ import erudition
 from erudition import access, bootstrap, refusals, summarise
 from erudition.dailynote import WORKDIR, read_json, write_atomic
 from erudition.git_utils import git_output, run_git
-from erudition.manifest import DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, host_key
+from erudition.manifest import ( DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, ManifestError, host_key, load_manifest, )
 
 BOOTSTRAP = "erudition bootstrap"
 
@@ -804,6 +804,17 @@ def _check(r: Report, vault: Path | None, home: Path, scope: str | None) -> bool
     return True
 
 
+def _publish(vault: Path, manifest_path: str) -> None:
+    """Share the cached results with the vault's other machines. A failure is
+    one stderr line: the run itself is done."""
+    from erudition import health
+
+    try:
+        health.publish(vault, load_manifest(vault, manifest_path), manifest_path, dt.datetime.now(dt.timezone.utc))
+    except (OSError, ManifestError) as exc:
+        print(f"erudition doctor: couldn't publish this machine's health ({exc})", file=sys.stderr)
+
+
 def run(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="erudition doctor")
     parser.add_argument("--vault", help="the vault to check against (default: the current folder, else the user config's)")
@@ -824,4 +835,5 @@ def run(argv: list[str]) -> int:
             write_cache(vault, account, doc)
         except OSError as exc:
             print(f"erudition doctor: couldn't cache the result in {cache_path(vault, account)} ({exc})", file=sys.stderr)
+        _publish(vault, bootstrap.configured_manifest_path(home))
     return 1 if r.failed else 0

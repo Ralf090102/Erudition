@@ -48,6 +48,20 @@ def git_output(repo: Path, *args: str, **options) -> str | None:
     return result.stdout if result.returncode == 0 else None
 
 
+def knows_content(repo: Path, rel: str, file: Path) -> bool:
+    """Whether `file` (anywhere on disk) holds what the repo once stored for
+    the path `rel`: git has an object for its content, after the line-ending
+    rules of `rel`. False without git or a repo."""
+    blob = git_output(repo, "hash-object", f"--path={rel}", "--", str(file))
+    return blob is not None and git_output(repo, "cat-file", "-e", blob.strip()) is not None
+
+
+def committed_lines(repo: Path, rel: str) -> set[str]:
+    """Every line any commit on HEAD's history added to or took from `rel`."""
+    patch = git_output(repo, "log", "-p", "-m", "--no-color", "--no-ext-diff", "--unified=0", "--format=", "--", rel) or ""
+    return {line[1:].rstrip("\r") for line in patch.split("\n") if line[:1] in ("+", "-")}
+
+
 def _not_run(exc: Exception, timed_out: str) -> str:
     """Why a git command never gave a return code, for a `skipped:` warning."""
     if isinstance(exc, FileNotFoundError):

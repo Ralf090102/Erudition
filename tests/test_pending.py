@@ -330,3 +330,46 @@ def test_resolve_takes_every_merge_copy_of_an_id(vault, interface, action):
     assert "^aaaaaaaaaaaa" not in text.split("## Log (pending)")[1]
     if action == "approve":
         assert "- [[Alpha]] first draft (auto:session@win) ^aaaaaaaaaaaa" in text.split("## Log (pending)")[0]
+
+
+# --- resolving only what was read (v13/07) ---------------------------------------
+
+
+def _two_drafts(vault, interface):
+    for id in ("a1", "b2"):
+        assert pending.add_pending(vault, interface, Draft("Alpha", f"draft {id}", source="auto:session@x", id=id, date=DAY)).status == "written"
+    items, _ = pending.list_pending(vault, interface, today=TODAY)
+    return {item.id: item.line for item in items}
+
+
+def test_a_draft_that_changed_since_it_was_read_is_left_alone(vault, interface):
+    seen = _two_drafts(vault, interface)
+    pending.add_pending(vault, interface, Draft("Alpha", "rewritten", source="auto:session@x", id="a1", date=DAY))
+
+    report = pending.resolve_pending(vault, interface, ["a1", "b2"], today=TODAY, expected=seen)
+
+    assert (report.changed, report.approved, report.failed) == (["a1"], ["b2"], {})
+    assert "a1" in report.message()
+    text = (vault / DAILY).read_text(encoding="utf-8")
+    log, waiting = text.split("## Log (pending)")
+    assert "draft b2" in log and "rewritten" not in log and "rewritten" in waiting
+
+
+def test_nothing_is_written_when_every_draft_changed(vault, interface):
+    seen = _two_drafts(vault, interface)
+    before = (vault / DAILY).read_bytes()
+    report = pending.resolve_pending(vault, interface, [], ["a1"], today=TODAY, expected={"a1": seen["a1"] + " "})
+    assert report.changed == ["a1"] and report.paths == [] and (vault / DAILY).read_bytes() == before
+    assert "a1" not in state.load(vault)["sessions"]
+
+
+def test_a_failed_write_names_its_ids(vault, interface, monkeypatch):
+    seen = _two_drafts(vault, interface)
+
+    def refuse(*args):
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(pending, "_write", refuse)
+    report = pending.resolve_pending(vault, interface, ["a1"], ["b2"], today=TODAY, expected=seen)
+    assert report.failed.keys() == {"a1", "b2"} and "can't be written" in report.failed["a1"]
+    assert report.approved == report.discarded == []

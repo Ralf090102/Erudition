@@ -44,6 +44,7 @@ ready-to-copy settings.json snippet.
 from __future__ import annotations
 
 import contextlib
+import dataclasses
 import datetime
 import io
 import json
@@ -147,17 +148,38 @@ def _load_interface(config):
     return load_interface(config.vault_path, _manifest(config))
 
 
-def _sync_vault_memory(config, transcript_path: str | None) -> tuple[bool, str]:
-    """The Stop hook's memory sync: the configured local folder, else the
-    `memory` folder beside this session's transcript.
-    """
+def _sync_vault_memory(config, hook_input: dict | None) -> tuple[bool, str]:
+    """The Stop hook's memory sync. (False, line) when the user should see
+    the line; (True, line) when there is nothing to tell."""
     from erudition import memory_sync
 
-    target = memory_sync.destination(config.local_memory_dir, transcript_path, config.vault_path)
-    refusal = _mirror_refusal(config, target)
+    vault = _mirrored_vault(config, hook_input or {})
+    if vault is None:
+        return True, "not a session in the vault"
+    target = memory_sync.destination(config.local_memory_dir, (hook_input or {}).get("transcript_path"), vault)
+    refusal = _mirror_refusal(dataclasses.replace(config, vault_path=vault), target)
     if refusal:
         return False, refusal
-    return memory_sync.mirror(config.vault_path / config.memory_folder, target, config.memory_folder)
+    report = memory_sync.mirror(vault / config.memory_folder, target, config.memory_folder, vault)
+    return not report.notice, report.notice or report.message
+
+
+def _mirrored_vault(config, hook_input: dict) -> Path | None:
+    """The vault whose memories this session's Claude folder gets, or None.
+
+    A session gets them when its project folder lies in the configured vault
+    or is a vault itself. Any other repo has memories of its own and gets
+    none, unless `memory_mirror = "everywhere"` or a `local_memory_dir` asks
+    for it. A hook's config takes the project folder for the vault when no
+    env var names one, so the vault is worked out here."""
+    from erudition.bootstrap import not_a_vault
+
+    configured = configured_vault_path()
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd")
+    own = Path(project).resolve() if project and not not_a_vault(Path(project), config.manifest_path) else None
+    if configured is not None and (config.local_memory_dir or (project and _inside(project, configured))):
+        return configured
+    return own or (configured if config.memory_mirror == "everywhere" else None)
 
 
 def _mirror_refusal(config, target: Path) -> str | None:
@@ -264,7 +286,7 @@ def _personal_stop(hook_input: dict) -> dict:
 
     try:
         config = _hook_config()
-        synced = attempt("memory sync failed", _sync_vault_memory, config, hook_input.get("transcript_path"))
+        synced = attempt("memory sync failed", _sync_vault_memory, config, hook_input)
         if synced and not synced[0]:
             say(synced[1])
         message = attempt("lint skipped", _lint_at_stop, config)
@@ -842,7 +864,7 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
     config, manifest, view = _load_scope(name, "stop")
     _refresh_deny_rules(config.vault_path, name)
     if not scope_skips_mirror(view):
-        _sync_vault_memory(config, hook_input.get("transcript_path"))
+        _sync_vault_memory(config, hook_input)
     messages: list[str] = []
     try:
         interface = load_interface(config.vault_path, manifest)
