@@ -27,9 +27,6 @@ if TYPE_CHECKING:
     from erudition.access import AccountView
 
 PENDING = dailynote.PENDING
-_LINE_RE = re.compile(
-    r"^- \[\[(?P<project>[^\]]+)\]\] (?P<body>.*?) \((?P<source>[^()\s,]+(?:, [^()\s,]+)?)\)(?: \^(?P<id>[A-Za-z0-9-]+))?\s*$"
-)
 
 
 @dataclass(frozen=True)
@@ -143,15 +140,15 @@ def list_pending(
 def pending_id(line: str) -> str | None:
     """The `^id` of a line in `## Log (pending)`, or None for a line that
     `list_pending` and `resolve_pending` can't see (lint L14 flags those)."""
-    m = _LINE_RE.match(line.strip())
-    return m.group("id") if m and m.group("id") else None
+    parsed = logline.parse_line(line.strip())
+    return parsed.id or None if parsed else None
 
 
 def scope_lines(lines: list[Pending], view: AccountView, projects_root: str = "01-Projects") -> list[Pending]:
     """The pending lines whose `[[project]]` is one the account may log to."""
     projects = {p.casefold() for p in view.projects(projects_root)}
-    matches = ((item, _LINE_RE.match(item.line)) for item in lines)
-    return [item for item, m in matches if m and m.group("project").strip().casefold() in projects]
+    matches = ((item, logline.parse_line(item.line)) for item in lines)
+    return [item for item, parsed in matches if parsed and parsed.project.strip().casefold() in projects]
 
 
 def unread_count(errors: list[str]) -> list[str]:
@@ -181,10 +178,10 @@ def format_list(items: list[Pending], errors: list[str], limit: int = 50) -> str
 def _edited(original: str, edit: str, account: str = "") -> str | None:
     """The pending line rewritten by `edit`. A non-personal `account`
     editing it puts its own tag on the line."""
-    m = _LINE_RE.match(original)
-    if not m:
+    parsed = logline.parse_line(original)
+    if not parsed:
         return None
-    project = m.group("project")
+    project = parsed.project
     edit = " ".join(edit.split())
     lead = re.match(r"^\[\[([^\]]+)\]\]\s+(.*)$", edit)
     if lead:
@@ -194,29 +191,23 @@ def _edited(original: str, edit: str, account: str = "") -> str | None:
     project = project.replace("[", "").replace("]", "").replace("|", "").strip()
     if not what or not project:
         return None
-    source = m.group("source")
-    if account:
-        source = logline.split_source(source)[0]
-    return logline.format_line(project, what, outcome, source, m.group("id") or "", account)
+    return logline.format_line(project, what, outcome, parsed.source, parsed.id, account or parsed.account)
 
 
 def _untagged(line: str) -> str:
     """`line` without a non-personal account's tag, for telling an edit
     from an approve that only added the tag."""
-    m = _LINE_RE.match(line)
-    if not m:
-        return line
-    source = logline.split_source(m.group("source"))[0]
-    return f"- [[{m.group('project')}]] {m.group('body')} ({source})" + (f" ^{m.group('id')}" if m.group("id") else "")
+    parsed = logline.parse_line(line)
+    return logline.format_line(parsed.project, parsed.body, "", parsed.source, parsed.id) if parsed else line
 
 
 def _verdict(item: Pending, draft: str, final: str | None, when: str) -> verdicts.Verdict:
-    m = _LINE_RE.match(draft)
+    parsed = logline.parse_line(draft)
     if final is None:
         kind = "discarded"
     else:
         kind = "approved" if _untagged(final) == _untagged(draft) else "edited"
-    return verdicts.Verdict(item.id, m.group("project") if m else "", draft, final, kind, item.date, when)
+    return verdicts.Verdict(item.id, parsed.project if parsed else "", draft, final, kind, item.date, when)
 
 
 def resolve_pending(
