@@ -1,6 +1,7 @@
 ---
 version: v13
-status: planning
+status: building
+signed_off: 2026-12-16
 build: sequential
 ---
 
