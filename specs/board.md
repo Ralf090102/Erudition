@@ -168,8 +168,8 @@
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
 | 01 | [prototype](v13/tickets/01-prototype/prd.md) | done 2026-12-16, the user picked A (one column) as a first version (plan A1): `prototype/layouts.html`; 48 page states (3 layouts × 4 data × light/dark × 1440/900 px) with no console error and no horizontal scrolling; Needs you ends within 900 px in all three; Tab reaches every button; approve, edit, discard and undo work; 0 private names | – | 1 |
-| 02 | [memory-mirror](v13/tickets/02-memory-mirror/prd.md) | done (real Stop, two installs: 0.12.0 deletes `my_own.md`, this branch leaves it; upgrade from a real 0.12.0 copy clean, second Stop changes no byte; 27 tests, each guard and the lock broken once → red; 2070 pass, ruff + mypy clean) | – | 1 |
-| 03 | [health](v13/tickets/03-health/prd.md) | ready | – | 1 |
+| 02 | [memory-mirror](v13/tickets/02-memory-mirror/prd.md) | done (real Stop, two installs: 0.12.0 deletes `my_own.md`, this branch leaves it; upgrade from a real 0.12.0 copy clean, second Stop changes no byte; 27 tests, each guard and the lock broken once → red; 2069 pass, ruff + mypy clean) | – | 1 |
+| 03 | [health](v13/tickets/03-health/prd.md) | done (the summary holds check IDs only, no path, detail or fix from the cached documents; rewritten only for news or after 24 h; two clones publish, pull and push without a conflict and each reads both; seven states of `read_all`; a real work-account lock publishes nothing; 18 tests, 8 guards each broken once → red; 2087 pass, ruff + mypy clean) | – | 1 |
 | 04 | [home-data](v13/tickets/04-home-data/prd.md) | ready | 03 | 2 |
 | 05 | [ui-server](v13/tickets/05-ui-server/prd.md) | ready | 04 | 3 |
 | 06 | [page](v13/tickets/06-page/prd.md) | ready | 01, 05 | 4 |
