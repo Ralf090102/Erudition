@@ -25,6 +25,8 @@ Originally "Mnemos", renamed to "Erudition" on 2026-08-01 after a name check fou
 - Before changing a hook, name the one fact the change is safe because of (what else runs at that moment, which git state it assumes) and prove it by running it. Hook bugs surface far from the diff: `index.lock`, `DETACHED_PROCESS`, `SystemExit`.
 - Comments in `erudition/` start with `# platform:` (git, Windows, Claude Code, Obsidian or another external behavior that forces the code's shape), `# type: ignore` or `# noqa`; anything else about our own code becomes a name, a type, a test or a docstring. `tests/test_code_rules.py` (R5) enforces it; MCP tool docstrings are the tools' interface and change only on purpose.
 - Anything derived (search index, renders, digest state) lives under the vault's `.erudition/` or is rendered and untracked; the vault tracks only authored files.
+- The home screen has three layers: `home.py` builds one JSON-ready dict from the vault, `ui.py` serves it (login, lifecycle, draft actions), `ui_static/` draws it. New content starts in `home.py`; the page holds no vault logic.
+- After a change to `ui_static/`, run `env -u CLAUDE_CONFIG_DIR uv run --with playwright --with axe-playwright-python python scripts/ui_check.py --shots <folder>` and look at the screenshots; CI doesn't run it.
 
 ## Releasing
 

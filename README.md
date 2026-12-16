@@ -85,13 +85,15 @@ erudition upgrade
 - On success it prints `✅ upgrade: <x> installed`. A refusal is one line, `❌ upgrade: <reason>`, with nothing changed; for example `❌ upgrade: the vault pins no erudition_version; pass --to <version>`.
 - `erudition --version` prints the installed version.
 
+**Coming from 0.3.0 to 0.12.0: upgrade soon if you use the `stop` hook.** In those versions the hook treated Claude Code's memory folder as a plain copy of the vault's. A session in any other repo ended its turn by deleting the memories Claude Code had written there itself, and by replacing its `MEMORY.md`. In 0.2.0 a `sync_memory()` call did the same to the folder it was pointed at. Fixed in 0.13.0: see [what the sync changes and what it leaves alone](#saving-and-syncing-memories). Erudition kept no copy of the deleted files, so only a backup of `~/.claude/projects` can bring them back. Vault memories the old hook copied into other repos' folders stay there and are no longer updated.
+
 **The first move from 0.8.x.** 0.8.x has no `upgrade`, so install 0.9.0 by hand once, then use `erudition upgrade` from then on:
 
 ```bash
 uv tool install --force erudition-mcp==0.9.0
 ```
 
-**Windows.** Windows locks a running `.exe`, and every open Claude Code session runs `erudition`, so no install can replace the tool while a session is open. `erudition upgrade` run inside a Claude session therefore always refuses, because that session's own server holds the files. Close every Claude session, open a plain terminal and run `erudition upgrade` there, or run the raw uv line yourself. When other `erudition` processes are running, the refusal prints that line:
+**Windows.** Windows locks a running `.exe`, and every open Claude Code session runs `erudition`, so no install can replace the tool while a session is open. `erudition upgrade` run inside a Claude session therefore always refuses, because that session's own server holds the files. Close every Claude session and the [home screen](#the-home-screen), open a plain terminal and run `erudition upgrade` there, or run the raw uv line yourself. When other `erudition` processes are running, the refusal prints that line:
 
 ```
 ❌ upgrade: <n> erudition processes are running (<pids>); close every Claude session, then run in a plain terminal: uv tool install --force erudition-mcp==<x>
@@ -132,7 +134,7 @@ For a tool folder that is missing altogether, see [Recovery](#recovery).
 | `resolve_pending(approve=[], discard=[], edits={})` | Approve (move into `## Log`, optionally with new text), or discard draft Log lines by id; `["all"]` takes every one. |
 | `recent_log(project="", days=14)` | Read recent `## Log` lines (never pending drafts), newest first, optionally for one project. |
 | `scope_info()` | Which part of the vault this session sees: `personal (full vault)`, or the account, its zones with their grants, and its projects. |
-| `sync_memory()` | Mirror the vault's memory folder out to a configured local memory directory. |
+| `sync_memory()` | Copy the vault's memories into Claude Code's memory folder for the vault, or into `local_memory_dir`. Never changes a file Erudition didn't write. |
 | `rebuild_search_index()` | Force a full rebuild of the search index from scratch. Rarely needed, since `search_notes` already self-heals from a cheap per-search staleness check; mostly a manual escape hatch for recovery or peace of mind after a large batch of external edits. |
 
 ## Access
@@ -290,7 +292,14 @@ save_memory(
 
 The frontmatter gets `sessions` (when given) and `updated: <today>`. A vault with a note interface can make both `sessions` and the provenance tag mandatory; see [save_memory requirements](#save_memory-requirements).
 
-If your agent also keeps its own local memory folder (Claude Code does), `sync_memory()` mirrors everything under the vault's memory folder out to it, so writing a memory once in the vault doesn't also require a manual second write elsewhere. Configure the destination via `local_memory_dir` (see Configuration below). `sync_memory()` errors clearly if it isn't set, rather than silently doing nothing.
+If your agent also keeps its own local memory folder (Claude Code does), `sync_memory()` copies the vault's memories into it, so a memory is written once. They go to `local_memory_dir` when it is set, else to Claude Code's memory folder for the vault. The [`stop` hook](#hooks) does the same after every turn.
+
+The agent writes memories of its own into that folder, so the sync tells the two apart:
+
+- **A file is overwritten or deleted only if Erudition wrote exactly what it holds.** `.erudition-mirror.json` in the folder records that. Any other file with a vault memory's name is left alone and named: `memory sync left <file> in <folder> alone: not what Erudition wrote. Delete a file there to get the vault's copy.`
+- **`MEMORY.md` is shared.** The vault's lines sit between `<!-- erudition:start -->` and `<!-- erudition:end -->`; everything around them is the agent's and stays. A line the agent adds inside the block is moved below it.
+- **A copy goes when its memory is deleted from the vault**, unless it was edited since.
+- **Only the vault's own sessions get the copies.** A session in another repo has memories of its own, so the hook does nothing there. `memory_mirror = "everywhere"` copies the vault's memories into every repo's folder, under the same rules.
 
 ## Write safety: a permanent design choice, not a limitation
 
@@ -329,7 +338,7 @@ Two problems this solves: remembering to read a "where we left off" note at the 
 ```
 
 - `session-start` injects the note at `session_start_note` (default `Memory/CURRENT.md`) as session context, and warns when the installed Erudition differs from the version the vault pins. With a [note interface](#note-interface), it first renders `CURRENT.md`, `Dashboard.md` and `Installed.md`, and injects the fresh `CURRENT.md` instead.
-- `stop` mirrors the vault's memory folder into the `memory` folder next to the session transcript, which is where Claude Code reads memory from. With a note interface, it also lints the vault (showing only findings that are new in files that changed) and re-renders `Dashboard.md` when a note changed.
+- `stop` copies the vault's memories into the `memory` folder next to the session transcript, which is where Claude Code reads memory from. It does so for sessions opened in the vault, and leaves every file it didn't write alone ([the rules](#saving-and-syncing-memories)). With a note interface, it also lints the vault (showing only findings that are new in files that changed) and re-renders `Dashboard.md` when a note changed.
 - `session-end` starts the [transcript digest](#transcript-digest) for the session that just ended, in the background, when the vault turns it on. It belongs in the user-level settings, since work happens in every repo; it reads the vault from the user-level config, not the project folder.
 - `git-guard` blocks git commands that destroy work: force pushes (`--force`, `-f`, `--force-with-lease`, `+refspec`), remote branch deletes, `--mirror` and `--prune` pushes, hard resets, `clean -f`, forced branch deletes, and `checkout .` / `restore .`. A plain push only fast-forwards, so it goes through. Global options such as `git -C <path>` don't hide a command.
 - `ticket-gate` holds code edits in a project until its version plan (`specs/vN/plan.md`) says `status: building`.
@@ -418,6 +427,8 @@ Every file it replaces is backed up first, and running it again on a set-up mach
 - Check IDs are listed in `erudition.doctor.CHECK_IDS` (`vault`, `commands`, `skills`, `access`, `claude_md`, `deny`, `identity`, …). Adding a check or a field keeps schema 1; renaming or removing one bumps the number.
 
 Every personal-account run (text or `--json`, without `--home`) also saves this document to `<vault>/.erudition/doctor/<host>/<account>.json`, which git ignores. A session start reads its own account's file and adds one line when doctor last found a problem, a result is missing or over 7 days old: `doctor (today): ❌ skills → run erudition doctor --scope acme from the personal account`. It never runs doctor itself and never shows a check's details.
+
+When the vault's manifest turns on `[git_sync]` and lists this machine, those runs also write a summary to `health/<host>.json` beside the manifest (`System/health/` by default): the Erudition version, and for each account the time of the check and the IDs of the checks that failed or warned. It holds no details and no paths. The vault's own sync carries it, so the [home screen](#the-home-screen) on one machine can say that another one has a problem or has been silent for over 7 days. Each machine writes only its own file, and only when the result changed or the file is a day old.
 
 Both refuse a folder that holds neither the manifest (`System/machines.toml`, or the config's `manifest_path`) nor an Obsidian `.obsidian/` folder, so a parent folder typed by mistake never becomes the vault.
 
@@ -582,6 +593,26 @@ erudition digest --stats [--days N]
 - *No recursion:* the default summariser runs in safe mode with no tools (`--safe-mode --tools=`): user, project and plugin customizations (CLAUDE.md, skills, MCP servers, hooks, plugins) don't load, while admin-managed policy settings, the hooks of managed plugins and permissions still apply. Every tool stays disallowed as before, it runs with `ERU_AUTOMATION=1` (the session hooks `session-start`, `stop` and `session-end`, and the digest itself, do nothing under it) and saves no session. The `git-guard` and `ticket-gate` guards are user hooks, so they run only for a custom summarizer without `--safe-mode`; with no tools, nothing they guard can happen. The background digest is handed the vault its hook resolved, and Erudition's per-machine folder `.erudition/` carries its own `.gitignore`, so its state is never committed.
 - *State* (`.erudition/digest-state.json`) is per machine and untracked: which sessions were drafted, approved or discarded, and when the last run was. So are `.erudition/git-counted/<day>.json` (the commits counted each day, kept 45 days; a run never reaches further back) and `.erudition/verdicts.jsonl`.
 
+## The home screen
+
+The notes are written for agents first. `erudition ui` is the page for you: what needs your decision, what happened lately, and whether everything runs.
+
+```bash
+erudition ui
+```
+
+![The home screen: a list of things that need you, then activity, health, access and projects](https://raw.githubusercontent.com/Ralf090102/Erudition/main/docs/home-screen.png)
+
+- **Needs you**: failed checks, machines that stopped reporting, access changes waiting for approval, blocked projects, and draft Log lines from the [transcript digest](#transcript-digest). Drafts can be approved, edited or discarded here, one by one or several at once, with a few seconds to undo. Everything else is shown with the command to copy or the note to open; the page never runs it for you.
+- **Activity**: the last 14 days of `## Log` lines by day and project, with the ones added since your last visit marked.
+- **Health**, **Access**, **Projects**: the last `doctor` result of each machine, what each account may reach, and each project's status and next objectives.
+
+Notes open in Obsidian, which stays the editor. A part your vault isn't set up for says `Off.` and why: Activity and Projects need a [note interface](#note-interface), Health needs a [machine manifest](#machine-manifest), and Access needs a second account. Opening the page runs `erudition doctor` in the background when the last result is over a day old.
+
+**Stopping.** The command stays in the terminal and ends by itself about 10 seconds after the last page is closed, or after 10 minutes without a sign of one. Ctrl-C ends it at once. Running `erudition ui` again while it runs opens another page on the same server. `--no-open` prints the link instead of opening the browser.
+
+**Who can open it.** Only the [personal account](#access) can run it, since it shows the whole vault. The server listens on `127.0.0.1`, so no other computer reaches it. The link it opens works once, within a minute, and then a cookie in that browser carries the login: another user of the computer who finds the address, or a website you have open, gets nothing. It doesn't protect against programs running as you. They can read the vault's files without it.
+
 ## Configuration
 
 | Setting | Env var | `erudition.toml` key | Default |
@@ -590,7 +621,8 @@ erudition digest --stats [--days N]
 | Auto-commit on write | `ERUDITION_AUTO_COMMIT` | `auto_commit` | `false` |
 | Memory taxonomy | — | `[taxonomy.*]` | the four types above |
 | Memory folder | `ERUDITION_MEMORY_FOLDER` | `memory_folder` | `Memory` |
-| Local memory mirror (for `sync_memory`) | `ERUDITION_LOCAL_MEMORY_DIR` | `local_memory_dir` | unset |
+| Where memories are copied to | `ERUDITION_LOCAL_MEMORY_DIR` | `local_memory_dir` | Claude Code's memory folder |
+| Which sessions the `stop` hook copies them for | `ERUDITION_MEMORY_MIRROR` | `memory_mirror` | `vault` (or `everywhere`) |
 | Session-start note (for the optional hook) | `ERUDITION_SESSION_START_NOTE` | `session_start_note` | `Memory/CURRENT.md` |
 | Config file location | `ERUDITION_CONFIG` | — | `./erudition.toml` if present, else `~/.config/erudition/erudition.toml` |
 | Machine manifest | — | `manifest_path` | `System/machines.toml` |
@@ -639,7 +671,7 @@ Every Release step is safe to repeat: files already on PyPI are skipped, and an 
 
 ## Status
 
-Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`; 0.9.0 publishes each release from a merged release PR and adds `erudition upgrade`. 0.10.0 counts commits on every local branch and worktree once, and keeps each reviewed digest draft with its verdict. 0.11.0 drafts session lines with a prompt chosen by an eval of the summariser, in safe mode. 0.12.0 is a smaller codebase with the same interface: failures that used to be swallowed now surface, and 0.6.x manifests are no longer migrated. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
+Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`; 0.9.0 publishes each release from a merged release PR and adds `erudition upgrade`. 0.10.0 counts commits on every local branch and worktree once, and keeps each reviewed digest draft with its verdict. 0.11.0 drafts session lines with a prompt chosen by an eval of the summariser, in safe mode. 0.12.0 is a smaller codebase with the same interface: failures that used to be swallowed now surface, and 0.6.x manifests are no longer migrated. 0.13.0 adds [the home screen](#the-home-screen) and stops the memory sync from touching files it didn't write. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
 
 ## License
 
