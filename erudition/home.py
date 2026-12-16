@@ -142,7 +142,7 @@ class _Home:
                 continue
             for account, entry in machine.accounts.items():
                 for check in entry.failed:
-                    yield _item("check", f"{_check_name(check)} failed on {machine.host}", f"Run it on {machine.host}.",
+                    yield _item("check", f"{_check_name(check)} failed on {machine.host}", f"Run this on {machine.host}.",
                                 command=_doctor_command(account), fix=None, host=machine.host, account=account,
                                 checked_at=entry.checked_at)
 
@@ -177,7 +177,7 @@ class _Home:
                 continue
             last = max((entry.checked_at for entry in machine.accounts.values()), default=None)
             title = f"{machine.host} has never reported" if last is None else f"{machine.host} has stopped reporting"
-            yield _item("machine", title, f"Run it on {machine.host}.", command=RUN_DOCTOR, host=machine.host,
+            yield _item("machine", title, f"Run this on {machine.host}.", command=RUN_DOCTOR, host=machine.host,
                         checked_at=last)
 
     def _drafts(self) -> Iterator[dict[str, Any]]:

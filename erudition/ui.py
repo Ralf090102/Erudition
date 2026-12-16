@@ -41,7 +41,12 @@ from erudition.manifest import host_key
 LOOPBACK = "127.0.0.1"
 STATE = "ui.json"
 CONTROL_HEADER = "X-Erudition-Control"
-STATIC = {"index.html": "text/html; charset=utf-8"}
+STATIC = {
+    "index.html": "text/html; charset=utf-8",
+    "app.js": "text/javascript; charset=utf-8",
+    "style.css": "text/css; charset=utf-8",
+    "icon.svg": "image/svg+xml",
+}
 """Every file the page may load, with its type. They are read at start, so
 no path from a URL ever reaches the file system."""
 

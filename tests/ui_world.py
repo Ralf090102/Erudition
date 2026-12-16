@@ -12,9 +12,9 @@ import os
 from pathlib import Path
 
 from erudition import doctor, lint
-from erudition.access import write_lock
+from erudition.access import LOCK_PATH, write_lock
 from erudition.config import EruditionConfig, load_config
-from erudition.manifest import load_manifest
+from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
 
 NOW = dt.datetime(2026, 3, 10, 9, 0, tzinfo=dt.timezone(dt.timedelta(hours=1)))
 HOST = "my-laptop"
@@ -137,6 +137,27 @@ def build(tmp: Path, monkeypatch) -> Path:
     stamp = (NOW - dt.timedelta(hours=5)).timestamp()
     os.utime(vault / ".erudition" / "lint.json", (stamp, stamp))
     return vault
+
+
+def quiet(vault: Path) -> None:
+    """Change the vault so nothing needs its owner and nothing happened."""
+    for note in (vault / "Daily").glob("*.md"):
+        note.unlink()
+    write(vault, "01-Projects/Bakery/Bakery.md", project("building", "", "- [ ] Holiday menu page\n"))
+    write_lock(vault, load_manifest(vault).access)
+    doctor_result(vault, [check("host", "ok", "listed")])
+    for host in ("desk-pc", "old-pc", "attic"):
+        machine(vault, host, "2026-03-10T07:00:00Z", [], [])
+
+
+def break_lock(vault: Path) -> None:
+    (vault / LOCK_PATH).write_text("<<<<<<< ours\n", encoding="utf-8")
+
+
+def drop_interface(vault: Path) -> None:
+    manifest = vault / DEFAULT_MANIFEST_PATH
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace('interface = "System/note-interface.toml"\n', ""),
+                        encoding="utf-8")
 
 
 def config() -> EruditionConfig:
