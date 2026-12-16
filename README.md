@@ -609,7 +609,7 @@ erudition ui
 
 Notes open in Obsidian, which stays the editor. A part your vault isn't set up for says `Off.` and why: Activity and Projects need a [note interface](#note-interface), Health needs a [machine manifest](#machine-manifest), and Access needs a second account. Opening the page runs `erudition doctor` in the background when the last result is over a day old.
 
-**Stopping.** The command stays in the terminal and ends by itself about 10 seconds after the last page is closed, or after 10 minutes without a sign of one. Ctrl-C ends it at once. Running `erudition ui` again while it runs opens another page on the same server. `--no-open` prints the link instead of opening the browser.
+**Stopping.** The command stays in the terminal and ends by itself about 10 seconds after the last page is closed, or after 10 minutes without a sign of one (a crashed or force-quit browser). An action whose undo time was still running when the browser was killed isn't saved, and the draft is still there next time. Ctrl-C ends it at once. Running `erudition ui` again while it runs opens another page on the same server. `--no-open` prints the link instead of opening the browser.
 
 **Who can open it.** Only the [personal account](#access) can run it, since it shows the whole vault. The server listens on `127.0.0.1`, so no other computer reaches it. The link it opens works once, within a minute, and then a cookie in that browser carries the login: another user of the computer who finds the address, or a website you have open, gets nothing. It doesn't protect against programs running as you. They can read the vault's files without it.
 
