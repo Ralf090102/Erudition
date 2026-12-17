@@ -7,6 +7,7 @@ import subprocess
 import sys
 import time
 from contextlib import closing
+from pathlib import Path
 
 import pytest
 
@@ -301,6 +302,35 @@ def test_a_search_with_nothing_new_waits_for_no_writer(tmp_path):
         start = time.perf_counter()
         assert search_index.search(tmp_path, "widgets") == (["a.md"], 1)
         assert time.perf_counter() - start < 2
+
+
+@pytest.mark.parametrize("odd", ["a folder", "held open"])
+def test_what_cant_be_indexed_makes_no_search_wait(tmp_path, monkeypatch, odd):
+    """A folder named like a note, and a note another program holds open for
+    itself. The second stands in for Windows' sharing violation: opening it
+    fails although its permissions allow it."""
+    (tmp_path / "a.md").write_text("widgets\n", encoding="utf-8")
+    if odd == "a folder":
+        (tmp_path / "x.md").mkdir()
+    else:
+        (tmp_path / "x.md").write_text("widgets\n", encoding="utf-8")
+        real = Path.open
+
+        def held(path, *args, **more):
+            if path.name == "x.md":
+                raise PermissionError(13, "used by another process")
+            return real(path, *args, **more)
+
+        monkeypatch.setattr(Path, "open", held)
+    assert search_index.search(tmp_path, "widgets") == (["a.md"], 1)
+    with closing(sqlite3.connect(tmp_path / ".erudition" / "search.db")) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        start = time.perf_counter()
+        assert search_index.search(tmp_path, "widgets") == (["a.md"], 1)
+        assert time.perf_counter() - start < 2
+    monkeypatch.undo()
+    if odd == "held open":
+        assert search_index.search(tmp_path, "widgets")[1] == 2
 
 
 def _linked(text: str) -> set[str]:

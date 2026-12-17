@@ -17,9 +17,9 @@ runs on the machine updates only the first.
 
 from __future__ import annotations
 
-import os
 import re
 import sqlite3
+import stat
 from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
@@ -247,9 +247,19 @@ def _is_current(conn: sqlite3.Connection, vault_path: Path, on_disk: dict[str, f
     """Whether a writer would find nothing to do. A note nobody here may open
     stays unindexed, so it counts as nothing."""
     return all(table.keys() <= on_disk.keys()
-               and not any(table.get(rel) != mtime and os.access(vault_path / rel, os.R_OK)
+               and not any(table.get(rel) != mtime and _readable(vault_path / rel)
                            for rel, mtime in on_disk.items())
                for table in _indexed(conn))
+
+
+def _readable(note: Path) -> bool:
+    # platform: os.access doesn't see that another program holds the file open for itself, as Windows lets it.
+    try:
+        with note.open("rb") as file:
+            file.read(1)
+    except OSError:
+        return False
+    return True
 
 
 def _reindex_stale(conn: sqlite3.Connection, vault_path: Path) -> int:
@@ -278,16 +288,18 @@ def _reindex_stale(conn: sqlite3.Connection, vault_path: Path) -> int:
 
 
 def _note_mtimes(vault_path: Path) -> dict[str, float]:
-    """Every note's mtime. A note that went away meanwhile, or a link that
-    leads nowhere, is left out."""
+    """Every note's mtime. A note that went away meanwhile, a link that leads
+    nowhere and a folder named like a note are left out."""
     found = {}
     for note in vault_path.rglob("*.md"):
         if ".obsidian" in note.parts or ".erudition" in note.parts:
             continue
         try:
-            found[str(note.relative_to(vault_path)).replace("\\", "/")] = note.stat().st_mtime
+            status = note.stat()
         except OSError:
             continue
+        if stat.S_ISREG(status.st_mode):
+            found[str(note.relative_to(vault_path)).replace("\\", "/")] = status.st_mtime
     return found
 
 

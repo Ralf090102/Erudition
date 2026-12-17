@@ -416,7 +416,9 @@ def test_a_push_that_hangs_waits_too(world, session, hanging):  # noqa: F811
 
 
 @pytest.mark.parametrize("stored", [b"{half", b"[]", b'{"fetch": "soon"}', b'{"fetch": 1e999}', b'{"fetch": true}',
-                                    b'{"fetch": 99999999999}', b'{"fetch": NaN}', b"\xff\xfe"])
+                                    b'{"fetch": 99999999999}', b'{"fetch": NaN}', b"\xff\xfe", b'{"fetch": [1]}',
+                                    b'{"fetch": 1' + b"0" * 400 + b"}", b'{"fetch": -1' + b"0" * 400 + b"}",
+                                    b'{"fetch": 1' + b"0" * 5000 + b"}"], ids=lambda stored: f"{stored[:14]!r}-{len(stored)}")
 def test_a_broken_note_of_a_hang_is_ignored(world, session, stored):  # noqa: F811
     path = world["a"] / ".erudition" / "sync-hung.json"
     path.parent.mkdir(exist_ok=True)
