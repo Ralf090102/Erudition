@@ -182,7 +182,7 @@
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
 | 01 | [facts](v14/tickets/01-facts/prd.md) | done 2026-12-17: `evidence/facts.md` 11–21. Ten hook runs on a toy server: both output keys rewrite what the model and the transcript get; a hook that fails, prints bad JSON or times out lets the raw answer through; an oversized answer is saved raw before the hook runs (04 cleans the file). Windows in 09 | – | 1 |
-| 02 | [tab-login](v14/tickets/02-tab-login/prd.md) | ready | – | 2 |
+| 02 | [tab-login](v14/tickets/02-tab-login/prd.md) | done 2026-12-17: 2229 passed, 8 skipped; ruff, mypy clean; 29 browser checks (4 new; `a login is for one tab` and `a logged out tab keeps nothing running` failed on 0.13.0's code first; `a reload keeps it` now logs its second tab in with a new link). Broken on purpose: no key check, 19 red; static files count as open, 1 red; `protocol` ignored, 2 red. A real 0.13.0 from PyPI, same version string, stopped with exit 0 and was replaced. T3 Code's browser, sample vault: the tab with the link shows the page, a second tab on the address says it isn't logged in | – | 2 |
 | 03 | [account-page](v14/tickets/03-account-page/prd.md) | ready | 02 | 3 |
 | 04 | [threads](v14/tickets/04-threads/prd.md) | ready | 01 | 4 |
 | 05 | [file-rules](v14/tickets/05-file-rules/prd.md) | ready | 01 | 5 |

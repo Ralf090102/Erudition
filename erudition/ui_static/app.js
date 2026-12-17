@@ -3,7 +3,7 @@
 const MAX_ITEMS = 8, MAX_LINES = 12;
 const PING_MS = 30_000, DOCTOR_MS = 5_000, UNDO_MS = 6_000;
 const PAGE = crypto.randomUUID();
-const S = {home: null, gone: false, all: new Set(), open: new Set(), focus: null, asked: 0, drawn: 0, doctorTimer: 0,
+const S = {key: null, home: null, gone: false, all: new Set(), open: new Set(), focus: null, asked: 0, drawn: 0, doctorTimer: 0,
   waiting: [], done: new Set(), ticked: new Set(), edit: null, told: new Map(), notices: []};
 const $ = id => document.getElementById(id);
 
@@ -303,17 +303,50 @@ function setGone(gone) {
     + (S.home ? ` This page is from ${TIME.format(new Date(S.home.generated_at))}.` : "");
 }
 
+/* --- the login. It belongs to this tab: the link's token buys a key that
+   only this tab's storage holds. --- */
+
+const linkToken = () => new URLSearchParams(location.hash.slice(1)).get("login");
+function keptKey() {
+  try { return sessionStorage.getItem("key"); } catch { return null; }
+}
+function keepKey(key) {
+  S.key = key;
+  try { sessionStorage.setItem("key", key); } catch { /* Blocked storage: the login lasts until a reload. */ }
+}
+async function start() {
+  const token = linkToken();
+  S.key ??= keptKey();
+  if (token) {
+    history.replaceState(null, "", "/");
+    const answer = await ask("/api/login", {token});
+    if (answer?.ok) keepKey((await answer.json()).key);
+    else if (!answer) return;
+  }
+  if (!S.key) return loggedOut();
+  ping();
+  load();
+}
+function loggedOut() {
+  $("app").replaceChildren(h("p", {}, "This tab isn't logged in. Run `erudition ui` again, or go back to the tab that is."));
+  $("app").setAttribute("aria-busy", "false");
+}
+
 /* --- the server --- */
 
 async function ask(path, body, keepalive = false) {
+  const login = path === "/api/login";
+  if (!S.key && !login) return null;
   let answer;
   try {
-    answer = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body), keepalive});
+    const headers = login ? {} : {"X-Erudition-Key": S.key};
+    answer = await fetch(path, body === undefined ? {headers}
+      : {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body), keepalive});
   } catch {
     setGone(true);
     return null;
   }
-  if (answer.status === 403) {
+  if (answer.status === 403 && !login) {
     setGone(true);
     return null;
   }
@@ -334,9 +367,10 @@ async function load(refresh = false) {
 }
 const ping = () => ask("/api/ping", {page: PAGE});
 
-addEventListener("pageshow", event => { ping(); if (event.persisted) load(); });
+addEventListener("pageshow", event => { if (event.persisted) { ping(); load(); } });
+addEventListener("hashchange", () => { if (linkToken()) start(); });
 addEventListener("pagehide", () => { S.waiting.filter(action => !action.sent).forEach(action => send(action, true)); ask("/api/bye", {page: PAGE}, true); });
 addEventListener("resize", fit);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") load(); });
 setInterval(ping, PING_MS);
-load();
+start();

@@ -61,9 +61,9 @@ class Site:
     def __init__(self, browser: Browser, vault: Path, **context):
         self.vault = vault
         self.trouble: list[str] = []
+        self.env = {**os.environ, "PYTHONPATH": f"{REPO}{os.pathsep}{REPO / 'tests'}"}
         self.process = subprocess.Popen(
-            [sys.executable, "-c", CHILD], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            env={**os.environ, "PYTHONPATH": f"{REPO}{os.pathsep}{REPO / 'tests'}"})
+            [sys.executable, "-c", CHILD], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=self.env)
         said = []
         for line in self.process.stdout or []:
             said.append(line)
@@ -71,9 +71,10 @@ class Site:
                 break
         else:
             raise SystemExit(f"the server didn't start: {''.join(said)}")
-        self.origin = said[-1].split("/login")[0]
+        self.link = said[-1].strip()
+        self.origin = "/".join(self.link.split("/")[:3])
         self.context = browser.new_context(**{"viewport": {"width": 1280, "height": 900}, "timezone_id": "Europe/Paris", **context})
-        self.page = self.open(said[-1].strip())
+        self.page = self.open(self.link)
 
     def open(self, url: str | None = None) -> Page:
         page = self.context.new_page()
@@ -85,8 +86,14 @@ class Site:
         page.wait_for_selector("#app[aria-busy=false]")
         return page
 
+    def new_link(self) -> str:
+        """What a second `erudition ui` prints."""
+        again = subprocess.run([sys.executable, "-c", CHILD], capture_output=True, text=True, timeout=30, env=self.env)
+        return again.stdout.strip().splitlines()[-1]
+
     def document(self) -> dict:
-        return self.page.evaluate("fetch('/api/home').then(answer => answer.json())")
+        return self.page.evaluate("""fetch('/api/home', {headers: {'X-Erudition-Key': sessionStorage.getItem('key')}})
+            .then(answer => answer.json())""")
 
     def ended(self, within: float) -> bool:
         try:
@@ -321,11 +328,58 @@ def check_a_reload_keeps_it_and_a_closed_tab_stops_it(site: Callable[..., Site])
     s.page.reload()
     s.page.wait_for_selector("#app[aria-busy=false]")
     assert not s.ended(12), "a reload stopped the server"
-    second = s.open()
+    second = s.open(s.new_link())
     s.page.close()
     assert not s.ended(12), "closing one of two tabs stopped the server"
     second.close()
     assert s.ended(15) and s.process.returncode == 0
+
+
+LOGGED_OUT = "This tab isn't logged in. Run `erudition ui` again, or go back to the tab that is."
+
+
+def check_a_login_is_for_one_tab(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    assert s.page.url == f"{s.origin}/", "the address still holds the token"
+    s.page.reload()
+    s.page.wait_for_selector("#needs .item")
+    given: list[str] = []
+    s.context.on("response", lambda answer: given.append(answer.url) if "/api/" in answer.url and answer.status == 200 else None)
+    second = s.open()
+    second.wait_for_timeout(500)
+    assert squeeze(second.locator("body").inner_text()) == LOGGED_OUT
+    used = s.open(s.link)
+    assert squeeze(used.locator("body").inner_text()) == LOGGED_OUT and used.url == f"{s.origin}/"
+    assert not given, given
+    s.trouble[:] = [text for text in s.trouble if "403" not in text]
+    s.page.reload()
+    s.page.wait_for_selector("#needs .item")
+
+
+def check_a_logged_out_tab_keeps_nothing_running(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    s.open()
+    s.page.close()
+    assert s.ended(15) and s.process.returncode == 0
+
+
+def check_a_new_link_in_a_logged_in_tab_replaces_its_login(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    before = s.page.evaluate("sessionStorage.getItem('key')")
+    s.page.goto(s.new_link())
+    s.page.wait_for_function("before => ![null, before].includes(sessionStorage.getItem('key'))", arg=before)
+    s.page.wait_for_selector("#needs .item")
+    assert s.page.url == f"{s.origin}/"
+
+
+def check_blocked_storage_keeps_the_login_until_a_reload(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    blocked = s.context.new_page()
+    blocked.add_init_script("Object.defineProperty(window, 'sessionStorage', {get() { throw new DOMException('blocked', 'SecurityError'); }})")
+    blocked.goto(s.new_link())
+    blocked.wait_for_selector("#needs .item")
+    blocked.reload()
+    blocked.get_by_text(LOGGED_OUT).wait_for()
 
 
 # --- drafts -------------------------------------------------------------------

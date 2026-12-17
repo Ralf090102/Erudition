@@ -2,7 +2,8 @@
 
 A local HTTP server on 127.0.0.1 that shows `home.build`'s document and
 stops by itself once no page is open. Only the personal account runs it. A
-one-time link logs the browser in; a cookie carries every request after it.
+one-time link logs one tab in: the tab trades the link's token for a key and
+sends it with every request. Another tab of the same browser has no key.
 `.erudition/ui.json` lets a second `erudition ui` find the running server
 and ask it for a new link.
 """
@@ -25,12 +26,11 @@ import time
 import urllib.request
 import webbrowser
 from dataclasses import dataclass, field
-from http.cookies import CookieError, SimpleCookie
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from typing import Any
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import urlsplit
 
 import erudition
 from erudition import access, cli, doctor, home, logline, pending
@@ -42,7 +42,11 @@ from erudition.manifest import host_key, load_manifest
 
 LOOPBACK = "127.0.0.1"
 STATE = "ui.json"
+PROTOCOL = 2
+"""How a second `erudition ui` and the running server talk. A server whose
+`ui.json` says otherwise is replaced, whatever its version."""
 CONTROL_HEADER = "X-Erudition-Control"
+KEY_HEADER = "X-Erudition-Key"
 STATIC = {
     "index.html": "text/html; charset=utf-8",
     "app.js": "text/javascript; charset=utf-8",
@@ -58,8 +62,8 @@ _HEADERS = {
     "Referrer-Policy": "no-referrer",
     "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
 }
-_PAGE = '<!doctype html><html lang="en"><meta charset="utf-8">{head}<title>Erudition</title><body><p>{text}</p></body></html>'
-_LOGGED_OUT = "This link has been used or has expired. Run `erudition ui` again."
+_PAGE = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Erudition</title><body><p>{text}</p></body></html>'
+_LOGGED_OUT = "This tab isn't logged in. Run `erudition ui` again."
 _OPENED = "Erudition is open in your browser."
 
 
@@ -166,9 +170,9 @@ class Session:
     """Who may use the server, which pages are open, and when to stop."""
 
     limits: Limits
-    cookie: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     control: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     tokens: dict[str, float] = field(default_factory=dict)
+    keys: set[str] = field(default_factory=set)
     pages: set[str] = field(default_factory=set)
     lock: threading.Lock = field(default_factory=threading.Lock)
     stopped: threading.Event = field(default_factory=threading.Event)
@@ -186,12 +190,21 @@ class Session:
             self.deadline = max(self.deadline, now + self.limits.no_page)
         return token
 
-    def use_token(self, token: str) -> bool:
+    def log_in(self, token: str) -> str | None:
+        """A new key for a token that is still good, which it uses up."""
         with self.lock:
-            return self.tokens.pop(token, 0) > time.monotonic()
+            if self.tokens.pop(token, 0) <= time.monotonic():
+                return None
+            key = secrets.token_urlsafe(32)
+            self.keys.add(key)
+            return key
+
+    def knows(self, key: str | None) -> bool:
+        with self.lock:
+            return any([_same(key, known) for known in self.keys])
 
     def seen(self, page: str | None = None) -> None:
-        """A page asked for something, so one is open."""
+        """A logged-in page asked for something, so one is open."""
         with self.lock:
             if page:
                 self.pages.add(page)
@@ -241,12 +254,9 @@ class Server(ThreadingHTTPServer):
     def origin(self) -> str:
         return f"http://{LOOPBACK}:{self.server_port}"
 
-    @property
-    def cookie_name(self) -> str:
-        return f"erudition_{self.server_port}"
-
     def login_link(self) -> str:
-        return f"{self.origin}/login?t={self.session.new_token()}"
+        """The token sits in the fragment, which a browser never sends."""
+        return f"{self.origin}/#login={self.session.new_token()}"
 
     def document(self) -> dict[str, Any]:
         return home.build(self.config, dt.datetime.now().astimezone(), self.seen)
@@ -306,11 +316,12 @@ class Server(ThreadingHTTPServer):
 
 
 class Refused(Exception):
-    """A request answered with `status` and one sentence."""
+    """A request answered with `status`, one sentence, and for the page a
+    `reason` it can act on."""
 
-    def __init__(self, status: int, why: str):
+    def __init__(self, status: int, why: str, reason: str | None = None):
         super().__init__(why)
-        self.status = status
+        self.status, self.reason = status, reason
 
 
 @dataclass(frozen=True)
@@ -385,7 +396,7 @@ class Handler(BaseHTTPRequestHandler):
             respond(path)
         except Refused as exc:
             if path.startswith(("/api/", "/control/")):
-                self._json({"error": str(exc)}, exc.status)
+                self._json({"error": str(exc), **({"reason": exc.reason} if exc.reason else {})}, exc.status)
             else:
                 self._html(exc.status, html.escape(str(exc)))
         except (ConnectionError, TimeoutError):
@@ -394,13 +405,11 @@ class Handler(BaseHTTPRequestHandler):
             self._json({"error": f"{exc.__class__.__name__}: {exc}"}, 500)
 
     def _get(self, path: str) -> None:
-        if path == "/login":
-            return self._login()
-        self._require_cookie()
         name = "index.html" if path == "/" else path.removeprefix("/")
         if name in self.server.static:
-            self.server.session.seen()
             return self._send(200, STATIC[name], self.server.static[name])
+        if path.startswith("/api/"):
+            self._require_key()
         if path != "/api/home":
             raise Refused(404, "Nothing here.")
         self.server.session.seen()
@@ -408,14 +417,12 @@ class Handler(BaseHTTPRequestHandler):
         self.server.doctor.start_if_old()
         return self._json(self.server.with_doctor(document))
 
-    def _login(self) -> None:
-        token = parse_qs(urlsplit(self.path).query).get("t", [""])[0]
-        if not self.server.session.use_token(token):
-            raise Refused(403, _LOGGED_OUT)
-        cookie = f"{self.server.cookie_name}={self.server.session.cookie}; HttpOnly; SameSite=Strict; Path=/"
-        # platform: browsers may drop a Strict cookie on a redirect from a link another app opened, so the page moves on itself.
-        self._html(200, 'Opening Erudition. <a href="/">Continue</a>', '<meta http-equiv="refresh" content="0;url=/">',
-                   {"Set-Cookie": cookie})
+    def _login(self, body: dict[str, Any]) -> None:
+        token = body.get("token")
+        key = self.server.session.log_in(token) if isinstance(token, str) else None
+        if key is None:
+            raise Refused(403, _LOGGED_OUT, "login")
+        self._json({"key": key})
 
     def _post(self, path: str) -> None:
         if self.headers.get("Origin") != self.server.origin:
@@ -433,7 +440,9 @@ class Handler(BaseHTTPRequestHandler):
                 session.stopped.set()
                 return None
             raise Refused(404, "Nothing here.")
-        self._require_cookie()
+        if path == "/api/login":
+            return self._login(self._document())
+        self._require_key()
         body = self._document()
         if path == "/api/refresh":
             session.seen()
@@ -471,23 +480,19 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(400, "Not a JSON object.")
         return document
 
-    def _require_cookie(self) -> None:
-        try:
-            morsel = SimpleCookie(self.headers.get("Cookie") or "").get(self.server.cookie_name)
-        except CookieError:
-            morsel = None
-        if not _same(morsel.value if morsel else None, self.server.session.cookie):
-            raise Refused(403, _LOGGED_OUT)
+    def _require_key(self) -> None:
+        if not self.server.session.knows(self.headers.get(KEY_HEADER)):
+            raise Refused(403, _LOGGED_OUT, "login")
 
     def _json(self, document: dict[str, Any], status: int = 200) -> None:
         self._send(status, "application/json; charset=utf-8", json.dumps(document, ensure_ascii=False).encode())
 
-    def _html(self, status: int, text: str, head: str = "", headers: dict[str, str] | None = None) -> None:
-        self._send(status, STATIC["index.html"], _PAGE.format(head=head, text=text).encode(), headers)
+    def _html(self, status: int, text: str) -> None:
+        self._send(status, STATIC["index.html"], _PAGE.format(text=text).encode())
 
-    def _send(self, status: int, kind: str, body: bytes, headers: dict[str, str] | None = None) -> None:
+    def _send(self, status: int, kind: str, body: bytes) -> None:
         self.send_response(status)
-        for name, value in {**_HEADERS, **(headers or {}), "Content-Type": kind, "Content-Length": str(len(body))}.items():
+        for name, value in {**_HEADERS, "Content-Type": kind, "Content-Length": str(len(body))}.items():
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
@@ -513,22 +518,22 @@ def _ask(state: dict[str, Any], path: str, timeout: float) -> dict[str, Any] | N
 
 def _running_link(path: Path, limits: Limits) -> str | None:
     """A login link from the server already running for this vault; None when
-    this process should serve instead. One of another version is told to
-    stop."""
+    this process should serve instead. One of another version or protocol is
+    told to stop."""
     state = read_json(path)
     if not isinstance(state.get("port"), int) or not isinstance(state.get("control"), str):
         return None
-    if state.get("version") != erudition.__version__:
+    if (state.get("version"), state.get("protocol")) != (erudition.__version__, PROTOCOL):
         _ask(state, "stop", limits.probe)
         return None
     link = (_ask(state, "login-link", limits.probe) or {}).get("link")
-    return link if isinstance(link, str) and link.startswith(f"http://{LOOPBACK}:{state['port']}/login?") else None
+    return link if isinstance(link, str) and link.startswith(f"http://{LOOPBACK}:{state['port']}/#login=") else None
 
 
 def _write_state(path: Path, server: Server) -> None:
     """Readable by this OS user only, from its first byte."""
     state = {"pid": os.getpid(), "port": server.server_port, "control": server.session.control,
-             "version": erudition.__version__}
+             "version": erudition.__version__, "protocol": PROTOCOL}
     temp = path.with_name(f".ui-{os.getpid()}.tmp")
     temp.unlink(missing_ok=True)
     try:
