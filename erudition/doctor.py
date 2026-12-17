@@ -656,6 +656,10 @@ def check_reach(r: Report, vault: Path, name: str, config_dir: Path, settings: d
         what = "can't run" if said is None else "let a closed thread through"
         r.fail("reach", f"the installed thread filter {what}, so {name} can read every account's threads", fix)
         return
+    if threads.SAMPLE_TITLE not in said:
+        r.warn("reach", f"the installed thread filter hides every thread, {name}'s own included: it fails on an answer "
+                        f"it should know (`erudition access show {name}` has the error)")
+        return
     state = threads.t3_settings()
     if state == "unknown":
         r.warn("reach", f"T3 Code's settings have a form Erudition doesn't know, so {name} sees only the titles of "

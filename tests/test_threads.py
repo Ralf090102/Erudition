@@ -230,10 +230,33 @@ def test_its_own_thread_that_may_hold_anothers_work(filtered, change, why, this_
     assert kinds(filtered("t3_thread_read", answer)) == (TALK if this_thread_too else EVERY)
 
 
+@pytest.mark.parametrize("project", ["p-home", "p-stray", "p-new"])
+def test_anothers_messages_in_its_own_thread_need_an_open_project(filtered, project):
+    """A thread of a closed project handed over from another account."""
+    answer = thread(project=project)
+    answer["recentRuns"][1]["providerInstanceId"] = "claudeAgent"
+    got = filtered("t3_thread_read", answer)
+    assert got["items"] == [] and "SAID-" not in json.dumps(got) and got["thread"]["title"]
+
+    answer = thread(project=project)
+    answer["items"][0]["sourceThreadId"] = "t-before"
+    assert filtered("t3_thread_read", answer)["items"] == []
+
+
 def test_one_tool_item_read_alone(filtered):
     answer = thread()
     answer |= {"items": [answer["items"][2]], "recentRuns": []}
-    assert filtered("t3_thread_read", answer, itemId="i3")["items"] == []
+    got = filtered("t3_thread_read", answer, itemId="i3")
+    assert got["items"] == [] and "without itemId" in got["note"] and "runLimit 50" in got["note"]
+
+
+def test_an_action_counts_only_for_the_tool_that_has_it(world, filtered):
+    world.knows(t_other=["p-home", "claudeAgent"])
+    given = fixture("thread_calls")
+    for action in ("edit", "respond"):
+        assert "SAID-" not in json.dumps(filtered("t3_thread_wait", given["wait"], threadId="t-other", action=action))
+    assert filtered("t3_queue", given["queue"], threadId="t-other", action="edit") == given["queue"]
+    assert filtered("t3_queue", given["queue"], threadId="t-other", action="respond") != given["queue"]
 
 
 def test_a_note_of_t3_codes_own_is_kept(filtered):
@@ -411,6 +434,21 @@ def test_a_saved_answer_is_filtered_in_its_file(world, filtered):
     own = json.dumps(thread())
     path, said = saved(folder, own)
     assert filtered("t3_thread_read", said) == said and path.read_text(encoding="utf-8") == own
+
+
+def test_a_saved_answer_is_replaced_in_one_step(world, filtered, monkeypatch):
+    folder = world.home / ".claude-acme/projects/-code/session/tool-results"
+    path, said = saved(folder, json.dumps(thread("claudeAgent")))
+    before, seen, replace = path.read_text(encoding="utf-8"), [], os.replace
+
+    def watched(source, target):
+        seen.append(path.read_text(encoding="utf-8"))
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", watched)
+    filtered("t3_thread_read", said)
+    assert before in seen and kinds(json.loads(path.read_text(encoding="utf-8"))) == TALK
+    assert [p.name for p in folder.iterdir()] == [path.name]
 
 
 def test_a_saved_answer_that_cannot_be_filtered_is_emptied(world, filtered):

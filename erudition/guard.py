@@ -132,9 +132,10 @@ _PLAIN_WORD = re.compile(r"[\w./\\~+@:=,-]*")
 _SPACE = re.compile(r"\s")
 _GLOB = re.compile(r"[*?\[]")
 _INTERPRETER = re.compile(
-    r"(?:python|pypy)[\d.]*|(?:ba|z|da|k|fi)?sh|node|deno|bun|ruby|perl|php|lua|[gmn]?awk|osascript|pwsh|powershell"
-    r"|cmd|ssh|eval", re.IGNORECASE)
+    r"(?:python|pypy)[\d.]*|(?:ba|z|da|k|fi|c|tc)?sh|node|deno|bun|ruby|perl|php|lua|[gmn]?awk|osascript|pwsh|powershell"
+    r"|cmd|ssh|eval|watch|su|script|parallel|expect|tclsh|xonsh|nu", re.IGNORECASE)
 _INLINE_CODE = re.compile(r"-[A-Za-z]*[ceE]|-p|-r|--eval|--print|-Command|/c")
+_ENV_SPLITS = ("-S", "--split-string")
 _FOLDER_OPTIONS = ("-C", "--chdir", "--directory", "--git-dir", "--work-tree")
 _MOST_FOLDERS = 64
 _ADMIN = re.compile(
@@ -293,7 +294,23 @@ def _vaults_access_file(command: str, cwd: str | None, vault: Path | None) -> st
     if named and any(_covers_the_vault(part, folders, vault) for w in words
                      for part in ([w] if _SPACE.search(w) else _FRAGMENT.split(w))):
         return found.group(0)
-    return None
+    return found.group(0) if _beside_an_unknown_path(pipelines, folders, vault) else None
+
+
+def _beside_an_unknown_path(pipelines: list[Pipeline], folders: _Folders, vault: Path) -> bool:
+    """True when an access file is named as a word of its own and the shell
+    may join it to a folder only it knows: a variable in the same command
+    (`cp <file> "$D"`), or a path with one anywhere (`rm "$D/$f"`)."""
+    commands = [c for p in pipelines for c in p.commands]
+    if not any(_is_access_file(w) and not _SPACE.search(w) for c in commands for w in c.words):
+        return False
+    for command in commands:
+        named = any(_is_access_file(w) and not _SPACE.search(w) for w in command.words)
+        for word in command.words:
+            before, live, _ = word.partition(LIVE)
+            if live and (named or ("/" in word and (not before or _covers_the_vault(before, folders, vault)))):
+                return True
+    return False
 
 
 def _is_access_file(path: str) -> bool:
@@ -327,7 +344,8 @@ def _in_code(pipelines: list[Pipeline]) -> bool:
     heredoc, here-string or pipe into it, or beside its inline-code option."""
     for pipeline in pipelines:
         for i, command in enumerate(pipeline.commands):
-            at = next((n for n, word in enumerate(command.words) if _INTERPRETER.fullmatch(_program(word))), None)
+            at = next((n for n, word in enumerate(command.words)
+                       if _INTERPRETER.fullmatch(_program(word)) or word.startswith(_ENV_SPLITS)), None)
             if at is None:
                 continue
             given = [c for feeding in pipeline.commands[: i + 1] for c in (feeding, *(

@@ -40,7 +40,7 @@ MAP = "t3-projects.json"
 SHOW_TIMEOUT = 3.0
 _THREADS_KEPT = 500
 _CONVERSATION = ("user_message", "assistant_message")
-_ACTS = ("edit", "cancel", "reorder", "promote_to_steer", "respond")
+_ACTS = {"t3_queue": ("edit", "cancel", "reorder", "promote_to_steer"), "t3_pending_request": ("respond",)}
 _IDS_AND_STATUS = ("threadId", "runId", "status", "timedOut", "queuedRunId", "requestId", "requestIds",
                    "pendingQuestionRequestIds", "resultRun", "items", "nextCursor")
 _RUNS_LISTED = 50
@@ -111,12 +111,18 @@ def _filter_saved(view: AccountView, tool: str, asked: dict[str, Any], path: Pat
         answer = _Filter(view, asked).apply(tool, _object(path.read_text(encoding="utf-8")))
         if answer is None:
             return None
-        path.write_text(json.dumps(answer, ensure_ascii=False, indent=1), encoding="utf-8")
+        _replace(path, json.dumps(answer, ensure_ascii=False, indent=1))
     except Exception:
-        path.write_text("", encoding="utf-8")
+        _replace(path, "")
         raise
     note = f"{_text(given)}\n\nErudition filtered that file for {view.account}; it says what was left out."
     return [{"type": "text", "text": note}] if isinstance(given, list) else note
+
+
+def _replace(path: Path, text: str) -> None:
+    beside = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+    beside.write_text(text, encoding="utf-8")
+    os.replace(beside, path)
 
 
 class _Filter:
@@ -133,7 +139,7 @@ class _Filter:
             return None
         by_tool: dict[str, Callable[[dict[str, Any]], dict[str, Any] | None]] = {
             "t3_thread_read": self.read, "t3_thread_search": self.search, "t3_project_read": self.learn}
-        return by_tool.get(tool, self.other)(answer)
+        return by_tool[tool](answer) if tool in by_tool else self.other(tool, answer)
 
     def read(self, answer: dict[str, Any]) -> dict[str, Any] | None:
         thread, items, runs = answer["thread"], answer["items"], answer["recentRuns"]
@@ -141,12 +147,12 @@ class _Filter:
         kinds = [(_str(item, "type"), _str(item, "sourceThreadId")) for item in items]
         instances = {_str(thread, "providerInstanceId"), *(_str(run, "providerInstanceId") for run in runs)}
         own = self._own(_str(thread, "providerInstanceId"))
-        if not own:
+        shared = len(instances) > 1 or any(source != thread_id for _, source in kinds)
+        if not own or (shared and thread_id != self.this_thread):
             state = self._project(project)
             if state != "open":
                 return {"thread": {"threadId": thread_id, "title": thread.get("title"), "projectId": project}, "items": [],
                         "note": self._why_closed(state, project)}
-        shared = len(instances) > 1 or any(source != thread_id for _, source in kinds)
         unsure = own and thread_id != self.this_thread and len(runs) < min(_int(thread, "runCount"), _RUNS_LISTED)
         if own and not shared and not unsure:
             return None
@@ -158,6 +164,9 @@ class _Filter:
             why = f"another account's thread, of which {self.view.account} sees the conversation only"
         elif shared:
             why = "more than one account has worked in this thread"
+        elif self.asked.get("itemId"):
+            why = ("this answer doesn't list who ran the thread; read it without itemId, with runLimit "
+                   f"{_RUNS_LISTED} and a larger maxCharsPerItem")
         else:
             why = f"this answer doesn't list who ran the thread; ask again with runLimit {_RUNS_LISTED}"
         note = f"Erudition left out {plural(left_out, 'item')} that aren't messages: {why}."
@@ -181,9 +190,9 @@ class _Filter:
         if not self.linked_machine:
             _remember(self.view.vault_path, {_str(answer, "id"): _str(answer, "workspaceRoot")})
 
-    def other(self, answer: dict[str, Any]) -> dict[str, Any] | None:
+    def other(self, tool: str, answer: dict[str, Any]) -> dict[str, Any] | None:
         """`t3_thread_wait`, `t3_queue`, `t3_pending_request`."""
-        if self.asked.get("action") in _ACTS:
+        if self.asked.get("action") in _ACTS.get(tool, ()):
             return None
         thread_id = answer.get("threadId") or self.asked.get("threadId") or self.this_thread
         if not isinstance(thread_id, str):
@@ -287,11 +296,14 @@ def t3_settings() -> Literal["read", "no T3 Code", "unknown"]:
         return "unknown"
 
 
+SAMPLE_TITLE = "A made-up thread"
+
+
 def sample(marker: str) -> dict[str, Any]:
     """A made-up `t3_thread_read` call whose answer holds `marker` in a
     message and a tool item of a project no account may read. It names a
     linked machine, so the answer doesn't depend on T3 Code's settings."""
-    thread = {"threadId": "t-doctor", "title": "A made-up thread", "projectId": "p-doctor", "runCount": 1,
+    thread = {"threadId": "t-doctor", "title": SAMPLE_TITLE, "projectId": "p-doctor", "runCount": 1,
               "providerInstanceId": "doctor"}
     items = [{"type": kind, "sourceThreadId": "t-doctor", "text": marker} for kind in ("user_message", "command_execution")]
     answer = {"thread": thread, "recentRuns": [{"providerInstanceId": "doctor"}], "items": items}

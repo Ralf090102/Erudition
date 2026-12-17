@@ -439,6 +439,18 @@ def test_a_repo_outside_projects_root_is_not_opened_by_a_granted_folder_name(wor
     assert [r for r in rules if "/worktrees/" in r] == _rules(world.home / ".t3" / "worktrees" / "Kioku")
 
 
+def test_a_worktree_of_a_nested_repo_is_judged_by_the_folder_it_is_in(world):
+    """`Code/private` has no origin, so it is personal, and so is a repo in it."""
+    clone(world.code, "private", None)
+    _t3_worktree(world, clone(world.code / "private", "some-lib", "https://github.com/someone-else/some-lib.git"), "a")
+    world.write_manifest(with_grant("shared/tools", '"read", "write"',
+                                    extra='\n[zones."shared/tools"]\nnotes = ["Memory"]\nrepos = ["Tools"]\n'))
+    world.approve()
+    _t3_worktree(world, clone(world.code / "Tools", "draft", None), "b")
+    rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.vault, HOST)
+    assert [r for r in rules if "/worktrees/" in r] == _rules(world.home / ".t3" / "worktrees" / "some-lib")
+
+
 def test_a_worktree_of_the_vault_is_denied_whatever_its_origin(world):
     git(world.vault, "init", "-q")
     git(world.vault, "remote", "add", "origin", "https://github.com/someone-else/notes.git")

@@ -226,13 +226,13 @@ class _Worktrees:
         return self._known[repo]
 
     def _zone(self, checkout: Path, repo: Path) -> str | None:
-        """Like any folder under `projects_root` when the repo is in it; else
+        """Like the top folder under `projects_root` that holds the repo; else
         by origin alone, since a folder's name is a claim only in there."""
         root = self.root
         if root is not None:
-            judged = in_projects_root(checkout, root)[0]
+            top = access._top_folder(in_projects_root(checkout, root)[0], root)
             for folder, origin in self.repos:
-                if judged == folder:
+                if top == folder.name:
                     return _survey_zone(self.table, folder, origin, root, self.vault, self.live)
         return access.repo_zone(self.table, repo / ".git", origin_of(repo), repo)
 

@@ -56,7 +56,8 @@ RUNS = [
     "grep -c x a.txt # the user's access.lock stays out of it",
     "sed -n 's/access.lock/lock/p' README.md",
     "rg -g '!machines.toml' foo src",
-    "echo $((1 + 2)) machines.toml &> out.txt",
+    "echo $((1 + 2)); echo machines.toml &> out.txt",
+    'for d in src tests; do grep -rn x "$d"; done; git commit -m "explain machines.toml"',
 ]
 
 REFUSED = [
@@ -106,6 +107,16 @@ REFUSED = [
     "cat ../../{vault,x}/System/access.lock",
     "cat ../../v*/System/access.lock",
     "ls ../../vault | xargs -I{} cat {}/access.lock",
+    'cp machines.toml "$HOME/my-vault/System/"',
+    "for f in machines.toml access.lock; do rm <vault>/System/$f; done",
+    "for f in machines.toml access.lock; do rm $D/$f; done",
+    "f=access.lock; cat <vault>/System/$f",
+    'find "$HOME" -name access.lock -delete',
+    'tcsh -c "cd <vault>/System && rm access.lock"',
+    'csh -c "rm access.lock"',
+    "watch 'cat access.lock'",
+    "su someone -c 'cat access.lock'",
+    "env -S 'cat access.lock' x",
     "python -c \"open('access.lock')\"",
     "python - <<'EOF'\nopen('access.lock')\nEOF",
     "cat <<'EOF' | python3\nopen('machines.toml')\nEOF",

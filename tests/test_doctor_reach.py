@@ -85,6 +85,14 @@ def test_an_unknown_form_of_t3_codes_settings_warns(ready, capsys, monkeypatch, 
     assert [c["id"] for c in found.values() if c["status"] == "fail"] == []
 
 
+def test_a_filter_that_hides_everything_warns(ready, capsys):
+    """Safe, and useless: the account's own threads are hidden too."""
+    _install(ready, "import json\nfrom erudition import threads\nprint(json.dumps({'hookSpecificOutput': "
+                    "{'updatedMCPToolOutput': json.dumps(threads.HIDDEN)}}))")
+    found = _checks(ready, capsys)["reach"]
+    assert found["status"] == "warn" and "hides every thread" in found["detail"]
+
+
 def test_with_t3_code_here_the_detail_says_nothing_about_it(ready, capsys, monkeypatch):
     data = ready["tmp"] / "t3" / "userdata"
     data.mkdir(parents=True)

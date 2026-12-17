@@ -477,7 +477,8 @@ class Handler(BaseHTTPRequestHandler):
         """The error's own text for the personal page only."""
         if self.account == access.PERSONAL:
             return f"{exc.__class__.__name__}: {exc}"
-        return "Something went wrong. " + home.scoped_error(self.server.config.vault_path, self.account or "unknown", exc)
+        said = home.scoped_error(self.server.config.vault_path, self.account or "unknown", exc)
+        return f"Something went wrong. {said}" if self.account else "Something went wrong."
 
     def _get(self, path: str) -> None:
         name = "index.html" if path == "/" else path.removeprefix("/")
