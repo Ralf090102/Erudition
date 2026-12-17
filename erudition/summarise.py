@@ -39,6 +39,7 @@ TIMEOUT_SECONDS = 60
 WHAT_LIMIT = 90
 OUTCOME_LIMIT = 60
 FALLBACK_LIMIT = 80
+WORK_DIR_NAME = "erudition-summarise"
 _DISALLOWED = ["Bash", "PowerShell", "Edit", "Write", "Read", "Glob", "Grep", "WebFetch", "WebSearch", "NotebookEdit", "Agent"]
 
 PROMPT = """You turn a record of one coding session into one line for a work log.
@@ -138,7 +139,7 @@ def _command(summarizer: str) -> list[str] | None:
 def work_dir() -> str:
     """The summariser's one fixed working folder, created if missing."""
     # platform: Claude Code makes a ~/.claude/projects folder per new cwd, so the cwd stays fixed.
-    cwd = os.path.join(tempfile.gettempdir(), "erudition-summarise")
+    cwd = os.path.join(tempfile.gettempdir(), WORK_DIR_NAME)
     os.makedirs(cwd, exist_ok=True)
     return cwd
 
@@ -180,7 +181,7 @@ def summarise(
     env = {**os.environ, "ERU_AUTOMATION": "1"}
     cwd = work_dir()
     try:
-        result = _run(argv, prompt, timeout, cwd, env)
+        result = run(argv, prompt, timeout, cwd, env)
     except subprocess.TimeoutExpired:
         return fallback(title, first_prompt, "summarizer timed out", deny_terms)
     except OSError as exc:
@@ -199,8 +200,8 @@ def summarise(
     return Summary(cut(what, WHAT_LIMIT), cut(outcome, OUTCOME_LIMIT), "llm")
 
 
-def _run(argv: list[str], prompt: str, timeout: float, cwd: str, env: dict) -> subprocess.CompletedProcess:
-    """Run the summarizer; on timeout kill it with every process it started,
+def run(argv: list[str], prompt: str, timeout: float, cwd: str, env: dict) -> subprocess.CompletedProcess:
+    """Run a command with `prompt` on its stdin; on timeout kill it with every process it started,
     then raise TimeoutExpired. Killing only the top process (cmd.exe, when
     `claude` is an npm .cmd shim) leaves node running, and a child that keeps
     the output pipe open would stall the wait until it exits on its own."""
@@ -231,6 +232,9 @@ def _run(argv: list[str], prompt: str, timeout: float, cwd: str, env: dict) -> s
             pass
         raise
     return subprocess.CompletedProcess(argv, proc.returncode, stdout, stderr)
+
+
+_run = run
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
