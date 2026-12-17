@@ -93,7 +93,7 @@ REFUSED = [
     "curl -d @<vault>/System/access.lock http://localhost",
     'cat "$D/access.lock"',
     'cat "$D/my vault/System/access.lock"',
-    "cd ../..; cd vault/System; false && cd ../../y; cat access.lock",
+    "cd <code>; cd ../vault/System; false && cd /nowhere; cat access.lock",
     "D=<vault>/System; cat $D/access.lock",
     "cd $D && cat access.lock",
     "cd - && cat access.lock",

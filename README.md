@@ -10,7 +10,7 @@ This README covers what Erudition does and how to install it. For the reasoning 
 
 - **An MCP server.** Works with Claude Code, Claude Desktop, or any other MCP-compatible client, exposing fifteen tools (see [Tools](#tools) below).
 - **A markdown vault, not a database.** Every memory is a `.md` file with YAML frontmatter, in a folder you fully control. No proprietary format, no service to run, no account to create. Obsidian is a good viewer/editor for it, but Erudition doesn't require Obsidian. Any plain-text editor works.
-- **One vault, several Claude accounts.** A personal account sees the whole vault; a work or client account sees only the [zones](#access) it is granted: its own notes folders, a few shared files, its own Log lines. Each account keeps the same tools, hooks and skills.
+- **One vault, several Claude accounts.** A personal account sees the whole vault; a work or client account sees only the [zones](#access) it is granted: its own notes folders, a few shared files, its own Log lines. Each account keeps the same tools, hooks and skills, and opens its own [home screen](#the-home-screen).
 - **A taxonomy, not a junk drawer.** Memories are typed (`user` / `feedback` / `project` / `reference` by default), so an agent (and you) can tell "a fact about how I like to work" apart from "a fact about this specific project" at a glance.
 
 ## What it isn't
@@ -86,6 +86,8 @@ erudition upgrade
 - `erudition --version` prints the installed version.
 
 **Coming from 0.3.0 to 0.12.0: upgrade soon if you use the `stop` hook.** In those versions the hook treated Claude Code's memory folder as a plain copy of the vault's. A session in any other repo ended its turn by deleting the memories Claude Code had written there itself, and by replacing its `MEMORY.md`. In 0.2.0 a `sync_memory()` call did the same to the folder it was pointed at. Fixed in 0.13.0: see [what the sync changes and what it leaves alone](#saving-and-syncing-memories). Erudition kept no copy of the deleted files, so only a backup of `~/.claude/projects` can bring them back. Vault memories the old hook copied into other repos' folders stay there and are no longer updated.
+
+**Coming from 0.13.0 or older with a work or client account:** run `erudition bootstrap --yes --scope <account>` once for each of them, from the personal account, on each machine. 0.14.0 adds a hook for [threads in T3 Code](#what-it-protects-against-and-what-it-doesnt), and an upgrade changes no settings by itself. Until it is done, each session of that account says so when it starts, and `erudition doctor --scope <account>` fails.
 
 **The first move from 0.8.x.** 0.8.x has no `upgrade`, so install 0.9.0 by hand once, then use `erudition upgrade` from then on:
 
@@ -195,11 +197,37 @@ A session runs as the account whose config folder holds its `CLAUDE_CONFIG_DIR` 
 
 What a work account writes outside its own professional zone is stamped: the note gets `touched_by: [acme]` in its frontmatter, and its Log lines end `(manual, acme)`.
 
-The hooks follow the account too. `session-start` injects a short brief about the current repo's project instead of `CURRENT.md`, and `stop` lints and commits only what the account may write. `session-end` digests only the account's own sessions. A problem shows as a fixed sentence ("open a personal session"), never the detail. `git-guard` blocks a commit or push in a repo the account can't write: a personal repo, a zone without `write`, or a repo it can't place (`cd "$X" && git push`). It also blocks changes to a repo's remotes and any command that touches `machines.toml` or `access.lock`. Bootstrap writes the account's Claude Code `permissions.deny` rules for the vault and every repo it may not open, plus an `Edit` rule for every repo it may read but not write, and the hooks keep them in line with the lock. Read-only means the account's file tools can open the repo but not change it, and git-guard refuses its commits and pushes. Bash is outside these rules: the guardrail is against accidental exposure, not a sandbox.
-
-**What it protects against, and what it doesn't.** This stops accidental exposure: personal notes reaching a work account through a tool result, injected context, a status line or a linked skill. It does not stop a shell command that reads the files directly, or someone with admin rights on the machine; for that, use a separate OS user. Some things stay visible by design: the work model can list the repo folder names under `projects_root`, but not open them. `tests/test_canary_v6.py` plants markers in every place each account must not see and checks that no tool, hook or command ever prints one.
+The hooks follow the account too. `session-start` injects a short brief about the current repo's project instead of `CURRENT.md`, and `stop` lints and commits only what the account may write. `session-end` digests only the account's own sessions. A problem shows as a fixed sentence ("open a personal session"), never the detail. `git-guard` blocks a commit or push in a repo the account can't write: a personal repo, a zone without `write`, or a repo it can't place (`cd "$X" && git push`). It also blocks changes to a repo's remotes, and any command that opens or changes the vault's `machines.toml` or `access.lock`; a command may still mention those names, or use a repo's own file called that. Bootstrap writes the account's Claude Code `permissions.deny` rules for the vault, every repo it may not open (T3 Code's worktrees of it included), the other accounts' saved Claude Code conversations and T3 Code's own records, plus an `Edit` rule for every repo it may read but not write, and the hooks keep them in line with the lock. `thread-filter` runs after T3 Code's tools that read threads and leaves out what the account may not see. Read-only means the account's file tools can open the repo but not change it, and git-guard refuses its commits and pushes. Bash is outside these rules: the guardrail is against accidental exposure, not a sandbox.
 
 **Credentials.** Erudition blocks a commit to an ungranted repo in the hook, but the git identity is yours to set: give the work config its own git email and token (or SSH key), so its pushes never go out as you. `erudition doctor --scope acme` warns when they match the personal ones. A remote through an SSH host alias (`git@github-acme:acme-corp/app.git`) is recognised as long as `ssh -G` resolves it. In a new work repo, add the remote (or a `repos` claim) before the first commit: a repo with no remote counts as personal, so the guard blocks the work account's commit.
+
+### What it protects against, and what it doesn't
+
+It stops accidents: personal content reaching a work account through a tool result, injected context, a page or a search. It is no sandbox. For someone who wants in, use a separate OS user.
+
+| What a work session could read | Blocked? |
+|---|---|
+| Notes outside its zones | Yes: the server refuses, Claude Code's `Read`, `Grep`, `Glob` and `Edit` are denied on the vault |
+| Repos it has no grant on, and T3 Code's worktrees of them | Yes: the same file tools, plus commits and pushes |
+| Other accounts' saved Claude Code conversations | Yes: the same file tools |
+| T3 Code's database, logs and captured pages | Yes: the same file tools |
+| Threads in T3 Code | Mostly: its own are whole. In a project it may read, another account's thread shows its messages and no tool output. Of any other thread, only the title |
+| The home screen | Yes: a login it makes opens its own view |
+| Anything, with a shell command (`cat`, `sqlite3`) | No |
+
+What still gets through:
+
+- a shell command that reads files directly, or someone with admin rights on the machine
+- the personal home screen, when you open it yourself in a work thread's browser
+- a thread you switch from one account to another: T3 Code hands its history over itself
+- a reply in a shared project's thread that quotes a personal note
+- thread titles, repo folder names, and the prompts of T3 Code's scheduled tasks
+- images attached in other threads: pasted images are opened from the same folder
+- sessions of other providers than Claude Code, which run no Erudition hooks
+- a shell without `CLAUDE_CONFIG_DIR`: it counts as personal
+- T3 Code's threads, if Claude Code can't start the filter at all. If the filter starts and fails, it hides the thread instead
+
+`erudition doctor --scope acme` checks one account: its `reach` check runs the installed filter on a made-up thread, fails when the thread gets through, and lists what the account can reach. `tests/test_canary_v6.py` plants markers in every place each account must not see and checks that no tool, hook, command or page ever prints one.
 
 ### Onboarding a job
 
@@ -214,7 +242,9 @@ first approval
 $ erudition bootstrap --scope acme
 ```
 
-`approve` prints what changed and asks first; `--yes` skips the question. `bootstrap --scope` fills the account's config folder: its `CLAUDE.md`, skills, hooks, deny rules, and the MCP server. Then log in once with `CLAUDE_CONFIG_DIR=~/.claude-acme/.claude claude` and `/login`, and point your client at that folder (in T3 Code: a provider with driver Claude and that `CLAUDE_CONFIG_DIR`). After that, each `approve` re-renders the `CLAUDE.md` of every account with a `claude_md` template whose config folder is on the machine, and the account's next session start does the same on other machines after a pull, so its zone list stays current without another `bootstrap --scope`. The file is rendered, so a hand edit is overwritten.
+`approve` prints what changed and asks first; `--yes` skips the question. `bootstrap --scope` fills the account's config folder: its `CLAUDE.md`, skills, hooks, deny rules, and the MCP server. Then log in once with `CLAUDE_CONFIG_DIR=~/.claude-acme/.claude claude` and `/login`, and point your client at that folder (in T3 Code: a provider with driver Claude and that `CLAUDE_CONFIG_DIR`). Each further company is the same three commands with its own name, and sees nothing of the others. `CLAUDE_CONFIG_DIR=~/.claude-acme/.claude erudition ui` opens [the page](#the-home-screen) as that account.
+
+After the bootstrap, each `approve` re-renders the `CLAUDE.md` of every account with a `claude_md` template whose config folder is on the machine, and the account's next session start does the same on other machines after a pull, so its zone list stays current without another `bootstrap --scope`. The file is rendered, so a hand edit is overwritten.
 
 **Checking** what an account can see, without printing any note's contents:
 
@@ -228,6 +258,11 @@ Deny: none
 Linked, not granted: none
 Lock: matches the live table
 $ erudition doctor --scope acme
+✅ reach: professional/acme (read, write, log)
+   shared/reference (read)
+   Threads: its own in full, other accounts' conversations in its projects (T3 Code wasn't found here)
+   Page: its own view
+   Not blocked: a shell command that reads files directly
 ```
 
 ### Sharing a project
@@ -345,6 +380,8 @@ Two problems this solves: remembering to read a "where we left off" note at the 
 
 Hooks find the vault from the project folder, so a vault opened as a Claude Code project needs no environment variables. When the manifest turns on `[git_sync]`, `session-start` also pulls the vault and `stop` commits and pushes it (both skip while conflict markers exist). Hooks never block a session: a problem goes to stderr and the session carries on.
 
+A work account's settings get one more, `thread-filter`, from `bootstrap --scope`. It is the exception to that last rule: when it fails, the thread's content is hidden, since Claude Code would otherwise show all of it.
+
 ## Machine manifest
 
 A vault can carry `System/machines.toml`, which describes the Claude Code setup it expects on every machine that uses it. Every part is optional; a vault without one gets defaults and nothing enabled.
@@ -404,7 +441,7 @@ Bootstrap checks the commands under `[checks.commands]` and adds a `[hosts.<this
 
 Every file it replaces is backed up first, and running it again on a set-up machine changes nothing. It never installs system packages; it prints where to get them. `--yes` never prompts; `--home <dir>` sets up a different home folder.
 
-`erudition doctor` checks the same things without changing anything and prints one line per check: `✅` fine, `⚠️` works but has drifted, `❌ <problem> → <fix>`. It exits 1 if anything is `❌`. Run it after bootstrap, after pulling manifest changes, or whenever a session behaves oddly. `--json` prints the same checks as one JSON document for an agent to read, with the same exit code:
+`erudition doctor` checks the same things without changing anything and prints one line per check: `✅` fine, `⚠️` works but has drifted, `❌ <problem> → <fix>`. It exits 1 if anything is `❌`. The personal run ends by naming the command that checks each other account set up on the machine. Run it after bootstrap, after pulling manifest changes, or whenever a session behaves oddly. `--json` prints the same checks as one JSON document for an agent to read, with the same exit code:
 
 ```json
 {
@@ -611,7 +648,11 @@ Notes open in Obsidian, which stays the editor. A part your vault isn't set up f
 
 **Stopping.** The command stays in the terminal and ends by itself about 10 seconds after the last page is closed, or after 10 minutes without a sign of one (a crashed or force-quit browser). An action whose undo time was still running when the browser was killed isn't saved, and the draft is still there next time. Ctrl-C ends it at once. Running `erudition ui` again while it runs opens another page on the same server. `--no-open` prints the link instead of opening the browser.
 
-**Who can open it.** Only the [personal account](#access) can run it, since it shows the whole vault. The server listens on `127.0.0.1`, so no other computer reaches it. The link it opens works once, within a minute, and then a cookie in that browser carries the login: another user of the computer who finds the address, or a website you have open, gets nothing. It doesn't protect against programs running as you. They can read the vault's files without it.
+**Who sees what.** The [account](#access) that runs the command gets its own page. The personal one shows the whole vault. A work account's, headed with its name, shows its zones' projects, Log lines and drafts, its own checks and its own access, and says nothing of what it leaves out. Both can be open at once on one server.
+
+**Who can open it.** The server listens on `127.0.0.1`, so no other computer reaches it. The link the command opens works once, within a minute, and logs in that browser tab only: a reload keeps it, and any other tab or browser on the same address is asked to run `erudition ui` again. So another user of the computer who finds the address, a website you have open, or an agent that opens the page in its own tab gets nothing. It doesn't protect against programs running as you. They can read the vault's files without it.
+
+**In T3 Code.** Have the thread's agent run `erudition ui --no-open` and open the link in the thread's browser: its shell runs as the thread's account, so the page is that account's. A terminal you open yourself counts as personal unless it sets `CLAUDE_CONFIG_DIR`. An agent in the thread can read a tab you leave open, so in a work thread open the work account's page, never the personal one.
 
 ## Configuration
 
@@ -671,7 +712,7 @@ Every Release step is safe to repeat: files already on PyPI are skipped, and an 
 
 ## Status
 
-Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`; 0.9.0 publishes each release from a merged release PR and adds `erudition upgrade`. 0.10.0 counts commits on every local branch and worktree once, and keeps each reviewed digest draft with its verdict. 0.11.0 drafts session lines with a prompt chosen by an eval of the summariser, in safe mode. 0.12.0 is a smaller codebase with the same interface: failures that used to be swallowed now surface, and 0.6.x manifests are no longer migrated. 0.13.0 adds [the home screen](#the-home-screen) and stops the memory sync from touching files it didn't write. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
+Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`; 0.9.0 publishes each release from a merged release PR and adds `erudition upgrade`. 0.10.0 counts commits on every local branch and worktree once, and keeps each reviewed digest draft with its verdict. 0.11.0 drafts session lines with a prompt chosen by an eval of the summariser, in safe mode. 0.12.0 is a smaller codebase with the same interface: failures that used to be swallowed now surface, and 0.6.x manifests are no longer migrated. 0.13.0 adds [the home screen](#the-home-screen) and stops the memory sync from touching files it didn't write. 0.14.0 gives every account its own home screen and keeps other accounts' conversations, in Claude Code's files and in T3 Code's threads, [out of a work account](#what-it-protects-against-and-what-it-doesnt). Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
 
 ## License
 

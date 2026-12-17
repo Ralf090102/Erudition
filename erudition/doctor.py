@@ -427,12 +427,13 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> None:
 
     check_scope_claude_md(r, vault, manifest, scope, config_dir, fix)
     check_scope_skills(r, vault, manifest, scope, config_dir, fix)
+    settings: dict = {}
     try:
-        settings = _settings(config_dir / "settings.json", fix)
+        found = _settings(config_dir / "settings.json", fix)
     except bootstrap.SettingsError as exc:
         r.fail("settings", exc.reason, exc.fix)
     else:
-        settings = settings if isinstance(settings, dict) else {}
+        settings = found if isinstance(found, dict) else {}
         check_scope_hooks(r, settings, name, fix)
         check_scope_deny(r, settings, vault, name, fix)
     check_vault_project_hooks(r, vault, name)
@@ -444,7 +445,7 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> None:
         r.fail("mcp", f"no {mcp} server in {config_dir / '.claude.json'}", fix)
     else:
         r.fail("mcp", f"{mcp} has the wrong command or env", fix)
-    check_reach(r, vault, name, config_dir)
+    check_reach(r, vault, name, config_dir, settings)
     check_version(r, manifest)
     check_scope_access(r, vault, manifest, name)
     r.info("login", _login(config_dir))
@@ -634,7 +635,7 @@ def check_scope_deny(r: Report, settings: dict, vault: Path, name: str, fix: str
         r.ok("deny", f"{len(wanted)} rule(s) match the approved lock")
 
 
-def check_reach(r: Report, vault: Path, name: str, config_dir: Path) -> None:
+def check_reach(r: Report, vault: Path, name: str, config_dir: Path, settings: dict) -> None:
     """What the account can reach, after running the installed thread filter
     on a made-up answer it must hide. The hooks, deny rules and server have
     their own checks; this one catches an installed command that is too old
@@ -645,6 +646,10 @@ def check_reach(r: Report, vault: Path, name: str, config_dir: Path) -> None:
     if not isinstance(lock, access.AccessTable):
         return
     fix = f"erudition upgrade, then {BOOTSTRAP} --yes --scope {name}"
+    if "thread-filter" in bootstrap.scope_hooks_missing(settings, name):
+        r.fail("reach", f"the settings don't run the thread filter, so {name} can read every account's threads",
+               f"{BOOTSTRAP} --yes --scope {name}")
+        return
     marker = uuid.uuid4().hex
     said = _filtered(r, vault, name, config_dir, threads.sample(marker))
     if said is None or marker in said:

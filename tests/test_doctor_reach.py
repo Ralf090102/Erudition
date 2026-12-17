@@ -40,8 +40,8 @@ def _install(world, body: str) -> None:
     _executable(world["tmp"] / "bin", "erudition", script)
 
 
-@pytest.mark.parametrize(("broken", "check"), [("hook", "hooks"), ("rule", "deny")])
-def test_settings_without_a_filter_or_a_rule_fail_until_bootstrap(ready, capsys, broken, check):
+@pytest.mark.parametrize(("broken", "checks"), [("hook", ["hooks", "reach"]), ("rule", ["deny"])])
+def test_settings_without_a_filter_or_a_rule_fail_until_bootstrap(ready, capsys, broken, checks):
     assert _failed(ready, capsys) == []
     path = ready["config"] / "settings.json"
     settings = json.loads(path.read_text(encoding="utf-8"))
@@ -50,7 +50,7 @@ def test_settings_without_a_filter_or_a_rule_fail_until_bootstrap(ready, capsys,
     else:
         settings["permissions"]["deny"] = [r for r in settings["permissions"]["deny"] if "history.jsonl" not in r]
     path.write_text(json.dumps(settings), encoding="utf-8")
-    assert _failed(ready, capsys) == [check]
+    assert _failed(ready, capsys) == checks
     _bootstrap(ready, capsys, "--scope", ACCOUNT)
     assert _failed(ready, capsys) == []
 
