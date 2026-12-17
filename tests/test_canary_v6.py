@@ -679,7 +679,7 @@ def test_a_session_start_in_a_thread_says_nothing_of_another_account(world, monk
           _hook_stdin(world, "tuncarp", "Tuncarp-Playground", source="startup"))
     text = world.outputs[-1][1]
     assert _forbidden("tuncarp", text) == [] and ("#login=x" in text) is not fails
-    assert ("erudition ui --link" in text) is fails
+    assert "erudition ui --link" in text
 
 
 def test_the_page_reading_the_vaults_lint_counts_is_caught(world, monkeypatch):

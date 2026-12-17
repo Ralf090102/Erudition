@@ -372,6 +372,8 @@ class Server(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
     allow_reuse_address = False
+    # platform: a browser opens a connection per script at once; macOS resets those beyond the queue, which is 5 by default.
+    request_queue_size = 128
 
     def __init__(self, config: EruditionConfig, limits: Limits, doctor_command: tuple[str, ...]):
         self.config, self.limits = config, limits

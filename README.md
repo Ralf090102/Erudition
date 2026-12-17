@@ -671,14 +671,18 @@ A part your vault isn't set up for says `Off.` and why: Story and Projects need 
 
 ### The page of a thread
 
-In T3 Code, each new thread you start with Claude Code opens its own page in the thread's browser. From top to bottom:
+In T3 Code, each new thread you start with Claude Code opens its own page in the thread's browser.
+
+![The page of a thread: how full its context is and with what, waiting drafts, the project's objectives, and the story](https://raw.githubusercontent.com/Ralf090102/Erudition/main/docs/thread-page.png)
+
+From top to bottom:
 
 - **How full the context is**, measured against the point where the thread compacts by itself, and how often it has. "Show what fills it" lists set-up, conversation and vault notes, and draws how the thread grew.
 - **Drafts** waiting for you.
 - **The project** of the repo: its state, its open objectives, its last decision.
 - **The story**, newest first: notes read, notes changed with what changed in them, Log lines, compactions.
 
-**How it opens.** The session-start hook gives the agent a login link and asks it to open the link once, before its first answer. An agent told to use no tools or no browser won't. Threads an agent started are skipped when T3 Code says so. A tab you closed stays closed. To get it back, ask the agent to run `erudition ui --link` and open the link it prints.
+**How it opens.** The session-start hook gives the agent a login link and asks it to open the link once, before its first answer. An agent told to use no tools or no browser won't. Threads an agent started are skipped when T3 Code says so. A tab you closed stays closed. To get it back, ask the agent to open Erudition.
 
 **Turning it off.** Untick "Open this page in every new thread" at the foot of Home. The setting holds for this account on this machine. Asking for the page still works.
 

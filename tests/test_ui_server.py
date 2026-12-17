@@ -10,6 +10,7 @@ import http.client
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -271,6 +272,24 @@ def test_the_server_listens_on_loopback_only(vault):
     try:
         assert server.socket.getsockname()[0] == "127.0.0.1"
     finally:
+        server.server_close()
+
+
+def test_a_burst_of_connections_waits_for_its_turn(vault):
+    """A browser opens one per script; one that is reset leaves the page on
+    "Loading" for good."""
+    server = ui.Server(ui_world.config(), ui.Limits(), ("true",))
+    waiting = []
+    try:
+        for _ in range(40):
+            waiting.append(socket.create_connection(server.server_address[:2], timeout=5))
+            waiting[-1].sendall(f"GET /style.css HTTP/1.0\r\nHost: 127.0.0.1:{server.server_port}\r\n\r\n".encode())
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        assert [connection.recv(12) for connection in waiting] == [b"HTTP/1.0 200"] * 40
+        server.shutdown()
+    finally:
+        for connection in waiting:
+            connection.close()
         server.server_close()
 
 

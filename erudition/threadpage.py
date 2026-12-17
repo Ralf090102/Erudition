@@ -48,7 +48,7 @@ JUST_STARTED = dt.timedelta(minutes=10)
 OPEN_SECONDS = 5.0
 DEFAULTS = {"open_in_threads": True}
 
-ASK = ("If the user asks to open Erudition: run `erudition ui --link` and open the link it prints with `preview_open`.")
+ASK = ("If the user asks you to open Erudition: run `erudition ui --link` and open the link it prints with `preview_open`.")
 OPEN = """\
 Erudition has a page for this thread, and the user has asked for it to open beside every thread they start. Open it once, \
 before you answer their first message: call the T3 Code tool `preview_open` (load it with ToolSearch if you don't have it) with
@@ -222,7 +222,7 @@ def _opening(vault: Path, hook_input: dict[str, Any], account: str, thread: str,
         return ASK
     else:
         text = OPEN
-    return text.format(link=ui.link_for(vault, account, thread, deadline))
+    return f"{text.format(link=ui.link_for(vault, account, thread, deadline))}\n{ASK}"
 
 
 def _by_an_agent(thread: str) -> bool:

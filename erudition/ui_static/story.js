@@ -45,7 +45,7 @@ const KINDS = {
   logged: one => [one.project ? muted(one.project) : null, h("p", {}, "Logged: ", plain(one.what), one.outcome ? h("span", {class: "muted"}, ` → ${plain(one.outcome)}`) : null)],
   compacted: (one, context) => [h("p", {}, h("b", {}, "Compacted")), one.before ? muted(context?.limit
     ? `From ${percent(Math.min(one.before / context.limit, 1))} to ${percent(one.after / context.limit)}` : `From ${tokens(one.before)} to ${tokens(one.after)} tokens`) : null],
-  started: () => h("p", {}, "You started the thread"),
+  started: () => h("p", {}, "The thread started"),
 };
 
 /* Lines that both texts start or end with say nothing about the change. */

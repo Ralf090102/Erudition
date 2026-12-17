@@ -25,7 +25,7 @@ from page_world import BAKERY, GARDEN
 from test_ui_server import Ui
 
 LINK = re.compile(r"http://127\.0\.0\.1:(\d+)/#login=([\w-]+)")
-OPEN, ASK, REOPEN = "Open it once, before you answer", "If the user asks to open Erudition", "Call the T3 Code tool `preview_status` once"
+OPEN, ASK, REOPEN = "Open it once, before you answer", "If the user asks you to open Erudition", "Call the T3 Code tool `preview_status` once"
 HOOKS = {"personal": ["session-start"], "repo": ["repo-start"], "acme": ["session-start", "--scope", "acme"]}
 TOY = """\
 import json, os, sys, time
@@ -115,7 +115,7 @@ def test_a_thread_a_person_starts_opens_its_page(thread, who, account, shown):
     begun = time.monotonic()
     text = thread.start(who)
     assert time.monotonic() - begun < 5
-    assert OPEN in text and ASK not in text
+    assert OPEN in text and ASK in text
     page = thread.opened(text)
     assert page.thread == "t-1" and page.use_link()[0] == 403
     document = json.loads(page.ask("POST", "/api/thread", {"thread": "t-1"})[1])
@@ -316,6 +316,7 @@ def test_a_page_that_breaks_costs_no_session(thread, who):
     (thread.vault / ".erudition/threads").write_text("not a folder private-words", encoding="utf-8")
     text = thread.start(who)
     assert ASK in text and not LINK.search(text)
+    usual, text = (re.sub(r"\d\d:\d\d", "<time>", said) for said in (usual, text))
     assert [line for line in usual.splitlines() if line not in text.splitlines()] == []
     if who == "acme":
         assert ".erudition" not in thread.errors.split("page not opened")[1]

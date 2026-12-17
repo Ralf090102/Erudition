@@ -976,7 +976,7 @@ def check_the_story(site: Callable[..., Site]) -> None:
     page.locator(".change").wait_for()
     rows = [squeeze(text) for text in page.locator("#story .story > li").all_inner_texts()]
     for row, words in zip(rows, ("Bakery Logged: Fixed the order form → Live", "Read Bakery", "Changed Oven", "Compacted From 100% to 14%",
-                                 "Read 4 notes", "You started the thread"), strict=True):
+                                 "Read 4 notes", "The thread started"), strict=True):
         assert row.split(" ", 1)[1].startswith(words), rows
     change = page.locator(".change")
     assert change.locator("ins").count() == 1 and "# Oven" not in change.inner_text(), "the lines that stayed the same are shown"
