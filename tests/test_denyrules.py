@@ -225,7 +225,7 @@ def test_a_new_automation_mapping_to_a_personal_note_is_picked_up(world):
     assert {c.rule for c in changes} == set(_rules(world.code / "ThirdParty"))
 
 
-@pytest.mark.parametrize("unreadable", ["{ not json", "[]"])
+@pytest.mark.parametrize("unreadable", ["{ not json", "[]", "[" * 200_000], ids=["torn", "list", "deep"])
 def test_one_unreadable_settings_file_does_not_stop_the_others(world, capsys, unreadable):
     world.manifest.write_text(world.manifest.read_text(encoding="utf-8") + (
         '\n[accounts.acme]\nconfig_dir = "~/.claude-acme/.claude"\n'

@@ -102,6 +102,7 @@ def test_parse_tolerates_odd_records(tmp_path):
     path = write_jsonl(tmp_path / "p" / "odd.jsonl", [
         user("fix the widget"),
         "{not json",
+        "[" * 200_000,
         {"type": "user"},
         {"type": "user", "message": {}},
         {"type": "assistant", "message": {}},

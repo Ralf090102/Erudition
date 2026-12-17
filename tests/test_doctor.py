@@ -270,10 +270,11 @@ def test_user_config_pointing_elsewhere_fails(healthy, capsys):
      "❌ user config: vault_path is {tmp}/no-such-vault, not this vault → erudition bootstrap"),
     ("settings", "{{", "❌ settings: {settings} isn't valid JSON (Expecting property name enclosed in double quotes:"
                       " line 1 column 2 (char 1)) → fix it by hand"),
+    ("settings", "[" * 200_000, "❌ settings: {settings} isn't valid JSON (*) → fix it by hand"),
     ("manifest", 'settings_fragment = "System/Claude/settings.fragment.json"\n',
      "✅ settings: not set up by this manifest"),
     ("git", "", "⚠️ untracked: can't list tracked files (Command * timed out after 10 seconds)"),
-], ids=["config not TOML", "config without vault_path", "config naming a missing folder", "settings not JSON",
+], ids=["config not TOML", "config without vault_path", "config naming a missing folder", "settings not JSON", "settings too deep",
         "settings unset", "git hangs"])
 def test_a_broken_or_unset_file_gets_its_own_line(healthy, capsys, monkeypatch, target, text, expected):
     paths = {"config": healthy["home"] / ".config" / "erudition" / "erudition.toml",

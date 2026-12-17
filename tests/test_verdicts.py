@@ -151,10 +151,10 @@ def test_stats_with_no_file(stats, vault, monkeypatch):
 
 
 def test_stats_skips_and_reports_unreadable_lines(stats):
-    _, out = stats([_rec("Alpha", "approved"), "{not json", '{"verdict": "approved"}'])
+    _, out = stats([_rec("Alpha", "approved"), "{not json", '{"verdict": "approved"}', "[" * 200_000])
 
     assert out.splitlines()[0] == "verdicts, last 30 days: 1 (1 approved, 0 edited, 0 discarded)"
-    assert out.splitlines()[-1] == "skipped 2 unreadable lines"
+    assert out.splitlines()[-1] == "skipped 3 unreadable lines"
 
 
 def test_stats_run_with_automation_off(stats, vault):

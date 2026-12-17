@@ -316,7 +316,7 @@ def t3_settings() -> Literal["read", "no T3 Code", "unknown"]:
         return "no T3 Code"
     try:
         return "read" if all(isinstance(one, dict) for one in _instances().values()) else "unknown"
-    except (OSError, ValueError, KeyError, TypeError, Unexpected):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, Unexpected):
         return "unknown"
 
 
@@ -350,7 +350,7 @@ def show(thread_id: str) -> Thread | None:
         thread = json.loads(done.stdout)["thread"]
         by_agent = thread.get("createdBy") == "agent" or bool(thread.get("parentThreadId"))
         return Thread(_str(thread, "projectId"), _str(thread, "providerInstanceId"), by_agent)
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, Unexpected):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.SubprocessError, Unexpected):
         return None
 
 
