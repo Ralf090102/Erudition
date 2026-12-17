@@ -254,9 +254,8 @@ def _zone(view: AccountView, folder: Path) -> str | None:
 def account_of(table: access.AccessTable, instance: str) -> str | None:
     """The account whose Claude config folder a T3 Code provider instance
     uses; None for an instance that isn't Claude or that no account owns."""
-    # platform: T3 Code keeps its settings in <T3CODE_HOME>/userdata; an instance with no homePath uses ~/.claude.
-    base = Path(os.environ.get("T3CODE_HOME") or "~/.t3").expanduser()
-    found = json.loads((base / "userdata" / "settings.json").read_text(encoding="utf-8"))["providerInstances"].get(instance)
+    # platform: T3 Code names an account's config folder in an instance's homePath; without one it is ~/.claude.
+    found = _instances().get(instance)
     if not isinstance(found, dict) or found.get("driver") != "claudeAgent":
         return None
     raw = str((found.get("config") or {}).get("homePath") or "").strip()
@@ -264,6 +263,40 @@ def account_of(table: access.AccessTable, instance: str) -> str | None:
     owners = (name for name in table.accounts
               if (known := access.account_config_dir(table, name, host_key())) and access.same_folder(known, folder))
     return next(owners, None)
+
+
+def _home() -> Path:
+    return Path(os.environ.get("T3CODE_HOME") or "~/.t3").expanduser()
+
+
+def _instances() -> dict[str, Any]:
+    # platform: T3 Code keeps its settings in <T3CODE_HOME>/userdata.
+    found = json.loads((_home() / "userdata" / "settings.json").read_text(encoding="utf-8"))["providerInstances"]
+    if not isinstance(found, dict):
+        raise Unexpected("T3 Code's settings")
+    return found
+
+
+def t3_settings() -> Literal["read", "no T3 Code", "unknown"]:
+    """Whether this machine's T3 Code settings tell whose thread is whose."""
+    if not _home().is_dir():
+        return "no T3 Code"
+    try:
+        return "read" if all(isinstance(one, dict) for one in _instances().values()) else "unknown"
+    except (OSError, ValueError, KeyError, TypeError, Unexpected):
+        return "unknown"
+
+
+def sample(marker: str) -> dict[str, Any]:
+    """A made-up `t3_thread_read` call whose answer holds `marker` in a
+    message and a tool item of a project no account may read. It names a
+    linked machine, so the answer doesn't depend on T3 Code's settings."""
+    thread = {"threadId": "t-doctor", "title": "A made-up thread", "projectId": "p-doctor", "runCount": 1,
+              "providerInstanceId": "doctor"}
+    items = [{"type": kind, "sourceThreadId": "t-doctor", "text": marker} for kind in ("user_message", "command_execution")]
+    answer = {"thread": thread, "recentRuns": [{"providerInstanceId": "doctor"}], "items": items}
+    return {"tool_name": f"{PREFIX}t3_thread_read", "tool_input": {"threadId": "t-doctor", "environmentId": "doctor"},
+            "tool_response": json.dumps(answer)}
 
 
 def show(thread_id: str) -> Thread | None:

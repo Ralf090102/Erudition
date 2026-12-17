@@ -24,6 +24,7 @@ import shutil
 import subprocess
 import sys
 import tomllib
+import uuid
 from pathlib import Path
 from typing import Callable, Literal
 
@@ -58,6 +59,7 @@ CHECK_IDS: dict[str, str] = {
     "notes": "notes",
     "hooks": "hooks",
     "deny": "deny",
+    "reach": "reach",
     "vault_hooks": "vault hooks",
     "login": "login",
     "git_email": "git email",
@@ -90,7 +92,8 @@ class Record:
             raise KeyError(f"doctor check {self.id!r} is not in CHECK_IDS")
 
     def line(self) -> str:
-        text = f"{MARKS[self.status]} {CHECK_IDS[self.id]}: {self.detail}"
+        detail = self.detail.replace("\n", "\n   ")
+        text = f"{MARKS[self.status]} {CHECK_IDS[self.id]}: {detail}"
         return f"{text} → {self.fix}" if self.fix is not None else text
 
 
@@ -441,6 +444,7 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> None:
         r.fail("mcp", f"no {mcp} server in {config_dir / '.claude.json'}", fix)
     else:
         r.fail("mcp", f"{mcp} has the wrong command or env", fix)
+    check_reach(r, vault, name, config_dir)
     check_version(r, manifest)
     check_scope_access(r, vault, manifest, name)
     r.info("login", _login(config_dir))
@@ -630,6 +634,70 @@ def check_scope_deny(r: Report, settings: dict, vault: Path, name: str, fix: str
         r.ok("deny", f"{len(wanted)} rule(s) match the approved lock")
 
 
+def check_reach(r: Report, vault: Path, name: str, config_dir: Path) -> None:
+    """What the account can reach, after running the installed thread filter
+    on a made-up answer it must hide. The hooks, deny rules and server have
+    their own checks; this one catches an installed command that is too old
+    or broken to do what the settings ask of it."""
+    from erudition import threads
+
+    lock = access.load_lock(vault)
+    if not isinstance(lock, access.AccessTable):
+        return
+    fix = f"erudition upgrade, then {BOOTSTRAP} --yes --scope {name}"
+    marker = uuid.uuid4().hex
+    said = _filtered(r, vault, name, config_dir, threads.sample(marker))
+    if said is None or marker in said:
+        what = "can't run" if said is None else "let a closed thread through"
+        r.fail("reach", f"the installed thread filter {what}, so {name} can read every account's threads", fix)
+        return
+    state = threads.t3_settings()
+    if state == "unknown":
+        r.warn("reach", f"T3 Code's settings have a form Erudition doesn't know, so {name} sees only the titles of "
+                        "threads outside its projects and may lose sight of its own")
+        return
+    grants = sorted(lock.accounts[name].grants, key=lambda grant: grant.zone)
+    lines = [f"{grant.zone} ({', '.join(grant.allow)})" for grant in grants]
+    lines.append("Threads: its own in full, other accounts' conversations in its projects"
+                 + (" (T3 Code wasn't found here)" if state == "no T3 Code" else ""))
+    r.ok("reach", "\n".join([*lines, "Page: its own view", "Not blocked: a shell command that reads files directly"]))
+
+
+def _filtered(r: Report, vault: Path, name: str, config_dir: Path, call: dict) -> str | None:
+    """What the installed filter prints for `call` as the account's session
+    would run it: the marker's own text when it leaves the answer as it is.
+    None when it can't run."""
+    command = shutil.which("erudition")
+    if command is None:
+        return None
+    env = {**bootstrap.claude_env(r.home if r.home_overridden else None, config_dir), "ERUDITION_VAULT_PATH": str(vault)}
+    env.pop("ERUDITION_SCOPE", None)
+    argv = [command, *bootstrap.scope_hook_command("thread-filter", name).split()[1:]]
+    try:
+        done = subprocess.run(argv, input=json.dumps(call), capture_output=True, text=True, encoding="utf-8",
+                              errors="replace", env=env, timeout=30)
+        said = json.loads(done.stdout) if done.returncode == 0 else None
+    except (OSError, ValueError, subprocess.TimeoutExpired):
+        return None
+    if not isinstance(said, dict):
+        return None
+    output = said.get("hookSpecificOutput")
+    changed = isinstance(output, dict) and "updatedMCPToolOutput" in output
+    return json.dumps(output if changed else call)
+
+
+def _say_other_accounts(r: Report, vault: Path) -> None:
+    """Names the command that checks each other account set up here."""
+    lock = access.load_lock(vault)
+    if not isinstance(lock, access.AccessTable):
+        return
+    for name, account in sorted(lock.accounts.items()):
+        raw = account.host_config_dirs.get(host_key()) or account.config_dir
+        folder = bootstrap.scope_config_dir(r.home, r.home_overridden, raw)
+        if name != access.PERSONAL and folder is not None and folder.is_dir():
+            r.say(f"{name} isn't checked here: erudition doctor --scope {name}")
+
+
 def _login(config_dir: Path) -> str:
     claude = shutil.which("claude")
     if claude is None:
@@ -801,6 +869,7 @@ def _check(r: Report, vault: Path | None, home: Path, scope: str | None) -> bool
         r.say(refusal)
         return False
     check_personal(r, vault, manifest)
+    _say_other_accounts(r, vault)
     return True
 
 
