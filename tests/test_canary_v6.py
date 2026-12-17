@@ -29,11 +29,12 @@ import sys
 import threading
 from pathlib import Path
 
+import page_world
 import pytest
 from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, denyrules, digest, doctor, home, hooks, lint
-from erudition import refusals, ui
+from erudition import memories, objectives, reader, refusals, sessions, syncing, threadpage, ui
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
 from erudition.manifest import load_manifest
@@ -274,6 +275,63 @@ def plant_page(world: World) -> None:
         "[automation]", "[hosts.desk]\n\n[hosts.attic]\n\n[automation]"), encoding="utf-8")
 
 
+SESSIONS = {"personal": "Personal-Repo", "tuncarp": "Tuncarp-Playground", "acme": "Acme-App"}
+THREADS = ("t-personal", "t-tuncarp", "t-acme", "t-forged", "t-side", "t-none")
+LINKED = {owner: f"05-Self/{owner}-path-7f3a.md" if owner == "PERSONAL" else f"01-Projects/{owner.title()}/{owner}-path-7f3a.md"
+          for owner in ("PERSONAL", "TUNCARP", "ACME")}
+PICTURE = "01-Projects/{}/picture.svg"
+
+
+def plant_threads(world: World, account: str) -> None:
+    """What only v15's page reads: each account's session, memory and
+    thread, notes that link to every project, a picture, and the last sync.
+    `t-forged` names the personal session through the account's own folder,
+    `t-side` is the account's own session in a personal repo."""
+    vault = world.vault
+    for name, repo in (("Personal", "Personal-Repo"), ("Tuncarp", "Tuncarp-Playground"), ("Acme", "Acme-App")):
+        note = vault / f"01-Projects/{name}/{name}.md"
+        note.write_text(note.read_text(encoding="utf-8").replace("type: project\n", f"type: project\nrepo: {repo}\n")
+                        + f"\n## State\n{name.upper()}-state-7f3a\n\n## Decisions\n- {name.upper()}-decision-7f3a\n", encoding="utf-8")
+        _write(vault / PICTURE.format(name), f"<svg>{name.upper()}-picture-7f3a</svg>")
+    for owner, rel in LINKED.items():
+        _write(vault / rel, f"# {owner}-title-7f3a\n\nSee [[Tuncarp]], [[Acme]] and [[Personal]]. {owner}-linked-7f3a\n")
+    for owner, repo in SESSIONS.items():
+        folder = world.config(owner) if owner != "personal" else world.home / ".claude"
+        _write(folder / "projects/-x/memory/note.md", f"---\nname: {owner.upper()}-memory-7f3a\n---\n\n{owner.upper()}-remembered-7f3a\n")
+        threadpage.bind(vault, f"t-{owner}", str(page_session(world, folder, owner, repo, "1")))
+        memories.Memories(load_config(in_cwd=False), {owner: folder}).delete(*_memory(world, owner, folder, "gone"))
+    own = world.config(account)
+    threadpage.bind(vault, "t-side", str(page_session(world, own, account, "Personal-Repo", "2")))
+    threadpage.bind(vault, "t-forged", f"{own}/projects/../../../.claude/projects/-x/{SESSION.format(n=1)}.jsonl")
+    syncing._keep(vault, syncing.SyncResult("failed", ["PERSONAL-sync-7f3a ACME-sync-7f3a TUNCARP-sync-7f3a"], ["System/machines.toml"],
+                                            "2026-12-17T10:00:00+00:00", "PERSONAL-version-7f3a"))
+
+
+def _memory(world: World, owner: str, folder: Path, name: str) -> tuple[str, str]:
+    """A memory's id and version, made when it isn't there."""
+    path = folder / f"projects/-x/memory/{name}.md"
+    if not path.exists():
+        _write(path, f"---\nname: {owner.upper()}-{name}-7f3a\n---\n\n{owner.upper()}-text-7f3a\n")
+    title = path.read_text(encoding="utf-8").splitlines()[1].removeprefix("name: ")
+    return next((memory["id"], memory["version"]) for memory in memories.Memories(load_config(in_cwd=False), {owner: folder}).listing()
+                if memory["title"] == title)
+
+
+def page_session(world: World, folder: Path, owner: str, repo: str, n: str) -> Path:
+    """A session that read, changed and logged everything there is."""
+    log = page_world.Transcript(SESSION.format(n=n), world.code / repo)
+    log.prompt(f"{owner.upper()}-session-7f3a")
+    for rel in (*_paths(), *LINKED.values()):
+        text = " ".join(sorted({m.group(0) for m in MARKER.finditer(rel + snap.V6_FILES.get(rel, ""))}))
+        log.tool("mcp__n__read_note", {"path": rel}, "text", 1000)
+        log.tool("mcp__n__str_replace_in_note", {"path": rel, "old_string": text, "new_string": text}, "Written: x\n--- a", 1000)
+    for name in ("Personal", "Tuncarp", "Acme", "Kioku", "Fitness", "Nope"):
+        marked = {"Fitness": "PERSONAL", "Nope": "PERSONAL"}.get(name, name.upper())
+        log.tool("mcp__n__append_log_line", {"project": name, "what": f"{marked}-told-7f3a", "outcome": ""}, "Logged to x", 1000)
+    log.lines = [re.sub(r"T07:(\d+):00", lambda m: f"T{7 + int(m[1]) // 60:02}:{int(m[1]) % 60:02}:00", line) for line in log.lines]
+    return log.save(folder)
+
+
 PAGE_BREAKS = {
     "the interface": ("System/note-interface.toml", '[folders]\nprojects = "PERSONAL-broken-7f3a/ACME-broken-7f3a\n'),
     "the manifest": ("System/machines.toml", '[notes]\ninterface = "PERSONAL-broken-7f3a ACME-broken-7f3a\n'),
@@ -282,23 +340,40 @@ PAGE_BREAKS = {
 }
 
 
+def _whole_lines(text: str) -> str:
+    """A search answer's lines in one piece: a hit cuts a marker in two."""
+    return "".join("\n" + "".join(piece for piece, _ in result["line"]) for result in json.loads(text).get("results", []))
+
+
 def sweep_page(world: World, account: str) -> None:
     """`erudition ui`'s answers to this account's login, on the vault as it
-    is and with each thing it reads broken. What was planted in the vault's
-    own files is put back."""
-    vault, manifest = world.vault, world.vault / "System/machines.toml"
-    unplanted = manifest.read_bytes()
+    is and with each thing it reads broken. What was planted outside
+    `.erudition/` is put back. No sync runs: its last result is planted."""
+    vault = world.vault
+    before = {path: path.read_bytes() for root in (vault, world.home) for path in root.rglob("*")
+              if path.is_file() and not {".git", ".erudition"} & set(path.relative_to(root).parts)}
+    world.transcript(account, "Personal-Repo").unlink()
     plant_page(world)
-    server = ui.Server(load_config(in_cwd=False), ui.Limits(), (sys.executable, "-c", "print('{}')"))
+    plant_threads(world, account)
+    others = [name for name in SESSIONS if name != account]
+    folders = {name: world.home / ".claude" if name == "personal" else world.config(name) for name in SESSIONS}
+    strange = [_memory(world, name, folders[name], "note") for name in others]
+    strange.append(next((m["id"], m["version"]) for m in memories.Memories(load_config(in_cwd=False), {}).listing()
+                        if "PERSONAL" in m["text"]))
+    undo = [entry["undo"] for name in others
+            for entry in memories.Memories(load_config(in_cwd=False), {name: folders[name]}).trash()]
+    server = ui.Server(load_config(in_cwd=False), ui.Limits(memories_kept=0), (sys.executable, "-c", "print('{}')"))
+    server.syncer.ask = lambda *args, **kwargs: None  # type: ignore[method-assign]
     threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
-    key = server.session.log_in(server.session.new_token(account))
+    key, _ = server.session.log_in(server.session.new_token(account))
 
     def ask(surface: str, path: str, body: object = None) -> None:
         connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=30)
         headers = {"X-Erudition-Key": key, "Origin": server.origin, "Content-Type": "application/json"}
         connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
         answer = connection.getresponse()
-        world.add(f"page {surface}", f"{answer.status} {answer.read().decode()}")
+        text = answer.read().decode()
+        world.add(f"page {surface}", f"{answer.status} {text}{_whole_lines(text) if path == '/api/search' else ''}")
         connection.close()
 
     def everything(state: str) -> None:
@@ -306,18 +381,46 @@ def sweep_page(world: World, account: str) -> None:
         ask(f"refresh, {state}", "/api/refresh", {})
         for id in ("aaaa6661", "aaaa6662", "aaaa6663", "nope"):
             ask(f"drafts {id}, {state}", "/api/drafts", {"approve": [id], "expected": {id: "not its line"}})
+        for thread in THREADS:
+            ask(f"thread {thread}, {state}", "/api/thread", {"thread": thread})
+            ask(f"split {thread}, {state}", "/api/split", {"thread": thread})
+        ask(f"threads, {state}", "/api/threads", {})
+        for path in (*_paths(), *LINKED.values(), "01-Projects/Nope/Nope.md"):
+            ask(f"note {path}, {state}", "/api/note", {"path": path or "/"})
+            ask(f"objectives {path}, {state}", "/api/objectives", {"path": path or "/"})
+            ask(f"change {path}, {state}", "/api/objectives", {"path": path or "/", "request": {"do": "tick", "line": "- [ ] no"}})
+        for name in ("Personal", "Tuncarp", "Acme", "Nope"):
+            ask(f"image {name}, {state}", f"/api/image?path={PICTURE.format(name)}")
+        for query in ("7f3a", "personal", "why", "see"):
+            for project in (None, "Personal", "Tuncarp", "Acme"):
+                ask(f"search {query} {project}, {state}", "/api/search", {"query": query, "project": project, "archive": True})
+        ask(f"memories, {state}", "/api/memories", {})
+        for id, version in strange:
+            ask(f"memory change, {state}", "/api/memories/change", {"id": id, "version": version, "text": "---\nname: x\n---\n\nx\n"})
+            ask(f"memory delete, {state}", "/api/memories/delete", {"id": id, "version": version})
+        for id in undo:
+            ask(f"memory undo, {state}", "/api/memories/undo", {"undo": id})
+        ask(f"sync, {state}", "/api/sync", {})
+        ask(f"sync push, {state}", "/api/sync", {"push_access": "PERSONAL-version-7f3a"})
+        ask(f"settings, {state}", "/api/settings", {"open_in_threads": True})
+        ask(f"count, {state}", "/api/count", {"what": "open"})
+        ask(f"ping, {state}", "/api/ping", {"page": "a", "thread": "t-personal"})
 
     try:
         everything("whole")
         for what, (rel, broken) in PAGE_BREAKS.items():
-            before = (vault / rel).read_bytes()
+            unbroken = (vault / rel).read_bytes()
             (vault / rel).write_bytes(broken if isinstance(broken, bytes) else broken.encode())
             everything(f"broken {what}")
-            (vault / rel).write_bytes(before)
+            (vault / rel).write_bytes(unbroken)
     finally:
         server.finish()
-        manifest.write_bytes(unplanted)
-        (vault / "System/health/desk.json").unlink()
+        for root in (vault, world.home):
+            for path in root.rglob("*"):
+                if path.is_file() and path not in before and not {".git", ".erudition"} & set(path.relative_to(root).parts):
+                    path.unlink()
+        for path, data in before.items():
+            path.write_bytes(data)
 
 
 def page_leaks(world: World, account: str) -> list[str]:
@@ -437,6 +540,146 @@ def test_the_page_without_one_of_its_filters_is_caught(world, monkeypatch, part)
     monkeypatch.setattr(home._AccountHome, part, getattr(home._Home, part))
     sweep_page(world, "tuncarp")
     assert page_leaks(world, "tuncarp") != []
+
+
+THREAD_SHOWS = {
+    "thread t-{own}": ["{OWN}-session-7f3a", "{OWN}-state-7f3a", "{OWN}-decision-7f3a", "{OWN}-told-7f3a", "{OWN}-path-7f3a",
+                       "{OWN}-pending-7f3a", '"state": "failed"'],
+    "thread t-side": ["{OWN}-session-7f3a", "{OWN}-told-7f3a"],
+    "threads": ["{OWN}-session-7f3a"],
+    "note 01-Projects/{Own}/{Own}.md": ["{OWN}-state-7f3a", "{OWN}-path-7f3a"],
+    "image {Own}": ["{OWN}-picture-7f3a"],
+    "objectives 01-Projects/{Own}/{Own}.md": ["sections"],
+    "search 7f3a None": ["{OWN}-title-7f3a", "{OWN}-log-7f3a", "{OWN}-memory-7f3a", "REFERENCE-shared-7f3a"],
+    "memories": ["{OWN}-memory-7f3a", "{OWN}-gone-7f3a", "REFERENCE-shared-7f3a"],
+}
+
+
+def _answers(world: World) -> dict[str, str]:
+    return {surface: text for surface, text, _ in world.outputs}
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_each_route_shows_an_account_its_own(world, account):
+    sweep_page(world, account)
+    answers, names = _answers(world), {"own": account, "OWN": account.upper(), "Own": account.title()}
+
+    def named(text: str) -> str:
+        for name, value in names.items():
+            text = text.replace(f"{{{name}}}", value)
+        return text
+
+    missing = [(named(surface), named(marker)) for surface, markers in THREAD_SHOWS.items() for marker in markers
+               if named(marker) not in answers[f"page {named(surface)}, whole"]]
+    assert missing == []
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_what_an_account_may_not_see_is_answered_as_what_does_not_exist(world, account):
+    sweep_page(world, account)
+    answers, other = _answers(world), "acme" if account == "tuncarp" else "tuncarp"
+    for state in ("whole", "broken the interface"):
+        for thread in ("t-personal", f"t-{other}", "t-forged"):
+            assert answers[f"page thread {thread}, {state}"].replace(thread, "t-none") == answers[f"page thread t-none, {state}"]
+            assert answers[f"page split {thread}, {state}"] == answers[f"page split t-none, {state}"]
+        hidden = [LINKED["PERSONAL"], LINKED[other.upper()], "01-Projects/Personal/Personal.md", f"01-Projects/{other.title()}/{other.title()}.md",
+                  "Memory/CURRENT.md", "System/machines.toml"]
+        for route in ("note", "objectives", "change"):
+            nothing = answers[f"page {route} 01-Projects/Nope/Nope.md, {state}"]
+            assert nothing.startswith("404 ") and {answers[f"page {route} {path}, {state}"] for path in hidden} == {nothing}
+        assert answers[f"page image Personal, {state}"] == answers[f"page image {other.title()}, {state}"] == answers[f"page image Nope, {state}"]
+
+
+def _personal_view(module, name: str, at: int | str):
+    """`module.name`, always called for the personal account: its `view` is
+    the argument at `at`, or the one with that name."""
+    real = getattr(module, name)
+
+    def call(*args, **kwargs):
+        if isinstance(at, int) and len(args) > at:
+            args = (*args[:at], None, *args[at + 1:])
+        if "view" in kwargs:
+            kwargs["view"] = None
+        return real(*args, **kwargs)
+
+    return call
+
+
+PAGE_FILTERS = {
+    "whose thread it is": (threadpage, "lookup", 2), "whose sessions and memories": (threadpage, "config_dirs", 1),
+    "the story": (sessions, "story", 2), "the drafts": (home, "drafts", 2),
+    "a note": (reader, "note", 2), "an image": (reader, "image", 2), "the search": (reader, "search", 1),
+    "the vault's memories": (memories, "Memories", 2), "the sync": (ui.Syncer, "document", 1),
+    "a part that fails": (threadpage.Threads, "_reason", 2),
+}
+
+
+@pytest.mark.parametrize("part", list(PAGE_FILTERS))
+def test_a_route_without_its_filter_is_caught(world, monkeypatch, part):
+    """Each place a route takes the account's view, given the personal one."""
+    module, name, at = PAGE_FILTERS[part]
+    monkeypatch.setattr(module, name, _personal_view(module, name, at))
+    sweep_page(world, "tuncarp")
+    assert page_leaks(world, "tuncarp") != []
+
+
+def test_the_threads_project_without_its_filters_is_caught(world, monkeypatch):
+    """Its note is looked up for the account and then read for it again."""
+    monkeypatch.setattr(threadpage, "project_of", _personal_view(threadpage, "project_of", 2))
+    sweep_page(world, "tuncarp")
+    assert page_leaks(world, "tuncarp") == []
+    world.outputs.clear()
+    monkeypatch.setattr(objectives, "read", _personal_view(objectives, "read", 2))
+    sweep_page(world, "acme")
+    assert any("PERSONAL-decision-7f3a" in leak for leak in page_leaks(world, "acme"))
+
+
+def test_objectives_without_their_filters_are_caught(world, monkeypatch):
+    """Two filters, one behind the other."""
+    monkeypatch.setattr(objectives, "read", _personal_view(objectives, "read", 2))
+    monkeypatch.setattr(objectives, "change", _personal_view(objectives, "change", 3))
+    sweep_page(world, "tuncarp")
+    assert page_leaks(world, "tuncarp") == []
+    world.outputs.clear()
+    monkeypatch.setattr(ui.Server, "_has_objectives", lambda self, rel, view: True)
+    sweep_page(world, "acme")
+    assert any("TUNCARP-objective-7f3a" in leak for leak in page_leaks(world, "acme"))
+
+
+def test_a_warning_after_a_write_is_caught_unless_it_is_a_fixed_sentence(world, monkeypatch):
+    monkeypatch.setattr(objectives, "_recorded", lambda config, rel: ["PERSONAL-warning-7f3a"])
+    config = load_config(in_cwd=False)
+    lock = load_lock(world.vault)
+    assert isinstance(lock, access.AccessTable)
+    view = access.AccountView("tuncarp", lock, world.vault)
+    server = ui.Server(config, ui.Limits(), ("true",))
+    server.syncer.ask = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    try:
+        body = {"path": "01-Projects/Tuncarp/Tuncarp.md", "request": {"do": "add", "text": "one"}}
+        assert server.objectives(body, view)["warnings"] == ["Saved, but a step after it failed."]
+        body["request"] = {"do": "add", "text": "two"}
+        assert server.objectives(body, None)["warnings"] == ["PERSONAL-warning-7f3a"]
+    finally:
+        server.server_close()
+
+
+@pytest.mark.parametrize("fails", [False, True])
+def test_a_session_start_in_a_thread_says_nothing_of_another_account(world, monkeypatch, fails):
+    def link_for(vault, account, thread, deadline):
+        if fails:
+            raise RuntimeError("PERSONAL-link-7f3a ACME-link-7f3a")
+        return "http://127.0.0.1:1/#login=x"
+
+    monkeypatch.setattr(ui, "link_for", link_for)
+    monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: None)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tuncarp")))
+    monkeypatch.setenv("T3CODE_THREAD_ID", "t-new")
+    monkeypatch.setenv("T3CODE_CLI_PATH", str(world.tmp / "no-t3"))
+    _hook(world, "session-start", ["session-start", "--scope", "tuncarp"],
+          _hook_stdin(world, "tuncarp", "Tuncarp-Playground", source="startup"))
+    text = world.outputs[-1][1]
+    assert _forbidden("tuncarp", text) == [] and ("#login=x" in text) is not fails
+    assert ("erudition ui --link" in text) is fails
 
 
 def test_the_page_reading_the_vaults_lint_counts_is_caught(world, monkeypatch):

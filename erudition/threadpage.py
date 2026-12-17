@@ -1,0 +1,454 @@
+"""The page beside a T3 Code thread: whose session runs in the thread, what
+the page shows of it, and what a session start tells the agent about it.
+
+At each session start the account's hook writes
+`.erudition/threads/<hash of the thread>.json`. A shell can forge that file,
+so it only says where to look: `lookup` takes the account from the config
+folder the transcript really lies in. `<hash>.opened` beside it says that the
+thread's page was opened before. Neither holds a login token.
+
+`Threads` answers for one viewer at a time, `view` being None for the
+personal account. Another account gets its own sessions; every other thread
+is answered as one that doesn't exist.
+
+The page's per-machine settings and counts are here too.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import hashlib
+import json
+import os
+import threading
+import time
+import uuid
+from collections.abc import Callable
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, TypeVar
+
+from erudition import access, dailynote, home, hooks, lint, logline, objectives, sessions, threads
+from erudition.access import AccountView
+from erudition.config import EruditionConfig
+from erudition.interface import load_interface
+from erudition.manifest import host_key, load_manifest
+
+FOLDER = "threads"
+SESSION_CACHE = "sessions"
+SETTINGS = "ui-settings.json"
+COUNTS = "ui-counts.json"
+COUNTED = ("open", "search", "obsidian")
+KEEP_DAYS = 60
+COUNT_DAYS = 7
+STORY_LIMIT = 300
+READERS_KEPT = 24
+JUST_STARTED = dt.timedelta(minutes=10)
+OPEN_SECONDS = 5.0
+DEFAULTS = {"open_in_threads": True}
+
+ASK = ("If the user asks to open Erudition: run `erudition ui --link` and open the link it prints with `preview_open`.")
+OPEN = """\
+Erudition has a page for this thread, and the user has asked for it to open beside every thread they start. Open it once, \
+before you answer their first message: call the T3 Code tool `preview_open` (load it with ToolSearch if you don't have it) with
+url: {link}
+Then answer as usual. Don't read, snapshot or click in that page, and don't mention it in your answer."""
+REOPEN = """\
+Erudition's page for this thread was open before, and its login has ended. Call the T3 Code tool `preview_status` once. Only \
+if a tab still shows an Erudition page on 127.0.0.1, open this link in that tab; else leave it.
+url: {link}
+Don't read, snapshot or click in that page, and don't mention it in your answer."""
+
+T = TypeVar("T")
+
+
+@dataclass(frozen=True)
+class Bound:
+    """A thread and the session that last started in it."""
+
+    thread: str
+    provider: str
+    account: str
+    config_dir: Path
+    transcript: Path
+    at: str
+
+
+
+
+def _file(vault: Path, thread: str, suffix: str) -> Path:
+    name = hashlib.sha256(thread.encode(errors="surrogatepass")).hexdigest()[:24]
+    return vault / dailynote.WORKDIR / FOLDER / f"{name}{suffix}"
+
+
+def bind(vault: Path, thread: str, transcript: str) -> None:
+    """Record the session that starts in `thread`, and drop the files of
+    threads without a session start in `KEEP_DAYS`."""
+    record = {"thread": thread, "transcript": transcript, "provider": "claude",
+              "at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+    _write(vault, _file(vault, thread, ".json"), record)
+    oldest = time.time() - KEEP_DAYS * 86400
+    for path in _file(vault, thread, ".json").parent.iterdir():
+        with contextlib.suppress(OSError):
+            binding = path.with_suffix(".json")
+            if (binding if binding.exists() else path).stat().st_mtime < oldest:
+                path.unlink()
+
+
+def lookup(vault: Path, thread: str, view: AccountView | None = None) -> Bound | None:
+    """The session bound to `thread`, if the viewer may see it. None also for
+    a file that doesn't hold together or names no session of an account.
+    `~/.claude` is personal whatever the lock records, and a folder two
+    accounts share is nobody's but the personal account's to see."""
+    record = dailynote.read_json(_file(vault, thread, ".json"))
+    return _bound(record, _folders(vault, view), view) if record.get("thread") == thread else None
+
+
+def _bound(record: dict[str, Any], folders: dict[str, Path], view: AccountView | None) -> Bound | None:
+    thread, provider, path, at = (record.get(key) for key in ("thread", "provider", "transcript", "at"))
+    if not all(isinstance(value, str) for value in (thread, provider, path, at)):
+        return None
+    transcript = Path(str(path))
+    places = [(access.PERSONAL, access.personal_config_dir()), *folders.items()]
+    owners = [(name, folder) for name, folder in places if access.inside(transcript, folder / "projects")]
+    if not owners or (view is not None and any(name != view.account for name, _ in owners)):
+        return None
+    transcript = transcript.resolve()
+    return Bound(str(thread), str(provider), *owners[0], transcript, str(at)) if _is_session(transcript) else None
+
+
+def _is_session(transcript: Path) -> bool:
+    try:
+        return str(uuid.UUID(transcript.stem)) == transcript.stem.lower()
+    except ValueError:
+        return False
+
+
+def _folders(vault: Path, view: AccountView | None = None) -> dict[str, Path]:
+    """Every account's Claude config folder on this machine, the personal
+    one last."""
+    table = view.table if view else access.load_lock(vault)
+    found: dict[str, Path] = {}
+    if isinstance(table, access.AccessTable):
+        for name in table.accounts:
+            folder = access.account_config_dir(table, name, host_key())
+            if name != access.PERSONAL and folder is not None:
+                found[name] = folder
+        recorded = access.account_config_dir(table, access.PERSONAL, host_key())
+    else:
+        recorded = None
+    return {**found, access.PERSONAL: recorded or access.personal_config_dir()}
+
+
+def config_dirs(vault: Path, view: AccountView | None = None) -> dict[str, Path]:
+    """The config folders the viewer may see sessions and memories of: all
+    for the personal account, for any other its own, if it shares it with
+    none."""
+    folders = _folders(vault, view)
+    if view is None:
+        return folders
+    own = folders.get(view.account)
+    others = [access.personal_config_dir(), *(folder for name, folder in folders.items() if name != view.account)]
+    return {} if own is None or any(
+        access.same_folder(own, other) or access.same_folder(own / "projects", other / "projects") for other in others) else {view.account: own}
+
+
+def mark_opened(vault: Path, thread: str) -> None:
+    _write(vault, _file(vault, thread, ".opened"), {"at": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")})
+
+
+def was_opened(vault: Path, thread: str) -> bool:
+    return _file(vault, thread, ".opened").exists()
+
+
+def _write(vault: Path, target: Path, data: dict[str, Any]) -> None:
+    dailynote.write_atomic(vault, target, json.dumps(data, indent=1, sort_keys=True) + "\n")
+
+
+
+
+def own_thread() -> str | None:
+    """The T3 Code thread this process's session is the main session of. A
+    `claude -p` run inside a thread inherits the thread's id."""
+    # platform: Claude Code sets both for the commands it runs; T3 Code's own session start has neither (2.1.351).
+    if os.environ.get("CLAUDE_CODE_EXECPATH") and os.environ.get("CLAUDE_EFFORT"):
+        return None
+    return os.environ.get("T3CODE_THREAD_ID") or None
+
+
+def at_start(
+    vault: Path, hook_input: dict[str, Any], account: str, report: Callable[[BaseException], object],
+    seconds: float = OPEN_SECONDS,
+) -> str:
+    """The lines a session start adds: how to open the thread's page now, or
+    only how to when asked; "" outside T3 Code. It takes at most `seconds`
+    and never raises; what went wrong goes to `report`."""
+    thread = own_thread()
+    if thread is None:
+        return ""
+    said: list[str] = []
+    failed: list[BaseException] = []
+
+    def work() -> None:
+        try:
+            said.append(_opening(vault, hook_input, account, thread, time.monotonic() + seconds))
+        except (Exception, SystemExit) as exc:  # noqa: BLE001
+            failed.append(exc)
+
+    worker = threading.Thread(target=work, name="thread page", daemon=True)
+    worker.start()
+    worker.join(seconds)
+    if said:
+        return said[0]
+    report(failed[0] if failed else TimeoutError(f"the page wasn't ready in {seconds:.0f} s"))
+    return ASK
+
+
+def _opening(vault: Path, hook_input: dict[str, Any], account: str, thread: str, deadline: float) -> str:
+    from erudition import ui
+
+    transcript, source = hook_input.get("transcript_path"), hook_input.get("source")
+    if not isinstance(transcript, str) or not transcript:
+        return ASK
+    bind(vault, thread, transcript)
+    ui.tell_bound(vault, account, thread)
+    if source not in ("startup", "resume") or not settings(vault, account)["open_in_threads"]:
+        return ASK
+    if was_opened(vault, thread):
+        if ui.thread_is_open(vault, account, thread):
+            return ASK
+        text = REOPEN
+    elif source == "resume" or _by_an_agent(thread):
+        return ASK
+    else:
+        text = OPEN
+    return text.format(link=ui.link_for(vault, account, thread, deadline))
+
+
+def _by_an_agent(thread: str) -> bool:
+    """False when T3 Code doesn't say: the page then opens."""
+    # platform: T3 Code's ids of threads made by an agent start with `mcp:`.
+    if thread.startswith("mcp:"):
+        return True
+    found = threads.show(thread)
+    return found is not None and found.by_agent
+
+
+
+
+class Threads:
+    """The sessions this machine's page shows. It keeps one reader per
+    transcript, so a poll reads only what was added."""
+
+    def __init__(self, config: EruditionConfig):
+        self.config, self.vault = config, config.vault_path
+        self.cache = self.vault / dailynote.WORKDIR / SESSION_CACHE
+        self._readers: dict[Path, sessions.Reader] = {}
+        self._told: set[tuple[str, str]] = set()
+        self._lock = threading.Lock()
+
+    def document(self, thread: str, view: AccountView | None, now: dt.datetime) -> dict[str, Any]:
+        """One thread's page. A part that can't be built is empty and named
+        in `problems`, with a fixed sentence for an account."""
+        bound = lookup(self.vault, thread, view)
+        record = self._record(bound)
+        problems: list[dict[str, str]] = []
+        nothing: list[dict[str, Any]] = []
+
+        def part(name: str, build: Callable[[], T], empty: T) -> T:
+            try:
+                return build()
+            except home.PanelOff:
+                return empty
+            except Exception as exc:  # noqa: BLE001
+                problems.append({"part": name, "message": self._reason(exc, view)})
+                return empty
+
+        shown = record if record is not None and record.started else None
+        return {
+            "thread": thread,
+            "state": self._state(bound, record),
+            "account": bound.account if bound else None,
+            "provider": bound.provider if bound else None,
+            "title": shown.title or None if shown else None,
+            "context": part("context", lambda: self._context(bound, shown), None),
+            "project": part("project", lambda: self._project(shown, view), None),
+            "drafts": part("drafts", lambda: home.drafts(self.config, now, view), nothing),
+            "story": part("story", lambda: self._story(shown, view), {"events": [], "more": False}),
+            "problems": problems,
+        }
+
+    def listing(self, view: AccountView | None) -> list[dict[str, Any]]:
+        """The sessions people started lately, newest first, each with the
+        thread it runs in."""
+        dirs = config_dirs(self.vault, view)
+        rows = [row for provider in sessions.PROVIDERS.values() for row in sessions.recent(provider, dirs, cache_dir=self._cache())]
+        bound = self._bound_threads(view)
+        return [{**{key: value for key, value in row.items() if key != "transcript"},
+                 "thread": bound.get(Path(row["transcript"]).resolve())} for row in rows]
+
+    def split(self, thread: str, view: AccountView | None) -> dict[str, Any] | None:
+        """What fills the thread's context, asked of its program if it isn't
+        known; it can take as long as that program."""
+        bound = lookup(self.vault, thread, view)
+        record = self._record(bound)
+        if bound is None or record is None or not record.started:
+            return None
+        folder = None if access.same_folder(bound.config_dir, access.personal_config_dir()) else bound.config_dir
+        split = sessions.split_for(sessions.PROVIDERS[bound.provider], record, folder, self._cache(), vault=self.vault)
+        return split.as_json() if split else None
+
+    def _cache(self) -> Path:
+        dailynote.ensure_workdir(self.vault / dailynote.WORKDIR)
+        return self.cache
+
+    def _record(self, bound: Bound | None) -> sessions.Record | None:
+        """None for a thread without a session, or on a program without an
+        adapter. The session may have written nothing yet."""
+        if bound is None or bound.provider not in sessions.PROVIDERS:
+            return None
+        with self._lock:
+            reader = self._readers.pop(bound.transcript, None) or sessions.PROVIDERS[bound.provider].open(bound.transcript)
+            self._readers[bound.transcript] = reader
+            for oldest in list(self._readers)[:-READERS_KEPT]:
+                del self._readers[oldest]
+        return reader.read()
+
+    def _state(self, bound: Bound | None, record: sessions.Record | None) -> str:
+        """`waiting`: the session has just started and wrote nothing yet.
+        `unreadable`: its transcript is gone or holds nothing readable."""
+        if bound is None or record is None:
+            return "unknown"
+        if record.started:
+            return "ok"
+        started = sessions._timestamp(bound.at)
+        young = started is not None and dt.datetime.now(dt.timezone.utc) - started < JUST_STARTED
+        return "waiting" if young else "unreadable"
+
+    def _context(self, bound: Bound | None, record: sessions.Record | None) -> dict[str, Any] | None:
+        if bound is None or record is None:
+            return None
+        provider, cache = sessions.PROVIDERS[bound.provider], self._cache()
+        limit = sessions.compacts_at(provider, record, bound.account, cache)
+        split = sessions.kept_split(provider, record, cache)
+        return {
+            "tokens": record.tokens, "window": record.window or sessions.known_window(provider, record.model, cache),
+            "limit": limit, "share": sessions.share_of(record.tokens, limit), "compactions": record.compactions,
+            "growth": [list(point) for point in record.growth], "split": split.as_json() if split else None,
+        }
+
+    def _story(self, record: sessions.Record | None, view: AccountView | None) -> dict[str, Any]:
+        if record is None:
+            return {"events": [], "more": False}
+        told = sessions.story(record, self.vault, view, self._projects_root())
+        return {"events": told[::-1][:STORY_LIMIT], "more": len(told) > STORY_LIMIT}
+
+    def _projects_root(self) -> str:
+        interface = load_interface(self.vault, load_manifest(self.vault, self.config.manifest_path))
+        return interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
+
+    def _project(self, record: sessions.Record | None, view: AccountView | None) -> dict[str, Any] | None:
+        note = project_of(self.config, record.cwd, view) if record else None
+        if note is None:
+            return None
+        return {
+            "name": Path(note.rel).stem, "note": home.note_link(self.vault, note.rel), "state": _first_paragraph(note),
+            "objectives": objectives.read(self.vault, note.rel, view), "decision": _last_decision(note),
+        }
+
+    def _bound_threads(self, view: AccountView | None) -> dict[Path, str]:
+        folders = _folders(self.vault, view)
+        records = [dailynote.read_json(path) for path in (self.vault / dailynote.WORKDIR / FOLDER).glob("*.json")]
+        found = [bound for record in records if (bound := _bound(record, folders, view))]
+        return {bound.transcript: bound.thread for bound in sorted(found, key=lambda bound: bound.at)}
+
+    def _reason(self, exc: Exception, view: AccountView | None) -> str:
+        """For an account a fixed sentence. The page asks every few seconds,
+        so the same failure goes to the refusal log once."""
+        if view is None:
+            return str(exc) or type(exc).__name__
+        key = (view.account, f"{type(exc).__name__}: {exc}")
+        if key in self._told:
+            return home.where_the_error_is(view.account)
+        self._told.add(key)
+        return home.scoped_error(self.vault, view.account, exc)
+
+
+def project_of(config: EruditionConfig, cwd: str, view: AccountView | None) -> lint.Note | None:
+    """The note of the project a session in `cwd` works on: the one the
+    repo's folder is mapped to, else the one whose `repo:` names it. None in
+    the vault, outside the projects folder, and for a repo without one."""
+    vault, manifest = config.vault_path, load_manifest(config.vault_path, config.manifest_path)
+    repo, _ = hooks._repo_of(manifest, cwd)
+    code = Path((manifest.current_host()[1] or {}).get("projects_root") or "").expanduser()
+    if not repo or hooks._inside(cwd, vault) or hooks._inside(str(vault), code / repo):
+        return None
+    interface = load_interface(vault, manifest)
+    root = interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
+    names = view.projects(root) if view else [Path(rel).stem for rel in access._project_notes(vault, root)]
+    mapped = manifest.automation.project_for(repo)
+    name = mapped if mapped in names else hooks._project_by_repo(vault, view, root, names, repo)
+    return hooks._project_note(vault, view, root, name) if name else None
+
+
+def _first_paragraph(note: lint.Note) -> str:
+    """The first paragraph of the note's `## State`, or `## Status`."""
+    lines = [note.lines[i].strip() for title in ("State", "Status") for i, _ in note.section(title)]
+    found: list[str] = []
+    for line in lines:
+        if line and not line.startswith("#"):
+            found.append(line)
+        elif found:
+            break
+    return " ".join(found)
+
+
+def _last_decision(note: lint.Note) -> str | None:
+    lines = [note.lines[i] for i, _ in note.section("Decisions")]
+    return next((line[2:].strip() for line in reversed(lines) if line.startswith(("- ", "* "))), None)
+
+
+
+
+def settings(vault: Path, account: str) -> dict[str, bool]:
+    kept = dailynote.read_json(vault / dailynote.WORKDIR / SETTINGS).get(account)
+    kept = kept if isinstance(kept, dict) else {}
+    return {name: kept[name] if isinstance(kept.get(name), bool) else default for name, default in DEFAULTS.items()}
+
+
+def save_settings(vault: Path, account: str, changed: dict[str, bool]) -> dict[str, bool]:
+    def change(data: dict[str, Any]) -> dict[str, Any]:
+        return {**data, account: {**settings(vault, account), **changed}}
+
+    _change(vault, SETTINGS, change)
+    return settings(vault, account)
+
+
+def count(vault: Path, what: str, today: dt.date) -> None:
+    """One more `what` (of `COUNTED`) today. Days over `KEEP_DAYS` go."""
+    oldest = (today - dt.timedelta(days=KEEP_DAYS)).isoformat()
+
+    def change(data: dict[str, Any]) -> dict[str, Any]:
+        days = {day: kept for day, kept in data.items() if day > oldest and isinstance(kept, dict)}
+        own = days.get(today.isoformat(), {})
+        return {**days, today.isoformat(): {**own, what: _number(own.get(what)) + 1}}
+
+    _change(vault, COUNTS, change)
+
+
+def counts(vault: Path, today: dt.date) -> dict[str, int]:
+    """How often each was counted in the last `COUNT_DAYS` days."""
+    kept = dailynote.read_json(vault / dailynote.WORKDIR / COUNTS)
+    days = [kept.get((today - dt.timedelta(days=back)).isoformat()) for back in range(COUNT_DAYS)]
+    return {what: sum(_number(day.get(what)) for day in days if isinstance(day, dict)) for what in COUNTED}
+
+
+def _number(value: object) -> int:
+    return value if type(value) is int and value > 0 else 0
+
+
+def _change(vault: Path, name: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
+    path = dailynote.ensure_workdir(vault / dailynote.WORKDIR) / name
+    with logline.file_lock(path.with_suffix(".lock")):
+        _write(vault, path, change(dailynote.read_json(path)))

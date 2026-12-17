@@ -8,12 +8,18 @@ that account see at each request. A one-time link logs one tab in: the tab trade
 sends it with every request. Another tab of the same browser has no key.
 `.erudition/ui.json` lets a second `erudition ui` find the running server
 and ask it for a new link.
+
+A link can belong to a T3 Code thread (erudition/threadpage.py): the hook of
+a session start asks for one, starting a server without a window when none
+runs, and the tab that uses it shows that thread. Every answer about the
+vault is built from the viewer's `AccountView` at that moment.
 """
 
 from __future__ import annotations
 
 import argparse
 import contextlib
+import dataclasses
 import datetime as dt
 import hmac
 import html
@@ -27,15 +33,17 @@ import threading
 import time
 import urllib.request
 import webbrowser
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
 from pathlib import Path
 from typing import Any
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlsplit
 
 import erudition
-from erudition import access, doctor, home, logline, pending, refusals
+from erudition import access, doctor, home, launch, lint, logline, memories, objectives, pending, reader, refusals, syncing
+from erudition import threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, load_config
 from erudition.dailynote import WORKDIR, ensure_workdir, read_json
@@ -45,7 +53,7 @@ from erudition.manifest import host_key, load_manifest
 
 LOOPBACK = "127.0.0.1"
 STATE = "ui.json"
-PROTOCOL = 2
+PROTOCOL = 3
 """How a second `erudition ui` and the running server talk. A server whose
 `ui.json` says otherwise is replaced, whatever its version."""
 CONTROL_HEADER = "X-Erudition-Control"
@@ -63,14 +71,21 @@ _HEADERS = {
     "Cache-Control": "no-store",
     "X-Content-Type-Options": "nosniff",
     "Referrer-Policy": "no-referrer",
-    "Content-Security-Policy": "default-src 'self'; frame-ancestors 'none'",
+    "Content-Security-Policy": "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'",
 }
+_IMAGE_POLICY = {"Content-Security-Policy": "sandbox; default-src 'none'; style-src 'unsafe-inline'"}
 _PAGE = '<!doctype html><html lang="en"><meta charset="utf-8"><title>Erudition</title><body><p>{text}</p></body></html>'
 _LOGGED_OUT = "This tab isn't logged in. Run `erudition ui` again."
 _BUSY = "another program is writing to the vault; try again"
 _UNREAD = "a Daily note can't be read or written"
 _NO_ACCESS = "This account no longer has access."
 _OPENED = "Erudition is open in your browser."
+_STEP_FAILED = "Saved, but a step after it failed."
+_ACCOUNT_WARNINGS = {"done": _STEP_FAILED, "refused": "Nothing was changed: this isn't possible here.",
+                     "busy": "Nothing was changed: the file is in use. Try again."}
+_OTHER_ACCOUNTS_THREAD = "Another account works in this thread now."
+_NOTE_TYPES = ("project", "area")
+_ID_CHARS = 128
 
 
 @dataclass(frozen=True)
@@ -78,6 +93,11 @@ class Limits:
     """Seconds, but for the body size. The tests pass short ones."""
 
     login: float = 60
+    thread_login: float = 900
+    page_silent: float = 150
+    sync_join: float = 1
+    link_wait: float = 20
+    memories_kept: float = 10
     bye: float = 10
     idle: float = 600
     no_page: float = 120
@@ -168,6 +188,62 @@ class Doctor:
         return f"erudition doctor gave no result ({why})"
 
 
+class Syncer:
+    """Syncs the vault beside the server, one run at a time. What is asked
+    for within `sync_join` seconds, or while a run is going on, is one run."""
+
+    def __init__(self, config: EruditionConfig, limits: Limits):
+        self.config, self.limits = config, limits
+        self.lock = threading.Lock()
+        self.at_once = threading.Event()
+        self.asked = False
+        self.approved: str | None = None
+        self.worker: threading.Thread | None = None
+
+    def ask(self, push_access: str | None = None, at_once: bool = False) -> None:
+        """`push_access`: the version of held access files the user saw."""
+        with self.lock:
+            self.asked, self.approved = True, push_access or self.approved
+            if at_once:
+                self.at_once.set()
+            if self.worker is None:
+                self.worker = threading.Thread(target=self._run, name="sync", daemon=True)
+                self.worker.start()
+
+    def _run(self) -> None:
+        while True:
+            self.at_once.wait(self.limits.sync_join)
+            with self.lock:
+                self.asked, approved, self.approved = False, self.approved, None
+                self.at_once.clear()
+            syncing.sync(self.config, push_access=approved)
+            with self.lock:
+                if not self.asked:
+                    self.worker = None
+                    return
+
+    def document(self, view: AccountView | None) -> dict[str, Any] | None:
+        """How the last sync ended, or that one runs; None when none did or
+        the vault isn't synced. An account learns that much and no more."""
+        last = syncing.last(self.config.vault_path)
+        running = self.worker is not None
+        if view is None:
+            document = dataclasses.asdict(last) if last else {"at": None, "lines": [], "files": [], "version": ""}
+            return {**document, "state": "syncing"} if running else document if last else None
+        if running:
+            return {"state": "syncing", "at": last.at if last else None}
+        if last is None or last.state == "off":
+            return None
+        return {"state": "synced" if last.state == "synced" else "failed", "at": last.at}
+
+    def finish(self, within: float) -> None:
+        """Let a change that was just made still go out."""
+        worker = self.worker
+        self.at_once.set()
+        if worker is not None:
+            worker.join(within)
+
+
 def _personal_env() -> dict[str, str]:
     """This environment without the account and settings of the shell the
     server runs in. The machine's name stays: it isn't an account's."""
@@ -180,15 +256,31 @@ def _age(stamp: str) -> float:
     return (dt.datetime.now(dt.timezone.utc) - then).total_seconds()
 
 
+@dataclass(frozen=True)
+class Login:
+    """Whose a link or a key is, and the thread it was made for."""
+
+    account: str
+    thread: str | None = None
+
+
+@dataclass(frozen=True)
+class Page:
+    """An open page that last said so at `seen`."""
+
+    login: Login
+    seen: float
+
+
 @dataclass
 class Session:
     """Who may use the server, which pages are open, and when to stop."""
 
     limits: Limits
     control: str = field(default_factory=lambda: secrets.token_urlsafe(32))
-    tokens: dict[str, tuple[float, str]] = field(default_factory=dict)
-    keys: dict[str, str] = field(default_factory=dict)
-    pages: set[str] = field(default_factory=set)
+    tokens: dict[str, tuple[float, Login]] = field(default_factory=dict)
+    keys: dict[str, Login] = field(default_factory=dict)
+    pages: dict[str, Page] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
     stopped: threading.Event = field(default_factory=threading.Event)
     deadline: float = 0
@@ -196,42 +288,66 @@ class Session:
     def __post_init__(self) -> None:
         self.deadline = time.monotonic() + self.limits.no_page
 
-    def new_token(self, account: str) -> str:
-        """A login token for `account`, and time for the browser to use it."""
+    def new_token(self, account: str, thread: str | None = None) -> str:
+        """A login token for `account`, and time for the browser to use it.
+        The agent of a thread may get to its link later."""
         token, now = secrets.token_urlsafe(32), time.monotonic()
+        good_for = self.limits.thread_login if thread else self.limits.login
         with self.lock:
             self.tokens = {known: entry for known, entry in self.tokens.items() if entry[0] > now}
-            self.tokens[token] = (now + self.limits.login, account)
+            self.tokens[token] = (now + good_for, Login(account, thread))
             self.deadline = max(self.deadline, now + self.limits.no_page)
         return token
 
-    def log_in(self, token: str) -> str | None:
+    def log_in(self, token: str) -> tuple[str, Login] | None:
         """A new key for a token that is still good, which it uses up."""
         with self.lock:
-            until, account = self.tokens.pop(token, (0, ""))
+            until, login = self.tokens.pop(token, (0, Login("")))
             if until <= time.monotonic():
                 return None
             key = secrets.token_urlsafe(32)
-            self.keys[key] = account
-            return key
+            self.keys[key] = login
+            return key, login
 
-    def account_of(self, key: str | None) -> str | None:
-        """The account a key was given to; None for a key this server never gave."""
+    def login_of(self, key: str | None) -> Login | None:
+        """What a key was given for; None for a key this server never gave."""
         with self.lock:
-            return next(iter([account for known, account in self.keys.items() if _same(key, known)]), None)
+            return next(iter([login for known, login in self.keys.items() if _same(key, known)]), None)
 
-    def seen(self, page: str | None = None) -> None:
+    def bound(self, account: str, thread: str) -> None:
+        """`account` works in `thread` now: its agent shares that thread's
+        browser, so the links and keys other accounts have there end."""
+        def stays(login: Login) -> bool:
+            return login.thread != thread or login.account == account
+
+        with self.lock:
+            self.tokens = {token: entry for token, entry in self.tokens.items() if stays(entry[1])}
+            self.keys = {key: login for key, login in self.keys.items() if stays(login)}
+
+    def seen(self, page: str | None = None, login: Login | None = None) -> None:
         """A logged-in page asked for something, so one is open."""
         with self.lock:
-            if page:
-                self.pages.add(page)
-            self.deadline = time.monotonic() + self.limits.idle
+            now = time.monotonic()
+            if page and login:
+                self.pages[page] = Page(login, now)
+            self.deadline = now + self.limits.idle
 
-    def closed(self, page: str) -> None:
+    def closed(self, page: str, login: Login | None = None) -> None:
         with self.lock:
-            self.pages.discard(page)
+            self.pages.pop(page, None)
             if not self.pages:
                 self.deadline = time.monotonic() + self.limits.bye
+
+    def is_open(self, login: Login) -> bool:
+        """Whether a page is open for the account in the thread. One that
+        crashed never says goodbye, so a silent one doesn't count."""
+        with self.lock:
+            since = time.monotonic() - self.limits.page_silent
+            return any(page.login == login and page.seen > since for page in self.pages.values())
+
+    def _ends(self) -> float:
+        """A link given to a thread's agent is good until it runs out."""
+        return max([self.deadline, *(until for until, login in self.tokens.values() if login.thread)])
 
     def wait(self) -> None:
         """Until told to stop or no page is left. A jump of the wall clock
@@ -242,7 +358,7 @@ class Session:
             with self.lock:
                 if now - wall > self.limits.clock_jump:
                     self.deadline = time.monotonic() + self.limits.idle
-                if time.monotonic() > self.deadline:
+                if time.monotonic() > self._ends():
                     return
             wall = now
 
@@ -256,6 +372,9 @@ class Server(ThreadingHTTPServer):
         self.config, self.limits = config, limits
         self.session = Session(limits)
         self.doctor = Doctor(config, limits, doctor_command)
+        self.syncer = Syncer(config, limits)
+        self.threads = threadpage.Threads(config)
+        self.remembered: dict[str, tuple[float, list[reader.Extra]]] = {}
         self.static = static_files()
         self.busy = 0
         self.idle = threading.Condition()
@@ -270,9 +389,9 @@ class Server(ThreadingHTTPServer):
     def origin(self) -> str:
         return f"http://{LOOPBACK}:{self.server_port}"
 
-    def login_link(self, account: str) -> str:
+    def login_link(self, account: str, thread: str | None = None) -> str:
         """The token sits in the fragment, which a browser never sends."""
-        return f"{self.origin}/#login={self.session.new_token(account)}"
+        return f"{self.origin}/#login={self.session.new_token(account, thread)}"
 
     def view_of(self, account: str) -> AccountView | None:
         """What `account` may see now, None for personal. The lock is read on
@@ -286,7 +405,13 @@ class Server(ThreadingHTTPServer):
 
     def document(self, view: AccountView | None) -> dict[str, Any]:
         seen = home.SeenStore(self.config.vault_path, view.account if view else access.PERSONAL)
-        return home.build(self.config, dt.datetime.now().astimezone(), seen, view)
+        now = dt.datetime.now().astimezone()
+        document = home.build(self.config, now, seen, view)
+        document["sync"] = self.syncer.document(view)
+        document["settings"] = threadpage.settings(self.config.vault_path, view.account if view else access.PERSONAL)
+        if view is None:
+            document["counts"] = threadpage.counts(self.config.vault_path, now.date())
+        return document
 
     def with_doctor(self, document: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         if view:
@@ -295,6 +420,149 @@ class Server(ThreadingHTTPServer):
         if self.doctor.problem and document["health"]["state"] == "ok":
             document["health"]["message"] = self.doctor.problem
         return document
+
+    def thread(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        document = self.threads.document(_text(body, "thread", _ID_CHARS), view, dt.datetime.now().astimezone())
+        return {**document, "sync": self.syncer.document(view)}
+
+    def recent(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        return {"threads": self.threads.listing(view)}
+
+    def split(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        return {"split": self.threads.split(_text(body, "thread", _ID_CHARS), view)}
+
+    def note(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        note = reader.note(self.config.vault_path, _text(body, "path"), view)
+        return {**note, "open": home.note_link(self.config.vault_path, note["path"])["open"]}
+
+    def search(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        query, project, archive = body.get("query"), body.get("project"), body.get("archive", False)
+        if not isinstance(query, str) or not isinstance(project, str | None) or not isinstance(archive, bool):
+            raise Refused(400, "query is a text, project one or null, archive true or false.")
+        vault = self.config.vault_path
+        interface = load_interface(vault, load_manifest(vault, self.config.manifest_path))
+        return reader.search(vault, view, interface, query, project=project or None, archive=archive,
+                             extra=self._memories_outside(view))
+
+    def _memories_outside(self, view: AccountView | None) -> list[reader.Extra]:
+        """The viewer's memories that aren't notes of the vault, kept for a
+        moment: a search runs at every key."""
+        viewer, now = view.account if view else access.PERSONAL, time.monotonic()
+        read_at, kept = self.remembered.get(viewer, (0.0, []))
+        if not read_at or now - read_at > self.limits.memories_kept:
+            found = self._memories(view)
+            kept = [(memory["id"], memory["title"], memory["where"], memory["text"])
+                    for place in found.places() if place.rel is None
+                    for path, data in found._items(place) for memory in [found._described(place, path, data)]]
+            self.remembered[viewer] = (now, kept)
+        return kept
+
+    def _memories(self, view: AccountView | None) -> memories.Memories:
+        return memories.Memories(self.config, threadpage.config_dirs(self.config.vault_path, view), view)
+
+    def objectives(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """Read, or with a `request` change, the objectives of a project or
+        area note. Any other note is answered as one that isn't there."""
+        path, request = _text(body, "path"), body.get("request")
+        if not isinstance(request, dict | None):
+            raise Refused(400, "request is an object.")
+        if request is not None and view is not None:
+            self._log_refusal(view, path)
+        rel = access.normalise(path) or ""
+        if not self._has_objectives(rel, view):
+            raise reader.NoNote
+        if request is None:
+            return objectives.read(self.config.vault_path, rel, view)
+        return self._changed(objectives.change(self.config, rel, request, view), view)
+
+    def _log_refusal(self, view: AccountView, path: str) -> None:
+        """A change the account has no right to make, logged as over MCP."""
+        decision = view.decision(path, "write")
+        if not decision.allowed:
+            refusals.record(self.config.vault_path, account=view.account, action="write", path=path, zone=decision.zone,
+                            rule=decision.rule, surface="ui")
+
+    def _has_objectives(self, rel: str, view: AccountView | None) -> bool:
+        if view is not None and not view.may(rel, "read"):
+            return False
+        try:
+            text = (self.config.vault_path / rel).read_text(encoding="utf-8", errors="replace")
+        except (OSError, ValueError):
+            return False
+        return lint.parse_frontmatter(text.removeprefix("\ufeff"))[0].get("type") in _NOTE_TYPES
+
+    def all_memories(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        found = self._memories(view)
+        return {"memories": found.listing(), "trash": found.trash()}
+
+    def change_memory(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        id, version = _text(body, "id", _ID_CHARS), _text(body, "version", _ID_CHARS)
+        return self._memory_changed(view, id, lambda found: found.change(id, version, _text(body, "text", empty=True)))
+
+    def delete_memory(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        id, version = _text(body, "id", _ID_CHARS), _text(body, "version", _ID_CHARS)
+        return self._memory_changed(view, id, lambda found: found.delete(id, version))
+
+    def undo_memory(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        undo = _text(body, "undo", _ID_CHARS)
+        return self._memory_changed(view, undo, lambda found: found.undo(undo))
+
+    def _memory_changed(self, view: AccountView | None, id: str, change: Callable[[memories.Memories], dict[str, Any]]) -> dict[str, Any]:
+        def refused(why: str) -> None:
+            if view is not None:
+                refusals.record(self.config.vault_path, account=view.account, action="write", path=f"memory {id}"[:64],
+                                zone=None, rule=why, surface="ui")
+
+        try:
+            answer = change(self._memories(view))
+        except memories.NoMemory:
+            refused("no such memory for this account")
+            raise
+        if answer["state"] == "refused":
+            refused("not this account's memory, or its text isn't accepted")
+        self.remembered.clear()
+        return self._changed(answer, view)
+
+    def _changed(self, answer: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """The answer of a change: one that was made starts a sync, and an
+        account reads fixed sentences."""
+        if answer["state"] == "done":
+            self.syncer.ask()
+        if view is None or not answer["warnings"]:
+            return answer
+        if answer["state"] == "done":
+            for warning in answer["warnings"]:
+                home.scoped_error(self.config.vault_path, view.account, warning)
+        return {**answer, "warnings": [_ACCOUNT_WARNINGS[answer["state"]]] if answer["state"] in _ACCOUNT_WARNINGS else []}
+
+    def sync(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        push_access = body.get("push_access")
+        if push_access is not None and view is not None:
+            raise Refused(403, "Only the personal account pushes access files.")
+        if not isinstance(push_access, str | None):
+            raise Refused(400, "push_access is a version.")
+        self.syncer.ask(push_access, at_once=True)
+        return {"sync": self.syncer.document(view)}
+
+    def save_settings(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        wanted = body.get("open_in_threads")
+        if not isinstance(wanted, bool):
+            raise Refused(400, "open_in_threads is true or false.")
+        viewer = view.account if view else access.PERSONAL
+        return {"settings": threadpage.save_settings(self.config.vault_path, viewer, {"open_in_threads": wanted})}
+
+    def count(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        what = body.get("what")
+        if what not in threadpage.COUNTED:
+            raise Refused(400, f"what is one of {', '.join(threadpage.COUNTED)}.")
+        threadpage.count(self.config.vault_path, what, dt.datetime.now().date())
+        return {"ok": True}
+
+    def drafts(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        answer = self.resolve_drafts(body, view)
+        if answer["approved"] or answer["discarded"]:
+            self.syncer.ask()
+        return answer
 
     def resolve_drafts(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Approve, edit or discard drafts as the MCP tool does, and say
@@ -354,7 +622,7 @@ class Server(ThreadingHTTPServer):
         details = [warning for warning in (report.unrecorded, *warnings) if warning]
         for detail in details:
             home.scoped_error(vault, view.account, detail)
-        return _draft_answer(report, ["Saved, but a step after it failed."] if details else [])
+        return _draft_answer(report, [_STEP_FAILED] if details else [])
 
     def process_request(self, request: Any, client_address: Any) -> None:
         with self.idle:
@@ -379,6 +647,7 @@ class Server(ThreadingHTTPServer):
         self.server_close()
         with contextlib.suppress(KeyboardInterrupt), self.idle:
             self.idle.wait_for(lambda: self.busy == 0, self.limits.drain)
+            self.syncer.finish(self.limits.drain)
 
 
 class Refused(Exception):
@@ -429,6 +698,17 @@ def _draft_answer(report: pending.ResolveReport, warnings: list[str | None]) -> 
             "warnings": [warning for warning in warnings if warning]}
 
 
+_Route = Callable[[Server, dict[str, Any], AccountView | None], dict[str, Any]]
+_ROUTES: dict[str, _Route] = {
+    "/api/thread": Server.thread, "/api/threads": Server.recent, "/api/split": Server.split, "/api/note": Server.note,
+    "/api/search": Server.search, "/api/objectives": Server.objectives, "/api/memories": Server.all_memories,
+    "/api/memories/change": Server.change_memory, "/api/memories/delete": Server.delete_memory,
+    "/api/memories/undo": Server.undo_memory, "/api/sync": Server.sync, "/api/settings": Server.save_settings,
+    "/api/count": Server.count, "/api/drafts": Server.drafts,
+}
+"""Every question about the vault: the body and the viewer, None for personal."""
+
+
 class Handler(BaseHTTPRequestHandler):
     server: Server
     timeout = 30
@@ -454,8 +734,8 @@ class Handler(BaseHTTPRequestHandler):
             return
         self._answer(self._post)
 
-    account: str | None = None
-    """Whose key the request carried, once that is known."""
+    login: Login | None = None
+    """What the request's key was given for, once that is known."""
 
     def _answer(self, respond: Any) -> None:
         path = urlsplit(self.path).path
@@ -468,6 +748,10 @@ class Handler(BaseHTTPRequestHandler):
                 self._json({"error": str(exc), **({"reason": exc.reason} if exc.reason else {})}, exc.status)
             else:
                 self._html(exc.status, html.escape(str(exc)))
+        except (reader.NoNote, objectives.NoNote):
+            self._json({"error": str(reader.NoNote())}, 404)
+        except memories.NoMemory as exc:
+            self._json({"error": str(exc)}, 404)
         except (ConnectionError, TimeoutError):
             return
         except Exception as exc:  # noqa: BLE001
@@ -475,16 +759,19 @@ class Handler(BaseHTTPRequestHandler):
 
     def _unexpected(self, exc: Exception) -> str:
         """The error's own text for the personal page only."""
-        if self.account == access.PERSONAL:
+        account = self.login.account if self.login else None
+        if account == access.PERSONAL:
             return f"{exc.__class__.__name__}: {exc}"
-        said = home.scoped_error(self.server.config.vault_path, self.account or "unknown", exc)
-        return f"Something went wrong. {said}" if self.account else "Something went wrong."
+        said = home.scoped_error(self.server.config.vault_path, account or "unknown", exc)
+        return f"Something went wrong. {said}" if account else "Something went wrong."
 
     def _get(self, path: str) -> None:
         name = "index.html" if path == "/" else path.removeprefix("/")
         if name in self.server.static:
             return self._send(200, STATIC[name], self.server.static[name])
         view = self._viewer() if path.startswith("/api/") else None
+        if path == "/api/image":
+            return self._image(view)
         if path != "/api/home":
             raise Refused(404, "Nothing here.")
         self.server.session.seen()
@@ -493,12 +780,43 @@ class Handler(BaseHTTPRequestHandler):
             self.server.doctor.start_if_old()
         return self._json(self.server.with_doctor(document, view))
 
+    def _image(self, view: AccountView | None) -> None:
+        path = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
+        kind, data = reader.image(self.server.config.vault_path, path, view)
+        self._send(200, kind, data, _IMAGE_POLICY)
+
     def _login(self, body: dict[str, Any]) -> None:
         token = body.get("token")
-        key = self.server.session.log_in(token) if isinstance(token, str) else None
-        if key is None:
+        given = self.server.session.log_in(token) if isinstance(token, str) else None
+        if given is None:
             raise Refused(403, _LOGGED_OUT, "login")
-        self._json({"key": key})
+        key, login = given
+        self.server.syncer.ask()
+        if login.thread:
+            with contextlib.suppress(OSError):
+                threadpage.mark_opened(self.server.config.vault_path, login.thread)
+        self._json({"key": key, "thread": login.thread})
+
+    def _control(self, path: str, body: dict[str, Any]) -> None:
+        session = self.server.session
+        if path == "/control/stop":
+            self._json({"stopping": True})
+            session.stopped.set()
+            return None
+        account, thread = body.get("account"), body.get("thread")
+        if not isinstance(account, str) or not account:
+            raise Refused(400, "account is missing.")
+        if path == "/control/login-link" and thread is None:
+            return self._json({"link": self.server.login_link(account), "account": account})
+        thread = _text(body, "thread", _ID_CHARS)
+        if path == "/control/login-link":
+            return self._json({"link": self.server.login_link(account, thread), "account": account})
+        if path == "/control/bind":
+            session.bound(account, thread)
+            return self._json({"ok": True})
+        if path == "/control/thread-open":
+            return self._json({"open": session.is_open(Login(account, thread))})
+        raise Refused(404, "Nothing here.")
 
     def _post(self, path: str) -> None:
         if self.headers.get("Origin") != self.server.origin:
@@ -509,16 +827,7 @@ class Handler(BaseHTTPRequestHandler):
         if path.startswith("/control/"):
             if not _same(self.headers.get(CONTROL_HEADER), session.control):
                 raise Refused(403, "Wrong control secret.")
-            if path == "/control/login-link":
-                account = self._document().get("account")
-                if not isinstance(account, str) or not account:
-                    raise Refused(400, "account is missing.")
-                return self._json({"link": self.server.login_link(account), "account": account})
-            if path == "/control/stop":
-                self._json({"stopping": True})
-                session.stopped.set()
-                return None
-            raise Refused(404, "Nothing here.")
+            return self._control(path, self._document())
         if path == "/api/login":
             return self._login(self._document())
         view = self._viewer()
@@ -529,14 +838,17 @@ class Handler(BaseHTTPRequestHandler):
             if view is None:
                 self.server.doctor.start_if_failed(document)
             return self._json(self.server.with_doctor(document, view))
-        if path == "/api/drafts":
-            return self._json(self.server.resolve_drafts(body, view))
+        if path in _ROUTES:
+            try:
+                return self._json(_ROUTES[path](self.server, body, view))
+            except TimeoutError:
+                raise Refused(503, "Another program is writing to the vault. Try again.") from None
         if path not in ("/api/ping", "/api/bye"):
             raise Refused(404, "Nothing here.")
-        page = body.get("page")
-        if not isinstance(page, str) or not 0 < len(page) <= 64:
-            raise Refused(400, "page is missing.")
-        (session.seen if path == "/api/ping" else session.closed)(page)
+        page = _text(body, "page", 64)
+        thread = None if body.get("thread") is None else _text(body, "thread", _ID_CHARS)
+        assert self.login is not None
+        (session.seen if path == "/api/ping" else session.closed)(page, Login(self.login.account, thread))
         return self._json({"ok": True})
 
     def _read_body(self) -> bytes:
@@ -562,10 +874,10 @@ class Handler(BaseHTTPRequestHandler):
 
     def _viewer(self) -> AccountView | None:
         """What the request's key may see, None for personal."""
-        self.account = self.server.session.account_of(self.headers.get(KEY_HEADER))
-        if self.account is None:
+        self.login = self.server.session.login_of(self.headers.get(KEY_HEADER))
+        if self.login is None:
             raise Refused(403, _LOGGED_OUT, "login")
-        return self.server.view_of(self.account)
+        return self.server.view_of(self.login.account)
 
     def _json(self, document: dict[str, Any], status: int = 200) -> None:
         self._send(status, "application/json; charset=utf-8", json.dumps(document, ensure_ascii=False).encode())
@@ -573,12 +885,20 @@ class Handler(BaseHTTPRequestHandler):
     def _html(self, status: int, text: str) -> None:
         self._send(status, STATIC["index.html"], _PAGE.format(text=text).encode())
 
-    def _send(self, status: int, kind: str, body: bytes) -> None:
+    def _send(self, status: int, kind: str, body: bytes, headers: dict[str, str] | None = None) -> None:
         self.send_response(status)
-        for name, value in {**_HEADERS, "Content-Type": kind, "Content-Length": str(len(body))}.items():
+        for name, value in {**_HEADERS, **(headers or {}), "Content-Type": kind, "Content-Length": str(len(body))}.items():
             self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
+
+
+def _text(body: dict[str, Any], name: str, longest: int = 4096, empty: bool = False) -> str:
+    """A text of the request; `empty` lets any through."""
+    value = body.get(name)
+    if not isinstance(value, str) or not (empty or 0 < len(value) <= longest):
+        raise Refused(400, f"{name} is missing.")
+    return value
 
 
 def _same(given: str | None, secret: str) -> bool:
@@ -599,19 +919,57 @@ def _ask(state: dict[str, Any], path: str, timeout: float, body: dict[str, Any])
     return answer if isinstance(answer, dict) else None
 
 
-def _running_link(path: Path, limits: Limits, account: str) -> str | None:
-    """`account`'s login link from the server already running for this vault; None when
-    this process should serve instead. One of another version or protocol is
-    told to stop."""
+def _running(path: Path, limits: Limits) -> dict[str, Any] | None:
+    """What `ui.json` says of a server this version can talk to, which may
+    have ended. One of another version or protocol is told to stop."""
     state = read_json(path)
     if not isinstance(state.get("port"), int) or not isinstance(state.get("control"), str):
         return None
     if (state.get("version"), state.get("protocol")) != (erudition.__version__, PROTOCOL):
         _ask(state, "stop", limits.probe, {})
         return None
-    answer = _ask(state, "login-link", limits.probe, {"account": account}) or {}
+    return state
+
+
+def _running_link(path: Path, limits: Limits, account: str, thread: str | None = None) -> str | None:
+    """`account`'s login link from the server already running for this vault;
+    None when there is none to ask."""
+    state = _running(path, limits)
+    if state is None:
+        return None
+    answer = _ask(state, "login-link", limits.probe, {"account": account, "thread": thread}) or {}
     link = answer.get("link")
     return link if answer.get("account") == account and isinstance(link, str) and link.startswith(f"http://{LOOPBACK}:{state['port']}/#login=") else None
+
+
+def link_for(vault: Path, account: str, thread: str | None, deadline: float, limits: Limits | None = None) -> str:
+    """A login link from the running server, or from one it starts. Raises
+    TimeoutError when there is none by `deadline` (`time.monotonic`)."""
+    path, limits = vault / WORKDIR / STATE, limits or Limits()
+    link = _running_link(path, limits, account, thread)
+    if link is None:
+        launch.launch_server(vault)
+    while link is None and time.monotonic() < deadline:
+        time.sleep(0.05)
+        link = _running_link(path, limits, account, thread)
+    if link is None:
+        raise TimeoutError("the page's server didn't start in time")
+    return link
+
+
+def tell_bound(vault: Path, account: str, thread: str) -> None:
+    """Tell a running server that `account` works in `thread` now."""
+    limits = Limits()
+    state = _running(vault / WORKDIR / STATE, limits)
+    if state is not None:
+        _ask(state, "bind", limits.probe, {"account": account, "thread": thread})
+
+
+def thread_is_open(vault: Path, account: str, thread: str) -> bool:
+    limits = Limits()
+    state = _running(vault / WORKDIR / STATE, limits)
+    answer = _ask(state, "thread-open", limits.probe, {"account": account, "thread": thread}) if state else None
+    return bool(answer and answer.get("open"))
 
 
 def _write_state(path: Path, server: Server) -> None:
@@ -642,7 +1000,12 @@ def _show(link: str, no_open: bool, opened: str) -> None:
         print(f"Open this link in your browser (it works once, for a minute):\n{link}", flush=True)
 
 
-def serve(config: EruditionConfig, account: str, no_open: bool, limits: Limits, doctor_command: tuple[str, ...]) -> int:
+def serve(
+    config: EruditionConfig, account: str, no_open: bool, limits: Limits, doctor_command: tuple[str, ...],
+    background: bool = False,
+) -> int:
+    """`background`: started by `link_for`, which asks for the links; this
+    process's output goes to a file, so it prints none."""
     folder = ensure_workdir(config.vault_path / WORKDIR)
     path, lock = folder / STATE, folder / "ui.lock"
     with logline.file_lock(lock):
@@ -652,10 +1015,12 @@ def serve(config: EruditionConfig, account: str, no_open: bool, limits: Limits, 
             threading.Thread(target=server.serve_forever, args=(0.1,), name="http", daemon=True).start()
             _write_state(path, server)
     if link is not None:
-        _show(link, no_open, _OPENED)
+        if not background:
+            _show(link, no_open, _OPENED)
         return 0
     try:
-        _show(server.login_link(account), no_open, f"{_OPENED} Ctrl-C stops it.")
+        if not background:
+            _show(server.login_link(account), no_open, f"{_OPENED} Ctrl-C stops it.")
         server.session.wait()
     except KeyboardInterrupt:
         print("Stopped.", flush=True)
@@ -668,6 +1033,9 @@ def serve(config: EruditionConfig, account: str, no_open: bool, limits: Limits, 
 def run(argv: list[str], limits: Limits | None = None, doctor_command: tuple[str, ...] = DOCTOR) -> int:
     parser = argparse.ArgumentParser(prog="erudition ui", description="Open the home screen in your browser.")
     parser.add_argument("--no-open", action="store_true", help="print the login link instead of opening the browser")
+    parser.add_argument("--link", action="store_true",
+                        help="print a login link for this T3 Code thread's page and return; starts the server if none runs")
+    parser.add_argument("--background", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     account = None
     try:
@@ -676,7 +1044,12 @@ def run(argv: list[str], limits: Limits | None = None, doctor_command: tuple[str
         if account.kind == "foreign":
             print(f"Refused: {access.NOT_APPROVED}.")
             return 1
-        return serve(config, account.id, args.no_open, limits or Limits(), doctor_command)
+        limits = limits or Limits()
+        if args.link:
+            thread = os.environ.get("T3CODE_THREAD_ID") or None
+            print(link_for(config.vault_path, account.id, thread, time.monotonic() + limits.link_wait, limits), flush=True)
+            return 0
+        return serve(config, account.id, args.no_open, limits, doctor_command, args.background)
     except (RuntimeError, OSError, ValueError) as exc:
         if account is None or account.kind == "personal":
             print(f"⚠️ {exc}")

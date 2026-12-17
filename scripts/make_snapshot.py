@@ -406,7 +406,7 @@ def run(out: Path, canary: bool = False, v6: bool = False) -> None:
         else:
             (build_canary_vault if canary else build_vault)(vault)
         for name in list(os.environ):
-            if name.startswith(("ERUDITION_", "CLAUDE_")) or name == "ERU_AUTOMATION":
+            if name.startswith(("ERUDITION_", "CLAUDE_", "T3CODE_")) or name == "ERU_AUTOMATION":
                 del os.environ[name]
         os.environ.update({
             "ERUDITION_VAULT_PATH": str(vault),

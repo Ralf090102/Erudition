@@ -30,7 +30,7 @@ from erudition import access, summarise
 from erudition.access import AccountView
 from erudition.dailynote import _retrying, read_json
 from erudition.state import _parse as _timestamp
-from erudition.transcript import _inside, _prompt_text, _pure, _result_text, find_transcripts
+from erudition.transcript import _inside, _prompt_text, _pure, _result_text, find_transcripts, unwrapped
 
 GROWTH_POINTS = 120
 PART_LIMIT = 2000
@@ -40,6 +40,15 @@ RETRY_SECONDS = 60.0
 CHARS_A_TOKEN = 4
 
 Event = dict[str, Any]
+
+
+@dataclass(frozen=True)
+class AutoCompaction:
+    """The moment a context compacted by itself, full at `tokens`."""
+
+    at: str
+    model: str
+    tokens: int
 
 
 @dataclass
@@ -61,6 +70,7 @@ class Record:
     growth: list[tuple[str, int]] = field(default_factory=list)
     events: list[Event] = field(default_factory=list)
     note_chars: dict[str, int] = field(default_factory=dict)
+    auto_compaction: AutoCompaction | None = None
 
 
 @dataclass(frozen=True)
@@ -154,22 +164,28 @@ def recent(
     provider: Provider, config_dirs: dict[str, Path], limit: int = 12, cache_dir: Path | None = None
 ) -> list[dict[str, Any]]:
     """The newest `limit` sessions with a prompt by a person over the named
-    accounts' config folders, newest first. `window` is known for a model
-    that `split_for` has met with the same `cache_dir`."""
+    accounts' config folders, newest first. A link out of an account's folder
+    is not followed. `window` is known for a model
+    that `split_for` has met with the same `cache_dir`, `limit` and `share`
+    as in `compacts_at` and `share_of`."""
     rows = []
     for account, config_dir in config_dirs.items():
         found = 0
         for transcript in provider.transcripts(config_dir):
             if found == limit:
                 break
+            if not access.inside(transcript, config_dir):
+                continue
             record = provider.glance(transcript)
             if record is None:
                 continue
             found += 1
+            limit_tokens = compacts_at(provider, record, account, cache_dir) if cache_dir else None
             rows.append({
                 "account": account, "session": record.session, "title": record.title, "cwd": record.cwd,
                 "model": record.model, "tokens": record.tokens,
                 "window": record.window or (known_window(provider, record.model, cache_dir) if cache_dir else None),
+                "limit": limit_tokens, "share": share_of(record.tokens, limit_tokens),
                 "updated": record.updated, "transcript": str(transcript),
             })
     never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
@@ -191,11 +207,11 @@ def split_for(
     `RETRY_SECONDS` too. `vault` lets notes the program's own file tools
     opened count as notes; without it only Erudition's tools' notes do."""
     key = (provider.name, record.session, str(config_dir or ""))
-    kept = _kept_split(provider, record, cache_dir)
+    kept = kept_split(provider, record, cache_dir)
     if kept or _failed_lately(key) or not _splitting.acquire(timeout=timeout + 30):
         return kept
     try:
-        kept = _kept_split(provider, record, cache_dir)
+        kept = kept_split(provider, record, cache_dir)
         if kept or _failed_lately(key):
             return kept
         split = provider.split(record, config_dir, timeout)
@@ -215,8 +231,33 @@ def _failed_lately(key: tuple[str, str, str]) -> bool:
 
 def known_window(provider: Provider, model: str, cache_dir: Path) -> int | None:
     """The size of the model's context window, once a split has told it."""
+    return _count(_kept_window(provider, model, cache_dir).get("window")) or None
+
+
+def compacts_at(provider: Provider, record: Record, account: str, cache_dir: Path) -> int | None:
+    """How full the session's context gets before it compacts by itself:
+    where the account's latest automatic compaction with this model started,
+    in any session met with the same `cache_dir`; else the window less what
+    the program keeps free, once a split has told both."""
+    target = _cache_file(cache_dir, "limit", provider, f"{account}\n{record.model}")
+    kept, seen = read_json(target), record.auto_compaction
+    if seen and seen.model == record.model and seen.at > _text(kept.get("at")):
+        kept = {"limit": seen.tokens, "at": seen.at}
+        _keep_json(target, kept)
+    if learned := _count(kept.get("limit")):
+        return learned
+    window = _kept_window(provider, record.model, cache_dir)
+    return max(_count(window.get("window")) - _count(window.get("reserved")), 0) or None if "reserved" in window else None
+
+
+def share_of(tokens: int, limit: int | None) -> float | None:
+    """How full the context is, 0 to 1; None without a limit."""
+    return round(min(tokens / limit, 1), 4) if limit else None
+
+
+def _kept_window(provider: Provider, model: str, cache_dir: Path) -> dict[str, Any]:
     kept = read_json(_cache_file(cache_dir, "window", provider, model))
-    return _count(kept.get("window")) or None if model and kept.get("model") == model else None
+    return kept if model and kept.get("model") == model else {}
 
 
 def _with_notes(split: Split, record: Record, vault: Path | None) -> Split:
@@ -242,7 +283,8 @@ def _cache_file(cache_dir: Path, what: str, provider: Provider, key: str) -> Pat
     return Path(cache_dir) / f"{what}-{name}.json"
 
 
-def _kept_split(provider: Provider, record: Record, cache_dir: Path) -> Split | None:
+def kept_split(provider: Provider, record: Record, cache_dir: Path) -> Split | None:
+    """The last split, while it still fits the session."""
     kept = read_json(_cache_file(cache_dir, "split", provider, record.session))
     try:
         split = Split(int(kept["tokens"]), int(kept["window"]),
@@ -255,15 +297,20 @@ def _kept_split(provider: Provider, record: Record, cache_dir: Path) -> Split | 
 
 
 def _keep(provider: Provider, record: Record, split: Split, cache_dir: Path) -> None:
-    """Both files are replaced whole, so a reader in another process sees an
-    old one or a new one; a full disk costs the cache, never the answer."""
     moment = {"at": record.tokens, "compactions": record.compactions, "model": record.model}
+    _keep_json(_cache_file(cache_dir, "split", provider, record.session), {**split.as_json(), **moment})
+    if record.model:
+        reserved = sum(part["tokens"] for part in split.parts if part["group"] == "reserved")
+        _keep_json(_cache_file(cache_dir, "window", provider, record.model),
+                   {"model": record.model, "window": split.window, "reserved": reserved})
+
+
+def _keep_json(target: Path, data: dict[str, Any]) -> None:
+    """The file is replaced whole, so a reader in another process sees the
+    old one or the new one; a full disk costs the cache, never the answer."""
     try:
-        Path(cache_dir).mkdir(parents=True, exist_ok=True)
-        _replace_json(_cache_file(cache_dir, "split", provider, record.session), {**split.as_json(), **moment})
-        if record.model:
-            window = {"model": record.model, "window": split.window}
-            _replace_json(_cache_file(cache_dir, "window", provider, record.model), window)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        _replace_json(target, data)
     except OSError:
         return
 
@@ -426,29 +473,21 @@ class _ClaudeLog:
                 name, given = self.calls.pop(call)
                 text = _result_text(block.get("content"))
                 if not block.get("is_error") and not text.startswith("<tool_use_error>"):
-                    self._succeeded(name, given, self._unwrapped(text))
+                    self._succeeded(name, given, unwrapped(text))
 
     def _by_a_person(self, entry: dict[str, Any]) -> bool:
         """Whether a prompt may come from a person: not a hook's or a
-        compaction's text, a background task's report, or a `claude -p` run."""
+        compaction's text, a background task's report, or a `claude -p` run.
+        Such a run inside a T3 Code thread says `t3-code` too, but only T3
+        Code's own prompts come from `sdk`."""
         return (
             not entry.get("isMeta")
             and not entry.get("isCompactSummary")
             and entry.get("promptSource") != "system"
             and _dict(entry.get("origin")).get("kind") in (None, "human")
             and entry.get("entrypoint") != "sdk-cli"
+            and (entry.get("entrypoint") != "t3-code" or entry.get("promptSource") == "sdk")
         )
-
-    def _unwrapped(self, text: str) -> str:
-        """An MCP tool's own text: Claude Code stores it as `{"result": …}`."""
-        if text.startswith('{"result"'):
-            try:
-                data = json.loads(text)
-            except ValueError:
-                return text
-            if isinstance(data, dict) and isinstance(data.get("result"), str):
-                return data["result"]
-        return text
 
     def _succeeded(self, name: str, given: dict[str, Any], result: str) -> None:
         """The event of a call that returned without an error, if its result
@@ -495,7 +534,10 @@ class _ClaudeLog:
 
     def _compacted(self, meta: dict[str, Any]) -> None:
         before, after = _count(meta.get("preTokens")), _count(meta.get("postTokens"))
-        self._event("compacted", before=before, after=after, auto=meta.get("trigger") == "auto")
+        auto = meta.get("trigger") == "auto"
+        self._event("compacted", before=before, after=after, auto=auto)
+        if auto and before and self.record.model:
+            self.record.auto_compaction = AutoCompaction(self.record.updated, self.record.model, before)
         for tokens in (before, after):
             self.compaction_points.add(len(self.points))
             self.points.append((self.record.updated, tokens))
@@ -610,6 +652,7 @@ class ClaudeCode:
         return Record(
             start.session, title=tail.title or start.title, cwd=start.cwd, model=end.model, entrypoint=end.entrypoint,
             started=start.started, updated=end.updated, tokens=end.tokens,
+            auto_compaction=end.auto_compaction,
         )
 
     def split(self, record: Record, config_dir: Path | None, timeout: float) -> Split | None:
