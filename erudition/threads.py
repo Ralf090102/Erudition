@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from erudition import access, dailynote, denyrules, git_utils, logline
+from erudition import access, dailynote, denyrules, git_utils, logline, summarise
 from erudition.access import AccountView
 from erudition.manifest import host_key
 
@@ -38,7 +38,7 @@ MATCHER = f"{PREFIX}({'|'.join(TOOLS)})"
 HIDDEN = {"note": "Erudition couldn't check this thread, so its content is hidden. "
                   "Run erudition doctor from the personal account."}
 MAP = "t3-projects.json"
-SHOW_TIMEOUT = 3.0
+SHOW_TIMEOUT = 2.0
 _THREADS_KEPT = 500
 _CONVERSATION = ("user_message", "assistant_message")
 _ACTS = {"t3_queue": ("edit", "cancel", "reorder", "promote_to_steer"), "t3_pending_request": ("respond",)}
@@ -343,8 +343,8 @@ def show(thread_id: str) -> Thread | None:
     if not command or not _THREAD_ID.fullmatch(thread_id):
         return None
     try:
-        done = subprocess.run([command, "thread", "show", thread_id, "--json", "--messages", "0"], capture_output=True,
-                              text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=SHOW_TIMEOUT)
+        # platform: on Windows `t3` is a .cmd; its child keeps the pipes, so ending only the .cmd would wait for that child.
+        done = summarise.run([command, "thread", "show", thread_id, "--json", "--messages", "0"], "", SHOW_TIMEOUT, None, dict(os.environ))
         if done.returncode != 0:
             return None
         thread = json.loads(done.stdout)["thread"]

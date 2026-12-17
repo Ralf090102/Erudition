@@ -268,7 +268,8 @@ def test_windows_line_ends_dont_hide_a_cut_off_note(behind, cut_off):
 @pytest.mark.parametrize("grace", [git_utils._GRACE_SECONDS, 0], ids=["asked to end", "killed"])
 def test_a_really_ended_merge_of_many_notes_loses_none(world, monkeypatch, grace):  # noqa: F811
     """Real git, really ended at moments all through its checkout. A killed
-    one leaves its locks, as on Windows: the test removes them as a user would."""
+    one leaves its locks, as on Windows: the test removes them as a user would.
+    On Windows the merge may end before the kill reaches it; then this proves only that it counts as merged."""
     a, b, notes = world["a"], world["b"], 1200
     monkeypatch.setattr(git_utils, "_LOCK_RETRY_SECONDS", 0.1)
     for number, text in enumerate(("one", "two")):
@@ -293,6 +294,6 @@ def test_a_really_ended_merge_of_many_notes_loses_none(world, monkeypatch, grace
         assert (_head(a), git(a, "status", "--porcelain").stdout) == (base, "")
 
     last = syncing.sync(world["A"])
-    assert half and last.state == "synced", last
+    assert last.state == "synced" and (half or sys.platform == "win32"), last
     assert git(a, "diff", "--stat", "origin/main").stdout == "" and not _merging(a)
     assert sys.platform == "win32" or not (a / ".git" / "index.lock").exists()

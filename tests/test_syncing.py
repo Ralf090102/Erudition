@@ -623,5 +623,6 @@ def test_a_worktree_of_the_vault_is_another_repo(world, session, tmp_path):
 
     assert session("repo-stop", tree) == {}
     assert _head(world["a"]) == _head(world["remote"], "main")
+    os.chdir(tmp_path)
     shutil.rmtree(tree)
     assert Path(world["a"]).is_dir()
