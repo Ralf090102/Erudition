@@ -1,0 +1,5 @@
+{"wait": {"threadId": "t-other", "runId": "run-2", "status": "idle", "timedOut": false, "resultRun": {"runId": "run-2", "status": "completed"}, "output": {"answer": "SAID-output"}},
+ "queue": {"items": [{"queuedRunId": "run-3", "text": "SAID-queued", "truncated": false}], "nextCursor": null},
+ "queue_one": {"queuedRunId": "run-3", "text": "SAID-queued", "truncated": false},
+ "questions": {"requestIds": ["req-1"]},
+ "question": {"requestId": "req-1", "questions": [{"id": "q", "header": "SAID-header", "question": "SAID-ask", "options": [{"label": "SAID-a", "description": "SAID-b"}]}]}}

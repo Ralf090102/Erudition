@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
-from erudition import access
+from erudition import access, threads
 from erudition.dailynote import read_json, write_atomic
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, load_manifest, path_under
 
@@ -583,6 +583,7 @@ SCOPE_HOOKS = (
     ("SessionEnd", None, "session-end"),
     ("PreToolUse", "Bash", "git-guard"),
     ("PreToolUse", "Edit|Write|NotebookEdit", "ticket-gate"),
+    ("PostToolUse", threads.MATCHER, "thread-filter"),
 )
 
 
@@ -681,10 +682,31 @@ def scope_refusal(name: str) -> str:
     )
 
 
+def scope_hook_command(hook: str, name: str) -> str:
+    return f"erudition hook {hook} --scope {name}"
+
+
+def scope_hooks_missing(settings: dict, name: str) -> list[str]:
+    """The SCOPE_HOOKS these settings don't run as scope `name`, or run on
+    other tools: an upgrade changes no settings by itself."""
+    hooks = settings.get("hooks")
+    hooks = hooks if isinstance(hooks, dict) else {}
+
+    def runs(event: str, matcher: str | None, hook: str) -> bool:
+        wanted = scope_hook_command(hook, name)
+        groups = hooks.get(event)
+        return any(
+            isinstance(group, dict) and (group.get("matcher") or None) == matcher and isinstance(group.get("hooks"), list)
+            and any(isinstance(one, dict) and one.get("command") == wanted for one in group["hooks"])
+            for group in (groups if isinstance(groups, list) else []))
+
+    return [hook for event, matcher, hook in SCOPE_HOOKS if not runs(event, matcher, hook)]
+
+
 def scope_hooks(name: str) -> dict:
     hooks: dict[str, list] = {}
     for event, matcher, hook in SCOPE_HOOKS:
-        group: dict = {"hooks": [{"type": "command", "command": f"erudition hook {hook} --scope {name}"}]}
+        group: dict = {"hooks": [{"type": "command", "command": scope_hook_command(hook, name)}]}
         if matcher:
             group = {"matcher": matcher, **group}
         hooks.setdefault(event, []).append(group)

@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 import textwrap
 from pathlib import Path
@@ -199,7 +200,12 @@ def test_scope_settings_hooks_deny_and_fragment(setup, capsys):
     ]
     for name in ("session-start", "stop", "session-end", "git-guard", "ticket-gate"):
         assert f"erudition hook {name} --scope tuncarp" in commands
-    assert set(settings["hooks"]) == {"SessionStart", "Stop", "SessionEnd", "PreToolUse"}
+    assert set(settings["hooks"]) == {"SessionStart", "Stop", "SessionEnd", "PreToolUse", "PostToolUse"}
+    filters, = settings["hooks"]["PostToolUse"]
+    assert [h["command"] for h in filters["hooks"]] == ["erudition hook thread-filter --scope tuncarp"]
+    read = ("thread_read", "thread_search", "thread_wait", "queue", "pending_request", "project_read")
+    assert all(re.fullmatch(filters["matcher"], f"mcp__t3-code__t3_{tool}") for tool in read)
+    assert not re.fullmatch(filters["matcher"], "mcp__t3-code__t3_thread_list")
     assert {g["matcher"]: [h["command"] for h in g["hooks"]] for g in settings["hooks"]["PreToolUse"]} == {
         "Bash": ["erudition hook git-guard --scope tuncarp"],
         "Edit|Write|NotebookEdit": ["erudition hook ticket-gate --scope tuncarp"],
