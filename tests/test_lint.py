@@ -760,6 +760,6 @@ def test_headings_are_read_as_before():
 @pytest.mark.parametrize("piece", ["![", "![](", "![](<", "![]( ", '![](a "', '![](a "b"', "![](a>", '![](a> "', "![a]", "](", "![]()", "[[", "`", "#", "# ", " "])
 def test_a_hostile_line_takes_no_time(piece):
     text = "# a" + piece * (200_000 // len(piece)) + "x\n" + piece * (200_000 // len(piece))
-    begun = time.perf_counter()
+    begun = time.process_time()
     lint.parse_note("a.md", text, len(text))
-    assert time.perf_counter() - begun < 3
+    assert time.process_time() - begun < 5

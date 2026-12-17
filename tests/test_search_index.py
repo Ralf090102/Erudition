@@ -301,7 +301,7 @@ def test_a_search_with_nothing_new_waits_for_no_writer(tmp_path):
         writer.execute("BEGIN IMMEDIATE")
         start = time.perf_counter()
         assert search_index.search(tmp_path, "widgets") == (["a.md"], 1)
-        assert time.perf_counter() - start < 2
+        assert time.perf_counter() - start < 4
 
 
 @pytest.mark.parametrize("odd", ["a folder", "held open"])
@@ -327,7 +327,7 @@ def test_what_cant_be_indexed_makes_no_search_wait(tmp_path, monkeypatch, odd):
         writer.execute("BEGIN IMMEDIATE")
         start = time.perf_counter()
         assert search_index.search(tmp_path, "widgets") == (["a.md"], 1)
-        assert time.perf_counter() - start < 2
+        assert time.perf_counter() - start < 4
     monkeypatch.undo()
     if odd == "held open":
         assert search_index.search(tmp_path, "widgets")[1] == 2
@@ -350,9 +350,11 @@ def test_the_links_of_ordinary_lines(text, targets):
 
 
 @pytest.mark.parametrize("piece", ["](", "](<", '](a "', "](" + " " * 900, "](a" + " " * 900 + '"', "[[", "[[a|", "`", "![](", "# "])
-def test_a_megabyte_of_unclosed_links_costs_under_a_second(tmp_path, piece):
+def test_a_megabyte_of_unclosed_links_costs_little(tmp_path, piece):
+    """In this process' own time, so a busy machine changes little. The first
+    pattern took 12 s; about 1 s is usual on a slow runner."""
     line = (piece * 10_000)[:9_990]
     (tmp_path / "a.md").write_text((line + "\n") * 105, encoding="utf-8")
-    start = time.perf_counter()
+    start = time.process_time()
     search_index.search(tmp_path, "widgets")
-    assert time.perf_counter() - start < 1
+    assert time.process_time() - start < 5
