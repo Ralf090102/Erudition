@@ -6,19 +6,19 @@
 <title>Erudition</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/style.css">
-<script src="/app.js" defer></script>
+<script type="module" src="/app.js"></script>
 </head>
 <body>
 <div id="gone" role="alert" hidden></div>
-<main id="app" aria-busy="true">
-<div class="top"><h1>Erudition</h1><span class="small muted">Loading</span></div>
-<section class="wait"><h2>Needs you</h2></section>
-<section class="wait"><h2>Activity</h2></section>
-<section class="wait"><h2>Health</h2></section>
-<section class="wait"><h2>Access</h2></section>
-<section class="wait"><h2>Projects</h2></section>
-</main>
+<div id="page">
+<header id="bar" hidden>
+<form id="find" role="search"><label for="q" class="unseen">Search your notes</label><input id="q" type="search" placeholder="Search your notes" autocomplete="off" spellcheck="false" aria-keyshortcuts="/"></form>
+<a id="away" class="button" href="#/">Home</a>
+</header>
+<main id="app" aria-busy="true"><p class="muted">Loading</p></main>
+</div>
 <div id="toasts" role="status"></div>
+<div id="said" class="unseen" role="status"></div>
 <noscript>This page needs JavaScript.</noscript>
 </body>
 </html>

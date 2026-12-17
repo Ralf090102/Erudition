@@ -60,7 +60,11 @@ CONTROL_HEADER = "X-Erudition-Control"
 KEY_HEADER = "X-Erudition-Key"
 STATIC = {
     "index.html": "text/html; charset=utf-8",
-    "app.js": "text/javascript; charset=utf-8",
+    **dict.fromkeys((
+        "app.js", "context.js", "dom.js", "drafts.js", "format.js", "home.js", "memories.js",
+        "note.js", "objectives.js", "search.js", "server.js", "state.js", "story.js", "sync.js",
+        "thread.js", "toasts.js",
+    ), "text/javascript; charset=utf-8"),
     "style.css": "text/css; charset=utf-8",
     "icon.svg": "image/svg+xml",
 }
