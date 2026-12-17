@@ -5,6 +5,7 @@ Bakery and nothing else; everything it may not learn about carries MARKER."""
 from __future__ import annotations
 
 import datetime as dt
+import os
 import re
 import sqlite3
 import time
@@ -393,7 +394,8 @@ def test_hidden_notes_do_not_reorder_what_an_account_sees(vault, acme):
     before = search(vault, "rye bun", acme)
     for word in ("rye", "bun"):
         for n in range(30):
-            write(vault, f"Private/{word}{n}.md", f"{word} {'filler ' * 500}")
+            write(vault, f"Private/{n}.md", f"{word} {'filler ' * 500}")
+            os.utime(vault / f"Private/{n}.md", (1, ord(word[0])))
         assert search(vault, "rye bun", acme) == before
 
 
