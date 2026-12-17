@@ -221,6 +221,7 @@
        "Photos of the cakes"
       ],
       "open_count": 2,
+      "next_count": 1,
       "board": null
      }
     ]
@@ -717,7 +718,10 @@
      ]
     }
    ],
-   "more": false
+   "more": false,
+   "projects": [
+    "Bakery"
+   ]
   }
  },
  {
@@ -810,7 +814,10 @@
      "date": "2026-03-10"
     }
    ],
-   "more": false
+   "more": false,
+   "projects": [
+    "Bakery"
+   ]
   }
  },
  {
@@ -1325,6 +1332,7 @@
        "Ask the baker"
       ],
       "open_count": 3,
+      "next_count": 1,
       "board": null
      }
     ]

@@ -396,6 +396,7 @@
        "Compost"
       ],
       "open_count": 4,
+      "next_count": 2,
       "board": null
      },
      {
@@ -411,6 +412,7 @@
        "Photos of the cakes"
       ],
       "open_count": 2,
+      "next_count": 1,
       "board": null
      }
     ]
@@ -1122,7 +1124,11 @@
      ]
     }
    ],
-   "more": false
+   "more": false,
+   "projects": [
+    "Bakery",
+    "Garden"
+   ]
   }
  },
  {
@@ -1215,7 +1221,11 @@
      "date": "2026-03-10"
     }
    ],
-   "more": false
+   "more": false,
+   "projects": [
+    "Bakery",
+    "Garden"
+   ]
   }
  },
  {
@@ -1958,6 +1968,7 @@
        "Compost"
       ],
       "open_count": 4,
+      "next_count": 2,
       "board": null
      },
      {
@@ -1974,6 +1985,7 @@
        "Ask the baker"
       ],
       "open_count": 3,
+      "next_count": 1,
       "board": null
      }
     ]

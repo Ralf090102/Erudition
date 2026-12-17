@@ -130,9 +130,9 @@ def test_the_document(vault):
 
     assert doc["projects"] == {**ok, "projects": [
         {"name": "Garden", "note": note("01-Projects/Garden/Garden.md"), "status": "building", "blocked": "",
-         "next": ["Check the two beds", "Order seeds", "Compost"], "open_count": 4, "board": None},
+         "next": ["Check the two beds", "Order seeds", "Compost"], "open_count": 4, "next_count": 2, "board": None},
         {"name": "Bakery", "note": note("01-Projects/Bakery/Bakery.md"), "status": "paused",
-         "blocked": "Waiting for the price list", "next": ["Holiday menu page"], "open_count": 1, "board": None}]}
+         "blocked": "Waiting for the price list", "next": ["Holiday menu page"], "open_count": 1, "next_count": 1, "board": None}]}
     assert {key: doc[key] for key in ("schema", "generated_at", "host", "erudition")} == {
         "schema": 2, "generated_at": "2026-03-10T09:00:00+01:00", "host": "my-laptop", "erudition": erudition.__version__}
 
@@ -185,7 +185,7 @@ def test_the_document_of_a_work_account(vault):
              "zones": [{"zone": "professional/acme", "allow": ["read", "write", "log"]}]}]},
         "projects": {**ok, "projects": [
             {"name": "Bakery", "note": bakery, "status": "paused", "blocked": "Waiting for the price list",
-             "next": ["Holiday menu page"], "open_count": 1, "board": None}]}}
+             "next": ["Holiday menu page"], "open_count": 1, "next_count": 1, "board": None}]}}
 
 
 def test_a_line_that_starts_with_a_time_carries_it(vault):

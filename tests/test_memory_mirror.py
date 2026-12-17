@@ -7,6 +7,7 @@ input, in a throwaway home."""
 from __future__ import annotations
 
 import json
+import os
 import shutil
 import sys
 import threading
@@ -381,3 +382,32 @@ def test_a_second_stop_waits_for_the_first_ones_record(world):
     second_done.set()
     first.join()
     assert report.ok and report.kept == []
+
+
+@pytest.mark.parametrize("name", ["feedback_style.md", "MEMORY.md"])
+@pytest.mark.parametrize("new", [True, False], ids=["not there before", "Erudition's before"])
+def test_a_text_written_while_the_mirror_waits_for_a_file_is_kept(world, monkeypatch, name, new):
+    """Windows refuses to replace a file somebody has open: what its writer
+    leaves there isn't overwritten by the next try."""
+    folder = world.home / "there"
+    folder.mkdir()
+    source = world.vault / "Memory"
+    if not new:
+        memory_sync.mirror(source, folder, "Memory", world.vault)
+        world.memory(name, "- [style](feedback_style.md): shorter\n")
+    real, refused = os.replace, []
+
+    def replace(temp, target):
+        if Path(target).name == name and not refused:
+            refused.append(target)
+            (folder / name).write_bytes(b"The agent's.\n")
+            raise PermissionError(13, "in use")
+        real(temp, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", replace)
+        report = memory_sync.mirror(source, folder, "Memory", world.vault)
+    text = (folder / name).read_text(encoding="utf-8")
+    assert refused and "The agent's." in text
+    assert (name in report.kept) == (name != "MEMORY.md")
+    assert not list(world.vault.rglob("*.tmp"))

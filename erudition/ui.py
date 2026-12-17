@@ -320,13 +320,14 @@ class Session:
 
     def bound(self, account: str, thread: str) -> None:
         """`account` works in `thread` now: its agent shares that thread's
-        browser, so the links and keys other accounts have there end."""
+        browser, so the links, keys and pages other accounts have there end."""
         def stays(login: Login) -> bool:
             return login.thread != thread or login.account == account
 
         with self.lock:
             self.tokens = {token: entry for token, entry in self.tokens.items() if stays(entry[1])}
             self.keys = {key: login for key, login in self.keys.items() if stays(login)}
+            self.pages = {id: page for id, page in self.pages.items() if stays(page.login)}
 
     def seen(self, page: str | None = None, login: Login | None = None) -> None:
         """A logged-in page asked for something, so one is open."""
@@ -477,7 +478,7 @@ class Server(ThreadingHTTPServer):
             raise reader.NoNote
         if request is None:
             return objectives.read(self.config.vault_path, rel, view)
-        return self._changed(objectives.change(self.config, rel, request, view), view)
+        return self._changed(objectives.change(self.config, rel, request, view, dt.datetime.now().date()), view)
 
     def _log_refusal(self, view: AccountView, path: str) -> None:
         """A change the account has no right to make, logged as over MCP."""
@@ -884,7 +885,8 @@ class Handler(BaseHTTPRequestHandler):
         return self.server.view_of(self.login.account)
 
     def _json(self, document: dict[str, Any], status: int = 200) -> None:
-        self._send(status, "application/json; charset=utf-8", json.dumps(document, ensure_ascii=False).encode())
+        """A transcript can hold half a character, which no UTF-8 can."""
+        self._send(status, "application/json; charset=utf-8", json.dumps(document, ensure_ascii=False).encode(errors="replace"))
 
     def _html(self, status: int, text: str) -> None:
         self._send(status, STATIC["index.html"], _PAGE.format(text=text).encode())
@@ -918,7 +920,7 @@ def _ask(state: dict[str, Any], path: str, timeout: float, body: dict[str, Any])
     try:
         with urllib.request.build_opener(urllib.request.ProxyHandler({})).open(request, timeout=timeout) as response:
             answer = json.loads(response.read())
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return None
     return answer if isinstance(answer, dict) else None
 
@@ -962,8 +964,9 @@ def link_for(vault: Path, account: str, thread: str | None, deadline: float, lim
 
 
 def tell_bound(vault: Path, account: str, thread: str) -> None:
-    """Tell a running server that `account` works in `thread` now."""
-    limits = Limits()
+    """Tell a running server that `account` works in `thread` now. One that
+    doesn't answer in a second still reads it when it gets to it."""
+    limits = Limits(probe=1)
     state = _running(vault / WORKDIR / STATE, limits)
     if state is not None:
         _ask(state, "bind", limits.probe, {"account": account, "thread": thread})

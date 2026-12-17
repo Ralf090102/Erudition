@@ -519,11 +519,30 @@ class SettingsError(Exception):
         self.reason, self.fix = reason, fix
 
 
+_MAX_NESTING = 100
+
+
+def _json(text: str):
+    """What the JSON `text` holds. Raises ValueError, also for lists and
+    objects nested deeper than a settings file needs and Python can walk."""
+    try:
+        data = json.loads(text)
+    except RecursionError as exc:
+        raise ValueError("nested too deep") from exc
+    level = [data]
+    for _ in range(_MAX_NESTING):
+        level = [kid for value in level if isinstance(value, (dict, list))
+                 for kid in (value.values() if isinstance(value, dict) else value)]
+        if not level:
+            return data
+    raise ValueError("nested too deep")
+
+
 def current_settings(path: Path):
     """What the settings.json at `path` holds; {} when it is missing or empty."""
     text = _read(path)
     try:
-        return json.loads(text) if text else {}
+        return _json(text) if text else {}
     except ValueError as exc:
         raise SettingsError(f"{path} isn't valid JSON ({exc})", "fix it by hand, then run again") from exc
 
@@ -531,7 +550,7 @@ def current_settings(path: Path):
 def filled_fragment(home: Path, vault: Path, rel: str, host: dict[str, str]) -> dict:
     """The vault's settings fragment with its placeholders filled for this machine."""
     try:
-        fragment = json.loads((vault / rel).read_text(encoding="utf-8"))
+        fragment = _json((vault / rel).read_text(encoding="utf-8"))
     except OSError as exc:
         raise SettingsError(f"{rel} is not in the vault", "add it or fix [bootstrap] settings_fragment") from exc
     except ValueError as exc:
@@ -570,7 +589,7 @@ def fragment_keys(vault: Path, manifest: Manifest) -> set[str]:
     if not rel:
         return set()
     try:
-        return _placeholders(json.loads((vault / rel).read_text(encoding="utf-8")))
+        return _placeholders(_json((vault / rel).read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return set()
 

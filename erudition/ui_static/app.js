@@ -3,7 +3,7 @@
 
 import {S, $, address, routeOf, onDraw} from "./state.js";
 import {fit} from "./dom.js";
-import {bye, count, linkToken, logIn, ping, recall, sayOnly} from "./server.js";
+import {bye, count, linkToken, loggedOut, logIn, parting, ping, recall, sayOnly, startOver} from "./server.js";
 import {toasts} from "./toasts.js";
 import {sendWaiting} from "./drafts.js";
 import * as objectives from "./objectives.js";
@@ -98,23 +98,28 @@ addEventListener("goback", () => {
   else go(address(S.thread ? "thread" : "home"));
 });
 addEventListener("hashchange", () => {
-  if (linkToken()) start();
-  else if (S.key && !S.out) arrive();
+  if (linkToken()) {
+    sendWaiting();
+    bye();
+    startOver();
+  } else if (S.key && !S.out) {
+    arrive();
+  }
 });
 
 /* --- starting --- */
 
 async function start() {
-  const token = linkToken();
+  const token = linkToken(), said = parting();
   recall();
   if (token) {
     history.replaceState(null, "", "/");
-    S.entry = null;
-    S.out = false;
     if (!await logIn(token)) return;
     if (S.thread) history.replaceState(null, "", address("thread"));
+  } else if (said) {
+    return sayOnly(said);
   }
-  if (!S.key) return sayOnly("This tab isn't logged in. Run `erudition ui` again, or go back to the tab that is.");
+  if (!S.key) return sayOnly(loggedOut());
   ping();
   arrive();
 }
@@ -130,5 +135,5 @@ addEventListener("pagehide", () => {
   bye();
 });
 addEventListener("resize", fit);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") load(); });
+document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") { ping(); load(); } });
 start();

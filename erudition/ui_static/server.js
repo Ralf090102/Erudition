@@ -4,7 +4,7 @@
 import {S, $} from "./state.js";
 import {time} from "./format.js";
 
-const PING_MS = 30_000;
+const BEAT_MS = 5_000, QUIET_BEATS = 6;
 const PAGE = crypto.randomUUID();
 
 function kept(name) {
@@ -30,21 +30,43 @@ export async function logIn(token) {
   return true;
 }
 
+const again = () => S.thread ? "Ask the agent in this thread to open Erudition again." : "Run `erudition ui` again.";
+export const loggedOut = () => S.thread ? `This tab isn't logged in. ${again()}` : "This tab isn't logged in. Run `erudition ui` again, or go back to the tab that is.";
 function setGone(why) {
   S.gone = !!why;
   $("gone").hidden = !why;
-  const again = S.thread ? "Ask the agent in this thread to open Erudition again." : "Run `erudition ui` again.";
-  $("gone").textContent = why ? `${why} ${again}${S.loadedAt ? ` This page is from ${time(S.loadedAt)}.` : ""}` : "";
+  $("gone").textContent = why ? `${why} ${again()}${S.loadedAt ? ` This page is from ${time(S.loadedAt)}.` : ""}` : "";
 }
 export function sayOnly(text) {
   S.out = true;
-  S.home = null;
   const line = document.createElement("p");
   line.textContent = text;
-  $("bar").hidden = true;
   $("app").replaceChildren(line);
   $("app").setAttribute("aria-busy", "false");
+}
+/* Another login's words may not stay: what is drawn goes at once, and what
+   the modules hold with the reload. */
+export function startOver() {
+  S.out = true;
+  S.entry = null;
+  for (const id of ["app", "toasts", "said", "gone"]) $(id).replaceChildren();
+  $("bar").hidden = $("gone").hidden = true;
+  $("q").value = "";
   document.title = "Erudition";
+  location.reload();
+}
+/* The server refuses this tab: `text` is all it says from now on. */
+function leave(text) {
+  if (S.out) return;
+  keep("parting", text);
+  history.replaceState(null, "", "/");
+  startOver();
+}
+/* What a tab that was just refused has to say, once. */
+export function parting() {
+  const text = kept("parting");
+  keep("parting", null);
+  return text;
 }
 
 /* The answer, or null when there is none and the page says why. */
@@ -57,14 +79,18 @@ export async function ask(path, body, keepalive = false) {
     answer = await fetch(path, body === undefined ? {headers}
       : {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body), keepalive});
   } catch {
-    setGone("Erudition has stopped.");
+    if (!S.out) setGone("Erudition has stopped.");
     return null;
   }
   if (answer.status === 403 && !login) {
     const {reason} = await answer.clone().json().catch(() => ({}));
-    if (reason === "access") return sayOnly("This account no longer has access."), null;
-    if (reason === "login") return setGone("This tab's login has ended."), null;
+    if (reason === "access") return leave("This account no longer has access."), null;
+    if (reason === "login") {
+      keep("key", null);
+      return leave(`This tab's login has ended. ${again()}`), null;
+    }
   }
+  if (S.out && !login) return null;
   setGone(null);
   if (answer.ok && path !== "/api/ping") S.loadedAt = new Date();
   return answer;
@@ -81,4 +107,7 @@ export const ping = () => ask("/api/ping", {page: PAGE, thread: S.thread});
 export const bye = () => ask("/api/bye", {page: PAGE, thread: S.thread}, true);
 export const count = what => ask("/api/count", {what}, true);
 export const linkToken = () => new URLSearchParams(location.hash.slice(1)).get("login");
-setInterval(ping, PING_MS);
+/* Another account's session can start in this tab's thread at any time, and
+   its agent sees the tab: a tab beside a thread asks often, in every view. */
+let beats = 0;
+setInterval(() => { if (S.thread || ++beats % QUIET_BEATS === 0) ping(); }, BEAT_MS);

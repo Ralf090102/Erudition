@@ -2,6 +2,9 @@
 
 import json
 import os
+import random
+import re
+import time
 
 import pytest
 
@@ -730,3 +733,33 @@ def test_stop_hook_without_interface_does_not_lint(hook_vault, capsys):
     payload, _ = _stop(capsys)
     assert "systemMessage" not in payload
     assert not (hook_vault / ".erudition" / "lint.json").exists()
+
+
+# --- images in a line ------------------------------------------------------------------
+
+OLD_IMAGES = re.compile(r"!\[[^\]\n]*\]\(<?([^)>\n]+?)>?(?:\s+\"[^\"]*\")?\)")
+"""What 0.14 found images with. It is right, and takes the square of a line's length."""
+
+
+def test_images_are_found_as_before():
+    rng = random.Random(15)
+    pieces = ["![", "](", "]", "(", ")", "<", ">", '"', ' "t"', " ", "  ", "a", "b.png", "!", "[", "\t"]
+    for _ in range(60_000):
+        line = "".join(rng.choices(pieces, k=rng.randint(1, 14)))
+        assert lint._md_embeds(line) == OLD_IMAGES.findall(line), line
+
+
+def test_headings_are_read_as_before():
+    rng = random.Random(15)
+    for _ in range(20_000):
+        line = "#" * rng.randint(0, 7) + "".join(rng.choices([" ", "#", "a", "\t", "# ", " #"], k=rng.randint(0, 9)))
+        old = lint._HEADING_RE.match(line)
+        assert lint.parse_note("a.md", line, 1).headings == ([(0, len(old[1]), old[2])] if old else []), repr(line)
+
+
+@pytest.mark.parametrize("piece", ["![", "![](", "![](<", "![]( ", '![](a "', '![](a "b"', "![](a>", '![](a> "', "![a]", "](", "![]()", "[[", "`", "#", "# ", " "])
+def test_a_hostile_line_takes_no_time(piece):
+    text = "# a" + piece * (200_000 // len(piece)) + "x\n" + piece * (200_000 // len(piece))
+    begun = time.perf_counter()
+    lint.parse_note("a.md", text, len(text))
+    assert time.perf_counter() - begun < 3

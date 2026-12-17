@@ -119,7 +119,7 @@ def _read_stdin() -> str:
 def _parse_hook_input(stdin_text: str) -> dict:
     try:
         data = json.loads(stdin_text) if stdin_text.strip() else {}
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -755,7 +755,7 @@ def _hooks_out_of_date(view: access.AccountView) -> bool:
     folder = access.account_config_dir(view.table, view.account, host_key())
     try:
         settings = json.loads((folder / "settings.json").read_text(encoding="utf-8")) if folder else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
     return isinstance(settings, dict) and bool(bootstrap.scope_hooks_missing(settings, view.account))
 
@@ -1259,6 +1259,29 @@ def _active_scope(requested: str | None, hook_input: dict, surface: str) -> str 
         raise
 
 
+def _tell_page(requested: str | None, hook_input: dict) -> None:
+    """A session starts in a T3 Code thread: tell the page's server whose it
+    is, before anything that can fail or refuse, so no other account's tab
+    stays logged in beside it. A session of an account nobody approved ends
+    them all. Costs nothing when no server runs, and never raises."""
+    if not os.environ.get("T3CODE_THREAD_ID"):
+        return
+    try:
+        from erudition import threadpage, ui
+
+        thread = threadpage.own_thread()
+        vault, _, account = _account_of(hook_input, quiet=True)
+        if thread is None or vault is None:
+            return
+        names = {"personal": requested or access.PERSONAL, "account": account.id}
+        ui.tell_bound(vault, names.get(account.kind, NOBODY), thread)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
+        _err(f"the thread's page was not told ({type(exc).__name__})")
+
+
+NOBODY = "(not approved)"
+
+
 def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     """Dispatch `erudition hook <subcommand>`, print the resulting JSON
     envelope to stdout, and always return 0 — a hook that fails to run
@@ -1298,6 +1321,8 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     if subcommand == "thread-filter":
         return _run_thread_filter(requested, stdin_text)
     hook_input = _parse_hook_input(stdin_text)
+    if subcommand in ("session-start", "repo-start"):
+        _tell_page(requested, hook_input)
     try:
         account = _active_scope(requested, hook_input, subcommand or "<none>")
     except access.AccessRefused as exc:

@@ -77,7 +77,7 @@ function entry(line, group, first, last) {
 function projectsCard(panel) {
   if (panel.state !== "ok") return card("projects", h("h2", {}, "Projects"), stateText(panel, "projects"));
   const [shown, more] = limited("projects", panel.projects, MAX_ITEMS);
-  const state = project => project.blocked ? "blocked" : !["active", "building", ""].includes(project.status ?? "") ? project.status : `${project.open_count} open`;
+  const state = project => project.blocked ? "blocked" : !["active", "building", ""].includes(project.status ?? "") ? project.status : `${project.next_count} next`;
   return card("projects", h("h2", {}, "Projects"), shown.length ? shown.map(project => row(noteLink(project.note, project.name), state(project)))
     : h("p", {class: "muted"}, "No projects yet."), more);
 }
