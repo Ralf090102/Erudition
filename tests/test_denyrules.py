@@ -7,7 +7,7 @@ from __future__ import annotations
 import json
 
 import pytest
-from repo_world import HOST, build, clone, with_grant
+from repo_world import HOST, build, clone, git, with_grant
 
 from erudition import access, denyrules, doctor, hooks
 from erudition.access import load_lock
@@ -24,6 +24,22 @@ def _rules(path) -> list[str]:
     return [f"Read({vault_rule(path)}/**)", f"Edit({vault_rule(path)}/**)"]
 
 
+def _both(folder, *entries: str) -> list[str]:
+    return [f"{tool}({vault_rule(folder)}/{entry})" for entry in entries for tool in ("Read", "Edit")]
+
+
+CONVERSATIONS = ["projects/**", "history.jsonl", "file-history/**", "plans/**", "tasks/**", "todos/**",
+                 "paste-cache/**", "image-cache/**", "debug/**"]
+T3 = ["userdata/*.sqlite*", "userdata/logs/**", "userdata/db-backup/**", "userdata/browser-artifacts/**"]
+
+
+def _outside(world, *folders: str) -> list[str]:
+    """The rules outside the vault and the repos: the conversations in each
+    config folder named, then T3 Code's records."""
+    return [r for f in folders or (".claude",) for r in _both(world.home / f, *CONVERSATIONS)] + _both(
+        world.home / ".t3", *T3)
+
+
 def _deny(world) -> list[str]:
     return json.loads(world.settings.read_text(encoding="utf-8"))["permissions"]["deny"]
 
@@ -35,7 +51,7 @@ def _refresh(world) -> list[denyrules.Change]:
 def test_rules_cover_the_vault_and_the_personal_repos_only(world):
     lock = load_lock(world.vault)
     rules = denyrules.deny_rules(lock, "tuncarp", world.vault, HOST)
-    assert rules == _rules(world.vault) + _rules(world.code / "JAT") + _rules(world.code / "Kioku")
+    assert rules == _rules(world.vault) + _rules(world.code / "JAT") + _rules(world.code / "Kioku") + _outside(world)
 
 
 def test_a_shared_read_grant_drops_the_repo(world):
@@ -59,10 +75,11 @@ def test_regenerate_writes_the_rules_and_its_record(world):
     assert not denyrules.record_path(world.vault, "personal").exists()
     assert not (world.home / ".claude" / "settings.json").exists()
     assert {c.rule for c in changes if c.added} == set(_rules(world.vault) + _rules(world.code / "JAT")
-                                                         + _rules(world.code / "Kioku"))
-    assert _deny(world) == _rules(world.vault) + _rules(world.code / "JAT") + _rules(world.code / "Kioku")
+                                                         + _rules(world.code / "Kioku") + _outside(world))
+    assert _deny(world) == _rules(world.vault) + _rules(world.code / "JAT") + _rules(
+        world.code / "Kioku") + _outside(world)
     record = json.loads(denyrules.record_path(world.vault, "tuncarp").read_text(encoding="utf-8"))
-    assert record["settings"] == str(world.settings) and len(record["owned"]) == 6
+    assert record["settings"] == str(world.settings) and len(record["owned"]) == 32
     assert denyrules.record_path(world.vault, "tuncarp").parent == world.vault / ".erudition"
 
 
@@ -130,7 +147,7 @@ def test_rules_come_from_the_lock_when_the_live_hints_or_the_root_are_missing(wo
         path.write_text("[not toml", encoding="utf-8")
     denyrules.refresh(world.vault, host)
     repos = [] if broken == "host" else _rules(world.code / "JAT") + _rules(world.code / "Kioku")
-    assert _deny(world) == _rules(world.vault) + repos
+    assert _deny(world) == _rules(world.vault) + repos + _outside(world)
 
 
 def test_a_folder_without_git_has_no_origin_even_inside_a_repo(world):
@@ -141,7 +158,7 @@ def test_a_folder_without_git_has_no_origin_even_inside_a_repo(world):
 def test_a_deleted_rule_comes_back_even_with_the_same_fingerprint(world):
     _refresh(world)
     world.settings.write_text(json.dumps({"permissions": {"deny": []}}), encoding="utf-8")
-    assert len(_refresh(world)) == 6
+    assert len(_refresh(world)) == 32
 
 
 def test_a_missing_config_folder_is_skipped(world):
@@ -302,3 +319,170 @@ def _fingerprint_0_7_1(lock_sha, repos, vault):
     hints, notes = denyrules.live_hints(vault)
     body = [lock_sha, sorted(pairs), sorted((denyrules.same_path_key(k), v) for k, v in hints.items()), notes]
     return hashlib.sha256(json.dumps(body).encode("utf-8")).hexdigest()
+
+
+# --- v14/05: what lies outside the vault and the repos ---------------------
+
+ACME = """
+[accounts.acme]
+config_dir = "~/.claude-acme"
+grants = [{{ zone = "professional/acme", allow = ["read"] }}]
+
+[zones."professional/acme"]
+notes = ["01-Projects/Acme"]
+"""
+
+
+def _with_acme(world, config_dir: str = "~/.claude-acme") -> None:
+    from repo_world import MANIFEST
+
+    world.write_manifest(MANIFEST + ACME.replace("~/.claude-acme", config_dir))
+    world.approve()
+
+
+def _t3_worktree(world, repo, name: str, home=None):
+    """A checkout where T3 Code puts one: `<home>/worktrees/<repo>/<branch>`."""
+    git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-q", "--allow-empty", "-m", "x")
+    folder = (home or world.home / ".t3") / "worktrees" / repo.name / name
+    git(repo, "worktree", "add", "-q", "-b", name, str(folder))
+    return folder
+
+
+@pytest.mark.parametrize(("account", "others"), [
+    ("tuncarp", (".claude-acme", ".claude")), ("acme", (".claude", ".claude-work/.claude"))])
+def test_every_other_accounts_conversations_are_denied_and_never_its_own(world, account, others):
+    _with_acme(world)
+    rules = denyrules.deny_rules(load_lock(world.vault), account, world.vault, HOST)
+    assert rules[-len(_outside(world, *others)):] == _outside(world, *others)
+    own = {"tuncarp": ".claude-work/.claude", "acme": ".claude-acme"}[account]
+    assert not [r for r in rules if f"({vault_rule(world.home / own)}/" in r]
+
+
+def test_a_config_folder_shared_by_two_accounts_gets_no_rule(world):
+    (world.home / "alias").symlink_to(world.work_config, target_is_directory=True)
+    _with_acme(world, "~/alias")
+    rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.vault, HOST)
+    assert rules[-len(_outside(world)):] == _outside(world) and not [r for r in rules if "alias" in r]
+
+
+def test_an_account_dropped_from_the_lock_drops_its_rules(world):
+    from repo_world import MANIFEST
+
+    _with_acme(world)
+    _refresh(world)
+    acme = _both(world.home / ".claude-acme", *CONVERSATIONS)
+    assert set(acme) <= set(_deny(world))
+    world.write_manifest(MANIFEST)
+    world.approve()
+    assert {(c.rule, c.added) for c in _refresh(world)} == {(r, False) for r in acme}
+
+
+def test_an_upgrade_from_version_2_adds_the_rules_once_and_keeps_the_users(world):
+    """Version 2's settings and record, written by its own code's shape; the
+    user's own rules include one Erudition now wants too."""
+    mine = ["Bash(rm -rf:*)", _both(world.home / ".claude", "projects/**")[0]]
+    two = _rules(world.vault) + _rules(world.code / "JAT") + _rules(world.code / "Kioku")
+    world.settings.write_text(json.dumps({"permissions": {"deny": mine + two}}), encoding="utf-8")
+    record = denyrules.record_path(world.vault, "tuncarp")
+    record.parent.mkdir(exist_ok=True)
+    record.write_text(json.dumps({"settings": str(world.settings), "fingerprint": "version 2's", "owned": two,
+                                  "wanted": two}), encoding="utf-8")
+    assert [c.rule for c in _refresh(world)] == [r for r in _outside(world) if r not in mine]
+    assert _deny(world)[:2] == mine and len(_deny(world)) == len(set(_deny(world)))
+    before = world.settings.read_bytes(), record.read_bytes()
+    assert _refresh(world) == [] and (world.settings.read_bytes(), record.read_bytes()) == before
+    assert mine[1] not in json.loads(record.read_text(encoding="utf-8"))["owned"]
+
+
+def test_a_worktree_is_denied_like_its_repo(world):
+    _t3_worktree(world, world.code / "JAT", "a")
+    _t3_worktree(world, world.code / "Playground", "b")
+    _t3_worktree(world, world.code / "ThirdParty", "c")
+    outside = clone(world.home, "elsewhere", "https://github.com/Ralf090102/diary.git")
+    _t3_worktree(world, outside, "d")
+    rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.vault, HOST)
+    trees = world.home / ".t3" / "worktrees"
+    assert [r for r in rules if "/worktrees/" in r] == _rules(trees / "JAT") + _rules(trees / "elsewhere")
+
+
+def test_a_new_worktree_of_a_denied_repo_changes_nothing(world):
+    _t3_worktree(world, world.code / "JAT", "a")
+    _refresh(world)
+    _t3_worktree(world, world.code / "JAT", "b")
+    assert _refresh(world) == []
+
+
+def test_a_worktree_of_a_read_only_repo_keeps_edit_denied(world):
+    world.write_manifest(with_grant("shared/kioku", '"read"'))
+    world.approve()
+    _t3_worktree(world, world.code / "Kioku", "a")
+    rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.vault, HOST)
+    assert [r for r in rules if "/worktrees/" in r] == _rules(world.home / ".t3" / "worktrees" / "Kioku")[1:]
+
+
+def test_two_repos_of_one_name_are_judged_apart(world):
+    """A work repo named like a personal one elsewhere: the folder T3 Code
+    gives both holds checkouts of each, and the name opens neither."""
+    other = clone(world.home / "src", "Playground", "https://github.com/Ralf090102/playground.git")
+    _t3_worktree(world, world.code / "Playground", "work")
+    mine = _t3_worktree(world, other, "mine")
+    rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.vault, HOST)
+    assert [r for r in rules if "/worktrees/" in r] == _rules(mine)
+
+
+def test_a_repo_outside_projects_root_is_not_opened_by_a_granted_folder_name(world):
+    world.write_manifest(with_grant("shared/kioku", '"read", "write"'))
+    world.approve()
+    other = clone(world.home / "src", "Kioku", "https://github.com/Ralf090102/other.git")
+    _t3_worktree(world, other, "a")
+    rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.vault, HOST)
+    assert [r for r in rules if "/worktrees/" in r] == _rules(world.home / ".t3" / "worktrees" / "Kioku")
+
+
+def test_a_worktree_of_the_vault_is_denied_whatever_its_origin(world):
+    git(world.vault, "init", "-q")
+    git(world.vault, "remote", "add", "origin", "https://github.com/someone-else/notes.git")
+    _t3_worktree(world, world.vault, "a")
+    rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.vault, HOST)
+    assert [r for r in rules if "/worktrees/" in r] == _rules(world.home / ".t3" / "worktrees" / "vault")
+
+
+def test_a_t3_home_set_by_variable_is_added_when_seen_and_not_dropped(world, monkeypatch, tmp_path):
+    _refresh(world)
+    other = tmp_path / "t3-other"
+    _t3_worktree(world, world.code / "JAT", "a", home=other)
+    monkeypatch.setenv("T3CODE_HOME", str(other))
+    added = _both(other, *T3) + _rules(other / "worktrees" / "JAT")
+    assert [(c.rule, c.added) for c in _refresh(world)] == [(r, True) for r in added]
+    assert set(_outside(world)) <= set(_deny(world))
+    monkeypatch.delenv("T3CODE_HOME")
+    assert _refresh(world) == [] and set(added) <= set(_deny(world))
+    monkeypatch.setenv("T3CODE_HOME", str(world.home / ".t3"))
+    assert _refresh(world) == []
+
+
+def test_the_personal_copy_of_the_memories_is_denied(world, monkeypatch, tmp_path):
+    config = world.home / ".config" / "erudition" / "erudition.toml"
+    config.parent.mkdir(parents=True)
+    copy = tmp_path / "memory-copy"
+    config.write_text(f"local_memory_dir = '{copy}'\n", encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.work_config))
+    _refresh(world)
+    assert _deny(world)[-2:] == _rules(copy)
+
+
+def test_a_work_accounts_own_memory_folder_stays_open(world, monkeypatch, tmp_path):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.work_config))
+    monkeypatch.setenv("ERUDITION_LOCAL_MEMORY_DIR", str(tmp_path / "own"))
+    _refresh(world)
+    assert not [r for r in _deny(world) if "/own/" in r]
+    monkeypatch.delenv("CLAUDE_CONFIG_DIR")
+    _refresh(world)
+    assert _deny(world)[-2:] == _rules(tmp_path / "own")
+
+
+def test_attachments_settings_and_skills_stay_readable(world):
+    rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.vault, HOST)
+    entries = [r.split("/home/", 1)[1] for r in rules if "/home/" in r]
+    assert entries and not [r for r in entries if r.startswith((".claude/skills", ".claude/settings", ".claude/**",
+                                                                ".t3/userdata/attachments", ".t3/**", ".t3/userdata/**"))]

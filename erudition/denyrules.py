@@ -9,15 +9,21 @@ An account is denied `Read` and `Edit` on the vault, and on every folder
 under the host's `projects_root` whose `access.repo_zone` is `personal` or a
 zone the account can't read; a folder in a zone it can read but not write is
 denied `Edit` only (v6/11), which Claude Code applies to every file-editing
-tool. Claude Code applies a changed deny list to a session that is already
+tool. Outside the vault and the repos it is denied every other account's
+saved conversations, T3 Code's database, logs, backups and page captures,
+T3 Code's worktrees of repos it can't read, and the personal account's copy
+of the vault's memories (v14/05); its own config folder never gets a rule.
+Claude Code applies a changed deny list to a session that is already
 running (v6/06 spike).
 
 Which rules are Erudition's lives in the vault, at
 `.erudition/deny-<account>.json`, out of the account's reach: a rule that
 was in `settings.json` before Erudition first wanted it is the user's and is
-never removed. The record also holds a fingerprint of the lock and of the
-repos under `projects_root` (folder and origin) and of the live hints below;
-a run whose fingerprint matches, with every wanted rule still in place,
+never removed. The record also holds the folders only some processes can
+see (a T3 Code home or memory folder set by variable), so a hook without the
+variable doesn't drop their rules, and a fingerprint of the lock, of the
+repos under `projects_root` (folder and origin), of the live hints below and
+of the rules outside both; a run whose fingerprint matches, with every wanted rule still in place,
 changes nothing. `RULES_VERSION` is part of the fingerprint, so a release
 that changes which rules a table yields regenerates once on upgrade.
 
@@ -31,19 +37,30 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import sys
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass, field
 from pathlib import Path
 
-from erudition import access, dailynote, logline
+from erudition import access, config, dailynote, logline
 from erudition.access import PERSONAL, AccessTable
-from erudition.git_utils import git_output
+from erudition.git_utils import git_output, in_projects_root, linked_worktree
 from erudition.interface import load_interface
 from erudition.manifest import host_key, load_manifest, same_path_key
 
-RULES_VERSION = 2
-"""1: 0.7.0–0.7.1. 2: read-only repos keep their `Edit` rule (0.7.2)."""
+RULES_VERSION = 3
+"""1: 0.7.0–0.7.1. 2: read-only repos keep their `Edit` rule (0.7.2).
+3: other accounts' conversations and T3 Code's records (0.14.0)."""
+
+CONVERSATIONS = ("projects/**", "history.jsonl", "file-history/**", "plans/**", "tasks/**", "todos/**",
+                 "paste-cache/**", "image-cache/**", "debug/**")
+"""What Claude Code saves of an account's sessions, in its config folder. The
+rest (skills, settings) stays readable: shared skills are linked from there."""
+
+T3_RECORDS = ("userdata/*.sqlite*", "userdata/logs/**", "userdata/db-backup/**", "userdata/browser-artifacts/**")
+"""What T3 Code saves of every account's threads, in its home. Its
+`attachments/` stays readable: pasted images are opened from it."""
 
 
 @dataclass(frozen=True)
@@ -80,6 +97,7 @@ def repo_folders(root: Path | None) -> list[Path]:
 
 
 Survey = list[tuple[Path, "str | None"]]
+Hints = tuple[Mapping[str, str], str]
 
 
 def survey(root: Path | None) -> Survey:
@@ -87,7 +105,7 @@ def survey(root: Path | None) -> Survey:
     return [(folder, origin_of(folder)) for folder in repo_folders(root)]
 
 
-def live_hints(vault: Path) -> tuple[Mapping[str, str], str]:
+def live_hints(vault: Path) -> Hints:
     """The live manifest's `[automation.projects]` and the note interface's
     projects folder; empty defaults when either can't be read."""
     try:
@@ -105,47 +123,179 @@ def live_hints(vault: Path) -> tuple[Mapping[str, str], str]:
 def folder_zone(table: AccessTable, folder: Path, root: Path, vault: Path) -> str | None:
     """`access.repo_zone` of the repo at `folder` under `root`, judged with
     its origin and the vault's live hints."""
-    hints, notes = live_hints(vault)
-    return access.repo_zone(table, folder, origin_of(folder), root, automation_projects=hints, vault=vault,
-                            projects_notes=notes)
+    return _survey_zone(table, folder, origin_of(folder), root, vault, live_hints(vault))
 
 
-def path_rules(path: Path | str) -> list[str]:
-    """`Read` and `Edit` denied on `path`."""
+def path_rules(path: Path | str, inside: str = "**") -> list[str]:
+    """`Read` and `Edit` denied on `path`, or on what `inside` names in it."""
     from erudition.bootstrap import vault_rule
 
     rule = vault_rule(path)
-    return [f"Read({rule}/**)", f"Edit({rule}/**)"]
+    return [f"Read({rule}/{inside})", f"Edit({rule}/{inside})"]
+
+
+@dataclass(frozen=True)
+class Seen:
+    """Folders named by a variable, which the next process may not have: kept
+    in the account's record once seen, and not dropped."""
+
+    t3_homes: tuple[str, ...] = ()
+    memory_dirs: tuple[str, ...] = ()
+
+    @classmethod
+    def from_record(cls, record: Mapping[str, object]) -> Seen:
+        def texts(key: str) -> tuple[str, ...]:
+            value = record.get(key)
+            return tuple(v for v in value if isinstance(v, str)) if isinstance(value, list) else ()
+
+        return cls(texts("t3_homes"), texts("memory_dirs"))
+
+    def with_this_process(self, vault: Path) -> Seen:
+        home = Path(os.environ.get("T3CODE_HOME") or "~/.t3").expanduser()
+        homes = [str(home)] if home.is_absolute() and not access.same_folder(home, _default_t3_home()) else []
+        memory = _personal_memory_dir(vault)
+        return Seen(_merged(self.t3_homes, homes), _merged(self.memory_dirs, [str(memory)] if memory else []))
+
+
+def _merged(known: Iterable[str], new: Iterable[str]) -> tuple[str, ...]:
+    return tuple(dict.fromkeys((*known, *new)))
+
+
+def _default_t3_home() -> Path:
+    return Path.home() / ".t3"
+
+
+def _personal_memory_dir(vault: Path) -> Path | None:
+    """The personal account's `local_memory_dir`. A work process's own
+    `ERUDITION_LOCAL_MEMORY_DIR` is that account's folder and doesn't count."""
+    env = access.env_config_dir()
+    personal = env is None or access.same_folder(env, access.personal_config_dir())
+    if not personal and os.environ.get("ERUDITION_LOCAL_MEMORY_DIR"):
+        return None
+    try:
+        return config.load_config(vault, in_cwd=False).local_memory_dir
+    except (config.EruditionConfigError, OSError, ValueError):
+        return None
+
+
+def _conversation_rules(table: AccessTable, account_id: str, host: str | None) -> list[str]:
+    own = access.account_config_dir(table, account_id, host)
+    rules: list[str] = []
+    for other in sorted(table.accounts):
+        folder = access.account_config_dir(table, other, host)
+        if other == account_id or folder is None or (own is not None and access.same_folder(own, folder)):
+            continue
+        for entry in CONVERSATIONS:
+            rules += path_rules(folder, entry)
+    return rules
+
+
+@dataclass
+class _Worktrees:
+    """Judges T3 Code's checkouts, `worktrees/<repo>/<branch>`, by the repo
+    each belongs to."""
+
+    table: AccessTable
+    account_id: str
+    vault: Path
+    root: Path | None
+    repos: Survey
+    live: Hints
+    _known: dict[Path, tuple[str, ...]] = field(default_factory=dict)
+
+    def rules(self, t3_home: Path) -> list[str]:
+        """One rule for a repo's folder when all its checkouts are judged
+        alike, so a new thread's checkout changes nothing; else one each."""
+        found: list[str] = []
+        for group in repo_folders(t3_home / "worktrees"):
+            checkouts = [group] if (group / ".git").exists() else [
+                f for f in repo_folders(group) if (f / ".git").exists()]
+            denied = {folder: self._denied(folder) for folder in checkouts}
+            if len(set(denied.values())) == 1:
+                denied = {group: next(iter(denied.values()))}
+            for folder, tools in denied.items():
+                found += [rule for rule in path_rules(folder) if rule.startswith(tools)]
+        return found
+
+    def _denied(self, checkout: Path) -> tuple[str, ...]:
+        linked = linked_worktree(checkout)
+        repo = linked[1] if linked else checkout
+        if repo not in self._known:
+            self._known[repo] = ("Read", "Edit") if access.same_folder(repo, self.vault) else _denied_tools(
+                self.table, self.account_id, self._zone(checkout, repo))
+        return self._known[repo]
+
+    def _zone(self, checkout: Path, repo: Path) -> str | None:
+        """Like any folder under `projects_root` when the repo is in it; else
+        by origin alone, since a folder's name is a claim only in there."""
+        root = self.root
+        if root is not None:
+            judged = in_projects_root(checkout, root)[0]
+            for folder, origin in self.repos:
+                if judged == folder:
+                    return _survey_zone(self.table, folder, origin, root, self.vault, self.live)
+        return access.repo_zone(self.table, repo / ".git", origin_of(repo), repo)
+
+
+def _survey_zone(table: AccessTable, folder: Path, origin: str | None, root: Path, vault: Path,
+                 live: Hints) -> str | None:
+    hints, notes = live
+    return access.repo_zone(table, folder, origin, root, automation_projects=hints, vault=vault, projects_notes=notes)
+
+
+def _denied_tools(table: AccessTable, account_id: str, zone: str | None) -> tuple[str, ...]:
+    """The tools denied on a repo in `zone`: both when it is personal or the
+    account can't read it, `Edit` when it can't write it, none when it is
+    writable or unclaimed."""
+    account = table.accounts[account_id]
+    if zone is None:
+        return ()
+    if zone == PERSONAL or not account.allows(zone, "read"):
+        return ("Read", "Edit")
+    return () if account.allows(zone, "write") else ("Edit",)
+
+
+def outside_rules(table: AccessTable, account_id: str, vault: Path, host: str | None, repos: Survey,
+                  seen: Seen) -> list[str]:
+    """The rules on what lies outside the vault and `projects_root`: other
+    accounts' conversations, T3 Code's records and worktrees, the personal
+    account's copy of the vault's memories. Written whether or not the
+    folders exist yet."""
+    rules = _conversation_rules(table, account_id, host)
+    worktrees = _Worktrees(table, account_id, vault, table.projects_root(host), repos, live_hints(vault))
+    for home in (_default_t3_home(), *map(Path, seen.t3_homes)):
+        for entry in T3_RECORDS:
+            rules += path_rules(home, entry)
+        rules += worktrees.rules(home)
+    own = access.account_config_dir(table, account_id, host)
+    for folder in map(Path, seen.memory_dirs):
+        if own is None or not access.inside(folder, own):
+            rules += path_rules(folder)
+    return rules
 
 
 def deny_rules(table: AccessTable, account_id: str, vault: Path, host: str | None,
-               repos: Survey | None = None) -> list[str]:
+               repos: Survey | None = None, seen: Seen | None = None) -> list[str]:
     """Every rule Erudition wants in the account's `permissions.deny`, once
     each: `Read` and `Edit` on the vault and on each folder under
     `projects_root` that is personal or in a zone the account can't read,
-    `Edit` alone on a folder in a zone it can read but not write. Unclaimed
-    folders and writable zones get no rule."""
-    account = table.accounts[account_id]
+    `Edit` alone on a folder in a zone it can read but not write, then
+    `outside_rules`. Unclaimed folders and writable zones get no rule."""
     root = table.projects_root(host)
+    repos = survey(root) if repos is None else repos
     rules = path_rules(vault)
-    if root is None:
-        return rules
-    hints, notes = live_hints(vault)
-    for folder, origin in survey(root) if repos is None else repos:
-        zone = access.repo_zone(table, folder, origin, root, automation_projects=hints, vault=vault,
-                                projects_notes=notes)
-        if zone is None:
-            continue
-        if zone == PERSONAL or not account.allows(zone, "read"):
-            rules += path_rules(folder)
-        elif not account.allows(zone, "write"):
-            rules += path_rules(folder)[1:]
+    if root is not None:
+        live = live_hints(vault)
+        for folder, origin in repos:
+            tools = _denied_tools(table, account_id, _survey_zone(table, folder, origin, root, vault, live))
+            rules += [rule for rule in path_rules(folder) if rule.startswith(tools)]
+    rules += outside_rules(table, account_id, vault, host, repos, seen or Seen().with_this_process(vault))
     return list(dict.fromkeys(rules))
 
 
-def fingerprint(lock_sha: str, repos: Survey, vault: Path) -> str:
+def fingerprint(lock_sha: str, repos: Survey, vault: Path, outside: list[str]) -> str:
     """sha256 of the lock, every (folder, origin) pair, the live hints, the
-    rules version and the vault's path (the record moves with the vault, and
+    `outside_rules`, the rules version and the vault's path (the record moves with the vault, and
     a moved vault needs its new path denied)."""
     pairs = []
     for folder, url in repos:
@@ -154,7 +304,7 @@ def fingerprint(lock_sha: str, repos: Survey, vault: Path) -> str:
         pairs.append((same_path_key(folder.name), origin))
     hints, notes = live_hints(vault)
     body = [lock_sha, sorted(pairs), sorted((same_path_key(k), v) for k, v in hints.items()), notes, RULES_VERSION]
-    return hashlib.sha256(json.dumps([*body, str(vault)]).encode("utf-8")).hexdigest()
+    return hashlib.sha256(json.dumps([*body, str(vault), outside]).encode("utf-8")).hexdigest()
 
 
 def _read_json(path: Path) -> dict:
@@ -176,9 +326,10 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
     record_file = record_path(vault, account_id)
     if repos is None:
         repos = survey(table.projects_root(host))
-    stamp = fingerprint(lock_sha, repos, vault)
     with logline.vault_lock(vault):
         record = _read_json(record_file)
+        seen = Seen.from_record(record).with_this_process(vault)
+        stamp = fingerprint(lock_sha, repos, vault, outside_rules(table, account_id, vault, host, repos, seen))
         current = _read_json(settings)
         perms = current.get("permissions")
         perms = dict(perms) if isinstance(perms, dict) else {}
@@ -188,7 +339,7 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         wanted = {r for r in record.get("wanted", []) if isinstance(r, str)}
         if same_target and record.get("fingerprint") == stamp and "wanted" in record and wanted <= set(deny):
             return []
-        want = deny_rules(table, account_id, vault, host, repos=repos)
+        want = deny_rules(table, account_id, vault, host, repos=repos, seen=seen)
         drop = [r for r in deny if r in owned and r not in want]
         add = [r for r in want if r not in deny]
         changes = [Change(account_id, settings, r, False) for r in drop]
@@ -198,8 +349,8 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
             text = json.dumps(dict(current, permissions=perms), indent=2, ensure_ascii=False) + "\n"
             dailynote.write_atomic(vault, settings, text, newline="\n")
         kept = sorted((owned & set(want)) | set(add))
-        body = json.dumps({"settings": str(settings), "fingerprint": stamp, "owned": kept, "wanted": want},
-                          indent=2) + "\n"
+        body = json.dumps({"settings": str(settings), "fingerprint": stamp, "owned": kept, "wanted": want,
+                           "t3_homes": seen.t3_homes, "memory_dirs": seen.memory_dirs}, indent=2) + "\n"
         dailynote.write_atomic(vault, record_file, body, newline="\n")
     return changes
 

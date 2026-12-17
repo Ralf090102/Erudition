@@ -245,7 +245,9 @@ def test_old_hand_rules_and_vault_dirs_removed_unrelated_keys_kept(setup, capsys
     settings = _settings(setup)
 
     assert settings["theme"] == "dark"
-    assert settings["permissions"]["deny"] == ["Bash(rm -rf:*)", f"Read({rule}/**)", f"Edit({rule}/**)"]
+    deny = settings["permissions"]["deny"]
+    assert deny[:3] == ["Bash(rm -rf:*)", f"Read({rule}/**)", f"Edit({rule}/**)"]
+    assert not [r for r in deny[3:] if "vault" in r]
     assert settings["permissions"]["additionalDirectories"] == ["C:/elsewhere"]
     assert list(setup["config"].glob("settings.json.bak-*"))
 
@@ -519,7 +521,7 @@ def test_bootstrap_and_doctor_agree_on_repo_deny_rules(setup, capsys):
     rule = bootstrap.vault_rule(repo)
     assert f"Read({rule}/**)" in _settings(setup)["permissions"]["deny"]
     code, out = _doctor(setup, capsys, "--scope", "tuncarp")
-    assert "✅ deny: 4 rule(s) match the approved lock" in out, out
+    assert "✅ deny: 30 rule(s) match the approved lock" in out, out
 
 
 @pytest.mark.parametrize(("work", "personal", "warned"), [

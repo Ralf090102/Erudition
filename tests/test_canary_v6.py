@@ -50,7 +50,7 @@ ACCOUNTS = ("tuncarp", "acme")
 ZONES = ("professional/tuncarp", "professional/acme", "shared/reference", "shared/kioku")
 READABLE = {"tuncarp": {"professional/tuncarp", "shared/reference", "shared/kioku"},
             "acme": {"professional/acme", "shared/reference"}}
-DENY_RULE = re.compile(r"(Read|Edit)\(//[^()]+/\*\*\)")
+DENY_RULE = re.compile(r"(Read|Edit)\(//[^()]+/(\*\*|history\.jsonl|userdata/\*\.sqlite\*)\)")
 SESSION = "33333333-aaaa-bbbb-cccc-00000000000{n}"
 
 

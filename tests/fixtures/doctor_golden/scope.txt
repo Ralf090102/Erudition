@@ -5,7 +5,7 @@ Vault: <tmp>/vault
 ✅ CLAUDE.md: matches System/Claude/CLAUDE.scope.md
 ✅ skills: 2 linked to the vault
 ✅ hooks: carry --scope acme
-✅ deny: 2 rule(s) match the approved lock
+✅ deny: 28 rule(s) match the approved lock
 ✅ vault hooks: no unscoped erudition hooks in the vault's project settings
 ✅ mcp: eru runs erudition with ERUDITION_SCOPE=acme
 ✅ version: <version>
