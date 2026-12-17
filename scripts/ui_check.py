@@ -732,7 +732,7 @@ TABLE minutes FROM "Breads"
 
 """ + "\n\n".join(f"Paragraph {i} about how the oven behaves in winter." for i in range(30)) + "\n\n## The end\n\nBack to [[Bakery]].\n"
 TODO = "\n".join(["## Objectives", "### Now", "- [x] Order form ✅ 2026-03-10", "- [ ] Holiday menu page", "- [ ] Ask for **prices**",
-                  "  - [ ] Flour", "### Later", "- [ ] Photos of the cakes", ""])
+                  "  - [ ] Flour", "### Later", "- [ ] Photos of the cakes", "### Someday", "- [ ] A second oven", ""])
 
 
 def talk(vault: Path) -> page_world.Transcript:
@@ -827,6 +827,7 @@ def check_every_view_looks_right(site: Callable[..., Site], shots: Path) -> None
                 page.screenshot(path=shots / f"{name}-{scheme}-{width}.png", full_page=True)
             no_findings(page)
 
+        assert not page.get_by_text("A second oven").is_visible(), "Someday stands open"
         shoot("thread")
         page.get_by_role("button", name="Show what fills it").click()
         page.locator("summary", has_text="Read 4 notes").click()
@@ -1124,7 +1125,7 @@ def check_objectives_tick_and_undo(site: Callable[..., Site]) -> None:
     page.get_by_role("link", name="Open project").click()
     title(page, "Bakery")
     objective(page, "Order form").wait_for()
-    assert page.locator(".objective label").all_inner_texts() == ["Order form", "Holiday menu page", "Ask for prices", "Flour", "Photos of the cakes"]
+    assert page.locator(".objective label").all_inner_texts() == ["Order form", "Holiday menu page", "Ask for prices", "Flour", "Photos of the cakes", "A second oven"]
     assert page.get_by_role("heading", name="Objectives").count() == 1 and page.get_by_text("Holiday menu page").count() == 1
     objective(page, "Order form").get_by_role("checkbox").uncheck()
     page.get_by_text("Unticked.").wait_for()

@@ -13,7 +13,7 @@ import {notify} from "./toasts.js";
 const MAX_ITEMS = 8;
 const CHANGED = "This changed meanwhile.", TWICE = "This objective is there twice; change one of them in Obsidian.";
 const O = {lists: new Map(), ticking: new Map(), justTicked: new Set(), menu: null, told: null, rewords: 0};
-const LATER = /^later$/i, NOW = /^now$/i;
+const LATER = /^later$/i, NOT_NEXT = /^(later|someday)$/i, NOW = /^now$/i;
 
 export const mark = () => S.changes;
 export const listed = path => JSON.stringify(O.lists.get(path));
@@ -125,7 +125,7 @@ export function block(path, openOnly = false) {
   const shown = openOnly ? all.filter(item => !item.done || O.justTicked.has(`${path}\n${item.text}`) || isEdited(item)) : all;
   const keys = unique(list.sections.map(({name}) => `${path} ${name}`));
   const parts = list.sections.map(({name}, part) => {
-    const own = shown.filter(item => item.part === part), later = openOnly && LATER.test(name ?? "");
+    const own = shown.filter(item => item.part === part), later = openOnly && NOT_NEXT.test(name ?? "");
     if (!own.length) return openOnly || name === null ? null : [h("h3", {}, name), h("p", {class: "small muted"}, "Nothing here.")];
     if (later) {
       if (own.some(isEdited)) S.open.add(`later ${keys[part]}`);
