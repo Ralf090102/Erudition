@@ -18,8 +18,9 @@ mattpocock/skills' git-guardrails-claude-code script, which blocks every push.
 For a non-personal account, `account_block` also judges where a command
 writes (v6/06): a `commit` or `push` in a repo under `projects_root` that is
 personal or in a zone the account can't write, or in a repo the guard can't
-place (`cd "$X" && git push`); any command naming `machines.toml` or
-`access.lock`; `erudition access approve|migrate|purge`, `erudition zone …`
+place (`cd "$X" && git push`); a command that opens or changes the vault's
+`machines.toml` or `access.lock` (see `_vaults_access_file`: naming them is
+fine); `erudition access approve|migrate|purge`, `erudition zone …`
 and `erudition scope add` under any module or script name, and a Python
 command that calls the access-changing code (`write_lock`, `access_cli`,
 `scope_cli`, `cli.main`); and changes to where a repo pushes (`git remote
@@ -45,8 +46,12 @@ import os
 import re
 import sys
 from collections.abc import Callable
-from itertools import accumulate
+from dataclasses import dataclass
+from itertools import accumulate, zip_longest
 from pathlib import Path, PureWindowsPath
+
+from erudition import access, shellread
+from erudition.shellread import LIVE, Pipeline
 
 BLOCK = 2
 ALLOW = 0
@@ -119,7 +124,19 @@ def _judge(args: list[str]) -> str | None:
     return None
 
 
-_ACCESS_FILE = re.compile(r"(?<![\w.-])(machines\.toml|access\.lock)(?![\w-])", re.IGNORECASE)
+_ACCESS_FILES = ("machines.toml", "access.lock")
+_ACCESS_FILE = re.compile(r"machines\.toml|access\.lock", re.IGNORECASE)
+_QUOTING = re.compile(r"[\"'\\]")
+_FRAGMENT = re.compile(r"[\s=@,;<>|&()\"'`]+|(?<![A-Za-z]):|(?<=[A-Za-z]{2}):")
+_PLAIN_WORD = re.compile(r"[\w./\\~+@:=,-]*")
+_SPACE = re.compile(r"\s")
+_GLOB = re.compile(r"[*?\[]")
+_INTERPRETER = re.compile(
+    r"(?:python|pypy)[\d.]*|(?:ba|z|da|k|fi)?sh|node|deno|bun|ruby|perl|php|lua|[gmn]?awk|osascript|pwsh|powershell"
+    r"|cmd|ssh|eval", re.IGNORECASE)
+_INLINE_CODE = re.compile(r"-[A-Za-z]*[ceE]|-p|-r|--eval|--print|-Command|/c")
+_FOLDER_OPTIONS = ("-C", "--chdir", "--directory", "--git-dir", "--work-tree")
+_MOST_FOLDERS = 64
 _ADMIN = re.compile(
     r"\berudition[\w.-]*\s+(access\s+(?:approve|migrate|purge|suggest|show|export)|zone|scope\s+(?:add|show|export))\b", re.IGNORECASE
 )
@@ -200,13 +217,146 @@ def _moved(here: Path | None, target: str | None) -> Path | None:
     return _place(here, target)
 
 
-def account_block(command: str, cwd: str | None, account: str, can_write: RepoCheck) -> str | None:
+@dataclass(frozen=True)
+class _Folders:
+    """Every folder a command may be in when it opens a file. A `cd` adds one
+    and drops none, since the guard can't tell whether it ran, succeeded or
+    stayed in a subshell. `unknown` once one can't be placed."""
+
+    known: frozenset[Path]
+    unknown: bool
+
+    def after(self, target: str) -> _Folders:
+        if target == "-" or LIVE in target or len(self.known) > _MOST_FOLDERS:
+            return _Folders(self.known, True)
+        places = [_place_quietly(folder, _slashed(target)) for folder in self.known or (None,)]
+        return _Folders(self.known | {p for p in places if p is not None}, self.unknown or None in places)
+
+    def place(self, path: str) -> list[Path] | None:
+        """Everywhere a relative or full `path` may point, else None when one
+        of the places can't be told."""
+        path = _slashed(path)
+        full = None if LIVE in path else _place_quietly(None, path)
+        if full is not None:
+            return [full]
+        places = [None if LIVE in path else _place_quietly(folder, path) for folder in self.known]
+        return None if self.unknown or not places or None in places else [p for p in places if p is not None]
+
+
+def _slashed(path: str) -> str:
+    return path.replace("\\", "/") if sys.platform == "win32" else path
+
+
+def _place_quietly(base: Path | None, path: str) -> Path | None:
+    try:
+        return _place(base, path)
+    except RuntimeError:
+        return None
+
+
+def _folders(pipelines: list[Pipeline], cwd: str | None) -> _Folders:
+    folders = _Folders(frozenset([Path(cwd)]) if cwd else frozenset(), not cwd)
+    for command in (c for p in pipelines for c in p.commands):
+        for word, following in zip_longest(command.words, command.words[1:]):
+            if word in ("cd", "pushd", "chdir"):
+                targets = [w for w in command.words[command.words.index(word) + 1 :] if w == "-" or w[:1] != "-"]
+                folders = folders.after(targets[0] if targets else "~")
+            elif word in _FOLDER_OPTIONS:
+                folders = folders.after(following or "")
+            elif word.startswith(_FOLDER_OPTIONS):
+                folders = folders.after(word.partition("=")[2] if "=" in word else word[2:])
+    return folders
+
+
+def _vaults_access_file(command: str, cwd: str | None, vault: Path | None) -> str | None:
+    """The access file `command` may open or change, else None.
+
+    A word that ends in either name is a path: it is refused when one of the
+    folders the command may be in puts it in the vault, links followed, or
+    when it can't be placed (`"$D/access.lock"`). Inside a longer text it is
+    refused only where it spells a path into the vault. Refused outright: a
+    mention in code given to an interpreter (`python -c`, `sh -c`, a heredoc
+    or a pipe into one), beside a path to the vault or a folder above it
+    (`find ~ -name access.lock`), in a command that can't be read, or with no
+    vault to compare with."""
+    found = _ACCESS_FILE.search(_QUOTING.sub("", command))
+    if found is None:
+        return None
+    pipelines = shellread.read(command) if vault is not None else None
+    if vault is None or pipelines is None or _in_code(pipelines):
+        return found.group(0)
+    folders = _folders(pipelines, cwd)
+    words = [w for p in pipelines for c in p.commands for w in c.words]
+    named = [w for w in words if _ACCESS_FILE.search(w)]
+    if any(_opens_the_vaults(w, folders, vault) for w in named):
+        return found.group(0)
+    if named and any(_covers_the_vault(part, folders, vault) for w in words
+                     for part in ([w] if _SPACE.search(w) else _FRAGMENT.split(w))):
+        return found.group(0)
+    return None
+
+
+def _is_access_file(path: str) -> bool:
+    return path.lower().endswith(_ACCESS_FILES)
+
+
+def _opens_the_vaults(word: str, folders: _Folders, vault: Path) -> bool:
+    parts = [p for p in (word, *_FRAGMENT.split(word)) if _is_access_file(p)]
+    for part in parts:
+        glob = _GLOB.search(part)
+        if glob:
+            above = part[: glob.start()].rpartition("/")
+            if _covers_the_vault(above[0] + above[1] or ".", folders, vault):
+                return True
+        places = folders.place(part) or [p for f in folders.known if (p := _place_quietly(f, _slashed(part)))]
+        if any(access.inside(p, vault) or access.inside(p.parent, vault) for p in places):
+            return True
+    if not _is_access_file(word):
+        return False
+    last = word.split()[-1]
+    return "{" in last or folders.place(_FRAGMENT.split(word)[-1]) is None or (LIVE in word and "/" in last)
+
+
+def _covers_the_vault(part: str, folders: _Folders, vault: Path) -> bool:
+    """True for a path to the vault, into it, or to a folder above it."""
+    return part != "" and any(access.inside(p, vault) or access.inside(vault, p) for p in folders.place(part) or [])
+
+
+def _in_code(pipelines: list[Pipeline]) -> bool:
+    """True when code given to an interpreter names an access file: in a
+    heredoc, here-string or pipe into it, or beside its inline-code option."""
+    for pipeline in pipelines:
+        for i, command in enumerate(pipeline.commands):
+            at = next((n for n, word in enumerate(command.words) if _INTERPRETER.fullmatch(_program(word))), None)
+            if at is None:
+                continue
+            given = [c for feeding in pipeline.commands[: i + 1] for c in (feeding, *(
+                inner for p in feeding.inner for q in p.walk() for inner in q.commands))]
+            if any(_ACCESS_FILE.search(text) for c in given for text in c.texts):
+                return True
+            inline = _program(command.words[at]) == "eval" or any(
+                _INLINE_CODE.fullmatch(word) for word in command.words[at + 1 :])
+            everyone = [c for p in pipelines for c in p.commands] if i else given
+            named = [w for c in everyone for w in c.words if _ACCESS_FILE.search(w)]
+            if any(inline or not _PLAIN_WORD.fullmatch(w) for w in named):
+                return True
+    return False
+
+
+def _program(word: str) -> str:
+    return word.replace("\\", "/").rpartition("/")[2].lower().removesuffix(".exe")
+
+
+def account_block(command: str, cwd: str | None, account: str, can_write: RepoCheck,
+                  vault: Path | None = None) -> str | None:
     """Why `account` may not run `command`, else None. `can_write(repo)` is
     the reason a commit or push in `repo` is refused, else None (outside
-    `projects_root`, unclaimed, or a zone the account can write)."""
-    found = _ACCESS_FILE.search(command)
+    `projects_root`, unclaimed, or a zone the account can write). Without
+    `vault`, any mention of an access file is refused."""
+    found = _vaults_access_file(command, cwd, vault)
     if found:
-        return f"{account} can't touch {found.group(1)}: the access files are the personal account's"
+        return (f"{account} can't touch {found}: the access files are the personal account's. To name one, give its "
+                "full path outside the vault; to write text about it, use a file tool")
     admin = _ADMIN.search(_STRIP.sub(" ", command))
     if admin:
         what = " ".join(admin.group(1).split())

@@ -1096,7 +1096,7 @@ def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
         return f"{account.id} can't commit to {top}: it is not in a zone {account.id} can write"
 
     cwd = hook_input.get("cwd")
-    reason = guard.account_block(command, cwd if isinstance(cwd, str) else None, account.id, can_write)
+    reason = guard.account_block(command, cwd if isinstance(cwd, str) else None, account.id, can_write, vault)
     return (guard.ALLOW, "") if reason is None else (guard.BLOCK, f"BLOCKED: {reason}.")
 
 
