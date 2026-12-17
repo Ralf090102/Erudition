@@ -11,8 +11,11 @@ section for the full reasoning.
 
 from __future__ import annotations
 
+import contextlib
 import datetime
+import json
 import os
+import re
 import subprocess
 import time
 from collections import Counter
@@ -29,20 +32,38 @@ REPO_VARIABLES = (
     "GIT_WORK_TREE", "GIT_IMPLICIT_WORK_TREE", "GIT_GRAFT_FILE", "GIT_INDEX_FILE", "GIT_NO_REPLACE_OBJECTS",
     "GIT_REPLACE_REF_BASE", "GIT_PREFIX", "GIT_SHALLOW_FILE", "GIT_COMMON_DIR",
 )
+# platform: `git commit --author`, an amend and a rebase hand their hooks the identity of the commit at hand.
+_IDENTITY_VARIABLES = tuple(f"GIT_{role}_{field}" for role in ("AUTHOR", "COMMITTER") for field in ("NAME", "EMAIL", "DATE"))
+
+
+def _environment(given: Mapping[str, str] | None) -> dict[str, str]:
+    """What git runs with: no variable that names another repo, English
+    messages in the caller's character set, and, when this process was
+    started by a git hook, not the name on that hook's commit. An identity in
+    an environment passed on purpose (`given`) stays."""
+    source = os.environ if given is None else given
+    names = {name.upper() for name in source}
+    in_a_hook = given is None and not names.isdisjoint(("GIT_DIR", "GIT_INDEX_FILE"))
+    dropped = {*REPO_VARIABLES, *(_IDENTITY_VARIABLES if in_a_hook else ()), "LC_ALL", "LANGUAGE", "LC_MESSAGES"}
+    clean = {name: value for name, value in source.items() if name.upper() not in dropped}
+    if everything := source.get("LC_ALL"):
+        # platform: LC_ALL beats LC_MESSAGES; a filter or hook that git starts still needs its character set.
+        clean["LC_CTYPE"] = everything
+    return {**clean, "LC_MESSAGES": "C"}
 
 
 def run_git(repo: Path, *args: str, timeout: float = 10, env: Mapping[str, str] | None = None,
-            input: str | None = None, grace: float = 0) -> subprocess.CompletedProcess:
+            input: str | None = None, grace: float = 0, encoding: str = "utf-8") -> subprocess.CompletedProcess:
     """`git -C <repo> <args>`, captured as text, with `env` in place of this
     process's environment when given and `input` on stdin. The one place
     Erudition runs git. Always `repo`'s git: the variables that name another
-    repo (REPO_VARIABLES) are dropped, also from `env`.
+    repo (REPO_VARIABLES) are dropped, also from `env`. git's messages are in
+    English whatever the user's language, since callers read them.
     With `grace`, a git past its `timeout` is first asked to end, with that
     many seconds to remove its lock files, and only then killed.
     Raises FileNotFoundError (no git), TimeoutExpired or OSError; the caller
     reads the return code."""
-    given = os.environ if env is None else env
-    clean = {name: value for name, value in given.items() if name.upper() not in REPO_VARIABLES}
+    clean = _environment(env)
     if grace:
         from erudition import summarise
 
@@ -51,7 +72,7 @@ def run_git(repo: Path, *args: str, timeout: float = 10, env: Mapping[str, str] 
         ["git", "-C", str(repo), *args],
         capture_output=True,
         text=True,
-        encoding="utf-8",  # platform: git writes UTF-8; Windows' cp1252 default fails on emoji and non-ASCII paths
+        encoding=encoding,  # platform: git writes UTF-8; Windows' cp1252 default fails on emoji and non-ASCII paths
         errors="replace",
         timeout=timeout,
         env=clean,
@@ -149,7 +170,7 @@ _LOCK_RETRY_DELAY_SECONDS = 0.2
 _LOCK_HELD = ("index.lock", "cannot lock ref")
 
 
-def _git_retrying_lock(vault_path: Path, *args: str, timeout: float = 10):
+def _git_retrying_lock(vault_path: Path, *args: str, timeout: float = 10, input: str | None = None):
     """Run a git command that takes the index or a ref lock, retrying for up
     to _LOCK_RETRY_SECONDS while another git process (obsidian-git commits
     every minute) holds `index.lock` or the branch's ref lock. One past its
@@ -158,7 +179,7 @@ def _git_retrying_lock(vault_path: Path, *args: str, timeout: float = 10):
     """
     deadline = time.monotonic() + _LOCK_RETRY_SECONDS
     while True:
-        result = run_git(vault_path, *args, timeout=timeout, grace=_GRACE_SECONDS)
+        result = run_git(vault_path, *args, timeout=timeout, grace=_GRACE_SECONDS, input=input)
         if result.returncode == 0 or time.monotonic() > deadline or not any(m in result.stderr for m in _LOCK_HELD):
             return result
         time.sleep(_LOCK_RETRY_DELAY_SECONDS)
@@ -305,32 +326,39 @@ def sync_at_stop(vault_path: Path, may_push: Callable[[Tip], bool] | None = None
     every attempt is no failure: the changes are in the other process's
     commits. Only stdout counts there: git prints that status on stdout,
     while hooks, locks and other errors go to stderr.
+
+    A merge that was cut off half-way is undone first; while it can't be,
+    nothing is committed.
     """
     try:
-        if conflicted := conflicted_files(vault_path):
-            return [_markers_warning(conflicted)]
-        operation = operation_in_progress(vault_path)
-        if operation and (operation != "merge" or _unmerged(vault_path)):
-            return [unfinished(operation)]
-
-        committed, warning = commit_all(vault_path)
-        if warning:
-            return [warning]
-        if not committed:
-            ahead = run_git(vault_path, "rev-list", "--count", "@{u}..HEAD")
-            if ahead.returncode != 0 or ahead.stdout.strip() in ("", "0"):
-                return []
-
-        if may_push is not None:
-            checked = tip(vault_path)
-            _, warning = push_ahead(vault_path, checked) if may_push(checked) else (0, None)
-            return [warning] if warning else []
-        push = run_git(vault_path, "push", "--quiet", timeout=_PUSH_TIMEOUT_SECONDS)
-        if push.returncode != 0:
-            return [f"⚠️ git push failed: {_reason(push)}"]
-        return []
+        return undo_cut_off_merge(vault_path) + _commit_and_push(vault_path, may_push)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return [f"⚠️ git sync skipped: {_not_run(exc, 'a git command timed out')}"]
+
+
+def _commit_and_push(vault_path: Path, may_push: Callable[[Tip], bool] | None) -> list[str]:
+    if conflicted := conflicted_files(vault_path):
+        return [_markers_warning(conflicted)]
+    operation = operation_in_progress(vault_path)
+    if operation and (operation != "merge" or _unmerged(vault_path)):
+        return [unfinished(operation)]
+
+    committed, warning = commit_all(vault_path)
+    if warning:
+        return [warning]
+    if not committed:
+        ahead = run_git(vault_path, "rev-list", "--count", "@{u}..HEAD")
+        if ahead.returncode != 0 or ahead.stdout.strip() in ("", "0"):
+            return []
+
+    if may_push is not None:
+        checked = tip(vault_path)
+        _, warning = push_ahead(vault_path, checked) if may_push(checked) else (0, None)
+        return [warning] if warning else []
+    push = run_git(vault_path, "push", "--quiet", timeout=_PUSH_TIMEOUT_SECONDS)
+    if push.returncode != 0:
+        return [f"⚠️ git push failed: {_reason(push)}"]
+    return []
 
 
 def sync_at_session_start(vault_path: Path) -> list[str]:
@@ -340,34 +368,38 @@ def sync_at_session_start(vault_path: Path) -> list[str]:
     The merge, and only the merge, holds the vault's writer lock: a note
     read before it and written after it would undo what came in. A writer
     that doesn't let go in time costs the pull, with one line, never the
-    session.
+    session. A merge that was cut off half-way is undone first.
     """
-    from erudition.logline import vault_lock
-
     try:
-        if conflicted := conflicted_files(vault_path):
-            return [_markers_warning(conflicted)]
-        if operation := operation_in_progress(vault_path):
-            return [unfinished(operation)]
-
-        fetch = run_git(vault_path, "fetch", "--quiet")
-        if fetch.returncode != 0:
-            return [f"⚠️ git fetch failed: {_reason(fetch)}"]
-
-        behind = run_git(vault_path, "rev-list", "--count", "HEAD..@{u}")
-        count = int(behind.stdout.strip() or 0) if behind.returncode == 0 else 0
-        if count == 0:
-            return []
-
-        with vault_lock(vault_path):
-            merge = merge_upstream(vault_path)
-        if merge.outcome == "conflict":
-            return ["⚠️ Pull conflicted and was aborted; resolve by hand"]
-        if merge.outcome in ("refused", "unfinished"):
-            return [merge.detail.replace("git merge failed", "git pull failed", 1)]
-        return [f"Pulled {merge.commits} commit{'s' if merge.commits != 1 else ''}"] if merge.commits else []
+        return undo_cut_off_merge(vault_path) + _fetch_and_merge(vault_path)
     except (OSError, subprocess.TimeoutExpired) as exc:
         return [f"⚠️ git sync skipped: {_not_run(exc, 'a git command timed out')}"]
+
+
+def _fetch_and_merge(vault_path: Path) -> list[str]:
+    from erudition.logline import vault_lock
+
+    if conflicted := conflicted_files(vault_path):
+        return [_markers_warning(conflicted)]
+    if operation := operation_in_progress(vault_path):
+        return [unfinished(operation)]
+
+    fetch = run_git(vault_path, "fetch", "--quiet")
+    if fetch.returncode != 0:
+        return [f"⚠️ git fetch failed: {_reason(fetch)}"]
+
+    behind = run_git(vault_path, "rev-list", "--count", "HEAD..@{u}")
+    count = int(behind.stdout.strip() or 0) if behind.returncode == 0 else 0
+    if count == 0:
+        return []
+
+    with vault_lock(vault_path):
+        merge = merge_upstream(vault_path)
+    if merge.outcome == "conflict":
+        return ["⚠️ Pull conflicted and was aborted; resolve by hand"]
+    if merge.outcome in ("refused", "unfinished"):
+        return [merge.detail.replace("git merge failed", "git pull failed", 1)]
+    return [f"Pulled {merge.commits} commit{'s' if merge.commits != 1 else ''}"] if merge.commits else []
 
 
 def has_upstream(vault_path: Path) -> bool:
@@ -419,18 +451,21 @@ class Merge:
 def merge_upstream(vault_path: Path) -> Merge:
     """Merge the upstream as last fetched, without the network. A merge that
     conflicts, or that git didn't finish in time, is aborted; one this call
-    didn't start is left as it is."""
+    didn't start is left as it is. The caller has called
+    `undo_cut_off_merge`, and holds the vault's writer lock."""
     commits = commits_behind(vault_path)
     if commits == 0:
         return Merge("current")
     if operation := operation_in_progress(vault_path):
         return Merge("unfinished", unfinished(operation))
+    _write_down_merge(vault_path)
     # platform: git, merge.autostash could leave conflict markers in the tree and still exit 0.
     merge = ("-c", "merge.autostash=false", "merge", "--ff", "--no-edit", "--quiet", "@{u}")
     result = None
     try:
         result = _git_retrying_lock(vault_path, *merge, timeout=MERGE_TIMEOUT_SECONDS)
         if result.returncode == 0:
+            _forget_merge(vault_path)
             return Merge("merged", commits=commits)
         reason = _reason(result)
     except subprocess.TimeoutExpired:
@@ -439,7 +474,16 @@ def merge_upstream(vault_path: Path) -> Merge:
     if operation is None:
         # platform: git's words when uncommitted or untracked files are in a merge's way.
         in_the_way = result is not None and "would be overwritten by merge" in result.stderr
+        if in_the_way or (result is not None and "index.lock" in result.stderr):
+            _forget_merge(vault_path)
+        elif commits_behind(vault_path) == 0:
+            # platform: git moves HEAD last; ended after that, in its post-merge hook or summary, it has merged.
+            _forget_merge(vault_path)
+            return Merge("merged", commits=commits)
+        else:
+            reason += _undone(vault_path)
         return Merge("refused", f"⚠️ git merge failed: {reason}", uncommitted=in_the_way)
+    _forget_merge(vault_path)
     unmerged = _unmerged(vault_path)
     # platform: git exits 1 on a conflict of its own, and 128 without merging when another merge is open.
     others = result is not None and result.returncode == 128 and (unmerged or "MERGE_HEAD" in result.stderr)
@@ -457,6 +501,161 @@ def merge_upstream(vault_path: Path) -> Merge:
     return Merge("conflict", f"⚠️ {what} and was aborted; resolve by hand")
 
 
+def cut_off_path(vault_path: Path) -> Path:
+    """Where a merge is written down while it runs. Still there later, it
+    tells that git, or this process, was ended before the merge was done."""
+    return Path(vault_path) / ".erudition" / "merge-running.json"
+
+
+def _forget_merge(vault_path: Path) -> None:
+    with contextlib.suppress(OSError):
+        cut_off_path(vault_path).unlink(missing_ok=True)
+
+
+_OBJECT_ID = re.compile(r"[0-9a-f]{40}(?:[0-9a-f]{24})?")
+
+
+def _write_down_merge(vault_path: Path) -> None:
+    """Keep the commits about to be merged and the tree the merge will check
+    out. Raises OSError, so that no merge runs that couldn't be undone."""
+    from erudition import dailynote
+
+    both = run_git(vault_path, "rev-parse", "HEAD", "@{u}")
+    if both.returncode != 0:
+        raise OSError(f"git rev-parse failed: {_reason(both)}")
+    head, upstream = both.stdout.split()
+    result = upstream
+    # platform: git before 2.38 has no --write-tree; a later one exits 1 on a conflict and still names the tree.
+    with contextlib.suppress(subprocess.TimeoutExpired):
+        made = run_git(vault_path, "merge-tree", "--write-tree", head, upstream).stdout.split("\n")[0]
+        result = made if _OBJECT_ID.fullmatch(made) else upstream
+    text = json.dumps({"head": head, "upstream": upstream, "result": result}) + "\n"
+    dailynote.write_atomic(vault_path, cut_off_path(vault_path), text, newline="\n")
+
+
+def _is_ancestor(vault_path: Path, older: str, newer: str) -> bool | None:
+    """None when the repo doesn't have them both."""
+    asked = run_git(vault_path, "merge-base", "--is-ancestor", older, newer)
+    return asked.returncode == 0 if asked.returncode in (0, 1) else None
+
+
+def _undone(vault_path: Path) -> str:
+    """What to add about a merge that failed after it may have begun."""
+    try:
+        return "".join(f"; {line.removeprefix('⚠️ ')}" for line in undo_cut_off_merge(vault_path))
+    except OSError as exc:
+        return f"; {exc}"
+
+
+def undo_cut_off_merge(vault_path: Path) -> list[str]:
+    """Undo what a merge of ours left in the work tree when it was ended
+    half-way: notes missing, cut off or already replaced, in no commit and
+    with no merge open. To be called before anything is committed or merged.
+    Returns a warning that names the files left alone because they may hold
+    what somebody typed. Raises OSError while it can't be done; nothing may
+    be committed then."""
+    from erudition import dailynote, logline
+
+    if not cut_off_path(vault_path).exists():
+        return []
+    noted = dailynote.read_json(cut_off_path(vault_path))
+    ids = [str(noted.get(name)) for name in ("head", "upstream", "result")]
+    head, upstream, result = ids
+    left: list[str] = []
+    if all(map(_OBJECT_ID.fullmatch, ids)) and _is_ancestor(vault_path, upstream, "HEAD") is False \
+            and _is_ancestor(vault_path, head, "HEAD"):
+        if operation_in_progress(vault_path):
+            return []
+        try:
+            with logline.vault_lock(vault_path):
+                left = _restore_half_merged(vault_path, head, result)
+        except (OSError, subprocess.SubprocessError) as exc:
+            why = _not_run(exc, "git timed out" + _left_lock(vault_path))
+            raise OSError(f"a merge was cut off half-way and nothing is committed until it can be undone: {why}") from exc
+    _forget_merge(vault_path)
+    return [f"⚠️ A merge was cut off; {', '.join(left)} may hold what somebody typed and stays as it is"] if left else []
+
+
+def _restore_half_merged(vault_path: Path, head: str, result: str) -> list[str]:
+    """Put back the files of commit `head` that differ in the tree `result`,
+    and take away those only `result` has. A file is replaced only while it
+    is what a checkout of `result` leaves: missing, complete, or its first
+    part. Returns the others. git writes only files that are missing, so one
+    saved meanwhile stays too."""
+    top = Path(_ran(vault_path, "rev-parse", "--show-toplevel").rstrip("\r\n"))
+    paths = _names(top, head, result)
+    stamps = {rel: _stamp(top / rel) for rel in paths}
+    unlike_result, unlike_head = _unlike(top, result, paths), _unlike(top, head, paths)
+    left = []
+    for rel in sorted(unlike_head | _names(top, "--diff-filter=A", head, result)):
+        file = top / rel
+        if not os.path.lexists(file):
+            continue
+        ours = _in_its_folder(top, rel) and (rel not in unlike_result or _is_first_part(top, rel, (result, head)))
+        if ours and _stamp(file) == stamps[rel]:
+            file.unlink()
+        else:
+            left.append(rel)
+    missing = [rel for rel in sorted(unlike_head) if not os.path.lexists(top / rel)]
+    if missing:
+        written = run_git(top, "checkout-index", "-q", "-z", "--stdin", input="\0".join(missing) + "\0",
+                          timeout=MERGE_TIMEOUT_SECONDS, grace=_GRACE_SECONDS)
+        if written.returncode != 0:
+            raise OSError(f"git could not put every note back: {_reason(written)}")
+    return left
+
+
+def _ran(repo: Path, *args: str, input: str | None = None) -> str:
+    """stdout of a git that may take the index lock; OSError when it fails."""
+    result = _git_retrying_lock(repo, *args, input=input)
+    if result.returncode != 0:
+        raise OSError(f"git {' '.join(args[:2])} failed: {_reason(result)}")
+    return result.stdout
+
+
+def _names(top: Path, *what: str) -> set[str]:
+    listed = _ran(top, "diff", "--name-only", "-z", "--no-renames", "--no-ext-diff", "--ignore-submodules", *what)
+    return set(listed.split("\0")) - {""}
+
+
+def _unlike(top: Path, tree: str, paths: set[str]) -> set[str]:
+    """Those of `paths` in `tree` whose file isn't what git would check out
+    for it; the index holds them as `tree` has them afterwards."""
+    if not paths:
+        return set()
+    _ran(top, "--literal-pathspecs", "reset", "-q", "--pathspec-from-file=-", "--pathspec-file-nul", tree,
+         input="\0".join(sorted(paths)) + "\0")
+    return _names(top) & paths
+
+
+def _stamp(file: Path) -> tuple[int, int] | None:
+    try:
+        found = os.lstat(file)
+    except OSError:
+        return None
+    return found.st_mtime_ns, found.st_size
+
+
+def _in_its_folder(top: Path, rel: str) -> bool:
+    """Whether `rel` is a plain file that no link leads to."""
+    file = top / rel
+    folder = os.path.join(os.path.realpath(top), *rel.split("/")[:-1])
+    same = os.path.normcase(os.path.realpath(file.parent)) == os.path.normcase(os.path.normpath(folder))
+    return same and file.is_file() and not file.is_symlink()
+
+
+def _is_first_part(top: Path, rel: str, trees: tuple[str, ...]) -> bool:
+    """Whether the file holds the beginning of what one of `trees` has for
+    it, whatever the line ends."""
+    # platform: latin-1 maps every byte to one character, so files that aren't text compare byte by byte too.
+    written = (top / rel).read_text(encoding="latin-1")
+    for tree in trees:
+        stored = run_git(top, "cat-file", "blob", f"{tree}:{rel}", encoding="latin-1")
+        if stored.returncode == 0 and stored.stdout.startswith(written):
+            return True
+    return False
+
+
 def _left_lock(vault_path: Path) -> str:
     """What to add about an ended git when its index lock is still there.
     It is never deleted here: another git may have taken it since."""
@@ -467,25 +666,28 @@ def _left_lock(vault_path: Path) -> str:
 
 @dataclass(frozen=True)
 class Tip:
-    """The checked-out branch at one moment: its `commit`, its `upstream` as
-    last fetched, and where that lives (`ref` on `remote`)."""
+    """The checked-out `branch` at one moment: its `commit`, its `upstream` as
+    last fetched, where that lives (`ref` on `remote`), and the one a plain
+    `git push` would send it to, as fetched too; empty when to none."""
 
+    branch: str
     commit: str
     upstream: str
     remote: str
     ref: str
+    push: str
 
 
 def tip(vault_path: Path) -> Tip:
     """Read in one git call, so the parts belong together whatever another
     program commits or checks out meanwhile. Raises OSError without one."""
-    fields = ("HEAD", "objectname", "upstream", "upstream:remotename", "upstream:remoteref")
+    fields = ("HEAD", "refname:short", "objectname", "upstream", "upstream:remotename", "upstream:remoteref", "push")
     listed = run_git(vault_path, "for-each-ref", "--format=" + "%00".join(f"%({field})" for field in fields), "refs/heads")
     if listed.returncode != 0:
         raise OSError(f"git for-each-ref failed: {_reason(listed)}")
     for line in listed.stdout.splitlines():
         current, *parts = line.split("\0")
-        if current == "*" and len(parts) == 4 and all(parts):
+        if current == "*" and len(parts) == 6 and all(parts[:-1]):
             return Tip(*parts)
     raise OSError("git can't tell which commit to push, or where")
 
@@ -493,10 +695,16 @@ def tip(vault_path: Path) -> Tip:
 def push_ahead(vault_path: Path, checked: Tip) -> tuple[int, str | None]:
     """Push `checked.commit`, and nothing committed since, when it is ahead
     of its upstream: (commits pushed, a warning when that failed, PUSH_HUNG
-    when it took too long)."""
+    when it took too long). Only where a plain `git push` would send the
+    branch: a side branch that follows `main` isn't published as `main`."""
     ahead = _count(vault_path, f"{checked.upstream}..{checked.commit}")
     if ahead == 0:
         return 0, None
+    if checked.push != checked.upstream:
+        follows, goes = (name.removeprefix("refs/remotes/") for name in (checked.upstream, checked.push))
+        where = f"to {goes}" if goes else "nowhere"
+        return 0, (f"⚠️ Nothing was pushed: the vault's branch {checked.branch} follows {follows}, "
+                   f"but a plain git push would send it {where}")
     try:
         push = run_git(vault_path, "push", "--quiet", checked.remote, f"{checked.commit}:{checked.ref}",
                        timeout=_PUSH_TIMEOUT_SECONDS)

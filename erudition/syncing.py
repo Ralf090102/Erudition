@@ -11,7 +11,8 @@ refuses to merge over them, so the commit comes before the merge. What can't
 be committed (an unsafe Daily line, access files nobody approved) holds the
 commit and the push, never the pull. A merge, rebase, cherry-pick or revert
 somebody has open in the vault stops everything: nothing is committed, merged
-or aborted until they finish it. What is pushed is the one commit that was
+or aborted until they finish it. A merge of ours that was cut off half-way is
+undone before anything is committed. What is pushed is the one commit that was
 checked, whatever another program commits meanwhile.
 
 Locks nest one way only: `lock`, then `logline.vault_lock` around the merge.
@@ -128,16 +129,17 @@ def pull(config: EruditionConfig, *, wait: float = 5, back_off: bool = False) ->
         if not (manifest.git_sync_enabled and git_utils.is_top_folder(vault)):
             return None
         with lock(vault, wait):
+            left = "; ".join(map(_plain, git_utils.undo_cut_off_merge(vault))) or None
             if marked := git_utils.conflicted_files(vault):
                 return _markers(marked)
             if operation := git_utils.operation_in_progress(vault):
                 return _plain(git_utils.unfinished(operation))
             if not git_utils.has_upstream(vault):
-                return None
+                return left
             if warning := _fetch(vault, ("fetch",) if back_off else ()):
                 return _plain(warning)
             merge = _merge(vault)
-            return _plain(merge.detail) if merge.detail and not merge.uncommitted else None
+            return _plain(merge.detail) if merge.detail and not merge.uncommitted else left
     except SyncBusy:
         return None
     except Exception as exc:  # noqa: BLE001
@@ -184,11 +186,12 @@ def _hung_path(vault: Path) -> Path:
 
 def _hung(vault: Path) -> dict[str, float]:
     """When each network step last hung on this machine, for those that did
-    within HUNG_SECONDS. A time that can't be one, or lies ahead, is none."""
+    within HUNG_SECONDS. A time that can't be one, or lies ahead, is none.
+    Compared without arithmetic on it: a huge whole number fits no float."""
     now = time.time()
     stored = read_json(_hung_path(vault))
     times = {step: at for step in _HUNG if isinstance(at := stored.get(step), (int, float)) and not isinstance(at, bool)}
-    return {step: at for step, at in times.items() if 0 <= now - at < HUNG_SECONDS}
+    return {step: at for step, at in times.items() if now - HUNG_SECONDS < at <= now}
 
 
 def _tell_hung(vault: Path, step: str, warning: str | None) -> None:
@@ -218,6 +221,7 @@ def _fetch(vault: Path, back_off: Iterable[str]) -> str | None:
 
 def _sync(config: EruditionConfig, manifest: Manifest, push_access: str | None, back_off: bool) -> SyncResult:
     vault = config.vault_path
+    left = git_utils.undo_cut_off_merge(vault)
     if marked := git_utils.conflicted_files(vault):
         return _result("conflict", [_markers(marked)])
     if operation := git_utils.operation_in_progress(vault):
@@ -237,7 +241,7 @@ def _sync(config: EruditionConfig, manifest: Manifest, push_access: str | None, 
     if merge.outcome in ("conflict", "unfinished"):
         return _result("conflict", [merge.detail])
     problem = problem or (merge.detail if merge.outcome == "refused" else None)
-    notes = ([problem] if problem else []) + ([f"Pulled {_commits(merge.commits)}"] if merge.commits else [])
+    notes = ([problem] if problem else []) + ([f"Pulled {_commits(merge.commits)}"] if merge.commits else []) + left
 
     tip = None if held else git_utils.tip(vault)
     change = _access_change(config, push_access, tip)
