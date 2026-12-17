@@ -1,0 +1,294 @@
+"""Every route of `erudition ui` on `page_world`, over HTTP on a real
+process, for the personal account and for acme. The whole visit is
+`tests/fixtures/page/<viewer>.json`; what isn't an answer's shape is below.
+`page_world`'s `claude` stands in for the real one."""
+
+from __future__ import annotations
+
+import http.client
+import json
+import os
+import re
+import time
+from pathlib import Path
+
+import pytest
+
+import erudition
+import page_world
+from erudition import refusals, threadpage, ui
+from erudition.manifest import DEFAULT_MANIFEST_PATH
+from page_world import git
+from test_ui_server import Ui, start  # noqa: F401  (fixture)
+
+FIXTURES = Path(__file__).parent / "fixtures" / "page"
+TIME = re.compile(r"\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d[+-]\d\d:\d\d")
+BAKERY, GARDEN = "01-Projects/Bakery/Bakery.md", "01-Projects/Garden/Garden.md"
+
+
+@pytest.fixture
+def vault(tmp_path, monkeypatch):
+    vault = page_world.build(tmp_path, monkeypatch)
+    monkeypatch.setenv("UI_WORLD_CLOCK", "1")
+    monkeypatch.setenv("PYTHONPATH", str(Path(__file__).parent))
+    return vault
+
+
+@pytest.fixture
+def visit(start, vault, tmp_path, monkeypatch):  # noqa: F811
+    """Log in as an account; "" is personal. Later visits use the first one's server."""
+    def _visit(account: str = "", thread: str | None = None, **limits: float) -> Ui:
+        with monkeypatch.context() as env:
+            if account:
+                env.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / f"home/.claude-{account}"))
+            server = start(**limits).login()
+        if thread:
+            log_in(server, vault, account or "personal", thread)
+        return server
+
+    return _visit
+
+
+def control(vault: Path, action: str, **body: object) -> dict:
+    state = json.loads((vault / ".erudition/ui.json").read_text(encoding="utf-8"))
+    answer = ui._ask(state, action, 10, body)
+    assert answer is not None
+    return answer
+
+
+def log_in(server: Ui, vault: Path, account: str, thread: str) -> tuple[int, str]:
+    """Use a thread's link, as the tab that T3 Code opens does."""
+    link = control(vault, "login-link", account=account, thread=thread)["link"]
+    status, text, _ = server.ask("POST", "/api/login", {"token": link.split("#login=")[1]}, X_Erudition_Key=None)
+    server.key = json.loads(text).get("key", "")
+    return status, text
+
+
+def post(server: Ui, path: str, body: object) -> tuple[int, dict]:
+    status, text, _ = server.ask("POST", path, body)
+    return status, json.loads(text)
+
+
+def synced(server: Ui) -> dict:
+    """The document once no sync runs."""
+    for _ in range(600):
+        document = server.home()
+        if document["sync"] is None or document["sync"]["state"] != "syncing":
+            return document
+        time.sleep(0.05)
+    raise AssertionError("the sync never ended")
+
+
+def plain(answer: object, vault: Path) -> object:
+    """An answer with what differs between runs replaced by its name."""
+    places = {str(vault): "<vault>", str(vault.parent / "code"): "<code>"}
+
+    def put(value: object, key: str = "") -> object:
+        if isinstance(value, dict):
+            return {name: put(kept, name) for name, kept in value.items()}
+        if isinstance(value, list):
+            return [put(kept, key) for kept in value]
+        if not isinstance(value, str):
+            return value
+        for place, name in places.items():
+            if value.startswith(place):
+                return name + value[len(place):].replace("\\", "/")
+        if key == "key" and len(value) == 43:
+            return "<key>"
+        if key in ("at", "generated_at", "deleted") and TIME.fullmatch(value):
+            return "<time>"
+        return "<version>" if key in ("erudition", "installed") and value == erudition.__version__ else value
+
+    return put(answer)
+
+
+@pytest.mark.parametrize("viewer, thread", [("personal", "thread-garden"), ("acme", "thread-bakery")])
+def test_every_route_answers_as_written(visit, vault, viewer, thread):
+    """`PAGE_FIXTURES=write` writes the answers down, to be read and then
+    committed when a shape changes on purpose."""
+    target = FIXTURES / f"{viewer}.json"
+    steps = json.loads(target.read_text(encoding="utf-8"))
+    server = visit("" if viewer == "personal" else viewer, sync_join=0.1)
+    told = []
+    for step in steps:
+        method, path = step["route"].split(" ")
+        synced(server)
+        if path == "/api/login":
+            status, text = log_in(server, vault, viewer, thread)
+        else:
+            status, text, _ = server.ask(method, path, step.get("request") if method == "POST" else None)
+        told.append({**step, "status": status, "answer": plain(json.loads(text), vault)})
+        if path in ("/api/login", "/api/sync"):
+            synced(server)
+    if os.environ.get("PAGE_FIXTURES") == "write":
+        target.write_text(json.dumps(told, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
+        return
+    for step, got in zip(steps, told, strict=True):
+        assert got == step
+
+
+def test_an_image_is_served_to_run_nothing(visit, vault):
+    server = visit("acme")
+    connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=20)
+    connection.request("GET", "/api/image?path=01-Projects%2FBakery%2Foven.png", headers={"X-Erudition-Key": server.key})
+    answer = connection.getresponse()
+    assert (answer.status, answer.read()) == (200, page_world.PIXEL)
+    assert answer.getheader("Content-Type") == "image/png"
+    assert answer.headers.get_all("Content-Security-Policy") == ["sandbox; default-src 'none'; style-src 'unsafe-inline'"]
+    connection.close()
+    (vault / "01-Projects/Garden/plan.png").write_bytes(page_world.PIXEL)
+    hidden, missing = (server.ask("GET", f"/api/image?path=01-Projects/Garden/{name}.png")[:2] for name in ("plan", "nope"))
+    assert hidden == missing and hidden[0] == 404
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/api/thread", {}), ("/api/thread", {"thread": 3}), ("/api/thread", {"thread": "t" * 129}), ("/api/split", {}),
+    ("/api/note", {"path": ["x"]}), ("/api/search", {}), ("/api/search", {"query": "x", "archive": 1}),
+    ("/api/objectives", {"path": BAKERY, "request": "tick"}), ("/api/memories/change", {"id": "a", "version": "b"}),
+    ("/api/memories/undo", {"undo": None}), ("/api/sync", {"push_access": 1}), ("/api/settings", {}),
+    ("/api/settings", {"open_in_threads": "no"}), ("/api/count", {"what": "steps"}), ("/api/ping", {"page": "a", "thread": 3}),
+])
+def test_a_body_of_another_shape_is_refused(visit, path, body):
+    status, answer = post(visit(), path, body)
+    assert status == 400 and answer["error"]
+
+
+# --- changes ---------------------------------------------------------------------------
+
+
+def test_what_an_account_may_not_change_is_in_the_refusal_log(visit, vault):
+    acme = visit("acme")
+    hidden = post(acme, "/api/objectives", {"path": GARDEN, "request": {"do": "tick", "line": "- [ ] Order seeds"}})
+    missing = post(acme, "/api/objectives", {"path": "01-Projects/Nope/Nope.md", "request": {"do": "tick", "line": "x"}})
+    assert hidden == missing and hidden[0] == 404
+    personal = threadpage.lookup(vault, "thread-garden")
+    assert personal and personal.account == "personal"
+    assert post(acme, "/api/memories/delete", {"id": "ac8aadfe64c50bc978fce51dc0f8e770", "version": "x"})[0] == 404
+    told = [(r["account"], r["action"], r["surface"], r["path"]) for r in refusals.read(vault)]
+    assert ("acme", "write", "ui", GARDEN) in told
+    assert ("acme", "write", "ui", "memory ac8aadfe64c50bc978fce51dc0f8e770") in told
+    assert "- [ ] Order seeds" in (vault / GARDEN).read_text(encoding="utf-8")
+
+
+def test_a_step_that_fails_after_the_write_is_a_fixed_sentence_for_an_account(visit, vault):
+    (vault / "System/note-interface.toml").write_text("[folders\nprivate-reason", encoding="utf-8")
+    body = {"path": BAKERY, "request": {"do": "tick", "line": "- [ ] Holiday menu page"}}
+    _, own = post(visit("acme"), "/api/objectives", body)
+    assert own["state"] == "done" and own["warnings"] in ([], ["Saved, but a step after it failed."])
+    assert "private-reason" not in json.dumps(own)
+
+
+def test_a_vault_another_program_writes_to_is_busy_and_answered(visit, vault):
+    from erudition import logline
+
+    server = visit()
+    with logline.vault_lock(vault):
+        status, answer = post(server, "/api/objectives", {"path": BAKERY, "request": {"do": "add", "text": "Late"}})
+    assert (status, answer["state"]) == (200, "busy")
+
+
+# --- sync --------------------------------------------------------------------------------
+
+
+def commits(vault: Path, ref: str = "origin/main") -> int:
+    return int(git(vault, "rev-list", "--count", ref))
+
+
+def test_two_quick_changes_are_one_sync(visit, vault):
+    server = visit(sync_join=1)
+    synced(server)
+    before = commits(vault)
+    for text in ("Ask the baker", "Buy flour"):
+        assert post(server, "/api/objectives", {"path": BAKERY, "request": {"do": "add", "text": text}})[1]["state"] == "done"
+    assert synced(server)["sync"]["state"] == "synced"
+    assert commits(vault) == before + 1 and "Buy flour" in git(vault, "show", f"origin/main:{BAKERY}")
+
+
+def test_changed_access_files_wait_for_the_personal_page(visit, vault):
+    personal, acme = visit(sync_join=0.1), visit("acme")
+    synced(personal)
+    manifest = vault / DEFAULT_MANIFEST_PATH
+    manifest.write_text(manifest.read_text(encoding="utf-8") + "\n# a change\n", encoding="utf-8")
+    before = commits(vault)
+
+    post(acme, "/api/objectives", {"path": BAKERY, "request": {"do": "add", "text": "Ask the baker"}})
+    held = synced(personal)["sync"]
+    assert (held["state"], held["files"], bool(held["version"])) == ("held", ["System/machines.toml"], True)
+    assert synced(acme)["sync"] == {"state": "failed", "at": held["at"]}
+    assert post(acme, "/api/sync", {"push_access": held["version"]})[0] == 403
+    assert post(personal, "/api/sync", {"push_access": "another"})[0] == 200
+    assert synced(personal)["sync"]["state"] == "held" and commits(vault) == before
+
+    post(personal, "/api/sync", {"push_access": held["version"]})
+    assert synced(personal)["sync"]["state"] == "synced" and commits(vault) > before
+
+
+def test_a_change_made_as_the_server_ends_still_goes_out(visit, vault):
+    server = visit(sync_join=30, idle=1, bye=0.2)
+    post(server, "/api/ping", {"page": "a"})
+    post(server, "/api/objectives", {"path": BAKERY, "request": {"do": "add", "text": "Last words"}})
+    post(server, "/api/bye", {"page": "a"})
+    assert server.ends() == 0
+    assert "Last words" in git(vault, "show", f"origin/main:{BAKERY}")
+
+
+def test_a_vault_without_git_sync_says_nothing_to_an_account(visit, vault):
+    manifest = vault / DEFAULT_MANIFEST_PATH
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace("enabled = true", "enabled = false"), encoding="utf-8")
+    assert synced(visit())["sync"]["state"] == "off" and synced(visit("acme"))["sync"] is None
+
+
+# --- whose tab, and how long a link lasts ---------------------------------------------------
+
+
+def test_a_work_session_in_a_thread_ends_the_personal_tab_there(visit, vault):
+    personal, elsewhere = visit(thread="thread-garden"), visit(thread="thread-other")
+    home, work = visit(), visit("acme", thread="thread-garden")
+    waiting = control(vault, "login-link", account="personal", thread="thread-garden")["link"].split("#login=")[1]
+    control(vault, "bind", account="acme", thread="thread-garden")
+
+    status, text, _ = personal.ask("GET", "/api/home")
+    assert status == 403 and json.loads(text)["reason"] == "login"
+    assert personal.ask("POST", "/api/login", {"token": waiting}, X_Erudition_Key=None)[0] == 403
+    for server in (elsewhere, home, work):
+        server.home()
+
+
+def test_a_threads_link_outlives_the_wait_for_a_page_and_a_closed_tab(visit, vault):
+    server = visit(no_page=0.5, bye=0.2, idle=0.5, thread_login=4)
+    link = control(vault, "login-link", account="personal", thread="thread-garden")["link"]
+    post(server, "/api/ping", {"page": "a"})
+    post(server, "/api/bye", {"page": "a"})
+    time.sleep(1.5)
+    status, text, _ = server.ask("POST", "/api/login", {"token": link.split("#login=")[1]}, X_Erudition_Key=None)
+    assert status == 200 and json.loads(text)["thread"] == "thread-garden"
+    assert server.ends() == 0
+
+
+def test_a_threads_link_runs_out_and_the_server_with_it(visit, vault):
+    server = visit(no_page=0.2, bye=0.2, idle=0.2, thread_login=1)
+    control(vault, "login-link", account="personal", thread="thread-garden")
+    begun = time.monotonic()
+    assert server.ends() == 0 and time.monotonic() - begun > 0.7
+
+
+def test_a_page_is_open_for_its_thread_until_it_closes_or_falls_silent(visit, vault):
+    def is_open(account: str = "acme", thread: str = "thread-bakery") -> bool:
+        return control(vault, "thread-open", account=account, thread=thread)["open"]
+
+    server = visit("acme", page_silent=1)
+    assert not is_open()
+    post(server, "/api/ping", {"page": "a", "thread": "thread-bakery"})
+    assert is_open() and not is_open("personal") and not is_open(thread="thread-garden")
+    time.sleep(1.3)
+    assert not is_open()
+    post(server, "/api/ping", {"page": "a", "thread": "thread-bakery"})
+    post(server, "/api/bye", {"page": "a", "thread": "thread-bakery"})
+    assert not is_open()
+
+
+def test_the_first_login_from_a_threads_link_marks_it_opened(visit, vault):
+    server = visit()
+    assert not threadpage.was_opened(vault, "thread-garden")
+    log_in(server, vault, "personal", "thread-garden")
+    assert threadpage.was_opened(vault, "thread-garden")

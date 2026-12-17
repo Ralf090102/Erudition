@@ -99,7 +99,8 @@ def bind(vault: Path, thread: str, transcript: str) -> None:
 def lookup(vault: Path, thread: str, view: AccountView | None = None) -> Bound | None:
     """The session bound to `thread`, if the viewer may see it. None also for
     a file that doesn't hold together or names no session of an account.
-    `~/.claude` is personal whatever the lock records."""
+    `~/.claude` is personal whatever the lock records, and a folder two
+    accounts share is nobody's but the personal account's to see."""
     record = dailynote.read_json(_file(vault, thread, ".json"))
     return _bound(record, _folders(vault, view), view) if record.get("thread") == thread else None
 
@@ -109,12 +110,12 @@ def _bound(record: dict[str, Any], folders: dict[str, Path], view: AccountView |
     if not all(isinstance(value, str) for value in (thread, provider, path, at)):
         return None
     transcript = Path(str(path))
-    places = [*folders.items(), (access.PERSONAL, access.personal_config_dir())]
-    owner, folder = next(((name, folder) for name, folder in places if access.inside(transcript, folder / "projects")), (None, None))
-    if owner is None or folder is None or (view is not None and owner != view.account):
+    places = [(access.PERSONAL, access.personal_config_dir()), *folders.items()]
+    owners = [(name, folder) for name, folder in places if access.inside(transcript, folder / "projects")]
+    if not owners or (view is not None and any(name != view.account for name, _ in owners)):
         return None
     transcript = transcript.resolve()
-    return Bound(str(thread), str(provider), owner, folder, transcript, str(at)) if _is_session(transcript) else None
+    return Bound(str(thread), str(provider), *owners[0], transcript, str(at)) if _is_session(transcript) else None
 
 
 def _is_session(transcript: Path) -> bool:
@@ -142,9 +143,15 @@ def _folders(vault: Path, view: AccountView | None = None) -> dict[str, Path]:
 
 def config_dirs(vault: Path, view: AccountView | None = None) -> dict[str, Path]:
     """The config folders the viewer may see sessions and memories of: all
-    for the personal account, its own for any other."""
+    for the personal account, for any other its own, if it shares it with
+    none."""
     folders = _folders(vault, view)
-    return folders if view is None else {name: folder for name, folder in folders.items() if name == view.account}
+    if view is None:
+        return folders
+    own = folders.get(view.account)
+    others = [access.personal_config_dir(), *(folder for name, folder in folders.items() if name != view.account)]
+    return {} if own is None or any(
+        access.same_folder(own, other) or access.same_folder(own / "projects", other / "projects") for other in others) else {view.account: own}
 
 
 def mark_opened(vault: Path, thread: str) -> None:
@@ -288,7 +295,8 @@ class Threads:
         record = self._record(bound)
         if bound is None or record is None or not record.started:
             return None
-        split = sessions.split_for(sessions.PROVIDERS[bound.provider], record, bound.config_dir, self._cache(), vault=self.vault)
+        folder = None if access.same_folder(bound.config_dir, access.personal_config_dir()) else bound.config_dir
+        split = sessions.split_for(sessions.PROVIDERS[bound.provider], record, folder, self._cache(), vault=self.vault)
         return split.as_json() if split else None
 
     def _cache(self) -> Path:

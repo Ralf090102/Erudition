@@ -164,7 +164,8 @@ def recent(
     provider: Provider, config_dirs: dict[str, Path], limit: int = 12, cache_dir: Path | None = None
 ) -> list[dict[str, Any]]:
     """The newest `limit` sessions with a prompt by a person over the named
-    accounts' config folders, newest first. `window` is known for a model
+    accounts' config folders, newest first. A link out of an account's folder
+    is not followed. `window` is known for a model
     that `split_for` has met with the same `cache_dir`, `limit` and `share`
     as in `compacts_at` and `share_of`."""
     rows = []
@@ -173,6 +174,8 @@ def recent(
         for transcript in provider.transcripts(config_dir):
             if found == limit:
                 break
+            if not access.inside(transcript, config_dir):
+                continue
             record = provider.glance(transcript)
             if record is None:
                 continue
