@@ -17,6 +17,7 @@ runs on the machine updates only the first.
 
 from __future__ import annotations
 
+import os
 import re
 import sqlite3
 from collections.abc import Iterator
@@ -31,8 +32,9 @@ from erudition.dailynote import ensure_workdir
 MAX_LINK_CHARS = 1000
 MAX_HEADING_MARKS = 8
 MAX_LINKED_LINE = 10_000
+MAX_EMBED_SCAN = 400_000
 
-_MD_LINK_RE = re.compile(r"\]\(<?([^)>\n]{1,1000}?)>?(?:\s+\"[^\"]*\")?\)")
+_MD_LINK_RE = re.compile(r"\]\(<?((?:(?!\]\()[^)>\n]){1,1000}?)>?(?:(?<!\s)\s++\"[^\"]*+\")?\)")
 _EXTERNAL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:|//")
 _PAGE_TABLES = (
     "CREATE TABLE IF NOT EXISTS pages (id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, mtime REAL NOT NULL)",
@@ -69,10 +71,18 @@ class Link:
 
 
 def parsed(rel: str, content: str) -> lint.Note:
-    """The note, its longest lines read as empty: lint's link patterns take
-    time with the square of a line's length."""
+    """The note as the index reads it, in time that grows with its length."""
     lines = content.replace("\r\n", "\n").split("\n")
-    return lint.parse_note(rel, "\n".join(x if len(x) <= MAX_LINKED_LINE else "" for x in lines), len(content))
+    return lint.parse_note(rel, "\n".join(map(_bounded_line, lines)), len(content))
+
+
+def _bounded_line(line: str) -> str:
+    """The line without what costs lint's patterns the square of its length:
+    empty when it is very long, and without the `!` of its images (which no
+    index holds) when they are too many for the pattern that looks for them."""
+    if len(line) > MAX_LINKED_LINE:
+        return ""
+    return line.replace("![", " [") if line.count("![") * len(line) > MAX_EMBED_SCAN else line
 
 
 def page_title(rel: str, note: lint.Note) -> str:
@@ -191,8 +201,8 @@ def update_file(vault_path: Path, rel_path: str, content: str, mtime: float) -> 
         return None
     with closing(conn):
         try:
-            _upsert_file(conn, rel_path, content, mtime)
-            conn.commit()
+            with _writing(conn):
+                _upsert_file(conn, rel_path, content, mtime)
         except sqlite3.OperationalError as exc:
             return f"search index update skipped: {exc}"
     return None
@@ -202,11 +212,49 @@ def sync_index(conn: sqlite3.Connection, vault_path: Path) -> int:
     """Bring the index up to date with the vault via a cheap mtime scan:
     reindex anything new or changed, drop anything deleted. Returns the
     number of files reindexed.
+
+    The write lock is taken only when something is stale, and what is stale
+    is looked up again under it: another process may have indexed it while
+    this one waited.
     """
     on_disk = _note_mtimes(vault_path)
-    indexed = dict(conn.execute("SELECT path, mtime FROM file_meta").fetchall())
-    pages = dict(conn.execute("SELECT path, mtime FROM pages").fetchall())
+    if _is_current(conn, vault_path, on_disk):
+        return 0
+    with _writing(conn):
+        return _reindex_stale(conn, vault_path)
 
+
+@contextmanager
+def _writing(conn: sqlite3.Connection) -> Iterator[None]:
+    """One write transaction, its lock held from the start, so what is read
+    in it stays true until the commit. Rolled back on any error."""
+    conn.execute("BEGIN IMMEDIATE")
+    try:
+        yield
+        conn.commit()
+    except BaseException:
+        conn.rollback()
+        raise
+
+
+def _indexed(conn: sqlite3.Connection) -> tuple[dict[str, float], dict[str, float]]:
+    """The mtimes of `notes_fts` and of `pages`, by path."""
+    return (dict(conn.execute("SELECT path, mtime FROM file_meta").fetchall()),
+            dict(conn.execute("SELECT path, mtime FROM pages").fetchall()))
+
+
+def _is_current(conn: sqlite3.Connection, vault_path: Path, on_disk: dict[str, float]) -> bool:
+    """Whether a writer would find nothing to do. A note nobody here may open
+    stays unindexed, so it counts as nothing."""
+    return all(table.keys() <= on_disk.keys()
+               and not any(table.get(rel) != mtime and os.access(vault_path / rel, os.R_OK)
+                           for rel, mtime in on_disk.items())
+               for table in _indexed(conn))
+
+
+def _reindex_stale(conn: sqlite3.Connection, vault_path: Path) -> int:
+    on_disk = _note_mtimes(vault_path)
+    indexed, pages = _indexed(conn)
     changed = 0
     for rel_path, mtime in on_disk.items():
         stale_note, stale_page = indexed.get(rel_path) != mtime, pages.get(rel_path) != mtime
@@ -226,9 +274,6 @@ def sync_index(conn: sqlite3.Connection, vault_path: Path) -> int:
         conn.execute("DELETE FROM file_meta WHERE path = ?", (rel_path,))
         _drop_page(conn, rel_path)
         changed += 1
-
-    if changed:
-        conn.commit()
     return changed
 
 
@@ -250,13 +295,12 @@ def rebuild_index(vault_path: Path) -> int:
     """Full rebuild: drop everything and reindex from scratch. The manual
     escape hatch behind the rebuild_search_index tool.
     """
-    with closing(open_index(vault_path)) as conn:
+    with closing(open_index(vault_path)) as conn, _writing(conn):
         conn.execute("DELETE FROM notes_fts")
         conn.execute("DELETE FROM file_meta")
         for table in ("pages_fts", "page_links", "pages"):
             conn.execute(f"DELETE FROM {table}")
-        conn.commit()
-        return sync_index(conn, vault_path)
+        return _reindex_stale(conn, vault_path)
 
 
 @contextmanager
