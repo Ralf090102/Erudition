@@ -15,8 +15,11 @@ concurrency:
 # No job may have a job-level `if` that is false on pull_request: a skipped job leaves a check run
 # that isn't success, and the merge gate needs every check run green. OS-specific work goes in steps.
 
+# The full matrix runs on a push to main and on a release PR; an ordinary PR runs no macOS and only
+# the oldest Python on Windows, in more shards. Either way Windows takes 8 test jobs.
+# platform: a matrix can't read `env`, so the full-or-PR condition is repeated where it's needed.
 env:
-  WINDOWS_SHARDS: 4
+  WINDOWS_SHARDS: ${{ (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && 4 || 8 }}
 
 jobs:
   release-check:
@@ -44,28 +47,31 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      # Windows runs each Python version as four shards (pytest-split on .test_durations, medians
-      # from Windows runners; keep WINDOWS_SHARDS in step); the other OSes run whole, as shard 1.
-      # `Tests summary` proves the shards ran every test once.
+      # Windows runs each Python version in WINDOWS_SHARDS shards (pytest-split on .test_durations,
+      # medians from Windows runners); the other OSes run whole, as shard 1. `Tests summary` proves
+      # the shards ran every test once.
       matrix:
-        # GitHub leaves macOS jobs waiting 5 to 15 minutes for a runner, so a PR runs them only when
-        # it is a release; every push to main runs them, and Release waits for that run.
+        # GitHub leaves macOS jobs waiting 5 to 15 minutes for a runner.
         os: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && '["windows-latest", "macos-latest", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
-        python-version: ["3.11", "3.13"]
-        shard: [1, 2, 3, 4]
+        python-version: ["3.11", "3.15"]
+        shard: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && '[1, 2, 3, 4]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
         exclude:
-          - os: macos-latest
-            shard: 2
-          - os: macos-latest
-            shard: 3
-          - os: macos-latest
-            shard: 4
-          - os: ubuntu-latest
-            shard: 2
-          - os: ubuntu-latest
-            shard: 3
-          - os: ubuntu-latest
-            shard: 4
+          - os: ${{ (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}
+            python-version: "3.15"
+          - {os: macos-latest, shard: 2}
+          - {os: macos-latest, shard: 3}
+          - {os: macos-latest, shard: 4}
+          - {os: macos-latest, shard: 5}
+          - {os: macos-latest, shard: 6}
+          - {os: macos-latest, shard: 7}
+          - {os: macos-latest, shard: 8}
+          - {os: ubuntu-latest, shard: 2}
+          - {os: ubuntu-latest, shard: 3}
+          - {os: ubuntu-latest, shard: 4}
+          - {os: ubuntu-latest, shard: 5}
+          - {os: ubuntu-latest, shard: 6}
+          - {os: ubuntu-latest, shard: 7}
+          - {os: ubuntu-latest, shard: 8}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -163,7 +169,7 @@ jobs:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
-          python-version: "3.13"
+          python-version: "3.15"
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           enable-cache: true
