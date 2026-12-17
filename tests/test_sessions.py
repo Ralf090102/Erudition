@@ -1,0 +1,644 @@
+"""Tests for erudition/sessions.py (v15 ticket 04).
+
+The transcripts are made up in the shapes real ones have (2026-12-17, Claude
+Code 2.1.351): an MCP tool's answer is `{"result": "..."}` as a string. A fake
+`claude` stands in for the real one, so these tests show what Erudition sends
+and how it takes an answer, not that the real `/context` prints that table."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+from hypothesis import given, settings
+from hypothesis import strategies as st
+
+import access_world
+from conftest import approve
+from erudition import sessions
+from erudition.access import AccountView, load_lock
+from erudition.sessions import PROVIDERS, Record, Split, known_window, recent, split_for, story
+
+SESSION = "11111111-2222-4333-8444-555555555555"
+CLAUDE = PROVIDERS["claude"]
+WRITTEN = "Written: {}\n\n--- {} (current)\n+++ {} (new)\n"
+
+
+class Log:
+    """Writes a made-up transcript, one minute a record."""
+
+    def __init__(self, cwd: str = "/code/widget", entrypoint: str = "t3-code"):
+        self.lines: list[str] = []
+        self.base = {"isSidechain": False, "sessionId": SESSION, "cwd": cwd, "entrypoint": entrypoint}
+        self.calls = 0
+
+    def raw(self, line: str) -> None:
+        self.lines.append(line)
+
+    def add(self, kind: str, **fields) -> None:
+        at = f"2026-12-17T{10 + len(self.lines) // 60:02}:{len(self.lines) % 60:02}:00.000Z"
+        self.raw(json.dumps({**self.base, "type": kind, "timestamp": at, **fields}))
+
+    def prompt(self, text: str, **fields) -> None:
+        self.add("user", message={"role": "user", "content": text}, **fields)
+
+    def answer(self, tokens: int, *blocks: dict, model: str = "claude-opus-5-5", **fields) -> None:
+        usage = {"input_tokens": 2, "cache_creation_input_tokens": 8, "cache_read_input_tokens": tokens - 10,
+                 "output_tokens": 999}
+        self.add("assistant", message={"model": model, "content": list(blocks), "usage": usage}, **fields)
+
+    def tool(self, name: str, given: dict, result, tokens: int = 1000, error: bool = False, **fields) -> None:
+        self.calls += 1
+        call = f"toolu_{self.calls}"
+        self.answer(tokens, {"type": "tool_use", "id": call, "name": name, "input": given}, **fields)
+        if name.startswith("mcp__") and not error:
+            result = json.dumps({"result": result}, ensure_ascii=False)
+        block = {"type": "tool_result", "tool_use_id": call, "content": result}
+        self.add("user", message={"content": [{**block, "is_error": True} if error else block]}, **fields)
+
+    def compaction(self, before: int, after: int, trigger: str = "auto", **fields) -> None:
+        meta = {"trigger": trigger, "preTokens": before, "postTokens": after}
+        self.add("system", subtype="compact_boundary", content="Conversation compacted", compactMetadata=meta, **fields)
+
+    def data(self) -> bytes:
+        return "".join(line + "\n" for line in self.lines).encode("utf-8")
+
+    def save(self, config_dir: Path, session: str = SESSION) -> Path:
+        path = config_dir / "projects" / "-code-widget" / f"{session}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(self.data())
+        return path
+
+
+def file(vault: str, rel: str) -> str:
+    return f"{vault}/{rel}"
+
+
+def everything(vault: str) -> Log:
+    """One of each event, each way a call can fail, and a compaction."""
+    log = Log()
+    log.raw(json.dumps({"type": "mode", "mode": "normal"}))
+    log.prompt("Plan the widget")                                                                        # 10:01
+    log.raw(json.dumps({"type": "ai-title", "aiTitle": "Widget plan"}))
+    log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Widget.md"}, "# Widget\n")                # 10:03, 04
+    log.tool("mcp__my-notes__read_note", {"path": "No.md"}, "Note not found: No.md")
+    log.tool("mcp__my-notes__read_note", {"path": "No.md"}, "Refused: acme has no grant for this path.")
+    log.tool("mcp__my-notes__read_note", {"path": "No.md"}, "boom", error=True)
+    log.tool("Read", {"file_path": file(vault, "Memory/style.md")}, "1\tShort\n")                        # 10:11, 12
+    log.tool("Read", {"file_path": file(vault, "Memory/no.md")}, "<tool_use_error>no", error=True)
+    log.tool("Read", {"file_path": "/code/widget/main.py"}, "1\tpass\n")
+    log.tool("mcp__other__write_note", {"path": "New.md", "content": "# New\n"}, "Written: New.md")      # 10:17, 18
+    log.tool("mcp__other__write_note", {"path": "New.md", "content": "x"}, "Note already exists: New.md. Pass …")
+    log.tool("mcp__other__write_note", {"path": "B.md", "content": "x", "dry_run": True}, "Dry run: would create B.md")
+    log.tool("mcp__other__append_to_note", {"path": "New.md", "content": "more"}, WRITTEN.format(*["New.md"] * 3))
+    log.tool("mcp__other__append_to_note", {"path": "New.md", "content": "x"}, "Nothing written: New.md is locked …")
+    log.tool("mcp__other__str_replace_in_note", {"path": "New.md", "old_string": "a" * 2001, "new_string": "b"},
+             WRITTEN.format(*["New.md"] * 3))                                                            # 10:27, 28
+    log.tool("mcp__other__save_memory", {"type": "fact", "name": "Blue", "content": "Blue"},
+             "Written: Memory/fact_blue.md; indexed in Memory/MEMORY.md")                                # 10:29, 30
+    log.tool("mcp__other__save_memory", {"type": "fact", "name": "Red", "content": "R"}, "Not saved: this vault …")
+    log.tool("Write", {"file_path": file(vault, "Made.md"), "content": "hi"}, "File created successfully at: …")
+    log.tool("Write", {"file_path": file(vault, "Made.md"), "content": "ho"}, "The file … has been updated …")
+    log.tool("Edit", {"file_path": file(vault, "Made.md"), "old_string": "ho", "new_string": "hey"}, "The file …")
+    log.tool("MultiEdit", {"file_path": file(vault, "Made.md"), "edits": [
+        {"old_string": "h", "new_string": "H"}, {"old_string": "y", "new_string": "Y"}]}, "Applied 2 edits")
+    log.tool("Edit", {"file_path": file(vault, "Made.md"), "old_string": "q", "new_string": "r"}, "no", error=True)
+    log.compaction(50_000, 4_000)                                                                        # 10:43
+    log.tool("mcp__my-notes__append_log_line", {"project": "Widget", "what": "Planned it", "outcome": "ready"},
+             "Logged to Daily/2026-12-17.md: - [[Widget]] Planned it → ready", tokens=20_000)            # 10:44, 45
+    log.tool("mcp__my-notes__append_log_line", {"project": "Widget", "what": "Again"},
+             "Already logged: ^abc is in Daily/2026-12-17.md. Nothing written.", tokens=21_000)
+    log.tool("mcp__my-notes__append_log_line", {"project": "Widget", "what": "Again"},
+             "Not logged: the vault is locked. Try again.", tokens=22_000)
+    log.tool("Read", {"file_path": file(vault, "Sub.md")}, "1\tsub\n", tokens=900_000, isSidechain=True)
+    log.compaction(900_000, 1, isSidechain=True)
+    log.raw("{not json")
+    log.raw('["a list"]')
+    return log
+
+
+def at(minute: int) -> str:
+    return f"2026-12-17T10:{minute:02}:00.000Z"
+
+
+def changed(minute: int, path: str, *parts: tuple[str, str], created: bool = False) -> dict:
+    return {"kind": "changed", "at": at(minute), "path": path, "created": created,
+            "parts": [{"before": before, "after": after} for before, after in parts]}
+
+
+EVENTS = [
+    {"kind": "started", "at": at(1)},
+    {"kind": "read", "at": at(4), "path": "01-Projects/Widget.md"},
+    {"kind": "read", "at": at(12), "path": "Memory/style.md"},
+    changed(18, "New.md", ("", "# New\n"), created=True),
+    changed(24, "New.md", ("", "more")),
+    {"kind": "changed", "at": at(28), "path": "New.md", "created": False,
+     "parts": [{"before": "a" * 2000, "after": "b", "cut": True}]},
+    changed(30, "Memory/fact_blue.md", ("", "Blue"), created=True),
+    changed(34, "Made.md", ("", "hi"), created=True),
+    changed(36, "Made.md", ("", "ho")),
+    changed(38, "Made.md", ("ho", "hey")),
+    changed(40, "Made.md", ("h", "H"), ("y", "Y")),
+    {"kind": "compacted", "at": at(43), "before": 50_000, "after": 4_000, "auto": True},
+    {"kind": "logged", "at": at(45), "project": "Widget", "what": "Planned it", "outcome": "ready"},
+]
+
+
+def read(data: bytes, tmp_path: Path) -> Record:
+    path = tmp_path / f"{SESSION}.jsonl"
+    path.write_bytes(data)
+    return CLAUDE.open(path).read()
+
+
+def test_a_session_with_one_of_everything(tmp_path):
+    vault = tmp_path / "my-vault"
+    record = read(everything(vault.as_posix()).data(), tmp_path)
+    assert (record.session, record.title, record.cwd, record.model, record.entrypoint) == (
+        SESSION, "Widget plan", "/code/widget", "claude-opus-5-5", "t3-code")
+    assert (record.started, record.updated) == (at(1), at(49))
+    assert (record.tokens, record.window, record.compactions) == (22_000, None, 1)
+    assert record.growth == [(at(3), 1000), (at(43), 50_000), (at(43), 4_000),
+                             (at(44), 20_000), (at(46), 21_000), (at(48), 22_000)]
+    assert story(record, vault) == EVENTS
+
+
+WHOLE = everything("/v/my-vault").data()
+
+
+@settings(max_examples=60, deadline=None)
+@given(cuts=st.lists(st.integers(0, len(WHOLE)), max_size=12))
+def test_read_in_pieces_is_read_in_one_go(tmp_path_factory, cuts):
+    tmp = tmp_path_factory.mktemp("pieces")
+    whole = read(WHOLE, tmp)
+    path = tmp / "pieces" / f"{SESSION}.jsonl"
+    path.parent.mkdir()
+    path.write_bytes(b"")
+    reader = CLAUDE.open(path)
+    edges = [0, *sorted(cuts), len(WHOLE)]
+    for start, end in zip(edges, edges[1:], strict=False):
+        with path.open("ab") as f:
+            f.write(WHOLE[start:end])
+        reader.read()
+    assert reader.read() == whole
+
+
+def test_a_shrunk_or_replaced_file_is_read_again_and_a_deleted_one_keeps_its_record(tmp_path):
+    path = tmp_path / f"{SESSION}.jsonl"
+    long, short, other = Log(), Log(), Log()
+    long.prompt("one")
+    long.answer(5000)
+    short.answer(100)
+    for _ in range(9):
+        other.answer(700, model="claude-new")
+    path.write_bytes(long.data())
+    reader = CLAUDE.open(path)
+    assert reader.read().tokens == 5000
+    path.write_bytes(short.data())
+    assert (reader.read().tokens, reader.read().started) == (100, at(0))
+    path.write_bytes(other.data())
+    assert (reader.read().model, len(reader.read().growth)) == ("claude-new", 1)
+    path.unlink()
+    assert reader.read().tokens == 700
+
+
+def test_a_session_with_no_answer_yet_and_one_just_compacted(tmp_path):
+    log = Log()
+    log.prompt("Hello")
+    record = read(log.data(), tmp_path)
+    assert (record.tokens, record.model, record.growth) == (0, "", [])
+    log.answer(9000)
+    log.answer(0 + 10, model="<synthetic>")
+    log.compaction(9100, 700, trigger="manual")
+    record = read(log.data(), tmp_path)
+    assert (record.tokens, record.model, record.compactions) == (700, "claude-opus-5-5", 1)
+    assert record.events[-1]["auto"] is False
+
+
+def test_growth_is_thinned_but_keeps_every_compaction(tmp_path):
+    log = Log()
+    for turn in range(1, 1001):
+        log.answer(1000 + turn)
+        if turn % 300 == 0:
+            log.compaction(500_000 + turn, turn)
+    growth = read(log.data(), tmp_path).growth
+    tokens = [t for _, t in growth]
+    assert len(growth) == 120
+    assert {500_300, 300, 500_600, 600, 500_900, 900} <= set(tokens)
+    assert (tokens[0], tokens[-1]) == (1001, 2000)
+
+
+@pytest.mark.parametrize("junk", [
+    {"type": "assistant", "message": "x"},
+    {"type": "assistant", "message": {"model": 3, "usage": {"input_tokens": "9"}, "content": [None, {"type": "tool_use"}]}},
+    {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "t", "name": "Edit", "input": {"edits": 4}}]}},
+    {"type": "user", "timestamp": 5, "message": {"content": [{"type": "tool_result", "tool_use_id": ["x"]}]}},
+    {"type": "system", "subtype": "compact_boundary", "compactMetadata": None},
+    {"type": "custom-title", "customTitle": None},
+])
+def test_a_record_of_another_shape_breaks_nothing(tmp_path, junk):
+    log = Log()
+    log.raw(json.dumps(junk))
+    log.answer(5000)
+    assert read(log.data(), tmp_path).tokens == 5000
+
+
+def test_an_account_sees_only_notes_and_projects_it_may_read(tmp_path):
+    world = access_world.build(tmp_path)
+    approve(world.vault)
+    lock = load_lock(world.vault)
+    log = Log()
+    for path in ("01-Projects/Kioku/Kioku.md", "05-Self/Diary.md", "System/../05-Self/Diary.md", "../outside.md"):
+        log.tool("mcp__my-notes__read_note", {"path": path}, "text")
+    log.tool("Write", {"file_path": str(world.vault / "05-Self" / "Diary.md"), "content": "Dear diary"}, "The file …")
+    log.tool("Read", {"file_path": str(world.vault / "Memory" / "writing.md")}, "text")
+    for project in ("kioku", "Orion"):
+        log.tool("mcp__my-notes__append_log_line", {"project": project, "what": "Did it"}, "Logged to Daily/x.md: …")
+    record = read(log.data(), tmp_path)
+
+    def told(view):
+        return [e.get("path") or e.get("project") for e in story(record, world.vault, view) if e["kind"] != "started"]
+
+    assert told(AccountView("tuncarp", lock, world.vault)) == [
+        "01-Projects/Kioku/Kioku.md", "Memory/writing.md", "kioku"]
+    assert told(None) == ["01-Projects/Kioku/Kioku.md", "05-Self/Diary.md", "05-Self/Diary.md", "05-Self/Diary.md",
+                          "Memory/writing.md", "kioku", "Orion"]
+
+
+def test_a_vault_reached_through_a_link_is_the_same_vault(tmp_path):
+    vault, link = tmp_path / "my-vault", tmp_path / "link"
+    vault.mkdir()
+    (vault / "Note.md").write_text("x", encoding="utf-8")
+    try:
+        link.symlink_to(vault, target_is_directory=True)
+    except OSError:
+        pytest.skip("this machine doesn't let the user make links")
+    log = Log()
+    log.tool("Read", {"file_path": str(link / "Note.md")}, "x")
+    log.tool("Read", {"file_path": str(vault / "Note.md")}, "x")
+    log.tool("Read", {"file_path": str(tmp_path / "my-vault-2" / "Note.md")}, "x")
+    record = read(log.data(), tmp_path)
+    for opened_as in (vault, link):
+        assert [e.get("path") for e in story(record, opened_as)] == [None, "Note.md", "Note.md"]
+
+
+class WindowsVault:
+    """Stands in for the Path of a vault on Windows, on any machine."""
+
+    def __fspath__(self):
+        return "C:\\Users\\dev\\my-vault"
+
+    __str__ = __fspath__
+
+
+def test_windows_paths_are_told_with_slashes(tmp_path):
+    log = Log(cwd="C:\\Users\\dev\\my-vault\\System")
+    log.tool("Edit", {"file_path": "C:\\Users\\dev\\my-vault\\Daily\\a.md", "old_string": "", "new_string": "b"}, "ok")
+    log.tool("Read", {"file_path": "x.toml"}, "ok")
+    log.tool("Read", {"file_path": "D:\\my-vault\\x.md"}, "ok")
+    log.tool("mcp__n__read_note", {"path": "Daily\\a.md"}, "ok")
+    told = story(read(log.data(), tmp_path), WindowsVault())
+    assert [e.get("path") for e in told] == [None, "Daily/a.md", "System/x.toml", "Daily/a.md"]
+
+
+TABLE = """## Context Usage
+
+**Model:** claude-opus-5-5  
+**Tokens:** 60.5k / 200k (30%)
+
+### Estimated usage by category
+
+| Category | Tokens | Percentage |
+|----------|--------|------------|
+| System prompt | 5.4k | 2.7% |
+| MCP tools | 650 | 0.3% |
+| MCP tools (deferred) | 18.8k | 9.4% |
+| Moon rays | 450 | 0.2% |
+| Messages | 54k | 27% |
+| Free space | 106.5k | 53.2% |
+| Autocompact buffer | 33k | 16.5% |
+
+### Skills
+
+| Skill | Source | Tokens |
+|-------|--------|--------|
+| verify | Project | 90 |
+"""
+
+FAKE_CLAUDE = r'''
+import json, os, pathlib, subprocess, sys, time
+here = pathlib.Path(__file__).parent
+with open(here / "runs.jsonl", "a", encoding="utf-8") as f:
+    env = {k: v for k, v in os.environ.items() if k.startswith(("T3CODE_", "ERUDITION_", "CLAUDE", "ERU_"))}
+    f.write(json.dumps({"argv": sys.argv[1:], "env": env, "cwd": os.getcwd()}) + "\n")
+mode = (here / "mode").read_text(encoding="utf-8")
+if mode == "hang":
+    child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
+    (here / "pids").write_text(f"{os.getpid()} {child.pid}", encoding="utf-8")
+    time.sleep(60)
+if mode == "junk":
+    print("not json")
+    sys.exit(0)
+if mode == "slow":
+    time.sleep(1)
+table = (here / "table.md").read_text(encoding="utf-8")
+print(json.dumps({"type": "result", "is_error": mode == "error", "result": table}))
+sys.exit(1 if mode == "fail" else 0)
+'''
+
+
+class FakeClaude:
+    def __init__(self, folder: Path):
+        self.folder = folder
+        self.set("good", TABLE)
+
+    def set(self, mode: str, table: str = TABLE) -> None:
+        (self.folder / "mode").write_text(mode, encoding="utf-8")
+        (self.folder / "table.md").write_text(table, encoding="utf-8")
+
+    @property
+    def runs(self) -> list[dict]:
+        log = self.folder / "runs.jsonl"
+        return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+
+
+@pytest.fixture
+def claude(tmp_path, monkeypatch):
+    """A `claude` on PATH (a `.cmd` on Windows, as npm installs it) and no
+    memory of earlier failures."""
+    folder = tmp_path / "bin"
+    folder.mkdir()
+    (folder / "fake.py").write_text(FAKE_CLAUDE, encoding="utf-8")
+    if os.name == "nt":
+        (folder / "claude.cmd").write_text(f'@"{sys.executable}" "{folder / "fake.py"}" %*\n', encoding="utf-8")
+    else:
+        (folder / "claude").write_text(f'#!/bin/sh\n"{sys.executable}" "{folder / "fake.py"}" "$@"\n', encoding="utf-8")
+        (folder / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", str(folder) + os.pathsep + os.environ["PATH"])
+    monkeypatch.setattr(sessions, "_failed", {})
+    return FakeClaude(folder)
+
+
+@pytest.fixture
+def record(tmp_path):
+    return Record(SESSION, cwd=str(tmp_path), model="claude-opus-5-5", tokens=60_000)
+
+
+def test_the_split_names_what_fills_the_context(claude, record, tmp_path, monkeypatch):
+    for name in ("T3CODE_THREAD_ID", "ERUDITION_VAULT_PATH", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR"):
+        monkeypatch.setenv(name, "inherited")
+    account = tmp_path / "work"
+    split = split_for(CLAUDE, record, account, tmp_path / "cache")
+    assert split is not None
+    assert split.as_json() == {"tokens": 60_500, "window": 200_000, "parts": [
+        {"name": "System prompt", "group": "setup", "tokens": 5_400},
+        {"name": "MCP tools", "group": "setup", "tokens": 650},
+        {"name": "Moon rays", "group": "setup", "tokens": 450},
+        {"name": "Messages", "group": "conversation", "tokens": 54_000},
+        {"name": "Free space", "group": "free", "tokens": 106_500},
+        {"name": "Autocompact buffer", "group": "reserved", "tokens": 33_000},
+    ]}
+    (run,) = claude.runs
+    assert run["argv"] == ["-p", "--resume", SESSION, "--fork-session", "--no-session-persistence",
+                           "--output-format", "json", "/context"]
+    assert run["env"] == {"CLAUDE_CONFIG_DIR": str(account), "ERU_AUTOMATION": "1"}
+    assert os.path.samefile(run["cwd"], tmp_path)
+
+
+@pytest.mark.parametrize("config_dir", [None, "default"])
+def test_the_personal_account_runs_without_a_config_folder(claude, record, tmp_path, config_dir):
+    folder = Path.home() / ".claude" if config_dir else None
+    assert split_for(CLAUDE, record, folder, tmp_path / "cache")
+    assert claude.runs[0]["env"] == {"ERU_AUTOMATION": "1"}
+
+
+def test_vault_notes_are_taken_out_of_the_conversation(claude, record, tmp_path):
+    vault = tmp_path / "my-vault"
+    record.note_chars = {"A.md": 4000, str(vault / "B.md"): 400, "/code/widget/main.py": 80_000}
+    split = split_for(CLAUDE, record, None, tmp_path / "cache", vault=vault)
+    sizes = {p["group"]: p["tokens"] for p in split.parts}
+    assert (sizes["notes"], sizes["conversation"]) == (1100, 52_900)
+    record.note_chars, record.compactions = {"A.md": 4_000_000}, 1
+    sizes = {p["group"]: p["tokens"] for p in split_for(CLAUDE, record, None, tmp_path / "cache", vault=vault).parts}
+    assert (sizes["notes"], sizes["conversation"]) == (54_000, 0)
+
+
+def test_notes_count_from_the_last_compaction(tmp_path):
+    log = Log()
+    log.tool("mcp__n__read_note", {"path": "A.md"}, "a" * 100)
+    log.compaction(5000, 100)
+    log.tool("mcp__n__read_note", {"path": "A.md"}, "a" * 50)
+    log.tool("mcp__n__str_replace_in_note", {"path": "A.md", "old_string": "a" * 3000, "new_string": "b"}, "Written: A.md")
+    assert read(log.data(), tmp_path).note_chars == {"A.md": 3051}
+
+
+def gone(pid: int) -> bool:
+    if os.name == "nt":
+        import subprocess
+
+        found = subprocess.run(["tasklist", "/FI", f"PID eq {pid}"], capture_output=True, text=True, timeout=30)
+        return str(pid) not in found.stdout
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return True
+    return False
+
+
+def test_a_hanging_claude_is_killed_with_its_child(claude, record, tmp_path):
+    claude.set("hang")
+    begun = time.monotonic()
+    assert split_for(CLAUDE, record, None, tmp_path / "cache", timeout=5) is None
+    assert time.monotonic() - begun < 20
+    pids = [int(p) for p in (claude.folder / "pids").read_text(encoding="utf-8").split()]
+    deadline = time.monotonic() + 10
+    while not all(gone(p) for p in pids) and time.monotonic() < deadline:
+        time.sleep(0.1)
+    assert all(gone(p) for p in pids)
+    assert record.tokens == 60_000
+
+
+@pytest.mark.parametrize("mode, table", [
+    ("junk", TABLE), ("fail", TABLE), ("error", TABLE),
+    ("good", "Context: 60k of 200k"),
+    ("good", TABLE.replace("| Category | Tokens | Percentage |", "| Category | Share | Tokens |")),
+    ("good", TABLE.replace("| 54k |", "| plenty |")),
+    ("good", TABLE.replace("**Tokens:**", "**Used:**")),
+])
+def test_an_answer_that_is_not_the_table_gives_no_split_and_is_not_asked_again_at_once(
+    claude, record, tmp_path, mode, table
+):
+    claude.set(mode, table)
+    assert split_for(CLAUDE, record, None, tmp_path / "cache") is None
+    claude.set("good")
+    assert split_for(CLAUDE, record, None, tmp_path / "cache") is None
+    assert len(claude.runs) == 1
+    sessions._failed = {key: until - sessions.RETRY_SECONDS for key, until in sessions._failed.items()}
+    assert split_for(CLAUDE, record, None, tmp_path / "cache") is not None
+
+
+@pytest.mark.parametrize("change", [
+    {"session": "../../etc"}, {"session": "--help"}, {"cwd": ""}, {"cwd": "C:\\no\\such\\folder"}, {"cwd": "/a\x00b"},
+])
+def test_a_session_that_cannot_be_resumed_runs_nothing(claude, record, tmp_path, change):
+    for name, value in change.items():
+        setattr(record, name, value)
+    assert split_for(CLAUDE, record, None, tmp_path / "cache") is None
+    assert claude.runs == []
+
+
+def test_no_claude_on_this_machine_gives_no_split(claude, record, tmp_path, monkeypatch):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert split_for(CLAUDE, record, None, tmp_path / "cache") is None
+
+
+def test_a_split_is_kept_until_the_session_moved(claude, record, tmp_path):
+    cache = tmp_path / "cache"
+    first = split_for(CLAUDE, record, None, cache)
+    record.tokens += 3_999
+    assert split_for(CLAUDE, record, None, cache) == first
+    assert len(claude.runs) == 1
+    record.tokens += 1
+    split_for(CLAUDE, record, None, cache)
+    assert len(claude.runs) == 2
+    record.compactions += 1
+    split_for(CLAUDE, record, None, cache)
+    assert len(claude.runs) == 3
+    for kept in cache.iterdir():
+        kept.write_text('{"parts": [3]}', encoding="utf-8")
+    assert split_for(CLAUDE, record, None, cache) == first
+    assert len(claude.runs) == 4
+
+
+def test_a_model_seen_once_gives_the_next_session_its_window(claude, record, tmp_path):
+    cache = tmp_path / "cache"
+    assert known_window(CLAUDE, record.model, cache) is None
+    split_for(CLAUDE, record, None, cache)
+    assert known_window(CLAUDE, record.model, cache) == 200_000
+    assert known_window(CLAUDE, "claude-never-seen", cache) is None
+
+
+def test_callers_at_the_same_moment_share_one_run(claude, record, tmp_path):
+    claude.set("slow")
+    got: list[Split | None] = []
+    callers = [threading.Thread(target=lambda: got.append(split_for(CLAUDE, record, None, tmp_path / "c")))
+               for _ in range(4)]
+    for caller in callers:
+        caller.start()
+    for caller in callers:
+        caller.join(60)
+    assert len(got) == 4 and got[0] is not None and all(split == got[0] for split in got)
+    assert len(claude.runs) == 1
+
+
+def session_id(n: int) -> str:
+    return f"00000000-0000-4000-8000-{n:012}"
+
+
+def person(text: str = "Fix it", tokens: int = 5000, **kw) -> Log:
+    log = Log(**kw)
+    log.prompt(text)
+    log.answer(tokens)
+    return log
+
+
+def test_recent_lists_what_people_started_newest_first(tmp_path):
+    work, home = tmp_path / "work", tmp_path / "home"
+    hook = Log()
+    hook.prompt("remember", isMeta=True)
+    hook.prompt("summary", isCompactSummary=True)
+    hook.prompt("done", promptSource="system", origin={"kind": "task-notification"})
+    hook.prompt("<system-reminder>x</system-reminder>")
+    hook.answer(10)
+    titled = person()
+    titled.raw(json.dumps({"type": "custom-title", "customTitle": "Login"}))
+    titled.raw(json.dumps({"type": "ai-title", "aiTitle": "Other"}))
+    logs = [
+        (work, titled), (home, person("Plan\n the trip", tokens=700)), (work, hook),
+        (work, person(entrypoint="sdk-cli")), (work, person(cwd="/tmp/erudition-summarise")), (work, person("Last")),
+    ]
+    for n, (folder, log) in enumerate(logs):
+        log.lines = [line.replace("2026-12-17", f"2026-12-{10 + n}") for line in log.lines]
+        path = log.save(folder, session_id(n))
+        os.utime(path, (1_800_000_000 + n, 1_800_000_000 + n))
+    rows = recent(CLAUDE, {"work": work, "personal": home, "gone": tmp_path / "none"})
+    assert [(r["account"], r["title"], r["tokens"]) for r in rows] == [
+        ("work", "Last", 5000), ("personal", "Plan the trip", 700), ("work", "Login", 5000)]
+    assert rows[2] == {
+        "account": "work", "session": session_id(0), "title": "Login", "cwd": "/code/widget", "model": "claude-opus-5-5",
+        "tokens": 5000, "window": None, "updated": "2026-12-10T10:01:00.000Z",
+        "transcript": str(work / "projects" / "-code-widget" / f"{session_id(0)}.jsonl")}
+    assert len(recent(CLAUDE, {"work": work, "personal": home}, limit=2)) == 2
+
+
+@pytest.mark.parametrize("title_at", ["start", "end"])
+def test_recent_finds_what_lies_outside_a_long_files_last_part(tmp_path, monkeypatch, title_at):
+    monkeypatch.setattr(sessions.ClaudeCode, "TAIL_BYTES", 3000)
+    log = Log()
+    title = json.dumps({"type": "custom-title", "customTitle": "Login"})
+    log.prompt("Fix it")
+    if title_at == "start":
+        log.raw(title)
+    for turn in range(100):
+        log.answer(1000 + turn)
+    if title_at == "end":
+        log.raw(title)
+    log.save(tmp_path)
+    (row,) = recent(CLAUDE, {"work": tmp_path})
+    assert (row["title"], row["tokens"], row["cwd"], row["model"]) == ("Login", 1099, "/code/widget", "claude-opus-5-5")
+
+
+def test_recent_shows_a_windows_last_known_size(claude, record, tmp_path):
+    person().save(tmp_path)
+    split_for(CLAUDE, record, None, tmp_path / "cache")
+    (row,) = recent(CLAUDE, {"work": tmp_path}, cache_dir=tmp_path / "cache")
+    assert row["window"] == 200_000
+
+
+class ToyReader:
+    def __init__(self, path: Path):
+        self.path = path
+
+    def read(self) -> Record:
+        notes = self.path.read_text(encoding="utf-8").split()
+        return Record(self.path.stem, title="Toy", model="toy-1", updated="2026-12-17T10:00:00Z", tokens=40,
+                      events=[{"kind": "read", "at": "", "path": note} for note in notes], note_chars={"A.md": 40})
+
+
+class Toy:
+    """A second agent program, as a new provider would be written."""
+
+    name = "toy"
+
+    def transcripts(self, config_dir):
+        return sorted(config_dir.glob("*.toy"))
+
+    def open(self, transcript):
+        return ToyReader(transcript)
+
+    def glance(self, transcript):
+        return ToyReader(transcript).read()
+
+    def split(self, record, config_dir, timeout):
+        return Split(40, 100, [{"name": "Talk", "group": "conversation", "tokens": 40}])
+
+
+def test_another_provider_works_through_the_same_functions(tmp_path, monkeypatch):
+    monkeypatch.setitem(PROVIDERS, "toy", Toy())
+    (tmp_path / "s1.toy").write_text("A.md ../B.md", encoding="utf-8")
+    toy = PROVIDERS["toy"]
+    record = toy.open(toy.transcripts(tmp_path)[0]).read()
+    assert story(record, tmp_path) == [{"kind": "read", "at": "", "path": "A.md"}]
+    split = split_for(toy, record, None, tmp_path / "cache")
+    assert [(p["group"], p["tokens"]) for p in split.parts] == [("conversation", 30), ("notes", 10)]
+    (row,) = recent(toy, {"me": tmp_path}, cache_dir=tmp_path / "cache")
+    assert (row["account"], row["session"], row["window"]) == ("me", "s1", 100)
+
+
+def test_updated_is_a_time_the_page_can_read(tmp_path):
+    assert dt.datetime.fromisoformat(read(person().data(), tmp_path).updated).tzinfo is not None
