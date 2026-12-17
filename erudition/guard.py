@@ -51,6 +51,7 @@ from itertools import accumulate, zip_longest
 from pathlib import Path, PureWindowsPath
 
 from erudition import access, shellread
+from erudition.manifest import folded
 from erudition.shellread import LIVE, Pipeline
 
 BLOCK = 2
@@ -126,6 +127,13 @@ def _judge(args: list[str]) -> str | None:
 
 _ACCESS_FILES = ("machines.toml", "access.lock")
 _ACCESS_FILE = re.compile(r"machines\.toml|access\.lock", re.IGNORECASE)
+
+
+def _access_file(text: str) -> re.Match[str] | None:
+    """The first access file named in `text`, in any spelling that opens it."""
+    return _ACCESS_FILE.search(folded(text))
+
+
 _QUOTING = re.compile(r"[\"'\\]")
 _FRAGMENT = re.compile(r"[\s=@,;<>|&()\"'`]+|(?<![A-Za-z]):|(?<=[A-Za-z]{2}):")
 _PLAIN_WORD = re.compile(r"[\w./\\~+@:=,-]*")
@@ -280,7 +288,7 @@ def _vaults_access_file(command: str, cwd: str | None, vault: Path | None) -> st
     or a pipe into one), beside a path to the vault or a folder above it
     (`find ~ -name access.lock`), in a command that can't be read, or with no
     vault to compare with."""
-    found = _ACCESS_FILE.search(_QUOTING.sub("", command))
+    found = _access_file(_QUOTING.sub("", command))
     if found is None:
         return None
     pipelines = shellread.read(command) if vault is not None else None
@@ -288,7 +296,7 @@ def _vaults_access_file(command: str, cwd: str | None, vault: Path | None) -> st
         return found.group(0)
     folders = _folders(pipelines, cwd)
     words = [w for p in pipelines for c in p.commands for w in c.words]
-    named = [w for w in words if _ACCESS_FILE.search(w)]
+    named = [w for w in words if _access_file(w)]
     if any(_opens_the_vaults(w, folders, vault) for w in named):
         return found.group(0)
     if named and any(_covers_the_vault(part, folders, vault) for w in words
@@ -314,7 +322,7 @@ def _beside_an_unknown_path(pipelines: list[Pipeline], folders: _Folders, vault:
 
 
 def _is_access_file(path: str) -> bool:
-    return path.lower().endswith(_ACCESS_FILES)
+    return folded(path).endswith(_ACCESS_FILES)
 
 
 def _opens_the_vaults(word: str, folders: _Folders, vault: Path) -> bool:
@@ -350,12 +358,12 @@ def _in_code(pipelines: list[Pipeline]) -> bool:
                 continue
             given = [c for feeding in pipeline.commands[: i + 1] for c in (feeding, *(
                 inner for p in feeding.inner for q in p.walk() for inner in q.commands))]
-            if any(_ACCESS_FILE.search(text) for c in given for text in c.texts):
+            if any(_access_file(text) for c in given for text in c.texts):
                 return True
             inline = _program(command.words[at]) == "eval" or any(
                 _INLINE_CODE.fullmatch(word) for word in command.words[at + 1 :])
             everyone = [c for p in pipelines for c in p.commands] if i else given
-            named = [w for c in everyone for w in c.words if _ACCESS_FILE.search(w)]
+            named = [w for c in everyone for w in c.words if _access_file(w)]
             if any(inline or not _PLAIN_WORD.fullmatch(w) for w in named):
                 return True
     return False

@@ -133,6 +133,10 @@ REFUSED = [
     "cat 'access.lock",
     'echo "access.lock',
     "cat <<EOF access.lock",
+    "echo x > <vault>/System/acce\u00df.lock",
+    "rm <vault>/System/acce\u017f\u017f.lock",
+    "cat <vault>/System/machine\u017f.toml",
+    "python -c \"open('acce\u00df.lock')\"",
 ]
 
 

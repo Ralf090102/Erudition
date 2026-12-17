@@ -17,6 +17,7 @@ import socket
 import subprocess
 import sys
 import tomllib
+import unicodedata
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
@@ -173,15 +174,33 @@ def _automation(raw: object) -> AutomationSpec:
 
 
 def same_path_key(rel: str) -> str:
-    """The form two vault-relative paths are compared in: case-insensitive
-    where the filesystem is (Windows, macOS)."""
+    """The form two vault-relative paths are compared in, equal for two
+    spellings of one file: case-insensitive where the filesystem is (Windows,
+    macOS), and in one Unicode form where it opens a name in either (macOS)."""
+    if sys.platform == "darwin":
+        return folded(rel)
     return rel if sys.platform.startswith("linux") else rel.casefold()
+
+
+def folded(name: str) -> str:
+    """`name` without letter case or Unicode form: equal for any two names
+    that some system opens as one file."""
+    # platform: APFS folds case in full (`ß` is `ss`) and opens a name in composed or decomposed form.
+    return unicodedata.normalize("NFD", unicodedata.normalize("NFD", name).casefold())
 
 
 def path_under(rel: str, folder: str) -> bool:
     """True when vault-relative `rel` is `folder` or inside it."""
     rel, folder = same_path_key(rel), same_path_key(folder)
     return rel == folder or rel.startswith(folder + "/")
+
+
+def path_refused_under(rel: str, folder: str) -> bool:
+    """`path_under` for an entry that refuses access: it covers both Unicode
+    forms of a name on every system. Two forms of one name look the same, so
+    where they are two files a refusal of either means both. An entry that
+    grants access uses `path_under`, which never covers the other file."""
+    return path_under(*(unicodedata.normalize("NFD", path) for path in (rel, folder)))
 
 
 def _macos_local_host_name() -> str | None:

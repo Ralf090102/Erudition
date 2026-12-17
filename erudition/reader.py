@@ -172,8 +172,7 @@ class _Files:
             raise NoNote
         if clean not in self.known:
             key = access.same_path_key(clean)
-            named = self._by_name.get(clean.rsplit("/", 1)[-1].lower(), [])
-            clean = next((other for other in named if access.same_path_key(other) == key), clean)
+            clean = next((other for other in self.known if access.same_path_key(other) == key), clean)
         return clean, path
 
     def find(self, target: str, source: str, suffixes: tuple[str, ...], beside: bool = False) -> str | None:

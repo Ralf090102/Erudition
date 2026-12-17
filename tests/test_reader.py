@@ -242,6 +242,17 @@ def test_file_names_with_odd_characters(vault):
         assert [n["title"] for n in reader.note(vault, f"{name}.md")["linked_from"]] == ["Page"]
 
 
+def test_a_note_asked_for_in_the_other_unicode_form_is_the_same_note(vault, acme):
+    write(vault, "01-Projects/Bakery/Caf\u00e9.md", "[[Bakery]]")
+    write(vault, "01-Projects/Bakery/Menu.md", "[[Caf\u00e9]]")
+    asked = "01-Projects/Bakery/Cafe\u0301.md"
+    if not (vault / asked).is_file():
+        pytest.skip("two names are two files here")
+    found = reader.note(vault, asked, acme)
+    assert found["path"] == "01-Projects/Bakery/Caf\u00e9.md"
+    assert [n["title"] for n in found["linked_from"]] == ["Menu"]
+
+
 def test_a_long_note_is_cut(vault):
     write(vault, "Long.md", "word " * 200_000)
     write(vault, "Short.md", "word")

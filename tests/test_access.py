@@ -8,11 +8,13 @@ import time
 from pathlib import Path
 
 import pytest
+from conftest import approve
 from test_scope import READABLE_WRITABLE_CASES
 
-from erudition import access
+from erudition import access, manifest, reader
 from erudition.access import (
     AccessTable,
+    AccountView,
     canonical,
     decide,
     decide_log,
@@ -213,6 +215,80 @@ def test_unknown_account_is_refused(table, tmp_path):
 @pytest.mark.skipif(sys.platform.startswith("linux"), reason="case-sensitive filesystem")
 def test_paths_compare_case_insensitively_off_linux(table, tmp_path):
     assert decide(table, "tuncarp", "01-projects/tuncarp/x.md", "write", tmp_path).allowed
+
+
+NFC, NFD = "Caf\u00e9", "Cafe\u0301"
+
+
+def _twin_table(tmp_path, notes: str, deny: str = "01-Projects/Nowhere") -> AccessTable:
+    write_manifest(tmp_path, f"""
+[access]
+schema = 2
+
+[accounts.acme]
+config_dir = "~/.claude-acme"
+grants = [{{ zone = "professional/acme", allow = ["read", "write", "log"] }}]
+deny = ["{deny}"]
+
+[zones."professional/acme"]
+notes = ["{notes}"]
+""")
+    return load_manifest(tmp_path).access
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+@pytest.mark.parametrize("entry", [NFC, NFD])
+def test_a_denied_name_is_denied_in_both_unicode_forms_everywhere(tmp_path, monkeypatch, platform, entry):
+    table = _twin_table(tmp_path, "01-Projects/Bakery", deny=f"01-Projects/Bakery/{entry}.md")
+    monkeypatch.setattr(manifest.sys, "platform", platform)
+    for name in (NFC, NFD):
+        assert not decide(table, "acme", f"01-Projects/Bakery/{name}.md", "read", tmp_path).allowed
+    assert decide(table, "acme", "01-Projects/Bakery/Cafe.md", "read", tmp_path).allowed
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+@pytest.mark.parametrize("entry,twin", [(NFC, NFD), (NFD, NFC)])
+def test_a_granted_name_covers_its_twin_only_where_they_are_one_file(tmp_path, monkeypatch, platform, entry, twin):
+    """Windows and Linux keep the two as two files: the other one is nobody's
+    to read."""
+    table = _twin_table(tmp_path, f"01-Projects/{entry}")
+    monkeypatch.setattr(manifest.sys, "platform", platform)
+    assert decide(table, "acme", f"01-Projects/{entry}/a.md", "read", tmp_path).allowed
+    assert decide(table, "acme", f"01-Projects/{twin}/a.md", "read", tmp_path).allowed is (platform == "darwin")
+
+
+def test_a_project_is_not_loggable_while_a_hidden_note_has_its_name_in_the_other_form(tmp_path):
+    """A Log line names its project by name only, so the account would read
+    the hidden note's lines."""
+    table = _twin_table(tmp_path, "01-Projects/Acme")
+    project_note(tmp_path, f"01-Projects/Acme/{NFC}/{NFC}.md")
+    view = AccountView("acme", table, tmp_path)
+    assert view.projects() == [NFC] and decide_log(table, "acme", NFD, tmp_path).allowed
+    project_note(tmp_path, f"02-Areas/{NFD}.md", "area")
+    assert view.projects() == [] and not decide_log(table, "acme", NFC, tmp_path).allowed
+
+
+@pytest.mark.parametrize("on_disk,entry", [(NFC, NFD), (NFD, NFC)])
+def test_no_tool_shows_a_denied_note_however_its_name_is_spelled(tmp_path, reload_server, on_disk, entry):
+    table = _twin_table(tmp_path, "01-Projects/Bakery", deny=f"01-Projects/Bakery/{entry}.md")
+    folder = tmp_path / "01-Projects" / "Bakery"
+    folder.mkdir(parents=True)
+    (folder / f"{on_disk}.md").write_text("# Plan\nrye SECRET [[Open]]\n", encoding="utf-8")
+    (folder / "Open.md").write_text(f"rye [[{NFC}]] [[{NFD}]] [x]({NFC}.md)\n", encoding="utf-8")
+    approve(tmp_path)
+    server = reload_server(ERUDITION_SCOPE="acme")
+    view = AccountView("acme", table, tmp_path)
+    for name in (NFC, NFD):
+        rel = f"01-Projects/Bakery/{name}.md"
+        assert server.read_note(rel).startswith("Refused: ")
+        assert server.write_note(rel, "x", overwrite=True).startswith("Refused: ")
+        with pytest.raises(reader.NoNote):
+            reader.note(tmp_path, rel, view)
+    assert server.list_notes() == "01-Projects/Bakery/Open.md"
+    assert "SECRET" not in server.search_notes("rye") and "Open.md" in server.search_notes("rye")
+    assert [hit["title"] for hit in reader.search(tmp_path, view, None, "rye")["results"]] == ["Open"]
+    opened = reader.note(tmp_path, "01-Projects/Bakery/Open.md", view)
+    assert opened["linked_from"] == [] and "'note'" not in str(opened["blocks"])
 
 
 def _link_dir(link: Path, target: Path) -> None:
