@@ -291,7 +291,7 @@ def sweep_page(world: World, account: str) -> None:
     plant_page(world)
     server = ui.Server(load_config(in_cwd=False), ui.Limits(), (sys.executable, "-c", "print('{}')"))
     threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
-    key = server.session.log_in(server.session.new_token(account))
+    key, _ = server.session.log_in(server.session.new_token(account))
 
     def ask(surface: str, path: str, body: object = None) -> None:
         connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=30)

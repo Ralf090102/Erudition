@@ -58,8 +58,11 @@ class Unexpected(Exception):
 
 @dataclass(frozen=True)
 class Thread:
+    """`by_agent`: an agent started it, or it belongs to another thread."""
+
     project: str
     instance: str
+    by_agent: bool = False
 
 
 def filter_answer(view: AccountView, hook_input: dict[str, Any]) -> Any | None:
@@ -333,8 +336,8 @@ def sample(marker: str) -> dict[str, Any]:
 
 
 def show(thread_id: str) -> Thread | None:
-    """A thread's project and provider instance as T3 Code's own command
-    gives them; None when it can't."""
+    """A thread's project, provider instance and who started it, as T3 Code's
+    own command gives them; None when it can't."""
     # platform: T3 Code's sessions get its command's path in T3CODE_CLI_PATH.
     command = os.environ.get("T3CODE_CLI_PATH") or shutil.which("t3")
     if not command or not _THREAD_ID.fullmatch(thread_id):
@@ -345,7 +348,8 @@ def show(thread_id: str) -> Thread | None:
         if done.returncode != 0:
             return None
         thread = json.loads(done.stdout)["thread"]
-        return Thread(_str(thread, "projectId"), _str(thread, "providerInstanceId"))
+        by_agent = thread.get("createdBy") == "agent" or bool(thread.get("parentThreadId"))
+        return Thread(_str(thread, "projectId"), _str(thread, "providerInstanceId"), by_agent)
     except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, Unexpected):
         return None
 

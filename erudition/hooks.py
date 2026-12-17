@@ -10,7 +10,9 @@ itself. This module is Erudition's equivalent, dispatched by
 
 - `session-start` (the vault's own settings): pull, render CURRENT.md /
   Dashboard.md / Installed.md, inject CURRENT.md, and with the transcript
-  digest on, launch its backfill and add nudge lines.
+  digest on, launch its backfill and add nudge lines. In a T3 Code thread
+  this hook, `repo-start` and the scoped one also have the agent open the
+  thread's page (erudition/threadpage.py).
 - `stop` (vault): mirror memory, lint, re-render the Dashboard, scan new
   automated Daily lines, commit and push. Stop, not SessionEnd, carries the
   memory mirror because it fires after every turn.
@@ -451,12 +453,14 @@ REPO_SYNC_WAIT_SECONDS = 5
 
 def _repo_start(hook_input: dict) -> dict:
     """A personal session starts in a repo: pull the vault. Says something
-    only when the user has to act."""
+    only when the user has to act, or about the thread's page."""
     config = load_config(in_cwd=False)
     if _in_the_vault(hook_input, config.vault_path):
         return {}
     warning = syncing.pull(config, wait=REPO_SYNC_WAIT_SECONDS)
-    return _session_context(f"⚠️ Vault not pulled: {' '.join(warning.split())}\n") if warning else {}
+    lines = [f"⚠️ Vault not pulled: {' '.join(warning.split())}"] if warning else []
+    lines += _page_line(config.vault_path, hook_input)
+    return _session_context("\n".join(lines) + "\n") if lines else {}
 
 
 def _repo_stop(hook_input: dict) -> dict:
@@ -498,7 +502,19 @@ def _session_start(hook_input: dict) -> dict:
     _refresh_deny_rules(config.vault_path)
     note = _render_session_note(config, lines)
     _automation_at_start(config, lines)
-    return session_start_payload(config.vault_path, note, lines)
+    page = _page_line(config.vault_path, hook_input)
+    return session_start_payload(config.vault_path, note, [*lines, *page])
+
+
+def _page_line(vault: Path, hook_input: dict, account: str = access.PERSONAL) -> list[str]:
+    """What a session in a T3 Code thread is told about its page."""
+    from erudition import threadpage
+
+    def report(exc: BaseException) -> None:
+        _err(f"page not opened: {exc if account == access.PERSONAL else _scoped_error(exc, account, 'session-start', vault)}")
+
+    said = threadpage.at_start(vault, hook_input, account, report)
+    return [said] if said else []
 
 
 def _automation_at_start(config, lines: list[str], today=None) -> None:
@@ -716,6 +732,7 @@ def _scope_session_start(name: str, hook_input: dict) -> dict:
     except Exception as exc:  # noqa: BLE001
         _err(f"scope brief skipped: {_scoped_error(exc, name, 'session-start', config.vault_path)}")
         brief = f"Scope {name}"
+    lines += _page_line(config.vault_path, hook_input, name)
     return _session_context(brief + "".join(f"\n{line}" for line in lines) + "\n")
 
 
@@ -861,7 +878,7 @@ def _project_note(vault: Path, view, root: str, name: str):
     ]
     for rel in candidates:
         path = vault / rel
-        if view.may(rel, "read") and path.is_file():
+        if (view is None or view.may(rel, "read")) and path.is_file():
             text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
             return lint.parse_note(rel, text, len(text.encode("utf-8")))
     return None

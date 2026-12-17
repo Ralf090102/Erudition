@@ -172,10 +172,10 @@ def test_the_link_works_once_and_gives_the_page(start):
     server = start().login()
 
     document = server.home()
-    assert document["schema"] == 1 and document["activity"]["state"] == "ok" and document["doctor_running"] is False
+    assert document["schema"] == 2 and document["activity"]["state"] == "ok" and document["doctor_running"] is False
     status, text, headers = server.ask("GET", "/")
     assert status == 200 and "<title>Erudition</title>" in text
-    assert headers["content-security-policy"] == "default-src 'self'; frame-ancestors 'none'"
+    assert headers["content-security-policy"] == "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'"
     assert (headers["cache-control"], headers["x-content-type-options"], headers["referrer-policy"]) == (
         "no-store", "nosniff", "no-referrer")
 
@@ -424,7 +424,7 @@ def test_a_running_request_ends_before_the_server(vault, monkeypatch):
     monkeypatch.setattr(ui.Doctor, "start_if_old", lambda self: None)
     monkeypatch.setattr(ui.Server, "with_doctor", lambda self, document, view: document)
     threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
-    key = server.session.log_in(server.session.new_token("personal"))
+    key, _ = server.session.log_in(server.session.new_token("personal"))
     connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
     connection.request("GET", "/api/home", headers={"X-Erudition-Key": key})
     assert inside.wait(5)
