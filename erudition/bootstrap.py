@@ -66,10 +66,11 @@ class Run:
 
     def write(self, path: Path, text: str) -> None:
         """Replace `path`; an existing file is first copied aside as
-        <name>.bak-<stamp>."""
+        <name>.bak-<stamp>, once a run: a second step's write keeps the
+        backup of what was there before the first."""
         path.parent.mkdir(parents=True, exist_ok=True)
-        if path.exists():
-            target = path.with_name(f"{path.name}.bak-{self.stamp}")
+        target = path.with_name(f"{path.name}.bak-{self.stamp}")
+        if path.exists() and target not in self.backups:
             shutil.copy2(path, target)
             self.backups.append(target)
         path.write_text(text, encoding="utf-8", newline="\n")
@@ -413,6 +414,83 @@ def step_settings(run: Run, vault: Path, host: dict[str, str], rel: str) -> None
     else:
         run.write(path, json.dumps(merged, indent=2, ensure_ascii=False) + "\n")
         run.done("settings", f"merged {rel}")
+
+
+REPO_HOOKS = (
+    ("SessionStart", "erudition hook repo-start", 180),
+    ("Stop", "erudition hook repo-stop", 600),
+)
+"""(event, command, timeout in seconds) of the personal account's hooks in
+every repo. Each timeout is more than the waits and git limits of one run add
+up to (erudition/syncing.py), so Claude Code never kills git half-way through
+a merge."""
+
+
+def with_repo_hooks(settings: dict, wanted: bool) -> dict:
+    """`settings` with REPO_HOOKS as bootstrap writes them, each there once,
+    or with neither; every other hook stays. Equal to `settings` when they
+    already are. Raises SettingsError when its hooks have another shape."""
+    hooks = settings.get("hooks", {})
+    if not isinstance(hooks, dict) or any(not isinstance(hooks.get(event, []), list) for event, _, _ in REPO_HOOKS):
+        raise SettingsError("the hooks in settings.json aren't in Claude Code's form", "fix them by hand, then run again")
+    out = dict(hooks)
+    for event, command, timeout in REPO_HOOKS:
+        entry = {"type": "command", "command": command, "timeout": timeout}
+        found = [hook for group in out.get(event, []) for hook in _group_hooks(group) if _runs(hook, command)]
+        if found == ([entry] if wanted else []):
+            continue
+        groups = [kept for group in out.pop(event, []) if (kept := _group_without(group, command)) is not None]
+        if wanted:
+            groups.append({"hooks": [entry]})
+        if groups:
+            out[event] = groups
+    if out == hooks:
+        return settings
+    merged = {**settings, "hooks": out}
+    if not out:
+        del merged["hooks"]
+    return merged
+
+
+def _group_hooks(group: object) -> list:
+    inner = group.get("hooks") if isinstance(group, dict) else None
+    return inner if isinstance(inner, list) else []
+
+
+def _runs(hook: object, command: str) -> bool:
+    return isinstance(hook, dict) and hook.get("command") == command
+
+
+def _group_without(group: object, command: str) -> object | None:
+    """The hook group without `command`; None when nothing else was in it."""
+    inner = _group_hooks(group)
+    kept = [hook for hook in inner if not _runs(hook, command)]
+    if not isinstance(group, dict) or len(kept) == len(inner):
+        return group
+    return dict(group, hooks=kept) if kept else None
+
+
+def step_repo_hooks(run: Run, wanted: bool) -> None:
+    """The two hooks that sync the vault from a personal session in any repo,
+    in <home>/.claude/settings.json; taken out when the manifest says
+    `repo_hooks = false`."""
+    path = run.home / ".claude" / "settings.json"
+    try:
+        current = current_settings(path)
+        if not isinstance(current, dict):
+            raise SettingsError(f"{path} isn't a JSON object", "fix it by hand, then run again")
+        new = with_repo_hooks(current, wanted)
+    except SettingsError as exc:
+        run.fail("hooks", exc.reason, exc.fix)
+        return
+    names = " and ".join(command.rsplit(" ", 1)[-1] for _, command, _ in REPO_HOOKS)
+    if new == current:
+        run.same("hooks", f"{names} already in place" if wanted else "repo_hooks is off in the manifest")
+    elif run.dry_run:
+        run.plan("hooks", f"{'add' if wanted else 'remove'} {names} in {path}")
+    else:
+        run.write(path, json.dumps(new, indent=2, ensure_ascii=False) + "\n")
+        run.done("hooks", f"{'added' if wanted else 'removed'} {names}")
 
 
 class SettingsError(Exception):
@@ -1087,6 +1165,7 @@ def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
     _if_set(r, "CLAUDE.md", setup.claude_md_import, step_claude_md, vault)
     _if_set(r, "skills", setup.skills_dir, step_skills, vault)
     _if_set(r, "settings", setup.settings_fragment, step_settings, vault, manifest.current_host()[1] or {})
+    step_repo_hooks(r, setup.repo_hooks)
 
     _summary(r)
     return 1 if r.failed else 0

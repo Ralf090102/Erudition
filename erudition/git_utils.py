@@ -17,7 +17,9 @@ import subprocess
 import time
 from collections import Counter
 from collections.abc import Mapping
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
 
 
 def run_git(repo: Path, *args: str, timeout: float = 10,
@@ -203,6 +205,27 @@ _NOTHING_TO_COMMIT = ("nothing to commit", "nothing added to commit", "no change
 _RACED_COMMIT = (*_NOTHING_TO_COMMIT, *_LOCK_HELD)
 
 
+def commit_all(vault_path: Path) -> tuple[bool, str | None]:
+    """Commit everything in the tree: (whether there was something to commit,
+    a warning when that failed). Raises OSError or TimeoutExpired when git
+    can't run. `sync_at_stop` says which failures are retried."""
+    add = _git_retrying_lock(vault_path, "add", "-A")
+    if add.returncode != 0:
+        return False, f"⚠️ git add failed: {_reason(add)}"
+    if _nothing_staged(vault_path):
+        return False, None
+    stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    for _ in range(_COMMIT_ATTEMPTS):
+        commit = _git_retrying_lock(vault_path, "commit", "--quiet", "-m", f"erudition: stop {stamp}")
+        if commit.returncode == 0 or _nothing_staged(vault_path):
+            return True, None
+        if not any(marker in commit.stdout + commit.stderr for marker in _RACED_COMMIT):
+            return True, f"⚠️ git commit failed: {_reason(commit)}"
+    if any(marker in commit.stdout for marker in _NOTHING_TO_COMMIT):
+        return True, None
+    return True, f"⚠️ git commit failed: {_reason(commit)}"
+
+
 def sync_at_stop(vault_path: Path) -> list[str]:
     """Commit everything the turn changed and push it. Returns warnings
     (for stderr); an empty list means done or nothing to do. Never raises.
@@ -221,24 +244,13 @@ def sync_at_stop(vault_path: Path) -> list[str]:
         if conflicted := conflicted_files(vault_path):
             return [_markers_warning(conflicted)]
 
-        add = _git_retrying_lock(vault_path, "add", "-A")
-        if add.returncode != 0:
-            return [f"⚠️ git add failed: {_reason(add)}"]
-        if _nothing_staged(vault_path):
+        committed, warning = commit_all(vault_path)
+        if warning:
+            return [warning]
+        if not committed:
             ahead = run_git(vault_path, "rev-list", "--count", "@{u}..HEAD")
             if ahead.returncode != 0 or ahead.stdout.strip() in ("", "0"):
                 return []
-        else:
-            stamp = datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-            for _ in range(_COMMIT_ATTEMPTS):
-                commit = _git_retrying_lock(vault_path, "commit", "--quiet", "-m", f"erudition: stop {stamp}")
-                if commit.returncode == 0 or _nothing_staged(vault_path):
-                    break
-                if not any(marker in commit.stdout + commit.stderr for marker in _RACED_COMMIT):
-                    return [f"⚠️ git commit failed: {_reason(commit)}"]
-            else:
-                if not any(marker in commit.stdout for marker in _NOTHING_TO_COMMIT):
-                    return [f"⚠️ git commit failed: {_reason(commit)}"]
 
         push = run_git(vault_path, "push", "--quiet", timeout=_PULL_PUSH_TIMEOUT_SECONDS)
         if push.returncode != 0:
@@ -276,6 +288,80 @@ def sync_at_session_start(vault_path: Path) -> list[str]:
         return [f"Pulled {count} commit{'s' if count != 1 else ''}"]
     except (OSError, subprocess.TimeoutExpired) as exc:
         return [f"⚠️ git sync skipped: {_not_run(exc, 'a git command timed out')}"]
+
+
+def has_upstream(vault_path: Path) -> bool:
+    return git_output(vault_path, "rev-parse", "--verify", "-q", "@{upstream}") is not None
+
+
+def fetch_upstream(vault_path: Path) -> str | None:
+    """Fetch the branch's remote; a warning when that fails or takes too long."""
+    try:
+        fetch = run_git(vault_path, "fetch", "--quiet")
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return f"⚠️ git fetch failed: {_not_run(exc, 'it timed out')}"
+    return f"⚠️ git fetch failed: {_reason(fetch)}" if fetch.returncode != 0 else None
+
+
+def _count(vault_path: Path, commits: str) -> int:
+    counted = run_git(vault_path, "rev-list", "--count", commits)
+    if counted.returncode != 0:
+        raise OSError(f"git rev-list failed: {_reason(counted)}")
+    return int(counted.stdout.strip())
+
+
+def commits_behind(vault_path: Path) -> int:
+    """How many fetched commits HEAD lacks. Raises OSError when git can't tell."""
+    return _count(vault_path, "HEAD..@{u}")
+
+
+@dataclass(frozen=True)
+class Merge:
+    """`current`: nothing to merge. `merged`: `commits` came in. `conflict`:
+    aborted, the tree is as it was. `refused`: git didn't start (uncommitted
+    changes in the way, a lock). `detail` says why for the last two."""
+
+    outcome: Literal["current", "merged", "conflict", "refused"]
+    detail: str = ""
+    commits: int = 0
+
+
+def merge_upstream(vault_path: Path) -> Merge:
+    """Merge the upstream as last fetched, without the network. A merge that
+    conflicts, or that git didn't finish in time, is aborted."""
+    commits = commits_behind(vault_path)
+    if commits == 0:
+        return Merge("current")
+    # platform: git, merge.autostash could leave conflict markers in the tree and still exit 0.
+    merge = ("-c", "merge.autostash=false", "merge", "--ff", "--no-edit", "--quiet", "@{u}")
+    try:
+        result = _git_retrying_lock(vault_path, *merge)
+        if result.returncode == 0:
+            return Merge("merged", commits=commits)
+        reason = _reason(result)
+    except subprocess.TimeoutExpired:
+        reason = "it timed out"
+    if run_git(vault_path, "rev-parse", "-q", "--verify", "MERGE_HEAD").returncode != 0:
+        return Merge("refused", f"⚠️ git merge failed: {reason}")
+    unmerged = (git_output(vault_path, "diff", "--name-only", "--diff-filter=U", "-z") or "").split("\0")
+    files = ", ".join(name for name in unmerged if name)
+    what = f"The merge conflicted in {files}" if files else f"git merge failed ({reason})"
+    abort = _git_retrying_lock(vault_path, "merge", "--abort")
+    if abort.returncode != 0:
+        return Merge("conflict", f"⚠️ {what} and could not be aborted: {_reason(abort)}")
+    return Merge("conflict", f"⚠️ {what} and was aborted; resolve by hand")
+
+
+def push_ahead(vault_path: Path) -> tuple[int, str | None]:
+    """Push when HEAD is ahead of its upstream: (commits pushed, a warning when that failed)."""
+    ahead = _count(vault_path, "@{u}..HEAD")
+    if ahead == 0:
+        return 0, None
+    try:
+        push = run_git(vault_path, "push", "--quiet", timeout=_PULL_PUSH_TIMEOUT_SECONDS)
+    except (OSError, subprocess.TimeoutExpired) as exc:
+        return 0, f"⚠️ git push failed: {_not_run(exc, 'it timed out')}"
+    return (0, f"⚠️ git push failed: {_reason(push)}") if push.returncode != 0 else (ahead, None)
 
 
 def hot_spots(repo: Path) -> list[tuple[str, int]] | None:

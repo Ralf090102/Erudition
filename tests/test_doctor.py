@@ -105,6 +105,27 @@ def _line(out, check):
     return lines[0]
 
 
+def test_the_repo_hooks_warn_until_bootstrap_put_them_right(healthy, capsys):
+    settings = healthy["home"] / ".claude" / "settings.json"
+    data = json.loads(settings.read_text(encoding="utf-8"))
+    del data["hooks"]["SessionStart"]
+    settings.write_text(json.dumps(data), encoding="utf-8")
+
+    code, out = _doctor(healthy, capsys)
+    assert code == 0 and _line(out, "hooks").startswith("⚠️") and "erudition bootstrap" in _line(out, "hooks")
+
+    manifest = healthy["vault"] / "System" / "machines.toml"
+    for turned_off in (False, True):
+        if turned_off:
+            text = manifest.read_text(encoding="utf-8")
+            manifest.write_text(text.replace("[bootstrap]\n", "[bootstrap]\nrepo_hooks = false\n"), encoding="utf-8")
+            assert "turns them off" in _line(_doctor(healthy, capsys)[1], "hooks")
+        assert bootstrap.run(["--vault", str(healthy["vault"]), "--home", str(healthy["home"]), "--yes"]) == 0
+        capsys.readouterr()
+        code, out = _doctor(healthy, capsys)
+        assert code == 0 and " hooks:" not in out
+
+
 CHECKS = ["commands", "version", "user config", "host", "mcp", "CLAUDE.md",
           "skills", "required skills", "settings", "untracked"]
 

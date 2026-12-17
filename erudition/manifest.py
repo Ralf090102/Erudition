@@ -33,13 +33,15 @@ class ManifestError(RuntimeError):
 
 @dataclass(frozen=True)
 class BootstrapSpec:
-    """What `erudition bootstrap` sets up. Paths are vault-relative."""
+    """What `erudition bootstrap` sets up. Paths are vault-relative.
+    `repo_hooks`: personal sessions in any repo sync the vault."""
 
     mcp: bool = False
     mcp_name: str = "erudition"
     claude_md_import: str | None = None
     skills_dir: str | None = None
     settings_fragment: str | None = None
+    repo_hooks: bool = True
 
 
 DEFAULT_SUMMARIZER = "claude -p --model haiku --no-session-persistence --safe-mode --tools="
@@ -134,6 +136,7 @@ def load_manifest(vault_path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) 
             claude_md_import=boot.get("claude_md_import"),
             skills_dir=boot.get("skills_dir"),
             settings_fragment=boot.get("settings_fragment"),
+            repo_hooks=bool(boot.get("repo_hooks", True)),
         ),
         git_sync_enabled=bool(data.get("git_sync", {}).get("enabled", False)),
         ticket_gate_exempt=list(data.get("ticket_gate", {}).get("exempt", [])),
