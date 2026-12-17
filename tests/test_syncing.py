@@ -330,6 +330,40 @@ def test_a_vault_stop_and_a_sync_never_commit_a_marker(world):
     assert found == ""
 
 
+def test_a_stop_caught_between_its_marker_check_and_its_add_commits_no_marker(world, monkeypatch, capsys):
+    """The interleaving the race above only meets by luck: the vault's Stop
+    has looked for markers, then a merge conflicts, then Stop adds. Without
+    the shared lock Stop commits the markers."""
+    a = world["a"]
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(a))
+    _push_change_from(world["b"], "Notes/shared.md", TEN.replace("line 5", "from b"))
+    _write(a, "Notes/shared.md", TEN.replace("line 5", "from a"))
+    real, main = git_utils.run_git, threading.current_thread()
+    stop_adds, conflicted, stop_pushes = threading.Event(), threading.Event(), threading.Event()
+
+    def staged(repo, *args, **more):
+        if threading.current_thread() is not main:
+            if args[0] == "add":
+                stop_adds.set()
+                conflicted.wait(3)
+            elif args[0] == "push":
+                stop_pushes.set()
+        elif args == ("merge", "--abort"):
+            conflicted.set()
+            stop_pushes.wait(3)
+        return real(repo, *args, **more)
+
+    monkeypatch.setattr(git_utils, "run_git", staged)
+    stop = threading.Thread(target=hooks.run_hook_cli, args=(["hook", "stop"], "{}"))
+    stop.start()
+    assert stop_adds.wait(30)
+    assert syncing.sync(world["A"]).state == "conflict"
+    stop.join(timeout=60)
+
+    assert git(a, "log", "-G", "^<<<<<<< ", "--format=%H").stdout == ""
+    assert _text(a) == TEN.replace("line 5", "from a")
+
+
 def test_a_note_written_during_the_merge_keeps_both_changes(world, monkeypatch):
     """The writer reads while the merge holds the vault lock: it must wait."""
     b = world["b"]
