@@ -149,6 +149,12 @@ class _Files:
             self._readable[rel] = self._may_read(rel)
         return self._readable[rel]
 
+    def hidden(self, rel: str) -> bool:
+        """Whether an account may not read a file. Asked before any other
+        work on it, so that work tells nothing. Nothing is hidden from the
+        personal account, which is spared a check a file."""
+        return self.view is not None and not self.readable(rel)
+
     def _may_read(self, rel: str) -> bool:
         if self.view is not None:
             return self.view.may(rel, "read")
@@ -214,11 +220,12 @@ class _Files:
 
 
 def _linked_from(files: _Files, rel: str) -> list[dict[str, str]]:
-    links = [link for link in _links_named(files.vault, search_index.stem(rel).lower()) if link.source != rel]
+    links = [link for link in _links_named(files.vault, search_index.stem(rel).lower())
+             if link.source != rel and link.source in files.known and not files.hidden(link.source)]
     links.sort(key=lambda link: (link.title.casefold(), link.source))
 
     def leads_here(source: str, group: Iterable[search_index.Link]) -> bool:
-        return source in files.known and files.readable(source) and any(
+        return files.readable(source) and any(
             (files.note_for(link.target, link.wiki, source) or ("",))[0] == rel for link in group)
 
     found = ({"path": source, "title": title}
@@ -538,8 +545,8 @@ def search(
     logs = _log_lines(files, interface, words, project) if interface else []
     told = {entry.path for entry, _ in logs}
     texts = [_Text(scope.kind(page.path), page.path, page.title, posixpath.dirname(page.path), page.content)
-             for page in _pages(files.vault, words)
-             if page.path in files.known and page.path not in told and scope.covers(page.path)]
+             for page in _pages(files.vault, words, lambda path: (
+                 path in files.known and path not in told and scope.covers(path) and not files.hidden(path)))]
     if not project:
         texts += [_Text("memory", *memory, in_vault=False) for memory in extra if words.are_in(memory[1], memory[3])]
     texts.sort(key=words.order)
@@ -645,13 +652,14 @@ def _starting(word: str) -> re.Pattern[str]:
     return re.compile(rf"(?<![^\W_]){letters}", re.IGNORECASE)
 
 
-def _pages(vault: Path, words: _Words) -> list[search_index.Page]:
+def _pages(vault: Path, words: _Words, wanted: Callable[[str], bool]) -> list[search_index.Page]:
+    """The `wanted` notes that hold the words."""
     try:
         with search_index.current_index(vault) as conn:
-            return list(search_index.matching_pages(conn, words.typed))
+            return list(search_index.matching_pages(conn, words.typed, wanted))
     except (search_index.SearchIndexUnavailable, sqlite3.Error):
         return [page for page, _ in search_index.read_pages(vault)
-                if words.are_in(page.title, search_index.stem(page.path), page.content)]
+                if wanted(page.path) and words.are_in(page.title, search_index.stem(page.path), page.content)]
 
 
 def _log_lines(

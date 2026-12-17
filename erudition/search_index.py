@@ -20,7 +20,7 @@ from __future__ import annotations
 import os
 import re
 import sqlite3
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass
 from pathlib import Path
@@ -336,13 +336,20 @@ def search(vault_path: Path, query: str) -> tuple[list[str], int]:
         return [row[0] for row in rows], note_count
 
 
-def matching_pages(conn: sqlite3.Connection, words: list[str]) -> Iterator[Page]:
+def matching_pages(conn: sqlite3.Connection, words: list[str],
+                   wanted: Callable[[str], bool] = lambda path: True) -> Iterator[Page]:
     """The notes that hold every one of `words` from its start, in title,
-    file name or text. `words` are letters and digits only."""
+    file name or text. `words` are letters and digits only. The text of a
+    note whose path isn't `wanted` is never read."""
     query = " AND ".join(f'"{word}"*' for word in words)
-    rows = conn.execute("SELECT pages.path, pages_fts.title, pages_fts.content FROM pages_fts "
-                        "JOIN pages ON pages.id = pages_fts.rowid WHERE pages_fts MATCH ?", (query,))
-    return (Page(*row) for row in rows)
+    found = conn.execute("SELECT pages.id, pages.path FROM pages_fts "
+                         "JOIN pages ON pages.id = pages_fts.rowid WHERE pages_fts MATCH ?", (query,)).fetchall()
+    for page, path in found:
+        if wanted(path):
+            # platform: SQLite gives a deleted row's id to the next one, so another process may have put a note there.
+            for row in conn.execute("SELECT pages.path, pages_fts.title, pages_fts.content FROM pages JOIN pages_fts "
+                                    "ON pages_fts.rowid = pages.id WHERE pages.id = ? AND pages.path = ?", (page, path)):
+                yield Page(*row)
 
 
 def links_named(conn: sqlite3.Connection, name: str) -> list[Link]:

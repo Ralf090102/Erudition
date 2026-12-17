@@ -217,6 +217,19 @@ def test_an_index_made_by_an_older_version_gains_its_pages(tmp_path):
     assert search_index.search(tmp_path, "widgets") == (["a.md"], 1)
 
 
+def test_a_note_that_takes_the_id_of_a_found_one_is_not_shown_as_it(tmp_path):
+    """Between finding a note and reading its text, another process may have
+    put a hidden note in its row."""
+    (tmp_path / "open.md").write_text("widgets\n", encoding="utf-8")
+    with search_index.current_index(tmp_path) as conn:
+        def reindexed(path: str) -> bool:
+            search_index._drop_page(conn, "open.md")
+            search_index._upsert_page(conn, "hidden.md", "widgets SECRET\n", 1.0)
+            return path == "open.md"
+
+        assert list(search_index.matching_pages(conn, ["widgets"], reindexed)) == []
+
+
 def test_the_page_index_follows_update_delete_and_rebuild(tmp_path):
     note = tmp_path / "a.md"
     note.write_text("first\n", encoding="utf-8")
