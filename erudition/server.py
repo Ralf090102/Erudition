@@ -252,7 +252,9 @@ def _after_write(rel: str, action: str) -> str:
     """What a tool adds to its result for a note it just wrote: the
     search-index warning, then (with auto_commit) the commit warning, each
     in brackets, or ""."""
-    return "".join(f" ({warning})" for warning in notewrite.after_write(VAULT_PATH, rel, action, _config.auto_commit))
+    warnings = [notewrite.index_written(VAULT_PATH, rel),
+                commit_write(VAULT_PATH, rel, action) if _config.auto_commit else None]
+    return "".join(f" ({warning})" for warning in warnings if warning)
 
 
 def _write_vault_file(

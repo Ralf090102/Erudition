@@ -1,5 +1,5 @@
 """What every writer of a vault note does around its write: `touched_by`
-provenance before it, the search index and the commit after it. Shared by the
+provenance before it, the search index after it. Shared by the
 MCP server and the owner's page, which can't import the server (it resolves
 its own vault at import).
 """
@@ -11,7 +11,6 @@ from pathlib import Path
 
 from erudition import access, dailynote, search_index
 from erudition.access import AccountView
-from erudition.git_utils import commit_write
 
 
 def index_written(vault: Path, rel: str) -> str | None:
@@ -27,13 +26,6 @@ def index_written(vault: Path, rel: str) -> str | None:
     except OSError:
         return None
     return search_index.update_file(vault, rel, text, mtime)
-
-
-def after_write(vault: Path, rel: str, action: str, auto_commit: bool) -> list[str]:
-    """Index and (with auto_commit) commit a note just written; the warning
-    of each step that failed, the search index's first."""
-    warnings = [index_written(vault, rel), commit_write(vault, rel, action) if auto_commit else None]
-    return [warning for warning in warnings if warning]
 
 
 def touched_by(text: str) -> tuple[set[str], tuple[int, int] | None, int | None]:
