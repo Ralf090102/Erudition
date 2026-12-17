@@ -248,14 +248,13 @@ def check_every_draft_is_listed(site: Callable[..., Site]) -> None:
     assert s.page.locator("#needs .item").count() == len(items)
 
 
-def check_the_page_fills_the_window(site: Callable[..., Site]) -> None:
+def check_one_column_fills_the_window(site: Callable[..., Site]) -> None:
     s = site(normal)
-    for width, columns in ((2200, 2), (1280, 2), (900, 1)):
+    for width in (2200, 1280, 900):
         s.page.set_viewport_size({"width": width, "height": 900})
-        boxes = [box for name in ("needs", "activity") if (box := s.page.locator(f"#{name}").bounding_box())]
-        left, right = min(box["x"] for box in boxes), max(box["x"] + box["width"] for box in boxes)
-        assert left <= 24 and right >= width - 24, f"{left} to {right} of {width}"
-        assert (boxes[0]["x"] != boxes[1]["x"]) == (columns == 2), width
+        boxes = [panel.bounding_box() for panel in s.page.locator("section").all()]
+        assert len(boxes) == 5
+        assert all(box and box["x"] <= 24 and box["x"] + box["width"] >= width - 24 for box in boxes), f"{width} px: {boxes}"
 
 
 def check_only_commands_for_this_machine_are_copied(site: Callable[..., Site]) -> None:

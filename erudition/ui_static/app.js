@@ -284,7 +284,7 @@ function draw() {
   $("app").replaceChildren(
     h("div", {class: "top"}, h("h1", {}, DAY.format(asDay(today()))), h("span", {class: "small muted"}, `As of ${TIME.format(new Date(home.generated_at))}`),
       btn("Refresh", () => load(true), "refresh")),
-    needsPanel(home.needs_you), h("div", {}, activityPanel(home.activity), healthPanel(home.health), accessPanel(home.access), projectsPanel(home.projects)));
+    needsPanel(home.needs_you), activityPanel(home.activity), healthPanel(home.health), accessPanel(home.access), projectsPanel(home.projects));
   $("app").setAttribute("aria-busy", "false");
   document.title = count ? `(${count}) Erudition` : "Erudition";
   fit();
