@@ -218,3 +218,4 @@ Order agreed in the thread: v14 makes it safe, v15 builds on it.
 - **Syncing the vault without Obsidian:** personal sessions in code repos don't sync, and the page never pulls or pushes.
 - **Changing what is in the context:** no documented way removes one item from a running session. Only after the breakdown shows a need.
 - **The requirements list** for the page's real design (this thread, 2026-12-17), then `design-system`.
+- **Left from v13 and v14 at close (2026-12-17, user), for v15's smoke run:** quitting the browser right after Approve keeps the draft's write; Ctrl-C stops the page on Windows; a bug sweep over v13's diff and over 0.14.1's.
