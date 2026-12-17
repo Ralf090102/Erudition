@@ -1,6 +1,7 @@
 ---
 version: v15
-status: planning
+status: building
+signed_off: 2026-12-17
 build: orchestrated
 ---
 
@@ -68,4 +69,4 @@ D1, plus: searching T3 Code threads; threads of linked machines; a provider othe
 
 ## Amendments
 
-None yet.
+**A1 (2026-12-17, spec critic).** 25 gaps, all taken in. One touches D10: a personal session in the vault itself keeps pushing access changes at its Stop, as it does today; the hold covers sessions in repos and the page. Changing the vault's own flow is the user's call.
