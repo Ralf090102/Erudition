@@ -1282,6 +1282,7 @@
   "answer": {
    "state": "done",
    "warnings": [],
+   "line": "- [ ] Ask the baker",
    "sections": [
     {
      "name": null,
@@ -1334,6 +1335,7 @@
   "answer": {
    "state": "changed",
    "warnings": [],
+   "line": null,
    "sections": [
     {
      "name": null,
