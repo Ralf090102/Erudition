@@ -27,7 +27,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from erudition import access, dailynote, logline, memory_sync, pending, refusals, search_index
+from erudition import access, dailynote, logline, memory_sync, notewrite, pending, refusals, search_index
 from erudition.config import EruditionConfigError, load_config
 from erudition.git_utils import commit_write
 from erudition.interface import Interface, InterfaceError, load_interface
@@ -248,87 +248,11 @@ def _locked_message(path: str) -> str:
     )
 
 
-def _index_written(rel: str) -> str | None:
-    """Update the search index for a note Erudition just wrote, after the
-    writer lock is released. The mtime is taken before the text is read: a
-    write landing in between leaves the index with newer text under an older
-    mtime, which the next search's mtime scan re-reads, never older text
-    under the newest mtime, which it would trust."""
-    target = VAULT_PATH / rel
-    try:
-        mtime = target.stat().st_mtime
-        text = dailynote.read_text(target)
-    except OSError:
-        return None
-    return search_index.update_file(VAULT_PATH, rel, text, mtime)
-
-
 def _after_write(rel: str, action: str) -> str:
     """What a tool adds to its result for a note it just wrote: the
     search-index warning, then (with auto_commit) the commit warning, each
     in brackets, or ""."""
-    warnings = [_index_written(rel), commit_write(VAULT_PATH, rel, action) if _config.auto_commit else None]
-    return "".join(f" ({warning})" for warning in warnings if warning)
-
-
-def _touched_by(text: str) -> tuple[set[str], tuple[int, int] | None, int | None]:
-    """(names, (first, past-last) lines of the key, frontmatter end line) of
-    a note's `touched_by`: inline `[a, b]`, a scalar, or a block list whose
-    `- x` items may be indented or not. end is None without frontmatter."""
-    lines = text.split("\n")
-    fence = lines[0].strip() == "---"
-    end = next((i for i in range(1, len(lines)) if fence and lines[i].strip() in ("---", "...")), 0)
-    for i in range(1, end):
-        key = re.match(r"touched_by\s*:(.*)$", lines[i])
-        if not key:
-            continue
-        value = key.group(1).strip()
-        stop = i + 1
-        items: list[str] = []
-        while stop < end and (lines[stop][:1] in (" ", "\t") or lines[stop].lstrip().startswith("-")):
-            item = lines[stop].strip()
-            if item.startswith("-"):
-                items.append(item[1:].strip())
-            stop += 1
-        if value.startswith("[") and value.endswith("]"):
-            items += value[1:-1].split(",")
-        elif value:
-            items.append(value)
-        names = {name.strip().strip("'\"") for name in items} - {""}
-        return names, (i, stop), end
-    return set(), None, end or None
-
-
-def _with_touched_by(text: str, names: set[str]) -> str:
-    """`text` with its `touched_by` set to `names` (sorted, inline), the key
-    dropped when `names` is empty. A note without frontmatter gets one
-    holding only that key. Unchanged when the key already holds `names`."""
-    have, span, end = _touched_by(text)
-    if have == names and (span is not None or not names):
-        return text
-    line = f"touched_by: [{', '.join(sorted(names))}]"
-    if end is None:
-        return f"---\n{line}\n---\n" + text
-    lines = text.split("\n")
-    first, past = span or (end, end)
-    lines[first:past] = [line] if names else []
-    return "\n".join(lines)
-
-
-def _provenance(old: str, new: str, view: AccountView | None, rel: str) -> str:
-    """`new` with the note's `touched_by` carried over from `old`: a
-    non-personal account outside its own professional zone (by the written
-    path or the one it resolves to) adds itself, and never sets names
-    itself; the personal account's own names are kept."""
-    recorded = _touched_by(old)[0]
-    if view is None:
-        return _with_touched_by(new, recorded | _touched_by(new)[0]) if recorded else new
-    zones = {access.zone_of(view.table, rel)}
-    try:
-        zones.add(access.zone_of(view.table, _resolve(rel).relative_to(VAULT_PATH.resolve()).as_posix()))
-    except (OSError, RuntimeError, ValueError):
-        zones.add("unresolved")
-    return _with_touched_by(new, recorded if zones == {f"professional/{view.account}"} else recorded | {view.account})
+    return "".join(f" ({warning})" for warning in notewrite.after_write(VAULT_PATH, rel, action, _config.auto_commit))
 
 
 def _write_vault_file(
@@ -365,7 +289,7 @@ def _write_vault_file(
             old_content, newline = dailynote.read(target) if existed else ("", None)
             new_content = content(old_content if existed else None) if callable(content) else content
             new_content = _stamp_completed_tasks(old_content, new_content)
-            new_content = _provenance(old_content, new_content, view, normalise(path) or path)
+            new_content = notewrite.provenance(VAULT_PATH, old_content, new_content, view, normalise(path) or path)
 
             if existed and not overwrite:
                 return f"Note already exists: {path}. Pass overwrite=True to replace it."
