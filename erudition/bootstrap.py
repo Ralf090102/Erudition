@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from erudition import access, threads
-from erudition.dailynote import read_json, write_atomic
+from erudition.dailynote import _retrying, read_json, write_atomic
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, load_manifest, path_under
 
 
@@ -73,7 +73,25 @@ class Run:
         if path.exists() and target not in self.backups:
             shutil.copy2(path, target)
             self.backups.append(target)
-        path.write_text(text, encoding="utf-8", newline="\n")
+        replace_text(path, text)
+
+
+def replace_text(path: Path, text: str) -> None:
+    """Replace `path` with `text` in one rename, so no crash and no reader
+    ever finds half of it. Its mode stays; behind a symlink the file it leads
+    to is replaced, not the link."""
+    target = Path(os.path.realpath(path))
+    temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        with temp.open("w", encoding="utf-8", newline="\n") as file:
+            if target.exists():
+                shutil.copymode(target, temp)
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+        _retrying(lambda: os.replace(temp, target), temp)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def capture(argv: Sequence[str], env: dict[str, str] | None = None, timeout: float = 60, cwd: Path | None = None):
@@ -169,7 +187,7 @@ def step_host(run: Run, vault: Path, manifest: Manifest) -> Manifest:
                      f"add them to [hosts.{key}] in {DEFAULT_MANIFEST_PATH} by hand")
             return manifest
         new = inserted
-    path.write_text(new, encoding="utf-8", newline="\n")
+    write_atomic(vault, path, new, newline="\n")
     run.done("host", action.replace("add", "added", 1))
     return load_manifest(vault)
 
@@ -417,8 +435,8 @@ def step_settings(run: Run, vault: Path, host: dict[str, str], rel: str) -> None
 
 
 REPO_HOOKS = (
-    ("SessionStart", "erudition hook repo-start", 180),
-    ("Stop", "erudition hook repo-stop", 600),
+    ("SessionStart", "erudition hook repo-start", 300),
+    ("Stop", "erudition hook repo-stop", 900),
 )
 """(event, command, timeout in seconds) of the personal account's hooks in
 every repo. Each timeout is more than the waits and git limits of one run add
