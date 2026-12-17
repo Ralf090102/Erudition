@@ -150,7 +150,7 @@ def last(vault: Path) -> SyncResult | None:
     try:
         data = json.loads(read_text(_result_path(vault)))
         result = SyncResult(**data)
-    except (OSError, ValueError, TypeError):
+    except (OSError, ValueError, TypeError, RecursionError):
         return None
     texts = (*result.lines, *result.files) if isinstance(result.lines, list) and isinstance(result.files, list) else (None,)
     if result.state not in get_args(State) or not all(isinstance(text, str) for text in (*texts, result.at, result.version)):

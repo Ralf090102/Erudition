@@ -171,8 +171,8 @@ def _write(vault: Path, target: Path, data: dict[str, Any]) -> None:
 def own_thread() -> str | None:
     """The T3 Code thread this process's session is the main session of. A
     `claude -p` run inside a thread inherits the thread's id."""
-    # platform: Claude Code sets both for the commands it runs; T3 Code's own session start has neither (2.1.351).
-    if os.environ.get("CLAUDE_CODE_EXECPATH") and os.environ.get("CLAUDE_EFFORT"):
+    # platform: Claude Code sets it for the commands it runs, whatever the model; T3 Code's own session start has none (2.1.351).
+    if os.environ.get("CLAUDE_CODE_EXECPATH"):
         return None
     return os.environ.get("T3CODE_THREAD_ID") or None
 
@@ -212,7 +212,6 @@ def _opening(vault: Path, hook_input: dict[str, Any], account: str, thread: str,
     if not isinstance(transcript, str) or not transcript:
         return ASK
     bind(vault, thread, transcript)
-    ui.tell_bound(vault, account, thread)
     if source not in ("startup", "resume") or not settings(vault, account)["open_in_threads"]:
         return ASK
     if was_opened(vault, thread):

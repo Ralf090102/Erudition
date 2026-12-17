@@ -8,6 +8,7 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import threading
@@ -18,7 +19,8 @@ import pytest
 
 import page_world
 import ui_world
-from erudition import threadpage, ui
+from erudition import access, threadpage, ui
+from erudition.manifest import DEFAULT_MANIFEST_PATH
 from page_world import BAKERY, GARDEN
 from test_ui_server import Ui
 
@@ -170,11 +172,12 @@ def test_outside_t3_code_nothing_is_added(thread, who):
     assert thread.state() == {}
 
 
+@pytest.mark.parametrize("effort", [{"CLAUDE_EFFORT": "high"}, {}], ids=["effort", "a model without effort"])
 @pytest.mark.parametrize("who", list(HOOKS))
-def test_a_claude_run_inside_the_thread_changes_nothing(thread, who):
+def test_a_claude_run_inside_the_thread_changes_nothing(thread, who, effort):
     thread.start()
     bound = threadpage.lookup(thread.vault, "t-1")
-    inside = {"CLAUDE_CODE_EXECPATH": "/x/claude", "CLAUDE_EFFORT": "high", "CLAUDE_CODE_ENTRYPOINT": "t3-code"}
+    inside = {"CLAUDE_CODE_EXECPATH": "/x/claude", "CLAUDE_CODE_ENTRYPOINT": "t3-code", **effort}
     text = thread.start(who, session="99999999-2222-4333-8444-555555555555", **inside)
     assert not LINK.search(text) and ASK not in text
     assert threadpage.lookup(thread.vault, "t-1") == bound
@@ -201,6 +204,91 @@ def test_a_work_session_ends_the_personal_tab_of_its_thread(thread):
     thread.start("acme")
     assert personal.ask("GET", "/api/home")[0] == 403
     assert personal.ask("POST", "/api/thread", {"thread": "t-1"})[0] == 403
+
+
+def broken_bind(thread: Thread) -> None:
+    shutil.rmtree(thread.vault / ".erudition/threads")
+    (thread.vault / ".erudition/threads").write_text("not a folder", encoding="utf-8")
+
+
+def broken_file(rel: str, text: str):
+    return lambda thread: (thread.vault / rel).write_text(text, encoding="utf-8")
+
+
+BROKEN = {"bind": broken_bind, "manifest": broken_file(DEFAULT_MANIFEST_PATH, "[notes\nbroken"),
+          "interface": broken_file("System/note-interface.toml", "[folders\nbroken"),
+          "lock": broken_file(access.LOCK_PATH, "<<<<<<< HEAD\n"), "no lock": lambda thread: (thread.vault / access.LOCK_PATH).unlink()}
+
+
+@pytest.mark.parametrize("breaks", list(BROKEN))
+def test_a_work_session_whose_start_fails_still_ends_the_personal_tab(thread, breaks):
+    personal = thread.opened(thread.start("repo"))
+    personal.home()
+    BROKEN[breaks](thread)
+    thread.start("acme")
+    assert personal.ask("GET", "/api/home")[0] == 403
+
+
+@pytest.mark.parametrize("hook", ["repo-start", "session-start"])
+def test_an_account_nobody_approved_ends_the_personal_tab_of_its_thread(thread, hook):
+    personal = thread.opened(thread.start("repo"))
+    folder = thread.home / ".claude-other"
+    stdin = json.dumps({"session_id": BAKERY, "source": "startup", "cwd": str(thread.tmp), "hook_event_name": "SessionStart",
+                        "transcript_path": str(folder / "projects/-x" / f"{BAKERY}.jsonl")})
+    out = thread.run("hook", hook, stdin=stdin, CLAUDE_CONFIG_DIR=str(folder), CLAUDE_PROJECT_DIR=str(thread.vault))
+    assert json.loads(out) == {} and personal.ask("GET", "/api/home")[0] == 403
+
+
+def test_a_hook_that_does_not_run_as_the_account_leaves_its_own_link(thread):
+    """Claude Code also runs the vault's own unscoped hook in a work session."""
+    text = thread.start("acme")
+    thread.run("hook", "session-start", stdin=json.dumps({"source": "startup"}),
+               CLAUDE_CONFIG_DIR=str(thread.home / ".claude-acme"), CLAUDE_PROJECT_DIR=str(thread.vault))
+    thread.opened(text).home()
+
+
+@pytest.mark.parametrize("state", ["", "[", "[" * 100_000, '{"port": "x"}', '{"port": 1, "control": "x", "version": "0", "protocol": 0}'],
+                         ids=["empty", "cut", "deep", "no port", "another version"])
+def test_a_state_file_that_says_nothing_costs_no_session(thread, state):
+    (thread.vault / ".erudition/ui.json").write_text(state, encoding="utf-8")
+    assert thread.start("acme", source="clear").startswith("Scope acme")
+    (thread.vault / ".erudition/ui.json").unlink(missing_ok=True)
+
+
+@pytest.mark.parametrize("source, opens", [("clear", True), ("compact", True), ("resume", True), ("startup", False)])
+def test_neither_the_setting_nor_the_kind_of_start_keeps_a_personal_tab(thread, source, opens):
+    personal = thread.opened(thread.start("repo"))
+    threadpage.save_settings(thread.vault, "acme", {"open_in_threads": opens})
+    thread.start("acme", source=source)
+    assert personal.ask("GET", "/api/home")[0] == 403
+
+
+def test_a_tab_that_was_logged_out_is_no_open_page(thread):
+    page = thread.opened(thread.start("repo"))
+    page.ask("POST", "/api/ping", {"page": "tab", "thread": "t-1"})
+    thread.start("acme", source="clear")
+    text = thread.start("repo", source="resume")
+    assert REOPEN in text
+    thread.opened(text).home()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no SIGSTOP")
+def test_a_server_that_hangs_hears_of_a_work_session_when_it_wakes(thread):
+    personal, pid = thread.opened(thread.start("repo")), thread.state()["pid"]
+    os.kill(pid, signal.SIGSTOP)
+    try:
+        begun = time.monotonic()
+        thread.start("acme", source="clear")
+        assert time.monotonic() - begun < 5
+    finally:
+        os.kill(pid, signal.SIGCONT)
+    status = 0
+    for _ in range(100):
+        status = personal.ask("GET", "/api/home")[0]
+        if status == 403:
+            break
+        time.sleep(0.05)
+    assert status == 403
 
 
 def test_a_server_that_never_comes_up_costs_five_seconds_and_no_session(thread):
