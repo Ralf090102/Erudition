@@ -196,11 +196,11 @@
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
 | 01 | [facts](v15/tickets/01-facts/prd.md) | done 2026-12-17: 10 of 10 ordinary openers opened the page in 6 to 11 s, 4 models; the 2 told not to use tools or the browser didn't. `evidence/facts.md`; the temporary hook is gone | – | 1 |
-| 02 | [sync](v15/tickets/02-sync/prd.md) | ready | – | 2 |
-| 03 | [reader](v15/tickets/03-reader/prd.md) | ready | – | 2 |
-| 04 | [sessions](v15/tickets/04-sessions/prd.md) | ready | 01 | 2 |
-| 05 | [objectives](v15/tickets/05-objectives/prd.md) | ready | – | 2 |
-| 06 | [memories](v15/tickets/06-memories/prd.md) | ready | – | 2 |
+| 02 | [sync](v15/tickets/02-sync/prd.md) | built 2026-12-17: 41 new tests with real git remotes; 12 deliberate breaks, each red; a forced race proves the shared lock keeps conflict markers out of a Stop's commit; no existing hook test changed. Merged tree: 2864 passed, 12 skipped; ruff, mypy clean | – | 2 |
+| 03 | [reader](v15/tickets/03-reader/prd.md) | built 2026-12-17: 84 new tests; 2,000 notes: search 26 to 44 ms, a note 23 to 30 ms; each view check broken turned red. Real vault as the work account: in 07. Merged tree: 2864 passed, 12 skipped; ruff, mypy clean | – | 2 |
+| 04 | [sessions](v15/tickets/04-sessions/prd.md) | built 2026-12-17: real 51.6 MB thread: tokens 1.4 % off `/context`, 7 of 7 compactions, first read 0.20 s, next 0.2 ms, split 4.9 s with the transcript untouched; 15 breaks, each red. Merged tree: 2864 passed, 12 skipped; ruff, mypy clean | 01 | 2 |
+| 05 | [objectives](v15/tickets/05-objectives/prd.md) | built 2026-12-17: exact diffs, generated notes, two processes over 50 rounds; 14 breaks, each red. Merged tree: 2864 passed, 12 skipped; ruff, mypy clean | – | 2 |
+| 06 | [memories](v15/tickets/06-memories/prd.md) | built 2026-12-17: 75 tests; a child killed at every step of delete and undo loses nothing; forged records unknown; 21 breaks, 20 red, the last is covered twice. Merged tree: 2864 passed, 12 skipped; ruff, mypy clean | – | 2 |
 | 07 | [server](v15/tickets/07-server/prd.md) | ready | 02–06 | 3 |
 | 08 | [page](v15/tickets/08-page/prd.md) | ready | 07 | 4 |
 | 09 | [docs-release](v15/tickets/09-docs-release/prd.md) | ready | 08 | 5 |

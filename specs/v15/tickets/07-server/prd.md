@@ -4,7 +4,7 @@ The page's routes over 02–06, a page per thread, and the hook that opens it.
 
 ## Behaviour
 
-1. **Binding.** New module `erudition/threadpage.py`. At every Claude session start in T3 Code (`T3CODE_THREAD_ID` set), each account's hook writes `.erudition/threads/<sha256(thread)[:24]>.json`: thread, transcript, provider, at, nothing else, since a shell can forge it. `lookup(thread)` works the rest out: the account is the one whose `<config folder>/projects` holds the resolved transcript (`~/.claude` is personal, with or without a lock), else unknown, never from the environment; the session is the file's name and must be a UUID; `cwd` comes from the transcript. A viewer that isn't personal gets another account's thread answered as unknown. Only T3 Code's own session binds or opens: a `claude -p` run inside a thread inherits the thread's id, so `CLAUDE_CODE_ENTRYPOINT` must be `t3-code` (if a nested one inherits that too, judge by the transcript's `entrypoint` at lookup). When a session of another account binds a thread, the hook tells a running server (`/control/bind`), which drops the thread's keys of other accounts. Files older than 60 days are dropped.
+1. **Binding.** New module `erudition/threadpage.py`. At every Claude session start in T3 Code (`T3CODE_THREAD_ID` set), each account's hook writes `.erudition/threads/<sha256(thread)[:24]>.json`: thread, transcript, provider, at, nothing else, since a shell can forge it. `lookup(thread)` works the rest out: the account is the one whose `<config folder>/projects` holds the resolved transcript (`~/.claude` is personal, with or without a lock), else unknown, never from the environment; the session is the file's name and must be a UUID; `cwd` comes from the transcript. A viewer that isn't personal gets another account's thread answered as unknown. Only T3 Code's own session binds or opens: a `claude -p` run inside a thread inherits the thread's id, and `CLAUDE_CODE_ENTRYPOINT=t3-code` with it (measured), so a hook whose environment has both `CLAUDE_CODE_EXECPATH` and `CLAUDE_EFFORT` is a nested one: Claude Code sets them for the commands it runs, and T3 Code's own session start has neither. When a session of another account binds a thread, the hook tells a running server (`/control/bind`), which drops the thread's keys of other accounts. Files older than 60 days are dropped.
 2. **Opening.** In the same hook, when all hold: the setting is on; the source is `startup`; T3 Code says `createdBy` isn't `agent` and there is no parent (can't tell: open). It starts the server when none runs (detached, through `launch`'s way, no output with a token in it), asks it for a login link for this account and thread, valid 15 minutes (it keeps the server alive that long, and a closing page never shortens that), and adds fact 1's text:
    > Erudition has a page for this thread, and the user has asked for it to open beside every thread they start. Open it once, before you answer their first message: call the T3 Code tool `preview_open` (load it with ToolSearch if you don't have it) with
    > url: <link>
@@ -38,7 +38,14 @@ The page's routes over 02–06, a page per thread, and the hook that opens it.
 9. **Sync:** a background sync starts when a page logs in and after each write route (within 2 s, joined). A finished sync shows in the next poll. `held` on access files is never pushed by it.
 10. **Counts:** `.erudition/ui-counts.json`, a number per day and kind, 60 days, this machine.
 11. **The sweep:** `tests/test_canary_v6.py` covers every new route for each account, plain and with things broken.
-12. The wording of CSP gains `img-src 'self' blob:` and nothing else. `PROTOCOL` goes up.
+12. **Left by wave 2:**
+    - `context` gains `limit` (plan, A2): `sessions` learns it from automatic compactions and caches it beside the windows; `recent` rows carry it too. `share` (0 to 1) is `tokens / limit`, null without one.
+    - `transcript.py` unwraps `{"result": "…"}` as `sessions` does (plan, A3), one shared helper.
+    - `recent` leaves out `claude -p` runs started inside a thread: they carry `entrypoint: t3-code` but not T3 Code's `promptSource: sdk`; check on real transcripts of this account, numbers only.
+    - An image answer carries `Content-Security-Policy: sandbox; default-src 'none'; style-src 'unsafe-inline'`.
+    - Refused changes from an account go to the refusal log, as over MCP. `/api/objectives` takes project and area notes only.
+    - `story` gets the vault's projects folder, `split_for` the vault, `recent` the cache folder. One `Reader` per transcript lives in the server. `record.events` never leaves the server unfiltered.
+13. The wording of CSP gains `img-src 'self' blob:` and nothing else. `PROTOCOL` goes up.
 
 ## Edge cases
 
@@ -46,4 +53,4 @@ The agent opens the link after 15 minutes (the page says it isn't logged in and 
 
 ## Files
 
-**May touch:** `erudition/ui.py`, `erudition/home.py`, `erudition/threadpage.py` (new), `erudition/hooks.py`, `erudition/launch.py`, `erudition/threads.py` (`show`), `erudition/cli.py`, `erudition/guard.py` only if `erudition ui --link` is refused, tests, `scripts/make_snapshot.py`.
+**May touch:** `erudition/ui.py`, `erudition/home.py`, `erudition/threadpage.py` (new), `erudition/hooks.py`, `erudition/launch.py`, `erudition/threads.py` (`show`), `erudition/cli.py`, `erudition/sessions.py`, `erudition/transcript.py`, `erudition/guard.py` only if `erudition ui --link` is refused, tests, `scripts/make_snapshot.py`.
