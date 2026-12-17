@@ -2,6 +2,14 @@
    machine's local day; a moment is an ISO time. */
 
 export const plural = (n, word) => `${n} ${word}${n === 1 ? "" : "s"}`;
+/* A key for each text, its own also for equal ones. */
+export function unique(texts) {
+  const seen = new Map();
+  return texts.map(text => {
+    seen.set(text, (seen.get(text) ?? 0) + 1);
+    return seen.get(text) > 1 ? `${text} (${seen.get(text)})` : text;
+  });
+}
 export const times = n => n === 1 ? "once" : n === 2 ? "twice" : `${n} times`;
 export const unlinked = text => text.replace(/\[\[(?:[^\]|]*\|)?([^\]]*)\]\]/g, "$1");
 export const plain = text => unlinked(text).replace(/\*\*(.+?)\*\*/g, "$1").replaceAll("`", "");

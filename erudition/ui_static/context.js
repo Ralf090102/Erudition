@@ -26,10 +26,9 @@ export function fullness(context) {
 }
 export function contextPart(context, asking) {
   const key = "what fills it", open = S.open.has(key), parts = filled(context);
-  const whole = context.limit ?? context.window ?? context.tokens;
   const bar = h("div", {class: "context", role: "img", "aria-label": `${fullness(context)}: ${parts.map(part => `${part.name} ${size(part, context)}`).join("; ")}`},
     parts.map(part => grown(h("span", {class: `part ${part.group}`, title: `${part.name}: ${tokens(part.tokens)} tokens`}), part.tokens)),
-    grown(h("span", {class: "part free", title: "Free"}), Math.max(whole - context.tokens, 0)));
+    context.limit ? grown(h("span", {class: "part free", title: "Free"}), whole(context) - context.tokens) : null);
   return [bar, btn(open ? "Hide what fills it" : "Show what fills it", () => flip(key), key, "text small"),
     open ? h("section", {class: "card", id: "fills", "aria-label": "What fills it"}, legend(context, parts, asking), growth(context)) : null];
 }
@@ -37,10 +36,12 @@ function grown(el, share) {
   el.style.flexGrow = share;
   return el;
 }
-const size = (part, context) => context.limit ? percent(part.tokens / context.limit) : `${tokens(part.tokens)} tokens`;
+/* A thread can stand over its limit for a moment; its parts still add up to 100%. */
+const whole = context => Math.max(context.limit, context.tokens);
+const size = (part, context) => context.limit ? percent(part.tokens / whole(context)) : `${tokens(part.tokens)} tokens`;
 
 function legend(context, parts, asking) {
-  const free = context.limit == null ? null : {group: "free", name: "Free", tokens: Math.max(context.limit - context.tokens, 0)};
+  const free = context.limit ? {group: "free", name: "Free", tokens: whole(context) - context.tokens} : null;
   const order = ["conversation", "setup", "notes", "used"];
   const rows = [...parts].sort((a, b) => order.indexOf(a.group) - order.indexOf(b.group)).concat(free ?? []);
   return [h("ul", {class: "legend"}, rows.map(part => h("li", {}, h("span", {class: `swatch ${part.group}`}), h("span", {}, part.name),

@@ -1,8 +1,7 @@
 /* Elements. Text only ever goes in as text: nothing on this page parses
    HTML. `data-k` names what can hold the focus, so a redraw gives it back. */
 
-import {S, address, draw} from "./state.js";
-import {plural} from "./format.js";
+import {S, address, draw, edits, isChanged} from "./state.js";
 
 const SVG = "http://www.w3.org/2000/svg";
 const SHAPES = new Set(["svg", "line", "polyline"]);
@@ -52,23 +51,43 @@ export function fit() {
     if (more && more.dataset.parts === "1") more.hidden = ![...el.querySelectorAll(".clamp")].some(isCut);
   }
 }
-export function limited(key, list, max) {
+/* `keep` says what is never left out, such as one being edited. */
+export function limited(key, list, max, keep = () => false) {
   if (S.all.has(key) || list.length <= max) return [list, null];
-  return [list.slice(0, max), showAll(key, list.length)];
+  return [list.filter((one, at) => at < max || keep(one)), showAll(key, list.length)];
 }
 export const showAll = (key, count) => btn(`Show all (${count})`, () => { S.all.add(key); draw(); }, `all ${key}`, "text");
 
+/* The click notes the state too: `toggle` comes later, and a redraw between
+   the two would close it again. */
 export function fold(key, head, body, props = {}) {
-  return h("details", {...props, open: S.open.has(key), ontoggle: event => { event.target.open ? S.open.add(key) : S.open.delete(key); fit(); }},
-    h("summary", {"data-k": `fold ${key}`}, head), h("div", {}, body));
+  const keep = isOpen => isOpen ? S.open.add(key) : S.open.delete(key);
+  return h("details", {...props, open: S.open.has(key), ontoggle: event => { keep(event.target.open); fit(); }},
+    h("summary", {"data-k": `fold ${key}`, onclick: event => keep(!event.currentTarget.parentElement.open)}, head), h("div", {}, body));
 }
 
-/* A one-line form: the text lives in `edit.text`, so a redraw keeps it. */
-export function lineForm(key, label, edit, save, close, word = "Save") {
-  const input = h("input", {type: "text", "data-k": key, "aria-label": label, oninput: event => { edit.text = event.target.value; }});
-  input.value = edit.text;
-  return h("form", {class: "edit", onsubmit: event => { event.preventDefault(); save(); }, onkeydown: event => { if (event.key === "Escape") close(); }},
-    input, h("div", {class: "acts"}, h("button", {class: "main", "data-k": `save ${key}`}, word), btn("Cancel", close, `cancel ${key}`)));
+/* The form of an open edit: its text lives in the edit, so a redraw keeps
+   it. Escape drops a changed text only after asking. Without `save` the text
+   can only be copied. `back` gets the focus when the form closes. */
+export const GONE = "This is gone. Your text is still here to copy.";
+export function field(edit, name, label, props = {}) {
+  const input = h(props.rows ? "textarea" : "input", {type: props.rows ? null : "text", ...props, "data-k": `${name} ${edit.key}`, "aria-label": label,
+    oninput: event => { edit.now[name] = event.target.value; }});
+  input.value = edit.now[name];
+  return input;
+}
+export function editForm(edit, {save, word = "Save", back, told = edit.told}, ...kids) {
+  const {key} = edit;
+  const drop = () => { edits.delete(key); S.focus = back; draw(); };
+  const ask = asking => { edit.asking = asking; S.focus = asking ? `keep ${key}` : `${Object.keys(edit.now)[0]} ${key}`; draw(); };
+  const onkeydown = event => {
+    if (event.key !== "Escape" || event.isComposing || event.repeat) return;
+    if (edit.asking || isChanged(edit)) ask(!edit.asking);
+    else drop();
+  };
+  return h("form", {class: "edit", onkeydown, onsubmit: event => { event.preventDefault(); save?.(); }}, told ? h("p", {class: "bad small", role: "status"}, told) : null, kids,
+    h("div", {class: "acts"}, edit.asking ? ["Drop what you typed?", btn("Drop it", drop, `drop ${key}`), btn("Keep writing", () => ask(false), `keep ${key}`)]
+      : [save ? h("button", {class: "main", "data-k": `save ${key}`}, word) : null, btn(save ? "Cancel" : "Close", drop, `cancel ${key}`)]));
 }
 
 export function copyButton(command, key) {
@@ -90,4 +109,3 @@ export function stateText(panel, key) {
 }
 /* A whole view that couldn't be loaded. */
 export const failed = (what, why, again) => [h("p", {class: "bad", role: "alert"}, what), muted(why), h("p", {}, btn("Try again", again, "again"))];
-export const commits = n => plural(n, "commit");

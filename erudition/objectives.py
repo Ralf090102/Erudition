@@ -33,7 +33,7 @@ State = Literal["done", "changed", "refused", "busy"]
 
 _ITEM_RE = re.compile(r"(?P<lead>\s*[-*+]\s+\[)(?P<mark>.)\](?P<rest>(?:\s.*)?)")
 # platform: Obsidian reads a block id only at the very end of a line, so a stamp goes before it.
-_TAIL_RE = re.compile(r"(?:\s+\^[A-Za-z0-9-]+)?\s*\Z")
+_BLOCK_ID_RE = re.compile(r"\s\^[A-Za-z0-9-]+\Z")
 _STAMP_RE = re.compile(r"\s?✅\s*\d{4}-\d{2}-\d{2}")
 _BREAK_RE = re.compile(r" {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*")
 _NEWLINES_RE = re.compile(r"[\x00-\x1f\x7f-\x9f\u2028\u2029]+")
@@ -154,8 +154,8 @@ class _Page:
 
     def _title(self, index: int, title: str) -> str:
         """The heading as written: lint blanks inline code in `title`."""
-        match = lint._HEADING_RE.match(self.lines[index].text)
-        return match[2] if match else title
+        match = lint._HEADING_LINE_RE.match(self.lines[index].text)
+        return match[2].rstrip().rstrip("#").rstrip() if match else title
 
     def _items(self, start: int, end: int) -> list[_Item]:
         found: list[_Item] = []
@@ -209,8 +209,9 @@ def _item(index: int, line: str) -> _Item | None:
     if not match:
         return None
     rest = match["rest"]
-    tail = _TAIL_RE.search(rest)
-    cut = tail.start() if tail else len(rest)
+    words = rest.rstrip()
+    block_id = _BLOCK_ID_RE.search(words)
+    cut = len(words[: block_id.start()].rstrip() if block_id else words)
     return _Item(index, line, match["lead"], match["mark"], rest[:cut], rest[cut:])
 
 
@@ -229,16 +230,17 @@ def read(vault: Path, rel: str, view: AccountView | None = None) -> dict:
 def change(
     config: EruditionConfig, rel: str, request: dict, view: AccountView | None = None, today: dt.date | None = None
 ) -> dict:
-    """Make one change and answer {"state", "warnings"} with `read`'s result
-    after it. Nothing is written unless the state is "done": "changed" when
-    `line` isn't there exactly once, "refused" when the account or the
-    request doesn't allow it, "busy" when the note can't be written now.
-    Raises NoNote."""
+    """Make one change and answer {"state", "warnings", "line"} with `read`'s
+    result after it. `line` is the item's line as it is now, None when nothing
+    was changed. Nothing is written unless the state is "done": "changed" when
+    the request's `line` isn't there exactly once, "refused" when the account
+    or the request doesn't allow it, "busy" when the note can't be written
+    now. Raises NoNote."""
     vault = config.vault_path
     clean = _readable(vault, rel, view)
     writable = _may_write(clean, view)
     if not writable:
-        return {"state": "refused", "warnings": ["This account can't change this note."], **read(vault, clean, view)}
+        return _unmade("refused", ["This account can't change this note."], read(vault, clean, view))
 
     try:
         with logline.vault_lock(vault):
@@ -246,19 +248,23 @@ def change(
             try:
                 if not utf8:
                     raise _Stop("refused", "The note isn't UTF-8 text.")
-                after = _edited(page, request, today or dt.date.today(), lambda: _later_sections(config, clean, page))
+                after, line = _edited(page, request, today or dt.date.today(), lambda: _later_sections(config, clean, page))
             except _Stop as stop:
-                return {"state": stop.state, "warnings": stop.warnings, **_listed(page, utf8, writable)}
+                return _unmade(stop.state, stop.warnings, _listed(page, utf8, writable))
             written = after.raw != page.raw
             if written:
                 after = _stamped(vault, page, after, view, clean)
                 dailynote.write_atomic(vault, vault / clean, after.raw, newline="")
     except TimeoutError:
-        return {"state": "busy", "warnings": ["Another Erudition writer holds the vault. Try again."],
-                **read(vault, clean, view)}
+        return _unmade("busy", ["Another Erudition writer holds the vault. Try again."], read(vault, clean, view))
     except OSError as exc:
-        return {"state": "busy", "warnings": [f"Nothing written: {exc.strerror}"], **read(vault, clean, view)}
-    return {"state": "done", "warnings": _recorded(config, clean) if written else [], **_listed(after, True, writable)}
+        return _unmade("busy", [f"Nothing written: {exc.strerror}"], read(vault, clean, view))
+    return {"state": "done", "warnings": _recorded(config, clean) if written else [], "line": line,
+            **_listed(after, True, writable)}
+
+
+def _unmade(state: State, warnings: list[str], listed: dict) -> dict:
+    return {"state": state, "warnings": warnings, "line": None, **listed}
 
 
 def _readable(vault: Path, rel: str, view: AccountView | None) -> str:
@@ -303,14 +309,14 @@ def _listed(page: _Page, utf8: bool, writable: bool) -> dict:
     return {"sections": sections, "writable": writable and utf8}
 
 
-def _edited(page: _Page, request: dict, today: dt.date, later_sections: Callable[[], set[str]]) -> _Page:
-    """The page with the change made, or _Stop."""
-    after = _made(page, request, today, later_sections)
+def _edited(page: _Page, request: dict, today: dt.date, later_sections: Callable[[], set[str]]) -> tuple[_Page, str]:
+    """(the page with the change made, the item's line in it), or _Stop."""
+    after, line = _made(page, request, today, later_sections)
     _refuse_twins(page, after)
-    return after
+    return after, line
 
 
-def _made(page: _Page, request: dict, today: dt.date, later_sections: Callable[[], set[str]]) -> _Page:
+def _made(page: _Page, request: dict, today: dt.date, later_sections: Callable[[], set[str]]) -> tuple[_Page, str]:
     match request.get("do"):
         case "tick":
             return _ticked(page, request.get("line"), today)
@@ -321,33 +327,37 @@ def _made(page: _Page, request: dict, today: dt.date, later_sections: Callable[[
         case "add":
             line = f"- [ ] {_one_line(request.get('text'))}"
             name = _section_name(request)
-            return _checked(page, _put(page, name, [line], later_sections), name, line, added=1)
+            return _checked(page, _put(page, name, [line], later_sections), name, line, added=1), line
         case "move":
-            return _moved(page, request.get("line"), _section_name(request), later_sections)
+            return _moved(page, request.get("line"), _section_name(request), request.get("before"), later_sections)
     raise _Stop("refused", "Unknown change.")
 
 
-def _ticked(page: _Page, line: object, today: dt.date) -> _Page:
+def _ticked(page: _Page, line: object, today: dt.date) -> tuple[_Page, str]:
     item, _ = page.named(line)
     if item.done:
-        return page
-    return page.replaced(item.index, item.with_("x", f"{_STAMP_RE.sub('', item.body)} ✅ {today.isoformat()}"))
+        return page, item.line
+    return _rewritten(page, item, item.with_("x", f"{_STAMP_RE.sub('', item.body)} ✅ {today.isoformat()}"))
 
 
-def _unticked(page: _Page, line: object) -> _Page:
+def _unticked(page: _Page, line: object) -> tuple[_Page, str]:
     item, _ = page.named(line)
     if not item.done:
-        return page
-    return page.replaced(item.index, item.with_(" ", _STAMP_RE.sub("", item.body)))
+        return page, item.line
+    return _rewritten(page, item, item.with_(" ", _STAMP_RE.sub("", item.body)))
 
 
-def _reworded(page: _Page, line: object, text: str) -> _Page:
+def _reworded(page: _Page, line: object, text: str) -> tuple[_Page, str]:
     item, _ = page.named(line)
     if item.text == text:
-        return page
+        return page, item.line
     gap = item.body[: len(item.body) - len(item.body.lstrip())] or " "
     stamps = _STAMP_RE.findall(item.body)
-    return page.replaced(item.index, item.with_(item.mark, gap + text + (stamps[-1] if stamps else "")))
+    return _rewritten(page, item, item.with_(item.mark, gap + text + (stamps[-1] if stamps else "")))
+
+
+def _rewritten(page: _Page, item: _Item, line: str) -> tuple[_Page, str]:
+    return page.replaced(item.index, line), line
 
 
 def _refuse_twins(before: _Page, after: _Page) -> None:
@@ -358,15 +368,30 @@ def _refuse_twins(before: _Page, after: _Page) -> None:
         raise _Stop("refused", "That objective is already there.")
 
 
-def _moved(page: _Page, line: object, name: str | None, later_sections: Callable[[], set[str]]) -> _Page:
+def _moved(
+    page: _Page, line: object, name: str | None, before: object, later_sections: Callable[[], set[str]]
+) -> tuple[_Page, str]:
+    """The item and its nested lines in section `name`: over the item whose
+    line is `before` and as deep as it, else last."""
     item, section = page.named(line)
     if section.name == name:
-        return page
+        return page, item.line
     end = _block_end(page, item.index, section.end)
-    margin = item.line[: len(item.line) - len(item.line.lstrip())]
+    margin = _margin(item.line)
     block = [entry.text.removeprefix(margin) for entry in page.lines[item.index:end]]
-    after = _put(page.spliced(item.index, end, []), name, block, later_sections)
-    return _checked(page, after, name, block[0], added=0)
+    without = page.spliced(item.index, end, [])
+    target = without.section(name)
+    nexts = [other for other in target.items if other.line == before] if target else []
+    if len(nexts) == 1:
+        block = [_margin(nexts[0].line) + text if text.strip() else text for text in block]
+        after = without.spliced(nexts[0].index, nexts[0].index, block)
+    else:
+        after = _put(without, name, block, later_sections)
+    return _checked(page, after, name, block[0], added=0), block[0]
+
+
+def _margin(line: str) -> str:
+    return line[: len(line) - len(line.lstrip())]
 
 
 def _block_end(page: _Page, start: int, section_end: int) -> int:

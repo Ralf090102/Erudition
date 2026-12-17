@@ -1,11 +1,11 @@
 /* A note to read. The server sends a tree of `[tag, attrs, kids]`; only the
    tags and attributes below become elements, anything else leaves its text. */
 
-import {S, address, draw} from "./state.js";
+import {S, address, drawSoon} from "./state.js";
 import {h, title, muted, noteLink, inObsidian, fold, table, failed} from "./dom.js";
 import {folderName, stem, when, dayOf, dayName, time} from "./format.js";
 import {ask, call} from "./server.js";
-import {block, feed, mark} from "./objectives.js";
+import {block, feed, mark, listed, unsaved} from "./objectives.js";
 import {changedHere} from "./thread.js";
 
 const KEPT = 20, SAME_WRITE_MS = 120_000;
@@ -14,25 +14,26 @@ const N = {asked: 0, notes: new Map(), error: null, images: new Map()};
 const shown = () => N.notes.get(S.route.arg);
 
 async function load() {
-  const path = S.route.arg, turn = ++N.asked, from = mark();
+  const path = S.route.arg, turn = ++N.asked, from = mark(), before = shown(), wasError = N.error, list = listed(path);
   const note = await call("/api/note", {path});
   if (turn !== N.asked) return;
   N.error = note.error ? note : null;
   if (note.error && (S.gone || !note.status) && shown()) return;
   if (note.error) {
     N.notes.delete(path);
-    return draw();
+    return drawSoon();
   }
+  note.text = JSON.stringify(note);
   const type = note.properties.find(([name]) => name === "type")?.[1];
   if (WITH_OBJECTIVES.includes(type)) {
-    const list = await call("/api/objectives", {path: note.path});
+    const read = await call("/api/objectives", {path: note.path});
     if (turn !== N.asked) return;
-    note.objectives = !list.error && (feed(note.path, list, from) || !!block(note.path));
+    note.objectives = !read.error && (feed(note.path, read, from) || !!block(note.path));
   }
   N.notes.delete(path);
   N.notes.set(path, note);
   if (N.notes.size > KEPT) N.notes.delete(N.notes.keys().next().value);
-  draw();
+  if (wasError || note.text !== before?.text || note.objectives !== before.objectives || listed(path) !== list) drawSoon();
 }
 function enter(from) {
   N.error = null;
@@ -73,12 +74,13 @@ function element([tag, attrs, kids], open) {
     default: return all(kids, open);
   }
 }
-/* An image needs the tab's key, so it is fetched, not linked. */
+/* An image needs the tab's key, so it is fetched, not linked, and takes the
+   place of its name when it is there. */
 function picture({path, alt}) {
   const image = N.images.get(path);
   if (image?.url) return h("img", {src: image.url, alt, onload: () => dispatchEvent(new Event("grown"))});
   if (!image) fetchImage(path);
-  return h("span", {class: "small muted picture"}, image?.failed ? `Image: ${alt || stem(path)} (it couldn't be shown)` : `Image: ${alt || stem(path)}`);
+  return h("span", {class: "small muted", "data-image": path, "data-alt": alt}, image?.failed ? `Image: ${alt || stem(path)} (it couldn't be shown)` : `Image: ${alt || stem(path)}`);
 }
 async function fetchImage(path) {
   const image = {};
@@ -88,8 +90,8 @@ async function fetchImage(path) {
   const url = blob && URL.createObjectURL(blob);
   image.url = url && await opens(url) ? url : null;
   image.failed = !image.url;
-  if (N.images.get(path) === image) draw();
-  else if (url) URL.revokeObjectURL(url);
+  if (N.images.get(path) !== image) return url && URL.revokeObjectURL(url);
+  for (const el of document.querySelectorAll("[data-image]")) if (el.dataset.image === path) el.replaceWith(picture({path, alt: el.dataset.alt}));
 }
 const opens = url => new Promise(done => {
   const probe = new Image();
@@ -127,7 +129,7 @@ function changed(note) {
 function view() {
   const note = shown(), back = h("button", {type: "button", "data-k": "back", onclick: () => dispatchEvent(new Event("goback"))}, backWord());
   if (!note) return [h("div", {class: "row"}, back), N.error ? [title(stem(S.route.arg)), N.error.status === 404 ? h("p", {class: "muted", role: "alert"}, `${N.error.error}.`)
-    : failed("This note couldn't be loaded.", `${N.error.error}.`, load)] : [title(stem(S.route.arg)), muted("Loading")]];
+    : failed("This note couldn't be loaded.", `${N.error.error}.`, load), unsaved(S.route.arg)] : [title(stem(S.route.arg)), muted("Loading")]];
   const [heading, blocks] = headed(note);
   return [h("div", {class: "row"}, back, inObsidian(note.open, "Open in Obsidian", "button")),
     h("article", {class: "card note"}, heading, muted([folderName(note.folder), changed(note)].filter(Boolean).join(" · ")),

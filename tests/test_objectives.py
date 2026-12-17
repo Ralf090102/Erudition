@@ -7,6 +7,7 @@ import datetime as dt
 import multiprocessing
 import subprocess
 import threading
+import time
 from collections import Counter
 from contextlib import closing
 from pathlib import Path
@@ -104,7 +105,7 @@ def garden(request, tmp_path):
         answer = change(tmp_path, asked)
         assert (tmp_path / NOTE).read_bytes().decode() == GARDEN.replace(old, new).replace("\n", request.param)
         assert (answer["state"], answer["warnings"]) == ("done", [])
-        assert answer == {"state": "done", "warnings": [], **objectives.read(tmp_path, NOTE)}
+        assert answer == {"state": "done", "warnings": [], "line": answer["line"], **objectives.read(tmp_path, NOTE)}
         return answer
 
     return tmp_path, apply
@@ -222,6 +223,55 @@ def test_a_change_not_made_leaves_the_file_alone(garden, asked, state):
     assert {k: answer[k] for k in ("sections", "writable")} == objectives.read(vault, NOTE)
     assert (vault / NOTE).read_bytes() == before
     assert bool(answer["warnings"]) == (state == "refused")
+
+
+@pytest.mark.parametrize("asked, line", [
+    ({"do": "tick", "line": "- [ ] b"}, "- [x] b ✅ 2026-12-17"),
+    ({"do": "untick", "line": "- [x] d ✅ 2026-12-01"}, "- [ ] d"),
+    ({"do": "tick", "line": "- [x] d ✅ 2026-12-01"}, "- [x] d ✅ 2026-12-01"),
+    ({"do": "reword", "line": "- [ ] b", "text": "new\nb"}, "- [ ] new b"),
+    ({"do": "add", "section": "Later", "text": "e"}, "- [ ] e"),
+    ({"do": "move", "line": "  - [ ] c", "section": "Later"}, "- [ ] c"),
+    ({"do": "move", "line": "- [ ] b", "section": "Now"}, "- [ ] b"),
+    ({"do": "tick", "line": "- [ ] gone"}, None),
+    ({"do": "reword", "line": "- [ ] b", "text": " "}, None),
+])
+def test_the_answer_names_the_changed_item_by_its_new_line(tmp_path, asked, line):
+    """So an undo finds it wherever it stands now."""
+    put(tmp_path, "## Objectives\n### Now\n- [ ] a\n- [ ] b\n  - [ ] c\n### Later\n- [x] d ✅ 2026-12-01\n")
+    answer = change(tmp_path, asked)
+    assert answer["line"] == line
+    assert line is None or [item["line"] for item in items(answer)].count(line) == 1
+
+
+@pytest.mark.parametrize("line, before, at", [
+    ("- [ ] a", "- [ ] b", 0), ("- [ ] b", "- [ ] d", 1), ("  - [ ] c", "  - [ ] c2", 2),
+])
+def test_a_move_with_the_line_it_stood_before_undoes_a_move(tmp_path, line, before, at):
+    text = "## Objectives\n### Now\n- [ ] a\n- [ ] b\n  - [ ] c\n  - [ ] c2\n- [ ] d\n### Later\n- [ ] e\n"
+    target = put(tmp_path, text)
+    moved = change(tmp_path, {"do": "move", "line": line, "section": "Later"})
+    assert target.read_bytes().decode() != text
+    back = change(tmp_path, {"do": "move", "line": moved["line"], "section": "Now", "before": before})
+    assert target.read_bytes().decode() == text
+    assert back["line"] == line == items(back)[at]["line"]
+
+
+@pytest.mark.parametrize("before", ["- [ ] gone", "- [ ] twin", "- [ ] e", 3, None])
+def test_a_move_before_a_line_that_is_not_there_once_goes_last(tmp_path, before):
+    put(tmp_path, "## Objectives\n### Now\n- [ ] twin\n- [ ] twin\n- [ ] b\n### Later\n- [ ] e\n- [ ] f\n")
+    answer = change(tmp_path, {"do": "move", "line": "- [ ] f", "section": "Now", "before": before})
+    assert answer["state"] == "done"
+    assert texts(answer) == {"Now": ["twin", "twin", "b", "f"], "Later": ["e"]}
+
+
+@pytest.mark.parametrize("line", ["### " + "#" * 100_000 + " x", "- [ ] a" + " " * 100_000 + "b", "- [ ] a" + " ^a" * 30_000 + " b"])
+def test_a_hostile_line_is_read_in_linear_time(tmp_path, line):
+    """The note is read under the vault's lock: every other writer waits."""
+    put(tmp_path, f"## Objectives\n{line}\n- [ ] last\n")
+    started = time.monotonic()
+    assert items(objectives.read(tmp_path, NOTE))[-1]["text"] == "last"
+    assert time.monotonic() - started < 5
 
 
 def test_a_line_that_is_there_twice_is_changed(tmp_path):

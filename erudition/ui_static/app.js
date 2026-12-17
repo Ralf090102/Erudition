@@ -2,6 +2,7 @@
    names. What is opened, typed, focused and scrolled to survives a redraw. */
 
 import {S, $, address, routeOf, onDraw} from "./state.js";
+import {dayOf} from "./format.js";
 import {fit} from "./dom.js";
 import {bye, count, linkToken, loggedOut, logIn, parting, ping, recall, sayOnly, startOver} from "./server.js";
 import {toasts} from "./toasts.js";
@@ -10,7 +11,7 @@ import * as objectives from "./objectives.js";
 import home from "./home.js";
 import thread from "./thread.js";
 import note, {headingAt} from "./note.js";
-import search, {listen} from "./search.js";
+import search, {listen, leave as leaveSearch} from "./search.js";
 import memories from "./memories.js";
 
 const VIEWS = {home, thread, note, search, memories};
@@ -18,12 +19,22 @@ const left = new Map();
 
 /* --- drawing --- */
 
-const keyed = key => [...document.querySelectorAll("[data-k]")].find(el => el.dataset.k === key);
+const TEXT = "textarea, input:not([type=checkbox])", DAY_MS = 10_000;
+const keys = () => new Map([...document.querySelectorAll("[data-k]")].reverse().map(el => [el.dataset.k, el]));
+let pressed = false, composing = false, waits = null;
 
+/* A button that is held down or a word an input method is composing would be
+   lost with its element, so a drawing waits for the end of both. */
 function draw() {
   if (S.out || !S.entry) return;
-  const view = VIEWS[S.route.name], at = document.activeElement, key = S.focus ?? at?.dataset?.k, top = scrollY;
-  const caret = S.focus ? null : [at?.selectionStart, at?.selectionEnd];
+  if (pressed || composing) {
+    [waits, S.focus] = ["now", null];
+    return;
+  }
+  waits = null;
+  const view = VIEWS[S.route.name], at = document.activeElement, top = scrollY, wanted = S.focus;
+  const had = $("app").contains(at) ? at.dataset.k : null, order = had ? [...$("app").querySelectorAll("[data-k]")].map(el => el.dataset.k) : [];
+  const caret = [at?.selectionStart, at?.selectionEnd];
   S.focus = null;
   $("page").className = `on-${S.route.name}`;
   $("app").replaceChildren(...[view.view()].flat(Infinity).filter(Boolean));
@@ -31,14 +42,52 @@ function draw() {
   document.title = view.title();
   fit();
   toasts();
-  const back = key && keyed(key);
-  if (back && back !== document.activeElement) {
-    back.focus({preventScroll: true});
-    if (caret?.[0] != null && back.setSelectionRange) back.setSelectionRange(...caret);
-  }
+  if (wanted || had) refocus(wanted, had, order, caret);
   if (scrollY !== top) scrollTo(scrollX, top);
   if (view.ready()) settle();
 }
+/* The focus goes to what is asked for, else stays where it was, else goes to
+   the nearest control before it that is still there. */
+function refocus(wanted, had, order, caret) {
+  const now = keys(), before = order.slice(0, order.indexOf(had)).reverse().filter(key => !now.get(key)?.matches(TEXT));
+  for (const key of [wanted, had, ...before, "title"]) {
+    const el = now.get(key);
+    el?.focus({preventScroll: true});
+    if (!el || document.activeElement !== el) continue;
+    if (key === had && !wanted && caret[0] != null && el.setSelectionRange) el.setSelectionRange(...caret);
+    return;
+  }
+}
+function isReading() {
+  const at = document.activeElement, chosen = getSelection();
+  return $("app").contains(at) && at.matches(TEXT) || !chosen.isCollapsed && $("app").contains(chosen.anchorNode);
+}
+function drawSoon() {
+  if (isReading() && $("app").getAttribute("aria-busy") === "false") waits ??= "soon";
+  else draw();
+}
+/* After the click or the input that ends the wait. */
+function drawWaiting() {
+  if (waits) setTimeout(() => { if (waits && !pressed && !composing && (waits === "now" || !isReading())) draw(); });
+}
+const press = down => { pressed = down; drawWaiting(); };
+addEventListener("pointerdown", event => { if (event.button === 0 && !event.ctrlKey) press(true); }, true);
+for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => press(false), true);
+addEventListener("blur", () => press(false));
+addEventListener("pointermove", event => { if (pressed && !event.buttons) press(false); }, true);
+addEventListener("compositionstart", () => { composing = true; }, true);
+addEventListener("compositionend", () => { composing = false; drawWaiting(); }, true);
+for (const end of ["focusout", "selectionchange"]) document.addEventListener(end, drawWaiting);
+
+/* "Today" becomes "Yesterday" at midnight without any news. */
+let day = dayOf(new Date());
+setInterval(() => {
+  if (day === dayOf(new Date())) return;
+  day = dayOf(new Date());
+  drawSoon();
+  if (document.visibilityState === "visible") load();
+}, DAY_MS);
+
 /* The first time a view has its content: back to where one was, or at the
    start, or at the heading a link names. */
 function settle() {
@@ -49,7 +98,7 @@ function settle() {
   const name = S.route.params.get("at"), heading = !restore.top && name && headingAt(name);
   if (heading) heading.scrollIntoView();
   else scrollTo(0, restore.top);
-  if (restore.focus) keyed(restore.focus)?.focus({preventScroll: true});
+  if (restore.focus) keys().get(restore.focus)?.focus({preventScroll: true});
   const opened = S.route.params.get("open");
   if (opened && !restore.top) $(`memory-${opened}`)?.scrollIntoView();
 }
@@ -79,6 +128,7 @@ function arrive(stay = false) {
     S.restore = left.get(S.entry.id) ?? {top: known?.top ?? 0, focus: before && !typing ? "title" : null};
     S.hold = 0;
     objectives.leave();
+    if (S.route.name !== "search") leaveSearch();
   }
   header();
   VIEWS[S.route.name].enter(from, !known);
@@ -124,7 +174,7 @@ async function start() {
   arrive();
 }
 const load = refresh => { if (S.entry && !S.out) VIEWS[S.route.name].load(refresh); };
-onDraw(draw, load);
+onDraw(draw, drawSoon, load);
 listen(go);
 history.scrollRestoration = "manual";
 addEventListener("counted", event => count(event.detail));

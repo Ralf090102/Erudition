@@ -1,7 +1,7 @@
 /* A thread's page: how full it is, what waits, its project, its story. It
    asks again every few seconds while it is seen and redraws on a change. */
 
-import {S, draw} from "./state.js";
+import {S, draw, drawSoon} from "./state.js";
 import {h, title, card, muted, bad, noteLink, failed} from "./dom.js";
 import {plain, shortDay} from "./format.js";
 import {call, ask} from "./server.js";
@@ -25,13 +25,18 @@ async function load() {
   if (!thread) return draw();
   const t = current(), turn = ++t.asked, from = mark();
   const answer = await ask("/api/thread", {thread});
-  if (!answer || turn < t.drawn) return;
+  if (turn < t.drawn) return;
+  if (!answer) {
+    if (t.doc || S.out) return;
+    t.error = "Erudition has stopped";
+    return drawSoon();
+  }
   const text = await answer.text().catch(() => "");
   if (turn < t.drawn) return;
   t.drawn = turn;
   if (!answer.ok) {
     t.error = said(text);
-    return draw();
+    return drawSoon();
   }
   const news = text !== t.text || t.error;
   t.error = null;
@@ -40,7 +45,7 @@ async function load() {
     if (project && !feed(project.note.path, project.objectives, from)) return;
     [t.doc, t.text] = [doc, text];
     keepSplit(t);
-    draw();
+    drawSoon();
     watch(doc.sync);
   }
   askSplit(thread, t);
@@ -62,14 +67,14 @@ async function askSplit(thread, t) {
   const at = `${context.tokens} ${context.compactions}`;
   if (t.askedAt === at) return;
   [t.asking, t.askedAt] = [true, at];
-  if (!context.split) draw();
+  if (!context.split) drawSoon();
   const {split} = await call("/api/split", {thread});
   t.asking = false;
   if (split && t.doc.context.compactions === context.compactions) {
     t.split = {parts: split, compactions: context.compactions};
     t.doc.context = {...t.doc.context, split, stale: false};
   }
-  draw();
+  drawSoon();
   if (split && context.limit == null) load();
 }
 
@@ -95,7 +100,7 @@ function view() {
     t.error ? bad(`Not up to date: ${t.error}.`) : null,
     doc.problems.map(problem => bad(`${PARTS[problem.part] ?? problem.part} couldn't be read. `, h("span", {class: "muted"}, problem.message))),
     isTrouble(doc.sync) ? h("section", {class: "card", "aria-label": "Sync"}, syncLine(doc.sync)) : null,
-    draftsCard(doc.drafts, doc.project?.name), doc.project ? projectCard(doc.project) : null,
+    draftsCard(doc.drafts, doc.project?.name, !doc.problems.some(problem => problem.part === "drafts")), doc.project ? projectCard(doc.project) : null,
     doc.state === "ok" || doc.story.events.length ? storyPart(doc.story, doc.context, t.shown, () => { t.shown += STEP; draw(); }) : null,
     isTrouble(doc.sync) ? null : h("footer", {}, syncLine(doc.sync))];
 }

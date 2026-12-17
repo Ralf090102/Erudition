@@ -6,14 +6,17 @@ import {plain, plural, stem, time, dayOf, dayName, percent, tokens} from "./form
 
 export const event = (at, ...kids) => h("li", {}, h("span", {class: "small muted at"}, at), h("div", {}, kids));
 
-/* Reads in a row are one entry with all their notes. */
+/* Reads in a row are one entry with all their notes. `first` is the oldest
+   of them, which stays when more are read. */
 function folded(events) {
   const out = [];
   for (const one of events) {
     const last = out.at(-1), same = last && dayOf(new Date(last.at)) === dayOf(new Date(one.at));
     if (one.kind !== "read") out.push(one);
-    else if (last?.kind === "read" && same) last.paths.add(one.path);
-    else out.push({...one, paths: new Set([one.path])});
+    else if (last?.kind === "read" && same) {
+      last.paths.add(one.path);
+      last.first = one.at;
+    } else out.push({...one, first: one.at, paths: new Set([one.path])});
   }
   return out;
 }
@@ -36,8 +39,8 @@ export function storyPart(story, context, shown, more) {
 
 const link = path => noteLink(path, stem(path));
 const KINDS = {
-  read: ({paths, at}) => paths.size === 1 ? h("p", {}, "Read ", link([...paths][0]))
-    : fold(`read ${at}`, `Read ${plural(paths.size, "note")}`, h("ul", {class: "bare"}, [...paths].map(path => h("li", {}, link(path))))),
+  read: ({paths, first}) => paths.size === 1 ? h("p", {}, "Read ", link([...paths][0]))
+    : fold(`read ${first}`, `Read ${plural(paths.size, "note")}`, h("ul", {class: "bare"}, [...paths].map(path => h("li", {}, link(path))))),
   changed: one => [h("p", {}, one.created ? "Wrote " : "Changed ", link(one.path)), change(one)],
   logged: one => [one.project ? muted(one.project) : null, h("p", {}, "Logged: ", plain(one.what), one.outcome ? h("span", {class: "muted"}, ` → ${plain(one.outcome)}`) : null)],
   compacted: (one, context) => [h("p", {}, h("b", {}, "Compacted")), one.before ? muted(context?.limit

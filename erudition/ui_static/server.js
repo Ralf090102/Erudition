@@ -1,7 +1,7 @@
 /* Asking the server. The login belongs to this tab: the link's token buys a
    key that only this tab's storage holds, with the thread it was made for. */
 
-import {S, $} from "./state.js";
+import {S, $, edits} from "./state.js";
 import {time} from "./format.js";
 
 const BEAT_MS = 5_000, QUIET_BEATS = 6;
@@ -44,11 +44,12 @@ export function sayOnly(text) {
   $("app").replaceChildren(line);
   $("app").setAttribute("aria-busy", "false");
 }
-/* Another login's words may not stay: what is drawn goes at once, and what
-   the modules hold with the reload. */
+/* Another login's words may not stay: what is drawn or typed goes at once,
+   unasked, and what the modules hold with the reload. */
 export function startOver() {
   S.out = true;
   S.entry = null;
+  edits.clear();
   for (const id of ["app", "toasts", "said", "gone"]) $(id).replaceChildren();
   $("bar").hidden = $("gone").hidden = true;
   $("q").value = "";

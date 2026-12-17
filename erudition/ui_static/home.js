@@ -1,8 +1,8 @@
 /* Home: what waits, the story over all projects, and beside it the
    projects, threads, memories and the sync. Health and access fold below. */
 
-import {S, address, draw} from "./state.js";
-import {h, btn, title, card, muted, tag, table, fold, noteLink, stateText, showAll, limited, row, bad, failed, commits} from "./dom.js";
+import {S, address, draw, drawSoon} from "./state.js";
+import {h, btn, title, card, muted, tag, table, fold, noteLink, stateText, showAll, limited, row, bad, failed} from "./dom.js";
 import {plain, plural, dayName, longDay, time, moment, ago, percent, tokens} from "./format.js";
 import {call} from "./server.js";
 import {needsCard, needs} from "./drafts.js";
@@ -12,11 +12,16 @@ import {notify} from "./toasts.js";
 import * as memories from "./memories.js";
 
 const MAX_LINES = 12, MAX_ITEMS = 8, MEMORIES = 3, DOCTOR_MS = 5_000;
-const H = {asked: 0, drawn: 0, threads: null, threadsError: null, error: null, timer: 0};
+const H = {asked: 0, drawn: 0, threads: null, threadsAsked: 0, threadsError: null, error: null, timer: 0};
 
-async function load(refresh = false) {
+function load(refresh) {
+  loadHome(refresh === true);
+  memories.load();
+  loadThreads();
+}
+async function loadHome(refresh = false) {
   const turn = ++H.asked;
-  const home = await call(refresh === true ? "/api/refresh" : "/api/home", refresh === true ? {} : undefined);
+  const home = await call(refresh ? "/api/refresh" : "/api/home", refresh ? {} : undefined);
   if (turn < H.drawn) return;
   H.drawn = turn;
   H.error = home.error ?? null;
@@ -24,20 +29,16 @@ async function load(refresh = false) {
     S.home = home;
     watch(home.sync);
     clearTimeout(H.timer);
-    if (home.doctor_running) H.timer = setTimeout(load, DOCTOR_MS);
+    if (home.doctor_running) H.timer = setTimeout(loadHome, DOCTOR_MS);
   }
-  draw();
-}
-function enter() {
-  load();
-  memories.load();
-  loadThreads();
+  drawSoon();
 }
 async function loadThreads() {
-  const said = await call("/api/threads", {});
+  const turn = ++H.threadsAsked, said = await call("/api/threads", {});
+  if (turn !== H.threadsAsked) return;
   H.threadsError = said.error ?? null;
   H.threads = said.threads ?? H.threads;
-  draw();
+  drawSoon();
 }
 
 /* --- the story --- */
@@ -69,7 +70,7 @@ function entry(line, group, first, last) {
     first ? h("p", {class: "small muted"}, noteLink(group.note, group.name || "Other")) : null,
     line ? h("p", {class: "log"}, line.new ? h("span", {class: "new"}, "New ") : null, plain(line.what),
       line.outcome ? h("span", {class: "muted"}, ` → ${plain(line.outcome)}`) : null, tag(line.account)) : null,
-    last && group.commits ? muted(commits(group.commits)) : null);
+    last && group.commits ? muted(plural(group.commits, "commit")) : null);
 }
 
 /* --- beside it --- */
@@ -164,6 +165,6 @@ function view() {
     healthPanel(home.health), accessPanel(home.access), settings(home)];
 }
 export default {
-  load, view, enter, ready: () => !!(S.home || H.error),
+  load, view, enter: () => load(), ready: () => !!(S.home || H.error),
   title: () => { const count = S.home ? needs(S.home).length : 0; return count ? `(${count}) Erudition` : "Erudition"; },
 };
