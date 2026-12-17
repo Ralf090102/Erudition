@@ -65,8 +65,8 @@ FRAGMENT = {
     "env": {"PROJECTS": "{projects_root}", "HOME_DIR": "{home}"},
 }
 
-REPO_START = {"hooks": [{"type": "command", "command": "erudition hook repo-start", "timeout": 180}]}
-REPO_STOP = {"hooks": [{"type": "command", "command": "erudition hook repo-stop", "timeout": 600}]}
+REPO_START = {"hooks": [{"type": "command", "command": "erudition hook repo-start", "timeout": 300}]}
+REPO_STOP = {"hooks": [{"type": "command", "command": "erudition hook repo-stop", "timeout": 900}]}
 
 
 @pytest.fixture
@@ -818,3 +818,40 @@ def test_no_vault_found_asks_for_one(setup, capsys):
         assert exit_code == 1
         assert line in capsys.readouterr().out
     assert asked == ["Vault path: ", "Vault path: "]
+
+
+# --- files replaced whole ----------------------------------------------------
+
+
+@pytest.mark.parametrize("rel", ["home/.claude/settings.json", "vault/System/machines.toml"])
+def test_a_crash_while_writing_leaves_the_file_whole(setup, capsys, monkeypatch, tmp_path, rel):
+    """The disk fills up (or the machine stops) before the new text is down.
+    The first is a write of bootstrap's own, the second the host's section."""
+    _write_settings(setup, {"model": "opus"})
+    monkeypatch.setenv("ERUDITION_HOST", "newbox" if rel.startswith("vault") else "thisbox")
+    path = tmp_path / rel
+    before = path.read_bytes()
+    monkeypatch.setattr(os, "fsync", lambda fd: (_ for _ in ()).throw(OSError("no space left")))
+
+    with pytest.raises(OSError, match="no space left"):
+        _run(setup, capsys, ask=lambda question: str(tmp_path / "Code"))
+
+    assert path.read_bytes() == before
+    assert not [f.name for f in path.parent.iterdir() if f.name.endswith(".tmp")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes, and a symlink needs a right there")
+def test_settings_keep_their_mode_and_the_link_they_are_behind(setup, capsys):
+    kept = setup["home"] / "dotfiles" / "claude-settings.json"
+    kept.parent.mkdir()
+    kept.write_text('{"model": "opus"}', encoding="utf-8")
+    kept.chmod(0o600)
+    link = setup["home"] / ".claude" / "settings.json"
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(kept)
+
+    _run(setup, capsys)
+
+    assert link.is_symlink() and json.loads(kept.read_text(encoding="utf-8"))["attribution"]
+    assert kept.stat().st_mode & 0o777 == 0o600
+    assert [f.name for f in kept.parent.iterdir()] == [kept.name]

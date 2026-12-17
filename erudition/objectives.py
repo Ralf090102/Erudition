@@ -305,6 +305,12 @@ def _listed(page: _Page, utf8: bool, writable: bool) -> dict:
 
 def _edited(page: _Page, request: dict, today: dt.date, later_sections: Callable[[], set[str]]) -> _Page:
     """The page with the change made, or _Stop."""
+    after = _made(page, request, today, later_sections)
+    _refuse_twins(page, after)
+    return after
+
+
+def _made(page: _Page, request: dict, today: dt.date, later_sections: Callable[[], set[str]]) -> _Page:
     match request.get("do"):
         case "tick":
             return _ticked(page, request.get("line"), today)
@@ -314,7 +320,6 @@ def _edited(page: _Page, request: dict, today: dt.date, later_sections: Callable
             return _reworded(page, request.get("line"), _one_line(request.get("text")))
         case "add":
             line = f"- [ ] {_one_line(request.get('text'))}"
-            _refuse_twin(page, line)
             name = _section_name(request)
             return _checked(page, _put(page, name, [line], later_sections), name, line, added=1)
         case "move":
@@ -342,14 +347,14 @@ def _reworded(page: _Page, line: object, text: str) -> _Page:
         return page
     gap = item.body[: len(item.body) - len(item.body.lstrip())] or " "
     stamps = _STAMP_RE.findall(item.body)
-    new = item.with_(item.mark, gap + text + (stamps[-1] if stamps else ""))
-    _refuse_twin(page, new)
-    return page.replaced(item.index, new)
+    return page.replaced(item.index, item.with_(item.mark, gap + text + (stamps[-1] if stamps else "")))
 
 
-def _refuse_twin(page: _Page, line: str) -> None:
-    """Two equal lines could never be changed again: neither names one item."""
-    if any(item.line == line for item in page.items):
+def _refuse_twins(before: _Page, after: _Page) -> None:
+    """Two equal lines could never be changed again: neither names one item.
+    Twins that were there before the change are no reason to refuse it."""
+    had, has = (Counter(item.line for item in page.items) for page in (before, after))
+    if any(count > max(1, had[line]) for line, count in has.items()):
         raise _Stop("refused", "That objective is already there.")
 
 

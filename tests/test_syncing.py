@@ -573,25 +573,34 @@ def test_a_turn_with_nothing_to_send_never_asks_the_network(world, session, monk
     assert took < 1
 
 
-def test_the_hook_timeouts_hold_every_git_limit_of_a_run(world, session, monkeypatch):
-    """Adds up what each git call of the longest run may take, with a note, a
-    pull and a push in it. Retries on another tool's lock aren't in the sum."""
+@pytest.mark.parametrize("merges", ["cleanly", "with a conflict"])
+def test_the_hook_timeouts_hold_every_git_limit_of_a_run(world, session, monkeypatch, merges):
+    """Adds up what each git call of a long run may take: its limit, the time
+    to end it in, and the wait for another tool's lock. Not in the sum: a
+    commit tried again, and the Daily scan's one diff per changed note."""
     real, limits = git_utils.run_git, []
 
-    def counted(repo, *args, timeout=10, **more):
-        limits.append(timeout)
-        return real(repo, *args, timeout=timeout, **more)
+    def counted(repo, *args, timeout=10, grace=0, **more):
+        limits.append(timeout + (grace + git_utils._LOCK_RETRY_SECONDS if grace else 0))
+        return real(repo, *args, timeout=timeout, grace=grace, **more)
 
     monkeypatch.setattr(git_utils, "run_git", counted)
     waits = hooks.REPO_SYNC_WAIT_SECONDS + 2 * logline._LOCK_TIMEOUT_SECONDS
     for (_, command, timeout), change in zip(bootstrap.REPO_HOOKS, ("start", "stop"), strict=True):
-        _push_change_from(world["b"], f"Notes/{change}.md", "y\n")
-        if change == "stop":
+        note = f"Notes/{change}.md"
+        _push_change_from(world["b"], note, "from b\n")
+        if merges == "with a conflict":
+            _write(world["a"], note, "from a\n")
+            if change == "start":
+                _commit_all(world["a"], "from a")
+        elif change == "stop":
             _write(world["a"], "Notes/mine.md", "x\n")
         limits.clear()
         session(command.rsplit(" ", 1)[-1])
-        assert (world["a"] / "Notes" / f"{change}.md").exists()
-        assert sum(limits) + waits < timeout, (command, limits)
+        assert _text(world["a"], note) == ("from b\n" if merges == "cleanly" else "from a\n")
+        assert sum(limits) + waits < timeout * 0.8, (command, sum(limits) + waits, limits)
+        if merges == "with a conflict" and change == "start":
+            git(world["a"], "merge", "-q", "-X", "ours", "origin/main")
 
 
 def test_the_real_command_syncs_from_a_repo(world, tmp_path):

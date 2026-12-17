@@ -295,15 +295,43 @@ def test_generated_notes_tick_and_untick_give_back_the_same_bytes(tmp_path_facto
         return
     asked = data.draw(st.sampled_from(unique))
     ticked = change(vault, {"do": "tick", "line": asked["line"]})
+    if ticked["state"] == "refused":
+        assert target.read_bytes() == before
+        assert any(item["done"] and item["text"] == asked["text"] for item in current)
+        return
     assert ticked["state"] == "done"
     old, new = before.split(b"\n"), target.read_bytes().split(b"\n")
     assert [a == b for a, b in zip(old, new, strict=True)].count(False) == 1
     place = lines.index(asked["line"])
     done = items(ticked)[place]
     assert (done["done"], done["text"], done["depth"]) == (True, asked["text"], asked["depth"])
-    if [item["line"] for item in items(ticked)].count(done["line"]) == 1:
-        assert change(vault, {"do": "untick", "line": done["line"]})["state"] == "done"
-        assert target.read_bytes() == before
+    assert [item["line"] for item in items(ticked)].count(done["line"]) == 1
+    assert change(vault, {"do": "untick", "line": done["line"]})["state"] == "done"
+    assert target.read_bytes() == before
+
+
+@pytest.mark.parametrize("text, request_", [
+    ("- [x] a ✅ 2026-12-17\n- [ ] a\n", {"do": "tick", "line": "- [ ] a"}),
+    ("- [x] a ✅ 2026-01-01\n- [ ] a\n", {"do": "untick", "line": "- [x] a ✅ 2026-01-01"}),
+    ("### Now\n- [ ] p\n  - [ ] a\n### Later\n- [ ] a\n", {"do": "move", "line": "  - [ ] a", "section": "Later"}),
+    ("### Now\n- [ ] p\n  - [ ] c\n    - [ ] a\n### Later\n- [ ] q\n  - [ ] a\n",
+     {"do": "move", "line": "  - [ ] c", "section": "Later"}),
+], ids=["tick", "untick", "move", "move, below the item"])
+def test_no_change_makes_two_lines_the_same(tmp_path, text, request_):
+    """Neither of the two could be changed again."""
+    target = put(tmp_path, "## Objectives\n" + text)
+    before = target.read_bytes()
+
+    answer = change(tmp_path, request_)
+
+    assert (answer["state"], answer["warnings"]) == ("refused", ["That objective is already there."])
+    assert target.read_bytes() == before
+
+
+def test_twins_already_there_dont_block_other_changes(tmp_path):
+    put(tmp_path, "## Objectives\n- [ ] a\n- [ ] a\n- [ ] b\n")
+
+    assert change(tmp_path, {"do": "tick", "line": "- [ ] b"})["state"] == "done"
 
 
 @given(text=notes(), words=WORDS, section=st.sampled_from([None, "Now", "Later", "Someday"]))
