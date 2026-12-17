@@ -19,7 +19,7 @@ concurrency:
 # the oldest Python on Windows, in more shards. Either way Windows takes 8 test jobs.
 # platform: a matrix can't read `env`, so the full-or-PR condition is repeated where it's needed.
 env:
-  WINDOWS_SHARDS: ${{ (true || startsWith(github.head_ref, 'release/')) && 4 || 8 }}
+  WINDOWS_SHARDS: ${{ (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && 4 || 8 }}
 
 jobs:
   release-check:
@@ -52,11 +52,11 @@ jobs:
       # the shards ran every test once.
       matrix:
         # GitHub leaves macOS jobs waiting 5 to 15 minutes for a runner.
-        os: ${{ fromJSON((true || startsWith(github.head_ref, 'release/')) && '["windows-latest", "macos-latest", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
+        os: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && '["windows-latest", "macos-latest", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
         python-version: ["3.11", "3.15"]
-        shard: ${{ fromJSON((true || startsWith(github.head_ref, 'release/')) && '[1, 2, 3, 4]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
+        shard: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && '[1, 2, 3, 4]' || '[1, 2, 3, 4, 5, 6, 7, 8]') }}
         exclude:
-          - os: ${{ (true || startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}
+          - os: ${{ (github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}
             python-version: "3.15"
           - {os: macos-latest, shard: 2}
           - {os: macos-latest, shard: 3}
@@ -164,7 +164,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON((true || startsWith(github.head_ref, 'release/')) && '["windows-latest", "macos-latest", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
+        os: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && '["windows-latest", "macos-latest", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
