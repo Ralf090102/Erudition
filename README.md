@@ -211,7 +211,7 @@ It stops accidents: personal content reaching a work account through a tool resu
 | Repos it has no grant on, and T3 Code's worktrees of them | Yes: the same file tools, plus commits and pushes |
 | Other accounts' saved Claude Code conversations | Yes: the same file tools |
 | T3 Code's database, logs and captured pages | Yes: the same file tools |
-| Threads in T3 Code | Mostly: its own are whole. In a project it may read, another account's thread shows its messages and no tool output. Of any other thread, only the title |
+| Threads in T3 Code | Mostly: its own are whole. In a project it may read, another account's thread shows its messages and no tool output. Of any other thread, only the title. On a linked machine it counts every thread as another account's |
 | The home screen | Yes: a login it makes opens its own view |
 | Anything, with a shell command (`cat`, `sqlite3`) | No |
 

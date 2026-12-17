@@ -422,6 +422,32 @@ def repo_zone(
 
 
 
+def linked_repo_zone(table: AccessTable, folder: str, remote_url: str | None) -> str | None:
+    """`repo_zone` of a repo on another machine, judged by its path's text
+    against every machine's `projects_root`. None outside them all, and when
+    two of them give different answers."""
+    tops = {top for raw in table.projects_roots.values() if (top := _top_folder_elsewhere(folder, raw))}
+    root = Path("/projects")
+    zones = {repo_zone(table, root / top, remote_url, root) for top in tops}
+    return next(iter(zones)) if len(zones) == 1 else None
+
+
+def _top_folder_elsewhere(folder: str, projects_root: str) -> str | None:
+    have, want = (_parts_elsewhere(text) for text in (folder, projects_root))
+    if want[0] == "~":
+        in_a_home = len(have) > 3 and have[1].casefold() in ("users", "home")
+        have, want = (have[3:] if in_a_home else ()), want[1:]
+    if ".." in have or not want or len(have) <= len(want):
+        return None
+    under = [part.casefold() for part in have[: len(want)]] == [part.casefold() for part in want]
+    return have[len(want)] if under else None
+
+
+def _parts_elsewhere(path: str) -> tuple[str, ...]:
+    first, *rest = path.strip().replace("\\", "/").split("/")
+    return first, *(part for part in rest if part not in ("", "."))
+
+
 def refuse_legacy(data: Mapping[str, object], hosts: object) -> None:
     """Raise ManifestError for a manifest in the 0.6.x format: a `[scopes]`
     table, or a host section with `scope_config_dir`."""
