@@ -9,7 +9,8 @@ only the title and ids stay.
 
 T3 Code names a thread's project by id. `.erudition/t3-projects.json` maps
 those ids to folders on this machine: from `t3_project_read` answers, and
-from each scoped session's own start (`learn_own_thread`).
+from each scoped session's own start (`learn_own_thread`). A linked machine's
+projects are kept apart, each with the folder and origin T3 Code gave.
 
 `filter_answer` raises on anything it doesn't recognise. The hook then shows
 `HIDDEN`: a hook that fails would let the raw answer through.
@@ -131,8 +132,10 @@ class _Filter:
     def __init__(self, view: AccountView, asked: dict[str, Any]):
         self.view, self.asked = view, asked
         self.this_thread = os.environ.get("T3CODE_THREAD_ID")
-        self.linked_machine = bool(asked.get("environmentId"))
-        self._projects = _read_map(view.vault_path)["projects"]
+        self.linked_machine = str(asked.get("environmentId") or "")
+        known = _read_map(view.vault_path)
+        self._projects = known["projects"]
+        self._linked = known["linked"].get(self.linked_machine, {})
 
     def apply(self, tool: str, answer: dict[str, Any]) -> dict[str, Any] | None:
         if answer.get("_tag") == "OrchestratorMcpFailure" and answer.keys() <= {"_tag", "code", "message"}:
@@ -186,9 +189,14 @@ class _Filter:
         return {**answer, "matches": matches, "note": note}
 
     def learn(self, answer: dict[str, Any]) -> None:
-        """Never changes the answer. A linked machine's folder isn't one here."""
+        """Never changes the answer."""
+        project, folder = _str(answer, "id"), _str(answer, "workspaceRoot")
         if not self.linked_machine:
-            _remember(self.view.vault_path, {_str(answer, "id"): _str(answer, "workspaceRoot")})
+            _remember(self.view.vault_path, {project: folder})
+            return
+        identity = answer["repositoryIdentity"]
+        origin = None if identity is None else _str(identity["locator"], "remoteUrl")
+        _remember_linked(self.view.vault_path, self.linked_machine, project, {"folder": folder, "origin": origin})
 
     def other(self, tool: str, answer: dict[str, Any]) -> dict[str, Any] | None:
         """`t3_thread_wait`, `t3_queue`, `t3_pending_request`."""
@@ -202,25 +210,38 @@ class _Filter:
         thread = None if self.linked_machine else show(thread_id)
         if thread and (self._own(thread.instance) or self._project(thread.project) == "open"):
             return None
-        why = self._why_closed(self._project(thread.project), thread.project) if thread else (
-            "Erudition couldn't find this thread's project, so its content is hidden.")
+        if thread:
+            why = self._why_closed(self._project(thread.project), thread.project)
+        elif self.linked_machine:
+            why = ("This answer doesn't name the thread's project on the linked machine, so its content is hidden. "
+                   "t3_thread_read shows the conversation when the project is open to you.")
+        else:
+            why = "Erudition couldn't find this thread's project, so its content is hidden."
         return {**_ids_and_status(answer), "note": why}
 
     def _own(self, instance: str) -> bool:
+        """Never on a linked machine: its instance ids say nothing here."""
         return not self.linked_machine and account_of(self.view.table, instance) == self.view.account
 
     def _project(self, project: str) -> Project:
-        folder = self._projects.get(project)
-        if folder is None:
-            return "unknown"
-        zone = _zone(self.view, Path(folder))
+        if self.linked_machine:
+            linked = self._linked.get(project)
+            if linked is None:
+                return "unknown"
+            zone = access.linked_repo_zone(self.view.table, linked["folder"], linked["origin"])
+        else:
+            folder = self._projects.get(project)
+            if folder is None:
+                return "unknown"
+            zone = _zone(self.view, Path(folder))
         mine = self.view.table.accounts[self.view.account]
         return "open" if zone not in (None, access.PERSONAL) and mine.allows(zone, "read") else "closed"
 
     def _why_closed(self, state: Project, project: str) -> str:
         if state == "unknown":
+            machine = f" and environmentId {self.linked_machine}" if self.linked_machine else ""
             return (f"Erudition doesn't know this thread's project yet, so its content is hidden. Call t3_project_read "
-                    f"with projectId {project}, then read the thread again.")
+                    f"with projectId {project}{machine}, then read the thread again.")
         return f"This thread's project is closed to {self.view.account}, so only its title is shown."
 
 
@@ -349,21 +370,41 @@ def _read_map(vault: Path) -> dict[str, Any]:
     """This machine's part of the map, empty when there is none to use."""
     part = dailynote.read_json(vault / dailynote.WORKDIR / MAP).get(host_key())
     part = part if isinstance(part, dict) else {}
-    projects, threads = part.get("projects"), part.get("threads")
-    return {"projects": {k: v for k, v in projects.items() if isinstance(v, str)} if isinstance(projects, dict) else {},
+    projects, threads, linked = part.get("projects"), part.get("threads"), part.get("linked")
+    return {"linked": {machine: {project: one for project, one in found.items() if _is_linked(one)}
+                       for machine, found in linked.items() if isinstance(found, dict)} if isinstance(linked, dict) else {},
+            "projects": {k: v for k, v in projects.items() if isinstance(v, str)} if isinstance(projects, dict) else {},
             "threads": [t for t in threads if isinstance(t, str)] if isinstance(threads, list) else []}
+
+
+def _is_linked(one: Any) -> bool:
+    return (isinstance(one, dict) and isinstance(one.get("folder"), str)
+            and isinstance(one.get("origin", 0), str | None))
 
 
 def _remember(vault: Path, projects: dict[str, str], thread_id: str | None = None) -> None:
     """Add to the map. With `thread_id`, what a session start worked out,
     which never replaces T3 Code's own answer."""
+    def add(part: dict[str, Any]) -> dict[str, Any]:
+        known = part["projects"]
+        return {**part, "projects": {**projects, **known} if thread_id else {**known, **projects},
+                "threads": [*part["threads"], *([thread_id] if thread_id else [])][-_THREADS_KEPT:]}
+    _change_map(vault, add)
+
+
+def _remember_linked(vault: Path, machine: str, project: str, found: dict[str, str | None]) -> None:
+    def add(part: dict[str, Any]) -> dict[str, Any]:
+        linked = part["linked"]
+        return {**part, "linked": {**linked, machine: {**linked.get(machine, {}), project: found}}}
+    _change_map(vault, add)
+
+
+def _change_map(vault: Path, change: Callable[[dict[str, Any]], dict[str, Any]]) -> None:
     folder = dailynote.ensure_workdir(vault / dailynote.WORKDIR)
     path = folder / MAP
     with logline.file_lock(path.with_suffix(".lock")):
         part = _read_map(vault)
-        known = part["projects"]
-        merged = {"projects": {**projects, **known} if thread_id else {**known, **projects},
-                  "threads": [*part["threads"], *([thread_id] if thread_id else [])][-_THREADS_KEPT:]}
+        merged = change(part)
         if merged != part:
             everything = {**dailynote.read_json(path), host_key(): merged}
             dailynote.write_atomic(vault, path, json.dumps(everything, indent=1, sort_keys=True) + "\n")

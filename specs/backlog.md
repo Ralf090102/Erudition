@@ -218,4 +218,3 @@ Order agreed in the thread: v14 makes it safe, v15 builds on it.
 - **Syncing the vault without Obsidian:** personal sessions in code repos don't sync, and the page never pulls or pushes.
 - **Changing what is in the context:** no documented way removes one item from a running session. Only after the breakdown shows a need.
 - **The requirements list** for the page's real design (this thread, 2026-12-17), then `design-system`.
-- **Threads on a linked machine (found in v14/09, 2026-12-17):** the filter hides all of them from a work account, its own and shared projects too, because it knows no project there. `t3_project_read` gives the project's git origin, which the access rules could judge instead of the folder.

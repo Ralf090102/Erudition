@@ -31,6 +31,12 @@ MANIFEST = """\
 [hosts.my-laptop]
 projects_root = {code}
 
+[hosts.desk-pc]
+projects_root = 'D:\\GitHub'
+
+[hosts.old-laptop]
+projects_root = "~/src"
+
 [access]
 schema = 2
 
@@ -264,11 +270,58 @@ def test_a_note_of_t3_codes_own_is_kept(filtered):
     assert filtered("t3_thread_read", answer)["note"].startswith("Read the rest with itemId. Erudition left out 3 items")
 
 
-def test_a_linked_machines_thread_is_never_its_own(filtered):
-    """Its instance ids can equal this machine's and mean another account."""
-    got = filtered("t3_thread_read", thread(), environmentId="env-2")
-    assert kinds(got) == TALK
-    assert filtered("t3_thread_read", thread(project="p-new"), environmentId="env-2")["items"] == []
+def linked_project(folder: str, origin: str | None) -> dict:
+    identity = origin and {"canonicalKey": f"github.com/{origin}", "locator": {
+        "source": "git-remote", "remoteName": "origin", "remoteUrl": f"https://github.com/{origin}.git"}}
+    return fixture("project_read") | {"id": "p-far", "workspaceRoot": folder, "repositoryIdentity": identity}
+
+
+@pytest.mark.parametrize("folder, origin, left", [
+    ("D:\\GitHub\\Work-App", "acme/app", TALK),
+    ("d:/github/work-app/packages/api", "acme/app", TALK),
+    ("D:\\GitHub\\Shared-Lib", "me/lib", TALK),
+    ("/Users/someone/src/Work-App", "acme/app", TALK),
+    ("D:\\GitHub\\Home-Repo", "me/home", []),
+    ("D:\\GitHub\\Florist", "zeta/shop", []),
+    ("D:\\GitHub\\Stray", "someone/x", []),
+    ("D:\\GitHub\\Work-App", None, []),
+    ("D:\\GitHub", "acme/app", []),
+    ("D:\\GitHub\\Shared-Lib\\..\\Home-Repo", "me/home", []),
+    ("D:\\Elsewhere\\Shared-Lib", "me/lib", []),
+    ("/srv/someone/src/Work-App", "acme/app", []),
+])
+def test_a_linked_machines_thread_follows_its_projects_repo(filtered, folder, origin, left):
+    """It is never the account's own: its instance ids can equal this
+    machine's and mean another account."""
+    answer = linked_project(folder, origin)
+    before = filtered("t3_thread_read", thread(project="p-far"), environmentId="env-2")
+    assert before["items"] == [] and "projectId p-far and environmentId env-2" in before["note"]
+    assert filtered("t3_project_read", answer, projectId="p-far", environmentId="env-2") == answer
+    for view in ("messages", "activity"):
+        assert kinds(filtered("t3_thread_read", thread(project="p-far"), environmentId="env-2", view=view)) == left
+    found = fixture("thread_search")
+    found["matches"] = [found["matches"][0] | {"projectId": "p-far"}]
+    got = filtered("t3_thread_search", found, query="x", environmentId="env-2")
+    assert [match.get("snippet") for match in got["matches"]] == (["SNIP-work"] if left else [None])
+
+
+def test_each_machines_projects_are_its_own(world, filtered):
+    """A project known on one machine says nothing about the same id on another."""
+    filtered("t3_project_read", linked_project("D:/GitHub/Work-App", "acme/app"), projectId="p-far", environmentId="env-2")
+    filtered("t3_project_read", linked_project("D:/GitHub/Stray", "someone/x") | {"id": "p-far-2"}, projectId="p-far-2",
+             environmentId="env-2")
+    assert kinds(filtered("t3_thread_read", thread(project="p-far"), environmentId="env-2")) == TALK
+    assert filtered("t3_thread_read", thread(project="p-far"), environmentId="env-3")["items"] == []
+    assert filtered("t3_thread_read", thread("claudeAgent", "p-far"))["items"] == []
+    assert filtered("t3_thread_read", thread(project="p-work"), environmentId="env-2")["items"] == []
+    filtered("t3_project_read", fixture("project_read") | {"workspaceRoot": str(world.code / "Work-App")}, projectId="p-new")
+    assert kinds(filtered("t3_thread_read", thread(project="p-far"), environmentId="env-2")) == TALK
+
+
+def test_waiting_on_a_linked_machines_thread_gives_its_status(world, filtered):
+    got = filtered("t3_thread_wait", fixture("thread_calls")["wait"], threadId="t-other", environmentId="env-2")
+    assert got["status"] == "idle" and "SAID-" not in json.dumps(got) and "t3_thread_read" in got["note"]
+    assert world.calls() == []
 
 
 def test_text_blocks_come_back_as_text_blocks(filtered):
@@ -488,7 +541,7 @@ def test_a_session_in_a_worktree_maps_its_project_to_the_repo_once(world, capsys
 def test_a_session_start_never_replaces_what_t3_code_said(world, capsys):
     world.knows(t_this=["p-home", "claude_acme"])
     session_start(world, capsys, world.code / "Work-App")
-    assert world.map() == {"projects": {id: str(world.code / name) for id, name in PROJECTS.items()}, "threads": ["t-this"]}
+    assert world.map() == {"linked": {}, "projects": {id: str(world.code / name) for id, name in PROJECTS.items()}, "threads": ["t-this"]}
 
 
 @pytest.mark.parametrize("t3", ["missing", "slow", "unknown"])
