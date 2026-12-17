@@ -4,6 +4,10 @@
 the seen store (`SeenStore`), which says what is new since the last visit.
 Each panel is built on its own: a part that fails says so in its own panel.
 Nothing here runs doctor or lint; both leave results this reads.
+
+`_Home` is the personal account's page. `_AccountHome` is every other
+account's: the same panels from the sources its `AccountView` lets through,
+and fixed sentences where the personal page quotes an error.
 """
 
 from __future__ import annotations
@@ -19,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import erudition
-from erudition import access, access_cli, dailynote, doctor, health, lint, logline, pending, render
+from erudition import access, access_cli, dailynote, doctor, health, lint, logline, pending, refusals, render
 from erudition.config import EruditionConfig
 from erudition.interface import Interface, load_interface
 from erudition.manifest import Manifest, host_key, load_manifest
@@ -42,46 +46,53 @@ class PanelOff(Exception):
     """The vault doesn't set this panel up; the text names the setting."""
 
 
-def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore) -> dict[str, Any]:
-    """The page's document. `now` is this machine's local time, with its
-    timezone."""
-    home = _Home(config, now, seen)
+def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore,
+          view: access.AccountView | None = None) -> dict[str, Any]:
+    """The page's document: the personal account's, or with `view` that
+    account's, which names it as `viewer`. `now` is this machine's local
+    time, with its timezone."""
+    home = _AccountHome(config, now, seen, view) if view else _Home(config, now, seen)
     return {
+        **({"viewer": view.account} if view else {}),
         "schema": SCHEMA,
         "generated_at": now.isoformat(timespec="seconds"),
         "host": host_key(),
         "erudition": erudition.__version__,
-        "needs_you": _panel(home.needs_you),
-        "activity": _panel(home.activity),
-        "health": _panel(home.health_panel),
-        "access": _panel(home.access_panel),
-        "projects": _panel(home.projects),
+        "needs_you": home.panel(home.needs_you),
+        "activity": home.panel(home.activity),
+        "health": home.panel(home.health_panel),
+        "access": home.panel(home.access_panel),
+        "projects": home.panel(home.projects),
     }
-
-
-def _panel(build_panel: Callable[[], dict[str, Any]]) -> dict[str, Any]:
-    try:
-        return {"state": "ok", "message": None, "fix": None, **build_panel()}
-    except PanelOff as exc:
-        return {"state": "off", "message": str(exc), "fix": None}
-    except Exception as exc:  # noqa: BLE001
-        return {"state": "error", "message": _reason(exc), "fix": None}
 
 
 def _run_there(host: str, version: str = "") -> str:
     return f"This is {host_key()}. Run it on {host}{version}; the result arrives with the vault's next sync."
 
 
-def _reason(exc: Exception) -> str:
-    return str(exc) or exc.__class__.__name__
-
-
 class _Home:
     """One build: what several panels read is loaded once."""
+
+    account: str = access.PERSONAL
+    lint_state: str | None = None
 
     def __init__(self, config: EruditionConfig, now: dt.datetime, seen: SeenStore):
         self.vault, self.manifest_path = config.vault_path, config.manifest_path
         self.now, self.today, self.seen = now, now.date(), seen
+
+    def panel(self, build_panel: Callable[[], dict[str, Any]]) -> dict[str, Any]:
+        try:
+            return {"state": "ok", "message": None, "fix": None, **build_panel()}
+        except PanelOff as exc:
+            return {"state": "off", "message": self.off(exc), "fix": None}
+        except Exception as exc:  # noqa: BLE001
+            return {"state": "error", "message": self.reason(exc), "fix": None}
+
+    def off(self, exc: PanelOff) -> str:
+        return str(exc)
+
+    def reason(self, exc: Exception) -> str:
+        return str(exc) or exc.__class__.__name__
 
     @cached_property
     def manifest(self) -> Manifest:
@@ -104,6 +115,9 @@ class _Home:
 
     @cached_property
     def machines(self) -> list[health.MachineHealth]:
+        return self.read_machines()
+
+    def read_machines(self) -> list[health.MachineHealth]:
         """Empty for a vault with no manifest, which doctor doesn't check."""
         if not self.has_manifest:
             return []
@@ -113,25 +127,36 @@ class _Home:
     def has_manifest(self) -> bool:
         return (self.vault / self.manifest_path).is_file()
 
-    def _note(self, rel: str) -> str:
+    def note(self, rel: str) -> str | None:
+        """The path a link to this note opens; None for no link."""
         return str((self.vault / rel).absolute())
+
+    def project_entries(self) -> list[render.Entry]:
+        return self.model.projects
+
+    def log_entries(self) -> list[logline.LogEntry]:
+        return logline.read_log_lines(self.vault, self.interface, None, ACTIVITY_DAYS, today=self.today)
+
+    def waiting_drafts(self) -> tuple[list[pending.Pending], list[str]]:
+        """The drafts, and a warning for what couldn't be read."""
+        return pending.list_pending(self.vault, self.interface, DRAFT_DAYS, self.today)
+
+    def need_sources(self) -> list[tuple[str, Callable[[], Iterator[dict[str, Any]]]]]:
+        return [("doctor's results", self._failed_checks), ("the access change", self._access_change),
+                ("blocked projects", self._blocked), ("other machines", self._quiet_machines), ("drafts", self._drafts)]
 
     def needs_you(self) -> dict[str, Any]:
         """What waits for the owner. A source that fails becomes an item, so
         a short list never hides a broken part."""
         _ = self.manifest
-        sources: list[tuple[str, Callable[[], Iterator[dict[str, Any]]]]] = [
-            ("doctor's results", self._failed_checks), ("the access change", self._access_change),
-            ("blocked projects", self._blocked), ("other machines", self._quiet_machines), ("drafts", self._drafts),
-        ]
         items: list[dict[str, Any]] = []
-        for name, source in sources:
+        for name, source in self.need_sources():
             try:
                 items += list(source())
             except PanelOff:
                 continue
             except Exception as exc:  # noqa: BLE001
-                items.append(_item("error", f"Couldn't read {name}", _reason(exc)))
+                items.append(_item("error", f"Couldn't read {name}", self.reason(exc)))
         return {"items": items}
 
     def _failed_checks(self) -> Iterator[dict[str, Any]]:
@@ -171,9 +196,9 @@ class _Home:
             yield _item("access", "An access change waits for your approval", detail, command=APPROVE)
 
     def _blocked(self) -> Iterator[dict[str, Any]]:
-        for project in self.model.projects:
+        for project in self.project_entries():
             if project.blocked:
-                yield _item("blocked", f"{project.name} is blocked", project.blocked, note=self._note(project.rel))
+                yield _item("blocked", f"{project.name} is blocked", project.blocked, note=self.note(project.rel))
 
     def _quiet_machines(self) -> Iterator[dict[str, Any]]:
         """Never this machine: opening the page checks it."""
@@ -192,20 +217,20 @@ class _Home:
                 f"If {host} was renamed or is gone, remove [hosts.{host}] from {self.manifest_path}.")
 
     def _drafts(self) -> Iterator[dict[str, Any]]:
-        found, unread = pending.list_pending(self.vault, self.interface, DRAFT_DAYS, self.today)
+        found, unread = self.waiting_drafts()
         for warning in unread:
             yield _item("error", "Couldn't read a Daily note that may hold drafts", warning.removeprefix("⚠️ "))
         for draft in sorted(found, key=lambda item: item.date):
             parsed = logline.parse_line(draft.line)
             if parsed is not None:
-                yield _item("draft", parsed.what, parsed.outcome, note=self._note(draft.path), id=draft.id,
+                yield _item("draft", parsed.what, parsed.outcome, note=self.note(draft.path), id=draft.id,
                             date=draft.date, project=_link_name(parsed.project), what=parsed.what,
                             outcome=parsed.outcome, account=parsed.account, line=draft.line)
 
     def activity(self) -> dict[str, Any]:
         """The Log by day and project: `auto:git` lines fold into a commit
         count, every other line is listed and never merged (D9)."""
-        entries = logline.read_log_lines(self.vault, self.interface, None, ACTIVITY_DAYS, today=self.today)
+        entries = self.log_entries()
         days: dict[dt.date, dict[str, dict[str, Any]]] = {}
         keys: dict[str, str] = {}
         listed: set[tuple[dt.date, str]] = set()
@@ -214,7 +239,7 @@ class _Home:
             name = _link_name(entry.project or "")
             rel = self.scan.resolver.resolve(entry.project) if entry.project else None
             group = days.setdefault(entry.date, {}).setdefault(name, {
-                "name": name, "note": self._note(rel) if rel else None, "lines": [], "commits": 0})
+                "name": name, "note": self.note(rel) if rel else None, "lines": [], "commits": 0})
             commits = _COMMITS.match(parsed.what) if parsed and parsed.source == "auto:git" else None
             if commits:
                 group["commits"] += int(commits[1])
@@ -240,11 +265,14 @@ class _Home:
                     shown.append(day)
         unread = self._unread_dailies()
         return {
-            "message": f"Couldn't read {', '.join(unread)}" if unread else None,
-            "days": [{"date": day.isoformat(), "note": self._note(self.interface.daily_path(day)),
+            "message": self.unread_message(unread) if unread else None,
+            "days": [{"date": day.isoformat(), "note": self.note(self.interface.daily_path(day)),
                       "projects": list(days[day].values())} for day in sorted(shown or list(days)[:1], reverse=True)],
             "new_count": new_count,
         }
+
+    def unread_message(self, dailies: list[str]) -> str:
+        return f"Couldn't read {', '.join(dailies)}"
 
     def _unread_dailies(self) -> list[str]:
         unread = []
@@ -262,7 +290,7 @@ class _Home:
         if not self.has_manifest:
             raise PanelOff(f"the vault has no machine manifest ({self.manifest_path}), so doctor has nothing to check")
         here = self.machines[0]
-        own = here.accounts.get(access.PERSONAL)
+        own = here.accounts.get(self.account)
         return {
             "machines": [self._machine(machine) for machine in self.machines],
             "problems": [*self._problems(here, "fail"), *self._problems(here, "warn")],
@@ -281,10 +309,10 @@ class _Home:
 
     def _lint_counts(self) -> dict[str, Any] | None:
         """The last lint run's counts; None when there was none."""
-        state = lint.read_state(self.vault)
+        state = lint.read_state(self.vault, self.lint_state)
         if state is None:
             return None
-        written = lint._state_path(self.vault, None).stat().st_mtime
+        written = lint._state_path(self.vault, self.lint_state).stat().st_mtime
         return {"errors": state["errors"], "warnings": state["warnings"],
                 "age_hours": self._hours_since(dt.datetime.fromtimestamp(written, dt.timezone.utc))}
 
@@ -299,10 +327,8 @@ class _Home:
                 raise PanelOff("one account, nothing to show")
             return {"state": "error", "message": line, "fix": APPROVE}
         return {
-            "in_force": [{
-                "account": spec.id, "everything": spec.id == access.PERSONAL,
-                "zones": [{"zone": grant.zone, "allow": list(grant.allow)} for grant in spec.grants],
-            } for spec in sorted(lock.accounts.values(), key=lambda spec: spec.id != access.PERSONAL)],
+            "in_force": [_in_force(spec) for spec in sorted(lock.accounts.values(),
+                                                           key=lambda spec: spec.id != access.PERSONAL)],
             "pending_lines": self._access_diff(lock) if line else [],
         }
 
@@ -310,12 +336,102 @@ class _Home:
         return access_cli.diff_lines(lock, self.manifest.access)
 
     def projects(self) -> dict[str, Any]:
-        entries = sorted(self.model.projects, key=lambda entry: _STATUS_ORDER.get(entry.status, 2))
+        entries = sorted(self.project_entries(), key=lambda entry: _STATUS_ORDER.get(entry.status, 2))
         return {"projects": [{
-            "name": entry.name, "note": self._note(entry.rel), "status": entry.status, "blocked": entry.blocked,
+            "name": entry.name, "note": self.note(entry.rel), "status": entry.status, "blocked": entry.blocked,
             "next": [task.text for task in entry.open_tasks[:NEXT_OBJECTIVES]], "open_count": len(entry.open_tasks),
             "board": dataclasses.asdict(entry.board) if entry.board else None,
         } for entry in entries]}
+
+
+class _AccountHome(_Home):
+    """The page of an account that isn't personal."""
+
+    def __init__(self, config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: access.AccountView):
+        super().__init__(config, now, seen)
+        self.view, self.account = view, view.account
+        self.lint_state = f"lint-{view.account}"
+        self.advice = f"Run `{_doctor_command(view.account)}` from the personal account."
+
+    def off(self, exc: PanelOff) -> str:
+        return "This vault doesn't set this part up."
+
+    def reason(self, exc: Exception) -> str:
+        return scoped_error(self.vault, self.view.account, exc)
+
+    def note(self, rel: str) -> str | None:
+        return super().note(rel) if self.view.may(rel, "read") else None
+
+    def project_entries(self) -> list[render.Entry]:
+        """Without boards: one is read from the project's repo, which has
+        access rules of its own."""
+        return [dataclasses.replace(entry, board=None) for entry in self.model.projects if self.view.may(entry.rel, "read")]
+
+    def log_entries(self) -> list[logline.LogEntry]:
+        """The lines `recent_log` shows the account."""
+        projects = set(self.view.projects(self.interface.folders.projects))
+        return logline.read_log_lines(self.vault, self.interface, projects, ACTIVITY_DAYS, today=self.today)
+
+    def waiting_drafts(self) -> tuple[list[pending.Pending], list[str]]:
+        found, unread = super().waiting_drafts()
+        return pending.scope_lines(found, self.view, self.interface.folders.projects), pending.unread_count(unread)
+
+    def unread_message(self, dailies: list[str]) -> str:
+        return "Some Daily notes couldn't be read; their lines aren't listed."
+
+    def need_sources(self) -> list[tuple[str, Callable[[], Iterator[dict[str, Any]]]]]:
+        return [("doctor's results", self._failed_checks), ("blocked projects", self._blocked), ("drafts", self._drafts)]
+
+    def read_machines(self) -> list[health.MachineHealth]:
+        """This machine, and each other one that reported on this account.
+        The state is the account's own."""
+        own = []
+        for machine in super().read_machines():
+            entry = machine.accounts.get(self.view.account)
+            if entry is not None:
+                own.append(dataclasses.replace(machine, state=self._state(entry), accounts={self.view.account: entry}))
+            elif machine.this_machine:
+                own.append(dataclasses.replace(machine, state="never", erudition=None, accounts={}))
+        return own
+
+    def _state(self, entry: health.AccountHealth) -> health.State:
+        if self.now - _utc(entry.checked_at) > health.SILENT_AFTER:
+            return "silent"
+        return "failed" if entry.failed else "warn" if entry.warned else "ok"
+
+    def _problems(self, machine: health.MachineHealth, status: doctor.Status) -> Iterator[dict[str, Any]]:
+        """By name only: a check's detail and fix can quote the whole
+        machine's setup."""
+        for account, entry in machine.accounts.items():
+            for check in entry.failed if status == "fail" else entry.warned:
+                yield {"account": account, "name": _check_name(check), "status": status, "detail": self.advice,
+                       "fix": None, "checked_at": entry.checked_at}
+
+    def _failed_checks(self) -> Iterator[dict[str, Any]]:
+        for machine in self.machines:
+            if machine.state == "silent" and not machine.this_machine:
+                continue
+            where = "this machine" if machine.this_machine else machine.host
+            for problem in self._problems(machine, "fail"):
+                yield _item("check", f"{problem['name']} failed on {where}", self.advice, fix=None, host=machine.host,
+                            account=problem["account"], checked_at=problem["checked_at"])
+
+    def access_panel(self) -> dict[str, Any]:
+        return {"in_force": [_in_force(self.view.table.accounts[self.view.account])], "pending_lines": []}
+
+
+def scoped_error(vault: Path, account: str, why: Exception | str) -> str:
+    """The sentence a page that isn't personal shows for a failure. What
+    failed goes to the refusal log: the text can quote a note, a path or
+    another account."""
+    rule = why if isinstance(why, str) else f"{type(why).__name__}: {why}"
+    refusals.record(vault, account=account, action="ui", path="", zone=None, rule=rule, surface="ui")
+    return f"The full error is in `erudition access show {account}`, from the personal account."
+
+
+def _in_force(spec: access.AccountSpec) -> dict[str, Any]:
+    return {"account": spec.id, "everything": spec.id == access.PERSONAL,
+            "zones": [{"zone": grant.zone, "allow": list(grant.allow)} for grant in spec.grants]}
 
 
 def _item(kind: str, title: str, detail: str | None, note: str | None = None, command: str | None = None,
@@ -356,13 +472,15 @@ class Visit:
 
 class SeenStore:
     """Which Log lines this machine's page has shown, in
-    `.erudition/ui-seen.json`. `baseline` holds what earlier visits showed,
+    `.erudition/ui-seen.json`, or `ui-seen-<account>.json` for an account
+    that isn't personal. `baseline` holds what earlier visits showed,
     `shown` adds this one's. A store that can't be read or written makes
     nothing new."""
 
-    def __init__(self, vault: Path):
+    def __init__(self, vault: Path, account: str = access.PERSONAL):
         self.vault = vault
-        self.path = vault / dailynote.WORKDIR / SEEN_STORE
+        name = SEEN_STORE if account == access.PERSONAL else f"ui-seen-{account}.json"
+        self.path = vault / dailynote.WORKDIR / name
 
     def visit(self, keys: dict[str, str], now: dt.datetime) -> Visit:
         """Record that the page shows `keys` (line key to its day, ISO)."""

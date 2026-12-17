@@ -151,6 +151,7 @@ FROZEN_CHECK_IDS = {
     "notes": "notes",
     "hooks": "hooks",
     "deny": "deny",
+    "reach": "reach",
     "vault_hooks": "vault hooks",
     "login": "login",
     "git_email": "git email",

@@ -3,7 +3,7 @@
 const MAX_ITEMS = 8, MAX_LINES = 12;
 const PING_MS = 30_000, DOCTOR_MS = 5_000, UNDO_MS = 6_000;
 const PAGE = crypto.randomUUID();
-const S = {home: null, gone: false, all: new Set(), open: new Set(), focus: null, asked: 0, drawn: 0, doctorTimer: 0,
+const S = {key: null, home: null, gone: false, all: new Set(), open: new Set(), focus: null, asked: 0, drawn: 0, doctorTimer: 0,
   waiting: [], done: new Set(), ticked: new Set(), edit: null, told: new Map(), notices: []};
 const $ = id => document.getElementById(id);
 
@@ -261,7 +261,9 @@ function healthPanel(panel) {
 function accessPanel(panel) {
   if (panel.state !== "ok") return fold("access", "Access", foldState(panel), stateText(panel, "access"));
   const waiting = panel.pending_lines;
-  return fold("access", "Access", `${plural(panel.in_force.length, "account")}, ${waiting.length ? `${plural(waiting.length, "change")} to approve` : "nothing to approve"}`, [
+  const line = S.home.viewer ? plural(panel.in_force[0].zones.length, "zone")
+    : `${plural(panel.in_force.length, "account")}, ${waiting.length ? `${plural(waiting.length, "change")} to approve` : "nothing to approve"}`;
+  return fold("access", "Access", line, [
     table(panel.in_force.map(account => [h("b", {}, account.account), account.everything ? "everything"
       : account.zones.length ? account.zones.map(zone => h("p", {}, `${zone.zone}: ${zone.allow.join(", ")}`)) : "nothing"])),
     waiting.length ? [h("p", {}, h("b", {}, "Waiting for your approval")), waiting.map(line => h("p", {}, h("code", {}, line)))] : null]);
@@ -282,7 +284,7 @@ function draw() {
   const caret = S.focus ? null : [at?.selectionStart, at?.selectionEnd], count = needs().length;
   S.focus = null;
   $("app").replaceChildren(
-    h("div", {class: "top"}, h("h1", {}, DAY.format(asDay(today()))), h("span", {class: "small muted"}, `As of ${TIME.format(new Date(home.generated_at))}`),
+    h("div", {class: "top"}, h("h1", {}, DAY.format(asDay(today()))), home.viewer ? h("b", {class: "viewer"}, `${home.viewer}'s view`) : null, h("span", {class: "small muted"}, `As of ${TIME.format(new Date(home.generated_at))}`),
       btn("Refresh", () => load(true), "refresh")),
     needsPanel(home.needs_you), activityPanel(home.activity), healthPanel(home.health), accessPanel(home.access), projectsPanel(home.projects));
   $("app").setAttribute("aria-busy", "false");
@@ -303,18 +305,56 @@ function setGone(gone) {
     + (S.home ? ` This page is from ${TIME.format(new Date(S.home.generated_at))}.` : "");
 }
 
+/* --- the login. It belongs to this tab: the link's token buys a key that
+   only this tab's storage holds. --- */
+
+const linkToken = () => new URLSearchParams(location.hash.slice(1)).get("login");
+function keptKey() {
+  try { return sessionStorage.getItem("key"); } catch { return null; }
+}
+function keepKey(key) {
+  S.key = key;
+  try { sessionStorage.setItem("key", key); } catch { /* Blocked storage: the login lasts until a reload. */ }
+}
+async function start() {
+  const token = linkToken();
+  S.key ??= keptKey();
+  if (token) {
+    history.replaceState(null, "", "/");
+    const answer = await ask("/api/login", {token});
+    if (answer?.ok) keepKey((await answer.json()).key);
+    else if (!answer) return;
+  }
+  if (!S.key) return loggedOut();
+  ping();
+  load();
+}
+const loggedOut = () => sayOnly("This tab isn't logged in. Run `erudition ui` again, or go back to the tab that is.");
+function sayOnly(text) {
+  S.home = null;
+  $("app").replaceChildren(h("p", {}, text));
+  $("app").setAttribute("aria-busy", "false");
+  document.title = "Erudition";
+}
+
 /* --- the server --- */
 
 async function ask(path, body, keepalive = false) {
+  const login = path === "/api/login";
+  if (!S.key && !login) return null;
   let answer;
   try {
-    answer = await fetch(path, body === undefined ? {} : {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body), keepalive});
+    const headers = login ? {} : {"X-Erudition-Key": S.key};
+    answer = await fetch(path, body === undefined ? {headers}
+      : {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body), keepalive});
   } catch {
     setGone(true);
     return null;
   }
-  if (answer.status === 403) {
-    setGone(true);
+  if (answer.status === 403 && !login) {
+    const {reason} = await answer.json().catch(() => ({}));
+    if (reason === "access") sayOnly("This account no longer has access.");
+    else setGone(true);
     return null;
   }
   setGone(false);
@@ -334,9 +374,10 @@ async function load(refresh = false) {
 }
 const ping = () => ask("/api/ping", {page: PAGE});
 
-addEventListener("pageshow", event => { ping(); if (event.persisted) load(); });
+addEventListener("pageshow", event => { if (event.persisted) { ping(); load(); } });
+addEventListener("hashchange", () => { if (linkToken()) start(); });
 addEventListener("pagehide", () => { S.waiting.filter(action => !action.sent).forEach(action => send(action, true)); ask("/api/bye", {page: PAGE}, true); });
 addEventListener("resize", fit);
 document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") load(); });
 setInterval(ping, PING_MS);
-load();
+start();

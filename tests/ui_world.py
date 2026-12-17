@@ -98,10 +98,12 @@ def doctor_result(vault: Path, checks: list[dict], hours_ago: float = 2, account
         "vault": str(vault), "checks": checks, "failed": any(c["status"] == "fail" for c in checks)})
 
 
-def machine(vault: Path, host: str, checked_at: str, failed: list[str], warned: list[str]) -> None:
+def machine(vault: Path, host: str, checked_at: str, failed: list[str], warned: list[str], **others: list[str]) -> None:
+    """`others`: another account's failed checks there, from the same moment."""
+    accounts = {"personal": {"checked_at": checked_at, "failed": failed, "warned": warned}}
+    accounts |= {name: {"checked_at": checked_at, "failed": found, "warned": []} for name, found in others.items()}
     write(vault, f"System/health/{host}.json", json.dumps({
-        "schema": 1, "host": host, "erudition": "0.12.0",
-        "accounts": {"personal": {"checked_at": checked_at, "failed": failed, "warned": warned}}}))
+        "schema": 1, "host": host, "erudition": "0.12.0", "accounts": accounts}))
 
 
 def build(tmp: Path, monkeypatch) -> Path:
@@ -137,6 +139,16 @@ def build(tmp: Path, monkeypatch) -> Path:
     stamp = (NOW - dt.timedelta(hours=5)).timestamp()
     os.utime(vault / ".erudition" / "lint.json", (stamp, stamp))
     return vault
+
+
+def with_acme(vault: Path) -> None:
+    """Change the vault so the work account has results of its own."""
+    doctor_result(vault, [check("settings", "fail", "~/.claude-acme/settings.json is stale", "erudition bootstrap --scope acme"),
+                          check("version", "warn", "0.12.0 installed")], hours_ago=3, account="acme")
+    machine(vault, "desk-pc", "2026-03-09T20:00:00Z", ["settings"], ["version"], acme=["skills"])
+    lint.write_state(vault, [], {}, "lint-acme")
+    stamp = (NOW - dt.timedelta(hours=1)).timestamp()
+    os.utime(vault / ".erudition" / "lint-acme.json", (stamp, stamp))
 
 
 def quiet(vault: Path) -> None:

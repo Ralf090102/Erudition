@@ -13,3 +13,4 @@ Vault: <tmp>/vault
 ✅ access: System/access.lock matches the live table
 ⚠️ zones: missing Memory/writing.md, Templates
 ℹ️ refusals: last 7 days: acme 0
+acme isn't checked here: erudition doctor --scope acme

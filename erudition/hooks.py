@@ -16,11 +16,13 @@ itself. This module is Erudition's equivalent, dispatched by
   memory mirror because it fires after every turn.
 - `session-end` (user level, every repo): launch the digest for the session
   that just ended.
+- `thread-filter` (PostToolUse, scoped only): cut what an account that isn't
+  personal reads of T3 Code's threads (erudition/threads.py).
 - `git-guard`, `ticket-gate` (PreToolUse): block destructive git commands
   and code edits in unplanned versions.
 
 Every session hook is a no-op under ERU_AUTOMATION=1 (the digest's own
-`claude -p` child); the PreToolUse guards stay on.
+`claude -p` child); the PreToolUse guards and the thread filter stay on.
 
 With `--scope <name>` (or the account named in the environment) a hook
 runs as that account, from its Claude config folder: session-start injects
@@ -642,6 +644,10 @@ def _scope_session_start(name: str, hook_input: dict) -> dict:
     config, manifest, view = _load_scope(name, "session-start")
     lines = _status_lines(config, manifest, scoped=True)
     _refresh_deny_rules(config.vault_path, name)
+    _learn_t3_project(config.vault_path, name, hook_input)
+    if _hooks_out_of_date(view):
+        lines.append(f"Erudition's hooks for this account are out of date: run `erudition bootstrap --yes --scope {name}` "
+                     "from the personal account.")
     if _refresh_claude_md(config.vault_path, manifest, name):
         lines.append("CLAUDE.md re-rendered for the approved access")
     try:
@@ -651,6 +657,56 @@ def _scope_session_start(name: str, hook_input: dict) -> dict:
         _err(f"scope brief skipped: {_scoped_error(exc, name, 'session-start', config.vault_path)}")
         brief = f"Scope {name}"
     return _session_context(brief + "".join(f"\n{line}" for line in lines) + "\n")
+
+
+def _learn_t3_project(vault: Path, name: str, hook_input: dict) -> None:
+    """Fails open: the thread filter then hides this project's other threads."""
+    from erudition import threads
+
+    try:
+        folder = os.environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or os.getcwd()
+        threads.learn_own_thread(vault, Path(folder))
+    except Exception as exc:  # noqa: BLE001
+        _err(f"T3 Code project not learned: {_scoped_error(exc, name, 'session-start', vault)}")
+
+
+def _hooks_out_of_date(view: access.AccountView) -> bool:
+    """Whether the account's settings lack a hook this version installs.
+    False when they can't be read: doctor says that."""
+    from erudition import bootstrap
+
+    folder = access.account_config_dir(view.table, view.account, host_key())
+    try:
+        settings = json.loads((folder / "settings.json").read_text(encoding="utf-8")) if folder else None
+    except (OSError, ValueError):
+        return False
+    return isinstance(settings, dict) and bool(bootstrap.scope_hooks_missing(settings, view.account))
+
+
+def _run_thread_filter(requested: str | None, stdin_text: str) -> int:
+    """Print what replaces a T3 Code tool's answer, or `{}` to leave it.
+    Claude Code lets the raw answer through when this hook fails, so every
+    failure prints the fixed note instead."""
+    from erudition import threads
+
+    hook_input = _parse_hook_input(stdin_text)
+    account, vault = None, None
+    try:
+        account = _active_scope(requested, hook_input, "thread-filter")
+        if account is None:
+            print(json.dumps({}))
+            return 0
+        vault = _access_vault()
+        lock = access.load_lock(vault)
+        if not isinstance(lock, access.AccessTable):
+            raise access.ScopeError(access.NOT_APPROVED)
+        answer = threads.filter_answer(access.AccountView(account, lock, vault), hook_input)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
+        _err(f"erudition hook thread-filter: {_scoped_error(exc, account or requested, 'thread-filter', vault)}")
+        answer = threads.in_form_of(hook_input.get("tool_response"), threads.HIDDEN)
+    output = {"hookEventName": "PostToolUse", "updatedMCPToolOutput": answer}
+    print(json.dumps({} if answer is None else {"hookSpecificOutput": output}))
+    return 0
 
 
 def scope_brief(vault: Path, interface, manifest, view, cwd: str) -> str:
@@ -1040,7 +1096,7 @@ def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
         return f"{account.id} can't commit to {top}: it is not in a zone {account.id} can write"
 
     cwd = hook_input.get("cwd")
-    reason = guard.account_block(command, cwd if isinstance(cwd, str) else None, account.id, can_write)
+    reason = guard.account_block(command, cwd if isinstance(cwd, str) else None, account.id, can_write, vault)
     return (guard.ALLOW, "") if reason is None else (guard.BLOCK, f"BLOCKED: {reason}.")
 
 
@@ -1139,7 +1195,7 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
 
     argv is the subcommand tail, e.g. ["hook", "session-start"].
 
-    The guards run even in automation runs. Every other hook does nothing
+    The guards and the thread filter run even in automation runs. Every other hook does nothing
     in the digest's own `claude -p` child (ERU_AUTOMATION=1): no render,
     sync, pull or commit, whatever settings level installed the hook.
 
@@ -1161,13 +1217,15 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     """
     argv, requested = _scope_from_argv(argv)
     subcommand = argv[1] if len(argv) > 1 else None
-    if subcommand not in _PRE_TOOL_USE_HOOKS and os.environ.get("ERU_AUTOMATION") == "1":
+    if subcommand not in (*_PRE_TOOL_USE_HOOKS, "thread-filter") and os.environ.get("ERU_AUTOMATION") == "1":
         print(json.dumps({}))
         return 0
     if stdin_text is None:
         stdin_text = _read_stdin()
     if subcommand == "git-guard":
         return _run_pre_tool_use(subcommand, stdin_text)
+    if subcommand == "thread-filter":
+        return _run_thread_filter(requested, stdin_text)
     hook_input = _parse_hook_input(stdin_text)
     try:
         account = _active_scope(requested, hook_input, subcommand or "<none>")

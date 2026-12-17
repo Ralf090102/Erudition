@@ -207,3 +207,14 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 - **One shared way to load config, manifest and interface** (the 2026-12-05 review's VaultContext; 44 call sites on 2026-12-16): v13 loads them once for itself and leaves the rest.
 - **First run for a stranger** (measured 2026-12-16 on 0.12.0, clean home, one account): `doctor` ignores `ERUDITION_VAULT_PATH`; `doctor` and `bootstrap` call the quickstart's vault "not a vault"; on an Obsidian vault with no manifest, `doctor` says to run `bootstrap`, which changes nothing, so it fails again; the Log, pending and lint tools are off until two TOML files are written by hand. Candidate fix: `erudition init`. Needed before inviting anyone to install it.
 - **A real design for the home screen** (user, 2026-12-16): v13 ships the one-column prototype look. Brainstorm what the UI should be, then run `design-system` in full; only `ui_static/` changes.
+
+## v15: the owner's page for each thread (from v14 planning, 2026-12-17, user)
+
+Order agreed in the thread: v14 makes it safe, v15 builds on it.
+
+- **A page for each T3 Code thread that opens by itself:** T3 Code keeps browser tabs per thread, so one tab per thread follows the person. A hook gives the agent the link and the agent opens it. Shows the project's state, the thread's context use, the notes it read and changed, its drafts and Log lines. Deferred: needs v14's per-account, per-tab login.
+- **Search and reading notes in the page, with working links:** the user looks things up in Obsidian and never writes there, so no editor. Ticking or adding an objective may be a small separate action.
+- **The context breakdown per thread:** `claude -p --resume <id> --fork-session --no-session-persistence "/context"` gives it in about 6 s with no API call; it misses the tools T3 Code adds. Eru's share is counted from the transcript. First a command, then in the thread's page.
+- **Syncing the vault without Obsidian:** personal sessions in code repos don't sync, and the page never pulls or pushes.
+- **Changing what is in the context:** no documented way removes one item from a running session. Only after the breakdown shows a need.
+- **The requirements list** for the page's real design (this thread, 2026-12-17), then `design-system`.

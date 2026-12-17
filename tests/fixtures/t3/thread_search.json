@@ -1,0 +1,6 @@
+{"currentThreadId": "t-this", "matches": [
+ {"threadId": "t1", "projectId": "p-work", "title": "Work title", "link": "[Work title](t3://thread/t1)", "source": "assistant", "snippet": "SNIP-work", "messageCreatedAt": "2026-03-10T08:00:00.000Z"},
+ {"threadId": "t2", "projectId": "p-shared", "title": "Shared title", "link": "[Shared title](t3://thread/t2)", "source": "user", "snippet": "SNIP-shared", "messageCreatedAt": "2026-03-10T08:00:00.000Z"},
+ {"threadId": "t3", "projectId": "p-home", "title": "Home title", "link": "[Home title](t3://thread/t3)", "source": "assistant", "snippet": "SNIP-home", "messageCreatedAt": "2026-03-10T08:00:00.000Z"},
+ {"threadId": "t4", "projectId": "p-new", "title": "New title", "link": "[New title](t3://thread/t4)", "source": "user", "snippet": "SNIP-new", "messageCreatedAt": "2026-03-10T08:00:00.000Z"},
+ {"threadId": "t5", "projectId": "p-home", "title": "Only the title matched", "link": "[Only the title matched](t3://thread/t5)", "source": "title"}]}

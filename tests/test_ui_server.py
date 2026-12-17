@@ -1,7 +1,7 @@
 """`erudition ui` (v13/05): the real process on `ui_world`, spoken to over
 HTTP. `Ui` starts `ui.run` in a child with short limits and a stand-in
 doctor that counts its runs; one test uses the real doctor. What a browser
-does with cookies, reloads and closed tabs is checked in scripts/ui_check.py."""
+does with its login, reloads and closed tabs is checked in scripts/ui_check.py."""
 
 from __future__ import annotations
 
@@ -37,6 +37,8 @@ STUB = """\
 import os, sys
 with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as f:
     f.write(" ".join(sys.argv[1:]) + "\\n")
+with open(os.environ["STUB_LOG"] + ".env", "a", encoding="utf-8") as f:
+    f.write(" ".join(sorted(n for n in os.environ if n == "CLAUDE_CONFIG_DIR" or n.startswith("ERUDITION_"))) + "\\n")
 print(os.environ.get("STUB_PRINTS", "{}"))
 sys.exit(1)
 """
@@ -56,7 +58,7 @@ class Ui:
              json.dumps(argv or ["--no-open"])],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", cwd=cwd or tmp,
             env={**os.environ, "STUB_LOG": str(self.log), "PYTHONIOENCODING": "utf-8"}, creationflags=flags)
-        self.link, self.cookie, self.port = "", "", 0
+        self.link, self.key, self.port = "", "", 0
 
     def ready(self) -> Ui:
         seen = []
@@ -70,12 +72,14 @@ class Ui:
         raise AssertionError(f"no link: {''.join(seen)}")
 
     @property
-    def login_path(self) -> str:
-        return self.link.split(str(self.port), 1)[1]
+    def token(self) -> str:
+        start, token = self.link.split("#login=")
+        assert start == f"http://127.0.0.1:{self.port}/"
+        return token
 
     def ask(self, method: str, path: str, body: object = None, **headers: str | None) -> tuple[int, str, dict[str, str]]:
         host = f"127.0.0.1:{self.port}"
-        sent: dict[str, str | None] = {"Host": host, "Cookie": self.cookie or None}
+        sent: dict[str, str | None] = {"Host": host, "X-Erudition-Key": self.key or None}
         if method == "POST":
             sent |= {"Origin": f"http://{host}", "Content-Type": "application/json"}
         sent |= {name.replace("_", "-"): value for name, value in headers.items()}
@@ -96,10 +100,13 @@ class Ui:
 
     def login(self) -> Ui:
         self.ready()
-        status, _, headers = self.ask("GET", self.login_path)
-        assert status == 200
-        self.cookie = headers["set-cookie"].split(";")[0]
+        status, text, _ = self.use_link()
+        assert status == 200, text
+        self.key = json.loads(text)["key"]
         return self
+
+    def use_link(self) -> tuple[int, str, dict[str, str]]:
+        return self.ask("POST", "/api/login", {"token": self.token}, X_Erudition_Key=None)
 
     def home(self) -> dict:
         status, text, _ = self.ask("GET", "/api/home")
@@ -172,35 +179,71 @@ def test_the_link_works_once_and_gives_the_page(start):
     assert (headers["cache-control"], headers["x-content-type-options"], headers["referrer-policy"]) == (
         "no-store", "nosniff", "no-referrer")
 
-    again, text, _ = server.ask("GET", server.login_path, Cookie=None)
-    assert again == 403 and "Run `erudition ui` again" in text
+    again, text, _ = server.use_link()
+    assert again == 403 and json.loads(text)["reason"] == "login" and "key" not in json.loads(text)
 
 
-def test_the_login_answer_sets_a_strict_cookie_and_moves_on(start):
+def test_each_login_has_its_own_key_and_no_answer_sets_a_cookie(start):
+    first = start().login()
+    second = start().login()
+    assert first.key != second.key
+    first.home()
+    second.home()
+    for method, path, body in (("GET", "/", None), ("GET", "/api/home", None), ("POST", "/api/ping", {"page": "a"})):
+        assert "set-cookie" not in first.ask(method, path, body)[2]
+    again = start().ready()
+    assert "set-cookie" not in again.use_link()[2]
+
+
+@pytest.mark.parametrize("path", ["/", "/app.js", "/style.css", "/icon.svg"])
+def test_the_pages_files_need_no_login(start, path):
+    assert start().ready().ask("GET", path)[0] == 200
+
+
+@pytest.mark.parametrize("headers", [{}, {"X_Erudition_Key": "wrong"}, {"Cookie": "erudition_{port}={key}"}])
+@pytest.mark.parametrize("method, path", [
+    ("GET", "/api/home"), ("GET", "/api/nothing"), ("POST", "/api/refresh"), ("POST", "/api/drafts"),
+    ("POST", "/api/ping"), ("POST", "/api/bye")])
+def test_the_vaults_answers_need_this_tabs_key(start, method, path, headers):
+    server = start().login()
+    headers = {"X_Erudition_Key": None} | {name: value.format(port=server.port, key=server.key) for name, value in headers.items()}
+    status, text, _ = server.ask(method, path, {} if method == "POST" else None, **headers)
+    assert status == 403 and json.loads(text)["reason"] == "login"
+
+
+@pytest.mark.parametrize("body, headers, status", [
+    (None, {"Origin": "http://evil.example"}, 403),
+    (None, {"Origin": None}, 403),
+    (None, {"Host": "evil.example"}, 403),
+    (None, {"Content_Type": "text/plain"}, 415),
+    (b'{"token": "' + b"a" * 70_000 + b'"}', {}, 413),
+    (b"[1]", {}, 400),
+    ({"token": 3}, {}, 403),
+    ({}, {}, 403),
+    ({"token": "wrong"}, {}, 403),
+])
+def test_a_login_that_is_refused_leaves_the_link_working(start, body, headers, status):
     server = start().ready()
-    status, text, headers = server.ask("GET", server.login_path)
-    assert status == 200 and 'content="0;url=/"' in text
-    assert headers["set-cookie"].startswith(f"erudition_{server.port}=")
-    assert "HttpOnly" in headers["set-cookie"] and "SameSite=Strict" in headers["set-cookie"]
+    got, text, _ = server.ask("POST", "/api/login", {"token": server.token} if body is None else body, **headers)
+    assert got == status and "key" not in json.loads(text)
+    assert server.use_link()[0] == 200
 
 
 def test_a_login_link_expires(start):
     server = start(login=0.1).ready()
     time.sleep(0.3)
-    assert server.ask("GET", server.login_path)[0] == 403
+    assert server.use_link()[0] == 403
 
 
 @pytest.mark.parametrize("method, path, body, headers, status", [
-    ("GET", "/api/home", None, {"Cookie": None}, 403),
-    ("GET", "/", None, {"Cookie": None}, 403),
-    ("GET", "/api/home", None, {"Cookie": "erudition_{port}=wrong"}, 403),
+    ("GET", "/", None, {"Host": "evil.example"}, 403),
+    ("GET", "/login?t=x", None, {}, 404),
     ("GET", "/api/home", None, {"Host": "localhost:{port}"}, 403),
     ("GET", "/api/home", None, {"Host": "evil.example"}, 403),
     ("GET", "/..%2f..%2fpyproject.toml", None, {}, 404),
     ("GET", "/../../pyproject.toml", None, {}, 404),
     ("GET", "/api/nothing", None, {}, 404),
     ("PUT", "/api/home", None, {}, 501),
-    ("POST", "/api/ping", {"page": "a"}, {"Cookie": None}, 403),
     ("POST", "/api/ping", {"page": "a"}, {"Origin": "http://evil.example"}, 403),
     ("POST", "/api/ping", {"page": "a"}, {"Origin": None}, 403),
     ("POST", "/api/ping", {"page": "a"}, {"Host": "evil.example"}, 403),
@@ -238,7 +281,7 @@ def test_a_second_start_gives_a_new_link_to_the_running_server(start, vault):
     first = start().login()
     second = start().ready()
     assert second.ends() == 0 and second.port == first.port and second.link != first.link
-    assert second.ask("GET", second.login_path)[0] == 200
+    assert second.use_link()[0] == 200
     assert state(vault)["pid"] == first.process.pid
     first.home()
 
@@ -277,7 +320,7 @@ def test_the_second_of_two_starts_waits_for_the_first_to_be_findable(vault, monk
     monkeypatch.setattr(ui.Server, "__init__", init)
     monkeypatch.setattr(ui, "_write_state", write)
     limits = ui.Limits(no_page=1, tick=0.05)
-    threads = [threading.Thread(target=ui.serve, args=(ui_world.config(), True, limits, ("true",))) for _ in range(2)]
+    threads = [threading.Thread(target=ui.serve, args=(ui_world.config(), "personal", True, limits, ("true",))) for _ in range(2)]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -294,10 +337,13 @@ def test_a_killed_server_is_replaced(start, vault):
     assert state(vault)["pid"] != dead.process.pid
 
 
-def test_a_server_of_another_version_is_replaced(start, vault):
+@pytest.mark.parametrize("theirs", [{"version": "0.1.0"}, {"protocol": None}, {"protocol": 1}])
+def test_a_server_of_another_version_is_replaced(start, vault, theirs):
+    """0.13.0 wrote no protocol, and its version string can equal this one's."""
     old = start().login()
     path = vault / ".erudition/ui.json"
-    path.write_text(json.dumps({**state(vault), "version": "0.1.0"}), encoding="utf-8")
+    written = {name: value for name, value in {**state(vault), **theirs}.items() if value is not None}
+    path.write_text(json.dumps(written), encoding="utf-8")
     new = start().login()
     assert old.ends() == 0
     new.home()
@@ -322,9 +368,19 @@ def test_a_reload_keeps_it(start):
     server = start(bye=0.6).login()
     server.ask("POST", "/api/ping", {"page": "a"})
     server.ask("POST", "/api/bye", {"page": "a"})
-    server.ask("GET", "/")
+    server.ask("POST", "/api/ping", {"page": "b"})
     time.sleep(1.2)
     server.home()
+
+
+def test_a_page_without_a_login_keeps_nothing_running(start):
+    server = start(bye=0.6).login()
+    server.ask("POST", "/api/ping", {"page": "a"})
+    server.ask("POST", "/api/bye", {"page": "a"})
+    for path in ("/", "/app.js"):
+        server.ask("GET", path)
+    assert server.ask("POST", "/api/ping", {"page": "b"}, X_Erudition_Key=None)[0] == 403
+    assert server.ends(5) == 0
 
 
 @pytest.mark.parametrize("limits, opens", [({"no_page": 0.5}, False), ({"idle": 0.5}, True)])
@@ -359,17 +415,18 @@ def test_a_running_request_ends_before_the_server(vault, monkeypatch):
     server = ui.Server(ui_world.config(), ui.Limits(drain=5), ("true",))
     inside, release = threading.Event(), threading.Event()
 
-    def slow(self):
+    def slow(self, view):
         inside.set()
         release.wait(5)
         return {}
 
     monkeypatch.setattr(ui.Server, "document", slow)
     monkeypatch.setattr(ui.Doctor, "start_if_old", lambda self: None)
-    monkeypatch.setattr(ui.Server, "with_doctor", lambda self, document: document)
+    monkeypatch.setattr(ui.Server, "with_doctor", lambda self, document, view: document)
     threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+    key = server.session.log_in(server.session.new_token("personal"))
     connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
-    connection.request("GET", "/api/home", headers={"Cookie": f"{server.cookie_name}={server.session.cookie}"})
+    connection.request("GET", "/api/home", headers={"X-Erudition-Key": key})
     assert inside.wait(5)
     ending = threading.Thread(target=server.finish)
     ending.start()
@@ -384,29 +441,32 @@ def test_a_running_request_ends_before_the_server(vault, monkeypatch):
 # --- who may run it, and on what ----------------------------------------------------------
 
 
-def test_a_work_account_is_refused(start, vault, tmp_path, monkeypatch):
+def test_a_folder_the_lock_does_not_hold_is_refused(start, vault, tmp_path, monkeypatch):
     """In a folder whose own erudition.toml names a vault that would call
     this account personal, as a session could write one."""
-    other, cwd, config_dir = tmp_path / "other", tmp_path / "cwd", tmp_path / "home/.claude-acme"
+    other, cwd, config_dir = tmp_path / "other", tmp_path / "cwd", tmp_path / "home/.claude-new"
     cwd.mkdir()
     config_dir.mkdir()
     ui_world.write(other, DEFAULT_MANIFEST_PATH,
-                   '[access]\nschema = 2\n\n[accounts.personal]\nconfig_dir = "~/.claude-acme"\n')
+                   '[access]\nschema = 2\n\n[accounts.personal]\nconfig_dir = "~/.claude-new"\n')
     write_lock(other, load_manifest(other).access)
     (cwd / "erudition.toml").write_text(f"vault_path = '{other}'\n", encoding="utf-8")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_dir))
 
     server = start(cwd=cwd)
     assert server.ends() == 1
-    assert server.process.stdout.read() == "Refused: only the personal account can run erudition ui (this is acme).\n"
+    assert server.process.stdout.read() == "Refused: access not approved for this account: ask the user.\n"
     assert not (vault / ".erudition/ui.json").exists()
 
 
-def test_the_command_refuses_a_work_account_too(vault, tmp_path, monkeypatch):
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "home/.claude-acme"))
+@pytest.mark.parametrize("folder, lock", [(".claude-new", True), (".claude-acme", False)])
+def test_the_command_refuses_a_folder_no_trusted_lock_names(vault, tmp_path, monkeypatch, folder, lock):
+    if not lock:
+        ui_world.break_lock(vault)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "home" / folder))
     done = subprocess.run([sys.executable, "-m", "erudition", "ui", "--no-open"], capture_output=True, text=True,
                           encoding="utf-8", timeout=60)
-    assert done.returncode == 1 and "only the personal account can run erudition ui" in done.stdout
+    assert done.returncode == 1 and done.stdout == "Refused: access not approved for this account: ask the user.\n"
 
 
 def test_a_config_file_in_the_working_folder_is_not_read(start, vault, tmp_path, monkeypatch):

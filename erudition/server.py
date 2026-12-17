@@ -737,7 +737,9 @@ def resolve_pending(
     approve, discard, edits = approve or [], discard or [], edits or {}
     refused: list[str] = []
     if view is not None:
-        approve, discard, edits, refused = _scoped_review(view, interface, approve, discard, edits)
+        share = pending.scope_review(VAULT_PATH, interface, view, approve, discard, edits)
+        approve, discard, edits = share.approve, share.discard, share.edits
+        refused = [_review_refusal(view, interface.folders.projects, item) for item in share.refused]
         if not (approve or discard or edits):
             return "\n".join(refused) or f"Nothing to resolve for account '{view.name}'."
     try:
@@ -748,43 +750,12 @@ def resolve_pending(
     return "\n".join(refused + [report.message()]) + "".join(_after_write(rel, "review") for rel in report.paths)
 
 
-def _scoped_review(
-    view: AccountView, interface: Interface, approve: list[str], discard: list[str], edits: dict[str, str]
-) -> tuple[list[str], list[str], dict[str, str], list[str]]:
-    """The account's share of a resolve_pending request, plus one refusal per
-    id or edit it may not touch. An id it can't log to and an id that
-    doesn't exist get the same refusal."""
-    root = interface.folders.projects
-    items, _ = pending.list_pending(VAULT_PATH, interface, 60)
-    allowed = [item.id for item in pending.scope_lines(items, view, root)]
-    projects = {p.casefold() for p in view.projects(root)}
-    refused: list[str] = []
-
-    def not_found(id: str) -> str:
-        _record(view.account, "log", "pending id not among the account's lines", f"id {id}"[:64])
-        return f"Refused: id {id} not found."
-
-    def keep(ids: list[str]) -> list[str]:
-        if list(ids) == ["all"]:
-            return list(allowed)
-        refused.extend(not_found(id) for id in ids if id not in allowed)
-        return [id for id in ids if id in allowed]
-
-    kept_approve, kept_discard = keep(approve), keep(discard)
-    kept_edits = {}
-    for id, text in edits.items():
-        if id not in allowed:
-            refused.append(not_found(id))
-            continue
-        lead = re.match(r"^\[\[([^\]]+)\]\]\s", " ".join(text.split()) + " ")
-        if lead:
-            target = lead.group(1).replace("[", "").replace("|", "").strip()
-            if target.casefold() not in projects:
-                decision = access.decide_log(view.table, view.account, target, VAULT_PATH, root)
-                refused.append(_refuse(view, "log", f"[[{target}]]", decision))
-                continue
-        kept_edits[id] = text
-    return kept_approve, kept_discard, kept_edits, refused
+def _review_refusal(view: AccountView, root: str, refused: pending.RefusedReview) -> str:
+    if refused.project is None:
+        _record(view.account, "log", pending.NOT_LISTED, f"id {refused.id}"[:64])
+        return f"Refused: id {refused.id} not found."
+    decision = access.decide_log(view.table, view.account, refused.project, VAULT_PATH, root)
+    return _refuse(view, "log", f"[[{refused.project}]]", decision)
 
 
 @mcp.tool()

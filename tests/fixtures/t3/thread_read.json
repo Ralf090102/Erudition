@@ -1,0 +1,27 @@
+{
+ "thread": {"threadId": "t-other", "projectId": "p-work", "title": "Fix the order form", "link": "[Fix the order form](t3://thread/t-other)",
+  "createdBy": "user", "creationSource": "web", "status": "idle", "latestRunId": "run-2", "activeRunId": null,
+  "providerInstanceId": "claude_acme", "model": "claude-opus-5-5", "runtimeMode": "full-access", "interactionMode": "default",
+  "linkedPullRequest": null, "pullRequestCount": 0, "titleRegeneration": null, "branch": "main", "worktreePath": null,
+  "parentThreadId": null, "relationshipToParent": null, "runCount": 2, "itemCount": 5, "pendingRequestCount": 0, "archived": false,
+  "settled": false, "settledAt": null, "snoozed": false, "snoozedUntil": null,
+  "createdAt": "2026-03-10T08:00:00.000Z", "updatedAt": "2026-03-10T09:00:00.000Z"},
+ "recentRuns": [
+  {"runId": "run-2", "ordinal": 2, "status": "completed", "providerInstanceId": "claude_acme", "model": "claude-opus-5-5",
+   "executedModel": "claude-opus-5-5", "requestedAt": "2026-03-10T08:30:00.000Z", "startedAt": "2026-03-10T08:30:01.000Z", "completedAt": "2026-03-10T08:31:00.000Z"},
+  {"runId": "run-1", "ordinal": 1, "status": "completed", "providerInstanceId": "claude_acme", "model": "claude-opus-5-5",
+   "executedModel": "claude-opus-5-5", "requestedAt": "2026-03-10T08:00:00.000Z", "startedAt": "2026-03-10T08:00:01.000Z", "completedAt": "2026-03-10T08:10:00.000Z"}],
+ "items": [
+  {"position": 4, "visibility": "local", "sourceThreadId": "t-other", "itemId": "i5", "runId": "run-2", "messageId": "m2", "createdBy": "agent",
+   "creationSource": "provider", "type": "assistant_message", "status": "completed", "title": null, "text": "SAID-reply", "textTruncated": false, "updatedAt": "2026-03-10T08:31:00.000Z"},
+  {"position": 3, "visibility": "local", "sourceThreadId": "t-other", "itemId": "i4", "runId": "run-2", "messageId": null, "createdBy": null,
+   "creationSource": null, "type": "reasoning", "status": "completed", "title": null, "text": "WORK-thought", "textTruncated": false, "updatedAt": "2026-03-10T08:30:40.000Z"},
+  {"position": 2, "visibility": "local", "sourceThreadId": "t-other", "itemId": "i3", "runId": "run-2", "messageId": null, "createdBy": null,
+   "creationSource": null, "type": "command_execution", "status": "completed", "title": "cat notes.md", "text": "WORK-command", "commandInput": "cat notes.md",
+   "commandOutput": "WORK-output", "textTruncated": false, "updatedAt": "2026-03-10T08:30:30.000Z"},
+  {"position": 1, "visibility": "local", "sourceThreadId": "t-other", "itemId": "i2", "runId": "run-2", "messageId": null, "createdBy": null,
+   "creationSource": null, "type": "dynamic_tool", "status": "completed", "title": "read_note", "text": "WORK-note", "textTruncated": false, "updatedAt": "2026-03-10T08:30:20.000Z"},
+  {"position": 0, "visibility": "local", "sourceThreadId": "t-other", "itemId": "i1", "runId": "run-1", "messageId": "m1", "createdBy": "user",
+   "creationSource": "web", "type": "user_message", "status": "completed", "title": null, "text": "SAID-question", "textTruncated": false, "updatedAt": "2026-03-10T08:00:00.000Z"}],
+ "nextPosition": 5, "hasMore": false, "earlierPosition": null
+}

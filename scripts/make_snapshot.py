@@ -224,7 +224,8 @@ V6_SEES = {"tuncarp": ("TUNCARP", "KIOKU", "REFERENCE"), "acme": ("ACME", "REFER
 
 
 def _project(owner: str, place: str, extra: str = "") -> str:
-    return f"---\ntype: project\nstatus: building\n---\n\n## Why\n{owner}-{place}-7f3a\n{extra}"
+    blocked = f"blocked: {owner}-{place}blocked-7f3a\n"
+    return f"---\ntype: project\nstatus: building\n{blocked}---\n\n## Why\n{owner}-{place}-7f3a\n{extra}"
 
 
 V6_FILES = {

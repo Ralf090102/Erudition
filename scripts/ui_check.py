@@ -61,9 +61,9 @@ class Site:
     def __init__(self, browser: Browser, vault: Path, **context):
         self.vault = vault
         self.trouble: list[str] = []
+        self.env = {**os.environ, "PYTHONPATH": f"{REPO}{os.pathsep}{REPO / 'tests'}"}
         self.process = subprocess.Popen(
-            [sys.executable, "-c", CHILD], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
-            env={**os.environ, "PYTHONPATH": f"{REPO}{os.pathsep}{REPO / 'tests'}"})
+            [sys.executable, "-c", CHILD], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=self.env)
         said = []
         for line in self.process.stdout or []:
             said.append(line)
@@ -71,9 +71,10 @@ class Site:
                 break
         else:
             raise SystemExit(f"the server didn't start: {''.join(said)}")
-        self.origin = said[-1].split("/login")[0]
+        self.link = said[-1].strip()
+        self.origin = "/".join(self.link.split("/")[:3])
         self.context = browser.new_context(**{"viewport": {"width": 1280, "height": 900}, "timezone_id": "Europe/Paris", **context})
-        self.page = self.open(said[-1].strip())
+        self.page = self.open(self.link)
 
     def open(self, url: str | None = None) -> Page:
         page = self.context.new_page()
@@ -85,8 +86,15 @@ class Site:
         page.wait_for_selector("#app[aria-busy=false]")
         return page
 
+    def new_link(self, account: str = "") -> str:
+        """What a second `erudition ui` prints, run as `account` ("" is personal)."""
+        folder = {"CLAUDE_CONFIG_DIR": str(Path(os.environ["HOME"]) / f".claude-{account}")} if account else {}
+        again = subprocess.run([sys.executable, "-c", CHILD], capture_output=True, text=True, timeout=30, env={**self.env, **folder})
+        return again.stdout.strip().splitlines()[-1]
+
     def document(self) -> dict:
-        return self.page.evaluate("fetch('/api/home').then(answer => answer.json())")
+        return self.page.evaluate("""fetch('/api/home', {headers: {'X-Erudition-Key': sessionStorage.getItem('key')}})
+            .then(answer => answer.json())""")
 
     def ended(self, within: float) -> bool:
         try:
@@ -321,11 +329,91 @@ def check_a_reload_keeps_it_and_a_closed_tab_stops_it(site: Callable[..., Site])
     s.page.reload()
     s.page.wait_for_selector("#app[aria-busy=false]")
     assert not s.ended(12), "a reload stopped the server"
-    second = s.open()
+    second = s.open(s.new_link())
     s.page.close()
     assert not s.ended(12), "closing one of two tabs stopped the server"
     second.close()
     assert s.ended(15) and s.process.returncode == 0
+
+
+LOGGED_OUT = "This tab isn't logged in. Run `erudition ui` again, or go back to the tab that is."
+
+
+def check_a_login_is_for_one_tab(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    assert s.page.url == f"{s.origin}/", "the address still holds the token"
+    s.page.reload()
+    s.page.wait_for_selector("#needs .item")
+    given: list[str] = []
+    s.context.on("response", lambda answer: given.append(answer.url) if "/api/" in answer.url and answer.status == 200 else None)
+    second = s.open()
+    second.wait_for_timeout(500)
+    assert squeeze(second.locator("body").inner_text()) == LOGGED_OUT
+    used = s.open(s.link)
+    assert squeeze(used.locator("body").inner_text()) == LOGGED_OUT and used.url == f"{s.origin}/"
+    assert not given, given
+    s.trouble[:] = [text for text in s.trouble if "403" not in text]
+    s.page.reload()
+    s.page.wait_for_selector("#needs .item")
+
+
+def check_two_accounts_side_by_side(site: Callable[..., Site], shots: Path) -> None:
+    for scheme in ("light", "dark"):
+        s = site(ui_world.with_acme, color_scheme=scheme)
+        theirs = s.open(s.new_link("acme"))
+        show_everything(theirs)
+        text = squeeze(theirs.locator("#app").inner_text())
+        for shown in ("acme's view", "Bakery is blocked", "Planned the holiday menu", "Skills failed on desk-pc", "Access 1 zone"):
+            assert shown in text, f"{shown!r} is not in {text}"
+        for hidden in ("Garden", "personal:", "not linked", "attic", "old-pc", "shared/recipes"):
+            assert hidden not in text, hidden
+        assert theirs.get_by_role("button", name="Copy command").count() == 0
+        s.page.reload()
+        s.page.wait_for_selector("#needs .item")
+        assert "Garden" in s.page.locator("#app").inner_text() and "view" not in s.page.locator(".top").inner_text()
+        found = [v for v in Axe().run(theirs).response["violations"] if v["impact"] in ("serious", "critical")]
+        assert not found, [(v["id"], v["nodes"][0]["html"]) for v in found]
+        theirs.screenshot(path=shots / f"acme-{scheme}.png", full_page=True)
+        theirs.set_viewport_size({"width": 450, "height": 800})
+        content, window = theirs.evaluate("[document.documentElement.scrollWidth, innerWidth]")
+        assert content <= window
+        theirs.screenshot(path=shots / f"acme-{scheme}-450.png", full_page=True)
+
+
+def check_an_account_without_access_is_told(site: Callable[..., Site]) -> None:
+    s = site(ui_world.with_acme)
+    theirs = s.open(s.new_link("acme"))
+    ui_world.break_lock(s.vault)
+    theirs.get_by_role("button", name="Refresh").click()
+    theirs.get_by_text("This account no longer has access.").wait_for()
+    assert squeeze(theirs.locator("body").inner_text()) == "This account no longer has access."
+    s.trouble[:] = [text for text in s.trouble if "403" not in text]
+
+
+def check_a_logged_out_tab_keeps_nothing_running(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    s.open()
+    s.page.close()
+    assert s.ended(15) and s.process.returncode == 0
+
+
+def check_a_new_link_in_a_logged_in_tab_replaces_its_login(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    before = s.page.evaluate("sessionStorage.getItem('key')")
+    s.page.goto(s.new_link())
+    s.page.wait_for_function("before => ![null, before].includes(sessionStorage.getItem('key'))", arg=before)
+    s.page.wait_for_selector("#needs .item")
+    assert s.page.url == f"{s.origin}/"
+
+
+def check_blocked_storage_keeps_the_login_until_a_reload(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    blocked = s.context.new_page()
+    blocked.add_init_script("Object.defineProperty(window, 'sessionStorage', {get() { throw new DOMException('blocked', 'SecurityError'); }})")
+    blocked.goto(s.new_link())
+    blocked.wait_for_selector("#needs .item")
+    blocked.reload()
+    blocked.get_by_text(LOGGED_OUT).wait_for()
 
 
 # --- drafts -------------------------------------------------------------------

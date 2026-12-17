@@ -19,7 +19,8 @@ Originally "Mnemos", renamed to "Erudition" on 2026-08-01 after a name check fou
 
 - Tests: `uv run pytest -q -n auto` (parallel, as CI runs them on Windows, macOS and Linux). Tests never touch a real vault: fixtures build temp vaults, and fake secrets are generated at run time, never stored. From a work account, run them as `env -u CLAUDE_CONFIG_DIR uv run pytest -q -n auto`: the fixtures approve a lock as the personal account.
 - Flakes: a red run under xdist blocks the merge. A flaky test is fixed, or put in an `xdist_group` with the tests it races, in the same PR; nothing is rerun to green, and no rerun plugin is added.
-- Hooks fail open: a hook problem goes to stderr and the session carries on.
+- Hooks fail open: a hook problem goes to stderr and the session carries on. The exceptions are the account checks: `thread-filter` hides the answer when it fails (Claude Code would show it whole), and `git-guard` refuses a work account's command it can't judge.
+- Any new place that shows vault data or another account's work asks `access.AccountView` what the account may see, and joins the sweep in `tests/test_canary_v6.py`.
 - Every hook and command must survive running twice and a crash at any step: derive the change from current state, write to a temp file, rename it into place.
 - Concurrent writers (parallel sessions, hooks, obsidian-git) each get their own file or key and are merged where they're read; a lock is the last resort.
 - Before changing a hook, name the one fact the change is safe because of (what else runs at that moment, which git state it assumes) and prove it by running it. Hook bugs surface far from the diff: `index.lock`, `DETACHED_PROCESS`, `SystemExit`.

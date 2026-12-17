@@ -15,6 +15,7 @@ from hypothesis import strategies as st
 import erudition
 import ui_world
 from erudition import access, home, logline, pending, render
+from erudition.manifest import load_manifest
 from ui_world import NOW
 
 
@@ -134,6 +135,78 @@ def test_the_document(vault):
          "blocked": "Waiting for the price list", "next": ["Holiday menu page"], "open_count": 1, "board": None}]}
     assert {key: doc[key] for key in ("schema", "generated_at", "host", "erudition")} == {
         "schema": 1, "generated_at": "2026-03-10T09:00:00+01:00", "host": "my-laptop", "erudition": erudition.__version__}
+
+
+def acme(vault) -> access.AccountView:
+    lock = access.load_lock(vault)
+    assert isinstance(lock, access.AccessTable)
+    return access.AccountView("acme", lock, vault)
+
+
+def test_the_document_of_a_work_account(vault):
+    ui_world.with_acme(vault)
+    doc = home.build(ui_world.config(), NOW, home.SeenStore(vault, "acme"), acme(vault))
+    json.dumps(doc)
+    ok = {"state": "ok", "message": None, "fix": None}
+    bakery = str(vault / "01-Projects/Bakery/Bakery.md")
+    advice = "Run `erudition doctor --scope acme` from the personal account."
+    by_hand = hashlib.sha256(b"2026-03-10 - [[Bakery]] Fixed the form rejecting long names (manual)").hexdigest()[:16]
+    here = {"account": "acme", "checked_at": "2026-03-10T05:00:00Z", "detail": advice, "fix": None}
+    assert doc == {
+        "viewer": "acme", "schema": 1, "generated_at": "2026-03-10T09:00:00+01:00", "host": "my-laptop",
+        "erudition": erudition.__version__,
+        "needs_you": {**ok, "items": [
+            {"kind": "check", "title": "Settings failed on this machine", "note": None, "command": None, "host": "my-laptop",
+             **here},
+            {"kind": "check", "title": "Skills failed on desk-pc", "note": None, "command": None, "host": "desk-pc",
+             **here, "checked_at": "2026-03-09T20:00:00Z"},
+            {"kind": "blocked", "title": "Bakery is blocked", "detail": "Waiting for the price list", "note": bakery,
+             "command": None},
+            {"kind": "draft", "title": "Planned the holiday menu", "detail": None, "note": None, "command": None, "id": "d1",
+             "date": "2026-03-05", "project": "Bakery", "what": "Planned the holiday menu", "outcome": "",
+             "account": "acme", "line": "- [[Bakery]] Planned the holiday menu (auto:session, acme) ^d1"}]},
+        "activity": {**ok, "new_count": 0, "days": [{"date": "2026-03-10", "note": None, "projects": [
+            {"name": "Bakery", "note": bakery, "commits": 22, "lines": [
+                {"key": by_hand, "what": "Fixed the form rejecting long names", "outcome": "", "source": "manual",
+                 "account": "", "new": False},
+                {"key": "s1", "what": "Fixed the order form", "outcome": "Live, two orders resent", "source": "session",
+                 "account": "acme", "new": False}]}]}]},
+        "health": {
+            **ok, "pin": "0.13.0", "installed": erudition.__version__, "doctor_age_hours": 3.0,
+            "lint": {"errors": 0, "warnings": 0, "age_hours": 1.0},
+            "machines": [
+                {"host": "my-laptop", "this_machine": True, "state": "failed", "pin": "0.13.0", "erudition": "0.13.0",
+                 "accounts": {"acme": {"checked_at": "2026-03-10T05:00:00Z", "failed": ["Settings"], "warned": ["Version"]}}},
+                {"host": "desk-pc", "this_machine": False, "state": "failed", "pin": "0.13.0", "erudition": "0.12.0",
+                 "accounts": {"acme": {"checked_at": "2026-03-09T20:00:00Z", "failed": ["Skills"], "warned": []}}}],
+            "problems": [{"name": "Settings", "status": "fail", **here}, {"name": "Version", "status": "warn", **here}]},
+        "access": {**ok, "pending_lines": [], "in_force": [
+            {"account": "acme", "everything": False,
+             "zones": [{"zone": "professional/acme", "allow": ["read", "write", "log"]}]}]},
+        "projects": {**ok, "projects": [
+            {"name": "Bakery", "note": bakery, "status": "paused", "blocked": "Waiting for the price list",
+             "next": ["Holiday menu page"], "open_count": 1, "board": None}]}}
+
+
+def test_what_is_new_is_kept_per_account(vault):
+    def acmes(minutes: float) -> dict:
+        return home.build(ui_world.config(), NOW + dt.timedelta(minutes=minutes), home.SeenStore(vault, "acme"), acme(vault))
+
+    build(vault)
+    add_log(vault, "- [[Bakery]] A (manual) ^a")
+    assert new_lines(acmes(1)) == []
+    add_log(vault, "- [[Bakery]] B (manual) ^b")
+    assert new_lines(acmes(5)) == ["B"]
+    assert sorted(new_lines(build(vault, 6))) == ["A", "B"]
+
+
+def test_a_zone_to_read_and_not_to_log_shows_the_project_alone(vault):
+    """The live manifest grants acme `read` on Garden's zone; approve it."""
+    access.write_lock(vault, load_manifest(vault).access)
+    doc = home.build(ui_world.config(), NOW, home.SeenStore(vault, "acme"), acme(vault))
+    assert [p["name"] for p in doc["projects"]["projects"]] == ["Garden", "Bakery"]
+    assert [i["id"] for i in doc["needs_you"]["items"] if i["kind"] == "draft"] == ["d1"]
+    assert [g["name"] for day in doc["activity"]["days"] for g in day["projects"]] == ["Bakery"]
 
 
 def test_a_build_writes_only_the_seen_store(vault):

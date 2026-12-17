@@ -7,6 +7,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import re
 import sys
 import textwrap
 from pathlib import Path
@@ -199,7 +200,12 @@ def test_scope_settings_hooks_deny_and_fragment(setup, capsys):
     ]
     for name in ("session-start", "stop", "session-end", "git-guard", "ticket-gate"):
         assert f"erudition hook {name} --scope tuncarp" in commands
-    assert set(settings["hooks"]) == {"SessionStart", "Stop", "SessionEnd", "PreToolUse"}
+    assert set(settings["hooks"]) == {"SessionStart", "Stop", "SessionEnd", "PreToolUse", "PostToolUse"}
+    filters, = settings["hooks"]["PostToolUse"]
+    assert [h["command"] for h in filters["hooks"]] == ["erudition hook thread-filter --scope tuncarp"]
+    read = ("thread_read", "thread_search", "thread_wait", "queue", "pending_request", "project_read")
+    assert all(re.fullmatch(filters["matcher"], f"mcp__t3-code__t3_{tool}") for tool in read)
+    assert not re.fullmatch(filters["matcher"], "mcp__t3-code__t3_thread_list")
     assert {g["matcher"]: [h["command"] for h in g["hooks"]] for g in settings["hooks"]["PreToolUse"]} == {
         "Bash": ["erudition hook git-guard --scope tuncarp"],
         "Edit|Write|NotebookEdit": ["erudition hook ticket-gate --scope tuncarp"],
@@ -239,7 +245,9 @@ def test_old_hand_rules_and_vault_dirs_removed_unrelated_keys_kept(setup, capsys
     settings = _settings(setup)
 
     assert settings["theme"] == "dark"
-    assert settings["permissions"]["deny"] == ["Bash(rm -rf:*)", f"Read({rule}/**)", f"Edit({rule}/**)"]
+    deny = settings["permissions"]["deny"]
+    assert deny[:3] == ["Bash(rm -rf:*)", f"Read({rule}/**)", f"Edit({rule}/**)"]
+    assert not [r for r in deny[3:] if "vault" in r]
     assert settings["permissions"]["additionalDirectories"] == ["C:/elsewhere"]
     assert list(setup["config"].glob("settings.json.bak-*"))
 
@@ -513,7 +521,7 @@ def test_bootstrap_and_doctor_agree_on_repo_deny_rules(setup, capsys):
     rule = bootstrap.vault_rule(repo)
     assert f"Read({rule}/**)" in _settings(setup)["permissions"]["deny"]
     code, out = _doctor(setup, capsys, "--scope", "tuncarp")
-    assert "✅ deny: 4 rule(s) match the approved lock" in out, out
+    assert "✅ deny: 30 rule(s) match the approved lock" in out, out
 
 
 @pytest.mark.parametrize(("work", "personal", "warned"), [
