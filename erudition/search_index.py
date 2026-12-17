@@ -30,8 +30,9 @@ from erudition.dailynote import ensure_workdir
 
 MAX_LINK_CHARS = 1000
 MAX_HEADING_MARKS = 8
+MAX_LINKED_LINE = 10_000
 
-_MD_LINK_RE = re.compile(r"\]\(<?([^)>\n]+?)>?(?:\s+\"[^\"]*\")?\)")
+_MD_LINK_RE = re.compile(r"\]\(<?([^)>\n]{1,1000}?)>?(?:\s+\"[^\"]*\")?\)")
 _EXTERNAL_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:|//")
 _PAGE_TABLES = (
     "CREATE TABLE IF NOT EXISTS pages (id INTEGER PRIMARY KEY, path TEXT UNIQUE NOT NULL, mtime REAL NOT NULL)",
@@ -65,6 +66,13 @@ class Link:
     title: str
     target: str
     wiki: bool
+
+
+def parsed(rel: str, content: str) -> lint.Note:
+    """The note, its longest lines read as empty: lint's link patterns take
+    time with the square of a line's length."""
+    lines = content.replace("\r\n", "\n").split("\n")
+    return lint.parse_note(rel, "\n".join(x if len(x) <= MAX_LINKED_LINE else "" for x in lines), len(content))
 
 
 def page_title(rel: str, note: lint.Note) -> str:
@@ -123,6 +131,9 @@ def open_index(vault_path: Path) -> sqlite3.Connection:
         raise SearchIndexUnavailable(
             f"FTS5 is not available in this Python's sqlite3 build: {exc}"
         ) from exc
+    except sqlite3.DatabaseError:
+        conn.close()
+        raise
     return conn
 
 
@@ -143,7 +154,7 @@ def _upsert_note(conn: sqlite3.Connection, rel_path: str, content: str, mtime: f
 
 def _upsert_page(conn: sqlite3.Connection, rel_path: str, content: str, mtime: float) -> None:
     _drop_page(conn, rel_path)
-    note = lint.parse_note(rel_path, content.replace("\r\n", "\n"), len(content))
+    note = parsed(rel_path, content)
     page = conn.execute("INSERT INTO pages (path, mtime) VALUES (?, ?)", (rel_path, mtime)).lastrowid
     conn.execute("INSERT INTO pages_fts (rowid, title, name, content) VALUES (?, ?, ?, ?)",
                  (page, page_title(rel_path, note), stem(rel_path), content))
@@ -301,6 +312,11 @@ def links_named(conn: sqlite3.Connection, name: str) -> list[Link]:
 def read_pages(vault_path: Path) -> Iterator[tuple[Page, list[Link]]]:
     """Every note with its links, read from disk: what the reader falls back
     to when there is no index."""
-    for rel, note in lint.scan_vault(vault_path).notes.items():
+    for rel in _note_mtimes(vault_path):
+        try:
+            content = (vault_path / rel).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        note = parsed(rel, content)
         title = page_title(rel, note)
-        yield Page(rel, title, note.text), [Link(rel, title, raw, wiki) for raw, wiki in _links(note)]
+        yield Page(rel, title, content), [Link(rel, title, raw, wiki) for raw, wiki in _links(note)]
