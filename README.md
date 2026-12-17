@@ -603,7 +603,7 @@ erudition ui
 
 ![The home screen: a list of things that need you, then activity, health, access and projects](https://raw.githubusercontent.com/Ralf090102/Erudition/main/docs/home-screen.png)
 
-- **Needs you**: failed checks, machines that stopped reporting, access changes waiting for approval, blocked projects, and draft Log lines from the [transcript digest](#transcript-digest). Drafts can be approved, edited or discarded here, one by one or several at once, with a few seconds to undo. Everything else is shown with the command to copy or the note to open; the page never runs it for you.
+- **Needs you**: failed checks, machines that stopped reporting, access changes waiting for approval, blocked projects, and draft Log lines from the [transcript digest](#transcript-digest). Drafts can be approved, edited or discarded here, one by one or several at once, with a few seconds to undo. Everything else is shown with the command to copy or the note to open; the page never runs it for you. An item about another machine goes away once that machine runs `erudition doctor` on 0.13.0 or newer and the vault syncs; for a machine that was renamed or is gone, remove its `[hosts.<name>]` section from the manifest.
 - **Activity**: the last 14 days of `## Log` lines by day and project, with the ones added since your last visit marked.
 - **Health**, **Access**, **Projects**: the last `doctor` result of each machine, what each account may reach, and each project's status and next objectives.
 

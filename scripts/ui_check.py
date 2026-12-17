@@ -231,6 +231,40 @@ def check_long_text_is_cut_and_opens(site: Callable[..., Site]) -> None:
     assert (more.count(), needs.get_by_role("button", name="Less", exact=True).count()) == (7, 1)
 
 
+def check_every_draft_is_listed(site: Callable[..., Site]) -> None:
+    """However many other items wait: those alone are cut to 8."""
+    def crowded(vault: Path) -> None:
+        much(vault)
+        for i in range(5):
+            ui_world.write(vault, f"01-Projects/B{i}/B{i}.md", ui_world.project("paused", f"Reason {i}", "- [ ] Task\n"))
+
+    s = site(crowded)
+    items = s.document()["needs_you"]["items"]
+    drafts = [item for item in items if item["kind"] == "draft"]
+    assert len(drafts) > 40 and s.page.locator("#needs .item input[type=checkbox]").count() == len(drafts)
+    assert s.page.locator("#needs h3").inner_text() == f"Drafts ({len(drafts)})"
+    assert s.page.locator("#needs .item").count() == 8 + len(drafts)
+    s.page.locator("#needs").get_by_role("button", name=f"Show all ({len(items) - len(drafts)})").click()
+    assert s.page.locator("#needs .item").count() == len(items)
+
+
+def check_one_column_fills_the_window(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    for width in (2200, 1280, 900):
+        s.page.set_viewport_size({"width": width, "height": 900})
+        boxes = [panel.bounding_box() for panel in s.page.locator("section").all()]
+        assert len(boxes) == 5
+        assert all(box and box["x"] <= 24 and box["x"] + box["width"] >= width - 24 for box in boxes), f"{width} px: {boxes}"
+
+
+def check_only_commands_for_this_machine_are_copied(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    for words, buttons in (("Skills failed on this machine", 1), ("An access change", 1), ("Settings failed on desk-pc", 0),
+                           ("attic has never reported", 0), ("old-pc has stopped reporting", 0)):
+        item = s.page.locator("#needs .item", has_text=words)
+        assert item.locator("code").count() == 1 and item.get_by_role("button", name="Copy command").count() == buttons, words
+
+
 def check_links_name_existing_notes(site: Callable[..., Site]) -> None:
     s = site(much)
     show_everything(s.page)
@@ -278,7 +312,7 @@ def check_a_stopped_server_is_said(site: Callable[..., Site]) -> None:
     assert s.ended(10)
     bar = s.page.get_by_role("alert").filter(has_text="Erudition has stopped. Run `erudition ui` again. This page is from 09:")
     bar.wait_for(timeout=35_000)
-    assert s.page.locator("#needs .item").count() == 8
+    assert s.page.locator("#needs .item").count() == 9
     s.trouble[:] = [text for text in s.trouble if "ERR_CONNECTION_REFUSED" not in text]
 
 
@@ -301,10 +335,8 @@ D1, D2 = ui_world.DRAFTS["2026-03-05"].strip(), ui_world.DRAFTS["2026-03-10"].st
 
 
 def reviewing(site: Callable[..., Site]) -> Site:
-    """The normal vault with both drafts in view: one is the ninth item."""
-    s = site(normal)
-    s.page.get_by_role("button", name="Show all (9)").click()
-    return s
+    """The normal vault, with both drafts in view."""
+    return site(normal)
 
 
 def draft(site: Site, words: str) -> Locator:
@@ -356,7 +388,6 @@ def check_an_untouched_edit_is_an_approval(site: Callable[..., Site]) -> None:
     must keep the links."""
     line = "- [[Garden]] Labelled the [[Bakery|shop]] photos → 41 photos (auto:session) ^d2"
     s = site(lambda vault: ui_world.daily(vault, "2026-03-10", "", f"{line}\n"))
-    s.page.get_by_role("button", name="Show all (9)").click()
     draft(s, "Labelled").get_by_role("button", name="Edit").click()
     assert s.page.get_by_label("What happened").input_value() == "Labelled the shop photos"
     s.page.keyboard.press("Enter")
