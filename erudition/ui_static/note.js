@@ -46,7 +46,7 @@ function enter(from) {
 
 /* --- the tree --- */
 
-const PLAIN = new Set("h1 h2 h3 h4 h5 h6 p ul ol blockquote thead tbody tr strong em mark del code hr br".split(" "));
+const PLAIN = new Set("h1 h2 h3 h4 h5 h6 p ul blockquote thead tbody tr strong em mark del code hr br".split(" "));
 const ALIGNED = new Set(["left", "center", "right"]);
 const WEB = /^(https?:\/\/|mailto:)/i;
 
@@ -58,6 +58,7 @@ const words = tree => typeof tree === "string" ? tree : tree[2].map(words).join(
 function element([tag, attrs, kids], open) {
   if (PLAIN.has(tag)) return h(tag, {}, all(kids, open));
   switch (tag) {
+    case "ol": return h("ol", {start: Number.isInteger(attrs.start) ? attrs.start : null}, all(kids, open));
     case "li": return h("li", {class: isTask(kids) ? "task" : null}, all(kids, open));
     case "td": case "th": return h(tag, {class: ALIGNED.has(attrs.align) ? attrs.align : null}, all(kids, open));
     case "table": return h("div", {class: "wide", tabindex: 0, role: "region", "aria-label": "Table"}, h("table", {}, all(kids, open)));

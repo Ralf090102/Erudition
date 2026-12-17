@@ -70,7 +70,7 @@ async function askSplit(thread, t) {
   if (!context.split) drawSoon();
   const {split} = await call("/api/split", {thread});
   t.asking = false;
-  if (split && t.doc.context.compactions === context.compactions) {
+  if (split && t.doc.context?.compactions === context.compactions) {
     t.split = {parts: split, compactions: context.compactions};
     t.doc.context = {...t.doc.context, split, stale: false};
   }

@@ -16,7 +16,8 @@ import pytest
 
 import erudition
 import page_world
-from erudition import refusals, threadpage, ui
+from erudition import refusals, syncing, threadpage, ui
+from erudition.config import load_config
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from page_world import git
 from test_ui_server import Ui, start  # noqa: F401  (fixture)
@@ -295,6 +296,20 @@ def test_a_change_made_as_the_server_ends_still_goes_out(visit, vault):
     post(server, "/api/bye", {"page": "a"})
     assert server.ends() == 0
     assert "Last words" in git(vault, "show", f"origin/main:{BAKERY}")
+
+
+def test_a_sync_kept_waiting_by_another_program_is_asked_for_again(monkeypatch, vault):
+    asked, answers = [], [syncing.SyncResult("failed", [syncing.BUSY], [], "", ""), syncing.SyncResult("synced", [], [], "", "")]
+
+    def sync(config, *, push_access=None):
+        asked.append(push_access)
+        return answers.pop(0)
+
+    monkeypatch.setattr(syncing, "sync", sync)
+    syncer = ui.Syncer(load_config(in_cwd=False), ui.Limits(sync_join=0.01))
+    syncer.ask("the version the user saw", at_once=True)
+    syncer.finish(5)
+    assert asked == ["the version the user saw"] * 2 and syncer.worker is None
 
 
 def test_a_vault_without_git_sync_says_nothing_to_an_account(visit, vault):

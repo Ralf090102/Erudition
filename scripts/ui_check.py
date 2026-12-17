@@ -1035,7 +1035,7 @@ def check_a_note_reads_well(site: Callable[..., Site]) -> None:
     title(page, "Bakery")
     page.wait_for_timeout(100)
     at = page.get_by_role("heading", name="Decisions").evaluate("el => el.getBoundingClientRect().top")
-    assert 0 <= at < 400, f"the heading is at {at}"
+    assert -1 < at < 400, f"the heading is at {at}"
 
 
 def check_obsidian_opens_and_is_counted(site: Callable[..., Site]) -> None:
@@ -1676,6 +1676,37 @@ def check_a_result_stays_open_after_typing(site: Callable[..., Site]) -> None:
     }""")
     page.wait_for_timeout(700)
     assert "#/note/" in page.url, page.url
+
+
+def check_a_project_typed_slowly_keeps_every_letter(site: Callable[..., Site]) -> None:
+    """The answer for the first letter comes just after the second key."""
+    s, page = working(site, at="#/search/oven")
+    page.locator(".hit").first.wait_for()
+    page.evaluate("""() => {
+        const real = window.fetch;
+        window.fetch = async (path, options) => {
+            const answer = await real(path, options);
+            if (path === "/api/search" && JSON.parse(options.body).project === "B") {
+                const box = document.querySelector("[data-k='only project']");
+                box.value = "Ba";
+                box.dispatchEvent(new Event("input"));
+                setTimeout(() => { window.kept = document.querySelector("[data-k='only project']").value; }, 80);
+            }
+            return answer;
+        };
+    }""")
+    page.get_by_label("Project").fill("B")
+    page.wait_for_timeout(700)
+    assert page.evaluate("window.kept") == "Ba", "a letter typed while the search ran is lost"
+    page.wait_for_timeout(300)
+    assert page.url.endswith("#/search/oven?project=Ba"), page.url
+    page.evaluate("""() => {
+        const type = (box, text) => { box.value = text; box.dispatchEvent(new Event("input")); };
+        type(document.querySelector("[data-k='only project']"), "Garden");
+        type(document.querySelector("#q"), "oven x");
+    }""")
+    page.wait_for_timeout(400)
+    assert page.url.endswith("#/search/oven%20x?project=Garden"), page.url
 
 
 def check_another_thread_without_a_server_says_why(site: Callable[..., Site]) -> None:

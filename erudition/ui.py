@@ -194,7 +194,8 @@ class Doctor:
 
 class Syncer:
     """Syncs the vault beside the server, one run at a time. What is asked
-    for within `sync_join` seconds, or while a run is going on, is one run."""
+    for within `sync_join` seconds, or while a run is going on, is one run. One
+    that another program's sync kept waiting for too long is asked for again."""
 
     def __init__(self, config: EruditionConfig, limits: Limits):
         self.config, self.limits = config, limits
@@ -220,8 +221,10 @@ class Syncer:
             with self.lock:
                 self.asked, approved, self.approved = False, self.approved, None
                 self.at_once.clear()
-            syncing.sync(self.config, push_access=approved)
+            result = syncing.sync(self.config, push_access=approved)
             with self.lock:
+                if result.lines == [syncing.BUSY]:
+                    self.asked, self.approved = True, self.approved or approved
                 if not self.asked:
                     self.worker = None
                     return

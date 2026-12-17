@@ -203,7 +203,6 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 - **The home screen as a desktop app:** wraps the same page and API. After the browser version has proved itself.
 - **The home screen on a phone:** puts the whole vault on a network, so it needs a threat model first.
 - **Editing access from the page:** `access_cli.approve`, `zone_grant` and `zone_add` mix decisions with terminal prompts, and the manifest edit takes no lock. First split them into a plan and an apply.
-- **Reading and searching notes in the page:** Obsidian does this; it would need the note operations taken out of `server.py`.
 - **One shared way to load config, manifest and interface** (the 2026-12-05 review's VaultContext; 44 call sites on 2026-12-16): v13 loads them once for itself and leaves the rest.
 - **First run for a stranger** (measured 2026-12-16 on 0.12.0, clean home, one account): `doctor` ignores `ERUDITION_VAULT_PATH`; `doctor` and `bootstrap` call the quickstart's vault "not a vault"; on an Obsidian vault with no manifest, `doctor` says to run `bootstrap`, which changes nothing, so it fails again; the Log, pending and lint tools are off until two TOML files are written by hand. Candidate fix: `erudition init`. Needed before inviting anyone to install it.
 - **A real design for the home screen** (user, 2026-12-16): v13 ships the one-column prototype look. Brainstorm what the UI should be, then run `design-system` in full; only `ui_static/` changes.
@@ -214,3 +213,5 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 - **Searching T3 Code threads from the page**, and threads of linked machines in the recent list: left out of v15 (user).
 - **A second provider's adapter** (D12): when one is in use.
 - **Approving access changes in the page:** left out of v15 (user).
+- **One check-and-replace function** for `memories.py` and `memory_sync.py`, which each have their own.
+- **The vault's own Stop** still runs a plain `git add -A` and `git push`, without the checks `syncing.sync` has (A1).

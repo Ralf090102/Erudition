@@ -40,6 +40,7 @@ APPROVE = "erudition access approve"
 RUN_DOCTOR = "erudition doctor"
 REPORTS_SINCE = "0.13.0"
 _STATUS_ORDER = {"active": 0, "building": 0, "paused": 1, "done": 3}
+_OWN_TIME = re.compile(r"\d{1,2}:\d\d\s+(?=\S)")
 _COMMITS = re.compile(r"(\d+) commits?")
 _LINE_TIME = re.compile(r"- (?:\[\[[^\]]+\]\] )?([01]?\d|2[0-3]):([0-5]\d)\b")
 _COMMAND = re.compile(r"(?:erudition|git) [^();]+")
@@ -268,10 +269,11 @@ class _Home:
                 continue
             listed.add((entry.date, key))
             keys.setdefault(key, entry.date.isoformat())
+            at, what = _time_in(entry), parsed.what if parsed else entry.line.removeprefix("- ")
             group["lines"].append({
-                "key": key, "what": parsed.what if parsed else entry.line.removeprefix("- "),
+                "key": key, "what": _OWN_TIME.sub("", what, count=1) if "T" in at and _OWN_TIME.match(what) else what,
                 "outcome": parsed.outcome if parsed else "", "source": parsed.source if parsed else "",
-                "account": parsed.account if parsed else "", "at": _time_in(entry)})
+                "account": parsed.account if parsed else "", "at": at})
 
         visit = self.seen.visit(keys, self.now)
         new_count = 0

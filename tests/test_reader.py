@@ -9,6 +9,7 @@ import os
 import re
 import sqlite3
 import time
+import unicodedata
 from pathlib import Path
 
 import pytest
@@ -39,7 +40,7 @@ notes = ["01-Projects/Bakery"]
 TAGS = set("h1 h2 h3 h4 h5 h6 p ul ol li blockquote pre code table thead tbody tr th td strong em del mark hr br "
            "a note image check gap".split())
 ATTRS = {"a": {"href"}, "note": {"path", "at"}, "image": {"path", "alt"}, "check": {"done"}, "th": {"align"},
-         "td": {"align"}, "pre": {"lang"}, "gap": {"what"}}
+         "td": {"align"}, "pre": {"lang"}, "gap": {"what"}, "ol": {"start"}}
 
 
 def write(vault: Path, rel: str, text: str | bytes) -> Path:
@@ -222,6 +223,26 @@ def test_no_markdown_yields_a_tag_attribute_or_scheme_off_the_list(tmp_path_fact
 def test_a_link_the_page_may_not_follow_is_its_text(vault, href):
     write(vault.parent, "outside.md", "x")
     assert blocks(vault, f"[**go** on]({href})") == [["p", {}, [["strong", {}, ["go"]], " on"]]]
+
+
+def test_a_numbered_list_keeps_its_first_number(vault):
+    write(vault, "Steps.md", "1. one\n\nBetween\n\n2. two\n3. three\n")
+    assert reader.note(vault, "Steps.md")["blocks"] == [
+        ["ol", {}, [["li", {}, ["one"]]]], ["p", {}, ["Between"]],
+        ["ol", {"start": 2}, [["li", {}, ["two"]], ["li", {}, ["three"]]]]]
+
+
+@pytest.mark.parametrize("text, url", [
+    ("https://example.org/Rust_(language) is", "https://example.org/Rust_(language)"),
+    ("https://example.org/a_(b)/c.", "https://example.org/a_(b)/c"),
+    ("(see https://example.org/x)", "https://example.org/x"),
+    ("(https://example.org/a_(b))", "https://example.org/a_(b)"),
+    ("https://example.org/x(open", "https://example.org/x"),
+])
+def test_a_bare_address_keeps_its_own_brackets(vault, text, url):
+    write(vault, "Link.md", text)
+    [[_, _, kids]] = reader.note(vault, "Link.md")["blocks"]
+    assert [kid for kid in kids if isinstance(kid, list)] == [["a", {"href": url}, [url]]]
 
 
 def test_relative_markdown_links_start_from_the_notes_folder(vault):
@@ -473,6 +494,15 @@ def test_search_results(vault, monkeypatch, indexed):
     assert [hit["path"] for hit in search(vault, "oven handle")["results"]] == ["Notes/Split.md"]
     assert [hit["path"] for hit in search(vault, "oven", project="bakery")["results"]] == [noted]
     assert search(vault, "oven", limit=2)["more"] and len(search(vault, "oven", limit=2)["results"]) == 2
+
+
+@pytest.mark.parametrize("stored, typed", [("NFD", "NFC"), ("NFC", "NFD")])
+def test_a_project_is_found_in_either_unicode_form(vault, stored, typed):
+    name = unicodedata.normalize(stored, "Caf\u00e9")
+    write(vault, f"01-Projects/{name}/Beans.md", "beans")
+    noted = daily(vault, 1, f"- [[{name}]] Bought beans (manual)\n")
+    found = search(vault, "beans", project=unicodedata.normalize(typed, name))["results"]
+    assert [hit["path"] for hit in found] == [f"01-Projects/{name}/Beans.md", noted]
 
 
 def test_a_long_line_is_cut_around_its_hit(vault):

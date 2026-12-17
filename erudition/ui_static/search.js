@@ -10,7 +10,8 @@ import {call, count} from "./server.js";
 const TYPING_MS = 150;
 const Q = {asked: 0, for: "", results: null, more: false, error: null, projects: []};
 const wanted = () => ({query: S.route.arg, project: S.route.params.get("project") ?? "", archive: S.route.params.has("archive")});
-let timer = 0;
+/* A project's name that isn't in the address yet. */
+let timer = 0, typed = null;
 
 /* `go` is app.js's: a first key opens the view, the next ones stay in it. */
 export function listen(go) {
@@ -39,7 +40,7 @@ export function listen(go) {
 }
 let refine = () => {};
 function here(change) {
-  const {query, project, archive} = {...wanted(), query: $("q").value, ...change};
+  const now = wanted(), {query, project, archive} = {...now, query: $("q").value, project: typed ?? now.project, ...change};
   return address("search", query, {project, archive: archive ? "1" : ""});
 }
 
@@ -63,7 +64,10 @@ function enter(_, fresh) {
   load();
 }
 /* What was typed a moment ago may not bring the search back. */
-export const leave = () => clearTimeout(timer);
+export function leave() {
+  clearTimeout(timer);
+  typed = null;
+}
 const found = () => Q.results.length ? `${plural(Q.results.length, "result")}${Q.more ? ", and more" : ""}` : "Nothing found";
 
 const KINDS = {note: "Note", memory: "Memory", log: "Log"};
@@ -92,10 +96,9 @@ function filters({project, archive}) {
   return h("div", {class: "filters small"}, h("label", {}, "Project ", name), h("datalist", {id: "projects-known"}, Q.projects.map(value => h("option", {value}))),
     h("label", {}, box, " Include archive"));
 }
-let typed = null;
 function view() {
   const now = wanted(), current = Q.for === JSON.stringify(now);
-  if (current) typed = null;
+  if (typed === now.project) typed = null;
   return [title("Search"), filters(now), !now.query.trim() ? h("p", {class: "muted"}, "Type a word from a note, a memory or a Log line.")
     : Q.error && current ? failed("The search failed.", `${Q.error}.`, () => load())
     : !Q.results ? muted("Searching…")

@@ -33,7 +33,7 @@ from markdown_it.token import Token
 from erudition import access, dailynote, lint, logline, search_index
 from erudition.access import AccountView
 from erudition.interface import Interface
-from erudition.manifest import path_under
+from erudition.manifest import folded, path_under
 
 Node = str | list[Any]
 Extra = tuple[str, str, str, str]
@@ -58,7 +58,8 @@ OBSIDIAN_BLOCKS = frozenset(
 _MARKDOWN = (".md",)
 _WEB_RE = re.compile(r"https?://|mailto:", re.IGNORECASE)
 _SCHEME_RE = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*:|//")
-_BARE_URL_RE = re.compile(r"(https?://[^\s<>\"]+[^\s<>\"'.,;:!?)\]*_])", re.IGNORECASE)
+_BARE_URL_RE = re.compile(
+    r"(https?://(?:[^\s<>\"()]|\([^\s<>\"()]*\))*(?:[^\s<>\"'.,;:!?()\]*_]|\([^\s<>\"()]*\)))", re.IGNORECASE)
 _WIKI_RE = re.compile(rf"(!?)\[\[([^\[\]\n]{{1,{search_index.MAX_LINK_CHARS}}})\]\]")
 _MARK_RE = re.compile(r"==(?=[^\s=])(.{0,500}?[^\s=])==(?!=)", re.DOTALL)
 _SIZE_RE = re.compile(r"\d+(?:x\d+)?")
@@ -404,6 +405,9 @@ class _Tree:
             return ["del", {}, []]
         if token.tag not in TAGS:
             return None
+        start = token.attrGet("start")
+        if token.tag == "ol" and isinstance(start, int):
+            return ["ol", {"start": start}, []]
         align = re.fullmatch(r"text-align:(left|center|right)", str(token.attrGet("style") or ""))
         return [token.tag, {"align": align[1]} if align else {}, []]
 
@@ -596,13 +600,13 @@ class _Scope:
     def covers(self, rel: str) -> bool:
         if self.interface and not self.archive and path_under(rel, self.interface.folders.archive.strip("/")):
             return False
-        return not self.project or self._in_project(rel, self.project.strip().casefold())
+        return not self.project or self._in_project(rel, folded(self.project.strip()))
 
     def _in_project(self, rel: str, name: str) -> bool:
         """A project's folder lies one or two folders below the projects'."""
         root = (self.interface.folders.projects if self.interface else access.DEFAULT_PROJECTS_NOTES).strip("/")
         folders = rel.split("/")[root.count("/") + 1:-1]
-        return path_under(rel, root) and name in [folder.casefold() for folder in folders[:2]]
+        return path_under(rel, root) and name in [folded(folder) for folder in folders[:2]]
 
     def kind(self, rel: str) -> str:
         return "memory" if self.interface and path_under(rel, self.interface.folders.memory.strip("/")) else "note"
@@ -675,10 +679,10 @@ def _log_lines(
 ) -> list[tuple[logline.LogEntry, str]]:
     """The Log lines that hold the words, newest first, with the text each
     shows: for an account only those of its projects, as `recent_log` has it."""
-    projects = {project.strip()} if project else None
+    projects = {unicodedata.normalize(form, project.strip()) for form in ("NFC", "NFD")} if project else None
     if files.view is not None:
         own = files.view.projects(interface.folders.projects)
-        projects = {name for name in own if not project or name.casefold() == project.strip().casefold()}
+        projects = {name for name in own if not project or folded(name) == folded(project.strip())}
     found = []
     for entry in logline.read_log_lines(files.vault, interface, projects, LOG_DAYS):
         parsed = logline.parse_line(entry.line)

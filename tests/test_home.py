@@ -191,9 +191,12 @@ def test_the_document_of_a_work_account(vault):
 def test_a_line_that_starts_with_a_time_carries_it(vault):
     add_log(vault, "- [[Garden]] 9:05 Watered the beds (manual) ^t1")
     add_log(vault, "- [[Garden]] 25:99 is no time (manual) ^t2")
-    found = {line["key"]: line["at"] for day in build(vault)["activity"]["days"] for group in day["projects"]
+    add_log(vault, "- [[Garden]] 14:20-15:00 Planted (manual) ^t3")
+    found = {line["key"]: (line["at"], line["what"]) for day in build(vault)["activity"]["days"] for group in day["projects"]
              for line in group["lines"]}
-    assert (found["t1"], found["t2"], found["g1"]) == ("2026-03-10T09:05", "2026-03-10", "2026-03-10")
+    assert found["t1"] == ("2026-03-10T09:05", "Watered the beds"), "the page shows the time beside the line"
+    assert found["t2"] == ("2026-03-10", "25:99 is no time") and found["g1"][0] == "2026-03-10"
+    assert found["t3"] == ("2026-03-10T14:20", "14:20-15:00 Planted")
 
 
 def test_what_is_new_is_kept_per_account(vault):

@@ -76,3 +76,5 @@ D1, plus: searching T3 Code threads; threads of linked machines; a provider othe
 **A3 (2026-12-17, ticket 04).** A bug found on the way: Claude Code now stores MCP answers as `{"result": "…"}`, so the digest no longer sees that a session logged itself and may draft it again. Fixed in 07 (`transcript.py`).
 
 **A4 (2026-12-17, ticket 06).** In an account's trash list a deleted vault memory it may read shows, and its undo is `refused`.
+
+**A5 (2026-12-18, reviews).** Settled by the coordinator overnight: a sync never touches a merge, rebase or cherry-pick that is under way and says so; it pushes only where a plain `git push` would; a vault inside a code repo isn't synced by the repo hooks; after a remote hung, those hooks skip the network for 5 minutes; "Someday" folds like "Later" beside a thread; the story says "The thread started", since an agent may have started it; `repo_hooks = false` also stops the page from opening in repos, since one hook does both.
