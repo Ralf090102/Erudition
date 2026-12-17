@@ -468,6 +468,8 @@ def check_a_link_of_another_account_shows_nothing_of_the_login_before(site: Call
     s = site(shop, page_world)
     page = s.beside(SHOP)
     page.locator("#project").wait_for()
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("my own words")
     go(page, "#/")
     page.locator("#projects", has_text="Garden").wait_for()
     link = ui.link_for(s.vault, "acme", SHOP, time.monotonic() + 5)
@@ -477,9 +479,10 @@ def check_a_link_of_another_account_shows_nothing_of_the_login_before(site: Call
     page.evaluate("link => { location.href = link; }", link)
     page.wait_for_function("() => !window.before && document.querySelector('#app h1')")
     go_to_home = "() => { location.hash = '#/'; }"
+    page.evaluate("import('/state.js').then(state => { window.typed = state.edits.size; })")
     page.evaluate(go_to_home)
     page.wait_for_timeout(500)
-    assert "Garden" not in page.evaluate(HELD) and "Loading" in page.locator("#app").inner_text()
+    assert page.evaluate("typed") == 0 and "Garden" not in page.evaluate(HELD) and "Loading" in page.locator("#app").inner_text()
     for route in held:
         route.continue_()
 
@@ -585,6 +588,7 @@ def check_an_empty_text_is_not_saved(site: Callable[..., Site]) -> None:
     s.page.keyboard.press("Enter")
     s.page.get_by_text("Say what happened.").wait_for()
     s.page.keyboard.press("Escape")
+    s.page.get_by_role("button", name="Drop it").click()
     assert draft(s, "Labelled the photos").count() == 1 and s.page.locator(".toast").count() == 0
 
 
@@ -1165,7 +1169,10 @@ def check_a_changed_objective_is_shown_not_overwritten(site: Callable[..., Site]
     page.get_by_text("This changed meanwhile.").wait_for()
     assert objective(page, "Winter menu page").count() == 1 and "soon" not in note_of(s)
     assert page.get_by_label("Objective", exact=True).input_value() == "Holiday menu page soon", "what was typed is lost"
-    page.keyboard.press("Escape")
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    assert "soon" not in note_of(s), "a second Enter wrote it over another line"
+    page.get_by_role("button", name="Cancel").or_(page.get_by_role("button", name="Close")).click()
     write_objectives(s.vault, "Winter menu page", "Summer menu page")
     objective(page, "Winter menu page").get_by_role("checkbox").click()
     page.get_by_text("This changed meanwhile.").wait_for()
@@ -1257,6 +1264,444 @@ def check_the_setting_is_kept(site: Callable[..., Site]) -> None:
     s.page.reload()
     s.page.wait_for_selector("#app[aria-busy=false]")
     assert not box.is_checked() and threadpage.settings(s.vault, "personal") == {"open_in_threads": False}
+
+
+# --- what is typed stays, and lands where it was meant -------------------------
+
+THREE = "- [ ] First\n- [ ] Second\n- [ ] Third\n"
+
+
+def working(site: Callable[..., Site], at: str = "") -> tuple[Site, Page]:
+    """The thread's tab, with First, Second and Third to do."""
+    def change(vault: Path) -> None:
+        shop(vault)
+        write_objectives(vault, "- [ ] Holiday menu page\n", THREE)
+
+    s = site(change, page_world)
+    page = s.beside(SHOP, at=at)
+    page.locator(".objective, .memory, .hit").first.wait_for()
+    page.locator(".part.setup").wait_for() if not at else None
+    return s, page
+
+
+def reword(page: Page, words: str, text: str) -> None:
+    page.get_by_role("button", name=f"Change: {words}").click()
+    page.get_by_role("button", name="Reword").click()
+    page.keyboard.press("ControlOrMeta+a")
+    page.keyboard.type(text)
+
+
+def agent(site: Site, size: int, rel: str = BAKERY, log: page_world.Transcript | None = None) -> page_world.Transcript:
+    """The agent beside the tab reads one more note, which fills its context to `size`."""
+    log = log or talk(site.vault)
+    log.tool("mcp__my-notes__read_note", {"path": rel}, "x", size)
+    save(site.vault, log)
+    return log
+
+
+def drawn_after(page: Page, happens: Callable[[], object]) -> None:
+    """`happens`, and the page has asked for the thread again since."""
+    happens()
+    for _ in range(2):
+        with page.expect_response("**/api/thread", timeout=12_000):
+            pass
+    page.wait_for_timeout(150)
+
+
+def focused(page: Page) -> str:
+    return page.evaluate("document.activeElement.dataset.k ?? document.activeElement.tagName")
+
+
+def check_a_reword_never_lands_on_another_objective(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    reword(page, "First", "First, in my words")
+    write_objectives(s.vault, "- [ ] First\n", "")
+    for _ in range(2):
+        page.keyboard.press("Enter")
+        page.get_by_text("This changed meanwhile.").wait_for()
+        page.wait_for_timeout(300)
+    assert "- [ ] Second\n- [ ] Third\n" in note_of(s) and "my words" not in note_of(s)
+    assert page.get_by_label("Objective", exact=True).input_value() == "First, in my words"
+    page.get_by_role("button", name="Add as a new objective").click()
+    objective(page, "First, in my words").wait_for()
+    assert "- [ ] Second\n- [ ] Third\n" in note_of(s) and "- [ ] First, in my words\n" in note_of(s) and page.locator(".edit").count() == 0
+
+
+def check_an_open_reword_follows_its_objective(site: Callable[..., Site]) -> None:
+    """A line above it, then a tick of it by the agent."""
+    s, page = working(site)
+    reword(page, "First", "First, in my words")
+    page.get_by_role("button", name="Cancel").focus()
+    drawn_after(page, lambda: write_objectives(s.vault, "- [ ] First\n", "- [ ] Zero\n- [x] First ✅ 2026-03-10\n"))
+    assert objective(page, "Zero").locator("form").count() == 0
+    assert page.locator(".objective", has=page.locator("form")).locator("label").inner_text() == "First"
+    page.get_by_role("button", name="Save").click()
+    page.get_by_text("Reworded.").wait_for()
+    assert "- [ ] Zero\n- [x] First, in my words ✅ 2026-03-10\n- [ ] Second" in note_of(s)
+
+
+def check_undo_changes_back_what_was_changed(site: Callable[..., Site]) -> None:
+    """With lines the agent put above it since the page was drawn."""
+    s, page = working(site)
+    go(page, f"#/note/{BAKERY}")
+    objective(page, "Third").wait_for()
+    for act, told in ((lambda: reword(page, "Third", "Third, better"), "Reworded."), (lambda: objective(page, "Third").get_by_role("checkbox").click(), "Ticked."),
+                      (lambda: (page.get_by_role("button", name="Change: Third").click(), page.get_by_role("button", name="Move to Later").click()), "Moved to Later.")):
+        before = note_of(s).replace("- [ ] First\n", f"- [x] {told} by the agent ✅ 2026-03-02\n- [ ] First\n")
+        (s.vault / BAKERY).write_text(before, encoding="utf-8", newline="\n")
+        act()
+        if told == "Reworded.":
+            page.keyboard.press("Enter")
+        toast = page.locator(".toast", has_text=told)
+        toast.wait_for()
+        assert note_of(s) != before
+        toast.get_by_role("button", name="Undo").click()
+        soon(page, lambda before=before: note_of(s) == before)
+        page.wait_for_timeout(200)
+
+
+def check_typed_text_outlives_its_draft(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    page.locator("#needs").get_by_role("button", name="Edit").nth(1).click()
+    page.keyboard.press("End")
+    page.keyboard.type(", in my words")
+    typed = page.get_by_label("What happened").input_value()
+    day = s.vault / MARCH_10
+    fresh = "".join(f"- [[Bakery]] New draft {i} (auto:session) ^n{i}\n" for i in range(4))
+    page.locator("#needs").get_by_role("button", name="Cancel").focus()
+    drawn_after(page, lambda: day.write_text(day.read_text(encoding="utf-8").replace("## Log (pending)\n", f"## Log (pending)\n{fresh}"), encoding="utf-8"))
+    assert page.locator("#needs .item").count() == 4 and page.get_by_role("button", name="Show all (6)").count() == 1
+    assert page.get_by_label("What happened").input_value() == typed, "cut off by the drafts above it"
+    interface = load_interface(s.vault, load_manifest(s.vault))
+    drawn_after(page, lambda: pending.resolve_pending(s.vault, interface, ["d1", "d2"], today=ui_world.NOW.date()))
+    page.get_by_text("This is gone. Your text is still here to copy.").wait_for()
+    assert page.get_by_label("What happened").input_value() == typed and page.get_by_role("button", name="Save and approve").count() == 0
+    go(page, "#/")
+    assert page.get_by_label("What happened").input_value() == typed
+    page.locator("#needs").get_by_role("button", name="Close").click()
+    assert page.locator(".edit").count() == 0
+
+
+def check_typed_text_comes_back_with_its_draft(site: Callable[..., Site]) -> None:
+    """On Undo, and when the draft changed before it was sent; saving it again
+    then puts it over the text that was shown."""
+    s = reviewing(site)
+    draft(s, "Labelled").get_by_role("button", name="Edit").click()
+    s.page.get_by_label("What happened").fill("My words")
+    s.page.keyboard.press("Enter")
+    s.page.get_by_role("button", name="Undo").click()
+    assert s.page.get_by_label("What happened").input_value() == "My words"
+    s.page.keyboard.press("Enter")
+    note = s.vault / MARCH_10
+    note.write_text(note.read_text(encoding="utf-8").replace("41 photos", "42 photos"), encoding="utf-8")
+    answered(s)
+    s.page.get_by_text("This draft changed. Read it again.").wait_for()
+    s.page.get_by_text("Labelled the photos → 42 photos").wait_for()
+    assert s.page.get_by_label("What happened").input_value() == "My words" and "My words" not in note.read_text(encoding="utf-8")
+    s.page.get_by_role("button", name="Save and approve").click()
+    answered(s)
+    until(lambda: "My words → 41 photos" in log_of(s, MARCH_10))
+
+
+def check_typed_text_outlives_its_memory(site: Callable[..., Site]) -> None:
+    s, page = working(site, at="#/memories")
+    tools = s.vault.parent / "home/.claude/projects/-code-garden/memory/tools.md"
+    memory(page, "Garden tools").locator("summary").click()
+    page.get_by_role("button", name="Edit").click()
+    page.locator("textarea").fill("In my words")
+    tools.unlink()
+    page.get_by_role("button", name="Save").click()
+    page.get_by_text("This is gone. Your text is still here to copy.").wait_for()
+    assert page.locator("textarea").input_value() == "In my words" and memory(page, "Garden tools").count() == 0
+    s.trouble[:] = [text for text in s.trouble if "404" not in text]
+
+
+def check_a_save_leaves_newer_text_open(site: Callable[..., Site]) -> None:
+    """Typed while the save was on its way, or in another editor."""
+    s, page = working(site)
+    held: list[Route] = []
+    page.route("**/api/objectives", held.append)
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("One")
+    page.keyboard.press("Enter")
+    page.keyboard.type(" and more")
+    soon(page, lambda: bool(held))
+    held[0].continue_()
+    page.unroute("**/api/objectives")
+    objective(page, "One").wait_for()
+    assert page.get_by_label("New objective").input_value() == "One and more" and "- [ ] One\n" in note_of(s)
+    page.get_by_role("button", name="Cancel").click()
+    objective(page, "Second").get_by_role("checkbox").check()
+    page.locator(".toast", has_text="Ticked.").wait_for()
+    reword(page, "First", "First, in my words")
+    page.locator(".toast", has_text="Ticked.").get_by_role("button", name="Undo").click()
+    soon(page, lambda: "- [ ] Second\n" in note_of(s))
+    page.wait_for_timeout(200)
+    assert page.get_by_label("Objective", exact=True).input_value() == "First, in my words"
+    page.get_by_role("button", name="Cancel").click()
+
+    go(page, "#/memories")
+    memory(page, "Garden tools").locator("summary").click()
+    page.get_by_role("button", name="Edit").click()
+    page.route("**/api/memories/change", held.append)
+    head = "---\nname: Garden tools\ndescription: Where they are.\n---\n\n"
+    page.locator("textarea").fill(f"{head}Saved words\n")
+    page.get_by_role("button", name="Save").click()
+    page.locator("textarea").fill(f"{head}Newer words\n")
+    soon(page, lambda: len(held) == 2)
+    held[1].continue_()
+    page.unroute("**/api/memories/change")
+    page.get_by_text("Saved.").wait_for()
+    assert page.locator("textarea").input_value() == f"{head}Newer words\n"
+    page.get_by_role("button", name="Save").click()
+    page.locator(".edit").wait_for(state="detached")
+    page.locator(".lines", has_text="Newer words").wait_for()
+
+
+def check_several_editors_stay_open_and_escape_asks(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("A new one")
+    reword(page, "First", "First, in my words")
+    assert page.get_by_label("New objective").input_value() == "A new one"
+    page.keyboard.press("Escape")
+    assert page.get_by_text("Drop what you typed?").count() == 1 and focused(page).startswith("keep")
+    page.keyboard.press("Enter")
+    assert page.get_by_label("Objective", exact=True).input_value() == "First, in my words"
+    page.keyboard.press("Escape")
+    page.get_by_role("button", name="Drop it").click()
+    assert page.locator(".edit").count() == 1 and "First\n" in note_of(s)
+    assert focused(page).startswith("menu") and focused(page).endswith("First")
+    page.get_by_role("button", name="Change: First").click()
+    page.get_by_role("button", name="Reword").click()
+    page.keyboard.press("Escape")
+    assert page.locator(".edit").count() == 1, "an untouched text asks nothing"
+    go(page, "#/memories")
+    for at in (0, 1):
+        page.locator(".memory summary").nth(at).click()
+        page.locator(".memory").nth(at).get_by_role("button", name="Edit").click()
+        page.locator("textarea").nth(at).fill(f"Mine {at}")
+    assert [area.input_value() for area in page.locator("textarea").all()] == ["Mine 0", "Mine 1"]
+    assert not s.trouble
+    page.evaluate("setTimeout(() => location.reload())")
+    soon(page, lambda: s.trouble == ["a dialog opened"])
+    assert page.locator("textarea").first.input_value() == "Mine 0"
+    s.trouble.clear()
+
+
+def check_news_waits_for_the_person(site: Callable[..., Site]) -> None:
+    """Selected text, a button held down, a field with its own undo and its
+    caret, and a word an input method composes: all while the agent works."""
+    s, page = working(site)
+    log = agent(s, 89_000)
+    page.get_by_text("53% full").wait_for()
+    page.evaluate("getSelection().selectAllChildren(document.querySelector('.decided'))")
+    chosen = page.evaluate("String(getSelection())")
+    drawn_after(page, lambda: agent(s, 95_000, log=log))
+    assert chosen and page.evaluate("String(getSelection())") == chosen
+    page.evaluate("getSelection().removeAllRanges()")
+    page.get_by_text("57% full").wait_for(timeout=1_000)
+
+    box = page.get_by_role("button", name="Show what fills it").bounding_box()
+    assert box
+    page.mouse.move(box["x"] + 5, box["y"] + 5)
+    page.mouse.down()
+    drawn_after(page, lambda: agent(s, 100_000, log=log))
+    page.mouse.up()
+    page.locator("#fills").wait_for(timeout=1_000)
+    page.get_by_text("60% full").wait_for(timeout=1_000)
+
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("abc")
+    page.keyboard.press("ControlOrMeta+a")
+    page.keyboard.press("Backspace")
+    drawn_after(page, lambda: agent(s, 107_000, log=log))
+    page.keyboard.press("ControlOrMeta+z")
+    field = page.get_by_label("New objective")
+    assert field.input_value() == "abc", "the redraw took the field's own undo"
+    page.keyboard.press("ControlOrMeta+a")
+    ime = page.context.new_cdp_session(page)
+    ime.send("Input.imeSetComposition", {"selectionStart": 3, "selectionEnd": 3, "text": "かなか"})
+    drawn_after(page, lambda: agent(s, 115_000, log=log))
+    page.evaluate("import('/state.js').then(state => state.draw())")
+    ime.send("Input.insertText", {"text": "仮名か"})
+    assert field.input_value() == "仮名か"
+    page.get_by_role("button", name="Cancel").focus()
+    page.get_by_text("69% full").wait_for(timeout=1_000)
+
+
+def check_an_unchanged_answer_draws_nothing(site: Callable[..., Site]) -> None:
+    s, page = working(site, at="#/memories")
+    page.wait_for_timeout(500)
+    count = "window.drawn = 0; new MutationObserver(() => window.drawn++).observe(document.querySelector('#app'), {childList: true})"
+    page.evaluate(count)
+    for at, path in (("", "memories"), (f"#/note/{OVEN}", "note"), (f"#/note/{BAKERY}", "objectives")):
+        if at:
+            go(page, at)
+            page.wait_for_timeout(500)
+        page.evaluate("window.drawn = 0")
+        with page.expect_response(f"**/api/{path}"):
+            come_back(page)
+        page.wait_for_timeout(300)
+        assert page.evaluate("drawn") == 0, path
+
+
+def check_the_keyboard_keeps_its_place(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    page.locator(".objective input").first.focus()
+    page.keyboard.press("Space")
+    page.get_by_text("Ticked.").wait_for()
+    page.wait_for_timeout(200)
+    assert focused(page).startswith("objective") and "First" in focused(page)
+    reword(page, "Second", "Second, better")
+    page.keyboard.press("Enter")
+    page.get_by_text("Reworded.").wait_for()
+    page.wait_for_timeout(200)
+    assert focused(page).startswith("menu") and focused(page).endswith("Second, better")
+    page.keyboard.press("Enter")
+    page.get_by_role("button", name="Move to Later").press("Enter")
+    page.get_by_text("Moved to Later.").wait_for()
+    page.wait_for_timeout(200)
+    assert page.evaluate("document.activeElement.closest('.toast')?.textContent") == "Moved to Later.Undo"
+    page.keyboard.press("Enter")
+    soon(page, lambda: note_of(s).index("Second, better") < note_of(s).index("### Later"))
+    page.wait_for_timeout(300)
+    assert focused(page).startswith("menu") and focused(page).endswith("Second, better")
+
+    many = [{"kind": "changed", "at": f"2026-03-09T10:{59 - i}:00Z", "path": f"N{i}.md", "created": False, "parts": []} for i in range(40)]
+    answers(page, "/api/thread", lambda said: said.update(story={"events": many, "more": False}))
+    more = page.get_by_role("button", name="Show more")
+    page.get_by_text("N29").wait_for(timeout=8_000)
+    more.press("Enter")
+    assert more.count() == 0 and focused(page) == "note N29.md", "the next Tab doesn't lead to what was just shown"
+    page.keyboard.press("Tab")
+    assert focused(page) == "note N30.md"
+
+    go(page, "#/memories")
+    page.locator(".memory summary").first.click()
+    page.get_by_role("button", name="Delete").press("Enter")
+    page.get_by_role("button", name="Delete", exact=True).press("Enter")
+    page.get_by_text("Deleted.").wait_for()
+    page.wait_for_timeout(300)
+    assert page.evaluate("document.activeElement.closest('.toast')?.textContent") == "Deleted.Undo"
+    page.locator(".toast", has_text="Deleted.").wait_for(state="detached", timeout=8_000)
+    assert focused(page) == "title", "the focus went with the message"
+
+
+def check_two_equal_messages_are_two(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    for words in ("First", "Second"):
+        objective(page, words).get_by_role("checkbox").click()
+        soon(page, lambda words=words: f"- [x] {words}" in note_of(s))
+    page.locator(".toast").nth(1).wait_for()
+    page.locator(".toast button").nth(1).focus()
+    page.evaluate("import('/state.js').then(state => state.draw())")
+    page.wait_for_timeout(100)
+    page.keyboard.press("Enter")
+    soon(page, lambda: "- [ ] Second\n" in note_of(s))
+    assert "- [x] First" in note_of(s)
+
+
+def check_open_reads_stay_open_when_one_more_is_read(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    log = agent(s, 90_000, log=agent(s, 89_000, OVEN))
+    page.locator("summary", has_text="Read 2 notes").click(timeout=8_000)
+    agent(s, 91_000, "01-Projects/Garden/Garden.md", log)
+    group = page.locator("summary", has_text="Read 3 notes")
+    group.wait_for(timeout=8_000)
+    assert group.evaluate("el => el.parentElement.open")
+
+
+def check_home_loads_all_of_itself_again(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    go(page, "#/")
+    page.locator("#threads").get_by_text("53% full").wait_for()
+    agent(s, 150_000)
+    page.get_by_role("button", name="Refresh").click()
+    page.locator("#threads").get_by_text("90% full").wait_for(timeout=3_000)
+    agent(s, 100_000)
+    ui_world.write(s.vault, "Memory/frost.md", "---\nname: Frost dates\n---\n\nApril.\n")
+    come_back(page)
+    page.locator("#threads").get_by_text("60% full").wait_for(timeout=3_000)
+    page.locator("#memories").get_by_text("Frost dates").wait_for(timeout=3_000)
+
+
+def check_the_parts_of_a_full_context_add_up(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    groups = {"setup": 40_000, "conversation": 320_000, "notes": 9_000}
+    split = {"parts": [{"group": group, "name": group, "tokens": size} for group, size in groups.items()]}
+    now = {"tokens": 370_000, "limit": 350_000, "share": 1, "window": 1_000_000, "split": split}
+    answers(page, "/api/thread", lambda said: said["context"].update(now))
+    page.get_by_role("button", name="Show what fills it").click()
+    page.get_by_text("370k tokens in use.").wait_for(timeout=8_000)
+    shares = [int(text) for text in re.findall(r"(\d+)%", page.locator(".legend").inner_text())]
+    assert sum(shares) in (99, 100, 101) and shares[-1] == 0, shares
+    now.update(limit=None, share=None, tokens=182_000)
+    page.get_by_text("182k tokens in use.").wait_for(timeout=8_000)
+    assert page.locator(".part.free").count() == 0 and "Free" not in page.locator(".legend").inner_text()
+
+
+def check_midnight_names_the_day(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    page.wait_for_timeout(6_000)
+    assert page.locator("#story h3").count() == 0
+    page.context.clock.fast_forward(16 * 3_600_000)
+    page.locator("#story h3", has_text="Yesterday").wait_for(timeout=15_000)
+
+
+def check_equal_headings_and_equal_objectives(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    write_objectives(s.vault, "### Later\n", "### Phase\n- [ ] One\n- [ ] Twin\n\n### Phase\n- [ ] Two\n- [ ] Twin\n\n### Later\n")
+    objective(page, "Two").wait_for(timeout=8_000)
+    assert objective(page, "One").count() == objective(page, "Two").count() == 1 and objective(page, "Twin").count() == 2
+    twice = page.get_by_text("This objective is there twice; change one of them in Obsidian.")
+    objective(page, "Twin").nth(1).get_by_role("checkbox").click()
+    twice.wait_for()
+    assert page.get_by_text("This changed meanwhile.").count() == 0 and not objective(page, "Twin").nth(1).get_by_role("checkbox").is_checked()
+    go(page, "#/")
+    go(page, "#/thread")
+    objective(page, "Twin").first.get_by_role("button", name="Change").click()
+    page.get_by_role("button", name="Reword").click()
+    assert twice.count() == 1 and page.locator(".edit").count() == 0
+
+
+def check_a_result_stays_open_after_typing(site: Callable[..., Site]) -> None:
+    s, page = working(site, at="#/search/oven")
+    page.evaluate("""() => {
+        const box = document.querySelector("[data-k='only project']"), hit = document.querySelector(".hit a");
+        box.value = "Bak";
+        box.dispatchEvent(new Event("input"));
+        hit.click();
+    }""")
+    page.wait_for_timeout(700)
+    assert "#/note/" in page.url, page.url
+
+
+def check_another_thread_without_a_server_says_why(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    page.route("**/api/**", lambda route: route.abort())
+    page.evaluate("location.hash = '#/thread/thread-garden'")
+    page.get_by_text("This thread couldn't be loaded.").wait_for(timeout=3_000)
+    assert "Erudition has stopped." in page.locator("#app").inner_text()
+    page.unroute("**/api/**")
+    page.get_by_role("button", name="Try again").click()
+    title(page, "Plan the beds")
+    s.trouble[:] = [text for text in s.trouble if "ERR_FAILED" not in text]
+
+
+def check_images_arrive_without_redrawing_the_note(site: Callable[..., Site]) -> None:
+    def many(vault: Path) -> None:
+        shop(vault)
+        for i in range(12):
+            (vault / f"01-Projects/Bakery/p{i}.png").write_bytes(picture(60, 10 + i))
+        ui_world.write(vault, OVEN, "# Oven\n\n" + "".join(f"![[p{i}.png]]\n\n" for i in range(12)))
+
+    s = site(many, page_world)
+    page = s.beside(SHOP)
+    page.evaluate("window.drawn = 0; new MutationObserver(() => window.drawn++).observe(document.querySelector('#app'), {childList: true})")
+    go(page, f"#/note/{OVEN}")
+    page.locator(".text img").nth(11).wait_for()
+    assert page.evaluate("drawn") <= 3, page.evaluate("drawn")
 
 
 KEPT = {"id", "thread", "path", "kind", "state", "at", "date", "generated_at", "modified", "updated", "checked_at", "deleted", "undo",

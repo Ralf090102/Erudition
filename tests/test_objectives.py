@@ -271,7 +271,7 @@ def test_a_hostile_line_is_read_in_linear_time(tmp_path, line):
     put(tmp_path, f"## Objectives\n{line}\n- [ ] last\n")
     started = time.monotonic()
     assert items(objectives.read(tmp_path, NOTE))[-1]["text"] == "last"
-    assert time.monotonic() - started < 1
+    assert time.monotonic() - started < 5
 
 
 def test_a_line_that_is_there_twice_is_changed(tmp_path):

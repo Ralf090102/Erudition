@@ -2,7 +2,7 @@
    holds the words. The address holds the query, so Back leaves the search
    and comes back to it. */
 
-import {S, $, address, draw, say} from "./state.js";
+import {S, $, address, draw, drawSoon, say} from "./state.js";
 import {h, title, muted, tag, failed} from "./dom.js";
 import {folderName, plural, shortDay} from "./format.js";
 import {call, count} from "./server.js";
@@ -43,7 +43,7 @@ function here(change) {
   return address("search", query, {project, archive: archive ? "1" : ""});
 }
 
-async function load() {
+async function load(show = draw) {
   const now = wanted(), turn = ++Q.asked, query = now.query.trim();
   if (!query) {
     Object.assign(Q, {for: JSON.stringify(now), results: null, error: null});
@@ -52,16 +52,18 @@ async function load() {
   const said = await call("/api/search", {query, project: now.project.trim() || null, archive: now.archive});
   if (turn !== Q.asked) return;
   Q.projects = said.projects ?? Q.projects;
-  if (!query) return draw();
+  if (!query) return show();
   Object.assign(Q, {for: JSON.stringify(now), results: said.results ?? [], more: !!said.more, error: said.error ?? null});
   say(Q.error ? "The search failed." : found());
-  draw();
+  show();
 }
 function enter(_, fresh) {
   if (fresh) count("search");
   if ($("q") !== document.activeElement || $("q").value.trim() !== S.route.arg.trim()) $("q").value = S.route.arg;
   load();
 }
+/* What was typed a moment ago may not bring the search back. */
+export const leave = () => clearTimeout(timer);
 const found = () => Q.results.length ? `${plural(Q.results.length, "result")}${Q.more ? ", and more" : ""}` : "Nothing found";
 
 const KINDS = {note: "Note", memory: "Memory", log: "Log"};
@@ -95,7 +97,7 @@ function view() {
   const now = wanted(), current = Q.for === JSON.stringify(now);
   if (current) typed = null;
   return [title("Search"), filters(now), !now.query.trim() ? h("p", {class: "muted"}, "Type a word from a note, a memory or a Log line.")
-    : Q.error && current ? failed("The search failed.", `${Q.error}.`, load)
+    : Q.error && current ? failed("The search failed.", `${Q.error}.`, () => load())
     : !Q.results ? muted("Searching…")
     : [h("p", {class: "small muted"}, current ? `${found()}${Q.results.length ? "" : `${now.project ? ` in ${now.project}` : ""}. ${now.archive ? "" : "The archive isn't searched."}`}` : "Searching…"),
       h("ol", {class: "bare", onkeydown: event => {
@@ -104,4 +106,4 @@ function view() {
       }}, Q.results.map(result)),
       Q.more && current ? muted("There are more. Another word narrows it down.") : null]];
 }
-export default {load, view, enter, ready: () => !!Q.results || !!Q.error || !wanted().query.trim(), title: () => S.route.arg.trim() ? `${S.route.arg.trim()}, search` : "Search"};
+export default {load: () => load(drawSoon), view, enter, ready: () => !!Q.results || !!Q.error || !wanted().query.trim(), title: () => S.route.arg.trim() ? `${S.route.arg.trim()}, search` : "Search"};
