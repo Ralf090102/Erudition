@@ -570,7 +570,8 @@ def _accepted(data: bytes, text: str) -> bytes | None:
 
 def _project_name(project: Path) -> str:
     """The folder name a project's sessions ran in, from its newest
-    transcripts; else Claude Code's name for the project. A session that
+    transcripts; else Claude Code's name for the project, without the home
+    folder. A session that
     started in this very folder wins over one that only moved here."""
     found = ""
     for path in _newest(project.glob("*.jsonl"))[:_TRANSCRIPTS_READ]:
@@ -579,7 +580,14 @@ def _project_name(project: Path) -> str:
             found = cwd
             break
         found = found or cwd
-    return re.split(r"[/\\]", found.rstrip("/\\"))[-1] or project.name
+    return re.split(r"[/\\]", found.rstrip("/\\"))[-1] or _without_home(project.name)
+
+
+def _without_home(slug: str) -> str:
+    """Claude Code's name for a project without this machine's home folder in
+    front (`-Users-me-code-shop` is `code-shop`); whole for one elsewhere."""
+    home = claude_project_slug(Path.home()) + "-"
+    return slug[len(home):].lstrip("-") or slug if slug.lower().startswith(home.lower()) else slug
 
 
 def _newest(paths: Iterator[Path]) -> list[Path]:

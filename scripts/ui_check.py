@@ -12,7 +12,6 @@ start at `ui_world.NOW`, so the vault's dates stay "today". Doctor and the
 
 from __future__ import annotations
 
-import datetime as dt
 import argparse
 import json
 import os
@@ -38,7 +37,7 @@ import ui_world  # noqa: E402
 from axe_playwright_python.sync_playwright import Axe  # noqa: E402
 from playwright.sync_api import Browser, Locator, Page, Route, sync_playwright  # noqa: E402
 
-from erudition import logline, pending, threadpage, verdicts  # noqa: E402
+from erudition import logline, pending, threadpage, ui, verdicts  # noqa: E402
 from erudition.interface import load_interface  # noqa: E402
 from erudition.manifest import load_manifest  # noqa: E402
 
@@ -212,7 +211,7 @@ def check_the_page_says_what_the_document_says(site: Callable[..., Site]) -> Non
             says(s, "access", f"{len(home['access']['in_force'])} accounts", *home["access"]["pending_lines"])
         if home["projects"]["state"] == "ok":
             for project in home["projects"]["projects"]:
-                state = "blocked" if project["blocked"] else project["status"] if project["status"] == "paused" else f"{project['open_count']} open"
+                state = "blocked" if project["blocked"] else project["status"] if project["status"] == "paused" else f"{project['next_count']} next"
                 says(s, "projects", f"{project['name']}{state}")
         s.close()
 
@@ -415,6 +414,74 @@ def check_an_account_without_access_is_told(site: Callable[..., Site]) -> None:
     theirs.get_by_text("This account no longer has access.").wait_for()
     assert squeeze(theirs.locator("body").inner_text()) == "This account no longer has access."
     s.trouble[:] = [text for text in s.trouble if "403" not in text]
+
+
+def bound_by(site: Site, account: str, thread: str) -> None:
+    """What the hook of `account`'s session start in `thread` tells the server."""
+    ui.tell_bound(site.vault, account, thread)
+
+
+ENDED = "This tab's login has ended. Ask the agent in this thread to open Erudition again."
+HELD = """() => document.documentElement.outerHTML + [...document.querySelectorAll('input, textarea')].map(el => el.value).join()
+    + JSON.stringify(history.state) + document.title + location.href + JSON.stringify({...sessionStorage})"""
+
+
+def check_a_work_session_clears_the_personal_tab_in_every_view(site: Callable[..., Site], shots: Path) -> None:
+    """Within 5 s, whatever is on screen, open in an editor or waiting in a
+    message, and what the scripts held with it: going back to where the tab
+    was, with a login of the other account, shows nothing of it."""
+    s = site(shop, page_world)
+    secrets = re.compile("Garden|Bakery|Oven|seeds|beds|my own words", re.IGNORECASE)
+    for at in ("#/thread", "#/", f"#/note/{OVEN}", "#/search/oven", "#/search", "#/memories"):
+        page = s.beside(SHOP, at=at)
+        page.wait_for_timeout(500)
+        if at == "#/memories":
+            memory(page, "Garden tools").locator("summary").click()
+            page.get_by_role("button", name="Edit").first.click()
+            page.locator("textarea").fill("my own words")
+        assert secrets.search(page.evaluate(HELD)), at
+        page.evaluate("() => { window.before = true; }")
+        bound_by(s, "acme", SHOP)
+        page.get_by_text(ENDED).wait_for(timeout=7_000)
+        assert not page.evaluate("window.before"), "the scripts still hold what they held"
+        assert not secrets.search(page.evaluate(HELD)), f"{at}: {page.evaluate(HELD)}"
+        assert squeeze(page.locator("body").inner_text()) == ENDED
+        page.screenshot(path=shots / "login-ended.png")
+        page.close()
+    s.trouble[:] = [text for text in s.trouble if "403" not in text]
+
+
+def check_a_tab_that_is_shown_again_asks_at_once(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search")
+    with page.expect_request("**/api/ping", timeout=1_000):
+        come_back(page)
+    bound_by(s, "acme", SHOP)
+    come_back(page)
+    page.get_by_text(ENDED).wait_for(timeout=1_500)
+    s.trouble[:] = [text for text in s.trouble if "403" not in text]
+
+
+def check_a_link_of_another_account_shows_nothing_of_the_login_before(site: Callable[..., Site]) -> None:
+    """The agent opens its link in the tab a personal session left: the words
+    the scripts held are gone before the new login draws."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator("#project").wait_for()
+    go(page, "#/")
+    page.locator("#projects", has_text="Garden").wait_for()
+    link = ui.link_for(s.vault, "acme", SHOP, time.monotonic() + 5)
+    page.evaluate("""() => { window.before = true; }""")
+    held: list[Route] = []
+    page.route("**/api/home", held.append)
+    page.evaluate("link => { location.href = link; }", link)
+    page.wait_for_function("() => !window.before && document.querySelector('#app h1')")
+    go_to_home = "() => { location.hash = '#/'; }"
+    page.evaluate(go_to_home)
+    page.wait_for_timeout(500)
+    assert "Garden" not in page.evaluate(HELD) and "Loading" in page.locator("#app").inner_text()
+    for route in held:
+        route.continue_()
 
 
 def check_a_logged_out_tab_keeps_nothing_running(site: Callable[..., Site]) -> None:
@@ -991,6 +1058,7 @@ def check_search_as_you_type(site: Callable[..., Site]) -> None:
     assert "Old oven" not in names
     page.get_by_label("Include archive").check()
     page.get_by_role("link", name="Old oven").wait_for()
+    assert page.locator("#projects-known option").evaluate_all("all => all.map(one => one.value)") == ["Bakery", "Garden"]
     page.get_by_label("Project").fill("Bakery")
     page.get_by_role("link", name="Old oven").wait_for(state="detached")
     assert page.evaluate("document.activeElement.dataset.k") == "only project"
@@ -1046,7 +1114,7 @@ def check_objectives_tick_and_undo(site: Callable[..., Site]) -> None:
     assert page.locator(".objective label:visible").all_inner_texts() == ["Holiday menu page", "Ask for prices", "Flour"]
     objective(page, "Holiday menu").get_by_role("checkbox").check()
     page.locator(".toast", has_text="Ticked.").wait_for()
-    assert f"- [x] Holiday menu page ✅ {dt.date.today().isoformat()}" in note_of(s), "the server stamps the machine's day"
+    assert f"- [x] Holiday menu page ✅ {ui_world.NOW.date().isoformat()}" in note_of(s)
     page.get_by_role("button", name="Undo").click()
     soon(page, lambda: "- [ ] Holiday menu page\n" in note_of(s) and not objective(page, "Holiday menu").get_by_role("checkbox").is_checked())
     page.get_by_role("link", name="Open project").click()

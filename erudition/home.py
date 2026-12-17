@@ -35,6 +35,7 @@ ACTIVITY_DAYS = 14
 DRAFT_DAYS = 60
 NEW_VISIT_AFTER = dt.timedelta(minutes=30)
 NEXT_OBJECTIVES = 3
+_NOT_NEXT = ("Later", "Someday")
 APPROVE = "erudition access approve"
 RUN_DOCTOR = "erudition doctor"
 REPORTS_SINCE = "0.13.0"
@@ -358,6 +359,7 @@ class _Home:
         return {"projects": [{
             "name": entry.name, "note": self.note(entry.rel), "status": entry.status, "blocked": entry.blocked,
             "next": [task.text for task in entry.open_tasks[:NEXT_OBJECTIVES]], "open_count": len(entry.open_tasks),
+            "next_count": sum(task.bucket not in _NOT_NEXT for task in entry.open_tasks),
             "board": dataclasses.asdict(entry.board) if entry.board else None,
         } for entry in entries]}
 

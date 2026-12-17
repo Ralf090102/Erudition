@@ -526,7 +526,8 @@ def search(
     vault: Path, view: AccountView | None, interface: Interface | None, query: str, *,
     project: str | None = None, archive: bool = False, extra: Iterable[Extra] = (), limit: int = 40,
 ) -> dict[str, Any]:
-    """`results` (at most `limit`) and whether there are `more`.
+    """`results` (at most `limit`), whether there are `more`, and the names
+    of the `projects` the viewer may see, which `project` can be.
 
     Every word of `query` is looked for from its start, all of them in one
     note, memory or Log line. `extra` holds memories from outside the vault
@@ -538,9 +539,9 @@ def search(
     a note against the rest of the vault, so hidden notes can't change it.
     Log lines follow, newest first; up to a quarter of `limit` is theirs.
     """
-    words = _Words(query)
+    words, projects = _Words(query), _projects(Path(vault), view, interface)
     if not words.typed:
-        return {"results": [], "more": False}
+        return {"results": [], "more": False, "projects": projects}
     files, scope = _Files(Path(vault), view), _Scope(interface, project, archive)
     logs = _log_lines(files, interface, words, project) if interface else []
     told = {entry.path for entry, _ in logs}
@@ -558,7 +559,14 @@ def search(
         "results": [_text_hit(text, words) for text in shown]
         + [_log_hit(entry, body, files, words) for entry, body in lines],
         "more": len(shown) < len(found) or len(lines) < len(logs),
+        "projects": projects,
     }
+
+
+def _projects(vault: Path, view: AccountView | None, interface: Interface | None) -> list[str]:
+    root = interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
+    notes = access._project_notes(vault, root)
+    return sorted({search_index.stem(rel) for rel in notes if view is None or view.may(rel, "read")}, key=str.casefold)
 
 
 @dataclass(frozen=True)

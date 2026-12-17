@@ -14,7 +14,7 @@ let drawer = () => {}, loader = () => {};
 export const onDraw = (draw, load) => { drawer = draw; loader = load; };
 export const draw = () => drawer();
 export const reload = refresh => loader(refresh);
-export const say = text => { $("said").textContent = text; };
+export const say = text => { if (!S.out) $("said").textContent = text; };
 
 /* --- addresses: the view and what it shows, in the address's hash --- */
 

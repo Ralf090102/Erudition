@@ -26,6 +26,7 @@ from erudition.config import load_config
 from erudition.git_utils import run_git
 from erudition.manifest import load_manifest
 from erudition.memories import Memories, NoMemory
+from erudition.memory_sync import claude_project_slug
 
 MANIFEST = """\
 [access]
@@ -700,3 +701,16 @@ def test_with_auto_commit_each_action_is_committed_and_a_failure_is_a_warning(wo
 def test_the_module_never_imports_the_server():
     code = "import sys, erudition.memories; sys.exit('erudition.server' in sys.modules)"
     assert subprocess.run([sys.executable, "-c", code], timeout=60, check=False).returncode == 0
+
+
+def test_a_place_is_named_without_this_machines_home(world, tmp_path):
+    home = claude_project_slug(tmp_path / "home")
+    names = {f"{home}-code-shop": "code-shop", f"{home}--config-x": "config-x", home: home,
+             f"{home}2-code-shop": f"{home}2-code-shop", "-Users-someone-code": "-Users-someone-code"}
+    for slug in names:
+        put(world.project("acme", slug) / f"{digest(slug.encode())[:8]}.md", f"# {slug}\n")
+    for account in ("personal", "acme"):
+        found = world.open(account).listing()
+        assert {m["title"]: m["where"] for m in found if m["title"] in names} == names
+    moved = next(m for m in found if m["title"] == f"{home}-code-shop")
+    assert moved["id"] == hashlib.sha256(f"acme/{home}-code-shop\0{digest(f'{home}-code-shop'.encode())[:8]}.md".encode()).hexdigest()[:32]

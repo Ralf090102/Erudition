@@ -8,7 +8,7 @@ import {folderName, plural, shortDay} from "./format.js";
 import {call, count} from "./server.js";
 
 const TYPING_MS = 150;
-const Q = {asked: 0, for: "", results: null, more: false, error: null};
+const Q = {asked: 0, for: "", results: null, more: false, error: null, projects: []};
 const wanted = () => ({query: S.route.arg, project: S.route.params.get("project") ?? "", archive: S.route.params.has("archive")});
 let timer = 0;
 
@@ -47,10 +47,12 @@ async function load() {
   const now = wanted(), turn = ++Q.asked, query = now.query.trim();
   if (!query) {
     Object.assign(Q, {for: JSON.stringify(now), results: null, error: null});
-    return draw();
+    draw();
   }
   const said = await call("/api/search", {query, project: now.project.trim() || null, archive: now.archive});
   if (turn !== Q.asked) return;
+  Q.projects = said.projects ?? Q.projects;
+  if (!query) return draw();
   Object.assign(Q, {for: JSON.stringify(now), results: said.results ?? [], more: !!said.more, error: said.error ?? null});
   say(Q.error ? "The search failed." : found());
   draw();
@@ -80,13 +82,12 @@ function step(from, by) {
   return !!target;
 }
 function filters({project, archive}) {
-  const names = new Set((S.home?.projects.projects ?? []).map(one => one.name));
   const name = h("input", {type: "text", "data-k": "only project", list: "projects-known", placeholder: "All projects", autocomplete: "off",
     oninput: event => { typed = event.target.value; refine({project: typed}); }});
   name.value = typed ?? project;
   const box = h("input", {type: "checkbox", "data-k": "archive", onchange: event => refine({archive: event.target.checked}, true)});
   box.checked = archive;
-  return h("div", {class: "filters small"}, h("label", {}, "Project ", name), h("datalist", {id: "projects-known"}, [...names].map(value => h("option", {value}))),
+  return h("div", {class: "filters small"}, h("label", {}, "Project ", name), h("datalist", {id: "projects-known"}, Q.projects.map(value => h("option", {value}))),
     h("label", {}, box, " Include archive"));
 }
 let typed = null;

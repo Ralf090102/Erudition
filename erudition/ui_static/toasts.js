@@ -16,6 +16,7 @@ export function notify(text, label, run) {
   toasts();
 }
 export function toasts() {
+  if (S.out) return;
   const at = document.activeElement?.closest("#toasts") && document.activeElement.dataset.k;
   $("toasts").replaceChildren(...waiting().concat(shown).map(({text, label, run, key}) => h("div", {class: "toast"}, text,
     label ? btn(label, run, key ?? `toast ${text}`, "text") : null)));

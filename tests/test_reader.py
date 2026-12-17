@@ -386,14 +386,14 @@ def test_a_search_tells_an_account_nothing_about_hidden_matches(vault, acme):
     for n in range(50):
         write(vault, f"Private/rye {MARKER} {n}.md", f"# rye {MARKER}\nrye {MARKER}\n")
     after = search(vault, "rye", acme)
-    assert before == after == {"more": False, "results": [
+    assert before == after == {"more": False, "projects": ["Bakery"], "results": [
         {"kind": "note", "path": "01-Projects/Bakery/Menu.md", "title": "Menu", "where": "01-Projects/Bakery",
          "line": [["rye", True], [" loaves", False]]},
         {"kind": "log", "path": None, "title": str(TODAY - dt.timedelta(days=1)), "where": "Bakery",
          "line": [["Baked ", False], ["rye", True], [" → Sold", False]], "date": str(TODAY - dt.timedelta(days=1))},
     ]}
-    assert search(vault, MARKER, acme) == {"results": [], "more": False}
-    assert search(vault, "rye", acme, project="Garden") == {"results": [], "more": False}
+    nothing = {"results": [], "more": False, "projects": ["Bakery"]}
+    assert search(vault, MARKER, acme) == search(vault, "rye", acme, project="Garden") == nothing
     assert search(vault, "rye")["more"]
 
 

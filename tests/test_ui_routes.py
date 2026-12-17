@@ -141,6 +141,67 @@ def test_an_image_is_served_to_run_nothing(visit, vault):
     assert hidden == missing and hidden[0] == 404
 
 
+HALF = "cut \ud83d"
+"""Half an emoji: JSON carries it, UTF-8 can't."""
+
+
+def test_half_a_character_in_a_transcript_breaks_no_answer(visit, vault):
+    """In its title, a note's path, the words of a change and a Log line."""
+    server = visit(thread="thread-garden")
+    bound = threadpage.lookup(vault, "thread-garden")
+    assert bound
+    log = page_world.Transcript(page_world.GARDEN, vault.parent / "code/Garden")
+    log.tool("mcp__my-notes__read_note", {"path": f"01-Projects/Garden/{HALF}.md"}, HALF, 20_000)
+    log.tool("Edit", {"file_path": str(vault / "01-Projects/Garden/Beds.md"), "old_string": HALF, "new_string": HALF}, "ok", 30_000)
+    log.tool("mcp__my-notes__append_log_line", {"project": "Garden", "what": HALF, "outcome": HALF}, "Logged to …", 50_000)
+    log.title(HALF)
+    with bound.transcript.open("a", encoding="utf-8", newline="\n") as file:
+        file.write("".join(line + "\n" for line in log.lines))
+    status, document = post(server, "/api/thread", {"thread": "thread-garden"})
+    assert (status, document["title"], document["problems"]) == (200, "cut ?", [])
+    assert "cut ?" in json.dumps(document["story"])
+    status, listed = post(server, "/api/threads", {})
+    assert status == 200 and "cut ?" in [row["title"] for row in listed["threads"]]
+    assert post(server, "/api/split", {"thread": "thread-garden"})[0] == 200
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/api/search", {"query": HALF}), ("/api/search", {"query": "oven", "project": HALF}), ("/api/note", {"path": f"{HALF}.md"}),
+    ("/api/thread", {"thread": HALF}), ("/api/split", {"thread": HALF}), ("/api/objectives", {"path": f"{HALF}.md"}),
+    ("/api/objectives", {"path": BAKERY, "request": {"do": "add", "text": HALF}}),
+    ("/api/memories/change", {"id": HALF, "version": HALF, "text": HALF}), ("/api/memories/delete", {"id": HALF, "version": HALF}),
+    ("/api/memories/undo", {"undo": HALF}), ("/api/ping", {"page": HALF, "thread": HALF}), ("/api/sync", {"push_access": HALF}),
+    ("/api/drafts", {"approve": [HALF], "expected": {HALF: HALF}})])
+@pytest.mark.parametrize("account", ["", "acme"])
+def test_half_a_character_in_a_request_breaks_no_answer(visit, account, path, body):
+    assert post(visit(account), path, body)[0] != 500
+
+
+def test_a_split_runs_under_the_login_of_the_threads_account(visit, vault, tmp_path):
+    """The stand-in for `claude` writes down the config folder it was given."""
+    told = tmp_path / "told"
+    script = tmp_path / "bin/fake.py"
+    script.write_text(f"import os, pathlib\npathlib.Path({str(told)!r}).write_text(os.environ.get('CLAUDE_CONFIG_DIR', 'none'))\n"
+                      + script.read_text(encoding="utf-8"), encoding="utf-8")
+    personal = visit()
+    for thread, folder in (("thread-bakery", str(tmp_path / "home/.claude-acme")), ("thread-garden", "none")):
+        assert post(personal, "/api/split", {"thread": thread})[1]["split"]
+        assert told.read_text(encoding="utf-8") == folder
+
+
+def test_search_names_the_projects_the_viewer_may_see(visit):
+    personal, acme = visit(), visit("acme")
+    for query in ("oven", ""):
+        assert post(personal, "/api/search", {"query": query})[1]["projects"] == ["Bakery", "Garden"]
+        assert post(acme, "/api/search", {"query": query})[1]["projects"] == ["Bakery"]
+
+
+def test_a_tick_is_stamped_with_the_servers_day(visit):
+    """The server's clock stands at `NOW`; `date.today()` would be the real day."""
+    _, answer = post(visit(), "/api/objectives", {"path": BAKERY, "request": {"do": "tick", "line": "- [ ] Holiday menu page"}})
+    assert "- [x] Holiday menu page ✅ 2026-03-10" in [item["line"] for section in answer["sections"] for item in section["items"]]
+
+
 @pytest.mark.parametrize("path, body", [
     ("/api/thread", {}), ("/api/thread", {"thread": 3}), ("/api/thread", {"thread": "t" * 129}), ("/api/split", {}),
     ("/api/note", {"path": ["x"]}), ("/api/search", {}), ("/api/search", {"query": "x", "archive": 1}),
@@ -289,6 +350,11 @@ def test_a_page_is_open_for_its_thread_until_it_closes_or_falls_silent(visit, va
     post(server, "/api/ping", {"page": "a", "thread": "thread-bakery"})
     post(server, "/api/bye", {"page": "a", "thread": "thread-bakery"})
     assert not is_open()
+    personal = visit()
+    post(personal, "/api/ping", {"page": "b", "thread": "thread-bakery"})
+    assert is_open("personal") and not is_open("acme")
+    control(vault, "bind", account="acme", thread="thread-bakery")
+    assert not is_open("personal")
 
 
 def test_the_first_login_from_a_threads_link_marks_it_opened(visit, vault):
