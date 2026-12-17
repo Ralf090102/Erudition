@@ -515,6 +515,77 @@ def test_a_split_is_kept_until_the_session_moved(claude, record, tmp_path):
     assert len(claude.runs) == 4
 
 
+HUGE = "9" * 400
+
+
+@pytest.mark.parametrize("text", [
+    "[" * 200_000, *(json.dumps({"tokens": 5, "window": 200_000, "parts": [], "at": 60_000, "model": "claude-opus-5-5",
+                                 "compactions": 0, name: "<>"}).replace('"<>"', value)
+                     for name in ("tokens", "window", "at") for value in (
+                         "Infinity", "-Infinity", "NaN", "-5", "true", "1.5", '"5"', "null", HUGE)),
+    *('{"tokens": 5, "window": 200000, "at": 60000, "model": "claude-opus-5-5", "compactions": 0, "parts": '
+      f'[{{"name": "x", "group": "setup", "tokens": {value}}}]}}' for value in ("Infinity", "NaN", "-5", "true", HUGE)),
+], ids=lambda text: text[-60:])
+def test_a_forged_split_is_asked_again(claude, record, tmp_path, text):
+    """The cached file lies where every account's shell can write."""
+    cache = tmp_path / "cache"
+    first = split_for(CLAUDE, record, None, cache)
+    next(cache.glob("split-*")).write_text(text, encoding="utf-8")
+    assert split_for(CLAUDE, record, None, cache) == first
+    assert len(claude.runs) == 2
+
+
+@pytest.mark.parametrize("value", ["Infinity", "NaN", "-5", "true", HUGE, "[" * 200_000])
+def test_a_forged_window_or_limit_is_unknown(claude, record, tmp_path, value):
+    cache = tmp_path / "cache"
+    split_for(CLAUDE, record, None, cache)
+    log = compacted_at(900_000)
+    log.save(tmp_path / "work")
+    assert recent(CLAUDE, {"acme": tmp_path / "work"}, cache_dir=cache)[0]["limit"] == 900_000
+    for kept in cache.iterdir():
+        kept.write_text(f'{{"model": "claude-opus-5-5", "at": "9", "window": {value}, "limit": {value}}}', encoding="utf-8")
+    row = recent(CLAUDE, {"acme": tmp_path / "work"}, cache_dir=cache)[0]
+    assert (row["window"], row["limit"], row["share"]) in [(None, None, None), (None, 900_000, row["share"])]
+
+
+def test_a_forged_size_in_one_transcript_costs_no_one_the_list(tmp_path):
+    cache = tmp_path / "cache"
+    log = compacted_at(900_000)
+    log.answer(1000)
+    log.raw(log.lines[-1].replace('"cache_read_input_tokens": 990', f'"cache_read_input_tokens": {HUGE}'))
+    log.save(tmp_path / "work")
+    person().save(tmp_path / "home", session_id(1))
+    assert len(recent(CLAUDE, {"acme": tmp_path / "work", "personal": tmp_path / "home"}, cache_dir=cache)) == 2
+
+
+@pytest.mark.parametrize("tool, given, answer, created", [
+    ("write_note", {"content": "x"}, "Written: A.md", True),
+    ("write_note", {"content": "x", "overwrite": False}, "Written: A.md", True),
+    ("write_note", {"content": "x", "overwrite": True}, "Written: A.md", False),
+    ("write_note", {"content": "x", "overwrite": True}, WRITTEN.format(*["A.md"] * 3), False),
+    ("save_memory", {"content": "x"}, "Written: A.md; indexed in Memory/MEMORY.md", True),
+    ("save_memory", {"content": "x", "overwrite": True}, "Written: A.md; indexed in Memory/MEMORY.md", False),
+    ("append_to_note", {"content": "x"}, "Written: A.md", True),
+    ("append_to_note", {"content": "x"}, WRITTEN.format(*["A.md"] * 3), False),
+    ("append_to_note", {"content": ""}, "Written: A.md", False),
+    ("str_replace_in_note", {"old_string": "x", "new_string": "x"}, "Written: A.md", False),
+])
+def test_a_note_is_created_only_when_the_call_says_so(tmp_path, tool, given, answer, created):
+    """The server answers `Written: A.md` for a new note and for one that
+    already held the same text."""
+    log = Log()
+    log.tool(f"mcp__my-notes__{tool}", {"path": "A.md", **given}, answer)
+    assert [e["created"] for e in read(log.data(), tmp_path).events if e["kind"] == "changed"] == [created]
+
+
+def test_a_file_tools_error_counts_without_its_flag(tmp_path):
+    log = Log()
+    log.tool("Read", {"file_path": "/v/A.md"}, "<tool_use_error>File does not exist.</tool_use_error>")
+    log.tool("Write", {"file_path": "/v/A.md", "content": "x"}, "<tool_use_error>File has not been read yet.")
+    log.tool("Edit", {"file_path": "/v/A.md", "old_string": "a", "new_string": "b"}, "<tool_use_error>No match.")
+    assert [e["kind"] for e in read(log.data(), tmp_path).events] == ["started"]
+
+
 def test_a_model_seen_once_gives_the_next_session_its_window(claude, record, tmp_path):
     cache = tmp_path / "cache"
     assert known_window(CLAUDE, record.model, cache) is None
