@@ -15,6 +15,9 @@ concurrency:
 # No job may have a job-level `if` that is false on pull_request: a skipped job leaves a check run
 # that isn't success, and the merge gate needs every check run green. OS-specific work goes in steps.
 
+env:
+  WINDOWS_SHARDS: 4
+
 jobs:
   release-check:
     # A PR leaves __version__ alone or is a new release on release/<version>
@@ -41,17 +44,26 @@ jobs:
     timeout-minutes: 20
     strategy:
       fail-fast: false
-      # Windows runs each Python version as two shards (pytest-split on .test_durations); the
-      # other OSes run whole, as shard 1. `Tests summary` proves the shards ran every test once.
+      # Windows runs each Python version as four shards (pytest-split on .test_durations, medians
+      # from Windows runners; keep WINDOWS_SHARDS in step); the other OSes run whole, as shard 1.
+      # `Tests summary` proves the shards ran every test once.
       matrix:
         os: [windows-latest, macos-latest, ubuntu-latest]
         python-version: ["3.11", "3.13"]
-        shard: [1, 2]
+        shard: [1, 2, 3, 4]
         exclude:
           - os: macos-latest
             shard: 2
+          - os: macos-latest
+            shard: 3
+          - os: macos-latest
+            shard: 4
           - os: ubuntu-latest
             shard: 2
+          - os: ubuntu-latest
+            shard: 3
+          - os: ubuntu-latest
+            shard: 4
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -86,11 +98,11 @@ jobs:
       - name: The run executed every collected test once
         if: runner.os != 'Windows'
         run: python scripts/shard_union.py collected.txt run.jsonl
-      - name: pytest (shard ${{ matrix.shard }} of 2)
+      - name: pytest (shard ${{ matrix.shard }} of ${{ env.WINDOWS_SHARDS }})
         if: runner.os == 'Windows'
         run: >-
           pytest --numprocesses=auto --dist=loadgroup --max-worker-restart=0 --timeout=300 --durations=25
-          --splits=2 --group=${{ matrix.shard }} --splitting-algorithm=least_duration
+          --splits=${{ env.WINDOWS_SHARDS }} --group=${{ matrix.shard }} --splitting-algorithm=least_duration
           --report-log=shard.jsonl
       - uses: actions/upload-artifact@v4
         if: runner.os == 'Windows'
@@ -101,7 +113,7 @@ jobs:
             shard.jsonl
 
   tests-summary:
-    # Every test job passed, and on Windows the two shards of each Python version together ran
+    # Every test job passed, and on Windows the shards of each Python version together ran
     # exactly the tests that cell collected: none missing, none twice (scripts/shard_union.py).
     # Not on a cancelled run, so a superseded PR run doesn't leave it red.
     name: Tests summary
@@ -120,19 +132,20 @@ jobs:
       - name: The Windows shards ran every collected test once
         run: |
           # Every Windows Python version that uploaded a shard, so a version added to the matrix is checked too.
-          versions=$(find shards -mindepth 1 -maxdepth 1 -type d -name 'shard-*' | sed -n 's|^shards/shard-\(.*\)-[12]$|\1|p' | sort -u)
+          versions=$(find shards -mindepth 1 -maxdepth 1 -type d -name 'shard-*' | sed -n 's|^shards/shard-\(.*\)-[0-9]*$|\1|p' | sort -u)
           test -n "$versions" || { echo "missing: no Windows shard uploaded anything"; exit 1; }
           for py in $versions; do
             echo "windows $py"
-            for shard in 1 2; do
+            reports=()
+            for shard in $(seq "$WINDOWS_SHARDS"); do
               for file in collected.txt shard.jsonl; do
                 test -f "shards/shard-$py-$shard/$file" || { echo "missing: windows $py shard $shard's $file (the shard didn't run or upload)"; exit 1; }
               done
+              # Same test IDs in every shard's collection (the summary line carries a timing).
+              diff <(grep :: "shards/shard-$py-1/collected.txt") <(grep :: "shards/shard-$py-$shard/collected.txt")
+              reports+=("shards/shard-$py-$shard/shard.jsonl")
             done
-            # Same test IDs in both shards' collections (the summary line carries a timing).
-            diff <(grep :: "shards/shard-$py-1/collected.txt") <(grep :: "shards/shard-$py-2/collected.txt")
-            python3 scripts/shard_union.py "shards/shard-$py-1/collected.txt" \
-              "shards/shard-$py-1/shard.jsonl" "shards/shard-$py-2/shard.jsonl"
+            python3 scripts/shard_union.py "shards/shard-$py-1/collected.txt" "${reports[@]}"
           done
 
   smoke:
