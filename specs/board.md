@@ -176,3 +176,17 @@
 | 07 | [drafts](v13/tickets/07-drafts/prd.md) | done (11 browser checks of drafts (approve, edit, discard, two at once, undo leaves the bytes alone, closing the tab saves, changed, handled elsewhere, vault busy, server stopped) and 21 route tests: dailies, verdicts and digest state equal a direct `resolve_pending`; a write waiting for the vault outlives the tab and the stop; 17 deliberate breaks all red; existing pending tests unchanged; 2197 pass, ruff + mypy clean) | 06 | 5 |
 | 08 | [docs](v13/tickets/08-docs/prd.md) | done (README, WHY and CLAUDE.md written. First affected version found by running them: 0.3.0 and 0.5.0 delete a session's own memory on a Stop in another repo; 0.2.0 only on a `sync_memory()` call, read in its code (the prd guessed 0.4). README followed from a clean home with the built wheel: a Stop in another repo leaves both files as they were, one in the vault merges; the page logs in once (second use 403), four panels off with their reason; Ctrl-C in a real terminal ends it and removes its state. Names grep: only the repo's public URL. Suite 2197 passed, 8 skipped. Screenshot from `ui_world`, looked at.) | 02, 07 | 6 |
 | 09 | [smoke-run](v13/tickets/09-smoke-run/prd.md) | step 1 done: the installed wheel's `erudition ui` on `ui_world` in headless Chromium shows 9 items, approves a draft into the Log and exits 0 10 s after the tab closes; the work shell gets `Refused: only the personal account can run erudition ui (this is tuncarp).`, exit 1. Steps 2 to 7 wait for the user | 02, 08 | 7 |
+
+## v14: every account uses Erudition, and sees only what it may (Erudition 0.14.0; sequential)
+
+| # | Ticket | Status | Depends on | Wave |
+|---|---|---|---|---|
+| 01 | [facts](v14/tickets/01-facts/prd.md) | ready | – | 1 |
+| 02 | [tab-login](v14/tickets/02-tab-login/prd.md) | ready | – | 2 |
+| 03 | [account-page](v14/tickets/03-account-page/prd.md) | ready | 02 | 3 |
+| 04 | [threads](v14/tickets/04-threads/prd.md) | ready | 01 | 4 |
+| 05 | [file-rules](v14/tickets/05-file-rules/prd.md) | ready | 01 | 5 |
+| 06 | [guard](v14/tickets/06-guard/prd.md) | ready | – | 6 |
+| 07 | [reach](v14/tickets/07-reach/prd.md) | ready | 03, 04, 05 | 7 |
+| 08 | [docs](v14/tickets/08-docs/prd.md) | ready | 02–07 | 8 |
+| 09 | [proof-release](v14/tickets/09-proof-release/prd.md) | ready | 08 | 9 |
