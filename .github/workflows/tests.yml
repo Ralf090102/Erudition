@@ -48,7 +48,9 @@ jobs:
       # from Windows runners; keep WINDOWS_SHARDS in step); the other OSes run whole, as shard 1.
       # `Tests summary` proves the shards ran every test once.
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        # GitHub leaves macOS jobs waiting 5 to 15 minutes for a runner, so a PR runs them only when
+        # it is a release; every push to main runs them, and Release waits for that run.
+        os: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && '["windows-latest", "macos-latest", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
         python-version: ["3.11", "3.13"]
         shard: [1, 2, 3, 4]
         exclude:
@@ -113,18 +115,18 @@ jobs:
             shard.jsonl
 
   tests-summary:
-    # Every test job passed, and on Windows the shards of each Python version together ran
+    # Every test and smoke job passed, and on Windows the shards of each Python version together ran
     # exactly the tests that cell collected: none missing, none twice (scripts/shard_union.py).
     # Not on a cancelled run, so a superseded PR run doesn't leave it red.
     name: Tests summary
-    needs: [test]
+    needs: [test, smoke]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@v4
-      - name: Every test job passed
-        run: test "${{ needs.test.result }}" = success
+      - name: Every test and smoke job passed
+        run: test "${{ needs.test.result }} ${{ needs.smoke.result }}" = "success success"
       - uses: actions/download-artifact@v4
         with:
           pattern: shard-*
@@ -156,7 +158,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, macos-latest, ubuntu-latest]
+        os: ${{ fromJSON((github.event_name != 'pull_request' || startsWith(github.head_ref, 'release/')) && '["windows-latest", "macos-latest", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
