@@ -16,6 +16,8 @@ from __future__ import annotations
 import collections
 import contextlib
 import dataclasses
+import datetime as dt
+import http.client
 import importlib
 import importlib.util
 import io
@@ -24,13 +26,15 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from pathlib import Path
 
 import pytest
 from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
-from erudition import access, access_cli, bootstrap, cli, denyrules, digest, doctor, hooks
-from erudition import refusals
+from erudition import access, access_cli, bootstrap, cli, denyrules, digest, doctor, home, hooks, lint
+from erudition import refusals, ui
+from erudition.config import load_config
 from erudition.access import load_lock, write_lock
 from erudition.manifest import load_manifest
 from erudition.summarise import Summary
@@ -56,6 +60,9 @@ def _allowed(account: str) -> list[str]:
 
 
 def _forbidden(account: str, text: str) -> list[str]:
+    """A check ID can hold no capital or dash, so its markers are written
+    `acme_health_7f3a`."""
+    text = re.sub(r"(?i)([a-z]+)_([a-z]+)_7f3a", lambda m: f"{m[1].upper()}-{m[2]}-7f3a", text)
     return [m.group(0) for m in MARKER.finditer(text) if m.group(1) not in snap.V6_SEES[account]]
 
 
@@ -237,6 +244,93 @@ def sweep_cli(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
              as_account=False)
 
 
+LINT_ERRORS = {"personal": 70001, "tuncarp": 70002, "acme": 70003}
+
+
+def plant_page(world: World) -> None:
+    """Markers in what only the page reads: each account's doctor result
+    here and on another machine, its lint counts, and an access change that
+    waits for approval."""
+    vault, now = world.vault, dt.datetime.now(dt.timezone.utc).strftime(doctor.CACHE_TIME)
+    for account, errors in LINT_ERRORS.items():
+        owner = account.upper()
+        doctor.write_cache(vault, account, {
+            "schema": 1, "erudition": "0.14.0", "generated_at": now, "host": "canary", "scope": None, "vault": str(vault),
+            "failed": True, "checks": [
+                {"id": check, "status": status, "subject": None, "detail": f"{owner}-detail-7f3a ACME-x-7f3a PERSONAL-x-7f3a",
+                 "fix": f"erudition {owner}-fix-7f3a PERSONAL-y-7f3a ACME-y-7f3a"}
+                for check, status in (("skills", "fail"), ("version", "warn"))]})
+        name = None if account == "personal" else f"lint-{account}"
+        lint.write_state(vault, [], {}, name)
+        path = lint._state_path(vault, name)
+        path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "errors": errors}), encoding="utf-8")
+    _write(vault / "System/health/desk.json", json.dumps({
+        "schema": 1, "host": "desk", "erudition": "0.14.0", "accounts": {
+            account: {"checked_at": now, "failed": [f"{account}_health_7f3a"], "warned": [f"{account}_warned_7f3a"]}
+            for account in LINT_ERRORS}}))
+    manifest = vault / "System/machines.toml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        'notes = ["01-Projects/Acme"]', 'notes = ["01-Projects/Acme", "05-Self/PERSONAL-change-7f3a"]').replace(
+        "[automation]", "[hosts.desk]\n\n[hosts.attic]\n\n[automation]"), encoding="utf-8")
+
+
+PAGE_BREAKS = {
+    "the interface": ("System/note-interface.toml", '[folders]\nprojects = "PERSONAL-broken-7f3a/ACME-broken-7f3a\n'),
+    "the manifest": ("System/machines.toml", '[notes]\ninterface = "PERSONAL-broken-7f3a ACME-broken-7f3a\n'),
+    "a Daily": (f"Daily/{snap.TODAY.isoformat()}.md", b"## Log\n- PERSONAL-broken-7f3a \xff\n"),
+    "a doctor result": (".erudition/doctor/canary/personal.json", '{"PERSONAL-broken-7f3a": '),
+}
+
+
+def sweep_page(world: World, account: str) -> None:
+    """`erudition ui`'s answers to this account's login, on the vault as it
+    is and with each thing it reads broken. What was planted in the vault's
+    own files is put back."""
+    vault, manifest = world.vault, world.vault / "System/machines.toml"
+    unplanted = manifest.read_bytes()
+    plant_page(world)
+    server = ui.Server(load_config(in_cwd=False), ui.Limits(), (sys.executable, "-c", "print('{}')"))
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    key = server.session.log_in(server.session.new_token(account))
+
+    def ask(surface: str, path: str, body: object = None) -> None:
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=30)
+        headers = {"X-Erudition-Key": key, "Origin": server.origin, "Content-Type": "application/json"}
+        connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
+        answer = connection.getresponse()
+        world.add(f"page {surface}", f"{answer.status} {answer.read().decode()}")
+        connection.close()
+
+    def everything(state: str) -> None:
+        ask(f"home, {state}", "/api/home")
+        ask(f"refresh, {state}", "/api/refresh", {})
+        for id in ("aaaa6661", "aaaa6662", "aaaa6663", "nope"):
+            ask(f"drafts {id}, {state}", "/api/drafts", {"approve": [id], "expected": {id: "not its line"}})
+
+    try:
+        everything("whole")
+        for what, (rel, broken) in PAGE_BREAKS.items():
+            before = (vault / rel).read_bytes()
+            (vault / rel).write_bytes(broken if isinstance(broken, bytes) else broken.encode())
+            everything(f"broken {what}")
+            (vault / rel).write_bytes(before)
+    finally:
+        server.finish()
+        manifest.write_bytes(unplanted)
+        (vault / "System/health/desk.json").unlink()
+
+
+def page_leaks(world: World, account: str) -> list[str]:
+    """Beyond the markers: counts of another account, and where a note lies
+    that the account can't read."""
+    others = [str(errors) for other, errors in LINT_ERRORS.items() if other != account]
+    hidden = [z for z in ZONES if z not in READABLE[account]]
+    words = [*others, *hidden, "Daily/", "System/", "attic", ".erudition"]
+    page = [(surface, text) for surface, text, _ in world.outputs if surface.startswith("page ")]
+    return [f"{surface}: {found}" for surface, text in page
+            for found in [*_forbidden(account, text), *(word for word in words if word in text)]]
+
+
 def _server(mp: pytest.MonkeyPatch):
     import erudition.server as server_module
 
@@ -258,6 +352,7 @@ def sweep(world: World, mp: pytest.MonkeyPatch, account: str, bite=None) -> list
     server = _server(mp)
     if bite is not None:
         bite(mp, server)
+    sweep_page(world, account)
     sweep_tools(world, server, account)
     sweep_hooks(world, mp, account)
     sweep_cli(world, mp, account)
@@ -291,7 +386,7 @@ def world(tmp_path, monkeypatch):
 
 SURFACES = {"read_note", "list_notes", "search_notes", "recent_log", "append_log_line", "list_pending",
             "resolve_pending", "save_memory", "sync_memory", "scope_info", "session-start", "stop", "session-end",
-            "digest", "ticket-gate", "git-guard", "access", "zone", "scope", "bootstrap", "doctor", "cli"}
+            "digest", "ticket-gate", "git-guard", "access", "zone", "scope", "bootstrap", "doctor", "cli", "page"}
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)
@@ -316,6 +411,39 @@ def test_every_allowed_marker_is_reached(world, monkeypatch, account):
     sweep(world, monkeypatch, account)
     seen = "\n".join(text for _, text, _ in world.outputs)
     assert _allowed(account) and [m for m in _allowed(account) if m not in seen] == []
+
+
+PAGE_SHOWS = {
+    "tuncarp": ["TUNCARP-notesblocked-7f3a", "KIOKU-notesblocked-7f3a", "TUNCARP-objective-7f3a", "TUNCARP-log-7f3a",
+                "KIOKU-log-7f3a", "TUNCARP-pending-7f3a", "Tuncarp_health_7f3a", "Tuncarp_warned_7f3a", "70002"],
+    "acme": ["ACME-notesblocked-7f3a", "ACME-log-7f3a", "ACME-pending-7f3a", "Acme_health_7f3a", "Acme_warned_7f3a", "70003"],
+}
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_the_page_shows_an_account_its_own_and_nothing_else(world, account):
+    sweep_page(world, account)
+    assert page_leaks(world, account) == []
+    page = next(text for surface, text, _ in world.outputs if surface == "page home, whole")
+    assert [marker for marker in PAGE_SHOWS[account] if marker not in page] == []
+
+
+@pytest.mark.parametrize("part", ["project_entries", "log_entries", "waiting_drafts", "need_sources", "read_machines",
+                                  "_problems", "access_panel", "reason", "note", "unread_message", "off"])
+def test_the_page_without_one_of_its_filters_is_caught(world, monkeypatch, part):
+    """Each part of an account's page, swapped for the personal one."""
+    if part == "off":
+        monkeypatch.setitem(PAGE_BREAKS, "the setting", ("System/machines.toml", "[git_sync]\nenabled = true\n"))
+    monkeypatch.setattr(home._AccountHome, part, getattr(home._Home, part))
+    sweep_page(world, "tuncarp")
+    assert page_leaks(world, "tuncarp") != []
+
+
+def test_the_page_reading_the_vaults_lint_counts_is_caught(world, monkeypatch):
+    read = lint.read_state
+    monkeypatch.setattr(lint, "read_state", lambda vault, name=None: read(vault))
+    sweep_page(world, "tuncarp")
+    assert page_leaks(world, "tuncarp") != []
 
 
 def test_written_deny_rules_hold_only_paths(world, monkeypatch):

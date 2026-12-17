@@ -37,6 +37,7 @@ a:hover { text-decoration-color: currentColor; }
 main { padding: 0 20px 90px; }
 .top { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 14px; padding: 14px 0 12px; }
 .top .muted { flex: 1; }
+.viewer { overflow-wrap: anywhere; }
 section { border-top: 1px solid var(--line); padding: 12px 0 16px; }
 .wait { min-height: 72px; color: var(--muted); }
 #gone { background: var(--bad); color: var(--bg); padding: 8px 20px; text-align: center; position: sticky; top: 0; z-index: 1; }

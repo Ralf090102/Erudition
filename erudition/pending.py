@@ -154,6 +154,61 @@ def scope_lines(lines: list[Pending], view: AccountView, projects_root: str = "0
     return [item for item, parsed in matches if parsed and parsed.project.strip().casefold() in projects]
 
 
+NOT_LISTED = "pending id not among the account's lines"
+"""The refusal log's rule for an id `scope_review` drops."""
+
+
+@dataclass(frozen=True)
+class RefusedReview:
+    """An id the account may not touch or, with `project`, an edit that would
+    move the line to a project it may not log to."""
+
+    id: str
+    project: str | None = None
+
+
+@dataclass(frozen=True)
+class ScopedReview:
+    approve: list[str]
+    discard: list[str]
+    edits: dict[str, str]
+    refused: list[RefusedReview]
+
+
+def scope_review(
+    vault: Path, interface: Interface, view: AccountView, approve: Sequence[str], discard: Sequence[str],
+    edits: dict[str, str], days: int = 60, today: dt.date | None = None,
+) -> ScopedReview:
+    """The account's share of a `resolve_pending` request. An id it can't
+    log to and an id that doesn't exist are refused alike."""
+    root = interface.folders.projects
+    items, _ = list_pending(vault, interface, days, today)
+    allowed = [item.id for item in scope_lines(items, view, root)]
+    projects = {p.casefold() for p in view.projects(root)}
+    refused: list[RefusedReview] = []
+
+    def keep(ids: Sequence[str]) -> list[str]:
+        if list(ids) == ["all"]:
+            return list(allowed)
+        refused.extend(RefusedReview(id) for id in ids if id not in allowed)
+        return [id for id in ids if id in allowed]
+
+    kept_approve, kept_discard = keep(approve), keep(discard)
+    kept_edits = {}
+    for id, text in edits.items():
+        if id not in allowed:
+            refused.append(RefusedReview(id))
+            continue
+        lead = re.match(r"^\[\[([^\]]+)\]\]\s", " ".join(text.split()) + " ")
+        if lead:
+            target = lead.group(1).replace("[", "").replace("|", "").strip()
+            if target.casefold() not in projects:
+                refused.append(RefusedReview(id, target))
+                continue
+        kept_edits[id] = text
+    return ScopedReview(kept_approve, kept_discard, kept_edits, refused)
+
+
 def unread_count(errors: list[str]) -> list[str]:
     """The scope-mode form of list_pending's warnings: a count, since each
     warning names a Daily (its date) and the error text."""

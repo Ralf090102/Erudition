@@ -86,9 +86,10 @@ class Site:
         page.wait_for_selector("#app[aria-busy=false]")
         return page
 
-    def new_link(self) -> str:
-        """What a second `erudition ui` prints."""
-        again = subprocess.run([sys.executable, "-c", CHILD], capture_output=True, text=True, timeout=30, env=self.env)
+    def new_link(self, account: str = "") -> str:
+        """What a second `erudition ui` prints, run as `account` ("" is personal)."""
+        folder = {"CLAUDE_CONFIG_DIR": str(Path(os.environ["HOME"]) / f".claude-{account}")} if account else {}
+        again = subprocess.run([sys.executable, "-c", CHILD], capture_output=True, text=True, timeout=30, env={**self.env, **folder})
         return again.stdout.strip().splitlines()[-1]
 
     def document(self) -> dict:
@@ -354,6 +355,39 @@ def check_a_login_is_for_one_tab(site: Callable[..., Site]) -> None:
     s.trouble[:] = [text for text in s.trouble if "403" not in text]
     s.page.reload()
     s.page.wait_for_selector("#needs .item")
+
+
+def check_two_accounts_side_by_side(site: Callable[..., Site], shots: Path) -> None:
+    for scheme in ("light", "dark"):
+        s = site(ui_world.with_acme, color_scheme=scheme)
+        theirs = s.open(s.new_link("acme"))
+        show_everything(theirs)
+        text = squeeze(theirs.locator("#app").inner_text())
+        for shown in ("acme's view", "Bakery is blocked", "Planned the holiday menu", "Skills failed on desk-pc", "Access 1 zone"):
+            assert shown in text, f"{shown!r} is not in {text}"
+        for hidden in ("Garden", "personal:", "not linked", "attic", "old-pc", "shared/recipes"):
+            assert hidden not in text, hidden
+        assert theirs.get_by_role("button", name="Copy command").count() == 0
+        s.page.reload()
+        s.page.wait_for_selector("#needs .item")
+        assert "Garden" in s.page.locator("#app").inner_text() and "view" not in s.page.locator(".top").inner_text()
+        found = [v for v in Axe().run(theirs).response["violations"] if v["impact"] in ("serious", "critical")]
+        assert not found, [(v["id"], v["nodes"][0]["html"]) for v in found]
+        theirs.screenshot(path=shots / f"acme-{scheme}.png", full_page=True)
+        theirs.set_viewport_size({"width": 450, "height": 800})
+        content, window = theirs.evaluate("[document.documentElement.scrollWidth, innerWidth]")
+        assert content <= window
+        theirs.screenshot(path=shots / f"acme-{scheme}-450.png", full_page=True)
+
+
+def check_an_account_without_access_is_told(site: Callable[..., Site]) -> None:
+    s = site(ui_world.with_acme)
+    theirs = s.open(s.new_link("acme"))
+    ui_world.break_lock(s.vault)
+    theirs.get_by_role("button", name="Refresh").click()
+    theirs.get_by_text("This account no longer has access.").wait_for()
+    assert squeeze(theirs.locator("body").inner_text()) == "This account no longer has access."
+    s.trouble[:] = [text for text in s.trouble if "403" not in text]
 
 
 def check_a_logged_out_tab_keeps_nothing_running(site: Callable[..., Site]) -> None:

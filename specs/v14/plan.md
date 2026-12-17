@@ -70,3 +70,5 @@ Spec critic (2026-12-17, fresh context): 20 gaps, all taken in; none touched D1 
 **A1 (2026-12-17, user at sign-off).** The builder may start threads on the personal account when that helps. So 09 step 3's two throwaway threads are started by Claude, with made-up words only, and the user has nothing to do before the release.
 
 **A2 (2026-12-17, ticket 01).** No `scripts/v14_facts.py`: 09 repeats the facts on Windows with the hook itself. An oversized answer is saved raw before any hook runs, so 04 cleans the saved file.
+
+**A3 (2026-12-17, ticket 03).** A folder the lock doesn't hold is refused with the MCP server's sentence ("access not approved for this account"), since "only the personal account" stopped being true. The background doctor keeps `ERUDITION_HOST`, which names the machine. An account's projects carry no ticket board: it is read from the repo, whose access rules are its own.

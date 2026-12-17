@@ -37,6 +37,8 @@ STUB = """\
 import os, sys
 with open(os.environ["STUB_LOG"], "a", encoding="utf-8") as f:
     f.write(" ".join(sys.argv[1:]) + "\\n")
+with open(os.environ["STUB_LOG"] + ".env", "a", encoding="utf-8") as f:
+    f.write(" ".join(sorted(n for n in os.environ if n == "CLAUDE_CONFIG_DIR" or n.startswith("ERUDITION_"))) + "\\n")
 print(os.environ.get("STUB_PRINTS", "{}"))
 sys.exit(1)
 """
@@ -318,7 +320,7 @@ def test_the_second_of_two_starts_waits_for_the_first_to_be_findable(vault, monk
     monkeypatch.setattr(ui.Server, "__init__", init)
     monkeypatch.setattr(ui, "_write_state", write)
     limits = ui.Limits(no_page=1, tick=0.05)
-    threads = [threading.Thread(target=ui.serve, args=(ui_world.config(), True, limits, ("true",))) for _ in range(2)]
+    threads = [threading.Thread(target=ui.serve, args=(ui_world.config(), "personal", True, limits, ("true",))) for _ in range(2)]
     for thread in threads:
         thread.start()
     for thread in threads:
@@ -413,16 +415,16 @@ def test_a_running_request_ends_before_the_server(vault, monkeypatch):
     server = ui.Server(ui_world.config(), ui.Limits(drain=5), ("true",))
     inside, release = threading.Event(), threading.Event()
 
-    def slow(self):
+    def slow(self, view):
         inside.set()
         release.wait(5)
         return {}
 
     monkeypatch.setattr(ui.Server, "document", slow)
     monkeypatch.setattr(ui.Doctor, "start_if_old", lambda self: None)
-    monkeypatch.setattr(ui.Server, "with_doctor", lambda self, document: document)
+    monkeypatch.setattr(ui.Server, "with_doctor", lambda self, document, view: document)
     threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
-    key = server.session.log_in(server.session.new_token())
+    key = server.session.log_in(server.session.new_token("personal"))
     connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
     connection.request("GET", "/api/home", headers={"X-Erudition-Key": key})
     assert inside.wait(5)
@@ -439,29 +441,32 @@ def test_a_running_request_ends_before_the_server(vault, monkeypatch):
 # --- who may run it, and on what ----------------------------------------------------------
 
 
-def test_a_work_account_is_refused(start, vault, tmp_path, monkeypatch):
+def test_a_folder_the_lock_does_not_hold_is_refused(start, vault, tmp_path, monkeypatch):
     """In a folder whose own erudition.toml names a vault that would call
     this account personal, as a session could write one."""
-    other, cwd, config_dir = tmp_path / "other", tmp_path / "cwd", tmp_path / "home/.claude-acme"
+    other, cwd, config_dir = tmp_path / "other", tmp_path / "cwd", tmp_path / "home/.claude-new"
     cwd.mkdir()
     config_dir.mkdir()
     ui_world.write(other, DEFAULT_MANIFEST_PATH,
-                   '[access]\nschema = 2\n\n[accounts.personal]\nconfig_dir = "~/.claude-acme"\n')
+                   '[access]\nschema = 2\n\n[accounts.personal]\nconfig_dir = "~/.claude-new"\n')
     write_lock(other, load_manifest(other).access)
     (cwd / "erudition.toml").write_text(f"vault_path = '{other}'\n", encoding="utf-8")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(config_dir))
 
     server = start(cwd=cwd)
     assert server.ends() == 1
-    assert server.process.stdout.read() == "Refused: only the personal account can run erudition ui (this is acme).\n"
+    assert server.process.stdout.read() == "Refused: access not approved for this account: ask the user.\n"
     assert not (vault / ".erudition/ui.json").exists()
 
 
-def test_the_command_refuses_a_work_account_too(vault, tmp_path, monkeypatch):
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "home/.claude-acme"))
+@pytest.mark.parametrize("folder, lock", [(".claude-new", True), (".claude-acme", False)])
+def test_the_command_refuses_a_folder_no_trusted_lock_names(vault, tmp_path, monkeypatch, folder, lock):
+    if not lock:
+        ui_world.break_lock(vault)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "home" / folder))
     done = subprocess.run([sys.executable, "-m", "erudition", "ui", "--no-open"], capture_output=True, text=True,
                           encoding="utf-8", timeout=60)
-    assert done.returncode == 1 and "only the personal account can run erudition ui" in done.stdout
+    assert done.returncode == 1 and done.stdout == "Refused: access not approved for this account: ask the user.\n"
 
 
 def test_a_config_file_in_the_working_folder_is_not_read(start, vault, tmp_path, monkeypatch):

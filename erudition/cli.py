@@ -71,7 +71,7 @@ def main(argv: list[str] | None = None) -> None:
     """With no arguments, start the MCP server (how MCP clients launch it).
     A known command runs; any other first argument exits 2 naming them.
 
-    bootstrap, doctor, lint, pending and ui read the whole vault and the live
+    bootstrap, doctor, lint and pending read the whole vault and the live
     manifest, and upgrade replaces the install every account shares, so only
     the personal account runs them; a work shell reaches them through Bash."""
     args = sys.argv[1:] if argv is None else argv
@@ -97,7 +97,7 @@ def main(argv: list[str] | None = None) -> None:
     if command not in RUNNERS:
         print(f"erudition: unknown command {command}. {USAGE}", file=sys.stderr)
         raise SystemExit(2)
-    if command in ("bootstrap", "doctor", "lint", "pending", "upgrade", "ui"):
+    if command in ("bootstrap", "doctor", "lint", "pending", "upgrade"):
         refused = account_refusal(f"erudition {command}", args[1:])
         if refused:
             print(refused)
