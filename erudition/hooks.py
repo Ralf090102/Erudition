@@ -457,7 +457,7 @@ def _repo_start(hook_input: dict) -> dict:
     config = load_config(in_cwd=False)
     if _in_the_vault(hook_input, config.vault_path):
         return {}
-    warning = syncing.pull(config, wait=REPO_SYNC_WAIT_SECONDS)
+    warning = syncing.pull(config, wait=REPO_SYNC_WAIT_SECONDS, back_off=True)
     lines = [f"⚠️ Vault not pulled: {' '.join(warning.split())}"] if warning else []
     lines += _page_line(config.vault_path, hook_input)
     return _session_context("\n".join(lines) + "\n") if lines else {}
@@ -473,7 +473,7 @@ def _repo_stop(hook_input: dict) -> dict:
     if _in_the_vault(hook_input, vault) or syncing.nothing_to_send(vault):
         return {}
     previous = syncing.last(vault)
-    result = syncing.sync(config, wait=REPO_SYNC_WAIT_SECONDS)
+    result = syncing.sync(config, wait=REPO_SYNC_WAIT_SECONDS, back_off=True)
     message = _sync_message(result)
     if message is None or (previous is not None and message == _sync_message(previous)):
         return {}
@@ -1021,7 +1021,14 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
 
 def _scope_commit_and_push(name: str, config, manifest, hold: list[str]) -> list[str]:
     """The account's git step: its raw warnings, or a status line in `hold`
-    when nothing may be committed."""
+    when nothing may be committed, or when the commit to push holds access
+    files that changed after that was checked."""
+    def may_push(tip: git_utils.Tip) -> bool:
+        changed = _access_hold(config, tip)
+        if changed:
+            hold.append(scope_status(changed))
+        return changed is None
+
     held: str | None = "held"
     try:
         problems = _daily_problems(config, manifest)
@@ -1030,7 +1037,7 @@ def _scope_commit_and_push(name: str, config, manifest, hold: list[str]) -> list
     else:
         held = "held" if problems else _access_hold(config)
     if held is None:
-        return git_utils.sync_at_stop(config.vault_path)
+        return git_utils.sync_at_stop(config.vault_path, may_push)
     hold.append(scope_status(held))
     return []
 

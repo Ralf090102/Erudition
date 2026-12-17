@@ -200,9 +200,13 @@ def summarise(
     return Summary(cut(what, WHAT_LIMIT), cut(outcome, OUTCOME_LIMIT), "llm")
 
 
-def run(argv: list[str], prompt: str, timeout: float, cwd: str, env: dict) -> subprocess.CompletedProcess:
+def run(
+    argv: list[str], prompt: str, timeout: float, cwd: str | None, env: dict, grace: float = 0
+) -> subprocess.CompletedProcess:
     """Run a command with `prompt` on its stdin; on timeout kill it with every process it started,
-    then raise TimeoutExpired. Killing only the top process (cmd.exe, when
+    then raise TimeoutExpired. With `grace` they are first asked to end and
+    get that many seconds to clean up (not on Windows, which can only kill).
+    Killing only the top process (cmd.exe, when
     `claude` is an npm .cmd shim) leaves node running, and a child that keeps
     the output pipe open would stall the wait until it exits on its own."""
     windows = sys.platform == "win32"
@@ -225,6 +229,8 @@ def run(argv: list[str], prompt: str, timeout: float, cwd: str, env: dict) -> su
     try:
         stdout, stderr = proc.communicate(prompt, timeout=timeout)
     except subprocess.TimeoutExpired:
+        if grace and _ended_by_asking(proc, grace):
+            raise
         _kill_tree(proc)
         try:
             proc.communicate(timeout=5)
@@ -235,6 +241,17 @@ def run(argv: list[str], prompt: str, timeout: float, cwd: str, env: dict) -> su
 
 
 _run = run
+
+
+def _ended_by_asking(proc: subprocess.Popen, grace: float) -> bool:
+    if sys.platform == "win32":
+        return False
+    try:
+        os.killpg(proc.pid, signal.SIGTERM)
+        proc.communicate(timeout=grace)
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return True
 
 
 def _kill_tree(proc: subprocess.Popen) -> None:
