@@ -23,7 +23,7 @@ import access_world
 from conftest import approve
 from erudition import sessions
 from erudition.access import AccountView, load_lock
-from erudition.sessions import PROVIDERS, Record, Split, known_window, recent, split_for, story
+from erudition.sessions import PROVIDERS, AutoCompaction, Record, Split, compacts_at, known_window, recent, split_for, story
 
 SESSION = "11111111-2222-4333-8444-555555555555"
 CLAUDE = PROVIDERS["claude"]
@@ -46,7 +46,7 @@ class Log:
         self.raw(json.dumps({**self.base, "type": kind, "timestamp": at, **fields}))
 
     def prompt(self, text: str, **fields) -> None:
-        self.add("user", message={"role": "user", "content": text}, **fields)
+        self.add("user", **{"promptSource": "sdk", "message": {"role": "user", "content": text}, **fields})
 
     def answer(self, tokens: int, *blocks: dict, model: str = "claude-opus-5-5", **fields) -> None:
         usage = {"input_tokens": 2, "cache_creation_input_tokens": 8, "cache_read_input_tokens": tokens - 10,
@@ -540,9 +540,9 @@ def session_id(n: int) -> str:
     return f"00000000-0000-4000-8000-{n:012}"
 
 
-def person(text: str = "Fix it", tokens: int = 5000, **kw) -> Log:
+def person(text: str = "Fix it", tokens: int = 5000, promptSource: str | None = "sdk", **kw) -> Log:
     log = Log(**kw)
-    log.prompt(text)
+    log.prompt(text, promptSource=promptSource)
     log.answer(tokens)
     return log
 
@@ -558,9 +558,10 @@ def test_recent_lists_what_people_started_newest_first(tmp_path):
     titled = person()
     titled.raw(json.dumps({"type": "custom-title", "customTitle": "Login"}))
     titled.raw(json.dumps({"type": "ai-title", "aiTitle": "Other"}))
+    nested = person("Summarise this", promptSource=None)
     logs = [
         (work, titled), (home, person("Plan\n the trip", tokens=700)), (work, hook),
-        (work, person(entrypoint="sdk-cli")), (work, person(cwd="/tmp/erudition-summarise")), (work, person("Last")),
+        (work, person(entrypoint="sdk-cli")), (work, person(cwd="/tmp/erudition-summarise")), (work, person("Last")), (work, nested),
     ]
     for n, (folder, log) in enumerate(logs):
         log.lines = [line.replace("2026-12-17", f"2026-12-{10 + n}") for line in log.lines]
@@ -571,7 +572,7 @@ def test_recent_lists_what_people_started_newest_first(tmp_path):
         ("work", "Last", 5000), ("personal", "Plan the trip", 700), ("work", "Login", 5000)]
     assert rows[2] == {
         "account": "work", "session": session_id(0), "title": "Login", "cwd": "/code/widget", "model": "claude-opus-5-5",
-        "tokens": 5000, "window": None, "updated": "2026-12-10T10:01:00.000Z",
+        "tokens": 5000, "window": None, "limit": None, "share": None, "updated": "2026-12-10T10:01:00.000Z",
         "transcript": str(work / "projects" / "-code-widget" / f"{session_id(0)}.jsonl")}
     assert len(recent(CLAUDE, {"work": work, "personal": home}, limit=2)) == 2
 
@@ -598,6 +599,41 @@ def test_recent_shows_a_windows_last_known_size(claude, record, tmp_path):
     split_for(CLAUDE, record, None, tmp_path / "cache")
     (row,) = recent(CLAUDE, {"work": tmp_path}, cache_dir=tmp_path / "cache")
     assert row["window"] == 200_000
+
+
+def compacted_at(tokens: int, model: str = "claude-opus-5-5", trigger: str = "auto", day: int = 17) -> Log:
+    log = person()
+    log.answer(tokens, model=model)
+    log.compaction(tokens, 400, trigger=trigger)
+    log.answer(6000, model=model)
+    log.lines = [line.replace("2026-12-17", f"2026-12-{day}") for line in log.lines]
+    return log
+
+
+def test_a_context_is_full_where_the_accounts_last_automatic_compaction_started(tmp_path):
+    cache, opus = tmp_path / "cache", "claude-opus-5-5"
+    newest = read(compacted_at(368_000).data(), tmp_path)
+    assert newest.auto_compaction == AutoCompaction(at(3), opus, 368_000)
+    assert compacts_at(CLAUDE, newest, "work", cache) == 368_000
+    older = read(compacted_at(150_000, day=16).data(), tmp_path)
+    by_hand = read(compacted_at(90_000, trigger="manual", day=18).data(), tmp_path)
+    fresh = read(person().data(), tmp_path)
+    for other in (older, by_hand, fresh):
+        assert compacts_at(CLAUDE, other, "work", cache) == 368_000
+    assert compacts_at(CLAUDE, fresh, "personal", cache) is None
+    assert compacts_at(CLAUDE, read(person(text="x").data().replace(b"opus", b"tiny"), tmp_path), "work", cache) is None
+
+
+def test_without_a_compaction_it_is_the_window_less_what_is_kept_free(claude, record, tmp_path):
+    cache = tmp_path / "cache"
+    split_for(CLAUDE, record, None, cache)
+    assert compacts_at(CLAUDE, record, "work", cache) == 167_000
+
+
+def test_recent_says_how_full_each_session_is(tmp_path):
+    compacted_at(8000).save(tmp_path)
+    (row,) = recent(CLAUDE, {"work": tmp_path}, cache_dir=tmp_path / "cache")
+    assert (row["tokens"], row["limit"], row["share"]) == (6000, 8000, 0.75)
 
 
 class ToyReader:

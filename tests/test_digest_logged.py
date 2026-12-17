@@ -77,6 +77,13 @@ def test_a_session_ending_in_its_own_log_gets_no_draft(world):
     assert state.load(world.vault)["sessions"]["111111112222"]["status"] == "logged"
 
 
+def test_an_answer_stored_as_json_counts_as_its_text(world):
+    """How Claude Code 2.1.351 stores an MCP tool's answer."""
+    stored = json.dumps({"result": LOGGED}, ensure_ascii=False)
+    _session(world, [_user("fix the widget"), *_edit(), *_log(text=stored)])
+    assert _digest(world).skipped == {"logged in session": 1}
+
+
 def test_the_project_matches_case_insensitively(world):
     _session(world, [_user("fix the widget"), *_log(project="widgetapp")])
     assert _digest(world).skipped == {"logged in session": 1}
