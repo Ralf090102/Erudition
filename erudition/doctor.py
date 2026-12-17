@@ -349,6 +349,24 @@ def check_settings(r: Report, vault: Path, host: dict[str, str], rel: str) -> No
         r.fail("settings", f"{path} differs from {rel}", BOOTSTRAP)
 
 
+def check_repo_hooks(r: Report, wanted: bool) -> None:
+    """Whether personal sessions in any repo sync the vault, as the manifest
+    says: a difference is a warning, and as it should be no line."""
+    path = r.home / ".claude" / "settings.json"
+    try:
+        settings = bootstrap.current_settings(path)
+        if not isinstance(settings, dict):
+            raise bootstrap.SettingsError(f"{path} isn't a JSON object", "fix it by hand")
+        as_wanted = bootstrap.with_repo_hooks(settings, wanted) == settings
+    except bootstrap.SettingsError as exc:
+        r.warn("hooks", f"{exc.reason} ({exc.fix})")
+        return
+    if not as_wanted and wanted:
+        r.warn("hooks", f"{path} lacks the hooks that sync the vault from other repos ({BOOTSTRAP} adds them)")
+    elif not as_wanted:
+        r.warn("hooks", f"{path} has the repo hooks, and the manifest turns them off ({BOOTSTRAP} removes them)")
+
+
 def check_untracked(r: Report, vault: Path, manifest: Manifest) -> None:
     paths = manifest.check_untracked
     if not paths:
@@ -778,6 +796,7 @@ def check_personal(r: Report, vault: Path, manifest: Manifest) -> None:
     skills_home = r.home / ".claude" / "skills"
     check_listed(r, "required_skills", manifest.check_skills, lambda name: (skills_home / name).is_dir(), "")
     _if_set(r, "settings", setup.settings_fragment, check_settings, vault, manifest.current_host()[1] or {})
+    check_repo_hooks(r, setup.repo_hooks)
     check_untracked(r, vault, manifest)
     check_access(r, vault, manifest)
 
