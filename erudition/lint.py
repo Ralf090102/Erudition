@@ -52,9 +52,11 @@ _MAX_STOP_LINES = 5
 
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp", ".avif", ".tif", ".tiff"}
 _WIKILINK_RE = re.compile(r"(!?)\[\[([^\[\]\n]+?)\]\]")
-_MD_EMBED_RE = re.compile(r"!\[[^\]\n]*\]\(<?([^)>\n]+?)>?(?:\s+\"[^\"]*\")?\)")
+_TARGET_END_RE = re.compile(r"[)>]")
+_AFTER_ANGLE_RE = re.compile(r">(?:\s++\"[^\"]*+\")?\)")
 _INLINE_CODE_RE = re.compile(r"`+[^`\n]*`+")
 _HEADING_RE = re.compile(r"^(#{1,6})\s+(.*?)\s*#*\s*$")
+_HEADING_LINE_RE = re.compile(r"(#{1,6})\s+(.*)")
 _FENCE_RE = re.compile(r"^\s*(```|~~~)")
 _OPEN_TASK_RE = re.compile(r"^\s*[-*+]\s+\[ \]")
 _SOURCE_RE = re.compile(r"\((?P<source>[^()]+)\)(?:\s+\^(?P<id>[A-Za-z0-9-]+))?\s*$")
@@ -176,12 +178,57 @@ def parse_note(rel: str, text: str, size: int) -> Note:
             continue
         prose = _INLINE_CODE_RE.sub(lambda m: " " * len(m.group(0)), line)
         note.prose.append((index, prose))
-        heading = _HEADING_RE.match(prose) if index >= body_start else None
+        heading = _HEADING_LINE_RE.match(prose) if index >= body_start else None
         if heading:
-            note.headings.append((index, len(heading[1]), heading[2]))
+            note.headings.append((index, len(heading[1]), heading[2].rstrip().rstrip("#").rstrip()))
         note.links += [(bang == "!", target) for bang, target in _WIKILINK_RE.findall(prose)]
-        note.md_embeds += _MD_EMBED_RE.findall(prose)
+        note.md_embeds += _md_embeds(prose)
     return note
+
+
+def _md_embeds(line: str) -> list[str]:
+    """The targets of the line's `![text](target "title")` images, in time
+    that grows with its length. The text ends at the first `]`, the target at
+    the first `)` or `>`, or before a title. An image that doesn't end there
+    leaves none to a later one that would end at the same place."""
+    found: list[str] = []
+    start, target_end, unended = 0, -1, -1
+    while (close := line.find("](", start)) >= 0:
+        text, target = line.rfind("]", start, close) + 1, close + 2
+        is_image = line.find("![", max(text, start), close) >= 0
+        start = target - 1
+        if not is_image:
+            continue
+        if target_end < target:
+            ends = _TARGET_END_RE.search(line, target)
+            target_end = ends.start() if ends else len(line)
+        if target_end == unended:
+            continue
+        image = line[target] == "<" and _md_target(line, target + 1, target_end) if target < len(line) else None
+        image = image or _md_target(line, target, target_end)
+        if image:
+            found.append(image[0])
+            start = image[1]
+        else:
+            unended = target_end
+    return found
+
+
+def _md_target(line: str, start: int, end: int) -> tuple[str, int] | None:
+    """The target that starts at `start`, whose first `)` or `>` is at `end`,
+    and where its image ends."""
+    quote = line.find('"', start + 2, end)
+    while quote >= 0:
+        close = line.find('"', quote + 1)
+        if line[quote - 1].isspace() and close >= 0 and line.startswith(")", close + 1):
+            return line[start:quote].rstrip() or line[start], close + 2
+        quote = line.find('"', quote + 1, end)
+    if end <= start:
+        return None
+    if line.startswith(")", end):
+        return line[start:end], end + 1
+    after = _AFTER_ANGLE_RE.match(line, end)
+    return (line[start:end], after.end()) if after else None
 
 
 def section_lines(
