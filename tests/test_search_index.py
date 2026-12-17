@@ -183,3 +183,54 @@ def test_rebuild_index_reindexes_everything(tmp_path):
     changed = search_index.rebuild_index(tmp_path)
     assert changed == 2
     assert search_index.search(tmp_path, "gone") == ([], 2)
+
+
+def _pages(vault, words):
+    with closing(search_index.open_index(vault)) as conn:
+        search_index.sync_index(conn, vault)
+        return [page.path for page in search_index.matching_pages(conn, words)]
+
+
+def test_the_page_index_finds_every_prefix_of_a_word(tmp_path):
+    (tmp_path / "a.md").write_text("The organization met.\n", encoding="utf-8")
+    word = "organization"
+    missed = [word[:n] for n in range(3, len(word) + 1) if _pages(tmp_path, [word[:n]]) != ["a.md"]]
+    assert missed == []
+
+
+def test_an_index_made_by_an_older_version_gains_its_pages(tmp_path):
+    """The older version's tables say the note is up to date; only its own
+    table is."""
+    note = tmp_path / "a.md"
+    note.write_text("widgets\n", encoding="utf-8")
+    (tmp_path / ".erudition").mkdir()
+    with closing(sqlite3.connect(tmp_path / ".erudition" / "search.db")) as conn:
+        conn.execute("CREATE TABLE file_meta (path TEXT PRIMARY KEY, mtime REAL NOT NULL)")
+        conn.execute("CREATE VIRTUAL TABLE notes_fts USING fts5(path UNINDEXED, content, tokenize='porter unicode61')")
+        conn.execute("INSERT INTO file_meta VALUES ('a.md', ?)", (note.stat().st_mtime,))
+        conn.execute("INSERT INTO notes_fts VALUES ('a.md', 'widgets')")
+        conn.commit()
+    assert _pages(tmp_path, ["widg"]) == ["a.md"]
+    assert search_index.search(tmp_path, "widgets") == (["a.md"], 1)
+
+
+def test_the_page_index_follows_update_delete_and_rebuild(tmp_path):
+    note = tmp_path / "a.md"
+    note.write_text("first\n", encoding="utf-8")
+    assert _pages(tmp_path, ["first"]) == ["a.md"]
+    note.write_text("second\n", encoding="utf-8")
+    search_index.update_file(tmp_path, "a.md", "second\n", note.stat().st_mtime)
+    assert (_pages(tmp_path, ["first"]), _pages(tmp_path, ["second"])) == ([], ["a.md"])
+    search_index.rebuild_index(tmp_path)
+    assert _pages(tmp_path, ["second"]) == ["a.md"]
+    note.unlink()
+    assert _pages(tmp_path, ["second"]) == []
+
+
+def test_a_link_that_leads_nowhere_does_not_stop_the_index(tmp_path):
+    (tmp_path / "a.md").write_text("widgets\n", encoding="utf-8")
+    try:
+        (tmp_path / "gone.md").symlink_to(tmp_path / "nothing.md")
+    except OSError:
+        pytest.skip("symlinks need a privilege here")
+    assert search_index.search(tmp_path, "widgets") == (["a.md"], 1)
