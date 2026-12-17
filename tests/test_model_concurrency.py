@@ -11,7 +11,9 @@ order writers pass it is the order they write in when they hold the lock, and
 the model replays the batch in that order.
 
 Profiles: `ci` (50 examples, the default) and `deep` (500), chosen with
-HYPOTHESIS_PROFILE.
+HYPOTHESIS_PROFILE. The examples are divided over PARTS independent searches,
+so CI can spread them over workers and shards: in one piece this test was the
+longest in the suite (87 s on a Windows runner) and set CI's floor.
 """
 
 from __future__ import annotations
@@ -35,9 +37,6 @@ from erudition.interface import load_interface
 from erudition.logline import Draft
 from erudition.manifest import load_manifest
 
-# Real processes, locks and timing: never two of this group at once under xdist (v12 D8).
-pytestmark = pytest.mark.xdist_group("serial-model")
-
 DAY = "2026-12-05"
 DAILY = "Daily/2026-12/2026-12-05.md"
 MARKER = "<!--m-->"
@@ -52,6 +51,7 @@ sources = ["manual", "auto:test"]
 """
 MANIFEST = '[notes]\ninterface = "System/note-interface.toml"\n\n[git_sync]\nenabled = true\n'
 PAUSE_SECONDS = 0.01
+PARTS = 5
 WRITERS = ("append_log_line", "write_note", "append_to_note", "str_replace_in_note", "add_pending", "resolve_pending", "memory")
 
 
@@ -311,12 +311,14 @@ class Writers(RuleBasedStateMachine):
         assert index is None or index.strip() in block
 
 
-def test_writers_never_lose_an_acknowledged_write(template, monkeypatch, tmp_path):
+@pytest.mark.parametrize("part", range(PARTS))
+def test_writers_never_lose_an_acknowledged_write(part, template, monkeypatch, tmp_path):
     for name in ("ERUDITION_CONFIG", "ERUDITION_AUTO_COMMIT", "ERUDITION_MEMORY_FOLDER", "ERUDITION_LOCAL_MEMORY_DIR"):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("USERPROFILE", str(tmp_path))
     monkeypatch.setenv("ERUDITION_VAULT_PATH", str(template / "vault"))
     Writers.template = template
-    # The loaded profile (ci or deep) sets the example count; 10 steps each.
-    run_state_machine_as_test(Writers, settings=settings(settings(), stateful_step_count=10))
+    # The loaded profile (ci or deep) sets the example count of all parts together; 10 steps each.
+    examples = len(range(part, settings().max_examples, PARTS))
+    run_state_machine_as_test(Writers, settings=settings(settings(), max_examples=examples, stateful_step_count=10))
