@@ -312,7 +312,7 @@ def _read_json(path: Path) -> dict:
         data = json.loads(path.read_text(encoding="utf-8"))
     except FileNotFoundError:
         return {}
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:
         raise DenyRulesError(f"can't read {path}: {exc}") from exc
     if not isinstance(data, dict):
         raise DenyRulesError(f"{path} isn't a JSON object")

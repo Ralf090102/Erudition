@@ -10,6 +10,7 @@ import http.client
 import json
 import os
 import signal
+import socket
 import subprocess
 import sys
 import threading
@@ -172,10 +173,10 @@ def test_the_link_works_once_and_gives_the_page(start):
     server = start().login()
 
     document = server.home()
-    assert document["schema"] == 1 and document["activity"]["state"] == "ok" and document["doctor_running"] is False
+    assert document["schema"] == 2 and document["activity"]["state"] == "ok" and document["doctor_running"] is False
     status, text, headers = server.ask("GET", "/")
     assert status == 200 and "<title>Erudition</title>" in text
-    assert headers["content-security-policy"] == "default-src 'self'; frame-ancestors 'none'"
+    assert headers["content-security-policy"] == "default-src 'self'; img-src 'self' blob:; frame-ancestors 'none'"
     assert (headers["cache-control"], headers["x-content-type-options"], headers["referrer-policy"]) == (
         "no-store", "nosniff", "no-referrer")
 
@@ -271,6 +272,24 @@ def test_the_server_listens_on_loopback_only(vault):
     try:
         assert server.socket.getsockname()[0] == "127.0.0.1"
     finally:
+        server.server_close()
+
+
+def test_a_burst_of_connections_waits_for_its_turn(vault):
+    """A browser opens one per script; one that is reset leaves the page on
+    "Loading" for good."""
+    server = ui.Server(ui_world.config(), ui.Limits(), ("true",))
+    waiting = []
+    try:
+        for _ in range(40):
+            waiting.append(socket.create_connection(server.server_address[:2], timeout=5))
+            waiting[-1].sendall(f"GET /style.css HTTP/1.0\r\nHost: 127.0.0.1:{server.server_port}\r\n\r\n".encode())
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        assert [connection.recv(12) for connection in waiting] == [b"HTTP/1.0 200"] * 40
+        server.shutdown()
+    finally:
+        for connection in waiting:
+            connection.close()
         server.server_close()
 
 
@@ -424,7 +443,7 @@ def test_a_running_request_ends_before_the_server(vault, monkeypatch):
     monkeypatch.setattr(ui.Doctor, "start_if_old", lambda self: None)
     monkeypatch.setattr(ui.Server, "with_doctor", lambda self, document, view: document)
     threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
-    key = server.session.log_in(server.session.new_token("personal"))
+    key, _ = server.session.log_in(server.session.new_token("personal"))
     connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
     connection.request("GET", "/api/home", headers={"X-Erudition-Key": key})
     assert inside.wait(5)

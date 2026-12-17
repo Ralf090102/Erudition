@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Callable, Sequence
 
 from erudition import access, threads
-from erudition.dailynote import read_json, write_atomic
+from erudition.dailynote import _retrying, read_json, write_atomic
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, load_manifest, path_under
 
 
@@ -66,13 +66,32 @@ class Run:
 
     def write(self, path: Path, text: str) -> None:
         """Replace `path`; an existing file is first copied aside as
-        <name>.bak-<stamp>."""
+        <name>.bak-<stamp>, once a run: a second step's write keeps the
+        backup of what was there before the first."""
         path.parent.mkdir(parents=True, exist_ok=True)
-        if path.exists():
-            target = path.with_name(f"{path.name}.bak-{self.stamp}")
+        target = path.with_name(f"{path.name}.bak-{self.stamp}")
+        if path.exists() and target not in self.backups:
             shutil.copy2(path, target)
             self.backups.append(target)
-        path.write_text(text, encoding="utf-8", newline="\n")
+        replace_text(path, text)
+
+
+def replace_text(path: Path, text: str) -> None:
+    """Replace `path` with `text` in one rename, so no crash and no reader
+    ever finds half of it. Its mode stays; behind a symlink the file it leads
+    to is replaced, not the link."""
+    target = Path(os.path.realpath(path))
+    temp = target.with_name(f".{target.name}.{os.getpid()}.tmp")
+    try:
+        with temp.open("w", encoding="utf-8", newline="\n") as file:
+            if target.exists():
+                shutil.copymode(target, temp)
+            file.write(text)
+            file.flush()
+            os.fsync(file.fileno())
+        _retrying(lambda: os.replace(temp, target), temp)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def capture(argv: Sequence[str], env: dict[str, str] | None = None, timeout: float = 60, cwd: Path | None = None):
@@ -168,7 +187,7 @@ def step_host(run: Run, vault: Path, manifest: Manifest) -> Manifest:
                      f"add them to [hosts.{key}] in {DEFAULT_MANIFEST_PATH} by hand")
             return manifest
         new = inserted
-    path.write_text(new, encoding="utf-8", newline="\n")
+    write_atomic(vault, path, new, newline="\n")
     run.done("host", action.replace("add", "added", 1))
     return load_manifest(vault)
 
@@ -415,6 +434,83 @@ def step_settings(run: Run, vault: Path, host: dict[str, str], rel: str) -> None
         run.done("settings", f"merged {rel}")
 
 
+REPO_HOOKS = (
+    ("SessionStart", "erudition hook repo-start", 300),
+    ("Stop", "erudition hook repo-stop", 900),
+)
+"""(event, command, timeout in seconds) of the personal account's hooks in
+every repo. Each timeout is more than the waits and git limits of one run add
+up to (erudition/syncing.py), so Claude Code never kills git half-way through
+a merge."""
+
+
+def with_repo_hooks(settings: dict, wanted: bool) -> dict:
+    """`settings` with REPO_HOOKS as bootstrap writes them, each there once,
+    or with neither; every other hook stays. Equal to `settings` when they
+    already are. Raises SettingsError when its hooks have another shape."""
+    hooks = settings.get("hooks", {})
+    if not isinstance(hooks, dict) or any(not isinstance(hooks.get(event, []), list) for event, _, _ in REPO_HOOKS):
+        raise SettingsError("the hooks in settings.json aren't in Claude Code's form", "fix them by hand, then run again")
+    out = dict(hooks)
+    for event, command, timeout in REPO_HOOKS:
+        entry = {"type": "command", "command": command, "timeout": timeout}
+        found = [hook for group in out.get(event, []) for hook in _group_hooks(group) if _runs(hook, command)]
+        if found == ([entry] if wanted else []):
+            continue
+        groups = [kept for group in out.pop(event, []) if (kept := _group_without(group, command)) is not None]
+        if wanted:
+            groups.append({"hooks": [entry]})
+        if groups:
+            out[event] = groups
+    if out == hooks:
+        return settings
+    merged = {**settings, "hooks": out}
+    if not out:
+        del merged["hooks"]
+    return merged
+
+
+def _group_hooks(group: object) -> list:
+    inner = group.get("hooks") if isinstance(group, dict) else None
+    return inner if isinstance(inner, list) else []
+
+
+def _runs(hook: object, command: str) -> bool:
+    return isinstance(hook, dict) and hook.get("command") == command
+
+
+def _group_without(group: object, command: str) -> object | None:
+    """The hook group without `command`; None when nothing else was in it."""
+    inner = _group_hooks(group)
+    kept = [hook for hook in inner if not _runs(hook, command)]
+    if not isinstance(group, dict) or len(kept) == len(inner):
+        return group
+    return dict(group, hooks=kept) if kept else None
+
+
+def step_repo_hooks(run: Run, wanted: bool) -> None:
+    """The two hooks that sync the vault from a personal session in any repo,
+    in <home>/.claude/settings.json; taken out when the manifest says
+    `repo_hooks = false`."""
+    path = run.home / ".claude" / "settings.json"
+    try:
+        current = current_settings(path)
+        if not isinstance(current, dict):
+            raise SettingsError(f"{path} isn't a JSON object", "fix it by hand, then run again")
+        new = with_repo_hooks(current, wanted)
+    except SettingsError as exc:
+        run.fail("hooks", exc.reason, exc.fix)
+        return
+    names = " and ".join(command.rsplit(" ", 1)[-1] for _, command, _ in REPO_HOOKS)
+    if new == current:
+        run.same("hooks", f"{names} already in place" if wanted else "repo_hooks is off in the manifest")
+    elif run.dry_run:
+        run.plan("hooks", f"{'add' if wanted else 'remove'} {names} in {path}")
+    else:
+        run.write(path, json.dumps(new, indent=2, ensure_ascii=False) + "\n")
+        run.done("hooks", f"{'added' if wanted else 'removed'} {names}")
+
+
 class SettingsError(Exception):
     """The settings fragment or a settings.json can't be used: `reason`, and
     the `fix` to print."""
@@ -423,11 +519,30 @@ class SettingsError(Exception):
         self.reason, self.fix = reason, fix
 
 
+_MAX_NESTING = 100
+
+
+def _json(text: str):
+    """What the JSON `text` holds. Raises ValueError, also for lists and
+    objects nested deeper than a settings file needs and Python can walk."""
+    try:
+        data = json.loads(text)
+    except RecursionError as exc:
+        raise ValueError("nested too deep") from exc
+    level = [data]
+    for _ in range(_MAX_NESTING):
+        level = [kid for value in level if isinstance(value, (dict, list))
+                 for kid in (value.values() if isinstance(value, dict) else value)]
+        if not level:
+            return data
+    raise ValueError("nested too deep")
+
+
 def current_settings(path: Path):
     """What the settings.json at `path` holds; {} when it is missing or empty."""
     text = _read(path)
     try:
-        return json.loads(text) if text else {}
+        return _json(text) if text else {}
     except ValueError as exc:
         raise SettingsError(f"{path} isn't valid JSON ({exc})", "fix it by hand, then run again") from exc
 
@@ -435,7 +550,7 @@ def current_settings(path: Path):
 def filled_fragment(home: Path, vault: Path, rel: str, host: dict[str, str]) -> dict:
     """The vault's settings fragment with its placeholders filled for this machine."""
     try:
-        fragment = json.loads((vault / rel).read_text(encoding="utf-8"))
+        fragment = _json((vault / rel).read_text(encoding="utf-8"))
     except OSError as exc:
         raise SettingsError(f"{rel} is not in the vault", "add it or fix [bootstrap] settings_fragment") from exc
     except ValueError as exc:
@@ -474,7 +589,7 @@ def fragment_keys(vault: Path, manifest: Manifest) -> set[str]:
     if not rel:
         return set()
     try:
-        return _placeholders(json.loads((vault / rel).read_text(encoding="utf-8")))
+        return _placeholders(_json((vault / rel).read_text(encoding="utf-8")))
     except (OSError, ValueError):
         return set()
 
@@ -1087,6 +1202,7 @@ def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
     _if_set(r, "CLAUDE.md", setup.claude_md_import, step_claude_md, vault)
     _if_set(r, "skills", setup.skills_dir, step_skills, vault)
     _if_set(r, "settings", setup.settings_fragment, step_settings, vault, manifest.current_host()[1] or {})
+    step_repo_hooks(r, setup.repo_hooks)
 
     _summary(r)
     return 1 if r.failed else 0

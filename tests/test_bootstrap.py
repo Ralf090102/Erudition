@@ -65,6 +65,9 @@ FRAGMENT = {
     "env": {"PROJECTS": "{projects_root}", "HOME_DIR": "{home}"},
 }
 
+REPO_START = {"hooks": [{"type": "command", "command": "erudition hook repo-start", "timeout": 300}]}
+REPO_STOP = {"hooks": [{"type": "command", "command": "erudition hook repo-stop", "timeout": 900}]}
+
 
 @pytest.fixture
 def setup(tmp_path, monkeypatch):
@@ -123,7 +126,7 @@ def test_fresh_home_writes_the_user_config(setup, capsys):
     assert exit_code == 0, out
     assert "✅ user config" in out
     assert "erudition doctor" in out
-    assert "\n\nChanged: user config, mcp, CLAUDE.md, skills, settings.\n" in out
+    assert "\n\nChanged: user config, mcp, CLAUDE.md, skills, settings, hooks.\n" in out
 
 
 def test_fresh_home_registers_the_mcp_server(setup, capsys):
@@ -328,7 +331,7 @@ def test_settings_merge_into_what_is_already_there(setup, capsys):
         "Bash(ls:*)", "Bash(git status:*)", f"Read({setup['vault'].as_posix()}/**)"
     ]
     assert settings["hooks"]["Stop"] == [
-        {"hooks": [{"type": "command", "command": "erudition hook stop"}]}
+        {"hooks": [{"type": "command", "command": "erudition hook stop"}]}, REPO_STOP
     ]
     assert settings["hooks"]["PreToolUse"] == [
         {"matcher": "Bash", "hooks": [
@@ -337,7 +340,9 @@ def test_settings_merge_into_what_is_already_there(setup, capsys):
         ]}
     ]
     backups = list((setup["home"] / ".claude").glob("settings.json.bak-*"))
-    assert len(backups) == 1 and json.loads(backups[0].read_text(encoding="utf-8"))["model"] == "opus"
+    assert len(backups) == 1
+    original = json.loads(backups[0].read_text(encoding="utf-8"))
+    assert original["model"] == "opus" and "pr" not in original["attribution"]
 
 
 def test_an_undefined_placeholder_fails_and_leaves_settings_alone(setup, capsys):
@@ -352,7 +357,7 @@ def test_an_undefined_placeholder_fails_and_leaves_settings_alone(setup, capsys)
     assert exit_code == 1
     assert "❌ host: [hosts.thisbox] lacks eru_files" in out
     assert "❌ settings:" in out and "{eru_files}" in out
-    assert _settings(setup) == {"model": "opus"}
+    assert _settings(setup) == {"model": "opus", "hooks": {"SessionStart": [REPO_START], "Stop": [REPO_STOP]}}
 
 
 # --- host values the fragment needs (0.4.2) -------------------------------------
@@ -543,7 +548,8 @@ def test_second_run_changes_nothing(setup, capsys):
     assert exit_code == 0
     assert all(line.startswith("↷") for line in _status_lines(out)), out
     assert [line.split(":")[0] for line in _status_lines(out)] == [
-        "↷ vault", "↷ prerequisites", "↷ host", "↷ user config", "↷ mcp", "↷ CLAUDE.md", "↷ skills", "↷ settings"]
+        "↷ vault", "↷ prerequisites", "↷ host", "↷ user config", "↷ mcp", "↷ CLAUDE.md", "↷ skills", "↷ settings",
+        "↷ hooks"]
     assert "↷ skills: 2 already linked" in out
     assert _snapshot(setup["home"], setup["vault"]) == before
     assert len(_claude_calls(setup)) == calls
@@ -561,7 +567,7 @@ def test_dry_run_changes_nothing(setup, capsys):
     assert _snapshot(setup["home"], setup["vault"]) == before
     assert _claude_calls(setup) == []
     planned = [line.split(":")[0] for line in _status_lines(out) if line.startswith("•")]
-    assert planned == ["• user config", "• mcp", "• CLAUDE.md", "• skills", "• settings"]
+    assert planned == ["• user config", "• mcp", "• CLAUDE.md", "• skills", "• settings", "• hooks"]
 
 
 def test_missing_prerequisite_shows_its_hint_and_the_run_goes_on(setup, capsys):
@@ -724,8 +730,10 @@ def test_unreadable_settings_or_fragment_fail_and_write_nothing(setup, capsys, b
     assert exit_code == 1
     assert "❌ settings: " + reason.format(settings=settings) in out
     assert "↷ host: thisbox" in out
-    assert (settings.read_text(encoding="utf-8") if settings.exists() else None) == (
-        "{not json" if break_it == "settings" else None)
+    if break_it == "settings":
+        assert settings.read_text(encoding="utf-8") == "{not json"
+    else:
+        assert _settings(setup) == {"hooks": {"SessionStart": [REPO_START], "Stop": [REPO_STOP]}}
 
 
 def test_a_hook_already_there_in_another_shape_is_not_added_again(setup, capsys):
@@ -737,8 +745,54 @@ def test_a_hook_already_there_in_another_shape_is_not_added_again(setup, capsys)
     _run(setup, capsys)
 
     settings = _settings(setup)
-    assert settings["hooks"]["Stop"] == [{"hooks": [stop]}]
+    assert settings["hooks"]["Stop"] == [{"hooks": [stop]}, REPO_STOP]
     assert (settings["cleanupPeriodDays"], settings["includeCoAuthoredBy"]) == (30, False)
+
+
+def _turn_repo_hooks_off(setup):
+    path = setup["vault"] / "System" / "machines.toml"
+    text = path.read_text(encoding="utf-8")
+    path.write_text(text.replace("[bootstrap]\n", "[bootstrap]\nrepo_hooks = false\n"), encoding="utf-8")
+
+
+def test_repo_hooks_are_added_once_and_taken_out_alone(setup, capsys):
+    """A user's own hook shares the group and the event with ours."""
+    mine = {"type": "command", "command": "my-hook"}
+    _write_settings(setup, {"hooks": {"Stop": [{"hooks": [mine, *REPO_STOP["hooks"]]}], "Notification": [{"hooks": [mine]}]}})
+    _run(setup, capsys)
+    _run(setup, capsys)
+
+    hooks = _settings(setup)["hooks"]
+    assert json.dumps(hooks).count("repo-stop") == json.dumps(hooks).count("repo-start") == 1
+    assert hooks["SessionStart"] == [REPO_START]
+
+    _turn_repo_hooks_off(setup)
+    exit_code, out = _run(setup, capsys)
+    hooks = _settings(setup)["hooks"]
+    assert exit_code == 0 and "✅ hooks: removed repo-start and repo-stop" in out
+    assert hooks["Stop"] == [{"hooks": [mine, {"type": "command", "command": "erudition hook stop"}]}]
+    assert hooks["Notification"] == [{"hooks": [mine]}] and "SessionStart" not in hooks
+    _, out = _run(setup, capsys)
+    assert "↷ hooks: repo_hooks is off in the manifest" in out
+
+
+def test_an_old_timeout_of_a_repo_hook_is_replaced(setup, capsys):
+    _write_settings(setup, {"hooks": {"Stop": [{"hooks": [{"type": "command", "command": "erudition hook repo-stop"}]}]}})
+
+    _run(setup, capsys)
+
+    assert REPO_STOP in _settings(setup)["hooks"]["Stop"]
+    assert json.dumps(_settings(setup)).count("repo-stop") == 1
+
+
+def test_hooks_in_another_shape_are_left_alone(setup, capsys):
+    (setup["vault"] / "System" / "Claude" / "settings.fragment.json").unlink()
+    _write_settings(setup, {"hooks": {"Stop": "nonsense"}})
+
+    exit_code, out = _run(setup, capsys)
+
+    assert exit_code == 1 and "❌ hooks:" in out
+    assert _settings(setup) == {"hooks": {"Stop": "nonsense"}}
 
 
 def test_a_failed_junction_raises_mklinks_first_line(tmp_path, monkeypatch):
@@ -764,3 +818,40 @@ def test_no_vault_found_asks_for_one(setup, capsys):
         assert exit_code == 1
         assert line in capsys.readouterr().out
     assert asked == ["Vault path: ", "Vault path: "]
+
+
+# --- files replaced whole ----------------------------------------------------
+
+
+@pytest.mark.parametrize("rel", ["home/.claude/settings.json", "vault/System/machines.toml"])
+def test_a_crash_while_writing_leaves_the_file_whole(setup, capsys, monkeypatch, tmp_path, rel):
+    """The disk fills up (or the machine stops) before the new text is down.
+    The first is a write of bootstrap's own, the second the host's section."""
+    _write_settings(setup, {"model": "opus"})
+    monkeypatch.setenv("ERUDITION_HOST", "newbox" if rel.startswith("vault") else "thisbox")
+    path = tmp_path / rel
+    before = path.read_bytes()
+    monkeypatch.setattr(os, "fsync", lambda fd: (_ for _ in ()).throw(OSError("no space left")))
+
+    with pytest.raises(OSError, match="no space left"):
+        _run(setup, capsys, ask=lambda question: str(tmp_path / "Code"))
+
+    assert path.read_bytes() == before
+    assert not [f.name for f in path.parent.iterdir() if f.name.endswith(".tmp")]
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX modes, and a symlink needs a right there")
+def test_settings_keep_their_mode_and_the_link_they_are_behind(setup, capsys):
+    kept = setup["home"] / "dotfiles" / "claude-settings.json"
+    kept.parent.mkdir()
+    kept.write_text('{"model": "opus"}', encoding="utf-8")
+    kept.chmod(0o600)
+    link = setup["home"] / ".claude" / "settings.json"
+    link.parent.mkdir(exist_ok=True)
+    link.symlink_to(kept)
+
+    _run(setup, capsys)
+
+    assert link.is_symlink() and json.loads(kept.read_text(encoding="utf-8"))["attribution"]
+    assert kept.stat().st_mode & 0o777 == 0o600
+    assert [f.name for f in kept.parent.iterdir()] == [kept.name]

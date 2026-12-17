@@ -331,7 +331,7 @@ def _settings(path: Path, fix: str):
         raise bootstrap.SettingsError(f"{path} is missing", fix)
     try:
         return json.loads(text)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise bootstrap.SettingsError(f"{path} isn't valid JSON ({exc})", "fix it by hand") from exc
 
 
@@ -347,6 +347,24 @@ def check_settings(r: Report, vault: Path, host: dict[str, str], rel: str) -> No
         r.ok("settings", f"include {rel}")
     else:
         r.fail("settings", f"{path} differs from {rel}", BOOTSTRAP)
+
+
+def check_repo_hooks(r: Report, wanted: bool) -> None:
+    """Whether personal sessions in any repo sync the vault, as the manifest
+    says: a difference is a warning, and as it should be no line."""
+    path = r.home / ".claude" / "settings.json"
+    try:
+        settings = bootstrap.current_settings(path)
+        if not isinstance(settings, dict):
+            raise bootstrap.SettingsError(f"{path} isn't a JSON object", "fix it by hand")
+        as_wanted = bootstrap.with_repo_hooks(settings, wanted) == settings
+    except bootstrap.SettingsError as exc:
+        r.warn("hooks", f"{exc.reason} ({exc.fix})")
+        return
+    if not as_wanted and wanted:
+        r.warn("hooks", f"{path} lacks the hooks that sync the vault from other repos ({BOOTSTRAP} adds them)")
+    elif not as_wanted:
+        r.warn("hooks", f"{path} has the repo hooks, and the manifest turns them off ({BOOTSTRAP} removes them)")
 
 
 def check_untracked(r: Report, vault: Path, manifest: Manifest) -> None:
@@ -598,7 +616,7 @@ def check_vault_project_hooks(r: Report, vault: Path, name: str) -> None:
         text = bootstrap._read(vault / rel)
         try:
             data = json.loads(text) if text else {}
-        except ValueError:
+        except (ValueError, RecursionError):
             r.warn("vault_hooks", f"{rel} isn't valid JSON; can't check it", subject=rel)
             continue
         hooks = data.get("hooks", {}) if isinstance(data, dict) else {}
@@ -778,6 +796,7 @@ def check_personal(r: Report, vault: Path, manifest: Manifest) -> None:
     skills_home = r.home / ".claude" / "skills"
     check_listed(r, "required_skills", manifest.check_skills, lambda name: (skills_home / name).is_dir(), "")
     _if_set(r, "settings", setup.settings_fragment, check_settings, vault, manifest.current_host()[1] or {})
+    check_repo_hooks(r, setup.repo_hooks)
     check_untracked(r, vault, manifest)
     check_access(r, vault, manifest)
 
@@ -852,7 +871,7 @@ def read_cached(vault: Path, host: str, account: str) -> dict | Literal["missing
             and isinstance(doc["checks"], list)
             and all(c["id"] in CHECK_IDS and c["status"] in MARKS for c in doc["checks"])
         )
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return "unreadable"
     return doc if valid else "unreadable"
 

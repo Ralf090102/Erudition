@@ -1,4 +1,4 @@
-"""Start `erudition digest` in the background, detached from the hook.
+"""Start `erudition digest`, or the page's server, detached from the hook.
 
 SessionEnd must return quickly, and the summariser takes seconds per
 session, so the hooks only launch the digest and leave. The child outlives
@@ -6,7 +6,8 @@ the hook (and the Claude Code process): on Windows it gets a hidden console
 (shared by the claude and git processes it starts, so no window opens), its
 own process group, and breaks away from the hook's job object when the job
 allows it; on POSIX it starts a new session. Its output is appended to
-`.erudition/digest.log` in the vault, trimmed to the last 200 lines.
+`.erudition/digest.log` (the server's to `ui.log`) in the vault, trimmed to
+the last 200 lines.
 """
 
 from __future__ import annotations
@@ -19,6 +20,7 @@ from pathlib import Path
 from erudition.dailynote import ensure_workdir
 
 LOG_NAME = "digest.log"
+SERVER_LOG_NAME = "ui.log"
 _KEEP_LINES = 200
 
 
@@ -37,12 +39,23 @@ def digest_command(*args: str) -> list[str]:
     return [sys.executable, "-m", "erudition", "digest", *args]
 
 
-def launch_detached(argv: list[str], vault: Path, env: dict[str, str] | None = None) -> None:
+def launch_server(vault: Path) -> None:
+    """Start the page's server. It prints no link. `-P` and the vault as its
+    folder: the hook runs in a repo, whose own `erudition` folder must not be
+    the one that is imported, and a worktree the server sits in could not be
+    removed on Windows."""
+    argv = [sys.executable, "-P", "-m", "erudition", "ui", "--background"]
+    launch_detached(argv, vault, log_name=SERVER_LOG_NAME, cwd=vault)
+
+
+def launch_detached(
+    argv: list[str], vault: Path, env: dict[str, str] | None = None, log_name: str = LOG_NAME, cwd: Path | None = None,
+) -> None:
     """Start `argv` so it outlives the hook, logging to `.erudition/`. It gets
     the vault the hook resolved (maybe from $CLAUDE_PROJECT_DIR) as
     ERUDITION_VAULT_PATH, so the digest can't fall back to another one.
     `env` replaces the hook's environment when given."""
-    log = Path(vault) / ".erudition" / LOG_NAME
+    log = Path(vault) / ".erudition" / log_name
     ensure_workdir(log.parent)
     _trim(log)
     out = log.open("a", encoding="utf-8")
@@ -52,6 +65,7 @@ def launch_detached(argv: list[str], vault: Path, env: dict[str, str] | None = N
             "stdout": out,
             "stderr": subprocess.STDOUT,
             "close_fds": True,
+            "cwd": cwd,
             "env": {**(os.environ if env is None else env), "ERUDITION_VAULT_PATH": str(vault)},
         }
         if sys.platform == "win32":

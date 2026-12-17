@@ -1,6 +1,6 @@
 ---
 version: v14
-status: building
+status: done
 signed_off: 2026-12-17
 build: sequential
 ---

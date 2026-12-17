@@ -13,6 +13,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -552,7 +553,9 @@ def test_a_session_starts_without_t3(world, capsys, monkeypatch, t3):
     if t3 == "slow":
         monkeypatch.setenv("STUB_THREADS", '"slow"')
     before = world.map()
+    begun = time.monotonic()
     assert "Scope acme" in session_start(world, capsys, world.code / "Work-App") and world.map() == before
+    assert time.monotonic() - begun < 15, "a stuck t3 held the session up"
 
 
 @pytest.mark.parametrize("change, told", [(None, False), ("gone", True), ("matcher", True), ("other account", True)])

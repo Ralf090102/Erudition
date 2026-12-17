@@ -80,9 +80,10 @@ def _unreadable(env, capsys):
     return _line(env, capsys) == f"doctor: last result unreadable → rerun erudition doctor --scope tuncarp {TAIL}"
 
 
-def test_bad_json_is_unreadable(env, capsys):
+@pytest.mark.parametrize("text", ["{not json", "[" * 200_000], ids=["torn", "deep"])
+def test_bad_json_is_unreadable(env, capsys, text):
     path = _cache(env, "tuncarp", [("ok", "vault", None)])
-    path.write_text("{not json", encoding="utf-8")
+    path.write_text(text, encoding="utf-8")
     assert _unreadable(env, capsys)
 
 

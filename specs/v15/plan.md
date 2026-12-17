@@ -1,0 +1,80 @@
+---
+version: v15
+status: building
+signed_off: 2026-12-17
+build: orchestrated
+---
+
+# v15: the owner's page for each thread (Erudition 0.15.0, then the design release)
+
+**Goal:** every thread has an Erudition page beside it that shows what the agent is working from, and you can look anything up there without opening Obsidian.
+
+Scope source: the 2026-12-17 planning thread (rounds 1 and 2, Q1–Q20, the wireframe pick, the coverage table). Builds on 0.14.1.
+
+Layout: the wireframe canvas "Erudition wireframes" (private), frames `E-thread`, `E-open`, `E-note`, `E-home`. Its content is made up.
+
+## Decisions (the user's, 2026-12-17)
+
+| # | Decision |
+|---|---|
+| D1 | Out: changing what is in the context, a full note editor, a phone or desktop app, approving access changes in the page. |
+| D2 | The page opens by itself in each T3 Code thread the user starts, with a setting to turn it off. Agent-started threads are skipped where Erudition can tell. A closed tab stays closed until asked for. Asking ("open Erudition") always works. |
+| D3 | Thread page, top to bottom: search box and Home; the thread's title, how full the context is, compactions; drafts waiting; the project's state, objectives, last decision; the story. The story is newest first: notes read and changed, Log lines, compactions, the start. Reads in a row fold into one line. |
+| D4 | The context bar shows its parts in colour without a click (changed by the user 2026-12-17, was: on click). "Show what fills it" opens the list and the chart of how the thread grew. |
+| D5 | Changed notes show what changed, taken from the conversation Claude Code saved. |
+| D6 | Objectives: tick, untick, add, reword, move between Now and Later. No delete. A line someone else changed first is shown, never overwritten. |
+| D7 | Memories: the vault's, and those Claude keeps per project outside it. Correct or delete; deleting asks first and can be undone for 30 days. An account's page changes its own account's memories only. |
+| D8 | Reading: text, tables, checkboxes, images, links, backlinks. What only Obsidian can draw shows as plain text with "Open in Obsidian". |
+| D9 | Search as you type over notes, memories and Log lines, with the matching line; narrow to one project; the archive only on request. No T3 Code threads. |
+| D10 | Personal sessions in any repo sync at their start and after each turn, set up by `erudition bootstrap`. The page syncs when it opens and after a change. An account's session or page learns "synced" or "failed", no more. A conflict stops and says so on the personal page. Access files that differ from the pushed ones are never pushed silently: the personal page names them and offers "Sync now". |
+| D11 | Home: the story over all projects, recent threads with how full each is. The personal page lists every account's threads on this machine, an account's page its own. |
+| D12 | What depends on the agent's program sits behind one small adapter per provider. Claude Code is the only one built now. |
+| D13 | The page counts its opens, searches and "Open in Obsidian" clicks, on this machine only. |
+| D14 | 0.15.0 ships the functions in the plain look. The design follows after a few days of use, and belongs to this version. Success: a week of normal work without needing Obsidian to look something up. |
+| D15 | Nothing personal reaches an account's page: every new route asks `access.AccountView` and joins the canary sweep. |
+| D16 | Sign-off given before the tickets were written, for an overnight build (user, 2026-12-17): small questions are settled by Claude and listed under Amendments; anything that changes a decision above is left out and waits. Push, merge, release 0.15.0 and the upgrade of both machines are approved, on green checks only. If opening had proved unreliable it would ship off; ticket 01 measured it reliable. |
+
+Technical choices (Claude's):
+
+| # | Choice |
+|---|---|
+| T1 | `SessionStart` gives the agent a login link and asks it to call `preview_open` once. |
+| T2 | A thread is tied to its Claude session by a file per thread, written at session start from `T3CODE_THREAD_ID` and the hook's input. The server trusts it only as far as the transcript lies in the config folder of the account it names. |
+| T3 | Markdown is parsed on the server by `markdown-it-py` (new dependency, pure Python) into a JSON tree with an allow list of tags; the page builds elements from it. No HTML string ever reaches the page. |
+| T4 | Transcripts only grow, so each is read from where the last read ended. |
+| T5 | The split comes from `claude -p --resume <id> --fork-session --no-session-persistence "/context"`, one at a time, cached per session. |
+| T6 | Each function is a module with no HTTP in it (02–06), so they build in parallel; 07 wires them to routes, 08 draws them. |
+
+## In scope
+
+| # | Ticket | Depends on | Wave |
+|---|---|---|---|
+| 01 | facts: does the page open, and what a session knows | – | 1 |
+| 02 | sync: personal sessions everywhere, one sync function | – | 2 |
+| 03 | reader: a note as a page, and search | – | 2 |
+| 04 | sessions: the story, the context, its parts | 01 | 2 |
+| 05 | objectives: change one line safely | – | 2 |
+| 06 | memories: list, correct, delete, undo | – | 2 |
+| 07 | server: routes, thread binding, opening, counts | 02–06 | 3 |
+| 08 | page: the thread page, reading, search, home | 07 | 4 |
+| 09 | docs-release: README, bug sweep, 0.15.0, both machines | 08 | 5 |
+| 10 | design: the real look | 09 and days of use | 6 |
+| 11 | smoke-run: the design release, the week, leftovers of v13 and v14 | 10 | 7 |
+
+Wave 2 runs in parallel worktrees: disjoint files, no shared types. 03 takes memories as plain tuples, so it doesn't need 06. Everything after is one line of work on `v15/build`.
+
+## Non-goals
+
+D1, plus: searching T3 Code threads; threads of linked machines; a provider other than Claude Code; ticking checkboxes inside a note (only a project's objectives).
+
+## Amendments
+
+**A1 (2026-12-17, spec critic).** 25 gaps, all taken in. One touches D10: a personal session in the vault itself keeps pushing access changes at its Stop, as it does today; the hold covers sessions in repos and the page. Changing the vault's own flow is the user's call.
+
+**A2 (2026-12-17, ticket 04).** "How full" is measured against the point where threads really compact, when that is known. `/context` names a 1M window, but this machine's threads compact by themselves at 364k to 370k tokens, so a share of the window would say "35% full" right before it happens. `limit` is the latest automatic compaction's `preTokens` for that account and model, kept with the windows; without one it is the window less the reserved part. The list names both numbers.
+
+**A3 (2026-12-17, ticket 04).** A bug found on the way: Claude Code now stores MCP answers as `{"result": "…"}`, so the digest no longer sees that a session logged itself and may draft it again. Fixed in 07 (`transcript.py`).
+
+**A4 (2026-12-17, ticket 06).** In an account's trash list a deleted vault memory it may read shows, and its undo is `refused`.
+
+**A5 (2026-12-18, reviews).** Settled by the coordinator overnight: a sync never touches a merge, rebase or cherry-pick that is under way and says so; it pushes only where a plain `git push` would; a vault inside a code repo isn't synced by the repo hooks; after a remote hung, those hooks skip the network for 5 minutes; "Someday" folds like "Later" beside a thread; the story says "The thread started", since an agent may have started it; `repo_hooks = false` also stops the page from opening in repos, since one hook does both.

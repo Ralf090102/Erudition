@@ -63,9 +63,21 @@ A shared note that links to a personal note looks like an invitation to follow t
 
 The lock's format stayed the same for this. Machines upgrade at different times, and a lock written by a newer version that an older one can't read would make every work account on the older machine refuse everything. Suggestions therefore write only what the lock could already express, and CI loads a lock written by the new version in the previous release.
 
-## The home screen: a local page that decides little
+## The home screen: a local page that changes little
 
-Agents do most of the reading and writing in a vault, so the notes are shaped for them, and the person who owns it had no place to see what they did or what was waiting. `erudition ui` is that place. It is a page served from your own machine and gone when you close it, because the vault is already there: a hosted one would need a copy of your notes, an account and a sync. It has no editor, because Obsidian is a better one and a second editor would be one more writer that can overwrite a note. And it acts on drafts only. A draft line is small, waits for a person by design, and is moved only if it still reads as the page showed it. Approving access or fixing a machine stays a command you run yourself, where you see what it does. A login belongs to one tab, not to the browser, because an agent may drive another tab of the same browser.
+Agents do most of the reading and writing in a vault, so the notes are shaped for them, and the person who owns it had no place to see what they did or what was waiting. `erudition ui` is that place. It is a page served from your own machine and gone when you close it, because the vault is already there: a hosted one would need a copy of your notes, an account and a sync.
+
+It shows any note but has no editor, because Obsidian is a better one and a second editor would be one more writer that can overwrite a note. What it changes is small and named exactly: a draft line, one objective, one memory. Each change carries the text the page showed, and is made only if the file still says that. Approving access or fixing a machine stays a command you run yourself, where you see what it does. A login belongs to one tab, not to the browser, because an agent may drive another tab of the same browser.
+
+### A page for each thread
+
+An agent's answer rarely says which notes it worked from, or that its context is nearly full. The thread's page shows both. It takes them from the conversation Claude Code already saves, so the agent reports nothing and can't forget to. The agent is asked for one thing, to open the page, because only it can reach the browser beside its thread. How full a context is counts against the point where threads really compact, since a share of the model's window would look low right before it happens. What depends on Claude Code sits behind one adapter, so another program can be added without touching the page.
+
+The file that ties a thread to its session can be written by any shell, so it only says where to look. Whose thread it is follows from the account folder the conversation really lies in.
+
+### Sync holds what nobody has seen
+
+Notes change from sessions in every repo, so syncing only from the vault's own sessions left machines behind. Now each personal session syncs, which also means a push can happen while nobody is looking at the vault. The access files decide what other accounts may see on every machine, so a change to them waits until a person has seen it, and only the version they saw goes out. A conflict is never resolved by guessing: the merge is undone and a person decides.
 
 ## What Erudition isn't trying to be
 

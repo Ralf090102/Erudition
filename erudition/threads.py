@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal
 
-from erudition import access, dailynote, denyrules, git_utils, logline
+from erudition import access, dailynote, denyrules, git_utils, logline, summarise
 from erudition.access import AccountView
 from erudition.manifest import host_key
 
@@ -38,7 +38,7 @@ MATCHER = f"{PREFIX}({'|'.join(TOOLS)})"
 HIDDEN = {"note": "Erudition couldn't check this thread, so its content is hidden. "
                   "Run erudition doctor from the personal account."}
 MAP = "t3-projects.json"
-SHOW_TIMEOUT = 3.0
+SHOW_TIMEOUT = 2.0
 _THREADS_KEPT = 500
 _CONVERSATION = ("user_message", "assistant_message")
 _ACTS = {"t3_queue": ("edit", "cancel", "reorder", "promote_to_steer"), "t3_pending_request": ("respond",)}
@@ -58,8 +58,11 @@ class Unexpected(Exception):
 
 @dataclass(frozen=True)
 class Thread:
+    """`by_agent`: an agent started it, or it belongs to another thread."""
+
     project: str
     instance: str
+    by_agent: bool = False
 
 
 def filter_answer(view: AccountView, hook_input: dict[str, Any]) -> Any | None:
@@ -313,7 +316,7 @@ def t3_settings() -> Literal["read", "no T3 Code", "unknown"]:
         return "no T3 Code"
     try:
         return "read" if all(isinstance(one, dict) for one in _instances().values()) else "unknown"
-    except (OSError, ValueError, KeyError, TypeError, Unexpected):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, Unexpected):
         return "unknown"
 
 
@@ -333,20 +336,21 @@ def sample(marker: str) -> dict[str, Any]:
 
 
 def show(thread_id: str) -> Thread | None:
-    """A thread's project and provider instance as T3 Code's own command
-    gives them; None when it can't."""
+    """A thread's project, provider instance and who started it, as T3 Code's
+    own command gives them; None when it can't."""
     # platform: T3 Code's sessions get its command's path in T3CODE_CLI_PATH.
     command = os.environ.get("T3CODE_CLI_PATH") or shutil.which("t3")
     if not command or not _THREAD_ID.fullmatch(thread_id):
         return None
     try:
-        done = subprocess.run([command, "thread", "show", thread_id, "--json", "--messages", "0"], capture_output=True,
-                              text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL, timeout=SHOW_TIMEOUT)
+        # platform: on Windows `t3` is a .cmd; its child keeps the pipes, so ending only the .cmd would wait for that child.
+        done = summarise.run([command, "thread", "show", thread_id, "--json", "--messages", "0"], "", SHOW_TIMEOUT, None, dict(os.environ))
         if done.returncode != 0:
             return None
         thread = json.loads(done.stdout)["thread"]
-        return Thread(_str(thread, "projectId"), _str(thread, "providerInstanceId"))
-    except (OSError, ValueError, KeyError, TypeError, subprocess.SubprocessError, Unexpected):
+        by_agent = thread.get("createdBy") == "agent" or bool(thread.get("parentThreadId"))
+        return Thread(_str(thread, "projectId"), _str(thread, "providerInstanceId"), by_agent)
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.SubprocessError, Unexpected):
         return None
 
 

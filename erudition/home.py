@@ -28,17 +28,21 @@ from erudition.config import EruditionConfig
 from erudition.interface import Interface, load_interface
 from erudition.manifest import Manifest, host_key, load_manifest
 
-SCHEMA = 1
+SCHEMA = 2
+_SEEN_SCHEMA = 1
 SEEN_STORE = "ui-seen.json"
 ACTIVITY_DAYS = 14
 DRAFT_DAYS = 60
 NEW_VISIT_AFTER = dt.timedelta(minutes=30)
 NEXT_OBJECTIVES = 3
+_NOT_NEXT = ("Later", "Someday")
 APPROVE = "erudition access approve"
 RUN_DOCTOR = "erudition doctor"
 REPORTS_SINCE = "0.13.0"
 _STATUS_ORDER = {"active": 0, "building": 0, "paused": 1, "done": 3}
+_OWN_TIME = re.compile(r"\d{1,2}:\d\d\s+(?=\S)")
 _COMMITS = re.compile(r"(\d+) commits?")
+_LINE_TIME = re.compile(r"- (?:\[\[[^\]]+\]\] )?([01]?\d|2[0-3]):([0-5]\d)\b")
 _COMMAND = re.compile(r"(?:erudition|git) [^();]+")
 
 
@@ -51,7 +55,7 @@ def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore,
     """The page's document: the personal account's, or with `view` that
     account's, which names it as `viewer`. `now` is this machine's local
     time, with its timezone."""
-    home = _AccountHome(config, now, seen, view) if view else _Home(config, now, seen)
+    home = _page_of(config, now, seen, view)
     return {
         **({"viewer": view.account} if view else {}),
         "schema": SCHEMA,
@@ -64,6 +68,22 @@ def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore,
         "access": home.panel(home.access_panel),
         "projects": home.panel(home.projects),
     }
+
+
+def drafts(config: EruditionConfig, now: dt.datetime, view: access.AccountView | None = None) -> list[dict[str, Any]]:
+    """The drafts that wait for the viewer, as `needs_you` lists them."""
+    seen = SeenStore(config.vault_path, view.account if view else access.PERSONAL)
+    return list(_page_of(config, now, seen, view)._drafts())
+
+
+def _page_of(config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: access.AccountView | None) -> _Home:
+    return _AccountHome(config, now, seen, view) if view else _Home(config, now, seen)
+
+
+def note_link(vault: Path, rel: str) -> dict[str, str]:
+    """A note as the page names it: vault-relative to show it, absolute for
+    Obsidian. Only for a note the viewer may read."""
+    return {"path": rel, "open": str((vault / rel).absolute())}
 
 
 def _run_there(host: str, version: str = "") -> str:
@@ -127,9 +147,9 @@ class _Home:
     def has_manifest(self) -> bool:
         return (self.vault / self.manifest_path).is_file()
 
-    def note(self, rel: str) -> str | None:
-        """The path a link to this note opens; None for no link."""
-        return str((self.vault / rel).absolute())
+    def note(self, rel: str) -> dict[str, str] | None:
+        """The note a link leads to; None for no link."""
+        return note_link(self.vault, rel)
 
     def project_entries(self) -> list[render.Entry]:
         return self.model.projects
@@ -249,10 +269,11 @@ class _Home:
                 continue
             listed.add((entry.date, key))
             keys.setdefault(key, entry.date.isoformat())
+            at, what = _time_in(entry), parsed.what if parsed else entry.line.removeprefix("- ")
             group["lines"].append({
-                "key": key, "what": parsed.what if parsed else entry.line.removeprefix("- "),
+                "key": key, "what": _OWN_TIME.sub("", what, count=1) if "T" in at and _OWN_TIME.match(what) else what,
                 "outcome": parsed.outcome if parsed else "", "source": parsed.source if parsed else "",
-                "account": parsed.account if parsed else ""})
+                "account": parsed.account if parsed else "", "at": at})
 
         visit = self.seen.visit(keys, self.now)
         new_count = 0
@@ -340,6 +361,7 @@ class _Home:
         return {"projects": [{
             "name": entry.name, "note": self.note(entry.rel), "status": entry.status, "blocked": entry.blocked,
             "next": [task.text for task in entry.open_tasks[:NEXT_OBJECTIVES]], "open_count": len(entry.open_tasks),
+            "next_count": sum(task.bucket not in _NOT_NEXT for task in entry.open_tasks),
             "board": dataclasses.asdict(entry.board) if entry.board else None,
         } for entry in entries]}
 
@@ -359,7 +381,7 @@ class _AccountHome(_Home):
     def reason(self, exc: Exception) -> str:
         return scoped_error(self.vault, self.view.account, exc)
 
-    def note(self, rel: str) -> str | None:
+    def note(self, rel: str) -> dict[str, str] | None:
         return super().note(rel) if self.view.may(rel, "read") else None
 
     def project_entries(self) -> list[render.Entry]:
@@ -426,6 +448,10 @@ def scoped_error(vault: Path, account: str, why: Exception | str) -> str:
     another account."""
     rule = why if isinstance(why, str) else f"{type(why).__name__}: {why}"
     refusals.record(vault, account=account, action="ui", path="", zone=None, rule=rule, surface="ui")
+    return where_the_error_is(account)
+
+
+def where_the_error_is(account: str) -> str:
     return f"The full error is in `erudition access show {account}`, from the personal account."
 
 
@@ -434,7 +460,7 @@ def _in_force(spec: access.AccountSpec) -> dict[str, Any]:
             "zones": [{"zone": grant.zone, "allow": list(grant.allow)} for grant in spec.grants]}
 
 
-def _item(kind: str, title: str, detail: str | None, note: str | None = None, command: str | None = None,
+def _item(kind: str, title: str, detail: str | None, note: dict[str, str] | None = None, command: str | None = None,
           **more: Any) -> dict[str, Any]:
     return {"kind": kind, "title": title, "detail": detail or None, "note": note, "command": command, **more}
 
@@ -456,6 +482,12 @@ def _doctor_command(account: str) -> str:
 
 def _utc(stamp: str) -> dt.datetime:
     return dt.datetime.strptime(stamp, doctor.CACHE_TIME).replace(tzinfo=dt.timezone.utc)
+
+
+def _time_in(entry: logline.LogEntry) -> str:
+    """The line's day, with the time when the line starts with one."""
+    found = _LINE_TIME.match(entry.line)
+    return f"{entry.date}T{int(found[1]):02}:{found[2]}" if found else entry.date.isoformat()
 
 
 def _line_key(entry: logline.LogEntry) -> str:
@@ -498,7 +530,7 @@ class SeenStore:
             store |= {"baseline": store["shown"], "previous_visit": store["visit"], "visit": today}
         new = keys.keys() - store["baseline"].keys()
         oldest = (now.date() - dt.timedelta(days=ACTIVITY_DAYS)).isoformat()
-        store |= {"schema": SCHEMA, "last_build": now.isoformat(),
+        store |= {"schema": _SEEN_SCHEMA, "last_build": now.isoformat(),
                   "baseline": {key: day for key, day in store["baseline"].items() if day >= oldest},
                   "shown": {key: day for key, day in (store["shown"] | keys).items() if day >= oldest}}
         dailynote.write_atomic(self.vault, self.path, json.dumps(store, indent=1, sort_keys=True) + "\n")
@@ -515,7 +547,7 @@ class SeenStore:
         except (KeyError, TypeError, ValueError):
             return None
         tables = (store.get("baseline"), store.get("shown"))
-        if store.get("schema") != SCHEMA or not aware or not all(
+        if store.get("schema") != _SEEN_SCHEMA or not aware or not all(
                 isinstance(table, dict) and all(isinstance(day, str) for day in table.values()) for table in tables):
             return None
         return store

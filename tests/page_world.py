@@ -1,0 +1,202 @@
+"""`ui_world` with what v15's page reads besides: two sessions with their
+threads, memories in and outside the vault, an image, objectives, and a git
+remote.
+
+`tests/fixtures/page/<viewer>.json` is a visit by each account to this world:
+every route in turn, with its request, status and whole answer. `<vault>`,
+`<code>`, `<version>`, `<time>` and `<key>` stand for what differs between
+runs. tests/test_ui_routes.py holds the server to them, so the page can be
+built on them."""
+
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import ui_world
+from erudition import threadpage
+from erudition.access import personal_config_dir
+
+GARDEN = "11111111-2222-4333-8444-555555555555"
+BAKERY = "22222222-2222-4333-8444-555555555555"
+THREADS = {"thread-garden": (".claude", GARDEN), "thread-bakery": (".claude-acme", BAKERY)}
+MODEL = "claude-opus-5-5"
+NOTES_AT = (ui_world.NOW - dt.timedelta(days=1)).timestamp()
+PIXEL = b"\x89PNG\r\n\x1a\n-a-small-picture"
+CONTEXT = """\
+**Model:** claude-opus-5-5
+**Tokens:** 50k / 200k (25%)
+
+| Category | Tokens | Percentage |
+|----------|--------|------------|
+| System prompt | 5k | 2.5% |
+| Messages | 45k | 22.5% |
+| Free space | 117k | 58.5% |
+| Autocompact buffer | 33k | 16.5% |
+"""
+NOTES = {
+    "01-Projects/Bakery/Bakery.md": """\
+---
+type: project
+status: paused
+blocked: Waiting for the price list
+repo: Shop-Site
+---
+
+# Bakery
+
+## State
+The order form is live.
+Prices come next.
+
+Later text.
+
+## Objectives
+- [x] Order form ✅ 2026-03-10
+- [ ] Holiday menu page
+### Later
+- [ ] Photos of the cakes
+
+## Decisions
+- 2026-03-01: one form for all orders, simpler than two.
+- 2026-03-09: prices in one table.
+  - A detail below it.
+
+## Links
+- [[Garden]]
+- [[Oven]]
+""",
+    "01-Projects/Bakery/Oven.md": "---\ntype: note\n---\n\n# Oven\n\nIt runs at **220 degrees**. See [[Bakery]].\n\n![[oven.png]]\n",
+    "01-Projects/Garden/Beds.md": "---\ntype: note\n---\n\n# Beds\n\nTwo beds, each 3 m long. See [[Garden]].\n",
+    "Memory/style.md": "---\nname: Writing style\ndescription: Short sentences.\n---\n\nWrite short sentences about the oven.\n",
+}
+MEMORIES = {
+    ".claude/projects/-code-garden/memory/tools.md": "---\nname: Garden tools\ndescription: Where they are.\n---\n\nIn the shed.\n",
+    ".claude-acme/projects/-code-shop/memory/deploy.md":
+        "---\nname: Deploying the shop\ndescription: How it goes live.\n---\n\nPush to main, then wait for the oven page.\n",
+}
+
+
+def git(folder: Path, *args: str) -> str:
+    return subprocess.run(
+        ["git", "-C", str(folder), "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false", *args],
+        check=True, capture_output=True, text=True, encoding="utf-8", timeout=60).stdout
+
+
+class Transcript:
+    """A made-up session, a record a minute from 07:00 UTC on `NOW`'s day."""
+
+    def __init__(self, session: str, cwd: Path):
+        self.lines: list[str] = []
+        self.base = {"sessionId": session, "cwd": str(cwd), "entrypoint": "t3-code", "isSidechain": False}
+        self.calls = 0
+
+    def add(self, kind: str, **fields: object) -> None:
+        at = f"2026-03-10T07:{len(self.lines):02}:00.000Z"
+        self.lines.append(json.dumps({**self.base, "type": kind, "timestamp": at, **fields}))
+
+    def prompt(self, text: str) -> None:
+        self.add("user", promptSource="sdk", message={"role": "user", "content": text})
+
+    def tool(self, name: str, given: dict, result: str, tokens: int) -> None:
+        self.calls += 1
+        call = {"type": "tool_use", "id": f"toolu_{self.calls}", "name": name, "input": given}
+        self.add("assistant", message={"model": MODEL, "content": [call], "usage": {"input_tokens": tokens}})
+        text = json.dumps({"result": result}) if name.startswith("mcp__") else result
+        self.add("user", message={"content": [{"type": "tool_result", "tool_use_id": call["id"], "content": text}]})
+
+    def compaction(self, before: int, after: int) -> None:
+        self.add("system", subtype="compact_boundary", compactMetadata={"trigger": "auto", "preTokens": before, "postTokens": after})
+
+    def title(self, text: str) -> None:
+        self.lines.append(json.dumps({"type": "ai-title", "aiTitle": text}))
+
+    def save(self, config_dir: Path) -> Path:
+        path = config_dir / "projects" / "-code" / f"{self.base['sessionId']}.jsonl"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("".join(line + "\n" for line in self.lines), encoding="utf-8", newline="\n")
+        return path
+
+
+def garden_session(vault: Path, code: Path) -> Transcript:
+    log = Transcript(GARDEN, code / "Garden")
+    log.prompt("Plan the beds")
+    log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Garden/Garden.md"}, "x" * 4000, 20_000)
+    log.tool("Edit", {"file_path": str(vault / "01-Projects/Garden/Beds.md"), "old_string": "2 m", "new_string": "3 m"}, "ok", 30_000)
+    log.compaction(167_000, 12_000)
+    log.tool("mcp__my-notes__append_log_line", {"project": "Garden", "what": "Measured the beds", "outcome": "3 m each"},
+             "Logged to Daily/2026-03-10.md: …", 50_000)
+    return log
+
+
+def bakery_session(vault: Path, code: Path) -> Transcript:
+    """It also reads a note its account may not see, as a session could
+    before a grant was taken away."""
+    log = Transcript(BAKERY, code / "Shop-Site")
+    log.prompt("Fix the order form")
+    log.title("Order form")
+    log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Garden/Garden.md"}, "seen before", 10_000)
+    log.tool("mcp__my-notes__write_note", {"path": "01-Projects/Bakery/Oven.md", "content": "# Oven"},
+             "Written: 01-Projects/Bakery/Oven.md", 12_000)
+    log.tool("mcp__my-notes__append_log_line", {"project": "Garden", "what": "Not for acme", "outcome": ""}, "Logged to …", 14_000)
+    log.tool("mcp__my-notes__append_log_line", {"project": "Bakery", "what": "Fixed the order form", "outcome": "Live"},
+             "Logged to …", 40_000)
+    return log
+
+
+def fake_claude(folder: Path, monkeypatch) -> None:
+    """A `claude` that answers `/context` with `CONTEXT`. It stands in for
+    the real one, whose table tests/test_sessions.py describes."""
+    folder.mkdir(exist_ok=True)
+    script = folder / "fake.py"
+    script.write_text(f"import json\nprint(json.dumps({{'type': 'result', 'is_error': False, 'result': {CONTEXT!r}}}))\n",
+                      encoding="utf-8")
+    if os.name == "nt":
+        (folder / "claude.cmd").write_text(f'@"{sys.executable}" "{script}" %*\n', encoding="utf-8")
+    else:
+        (folder / "claude").write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+        (folder / "claude").chmod(0o755)
+    monkeypatch.setenv("PATH", str(folder) + os.pathsep + os.environ["PATH"])
+
+
+def build(tmp: Path, monkeypatch) -> Path:
+    """The vault, pushed to its remote, with both sessions bound."""
+    vault = ui_world.build(tmp, monkeypatch)
+    ui_world.with_acme(vault)
+    home, code = personal_config_dir().parent, tmp / "code"
+    manifest = vault / "System/machines.toml"
+    waiting = manifest.read_text(encoding="utf-8")
+    for text in (ui_world.MANIFEST, waiting):
+        manifest.write_text(text.replace("[hosts.my-laptop]", f"[hosts.my-laptop]\nprojects_root = {json.dumps(code.as_posix())}"),
+                            encoding="utf-8")
+        if text == ui_world.MANIFEST:
+            ui_world.write_lock(vault, ui_world.load_manifest(vault).access)
+    for rel, text in NOTES.items():
+        ui_world.write(vault, rel, text)
+    (vault / "01-Projects/Bakery/oven.png").write_bytes(PIXEL)
+    for rel, text in MEMORIES.items():
+        ui_world.write(home, rel, text)
+    for repo in ("Garden", "Shop-Site"):
+        (code / repo).mkdir(parents=True)
+        git(code / repo, "init", "-q")
+        git(code / repo, "remote", "add", "origin", f"https://github.com/acme/{repo}.git")
+    for thread, (folder, _) in THREADS.items():
+        session = (garden_session if folder == ".claude" else bakery_session)(vault, code)
+        threadpage.bind(vault, thread, str(session.save(home / folder)))
+    for path in [*vault.rglob("*.md"), *home.rglob("*.md")]:
+        os.utime(path, (NOTES_AT, NOTES_AT))
+    fake_claude(tmp / "bin", monkeypatch)
+    ui_world.write(vault, ".gitignore", ".erudition/\n")
+    git(tmp, "init", "-q", "--bare", "remote.git")
+    git(vault, "init", "-q", "-b", "main")
+    for name, value in (("user.name", "T"), ("user.email", "t@example.com"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")):
+        git(vault, "config", name, value)
+    git(vault, "add", "-A")
+    git(vault, "commit", "-qm", "notes")
+    git(vault, "remote", "add", "origin", str(tmp / "remote.git"))
+    git(vault, "push", "-q", "-u", "origin", "main")
+    return vault

@@ -49,6 +49,17 @@ def _no_real_home(tmp_path_factory, monkeypatch):
     monkeypatch.setenv("USERPROFILE", str(home))
 
 
+THREAD_VARS = ("T3CODE_THREAD_ID", "CLAUDE_CODE_EXECPATH", "CLAUDE_EFFORT")
+
+
+@pytest.fixture(autouse=True)
+def _no_real_thread(monkeypatch):
+    """The suite may run inside a T3 Code thread, where a hook under test
+    would start the page's server and bind that thread."""
+    for name in THREAD_VARS:
+        monkeypatch.delenv(name, raising=False)
+
+
 GIT_BACKGROUND_OFF = (("maintenance.auto", "false"), ("gc.auto", "0"))
 
 

@@ -1,0 +1,1363 @@
+[
+ {
+  "route": "POST /api/login",
+  "request": {
+   "token": "<token>"
+  },
+  "status": 200,
+  "answer": {
+   "key": "<key>",
+   "thread": "thread-bakery"
+  }
+ },
+ {
+  "route": "GET /api/home",
+  "status": 200,
+  "answer": {
+   "viewer": "acme",
+   "schema": 2,
+   "generated_at": "<time>",
+   "host": "my-laptop",
+   "erudition": "<version>",
+   "needs_you": {
+    "state": "ok",
+    "message": null,
+    "fix": null,
+    "items": [
+     {
+      "kind": "check",
+      "title": "Settings failed on this machine",
+      "detail": "Run `erudition doctor --scope acme` from the personal account.",
+      "note": null,
+      "command": null,
+      "fix": null,
+      "host": "my-laptop",
+      "account": "acme",
+      "checked_at": "2026-03-10T05:00:00Z"
+     },
+     {
+      "kind": "check",
+      "title": "Skills failed on desk-pc",
+      "detail": "Run `erudition doctor --scope acme` from the personal account.",
+      "note": null,
+      "command": null,
+      "fix": null,
+      "host": "desk-pc",
+      "account": "acme",
+      "checked_at": "2026-03-09T20:00:00Z"
+     },
+     {
+      "kind": "blocked",
+      "title": "Bakery is blocked",
+      "detail": "Waiting for the price list",
+      "note": {
+       "path": "01-Projects/Bakery/Bakery.md",
+       "open": "<vault>/01-Projects/Bakery/Bakery.md"
+      },
+      "command": null
+     },
+     {
+      "kind": "draft",
+      "title": "Planned the holiday menu",
+      "detail": null,
+      "note": null,
+      "command": null,
+      "id": "d1",
+      "date": "2026-03-05",
+      "project": "Bakery",
+      "what": "Planned the holiday menu",
+      "outcome": "",
+      "account": "acme",
+      "line": "- [[Bakery]] Planned the holiday menu (auto:session, acme) ^d1"
+     }
+    ]
+   },
+   "activity": {
+    "state": "ok",
+    "message": null,
+    "fix": null,
+    "days": [
+     {
+      "date": "2026-03-10",
+      "note": null,
+      "projects": [
+       {
+        "name": "Bakery",
+        "note": {
+         "path": "01-Projects/Bakery/Bakery.md",
+         "open": "<vault>/01-Projects/Bakery/Bakery.md"
+        },
+        "lines": [
+         {
+          "key": "d962be5dce3b9adb",
+          "what": "Fixed the form rejecting long names",
+          "outcome": "",
+          "source": "manual",
+          "account": "",
+          "at": "2026-03-10",
+          "new": false
+         },
+         {
+          "key": "s1",
+          "what": "Fixed the order form",
+          "outcome": "Live, two orders resent",
+          "source": "session",
+          "account": "acme",
+          "at": "2026-03-10",
+          "new": false
+         }
+        ],
+        "commits": 22
+       }
+      ]
+     }
+    ],
+    "new_count": 0
+   },
+   "health": {
+    "state": "ok",
+    "message": null,
+    "fix": null,
+    "machines": [
+     {
+      "host": "my-laptop",
+      "this_machine": true,
+      "state": "failed",
+      "erudition": "0.13.0",
+      "pin": "0.13.0",
+      "accounts": {
+       "acme": {
+        "checked_at": "2026-03-10T05:00:00Z",
+        "failed": [
+         "Settings"
+        ],
+        "warned": [
+         "Version"
+        ]
+       }
+      }
+     },
+     {
+      "host": "desk-pc",
+      "this_machine": false,
+      "state": "failed",
+      "erudition": "0.12.0",
+      "pin": "0.13.0",
+      "accounts": {
+       "acme": {
+        "checked_at": "2026-03-09T20:00:00Z",
+        "failed": [
+         "Skills"
+        ],
+        "warned": []
+       }
+      }
+     }
+    ],
+    "problems": [
+     {
+      "account": "acme",
+      "name": "Settings",
+      "status": "fail",
+      "detail": "Run `erudition doctor --scope acme` from the personal account.",
+      "fix": null,
+      "checked_at": "2026-03-10T05:00:00Z"
+     },
+     {
+      "account": "acme",
+      "name": "Version",
+      "status": "warn",
+      "detail": "Run `erudition doctor --scope acme` from the personal account.",
+      "fix": null,
+      "checked_at": "2026-03-10T05:00:00Z"
+     }
+    ],
+    "doctor_age_hours": 3.0,
+    "lint": {
+     "errors": 0,
+     "warnings": 0,
+     "age_hours": 1.0
+    },
+    "pin": "0.13.0",
+    "installed": "<version>"
+   },
+   "access": {
+    "state": "ok",
+    "message": null,
+    "fix": null,
+    "in_force": [
+     {
+      "account": "acme",
+      "everything": false,
+      "zones": [
+       {
+        "zone": "professional/acme",
+        "allow": [
+         "read",
+         "write",
+         "log"
+        ]
+       }
+      ]
+     }
+    ],
+    "pending_lines": []
+   },
+   "projects": {
+    "state": "ok",
+    "message": null,
+    "fix": null,
+    "projects": [
+     {
+      "name": "Bakery",
+      "note": {
+       "path": "01-Projects/Bakery/Bakery.md",
+       "open": "<vault>/01-Projects/Bakery/Bakery.md"
+      },
+      "status": "paused",
+      "blocked": "Waiting for the price list",
+      "next": [
+       "Holiday menu page",
+       "Photos of the cakes"
+      ],
+      "open_count": 2,
+      "next_count": 1,
+      "board": null
+     }
+    ]
+   },
+   "sync": {
+    "state": "synced",
+    "at": "<time>"
+   },
+   "settings": {
+    "open_in_threads": true
+   },
+   "doctor_running": false
+  }
+ },
+ {
+  "route": "POST /api/ping",
+  "request": {
+   "page": "tab-1",
+   "thread": "thread-bakery"
+  },
+  "status": 200,
+  "answer": {
+   "ok": true
+  }
+ },
+ {
+  "route": "POST /api/split",
+  "request": {
+   "thread": "thread-bakery"
+  },
+  "status": 200,
+  "answer": {
+   "split": {
+    "tokens": 50000,
+    "window": 200000,
+    "parts": [
+     {
+      "name": "System prompt",
+      "group": "setup",
+      "tokens": 5000
+     },
+     {
+      "name": "Messages",
+      "group": "conversation",
+      "tokens": 44996
+     },
+     {
+      "name": "Vault notes",
+      "group": "notes",
+      "tokens": 4
+     },
+     {
+      "name": "Free space",
+      "group": "free",
+      "tokens": 117000
+     },
+     {
+      "name": "Autocompact buffer",
+      "group": "reserved",
+      "tokens": 33000
+     }
+    ]
+   }
+  }
+ },
+ {
+  "route": "POST /api/thread",
+  "request": {
+   "thread": "thread-bakery"
+  },
+  "status": 200,
+  "answer": {
+   "thread": "thread-bakery",
+   "state": "ok",
+   "account": "acme",
+   "provider": "claude",
+   "title": "Order form",
+   "context": {
+    "tokens": 40000,
+    "window": 200000,
+    "limit": 167000,
+    "share": 0.2395,
+    "compactions": 0,
+    "growth": [
+     [
+      "2026-03-10T07:02:00.000Z",
+      10000
+     ],
+     [
+      "2026-03-10T07:04:00.000Z",
+      12000
+     ],
+     [
+      "2026-03-10T07:06:00.000Z",
+      14000
+     ],
+     [
+      "2026-03-10T07:08:00.000Z",
+      40000
+     ]
+    ],
+    "split": {
+     "tokens": 50000,
+     "window": 200000,
+     "parts": [
+      {
+       "name": "System prompt",
+       "group": "setup",
+       "tokens": 5000
+      },
+      {
+       "name": "Messages",
+       "group": "conversation",
+       "tokens": 44996
+      },
+      {
+       "name": "Vault notes",
+       "group": "notes",
+       "tokens": 4
+      },
+      {
+       "name": "Free space",
+       "group": "free",
+       "tokens": 117000
+      },
+      {
+       "name": "Autocompact buffer",
+       "group": "reserved",
+       "tokens": 33000
+      }
+     ]
+    }
+   },
+   "project": {
+    "name": "Bakery",
+    "note": {
+     "path": "01-Projects/Bakery/Bakery.md",
+     "open": "<vault>/01-Projects/Bakery/Bakery.md"
+    },
+    "state": "The order form is live. Prices come next.",
+    "objectives": {
+     "sections": [
+      {
+       "name": null,
+       "items": [
+        {
+         "line": "- [x] Order form ✅ 2026-03-10",
+         "text": "Order form",
+         "done": true,
+         "depth": 0
+        },
+        {
+         "line": "- [ ] Holiday menu page",
+         "text": "Holiday menu page",
+         "done": false,
+         "depth": 0
+        }
+       ]
+      },
+      {
+       "name": "Later",
+       "items": [
+        {
+         "line": "- [ ] Photos of the cakes",
+         "text": "Photos of the cakes",
+         "done": false,
+         "depth": 0
+        }
+       ]
+      }
+     ],
+     "writable": true
+    },
+    "decision": "2026-03-09: prices in one table."
+   },
+   "drafts": [
+    {
+     "kind": "draft",
+     "title": "Planned the holiday menu",
+     "detail": null,
+     "note": null,
+     "command": null,
+     "id": "d1",
+     "date": "2026-03-05",
+     "project": "Bakery",
+     "what": "Planned the holiday menu",
+     "outcome": "",
+     "account": "acme",
+     "line": "- [[Bakery]] Planned the holiday menu (auto:session, acme) ^d1"
+    }
+   ],
+   "story": {
+    "events": [
+     {
+      "kind": "logged",
+      "at": "2026-03-10T07:09:00.000Z",
+      "project": "Bakery",
+      "what": "Fixed the order form",
+      "outcome": "Live"
+     },
+     {
+      "kind": "changed",
+      "at": "2026-03-10T07:05:00.000Z",
+      "path": "01-Projects/Bakery/Oven.md",
+      "created": true,
+      "parts": [
+       {
+        "before": "",
+        "after": "# Oven"
+       }
+      ]
+     },
+     {
+      "kind": "started",
+      "at": "2026-03-10T07:00:00.000Z"
+     }
+    ],
+    "more": false
+   },
+   "problems": [],
+   "sync": {
+    "state": "synced",
+    "at": "<time>"
+   }
+  }
+ },
+ {
+  "route": "POST /api/thread",
+  "request": {
+   "thread": "thread-garden"
+  },
+  "status": 200,
+  "answer": {
+   "thread": "thread-garden",
+   "state": "unknown",
+   "account": null,
+   "provider": null,
+   "title": null,
+   "context": null,
+   "project": null,
+   "drafts": [
+    {
+     "kind": "draft",
+     "title": "Planned the holiday menu",
+     "detail": null,
+     "note": null,
+     "command": null,
+     "id": "d1",
+     "date": "2026-03-05",
+     "project": "Bakery",
+     "what": "Planned the holiday menu",
+     "outcome": "",
+     "account": "acme",
+     "line": "- [[Bakery]] Planned the holiday menu (auto:session, acme) ^d1"
+    }
+   ],
+   "story": {
+    "events": [],
+    "more": false
+   },
+   "problems": [],
+   "sync": {
+    "state": "synced",
+    "at": "<time>"
+   }
+  }
+ },
+ {
+  "route": "POST /api/thread",
+  "request": {
+   "thread": "thread-nobody"
+  },
+  "status": 200,
+  "answer": {
+   "thread": "thread-nobody",
+   "state": "unknown",
+   "account": null,
+   "provider": null,
+   "title": null,
+   "context": null,
+   "project": null,
+   "drafts": [
+    {
+     "kind": "draft",
+     "title": "Planned the holiday menu",
+     "detail": null,
+     "note": null,
+     "command": null,
+     "id": "d1",
+     "date": "2026-03-05",
+     "project": "Bakery",
+     "what": "Planned the holiday menu",
+     "outcome": "",
+     "account": "acme",
+     "line": "- [[Bakery]] Planned the holiday menu (auto:session, acme) ^d1"
+    }
+   ],
+   "story": {
+    "events": [],
+    "more": false
+   },
+   "problems": [],
+   "sync": {
+    "state": "synced",
+    "at": "<time>"
+   }
+  }
+ },
+ {
+  "route": "POST /api/split",
+  "request": {
+   "thread": "thread-nobody"
+  },
+  "status": 200,
+  "answer": {
+   "split": null
+  }
+ },
+ {
+  "route": "POST /api/threads",
+  "request": {},
+  "status": 200,
+  "answer": {
+   "threads": [
+    {
+     "account": "acme",
+     "session": "22222222-2222-4333-8444-555555555555",
+     "title": "Order form",
+     "cwd": "<code>/Shop-Site",
+     "model": "claude-opus-5-5",
+     "tokens": 40000,
+     "window": 200000,
+     "limit": 167000,
+     "share": 0.2395,
+     "updated": "2026-03-10T07:09:00.000Z",
+     "thread": "thread-bakery"
+    }
+   ]
+  }
+ },
+ {
+  "route": "POST /api/note",
+  "request": {
+   "path": "01-Projects/Bakery/Oven.md"
+  },
+  "status": 200,
+  "answer": {
+   "path": "01-Projects/Bakery/Oven.md",
+   "title": "Oven",
+   "folder": "01-Projects/Bakery",
+   "modified": "2026-03-09T08:00:00+00:00",
+   "properties": [
+    [
+     "type",
+     "note"
+    ]
+   ],
+   "blocks": [
+    [
+     "h1",
+     {},
+     [
+      "Oven"
+     ]
+    ],
+    [
+     "p",
+     {},
+     [
+      "It runs at ",
+      [
+       "strong",
+       {},
+       [
+        "220 degrees"
+       ]
+      ],
+      ". See ",
+      [
+       "note",
+       {
+        "path": "01-Projects/Bakery/Bakery.md"
+       },
+       [
+        "Bakery"
+       ]
+      ],
+      "."
+     ]
+    ],
+    [
+     "p",
+     {},
+     [
+      [
+       "image",
+       {
+        "path": "01-Projects/Bakery/oven.png",
+        "alt": "oven.png"
+       },
+       []
+      ]
+     ]
+    ]
+   ],
+   "linked_from": [
+    {
+     "path": "01-Projects/Bakery/Bakery.md",
+     "title": "Bakery"
+    }
+   ],
+   "cut": false,
+   "open": "<vault>/01-Projects/Bakery/Oven.md"
+  }
+ },
+ {
+  "route": "POST /api/note",
+  "request": {
+   "path": "01-Projects/Bakery/Nope.md"
+  },
+  "status": 404,
+  "answer": {
+   "error": "There is nothing here to show: no such file, or no access to it."
+  }
+ },
+ {
+  "route": "POST /api/note",
+  "request": {
+   "path": "01-Projects/Garden/Beds.md"
+  },
+  "status": 404,
+  "answer": {
+   "error": "There is nothing here to show: no such file, or no access to it."
+  }
+ },
+ {
+  "route": "POST /api/search",
+  "request": {
+   "query": "oven"
+  },
+  "status": 200,
+  "answer": {
+   "results": [
+    {
+     "kind": "note",
+     "path": "01-Projects/Bakery/Oven.md",
+     "title": "Oven",
+     "where": "01-Projects/Bakery",
+     "line": [
+      [
+       "Oven",
+       true
+      ]
+     ]
+    },
+    {
+     "kind": "memory",
+     "path": "3f9847c3a7a411fad32272c018a32910",
+     "title": "Deploying the shop",
+     "where": "-code-shop",
+     "line": [
+      [
+       "Push to main, then wait for the ",
+       false
+      ],
+      [
+       "oven",
+       true
+      ],
+      [
+       " page.",
+       false
+      ]
+     ]
+    },
+    {
+     "kind": "note",
+     "path": "01-Projects/Bakery/Bakery.md",
+     "title": "Bakery",
+     "where": "01-Projects/Bakery",
+     "line": [
+      [
+       "[[",
+       false
+      ],
+      [
+       "Oven",
+       true
+      ],
+      [
+       "]]",
+       false
+      ]
+     ]
+    }
+   ],
+   "more": false,
+   "projects": [
+    "Bakery"
+   ]
+  }
+ },
+ {
+  "route": "POST /api/search",
+  "request": {
+   "query": "form",
+   "project": "Bakery",
+   "archive": true
+  },
+  "status": 200,
+  "answer": {
+   "results": [
+    {
+     "kind": "note",
+     "path": "01-Projects/Bakery/Bakery.md",
+     "title": "Bakery",
+     "where": "01-Projects/Bakery",
+     "line": [
+      [
+       "The order ",
+       false
+      ],
+      [
+       "form",
+       true
+      ],
+      [
+       " is live.",
+       false
+      ]
+     ]
+    },
+    {
+     "kind": "log",
+     "path": null,
+     "title": "2026-03-10",
+     "where": "Bakery",
+     "line": [
+      [
+       "Fixed the ",
+       false
+      ],
+      [
+       "form",
+       true
+      ],
+      [
+       " rejecting long names",
+       false
+      ]
+     ],
+     "date": "2026-03-10"
+    },
+    {
+     "kind": "log",
+     "path": null,
+     "title": "2026-03-10",
+     "where": "Bakery",
+     "line": [
+      [
+       "22 commits → latest: tidy the ",
+       false
+      ],
+      [
+       "form",
+       true
+      ]
+     ],
+     "date": "2026-03-10"
+    },
+    {
+     "kind": "log",
+     "path": null,
+     "title": "2026-03-10",
+     "where": "Bakery",
+     "line": [
+      [
+       "Fixed the order ",
+       false
+      ],
+      [
+       "form",
+       true
+      ],
+      [
+       " → Live, two orders resent",
+       false
+      ]
+     ],
+     "date": "2026-03-10"
+    }
+   ],
+   "more": false,
+   "projects": [
+    "Bakery"
+   ]
+  }
+ },
+ {
+  "route": "POST /api/objectives",
+  "request": {
+   "path": "01-Projects/Bakery/Bakery.md"
+  },
+  "status": 200,
+  "answer": {
+   "sections": [
+    {
+     "name": null,
+     "items": [
+      {
+       "line": "- [x] Order form ✅ 2026-03-10",
+       "text": "Order form",
+       "done": true,
+       "depth": 0
+      },
+      {
+       "line": "- [ ] Holiday menu page",
+       "text": "Holiday menu page",
+       "done": false,
+       "depth": 0
+      }
+     ]
+    },
+    {
+     "name": "Later",
+     "items": [
+      {
+       "line": "- [ ] Photos of the cakes",
+       "text": "Photos of the cakes",
+       "done": false,
+       "depth": 0
+      }
+     ]
+    }
+   ],
+   "writable": true
+  }
+ },
+ {
+  "route": "POST /api/objectives",
+  "request": {
+   "path": "01-Projects/Bakery/Bakery.md",
+   "request": {
+    "do": "add",
+    "text": "Ask the baker",
+    "section": "Later"
+   }
+  },
+  "status": 200,
+  "answer": {
+   "state": "done",
+   "warnings": [],
+   "line": "- [ ] Ask the baker",
+   "sections": [
+    {
+     "name": null,
+     "items": [
+      {
+       "line": "- [x] Order form ✅ 2026-03-10",
+       "text": "Order form",
+       "done": true,
+       "depth": 0
+      },
+      {
+       "line": "- [ ] Holiday menu page",
+       "text": "Holiday menu page",
+       "done": false,
+       "depth": 0
+      }
+     ]
+    },
+    {
+     "name": "Later",
+     "items": [
+      {
+       "line": "- [ ] Photos of the cakes",
+       "text": "Photos of the cakes",
+       "done": false,
+       "depth": 0
+      },
+      {
+       "line": "- [ ] Ask the baker",
+       "text": "Ask the baker",
+       "done": false,
+       "depth": 0
+      }
+     ]
+    }
+   ],
+   "writable": true
+  }
+ },
+ {
+  "route": "POST /api/objectives",
+  "request": {
+   "path": "01-Projects/Bakery/Bakery.md",
+   "request": {
+    "do": "tick",
+    "line": "- [ ] Gone"
+   }
+  },
+  "status": 200,
+  "answer": {
+   "state": "changed",
+   "warnings": [],
+   "line": null,
+   "sections": [
+    {
+     "name": null,
+     "items": [
+      {
+       "line": "- [x] Order form ✅ 2026-03-10",
+       "text": "Order form",
+       "done": true,
+       "depth": 0
+      },
+      {
+       "line": "- [ ] Holiday menu page",
+       "text": "Holiday menu page",
+       "done": false,
+       "depth": 0
+      }
+     ]
+    },
+    {
+     "name": "Later",
+     "items": [
+      {
+       "line": "- [ ] Photos of the cakes",
+       "text": "Photos of the cakes",
+       "done": false,
+       "depth": 0
+      },
+      {
+       "line": "- [ ] Ask the baker",
+       "text": "Ask the baker",
+       "done": false,
+       "depth": 0
+      }
+     ]
+    }
+   ],
+   "writable": true
+  }
+ },
+ {
+  "route": "POST /api/objectives",
+  "request": {
+   "path": "01-Projects/Garden/Garden.md",
+   "request": {
+    "do": "tick",
+    "line": "- [ ] Order seeds"
+   }
+  },
+  "status": 404,
+  "answer": {
+   "error": "There is nothing here to show: no such file, or no access to it."
+  }
+ },
+ {
+  "route": "POST /api/memories",
+  "request": {},
+  "status": 200,
+  "answer": {
+   "memories": [
+    {
+     "id": "3f9847c3a7a411fad32272c018a32910",
+     "account": "acme",
+     "where": "-code-shop",
+     "title": "Deploying the shop",
+     "description": "How it goes live.",
+     "type": "",
+     "text": "---\nname: Deploying the shop\ndescription: How it goes live.\n---\n\nPush to main, then wait for the oven page.\n",
+     "modified": "2026-03-09T08:00:00+00:00",
+     "writable": true,
+     "version": "5465409f5fedc535db2e56b1befe277da6f4483bc413d55f5b31aeedf71253e5"
+    }
+   ],
+   "trash": []
+  }
+ },
+ {
+  "route": "POST /api/memories/change",
+  "request": {
+   "id": "3f9847c3a7a411fad32272c018a32910",
+   "version": "5465409f5fedc535db2e56b1befe277da6f4483bc413d55f5b31aeedf71253e5",
+   "text": "---\nname: Deploying the shop\ndescription: How it goes live.\n---\n\nPush to main.\n"
+  },
+  "status": 200,
+  "answer": {
+   "state": "done",
+   "warnings": []
+  }
+ },
+ {
+  "route": "POST /api/memories/change",
+  "request": {
+   "id": "3f9847c3a7a411fad32272c018a32910",
+   "version": "5465409f5fedc535db2e56b1befe277da6f4483bc413d55f5b31aeedf71253e5",
+   "text": "---\nname: Late\n---\n\nToo late.\n"
+  },
+  "status": 200,
+  "answer": {
+   "state": "changed",
+   "warnings": []
+  }
+ },
+ {
+  "route": "POST /api/memories/delete",
+  "request": {
+   "id": "3f9847c3a7a411fad32272c018a32910",
+   "version": "54fbf377e002713e38cdccd834f2714e75fdfdaf9886025cf239b29c0fd04fb2"
+  },
+  "status": 200,
+  "answer": {
+   "state": "done",
+   "undo": "0a23972afd97076a1995a6d4ffe125ed",
+   "warnings": []
+  }
+ },
+ {
+  "route": "POST /api/memories",
+  "request": {},
+  "status": 200,
+  "answer": {
+   "memories": [],
+   "trash": [
+    {
+     "undo": "0a23972afd97076a1995a6d4ffe125ed",
+     "title": "Deploying the shop",
+     "where": "-code-shop",
+     "deleted": "<time>"
+    }
+   ]
+  }
+ },
+ {
+  "route": "POST /api/memories/undo",
+  "request": {
+   "undo": "0a23972afd97076a1995a6d4ffe125ed"
+  },
+  "status": 200,
+  "answer": {
+   "state": "done",
+   "warnings": []
+  }
+ },
+ {
+  "route": "POST /api/memories/undo",
+  "request": {
+   "undo": "0a23972afd97076a1995a6d4ffe125ed"
+  },
+  "status": 404,
+  "answer": {
+   "error": "There is no such memory."
+  }
+ },
+ {
+  "route": "POST /api/settings",
+  "request": {
+   "open_in_threads": false
+  },
+  "status": 200,
+  "answer": {
+   "settings": {
+    "open_in_threads": false
+   }
+  }
+ },
+ {
+  "route": "POST /api/count",
+  "request": {
+   "what": "search"
+  },
+  "status": 200,
+  "answer": {
+   "ok": true
+  }
+ },
+ {
+  "route": "POST /api/sync",
+  "request": {},
+  "status": 200,
+  "answer": {
+   "sync": {
+    "state": "syncing",
+    "at": "<time>"
+   }
+  }
+ },
+ {
+  "route": "POST /api/sync",
+  "request": {
+   "push_access": "a-version"
+  },
+  "status": 403,
+  "answer": {
+   "error": "Only the personal account pushes access files."
+  }
+ },
+ {
+  "route": "GET /api/home",
+  "status": 200,
+  "answer": {
+   "viewer": "acme",
+   "schema": 2,
+   "generated_at": "<time>",
+   "host": "my-laptop",
+   "erudition": "<version>",
+   "needs_you": {
+    "state": "ok",
+    "message": null,
+    "fix": null,
+    "items": [
+     {
+      "kind": "check",
+      "title": "Settings failed on this machine",
+      "detail": "Run `erudition doctor --scope acme` from the personal account.",
+      "note": null,
+      "command": null,
+      "fix": null,
+      "host": "my-laptop",
+      "account": "acme",
+      "checked_at": "2026-03-10T05:00:00Z"
+     },
+     {
+      "kind": "check",
+      "title": "Skills failed on desk-pc",
+      "detail": "Run `erudition doctor --scope acme` from the personal account.",
+      "note": null,
+      "command": null,
+      "fix": null,
+      "host": "desk-pc",
+      "account": "acme",
+      "checked_at": "2026-03-09T20:00:00Z"
+     },
+     {
+      "kind": "blocked",
+      "title": "Bakery is blocked",
+      "detail": "Waiting for the price list",
+      "note": {
+       "path": "01-Projects/Bakery/Bakery.md",
+       "open": "<vault>/01-Projects/Bakery/Bakery.md"
+      },
+      "command": null
+     },
+     {
+      "kind": "draft",
+      "title": "Planned the holiday menu",
+      "detail": null,
+      "note": null,
+      "command": null,
+      "id": "d1",
+      "date": "2026-03-05",
+      "project": "Bakery",
+      "what": "Planned the holiday menu",
+      "outcome": "",
+      "account": "acme",
+      "line": "- [[Bakery]] Planned the holiday menu (auto:session, acme) ^d1"
+     }
+    ]
+   },
+   "activity": {
+    "state": "ok",
+    "message": null,
+    "fix": null,
+    "days": [
+     {
+      "date": "2026-03-10",
+      "note": null,
+      "projects": [
+       {
+        "name": "Bakery",
+        "note": {
+         "path": "01-Projects/Bakery/Bakery.md",
+         "open": "<vault>/01-Projects/Bakery/Bakery.md"
+        },
+        "lines": [
+         {
+          "key": "d962be5dce3b9adb",
+          "what": "Fixed the form rejecting long names",
+          "outcome": "",
+          "source": "manual",
+          "account": "",
+          "at": "2026-03-10",
+          "new": false
+         },
+         {
+          "key": "s1",
+          "what": "Fixed the order form",
+          "outcome": "Live, two orders resent",
+          "source": "session",
+          "account": "acme",
+          "at": "2026-03-10",
+          "new": false
+         }
+        ],
+        "commits": 22
+       }
+      ]
+     }
+    ],
+    "new_count": 0
+   },
+   "health": {
+    "state": "ok",
+    "message": null,
+    "fix": null,
+    "machines": [
+     {
+      "host": "my-laptop",
+      "this_machine": true,
+      "state": "failed",
+      "erudition": "0.13.0",
+      "pin": "0.13.0",
+      "accounts": {
+       "acme": {
+        "checked_at": "2026-03-10T05:00:00Z",
+        "failed": [
+         "Settings"
+        ],
+        "warned": [
+         "Version"
+        ]
+       }
+      }
+     },
+     {
+      "host": "desk-pc",
+      "this_machine": false,
+      "state": "failed",
+      "erudition": "0.12.0",
+      "pin": "0.13.0",
+      "accounts": {
+       "acme": {
+        "checked_at": "2026-03-09T20:00:00Z",
+        "failed": [
+         "Skills"
+        ],
+        "warned": []
+       }
+      }
+     }
+    ],
+    "problems": [
+     {
+      "account": "acme",
+      "name": "Settings",
+      "status": "fail",
+      "detail": "Run `erudition doctor --scope acme` from the personal account.",
+      "fix": null,
+      "checked_at": "2026-03-10T05:00:00Z"
+     },
+     {
+      "account": "acme",
+      "name": "Version",
+      "status": "warn",
+      "detail": "Run `erudition doctor --scope acme` from the personal account.",
+      "fix": null,
+      "checked_at": "2026-03-10T05:00:00Z"
+     }
+    ],
+    "doctor_age_hours": 3.0,
+    "lint": {
+     "errors": 0,
+     "warnings": 0,
+     "age_hours": 1.0
+    },
+    "pin": "0.13.0",
+    "installed": "<version>"
+   },
+   "access": {
+    "state": "ok",
+    "message": null,
+    "fix": null,
+    "in_force": [
+     {
+      "account": "acme",
+      "everything": false,
+      "zones": [
+       {
+        "zone": "professional/acme",
+        "allow": [
+         "read",
+         "write",
+         "log"
+        ]
+       }
+      ]
+     }
+    ],
+    "pending_lines": []
+   },
+   "projects": {
+    "state": "ok",
+    "message": null,
+    "fix": null,
+    "projects": [
+     {
+      "name": "Bakery",
+      "note": {
+       "path": "01-Projects/Bakery/Bakery.md",
+       "open": "<vault>/01-Projects/Bakery/Bakery.md"
+      },
+      "status": "paused",
+      "blocked": "Waiting for the price list",
+      "next": [
+       "Holiday menu page",
+       "Photos of the cakes",
+       "Ask the baker"
+      ],
+      "open_count": 3,
+      "next_count": 1,
+      "board": null
+     }
+    ]
+   },
+   "sync": {
+    "state": "synced",
+    "at": "<time>"
+   },
+   "settings": {
+    "open_in_threads": false
+   },
+   "doctor_running": false
+  }
+ },
+ {
+  "route": "POST /api/bye",
+  "request": {
+   "page": "tab-1",
+   "thread": "thread-bakery"
+  },
+  "status": 200,
+  "answer": {
+   "ok": true
+  }
+ }
+]

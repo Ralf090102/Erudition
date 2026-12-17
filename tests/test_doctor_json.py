@@ -494,6 +494,11 @@ def _vault_settings_not_json(world, monkeypatch):
     (world["vault"] / ".claude" / "settings.json").write_text("{", encoding="utf-8")
 
 
+def _vault_settings_too_deep(world, monkeypatch):
+    (world["vault"] / ".claude").mkdir()
+    (world["vault"] / ".claude" / "settings.json").write_text("[" * 200_000, encoding="utf-8")
+
+
 def _lock_gone_after_the_scope_was_read(world, monkeypatch):
     """The lock disappears between run_scope's read of it and the deny check's."""
     from erudition.manifest import load_manifest
@@ -547,6 +552,7 @@ def _gh_that_cannot_start(world, monkeypatch):
     (_no_skills_dir, ACCOUNT, "❌ skills: the manifest has no [bootstrap] skills_dir → add it"),
     (_hooks_removed, ACCOUNT, "❌ hooks: settings.json lacks the --scope acme hooks → erudition bootstrap --scope acme"),
     (_vault_settings_not_json, ACCOUNT, "⚠️ vault hooks: .claude/settings.json isn't valid JSON; can't check it"),
+    (_vault_settings_too_deep, ACCOUNT, "⚠️ vault hooks: .claude/settings.json isn't valid JSON; can't check it"),
     (_lock_gone_after_the_scope_was_read, ACCOUNT,
      f"❌ deny: {access.LOCK_PATH} is missing → run `erudition access approve` as the personal account"),
     (_every_zone_entry_exists, None, "✅ zones: 2 zone(s), every notes path exists"),
@@ -557,7 +563,7 @@ def _gh_that_cannot_start(world, monkeypatch):
     (_no_claude, ACCOUNT, "ℹ️ login: claude not found"),
     (_no_gh, ACCOUNT, "ℹ️ gh login: not logged in (or gh not found)"),
     (_gh_that_cannot_start, ACCOUNT, "ℹ️ gh login: not logged in (or gh not found)"),
-], ids=["no config_dir", "mcp env", "no skills_dir", "no hooks", "vault settings", "lock gone", "zones",
+], ids=["no config_dir", "mcp env", "no skills_dir", "no hooks", "vault settings", "vault settings too deep", "lock gone", "zones",
         "logged in", "auth not json", "auth fails", "no claude", "no gh", "gh can't start"])
 def test_each_broken_part_gets_its_own_line(scoped, capsys, monkeypatch, breaks, scope, expected):
     _bootstrap(scoped, capsys)

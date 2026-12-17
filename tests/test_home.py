@@ -47,14 +47,14 @@ def test_the_document(vault):
     doc = build(vault)
     json.dumps(doc)
 
-    def note(rel: str) -> str:
-        return str(vault / rel)
+    def note(rel: str) -> dict:
+        return {"path": rel, "open": str(vault / rel)}
 
     here = {"host": "my-laptop", "account": "personal", "checked_at": "2026-03-10T06:00:00Z"}
     ok = {"state": "ok", "message": None, "fix": None}
 
     def line(key, what, outcome="", source="manual", account=""):
-        return {"key": key, "what": what, "outcome": outcome, "source": source, "account": account, "new": False}
+        return {"key": key, "what": what, "outcome": outcome, "source": source, "account": account, "at": "2026-03-10", "new": False}
 
     by_hand = hashlib.sha256(b"2026-03-10 - [[Bakery]] Fixed the form rejecting long names (manual)").hexdigest()[:16]
     assert doc["activity"] == {**ok, "new_count": 0, "days": [{
@@ -130,11 +130,11 @@ def test_the_document(vault):
 
     assert doc["projects"] == {**ok, "projects": [
         {"name": "Garden", "note": note("01-Projects/Garden/Garden.md"), "status": "building", "blocked": "",
-         "next": ["Check the two beds", "Order seeds", "Compost"], "open_count": 4, "board": None},
+         "next": ["Check the two beds", "Order seeds", "Compost"], "open_count": 4, "next_count": 2, "board": None},
         {"name": "Bakery", "note": note("01-Projects/Bakery/Bakery.md"), "status": "paused",
-         "blocked": "Waiting for the price list", "next": ["Holiday menu page"], "open_count": 1, "board": None}]}
+         "blocked": "Waiting for the price list", "next": ["Holiday menu page"], "open_count": 1, "next_count": 1, "board": None}]}
     assert {key: doc[key] for key in ("schema", "generated_at", "host", "erudition")} == {
-        "schema": 1, "generated_at": "2026-03-10T09:00:00+01:00", "host": "my-laptop", "erudition": erudition.__version__}
+        "schema": 2, "generated_at": "2026-03-10T09:00:00+01:00", "host": "my-laptop", "erudition": erudition.__version__}
 
 
 def acme(vault) -> access.AccountView:
@@ -148,12 +148,12 @@ def test_the_document_of_a_work_account(vault):
     doc = home.build(ui_world.config(), NOW, home.SeenStore(vault, "acme"), acme(vault))
     json.dumps(doc)
     ok = {"state": "ok", "message": None, "fix": None}
-    bakery = str(vault / "01-Projects/Bakery/Bakery.md")
+    bakery = {"path": "01-Projects/Bakery/Bakery.md", "open": str(vault / "01-Projects/Bakery/Bakery.md")}
     advice = "Run `erudition doctor --scope acme` from the personal account."
     by_hand = hashlib.sha256(b"2026-03-10 - [[Bakery]] Fixed the form rejecting long names (manual)").hexdigest()[:16]
     here = {"account": "acme", "checked_at": "2026-03-10T05:00:00Z", "detail": advice, "fix": None}
     assert doc == {
-        "viewer": "acme", "schema": 1, "generated_at": "2026-03-10T09:00:00+01:00", "host": "my-laptop",
+        "viewer": "acme", "schema": 2, "generated_at": "2026-03-10T09:00:00+01:00", "host": "my-laptop",
         "erudition": erudition.__version__,
         "needs_you": {**ok, "items": [
             {"kind": "check", "title": "Settings failed on this machine", "note": None, "command": None, "host": "my-laptop",
@@ -168,9 +168,9 @@ def test_the_document_of_a_work_account(vault):
         "activity": {**ok, "new_count": 0, "days": [{"date": "2026-03-10", "note": None, "projects": [
             {"name": "Bakery", "note": bakery, "commits": 22, "lines": [
                 {"key": by_hand, "what": "Fixed the form rejecting long names", "outcome": "", "source": "manual",
-                 "account": "", "new": False},
+                 "account": "", "at": "2026-03-10", "new": False},
                 {"key": "s1", "what": "Fixed the order form", "outcome": "Live, two orders resent", "source": "session",
-                 "account": "acme", "new": False}]}]}]},
+                 "account": "acme", "at": "2026-03-10", "new": False}]}]}]},
         "health": {
             **ok, "pin": "0.13.0", "installed": erudition.__version__, "doctor_age_hours": 3.0,
             "lint": {"errors": 0, "warnings": 0, "age_hours": 1.0},
@@ -185,7 +185,18 @@ def test_the_document_of_a_work_account(vault):
              "zones": [{"zone": "professional/acme", "allow": ["read", "write", "log"]}]}]},
         "projects": {**ok, "projects": [
             {"name": "Bakery", "note": bakery, "status": "paused", "blocked": "Waiting for the price list",
-             "next": ["Holiday menu page"], "open_count": 1, "board": None}]}}
+             "next": ["Holiday menu page"], "open_count": 1, "next_count": 1, "board": None}]}}
+
+
+def test_a_line_that_starts_with_a_time_carries_it(vault):
+    add_log(vault, "- [[Garden]] 9:05 Watered the beds (manual) ^t1")
+    add_log(vault, "- [[Garden]] 25:99 is no time (manual) ^t2")
+    add_log(vault, "- [[Garden]] 14:20-15:00 Planted (manual) ^t3")
+    found = {line["key"]: (line["at"], line["what"]) for day in build(vault)["activity"]["days"] for group in day["projects"]
+             for line in group["lines"]}
+    assert found["t1"] == ("2026-03-10T09:05", "Watered the beds"), "the page shows the time beside the line"
+    assert found["t2"] == ("2026-03-10", "25:99 is no time") and found["g1"][0] == "2026-03-10"
+    assert found["t3"] == ("2026-03-10T14:20", "14:20-15:00 Planted")
 
 
 def test_what_is_new_is_kept_per_account(vault):

@@ -10,10 +10,15 @@ itself. This module is Erudition's equivalent, dispatched by
 
 - `session-start` (the vault's own settings): pull, render CURRENT.md /
   Dashboard.md / Installed.md, inject CURRENT.md, and with the transcript
-  digest on, launch its backfill and add nudge lines.
+  digest on, launch its backfill and add nudge lines. In a T3 Code thread
+  this hook, `repo-start` and the scoped one also have the agent open the
+  thread's page (erudition/threadpage.py).
 - `stop` (vault): mirror memory, lint, re-render the Dashboard, scan new
   automated Daily lines, commit and push. Stop, not SessionEnd, carries the
   memory mirror because it fires after every turn.
+- `repo-start`, `repo-stop` (user level, personal account, every repo but the
+  vault): pull the vault when a session starts, sync it after each turn
+  (erudition/syncing.py).
 - `session-end` (user level, every repo): launch the digest for the session
   that just ended.
 - `thread-filter` (PostToolUse, scoped only): cut what an account that isn't
@@ -56,10 +61,11 @@ import sys
 from pathlib import Path
 
 import erudition
-from erudition import access, git_utils
+from erudition import access, git_utils, syncing
 from erudition.config import configured_vault_path, load_config
 from erudition.interface import InterfaceError, load_interface
 from erudition.manifest import ManifestError, host_key, load_manifest
+from erudition.syncing import _access_hold, _daily_problems
 
 
 def _err(line: object) -> None:
@@ -113,7 +119,7 @@ def _read_stdin() -> str:
 def _parse_hook_input(stdin_text: str) -> dict:
     try:
         data = json.loads(stdin_text) if stdin_text.strip() else {}
-    except ValueError:
+    except (ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
 
@@ -217,16 +223,16 @@ def _mirror_refusal(config, target: Path) -> str | None:
     return None
 
 
-def _daily_problems(config, manifest) -> list[str]:
-    """With the transcript digest on, the automated lines added to Daily
-    notes that must not be committed. Raises when the scan can't run (the
-    interface doesn't load, git fails): the caller then holds the commit."""
-    if not manifest.automation.enabled:
-        return []
-    interface = load_interface(config.vault_path, manifest)
-    if interface is None:
-        return []
-    return git_utils.unsafe_daily_lines(config.vault_path, interface, manifest.automation.deny_terms)
+SYNC_WAIT_SECONDS = 30
+
+
+def _one_at_a_time(vault: Path, step, *args) -> list[str]:
+    """`step(*args)`'s lines, run while no other sync touches the vault."""
+    try:
+        with syncing.lock(vault, SYNC_WAIT_SECONDS):
+            return step(*args)
+    except OSError as exc:
+        return [f"⚠️ git sync skipped: {exc}"]
 
 
 def _git_sync_at_stop(config, say) -> None:
@@ -241,14 +247,17 @@ def _git_sync_at_stop(config, say) -> None:
         return
     if not (manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path)):
         return
+    for line in _one_at_a_time(config.vault_path, _commit_and_push, config, manifest):
+        say(line)
+
+
+def _commit_and_push(config, manifest) -> list[str]:
     try:
         problems = _daily_problems(config, manifest)
     except Exception as exc:  # noqa: BLE001
-        say(f"⚠️ Daily scan could not run ({exc}); not committed. The next Stop retries.")
-        return
+        return [f"⚠️ Daily scan could not run ({exc}); not committed. The next Stop retries."]
     held = [f"⚠️ {problem}; not committed. Fix the line, the next Stop commits it." for problem in problems]
-    for line in held or git_utils.sync_at_stop(config.vault_path):
-        say(line)
+    return held or git_utils.sync_at_stop(config.vault_path)
 
 
 def _lint_at_stop(config) -> str | None:
@@ -349,7 +358,7 @@ def _status_lines(config, manifest, scoped: bool) -> list[str]:
     SCOPE_STATUS strings instead of the details."""
     lines = []
     if manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path):
-        pulled = git_utils.sync_at_session_start(config.vault_path)
+        pulled = _one_at_a_time(config.vault_path, git_utils.sync_at_session_start, config.vault_path)
         lines.extend(_scope_sync_status(pulled) if scoped else pulled)
     installed, pinned = erudition.__version__, manifest.erudition_version
     if pinned and pinned != installed:
@@ -431,6 +440,61 @@ def _session_end(hook_input: dict) -> None:
     _refresh_deny_rules(config.vault_path)
 
 
+def _in_the_vault(hook_input: dict, vault: Path) -> bool:
+    """Whether the session's project is the vault, whose own hooks then sync
+    it. The project folder decides, not where the session has since gone:
+    Claude Code loads a project's hooks once."""
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or os.getcwd()
+    return _inside(project, vault)
+
+
+REPO_SYNC_WAIT_SECONDS = 5
+
+
+def _repo_start(hook_input: dict) -> dict:
+    """A personal session starts in a repo: pull the vault. Says something
+    only when the user has to act, or about the thread's page."""
+    config = load_config(in_cwd=False)
+    if _in_the_vault(hook_input, config.vault_path):
+        return {}
+    warning = syncing.pull(config, wait=REPO_SYNC_WAIT_SECONDS, back_off=True)
+    lines = [f"⚠️ Vault not pulled: {' '.join(warning.split())}"] if warning else []
+    lines += _page_line(config.vault_path, hook_input)
+    return _session_context("\n".join(lines) + "\n") if lines else {}
+
+
+def _repo_stop(hook_input: dict) -> dict:
+    """A personal session's turn ends in a repo: sync the vault when it has
+    something to send. A problem is one line, said when it is new: not while
+    the previous sync already ended with it. A sync that is already running
+    carries this change, or the next turn does."""
+    config = load_config(in_cwd=False)
+    vault = config.vault_path
+    if _in_the_vault(hook_input, vault) or syncing.nothing_to_send(vault):
+        return {}
+    previous = syncing.last(vault)
+    result = syncing.sync(config, wait=REPO_SYNC_WAIT_SECONDS, back_off=True)
+    message = _sync_message(result)
+    if message is None or (previous is not None and message == _sync_message(previous)):
+        return {}
+    return {"systemMessage": message}
+
+
+_SYNC_TROUBLE = {"failed": "Vault sync failed", "conflict": "Vault sync stopped", "held": "Vault changes not pushed"}
+
+
+def _sync_message(result: syncing.SyncResult) -> str | None:
+    trouble = _SYNC_TROUBLE.get(result.state)
+    if trouble is None or result.lines == [syncing.BUSY]:
+        return None
+    return f"⚠️ {trouble}: {' '.join(result.lines[0].split())}"
+
+
+def _scope_repo_hook(name: str, hook_input: dict) -> dict:
+    """The repo hooks are the personal account's."""
+    return {}
+
+
 def _session_start(hook_input: dict) -> dict:
     """The session-start lines come before the note, since they may pull."""
     config = _hook_config()
@@ -438,7 +502,19 @@ def _session_start(hook_input: dict) -> dict:
     _refresh_deny_rules(config.vault_path)
     note = _render_session_note(config, lines)
     _automation_at_start(config, lines)
-    return session_start_payload(config.vault_path, note, lines)
+    page = _page_line(config.vault_path, hook_input)
+    return session_start_payload(config.vault_path, note, [*lines, *page])
+
+
+def _page_line(vault: Path, hook_input: dict, account: str = access.PERSONAL) -> list[str]:
+    """What a session in a T3 Code thread is told about its page."""
+    from erudition import threadpage
+
+    def report(exc: BaseException) -> None:
+        _err(f"page not opened: {exc if account == access.PERSONAL else _scoped_error(exc, account, 'session-start', vault)}")
+
+    said = threadpage.at_start(vault, hook_input, account, report)
+    return [said] if said else []
 
 
 def _automation_at_start(config, lines: list[str], today=None) -> None:
@@ -656,6 +732,7 @@ def _scope_session_start(name: str, hook_input: dict) -> dict:
     except Exception as exc:  # noqa: BLE001
         _err(f"scope brief skipped: {_scoped_error(exc, name, 'session-start', config.vault_path)}")
         brief = f"Scope {name}"
+    lines += _page_line(config.vault_path, hook_input, name)
     return _session_context(brief + "".join(f"\n{line}" for line in lines) + "\n")
 
 
@@ -678,7 +755,7 @@ def _hooks_out_of_date(view: access.AccountView) -> bool:
     folder = access.account_config_dir(view.table, view.account, host_key())
     try:
         settings = json.loads((folder / "settings.json").read_text(encoding="utf-8")) if folder else None
-    except (OSError, ValueError):
+    except (OSError, ValueError, RecursionError):
         return False
     return isinstance(settings, dict) and bool(bootstrap.scope_hooks_missing(settings, view.account))
 
@@ -801,7 +878,7 @@ def _project_note(vault: Path, view, root: str, name: str):
     ]
     for rel in candidates:
         path = vault / rel
-        if view.may(rel, "read") and path.is_file():
+        if (view is None or view.may(rel, "read")) and path.is_file():
             text = path.read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
             return lint.parse_note(rel, text, len(text.encode("utf-8")))
     return None
@@ -936,41 +1013,33 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
     except Exception as exc:  # noqa: BLE001
         _err(f"lint skipped: {_scoped_error(exc, name, 'stop', config.vault_path)}")
     if manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path):
-        hold: str | None = "held"
-        try:
-            problems = _daily_problems(config, manifest)
-        except Exception as exc:  # noqa: BLE001
-            _err(f"daily scan skipped: {_scoped_error(exc, name, 'stop', config.vault_path)}")
-        else:
-            hold = "held" if problems else _access_hold(config)
-        messages.extend([scope_status(hold)] if hold else _scope_sync_status(git_utils.sync_at_stop(config.vault_path)))
+        hold: list[str] = []
+        warnings = _one_at_a_time(config.vault_path, _scope_commit_and_push, name, config, manifest, hold)
+        messages.extend(hold or _scope_sync_status(warnings))
     return {"systemMessage": "\n".join(messages)} if messages else {}
 
 
-def _access_hold(config) -> str | None:
-    """Why a non-personal Stop must not commit, as a SCOPE_STATUS key:
-    "access" when the manifest or the access lock differs from what the
-    personal account last pushed (uncommitted, or committed locally and not
-    yet upstream) or git can't tell, "upstream" when the branch has none to
-    compare with. The tree is then left for the personal account to review
-    instead of pushing a forged access table. None when both files are the
-    pushed ones. A manifest outside the vault is not the vault's to push."""
-    paths = [access.LOCK_PATH]
-    manifest = Path(config.vault_path) / config.manifest_path
-    if access.inside(manifest, Path(config.vault_path)):
-        paths.insert(0, str(manifest))
+def _scope_commit_and_push(name: str, config, manifest, hold: list[str]) -> list[str]:
+    """The account's git step: its raw warnings, or a status line in `hold`
+    when nothing may be committed, or when the commit to push holds access
+    files that changed after that was checked."""
+    def may_push(tip: git_utils.Tip) -> bool:
+        changed = _access_hold(config, tip)
+        if changed:
+            hold.append(scope_status(changed))
+        return changed is None
+
+    held: str | None = "held"
     try:
-        result = git_utils.run_git(config.vault_path, "status", "--porcelain", "--", *paths)
-        if result.returncode == 0 and not result.stdout.strip():
-            if git_utils.run_git(config.vault_path, "rev-parse", "--verify", "-q", "@{upstream}").returncode != 0:
-                return "upstream"
-            result = git_utils.run_git(config.vault_path, "diff", "--name-only", "@{upstream}...HEAD", "--", *paths)
-        if result.returncode != 0:
-            raise RuntimeError(result.stderr)
+        problems = _daily_problems(config, manifest)
     except Exception as exc:  # noqa: BLE001
-        _err(f"access file check failed: {exc}")
-        return "access"
-    return "access" if result.stdout.strip() else None
+        _err(f"daily scan skipped: {_scoped_error(exc, name, 'stop', config.vault_path)}")
+    else:
+        held = "held" if problems else _access_hold(config)
+    if held is None:
+        return git_utils.sync_at_stop(config.vault_path, may_push)
+    hold.append(scope_status(held))
+    return []
 
 
 def _scope_session_end(name: str, hook_input: dict) -> None:
@@ -1151,6 +1220,8 @@ _SESSION_HOOKS = {
     "session-start": (_session_start, _scope_session_start),
     "stop": (_personal_stop, _scope_stop),
     "session-end": (_session_end, _scope_session_end),
+    "repo-start": (_repo_start, _scope_repo_hook),
+    "repo-stop": (_repo_stop, _scope_repo_hook),
 }
 
 
@@ -1186,6 +1257,29 @@ def _active_scope(requested: str | None, hook_input: dict, surface: str) -> str 
                 vault, account=requested or account.id, action="use", path="", zone=None, rule=rule, surface=surface
             )
         raise
+
+
+def _tell_page(requested: str | None, hook_input: dict) -> None:
+    """A session starts in a T3 Code thread: tell the page's server whose it
+    is, before anything that can fail or refuse, so no other account's tab
+    stays logged in beside it. A session of an account nobody approved ends
+    them all. Costs nothing when no server runs, and never raises."""
+    if not os.environ.get("T3CODE_THREAD_ID"):
+        return
+    try:
+        from erudition import threadpage, ui
+
+        thread = threadpage.own_thread()
+        vault, _, account = _account_of(hook_input, quiet=True)
+        if thread is None or vault is None:
+            return
+        names = {"personal": requested or access.PERSONAL, "account": account.id}
+        ui.tell_bound(vault, names.get(account.kind, NOBODY), thread)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
+        _err(f"the thread's page was not told ({type(exc).__name__})")
+
+
+NOBODY = "(not approved)"
 
 
 def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
@@ -1227,6 +1321,8 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     if subcommand == "thread-filter":
         return _run_thread_filter(requested, stdin_text)
     hook_input = _parse_hook_input(stdin_text)
+    if subcommand in ("session-start", "repo-start"):
+        _tell_page(requested, hook_input)
     try:
         account = _active_scope(requested, hook_input, subcommand or "<none>")
     except access.AccessRefused as exc:

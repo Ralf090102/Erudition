@@ -12,17 +12,20 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
+import threading
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
 
 from erudition import logline
-from erudition.dailynote import WORKDIR, read_json, write_bytes_atomic
+from erudition.dailynote import WORKDIR, _retrying, ensure_workdir, read_json, write_bytes_atomic
 from erudition.git_utils import committed_lines, knows_content
 
 RECORD = ".erudition-mirror.json"
 INDEX = "MEMORY.md"
 START, END = "<!-- erudition:start -->", "<!-- erudition:end -->"
+_INDEX_TRIES = 3
 _POINTER = re.compile(r"- \[[^\]]*\]\(")
 
 
@@ -125,8 +128,9 @@ class _Mirror:
         if have is not None and have != data and not self._ours(rel, have):
             self.kept.append(rel)
             return
-        if have != data:
-            write_bytes_atomic(self.vault, dest, data)
+        if have != data and not _replace_if_it_holds(self.vault, dest, data, have):
+            self.kept.append(rel)
+            return
         self.files[rel] = digest(data)
 
     def _delete_orphans(self, sources: set[str]) -> None:
@@ -156,29 +160,36 @@ class _Mirror:
     def _merge_index(self, source: bytes | None) -> str | None:
         """Put the vault's index into the target's MEMORY.md as its marked
         block. Returns the block's text for the record, None without one.
-        The file is read again just before the write, since the agent takes
-        no lock; a change in between starts the merge over, once."""
+        The agent takes no lock, so a file that changed meanwhile starts the
+        merge over; one that keeps changing is left to the next run."""
         dest = self.target / INDEX
         lines = None if source is None else source.decode("utf-8").replace("\r\n", "\n").rstrip("\n").split("\n")
         if self._blocked(dest):
             self.kept.append(INDEX)
             return self.last_block
-        for attempt in range(2):
+        for _ in range(_INDEX_TRIES):
             raw = dest.read_bytes() if dest.exists() else None
             start_over = raw is not None and self.first_run and (raw == source or self._ours(INDEX, raw))
             merged = self._merged("" if raw is None or start_over else raw.decode("utf-8"), lines)
             if merged is None:
                 self.kept.append(INDEX)
                 return self.last_block
-            if attempt == 0 and (dest.read_bytes() if dest.exists() else None) != raw:
-                continue
-            break
-        if not merged:
-            if raw is not None:
-                dest.unlink()
-        elif merged.encode() != raw:
-            write_bytes_atomic(self.vault, dest, merged.encode())
-        return None if lines is None else "\n".join(lines)
+            if self._put_index(dest, merged.encode(), raw):
+                return None if lines is None else "\n".join(lines)
+        self.kept.append(INDEX)
+        return self.last_block
+
+    def _put_index(self, dest: Path, merged: bytes, raw: bytes | None) -> bool:
+        """Whether `dest`, which held `raw`, now holds `merged`; an empty
+        index is no file."""
+        if merged:
+            return merged == raw or _replace_if_it_holds(self.vault, dest, merged, raw)
+        if raw is None:
+            return True
+        if dest.read_bytes() != raw:
+            return False
+        dest.unlink()
+        return True
 
     def _merged(self, text: str, lines: list[str] | None) -> str | None:
         """`text` with its block replaced by `lines` (removed for None), or
@@ -236,6 +247,33 @@ class _Mirror:
                     "Delete a file there to get the vault's copy.")
             message += f"\n{kept}"
         return MirrorReport(True, message, self.kept, kept if self.kept != self.was_kept else "")
+
+
+def _replace_if_it_holds(vault: Path, target: Path, data: bytes, expected: bytes | None) -> bool:
+    """Replace `target` with `data` in one rename if it holds `expected`
+    (None: if nothing is there) at that moment. The check is part of what is
+    retried, so waiting for a file in use never overwrites what its writer
+    left there."""
+    target.parent.mkdir(parents=True, exist_ok=True)
+    workdir = ensure_workdir(vault / WORKDIR)
+    same_volume = os.stat(workdir).st_dev == os.stat(target.parent).st_dev
+    temp = (workdir if same_volume else target.parent) / f".mirror-{os.getpid()}-{threading.get_ident()}.erudition.tmp"
+
+    def replace() -> bool:
+        there = os.path.lexists(target)
+        if there != (expected is not None) or there and (target.is_symlink() or target.read_bytes() != expected):
+            return False
+        os.replace(temp, target)
+        return True
+
+    try:
+        with temp.open("wb") as f:
+            f.write(data)
+            f.flush()
+            os.fsync(f.fileno())
+        return _retrying(replace, temp)
+    finally:
+        temp.unlink(missing_ok=True)
 
 
 def _is_inside(rel: object) -> bool:

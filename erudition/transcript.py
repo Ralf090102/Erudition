@@ -86,7 +86,7 @@ def parse(path: str | Path) -> Session | None:
         for raw in handle:
             try:
                 record = json.loads(raw)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if isinstance(record, dict):
                 _take(session, record)
@@ -175,7 +175,7 @@ def _log_results(session: Session, content) -> None:
             continue
         call_id = block.get("tool_use_id")
         call = session.log_calls.pop(call_id, None) if isinstance(call_id, str) else None
-        if call is None or not _result_text(block.get("content")).startswith(("Logged to ", "Already logged: ")):
+        if call is None or not unwrapped(_result_text(block.get("content"))).startswith(("Logged to ", "Already logged: ")):
             continue
         project, made_at = call
         session.logged_projects.append(project)
@@ -189,6 +189,19 @@ def _result_text(content) -> str:
         return "\n".join(b.get("text", "") for b in content
                          if isinstance(b, dict) and isinstance(b.get("text"), str)).strip()
     return ""
+
+
+def unwrapped(text: str) -> str:
+    """An MCP tool's own text: Claude Code stores it as `{"result": …}`
+    (checked 2026-12-17, 2.1.351)."""
+    if text.startswith('{"result"'):
+        try:
+            data = json.loads(text)
+        except (ValueError, RecursionError):
+            return text
+        if isinstance(data, dict) and isinstance(data.get("result"), str):
+            return data["result"]
+    return text
 
 
 def logged_itself(session: Session, project: str) -> bool:

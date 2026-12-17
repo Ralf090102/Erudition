@@ -1,0 +1,65 @@
+/* What the whole page shares. A view keeps its own answers in its own file;
+   what a person opened, typed or waits for is here, so a redraw keeps it. */
+
+export const S = {
+  key: null, thread: null, out: false, gone: false, loadedAt: null,
+  route: {name: "home", arg: "", params: new URLSearchParams()}, entry: null, restore: null,
+  home: null, all: new Set(), open: new Set(), focus: null,
+  changes: 0,
+};
+export const UNDO_MS = 6_000;
+export const $ = id => document.getElementById(id);
+
+/* `draw` shows what a person just did. `drawSoon` shows news from outside: it
+   waits while they type or have text selected. */
+let drawer = () => {}, sooner = () => {}, loader = () => {};
+export const onDraw = (draw, soon, load) => { [drawer, sooner, loader] = [draw, soon, load]; };
+export const draw = () => drawer();
+export const drawSoon = () => sooner();
+export const reload = refresh => loader(refresh);
+export const say = text => { if (!S.out) $("said").textContent = text; };
+
+/* --- open edits: every text being typed, by what it changes. `from` is what
+   it started with, `now` what stands in the fields, `sent` what was saved
+   last. An edit goes only when it is saved or given up. --- */
+
+export const edits = new Map();
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+export const isChanged = edit => !same(edit.now, edit.from);
+export function open(key, from, more) {
+  if (!edits.has(key)) edits.set(key, {key, from, now: {...from}, sent: null, told: null, asking: false, ...more});
+  S.focus = `${Object.keys(from)[0]} ${key}`;
+  draw();
+}
+export const sending = edit => Object.assign(edit, {sent: {...edit.now}, told: null, asking: false});
+/* What was typed since it was sent stays open, on top of what was saved. */
+export function saved(edit) {
+  if (same(edit.now, edit.sent)) edits.delete(edit.key);
+  else edit.from = edit.sent;
+}
+addEventListener("beforeunload", event => { if ([...edits.values()].some(isChanged)) event.preventDefault(); });
+
+/* After an answer the focus goes to `to`, unless the person has left `own`,
+   the things whose keys end with it, for somewhere else. */
+export function passFocus(to, own) {
+  const at = document.activeElement, key = at?.dataset.k;
+  if (at === document.body || key === "title" || key?.endsWith(own)) S.focus = to;
+}
+/* An answer to a person who has moved on is news from outside. */
+export const drawAnswer = edit => edit || S.focus ? draw() : drawSoon();
+
+/* --- addresses: the view and what it shows, in the address's hash --- */
+
+const encoded = path => path.split("/").map(encodeURIComponent).join("/");
+const decoded = text => { try { return decodeURIComponent(text); } catch { return text; } };
+const VIEWS = ["thread", "note", "search", "memories"];
+
+export function address(name, arg = "", params = {}) {
+  const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value)).toString();
+  return `#/${name === "home" ? "" : name}${arg ? `/${encoded(arg)}` : ""}${query ? `?${query}` : ""}`;
+}
+export function routeOf(hash) {
+  const [path, query = ""] = hash.replace(/^#\/?/, "").split("?", 2);
+  const [name, ...rest] = path.split("/");
+  return {name: VIEWS.includes(name) ? name : "home", arg: rest.map(decoded).join("/"), params: new URLSearchParams(query)};
+}
