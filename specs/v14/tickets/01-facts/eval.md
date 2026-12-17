@@ -1,7 +1,6 @@
 # 01 facts: eval
 
-- **Claude-runs:** each of 1 to 8 has its command and output in `evidence/facts.md`. The toy server is run with each key alone and with none.
-- **Claude-runs:** `scripts/v14_facts.py` on the Mac prints what the file already says.
-- **User-checks (Windows):** the same script from a work thread; its output pasted into `evidence/facts.md`. Not a blocker for 02 to 08.
+- **Claude-runs:** each of 1 to 8 has its result in `evidence/facts.md`. The toy server is run with each key alone and with none.
+- Windows: in 09 (A2).
 
-Done when no "open" line is left except the Windows one, if it waits.
+Done when no "open" line is left.

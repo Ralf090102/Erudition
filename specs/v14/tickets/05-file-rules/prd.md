@@ -5,8 +5,8 @@ The stopgap (D11) becomes part of the deny rules Erudition writes for every non-
 ## Behaviour
 
 1. `denyrules.deny_rules` also denies `Read` and `Edit` on:
-   - for every other account in the lock, the personal one included: the conversation entries of its Claude config folder on this host (the list from 01: at least `projects/`, `history.jsonl`, `file-history/`);
-   - in T3 Code's data folder: `*.sqlite*`, `logs/`, `db-backup/`, `worktrees/` of repos the account can't read, and what 01.5 adds;
+   - for every other account in the lock, the personal one included: the conversation entries of its Claude config folder on this host (`projects/`, `history.jsonl`, `file-history/`, `plans/`, `tasks/`, `todos/`, `paste-cache/`, `image-cache/`, `debug/`);
+   - in T3 Code's home (`~/.t3`): `userdata/*.sqlite*`, `userdata/logs/`, `userdata/db-backup/`, `userdata/browser-artifacts/`, and each folder in `worktrees/` of a repo the account can't read;
    - the folder the personal account's `local_memory_dir` names, when set: it is a copy of the vault's memories.
 2. An account keeps its own config folder. The rest of another account's folder (skills, settings) stays readable: shared skills are linked from there.
 3. T3 Code's `attachments/` stays readable: pasted images are opened from it. Other threads' images are in there too; listed as a limit.

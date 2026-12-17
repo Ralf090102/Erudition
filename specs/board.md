@@ -177,11 +177,11 @@
 | 08 | [docs](v13/tickets/08-docs/prd.md) | done (README, WHY and CLAUDE.md written. First affected version found by running them: 0.3.0 and 0.5.0 delete a session's own memory on a Stop in another repo; 0.2.0 only on a `sync_memory()` call, read in its code (the prd guessed 0.4). README followed from a clean home with the built wheel: a Stop in another repo leaves both files as they were, one in the vault merges; the page logs in once (second use 403), four panels off with their reason; Ctrl-C in a real terminal ends it and removes its state. Names grep: only the repo's public URL. Suite 2197 passed, 8 skipped. Screenshot from `ui_world`, looked at.) | 02, 07 | 6 |
 | 09 | [smoke-run](v13/tickets/09-smoke-run/prd.md) | step 1 done: the installed wheel's `erudition ui` on `ui_world` in headless Chromium shows 9 items, approves a draft into the Log and exits 0 10 s after the tab closes; the work shell gets `Refused: only the personal account can run erudition ui (this is tuncarp).`, exit 1. Steps 2 to 7 wait for the user | 02, 08 | 7 |
 
-## v14: every account uses Erudition, and sees only what it may (Erudition 0.14.0; sequential)
+## v14: every account uses Erudition, and sees only what it may (Erudition 0.14.0; sequential, signed off 2026-12-17)
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [facts](v14/tickets/01-facts/prd.md) | ready | – | 1 |
+| 01 | [facts](v14/tickets/01-facts/prd.md) | done 2026-12-17: `evidence/facts.md` 11–21. Ten hook runs on a toy server: both output keys rewrite what the model and the transcript get; a hook that fails, prints bad JSON or times out lets the raw answer through; an oversized answer is saved raw before the hook runs (04 cleans the file). Windows in 09 | – | 1 |
 | 02 | [tab-login](v14/tickets/02-tab-login/prd.md) | ready | – | 2 |
 | 03 | [account-page](v14/tickets/03-account-page/prd.md) | ready | 02 | 3 |
 | 04 | [threads](v14/tickets/04-threads/prd.md) | ready | 01 | 4 |

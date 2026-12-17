@@ -8,8 +8,7 @@
 4. **Before the release, the Mac (Claude, this work thread):** read and search both with T3 Code's tools, and pipe each real answer through the filter of the built wheel, installed in its own folder. Reading the raw answers here is the one exception, and they hold made-up words only. Open the wheel's `erudition ui` in T3 Code's browser.
 5. **Build PR** to `main`, CI green, merge. **Release PR** `release/0.14.0`. Confirm the Release run for its merge SHA, and install from PyPI in a clean folder.
 6. **The Mac (user):** set the pin, `erudition upgrade`, `erudition bootstrap --yes --scope <account>`, `erudition doctor`. Then a new work thread reads and searches both threads with the hook live.
-7. **Windows (user, then a work thread there):** 3 and 6, plus 01's script if it hasn't run.
-8. Delete `scripts/v14_facts.py`.
+7. **Windows (user, then a work thread there):** 3 and 6, with 01's table repeated on the toy server.
 
 ## Non-goals
 

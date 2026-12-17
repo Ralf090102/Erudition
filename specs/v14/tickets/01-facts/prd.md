@@ -12,7 +12,7 @@ Close the open points of `evidence/facts.md`, so 04 and 05 build on observed beh
 6. A very large MCP answer: when Claude Code saves it to a file instead of showing it, is the saved text the raw answer or the rewritten one? Does the session's transcript keep the raw one (the digest reads transcripts)?
 7. Does a hook's environment hold `T3CODE_THREAD_ID` and `T3CODE_CLI_PATH`?
 8. What isolates a `claude -p` test session: flags that keep the login but load no real settings, hooks or MCP server. 04, 05 and 09 use them.
-9. Windows: 1, 7, and that `T3CODE_CLI_PATH` exists and `providerInstances.<id>.config.homePath` has the form the access lock records. A `scripts/v14_facts.py` prints all of it; the user runs it once from a T3 Code work thread there.
+9. Windows: 1, 7, and that `T3CODE_CLI_PATH` exists and `providerInstances.<id>.config.homePath` has the form the access lock records. Done in 09 (A2).
 
 ## Non-goals
 
@@ -26,7 +26,7 @@ If the Windows run isn't possible before 04, 04 is built on the Mac's facts and 
 
 ## Files
 
-**May touch:** `specs/v14/evidence/facts.md`, `scripts/v14_facts.py` (new; deleted in 09).
+**May touch:** `specs/v14/evidence/facts.md`.
 
 ## Depends on
 
