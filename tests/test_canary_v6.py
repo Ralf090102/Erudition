@@ -322,13 +322,13 @@ def sweep_page(world: World, account: str) -> None:
 
 def page_leaks(world: World, account: str) -> list[str]:
     """Beyond the markers: counts of another account, and where a note lies
-    that the account can't read."""
+    that the account can't read, with either system's separator."""
     others = [str(errors) for other, errors in LINT_ERRORS.items() if other != account]
     hidden = [z for z in ZONES if z not in READABLE[account]]
     words = [*others, *hidden, "Daily/", "System/", "attic", ".erudition"]
     page = [(surface, text) for surface, text, _ in world.outputs if surface.startswith("page ")]
     return [f"{surface}: {found}" for surface, text in page
-            for found in [*_forbidden(account, text), *(word for word in words if word in text)]]
+            for found in [*_forbidden(account, text), *(word for word in words if word in text.replace(r"\\", "/"))]]
 
 
 def _server(mp: pytest.MonkeyPatch):

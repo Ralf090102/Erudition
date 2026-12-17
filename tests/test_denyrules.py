@@ -402,7 +402,7 @@ def test_a_worktree_is_denied_like_its_repo(world):
     _t3_worktree(world, outside, "d")
     rules = denyrules.deny_rules(load_lock(world.vault), "tuncarp", world.vault, HOST)
     trees = world.home / ".t3" / "worktrees"
-    assert [r for r in rules if "/worktrees/" in r] == _rules(trees / "JAT") + _rules(trees / "elsewhere")
+    assert sorted(r for r in rules if "/worktrees/" in r) == sorted(_rules(trees / "JAT") + _rules(trees / "elsewhere"))
 
 
 def test_a_new_worktree_of_a_denied_repo_changes_nothing(world):
