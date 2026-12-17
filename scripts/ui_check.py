@@ -495,7 +495,7 @@ def check_approve_edit_and_discard(site: Callable[..., Site]) -> None:
     until(lambda: not waiting_in(s, MARCH_5) and not waiting_in(s, MARCH_10) and len(verdicts.read(s.vault)[0]) == 2)
     assert "- [[Bakery]] Planned the spring menu → Two questions (auto:session, acme) ^d1" in log_of(s, MARCH_5)
     assert "^d2" not in log_of(s, MARCH_10)
-    assert [(r.id, r.verdict) for r in verdicts.read(s.vault)[0]] == [("d1", "edited"), ("d2", "discarded")]
+    assert {r.id: r.verdict for r in verdicts.read(s.vault)[0]} == {"d1": "edited", "d2": "discarded"}, "the two are sent apart, in either order"
 
 
 def check_an_untouched_edit_is_an_approval(site: Callable[..., Site]) -> None:
