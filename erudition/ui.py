@@ -793,7 +793,8 @@ class Handler(BaseHTTPRequestHandler):
         key, login = given
         self.server.syncer.ask()
         if login.thread:
-            threadpage.mark_opened(self.server.config.vault_path, login.thread)
+            with contextlib.suppress(OSError):
+                threadpage.mark_opened(self.server.config.vault_path, login.thread)
         self._json({"key": key, "thread": login.thread})
 
     def _control(self, path: str, body: dict[str, Any]) -> None:

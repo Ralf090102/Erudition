@@ -195,11 +195,12 @@ def commits(vault: Path, ref: str = "origin/main") -> int:
 
 
 def test_two_quick_changes_are_one_sync(visit, vault):
-    server = visit(sync_join=1)
+    server = visit(sync_join=1.5)
     synced(server)
     before = commits(vault)
     for text in ("Ask the baker", "Buy flour"):
         assert post(server, "/api/objectives", {"path": BAKERY, "request": {"do": "add", "text": text}})[1]["state"] == "done"
+        time.sleep(0.5)
     assert synced(server)["sync"]["state"] == "synced"
     assert commits(vault) == before + 1 and "Buy flour" in git(vault, "show", f"origin/main:{BAKERY}")
 
@@ -217,6 +218,9 @@ def test_changed_access_files_wait_for_the_personal_page(visit, vault):
     assert synced(acme)["sync"] == {"state": "failed", "at": held["at"]}
     assert post(acme, "/api/sync", {"push_access": held["version"]})[0] == 403
     assert post(personal, "/api/sync", {"push_access": "another"})[0] == 200
+    assert synced(personal)["sync"]["state"] == "held" and commits(vault) == before
+    post(personal, "/api/objectives", {"path": BAKERY, "request": {"do": "add", "text": "Buy flour"}})
+    post(personal, "/api/sync", {})
     assert synced(personal)["sync"]["state"] == "held" and commits(vault) == before
 
     post(personal, "/api/sync", {"push_access": held["version"]})

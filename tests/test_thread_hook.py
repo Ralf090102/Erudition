@@ -26,8 +26,10 @@ LINK = re.compile(r"http://127\.0\.0\.1:(\d+)/#login=([\w-]+)")
 OPEN, ASK, REOPEN = "Open it once, before you answer", "If the user asks to open Erudition", "Call the T3 Code tool `preview_status` once"
 HOOKS = {"personal": ["session-start"], "repo": ["repo-start"], "acme": ["session-start", "--scope", "acme"]}
 TOY = """\
-import json, os, sys
+import json, os, sys, time
 made = json.loads(os.environ["TOY_T3"])
+if made == "slow":
+    time.sleep(30)
 if made is None:
     sys.exit("Thread not found.")
 print(json.dumps({"thread": {"threadId": sys.argv[3], "projectId": "p", "providerInstanceId": "i", **made}}))
@@ -207,6 +209,16 @@ def test_a_server_that_never_comes_up_costs_five_seconds_and_no_session(thread):
     took = time.monotonic() - begun
     assert 4 < took < 7.5 and text.startswith("Scope acme") and ASK in text and not LINK.search(text)
     assert "page not opened" in thread.errors
+
+
+def test_a_step_that_hangs_costs_no_more_than_that(thread):
+    begun = time.monotonic()
+    text = thread.start(before="import time\nfrom erudition import threadpage\nthreadpage.bind = lambda *a: time.sleep(30)\n")
+    assert time.monotonic() - begun < 7.5 and ASK in text and not LINK.search(text)
+
+
+def test_a_t3_that_hangs_is_one_that_says_nothing(thread):
+    assert OPEN in thread.start("repo", TOY_T3='"slow"')
 
 
 @pytest.mark.parametrize("who", list(HOOKS))
