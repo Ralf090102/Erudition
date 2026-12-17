@@ -45,7 +45,7 @@ def test_a_write_failure_never_raises(tmp_path, capsys):
 def test_unreadable_lines_are_skipped(tmp_path):
     _record(tmp_path, 1)
     with (tmp_path / refusals.LOG_PATH).open("a", encoding="utf-8") as f:
-        f.write("{torn\n")
+        f.write("{torn\n" + "[" * 200_000 + "\n[1]\n")
     _record(tmp_path, 2)
     assert [e["path"] for e in refusals.read(tmp_path)] == ["x.md1", "x.md2"]
     with (tmp_path / refusals.LOG_PATH).open("a", encoding="utf-8") as f:

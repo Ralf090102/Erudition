@@ -15,6 +15,7 @@ import os
 import shutil
 import subprocess
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -332,6 +333,76 @@ def test_an_agents_write_during_a_delete_is_kept_with_its_index_line(world, monk
     assert (folder / "notes.md").read_bytes() == b"The agent's.\n"
     assert (folder / "MEMORY.md").read_bytes() == index
     assert world.open().trash() == []
+
+
+@pytest.mark.parametrize("what", ["text", "folder", "link"])
+def test_what_an_agent_writes_while_a_delete_waits_for_the_file_is_kept(world, monkeypatch, what):
+    """Windows refuses to delete a file a reader has open, so the delete is
+    tried again."""
+    found, folder = world.find("seeds"), world.project("personal", APP)
+    path, before, real = folder / "notes.md", tree(folder), Path.unlink
+    refusals = []
+
+    def unlink(self, missing_ok=False):
+        if self != path or refusals:
+            return real(self, missing_ok=missing_ok)
+        refusals.append(self)
+        real(self)
+        if what == "text":
+            self.write_bytes(b"The agent's.\n")
+        elif what == "folder":
+            self.mkdir()
+        else:
+            try:
+                self.symlink_to(folder / "other.md")
+            except OSError:
+                pytest.skip("this machine can't make links")
+            put(folder / "other.md", "x")
+        raise PermissionError(13, "in use")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", unlink)
+        assert world.open().delete(found["id"], found["version"])["state"] == "changed"
+    assert refusals and os.path.lexists(path)
+    assert what != "text" or path.read_bytes() == b"The agent's.\n"
+    assert (folder / "MEMORY.md").read_bytes() == before[str(folder / "MEMORY.md")]
+
+
+def test_a_delete_that_had_to_wait_is_done(world, monkeypatch):
+    found, real, tries = world.find("seeds"), Path.unlink, []
+
+    def unlink(self, missing_ok=False):
+        if self.name == "notes.md" and len(tries) < 2:
+            tries.append(self)
+            raise PermissionError(13, "in use")
+        return real(self, missing_ok=missing_ok)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "unlink", unlink)
+        assert world.open().delete(found["id"], found["version"])["state"] == "done"
+    assert len(tries) == 2 and not (world.project("personal", APP) / "notes.md").exists()
+
+
+@pytest.mark.parametrize("line", ["](< " * 50_000, "](" * 100_000, "[[" * 100_000, "](" + " " * 200_000, "](<" + "a" * 200_000])
+def test_a_hostile_index_line_does_not_hold_the_lock(world, line):
+    put(world.memory / "MEMORY.md", f"{line}\n- [s](<feedback_style.md>)\n")
+    start = time.perf_counter()
+    assert world.delete("short-commits")["state"] == "done"
+    assert time.perf_counter() - start < 5
+    assert (world.memory / "MEMORY.md").read_text(encoding="utf-8") == f"{line}\n"
+
+
+def test_a_hostile_memory_does_not_hold_up_the_list(world):
+    put(world.project("acme", APP) / "slow.md", "---\nname:" + " " * 100_000 + "x\nname:\n---\nbody\n")
+    start = time.perf_counter()
+    assert len(world.open().listing()) == 7
+    assert time.perf_counter() - start < 5
+
+
+def test_a_forged_mirror_record_costs_no_one_the_list(world):
+    put(world.project("acme", APP) / memory_sync.RECORD, '{"schema": 1, "files": ' + "[" * 200_000)
+    assert len(world.open().listing()) == 6
+    assert len(world.open("acme").listing()) == 2
 
 
 def test_a_held_lock_answers_busy_and_changes_nothing(world, monkeypatch):

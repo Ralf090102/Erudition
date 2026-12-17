@@ -32,7 +32,7 @@ from typing import Literal
 from urllib.parse import urlsplit
 
 from erudition import dailynote
-from erudition.manifest import Manifest, ManifestError, host_key, path_under, same_path_key
+from erudition.manifest import Manifest, ManifestError, folded, host_key, path_refused_under, path_under, same_path_key
 
 Action = Literal["read", "write", "log"]
 ACTIONS: tuple[Action, ...] = ("read", "write", "log")
@@ -178,7 +178,7 @@ def _judge(table: AccessTable, account: AccountSpec, clean: str, action: Action)
     refusal = path_refusal(account.id)
     for label, entries in (("hard deny", HARD_DENY), ("deny", account.deny)):
         for entry in entries:
-            if path_under(clean, entry):
+            if path_refused_under(clean, entry):
                 return Decision(False, zone, f"{label} {entry}", refusal)
     if account.allows(zone, action):
         return Decision(True, zone, f"grant {zone}:{action}")
@@ -233,10 +233,10 @@ def project_note(
     project by `[[name]]` only, so a name shared across zones would let an
     account see and resolve the other note's lines (v5's collision rule).
     """
-    wanted = name.strip().casefold()
+    wanted = folded(name.strip())
     if not wanted or "/" in wanted or "\\" in wanted:
         return None
-    candidates = [rel for rel in _project_notes(vault, projects_notes) if Path(rel).stem.casefold() == wanted]
+    candidates = [rel for rel in _project_notes(vault, projects_notes) if folded(Path(rel).stem) == wanted]
     if len(candidates) != 1:
         return None
     note = candidates[0]
@@ -258,14 +258,14 @@ def _project_notes(vault: Path, projects_notes: str) -> list[str]:
 
 
 def _notes(vault: Path) -> Iterator[tuple[str, str]]:
-    """(vault-relative path, casefolded stem) of every `.md` file outside
+    """(vault-relative path, `folded` stem) of every `.md` file outside
     dot folders, folder by folder, each in name order."""
     for dirpath, dirnames, filenames in os.walk(vault):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
         rel_dir = Path(dirpath).relative_to(vault).as_posix()
         for filename in sorted(filenames):
             if filename.endswith(".md"):
-                yield filename if rel_dir == "." else f"{rel_dir}/{filename}", filename[:-3].casefold()
+                yield filename if rel_dir == "." else f"{rel_dir}/{filename}", folded(filename[:-3])
 
 
 def _is_project(note: Path) -> bool:
@@ -1085,7 +1085,7 @@ class AccountView:
         by_stem: dict[str, list[str]] = {}
         for rel, stem in _notes(self.vault_path):
             by_stem.setdefault(stem, []).append(rel)
-        stems = [Path(c).stem.casefold() for c in candidates]
+        stems = [folded(Path(c).stem) for c in candidates]
         return [
             Path(note).stem
             for note, stem in zip(candidates, stems, strict=True)
@@ -1096,9 +1096,9 @@ class AccountView:
 
     def project_named(self, name: str, projects_root: str = DEFAULT_PROJECTS_NOTES) -> str | None:
         """The loggable project `name` refers to, as its note's own name, or
-        None. Names compare case-insensitively, like `decide_log`."""
-        wanted = name.strip().casefold()
-        return next((p for p in self.projects(projects_root) if p.casefold() == wanted), None)
+        None. Names compare like `decide_log`'s: case and Unicode form aside."""
+        wanted = folded(name.strip())
+        return next((p for p in self.projects(projects_root) if folded(p) == wanted), None)
 
 
 def title(note: Path) -> str:

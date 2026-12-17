@@ -78,3 +78,10 @@ def test_a_reader_looping_during_rewrites_never_sees_a_torn_note(tmp_path):
         stop.set()
         reader.join(10)
     assert torn == []
+
+
+@pytest.mark.parametrize("text", ["", "[]", "{torn", "[" * 200_000, '{"a":' * 200_000])
+def test_a_file_without_a_json_object_reads_as_empty(tmp_path, text):
+    path = tmp_path / "record.json"
+    path.write_text(text, encoding="utf-8")
+    assert dailynote.read_json(path) == {}

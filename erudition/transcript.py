@@ -86,7 +86,7 @@ def parse(path: str | Path) -> Session | None:
         for raw in handle:
             try:
                 record = json.loads(raw)
-            except ValueError:
+            except (ValueError, RecursionError):
                 continue
             if isinstance(record, dict):
                 _take(session, record)

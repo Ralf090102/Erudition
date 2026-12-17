@@ -331,7 +331,7 @@ def _settings(path: Path, fix: str):
         raise bootstrap.SettingsError(f"{path} is missing", fix)
     try:
         return json.loads(text)
-    except ValueError as exc:
+    except (ValueError, RecursionError) as exc:
         raise bootstrap.SettingsError(f"{path} isn't valid JSON ({exc})", "fix it by hand") from exc
 
 
@@ -616,7 +616,7 @@ def check_vault_project_hooks(r: Report, vault: Path, name: str) -> None:
         text = bootstrap._read(vault / rel)
         try:
             data = json.loads(text) if text else {}
-        except ValueError:
+        except (ValueError, RecursionError):
             r.warn("vault_hooks", f"{rel} isn't valid JSON; can't check it", subject=rel)
             continue
         hooks = data.get("hooks", {}) if isinstance(data, dict) else {}
@@ -871,7 +871,7 @@ def read_cached(vault: Path, host: str, account: str) -> dict | Literal["missing
             and isinstance(doc["checks"], list)
             and all(c["id"] in CHECK_IDS and c["status"] in MARKS for c in doc["checks"])
         )
-    except (OSError, ValueError, KeyError, TypeError):
+    except (OSError, ValueError, KeyError, TypeError, RecursionError):
         return "unreadable"
     return doc if valid else "unreadable"
 

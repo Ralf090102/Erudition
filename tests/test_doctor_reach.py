@@ -72,7 +72,8 @@ def test_a_wrong_install_fails_until_it_is_replaced(ready, capsys, body, what):
     assert _failed(ready, capsys) == []
 
 
-@pytest.mark.parametrize("text", ["{ not json", "[]", '{"providerInstances": []}', '{"providerInstances": {"a": 1}}', None])
+@pytest.mark.parametrize("text", ["{ not json", "[]", '{"providerInstances": []}', '{"providerInstances": {"a": 1}}', "[" * 200_000, None],
+                         ids=["torn", "list", "no instances", "no objects", "deep", "missing"])
 def test_an_unknown_form_of_t3_codes_settings_warns(ready, capsys, monkeypatch, text):
     data = ready["tmp"] / "t3" / "userdata"
     data.mkdir(parents=True)

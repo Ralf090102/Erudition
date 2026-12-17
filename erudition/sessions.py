@@ -38,6 +38,7 @@ TITLE_LIMIT = 80
 FRESH_SHARE = 0.02
 RETRY_SECONDS = 60.0
 CHARS_A_TOKEN = 4
+MOST_TOKENS = 10**9
 
 Event = dict[str, Any]
 
@@ -287,9 +288,10 @@ def kept_split(provider: Provider, record: Record, cache_dir: Path) -> Split | N
     """The last split, while it still fits the session."""
     kept = read_json(_cache_file(cache_dir, "split", provider, record.session))
     try:
-        split = Split(int(kept["tokens"]), int(kept["window"]),
-                      [{"name": str(p["name"]), "group": str(p["group"]), "tokens": int(p["tokens"])} for p in kept["parts"]])
-        moved = abs(record.tokens - int(kept["at"]))
+        split = Split(_kept_count(kept["tokens"]), _kept_count(kept["window"]),
+                      [{"name": str(p["name"]), "group": str(p["group"]), "tokens": _kept_count(p["tokens"])}
+                       for p in kept["parts"]])
+        moved = abs(record.tokens - _kept_count(kept["at"]))
     except (KeyError, TypeError, ValueError):
         return None
     same = (kept.get("model"), kept.get("compactions")) == (record.model, record.compactions)
@@ -354,7 +356,15 @@ def _dict(value: object) -> dict[str, Any]:
 
 
 def _count(value: object) -> int:
-    return value if isinstance(value, int) and not isinstance(value, bool) and value > 0 else 0
+    """`value` as a number of tokens, 0 when it can't be one."""
+    return value if isinstance(value, int) and not isinstance(value, bool) and 0 < value <= MOST_TOKENS else 0
+
+
+def _kept_count(value: object) -> int:
+    """A number of tokens from a cache file; ValueError for anything else."""
+    if value != 0 and not _count(value) or isinstance(value, bool):
+        raise ValueError(f"not a number of tokens: {type(value).__name__}")
+    return _count(value)
 
 
 def _part(before: object, after: object) -> dict[str, Any]:
@@ -508,7 +518,15 @@ class _ClaudeLog:
             if name == "save_memory":
                 found = re.match(r"Written: (.+?\.md)(?=[\s;(]|$)", result)
                 path = found.group(1) if found else ""
-            self._changed(path, given, name != "str_replace_in_note" and "\n--- " not in result)
+            self._changed(path, given, "\n--- " not in result and self._must_be_new(name, given))
+
+    def _must_be_new(self, name: str, given: dict[str, Any]) -> bool:
+        """Whether a write that changed no existing text made the note. The
+        server says the same of a note that already held that text: possible
+        for an overwrite, and for an append of nothing."""
+        if name == "append_to_note":
+            return bool(given.get("content"))
+        return name != "str_replace_in_note" and not given.get("overwrite")
 
     def _file(self, given: dict[str, Any]) -> str:
         path = _text(given.get("file_path"))
@@ -665,7 +683,7 @@ class ClaudeCode:
         try:
             result = summarise.run(argv, "", timeout, record.cwd, self._environment(config_dir))
             answer = json.loads(result.stdout) if result.returncode == 0 else None
-        except (OSError, ValueError, subprocess.TimeoutExpired):
+        except (OSError, ValueError, RecursionError, subprocess.TimeoutExpired):
             return None
         if not isinstance(answer, dict) or answer.get("is_error"):
             return None

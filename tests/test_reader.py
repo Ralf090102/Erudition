@@ -242,6 +242,17 @@ def test_file_names_with_odd_characters(vault):
         assert [n["title"] for n in reader.note(vault, f"{name}.md")["linked_from"]] == ["Page"]
 
 
+def test_a_note_asked_for_in_the_other_unicode_form_is_the_same_note(vault, acme):
+    write(vault, "01-Projects/Bakery/Caf\u00e9.md", "[[Bakery]]")
+    write(vault, "01-Projects/Bakery/Menu.md", "[[Caf\u00e9]]")
+    asked = "01-Projects/Bakery/Cafe\u0301.md"
+    if not (vault / asked).is_file():
+        pytest.skip("two names are two files here")
+    found = reader.note(vault, asked, acme)
+    assert found["path"] == "01-Projects/Bakery/Caf\u00e9.md"
+    assert [n["title"] for n in found["linked_from"]] == ["Menu"]
+
+
 def test_a_long_note_is_cut(vault):
     write(vault, "Long.md", "word " * 200_000)
     write(vault, "Short.md", "word")
@@ -384,6 +395,27 @@ def test_a_search_tells_an_account_nothing_about_hidden_matches(vault, acme):
     assert search(vault, MARKER, acme) == {"results": [], "more": False}
     assert search(vault, "rye", acme, project="Garden") == {"results": [], "more": False}
     assert search(vault, "rye")["more"]
+
+
+@pytest.mark.parametrize("indexed", [True, False])
+def test_the_work_of_a_search_does_not_grow_with_hidden_matches(vault, acme, monkeypatch, indexed):
+    """How long an answer takes tells of hidden notes too. Counts the texts a
+    search reads and scores, since a clock can't gate it; the access check
+    itself still runs once a hidden match."""
+    if not indexed:
+        def no_fts(path):
+            raise search_index.SearchIndexUnavailable("no FTS5")
+        monkeypatch.setattr(search_index, "open_index", no_fts)
+    for n in range(20):
+        write(vault, f"Private/{n}.md", f"rye {MARKER} [[Bakery]]\n")
+    write(vault, "01-Projects/Bakery/Menu.md", "rye\n")
+    looked_at = []
+    for name in ("are_in", "order"):
+        real = getattr(reader._Words, name)
+        monkeypatch.setattr(reader._Words, name,
+                            lambda self, *texts, real=real: looked_at.append(str(texts)) or real(self, *texts))
+    assert len(search(vault, "rye", acme)["results"]) == 1
+    assert looked_at and not [text for text in looked_at if MARKER in text]
 
 
 def test_hidden_notes_do_not_reorder_what_an_account_sees(vault, acme):

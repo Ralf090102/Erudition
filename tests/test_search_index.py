@@ -3,6 +3,9 @@ server/config involved.
 """
 
 import sqlite3
+import subprocess
+import sys
+import time
 from contextlib import closing
 
 import pytest
@@ -214,6 +217,19 @@ def test_an_index_made_by_an_older_version_gains_its_pages(tmp_path):
     assert search_index.search(tmp_path, "widgets") == (["a.md"], 1)
 
 
+def test_a_note_that_takes_the_id_of_a_found_one_is_not_shown_as_it(tmp_path):
+    """Between finding a note and reading its text, another process may have
+    put a hidden note in its row."""
+    (tmp_path / "open.md").write_text("widgets\n", encoding="utf-8")
+    with search_index.current_index(tmp_path) as conn:
+        def reindexed(path: str) -> bool:
+            search_index._drop_page(conn, "open.md")
+            search_index._upsert_page(conn, "hidden.md", "widgets SECRET\n", 1.0)
+            return path == "open.md"
+
+        assert list(search_index.matching_pages(conn, ["widgets"], reindexed)) == []
+
+
 def test_the_page_index_follows_update_delete_and_rebuild(tmp_path):
     note = tmp_path / "a.md"
     note.write_text("first\n", encoding="utf-8")
@@ -234,3 +250,79 @@ def test_a_link_that_leads_nowhere_does_not_stop_the_index(tmp_path):
     except OSError:
         pytest.skip("symlinks need a privilege here")
     assert search_index.search(tmp_path, "widgets") == (["a.md"], 1)
+
+
+OLD_TABLES = (
+    "CREATE TABLE file_meta (path TEXT PRIMARY KEY, mtime REAL NOT NULL)",
+    "CREATE VIRTUAL TABLE notes_fts USING fts5(path UNINDEXED, content, tokenize='porter unicode61')",
+)
+SEARCHES = """\
+import sys, time
+from pathlib import Path
+from erudition import search_index
+vault, me = Path(sys.argv[1]), sys.argv[2]
+(vault / f"ready-{me}").touch()
+while not (vault / "go").exists():
+    time.sleep(0.001)
+found, count = search_index.search(vault, "widgets")
+print(len(found), count)
+"""
+
+
+def test_processes_that_search_at_once_after_an_upgrade_all_get_their_answer(tmp_path):
+    """Version 0.14.1's index has no pages, so each process finds every note
+    missing there."""
+    (tmp_path / ".erudition").mkdir()
+    with closing(sqlite3.connect(tmp_path / ".erudition" / "search.db")) as conn:
+        for statement in OLD_TABLES:
+            conn.execute(statement)
+        for n in range(400):
+            note = tmp_path / f"{n}.md"
+            note.write_text(f"# {n}\nwidgets [[{n + 1}]]\n", encoding="utf-8")
+            conn.execute("INSERT INTO file_meta VALUES (?, ?)", (note.name, note.stat().st_mtime))
+            conn.execute("INSERT INTO notes_fts VALUES (?, 'widgets')", (note.name,))
+        conn.commit()
+    running = [subprocess.Popen([sys.executable, "-c", SEARCHES, str(tmp_path), str(n)], stdout=subprocess.PIPE,
+                                stderr=subprocess.PIPE, text=True, encoding="utf-8") for n in range(4)]
+    deadline = time.monotonic() + 60
+    while len(list(tmp_path.glob("ready-*"))) < len(running) and time.monotonic() < deadline:
+        time.sleep(0.01)
+    (tmp_path / "go").touch()
+    answers = [process.communicate(timeout=60) for process in running]
+    assert answers == [("400 400\n", "")] * len(running)
+    assert len(_pages(tmp_path, ["widgets"])) == 400
+
+
+def test_a_search_with_nothing_new_waits_for_no_writer(tmp_path):
+    (tmp_path / "a.md").write_text("widgets\n", encoding="utf-8")
+    search_index.search(tmp_path, "widgets")
+    with closing(sqlite3.connect(tmp_path / ".erudition" / "search.db")) as writer:
+        writer.execute("BEGIN IMMEDIATE")
+        start = time.perf_counter()
+        assert search_index.search(tmp_path, "widgets") == (["a.md"], 1)
+        assert time.perf_counter() - start < 2
+
+
+def _linked(text: str) -> set[str]:
+    return {raw for raw, wiki in search_index._links(search_index.parsed("a.md", text)) if not wiki}
+
+
+@pytest.mark.parametrize("text, targets", [
+    ("[a](b.md)", {"b.md"}), ("[a](<b c.md>)", {"b c.md"}), ('[a](b.md "A (b) title")', {"b.md"}),
+    ("[a](b(1).md)", {"b(1"}), ("[a](b[1].md)", {"b[1].md"}), ("[a](b c.md) [d](e.md#f)", {"b c.md", "e.md#f"}),
+    ("[![i](i.png)](b.md)", {"i.png", "b.md"}), ("[a](https://example.com) [b](//x)", set()), ("[a]() [b](c.md", set()),
+    ('[a](b.md   "t")', {"b.md"}), ('[a](<b.md> "t")', {"b.md"}), ("[a](b.md 't')", {"b.md 't'"}),
+    ('[a](b.md "t"x)', {'b.md "t"x'}), ("[a](" + "b" * 1000 + ")", {"b" * 1000}), ("[a](" + "b" * 1001 + ")", set()),
+])
+def test_the_links_of_ordinary_lines(text, targets):
+    """What 0.15's first index found for them, kept."""
+    assert _linked(text) == targets
+
+
+@pytest.mark.parametrize("piece", ["](", "](<", '](a "', "](" + " " * 900, "](a" + " " * 900 + '"', "[[", "[[a|", "`", "![](", "# "])
+def test_a_megabyte_of_unclosed_links_costs_under_a_second(tmp_path, piece):
+    line = (piece * 10_000)[:9_990]
+    (tmp_path / "a.md").write_text((line + "\n") * 105, encoding="utf-8")
+    start = time.perf_counter()
+    search_index.search(tmp_path, "widgets")
+    assert time.perf_counter() - start < 1

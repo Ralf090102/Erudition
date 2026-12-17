@@ -61,7 +61,7 @@ def read(vault: Path) -> tuple[list[Verdict], int]:
             data = json.loads(line)
             record = Verdict(**{k: data[k] for k in Verdict.__dataclass_fields__})
             dt.datetime.fromisoformat(record.resolved_at)
-        except (ValueError, KeyError, TypeError):
+        except (ValueError, KeyError, TypeError, RecursionError):
             continue
         if record.verdict in ("approved", "edited", "discarded") and all(
                 isinstance(getattr(record, name), str) for name in ("id", "project", "draft", "date", "resolved_at")):

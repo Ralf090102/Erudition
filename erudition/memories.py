@@ -51,7 +51,7 @@ TRASH = "memory-trash"
 KEEP = dt.timedelta(days=30)
 _VAULT = "vault"
 _ENTRY = re.compile(r"([0-9a-f]{32})\.(?:md|json)")
-_LINK = re.compile(r"\]\(\s*(?:<([^>]*)>|([^)\s]*))|\[\[([^\]|#]*)")
+_LINK = re.compile(r"\]\(\s*(?:<((?:(?!\]\()[^>])*)>|([^)\s]*))|\[\[([^\]|#]*)")
 _BLOCK_SCALARS = {"", ">", ">-", ">+", "|", "|-", "|+"}
 _INDEX_TRIES = 5
 _TRANSCRIPTS_READ = 5
@@ -326,12 +326,11 @@ class Memories:
         entry = _Deleted(undo, id, place, path.name, version, self.now(), before.index if before else (), data)
         write_bytes_atomic(self.vault, self.trash_dir / f"{undo}.md", data)
         gone = self._take_lines_out(entry)
-        if _read(path) not in (data, None):
+        if not _retrying(lambda: _unlink_if_it_holds(path, data), path):
             self._put_lines_back(place, gone)
             if before is None:
                 self._drop(undo)
             return False
-        _retrying(lambda: path.unlink(missing_ok=True), path)
         return True
 
     def _take_lines_out(self, entry: _Deleted) -> tuple[_IndexLine, ...]:
@@ -496,6 +495,16 @@ def _read(path: Path, within: float = 5.0) -> bytes | None:
         return None
 
 
+def _unlink_if_it_holds(path: Path, data: bytes) -> bool:
+    """Delete `path` if it holds `data` at this moment, so a retry never
+    deletes what was written since the last try. True once nothing is there."""
+    found = _read(path)
+    if found == data:
+        path.unlink(missing_ok=True)
+        return True
+    return found is None and not os.path.lexists(path)
+
+
 def _mirrored(place: Place) -> dict[str, str]:
     """{name: digest} of what Erudition mirrored into a project's folder."""
     record = read_json(place.folder / RECORD) if place.rel is None else {}
@@ -533,7 +542,7 @@ def _field(text: str, data: dict[str, Any], key: str) -> str:
     value = data.get(key, [])
     if isinstance(value, str) and value not in _BLOCK_SCALARS:
         return value
-    block = re.search(rf"^{key}:[ \t]*[>|]?[-+]?[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n)*)", text, re.MULTILINE)
+    block = re.search(rf"^{key}:[ \t]*+[>|]?[-+]?[ \t]*\n((?:[ \t]+.*\n|[ \t]*\n)*)", text, re.MULTILINE)
     return " ".join(block[1].split()) if block and key in data else ""
 
 
@@ -659,7 +668,7 @@ def _position(place: Place, lines: list[str], one: _IndexLine) -> int:
 def _record(path: Path) -> dict[str, Any]:
     try:
         return {} if path.is_symlink() or not path.is_file() else read_json(path)
-    except (OSError, RecursionError):
+    except OSError:
         return {}
 
 
