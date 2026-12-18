@@ -7,6 +7,7 @@ from __future__ import annotations
 import dataclasses
 import datetime as dt
 import json
+import sys
 import os
 from pathlib import Path
 
@@ -219,7 +220,7 @@ def test_the_context_names_what_fills_it_item_by_item(vault):
     found = context(vault, "thread-bakery")
     parts = {part["name"]: part for part in found["split"]["parts"]}
     assert named(parts["Memory files"]["items"]) == [
-        (str(vault.parent / "code/Shop-Site/CLAUDE.md"), None), ("01-Projects/Garden/CLAUDE.md", None)]
+        (f"{vault.parent / 'code'}/Shop-Site/CLAUDE.md", None), ("01-Projects/Garden/CLAUDE.md", None)]
     assert [(server["name"], [tool["name"] for tool in server["items"]]) for server in parts["MCP tools"]["items"]] == [
         ("my-notes", ["read_note", "write_note"]), ("weather", ["forecast"]), ("my__tracker", ["list_tasks"])]
     items = found["messages"]["items"]
@@ -251,7 +252,7 @@ def test_an_account_sees_its_own_setup_and_no_note_it_may_not_read(vault, acme):
     assert "Garden" not in text and found["split"]["parts"] == threadpage.Threads(ui_world.config()).split("thread-bakery", acme)["parts"]
     parts = {part["name"]: part for part in found["split"]["parts"]}
     assert [(item["name"], item["tokens"]) for item in parts["Memory files"]["items"]] == [
-        (str(vault.parent / "code/Shop-Site/CLAUDE.md"), 1200), ("a vault note", 800)]
+        (f"{vault.parent / 'code'}/Shop-Site/CLAUDE.md", 1200), ("a vault note", 800)]
     items = found["messages"]["items"]
     assert ("Grep", None) in named(items) and ("Read", "a vault note") in named(items)
     assert all("target" not in item or item["target_kind"] == "path" for item in items)
@@ -277,6 +278,8 @@ SPELLINGS = [
 
 @pytest.mark.parametrize("spelling", SPELLINGS)
 def test_a_vault_path_spelled_another_way_is_still_a_vault_note(tmp_path, monkeypatch, spelling):
+    if spelling.startswith("/System/") and sys.platform == "win32":
+        pytest.skip("a macOS firmlink")
     """In a vault whose folder name has an accent, written in the composed
     form; the memory file's path as `claude` might print it."""
     import unicodedata

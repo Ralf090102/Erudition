@@ -123,7 +123,7 @@ def test_skill_change_then_undo_restores_the_bytes_and_leaves_no_empty_key(world
     acct = _account(world)
 
     off = cs.set_skill(acct, "anthropic-skills:deep-research", "off")
-    assert json.loads(_settings(world).read_text())["skillOverrides"] == {"anthropic-skills:deep-research": "off"}
+    assert json.loads(_settings(world).read_text(encoding="utf-8"))["skillOverrides"] == {"anthropic-skills:deep-research": "off"}
     assert cs.state(acct)["skills"]["anthropic-skills:deep-research"] == "off"
     cs.undo(acct, off.id)
 
@@ -146,7 +146,7 @@ def test_missing_settings_file_is_created_with_only_our_key(world):
 
     cs.set_skill(acct, "simplify", "name-only")
 
-    assert json.loads(_settings(world).read_text()) == {"skillOverrides": {"simplify": "name-only"}}
+    assert json.loads(_settings(world).read_text(encoding="utf-8")) == {"skillOverrides": {"simplify": "name-only"}}
 
 
 def test_setting_the_current_state_writes_and_records_nothing(world):
@@ -182,13 +182,13 @@ def test_bootstrap_and_deny_rules_between_two_changes_keep_ours(world):
     _settings(world).write_text(json.dumps(bootstrap.scope_settings(current, vault, scope, fragment), indent=2))
     lock = access.load_lock(vault)
     denyrules.regenerate_account(vault, lock, "tundra", _settings(world), denyrules.lock_sha(lock), "thisbox")
-    merged = json.loads(_settings(world).read_text())
+    merged = json.loads(_settings(world).read_text(encoding="utf-8"))
     assert "mcp__claude_ai_Meetings" in merged["permissions"]["deny"]
     assert merged["skillOverrides"]["docs"] == "off"
 
     cs.undo(acct, server.id)
 
-    after = json.loads(_settings(world).read_text())
+    after = json.loads(_settings(world).read_text(encoding="utf-8"))
     assert "mcp__claude_ai_Meetings" not in after["permissions"]["deny"]
     assert "mcp__fragment_server" in after["permissions"]["deny"]
     assert cs.state(acct)["servers"].get("claude_ai_Meetings") == "on"
@@ -210,7 +210,7 @@ def test_undo_of_turning_back_on_turns_the_server_off_again(world):
     acct = _account(world)
     cs.set_server(acct, "claude_ai_Meetings", "off")
     on = cs.set_server(acct, "claude_ai_Meetings", "on")
-    assert "permissions" not in json.loads(_settings(world).read_text())
+    assert "permissions" not in json.loads(_settings(world).read_text(encoding="utf-8"))
 
     cs.undo(acct, on.id)
 
@@ -322,7 +322,7 @@ def test_a_write_elsewhere_between_read_and_compare_is_seen_and_retried(world, m
     monkeypatch.setattr(cs, "_read", racing)
     cs.set_skill(acct, "docs", "off")
 
-    assert json.loads(_settings(world).read_text()) == {"model": "sonnet", "skillOverrides": {"docs": "off"}}
+    assert json.loads(_settings(world).read_text(encoding="utf-8")) == {"model": "sonnet", "skillOverrides": {"docs": "off"}}
     assert len(reads) > 2
 
 
@@ -351,7 +351,7 @@ def test_two_changes_from_two_threads_of_one_process_both_land(world, monkeypatc
     for t in threads:
         t.join()
 
-    assert sorted(json.loads(_settings(world).read_text())["permissions"]["deny"]) == ["mcp__one", "mcp__two"]
+    assert sorted(json.loads(_settings(world).read_text(encoding="utf-8"))["permissions"]["deny"]) == ["mcp__one", "mcp__two"]
 
 
 def test_a_file_that_keeps_changing_fails_after_three_tries(world, monkeypatch):
@@ -369,12 +369,12 @@ def test_a_file_that_keeps_changing_fails_after_three_tries(world, monkeypatch):
     with pytest.raises(cs.Refused, match="changed elsewhere"):
         cs.set_skill(acct, "docs", "off")
 
-    assert "skillOverrides" not in json.loads(_settings(world).read_text())
+    assert "skillOverrides" not in json.loads(_settings(world).read_text(encoding="utf-8"))
     assert not (world["vault"] / ".erudition" / "sessions").exists()
 
 
 def test_a_crash_before_the_rename_leaves_the_file_as_it_was(world, monkeypatch):
-    _settings(world).write_text(OTHER_KEYS)
+    _settings(world).write_text(OTHER_KEYS, encoding="utf-8")
     acct = _account(world)
 
     def crash(*_args):
@@ -385,7 +385,7 @@ def test_a_crash_before_the_rename_leaves_the_file_as_it_was(world, monkeypatch)
         cs.set_skill(acct, "docs", "off")
     monkeypatch.undo()
 
-    assert _settings(world).read_text() == OTHER_KEYS
+    assert _settings(world).read_text(encoding="utf-8") == OTHER_KEYS
     assert list(world["work"].iterdir()) == [_settings(world)]
     assert not [p for p in (world["vault"] / ".erudition").rglob("*") if p.name.endswith(".tmp")]
 
@@ -426,7 +426,7 @@ def test_a_crash_after_the_settings_write_still_lets_the_page_turn_the_server_ba
 
     cs.set_server(acct, "claude_ai_Meetings", "on")
 
-    assert "permissions" not in json.loads(_settings(world).read_text())
+    assert "permissions" not in json.loads(_settings(world).read_text(encoding="utf-8"))
 
 
 def test_a_change_record_whose_settings_write_never_landed_is_ignored(world, monkeypatch):
@@ -452,7 +452,7 @@ def test_a_change_record_whose_settings_write_never_landed_is_ignored(world, mon
 
     cs.set_server(acct, "claude_ai_Meetings", "on")
 
-    assert "permissions" not in json.loads(_settings(world).read_text())
+    assert "permissions" not in json.loads(_settings(world).read_text(encoding="utf-8"))
 
 
 @pytest.mark.parametrize("bad", [{"at": 3}, {"before": None}, {"thread": ["x"]}, {"undone": 1}, {"pending": "yes"}])
@@ -476,7 +476,7 @@ def test_a_skill_two_sources_list_under_one_key_has_one_state_and_one_entry(worl
     with pytest.raises(cs.Refused, match="required"):
         cs.set_skill(acct, "tdd", "off")
 
-    assert json.loads(_settings(world).read_text()) == {"skillOverrides": {"tidy": "off"}}
+    assert json.loads(_settings(world).read_text(encoding="utf-8")) == {"skillOverrides": {"tidy": "off"}}
     assert cs.state(acct)["skills"] == {"tidy": "off"}
 
 
