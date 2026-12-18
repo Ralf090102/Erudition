@@ -78,3 +78,12 @@ D1, plus: searching T3 Code threads; threads of linked machines; a provider othe
 **A4 (2026-12-17, ticket 06).** In an account's trash list a deleted vault memory it may read shows, and its undo is `refused`.
 
 **A5 (2026-12-18, reviews).** Settled by the coordinator overnight: a sync never touches a merge, rebase or cherry-pick that is under way and says so; it pushes only where a plain `git push` would; a vault inside a code repo isn't synced by the repo hooks; after a remote hung, those hooks skip the network for 5 minutes; "Someday" folds like "Later" beside a thread; the story says "The thread started", since an agent may have started it; `repo_hooks = false` also stops the page from opening in repos, since one hook does both.
+
+**A6 (2026-12-18, the user, ticket 10).** The layout stays: the user likes the page and wants it polished. Taken instead of hi-fi options on the canvas: the user picked "build it, then show me". Ticket 10 now holds the user's list:
+- **Themes as JSON, shaped like T3 Code's.** A theme names `canvas` and `accent` in hex; the rest of the palette is derived from them. `colors` overrides single roles, and `variants.light` or `variants.dark` does that for one appearance. Role names follow T3 Code's where they mean the same thing, so a T3 Code theme file mostly works. A theme carries no CSS: only colours, so a theme file can't run or load anything.
+- **Built-in themes** ship in the package. The user's own themes live in the vault at `System/erudition-themes/*.json`, so both machines share them. An account sees a vault theme only if its view may read that file (the canary sweep covers it). The built-ins are always there.
+- **Accent:** indigo by default, and the user can pick any accent over the theme's own. **Appearance:** system, light or dark. Theme, accent and appearance are kept per account with the other page settings.
+- **Every derived palette passes WCAG AA** for each text and background pair it uses, in both appearances, whatever accent is picked. The server derives the palette, so tests check that.
+- **Motion:** short, subtle transitions on hover, folds opening, changes between screens, toasts and the context bar filling. All of it goes when the system asks for reduced motion.
+- **Responsive** from the panel beside a thread (400 px) up to a full window.
+- Release as 0.16.0 when every check passes, then both machines get it through personal threads, as with 0.15.0.
