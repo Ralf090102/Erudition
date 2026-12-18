@@ -705,6 +705,22 @@ From top to bottom:
 
 **Memories** lists the vault's and the ones Claude Code keeps per project in its own folder. You can correct or delete one. Deleting asks first, and "Deleted in the last 30 days" brings it back, with its line in `MEMORY.md`.
 
+### Appearance
+
+At the foot of Home you pick a theme, light, dark or the system's choice, and an accent. A change shows at once and holds for this account on this machine. The page also follows the system when it asks for less motion: nothing slides or fades then.
+
+Five themes are built in. Your own go in the vault, one JSON file each in `System/erudition-themes/`, so every machine has them. A theme names a canvas and an accent, and the page derives the rest:
+
+```json
+{"name": "Heather", "canvas": "#f6f4f8", "accent": "#7a4fb0",
+ "colors": {"error": "#b3261e"},
+ "variants": {"dark": {"canvas": "#141218"}}}
+```
+
+`colors` sets single roles (`canvas`, `surface`, `text`, `textMuted`, `border`, `input`, `accent`, `accentForeground`, `accentSurface`, `focus`, `error`, `codeBackground`, `changeBackground`, `searchMatchBackground`, `contextSetup`, `contextConversation`, `contextNotes`), and `variants.light` or `variants.dark` sets them for one appearance. The shape is T3 Code's, so a T3 Code theme file mostly works; keys the page doesn't use are left out. Colours are `#rgb` or `#rrggbb`, and a theme holds nothing else: no CSS.
+
+Every colour the page derives reads well (WCAG AA) on what it sits on, light and dark, whatever accent you pick. A colour your theme sets itself is used as it is, and if it reads badly, Appearance says which pair. A file that isn't JSON or is over 64 KB is listed with the reason, and the other themes still load. A work account sees a theme only if it may read that file.
+
 ### Who sees what
 
 The [account](#access) that runs the command, or whose session opened the page, gets its own page. The personal one shows the whole vault and every account's threads and memories on this machine. A work account's, headed with its name, shows its zones' notes, projects, Log lines and drafts, its own threads, checks and access, and says nothing of what it leaves out. It changes objectives where the account may `write`. It shows the vault's memories the account may read, and changes only those in the account's own Claude folder. Both can be open at once on one server.

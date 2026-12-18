@@ -141,3 +141,37 @@ def test_a_file_name_that_is_not_a_plain_name_is_skipped(tmp_path):
 def test_no_folder_gives_the_built_ins(tmp_path):
     found, refused = themes.available(tmp_path, None)
     assert [t.id for t in found] == list(BUILT_IN) and refused == []
+
+
+ROOT = __import__("pathlib").Path(__file__).resolve().parent.parent
+CSS_NAMES = {
+    "canvas": "canvas", "surface": "surface", "text": "text", "textMuted": "text-muted", "border": "border", "input": "input",
+    "accent": "accent", "accentForeground": "accent-fg", "accentSurface": "accent-surface", "focus": "focus", "error": "error",
+    "codeBackground": "code-bg", "changeBackground": "change-bg", "searchMatchBackground": "match-bg",
+    "contextSetup": "ctx-setup", "contextConversation": "ctx-conversation", "contextNotes": "ctx-notes",
+}
+
+
+def test_the_stylesheet_and_design_md_hold_the_default_theme():
+    """The page's first look, and the design record, are what `themes.py`
+    derives for the built-in default: none drifts from the others."""
+    import re
+
+    light, dark = (palette(BUILT_IN[themes.DEFAULT], a) for a in APPEARANCES)
+    css = (ROOT / "erudition/ui_static/style.css").read_text(encoding="utf-8")
+    for role, name in CSS_NAMES.items():
+        assert f"--{name}: light-dark({light[role]}, {dark[role]});" in css, role
+    design = (ROOT / "DESIGN.md").read_text(encoding="utf-8").split("\n---\n", 1)[0]
+    for appearance, colours in (("light", light), ("dark", dark)):
+        block = design.split(f"\n  {appearance}:\n", 1)[1].split("\n  dark:\n", 1)[0]
+        kept = dict(re.findall(r'^    ([a-z-]+): "(#[0-9a-f]{6})"$', block, re.M))
+        for role in ("canvas", "surface", "text", "textMuted", "accent", "error"):
+            assert kept[re.sub(r"([A-Z])", lambda m: "-" + m[1].lower(), role)] == colours[role], (appearance, role)
+
+
+def test_the_stylesheet_names_no_colour_outside_its_defaults():
+    import re
+
+    css = (ROOT / "erudition/ui_static/style.css").read_text(encoding="utf-8")
+    loose = [line for line in css.splitlines() if re.search(r"#[0-9a-fA-F]{3,8}\b", line) and "light-dark(" not in line]
+    assert loose == []

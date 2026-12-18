@@ -1118,19 +1118,19 @@
       "contextNotes": "#c78600"
      },
      "dark": {
-      "canvas": "#262626",
-      "surface": "#313131",
-      "text": "#ebebeb",
-      "textMuted": "#ababab",
-      "border": "#474747",
-      "input": "#7a7a7a",
-      "accent": "#7e91ff",
+      "canvas": "#161615",
+      "surface": "#20201f",
+      "text": "#ebebea",
+      "textMuted": "#ababa9",
+      "border": "#353534",
+      "input": "#6c6c6b",
+      "accent": "#6a7bf8",
       "accentForeground": "#111113",
-      "accentSurface": "#2c3040",
-      "focus": "#7e91ff",
+      "accentSurface": "#1e2130",
+      "focus": "#6a7bf8",
       "error": "#f97770",
-      "codeBackground": "#353535",
-      "changeBackground": "#424242",
+      "codeBackground": "#2a2a29",
+      "changeBackground": "#383837",
       "searchMatchBackground": "#5b4c0d",
       "contextSetup": "#876fe4",
       "contextConversation": "#449df0",
@@ -1145,7 +1145,7 @@
       "source": "built-in",
       "swatch": [
        "#fafaf9",
-       "#262626",
+       "#161615",
        "#4f5bd5"
       ]
      },
@@ -1155,7 +1155,7 @@
       "source": "built-in",
       "swatch": [
        "#f7f3ec",
-       "#292621",
+       "#181611",
        "#b0532c"
       ]
      },
@@ -1165,7 +1165,7 @@
       "source": "built-in",
       "swatch": [
        "#f3f5f8",
-       "#252629",
+       "#151618",
        "#2f6fdb"
       ]
      },
@@ -1175,7 +1175,7 @@
       "source": "built-in",
       "swatch": [
        "#f4f6f1",
-       "#262723",
+       "#151713",
        "#3d7a4f"
       ]
      },
@@ -1184,7 +1184,7 @@
       "name": "Dusk",
       "source": "built-in",
       "swatch": [
-       "#e9eaf3",
+       "#f9faff",
        "#15161e",
        "#9d8cf5"
       ]

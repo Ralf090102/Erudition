@@ -222,8 +222,8 @@ def palette(theme: Theme, appearance: Appearance, accent: str | None = None) -> 
     base = _lch(put("canvas", canvas))
     hue, tint = base[2], min(base[1], 0.02)
     put("surface", _hex((min(base[0] + 0.045, 0.99), tint, hue)) if dark else _hex((min(base[0] + 0.02, 1.0), tint * 0.5, hue)))
-    put("codeBackground", _hex((base[0] + (0.06 if dark else -0.035), tint, hue)))
-    put("changeBackground", _hex((base[0] + (0.11 if dark else -0.075), tint, hue)))
+    put("codeBackground", _hex((base[0] + (0.085 if dark else -0.035), tint, hue)))
+    put("changeBackground", _hex((base[0] + (0.14 if dark else -0.075), tint, hue)))
     put("border", _hex((base[0] + (0.13 if dark else -0.12), tint, hue)))
     put("searchMatchBackground", _hex((0.42, 0.08, 95) if dark else (0.93, 0.09, 95)))
     put("accentSurface", _hex(_mix(base, accent_lch, 0.16 if dark else 0.1)))
@@ -275,12 +275,15 @@ def _canvas(theme: Theme, appearance: Appearance, accent: tuple[float, float, fl
     if own:
         return own
     low, high = CANVAS_BAND[appearance]
+    usual = high if appearance == "light" else 0.2
     if theme.canvas:
         l, c, h = _lch(theme.canvas)
-        if (l < 0.55) == (appearance == "dark") and low <= l <= high and c <= CANVAS_CHROMA:
+        if (l < 0.55) != (appearance == "dark"):
+            return _hex((usual, min(c, 0.012), h))
+        if low <= l <= high and c <= CANVAS_CHROMA:
             return _long(theme.canvas)
-        return _hex((min(max(l, low), high), min(c, CANVAS_CHROMA, 0.012), h))
-    return _hex((high if appearance == "light" else 0.17, 0.004, accent[2]))
+        return _hex((min(max(l, low), high), min(c, CANVAS_CHROMA), h))
+    return _hex((usual, 0.004, accent[2]))
 
 
 def _on(background: str) -> str:

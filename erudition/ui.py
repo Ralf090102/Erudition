@@ -63,7 +63,7 @@ STATIC = {
     **dict.fromkeys((
         "app.js", "context.js", "dom.js", "drafts.js", "format.js", "home.js", "memories.js",
         "note.js", "objectives.js", "search.js", "server.js", "state.js", "story.js", "sync.js",
-        "thread.js", "toasts.js",
+        "look.js", "thread.js", "toasts.js",
     ), "text/javascript; charset=utf-8"),
     "style.css": "text/css; charset=utf-8",
     "icon.svg": "image/svg+xml",

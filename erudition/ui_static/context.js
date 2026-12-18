@@ -4,6 +4,7 @@
 import {S} from "./state.js";
 import {h, btn, flip} from "./dom.js";
 import {tokens, percent, times, time, moment, dayOf} from "./format.js";
+import {reduced} from "./look.js";
 
 const SOON = 0.8, NOW_MS = 10 * 60_000;
 const PARTS = [["setup", "Set-up: tools, skills, CLAUDE.md"], ["conversation", "Conversation"], ["notes", "Vault notes, estimated"]];
@@ -32,8 +33,15 @@ export function contextPart(context, asking) {
   return [bar, btn(open ? "Hide what fills it" : "Show what fills it", () => flip(key), key, "text small"),
     open ? h("section", {class: "card", id: "fills", "aria-label": "What fills it"}, legend(context, parts, asking), growth(context)) : null];
 }
+/* The bar fills from empty the first time a view shows it. */
+let filledFor = null;
 function grown(el, share) {
-  el.style.flexGrow = share;
+  if (filledFor === S.entry?.id || reduced()) {
+    el.style.flexGrow = share;
+  } else {
+    el.style.flexGrow = el.classList.contains("free") ? 1 : 0;
+    requestAnimationFrame(() => requestAnimationFrame(() => { el.style.flexGrow = share; filledFor = S.entry?.id; }));
+  }
   return el;
 }
 /* A thread can stand over its limit for a moment; its parts still add up to 100%. */
