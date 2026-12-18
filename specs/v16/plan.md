@@ -44,9 +44,9 @@ Technical choices (Claude's):
 |---|---|
 | T1 | If 01 shows `settings.local.json` can't turn a server off, the page writes a bare `permissions.deny` entry `mcp__<server>` there instead (documented to remove the schemas); undo removes exactly that entry. |
 | T2 | An image or attachment is one item, estimated from its size (width × height / 750 for images). |
-| T3 | "Loaded, never used" shows from the 10th turn after the latest compaction. |
+| T3 | "Loaded, never used since the last compaction" shows from the 10th prompt by a person after the latest compaction; a server or skill used before the compaction is not listed. |
 | T4 | Each change made from the page is its own file under the vault's `.erudition/sessions/changes/`; the story reads them. |
-| T5 | Estimates are characters / 4, then scaled per step so a step's items sum to its exact growth less the reply's `output_tokens` share, which is counted as the reply. |
+| T5 | Estimates are characters / 4 for every item, the reply's visible text and tool calls included (`output_tokens` holds thinking that later turns drop, so it isn't used), then scaled per step so a step's items sum to its exact growth. |
 
 ## In scope
 
