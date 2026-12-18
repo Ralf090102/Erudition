@@ -172,12 +172,24 @@ def test_a_project_an_account_may_not_read_is_none(vault, acme, tmp_path):
     assert threadpage.project_of(ui_world.config(), cwd, acme) is None
 
 
+DEFAULT_SETTINGS = {"open_in_threads": True, "theme": "erudition", "appearance": "system", "accent": ""}
+
+
 def test_settings_are_kept_per_account_and_default_to_on(vault):
-    assert threadpage.settings(vault, "acme") == {"open_in_threads": True}
-    assert threadpage.save_settings(vault, "acme", {"open_in_threads": False}) == {"open_in_threads": False}
-    assert threadpage.settings(vault, "personal") == {"open_in_threads": True}
-    (vault / ".erudition/ui-settings.json").write_text('{"acme": {"open_in_threads": "yes"}, "personal": 3}', encoding="utf-8")
-    assert threadpage.settings(vault, "acme") == threadpage.settings(vault, "personal") == {"open_in_threads": True}
+    assert threadpage.settings(vault, "acme") == DEFAULT_SETTINGS
+    assert threadpage.save_settings(vault, "acme", {"open_in_threads": False}) == {**DEFAULT_SETTINGS, "open_in_threads": False}
+    assert threadpage.settings(vault, "personal") == DEFAULT_SETTINGS
+    (vault / ".erudition/ui-settings.json").write_text(
+        '{"acme": {"open_in_threads": "yes", "appearance": "sepia", "accent": "blue", "theme": 3}, "personal": 3}', encoding="utf-8")
+    assert threadpage.settings(vault, "acme") == threadpage.settings(vault, "personal") == DEFAULT_SETTINGS
+
+
+def test_a_look_is_kept_per_account_and_saving_twice_is_saving_once(vault):
+    look = {"theme": "vault/Mine", "appearance": "dark", "accent": "#13837a"}
+    once = threadpage.save_settings(vault, "acme", look)
+    assert once == {**DEFAULT_SETTINGS, **look}
+    assert threadpage.save_settings(vault, "acme", look) == once
+    assert threadpage.settings(vault, "tundra") == DEFAULT_SETTINGS
 
 
 def test_counts_are_of_the_last_week_and_kept_for_sixty_days(vault):

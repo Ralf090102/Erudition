@@ -43,7 +43,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import erudition
 from erudition import access, doctor, home, launch, lint, logline, memories, objectives, pending, reader, refusals, syncing
-from erudition import threadpage
+from erudition import themes, threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, load_config
 from erudition.dailynote import WORKDIR, ensure_workdir, read_json
@@ -63,7 +63,7 @@ STATIC = {
     **dict.fromkeys((
         "app.js", "context.js", "dom.js", "drafts.js", "format.js", "home.js", "memories.js",
         "note.js", "objectives.js", "search.js", "server.js", "state.js", "story.js", "sync.js",
-        "thread.js", "toasts.js",
+        "look.js", "thread.js", "toasts.js",
     ), "text/javascript; charset=utf-8"),
     "style.css": "text/css; charset=utf-8",
     "icon.svg": "image/svg+xml",
@@ -555,11 +555,28 @@ class Server(ThreadingHTTPServer):
         return {"sync": self.syncer.document(view)}
 
     def save_settings(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        wanted = body.get("open_in_threads")
-        if not isinstance(wanted, bool):
-            raise Refused(400, "open_in_threads is true or false.")
+        """Changes the named settings, and answers with all of them and the
+        look they give."""
+        wanted = {name: value for name, value in body.items() if name in threadpage.DEFAULTS}
+        if not wanted:
+            raise Refused(400, f"Name a setting: {', '.join(threadpage.DEFAULTS)}.")
+        for name, value in wanted.items():
+            if not threadpage.valid_setting(name, value):
+                raise Refused(400, f"{name} is {threadpage.SETTING_RULES[name]}.")
+        if "theme" in wanted and themes.find(self.config.vault_path, view, wanted["theme"]).id != wanted["theme"]:
+            raise Refused(400, "There's no such theme.")
         viewer = view.account if view else access.PERSONAL
-        return {"settings": threadpage.save_settings(self.config.vault_path, viewer, {"open_in_threads": wanted})}
+        return self._with_look(threadpage.save_settings(self.config.vault_path, viewer, wanted), view)
+
+    def look(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """The account's theme in both appearances, the themes it may pick,
+        and its settings."""
+        return self._with_look(threadpage.settings(self.config.vault_path, view.account if view else access.PERSONAL), view)
+
+    def _with_look(self, kept: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """A kept theme the account may no longer use is named as the one it gets."""
+        look = themes.look(self.config.vault_path, view, str(kept["theme"]), str(kept["accent"]))
+        return {"settings": {**kept, "theme": look["theme"]}, "look": look}
 
     def count(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         what = body.get("what")
@@ -714,6 +731,7 @@ _ROUTES: dict[str, _Route] = {
     "/api/search": Server.search, "/api/objectives": Server.objectives, "/api/memories": Server.all_memories,
     "/api/memories/change": Server.change_memory, "/api/memories/delete": Server.delete_memory,
     "/api/memories/undo": Server.undo_memory, "/api/sync": Server.sync, "/api/settings": Server.save_settings,
+    "/api/look": Server.look,
     "/api/count": Server.count, "/api/drafts": Server.drafts,
 }
 """Every question about the vault: the body and the viewer, None for personal."""

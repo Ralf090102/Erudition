@@ -37,7 +37,7 @@ import ui_world  # noqa: E402
 from axe_playwright_python.sync_playwright import Axe  # noqa: E402
 from playwright.sync_api import Browser, Locator, Page, Route, sync_playwright  # noqa: E402
 
-from erudition import logline, pending, threadpage, ui, verdicts  # noqa: E402
+from erudition import logline, pending, themes, threadpage, ui, verdicts  # noqa: E402
 from erudition.interface import load_interface  # noqa: E402
 from erudition.manifest import load_manifest  # noqa: E402
 
@@ -80,7 +80,8 @@ class Site:
             raise SystemExit(f"the server didn't start: {''.join(said)}")
         self.link = said[-1].strip()
         self.origin = "/".join(self.link.split("/")[:3])
-        self.context = browser.new_context(**{"viewport": {"width": 1280, "height": 900}, "timezone_id": "Europe/Paris", **context})
+        self.context = browser.new_context(**{"viewport": {"width": 1280, "height": 900}, "timezone_id": "Europe/Paris",
+                                              "reduced_motion": "reduce", **context})
         self.context.clock.install(time=ui_world.NOW)
         self.page = self.open(self.link)
 
@@ -896,6 +897,117 @@ def check_a_tab_keeps_its_thread_and_back_works(site: Callable[..., Site]) -> No
     assert page.evaluate("document.activeElement.textContent") == "Oven", "the focus isn't on the link that was followed"
 
 
+def themed(theme: str, **more: str) -> Callable[[Path], None]:
+    def change(vault: Path) -> None:
+        shop(vault)
+        threadpage.save_settings(vault, "personal", {"theme": theme, **more})
+    return change
+
+
+def check_every_theme_reads_well(site: Callable[..., Site], shots: Path) -> None:
+    """Each built-in theme, light and dark, beside a thread and at full width:
+    it fits, axe finds nothing serious, and the canvas is the theme's."""
+    for theme in themes.BUILT_IN:
+        for scheme in ("light", "dark"):
+            s = site(themed(theme), page_world, color_scheme=scheme)
+            page = s.beside(SHOP)
+            page.locator(".setup").wait_for()
+            page.get_by_role("button", name="Show what fills it").click()
+            canvas = themes.palette(themes.BUILT_IN[theme], scheme)["canvas"]  # type: ignore[arg-type]
+            assert page.evaluate("getComputedStyle(document.body).backgroundColor") == rgb(canvas), theme
+            for view in ("thread", "home"):
+                if view == "home":
+                    go(page, "#/")
+                    title(page, "Today")
+                for width in (400, 1280):
+                    page.set_viewport_size({"width": width, "height": 900})
+                    page.wait_for_timeout(50)
+                    fits(page, f"{theme} {view}")
+                    page.screenshot(path=shots / f"theme-{theme}-{view}-{scheme}-{width}.png", full_page=True)
+                no_findings(page)
+            s.close()
+
+
+def rgb(colour: str) -> str:
+    return "rgb({}, {}, {})".format(*(int(colour[i:i + 2], 16) for i in (1, 3, 5)))
+
+
+def check_the_look_changes_at_once_and_is_kept(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world, color_scheme="light")
+    page = s.page
+    body = "getComputedStyle(document.body).backgroundColor"
+    dusk = themes.BUILT_IN["dusk"]
+    with page.expect_response("**/api/settings"):
+        page.get_by_role("radio", name="Dusk").check()
+    until(lambda: page.evaluate(body) == rgb(themes.palette(dusk, "light")["canvas"]))
+    with page.expect_response("**/api/settings"):
+        page.get_by_role("radio", name="Dark").check()
+    until(lambda: page.evaluate(body) == rgb(dusk.canvas or ""))
+    with page.expect_response("**/api/settings"):
+        page.get_by_role("radio", name="Teal").check()
+    teal = themes.palette(dusk, "dark", themes.ACCENTS["Teal"])["accent"]
+    until(lambda: page.evaluate("getComputedStyle(document.querySelector('.segmented .choice:has(:checked)')).backgroundColor") == rgb(teal))
+    assert threadpage.settings(s.vault, "personal") | {"open_in_threads": True} == {
+        "open_in_threads": True, "theme": "dusk", "appearance": "dark", "accent": themes.ACCENTS["Teal"]}
+    page.reload()
+    page.wait_for_selector("#app[aria-busy=false]")
+    assert page.evaluate(body) == rgb(dusk.canvas or "")
+    for name in ("Dusk", "Dark", "Teal"):
+        assert page.get_by_role("radio", name=name).is_checked(), name
+    with page.expect_response("**/api/settings"):
+        page.get_by_role("radio", name="Theme's own").check()
+    assert threadpage.settings(s.vault, "personal")["accent"] == ""
+
+
+def check_a_broken_theme_file_is_named_and_the_page_goes_on(site: Callable[..., Site]) -> None:
+    def broken(vault: Path) -> None:
+        shop(vault)
+        folder = vault / themes.FOLDER
+        folder.mkdir(parents=True)
+        (folder / "Half.json").write_text('{"name": "Half", "accent": ', encoding="utf-8")
+        (folder / "Mine.json").write_text('{"name": "Mine", "canvas": "#f4f1fb", "accent": "#7a3cc2"}', encoding="utf-8")
+
+    s = site(broken, page_world)
+    assert s.page.get_by_role("radio", name="Mine").count() == 1
+    s.page.get_by_text("Not used: Half (isn't JSON (line 1)).").wait_for()
+
+
+MOVING = """[...document.querySelectorAll('*')].filter(el => {
+  const style = getComputedStyle(el), long = list => list.split(',').some(d => parseFloat(d) > 0);
+  return long(style.transitionDuration) || style.animationName !== 'none' && long(style.animationDuration);
+}).map(el => el.tagName + '.' + el.className).slice(0, 5)"""
+
+
+def check_reduced_motion_moves_nothing(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(".setup").wait_for()
+    page.get_by_role("button", name="Show what fills it").click()
+    for at in ("", "#/", f"#/note/{OVEN}"):
+        if at:
+            go(page, at)
+        assert page.evaluate(MOVING) == [], at or "thread"
+
+
+def check_with_motion_everything_settles(site: Callable[..., Site]) -> None:
+    """Motion on: the bar fills to its size, a fold opens to show its notes,
+    and a new view is fully there, each within half a second of its end."""
+    s = site(shop, page_world, reduced_motion="no-preference")
+    page = s.beside(SHOP)
+    page.locator(".part.setup").wait_for()
+    assert page.evaluate(MOVING) != [], "nothing moves"
+    page.wait_for_timeout(900)
+    drawn = page.evaluate("[...document.querySelectorAll('.part')].map(part => part.getBoundingClientRect()).map(b => [b.left, b.right])")
+    used = (drawn[2][1] - drawn[0][0]) / (drawn[-1][1] - drawn[0][0])
+    assert abs(used - 88.5 / 167) < 0.02, f"{used:.0%} of the bar is filled"
+    page.locator("summary", has_text="Read 4 notes").click()
+    page.wait_for_timeout(500)
+    assert page.locator("#story details a").all_inner_texts() == ["Beds", "Garden", "Oven", "Bakery"]
+    go(page, "#/")
+    page.wait_for_timeout(500)
+    assert page.evaluate("getComputedStyle(document.getElementById('app')).opacity") == "1"
+
+
 def check_the_bar_shows_its_parts_while_closed(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     for scheme in ("light", "dark"):
@@ -1264,7 +1376,7 @@ def check_the_setting_is_kept(site: Callable[..., Site]) -> None:
         box.uncheck()
     s.page.reload()
     s.page.wait_for_selector("#app[aria-busy=false]")
-    assert not box.is_checked() and threadpage.settings(s.vault, "personal") == {"open_in_threads": False}
+    assert not box.is_checked() and threadpage.settings(s.vault, "personal")["open_in_threads"] is False
 
 
 # --- what is typed stays, and lands where it was meant -------------------------

@@ -13,6 +13,7 @@ import thread from "./thread.js";
 import note, {headingAt} from "./note.js";
 import search, {listen, leave as leaveSearch} from "./search.js";
 import memories from "./memories.js";
+import * as look from "./look.js";
 
 const VIEWS = {home, thread, note, search, memories};
 const left = new Map();
@@ -131,9 +132,17 @@ function arrive(stay = false) {
     if (S.route.name !== "search") leaveSearch();
   }
   header();
+  if (!stay) enter();
   VIEWS[S.route.name].enter(from, !known);
   draw();
   if (!stay && !S.restore?.top && S.restore) scrollTo(0, 0);
+}
+/* A new view fades in once; the redraws its answers bring don't. */
+function enter() {
+  const app = $("app");
+  app.classList.remove("entering");
+  void app.offsetWidth;
+  app.classList.add("entering");
 }
 function header() {
   const back = S.route.name === "home" && S.thread;
@@ -160,6 +169,13 @@ addEventListener("hashchange", () => {
 /* --- starting --- */
 
 async function start() {
+  try {
+    await begin();
+  } finally {
+    look.shown();
+  }
+}
+async function begin() {
   const token = linkToken(), said = parting();
   recall();
   if (token) {
@@ -171,6 +187,7 @@ async function start() {
   }
   if (!S.key) return sayOnly(loggedOut());
   ping();
+  await look.load();
   arrive();
 }
 const load = refresh => { if (S.entry && !S.out) VIEWS[S.route.name].load(refresh); };

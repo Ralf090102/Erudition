@@ -204,7 +204,7 @@ def test_the_pages_files_need_no_login(start, path):
 @pytest.mark.parametrize("headers", [{}, {"X_Erudition_Key": "wrong"}, {"Cookie": "erudition_{port}={key}"}])
 @pytest.mark.parametrize("method, path", [
     ("GET", "/api/home"), ("GET", "/api/nothing"), ("POST", "/api/refresh"), ("POST", "/api/drafts"),
-    ("POST", "/api/ping"), ("POST", "/api/bye")])
+    ("POST", "/api/ping"), ("POST", "/api/bye"), ("POST", "/api/look"), ("POST", "/api/settings")])
 def test_the_vaults_answers_need_this_tabs_key(start, method, path, headers):
     server = start().login()
     headers = {"X_Erudition_Key": None} | {name: value.format(port=server.port, key=server.key) for name, value in headers.items()}

@@ -4,6 +4,7 @@
 import {S} from "./state.js";
 import {h, btn, flip} from "./dom.js";
 import {tokens, percent, times, time, moment, dayOf} from "./format.js";
+import {reduced} from "./look.js";
 
 const SOON = 0.8, NOW_MS = 10 * 60_000;
 const PARTS = [["setup", "Set-up: tools, skills, CLAUDE.md"], ["conversation", "Conversation"], ["notes", "Vault notes, estimated"]];
@@ -26,15 +27,29 @@ export function fullness(context) {
 }
 export function contextPart(context, asking) {
   const key = "what fills it", open = S.open.has(key), parts = filled(context);
-  const bar = h("div", {class: "context", role: "img", "aria-label": `${fullness(context)}: ${parts.map(part => `${part.name} ${size(part, context)}`).join("; ")}`},
+  const bar = filling(h("div", {class: "context", role: "img", "aria-label": `${fullness(context)}: ${parts.map(part => `${part.name} ${size(part, context)}`).join("; ")}`},
     parts.map(part => grown(h("span", {class: `part ${part.group}`, title: `${part.name}: ${tokens(part.tokens)} tokens`}), part.tokens)),
-    context.limit ? grown(h("span", {class: "part free", title: "Free"}), whole(context) - context.tokens) : null);
+    context.limit ? grown(h("span", {class: "part free", title: "Free"}), whole(context) - context.tokens) : null));
   return [bar, btn(open ? "Hide what fills it" : "Show what fills it", () => flip(key), key, "text small"),
     open ? h("section", {class: "card", id: "fills", "aria-label": "What fills it"}, legend(context, parts, asking), growth(context)) : null];
 }
 function grown(el, share) {
   el.style.flexGrow = share;
   return el;
+}
+/* The bar fills the first time a view shows it. A redraw while it fills
+   makes a new bar, which goes on from the same moment. */
+const FILL_MS = 600;
+let fill = {entry: null, at: 0};
+function filling(bar) {
+  if (reduced()) return bar;
+  if (fill.entry !== S.entry?.id) fill = {entry: S.entry?.id, at: performance.now()};
+  const gone = performance.now() - fill.at;
+  if (gone < FILL_MS) {
+    bar.classList.add("fills-in");
+    bar.style.animationDelay = `-${Math.round(gone)}ms`;
+  }
+  return bar;
 }
 /* A thread can stand over its limit for a moment; its parts still add up to 100%. */
 const whole = context => Math.max(context.limit, context.tokens);
