@@ -269,12 +269,12 @@
      {
       "name": "Messages",
       "group": "conversation",
-      "tokens": 44996
+      "tokens": 43890
      },
      {
       "name": "Vault notes",
       "group": "notes",
-      "tokens": 4
+      "tokens": 1110
      },
      {
       "name": "Free space",
@@ -338,12 +338,12 @@
       {
        "name": "Messages",
        "group": "conversation",
-       "tokens": 44996
+       "tokens": 43890
       },
       {
        "name": "Vault notes",
        "group": "notes",
-       "tokens": 4
+       "tokens": 1110
       },
       {
        "name": "Free space",
