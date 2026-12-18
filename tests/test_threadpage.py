@@ -221,17 +221,28 @@ def test_the_context_names_what_fills_it_item_by_item(vault):
     assert named(parts["Memory files"]["items"]) == [
         (str(vault.parent / "code/Shop-Site/CLAUDE.md"), None), ("01-Projects/Garden/CLAUDE.md", None)]
     assert [(server["name"], [tool["name"] for tool in server["items"]]) for server in parts["MCP tools"]["items"]] == [
-        ("my-notes", ["read_note", "write_note"]), ("weather", ["forecast"])]
+        ("my-notes", ["read_note", "write_note"]), ("weather", ["forecast"]), ("my__tracker", ["list_tasks"])]
     items = found["messages"]["items"]
     assert ("Grep", "Garden plans") in named(items) and ("Read", "01-Projects/Garden/Garden.md") in named(items)
     assert ("read_note", "01-Projects/Bakery/Oven.md", 9) in [(i["name"], i.get("target"), i["times"]) for i in found["notes"]["items"]]
     assert named(found["repeats"]["items"]) == [("read_note", "01-Projects/Bakery/Oven.md")]
     assert [(item["name"], item["kind"]) for item in found["never_used"]["items"]] == [
-        ("weather", "server"), ("plan-trip", "skill"), ("tidy", "skill")]
+        ("weather", "server"), ("plan-trip", "skill"), ("tidy", "skill"), ("my__tracker", "server")]
     top = found["top"]
     assert len(top) == 10 and [item["tokens"] for item in top] == sorted((item["tokens"] for item in top), reverse=True)
     assert {item["group"] for item in top} >= {"Messages", "Memory files"}
     assert all("source" in item for item in [*top, *items, *found["notes"]["items"], *found["never_used"]["items"]])
+
+
+def test_a_server_whose_name_holds_a_double_underscore_is_marked_not_switchable(vault):
+    """`mcp__my__tracker` reads as the tool `tracker` of server `my`, so no
+    deny entry turns `my__tracker` off (v16 A1)."""
+    found = context(vault, "thread-bakery")
+    servers = next(part for part in found["split"]["parts"] if part["name"] == "MCP tools")["items"]
+    assert {server["name"]: server.get("switchable", True) for server in servers} == {
+        "my-notes": True, "weather": True, "my__tracker": False}
+    assert {item["name"]: item.get("switchable", True) for item in found["never_used"]["items"]
+            if item["kind"] == "server"} == {"weather": True, "my__tracker": False}
 
 
 def test_an_account_sees_its_own_setup_and_no_note_it_may_not_read(vault, acme):

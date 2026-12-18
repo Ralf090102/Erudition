@@ -468,7 +468,8 @@ class Threads:
                 **_listed(messages), "unplaced": found["unplaced"], "steps": _steps(steps, shown)},
             "notes": _listed(notes),
             "repeats": _listed([shown.item(item) for item in found.get("repeats", [])]),
-            "never_used": _listed([shown.item(item) for item in sessions.never_used(record, split)]),
+            "never_used": _listed([_switchable(shown.item(item)) if item["kind"] == "server" else shown.item(item)
+                                   for item in sessions.never_used(record, split)]),
             "top": _top(setup, messages, notes),
             "compact": bound.account == (view.account if view else access.PERSONAL) and _t3(bound.thread) is not None,
         }
@@ -621,9 +622,21 @@ def _listed(items: list[dict[str, Any]]) -> dict[str, Any]:
 
 
 def _split_json(split: sessions.Split, shown: Shown) -> dict[str, Any]:
-    parts = [{**part, **_listed([shown.setup_item(item) for item in part["items"]])} if "items" in part else part
+    def item(part: dict[str, Any], one: dict[str, Any]) -> dict[str, Any]:
+        found = shown.setup_item(one)
+        return _switchable(found) if part["name"] == "MCP tools" else found
+
+    parts = [{**part, **_listed([item(part, one) for one in part["items"]])} if "items" in part else part
              for part in split.parts]
     return {**split.as_json(), "parts": parts}
+
+
+def _switchable(server: dict[str, Any]) -> dict[str, Any]:
+    """A server item, marked `switchable: False` when the settings can't
+    turn it off alone."""
+    if contextsettings.switchable_server(server.get("key", "")):
+        return server
+    return {**server, "switchable": False}
 
 
 def _steps(steps: list[sessions.Step], shown: Shown) -> list[dict[str, Any]]:

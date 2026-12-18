@@ -548,11 +548,14 @@ def test_a_state_that_doesnt_exist_is_refused_with_one_line(world, call):
     assert "\n" not in refused.value.reason and not _settings(world).exists()
 
 
-def test_state_lists_what_bootstrap_writes_as_protected(world):
+def test_state_lists_what_the_setup_requires_apart_from_what_it_sets(world):
+    """`eru` is required: Erudition needs it. `fragment_server` is off
+    because the vault's fragment says so, which is a choice of the setup."""
     protected = cs.state(_account(world))["protected"]
 
-    assert {"eru", "t3-code", "fragment_server"} <= set(protected["servers"])
-    assert {"tdd", "fragment-skill"} <= set(protected["skills"])
+    assert {"eru", "t3-code"} <= set(protected["servers"]) and "fragment_server" not in protected["servers"]
+    assert "tdd" in protected["skills"] and "fragment-skill" not in protected["skills"]
+    assert protected["set_off"] == {"servers": ["fragment_server"], "skills": ["fragment-skill"]}
 
 
 def test_a_scope_fragment_in_the_default_folder_is_protected_without_a_personal_fragment(world):

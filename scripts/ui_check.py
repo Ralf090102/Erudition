@@ -2037,7 +2037,18 @@ def check_turn_off_on_what_was_never_used(site: Callable[..., Site]) -> None:
     soon(page, lambda: squeeze(unused.locator("li", has_text="plan-trip").locator(".off").inner_text()) == "Off")
     assert settings_json(s)["skillOverrides"] == {"plan-trip": "off"}
     assert pressed(control(page, "plan-trip, skill")) == ["Off"]
-    assert page.locator("#fills .unused li[data-key]").count() == 3
+    assert page.locator("#fills .unused li[data-key]").count() == 4
+
+
+def check_a_server_named_with_a_double_underscore_has_no_control(site: Callable[..., Site]) -> None:
+    """No deny entry names `my__tracker` alone (v16 A1), so the page offers
+    nothing that would be refused."""
+    s, page = opened_setup(site)
+    line = page.locator("#fills .items .line", has=page.locator(".name", has_text=re.compile(r"^my__tracker$"))).first
+    line.wait_for()
+    assert control(page, "my__tracker, server").count() == 0
+    unused = page.locator("#fills .unused li", has_text="my__tracker")
+    assert unused.get_by_role("button").count() == 0 and unused.locator(".setting").count() == 0, unused.inner_html()
 
 
 def check_what_erudition_needs_has_no_control(site: Callable[..., Site], shots: Path) -> None:
@@ -2054,6 +2065,27 @@ def check_what_erudition_needs_has_no_control(site: Callable[..., Site], shots: 
     tidy = page.locator("#fills .unused li", has_text="tidy")
     assert tidy.locator(".setting").inner_text() == "Erudition needs this" and tidy.get_by_role("button").count() == 0
     shots_at(page, shots, "setting-needed", (400,))
+
+
+def check_what_the_setup_sets_says_so_without_a_control(site: Callable[..., Site], shots: Path) -> None:
+    def set_by_setup(said: dict) -> None:
+        if said.get("settings"):
+            said["settings"]["protected"]["set_off"] = {"servers": ["weather"], "skills": ["tidy"]}
+            said["settings"]["servers"]["weather"] = "off"
+            said["settings"]["skills"]["tidy"] = "name-only"
+    s, page = filled_in(site, before=lambda s: answers(s.context, "/api/context-settings", set_by_setup))
+    opens(page, "MCP tools")
+    opens(page, "Skills")
+    control(page, "my-notes, server").wait_for(timeout=8_000)
+    for name, words in (("weather", "Off by your setup"), ("tidy", "Name only by your setup")):
+        line = page.locator("#fills .items .line", has=page.locator(".name", has_text=re.compile(rf"^{name}$"))).first
+        setting = line.locator("xpath=following-sibling::*[1]")
+        assert setting.inner_text() == words, setting.inner_text()
+        unused = page.locator("#fills .unused li", has_text=name)
+        assert unused.locator(".setting").inner_text() == words and unused.get_by_role("button").count() == 0
+    assert control(page, "weather, server").count() == control(page, "tidy, skill").count() == 0
+    no_findings(page)
+    shots_at(page, shots, "setting-set-by-setup", (400,))
 
 
 def check_a_refused_change_goes_back_and_says_why(site: Callable[..., Site]) -> None:

@@ -184,7 +184,9 @@ def state(acct: Account) -> dict:
     `on`), `skills` (each `skillOverrides` entry by its value, and each
     skill changed here and now without one `on`), `changed` (the changes
     made here still in effect, newest first, as dicts) and `protected`
-    (`servers`, `skills`: what can't be turned off). Hand edits show too."""
+    (`servers`, `skills`: what the account's sessions require; `set_off`:
+    the servers and skills the vault's setup writes off or name-only, which
+    can't be changed here either). Hand edits show too."""
     settings = _load(acct.settings)[1]
     records = _records(acct, settings)
     servers = {key: "off" for key in _denied_servers(settings)}
@@ -198,9 +200,16 @@ def state(acct: Account) -> dict:
     changed = [_without_pending(c) for c in latest.values() if _current(settings, c.kind, c.item) == c.after]
     return {
         "servers": servers, "skills": skills, "changed": changed,
-        "protected": {"servers": sorted(acct.protected.servers | set(_servers(acct.protected.deny))),
-                      "skills": sorted(acct.protected.skills | acct.protected.skill_keys)},
+        "protected": {"servers": sorted(acct.protected.servers), "skills": sorted(acct.protected.skills),
+                      "set_off": {"servers": sorted(_servers(acct.protected.deny)),
+                                  "skills": sorted(acct.protected.skill_keys)}},
     }
+
+
+def switchable_server(key: str) -> bool:
+    """Whether a deny entry can name server `key` alone: `mcp__a__b` reads
+    as tool `b` of server `a`, so a name holding `__` has none."""
+    return bool(_SERVER_KEY.fullmatch(key)) and "__" not in key
 
 
 def set_server(acct: Account, key: str, to: str, thread: str | None = None) -> Change | None:
@@ -210,7 +219,7 @@ def set_server(acct: Account, key: str, to: str, thread: str | None = None) -> C
     change here added it."""
     if to not in SERVER_STATES:
         raise Refused("a server is on or off")
-    if not _SERVER_KEY.fullmatch(key) or "__" in key:
+    if not switchable_server(key):
         raise Refused(f"{key!r} isn't a server name")
     if to == "off" and key in acct.protected.servers:
         raise Refused(f"{key} is required by this account's setup")
@@ -378,8 +387,7 @@ def _denied_servers(settings: dict) -> list[str]:
 
 def _servers(rules) -> list[str]:
     """The servers bare `mcp__<server>` rules among `rules` turn off."""
-    return [r[5:] for r in rules if isinstance(r, str) and r.startswith("mcp__")
-            and _SERVER_KEY.fullmatch(r[5:]) and "__" not in r[5:]]
+    return [r[5:] for r in rules if isinstance(r, str) and r.startswith("mcp__") and switchable_server(r[5:])]
 
 
 def _overrides(settings: dict) -> dict:

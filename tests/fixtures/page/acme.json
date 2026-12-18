@@ -306,6 +306,22 @@
          }
         ],
         "more": 0
+       },
+       {
+        "name": "my__tracker",
+        "tokens": 20,
+        "source": "reported",
+        "key": "my__tracker",
+        "items": [
+         {
+          "name": "list_tasks",
+          "tokens": 20,
+          "source": "reported",
+          "key": "mcp__my__tracker__list_tasks"
+         }
+        ],
+        "more": 0,
+        "switchable": false
        }
       ],
       "more": 0
@@ -513,6 +529,22 @@
           }
          ],
          "more": 0
+        },
+        {
+         "name": "my__tracker",
+         "tokens": 20,
+         "source": "reported",
+         "key": "my__tracker",
+         "items": [
+          {
+           "name": "list_tasks",
+           "tokens": 20,
+           "source": "reported",
+           "key": "mcp__my__tracker__list_tasks"
+          }
+         ],
+         "more": 0,
+         "switchable": false
         }
        ],
        "more": 0
@@ -1238,6 +1270,14 @@
        "source": "reported",
        "kind": "skill",
        "key": "tidy"
+      },
+      {
+       "name": "my__tracker",
+       "tokens": 20,
+       "source": "reported",
+       "key": "my__tracker",
+       "kind": "server",
+       "switchable": false
       }
      ],
      "more": 0

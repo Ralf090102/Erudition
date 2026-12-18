@@ -58,13 +58,19 @@ function compactPart(context, live) {
 
 const SETTING_STATES = {server: [["on", "On"], ["off", "Off"]], skill: [["on", "On"], ["name-only", "Name only"], ["off", "Off"]]};
 const PART_KINDS = {"MCP tools": "server", "Skills": "skill"};
-const NEEDED = "Erudition needs this";
 const settingOf = (settings, moving, kind, key) => moving.get(`${kind} ${key}`) ?? settings[`${kind}s`][key] ?? "on";
-const needed = (settings, kind, key) => settings.protected[`${kind}s`].includes(key);
+/* Why an item has no control: Erudition needs it, or the vault's setup
+   sets it; null when the page may change it. */
+function fixed(settings, kind, key) {
+  if (settings.protected[`${kind}s`].includes(key)) return "Erudition needs this";
+  if (!settings.protected.set_off?.[`${kind}s`].includes(key)) return null;
+  return settings[`${kind}s`][key] === "name-only" ? "Name only by your setup" : "Off by your setup";
+}
 function control(name, {kind, key}, live) {
   const settings = live?.settings;
   if (!settings || !key) return null;
-  if (needed(settings, kind, key)) return h("p", {class: "setting small muted"}, NEEDED);
+  const why = fixed(settings, kind, key);
+  if (why) return h("p", {class: "setting small muted"}, why);
   const now = settingOf(settings, live.moving, kind, key);
   return h("div", {class: "setting segmented", role: "group", "aria-label": `${name}, ${kind}`}, SETTING_STATES[kind].map(([state, label]) =>
     h("button", {type: "button", class: "choice", "aria-pressed": String(now === state), "data-k": `setting ${kind} ${key} ${state}`,
@@ -72,15 +78,17 @@ function control(name, {kind, key}, live) {
 }
 function turnOff(item, live) {
   const settings = live?.settings, kind = item.kind;
-  if (!settings || !item.key || !SETTING_STATES[kind]) return null;
-  if (needed(settings, kind, item.key)) return null;
+  if (!settings || !item.key || !SETTING_STATES[kind] || item.switchable === false) return null;
+  if (fixed(settings, kind, item.key)) return null;
   if (settingOf(settings, live.moving, kind, item.key) === "off") return h("span", {class: "small muted off"}, "Off");
   return h("button", {type: "button", class: "text small off", "data-k": `turn off ${kind} ${item.key}`, "aria-label": `Turn off ${item.name}`,
     onclick: () => live.change(kind, item.key, "off")}, "Turn off");
 }
 const STATE_WORDS = {off: "off", "name-only": "name only"};
-const neededLine = (item, live) => live?.settings && item.key && SETTING_STATES[item.kind] && needed(live.settings, item.kind, item.key)
-  ? h("p", {class: "setting small muted"}, NEEDED) : null;
+function fixedLine(item, live) {
+  const why = live?.settings && item.key && SETTING_STATES[item.kind] ? fixed(live.settings, item.kind, item.key) : null;
+  return why ? h("p", {class: "setting small muted"}, why) : null;
+}
 function changedHere(live) {
   const settings = live?.settings;
   const list = settings ? settings.changed.filter(one => one.after !== "on") : [];
@@ -193,7 +201,7 @@ function groups(context, asking) {
     for (const part of split.parts.filter(part => part.group === "setup")) {
       const kind = PART_KINDS[part.name];
       found.push({label: part.name, group: "setup", tokens: part.tokens, sure: 1, more: part.more,
-        kids: part.items?.map(item => ({...leaf(item), setting: kind && item.key ? {kind, key: item.key} : null}))});
+        kids: part.items?.map(item => ({...leaf(item), setting: kind && item.key && item.switchable !== false ? {kind, key: item.key} : null}))});
     }
   } else if (messages) {
     const told = sum(messages.items) + sum(notes) + messages.unplaced;
@@ -270,7 +278,7 @@ function unused(context, window, live) {
   return h("div", {class: "unused"}, h("h3", {}, "Loaded, never used since the last compaction"), h("ul", {class: "tree"}, list.map(item =>
     h("li", {"data-key": item.key ?? null}, h("div", {class: "line"}, h("span", {class: "leaf"}, nameOf(item.name),
       h("span", {class: "small muted"}, item.kind), turnOff(item, live)), h("span", {class: "num"}, tokens(item.tokens)), h("span", {class: "num muted"}, ofWindow(item.tokens, window)),
-      h("span", {class: "mark", title: MARK_SAYS[sureOf(item.source)]}, MARKS[sureOf(item.source)])), neededLine(item, live)))),
+      h("span", {class: "mark", title: MARK_SAYS[sureOf(item.source)]}, MARKS[sureOf(item.source)])), fixedLine(item, live)))),
     context.never_used.more ? h("p", {class: "small muted"}, `${context.never_used.more} more not listed`) : null);
 }
 
