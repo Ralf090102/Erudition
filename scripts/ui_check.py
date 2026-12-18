@@ -1815,7 +1815,7 @@ def check_what_fills_it_item_by_item(site: Callable[..., Site], shots: Path) -> 
         key = fills.locator(".key")
         assert key.inner_text() == "No mark: exact. reported: as the program reported it. \u2248: Erudition's estimate.", key.inner_text()
         opens(page, "MCP tools")
-        assert rows(page, "#fills .items > .tree > li > .tree") == ["my-notes", "weather"]
+        assert rows(page, "#fills .items > .tree > li > .tree") == ["my-notes", "my__tracker", "weather"]
         opens(page, "my-notes")
         assert page.get_by_text("write_note", exact=True).is_visible()
         opens(page, "my-notes")
@@ -1832,7 +1832,7 @@ def check_what_fills_it_item_by_item(site: Callable[..., Site], shots: Path) -> 
         assert squeeze(unused.locator("h3").inner_text()) == "Loaded, never used since the last compaction"
         unused.get_by_role("button").first.wait_for()
         assert [squeeze(text) for text in unused.locator("li").all_inner_texts()] == [
-            "weather server Turn off 480 <1% reported", "plan-trip skill Turn off 120 <1% reported", "tidy skill Turn off 60 <1% reported"]
+            "my__tracker server 1k 1% reported", "weather server Turn off 480 <1% reported", "plan-trip skill Turn off 120 <1% reported", "tidy skill Turn off 60 <1% reported"], unused.locator("li").all_inner_texts()
         assert page.locator(".step").count() == 11 and page.locator(".step.big").count() == 1
         no_findings(page)
         shots_at(page, shots, f"fills-{scheme}")
