@@ -212,7 +212,7 @@
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
 | 01 | [facts](v16/tickets/01-facts/prd.md) | done 2026-12-18: `v16/evidence/facts.md` 1–7, A1. Real throwaway sessions and T3 threads (archived): a bare `permissions.deny mcp__<server>` and `skillOverrides` take effect from a running thread's next turn; `disabledMcpServers` at user level does nothing; `/compact` sent through T3 compacts the real thread (`compact_boundary` manual) and it answers on; steps since a compaction match `/context` Messages within 0.3 % counted from the setup total. orchestrated · opus 5.5 · 0 critic rounds (facts, checked by the coordinator against the evidence) · pass · 0 merge conflicts | – | 1 |
-| 02 | [setup-items](v16/tickets/02-setup-items/prd.md) | ready | 01 | 2 |
+| 02 | [setup-items](v16/tickets/02-setup-items/prd.md) | done 2026-12-18 (`89ede7e`): real T5 on this thread parsed by the new and 0.16.0 parsers: category parts equal (True); MCP Tools 82 rows → 82 tool items under 5 servers, same multiset; Memory Files 2/2; Skills 47/47; MCP item sum 46,315 = MCP tools 7.6k + deferred 38.5k (fact 1). 12 breaks each red (grouping, `~`, `< 20`, deferred filter, bad row, cache without items, forged source, `\|`…). Full suite 3415 passed, 12 skipped; ruff, mypy clean. orchestrated · opus 5.5 · 1 critic round · pass · 0 merge conflicts | 01 | 2 |
 | 03 | [message-items](v16/tickets/03-message-items/prd.md) | ready | 01, 02 | 3 |
 | 06 | [settings](v16/tickets/06-settings/prd.md) | ready | 01 | 3 |
 | 04 | [page-data](v16/tickets/04-page-data/prd.md) | ready | 02, 03 | 4 |
