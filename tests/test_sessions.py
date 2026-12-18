@@ -1096,12 +1096,13 @@ def test_a_50_mb_transcript_reads_in_under_two_seconds_and_again_in_fifty_millis
     path = tmp_path / f"{SESSION}.jsonl"
     big_transcript(path, 50_000_000)
     reader = CLAUDE.open(path)
-    begun = time.perf_counter()
+    # Time this process's own CPU, so other test workers busy on the same machine don't count.
+    begun = time.process_time()
     record = reader.read()
-    first = time.perf_counter() - begun
-    begun = time.perf_counter()
+    first = time.process_time() - begun
+    begun = time.process_time()
     again = reader.read()
-    second = time.perf_counter() - begun
+    second = time.process_time() - begun
     assert len(record.steps) > 7_000 and again == record
     assert (first < 2, second < 0.05) == (True, True), (first, second)
 
