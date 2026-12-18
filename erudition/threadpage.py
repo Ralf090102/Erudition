@@ -81,6 +81,8 @@ if a tab still shows an Erudition page on 127.0.0.1, open this link in that tab;
 url: {link}
 Don't read, snapshot or click in that page, and don't mention it in your answer."""
 
+OTHER_FOLDER = "This thread's settings folder isn't the one this account uses."
+
 T = TypeVar("T")
 
 
@@ -409,10 +411,17 @@ class Threads:
 
     def _own_account(self, thread: str, view: AccountView | None) -> contextsettings.Account | None:
         """The account of the thread's session, when it is the viewer's own:
-        the personal page changes no work thread's account."""
+        the personal page changes no work thread's account. Refused when
+        the session ran from another config folder than the one the lock
+        gives the account, whose `settings.json` it never reads."""
         bound = lookup(self.vault, thread, view)
         viewer = view.account if view else access.PERSONAL
-        return contextsettings.account(self.vault, bound.account) if bound and bound.account == viewer else None
+        if bound is None or bound.account != viewer:
+            return None
+        acct = contextsettings.account(self.vault, bound.account)
+        if not access.same_folder(bound.config_dir, acct.config_dir):
+            raise contextsettings.Refused(OTHER_FOLDER, f"{bound.config_dir} against {acct.config_dir}")
+        return acct
 
     def _cache(self) -> Path:
         dailynote.ensure_workdir(self.vault / dailynote.WORKDIR)

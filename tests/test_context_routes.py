@@ -107,6 +107,25 @@ def test_a_page_changes_no_other_accounts_thread(visit, vault, tmp_path, account
     assert settings_file(tmp_path, other).read_bytes() == before
 
 
+def test_a_thread_whose_settings_folder_isnt_the_accounts_is_refused(visit, vault, tmp_path):
+    """The lock records the personal account's folder as another path than
+    the `~/.claude` the garden thread's session ran from: a change would
+    land in the wrong `settings.json`."""
+    import ui_world
+
+    other = tmp_path / "home" / ".claude-elsewhere"
+    other.mkdir()
+    manifest = vault / "System/machines.toml"
+    manifest.write_text(manifest.read_text(encoding="utf-8") + '\n[accounts.personal]\nconfig_dir = "~/.claude-elsewhere"\n',
+                        encoding="utf-8")
+    ui_world.write_lock(vault, ui_world.load_manifest(vault).access)
+    server = visit("")
+
+    refused = {"refused": "This thread's settings folder isn't the one this account uses."}
+    assert change(server, "thread-garden", "skill", "tidy", "off") == refused
+    assert not (other / "settings.json").exists() and not settings_file(tmp_path, "personal").exists()
+
+
 @pytest.mark.parametrize("path, body", [
     ("/api/context-setting", {"thread": "thread-bakery", "kind": "tool", "key": "x", "state": "off"}),
     ("/api/context-setting", {"thread": "thread-bakery", "kind": "skill", "key": 3, "state": "off"}),
