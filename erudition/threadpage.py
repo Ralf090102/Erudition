@@ -19,10 +19,13 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import hashlib
+import heapq
 import json
 import os
 import posixpath
 import re
+import shutil
+import subprocess
 import threading
 import time
 import uuid
@@ -31,7 +34,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
-from erudition import access, dailynote, home, hooks, lint, logline, objectives, sessions, themes, threads
+from erudition import access, contextsettings, dailynote, home, hooks, lint, logline, objectives, sessions, summarise, themes, threads
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
 from erudition.interface import load_interface
@@ -54,6 +57,10 @@ STEP_ITEMS = 5
 TOP_ITEMS = 10
 HIDDEN_NOTE = "a vault note"
 OPEN_SECONDS = 5.0
+NOT_HERE = "This thread isn't this page's account's."
+NOT_TAKEN = "T3 Code didn't take the message."
+COMPACT_CHARS = 500
+SEND_TIMEOUT = 20.0
 DEFAULTS: dict[str, bool | str] = {"open_in_threads": True, "theme": themes.DEFAULT, "appearance": "system", "accent": ""}
 SETTING_RULES: dict[str, str] = {
     "open_in_threads": "true or false", "theme": "a theme's id", "appearance": "system, light or dark",
@@ -248,6 +255,20 @@ def _by_an_agent(thread: str) -> bool:
 
 
 
+def _send(thread: str, message: str) -> bool:
+    """Give `message` to T3 Code for `thread`, as its next turn. The message
+    goes on stdin, so no shell or `.cmd` reads it."""
+    # platform: T3 Code's sessions get its command's path in T3CODE_CLI_PATH; `t3 thread send <thread> -` reads the message from stdin.
+    command = os.environ.get("T3CODE_CLI_PATH") or shutil.which("t3")
+    if not command or not threads._THREAD_ID.fullmatch(thread):
+        return False
+    try:
+        done = summarise.run([command, "thread", "send", thread, "-"], message, SEND_TIMEOUT, None, dict(os.environ))
+    except (OSError, subprocess.SubprocessError):
+        return False
+    return done.returncode == 0
+
+
 class Threads:
     """The sessions this machine's page shows. It keeps one reader per
     transcript, so a poll reads only what was added."""
@@ -286,7 +307,7 @@ class Threads:
             "context": part("context", lambda: self._context(bound, shown, view), None),
             "project": part("project", lambda: self._project(shown, view), None),
             "drafts": part("drafts", lambda: home.drafts(self.config, now, view), nothing),
-            "story": part("story", lambda: self._story(shown, view), {"events": [], "more": False}),
+            "story": part("story", lambda: self._story(bound, shown, view), {"events": [], "more": False}),
             "problems": problems,
         }
 
@@ -309,6 +330,58 @@ class Threads:
         folder = None if access.same_folder(bound.config_dir, access.personal_config_dir()) else bound.config_dir
         split = sessions.split_for(sessions.PROVIDERS[bound.provider], record, folder, self._cache(), vault=self.vault)
         return _split_json(split, Shown(self.vault, view)) if split else None
+
+    def context_settings(self, thread: str, view: AccountView | None) -> dict[str, Any]:
+        """`settings`: what the thread's account's `settings.json` says
+        (`contextsettings.state`) with `live`, as changes reach each running
+        thread from its next turn; None for a thread that isn't the viewer's
+        account's, with `refused` when the account's settings can't be read."""
+        try:
+            acct = self._own_account(thread, view)
+            return {"settings": None if acct is None else {**contextsettings.state(acct), "live": True}}
+        except contextsettings.Refused as exc:
+            return {"settings": None, "refused": exc.reason}
+
+    def change_setting(self, thread: str, kind: str, key: str, to: str, view: AccountView | None) -> dict[str, Any]:
+        """Turn a server or skill of the thread's account to `to`; `change` is
+        the recorded change's id, None when it already was so."""
+        try:
+            acct = self._own_account(thread, view)
+            if acct is None:
+                return {"refused": NOT_HERE}
+            made = (contextsettings.set_server if kind == "server" else contextsettings.set_skill)(acct, key, to, thread)
+        except contextsettings.Refused as exc:
+            return {"refused": exc.reason}
+        return {"ok": True, "change": made.id if made else None}
+
+    def undo_setting(self, thread: str, change: str, view: AccountView | None) -> dict[str, Any]:
+        try:
+            acct = self._own_account(thread, view)
+            if acct is None:
+                return {"refused": NOT_HERE}
+            contextsettings.undo(acct, change)
+        except contextsettings.Refused as exc:
+            return {"refused": exc.reason}
+        return {"ok": True}
+
+    def compact(self, thread: str, instructions: str, view: AccountView | None) -> dict[str, Any]:
+        """Ask T3 Code to run `/compact <instructions>` in the thread as its
+        next turn (v16 fact 4: queued behind a running turn, nothing
+        interrupted), for a thread of the viewer's own account. The page
+        sees the compaction in the thread's `compactions`."""
+        bound = lookup(self.vault, thread, view)
+        if bound is None or bound.account != (view.account if view else access.PERSONAL):
+            return {"refused": NOT_HERE}
+        if len(instructions) > COMPACT_CHARS or not instructions.isprintable():
+            return {"refused": f"Instructions are one line of at most {COMPACT_CHARS} characters."}
+        return {"asked": True} if _send(bound.thread, f"/compact {instructions}".rstrip()) else {"refused": NOT_TAKEN}
+
+    def _own_account(self, thread: str, view: AccountView | None) -> contextsettings.Account | None:
+        """The account of the thread's session, when it is the viewer's own:
+        the personal page changes no work thread's account."""
+        bound = lookup(self.vault, thread, view)
+        viewer = view.account if view else access.PERSONAL
+        return contextsettings.account(self.vault, bound.account) if bound and bound.account == viewer else None
 
     def _cache(self) -> Path:
         dailynote.ensure_workdir(self.vault / dailynote.WORKDIR)
@@ -367,10 +440,18 @@ class Threads:
             "top": _top(setup, messages, notes),
         }
 
-    def _story(self, record: sessions.Record | None, view: AccountView | None) -> dict[str, Any]:
-        if record is None:
+    def _story(self, bound: Bound | None, record: sessions.Record | None, view: AccountView | None) -> dict[str, Any]:
+        """The session's events and the setting changes made from this
+        thread's page, newest first."""
+        if bound is None or record is None:
             return {"events": [], "more": False}
-        told = sessions.story(record, self.vault, view, self._projects_root())
+        never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+
+        def when(event: dict[str, Any]) -> dt.datetime:
+            return sessions._timestamp(event["at"]) or never
+
+        changes = sorted(setting_events(self.vault, bound), key=when)
+        told = list(heapq.merge(sessions.story(record, self.vault, view, self._projects_root()), changes, key=when))
         return {"events": told[::-1][:STORY_LIMIT], "more": len(told) > STORY_LIMIT}
 
     def _projects_root(self) -> str:
@@ -402,6 +483,24 @@ class Threads:
             return home.where_the_error_is(view.account)
         self._told.add(key)
         return home.scoped_error(self.vault, view.account, exc)
+
+
+def setting_events(vault: Path, bound: Bound) -> list[dict[str, Any]]:
+    """Each change made from `bound`'s thread to its account's settings,
+    and each undo, as `contextsettings` recorded them."""
+    folder = vault / contextsettings.CHANGES / bound.account
+    found = []
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        record = dailynote.read_json(path)
+        fields = [record.get(key) for key in ("item", "kind", "before", "after", "at")]
+        if record.get("thread") != bound.thread or not all(isinstance(value, str) for value in fields):
+            continue
+        item, kind, before, after, at = fields
+        event = {"kind": "setting", "item": item, "item_kind": kind}
+        found.append({**event, "state": after, "at": at})
+        if isinstance(record.get("undone"), str):
+            found.append({**event, "state": before, "at": record["undone"]})
+    return found
 
 
 class Shown:
