@@ -82,3 +82,5 @@ D5's subagent windows, D10's left-out changes, a second provider's adapter, per-
 - **06/D12:** on the work account every `User` skill (18) and the `eru` server are required (fact 5); only `Built-in` and `claude.ai sync` skills and the other servers can be switched there.
 
 **A2 (2026-12-18, coordinator).** `tests/test_threads.py::test_wait_queue_and_questions` went red twice under load during 02 (`world.calls() == []`): the stub `t3` is a Python start-up the hook gives `SHOW_TIMEOUT` (2 s). With the timeout forced to 0.01 s the same assertion fails; the `World` fixture now gives the stub 30 s, and the test that wants a timeout still sets its own. Fixed in this version's PR, as CLAUDE.md asks of a flake.
+
+**A3 (2026-12-18, 06 critic).** 06 may extract the path of a scope's settings fragment from `bootstrap.py` into a small public helper both use, so the protected list is derived and never a copy; no change to bootstrap's behaviour.
