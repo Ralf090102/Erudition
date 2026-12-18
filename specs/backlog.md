@@ -223,3 +223,4 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 - **Removing one message or tool result:** no documented way; `/rewind` is terminal only.
 - **Changing user-level context settings from the page:** `bootstrap` renders them from the vault and would fight the page (D11).
 
+- **The split cache is keyed by provider and session id only** (`sessions._cache_file`, found in v16/04). A work account that wrote a transcript in its own folder under a personal session's id would be served that session's split (skills, servers, memory paths outside the vault). It needs the personal session's UUID, which a work account can't list. Fix: key the split by the transcript's account as well, keeping the shared per-model window.
