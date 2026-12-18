@@ -1038,9 +1038,15 @@ def step_scope_claude_md(r: Run, vault: Path, manifest: Manifest, scope: Scope, 
         r.done("CLAUDE.md", f"rendered from {rel}")
 
 
-def step_scope_settings(r: Run, vault: Path, manifest: Manifest, scope: Scope, config_dir: Path, host: dict) -> None:
+def scope_fragment_rel(manifest: Manifest) -> str:
+    """The vault-relative scope settings fragment: `settings.scope.json` beside
+    the personal fragment, else in `System/Global-Claude-Setup`."""
     personal = manifest.bootstrap.settings_fragment
-    rel = f"{Path(personal).parent.as_posix() if personal else 'System/Global-Claude-Setup'}/settings.scope.json"
+    return f"{Path(personal).parent.as_posix() if personal else 'System/Global-Claude-Setup'}/settings.scope.json"
+
+
+def step_scope_settings(r: Run, vault: Path, manifest: Manifest, scope: Scope, config_dir: Path, host: dict) -> None:
+    rel = scope_fragment_rel(manifest)
     path = config_dir / "settings.json"
     try:
         fragment = filled_fragment(r.home, vault, rel, host) if (vault / rel).is_file() else {}
