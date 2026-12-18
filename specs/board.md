@@ -206,3 +206,19 @@
 | 09 | [docs-release](v15/tickets/09-docs-release/prd.md) | done 2026-12-18: released 0.15.0. PR #117 (16 checks; the first Windows run found a stuck `t3` holding a session start up for 30 s, fixed), release PR #118 (19 of 19), Release run 50148822979 green, tag on the merge SHA, clean install from PyPI shows 0.15.0 and its page, hooks and link work on a toy vault. Bug sweep: 8 findings, 8 fixed. The first Tests run on `main` was red: GitHub had no Mac for one job, and one test's 1 s limit took 1.002 s on a busy runner (limits fixed after). Both machines on 0.15.0 (personal account, 2026-12-18): `erudition --version` 0.15.0, bootstrap added `repo-start` and `repo-stop` on each, personal doctor clean, the work scope's doctor has only the known warnings (vault hooks, git and gh identity), `reach` passes; the Mac's work threads open their page. | 08 | 5 |
 | 10 | [design](v15/tickets/10-design/prd.md) | done 2026-12-18 (merged in #121, released as 0.16.0 in #122; Mac on 0.16.0, doctor clean; Windows has a detached upgrade script waiting for its erudition processes to close): themes, accent, motion and widths (A6, 2026-12-18). `themes.py` derives every role from a canvas and an accent and keeps each pair at AA (built-ins and 200 random accents and canvases, light and dark); vault themes in `System/erudition-themes/` pass through `AccountView` (canary sweep, and with the filter removed it leaks); Appearance on Home; motion only on a change, none with reduced motion. Fresh critic: FAIL with 7 findings, all fixed (no flash of the default look, saves in order, the bar fills across redraws, the search box's edge at 3:1, spec wording for `/api/look` and the `css` key). 3394 pytest pass, ruff and mypy clean, `ui_check.py` 79 of 79 with axe clean in every theme, DESIGN.md lint 0/0. | 09 | 6 |
 | 11 | [smoke-run](v15/tickets/11-smoke-run/prd.md) | ready | 10 | 7 |
+
+## v16: what fills the context, item by item, and turning parts of it off (Erudition 0.17.0; planning)
+
+| # | Ticket | Status | Depends on | Wave |
+|---|---|---|---|---|
+| 01 | [facts](v16/tickets/01-facts/prd.md) | ready | – | 1 |
+| 02 | [setup-items](v16/tickets/02-setup-items/prd.md) | ready | 01 | 2 |
+| 03 | [message-items](v16/tickets/03-message-items/prd.md) | ready | 01, 02 | 3 |
+| 06 | [settings](v16/tickets/06-settings/prd.md) | ready | 01 | 3 |
+| 04 | [page-data](v16/tickets/04-page-data/prd.md) | ready | 02, 03 | 4 |
+| 05 | [page](v16/tickets/05-page/prd.md) | ready | 04 | 5 |
+| 07 | [changing](v16/tickets/07-changing/prd.md) | ready | 05, 06 | 6 |
+| 08 | [compact-now](v16/tickets/08-compact-now/prd.md) | ready (conditional on 01) | 01, 07 | 7 |
+| 09 | [docs-release](v16/tickets/09-docs-release/prd.md) | ready | 05, 07, 08 | 8 |
+| 10 | [smoke-run](v16/tickets/10-smoke-run/prd.md) | ready | 09 | 9 |
+

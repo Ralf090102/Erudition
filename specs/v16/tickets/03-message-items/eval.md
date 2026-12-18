@@ -1,0 +1,10 @@
+# 03 message-items: eval
+
+- **Claude-runs:** a made-up transcript with one record of each kind, a compaction and parallel tool calls gives steps and items written by hand.
+- **Claude-runs:** fed in random pieces (hypothesis) the same steps as in one go; reading twice adds nothing.
+- **Claude-runs, real (D9's outside check):** this thread's transcript: steps since the compaction sum to `/context`'s Messages within 2 %; every step's items sum to its growth; the SessionStart hook's text is an item of kind `hook`.
+- **Claude-runs, real:** a 50 MB thread: first read under 2 s, next under 50 ms.
+- **Claude-runs:** a file read three times gives one row with `times` 3 in `repeats`; never-used is empty at turn 9 and filled at 10.
+- **Claude-runs:** breaking the scaling, the compaction reset or the sidechain filter turns a test red.
+
+Done when all pass and the full suite is green.

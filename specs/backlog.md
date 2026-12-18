@@ -209,9 +209,17 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 
 ## After v15 (2026-12-17)
 
-- **Changing what is in the context:** no documented way removes one item from a running session. Only after the breakdown shows a need.
+- **Changing what is in the context:** taken into v16 for MCP servers and skills (D10); the rest is under "From v16 planning".
 - **Searching T3 Code threads from the page**, and threads of linked machines in the recent list: left out of v15 (user).
 - **A second provider's adapter** (D12): when one is in use.
 - **Approving access changes in the page:** left out of v15 (user).
 - **One check-and-replace function** for `memories.py` and `memory_sync.py`, which each have their own.
 - **The vault's own Stop** still runs a plain `git add -A` and `git push`, without the checks `syncing.sync` has (A1). The user chose to keep pushing access changes there (2026-12-18); the merge and branch checks would still help.
+
+## From v16 planning (2026-12-18)
+
+- **A subagent's own context window** on the page: v16 counts only the text it returned (D5).
+- **Removing a built-in tool or excluding a CLAUDE.md from the page:** left out (D10). Removing a tool breaks the agent in ways that are hard to see, and a work account's CLAUDE.md carries its access rules.
+- **Removing one message or tool result:** no documented way; `/rewind` is terminal only.
+- **Changing user-level context settings from the page:** `bootstrap` renders them from the vault and would fight the page (D11).
+

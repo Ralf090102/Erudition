@@ -1,0 +1,8 @@
+# 06 settings: eval
+
+- **Claude-runs:** each change on a file with other keys leaves them byte-equal; undo restores the file's meaning; a second identical change writes nothing.
+- **Claude-runs:** a process changing the file between read and rename is retried; killed at each step, the file is either before or after, never half.
+- **Claude-runs:** protected item, vault repo, another account's repo, invalid JSON: each refused, nothing written; each guard broken once turns a test red.
+- **Claude-runs, real:** in a throwaway repo, `set_server(…, "off")` then T5's `/context` on a new thread there: the server's tools are gone; `undo` then a new thread: they are back. Same for a skill.
+
+Done when all pass and the full suite is green.
