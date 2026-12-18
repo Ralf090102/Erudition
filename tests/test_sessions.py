@@ -478,8 +478,12 @@ def test_an_answer_that_is_not_the_table_gives_no_split_and_is_not_asked_again_a
     claude.set("good")
     assert split_for(CLAUDE, record, None, tmp_path / "cache") is None
     assert len(claude.runs) == 1
-    sessions._failed = {key: until - sessions.RETRY_SECONDS for key, until in sessions._failed.items()}
-    assert split_for(CLAUDE, record, None, tmp_path / "cache") is not None
+    # platform: Windows' monotonic clock ticks every ~15 ms, so this whole test can run inside one tick,
+    # and (now + 60) - 60 can round to just above now: put the deadline a second in the past.
+    sessions._failed = {key: until - sessions.RETRY_SECONDS - 1 for key, until in sessions._failed.items()}
+    split = split_for(CLAUDE, record, None, tmp_path / "cache")
+    assert len(claude.runs) == 2
+    assert split is not None
 
 
 @pytest.mark.parametrize("change", [
