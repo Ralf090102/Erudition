@@ -32,6 +32,7 @@ FOLDER = "System/erudition-themes"
 DEFAULT = "erudition"
 DEFAULT_ACCENT = "#4f5bd5"
 MAX_BYTES = 64 * 1024
+MAX_FILES = 100
 MAX_NAME = 40
 _HEX = re.compile(r"#(?:[0-9a-fA-F]{3}){1,2}")
 _STEM = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}")
@@ -123,7 +124,7 @@ def available(vault: Path, view: AccountView | None) -> tuple[list[Theme], list[
         files = sorted(p for p in folder.iterdir() if p.suffix.lower() == ".json" and p.is_file())
     except OSError:
         files = []
-    for path in files:
+    for path in files[:MAX_FILES]:
         if not _STEM.fullmatch(path.stem) or (view is not None and not view.may(f"{FOLDER}/{path.name}", "read")):
             continue
         id = f"vault/{path.stem}"

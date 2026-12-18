@@ -86,8 +86,7 @@ td:first-child { min-width: 88px; }
 #page.on-home { max-width: 1200px; }
 #bar { display: flex; gap: 10px; margin-bottom: 18px; }
 #find { flex: 1; min-width: 0; }
-#find input { height: 38px; border-radius: 999px; padding-inline: 16px; background: var(--surface); border-color: var(--border); }
-#find input:hover { border-color: var(--input); }
+#find input { height: 38px; border-radius: 999px; padding-inline: 16px; background: var(--surface); }
 #bar .button { display: flex; align-items: center; border-radius: 999px; padding-inline: 16px; }
 #app { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
 #gone { background: var(--error); color: var(--canvas); padding: 8px 20px; text-align: center; position: sticky; top: 0; z-index: 2; font-weight: 500; }
@@ -122,8 +121,8 @@ h2 + .item { border-top: 0; padding-top: 0; }
 .filling { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; justify-items: start; }
 .filling > * { width: 100%; }
 .filling > button { width: auto; }
-.context { display: flex; gap: 2px; height: 14px; padding: 2px; border: 1px solid var(--input); border-radius: 999px; overflow: hidden;
-  background: var(--surface); }
+.context { position: relative; display: flex; gap: 2px; height: 14px; padding: 2px; border: 1px solid var(--input); border-radius: 999px;
+  overflow: hidden; background: var(--surface); }
 .part { flex: 0 1 0; min-width: 2px; }
 .part { border-radius: 999px; }
 .setup { background: var(--ctx-setup); }
@@ -270,6 +269,9 @@ mark { background: var(--match-bg); color: inherit; border-radius: 3px; padding:
 .memory > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; padding: 6px 0 8px 16px; }
 h2 + .memory { border-top: 0; padding-top: 0; }
 
+/* Until its look is known the page shows nothing, so the default never flashes. */
+:root:not([data-ready]) #page { visibility: hidden; }
+
 /* Narrow: the panel beside a thread. */
 @media (max-width: 600px) {
   #page { padding: 12px 14px 90px; }
@@ -296,13 +298,14 @@ h2 + .memory { border-top: 0; padding-top: 0; }
       box-shadow var(--quick) var(--ease), text-decoration-color var(--quick) var(--ease), transform var(--quick) var(--ease);
   }
   button:active:not(.text), .button:active, .choice:active { transform: scale(0.97); }
-  .part { transition: flex-grow 600ms var(--ease); }
+  .context.fills-in::after { content: ""; position: absolute; inset: 0; background: var(--surface); transform-origin: right;
+    animation: uncover 600ms var(--ease) both; animation-delay: inherit; }
   #app.entering { animation: arrive var(--calm) var(--ease) both; }
   .toast { animation: rise var(--calm) var(--ease) both; }
   details::details-content { height: 0; overflow: clip; transition: height var(--calm) var(--ease), content-visibility var(--calm) allow-discrete; }
   details[open]::details-content { height: auto; }
   summary::marker { transition: color var(--quick); }
-  :root[data-ready] body { transition: background-color var(--calm) var(--ease), color var(--calm) var(--ease); }
 }
 @keyframes arrive { from { opacity: 0; } }
+@keyframes uncover { to { transform: scaleX(0); } }
 @keyframes rise { from { opacity: 0; transform: translateY(10px) scale(0.98); } }

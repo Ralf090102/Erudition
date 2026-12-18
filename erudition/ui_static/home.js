@@ -158,7 +158,11 @@ function settings(home) {
 function appearance() {
   const shown = S.look, set = S.settings;
   if (!shown) return null;
-  const save = changes => look.change(changes, error => { if (error) notify(`Not saved: ${error}.`); draw(); });
+  const save = changes => look.change(changes, error => {
+    if (!error) return drawSoon();
+    notify(`Not saved: ${error}.`);
+    draw();
+  });
   const choice = (group, value, label, checked, onchange, ...before) => h("label", {class: "choice"},
     h("input", {type: "radio", name: group, value, checked, "data-k": `${group} ${value}`, onchange}), ...before, h("span", {}, label));
   const accent = set.accent || shown.default_accent;

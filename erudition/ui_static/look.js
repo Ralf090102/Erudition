@@ -12,33 +12,47 @@ const ROLE_VARS = {
   contextSetup: "ctx-setup", contextConversation: "ctx-conversation", contextNotes: "ctx-notes",
 };
 const SAVE_WAIT_MS = 150;
-let saving = null, queued = {};
+/* Only colours are kept, and only for this tab's login: another account
+   logging in here gets none of them. */
+const kept = () => `look ${S.key}`;
+let waiting = null, queued = {}, sending = Promise.resolve();
 
 export function apply(answer) {
   if (!answer?.look) return;
   S.look = answer.look;
   S.settings = {...S.settings, ...answer.settings};
-  const root = document.documentElement, {light, dark} = answer.look.palettes;
+  paint(answer.look.palettes, S.settings.appearance);
+  try { sessionStorage.setItem(kept(), JSON.stringify([answer.look.palettes, S.settings.appearance])); } catch { /* Blocked storage. */ }
+}
+function paint({light, dark}, appearance) {
+  const root = document.documentElement;
   for (const [role, name] of Object.entries(ROLE_VARS)) root.style.setProperty(`--${name}`, `light-dark(${light[role]}, ${dark[role]})`);
-  const appearance = S.settings.appearance;
   root.style.colorScheme = appearance === "light" || appearance === "dark" ? appearance : "light dark";
-  root.dataset.ready = "";
 }
-/* The first look comes before the first view, so the page never shows the
-   default one first. A missing answer keeps the default. */
+export const shown = () => { document.documentElement.dataset.ready = ""; };
+/* This tab's last look at once, then the server's. The page shows when the
+   server has answered or can't: a missing answer keeps the last look. */
 export async function load() {
-  apply(await call("/api/look", {}));
+  try { paint(...JSON.parse(sessionStorage.getItem(kept()))); } catch { /* None kept, or blocked. */ }
+  try {
+    apply(await call("/api/look", {}));
+  } finally {
+    shown();
+  }
 }
-/* Many changes in a row (dragging the colour picker) are sent as one. */
+/* Many changes in a row (dragging the colour picker) are sent as one, and
+   one save at a time, so the last answer to arrive is the newest. */
 export function change(changes, told) {
   queued = {...queued, ...changes};
-  clearTimeout(saving);
-  saving = setTimeout(async () => {
+  clearTimeout(waiting);
+  waiting = setTimeout(() => {
     const sent = queued;
     queued = {};
-    const answer = await call("/api/settings", sent);
-    if (!answer.error) apply(answer);
-    told(answer.error ?? null);
+    sending = sending.then(async () => {
+      const answer = await call("/api/settings", sent);
+      if (!answer.error) apply(answer);
+      told(answer.error ?? null);
+    });
   }, SAVE_WAIT_MS);
 }
 export const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;

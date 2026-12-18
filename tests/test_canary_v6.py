@@ -271,7 +271,7 @@ def plant_page(world: World) -> None:
             for account in LINT_ERRORS}}))
     _write(vault / "System/erudition-themes/PERSONAL-file-7f3a.json",
            json.dumps({"name": "PERSONAL-theme-7f3a", "canvas": "#f4f4f4", "accent": "#123456"}))
-    manifest = vault /"System/machines.toml"
+    manifest = vault / "System/machines.toml"
     manifest.write_text(manifest.read_text(encoding="utf-8").replace(
         'notes = ["01-Projects/Acme"]', 'notes = ["01-Projects/Acme", "05-Self/PERSONAL-change-7f3a"]').replace(
         "[automation]", "[hosts.desk]\n\n[hosts.attic]\n\n[automation]"), encoding="utf-8")

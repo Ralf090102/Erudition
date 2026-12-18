@@ -169,6 +169,13 @@ addEventListener("hashchange", () => {
 /* --- starting --- */
 
 async function start() {
+  try {
+    await begin();
+  } finally {
+    look.shown();
+  }
+}
+async function begin() {
   const token = linkToken(), said = parting();
   recall();
   if (token) {

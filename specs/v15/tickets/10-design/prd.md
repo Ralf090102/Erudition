@@ -12,7 +12,7 @@ The page's layout stays (A6). This ticket polishes it: themes, an accent picker,
 ## Shape
 
 - `erudition/themes.py`: the theme format, the built-ins, loading the vault's themes through `AccountView`, and `palette(theme, appearance, accent)`, which derives every role and keeps each pair the page uses at WCAG AA or better.
-- `ui.py`: `/look.css` serves the account's palette as CSS variables, so the page never flashes the default look. `/api/settings` takes `theme`, `appearance` and `accent`, and returns the new palette for a live preview.
+- `ui.py`: `/api/look` answers with the account's palette in both appearances and the themes it may pick; `/api/settings` takes `theme`, `appearance` and `accent` and answers the same way, for a live preview. (A stylesheet route was planned, but the page logs in with a header a stylesheet link can't send. The page stays hidden until its look is there, and a tab keeps its last look for a reload.)
 - `ui_static/`: style.css uses only roles, with no colour literals. The motion lives in one block under `prefers-reduced-motion: no-preference`.
 - `DESIGN.md` and `DIRECTION.md` at the repo root record the tokens and the reasons (the `design-system` skill, phases 3 to 5).
 
