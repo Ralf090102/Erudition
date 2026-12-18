@@ -426,8 +426,11 @@ class Shown:
         return shown
 
     def setup_item(self, item: dict[str, Any]) -> dict[str, Any]:
-        """An item of the split: one named by an absolute path is a file."""
-        shown = {**item, "name": self.path(item["name"]) if _is_absolute(item["name"]) else item["name"]}
+        """An item of the split. Servers, tools and skills carry the `key`
+        their settings know them by; an item without one is a file, named by
+        its path however that is written."""
+        is_file = "key" not in item and "items" not in item
+        shown = {**item, "name": self.path(item["name"]) if is_file else item["name"]}
         if "items" in item:
             shown.update(_listed([self.setup_item(one) for one in item["items"]]))
         return shown
@@ -445,7 +448,7 @@ class Shown:
         it, None outside it."""
         if "\x00" in path:
             return ""
-        slashed = path.replace("\\", "/")
+        slashed = _unprefixed(path.replace("\\", "/"))
         if not _is_absolute(slashed):
             return access.normalise(slashed) or ""
         for spelling in (slashed, Path(os.path.realpath(slashed)).as_posix()):
@@ -454,6 +457,16 @@ class Shown:
                 if [folded(part) for part in parts[: len(root)]] == root:
                     return access.normalise("/".join(parts[len(root):])) or ""
         return None
+
+
+def _unprefixed(path: str) -> str:
+    # platform: Windows writes long and device paths `\\?\C:\…`; macOS reaches every folder through the firmlink `/System/Volumes/Data`, which `realpath` doesn't fold.
+    for prefix in ("//?/", "//./"):
+        if path.startswith(prefix):
+            rest = path[len(prefix):]
+            path = rest if re.match(r"[A-Za-z]:/", rest) else "/" + rest.lstrip("/")
+    firmlink = "/System/Volumes/Data/"
+    return path[len(firmlink) - 1:] if path.startswith(firmlink) else path
 
 
 def _is_absolute(path: str) -> bool:

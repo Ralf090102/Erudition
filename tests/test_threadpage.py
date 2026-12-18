@@ -257,6 +257,10 @@ SPELLINGS = [
     "{upper}/01-PROJECTS/GARDEN/CLAUDE.MD",
     "{nfd}/01-Projects/Garden/CLAUDE.md",
     "{link}/01-Projects/Garden/CLAUDE.md",
+    "/System/Volumes/Data{vault}/01-Projects/Garden/CLAUDE.md",
+    "\\\\?\\{vault}\\01-Projects\\Garden\\CLAUDE.md",
+    "//?/{vault}/01-Projects/Garden/CLAUDE.md",
+    "01-Projects/Garden/CLAUDE.md",
 ]
 
 
