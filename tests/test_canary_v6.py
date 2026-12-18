@@ -27,6 +27,7 @@ import re
 import subprocess
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 
 import page_world
@@ -278,6 +279,9 @@ def plant_page(world: World) -> None:
 
 
 SESSIONS = {"personal": "Personal-Repo", "tundra": "Tundra-Playground", "acme": "Acme-App"}
+SESSION_OF = {"personal": "1", "tundra": "5", "acme": "6"}
+"""Each account's session has its own id, as real ones do: what is kept of
+a session is kept by its id."""
 THREADS = ("t-personal", "t-tundra", "t-acme", "t-forged", "t-side", "t-none")
 LINKED = {owner: f"05-Self/{owner}-path-7f3a.md" if owner == "PERSONAL" else f"01-Projects/{owner.title()}/{owner}-path-7f3a.md"
           for owner in ("PERSONAL", "TUNDRA", "ACME")}
@@ -300,7 +304,7 @@ def plant_threads(world: World, account: str) -> None:
     for owner, repo in SESSIONS.items():
         folder = world.config(owner) if owner != "personal" else world.home / ".claude"
         _write(folder / "projects/-x/memory/note.md", f"---\nname: {owner.upper()}-memory-7f3a\n---\n\n{owner.upper()}-remembered-7f3a\n")
-        threadpage.bind(vault, f"t-{owner}", str(page_session(world, folder, owner, repo, "1")))
+        threadpage.bind(vault, f"t-{owner}", str(page_session(world, folder, owner, repo, SESSION_OF[owner])))
         memories.Memories(load_config(in_cwd=False), {owner: folder}).delete(*_memory(world, owner, folder, "gone"))
     own = world.config(account)
     threadpage.bind(vault, "t-side", str(page_session(world, own, account, "Personal-Repo", "2")))
@@ -320,13 +324,16 @@ def _memory(world: World, owner: str, folder: Path, name: str) -> tuple[str, str
 
 
 def page_session(world: World, folder: Path, owner: str, repo: str, n: str) -> Path:
-    """A session that read, changed and logged everything there is."""
+    """A session that read, changed and logged everything there is, tried
+    to read a personal note and searched for a personal note's title."""
     log = page_world.Transcript(SESSION.format(n=n), world.code / repo)
     log.prompt(f"{owner.upper()}-session-7f3a")
     for rel in (*_paths(), *LINKED.values()):
         text = " ".join(sorted({m.group(0) for m in MARKER.finditer(rel + snap.V6_FILES.get(rel, ""))}))
         log.tool("mcp__n__read_note", {"path": rel}, "text", 1000)
         log.tool("mcp__n__str_replace_in_note", {"path": rel, "old_string": text, "new_string": text}, "Written: x\n--- a", 1000)
+    log.tool("Read", {"file_path": str(world.vault / LINKED["PERSONAL"])}, "<tool_use_error>Refused</tool_use_error>", 1000)
+    log.tool("Grep", {"pattern": "PERSONAL-title-7f3a", "path": str(world.vault)}, "No matches found", 1000)
     for name in ("Personal", "Tundra", "Acme", "Kestrel", "Fitness", "Nope"):
         marked = {"Fitness": "PERSONAL", "Nope": "PERSONAL"}.get(name, name.upper())
         log.tool("mcp__n__append_log_line", {"project": name, "what": f"{marked}-told-7f3a", "outcome": ""}, "Logged to x", 1000)
@@ -347,6 +354,26 @@ def _whole_lines(text: str) -> str:
     return "".join("\n" + "".join(piece for piece, _ in result["line"]) for result in json.loads(text).get("results", []))
 
 
+def page_server(world: World, account: str) -> tuple[ui.Server, Callable[[str, str, object], None]]:
+    """`erudition ui` with `account` logged in, and how to ask it: each
+    answer goes to `world.outputs` as `page <surface>`."""
+    server = ui.Server(load_config(in_cwd=False), ui.Limits(memories_kept=0), (sys.executable, "-c", "print('{}')"))
+    server.syncer.ask = lambda *args, **kwargs: None  # type: ignore[method-assign]
+    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
+    key, _ = server.session.log_in(server.session.new_token(account))
+
+    def ask(surface: str, path: str, body: object = None) -> None:
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=30)
+        headers = {"X-Erudition-Key": key, "Origin": server.origin, "Content-Type": "application/json"}
+        connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
+        answer = connection.getresponse()
+        text = answer.read().decode()
+        world.add(f"page {surface}", f"{answer.status} {text}{_whole_lines(text) if path == '/api/search' else ''}")
+        connection.close()
+
+    return server, ask
+
+
 def sweep_page(world: World, account: str) -> None:
     """`erudition ui`'s answers to this account's login, on the vault as it
     is and with each thing it reads broken. What was planted outside
@@ -364,19 +391,7 @@ def sweep_page(world: World, account: str) -> None:
                         if "PERSONAL" in m["text"]))
     undo = [entry["undo"] for name in others
             for entry in memories.Memories(load_config(in_cwd=False), {name: folders[name]}).trash()]
-    server = ui.Server(load_config(in_cwd=False), ui.Limits(memories_kept=0), (sys.executable, "-c", "print('{}')"))
-    server.syncer.ask = lambda *args, **kwargs: None  # type: ignore[method-assign]
-    threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
-    key, _ = server.session.log_in(server.session.new_token(account))
-
-    def ask(surface: str, path: str, body: object = None) -> None:
-        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=30)
-        headers = {"X-Erudition-Key": key, "Origin": server.origin, "Content-Type": "application/json"}
-        connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
-        answer = connection.getresponse()
-        text = answer.read().decode()
-        world.add(f"page {surface}", f"{answer.status} {text}{_whole_lines(text) if path == '/api/search' else ''}")
-        connection.close()
+    server, ask = page_server(world, account)
 
     def everything(state: str) -> None:
         ask(f"home, {state}", "/api/home")
@@ -550,6 +565,7 @@ THREAD_SHOWS = {
     "thread t-{own}": ["{OWN}-session-7f3a", "{OWN}-state-7f3a", "{OWN}-decision-7f3a", "{OWN}-told-7f3a", "{OWN}-path-7f3a",
                        "{OWN}-pending-7f3a", '"state": "failed"'],
     "thread t-side": ["{OWN}-session-7f3a", "{OWN}-told-7f3a"],
+    "split t-{own}": ["{OWN}-skill-7f3a", '"name": "a vault note", "tokens": 600', '"source": "reported"'],
     "threads": ["{OWN}-session-7f3a"],
     "note 01-Projects/{Own}/{Own}.md": ["{OWN}-state-7f3a", "{OWN}-path-7f3a"],
     "image {Own}": ["{OWN}-picture-7f3a"],
@@ -576,6 +592,7 @@ def test_each_route_shows_an_account_its_own(world, account):
     missing = [(named(surface), named(marker)) for surface, markers in THREAD_SHOWS.items() for marker in markers
                if named(marker) not in answers[f"page {named(surface)}, whole"]]
     assert missing == []
+    assert json.loads(answers[f"page split t-{account}, whole"].split(" ", 1)[1])["split"] is not None
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)
@@ -615,6 +632,7 @@ PAGE_FILTERS = {
     "a note": (reader, "note", 2), "an image": (reader, "image", 2), "the search": (reader, "search", 1),
     "the vault's memories": (memories, "Memories", 2), "the sync": (ui.Syncer, "document", 1),
     "a part that fails": (threadpage.Threads, "_reason", 2), "the themes": (themes, "available", 1),
+    "item names": (threadpage, "Shown", 1),
 }
 
 
@@ -625,6 +643,38 @@ def test_a_route_without_its_filter_is_caught(world, monkeypatch, part):
     monkeypatch.setattr(module, name, _personal_view(module, name, at))
     sweep_page(world, "tundra")
     assert page_leaks(world, "tundra") != []
+
+
+def test_a_backslashed_vault_path_taken_for_one_outside_is_caught(world, monkeypatch):
+    relative = threadpage.Shown._relative
+    monkeypatch.setattr(threadpage.Shown, "_relative", lambda self, path: None if "\\" in path else relative(self, path))
+    sweep_page(world, "tundra")
+    assert any("PERSONAL-backslash-7f3a" in leak for leak in page_leaks(world, "tundra"))
+
+
+PLANTED = {
+    "split t-tundra": ["PERSONAL-claudemd-7f3a", "PERSONAL-backslash-7f3a", "TUNDRA-skill-7f3a"],
+    "split t-personal": ["PERSONAL-claudemd-7f3a", "PERSONAL-backslash-7f3a", "PERSONAL-skill-7f3a"],
+    "thread t-tundra": ["PERSONAL-claudemd-7f3a", "PERSONAL-backslash-7f3a", "PERSONAL-title-7f3a", "PERSONAL-path-7f3a",
+                        "ACME-path-7f3a"],
+}
+
+
+def test_the_personal_page_names_every_planted_item(world):
+    """What a work page hides of a work thread, the personal page shows."""
+    world.transcript("tundra", "Personal-Repo").unlink()
+    plant_threads(world, "tundra")
+    server, ask = page_server(world, "personal")
+    try:
+        for surface in PLANTED:
+            route, thread = surface.split(" ")
+            ask(surface, f"/api/{route}", {"thread": thread})
+    finally:
+        server.finish()
+    answers = {surface.removeprefix("page "): text for surface, text, _ in world.outputs}
+    assert {surface: [m for m in markers if m not in answers[surface]] for surface, markers in PLANTED.items()} == {
+        surface: [] for surface in PLANTED}
+    assert all(json.loads(answers[surface].split(" ", 1)[1])["split"] for surface in ("split t-tundra", "split t-personal"))
 
 
 def test_the_threads_project_without_its_filters_is_caught(world, monkeypatch):

@@ -21,6 +21,8 @@ import datetime as dt
 import hashlib
 import json
 import os
+import posixpath
+import re
 import threading
 import time
 import uuid
@@ -33,7 +35,7 @@ from erudition import access, dailynote, home, hooks, lint, logline, objectives,
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
 from erudition.interface import load_interface
-from erudition.manifest import host_key, load_manifest
+from erudition.manifest import folded, host_key, load_manifest
 
 FOLDER = "threads"
 SESSION_CACHE = "sessions"
@@ -45,6 +47,12 @@ COUNT_DAYS = 7
 STORY_LIMIT = 300
 READERS_KEPT = 24
 JUST_STARTED = dt.timedelta(minutes=10)
+ITEMS_KEPT = 500
+STEPS_KEPT = sessions.GROWTH_POINTS
+LARGEST_STEPS = 20
+STEP_ITEMS = 5
+TOP_ITEMS = 10
+HIDDEN_NOTE = "a vault note"
 OPEN_SECONDS = 5.0
 DEFAULTS: dict[str, bool | str] = {"open_in_threads": True, "theme": themes.DEFAULT, "appearance": "system", "accent": ""}
 SETTING_RULES: dict[str, str] = {
@@ -275,7 +283,7 @@ class Threads:
             "account": bound.account if bound else None,
             "provider": bound.provider if bound else None,
             "title": shown.title or None if shown else None,
-            "context": part("context", lambda: self._context(bound, shown), None),
+            "context": part("context", lambda: self._context(bound, shown, view), None),
             "project": part("project", lambda: self._project(shown, view), None),
             "drafts": part("drafts", lambda: home.drafts(self.config, now, view), nothing),
             "story": part("story", lambda: self._story(shown, view), {"events": [], "more": False}),
@@ -300,7 +308,7 @@ class Threads:
             return None
         folder = None if access.same_folder(bound.config_dir, access.personal_config_dir()) else bound.config_dir
         split = sessions.split_for(sessions.PROVIDERS[bound.provider], record, folder, self._cache(), vault=self.vault)
-        return split.as_json() if split else None
+        return _split_json(split, Shown(self.vault, view)) if split else None
 
     def _cache(self) -> Path:
         dailynote.ensure_workdir(self.vault / dailynote.WORKDIR)
@@ -329,16 +337,34 @@ class Threads:
         young = started is not None and dt.datetime.now(dt.timezone.utc) - started < JUST_STARTED
         return "waiting" if young else "unreadable"
 
-    def _context(self, bound: Bound | None, record: sessions.Record | None) -> dict[str, Any] | None:
+    def _context(self, bound: Bound | None, record: sessions.Record | None, view: AccountView | None) -> dict[str, Any] | None:
+        """How full the context is and, item by item, what fills it, as
+        `view` may see it (`Shown`). Every list of items is `items` with
+        `more`, how many were cut beyond `ITEMS_KEPT`; `top` is the
+        `TOP_ITEMS` largest of the split's and the messages' items, each
+        with its `group` (the part it is in). `messages` is None from a
+        program that gives no steps."""
         if bound is None or record is None:
             return None
         provider, cache = sessions.PROVIDERS[bound.provider], self._cache()
         limit = sessions.compacts_at(provider, record, bound.account, cache)
         split = sessions.kept_split(provider, record, cache)
+        shown = Shown(self.vault, view)
+        steps = sessions.steps_for(provider, record, split)
+        found = sessions.message_items(record, split, self.vault) if steps is not None else {}
+        messages = [shown.item(item) for item in found.get("items", [])]
+        notes = [shown.item(item) for item in found.get("notes", [])]
+        setup = _split_json(split, shown) if split else None
         return {
             "tokens": record.tokens, "window": record.window or sessions.known_window(provider, record.model, cache),
             "limit": limit, "share": sessions.share_of(record.tokens, limit), "compactions": record.compactions,
-            "growth": [list(point) for point in record.growth], "split": split.as_json() if split else None,
+            "growth": [list(point) for point in record.growth], "split": setup,
+            "messages": None if steps is None else {
+                **_listed(messages), "unplaced": found["unplaced"], "steps": _steps(steps, shown)},
+            "notes": _listed(notes),
+            "repeats": _listed([shown.item(item) for item in found.get("repeats", [])]),
+            "never_used": _listed([shown.item(item) for item in sessions.never_used(record, split)]),
+            "top": _top(setup, messages, notes),
         }
 
     def _story(self, record: sessions.Record | None, view: AccountView | None) -> dict[str, Any]:
@@ -376,6 +402,105 @@ class Threads:
             return home.where_the_error_is(view.account)
         self._told.add(key)
         return home.scoped_error(self.vault, view.account, exc)
+
+
+class Shown:
+    """Items as one viewer may see them. A path in the vault is its vault
+    path, or `HIDDEN_NOTE` when the viewer may not read it; a path outside
+    the vault is as it was given: it is the thread's own account's. A text
+    target (a Grep pattern, a prompt's first line) is shown to the personal
+    account only. A path counts as in the vault however it is spelled:
+    with either separator, `..`, another letter case or Unicode form, or
+    through a link; a relative path is a vault path."""
+
+    def __init__(self, vault: Path, view: AccountView | None) -> None:
+        self.view = view
+        self.roots = [_folded_parts(str(vault)), _folded_parts(os.path.realpath(vault))]
+
+    def item(self, item: dict[str, Any]) -> dict[str, Any]:
+        shown = {**item}
+        if item.get("target_kind") == "path":
+            shown["target"] = self.path(item["target"])
+        elif "target" in item and self.view is not None:
+            del shown["target"], shown["target_kind"]
+        return shown
+
+    def setup_item(self, item: dict[str, Any]) -> dict[str, Any]:
+        """An item of the split: one named by an absolute path is a file."""
+        shown = {**item, "name": self.path(item["name"]) if _is_absolute(item["name"]) else item["name"]}
+        if "items" in item:
+            shown.update(_listed([self.setup_item(one) for one in item["items"]]))
+        return shown
+
+    def path(self, path: str) -> str:
+        rel = self._relative(path)
+        if rel is None:
+            return path
+        if self.view is None:
+            return rel or path
+        return rel if rel and self.view.may(rel, "read") else HIDDEN_NOTE
+
+    def _relative(self, path: str) -> str | None:
+        """The vault path; "" for one in the vault that names no note in
+        it, None outside it."""
+        if "\x00" in path:
+            return ""
+        slashed = path.replace("\\", "/")
+        if not _is_absolute(slashed):
+            return access.normalise(slashed) or ""
+        for spelling in (slashed, Path(os.path.realpath(slashed)).as_posix()):
+            parts = _parts(spelling)
+            for root in self.roots:
+                if [folded(part) for part in parts[: len(root)]] == root:
+                    return access.normalise("/".join(parts[len(root):])) or ""
+        return None
+
+
+def _is_absolute(path: str) -> bool:
+    return bool(re.match(r"[\\/]|[A-Za-z]:[\\/]", path))
+
+
+def _parts(path: str) -> list[str]:
+    """A path with `/` as its parts, `..` taken back."""
+    return [part for part in posixpath.normpath(path).split("/") if part]
+
+
+def _folded_parts(path: str) -> list[str]:
+    return [folded(part) for part in _parts(Path(path).as_posix())]
+
+
+def _listed(items: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"items": items[:ITEMS_KEPT], "more": max(len(items) - ITEMS_KEPT, 0)}
+
+
+def _split_json(split: sessions.Split, shown: Shown) -> dict[str, Any]:
+    parts = [{**part, **_listed([shown.setup_item(item) for item in part["items"]])} if "items" in part else part
+             for part in split.parts]
+    return {**split.as_json(), "parts": parts}
+
+
+def _steps(steps: list[sessions.Step], shown: Shown) -> list[dict[str, Any]]:
+    """At most `STEPS_KEPT` steps, the `LARGEST_STEPS` largest by growth
+    among them, each with its `STEP_ITEMS` largest items."""
+    largest = set(sorted(range(len(steps)), key=lambda i: -steps[i]["growth"])[:LARGEST_STEPS])
+    chosen = sessions._thinned([(step["at"], i) for i, step in enumerate(steps)], largest)
+    told = []
+    for _, i in chosen:
+        items = sorted(steps[i]["items"], key=lambda item: -item["tokens"])
+        told.append({**steps[i], "items": [shown.item(item) for item in items[:STEP_ITEMS]],
+                     "more": max(len(items) - STEP_ITEMS, 0)})
+    return told
+
+
+def _top(split: dict[str, Any] | None, messages: list[dict[str, Any]], notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The largest items over every group, a server's tools each on its
+    own with the server as `parent`."""
+    found = [{**item, "group": "Messages"} for item in messages] + [{**item, "group": "Vault notes"} for item in notes]
+    for part in split["parts"] if split else []:
+        for item in part.get("items", []):
+            leaves = [{**leaf, "parent": item["name"]} for leaf in item["items"]] if "items" in item else [item]
+            found += [{**leaf, "group": part["name"]} for leaf in leaves]
+    return sorted(found, key=lambda item: -item["tokens"])[:TOP_ITEMS]
 
 
 def project_of(config: EruditionConfig, cwd: str, view: AccountView | None) -> lint.Note | None:

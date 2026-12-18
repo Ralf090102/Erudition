@@ -199,3 +199,99 @@ def test_counts_are_of_the_last_week_and_kept_for_sixty_days(vault):
     assert threadpage.counts(vault, TODAY) == {"open": 3, "search": 1, "obsidian": 0}
     kept = json.loads((vault / ".erudition/ui-counts.json").read_text(encoding="utf-8"))
     assert (TODAY - dt.timedelta(days=59)).isoformat() in kept and (TODAY - dt.timedelta(days=61)).isoformat() not in kept
+
+
+def context(vault: Path, thread: str, view: AccountView | None = None) -> dict:
+    """The thread's context once its program has said what fills it."""
+    threads = threadpage.Threads(ui_world.config())
+    assert threads.split(thread, view) is not None
+    found = threads.document(thread, view, ui_world.NOW)["context"]
+    assert found is not None
+    return found
+
+
+def named(items: list[dict]) -> list[tuple]:
+    return [(item["name"], item.get("target")) for item in items]
+
+
+def test_the_context_names_what_fills_it_item_by_item(vault):
+    """`page_world`'s `claude` stands in for the real one."""
+    found = context(vault, "thread-bakery")
+    parts = {part["name"]: part for part in found["split"]["parts"]}
+    assert named(parts["Memory files"]["items"]) == [
+        (str(vault.parent / "code/Shop-Site/CLAUDE.md"), None), ("01-Projects/Garden/CLAUDE.md", None)]
+    assert [(server["name"], [tool["name"] for tool in server["items"]]) for server in parts["MCP tools"]["items"]] == [
+        ("my-notes", ["read_note", "write_note"]), ("weather", ["forecast"])]
+    items = found["messages"]["items"]
+    assert ("Grep", "Garden plans") in named(items) and ("Read", "01-Projects/Garden/Garden.md") in named(items)
+    assert ("read_note", "01-Projects/Bakery/Oven.md", 9) in [(i["name"], i.get("target"), i["times"]) for i in found["notes"]["items"]]
+    assert named(found["repeats"]["items"]) == [("read_note", "01-Projects/Bakery/Oven.md")]
+    assert [(item["name"], item["kind"]) for item in found["never_used"]["items"]] == [
+        ("weather", "server"), ("plan-trip", "skill"), ("tidy", "skill")]
+    top = found["top"]
+    assert len(top) == 10 and [item["tokens"] for item in top] == sorted((item["tokens"] for item in top), reverse=True)
+    assert {item["group"] for item in top} >= {"Messages", "Memory files"}
+    assert all("source" in item for item in [*top, *items, *found["notes"]["items"], *found["never_used"]["items"]])
+
+
+def test_an_account_sees_its_own_setup_and_no_note_it_may_not_read(vault, acme):
+    found = context(vault, "thread-bakery", acme)
+    text = json.dumps(found)
+    assert "Garden" not in text and found["split"]["parts"] == threadpage.Threads(ui_world.config()).split("thread-bakery", acme)["parts"]
+    parts = {part["name"]: part for part in found["split"]["parts"]}
+    assert [(item["name"], item["tokens"]) for item in parts["Memory files"]["items"]] == [
+        (str(vault.parent / "code/Shop-Site/CLAUDE.md"), 1200), ("a vault note", 800)]
+    items = found["messages"]["items"]
+    assert ("Grep", None) in named(items) and ("Read", "a vault note") in named(items)
+    assert all("target" not in item or item["target_kind"] == "path" for item in items)
+    assert ("read_note", "01-Projects/Bakery/Oven.md") in named(found["notes"]["items"])
+    assert ("read_note", "a vault note") in named(found["notes"]["items"])
+    steps = found["messages"]["steps"]
+    assert steps and all(len(step["items"]) <= 5 for step in steps)
+
+
+SPELLINGS = [
+    "{vault}\\01-Projects\\Garden\\CLAUDE.md",
+    "{vault}/01-Projects/Bakery/../Garden/CLAUDE.md",
+    "{parent}/elsewhere/../{name}/01-Projects/Garden/CLAUDE.md",
+    "{upper}/01-PROJECTS/GARDEN/CLAUDE.MD",
+    "{nfd}/01-Projects/Garden/CLAUDE.md",
+    "{link}/01-Projects/Garden/CLAUDE.md",
+]
+
+
+@pytest.mark.parametrize("spelling", SPELLINGS)
+def test_a_vault_path_spelled_another_way_is_still_a_vault_note(tmp_path, monkeypatch, spelling):
+    """In a vault whose folder name has an accent, written in the composed
+    form; the memory file's path as `claude` might print it."""
+    import unicodedata
+
+    (tmp_path / "Wörter").mkdir()
+    vault = page_world.build(tmp_path / "Wörter", monkeypatch)
+    link = tmp_path / "linked"
+    if "{link}" in spelling and not _symlinked(link, vault):
+        pytest.skip("can't create a link here")
+    path = spelling.format(vault=vault, parent=vault.parent, name=vault.name, upper=str(vault).upper(),
+                           nfd=unicodedata.normalize("NFD", str(vault)), link=link)
+    page_world.fake_claude(tmp_path / "bin", monkeypatch, vault, tmp_path / "code",
+                           page_world.CONTEXT.replace("{vault}/01-Projects/Garden/CLAUDE.md", path.replace("{", "{{")))
+    lock = access.load_lock(vault)
+    assert isinstance(lock, access.AccessTable)
+    found = context(vault, "thread-bakery", AccountView("acme", lock, vault))
+    memory = next(part for part in found["split"]["parts"] if part["name"] == "Memory files")
+    assert [item["name"] for item in memory["items"]][1] == "a vault note"
+
+
+def _symlinked(link: Path, target: Path) -> bool:
+    try:
+        link.symlink_to(target, target_is_directory=True)
+    except OSError:
+        return False
+    return True
+
+
+def test_before_its_program_has_said_what_fills_it_the_messages_are_named(vault, acme):
+    found = threadpage.Threads(ui_world.config()).document("thread-bakery", acme, ui_world.NOW)["context"]
+    assert found["split"] is None and ("Read", "a vault note") in named(found["messages"]["items"])
+    assert found["top"] and {item["group"] for item in found["top"]} <= {"Messages", "Vault notes"}
+    assert "Garden" not in json.dumps(found)
