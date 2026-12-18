@@ -39,6 +39,7 @@ FRESH_SHARE = 0.02
 RETRY_SECONDS = 60.0
 CHARS_A_TOKEN = 4
 MOST_TOKENS = 10**9
+SOURCES = ("exact", "reported", "estimate")
 
 Event = dict[str, Any]
 
@@ -77,7 +78,11 @@ class Record:
 @dataclass(frozen=True)
 class Split:
     """What fills a context: `parts` are `{"name", "group", "tokens"}`, with
-    `group` one of conversation, notes, setup, reserved, free."""
+    `group` one of conversation, notes, setup, reserved, free, and optional
+    `items`: what is in the part, each `{"name", "tokens", "source"}` with
+    `source` one of `SOURCES` and optional `kind`, `key` (its spelling in
+    the program's settings) and `items` of its own. Items may sum past their
+    part's tokens."""
 
     tokens: int
     window: int
@@ -85,6 +90,9 @@ class Split:
 
     def as_json(self) -> dict[str, Any]:
         return {"tokens": self.tokens, "window": self.window, "parts": self.parts}
+
+
+Step = dict[str, Any]
 
 
 class Reader(Protocol):
@@ -111,6 +119,17 @@ class Provider(Protocol):
         doesn't say within `timeout` seconds. `config_dir` is None for the
         personal account. It names no vault notes: `split_for` does."""
         ...
+
+    def steps(self, record: Record) -> list[Step] | None:
+        """Optional: the session's steps since its latest compaction. A
+        provider without it has none (`steps_for`)."""
+        return None
+
+
+def steps_for(provider: Provider, record: Record) -> list[Step] | None:
+    """The provider's steps of the session; None from one that gives none."""
+    steps = getattr(provider, "steps", None)
+    return steps(record) if callable(steps) else None
 
 
 def story(
@@ -285,12 +304,11 @@ def _cache_file(cache_dir: Path, what: str, provider: Provider, key: str) -> Pat
 
 
 def kept_split(provider: Provider, record: Record, cache_dir: Path) -> Split | None:
-    """The last split, while it still fits the session."""
+    """The last split, while it still fits the session. One kept before
+    parts had items doesn't."""
     kept = read_json(_cache_file(cache_dir, "split", provider, record.session))
     try:
-        split = Split(_kept_count(kept["tokens"]), _kept_count(kept["window"]),
-                      [{"name": str(p["name"]), "group": str(p["group"]), "tokens": _kept_count(p["tokens"])}
-                       for p in kept["parts"]])
+        split = Split(_kept_count(kept["tokens"]), _kept_count(kept["window"]), [_kept_part(p) for p in kept["parts"]])
         moved = abs(record.tokens - _kept_count(kept["at"]))
     except (KeyError, TypeError, ValueError):
         return None
@@ -298,9 +316,38 @@ def kept_split(provider: Provider, record: Record, cache_dir: Path) -> Split | N
     return split if same and moved < FRESH_SHARE * split.window else None
 
 
+def _kept_part(part: dict[str, Any]) -> dict[str, Any]:
+    kept = {"name": _kept_text(part["name"]), "group": _kept_text(part["group"]), "tokens": _kept_count(part["tokens"])}
+    items = _kept_items(part["items"])
+    return {**kept, "items": items} if items else kept
+
+
+def _kept_items(items: object) -> list[dict[str, Any]]:
+    """Items from a cache file; ValueError for anything that isn't."""
+    if not isinstance(items, list):
+        raise ValueError("items are not a list")
+    kept = []
+    for item in items:
+        if not isinstance(item, dict) or item.get("source") not in SOURCES:
+            raise ValueError("not an item")
+        one = {"name": _kept_text(item["name"]), "tokens": _kept_count(item["tokens"]), "source": item["source"]}
+        one.update({key: _kept_text(item[key]) for key in ("kind", "key") if key in item})
+        if "items" in item:
+            one["items"] = _kept_items(item["items"])
+        kept.append(one)
+    return kept
+
+
+def _kept_text(value: object) -> str:
+    if not isinstance(value, str):
+        raise ValueError(f"not text: {type(value).__name__}")
+    return value
+
+
 def _keep(provider: Provider, record: Record, split: Split, cache_dir: Path) -> None:
     moment = {"at": record.tokens, "compactions": record.compactions, "model": record.model}
-    _keep_json(_cache_file(cache_dir, "split", provider, record.session), {**split.as_json(), **moment})
+    parts = [{**part, "items": part.get("items", [])} for part in split.parts]
+    _keep_json(_cache_file(cache_dir, "split", provider, record.session), {**split.as_json(), "parts": parts, **moment})
     if record.model:
         reserved = sum(part["tokens"] for part in split.parts if part["group"] == "reserved")
         _keep_json(_cache_file(cache_dir, "window", provider, record.model),
@@ -608,7 +655,7 @@ class ClaudeReader:
             self._tail = (self._tail + line)[-self._TAIL:]
 
 
-class ClaudeCode:
+class ClaudeCode(Provider):
     """Claude Code: `<config folder>/projects/<folder>/<session id>.jsonl`."""
 
     name = "claude"
@@ -704,11 +751,11 @@ class ClaudeCode:
 
     def _parsed(self, text: str) -> Split | None:
         """The `/context` text as a Split; None unless its total and every
-        row of its one table of categories read as expected. Deferred rows
-        aren't in the context. A row never seen before counts as setup."""
+        row of its table of categories read as expected. Deferred rows
+        aren't in the context. A row never seen before counts as setup. The
+        setup tables after it give their parts items (`_items`)."""
         total = re.search(r"^\*\*Tokens:\*\*\s*(\S+)\s*/\s*(\S+)", text, re.MULTILINE)
-        rows = [[c.strip() for c in line.strip().strip("|").split("|")] if line.strip().startswith("|") else []
-                for line in text.splitlines()]
+        rows = [self._cells(line) for line in text.splitlines()]
         header = next((i for i, row in enumerate(rows) if [c.lower() for c in row] == self._HEADER), None)
         if total is None or header is None:
             return None
@@ -722,11 +769,69 @@ class ClaudeCode:
                 return None
             if not row[0].endswith("(deferred)"):
                 parts.append({"name": row[0], "group": self._GROUPS.get(row[0], "setup"), "tokens": size})
-        return Split(tokens, window, parts) if tokens is not None and window and parts else None
+        if tokens is None or not window or not parts:
+            return None
+        items = self._items(text)
+        return Split(tokens, window, [{**p, "items": items[p["name"]]} if p["name"] in items else p for p in parts])
+
+    def _cells(self, line: str) -> list[str]:
+        """A table row's cells, with `\\|` read as `|`; [] for a line that
+        isn't a row."""
+        line = line.strip()
+        if not line.startswith("|"):
+            return []
+        return [cell.strip().replace("\\|", "|") for cell in re.split(r"(?<!\\)\|", line.strip("|"))]
+
+    def _items(self, text: str) -> dict[str, list[dict[str, Any]]]:
+        """The items of the setup tables, by the name of their part. MCP
+        tools are grouped by server, deferred ones included: the table
+        doesn't mark them. A table that doesn't read as expected gives its
+        part no items; a table not named here is left out."""
+        tables: dict[str, list[list[str]]] = {}
+        heading = ""
+        for line in text.splitlines():
+            if found := re.fullmatch(r"###\s+(.+?)", line.strip()):
+                heading = found.group(1).lower()
+                tables[heading] = []
+            elif heading and (row := self._cells(line)):
+                tables[heading].append(row)
+        items = {}
+        if tools := self._table(tables.get("mcp tools", []), ["tool", "server", "tokens"]):
+            items["MCP tools"] = self._servers(tools)
+        if files := self._table(tables.get("memory files", []), ["type", "path", "tokens"]):
+            items["Memory files"] = [
+                {"name": path, "tokens": size, "source": "reported", "kind": kind} for kind, path, size in files]
+        if skills := self._table(tables.get("skills", []), ["skill", "source", "tokens"]):
+            items["Skills"] = [{"name": skill, "tokens": size, "source": "reported", "kind": source, "key": skill}
+                               for skill, source, size in skills]
+        return items
+
+    def _table(self, rows: list[list[str]], header: list[str]) -> list[tuple[str, str, int]]:
+        """The rows under `header` as (first cell, second cell, tokens); []
+        unless every row reads."""
+        if len(rows) < 3 or [c.lower() for c in rows[0]] != header:
+            return []
+        read = []
+        for row in rows[2:]:
+            size = self._number(row[2]) if len(row) == 3 and row[0] else None
+            if size is None:
+                return []
+            read.append((row[0], row[1], size))
+        return read
+
+    def _servers(self, tools: list[tuple[str, str, int]]) -> list[dict[str, Any]]:
+        """Each server with its tools, in the order first met. A tool's name
+        drops its `mcp__<server>__` prefix; its `key` keeps it."""
+        servers: dict[str, list[dict[str, Any]]] = {}
+        for tool, server, size in tools:
+            servers.setdefault(server, []).append(
+                {"name": tool.removeprefix(f"mcp__{server}__"), "tokens": size, "source": "reported", "key": tool})
+        return [{"name": server, "tokens": sum(t["tokens"] for t in found), "source": "reported", "key": server,
+                 "items": found} for server, found in servers.items()]
 
     def _number(self, text: str) -> int | None:
-        """`650`, `5.4k` or `1m` as a number."""
-        found = re.fullmatch(r"([\d,]*\.?\d+)([km]?)", text.lower())
+        """`650`, `5.4k`, `1m`, `~120` or `< 20` as a number."""
+        found = re.fullmatch(r"(?:~|<\s*)?([\d,]*\.?\d+)([km]?)", text.lower())
         return round(float(found.group(1).replace(",", "")) * {"": 1, "k": 1e3, "m": 1e6}[found.group(2)]) if found else None
 
 

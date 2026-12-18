@@ -410,6 +410,67 @@ def test_the_split_names_what_fills_the_context(claude, record, tmp_path, monkey
     assert os.path.samefile(run["cwd"], tmp_path)
 
 
+SETUP_ITEMS = (Path(__file__).parent / "fixtures" / "context" / "setup-items.md").read_text(encoding="utf-8")
+
+
+def reported(name: str, tokens: int, **more) -> dict:
+    return {"name": name, "tokens": tokens, "source": "reported", **more}
+
+
+SETUP_SPLIT = {"tokens": 48_200, "window": 400_000, "parts": [
+    {"name": "System prompt", "group": "setup", "tokens": 5_300},
+    {"name": "System tools", "group": "setup", "tokens": 11_700},
+    {"name": "MCP tools", "group": "setup", "tokens": 1_200, "items": [
+        reported("my-notes", 10_364, key="my-notes", items=[
+            reported("read_note", 964, key="mcp__my-notes__read_note"),
+            reported("write_note", 1_400, key="mcp__my-notes__write_note"),
+            reported("search", 8_000, key="mcp__my-notes__search"),
+        ]),
+        reported("weather", 480, key="weather", items=[reported("forecast", 480, key="mcp__weather__forecast")]),
+        reported("my__tracker", 92, key="my__tracker", items=[
+            reported("list_tasks", 92, key="mcp__my__tracker__list_tasks")]),
+    ]},
+    {"name": "MCP server instructions", "group": "setup", "tokens": 400},
+    {"name": "Memory files", "group": "setup", "tokens": 3_900, "items": [
+        reported("/home/me/.claude/CLAUDE.md", 2_000, kind="User"),
+        reported("C:\\code\\widget\\CLAUDE.md", 1_900, kind="Project"),
+        reported("/code/a|b/CLAUDE.md", 11_700, kind="Project"),
+    ]},
+    {"name": "Skills", "group": "setup", "tokens": 540, "items": [
+        reported("plan-trip", 120, kind="User", key="plan-trip"),
+        reported("tidy", 20, kind="User", key="tidy"),
+        reported("tidy", 60, kind="Built-in", key="tidy"),
+        reported("acme-skills:report", 340, kind="claude.ai sync", key="acme-skills:report"),
+    ]},
+    {"name": "Messages", "group": "conversation", "tokens": 25_200},
+    {"name": "Free space", "group": "free", "tokens": 318_800},
+    {"name": "Autocompact buffer", "group": "reserved", "tokens": 33_000},
+]}
+
+
+def test_the_setup_parts_name_their_items(claude, record, tmp_path):
+    """The fixture copies the shape of Claude Code 2.1.352's `/context` (v16
+    facts 1 and 6) with made-up names; the fake `claude` stands in for the
+    real one, so this shows the parse, not that `/context` still prints it."""
+    claude.set("good", SETUP_ITEMS)
+    assert split_for(CLAUDE, record, None, tmp_path / "cache").as_json() == SETUP_SPLIT
+
+
+@pytest.mark.parametrize("part, broken", [
+    ("MCP tools", ("| Tool | Server | Tokens |", "| Tool | Server | Size |")),
+    ("MCP tools", ("| weather | 480 |", "| weather | lots |")),
+    ("MCP tools", ("| mcp__weather__forecast | weather | 480 |", "| mcp__weather__forecast | 480 |")),
+    ("Memory files", ("| Type | Path | Tokens |", "| Path | Type | Tokens |")),
+    ("Memory files", ("| 1.9k |", "| 1.9 thousand |")),
+    ("Skills", ("| Skill | Source | Tokens |", "| Skill | Tokens |")),
+    ("Skills", ("| ~340 |", "| ~ |")),
+])
+def test_a_setup_table_that_does_not_read_costs_only_its_own_items(claude, record, tmp_path, part, broken):
+    claude.set("good", SETUP_ITEMS.replace(*broken))
+    parts = split_for(CLAUDE, record, None, tmp_path / "cache").as_json()["parts"]
+    assert parts == [{k: v for k, v in p.items() if k != "items" or p["name"] != part} for p in SETUP_SPLIT["parts"]]
+
+
 @pytest.mark.parametrize("config_dir", [None, "default"])
 def test_the_personal_account_runs_without_a_config_folder(claude, record, tmp_path, config_dir):
     folder = Path.home() / ".claude" if config_dir else None
@@ -469,6 +530,7 @@ def test_a_hanging_claude_is_killed_with_its_child(claude, record, tmp_path):
     ("good", TABLE.replace("| Category | Tokens | Percentage |", "| Category | Share | Tokens |")),
     ("good", TABLE.replace("| 54k |", "| plenty |")),
     ("good", TABLE.replace("**Tokens:**", "**Used:**")),
+    ("good", SETUP_ITEMS.replace("| 25.2k |", "| plenty |")),
 ])
 def test_an_answer_that_is_not_the_table_gives_no_split_and_is_not_asked_again_at_once(
     claude, record, tmp_path, mode, table
@@ -519,7 +581,22 @@ def test_a_split_is_kept_until_the_session_moved(claude, record, tmp_path):
     assert len(claude.runs) == 4
 
 
+def test_a_kept_split_keeps_its_items_and_one_kept_before_items_is_asked_again(claude, record, tmp_path):
+    cache = tmp_path / "cache"
+    claude.set("good", SETUP_ITEMS)
+    first = split_for(CLAUDE, record, None, cache)
+    assert split_for(CLAUDE, record, None, cache) == first
+    assert len(claude.runs) == 1
+    kept = next(cache.glob("split-*"))
+    v15 = json.loads(kept.read_text(encoding="utf-8"))
+    v15["parts"] = [{k: p[k] for k in ("name", "group", "tokens")} for p in v15["parts"]]
+    kept.write_text(json.dumps(v15), encoding="utf-8")
+    assert split_for(CLAUDE, record, None, cache) == first
+    assert len(claude.runs) == 2
+
+
 HUGE = "9" * 400
+ITEM = '{"name": "x", "tokens": 5, "source": "reported"}'
 
 
 @pytest.mark.parametrize("text", [
@@ -529,6 +606,11 @@ HUGE = "9" * 400
                          "Infinity", "-Infinity", "NaN", "-5", "true", "1.5", '"5"', "null", HUGE)),
     *('{"tokens": 5, "window": 200000, "at": 60000, "model": "claude-opus-5-5", "compactions": 0, "parts": '
       f'[{{"name": "x", "group": "setup", "tokens": {value}}}]}}' for value in ("Infinity", "NaN", "-5", "true", HUGE)),
+    *('{"tokens": 5, "window": 200000, "at": 60000, "model": "claude-opus-5-5", "compactions": 0, "parts": '
+      f'[{{"name": "x", "group": "setup", "tokens": 5, "items": {value}}}]}}' for value in (
+          "null", "{}", "[3]", *(f"[{ITEM[:-1]}, {more}}}]" for more in (
+              '"tokens": Infinity', '"tokens": true', '"source": "certain"', '"kind": 3', '"key": null',
+              '"name": []', '"items": [7]', f'"items": {ITEM}')))),
 ], ids=lambda text: text[-60:])
 def test_a_forged_split_is_asked_again(claude, record, tmp_path, text):
     """The cached file lies where every account's shell can write."""
@@ -725,6 +807,7 @@ class Toy:
     """A second agent program, as a new provider would be written."""
 
     name = "toy"
+    asked = 0
 
     def transcripts(self, config_dir):
         return sorted(config_dir.glob("*.toy"))
@@ -736,6 +819,7 @@ class Toy:
         return ToyReader(transcript).read()
 
     def split(self, record, config_dir, timeout):
+        self.asked += 1
         return Split(40, 100, [{"name": "Talk", "group": "conversation", "tokens": 40}])
 
 
@@ -746,7 +830,11 @@ def test_another_provider_works_through_the_same_functions(tmp_path, monkeypatch
     record = toy.open(toy.transcripts(tmp_path)[0]).read()
     assert story(record, tmp_path) == [{"kind": "read", "at": "", "path": "A.md"}]
     split = split_for(toy, record, None, tmp_path / "cache")
-    assert [(p["group"], p["tokens"]) for p in split.parts] == [("conversation", 30), ("notes", 10)]
+    assert split_for(toy, record, None, tmp_path / "cache") == split
+    assert split.as_json()["parts"] == [{"name": "Talk", "group": "conversation", "tokens": 30},
+                                        {"name": "Vault notes", "group": "notes", "tokens": 10}]
+    assert toy.asked == 1
+    assert sessions.steps_for(toy, record) is None
     (row,) = recent(toy, {"me": tmp_path}, cache_dir=tmp_path / "cache")
     assert (row["account"], row["session"], row["window"]) == ("me", "s1", 100)
 
