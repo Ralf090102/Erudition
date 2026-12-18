@@ -34,7 +34,7 @@ import page_world
 import pytest
 from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
-from erudition import access, access_cli, bootstrap, cli, denyrules, digest, doctor, home, hooks, lint
+from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
 from erudition import memories, objectives, reader, refusals, sessions, syncing, themes, threadpage, ui
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
@@ -313,6 +313,57 @@ def plant_threads(world: World, account: str) -> None:
                                             "2026-12-17T10:00:00+00:00", "PERSONAL-version-7f3a"))
 
 
+def settings_of(world: World, owner: str) -> Path:
+    return (world.home / ".claude" if owner == "personal" else world.config(owner)) / "settings.json"
+
+
+def plant_settings(world: World) -> dict[str, str]:
+    """Each account's context settings: a server and a skill turned off by
+    hand, and a change made from its own thread's page, whose id is
+    returned when the account's setup can be read. Markers only their own
+    account may see."""
+    changes = {}
+    for owner in SESSIONS:
+        path, marked = settings_of(world, owner), owner.upper()
+        kept = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+        kept.setdefault("permissions", {}).setdefault("deny", []).append(f"mcp__{marked}-server-7f3a")
+        kept["skillOverrides"] = {f"{marked}-setting-7f3a": "off"}
+        _write(path, json.dumps(kept))
+        try:
+            made = contextsettings.set_skill(contextsettings.account(world.vault, owner), f"{marked}-undo-7f3a", "off", f"t-{owner}")
+        except contextsettings.Refused:
+            continue
+        assert made is not None
+        changes[owner] = made.id
+    return changes
+
+
+FAKE_T3 = """\
+import os, sys
+with open(os.environ["FAKE_T3_LOG"], "a", encoding="utf-8") as f:
+    f.write(sys.argv[3] + "\\n")
+"""
+COMPACTED = {"t-personal": "PERSONAL", "t-tundra": "TUNDRA", "t-acme": "ACME", "t-forged": "PERSONAL"}
+"""Whose thread `t3` was asked to compact; `t-side` is the account's own."""
+
+
+def fake_t3(world: World) -> tuple[dict[str, str | None], Path]:
+    """A `t3` that writes down which thread it was given, as T3CODE_CLI_PATH,
+    and the environment it replaced."""
+    script, log = world.tmp / "bin/fake_t3.py", world.tmp / "t3-calls.txt"
+    _write(script, FAKE_T3)
+    if os.name == "nt":
+        command = world.tmp / "bin/t3.cmd"
+        _write(command, f'@"{sys.executable}" "{script}" %*\n')
+    else:
+        command = world.tmp / "bin/t3"
+        _write(command, f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n')
+        command.chmod(0o755)
+    before = {name: os.environ.get(name) for name in ("T3CODE_CLI_PATH", "FAKE_T3_LOG")}
+    os.environ.update({"T3CODE_CLI_PATH": str(command), "FAKE_T3_LOG": str(log)})
+    return before, log
+
+
 def _memory(world: World, owner: str, folder: Path, name: str) -> tuple[str, str]:
     """A memory's id and version, made when it isn't there."""
     path = folder / f"projects/-x/memory/{name}.md"
@@ -391,7 +442,23 @@ def sweep_page(world: World, account: str) -> None:
                         if "PERSONAL" in m["text"]))
     undo = [entry["undo"] for name in others
             for entry in memories.Memories(load_config(in_cwd=False), {name: folders[name]}).trash()]
+    changes = plant_settings(world)
+    planted = {owner: settings_of(world, owner).read_bytes() for owner in SESSIONS}
+    env, sent = fake_t3(world)
     server, ask = page_server(world, account)
+
+    def written(state: str) -> None:
+        """What the routes changed of each account's settings, and whose
+        threads they asked T3 Code to compact; then the planted settings
+        again."""
+        for owner, data in planted.items():
+            if settings_of(world, owner).read_bytes() != data:
+                world.add(f"page settings of {owner}, {state}", settings_of(world, owner).read_text(encoding="utf-8"))
+                settings_of(world, owner).write_bytes(data)
+        if sent.exists():
+            threads = sent.read_text(encoding="utf-8").split()
+            world.add(f"page compacted, {state}", " ".join(f"{COMPACTED.get(t, account.upper())}-compacted-7f3a" for t in threads))
+            sent.unlink()
 
     def everything(state: str) -> None:
         ask(f"home, {state}", "/api/home")
@@ -401,6 +468,13 @@ def sweep_page(world: World, account: str) -> None:
         for thread in THREADS:
             ask(f"thread {thread}, {state}", "/api/thread", {"thread": thread})
             ask(f"split {thread}, {state}", "/api/split", {"thread": thread})
+            ask(f"context settings {thread}, {state}", f"/api/context-settings?thread={thread}")
+            for kind, key in (("server", "weather"), ("skill", "tidy")):
+                ask(f"setting {kind} {thread}, {state}", "/api/context-setting",
+                    {"thread": thread, "kind": kind, "key": key, "state": "off"})
+            for owner, id in changes.items():
+                ask(f"undo {owner}'s {thread}, {state}", "/api/context-setting/undo", {"thread": thread, "change": id})
+            ask(f"compact {thread}, {state}", "/api/compact", {"thread": thread, "instructions": "keep the plan"})
         ask(f"threads, {state}", "/api/threads", {})
         for path in (*_paths(), *LINKED.values(), "01-Projects/Nope/Nope.md"):
             ask(f"note {path}, {state}", "/api/note", {"path": path or "/"})
@@ -424,6 +498,7 @@ def sweep_page(world: World, account: str) -> None:
         ask(f"look, {state}", "/api/look", {})
         ask(f"count, {state}", "/api/count", {"what": "open"})
         ask(f"ping, {state}", "/api/ping", {"page": "a", "thread": "t-personal"})
+        written(state)
 
     try:
         everything("whole")
@@ -434,6 +509,11 @@ def sweep_page(world: World, account: str) -> None:
             (vault / rel).write_bytes(unbroken)
     finally:
         server.finish()
+        for name, value in env.items():
+            if value is None:
+                os.environ.pop(name, None)
+            else:
+                os.environ[name] = value
         for root in (vault, world.home):
             for path in root.rglob("*"):
                 if path.is_file() and path not in before and not {".git", ".erudition"} & set(path.relative_to(root).parts):
@@ -567,6 +647,12 @@ THREAD_SHOWS = {
     "thread t-side": ["{OWN}-session-7f3a", "{OWN}-told-7f3a"],
     "split t-{own}": ["{OWN}-skill-7f3a", '"name": "a vault note", "tokens": 600', '"source": "reported"'],
     "threads": ["{OWN}-session-7f3a"],
+    "context settings t-{own}": ["{OWN}-server-7f3a", "{OWN}-setting-7f3a", "{OWN}-undo-7f3a", '"live": true'],
+    "setting skill t-{own}": ['"ok": true'],
+    "undo {own}'s t-{own}": ['{"ok": true}'],
+    "compact t-{own}": ['{"asked": true}'],
+    "compacted": ["{OWN}-compacted-7f3a"],
+    "settings of {own}": ['"tidy": "off"', "mcp__weather"],
     "note 01-Projects/{Own}/{Own}.md": ["{OWN}-state-7f3a", "{OWN}-path-7f3a"],
     "image {Own}": ["{OWN}-picture-7f3a"],
     "objectives 01-Projects/{Own}/{Own}.md": ["sections"],
@@ -603,6 +689,10 @@ def test_what_an_account_may_not_see_is_answered_as_what_does_not_exist(world, a
         for thread in ("t-personal", f"t-{other}", "t-forged"):
             assert answers[f"page thread {thread}, {state}"].replace(thread, "t-none") == answers[f"page thread t-none, {state}"]
             assert answers[f"page split {thread}, {state}"] == answers[f"page split t-none, {state}"]
+            asked = ["context settings {}", "setting server {}", "setting skill {}", "compact {}",
+                     *(f"undo {owner}'s {{}}" for owner in SESSIONS)]
+            assert {surface: answers[f"page {surface.format(thread)}, {state}"] for surface in asked} == {
+                surface: answers[f"page {surface.format('t-none')}, {state}"] for surface in asked}
         hidden = [LINKED["PERSONAL"], LINKED[other.upper()], "01-Projects/Personal/Personal.md", f"01-Projects/{other.title()}/{other.title()}.md",
                   "Memory/CURRENT.md", "System/machines.toml"]
         for route in ("note", "objectives", "change"):
@@ -633,6 +723,10 @@ PAGE_FILTERS = {
     "the vault's memories": (memories, "Memories", 2), "the sync": (ui.Syncer, "document", 1),
     "a part that fails": (threadpage.Threads, "_reason", 2), "the themes": (themes, "available", 1),
     "item names": (threadpage, "Shown", 1),
+    "the context settings": (threadpage.Threads, "context_settings", 2),
+    "a setting's change": (threadpage.Threads, "change_setting", 5),
+    "a setting's undo": (threadpage.Threads, "undo_setting", 3),
+    "compact now": (threadpage.Threads, "compact", 3),
 }
 
 
