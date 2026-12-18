@@ -324,12 +324,14 @@ def _load(path: Path) -> tuple[bytes | None, dict]:
 
 
 def _dump(settings: dict, raw: bytes | None) -> str:
-    """`settings` as JSON in the file's own indent and line ending (two
-    spaces and `\\n`, Claude Code's, for a new or one-line file)."""
+    """`settings` as JSON in the file's own indent, line ending and final
+    newline (two spaces and `\\n`, Claude Code's, for a new or one-line
+    file)."""
     text = (raw or b"").decode("utf-8")
     found = re.search(r"\n([ \t]+)\S", text)
     indent = found.group(1) if found else "  "
-    out = json.dumps(settings, indent=indent, ensure_ascii=False) + "\n"
+    out = json.dumps(settings, indent=indent, ensure_ascii=False)
+    out += "\n" if not text or text.endswith("\n") else ""
     return out.replace("\n", "\r\n") if "\r\n" in text else out
 
 

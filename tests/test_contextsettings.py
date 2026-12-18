@@ -404,3 +404,14 @@ def test_a_change_record_holds_what_the_story_reads(world):
         "account": "tundra", "item": "claude_ai_Meetings", "kind": "server", "before": "on", "after": "off",
         "thread": "thread-1"}
     assert record["at"].endswith("Z")
+
+
+@pytest.mark.parametrize("text", ['{\n    "model": "opus"\n}', '{\r\n  "model": "opus"\r\n}\r\n'])
+def test_change_then_undo_keeps_the_files_indent_and_line_endings(world, text):
+    _settings(world).write_bytes(text.encode())
+    acct = _account(world)
+
+    change = cs.set_skill(acct, "docs", "off")
+    cs.undo(acct, change.id)
+
+    assert _settings(world).read_bytes() == text.encode()
