@@ -19,6 +19,7 @@ from conftest import approve
 
 import erudition
 from erudition import bootstrap, contextsettings as cs
+from erudition.manifest import DEFAULT_MANIFEST_PATH
 
 MANIFEST = """\
 erudition_version = "{version}"
@@ -280,8 +281,10 @@ def test_a_file_that_isnt_a_json_object_is_refused_and_left_alone(world, text):
     _settings(world).write_text(text, encoding="utf-8")
     acct = _account(world)
 
-    with pytest.raises(cs.Refused, match="nothing changed"):
+    with pytest.raises(cs.Refused) as refused:
         cs.set_skill(acct, "docs", "off")
+
+    assert refused.value.reason == "settings.json isn't valid JSON"
 
     assert _settings(world).read_text(encoding="utf-8") == text
 
@@ -295,8 +298,10 @@ def test_a_symlinked_settings_file_is_refused_and_left_alone(world, tmp_path):
         pytest.skip("this machine can't make symlinks")
     acct = _account(world)
 
-    with pytest.raises(cs.Refused, match="symlink"):
+    with pytest.raises(cs.Refused) as refused:
         cs.set_skill(acct, "docs", "off")
+
+    assert refused.value.reason == "settings.json is a link"
 
     assert real.read_text(encoding="utf-8") == "{}\n" and _settings(world).is_symlink()
 
@@ -354,6 +359,7 @@ def test_a_crash_before_the_rename_leaves_the_file_as_it_was(world, monkeypatch)
 
     assert _settings(world).read_text() == OTHER_KEYS
     assert list(world["work"].iterdir()) == [_settings(world)]
+    assert not [p for p in (world["vault"] / ".erudition").rglob("*") if p.name.endswith(".tmp")]
 
 
 def test_a_crash_between_write_and_record_leaves_the_file_as_the_truth(world, monkeypatch):
@@ -415,3 +421,68 @@ def test_change_then_undo_keeps_the_files_indent_and_line_endings(world, text):
     cs.undo(acct, change.id)
 
     assert _settings(world).read_bytes() == text.encode()
+
+
+@pytest.mark.parametrize("call", [
+    lambda a: cs.set_skill(a, "docs", "on"),
+    lambda a: cs.set_server(a, "claude-artifacts", "on"),
+])
+def test_undoing_a_turn_on_is_refused_once_the_item_is_required(world, call):
+    """An item that became required after it was turned back on (a scope
+    gained the skill, the manifest renamed its server) stays on."""
+    from dataclasses import replace
+
+    acct = _account(world)
+    cs.set_skill(acct, "docs", "off")
+    cs.set_server(acct, "claude-artifacts", "off")
+    on = call(acct)
+    required = replace(acct, protected=replace(
+        acct.protected, servers=acct.protected.servers | {"claude-artifacts"}, skills=acct.protected.skills | {"docs"}))
+    before = _snapshot(world)
+
+    with pytest.raises(cs.Refused, match="required"):
+        cs.undo(required, on.id)
+
+    assert _snapshot(world) == before
+
+
+@pytest.mark.parametrize("call", [
+    lambda a: cs.set_server(a, "claude-artifacts", "when used"),
+    lambda a: cs.set_skill(a, "docs", "loud"),
+])
+def test_a_state_that_doesnt_exist_is_refused_with_one_line(world, call):
+    acct = _account(world)
+
+    with pytest.raises(cs.Refused) as refused:
+        call(acct)
+
+    assert "\n" not in refused.value.reason and not _settings(world).exists()
+
+
+def test_state_lists_what_bootstrap_writes_as_protected(world):
+    protected = cs.state(_account(world))["protected"]
+
+    assert {"eru", "t3-code", "fragment_server"} <= set(protected["servers"])
+    assert {"tdd", "fragment-skill"} <= set(protected["skills"])
+
+
+def test_a_scope_fragment_in_the_default_folder_is_protected_without_a_personal_fragment(world):
+    """With no `settings_fragment`, bootstrap reads the scope fragment from
+    `System/Global-Claude-Setup`; protection reads the same file."""
+    manifest = world["vault"] / DEFAULT_MANIFEST_PATH
+    manifest.write_text(manifest.read_text().replace('settings_fragment = "System/Claude/settings.fragment.json"\n', ""))
+    default = world["vault"] / "System" / "Global-Claude-Setup"
+    default.mkdir()
+    (default / "settings.scope.json").write_text(json.dumps({"skillOverrides": {"default-skill": "off"}}))
+
+    with pytest.raises(cs.Refused, match="bootstrap"):
+        cs.set_skill(_account(world), "default-skill", "on")
+
+
+def test_a_setup_that_cant_be_read_is_refused_without_paths(world):
+    (world["vault"] / DEFAULT_MANIFEST_PATH).write_text("not [toml")
+
+    with pytest.raises(cs.Refused) as refused:
+        cs.account(world["vault"], "tundra")
+
+    assert refused.value.reason == "can't read this account's setup"

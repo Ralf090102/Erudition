@@ -50,12 +50,16 @@ _SERVER_KEY = re.compile(r"[A-Za-z0-9_.-]+")
 _HOOK_SERVER = re.compile(r"^mcp__(.+?)__")
 
 
-class Refused(Exception):
-    """A change or undo that wasn't made; `reason` says why, for the page."""
+SETUP_UNREADABLE = "can't read this account's setup"
 
-    def __init__(self, reason: str):
+
+class Refused(Exception):
+    """A change or undo that wasn't made. `reason` is one line for the page,
+    without paths; `detail` is what was found, for logs."""
+
+    def __init__(self, reason: str, detail: str = ""):
         super().__init__(reason)
-        self.reason = reason
+        self.reason, self.detail = reason, detail
 
 
 @dataclass(frozen=True)
@@ -119,13 +123,13 @@ def account(vault: Path, name: str) -> Account:
     elif name == access.PERSONAL:
         folder = access.personal_config_dir()
     else:
-        raise Refused(f"{access.LOCK_PATH} is {lock.kind}")
+        raise Refused(SETUP_UNREADABLE, f"{access.LOCK_PATH} is {lock.kind}")
     if folder is None or not folder.is_dir():
-        raise Refused(f"account {name} has no config folder on this host")
+        raise Refused("this account has no config folder on this machine", str(folder))
     try:
         manifest = load_manifest(vault)
     except ManifestError as exc:
-        raise Refused(f"the manifest can't be read ({exc})") from exc
+        raise Refused(SETUP_UNREADABLE, str(exc)) from exc
     return Account(vault, name, folder, _protected(vault, manifest, name))
 
 
@@ -144,10 +148,9 @@ def _protected(vault: Path, manifest, name: str) -> Protected:
     else:
         scope = bootstrap.approved_scope(vault, manifest, name)
         if isinstance(scope, str):
-            raise Refused(scope)
+            raise Refused(SETUP_UNREADABLE, scope)
         skills = set(scope.skills)
-        personal = manifest.bootstrap.settings_fragment
-        fragment_rel = f"{Path(personal).parent.as_posix() if personal else 'System/Global-Claude-Setup'}/settings.scope.json"
+        fragment_rel = bootstrap.scope_fragment_rel(manifest)
         record = dailynote.read_json(denyrules.record_path(vault, name))
         deny_owned = {r for key in ("owned", "wanted") for r in record.get(key) or [] if isinstance(r, str)}
     fragment = _fragment(vault, fragment_rel, manifest)
@@ -165,7 +168,7 @@ def _fragment(vault: Path, rel: str | None, manifest) -> dict:
     try:
         fragment = bootstrap.filled_fragment(Path.home(), vault, rel, manifest.current_host()[1] or {})
     except bootstrap.SettingsError as exc:
-        raise Refused(f"can't tell what bootstrap writes: {exc.reason}") from exc
+        raise Refused(SETUP_UNREADABLE, exc.reason) from exc
     return fragment if isinstance(fragment, dict) else {}
 
 
@@ -189,7 +192,8 @@ def state(acct: Account) -> dict:
     changed = [asdict(c) for c in latest.values() if _current(settings, c.kind, c.item) == c.after]
     return {
         "servers": servers, "skills": skills, "changed": changed,
-        "protected": {"servers": sorted(acct.protected.servers), "skills": sorted(acct.protected.skills)},
+        "protected": {"servers": sorted(acct.protected.servers | set(_servers(acct.protected.deny))),
+                      "skills": sorted(acct.protected.skills | acct.protected.skill_keys)},
     }
 
 
@@ -199,7 +203,7 @@ def set_server(acct: Account, key: str, to: str, thread: str | None = None) -> C
     written, nothing recorded). `on` removes the deny entry only when a
     change here added it."""
     if to not in SERVER_STATES:
-        raise ValueError(f"a server is on or off, not {to!r}")
+        raise Refused("a server is on or off")
     if not _SERVER_KEY.fullmatch(key) or "__" in key:
         raise Refused(f"{key!r} isn't a server name")
     if to == "off" and key in acct.protected.servers:
@@ -221,7 +225,7 @@ def set_skill(acct: Account, key: str, to: str, thread: str | None = None) -> Ch
     `anthropic-skills:deep-research`) `on`, `off` or `name-only` for the
     account. Returns the recorded change, or None when it already was so."""
     if to not in SKILL_STATES:
-        raise ValueError(f"a skill is on, off or name-only, not {to!r}")
+        raise Refused("a skill is on, off or name-only")
     if not key or not key.isprintable() or key != key.strip():
         raise Refused(f"{key!r} isn't a skill name")
     if to != "on" and key in acct.protected.skills:
@@ -256,6 +260,10 @@ def undo(acct: Account, change_id: str) -> None:
 
         def apply(settings: dict) -> dict:
             return _with_skill(settings, change.item, change.before)
+
+    required = acct.protected.servers if change.kind == "server" else acct.protected.skills
+    if change.before != "on" and change.item in required:
+        raise Refused(f"{change.item} is required by this account's setup")
 
     def guarded(settings: dict) -> dict:
         if _current(settings, change.kind, change.item) != change.after:
@@ -301,13 +309,13 @@ def _write(acct: Account, apply) -> bool:
 
 def _read(path: Path) -> bytes | None:
     if os.path.islink(path):
-        raise Refused(f"{path} is a symlink; change it where it points")
+        raise Refused("settings.json is a link", str(path))
     try:
         return dailynote._retrying(path.read_bytes, path)
     except FileNotFoundError:
         return None
     except OSError as exc:
-        raise Refused(f"can't read {path}: {exc}") from exc
+        raise Refused("can't read settings.json", f"{path}: {exc}") from exc
 
 
 def _load(path: Path) -> tuple[bytes | None, dict]:
@@ -317,9 +325,9 @@ def _load(path: Path) -> tuple[bytes | None, dict]:
     try:
         data = bootstrap._json(raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError) as exc:
-        raise Refused(f"{path} isn't valid JSON ({exc}); nothing changed") from exc
+        raise Refused("settings.json isn't valid JSON", f"{path}: {exc}") from exc
     if not isinstance(data, dict):
-        raise Refused(f"{path} isn't a JSON object; nothing changed")
+        raise Refused("settings.json isn't valid JSON", f"{path} isn't a JSON object")
     return raw, data
 
 
@@ -338,7 +346,12 @@ def _dump(settings: dict, raw: bytes | None) -> str:
 def _denied_servers(settings: dict) -> list[str]:
     perms = settings.get("permissions")
     deny = perms.get("deny") if isinstance(perms, dict) else None
-    return [r[5:] for r in deny or [] if isinstance(r, str) and r.startswith("mcp__")
+    return _servers(deny or [])
+
+
+def _servers(rules) -> list[str]:
+    """The servers bare `mcp__<server>` rules among `rules` turn off."""
+    return [r[5:] for r in rules if isinstance(r, str) and r.startswith("mcp__")
             and _SERVER_KEY.fullmatch(r[5:]) and "__" not in r[5:]]
 
 
