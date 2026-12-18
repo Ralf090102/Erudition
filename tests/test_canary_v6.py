@@ -339,7 +339,10 @@ def plant_settings(world: World) -> dict[str, str]:
 
 
 FAKE_T3 = """\
-import os, sys
+import json, os, sys
+if sys.argv[1:3] == ["thread", "show"]:
+    print(json.dumps({"thread": {"threadId": sys.argv[3], "pendingRequestCount": 0}}))
+    sys.exit(0)
 with open(os.environ["FAKE_T3_LOG"], "a", encoding="utf-8") as f:
     f.write(sys.argv[3] + "\\n")
 """
@@ -348,8 +351,8 @@ COMPACTED = {"t-personal": "PERSONAL", "t-tundra": "TUNDRA", "t-acme": "ACME", "
 
 
 def fake_t3(world: World) -> tuple[dict[str, str | None], Path]:
-    """A `t3` that writes down which thread it was given, as T3CODE_CLI_PATH,
-    and the environment it replaced."""
+    """A `t3` that writes down which thread it sent to, as T3CODE_CLI_PATH,
+    and the environment it replaced. No thread waits on a question."""
     script, log = world.tmp / "bin/fake_t3.py", world.tmp / "t3-calls.txt"
     _write(script, FAKE_T3)
     if os.name == "nt":

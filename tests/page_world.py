@@ -205,6 +205,40 @@ def fake_claude(folder: Path, monkeypatch, vault: Path, code: Path, context: str
     monkeypatch.setenv("PATH", str(folder) + os.pathsep + os.environ["PATH"])
 
 
+FAKE_T3 = """\
+import json, sys
+from pathlib import Path
+here = Path(sys.argv[0]).parent
+if sys.argv[1:3] == ["thread", "show"]:
+    pending = here / "t3-pending"
+    count = int(pending.read_text()) if pending.exists() else 0
+    print(json.dumps({"thread": {"threadId": sys.argv[3], "projectId": "p-page", "providerInstanceId": "page", "pendingRequestCount": count}}))
+elif sys.argv[1:3] == ["thread", "send"]:
+    with open(here / "t3-sent.jsonl", "a", encoding="utf-8") as sent:
+        sent.write(json.dumps({"thread": sys.argv[3], "text": sys.stdin.read()}) + "\\n")
+else:
+    sys.exit(1)
+"""
+
+
+def fake_t3(folder: Path, monkeypatch) -> None:
+    """T3 Code's `t3` as the page uses it: `thread show` says how many
+    requests wait (`t3-pending` beside it, else none), `thread send` writes
+    the message to `t3-sent.jsonl` beside it. The real one's shape is v16's
+    fact 4 and threadpage's `_waits_on_answer`."""
+    folder.mkdir(exist_ok=True)
+    script = folder / "fake_t3.py"
+    script.write_text(FAKE_T3, encoding="utf-8")
+    if os.name == "nt":
+        command = folder / "t3.cmd"
+        command.write_text(f'@"{sys.executable}" "{script}" %*\n', encoding="utf-8")
+    else:
+        command = folder / "t3"
+        command.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+        command.chmod(0o755)
+    monkeypatch.setenv("T3CODE_CLI_PATH", str(command))
+
+
 def build(tmp: Path, monkeypatch) -> Path:
     """The vault, pushed to its remote, with both sessions bound."""
     vault = ui_world.build(tmp, monkeypatch)
@@ -232,6 +266,7 @@ def build(tmp: Path, monkeypatch) -> Path:
     for path in [*vault.rglob("*.md"), *home.rglob("*.md")]:
         os.utime(path, (NOTES_AT, NOTES_AT))
     fake_claude(tmp / "bin", monkeypatch, vault, code)
+    fake_t3(tmp / "bin", monkeypatch)
     ui_world.write(vault, ".gitignore", ".erudition/\n")
     git(tmp, "init", "-q", "--bare", "remote.git")
     git(vault, "init", "-q", "-b", "main")

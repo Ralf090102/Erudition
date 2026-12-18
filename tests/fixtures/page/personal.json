@@ -1384,7 +1384,8 @@
       "parent": "weather",
       "group": "MCP tools"
      }
-    ]
+    ],
+    "compact": true
    },
    "project": null,
    "drafts": [
@@ -2431,7 +2432,8 @@
       "times": 1,
       "group": "Vault notes"
      }
-    ]
+    ],
+    "compact": false
    },
    "project": {
     "name": "Bakery",

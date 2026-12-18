@@ -150,6 +150,10 @@ def test_each_change_and_undo_is_a_story_event_of_its_thread(visit, vault):
 
 FAKE_T3 = """\
 import json, os, sys
+if sys.argv[1:3] == ["thread", "show"]:
+    shown = os.environ.get("FAKE_T3_SHOW")
+    print(shown if shown is not None else json.dumps({"thread": {"threadId": sys.argv[3], "pendingRequestCount": int(os.environ.get("FAKE_T3_PENDING", "0"))}}))
+    sys.exit(0)
 with open(os.environ["FAKE_T3_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read()}) + "\\n")
 sys.exit(int(os.environ.get("FAKE_T3_EXIT", "0")))
@@ -158,8 +162,10 @@ sys.exit(int(os.environ.get("FAKE_T3_EXIT", "0")))
 
 @pytest.fixture
 def t3(tmp_path, monkeypatch):
-    """A `t3` that writes down its arguments and what it read; it stands in
-    for T3 Code's command, whose `thread send … -` queues the message."""
+    """A `t3` that writes down the arguments and text of each `thread send`;
+    it stands in for T3 Code's command, whose `thread send … -` queues the
+    message. Its `thread show` says `FAKE_T3_PENDING` requests wait (none
+    by default), or prints `FAKE_T3_SHOW`."""
     script, log = tmp_path / "t3.py", tmp_path / "t3-calls.jsonl"
     script.write_text(FAKE_T3, encoding="utf-8")
     if sys.platform == "win32":
@@ -214,3 +220,30 @@ def test_compact_now_says_when_t3_code_didnt_take_it(visit, t3, monkeypatch):
 def test_compact_now_says_when_there_is_no_t3_code(visit, tmp_path, monkeypatch):
     monkeypatch.setenv("T3CODE_CLI_PATH", str(tmp_path / "no-t3"))
     assert compact(visit("acme"), "thread-bakery", "x") == {"refused": "T3 Code didn't take the message."}
+
+
+def test_compact_now_is_refused_while_the_thread_waits_on_a_question(visit, t3, monkeypatch):
+    """A message sent then would be the question's answer (`t3 thread send --help`)."""
+    monkeypatch.setenv("FAKE_T3_PENDING", "1")
+    assert compact(visit("acme"), "thread-bakery", "x") == {"refused": "The thread is waiting on a question."}
+    assert t3() == []
+
+
+@pytest.mark.parametrize("shown", ["", "not json", '{"thread": {}}', '{"thread": {"pendingRequestCount": "0"}}',
+                                   '{"thread": {"pendingRequestCount": true}}', "[]"])
+def test_compact_now_is_refused_when_t3_code_doesnt_say_whether_the_thread_waits(visit, t3, monkeypatch, shown):
+    monkeypatch.setenv("FAKE_T3_SHOW", shown)
+    assert compact(visit("acme"), "thread-bakery", "x") == {"refused": "T3 Code didn't say whether the thread is waiting on a question."}
+    assert t3() == []
+
+
+@pytest.mark.parametrize("account, mine, theirs", [("", "thread-garden", "thread-bakery"), ("acme", "thread-bakery", "thread-garden")])
+def test_the_page_is_told_where_it_may_compact(visit, t3, account, mine, theirs):
+    server = visit(account)
+    assert post(server, "/api/thread", {"thread": mine})[1]["context"]["compact"] is True
+    assert (post(server, "/api/thread", {"thread": theirs})[1]["context"] or {}).get("compact", False) is False
+
+
+def test_without_t3_code_the_page_is_told_it_may_not_compact(visit, tmp_path, monkeypatch):
+    monkeypatch.setenv("T3CODE_CLI_PATH", str(tmp_path / "no-t3"))
+    assert post(visit("acme"), "/api/thread", {"thread": "thread-bakery"})[1]["context"]["compact"] is False

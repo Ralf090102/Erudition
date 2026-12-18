@@ -59,6 +59,8 @@ HIDDEN_NOTE = "a vault note"
 OPEN_SECONDS = 5.0
 NOT_HERE = "This thread isn't this page's account's."
 NOT_TAKEN = "T3 Code didn't take the message."
+WAITING = "The thread is waiting on a question."
+NOT_SEEN = "T3 Code didn't say whether the thread is waiting on a question."
 COMPACT_CHARS = 500
 SEND_TIMEOUT = 20.0
 DEFAULTS: dict[str, bool | str] = {"open_in_threads": True, "theme": themes.DEFAULT, "appearance": "system", "accent": ""}
@@ -255,14 +257,35 @@ def _by_an_agent(thread: str) -> bool:
 
 
 
+def _t3(thread: str) -> str | None:
+    """T3 Code's command, when there is one and `thread` can be one of its threads."""
+    # platform: T3 Code's sessions get its command's path in T3CODE_CLI_PATH.
+    command = shutil.which(os.environ.get("T3CODE_CLI_PATH") or "t3")
+    return command if command and threads._THREAD_ID.fullmatch(thread) else None
+
+
+def _waits_on_answer(command: str, thread: str) -> bool | None:
+    """Whether T3 Code holds a request of `thread` open (a question, an
+    approval); None when it doesn't say."""
+    try:
+        # platform: `t3 thread show <id> --json` counts the thread's open requests as `thread.pendingRequestCount`; a message sent then is taken as the answer.
+        done = summarise.run([command, "thread", "show", thread, "--json", "--messages", "0"], "", SEND_TIMEOUT, None, dict(os.environ))
+        if done.returncode != 0:
+            return None
+        count = json.loads(done.stdout)["thread"]["pendingRequestCount"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.SubprocessError):
+        return None
+    return count > 0 if type(count) is int else None
+
+
 def _send(thread: str, message: str) -> bool:
     """Give `message` to T3 Code for `thread`, as its next turn. The message
     goes on stdin, so no shell or `.cmd` reads it."""
-    # platform: T3 Code's sessions get its command's path in T3CODE_CLI_PATH; `t3 thread send <thread> -` reads the message from stdin.
-    command = os.environ.get("T3CODE_CLI_PATH") or shutil.which("t3")
-    if not command or not threads._THREAD_ID.fullmatch(thread):
+    command = _t3(thread)
+    if command is None:
         return False
     try:
+        # platform: `t3 thread send <thread> -` reads the message from stdin.
         done = summarise.run([command, "thread", "send", thread, "-"], message, SEND_TIMEOUT, None, dict(os.environ))
     except (OSError, subprocess.SubprocessError):
         return False
@@ -367,13 +390,21 @@ class Threads:
     def compact(self, thread: str, instructions: str, view: AccountView | None) -> dict[str, Any]:
         """Ask T3 Code to run `/compact <instructions>` in the thread as its
         next turn (v16 fact 4: queued behind a running turn, nothing
-        interrupted), for a thread of the viewer's own account. The page
-        sees the compaction in the thread's `compactions`."""
+        interrupted), for a thread of the viewer's own account. Refused while
+        the thread waits on a question, which the text would answer, and
+        when T3 Code doesn't say. The page sees the compaction in the
+        thread's `compactions`."""
         bound = lookup(self.vault, thread, view)
         if bound is None or bound.account != (view.account if view else access.PERSONAL):
             return {"refused": NOT_HERE}
         if len(instructions) > COMPACT_CHARS or not instructions.isprintable():
             return {"refused": f"Instructions are one line of at most {COMPACT_CHARS} characters."}
+        command = _t3(bound.thread)
+        if command is None:
+            return {"refused": NOT_TAKEN}
+        waits = _waits_on_answer(command, bound.thread)
+        if waits is not False:
+            return {"refused": NOT_SEEN if waits is None else WAITING}
         return {"asked": True} if _send(bound.thread, f"/compact {instructions}".rstrip()) else {"refused": NOT_TAKEN}
 
     def _own_account(self, thread: str, view: AccountView | None) -> contextsettings.Account | None:
@@ -416,7 +447,8 @@ class Threads:
         `more`, how many were cut beyond `ITEMS_KEPT`; `top` is the
         `TOP_ITEMS` largest of the split's and the messages' items, each
         with its `group` (the part it is in). `messages` is None from a
-        program that gives no steps."""
+        program that gives no steps. `compact`: the viewer may ask for a
+        compaction here, its own account's thread in T3 Code."""
         if bound is None or record is None:
             return None
         provider, cache = sessions.PROVIDERS[bound.provider], self._cache()
@@ -438,6 +470,7 @@ class Threads:
             "repeats": _listed([shown.item(item) for item in found.get("repeats", [])]),
             "never_used": _listed([shown.item(item) for item in sessions.never_used(record, split)]),
             "top": _top(setup, messages, notes),
+            "compact": bound.account == (view.account if view else access.PERSONAL) and _t3(bound.thread) is not None,
         }
 
     def _story(self, bound: Bound | None, record: sessions.Record | None, view: AccountView | None) -> dict[str, Any]:

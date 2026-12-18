@@ -1324,7 +1324,8 @@
       "parent": "my-notes",
       "group": "MCP tools"
      }
-    ]
+    ],
+    "compact": true
    },
    "project": {
     "name": "Bakery",
