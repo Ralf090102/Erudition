@@ -207,7 +207,7 @@
 | 10 | [design](v15/tickets/10-design/prd.md) | done 2026-12-18 (merged in #121, released as 0.16.0 in #122; Mac on 0.16.0, doctor clean; Windows has a detached upgrade script waiting for its erudition processes to close): themes, accent, motion and widths (A6, 2026-12-18). `themes.py` derives every role from a canvas and an accent and keeps each pair at AA (built-ins and 200 random accents and canvases, light and dark); vault themes in `System/erudition-themes/` pass through `AccountView` (canary sweep, and with the filter removed it leaks); Appearance on Home; motion only on a change, none with reduced motion. Fresh critic: FAIL with 7 findings, all fixed (no flash of the default look, saves in order, the bar fills across redraws, the search box's edge at 3:1, spec wording for `/api/look` and the `css` key). 3394 pytest pass, ruff and mypy clean, `ui_check.py` 79 of 79 with axe clean in every theme, DESIGN.md lint 0/0. | 09 | 6 |
 | 11 | [smoke-run](v15/tickets/11-smoke-run/prd.md) | ready | 10 | 7 |
 
-## v16: what fills the context, item by item, and turning parts of it off (Erudition 0.17.0; planning)
+## v16: what fills the context, item by item, and turning parts of it off (Erudition 0.17.0; orchestrated, signed off 2026-12-18)
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|

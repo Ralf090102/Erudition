@@ -1,6 +1,8 @@
 ---
 version: v16
-status: planning
+status: building
+signed_off: 2026-12-18
+build: orchestrated
 ---
 
 # v16: what fills the context, item by item, and turning parts of it off (Erudition 0.17.0)
@@ -16,7 +18,7 @@ Scope source: the 2026-12-18 planning thread (rounds 1–3, Q1–Q16). Builds on
 - The SessionStart hook's `additionalContext`, attachments and every tool result other than vault reads are not measured today.
 - The canary's fake `claude` doesn't answer `/context`, so the sweep has only ever seen a null split.
 - Claude Code's documented settings (code.claude.com/docs, read 2026-12-18): `disabledMcpServers`/`enabledMcpServers` are what `/mcp` writes, per project in `~/.claude.json`; `alwaysLoad` on a server's config; `skillOverrides` (`on`, `name-only`, `user-invocable-only`, `off`), which `/skills` writes to `.claude/settings.local.json`; a bare `permissions.deny` entry removes a tool's schema from context. Whether a running session picks up any of these is not documented. `/compact` from outside a terminal is not documented. No way removes one message.
-- `erudition bootstrap` never writes a repo's `.claude/settings.local.json`; Claude Code keeps that file out of git.
+- `erudition bootstrap` deep-merges the vault's fragment into an account's `settings.json` (`bootstrap._merge`: objects merge, the fragment's scalars win, lists union), so keys it doesn't write survive it.
 
 ## Decisions (the user's, 2026-12-18)
 
@@ -32,11 +34,12 @@ Scope source: the 2026-12-18 planning thread (rounds 1–3, Q1–Q16). Builds on
 | D8 | Planned and built while v15/11 runs; one release, 0.17.0, both machines after. |
 | D9 | Additions: a "largest 10" line above the groups; repeated reads ("facts.md read 3 times, ≈9k") since the latest compaction. Outside check: on a real long thread, Messages items add up to `/context`'s Messages within 2 %, and setup items match `/context`'s tables row for row. |
 | D10 | Changing the context from the page: an MCP server off or on, or its tools loaded only when used; a skill off or name only. Not: removing a built-in tool, excluding a CLAUDE.md, removing one message. |
-| D11 | A change is written to that repo's `.claude/settings.local.json` (that project only); user settings stay `bootstrap`'s. Until 01 shows a running thread picks a change up, the page says "From the next thread in this repo". |
+| D11 | A change is written to the thread's account's own `settings.json` (its config folder; the personal account's `~/.claude/settings.json`), so it covers every thread and worktree of that account and no other (Q17 (a), 2026-12-18: T3 Code runs each thread in a fresh worktree, so a repo's git-ignored `settings.local.json` would not reach the next thread, and every account opening the folder reads it). `bootstrap`'s `_merge` keeps keys it doesn't write. Until 01 shows a running thread picks a change up, the page says "Off for this account from its next thread". |
 | D12 | An account's page changes only its own account's threads; the personal page changes personal threads only. Nothing `bootstrap` or `doctor` requires can be switched off. Every writing route asks `AccountView` and joins the sweep. |
 | D13 | A toggle by each server and skill, "Turn off" by each "loaded, never used" item; one click, a toast with Undo. A "Changed here" list with "Turn back on". The page reads the settings file each time, so terminal changes show. A story event per change, no Daily Log line. |
 | D14 | "Compact now" with instructions ships only if 01 shows sending `/compact <instructions>` into the T3 thread compacts the real thread without harm; otherwise it goes to the backlog with the evidence. |
 | D15 | Look: build it, then show the screenshots (as v15 A6). |
+| D16 | Signed off for an unattended build (user, 2026-12-18: "one shot, I'll be out for the day", orchestrated, as v15's D16): small questions are settled by the coordinator and listed under Amendments; anything that changes a decision above is left out and waits. Push, PRs, merge, release 0.17.0 and the Mac's upgrade go ahead on green checks only. |
 
 Technical choices (Claude's):
 
@@ -65,7 +68,7 @@ Technical choices (Claude's):
 
 ## Non-goals
 
-D5's subagent windows, D10's left-out changes, a second provider's adapter, changing user-level settings, a Daily Log line for a change, `/compact` through `claude -p --resume` against a live thread.
+D5's subagent windows, D10's left-out changes, a second provider's adapter, per-project changes (no Claude Code setting follows T3 worktrees), a Daily Log line for a change, `/compact` through `claude -p --resume` against a live thread.
 
 ## Amendments
 
