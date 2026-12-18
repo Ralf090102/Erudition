@@ -69,7 +69,7 @@ D1, plus: searching T3 Code threads; threads of linked machines; a provider othe
 
 ## Amendments
 
-**A1 (2026-12-17, spec critic).** 25 gaps, all taken in. One touches D10: a personal session in the vault itself keeps pushing access changes at its Stop, as it does today; the hold covers sessions in repos and the page. Changing the vault's own flow is the user's call.
+**A1 (2026-12-17, spec critic).** 25 gaps, all taken in. One touches D10: a personal session in the vault itself keeps pushing access changes at its Stop, as it does today; the hold covers sessions in repos and the page. Changing the vault's own flow is the user's call. Settled 2026-12-18 (user): the vault's own sessions don't hold access changes back; they push them at Stop as before.
 
 **A2 (2026-12-17, ticket 04).** "How full" is measured against the point where threads really compact, when that is known. `/context` names a 1M window, but this machine's threads compact by themselves at 364k to 370k tokens, so a share of the window would say "35% full" right before it happens. `limit` is the latest automatic compaction's `preTokens` for that account and model, kept with the windows; without one it is the window less the reserved part. The list names both numbers.
 
