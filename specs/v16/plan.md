@@ -39,7 +39,7 @@ Scope source: the 2026-12-18 planning thread (rounds 1–3, Q1–Q16). Builds on
 | D13 | A toggle by each server and skill, "Turn off" by each "loaded, never used" item; one click, a toast with Undo. A "Changed here" list with "Turn back on". The page reads the settings file each time, so terminal changes show. A story event per change, no Daily Log line. |
 | D14 | "Compact now" with instructions ships only if 01 shows sending `/compact <instructions>` into the T3 thread compacts the real thread without harm; otherwise it goes to the backlog with the evidence. |
 | D15 | Look: build it, then show the screenshots (as v15 A6). |
-| D16 | Signed off for an unattended build (user, 2026-12-18: "one shot, I'll be out for the day", orchestrated, as v15's D16): small questions are settled by the coordinator and listed under Amendments; anything that changes a decision above is left out and waits. Push, PRs, merge, release 0.17.0 and the Mac's upgrade go ahead on green checks only. |
+| D16 | Signed off for an unattended build (user, 2026-12-18: "one shot, I'll be out for the day", orchestrated, as v15's D16): small questions are settled by the coordinator and listed under Amendments; anything that changes a decision above is left out and waits. Push, PRs, merging the build and release PRs on green CI (confirmed by the user, as v15) and releasing 0.17.0 go ahead on green checks only. Steps only the personal account can run (the Mac's upgrade, the personal page side of 04 and 10) become a checklist for the user. |
 
 Technical choices (Claude's):
 
