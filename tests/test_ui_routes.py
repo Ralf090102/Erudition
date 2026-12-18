@@ -16,7 +16,7 @@ import pytest
 
 import erudition
 import page_world
-from erudition import refusals, syncing, threadpage, ui
+from erudition import refusals, syncing, themes, threadpage, ui
 from erudition.config import load_config
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from page_world import git
@@ -208,7 +208,8 @@ def test_a_tick_is_stamped_with_the_servers_day(visit):
     ("/api/note", {"path": ["x"]}), ("/api/search", {}), ("/api/search", {"query": "x", "archive": 1}),
     ("/api/objectives", {"path": BAKERY, "request": "tick"}), ("/api/memories/change", {"id": "a", "version": "b"}),
     ("/api/memories/undo", {"undo": None}), ("/api/sync", {"push_access": 1}), ("/api/settings", {}),
-    ("/api/settings", {"open_in_threads": "no"}), ("/api/count", {"what": "steps"}), ("/api/ping", {"page": "a", "thread": 3}),
+    ("/api/settings", {"open_in_threads": "no"}), ("/api/settings", {"accent": "blue"}), ("/api/settings", {"appearance": "sepia"}),
+    ("/api/settings", {"theme": ""}), ("/api/settings", {"theme": "x", "accent": "#zzzzzz"}), ("/api/count", {"what": "steps"}), ("/api/ping", {"page": "a", "thread": 3}),
 ])
 def test_a_body_of_another_shape_is_refused(visit, path, body):
     status, answer = post(visit(), path, body)
@@ -377,3 +378,36 @@ def test_the_first_login_from_a_threads_link_marks_it_opened(visit, vault):
     assert not threadpage.was_opened(vault, "thread-garden")
     log_in(server, vault, "personal", "thread-garden")
     assert threadpage.was_opened(vault, "thread-garden")
+
+
+# --- the look --------------------------------------------------------------------------
+
+
+def _theme_files(vault):
+    folder = vault / themes.FOLDER
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "Mine.json").write_text('{"name": "Mine", "canvas": "#f5f4f0", "accent": "#aa3355"}', encoding="utf-8")
+
+
+def test_the_look_follows_the_saved_settings(visit, vault):
+    _theme_files(vault)
+    personal = visit()
+    status, answer = post(personal, "/api/look", {})
+    assert status == 200 and answer["look"]["theme"] == "erudition"
+    assert "vault/Mine" in [t["id"] for t in answer["look"]["themes"]]
+    status, answer = post(personal, "/api/settings", {"theme": "vault/Mine", "appearance": "dark", "accent": "#13837a"})
+    assert status == 200 and answer["settings"]["appearance"] == "dark"
+    assert answer["look"]["theme"] == "vault/Mine"
+    assert answer["look"]["palettes"]["dark"] == post(personal, "/api/look", {})[1]["look"]["palettes"]["dark"]
+    assert answer["look"]["palettes"]["light"]["accent"] != post(visit(), "/api/settings", {"accent": ""})[1]["look"]["palettes"]["light"]["accent"]
+
+
+def test_an_account_never_gets_a_theme_it_may_not_read(visit, vault):
+    _theme_files(vault)
+    acme = visit("acme")
+    assert post(acme, "/api/settings", {"theme": "vault/Mine"}) == post(acme, "/api/settings", {"theme": "vault/Nope"})
+    assert post(acme, "/api/settings", {"theme": "vault/Mine"})[0] == 400
+    threadpage.save_settings(vault, "acme", {"theme": "vault/Mine"})
+    status, answer = post(acme, "/api/look", {})
+    assert status == 200 and answer["look"]["theme"] == answer["settings"]["theme"] == "erudition"
+    assert "Mine" not in json.dumps(answer) and "System/" not in json.dumps(answer)

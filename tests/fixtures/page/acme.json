@@ -231,7 +231,10 @@
     "at": "<time>"
    },
    "settings": {
-    "open_in_threads": true
+    "open_in_threads": true,
+    "theme": "erudition",
+    "appearance": "system",
+    "accent": ""
    },
    "doctor_running": false
   }
@@ -1087,7 +1090,119 @@
   "status": 200,
   "answer": {
    "settings": {
-    "open_in_threads": false
+    "open_in_threads": false,
+    "theme": "erudition",
+    "appearance": "system",
+    "accent": ""
+   },
+   "look": {
+    "theme": "erudition",
+    "palettes": {
+     "light": {
+      "canvas": "#fafaf9",
+      "surface": "#ffffff",
+      "text": "#181818",
+      "textMuted": "#5b5b5a",
+      "border": "#d2d2d1",
+      "input": "#868685",
+      "accent": "#4f5bd5",
+      "accentForeground": "#ffffff",
+      "accentSurface": "#e7ebf7",
+      "focus": "#4f5bd5",
+      "error": "#b7191c",
+      "codeBackground": "#eeeeed",
+      "changeBackground": "#e1e1e0",
+      "searchMatchBackground": "#fae8a2",
+      "contextSetup": "#6044b5",
+      "contextConversation": "#1a7acb",
+      "contextNotes": "#c78600"
+     },
+     "dark": {
+      "canvas": "#262626",
+      "surface": "#313131",
+      "text": "#ebebeb",
+      "textMuted": "#ababab",
+      "border": "#474747",
+      "input": "#7a7a7a",
+      "accent": "#7e91ff",
+      "accentForeground": "#111113",
+      "accentSurface": "#2c3040",
+      "focus": "#7e91ff",
+      "error": "#f97770",
+      "codeBackground": "#353535",
+      "changeBackground": "#424242",
+      "searchMatchBackground": "#5b4c0d",
+      "contextSetup": "#876fe4",
+      "contextConversation": "#449df0",
+      "contextNotes": "#efa831"
+     }
+    },
+    "notes": [],
+    "themes": [
+     {
+      "id": "erudition",
+      "name": "Erudition",
+      "source": "built-in",
+      "swatch": [
+       "#fafaf9",
+       "#262626",
+       "#4f5bd5"
+      ]
+     },
+     {
+      "id": "paper",
+      "name": "Paper",
+      "source": "built-in",
+      "swatch": [
+       "#f7f3ec",
+       "#292621",
+       "#b0532c"
+      ]
+     },
+     {
+      "id": "slate",
+      "name": "Slate",
+      "source": "built-in",
+      "swatch": [
+       "#f3f5f8",
+       "#252629",
+       "#2f6fdb"
+      ]
+     },
+     {
+      "id": "moss",
+      "name": "Moss",
+      "source": "built-in",
+      "swatch": [
+       "#f4f6f1",
+       "#262723",
+       "#3d7a4f"
+      ]
+     },
+     {
+      "id": "dusk",
+      "name": "Dusk",
+      "source": "built-in",
+      "swatch": [
+       "#e9eaf3",
+       "#15161e",
+       "#9d8cf5"
+      ]
+     }
+    ],
+    "refused": [],
+    "accents": {
+     "Indigo": "#4f5bd5",
+     "Blue": "#2f6fdb",
+     "Teal": "#13837a",
+     "Green": "#3d7a4f",
+     "Amber": "#b7791f",
+     "Rust": "#b0532c",
+     "Rose": "#c2416b",
+     "Violet": "#8458d8",
+     "Graphite": "#5c6370"
+    },
+    "default_accent": "#4f5bd5"
    }
   }
  },
@@ -1344,7 +1459,10 @@
     "at": "<time>"
    },
    "settings": {
-    "open_in_threads": false
+    "open_in_threads": false,
+    "theme": "erudition",
+    "appearance": "system",
+    "accent": ""
    },
    "doctor_running": false
   }

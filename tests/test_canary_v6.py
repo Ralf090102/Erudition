@@ -34,7 +34,7 @@ import pytest
 from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, denyrules, digest, doctor, home, hooks, lint
-from erudition import memories, objectives, reader, refusals, sessions, syncing, threadpage, ui
+from erudition import memories, objectives, reader, refusals, sessions, syncing, themes, threadpage, ui
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
 from erudition.manifest import load_manifest
@@ -269,7 +269,9 @@ def plant_page(world: World) -> None:
         "schema": 1, "host": "desk", "erudition": "0.14.0", "accounts": {
             account: {"checked_at": now, "failed": [f"{account}_health_7f3a"], "warned": [f"{account}_warned_7f3a"]}
             for account in LINT_ERRORS}}))
-    manifest = vault / "System/machines.toml"
+    _write(vault / "System/erudition-themes/PERSONAL-file-7f3a.json",
+           json.dumps({"name": "PERSONAL-theme-7f3a", "canvas": "#f4f4f4", "accent": "#123456"}))
+    manifest = vault /"System/machines.toml"
     manifest.write_text(manifest.read_text(encoding="utf-8").replace(
         'notes = ["01-Projects/Acme"]', 'notes = ["01-Projects/Acme", "05-Self/PERSONAL-change-7f3a"]').replace(
         "[automation]", "[hosts.desk]\n\n[hosts.attic]\n\n[automation]"), encoding="utf-8")
@@ -403,6 +405,8 @@ def sweep_page(world: World, account: str) -> None:
         ask(f"sync, {state}", "/api/sync", {})
         ask(f"sync push, {state}", "/api/sync", {"push_access": "PERSONAL-version-7f3a"})
         ask(f"settings, {state}", "/api/settings", {"open_in_threads": True})
+        ask(f"settings theme, {state}", "/api/settings", {"theme": "vault/PERSONAL-file-7f3a"})
+        ask(f"look, {state}", "/api/look", {})
         ask(f"count, {state}", "/api/count", {"what": "open"})
         ask(f"ping, {state}", "/api/ping", {"page": "a", "thread": "t-personal"})
 
@@ -610,7 +614,7 @@ PAGE_FILTERS = {
     "the story": (sessions, "story", 2), "the drafts": (home, "drafts", 2),
     "a note": (reader, "note", 2), "an image": (reader, "image", 2), "the search": (reader, "search", 1),
     "the vault's memories": (memories, "Memories", 2), "the sync": (ui.Syncer, "document", 1),
-    "a part that fails": (threadpage.Threads, "_reason", 2),
+    "a part that fails": (threadpage.Threads, "_reason", 2), "the themes": (themes, "available", 1),
 }
 
 

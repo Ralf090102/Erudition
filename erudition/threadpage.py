@@ -29,7 +29,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TypeVar
 
-from erudition import access, dailynote, home, hooks, lint, logline, objectives, sessions, threads
+from erudition import access, dailynote, home, hooks, lint, logline, objectives, sessions, themes, threads
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
 from erudition.interface import load_interface
@@ -46,7 +46,11 @@ STORY_LIMIT = 300
 READERS_KEPT = 24
 JUST_STARTED = dt.timedelta(minutes=10)
 OPEN_SECONDS = 5.0
-DEFAULTS = {"open_in_threads": True}
+DEFAULTS: dict[str, bool | str] = {"open_in_threads": True, "theme": themes.DEFAULT, "appearance": "system", "accent": ""}
+SETTING_RULES: dict[str, str] = {
+    "open_in_threads": "true or false", "theme": "a theme's id", "appearance": "system, light or dark",
+    "accent": "a hex colour, or empty for the theme's own",
+}
 
 ASK = ("If the user asks you to open Erudition: run `erudition ui --link` and open the link it prints with `preview_open`.")
 OPEN = """\
@@ -410,13 +414,26 @@ def _last_decision(note: lint.Note) -> str | None:
 
 
 
-def settings(vault: Path, account: str) -> dict[str, bool]:
+def valid_setting(name: str, value: object) -> bool:
+    """Whether `value` may be kept as the setting `name` (see `SETTING_RULES`)."""
+    if name == "open_in_threads":
+        return isinstance(value, bool)
+    if name == "theme":
+        return isinstance(value, str) and 0 < len(value) <= 80 and value.isprintable()
+    if name == "appearance":
+        return value in ("system", "light", "dark")
+    if name == "accent":
+        return value == "" or themes.is_hex(value)
+    return False
+
+
+def settings(vault: Path, account: str) -> dict[str, bool | str]:
     kept = dailynote.read_json(vault / dailynote.WORKDIR / SETTINGS).get(account)
     kept = kept if isinstance(kept, dict) else {}
-    return {name: kept[name] if isinstance(kept.get(name), bool) else default for name, default in DEFAULTS.items()}
+    return {name: kept[name] if name in kept and valid_setting(name, kept[name]) else default for name, default in DEFAULTS.items()}
 
 
-def save_settings(vault: Path, account: str, changed: dict[str, bool]) -> dict[str, bool]:
+def save_settings(vault: Path, account: str, changed: dict[str, bool | str]) -> dict[str, bool | str]:
     def change(data: dict[str, Any]) -> dict[str, Any]:
         return {**data, account: {**settings(vault, account), **changed}}
 
