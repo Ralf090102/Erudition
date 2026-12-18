@@ -326,6 +326,34 @@ def test_a_write_elsewhere_between_read_and_compare_is_seen_and_retried(world, m
     assert len(reads) > 2
 
 
+def test_two_changes_from_two_threads_of_one_process_both_land(world, monkeypatch):
+    """The page serves each request on its own thread. Each write waits
+    (up to a second) for the other to reach its rename too: without one
+    lock per settings file both pass the compare and one change is lost."""
+    import threading
+
+    _settings(world).write_text("{}\n")
+    acct = _account(world)
+    real_write, both_compared = cs.dailynote.write_bytes_atomic, threading.Barrier(2, timeout=1)
+
+    def meet_then_write(vault, path, data):
+        if path == _settings(world):
+            try:
+                both_compared.wait()
+            except threading.BrokenBarrierError:
+                pass
+        return real_write(vault, path, data)
+
+    monkeypatch.setattr(cs.dailynote, "write_bytes_atomic", meet_then_write)
+    threads = [threading.Thread(target=cs.set_server, args=(acct, name, "off")) for name in ("one", "two")]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+
+    assert sorted(json.loads(_settings(world).read_text())["permissions"]["deny"]) == ["mcp__one", "mcp__two"]
+
+
 def test_a_file_that_keeps_changing_fails_after_three_tries(world, monkeypatch):
     _settings(world).write_text("{}\n")
     acct = _account(world)
@@ -362,7 +390,7 @@ def test_a_crash_before_the_rename_leaves_the_file_as_it_was(world, monkeypatch)
     assert not [p for p in (world["vault"] / ".erudition").rglob("*") if p.name.endswith(".tmp")]
 
 
-def test_a_crash_between_write_and_record_leaves_the_file_as_the_truth(world, monkeypatch):
+def test_a_crash_saving_the_pending_record_leaves_the_settings_unwritten(world, monkeypatch):
     acct = _account(world)
 
     def crash(*_args, **_kwargs):
@@ -374,7 +402,57 @@ def test_a_crash_between_write_and_record_leaves_the_file_as_the_truth(world, mo
     monkeypatch.undo()
 
     now = cs.state(acct)
-    assert now["skills"] == {"docs": "off"} and now["changed"] == []
+    assert not _settings(world).exists() and now["skills"] == {} and now["changed"] == []
+
+
+def test_a_crash_after_the_settings_write_still_lets_the_page_turn_the_server_back_on(world, monkeypatch):
+    """The crash lands after the rename into `settings.json`, before the
+    change record is confirmed: the deny entry is ours and On removes it."""
+    acct = _account(world)
+    real_save, saves = cs._save_record, []
+
+    def crash_on_confirm(*args, **kwargs):
+        saves.append(args)
+        if len(saves) == 2:
+            raise KeyboardInterrupt
+        return real_save(*args, **kwargs)
+
+    monkeypatch.setattr(cs, "_save_record", crash_on_confirm)
+    with pytest.raises(KeyboardInterrupt):
+        cs.set_server(acct, "claude_ai_Meetings", "off")
+    monkeypatch.undo()
+    assert cs.state(acct)["servers"] == {"claude_ai_Meetings": "off"}
+    assert [c["item"] for c in cs.state(acct)["changed"]] == ["claude_ai_Meetings"]
+
+    cs.set_server(acct, "claude_ai_Meetings", "on")
+
+    assert "permissions" not in json.loads(_settings(world).read_text())
+
+
+def test_a_change_record_whose_settings_write_never_landed_is_ignored(world, monkeypatch):
+    """Off is recorded and written; a later On crashes after its pending
+    record and before the rename. The deny entry stays, and the earlier
+    Off still counts as ours."""
+    acct = _account(world)
+    cs.set_server(acct, "claude_ai_Meetings", "off")
+
+    real_write = cs.dailynote.write_bytes_atomic
+
+    def crash_on_settings(vault, path, data):
+        if path == _settings(world):
+            raise KeyboardInterrupt
+        return real_write(vault, path, data)
+
+    monkeypatch.setattr(cs.dailynote, "write_bytes_atomic", crash_on_settings)
+    with pytest.raises(KeyboardInterrupt):
+        cs.set_server(acct, "claude_ai_Meetings", "on")
+    assert len(list(acct.changes.iterdir())) == 2
+    monkeypatch.undo()
+    assert [c["after"] for c in cs.state(acct)["changed"]] == ["off"]
+
+    cs.set_server(acct, "claude_ai_Meetings", "on")
+
+    assert "permissions" not in json.loads(_settings(world).read_text())
 
 
 def test_a_skill_two_sources_list_under_one_key_has_one_state_and_one_entry(world):

@@ -146,6 +146,17 @@ def test_each_change_and_undo_is_a_story_event_of_its_thread(visit, vault):
     assert [(e["item"], e["state"]) for e in beside if e["kind"] == "setting"] == [("plan-trip", "off")]
 
 
+def test_a_change_still_pending_isnt_told(visit, vault):
+    """A pending record is what a crash before its settings rename leaves."""
+    folder = vault / ".erudition" / "sessions" / "changes" / "acme"
+    folder.mkdir(parents=True)
+    (folder / "20261218T000000000000Z-0000abcd.json").write_text(json.dumps({
+        "at": "2026-12-18T00:00:00.000000Z", "account": "acme", "item": "tidy", "kind": "skill", "before": "on",
+        "after": "off", "thread": "thread-bakery", "undone": None, "pending": True}), encoding="utf-8")
+    story = post(visit("acme"), "/api/thread", {"thread": "thread-bakery"})[1]["story"]["events"]
+    assert [event for event in story if event["kind"] == "setting"] == []
+
+
 # --- compact now --------------------------------------------------------------------------
 
 FAKE_T3 = """\

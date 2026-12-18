@@ -11,11 +11,13 @@ approved lock and what its sessions require from the manifest, never from a
 path the caller passes. `state`, `set_server`, `set_skill` and `undo` take
 that `Account`. A change rewrites the file in one rename after checking it
 is still what was read (three tries, then `Refused("changed elsewhere")`);
-a write by another process landing between that last check and the rename
+threads of one process take one lock per settings file around that, but a
+write by another process landing between that last check and the rename
 is lost, which only a lock shared with every writer (Claude Code included)
 could prevent. Every key and entry the change doesn't own keeps its value
 and order. Each change is recorded as its own file under the vault's
-`.erudition/sessions/changes/<account>/`; `undo` puts its `before` back only
+`.erudition/sessions/changes/<account>/`, saved `pending` before the
+settings rename and confirmed after it; `undo` puts its `before` back only
 while the setting still equals its `after`.
 
 Refusals raise `Refused`: a required item (`bootstrap`'s MCP server, a
@@ -31,6 +33,7 @@ import datetime as dt
 import json
 import os
 import re
+import threading
 import uuid
 from dataclasses import asdict, dataclass
 from pathlib import Path
@@ -95,7 +98,9 @@ class Account:
 @dataclass(frozen=True)
 class Change:
     """One change made here, as its record file holds it. `id` is the
-    record's file name without `.json`; `undone` is when it was undone."""
+    record's file name without `.json`; `undone` is when it was undone;
+    `pending` marks a record saved before its settings write, which counts
+    only while the settings hold its `after`."""
 
     id: str
     at: str
@@ -106,6 +111,7 @@ class Change:
     after: str
     thread: str | None = None
     undone: str | None = None
+    pending: bool = False
 
 
 def account(vault: Path, name: str) -> Account:
@@ -180,7 +186,7 @@ def state(acct: Account) -> dict:
     made here still in effect, newest first, as dicts) and `protected`
     (`servers`, `skills`: what can't be turned off). Hand edits show too."""
     settings = _load(acct.settings)[1]
-    records = _records(acct)
+    records = _records(acct, settings)
     servers = {key: "off" for key in _denied_servers(settings)}
     skills = {key: str(value) for key, value in _overrides(settings).items()}
     for change in records:
@@ -189,7 +195,7 @@ def state(acct: Account) -> dict:
     for change in records:
         if not change.undone:
             latest.setdefault((change.kind, change.item), change)
-    changed = [asdict(c) for c in latest.values() if _current(settings, c.kind, c.item) == c.after]
+    changed = [_without_pending(c) for c in latest.values() if _current(settings, c.kind, c.item) == c.after]
     return {
         "servers": servers, "skills": skills, "changed": changed,
         "protected": {"servers": sorted(acct.protected.servers | set(_servers(acct.protected.deny))),
@@ -213,7 +219,7 @@ def set_server(acct: Account, key: str, to: str, thread: str | None = None) -> C
         raise Refused(f"{entry} is written by bootstrap")
 
     def change(settings: dict) -> dict:
-        if to == "on" and key in _denied_servers(settings) and not _added_here(acct, key):
+        if to == "on" and key in _denied_servers(settings) and not _added_here(acct, key, settings):
             raise Refused(f"{entry} wasn't added here; remove it where it was written")
         return _with_deny(settings, entry, to == "off")
 
@@ -276,34 +282,55 @@ def undo(acct: Account, change_id: str) -> None:
 
 
 def _change(acct: Account, kind: Kind, item: str, to: str, apply, thread: str | None) -> Change | None:
-    before: list[str] = []
-
-    def guarded(settings: dict) -> dict:
-        before[:] = [_current(settings, kind, item)]
-        return apply(settings)
-
-    if not _write(acct, guarded):
-        return None
+    """Records the change as pending just before the settings rename and
+    confirms it after, so a crash between the two leaves a record that
+    still owns what the rename wrote."""
     at = _now()
     change_id = f"{at.replace(':', '').replace('-', '').replace('.', '')}-{uuid.uuid4().hex[:8]}"
-    change = Change(change_id, at, acct.name, item, kind, before[0], to, thread)
-    _save_record(acct, acct.changes / f"{change_id}.json", change)
-    return change
+    path = acct.changes / f"{change_id}.json"
+    made: list[Change] = []
+
+    def guarded(settings: dict) -> dict:
+        made[:] = [Change(change_id, at, acct.name, item, kind, _current(settings, kind, item), to, thread)]
+        return apply(settings)
+
+    def before_rename() -> None:
+        _save_record(acct, path, Change(**{**asdict(made[0]), "pending": True}))
+
+    if not _write(acct, guarded, before_rename):
+        return None
+    _save_record(acct, path, made[0])
+    return made[0]
 
 
-def _write(acct: Account, apply) -> bool:
+_WRITING: dict[str, threading.Lock] = {}
+_WRITING_GUARD = threading.Lock()
+
+
+def _writing(path: Path) -> threading.Lock:
+    """One lock per resolved settings file, shared by this process's threads
+    (the page serves each request on its own thread)."""
+    with _WRITING_GUARD:
+        return _WRITING.setdefault(os.path.realpath(path), threading.Lock())
+
+
+def _write(acct: Account, apply, before_rename=None) -> bool:
     """Read the settings, apply, write back in one rename if the result
-    differs and the file is still what was read; True when it wrote."""
+    differs and the file is still what was read; True when it wrote.
+    `before_rename` runs once the compare passed, right before the rename."""
     path = acct.settings
-    for _ in range(TRIES):
-        raw, settings = _load(path)
-        new = apply(json.loads(json.dumps(settings)))
-        if new == settings:
-            return False
-        if _read(path) != raw:
-            continue
-        dailynote.write_bytes_atomic(acct.vault, path, _dump(new, raw).encode("utf-8"))
-        return True
+    with _writing(path):
+        for _ in range(TRIES):
+            raw, settings = _load(path)
+            new = apply(json.loads(json.dumps(settings)))
+            if new == settings:
+                return False
+            if _read(path) != raw:
+                continue
+            if before_rename is not None:
+                before_rename()
+            dailynote.write_bytes_atomic(acct.vault, path, _dump(new, raw).encode("utf-8"))
+            return True
     raise Refused("changed elsewhere")
 
 
@@ -402,17 +429,19 @@ def _with_skill(settings: dict, key: str, to: str) -> dict:
     return out
 
 
-def _added_here(acct: Account, key: str) -> bool:
+def _added_here(acct: Account, key: str, settings: dict) -> bool:
     """Whether the newest change here to server `key` not undone turned it off."""
-    latest = next((c for c in _records(acct) if c.kind == "server" and c.item == key and not c.undone), None)
+    latest = next((c for c in _records(acct, settings) if c.kind == "server" and c.item == key and not c.undone), None)
     return latest is not None and latest.after == "off" and latest.before == "on"
 
 
-def _records(acct: Account) -> list[Change]:
-    """The account's changes, newest first."""
+def _records(acct: Account, settings: dict) -> list[Change]:
+    """The account's changes, newest first; a pending one only while
+    `settings` hold its `after`."""
     if not acct.changes.is_dir():
         return []
-    found = [c for p in acct.changes.glob("*.json") if (c := _record(p)) is not None and c.account == acct.name]
+    found = [c for p in acct.changes.glob("*.json") if (c := _record(p)) is not None and c.account == acct.name
+             and (not c.pending or _current(settings, c.kind, c.item) == c.after)]
     return sorted(found, key=lambda c: (c.at, c.id), reverse=True)
 
 
@@ -423,6 +452,10 @@ def _record(path: Path) -> Change | None:
     except TypeError:
         return None
     return change if change.kind in ("server", "skill") else None
+
+
+def _without_pending(change: Change) -> dict:
+    return {k: v for k, v in asdict(change).items() if k != "pending"}
 
 
 def _save_record(acct: Account, path: Path, change: Change) -> None:
