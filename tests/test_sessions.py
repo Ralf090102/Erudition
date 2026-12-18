@@ -7,6 +7,7 @@ and how it takes an answer, not that the real `/context` prints that table."""
 
 from __future__ import annotations
 
+import base64
 import datetime as dt
 import json
 import os
@@ -478,15 +479,45 @@ def test_the_personal_account_runs_without_a_config_folder(claude, record, tmp_p
     assert claude.runs[0]["env"] == {"ERU_AUTOMATION": "1"}
 
 
-def test_vault_notes_are_taken_out_of_the_conversation(claude, record, tmp_path):
+def notes_read(vault: Path) -> Record:
+    """A note read through Erudition, one through `Read` from inside the
+    vault and a file outside it. The split's setup is 6.5k (TABLE), so the
+    second answer grows 1000 for 2000 characters: each item counts double."""
+    log = Log(cwd=str(vault))
+    log.prompt("x" * 400)
+    said(log, "a1", 6_600, call("t1", "mcp__n__read_note", path="A.md"), call("t2", "Read", file_path="B.md"),
+         call("t3", "Read", file_path="/code/main.py"))
+    result(log, "t1", json.dumps({"result": "a" * 400}))
+    result(log, "t2", "b" * 400)
+    result(log, "t3", "m" * 1154)
+    said(log, "a2", 7_600)
+    vault.mkdir(exist_ok=True)
+    return read(log.data(), vault)
+
+
+def test_vault_notes_are_the_scaled_note_items_taken_out_of_the_conversation(claude, tmp_path):
     vault = tmp_path / "my-vault"
-    record.note_chars = {"A.md": 4000, str(vault / "B.md"): 400, "/code/widget/main.py": 80_000}
+    record = notes_read(vault)
     split = split_for(CLAUDE, record, None, tmp_path / "cache", vault=vault)
+    assert [p for p in split.parts if p["group"] in ("conversation", "notes")] == [
+        {"name": "Messages", "group": "conversation", "tokens": 53_600},
+        {"name": "Vault notes", "group": "notes", "tokens": 400}]
+    found = sessions.message_items(record, split, vault)
+    assert found["notes"] == [{**estimate("Read", "note", 200, path="B.md"), "times": 1},
+                              {**estimate("read_note", "note", 200, path="A.md"), "times": 1}]
+    assert [(i["kind"], i["name"], i["target"][:13], i["tokens"]) for i in found["items"]] == [
+        ("file", "Read", "/code/main.py", 577), ("prompt", "Your prompt", "x" * 13, 100),
+        ("reply", "Reply", "read_note, Re", 23)]
+    sizes = {p["group"]: p["tokens"] for p in split_for(CLAUDE, record, None, tmp_path / "other", vault=None).parts}
+    assert (sizes["notes"], sizes["conversation"]) == (200, 53_800)
+
+
+def test_vault_notes_are_never_more_than_the_conversation_holds(claude, tmp_path):
+    claude.set("good", TABLE.replace("| Messages | 54k |", "| Messages | 300 |"))
+    vault = tmp_path / "my-vault"
+    split = split_for(CLAUDE, notes_read(vault), None, tmp_path / "cache", vault=vault)
     sizes = {p["group"]: p["tokens"] for p in split.parts}
-    assert (sizes["notes"], sizes["conversation"]) == (1100, 52_900)
-    record.note_chars, record.compactions = {"A.md": 4_000_000}, 1
-    sizes = {p["group"]: p["tokens"] for p in split_for(CLAUDE, record, None, tmp_path / "cache", vault=vault).parts}
-    assert (sizes["notes"], sizes["conversation"]) == (54_000, 0)
+    assert (sizes["notes"], sizes["conversation"]) == (300, 0)
 
 
 def test_notes_count_from_the_last_compaction(tmp_path):
@@ -841,3 +872,305 @@ def test_another_provider_works_through_the_same_functions(tmp_path, monkeypatch
 
 def test_updated_is_a_time_the_page_can_read(tmp_path):
     assert dt.datetime.fromisoformat(read(person().data(), tmp_path).updated).tzinfo is not None
+
+
+# v16 ticket 03: what fills Messages. The transcripts copy the record shapes
+# of Claude Code 2.1.352 (v16 facts 2 and 7) with made-up text; the sizes are
+# picked so each step's estimate scales by a whole factor, and the expected
+# numbers are counted by hand: an item's estimate is its characters / 4, a
+# tool call's characters are its name's and its input's values'.
+
+SETUP = Split(30_000, 200_000, [{"name": "System prompt", "group": "setup", "tokens": 8_000},
+                                {"name": "Messages", "group": "conversation", "tokens": 22_000}])
+
+
+def png(width: int, height: int) -> str:
+    head = b"\x89PNG\r\n\x1a\n" + (13).to_bytes(4, "big") + b"IHDR"
+    return base64.b64encode(head + width.to_bytes(4, "big") + height.to_bytes(4, "big") + b"\x08\x02\x00\x00\x00").decode()
+
+
+def said(log: Log, mid: str, tokens: int, *blocks: dict, **fields) -> None:
+    """One record of the answer `mid`; Claude Code writes one a block."""
+    usage = {"input_tokens": 1, "cache_creation_input_tokens": 0, "cache_read_input_tokens": tokens - 1}
+    log.add("assistant", message={"id": mid, "model": "claude-opus-5-5", "content": list(blocks), "usage": usage},
+            **fields)
+
+
+def call(call_id: str, name: str, **given) -> dict:
+    return {"type": "tool_use", "id": call_id, "name": name, "input": given}
+
+
+def result(log: Log, call_id: str, content, error: bool = False, **fields) -> None:
+    block = {"type": "tool_result", "tool_use_id": call_id, "content": content, **({"is_error": True} if error else {})}
+    log.add("user", message={"role": "user", "content": [block]}, **fields)
+
+
+def attached(log: Log, **attachment) -> None:
+    log.add("attachment", attachment=attachment)
+
+
+def kinds() -> tuple[Log, int]:
+    """One record of each kind, parallel calls, a sidechain, a compaction;
+    and where the compaction starts."""
+    log = Log()
+    attached(log, type="hook_success", hookName="SessionStart:startup", stdout="h" * 5000)
+    attached(log, type="hook_additional_context", hookName="SessionStart", content=["h" * 400])
+    log.prompt("Plan the widget.")
+    said(log, "a1", 8_312, {"type": "thinking", "thinking": "x" * 1000})
+    said(log, "a1", 8_312, {"type": "text", "text": "Reading."})
+    said(log, "a1", 8_312, call("t1", "Read", file_path="/code/a.py"))
+    said(log, "a1", 8_312, call("t2", "Bash", command="git status", description="Status"))
+    result(log, "t1", "x" * 200)
+    result(log, "t2", "y" * 58)
+    said(log, "a2", 8_462, call("t3", "mcp__n__read_note", path="A.md"))
+    said(log, "a2", 8_462, call("t4", "Skill", skill="tidy"))
+    result(log, "t3", json.dumps({"result": "a" * 98}))
+    result(log, "t4", "Launching skill: tidy", toolUseResult={"success": True, "commandName": "tidy"})
+    log.prompt("Base directory for this skill: " + "b" * 76, isMeta=True)
+    said(log, "a3", 8_590, {"type": "text", "text": "Delegating."},
+         call("t5", "Agent", description="Survey", prompt="Look around."), call("t6", "Read", file_path="/code/b.py"),
+         call("t7", "mcp__browser__screenshot"))
+    log.prompt("s" * 9000, isSidechain=True)
+    said(log, "side", 900_000, {"type": "text", "text": "z" * 9000}, isSidechain=True)
+    result(log, "t5", "s" * 128, toolUseResult={"agentId": "x1", "agentType": "Explore"})
+    result(log, "t6", "<tool_use_error>File does not exist.</tool_use_error>", error=True)
+    result(log, "t7", [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": png(750, 400)}}])
+    attached(log, type="queued_command", prompt="Also the docs", commandMode="prompt")
+    attached(log, type="deferred_tools_record", entries=["q" * 900])
+    attached(log, type="date", date="2026-12-17")
+    said(log, "a4", 9_528, {"type": "text", "text": "Done."})
+    said(log, "a5", 9_428, {"type": "text", "text": "OK."}, timestamp="2026-12-17T09:00:00.000Z")
+    start = len(log.lines)
+    log.compaction(9_428, 3_000)
+    log.prompt("S" * 400, isCompactSummary=True)
+    attached(log, type="hook_success", hookName="SessionStart:compact", stdout="h" * 5000)
+    attached(log, type="hook_additional_context", hookName="SessionStart", content=["h" * 200])
+    attached(log, type="instructions", files=[{"path": "/x/CLAUDE.md", "type": "User", "content": "c" * 100}])
+    log.prompt("<command-message>tidy</command-message>\n<command-name>/tidy</command-name>")
+    log.prompt("t" * 126, isMeta=True)
+    said(log, "b1", 8_458, {"type": "text", "text": "OK."})
+    said(log, "b2", 8_460, {"type": "text", "text": "Fine."})
+    return log, start
+
+
+def estimate(name: str, kind: str, tokens: int, path: str | None = None, text: str | None = None) -> dict:
+    """An item: `name` a fixed label, what may carry content in `target`."""
+    item = {"name": name, "kind": kind, "tokens": tokens, "source": "estimate"}
+    if path is not None:
+        item.update(target=path, target_kind="path")
+    if text is not None:
+        item.update(target=text, target_kind="text")
+    return item
+
+
+def step(minute: int, tokens: int, growth: int, *items: dict, unscaled: bool = False) -> dict:
+    return {"at": at(minute), "tokens": tokens, "growth": growth, "unscaled": unscaled, "items": list(items)}
+
+
+BEFORE_COMPACTION = [
+    step(3, 8_312, 312, estimate("SessionStart", "hook", 300),
+         estimate("Your prompt", "prompt", 12, text="Plan the widget.")),
+    step(9, 8_462, 150, estimate("Reply", "reply", 21, text="Reading."),
+         estimate("Read", "file", 100, path="/code/a.py"), estimate("Bash", "tool", 29, text="git")),
+    step(14, 8_590, 128, estimate("Reply", "reply", 15, text="read_note, Skill"),
+         estimate("read_note", "note", 49, path="A.md"), estimate("Skill", "tool", 64, text="tidy")),
+    step(23, 9_528, 938, estimate("Reply", "reply", 36, text="Delegating."),
+         estimate("Agent", "subagent", 64, text="Survey"), estimate("Read", "tool", 27, path="/code/b.py"),
+         estimate("Image", "image", 800, text="screenshot"), estimate("Your prompt", "prompt", 6, text="Also the docs"),
+         estimate("date", "other", 5)),
+    {"at": "2026-12-17T09:00:00.000Z", "tokens": 9_428, "growth": -100, "unscaled": True,
+     "items": [estimate("Reply", "reply", 1, text="Done.")]},
+]
+
+
+def test_steps_name_what_came_in_before_each_answer(tmp_path):
+    log, start = kinds()
+    log.lines = log.lines[:start]
+    assert CLAUDE.steps(read(log.data(), tmp_path), SETUP) == BEFORE_COMPACTION
+
+
+def test_a_compaction_starts_the_steps_again_from_the_setup(tmp_path):
+    log, _ = kinds()
+    record = read(log.data(), tmp_path)
+    assert CLAUDE.steps(record, SETUP) == [
+        step(32, 8_458, 458, estimate("Compaction summary", "summary", 200), estimate("SessionStart", "hook", 100),
+             estimate("instructions", "other", 58), estimate("Your prompt", "prompt", 100, text="/tidy")),
+        step(33, 8_460, 2, estimate("Reply", "reply", 2, text="OK.")),
+    ]
+    assert CLAUDE.steps(record) == [
+        step(32, 8_458, 5_458, estimate("Compaction summary", "summary", 100), estimate("SessionStart", "hook", 50),
+             estimate("instructions", "other", 29), estimate("Your prompt", "prompt", 50, text="/tidy"), unscaled=True),
+        step(33, 8_460, 2, estimate("Reply", "reply", 2, text="OK.")),
+    ]
+    assert sessions.steps_for(CLAUDE, record, SETUP) == CLAUDE.steps(record, SETUP)
+
+
+KINDS = kinds()[0].data()
+
+
+@settings(max_examples=40, deadline=None)
+@given(cuts=st.lists(st.integers(0, len(KINDS)), max_size=12))
+def test_steps_read_in_pieces_are_the_steps_read_in_one_go(tmp_path_factory, cuts):
+    tmp = tmp_path_factory.mktemp("steps")
+    whole = read(KINDS, tmp)
+    path = tmp / "pieces" / f"{SESSION}.jsonl"
+    path.parent.mkdir()
+    path.write_bytes(b"")
+    reader = CLAUDE.open(path)
+    edges = [0, *sorted(cuts), len(KINDS)]
+    for begin, end in zip(edges, edges[1:], strict=False):
+        with path.open("ab") as f:
+            f.write(KINDS[begin:end])
+        reader.read()
+    assert reader.read() == whole
+    assert CLAUDE.steps(reader.read(), SETUP) == CLAUDE.steps(whole, SETUP)
+
+
+def test_message_items_sum_each_item_over_the_scaled_steps_and_name_repeats(tmp_path):
+    log = Log()
+    log.prompt("p" * 40)
+    for n, tokens in enumerate((8_010, 8_210, 8_410)):
+        said(log, f"r{n}", tokens, call(f"t{n}", "Read", file_path="/code/a.py"))
+        result(log, f"t{n}", "x" * 386)
+    said(log, "r3", 8_610, {"type": "text", "text": "y" * 40})
+    said(log, "r4", 8_600)
+    once = {**estimate("Your prompt", "prompt", 10, text="p" * 40), "times": 1}
+    file_read = {**estimate("Read", "file", 579, path="/code/a.py"), "times": 3}
+    assert sessions.message_items(read(log.data(), tmp_path), SETUP) == {
+        "items": [file_read, {**estimate("Reply", "reply", 21, text="Read"), "times": 3}, once],
+        "notes": [],
+        "repeats": [file_read],
+        "unplaced": 10,
+    }
+
+
+def test_never_used_names_what_no_call_touched_from_the_tenth_prompt_after_the_compaction(claude, record, tmp_path):
+    claude.set("good", SETUP_ITEMS)
+    split = split_for(CLAUDE, record, None, tmp_path / "cache")
+    log = Log()
+    for n in range(12):
+        log.prompt(f"Go {n}")
+    said(log, "a1", 50_000, call("t1", "mcp__weather__forecast"), call("t2", "Skill", skill="report"))
+    said(log, "s1", 900_000, call("t9", "mcp__my-notes__search", query="x"), isSidechain=True)
+    log.compaction(50_000, 3_000)
+    log.prompt("<command-message>tidy</command-message>\n<command-name>/tidy</command-name>")
+    log.prompt("Ran tidy", isMeta=True)
+    said(log, "b1", 30_000, call("t3", "mcp__my__tracker__list_tasks"))
+    log.prompt("a hook's text", promptSource="system", origin={"kind": "task-notification"})
+    for n in range(8):
+        log.prompt(f"Go on {n}")
+    assert sessions.never_used(read(log.data(), tmp_path), split) == []
+    attached(log, type="queued_command", prompt="And one more", commandMode="prompt")
+    assert sessions.never_used(read(log.data(), tmp_path), split) == [
+        reported("acme-skills:report", 340, kind="skill", key="acme-skills:report"),
+        reported("plan-trip", 120, kind="skill", key="plan-trip"),
+    ]
+    assert read(log.data(), tmp_path).tokens == 30_000
+    assert sessions.never_used(read(log.data(), tmp_path), None) == []
+
+
+def big_transcript(path: Path, size: int) -> None:
+    """Turns as a working session writes them, ~6 kB each, until `size`:
+    a prompt now and then, an answer in two records, a tool's result."""
+    log = Log()
+    turn = 0
+    written = 0
+    with path.open("w", encoding="utf-8") as out:
+        while written < size:
+            log.lines = []
+            if turn % 20 == 0:
+                log.prompt(f"Next part {turn}: " + "words " * 50)
+            mid = f"msg_{turn}"
+            said(log, mid, 20_000 + turn, {"type": "thinking", "thinking": "t" * 800})
+            said(log, mid, 20_000 + turn, {"type": "text", "text": "Looking at it. " * 10},
+                 call(f"t{turn}", "Read", file_path=f"/code/widget/f{turn % 50}.py"))
+            result(log, f"t{turn}", "    line of code\n" * 250, toolUseResult={"type": "text"})
+            attached(log, type="hook_success", hookName="PostToolUse", stdout="")
+            text = "".join(line + "\n" for line in log.lines)
+            out.write(text)
+            written += len(text)
+            turn += 1
+
+
+@pytest.mark.stress
+def test_a_50_mb_transcript_reads_in_under_two_seconds_and_again_in_fifty_milliseconds(tmp_path):
+    path = tmp_path / f"{SESSION}.jsonl"
+    big_transcript(path, 50_000_000)
+    reader = CLAUDE.open(path)
+    begun = time.perf_counter()
+    record = reader.read()
+    first = time.perf_counter() - begun
+    begun = time.perf_counter()
+    again = reader.read()
+    second = time.perf_counter() - begun
+    assert len(record.steps) > 7_000 and again == record
+    assert (first < 2, second < 0.05) == (True, True), (first, second)
+
+
+def test_text_not_by_a_person_is_named_by_where_it_came_from(tmp_path):
+    log = Log()
+    log.prompt("<task-notification>\n<task-id>a1</task-id>\n</task-notification>", promptSource="system",
+               origin={"kind": "task-notification"})
+    log.prompt("<system-reminder>\nx\n</system-reminder>", promptSource=None)
+    said(log, "a1", 8_100, call("t1", "Bash", command="cd /code/widget && git status"),
+         call("t2", "Bash", command="  pytest -q"))
+    result(log, "t1", "On branch main")
+    result(log, "t2", "1 passed")
+    said(log, "a2", 8_200)
+    record = read(log.data(), tmp_path)
+    assert [[(i["kind"], i["name"], i.get("target")) for i in s["items"]] for s in CLAUDE.steps(record, SETUP)] == [
+        [("other", "task-notification", "<task-notification> <task-id>a1</task-id> </task-notificati…"),
+         ("other", "Text", "<system-reminder> x </system-reminder>")],
+        [("reply", "Reply", "Bash"), ("tool", "Bash", "git"), ("tool", "Bash", "pytest")],
+    ]
+    assert record.prompts == 0
+
+
+@pytest.mark.parametrize("command, program", [
+    ("TOKEN=abc curl -H 'Authorization: abc' https://example.com/abc", "curl"),
+    ("S=/x/y python3 /x/y/run.py --key abc", "python3"),
+    ("cd /x && A=1 B=2 env C=abc sudo -u abc timeout 30 nice -n 5 exec command /usr/local/bin/rg abc /x", "rg"),
+    ("C:\\tools\\abc\\node.exe abc.js", "node.exe"),
+])
+def test_a_shell_command_is_named_by_its_program_and_nothing_after_it(tmp_path, command, program):
+    log = Log()
+    said(log, "a1", 8_100, call("t1", "Bash", command=command))
+    result(log, "t1", "done")
+    said(log, "a2", 8_200)
+    (tool,) = [i for s in CLAUDE.steps(read(log.data(), tmp_path), SETUP) for i in s["items"] if i["kind"] == "tool"]
+    assert (tool["name"], tool["target"], tool["target_kind"]) == ("Bash", program, "text")
+
+
+def test_paths_are_targets_named_in_the_vault_by_their_vault_path(tmp_path):
+    """A failed read and a file tool's edit of a vault note carry its path
+    as a target, so a view can leave it out."""
+    vault = tmp_path / "my-vault"
+    log = Log()
+    said(log, "a1", 8_100, call("t1", "Read", file_path=str(vault / "Private/Diary.md")),
+         call("t2", "Edit", file_path=str(vault / "Private/Diary.md"), old_string="a", new_string="b"),
+         call("t3", "Write", file_path="/code/main.py", content="x"))
+    result(log, "t1", "<tool_use_error>File does not exist.</tool_use_error>", error=True)
+    result(log, "t2", "The file has been updated.")
+    result(log, "t3", "File created.")
+    said(log, "a2", 8_200)
+    found = sessions.message_items(read(log.data(), tmp_path), SETUP, vault)
+    assert sorted((i["name"], i["target"], i["target_kind"]) for i in found["items"] if i["kind"] == "tool") == [
+        ("Edit", "Private/Diary.md", "path"), ("Read", "Private/Diary.md", "path"), ("Write", "/code/main.py", "path")]
+
+
+class StepsToy(Toy):
+    """A provider whose steps hold a note the record itself doesn't."""
+
+    def steps(self, record, split=None):
+        note = {"name": "read_note", "kind": "note", "tokens": 7, "source": "estimate", "target": "A.md",
+                "target_kind": "path"}
+        return [{"at": "", "tokens": 40, "growth": 7, "unscaled": False, "items": [note]}]
+
+
+def test_the_notes_come_from_the_providers_own_steps(tmp_path, monkeypatch):
+    monkeypatch.setitem(PROVIDERS, "toy", StepsToy())
+    (tmp_path / "s1.toy").write_text("A.md", encoding="utf-8")
+    toy = PROVIDERS["toy"]
+    record = toy.open(toy.transcripts(tmp_path)[0]).read()
+    assert split_for(toy, record, None, tmp_path / "cache").as_json()["parts"] == [
+        {"name": "Talk", "group": "conversation", "tokens": 33}, {"name": "Vault notes", "group": "notes", "tokens": 7}]

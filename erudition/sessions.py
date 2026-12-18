@@ -12,6 +12,8 @@ what an account's view may not read. Show a record's events only through it.
 
 from __future__ import annotations
 
+import base64
+import binascii
 import datetime as dt
 import hashlib
 import json
@@ -40,8 +42,17 @@ RETRY_SECONDS = 60.0
 CHARS_A_TOKEN = 4
 MOST_TOKENS = 10**9
 SOURCES = ("exact", "reported", "estimate")
+ITEM_NAME_LIMIT = 60
+IMAGE_EDGE = 1568
+IMAGE_PIXELS_A_TOKEN = 750
+IMAGE_TOKENS = 1600
+NEVER_USED_FROM = 10
+UNSEEN = "Not in the transcript"
+SHELL_WRAPPERS = ("env", "sudo", "timeout", "nice", "exec", "command")
+WRAPPER_VALUE_FLAGS = ("-u", "-g", "-C", "-n", "-s", "-k")
 
 Event = dict[str, Any]
+Step = dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -57,7 +68,15 @@ class AutoCompaction:
 class Record:
     """One session so far. Times are the provider's ISO strings. `tokens` is
     0 before the first answer. `note_chars` is how many characters of each
-    note entered the context since the last compaction, by path as given."""
+    note entered the context since the last compaction, by path as given.
+
+    `steps` are the answers since the latest compaction, each `{"at",
+    "tokens", "items"}`: the context's exact size at that answer and what
+    came in since the one before, each item `{"name", "kind", "chars"}` and
+    maybe a `target` (`scaled_steps`).
+    `step_start` is the size the latest compaction left (0 without one),
+    `prompts` how many prompts by a person came since it, and
+    `servers_used` and `skills_used` what the session ever used."""
 
     session: str
     title: str = ""
@@ -73,6 +92,11 @@ class Record:
     events: list[Event] = field(default_factory=list)
     note_chars: dict[str, int] = field(default_factory=dict)
     auto_compaction: AutoCompaction | None = None
+    steps: list[Step] = field(default_factory=list)
+    step_start: int = 0
+    prompts: int = 0
+    servers_used: set[str] = field(default_factory=set)
+    skills_used: set[str] = field(default_factory=set)
 
 
 @dataclass(frozen=True)
@@ -90,9 +114,6 @@ class Split:
 
     def as_json(self) -> dict[str, Any]:
         return {"tokens": self.tokens, "window": self.window, "parts": self.parts}
-
-
-Step = dict[str, Any]
 
 
 class Reader(Protocol):
@@ -120,16 +141,140 @@ class Provider(Protocol):
         personal account. It names no vault notes: `split_for` does."""
         ...
 
-    def steps(self, record: Record) -> list[Step] | None:
-        """Optional: the session's steps since its latest compaction. A
-        provider without it has none (`steps_for`)."""
+    def steps(self, record: Record, split: Split | None = None) -> list[Step] | None:
+        """Optional: the session's steps since its latest compaction, with
+        `split` the session's split if one is known. A provider without it
+        has none (`steps_for`)."""
         return None
 
 
-def steps_for(provider: Provider, record: Record) -> list[Step] | None:
+def steps_for(provider: Provider, record: Record, split: Split | None = None) -> list[Step] | None:
     """The provider's steps of the session; None from one that gives none."""
     steps = getattr(provider, "steps", None)
-    return steps(record) if callable(steps) else None
+    return steps(record, split) if callable(steps) else None
+
+
+def scaled_steps(record: Record, split: Split | None = None) -> list[Step]:
+    """The record's steps, each `{"at", "tokens", "growth", "unscaled",
+    "items"}`. `tokens` and `growth` are exact; each item `{"name", "kind",
+    "tokens", "source": "estimate"}` is its characters / `CHARS_A_TOKEN`,
+    scaled so a step's items sum to its growth. An item's `name` is a fixed
+    label (a tool's name, a kind's label) that never carries content; what
+    may is its optional `target`, with `target_kind` `path` (a file or note
+    as the session gave it) or `text`. Targets need an account's view
+    before they are shown. The first step grows from
+    the split's setup (its tokens less the conversation and notes), or,
+    without a split, from what the compaction left, and is then unscaled. A
+    step that didn't grow keeps its estimates and is unscaled too."""
+    setup = _setup_total(split)
+    previous = record.step_start if setup is None else setup
+    told = []
+    for n, raw in enumerate(record.steps):
+        growth = raw["tokens"] - previous
+        previous = raw["tokens"]
+        found = [_without(item, "chars") for item in raw["items"]]
+        guesses = [item["chars"] / CHARS_A_TOKEN for item in raw["items"]]
+        scaled = growth > 0 and (n > 0 or setup is not None)
+        if scaled and not found:
+            found, guesses = [{"name": UNSEEN, "kind": "other"}], [1.0]
+        sizes = _shares(growth, guesses) if scaled else [round(guess) for guess in guesses]
+        items = [{"name": item["name"], "kind": item["kind"], "tokens": size, "source": "estimate",
+                  **{key: item[key] for key in ("target", "target_kind") if key in item}}
+                 for item, size in zip(found, sizes, strict=True)]
+        told.append({"at": raw["at"], "tokens": raw["tokens"], "growth": growth, "unscaled": not scaled, "items": items})
+    return told
+
+
+def _setup_total(split: Split | None) -> int | None:
+    if split is None:
+        return None
+    talk = sum(part["tokens"] for part in split.parts if part["group"] in ("conversation", "notes"))
+    return max(split.tokens - talk, 0)
+
+
+def _shares(total: int, weights: list[float]) -> list[int]:
+    """`total` in whole parts in proportion to `weights`, summing to it: the
+    largest remainders round up, the earlier first on a tie."""
+    whole = sum(weights)
+    exact = [total * weight / whole for weight in weights]
+    sizes = [int(share) for share in exact]
+    by_remainder = sorted(range(len(exact)), key=lambda i: (sizes[i] - exact[i], i))
+    for i in by_remainder[: total - sum(sizes)]:
+        sizes[i] += 1
+    return sizes
+
+
+def message_items(record: Record, split: Split | None = None, vault: Path | None = None) -> dict[str, Any]:
+    """What came into the conversation since the latest compaction, summed
+    over the scaled steps by kind, name and target: `items`, each an item
+    of `scaled_steps` with `times` (how many steps it came in), largest
+    first; `repeats`, the file and note items that came more than once;
+    `unplaced`, the estimated tokens of the unscaled steps; `notes`, the
+    vault notes and, with `vault`, the files read in it, left out of
+    `items`: they are the split's notes (`split_for`). With `vault`, a path
+    target inside it is its vault path with `/`. `items`, `repeats` and
+    `notes` name paths and text: show them only through an account's view."""
+    return _totals(scaled_steps(record, split), _Vault(vault) if vault else None)
+
+
+def _totals(steps: list[Step], place: _Vault | None) -> dict[str, Any]:
+    rows: dict[tuple[str, str, str], dict[str, Any]] = {}
+    unplaced = 0
+    for found in steps:
+        if found["unscaled"]:
+            unplaced += sum(item["tokens"] for item in found["items"])
+            continue
+        for item in found["items"]:
+            item = _placed(item, place)
+            row = rows.setdefault((item["kind"], item["name"], item.get("target", "")), {**item, "tokens": 0, "times": 0})
+            row["tokens"] += item["tokens"]
+            row["times"] += 1
+    ordered = sorted(rows.values(), key=lambda row: (-row["tokens"], row["kind"], row["name"], row.get("target", "")))
+    return {
+        "items": [row for row in ordered if row["kind"] != "note"],
+        "notes": [row for row in ordered if row["kind"] == "note"],
+        "repeats": [row for row in ordered if row["kind"] in ("file", "note") and row["times"] > 1],
+        "unplaced": unplaced,
+    }
+
+
+def _placed(item: dict[str, Any], place: _Vault | None) -> dict[str, Any]:
+    """An item whose path target is in the vault with its vault path, and a
+    file or note in it as a note; any other item as it is. Without a vault
+    only Erudition's notes, given vault-relative, are in it."""
+    if item.get("target_kind") != "path":
+        return item
+    target = item["target"]
+    if place is None:
+        inside = target if item["kind"] == "note" and not _pure(target).is_absolute() else None
+    else:
+        inside = place.relative(target)
+    if not inside:
+        return item
+    return {**item, "target": inside, **({"kind": "note"} if item["kind"] in ("file", "note") else {})}
+
+
+def never_used(record: Record, split: Split | None) -> list[dict[str, Any]]:
+    """The servers and skills in the split the session never used, largest
+    first, each `{"name", "kind": "server" or "skill", "tokens", "source",
+    "key"}`; none before the `NEVER_USED_FROM`th prompt by a person since
+    the latest compaction. A skill counts as used only under its name as
+    the split prints it: `pdf` and `acme:pdf` are two skills."""
+    if split is None or record.prompts < NEVER_USED_FROM:
+        return []
+    unused = []
+    for part in split.parts:
+        for item in part.get("items", []):
+            name = item["name"]
+            if part["name"] == "MCP tools" and name not in record.servers_used:
+                unused.append({**_without(item, "items"), "kind": "server"})
+            elif part["name"] == "Skills" and name not in record.skills_used:
+                unused.append({**item, "kind": "skill"})
+    return sorted(unused, key=lambda item: -item["tokens"])
+
+
+def _without(item: dict[str, Any], key: str) -> dict[str, Any]:
+    return {k: v for k, v in item.items() if k != key}
 
 
 def story(
@@ -238,7 +383,7 @@ def split_for(
         if split is None:
             _failed[key] = time.monotonic() + RETRY_SECONDS
             return None
-        split = _with_notes(split, record, vault)
+        split = _with_notes(split, record, vault, steps_for(provider, record, split))
         _keep(provider, record, split, cache_dir)
         return split
     finally:
@@ -280,18 +425,24 @@ def _kept_window(provider: Provider, model: str, cache_dir: Path) -> dict[str, A
     return kept if model and kept.get("model") == model else {}
 
 
-def _with_notes(split: Split, record: Record, vault: Path | None) -> Split:
-    """The split with the vault notes' estimated share taken out of the
-    conversation, never more than it holds."""
-    place = _Vault(vault) if vault else None
-    chars = sum(
-        count for path, count in record.note_chars.items()
-        if (place.relative(path) if place else not _pure(path).is_absolute())
-    )
+def _with_notes(split: Split, record: Record, vault: Path | None, steps: list[Step] | None = None) -> Split:
+    """The split with the vault notes' share taken out of the conversation,
+    never more than it holds. From a provider with steps that share is the
+    note items of its scaled steps (`message_items`); from one without, the
+    notes' characters / `CHARS_A_TOKEN`. The part names no note: the split
+    is kept and served whole, and only an account's view may name them."""
+    if steps is None:
+        place = _Vault(vault) if vault else None
+        tokens = sum(
+            count for path, count in record.note_chars.items()
+            if (place.relative(path) if place else not _pure(path).is_absolute())
+        ) // CHARS_A_TOKEN
+    else:
+        tokens = sum(row["tokens"] for row in _totals(steps, _Vault(vault) if vault else None)["notes"])
     parts = []
     for part in split.parts:
-        notes = min(chars // CHARS_A_TOKEN, part["tokens"]) if part["group"] == "conversation" else 0
-        chars -= notes * CHARS_A_TOKEN
+        notes = min(tokens, part["tokens"]) if part["group"] == "conversation" else 0
+        tokens -= notes
         parts.append({**part, "tokens": part["tokens"] - notes})
         if notes:
             parts.append({"name": "Vault notes", "group": "notes", "tokens": notes})
@@ -414,6 +565,77 @@ def _kept_count(value: object) -> int:
     return _count(value)
 
 
+def _chars(value: object) -> int:
+    """How many characters the text in `value` holds: its strings', its
+    numbers' and, inside lists and objects, their values'."""
+    total, waiting = 0, [value]
+    while waiting:
+        found = waiting.pop()
+        if isinstance(found, str):
+            total += len(found)
+        elif isinstance(found, (int, float)) and not isinstance(found, bool):
+            total += len(str(found))
+        elif isinstance(found, dict):
+            waiting.extend(found.values())
+        elif isinstance(found, list):
+            waiting.extend(found)
+    return total
+
+
+def _raw(name: str, kind: str, chars: int, path: str = "", text: str = "") -> dict[str, Any]:
+    """A step's raw item; a path or text that may carry content is its
+    `target`, never its name."""
+    item: dict[str, Any] = {"name": name, "kind": kind, "chars": chars}
+    if path or text:
+        item.update(target=path or text, target_kind="path" if path else "text")
+    return item
+
+
+def _program(command: str) -> str:
+    """The name of the program a shell command runs, never its arguments:
+    the first word of the first part that isn't a `cd`, past `NAME=value`
+    words and the wrappers in `SHELL_WRAPPERS` with their options; its
+    folder left out."""
+    for part in re.split(r"&&|\|\||;|\|", command):
+        words = part.split()
+        if not words or words[0] == "cd":
+            continue
+        n = 0
+        while n < len(words):
+            word = words[n]
+            if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*=.*", word):
+                n += 1
+            elif word in SHELL_WRAPPERS:
+                n += 1
+                while n < len(words) and words[n].startswith("-"):
+                    n += 2 if words[n] in WRAPPER_VALUE_FLAGS else 1
+                if word == "timeout" and n < len(words):
+                    n += 1
+            else:
+                return re.split(r"[\\/]", word)[-1]
+        return ""
+    return ""
+
+
+def _image_tokens(block: dict[str, Any]) -> int:
+    """An image's tokens from its size (T2): width × height /
+    `IMAGE_PIXELS_A_TOKEN` once its longer side is at most `IMAGE_EDGE`.
+    The size is read from a PNG's header; any other image counts as
+    `IMAGE_TOKENS`."""
+    data = _text(_dict(block.get("source")).get("data"))
+    try:
+        head = base64.b64decode(data[:32], validate=True)
+    except (binascii.Error, ValueError):
+        return IMAGE_TOKENS
+    if len(head) < 24 or not head.startswith(b"\x89PNG") or head[12:16] != b"IHDR":
+        return IMAGE_TOKENS
+    width, height = int.from_bytes(head[16:20], "big"), int.from_bytes(head[20:24], "big")
+    if not width or not height:
+        return IMAGE_TOKENS
+    shrink = min(1.0, IMAGE_EDGE / max(width, height))
+    return max(1, round(width * shrink * height * shrink / IMAGE_PIXELS_A_TOKEN))
+
+
 def _part(before: object, after: object) -> dict[str, Any]:
     old, new = _text(before), _text(after)
     part: dict[str, Any] = {"before": old[:PART_LIMIT], "after": new[:PART_LIMIT]}
@@ -427,12 +649,24 @@ class _ClaudeLog:
     2.1.351): `type`, `subtype`, `isSidechain`, `isMeta`, `isCompactSummary`,
     `promptSource`, `origin.kind`, `timestamp`, `cwd`, `entrypoint`,
     `customTitle`, `aiTitle`, `compactMetadata`, `message.model`,
-    `message.usage`, `message.content`."""
+    `message.usage`, `message.content`; and (2026-12-18, 2.1.352, v16 facts
+    2 and 7) `message.id`, `attachment`, `toolUseResult`.
+
+    Steps: records of one answer share its `message.id` and its `usage`. An
+    answer's visible text and tool calls come into the context with the next
+    one, ahead of what came in between. A skill's or a slash command's body
+    (a meta record right after it) counts with it."""
 
     _WRITE_TOOLS = ("write_note", "append_to_note", "str_replace_in_note", "save_memory")
     _FILE_WRITES = ("Edit", "Write", "MultiEdit")
     _WATCHED = ("read_note", "append_log_line", *_WRITE_TOOLS)
     _READ_FAILED = re.compile(r"(Note not found: |Not a markdown file: |Refused: )[^\n]*|Error: result \([\s\S]*")
+    _NOTE_TOOLS = ("read_note", "write_note", "append_to_note", "str_replace_in_note")
+    _SUBAGENT_TOOLS = ("Agent", "Task")
+    _HOOK_TEXT = ("hook_additional_context", "hook_system_message")
+    _BOOKKEEPING = (
+        "hook_success", "deferred_tools_record", "prompt_snapshot", "command_permissions", "credential_org", "auto_mode")
+    _COMMAND = re.compile(r"<command-name>\s*/?([^<]*?)\s*</command-name>")
 
     def __init__(self, session: str) -> None:
         self.record = Record(session)
@@ -442,6 +676,11 @@ class _ClaudeLog:
         self.points: list[tuple[str, int]] = []
         self.compaction_points: set[int] = set()
         self.calls: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.tools: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.answer_id: str | None = None
+        self.reply: dict[str, Any] | None = None
+        self.pending: list[dict[str, Any]] = []
+        self.body_of: dict[str, Any] | None = None
 
     @property
     def title(self) -> str:
@@ -455,6 +694,9 @@ class _ClaudeLog:
             growth=_thinned(self.points, self.compaction_points),
             events=list(self.record.events),
             note_chars=dict(self.record.note_chars),
+            steps=list(self.record.steps),
+            servers_used=set(self.record.servers_used),
+            skills_used=set(self.record.skills_used),
         )
 
     def feed(self, line: bytes) -> None:
@@ -462,7 +704,10 @@ class _ClaudeLog:
             entry = json.loads(line.decode("utf-8", "replace"))
         except (ValueError, RecursionError):
             return
-        if not isinstance(entry, dict) or entry.get("isSidechain"):
+        if not isinstance(entry, dict):
+            return
+        if entry.get("isSidechain"):
+            self._subagent_used(entry)
             return
         kind = entry.get("type")
         if kind == "custom-title":
@@ -477,6 +722,17 @@ class _ClaudeLog:
                 self._user(entry)
             elif entry.get("subtype") == "compact_boundary":
                 self._compacted(_dict(entry.get("compactMetadata")))
+        elif kind == "attachment":
+            self._attached(_dict(entry.get("attachment")))
+
+    def _subagent_used(self, entry: dict[str, Any]) -> None:
+        """A subagent's calls count as uses of their servers; its records
+        are not in the session's own context."""
+        if entry.get("type") == "assistant":
+            for block in self._blocks(_dict(entry.get("message"))):
+                name = _text(block.get("name"))
+                if block.get("type") == "tool_use" and name.startswith("mcp__") and "__" in name[5:]:
+                    self.record.servers_used.add(name[5:].rsplit("__", 1)[0])
 
     def _dated(self, entry: dict[str, Any]) -> None:
         record = self.record
@@ -499,15 +755,49 @@ class _ClaudeLog:
             _count(usage.get(key)) for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
         )
         # platform: Claude Code writes its own error texts as answers of the model "<synthetic>", with no real usage.
-        if tokens and model != "<synthetic>":
+        answered = bool(tokens) and model != "<synthetic>"
+        if answered:
             self.record.model = model or self.record.model
             if tokens != self.record.tokens:
                 self.record.tokens = tokens
                 self.points.append((self.record.updated, tokens))
+            answer = message.get("id")
+            if not isinstance(answer, str) or answer != self.answer_id:
+                self._step(tokens)
+                self.answer_id = answer if isinstance(answer, str) else None
+                self.reply = {"text": "", "calls": [], "chars": 0}
+        self.body_of = None
+        reply = self.reply if answered else None
         for block in self._blocks(message):
             name, call = _text(block.get("name")), block.get("id")
-            if block.get("type") == "tool_use" and isinstance(call, str) and self._tool(name):
-                self.calls[call] = (self._tool(name), _dict(block.get("input")))
+            if block.get("type") == "tool_use":
+                self._called(name, call, _dict(block.get("input")), reply)
+            elif block.get("type") == "text" and reply is not None:
+                text = _text(block.get("text"))
+                reply["text"] = reply["text"] or text.strip()
+                reply["chars"] += len(text)
+
+    def _step(self, tokens: int) -> None:
+        reply = self.reply
+        if reply is not None:
+            said = _one_line(reply["text"], ITEM_NAME_LIMIT) or ", ".join(dict.fromkeys(reply["calls"]))
+            self.pending.insert(0, _raw("Reply", "reply", reply["chars"], text=said))
+        items = [item for item in self.pending if item["chars"] > 0]
+        self.record.steps.append({"at": self.record.updated, "tokens": tokens, "items": items})
+        self.pending = []
+
+    def _called(self, name: str, call: object, given: dict[str, Any], reply: dict[str, Any] | None) -> None:
+        if reply is not None:
+            reply["calls"].append(name.rsplit("__", 1)[-1])
+            reply["chars"] += len(name) + _chars(given)
+        if name.startswith("mcp__") and "__" in name[5:]:
+            self.record.servers_used.add(name[5:].rsplit("__", 1)[0])
+        if name == "Skill" and _text(given.get("skill")):
+            self.record.skills_used.add(_text(given.get("skill")))
+        if isinstance(call, str):
+            self.tools[call] = (name, given)
+            if self._tool(name):
+                self.calls[call] = (self._tool(name), given)
 
     def _blocks(self, message: dict[str, Any]) -> list[dict[str, Any]]:
         content = message.get("content")
@@ -524,6 +814,7 @@ class _ClaudeLog:
         message = _dict(entry.get("message"))
         if not self.first_prompt and self._by_a_person(entry):
             self.first_prompt = _prompt_text(message.get("content"))
+        self._came_in(entry, message.get("content"))
         for block in self._blocks(message):
             call = block.get("tool_use_id")
             if block.get("type") == "tool_result" and isinstance(call, str) and call in self.calls:
@@ -531,6 +822,91 @@ class _ClaudeLog:
                 text = _result_text(block.get("content"))
                 if not block.get("is_error") and not text.startswith("<tool_use_error>"):
                     self._succeeded(name, given, unwrapped(text))
+
+    def _came_in(self, entry: dict[str, Any], content: object) -> None:
+        """The items of a person's, a hook's or a tool's record."""
+        body_of, self.body_of = self.body_of, None
+        results = [b for b in content if isinstance(b, dict) and b.get("type") == "tool_result"] if isinstance(
+            content, list) else []
+        if results:
+            for block in results:
+                self._result(block)
+            return
+        text = content if isinstance(content, str) else "\n".join(
+            _text(b.get("text")) for b in self._blocks({"content": content}) if b.get("type") == "text")
+        if entry.get("isCompactSummary"):
+            self._item("Compaction summary", "summary", len(text))
+        elif entry.get("isMeta"):
+            if body_of is not None:
+                body_of["chars"] += len(text)
+            else:
+                self._item("Meta text", "other", len(text), text=_one_line(text, ITEM_NAME_LIMIT))
+        elif "<local-command-stdout>" in text:
+            self._item("Command output", "other", len(text))
+        elif not self._by_a_person(entry):
+            origin = _text(_dict(entry.get("origin")).get("kind"))
+            self._item(origin or "Text", "other", len(text), text=_one_line(text, ITEM_NAME_LIMIT))
+        else:
+            command = self._COMMAND.search(text)
+            said = f"/{command.group(1)}" if command else _one_line(_prompt_text(text), ITEM_NAME_LIMIT)
+            self.body_of = self._item("Your prompt", "prompt", len(text), text=said)
+            self.record.prompts += 1
+            if command:
+                self.record.skills_used.add(command.group(1))
+        for block in self._blocks({"content": content}):
+            if block.get("type") == "image":
+                self._item("Image", "image", _image_tokens(block) * CHARS_A_TOKEN)
+
+    def _result(self, block: dict[str, Any]) -> None:
+        call = block.get("tool_use_id")
+        tool, given = self.tools.pop(call, ("", {})) if isinstance(call, str) else ("", {})
+        item = self._named(tool, given)
+        text = unwrapped(_result_text(block.get("content")))
+        if item["kind"] in ("file", "note") and (block.get("is_error") or text.startswith("<tool_use_error>")):
+            item["kind"] = "tool"
+        item["chars"] = len(text)
+        self.pending.append(item)
+        if tool == "Skill":
+            self.body_of = item
+        content = block.get("content")
+        for image in content if isinstance(content, list) else []:
+            if isinstance(image, dict) and image.get("type") == "image":
+                self._item("Image", "image", _image_tokens(image) * CHARS_A_TOKEN, text=tool.rsplit("__", 1)[-1])
+
+    def _named(self, tool: str, given: dict[str, Any]) -> dict[str, Any]:
+        """A tool result's raw item, before its size."""
+        bare = tool.rsplit("__", 1)[-1] or "Tool result"
+        if tool == "Read":
+            return _raw(bare, "file", 0, path=self._file(given))
+        if tool.startswith("mcp__") and bare in self._NOTE_TOOLS:
+            return _raw(bare, "note", 0, path=_text(given.get("path")))
+        if tool in self._SUBAGENT_TOOLS:
+            return _raw(bare, "subagent", 0, text=_text(given.get("description")))
+        if tool in ("Edit", "Write", "MultiEdit"):
+            return _raw(bare, "tool", 0, path=self._file(given))
+        if tool == "NotebookEdit":
+            return _raw(bare, "tool", 0, path=_text(given.get("notebook_path")))
+        text = {"Bash": _program(_text(given.get("command"))), "Grep": _text(given.get("pattern")),
+                "Skill": _text(given.get("skill"))}.get(tool, "")
+        return _raw(bare, "tool", 0, text=text)
+
+    def _attached(self, attachment: dict[str, Any]) -> None:
+        kind = _text(attachment.get("type"))
+        if kind in self._BOOKKEEPING:
+            return
+        if kind in self._HOOK_TEXT:
+            self._item(_text(attachment.get("hookName")) or "Hook", "hook", _chars(attachment.get("content")))
+        elif kind == "queued_command":
+            prompt = _text(attachment.get("prompt"))
+            self._item("Your prompt", "prompt", len(prompt), text=_one_line(prompt, ITEM_NAME_LIMIT))
+            self.record.prompts += 1
+        else:
+            self._item(kind or "Attachment", "other", _chars(_without(attachment, "type")))
+
+    def _item(self, name: str, kind: str, chars: int, path: str = "", text: str = "") -> dict[str, Any]:
+        item = _raw(name, kind, chars, path=path, text=text)
+        self.pending.append(item)
+        return item
 
     def _by_a_person(self, entry: dict[str, Any]) -> bool:
         """Whether a prompt may come from a person: not a hook's or a
@@ -609,6 +985,8 @@ class _ClaudeLog:
         self.record.compactions += 1
         self.record.tokens = after
         self.record.note_chars.clear()
+        self.record.steps, self.record.step_start, self.record.prompts = [], after, 0
+        self.answer_id, self.reply, self.pending, self.body_of = None, None, [], None
 
 
 class ClaudeReader:
@@ -678,6 +1056,9 @@ class ClaudeCode(Provider):
 
     def open(self, transcript: Path) -> ClaudeReader:
         return ClaudeReader(transcript)
+
+    def steps(self, record: Record, split: Split | None = None) -> list[Step]:
+        return scaled_steps(record, split)
 
     def glance(self, transcript: Path) -> Record | None:
         """Reads the file's start up to the person's first prompt and its
