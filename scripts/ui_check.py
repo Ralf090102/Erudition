@@ -913,6 +913,9 @@ def check_every_theme_reads_well(site: Callable[..., Site], shots: Path) -> None
             page = s.beside(SHOP)
             page.locator(".setup").wait_for()
             page.get_by_role("button", name="Show what fills it").click()
+            page.locator("#fills .items").wait_for()
+            for twisty in page.locator("#fills .items > .tree > li > .line .twisty").all():
+                twisty.click()
             canvas = themes.palette(themes.BUILT_IN[theme], scheme)["canvas"]  # type: ignore[arg-type]
             assert page.evaluate("getComputedStyle(document.body).backgroundColor") == rgb(canvas), theme
             for view in ("thread", "home"):
@@ -1752,6 +1755,185 @@ def check_the_parts_of_a_full_context_add_up(site: Callable[..., Site]) -> None:
     now.update(limit=None, share=None, tokens=182_000)
     page.get_by_text("182k tokens in use.").wait_for(timeout=8_000)
     assert page.locator(".part.free").count() == 0 and "Free" not in page.locator(".legend").inner_text()
+
+
+# --- what fills it, item by item (v16) -----------------------------------------
+
+GARDEN = "thread-garden"
+
+
+def filled_in(site: Callable[..., Site], scheme: str = "light", before: Callable[[Site], object] = lambda s: None,
+              wait: str = ".part.setup", settled: bool = True) -> tuple[Site, Page]:
+    """The garden thread's tab (ten prompts, a repeat, servers and skills it
+    never used) with "Show what fills it" open. `before` runs before the
+    tab opens, to change what the server answers. Settled, the thread was
+    asked again once the split was known, as the page does."""
+    s = site(normal, page_world, color_scheme=scheme)
+    before(s)
+    page = s.beside(GARDEN)
+    page.locator(wait).wait_for()
+    page.get_by_role("button", name="Show what fills it").click()
+    if settled:
+        page.locator("#fills").get_by_text("The model can hold 200k.", exact=False).wait_for(timeout=12_000)
+    return s, page
+
+
+def rows(page: Page, within: str = "#fills .items > .tree") -> list[str]:
+    """The names on one level of the list, in order."""
+    return page.locator(f"{within} > li > .line .name").all_inner_texts()
+
+
+def opens(page: Page, name: str) -> None:
+    page.locator(".twisty", has=page.locator(".name", has_text=re.compile(rf"^{re.escape(name)}$"))).first.click()
+
+
+def shots_at(page: Page, shots: Path, name: str, widths: tuple[int, ...] = WIDTHS) -> None:
+    for width in widths:
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(50)
+        fits(page, name)
+        lines = page.evaluate("""[...document.querySelectorAll('#fills .line, #fills .chip')].filter(el => el.offsetParent)
+            .filter(el => el.scrollHeight > el.clientHeight + 2 || [...el.children].some(kid => kid.getBoundingClientRect().height > 26))
+            .map(el => el.textContent)""")
+        assert not lines, f"{name} at {width} px: rows wrap: {lines}"
+        page.screenshot(path=shots / f"{name}-{width}.png", full_page=True)
+
+
+def check_what_fills_it_item_by_item(site: Callable[..., Site], shots: Path) -> None:
+    for scheme in ("light", "dark"):
+        s, page = filled_in(site, scheme)
+        page.locator("#fills .tree").first.wait_for()
+        assert page.locator(".chips li").count() == 10, page.locator(".chips").inner_text()
+        assert page.locator(".chips li").first.inner_text().split("\n") == ["Not in the transcript", "\u224843k"]
+        assert rows(page) == ["Messages", "Vault notes", "System prompt", "MCP tools", "Memory files", "Skills"], rows(page)
+        fills = page.locator("#fills")
+        line = squeeze(fills.locator(".items > .tree > li").first.inner_text())
+        assert line == "Messages 46k 23% \u2248", line
+        assert squeeze(fills.locator(".items > .tree > li").nth(2).inner_text()) == "System prompt 3k 1% reported"
+        key = fills.locator(".key")
+        assert key.inner_text() == "No mark: exact. reported: as the program reported it. \u2248: Erudition's estimate.", key.inner_text()
+        opens(page, "MCP tools")
+        assert rows(page, "#fills .items > .tree > li > .tree") == ["my-notes", "weather"]
+        opens(page, "my-notes")
+        assert page.get_by_text("write_note", exact=True).is_visible()
+        opens(page, "my-notes")
+        assert page.get_by_text("write_note", exact=True).count() == 0, "my-notes didn't fold"
+        opens(page, "my-notes")
+        opens(page, "Messages")
+        assert fills.locator(".said").inner_text() == "Beds.md read 9 times, \u22484k"
+        assert rows(page, "#fills .items > .tree > li:first-child > .tree") == ["Not in the transcript", "Replies", "The rest (2)"]
+        opens(page, "Replies")
+        assert page.locator(".items").get_by_text("Reply \u00b7 append_log_line", exact=True).is_visible()
+        opens(page, "Vault notes")
+        assert page.locator(".items").get_by_text("01-Projects/Garden/Beds.md", exact=True).is_visible()
+        unused = fills.locator(".unused")
+        assert squeeze(unused.locator("h3").inner_text()) == "Loaded, never used since the last compaction"
+        assert [squeeze(text) for text in unused.locator("li").all_inner_texts()] == [
+            "weather server 480 <1% reported", "plan-trip skill 120 <1% reported", "tidy skill 60 <1% reported"]
+        assert page.locator(".step").count() == 11 and page.locator(".step.big").count() == 1
+        no_findings(page)
+        shots_at(page, shots, f"fills-{scheme}")
+        s.close()
+
+
+def check_a_long_list_shows_eight_then_more(site: Callable[..., Site], shots: Path) -> None:
+    """Twelve tool results over 0.5 % of the window and three under it."""
+    def many(said: dict) -> None:
+        tools = [{"name": "Read", "kind": "tool", "tokens": 5_000 - i * 200, "source": "estimate", "times": 1,
+                  "target": f"src/a-rather-long-folder-name/module_{i}_with_a_long_name.py", "target_kind": "path"} for i in range(12)]
+        small = [{"name": "Grep", "kind": "tool", "tokens": 100 + i, "source": "estimate", "times": 1} for i in range(3)]
+        said["context"]["messages"]["items"] = tools + small + said["context"]["messages"]["items"]
+
+    s, page = filled_in(site, before=lambda s: answers(s.context, "/api/thread", many))
+    opens(page, "Messages")
+    opens(page, "Tool results")
+    level = "#fills .items > .tree > li:first-child > .tree > li:first-child > .tree"
+    assert len(rows(page, level)) == 9 and rows(page, level)[-1] == "The rest (4)", rows(page, level)
+    more = page.get_by_role("button", name="4 more")
+    assert more.is_visible()
+    name = page.locator(f"{level} .name").first
+    assert name.evaluate("el => el.scrollWidth > el.clientWidth") is False
+    shots_at(page, shots, "fills-many", (400,))
+    assert name.evaluate("el => el.scrollWidth > el.clientWidth"), "a long name isn't cut at 400 px"
+    assert name.get_attribute("title") == "Read \u00b7 src/a-rather-long-folder-name/module_0_with_a_long_name.py"
+    more.click()
+    assert len(rows(page, level)) == 13 and page.get_by_role("button", name="Fewer").is_visible()
+    opens(page, "The rest (4)")
+    assert page.get_by_text("Grep", exact=True).count() == 3
+    no_findings(page)
+
+
+def check_the_four_states_of_what_fills_it(site: Callable[..., Site], shots: Path) -> None:
+    # No split yet: the program is still being asked.
+    s, page = filled_in(site, before=lambda s: s.context.route("**/api/split", lambda route: None), wait=".part.used", settled=False)
+    setup = page.locator("#fills .items > .tree > li", has_text="Set-up")
+    assert squeeze(setup.inner_text()) == "Set-up asking\u2026", setup.inner_text()
+    assert page.locator("#fills .items > .tree > li", has_text="Messages").count() == 1
+    shots_at(page, shots, "fills-asking", (400,))
+    s.close()
+    # The split failed: the set-up is what the rest leaves.
+    s, page = filled_in(site, before=lambda s: answers(s.context, "/api/split", lambda said: said.update(split=None)), wait=".part.used", settled=False)
+    page.get_by_text("What fills it isn't known right now.").wait_for()
+    setup = page.locator("#fills .items > .tree > li", has_text="Set-up")
+    assert re.fullmatch(r"Set-up \d+k? \d+% \u2248", squeeze(setup.inner_text())), setup.inner_text()
+    shots_at(page, shots, "fills-failed", (400,))
+    s.close()
+
+    # A program that names no items: the bar's own list only.
+    def plain(said: dict) -> None:
+        context = said["context"]
+        context.update(messages=None, top=[], notes={"items": [], "more": 0}, repeats={"items": [], "more": 0}, never_used={"items": [], "more": 0})
+        if context["split"]:
+            context["split"]["parts"] = [{key: value for key, value in part.items() if key not in ("items", "more")} for part in context["split"]["parts"]]
+
+    def no_items(s: Site) -> None:
+        answers(s.context, "/api/thread", plain)
+        answers(s.context, "/api/split", lambda said: said.update(split=None))
+    s, page = filled_in(site, before=no_items, wait=".part.used", settled=False)
+    page.get_by_text("What fills it isn't known right now.").wait_for()
+    assert page.locator("#fills .items, #fills .chips, .step").count() == 0
+    assert page.locator("#fills .legend li").count() == 2
+    shots_at(page, shots, "fills-no-items", (400,))
+    s.close()
+
+    # Just compacted: no step since.
+    def compacted(said: dict) -> None:
+        said["context"].update(messages={"items": [], "more": 0, "unplaced": 0, "steps": []}, top=[], notes={"items": [], "more": 0},
+                               repeats={"items": [], "more": 0}, never_used={"items": [], "more": 0})
+    s, page = filled_in(site, before=lambda s: answers(s.context, "/api/thread", compacted))
+    page.get_by_text("Just compacted: the summary, \u2248").wait_for()
+    said = page.locator("#fills .items").inner_text()
+    assert re.search(r"^Just compacted: the summary, \u2248\d+k\.$", said, re.M) and "Messages" not in said, said
+    shots_at(page, shots, "fills-compacted", (400,))
+    no_findings(page)
+
+
+def check_a_step_tells_what_came_in_by_keyboard(site: Callable[..., Site], shots: Path) -> None:
+    s, page = filled_in(site)
+    for _ in range(80):
+        page.keyboard.press("Tab")
+        if page.evaluate("document.activeElement.classList.contains('step')"):
+            break
+    else:
+        raise AssertionError("no step takes the focus")
+    tip = page.locator(".tip")
+    assert tip.is_visible()
+    assert tip.locator("p").all_inner_texts()[0] == "08:06: grew 43k", tip.inner_text()
+    assert page.evaluate("document.activeElement.classList.contains('big')")
+    page.keyboard.press("ArrowRight")
+    said = tip.locator("p").all_inner_texts()
+    assert said[0] == "08:09: grew 2k" and len(said) == 4, said
+    assert [line.split("\n")[0] for line in said[1:]] == ["Reply \u00b7 append_log_line", "append_log_line", "Your prompt \u00b7 And step 1"], said
+    label = page.evaluate("document.activeElement.getAttribute('aria-label')")
+    assert label.startswith("08:09: grew 2k tokens. Reply \u00b7 append_log_line \u22481k"), label
+    page.keyboard.press("End")
+    assert tip.locator("p").first.inner_text() == "08:36: grew 500"
+    page.set_viewport_size({"width": 400, "height": 900})
+    page.wait_for_timeout(50)
+    fits(page, "a step's tip")
+    page.screenshot(path=shots / "fills-step-400.png", full_page=True)
+    page.keyboard.press("Tab")
+    assert not tip.is_visible()
 
 
 def check_midnight_names_the_day(site: Callable[..., Site]) -> None:
