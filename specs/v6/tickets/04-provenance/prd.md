@@ -5,7 +5,7 @@
 ## Behaviour
 
 - **Notes (Q9, Q14):** a note created or changed through `_write_vault_file` by a non-personal account, when the note's zone is not `professional/<account-id>` (the account's own zone, by ID; a second professional zone the account is granted counts as "not own"), gets frontmatter `touched_by: [<account>]` (set union, sorted). A note without frontmatter gets one holding only that key. Writes inside its own professional zone and all personal writes never add or change the key.
-- **Log lines (Q8):** every Log line a non-personal account appends, by `append_log_line` or the digest, carries the account in its source: `(manual, tuncarp)`, `(auto:session@win, tuncarp)`. The account comes from the resolver (02), never from the caller: a `source` argument containing a comma is refused. `logline.py` parses `(source[, account])` and formats both; lint's `LogSpec.allows` (`interface.py`, fnmatch) matches the source part only, so tagged lines raise no L5 warning. A tagged pending draft keeps its tag when the personal account approves or edits it through `resolve_pending`. Personal lines stay `(manual)` / `(auto:…)`.
+- **Log lines (Q8):** every Log line a non-personal account appends, by `append_log_line` or the digest, carries the account in its source: `(manual, tundra)`, `(auto:session@win, tundra)`. The account comes from the resolver (02), never from the caller: a `source` argument containing a comma is refused. `logline.py` parses `(source[, account])` and formats both; lint's `LogSpec.allows` (`interface.py`, fnmatch) matches the source part only, so tagged lines raise no L5 warning. A tagged pending draft keeps its tag when the personal account approves or edits it through `resolve_pending`. Personal lines stay `(manual)` / `(auto:…)`.
 - The stamp goes into the same atomic write, under the same lock, as the change.
 - Lint: an account ID in `touched_by` or a Log source that the manifest doesn't declare is an error; the note-interface TOML declares `touched_by` as an allowed frontmatter key.
 
@@ -30,7 +30,7 @@ Per-line provenance in note bodies other than Log lines; git commit metadata; da
 
 - Two writes outside `_write_vault_file` were needed. `server.append_log_line` passes the resolved account to `logline.append_log_line(account=…)`. `pending.py` reads a `(source, account)` tag in a pending line and writes a draft's `account`. Without these, the tag can't be written or survive `resolve_pending`.
 - The tag is `(source, account)`, built by `logline.format_line(account=…)` and read by `logline.split_source`. Any comma in a caller's `source` is refused (`source '…' may not name an account`) for every account, the personal one included.
-- `touched_by` is written inline and sorted (`touched_by: [tuncarp, zeta]`). A block list is rewritten inline. A personal write leaves the key as it is.
+- `touched_by` is written inline and sorted (`touched_by: [tundra, zeta]`). A block list is rewritten inline. A personal write leaves the key as it is.
 - The interface TOML has no closed list of frontmatter keys, so `touched_by` needs no declaration. `Interface.accounts` (the manifest's non-personal account IDs, None when the manifest can't say) feeds the new lint rule L15: a `touched_by` entry or a Log tag's account that the manifest doesn't declare is an error.
 - `LogSpec.allows` matches the part before the comma.
 - The digest tags session drafts in a non-personal run. Git lines run only for the personal account and stay untagged.

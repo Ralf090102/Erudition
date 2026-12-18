@@ -48,7 +48,7 @@ def scoped(tmp_path, monkeypatch):
     (claude_dir / "CLAUDE.scope.md").write_text(TEMPLATE, encoding="utf-8")
     (claude_dir / "settings.fragment.json").write_text(json.dumps({"env": {"P": "1"}}), encoding="utf-8")
     (claude_dir / "settings.scope.json").write_text(json.dumps(SCOPE_FRAGMENT), encoding="utf-8")
-    manifest = SCOPE_MANIFEST.replace("tuncarp", ACCOUNT).replace("Tuncarp", "Acme")
+    manifest = SCOPE_MANIFEST.replace("tundra", ACCOUNT).replace("Tundra", "Acme")
     (vault / "System" / "machines.toml").write_text(
         manifest.format(root=root, version=erudition.__version__), encoding="utf-8"
     )

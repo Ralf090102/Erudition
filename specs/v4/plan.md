@@ -36,7 +36,7 @@ Source: the 2026-12-06 council on poteto's "All code is slop except mine" (vault
 - Strict typing (pyright strict, `--check-untyped-defs`); a custom lint tool or ruff plugin.
 - Behavior changes beyond 02's lock and a triggered 08.
 - A PyPI release, unless code behavior changes (then a 0.5.x patch).
-- Kioku's SM-2 property tests and feature-map driver (Kioku `specs/backlog.md`).
+- Kestrel's SM-2 property tests and feature-map driver (Kestrel `specs/backlog.md`).
 
 ## Decisions (user, 2026-12-06)
 

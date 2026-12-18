@@ -1,6 +1,6 @@
 # 02 nested-projects
 
-**Goal:** a project note one level deeper (`01-Projects/Tuncarp/Amblee/Amblee.md`) is a first-class project in renders and lint. Its parent (`Tuncarp`) stays a project and lists its children.
+**Goal:** a project note one level deeper (`01-Projects/Tundra/Amber/Amber.md`) is a first-class project in renders and lint. Its parent (`Tundra`) stays a project and lists its children.
 
 ## Behaviour
 
@@ -11,7 +11,7 @@
 - **CURRENT.md:** children appear in the Projects list in the same one-line format, after their parent.
 - **Lint L13:** a folder `<root>/<G>/` with no `<G>/<G>.md` but containing nested projects keeps today's L13 finding (not migrated). Nested projects under an existing parent note don't trigger L13.
 - **Size warnings and hot spots** cover nested notes.
-- **Same name at two depths** (`<root>/Amblee/Amblee.md` and `<root>/Tuncarp/Amblee/Amblee.md`): lint error (basenames are unique vault-wide; the existing duplicate-basename rule may already catch it, in which case reuse it).
+- **Same name at two depths** (`<root>/Amber/Amber.md` and `<root>/Tundra/Amber/Amber.md`): lint error (basenames are unique vault-wide; the existing duplicate-basename rule may already catch it, in which case reuse it).
 
 ## Non-goals
 

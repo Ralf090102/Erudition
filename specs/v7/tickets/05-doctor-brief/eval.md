@@ -14,6 +14,6 @@
 - **Claude-runs: fails open.** With the reader made to raise, the hook still returns a valid payload and writes one stderr line.
 - **Claude-runs: the real hook.** Run `erudition hook session-start --scope <account>` as a subprocess on a fixture vault, with the hook's JSON on stdin and `CLAUDE_CONFIG_DIR` set to the fixture account's folder. `additionalContext` contains the doctor line.
 - **Claude-runs:** full suite, ruff, mypy.
-- **Claude-runs (08, Mac):** the same subprocess call against the real work config, after a personal-account `doctor --scope tuncarp` with one skill link removed. Expect `doctor (today): ❌ skills`. Restore the link and rerun doctor; the line is gone.
+- **Claude-runs (08, Mac):** the same subprocess call against the real work config, after a personal-account `doctor --scope tundra` with one skill link removed. Expect `doctor (today): ❌ skills`. Restore the link and rerun doctor; the line is gone.
 
 **Done when:** the checks pass and the change is merged into `v7/build`.

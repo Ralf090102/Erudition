@@ -8,7 +8,7 @@ import os
 import tomllib
 
 import pytest
-from test_access_account import TUNCARP, edit, world  # noqa: F401
+from test_access_account import TUNDRA, edit, world  # noqa: F401
 
 from erudition import access
 from erudition.access import (
@@ -88,12 +88,12 @@ def test_each_lock_problem_fails_closed_with_the_one_refusal_text(world, how, ki
     account = current_account(world["vault"], lock=lock)
     assert account == access.FOREIGN
     with pytest.raises(AccessRefused) as excinfo:
-        run_as(account, "tuncarp", lock)
+        run_as(account, "tundra", lock)
     assert str(excinfo.value) == NOT_APPROVED
     assert kind in excinfo.value.detail
     world["mp"].delenv("CLAUDE_CONFIG_DIR")
     with pytest.raises(AccessRefused) as excinfo:
-        run_as(access.PERSONAL_IDENTITY, "tuncarp", lock)
+        run_as(access.PERSONAL_IDENTITY, "tundra", lock)
     assert str(excinfo.value) == NOT_APPROVED
 
 
@@ -108,7 +108,7 @@ def test_cache_reloads_on_change_and_sees_a_deleted_lock(world):
     os.utime(lock_path(world), ns=(stat.st_atime_ns, stat.st_mtime_ns + 1_000_000_000))
     second = cache.get()
     assert isinstance(second, AccessTable) and second is not first
-    assert second.accounts["tuncarp"].allows("shared/reference", "write")
+    assert second.accounts["tundra"].allows("shared/reference", "write")
     lock_path(world).unlink()
     assert cache.get() == LockProblem("missing")
 
@@ -184,4 +184,4 @@ def test_a_nul_byte_path_is_never_inside_and_never_crashes(world):
     assert not access.inside(world["tmp"] / "a\x00b" / "s.jsonl", world["tmp"])
     assert not access.same_folder(world["tmp"] / "a\x00b", world["tmp"])
     world["mp"].setenv("CLAUDE_CONFIG_DIR", str(world["work"]))
-    assert current_account(world["vault"], str(world["tmp"] / "a\x00b/s.jsonl")) == TUNCARP
+    assert current_account(world["vault"], str(world["tmp"] / "a\x00b/s.jsonl")) == TUNDRA

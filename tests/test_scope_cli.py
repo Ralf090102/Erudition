@@ -50,7 +50,7 @@ def test_add_adopts_an_existing_folder(world):
 
 def test_add_overlapping_an_existing_zone_fails_and_restores(world):
     before = world.manifest.read_bytes()
-    result = cli(world, "scope", "add", "Kioku")
+    result = cli(world, "scope", "add", "Kestrel")
     assert result.returncode == 1 and "Nothing changed" in result.stdout
     assert world.manifest.read_bytes() == before
 
@@ -73,7 +73,7 @@ def test_add_keeps_the_rest_of_the_manifest(world):
 
 def test_show_unknown_account_fails(world):
     result = cli(world, "scope", "show", "nope")
-    assert result.returncode == 1 and "Known accounts: personal, tuncarp" in result.stdout
+    assert result.returncode == 1 and "Known accounts: personal, tundra" in result.stdout
 
 
 def test_export_with_no_log_lines(world, tmp_path):
@@ -89,5 +89,5 @@ def test_export_into_a_non_empty_folder_refuses(world, tmp_path):
     out = tmp_path / "full"
     out.mkdir()
     (out / "x").write_text("x", encoding="utf-8")
-    result = cli(world, "scope", "export", "tuncarp", "--out", str(out))
+    result = cli(world, "scope", "export", "tundra", "--out", str(out))
     assert result.returncode == 1 and "not an empty folder" in result.stdout

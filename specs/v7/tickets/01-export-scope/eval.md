@@ -4,7 +4,7 @@
   - a personal note with the same `touched_by`
   - every note of `shared/a`
   - `shared/a`'s Log lines
-- **Claude-runs:** `test_export_takes_the_zone_its_log_and_notes_the_account_touched` in `tests/test_access_cli.py` asserts today that the `professional/tuncarp` export contains a note of the fixture's `shared/*` zone. That is the leak.
+- **Claude-runs:** `test_export_takes_the_zone_its_log_and_notes_the_account_touched` in `tests/test_access_cli.py` asserts today that the `professional/tundra` export contains a note of the fixture's `shared/*` zone. That is the leak.
   - The assertion flips to "not in the export", and the flipped test is the one shown failing on the old code.
   - A personal note the account touched stays in the export. If the fixture has none, add one and assert it.
   - Every other export test passes unchanged (`tests/test_access_cli.py`, `tests/test_scope_cli.py`).

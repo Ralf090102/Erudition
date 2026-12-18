@@ -5,8 +5,8 @@ type: daily
 # <D0>
 
 ## Log
-- [[Tuncarp]] kickoff (manual)
+- [[Tundra]] kickoff (manual)
 - [[Fitness]] ran 5k (manual)
-- [[Amblee]] shipped → live (manual)
+- [[Amber]] shipped → live (manual)
 - [[Nobody]] thing (manual)
-- [[Tuncarp]] wrote the brief (auto:session) ^aaaa1111
+- [[Tundra]] wrote the brief (auto:session) ^aaaa1111

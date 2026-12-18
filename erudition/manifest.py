@@ -236,7 +236,7 @@ def host_key() -> str:
     """This machine's key in the manifest's [hosts.*] table.
 
     ERUDITION_HOST if set, else `machine_name()` cut at its first dot and
-    lowercased, so `WinGOAT11` and `Some-MacBook.local` both give stable keys.
+    lowercased, so `WinBox11` and `Some-MacBook.local` both give stable keys.
     """
     raw = os.environ.get("ERUDITION_HOST") or machine_name()
     return raw.split(".", 1)[0].strip().lower()

@@ -14,7 +14,7 @@ cases). Every other pin is an assertion (or a setup line) added to an existing t
 
 | test | what was added |
 |---|---|
-| test_access_account.py::test_lock_recorded_custom_personal_folder_is_personal | `cli.account_refusal` with no `--vault`, `ERUDITION_VAULT_PATH` set, cwd outside the vault: None for the lock-recorded personal folder; the work folder's refusal names `tuncarp` |
+| test_access_account.py::test_lock_recorded_custom_personal_folder_is_personal | `cli.account_refusal` with no `--vault`, `ERUDITION_VAULT_PATH` set, cwd outside the vault: None for the lock-recorded personal folder; the work folder's refusal names `tundra` |
 | test_access_account.py::test_no_lock_only_unset_or_dot_claude_is_personal | `account_refusal(..., ["--vault", vault])` is None with `CLAUDE_CONFIG_DIR=~/.claude` |
 | test_bootstrap_scope.py::test_deny_rule_absolute_form | the same expected literal from `vault_rule(vault)` with no `windows=`, `bootstrap.os` replaced by a stand-in whose `name` is `nt`/`posix` (runs on every OS; patching the real `os.name` breaks `Path()`) |
 | test_bootstrap_scope.py::test_scope_settings_hooks_deny_and_fragment | PreToolUse matcher → commands map |

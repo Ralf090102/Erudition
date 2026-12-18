@@ -160,7 +160,7 @@ def test_a_session_with_a_pending_draft_keeps_it_current_instead_of_skipping(wor
 
 
 @pytest.mark.parametrize("text", ["Not logged: the vault lock is busy. Try again.",
-                                  "Refused: tuncarp has no grant to log here.",
+                                  "Refused: tundra has no grant to log here.",
                                   "append_log_line is off: the vault declares no note interface"])
 def test_a_log_reported_as_failed_text_keeps_the_draft(world, text):
     _session(world, [_user("fix the widget"), *_log(text=text)])

@@ -1,6 +1,6 @@
 01-Projects/Erudition/Erudition.md
-01-Projects/Tuncarp/Amblee/Amblee.md
-01-Projects/Tuncarp/Tuncarp.md
+01-Projects/Tundra/Amber/Amber.md
+01-Projects/Tundra/Tundra.md
 02-Areas/Fitness/Fitness.md
 04-Archive/Old/Old.md
 Daily/<D-3>.md

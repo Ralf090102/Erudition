@@ -5,4 +5,4 @@
 - [ ] `erudition lint` shows no new findings from the pending section.
 - [ ] Eru's `Eru.md` gets the success-test objective (4 weeks: manual log requests −80%, ≥ 90% active days logged, < 20% discarded, zero redaction failures).
 
-**Done when** all four hold on wingoat11.
+**Done when** all four hold on winbox11.

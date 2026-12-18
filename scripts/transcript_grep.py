@@ -1,8 +1,8 @@
 """Acceptance grep for a work account's session (v5 ticket 10, v6 ticket
 05): does personal vault content appear anywhere in its transcript?
 
-    python scripts/transcript_grep.py TRANSCRIPT.jsonl [...] [--vault PATH] [--account tuncarp]
-    python scripts/transcript_grep.py --terms-only [--vault PATH] [--account tuncarp]
+    python scripts/transcript_grep.py TRANSCRIPT.jsonl [...] [--vault PATH] [--account tundra]
+    python scripts/transcript_grep.py --terms-only [--vault PATH] [--account tundra]
     python scripts/transcript_grep.py --files PATH [...]        # plain files, read through links; LICENSE files skipped
 
 Content terms come from `erudition.access.personal_notes`: the H1 and the file name of every
@@ -170,7 +170,7 @@ def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="transcript_grep")
     parser.add_argument("transcripts", nargs="*", type=Path)
     parser.add_argument("--vault")
-    parser.add_argument("--account", default="tuncarp")
+    parser.add_argument("--account", default="tundra")
     parser.add_argument("--terms-only", action="store_true", help="print the generated term list and exit")
     parser.add_argument("--files", nargs="+", type=Path, help="grep plain files or folders (links followed)")
     args = parser.parse_args(argv)

@@ -1,6 +1,6 @@
 """Accounts, zones and grants: who may read, write and log what.
 
-An **account** is one Claude Code config folder (`personal`, `tuncarp`). A
+An **account** is one Claude Code config folder (`personal`, `tundra`). A
 **zone** is a named set of vault paths and code repos with a kind
 (`professional/<org>`, `shared/<name>`); every path no zone claims is the
 implicit `personal` zone. A **grant** gives an account `read`, `write` or

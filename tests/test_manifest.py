@@ -21,7 +21,7 @@ def _no_host_override(monkeypatch):
 @pytest.mark.parametrize(
     ("hostname", "expected"),
     [
-        ("WinGOAT11", "wingoat11"),
+        ("WinBox11", "winbox11"),
         ("Some-MacBook-Air.local", "some-macbook-air"),
         ("build-box.example.com", "build-box"),
     ],
@@ -79,8 +79,8 @@ def test_macos_falls_back_to_the_hostname_when_scutil_gives_nothing(monkeypatch,
 def test_other_platforms_use_the_hostname_and_never_run_scutil(monkeypatch):
     calls = _fake_scutil(monkeypatch, stdout="ignored\n")
     monkeypatch.setattr(manifest_module.sys, "platform", "win32")
-    monkeypatch.setattr(manifest_module.socket, "gethostname", lambda: "WinGOAT11")
-    assert host_key() == "wingoat11"
+    monkeypatch.setattr(manifest_module.socket, "gethostname", lambda: "WinBox11")
+    assert host_key() == "winbox11"
     assert calls == []
 
 
@@ -97,7 +97,7 @@ def test_real_scutil_gives_the_local_host_name_on_macos():
 
 
 def test_host_key_override_wins(monkeypatch):
-    monkeypatch.setattr(manifest_module.socket, "gethostname", lambda: "WinGOAT11")
+    monkeypatch.setattr(manifest_module.socket, "gethostname", lambda: "WinBox11")
     monkeypatch.setenv("ERUDITION_HOST", "Laptop")
     assert host_key() == "laptop"
 

@@ -9,10 +9,10 @@ Run 2026-12-10 on the Windows machine (Windows 11 Pro 10.0.26300, uv 0.12.8, CPy
 | | |
 |---|---|
 | `uv --version` | `uv 0.12.8 (68209e5c6 2026-08-31 x86_64-pc-windows-msvc)` |
-| `uv tool dir` | `C:\Users\ralfh\AppData\Roaming\uv\tools` |
-| `uv tool dir --bin` | `C:\Users\ralfh\.local\bin` |
+| `uv tool dir` | `C:\Users\me\AppData\Roaming\uv\tools` |
+| `uv tool dir --bin` | `C:\Users\me\.local\bin` |
 | `erudition --version` | **prints nothing, exit 0**: see finding 1 |
-| installed | `erudition_mcp-0.8.0.dist-info`, `direct_url.json` = `{"url":"file:///C:/Users/ralfh/.t3/worktrees/Erudition/v7-build-e12634e98ec578b8","dir_info":{}}` |
+| installed | `erudition_mcp-0.8.0.dist-info`, `direct_url.json` = `{"url":"file:///C:/Users/me/.t3/worktrees/Erudition/v7-build-e12634e98ec578b8","dir_info":{}}` |
 | `uv tool list --show-version-specifiers` | `erudition-mcp v0.8.0 [required: ==0.7.3]` |
 
 Starting `uv-receipt.toml`:
@@ -21,7 +21,7 @@ Starting `uv-receipt.toml`:
 [tool]
 requirements = [{ name = "erudition-mcp", specifier = "==0.7.3" }]
 entrypoints = [
-    { name = "erudition", install-path = "C:/Users/ralfh/.local/bin/erudition.exe", from = "erudition-mcp" },
+    { name = "erudition", install-path = "C:/Users/me/.local/bin/erudition.exe", from = "erudition-mcp" },
 ]
 ```
 
@@ -46,7 +46,7 @@ Holders: the session's `eru` server and a second `holder` server, both 0.8.0.
 $ uv tool install --force erudition-mcp==0.7.4
 exit=2
 Resolved 31 packages in 1.76s
-error: failed to remove directory `C:\Users\ralfh\AppData\Roaming\uv\tools\erudition-mcp\Scripts`: Access is denied. (os error 5)
+error: failed to remove directory `C:\Users\me\AppData\Roaming\uv\tools\erudition-mcp\Scripts`: Access is denied. (os error 5)
 ```
 
 - **Locked file:** `Scripts\python.exe`, the venv launcher. It stays alive as the parent of each server's base interpreter (tree in E3). It is not the shim and not a `.pyd`.
@@ -63,7 +63,7 @@ Holders as in E1.
 2. Rename `erudition.exe` → `erudition.exe.old`: **refused**, `[WinError 32] The process cannot access the file because it is being used by another process`. Copying it works (46080 bytes read).
 3. Install:
    - `uv tool install erudition-mcp==0.7.4` → exit 2. It installed all 31 packages into a new `erudition-mcp`, then: `error: Executable already exists: erudition.exe (use --force to overwrite)`.
-   - `uv tool install --force erudition-mcp==0.7.4` → exit 2. It reinstalled the 31 packages, then: `error: Failed to install entrypoint` / `Caused by: failed to copy file from …\tools\erudition-mcp\Scripts\erudition.exe to C:\Users\ralfh\.local\bin\erudition.exe: The process cannot access the file because it is being used by another process. (os error 32)`.
+   - `uv tool install --force erudition-mcp==0.7.4` → exit 2. It reinstalled the 31 packages, then: `error: Failed to install entrypoint` / `Caused by: failed to copy file from …\tools\erudition-mcp\Scripts\erudition.exe to C:\Users\me\.local\bin\erudition.exe: The process cannot access the file because it is being used by another process. (os error 32)`.
    - State: `erudition_mcp-0.7.4.dist-info`, **no `uv-receipt.toml`**, the shim unchanged and byte-identical.
 4. New processes get the new version: yes. A fresh server through the shim started on the 0.7.4 venv. The old holder still answered.
 5. Deleting `.old` while old processes run: `os.remove(.old\Scripts\python.exe)` → `[WinError 5] Access is denied`. A control copy with no process in it deleted fine. To show deletion after exit: renamed the new 0.7.4 venv aside while `holder2` ran on it (delete refused, WinError 5), closed `holder2`, then `rmtree` → **OK**.
@@ -76,9 +76,9 @@ Holders as in E1.
 Tree of one `erudition` call (the holder server), from `CreateToolhelp32Snapshot` plus `QueryFullProcessImageNameW`:
 
 ```
-19220 erudition.exe  [C:\Users\ralfh\.local\bin\erudition.exe]                                  ← uv trampoline (bin shim)
-  10500 python.exe   [C:\Users\ralfh\AppData\Roaming\uv\tools\erudition-mcp\Scripts\python.exe]  ← venv launcher
-    17820 python.exe [C:\Users\ralfh\AppData\Roaming\uv\python\cpython-3.13.5-windows-x86_64-none\python.exe]  ← base interpreter, runs the code
+19220 erudition.exe  [C:\Users\me\.local\bin\erudition.exe]                                  ← uv trampoline (bin shim)
+  10500 python.exe   [C:\Users\me\AppData\Roaming\uv\tools\erudition-mcp\Scripts\python.exe]  ← venv launcher
+    17820 python.exe [C:\Users\me\AppData\Roaming\uv\python\cpython-3.13.5-windows-x86_64-none\python.exe]  ← base interpreter, runs the code
 ```
 
 The session's server has the same shape: `claude.exe 4092 → erudition.exe 14092 → venv python 2560 → base python 22780`. The base interpreter's command line still names the venv launcher, but its image is the shared uv CPython.
@@ -105,7 +105,7 @@ PyPI (`uv tool install erudition-mcp==0.8.0`), no `direct_url.json`:
 [tool]
 requirements = [{ name = "erudition-mcp", specifier = "==0.8.0" }]
 entrypoints = [
-    { name = "erudition", install-path = "C:/Users/ralfh/AppData/Local/Temp/claude/455937949e3a8769/958a163c-29dc-4e60-994d-f6355f6f4989/scratchpad/spike/iso/bin/erudition.exe", from = "erudition-mcp" },
+    { name = "erudition", install-path = "C:/Users/me/AppData/Local/Temp/claude/455937949e3a8769/958a163c-29dc-4e60-994d-f6355f6f4989/scratchpad/spike/iso/bin/erudition.exe", from = "erudition-mcp" },
 ]
 ```
 
@@ -115,7 +115,7 @@ Source (`uv tool install --force D:/GitHub/Erudition`), `direct_url.json` = `{"u
 [tool]
 requirements = [{ name = "erudition-mcp", directory = "D:/GitHub/Erudition" }]
 entrypoints = [
-    { name = "erudition", install-path = "C:/Users/ralfh/AppData/Local/Temp/claude/455937949e3a8769/958a163c-29dc-4e60-994d-f6355f6f4989/scratchpad/spike/iso/bin/erudition.exe", from = "erudition-mcp" },
+    { name = "erudition", install-path = "C:/Users/me/AppData/Local/Temp/claude/455937949e3a8769/958a163c-29dc-4e60-994d-f6355f6f4989/scratchpad/spike/iso/bin/erudition.exe", from = "erudition-mcp" },
 ]
 ```
 
@@ -135,9 +135,9 @@ Run in the isolated dirs, so only the processes under test held anything.
 
 ## Final install attempt (end state)
 
-`e6_final`: 2 other erudition processes running (the session's server: 14092 trampoline, 2560 launcher). It renamed the tool dir to `C:\Users\ralfh\AppData\Roaming\uv\erudition-mcp.prev-20261210114821` and ran `uv tool install --force erudition-mcp==0.8.0` → exit 2, `error: Failed to install entrypoint` (shim, os error 32), no receipt. The script rolled back by renaming the old folder back.
+`e6_final`: 2 other erudition processes running (the session's server: 14092 trampoline, 2560 launcher). It renamed the tool dir to `C:\Users\me\AppData\Roaming\uv\erudition-mcp.prev-20261210114821` and ran `uv tool install --force erudition-mcp==0.8.0` → exit 2, `error: Failed to install entrypoint` (shim, os error 32), no receipt. The script rolled back by renaming the old folder back.
 
-**The machine is still in its starting state:** 0.8.0 from the v7 source checkout, with the stale `==0.7.3` PyPI receipt. It works: a fresh MCP server starts and hooks run. `erudition doctor` → `Refused: only the personal account can run erudition doctor (this is tuncarp).` (exit 1). Reaching the PyPI end state needs every Claude session closed, then `uv tool install --force erudition-mcp==0.8.0` from a plain terminal and `erudition doctor` from the personal account. The full backup and the E1 leftover `erudition-mcp.trash-20261210114219` (it holds the session server's launcher, so it can't be deleted while that runs) are kept until then.
+**The machine is still in its starting state:** 0.8.0 from the v7 source checkout, with the stale `==0.7.3` PyPI receipt. It works: a fresh MCP server starts and hooks run. `erudition doctor` → `Refused: only the personal account can run erudition doctor (this is tundra).` (exit 1). Reaching the PyPI end state needs every Claude session closed, then `uv tool install --force erudition-mcp==0.8.0` from a plain terminal and `erudition doctor` from the personal account. The full backup and the E1 leftover `erudition-mcp.trash-20261210114219` (it holds the session server's launcher, so it can't be deleted while that runs) are kept until then.
 
 ## Verdict: Check and print
 

@@ -28,12 +28,12 @@ deny_terms = ["Example Client LLC", "Exampleco"]
 
 [automation.projects]
 # Allowlist: folder under projects_root = project note
-"Kioku" = "Kioku"
-"Playground" = "Amblee"
+"Kestrel" = "Kestrel"
+"Playground" = "Amber"
 
 [ticket_gate]
 # Projects the ticket gate skips.
-exempt = ["Kioku", "Orion"]
+exempt = ["Kestrel", "Orion"]
 
 [checks]
 untracked = [".erudition/", "CURRENT.md"]
@@ -41,7 +41,7 @@ untracked = [".erudition/", "CURRENT.md"]
 [hosts.laptop-b]
 files = '/Users/someone/Files'
 projects_root = "/Users/someone/Code"
-account_config_dir = { tuncarp = "~/work-claude/.claude" }
+account_config_dir = { tundra = "~/work-claude/.claude" }
 
 [access]
 schema = 2
@@ -49,11 +49,11 @@ schema = 2
 [zones."shared/reference"]
 notes = ["Memory/writing.md", "Memory/working-style.md", "System/Note-Interface.md", "Templates"]
 
-[zones."professional/tuncarp"]
-notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+[zones."professional/tundra"]
+notes = ["01-Projects/Tundra", "00-Inbox/Tundra"]
 
-[accounts.tuncarp]
+[accounts.tundra]
 config_dir = "~/.claude-work/.claude"
-grants = [{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }, { zone = "shared/reference", allow = ["read"] }]
+grants = [{ zone = "professional/tundra", allow = ["read", "write", "log"] }, { zone = "shared/reference", allow = ["read"] }]
 skills = ["eru-catchup", "tdd", "grilling"]
 claude_md = "System/Claude/CLAUDE.scope.md"

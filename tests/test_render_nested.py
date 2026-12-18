@@ -51,14 +51,14 @@ def vault(tmp_path):
     root = tmp_path / "vault"
     _write(root, "System/note-interface.toml", INTERFACE)
     _write(root, "System/machines.toml", '[notes]\ninterface = "System/note-interface.toml"\n')
-    _write(root, "01-Projects/Tuncarp/Tuncarp.md", _project("- [ ] t1\n"))
-    _write(root, "01-Projects/Tuncarp/Amblee/Amblee.md", _project("- [ ] a1\n- [ ] a2\n"))
+    _write(root, "01-Projects/Tundra/Tundra.md", _project("- [ ] t1\n"))
+    _write(root, "01-Projects/Tundra/Amber/Amber.md", _project("- [ ] a1\n- [ ] a2\n"))
     _write(
         root,
-        "01-Projects/Tuncarp/Amblee-Rewrite/Amblee-Rewrite.md",
+        "01-Projects/Tundra/Amber-Rewrite/Amber-Rewrite.md",
         _project("- [ ] r1\n- [ ] r2\n- [ ] r3\n", status="paused"),
     )
-    _write(root, "01-Projects/Tuncarp/Amblee/Deep/Deep.md", _project("- [ ] d1\n"))
+    _write(root, "01-Projects/Tundra/Amber/Deep/Deep.md", _project("- [ ] d1\n"))
     _write(root, "01-Projects/Zeta/Zeta.md", _project("- [ ] z1\n"))
     return root
 
@@ -73,9 +73,9 @@ def test_model_records_parent_and_children(vault):
     model = build_model(vault, interface, manifest)
     by_name = {p.name: p for p in model.projects}
 
-    assert set(by_name) == {"Tuncarp", "Amblee", "Amblee-Rewrite", "Zeta"}
-    assert by_name["Amblee"].parent == "Tuncarp"
-    assert sorted(p.name for p in model.projects if p.parent == "Tuncarp") == ["Amblee", "Amblee-Rewrite"]
+    assert set(by_name) == {"Tundra", "Amber", "Amber-Rewrite", "Zeta"}
+    assert by_name["Amber"].parent == "Tundra"
+    assert sorted(p.name for p in model.projects if p.parent == "Tundra") == ["Amber", "Amber-Rewrite"]
     assert by_name["Zeta"].parent is None
     assert model.not_migrated == []
 
@@ -86,17 +86,17 @@ def test_dashboard_lists_children_under_their_parent_with_own_counts(vault):
     rows = [line for line in text.splitlines() if line.startswith("| ") and "[[" in line]
     names = [row.split("|")[1].split(" (stale)")[0].strip() for row in rows]
 
-    tuncarp = names.index("[[Tuncarp]]")
-    assert set(names[tuncarp + 1:tuncarp + 3]) == {"↳ [[Amblee]]", "↳ [[Amblee-Rewrite]]"}
+    tundra = names.index("[[Tundra]]")
+    assert set(names[tundra + 1:tundra + 3]) == {"↳ [[Amber]]", "↳ [[Amber-Rewrite]]"}
     assert "[[Zeta]]" in names and "[[Deep]]" not in " ".join(names)
 
     def open_count(name):
         (row,) = [r for r, n in zip(rows, names, strict=True) if n == name]
         return row.split("|")[4].strip()
 
-    assert open_count("[[Tuncarp]]") == "1"
-    assert open_count("↳ [[Amblee]]") == "2"
-    assert open_count("↳ [[Amblee-Rewrite]]") == "3"
+    assert open_count("[[Tundra]]") == "1"
+    assert open_count("↳ [[Amber]]") == "2"
+    assert open_count("↳ [[Amber-Rewrite]]") == "3"
 
 
 def test_current_lists_every_project_once_children_after_parent(vault):
@@ -106,9 +106,9 @@ def test_current_lists_every_project_once_children_after_parent(vault):
     lines = [line for line in section.splitlines() if line.startswith("- [[")]
     names = [line[4:].split("]]", 1)[0] for line in lines]
 
-    assert sorted(names) == ["Amblee", "Amblee-Rewrite", "Tuncarp", "Zeta"]
-    assert names.index("Amblee") > names.index("Tuncarp")
-    assert names.index("Amblee-Rewrite") > names.index("Tuncarp")
+    assert sorted(names) == ["Amber", "Amber-Rewrite", "Tundra", "Zeta"]
+    assert names.index("Amber") > names.index("Tundra")
+    assert names.index("Amber-Rewrite") > names.index("Tundra")
     assert "Deep" not in section
 
 
@@ -126,13 +126,13 @@ def test_l13_quiet_for_nested_projects_and_fires_for_a_group_without_note(vault)
 
 def test_nested_project_notes_get_section_lint(vault):
     manifest, interface = _ctx(vault)
-    _write(vault, "01-Projects/Tuncarp/Bare/Bare.md", "---\ntype: project\nstatus: building\nblocked:\n---\n\n## Links\n")
-    findings = [f for f in lint_vault(vault, interface) if f.path == "01-Projects/Tuncarp/Bare/Bare.md"]
+    _write(vault, "01-Projects/Tundra/Bare/Bare.md", "---\ntype: project\nstatus: building\nblocked:\n---\n\n## Links\n")
+    findings = [f for f in lint_vault(vault, interface) if f.path == "01-Projects/Tundra/Bare/Bare.md"]
     assert any(f.rule == "L2" for f in findings)
 
 
 def test_same_name_at_two_depths_is_a_lint_error(vault):
     manifest, interface = _ctx(vault)
-    _write(vault, "01-Projects/Amblee/Amblee.md", _project("- [ ] x\n"))
+    _write(vault, "01-Projects/Amber/Amber.md", _project("- [ ] x\n"))
     findings = [f for f in lint_vault(vault, interface) if f.rule == "L6"]
     assert findings and all(f.level == "error" for f in findings)

@@ -42,7 +42,7 @@ valid mutations (`return {}` / `fragment = {}`) and still bite.
 | 752 [751] | reached | a group left with no hooks is dropped | same test (PreToolUse/Read group) |
 | 783-784 [782-783] | gap-high | lock account without `config_dir` (optional in `access.py:512`): refusal | **new** `test_scope_steps_that_cant_finish_say_why[no config_dir]`; bites |
 | 796 [795] | gap-high | scope lists skills but the manifest has no `skills_dir` | same `[no skills_dir]`; bites |
-| 821 [820] | gap-low | broken `[notes] interface`: CLAUDE.md render falls back to `01-Projects` | same `[broken interface]` (exit 0, "Projects: Amblee, Tuncarp"); bites |
+| 821 [820] | gap-low | broken `[notes] interface`: CLAUDE.md render falls back to `01-Projects` | same `[broken interface]` (exit 0, "Projects: Amber, Tundra"); bites |
 | 913-914 [912-913] | gap-high | scope settings.json isn't JSON | same `[bad settings]`; bites |
 | 934-935 [933-934] | external | the lock goes bad between `approved_scope` and the deny step, which only happens with a concurrent writer such as a pull mid-run. Not dead: `load_lock` is read twice, and mypy needs the narrowing | same `[lock gone mid-run]` (monkeypatched `approved_scope`, lock removed); bites |
 | 943 [942] | gap-low | dry run when the deny rules already match | extended `test_second_scope_run_changes_nothing` (a third run with `--dry-run`); bites |

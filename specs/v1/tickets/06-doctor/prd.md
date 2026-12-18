@@ -23,7 +23,7 @@ Checks:
 - Check 5 runs `claude mcp get eru` from the home folder (with `--home`, HOME/USERPROFILE point there, as in bootstrap) and reads its `Scope:` and `Command:` lines.
 - To share one definition of "expected", `bootstrap.py` now exposes `claude_md_text`, `filled_fragment` (+ `FragmentError`) and `settings_include`; behaviour unchanged, its 25 tests pass.
 - Dispatch lives in `erudition/cli.py`, as for bootstrap.
-- Live run on `wingoat11` before the cutover: `user config` and `host` ❌ (no manifest yet, as expected until ticket 08), the rest ✅/⚠️.
+- Live run on `winbox11` before the cutover: `user config` and `host` ❌ (no manifest yet, as expected until ticket 08), the rest ✅/⚠️.
 
 ## Non-goals
 No auto-fix (bootstrap does that), no `--json` (backlog), no network calls.

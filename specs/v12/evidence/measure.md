@@ -78,8 +78,8 @@ About 112 s on one worker against a ~170 s parallel pytest on `D:`: over half. U
 4.28s call     tests/test_canary_v6.py::test_written_deny_rules_hold_only_paths
 4.25s call     tests/test_canary_v6.py::test_every_allowed_marker_is_reached[acme]
 4.20s call     tests/test_release_check.py::test_decide_command_an_ordinary_merge_after_an_untagged_release_merge_defers_to_it
-4.17s call     tests/test_canary_v6.py::test_every_allowed_marker_is_reached[tuncarp]
-4.16s call     tests/test_canary_v6.py::test_no_account_reaches_what_it_is_not_granted[tuncarp]
+4.17s call     tests/test_canary_v6.py::test_every_allowed_marker_is_reached[tundra]
+4.16s call     tests/test_canary_v6.py::test_no_account_reaches_what_it_is_not_granted[tundra]
 4.11s call     tests/test_canary_v6.py::test_no_account_reaches_what_it_is_not_granted[acme]
 4.04s call     tests/test_canary.py::test_bite_each_filter_removed_fails_the_sweep[access.current_account]
 3.89s call     tests/test_canary.py::test_bite_each_filter_removed_fails_the_sweep[AccountView.decision]

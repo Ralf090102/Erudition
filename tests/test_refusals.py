@@ -8,7 +8,7 @@ from erudition import refusals
 
 
 def _record(vault, n: int, path: str = "x.md") -> None:
-    refusals.record(vault, account="tuncarp", action="read", path=f"{path}{n}", zone="personal",
+    refusals.record(vault, account="tundra", action="read", path=f"{path}{n}", zone="personal",
                     rule="no grant on personal", surface="read_note")
 
 
@@ -49,20 +49,20 @@ def test_unreadable_lines_are_skipped(tmp_path):
     _record(tmp_path, 2)
     assert [e["path"] for e in refusals.read(tmp_path)] == ["x.md1", "x.md2"]
     with (tmp_path / refusals.LOG_PATH).open("a", encoding="utf-8") as f:
-        f.write(json.dumps({"account": "tuncarp", "ts": "yesterday", "rule": "no grant on personal"}) + "\n")
-    assert refusals.summary(tmp_path, "tuncarp")[0] == 2
+        f.write(json.dumps({"account": "tundra", "ts": "yesterday", "rule": "no grant on personal"}) + "\n")
+    assert refusals.summary(tmp_path, "tundra")[0] == 2
 
 
 def test_a_lone_surrogate_in_the_path_is_still_logged(tmp_path):
-    refusals.record(tmp_path, account="tuncarp", action="read", path="02-Areas/\ud800x.md", zone="personal",
+    refusals.record(tmp_path, account="tundra", action="read", path="02-Areas/\ud800x.md", zone="personal",
                     rule="no grant on personal", surface="read_note")
-    assert [e["account"] for e in refusals.read(tmp_path)] == ["tuncarp"]
+    assert [e["account"] for e in refusals.read(tmp_path)] == ["tundra"]
 
 
 def test_a_huge_path_never_empties_the_log(tmp_path):
     _record(tmp_path, 1)
     for n in range(2):
-        refusals.record(tmp_path, account="tuncarp", action="read", path="p" * 600_000 + str(n), zone=None,
+        refusals.record(tmp_path, account="tundra", action="read", path="p" * 600_000 + str(n), zone=None,
                         rule="r" * 600_000, surface="read_note")
     entries = refusals.read(tmp_path)
     assert entries and entries[-1]["path"].startswith("p")

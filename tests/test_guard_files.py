@@ -177,7 +177,7 @@ def test_a_vault_with_a_space_in_its_path_is_placed(world, tmp_path):
     shutil.copytree(world.vault, vault)
     for command in ("cat '{}/System/{}'", "find '{}' -name {} -delete", "cd '{}/System' && cat {}"):
         spelled = command.format(vault.as_posix(), LOCK)
-        assert git_guard.account_block(spelled, str(world.code), "tuncarp", lambda repo: None, vault), spelled
+        assert git_guard.account_block(spelled, str(world.code), "tundra", lambda repo: None, vault), spelled
 
 
 def test_without_a_vault_any_mention_is_refused(world, capsys, monkeypatch):
@@ -188,14 +188,14 @@ def test_without_a_vault_any_mention_is_refused(world, capsys, monkeypatch):
 
 def test_without_a_working_folder_only_a_full_path_is_placed(world):
     def reason(command: str) -> str | None:
-        return git_guard.account_block(command, None, "tuncarp", lambda repo: None, world.vault)
+        return git_guard.account_block(command, None, "tundra", lambda repo: None, world.vault)
 
     assert reason("cat access.lock") is not None
     assert reason(f"cat {world.code.as_posix()}/access.lock") is None
 
 
 def test_a_repo_named_like_the_vault_stays_open(world, capsys):
-    (clone(world.code, "vault", "https://github.com/Tuncarp/vault.git") / "System").mkdir()
+    (clone(world.code, "vault", "https://github.com/Tundra/vault.git") / "System").mkdir()
     assert _run(world, capsys, "cat ../vault/System/access.lock")[0] == 0
     assert _run(world, capsys, "cd ../vault/System && rm access.lock")[0] == 0
 
@@ -240,7 +240,7 @@ def test_bash_agrees_no_write_to_the_vaults_files_is_allowed(shell_world, write,
     target = quote.replace("{}", where + name)
     command = wrap.replace("{}", folder + write.replace("{}", target)).replace("{sys}", system.as_posix()).replace(
         "{vault}", vault.as_posix())
-    if git_guard.account_block(command, str(here), "tuncarp", lambda repo: None, vault) is not None:
+    if git_guard.account_block(command, str(here), "tundra", lambda repo: None, vault) is not None:
         return
     files = [system / LOCK, system / MANIFEST]
     before = [f.read_bytes() for f in files]

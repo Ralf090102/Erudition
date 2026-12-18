@@ -21,7 +21,7 @@ Every Erudition entry point (MCP server, hooks, `bootstrap`, `doctor`) finds the
 No config-migration tool, no GUI, no schema versioning of the manifest.
 
 ## Decisions
-See `plan.md`. Host keys known now: `wingoat11`, `tuncarp001s-macbook-air`.
+See `plan.md`. Host keys known now: `winbox11`, `work-macbook-air`.
 
 ## Files
 May touch: `erudition/config.py`, new `erudition/manifest.py`, `tests/test_config.py`, new `tests/test_manifest.py`, `erudition.example.toml`.

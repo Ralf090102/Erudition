@@ -18,7 +18,7 @@
   - a lock with a bad sha
 - **Claude-runs: one render.** The existing bootstrap scope tests pass unchanged, and `bootstrap --scope` and the refresh produce byte-identical files.
 - **Claude-runs: canary.** Full suite, ruff, mypy, and `tests/test_canary_v6.py`: no new output names a path or zone the account can't read.
-- **Claude-runs (08, Mac, personal-account session):** after step 5's approve, `~/.claude-work/.claude/CLAUDE.md` lists the new zone, and `doctor --scope tuncarp --json` has `claude_md` `ok`, with no bootstrap run.
-- **Claude-runs (08, wingoat11, work-account T3 thread):** after the pull, the thread's own session start re-rendered the file. Read it with the file tools: it lists the new zone.
+- **Claude-runs (08, Mac, personal-account session):** after step 5's approve, `~/.claude-work/.claude/CLAUDE.md` lists the new zone, and `doctor --scope tundra --json` has `claude_md` `ok`, with no bootstrap run.
+- **Claude-runs (08, winbox11, work-account T3 thread):** after the pull, the thread's own session start re-rendered the file. Read it with the file tools: it lists the new zone.
 
 **Done when:** the checks pass and the change is merged into `v7/build`.

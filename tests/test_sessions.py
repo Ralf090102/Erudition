@@ -253,21 +253,21 @@ def test_an_account_sees_only_notes_and_projects_it_may_read(tmp_path):
     approve(world.vault)
     lock = load_lock(world.vault)
     log = Log()
-    for path in ("01-Projects/Kioku/Kioku.md", "05-Self/Diary.md", "System/../05-Self/Diary.md", "../outside.md"):
+    for path in ("01-Projects/Kestrel/Kestrel.md", "05-Self/Diary.md", "System/../05-Self/Diary.md", "../outside.md"):
         log.tool("mcp__my-notes__read_note", {"path": path}, "text")
     log.tool("Write", {"file_path": str(world.vault / "05-Self" / "Diary.md"), "content": "Dear diary"}, "The file …")
     log.tool("Read", {"file_path": str(world.vault / "Memory" / "writing.md")}, "text")
-    for project in ("kioku", "Orion"):
+    for project in ("kestrel", "Orion"):
         log.tool("mcp__my-notes__append_log_line", {"project": project, "what": "Did it"}, "Logged to Daily/x.md: …")
     record = read(log.data(), tmp_path)
 
     def told(view):
         return [e.get("path") or e.get("project") for e in story(record, world.vault, view) if e["kind"] != "started"]
 
-    assert told(AccountView("tuncarp", lock, world.vault)) == [
-        "01-Projects/Kioku/Kioku.md", "Memory/writing.md", "kioku"]
-    assert told(None) == ["01-Projects/Kioku/Kioku.md", "05-Self/Diary.md", "05-Self/Diary.md", "05-Self/Diary.md",
-                          "Memory/writing.md", "kioku", "Orion"]
+    assert told(AccountView("tundra", lock, world.vault)) == [
+        "01-Projects/Kestrel/Kestrel.md", "Memory/writing.md", "kestrel"]
+    assert told(None) == ["01-Projects/Kestrel/Kestrel.md", "05-Self/Diary.md", "05-Self/Diary.md", "05-Self/Diary.md",
+                          "Memory/writing.md", "kestrel", "Orion"]
 
 
 def test_a_vault_reached_through_a_link_is_the_same_vault(tmp_path):

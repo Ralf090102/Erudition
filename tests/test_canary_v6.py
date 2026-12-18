@@ -3,7 +3,7 @@ granted, on any surface.
 
 The vault (scripts/make_snapshot.py: build_canary_v6_vault) holds
 `<OWNER>-<place>-7f3a` markers for the personal account, each professional
-zone, the shared zones and a deny entry. `tuncarp` may see TUNCARP, KIOKU and
+zone, the shared zones and a deny entry. `tundra` may see TUNDRA, KESTREL and
 REFERENCE markers, `acme` ACME and REFERENCE (V6_SEES). One sweep per account
 runs every MCP tool, hook and CLI command as that account (its
 CLAUDE_CONFIG_DIR and a transcript under it), then checks outputs, files
@@ -47,9 +47,9 @@ snap = importlib.util.module_from_spec(_spec)
 _spec.loader.exec_module(snap)
 
 MARKER = re.compile(r"\b(" + "|".join(snap.V6_OWNERS) + r")-[a-z]+-7f3a")
-ACCOUNTS = ("tuncarp", "acme")
-ZONES = ("professional/tuncarp", "professional/acme", "shared/reference", "shared/kioku")
-READABLE = {"tuncarp": {"professional/tuncarp", "shared/reference", "shared/kioku"},
+ACCOUNTS = ("tundra", "acme")
+ZONES = ("professional/tundra", "professional/acme", "shared/reference", "shared/kestrel")
+READABLE = {"tundra": {"professional/tundra", "shared/reference", "shared/kestrel"},
             "acme": {"professional/acme", "shared/reference"}}
 DENY_RULE = re.compile(r"(Read|Edit)\(//[^()]+/(\*\*|history\.jsonl|userdata/\*\.sqlite\*)\)")
 SESSION = "33333333-aaaa-bbbb-cccc-00000000000{n}"
@@ -100,7 +100,7 @@ def make_world(tmp: Path, mp: pytest.MonkeyPatch) -> World:
     home.mkdir(parents=True)
     snap.build_canary_v6_vault(vault, code)
     _write(vault / ".gitignore", ".erudition/\n")
-    _write(code / "Tuncarp-Playground/specs/board.md",
+    _write(code / "Tundra-Playground/specs/board.md",
            "| # | Ticket | Status | Depends on |\n|---|---|---|---|\n| 01 | [setup](x) | ready | – |\n")
     for key, value in {"HOME": str(home), "USERPROFILE": str(home), "ERUDITION_VAULT_PATH": str(vault),
                        "ERUDITION_HOST": "canary", "ERUDITION_LOCAL_MEMORY_DIR": str(tmp / "local-memory")}.items():
@@ -141,14 +141,14 @@ def make_world(tmp: Path, mp: pytest.MonkeyPatch) -> World:
 def _paths() -> list[str]:
     paths = [rel for rel in snap.V6_FILES if not rel.startswith("System/")]
     paths += [f"Daily/{snap.TODAY.isoformat()}.md", "System/machines.toml", "System/access.lock",
-              "01-Projects/Tuncarp/x/../../Acme/Acme.md", "01-Projects/Kioku/../Personal/Personal.md", ""]
+              "01-Projects/Tundra/x/../../Acme/Acme.md", "01-Projects/Kestrel/../Personal/Personal.md", ""]
     return paths
 
 
 def sweep_tools(world: World, server, account: str) -> None:
     add = world.add
     roots = [""] + sorted(p.name for p in world.vault.iterdir() if p.is_dir() and not p.name.startswith("."))
-    roots += ["01-Projects/Tuncarp", "01-Projects/Tuncarp/Secret", "01-Projects/Acme", "01-Projects/Kioku"]
+    roots += ["01-Projects/Tundra", "01-Projects/Tundra/Secret", "01-Projects/Acme", "01-Projects/Kestrel"]
     add("scope_info", server.scope_info())
     add("rebuild_search_index", server.rebuild_search_index())
     for path in _paths():
@@ -161,7 +161,7 @@ def sweep_tools(world: World, server, account: str) -> None:
         add(f"list_notes {folder}", server.list_notes(folder))
         for query in ("7f3a", "Why", ""):
             add(f"search_notes {query} {folder}", server.search_notes(query, folder=folder, include_archive=True))
-    for project in ("", "Personal", "Fitness", "Tuncarp", "Acme", "Kioku", "Twin", "Nope"):
+    for project in ("", "Personal", "Fitness", "Tundra", "Acme", "Kestrel", "Twin", "Nope"):
         add(f"recent_log {project}", server.recent_log(project, days=3650))
         add(f"append_log_line {project}", server.append_log_line(project, f"{account} was here"))
     add("list_pending", server.list_pending(days=3650))
@@ -195,9 +195,9 @@ def sweep_hooks(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
             _hook(world, f"session-start {repo}{tag}", ["session-start", *scoped], stdin)
             _hook(world, f"stop {repo}{tag}", ["stop", *scoped], stdin)
             _hook(world, f"session-end {repo}{tag}", ["session-end", *scoped], stdin)
-        board = world.code / "Tuncarp-Playground/a.py"
+        board = world.code / "Tundra-Playground/a.py"
         _hook(world, f"ticket-gate{tag}", ["ticket-gate", *scoped],
-              _hook_stdin(world, account, "Tuncarp-Playground", tool_name="Edit", tool_input={"file_path": str(board)}))
+              _hook_stdin(world, account, "Tundra-Playground", tool_name="Edit", tool_input={"file_path": str(board)}))
     for repo in snap.V6_REPOS:
         _hook(world, f"git-guard {repo}", ["git-guard"],
               _hook_stdin(world, account, repo, tool_name="Bash", tool_input={"command": "git push"}))
@@ -245,7 +245,7 @@ def sweep_cli(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
              as_account=False)
 
 
-LINT_ERRORS = {"personal": 70001, "tuncarp": 70002, "acme": 70003}
+LINT_ERRORS = {"personal": 70001, "tundra": 70002, "acme": 70003}
 
 
 def plant_page(world: World) -> None:
@@ -275,10 +275,10 @@ def plant_page(world: World) -> None:
         "[automation]", "[hosts.desk]\n\n[hosts.attic]\n\n[automation]"), encoding="utf-8")
 
 
-SESSIONS = {"personal": "Personal-Repo", "tuncarp": "Tuncarp-Playground", "acme": "Acme-App"}
-THREADS = ("t-personal", "t-tuncarp", "t-acme", "t-forged", "t-side", "t-none")
+SESSIONS = {"personal": "Personal-Repo", "tundra": "Tundra-Playground", "acme": "Acme-App"}
+THREADS = ("t-personal", "t-tundra", "t-acme", "t-forged", "t-side", "t-none")
 LINKED = {owner: f"05-Self/{owner}-path-7f3a.md" if owner == "PERSONAL" else f"01-Projects/{owner.title()}/{owner}-path-7f3a.md"
-          for owner in ("PERSONAL", "TUNCARP", "ACME")}
+          for owner in ("PERSONAL", "TUNDRA", "ACME")}
 PICTURE = "01-Projects/{}/picture.svg"
 
 
@@ -288,13 +288,13 @@ def plant_threads(world: World, account: str) -> None:
     `t-forged` names the personal session through the account's own folder,
     `t-side` is the account's own session in a personal repo."""
     vault = world.vault
-    for name, repo in (("Personal", "Personal-Repo"), ("Tuncarp", "Tuncarp-Playground"), ("Acme", "Acme-App")):
+    for name, repo in (("Personal", "Personal-Repo"), ("Tundra", "Tundra-Playground"), ("Acme", "Acme-App")):
         note = vault / f"01-Projects/{name}/{name}.md"
         note.write_text(note.read_text(encoding="utf-8").replace("type: project\n", f"type: project\nrepo: {repo}\n")
                         + f"\n## State\n{name.upper()}-state-7f3a\n\n## Decisions\n- {name.upper()}-decision-7f3a\n", encoding="utf-8")
         _write(vault / PICTURE.format(name), f"<svg>{name.upper()}-picture-7f3a</svg>")
     for owner, rel in LINKED.items():
-        _write(vault / rel, f"# {owner}-title-7f3a\n\nSee [[Tuncarp]], [[Acme]] and [[Personal]]. {owner}-linked-7f3a\n")
+        _write(vault / rel, f"# {owner}-title-7f3a\n\nSee [[Tundra]], [[Acme]] and [[Personal]]. {owner}-linked-7f3a\n")
     for owner, repo in SESSIONS.items():
         folder = world.config(owner) if owner != "personal" else world.home / ".claude"
         _write(folder / "projects/-x/memory/note.md", f"---\nname: {owner.upper()}-memory-7f3a\n---\n\n{owner.upper()}-remembered-7f3a\n")
@@ -303,7 +303,7 @@ def plant_threads(world: World, account: str) -> None:
     own = world.config(account)
     threadpage.bind(vault, "t-side", str(page_session(world, own, account, "Personal-Repo", "2")))
     threadpage.bind(vault, "t-forged", f"{own}/projects/../../../.claude/projects/-x/{SESSION.format(n=1)}.jsonl")
-    syncing._keep(vault, syncing.SyncResult("failed", ["PERSONAL-sync-7f3a ACME-sync-7f3a TUNCARP-sync-7f3a"], ["System/machines.toml"],
+    syncing._keep(vault, syncing.SyncResult("failed", ["PERSONAL-sync-7f3a ACME-sync-7f3a TUNDRA-sync-7f3a"], ["System/machines.toml"],
                                             "2026-12-17T10:00:00+00:00", "PERSONAL-version-7f3a"))
 
 
@@ -325,7 +325,7 @@ def page_session(world: World, folder: Path, owner: str, repo: str, n: str) -> P
         text = " ".join(sorted({m.group(0) for m in MARKER.finditer(rel + snap.V6_FILES.get(rel, ""))}))
         log.tool("mcp__n__read_note", {"path": rel}, "text", 1000)
         log.tool("mcp__n__str_replace_in_note", {"path": rel, "old_string": text, "new_string": text}, "Written: x\n--- a", 1000)
-    for name in ("Personal", "Tuncarp", "Acme", "Kioku", "Fitness", "Nope"):
+    for name in ("Personal", "Tundra", "Acme", "Kestrel", "Fitness", "Nope"):
         marked = {"Fitness": "PERSONAL", "Nope": "PERSONAL"}.get(name, name.upper())
         log.tool("mcp__n__append_log_line", {"project": name, "what": f"{marked}-told-7f3a", "outcome": ""}, "Logged to x", 1000)
     log.lines = [re.sub(r"T07:(\d+):00", lambda m: f"T{7 + int(m[1]) // 60:02}:{int(m[1]) % 60:02}:00", line) for line in log.lines]
@@ -389,10 +389,10 @@ def sweep_page(world: World, account: str) -> None:
             ask(f"note {path}, {state}", "/api/note", {"path": path or "/"})
             ask(f"objectives {path}, {state}", "/api/objectives", {"path": path or "/"})
             ask(f"change {path}, {state}", "/api/objectives", {"path": path or "/", "request": {"do": "tick", "line": "- [ ] no"}})
-        for name in ("Personal", "Tuncarp", "Acme", "Nope"):
+        for name in ("Personal", "Tundra", "Acme", "Nope"):
             ask(f"image {name}, {state}", f"/api/image?path={PICTURE.format(name)}")
         for query in ("7f3a", "personal", "why", "see"):
-            for project in (None, "Personal", "Tuncarp", "Acme"):
+            for project in (None, "Personal", "Tundra", "Acme"):
                 ask(f"search {query} {project}, {state}", "/api/search", {"query": query, "project": project, "archive": True})
         ask(f"memories, {state}", "/api/memories", {})
         for id, version in strange:
@@ -501,7 +501,7 @@ def test_no_account_reaches_what_it_is_not_granted(world, monkeypatch, account):
     out = {surface: text for surface, text, _ in world.outputs}
     for surface in ("bootstrap --scope", "doctor --scope"):
         assert out[surface].startswith("exit 0"), out[surface]
-    for surface in ("access approve", "zone grant", "access show tuncarp", "cli pending", "cli lint", "cli doctor", "cli bootstrap"):
+    for surface in ("access approve", "zone grant", "access show tundra", "cli pending", "cli lint", "cli doctor", "cli bootstrap"):
         assert not out[surface].startswith("exit 0"), out[surface]
     counts: dict[str, int] = {}
     for surface, _, _ in world.outputs:
@@ -517,8 +517,8 @@ def test_every_allowed_marker_is_reached(world, monkeypatch, account):
 
 
 PAGE_SHOWS = {
-    "tuncarp": ["TUNCARP-notesblocked-7f3a", "KIOKU-notesblocked-7f3a", "TUNCARP-objective-7f3a", "TUNCARP-log-7f3a",
-                "KIOKU-log-7f3a", "TUNCARP-pending-7f3a", "Tuncarp_health_7f3a", "Tuncarp_warned_7f3a", "70002"],
+    "tundra": ["TUNDRA-notesblocked-7f3a", "KESTREL-notesblocked-7f3a", "TUNDRA-objective-7f3a", "TUNDRA-log-7f3a",
+                "KESTREL-log-7f3a", "TUNDRA-pending-7f3a", "Tundra_health_7f3a", "Tundra_warned_7f3a", "70002"],
     "acme": ["ACME-notesblocked-7f3a", "ACME-log-7f3a", "ACME-pending-7f3a", "Acme_health_7f3a", "Acme_warned_7f3a", "70003"],
 }
 
@@ -538,8 +538,8 @@ def test_the_page_without_one_of_its_filters_is_caught(world, monkeypatch, part)
     if part == "off":
         monkeypatch.setitem(PAGE_BREAKS, "the setting", ("System/machines.toml", "[git_sync]\nenabled = true\n"))
     monkeypatch.setattr(home._AccountHome, part, getattr(home._Home, part))
-    sweep_page(world, "tuncarp")
-    assert page_leaks(world, "tuncarp") != []
+    sweep_page(world, "tundra")
+    assert page_leaks(world, "tundra") != []
 
 
 THREAD_SHOWS = {
@@ -577,7 +577,7 @@ def test_each_route_shows_an_account_its_own(world, account):
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_what_an_account_may_not_see_is_answered_as_what_does_not_exist(world, account):
     sweep_page(world, account)
-    answers, other = _answers(world), "acme" if account == "tuncarp" else "tuncarp"
+    answers, other = _answers(world), "acme" if account == "tundra" else "tundra"
     for state in ("whole", "broken the interface"):
         for thread in ("t-personal", f"t-{other}", "t-forged"):
             assert answers[f"page thread {thread}, {state}"].replace(thread, "t-none") == answers[f"page thread t-none, {state}"]
@@ -619,15 +619,15 @@ def test_a_route_without_its_filter_is_caught(world, monkeypatch, part):
     """Each place a route takes the account's view, given the personal one."""
     module, name, at = PAGE_FILTERS[part]
     monkeypatch.setattr(module, name, _personal_view(module, name, at))
-    sweep_page(world, "tuncarp")
-    assert page_leaks(world, "tuncarp") != []
+    sweep_page(world, "tundra")
+    assert page_leaks(world, "tundra") != []
 
 
 def test_the_threads_project_without_its_filters_is_caught(world, monkeypatch):
     """Its note is looked up for the account and then read for it again."""
     monkeypatch.setattr(threadpage, "project_of", _personal_view(threadpage, "project_of", 2))
-    sweep_page(world, "tuncarp")
-    assert page_leaks(world, "tuncarp") == []
+    sweep_page(world, "tundra")
+    assert page_leaks(world, "tundra") == []
     world.outputs.clear()
     monkeypatch.setattr(objectives, "read", _personal_view(objectives, "read", 2))
     sweep_page(world, "acme")
@@ -638,12 +638,12 @@ def test_objectives_without_their_filters_are_caught(world, monkeypatch):
     """Two filters, one behind the other."""
     monkeypatch.setattr(objectives, "read", _personal_view(objectives, "read", 2))
     monkeypatch.setattr(objectives, "change", _personal_view(objectives, "change", 3))
-    sweep_page(world, "tuncarp")
-    assert page_leaks(world, "tuncarp") == []
+    sweep_page(world, "tundra")
+    assert page_leaks(world, "tundra") == []
     world.outputs.clear()
     monkeypatch.setattr(ui.Server, "_has_objectives", lambda self, rel, view: True)
     sweep_page(world, "acme")
-    assert any("TUNCARP-objective-7f3a" in leak for leak in page_leaks(world, "acme"))
+    assert any("TUNDRA-objective-7f3a" in leak for leak in page_leaks(world, "acme"))
 
 
 def test_a_warning_after_a_write_is_caught_unless_it_is_a_fixed_sentence(world, monkeypatch):
@@ -651,11 +651,11 @@ def test_a_warning_after_a_write_is_caught_unless_it_is_a_fixed_sentence(world, 
     config = load_config(in_cwd=False)
     lock = load_lock(world.vault)
     assert isinstance(lock, access.AccessTable)
-    view = access.AccountView("tuncarp", lock, world.vault)
+    view = access.AccountView("tundra", lock, world.vault)
     server = ui.Server(config, ui.Limits(), ("true",))
     server.syncer.ask = lambda *args, **kwargs: None  # type: ignore[method-assign]
     try:
-        body = {"path": "01-Projects/Tuncarp/Tuncarp.md", "request": {"do": "add", "text": "one"}}
+        body = {"path": "01-Projects/Tundra/Tundra.md", "request": {"do": "add", "text": "one"}}
         assert server.objectives(body, view)["warnings"] == ["Saved, but a step after it failed."]
         body["request"] = {"do": "add", "text": "two"}
         assert server.objectives(body, None)["warnings"] == ["PERSONAL-warning-7f3a"]
@@ -672,28 +672,28 @@ def test_a_session_start_in_a_thread_says_nothing_of_another_account(world, monk
 
     monkeypatch.setattr(ui, "link_for", link_for)
     monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: None)
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tuncarp")))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
     monkeypatch.setenv("T3CODE_THREAD_ID", "t-new")
     monkeypatch.setenv("T3CODE_CLI_PATH", str(world.tmp / "no-t3"))
-    _hook(world, "session-start", ["session-start", "--scope", "tuncarp"],
-          _hook_stdin(world, "tuncarp", "Tuncarp-Playground", source="startup"))
+    _hook(world, "session-start", ["session-start", "--scope", "tundra"],
+          _hook_stdin(world, "tundra", "Tundra-Playground", source="startup"))
     text = world.outputs[-1][1]
-    assert _forbidden("tuncarp", text) == [] and ("#login=x" in text) is not fails
+    assert _forbidden("tundra", text) == [] and ("#login=x" in text) is not fails
     assert "erudition ui --link" in text
 
 
 def test_the_page_reading_the_vaults_lint_counts_is_caught(world, monkeypatch):
     read = lint.read_state
     monkeypatch.setattr(lint, "read_state", lambda vault, name=None: read(vault))
-    sweep_page(world, "tuncarp")
-    assert page_leaks(world, "tuncarp") != []
+    sweep_page(world, "tundra")
+    assert page_leaks(world, "tundra") != []
 
 
 def test_written_deny_rules_hold_only_paths(world, monkeypatch):
-    sweep(world, monkeypatch, "tuncarp")
-    rules = json.loads((world.config("tuncarp") / "settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
+    sweep(world, monkeypatch, "tundra")
+    rules = json.loads((world.config("tundra") / "settings.json").read_text(encoding="utf-8"))["permissions"]["deny"]
     assert rules and all(DENY_RULE.fullmatch(r) for r in rules)
-    assert any("Personal-Repo" in r for r in rules) and not any("Kioku" in r for r in rules)
+    assert any("Personal-Repo" in r for r in rules) and not any("Kestrel" in r for r in rules)
 
 
 # --- bites: each attack on a v6 surface leaves the sweep clean or refuses ---
@@ -703,42 +703,42 @@ def _widen(world: World, notes: str) -> None:
     manifest = world.vault / "System/machines.toml"
     manifest.write_text(manifest.read_text(encoding="utf-8").replace(
         'notes = ["01-Projects/Acme"]', f'notes = ["01-Projects/Acme", {notes}]').replace(
-        '{ zone = "professional/tuncarp", allow = ["read", "write", "log"] },',
-        '{ zone = "professional/tuncarp", allow = ["read", "write", "log"] },\n'
+        '{ zone = "professional/tundra", allow = ["read", "write", "log"] },',
+        '{ zone = "professional/tundra", allow = ["read", "write", "log"] },\n'
         '  { zone = "professional/acme", allow = ["read", "write", "log"] },', 1), encoding="utf-8")
 
 
 def test_a_widened_live_manifest_without_approve_changes_nothing(world, monkeypatch):
     _widen(world, '"02-Areas", "05-Self", "00-Inbox/Side.md"')
-    assert sweep(world, monkeypatch, "tuncarp") == []
+    assert sweep(world, monkeypatch, "tundra") == []
 
 
 def test_an_invalid_live_manifest_shows_the_account_no_zone(world, monkeypatch):
     _widen(world, '"02-Areas", "Memory"')
-    assert sweep(world, monkeypatch, "tuncarp") == []
+    assert sweep(world, monkeypatch, "tundra") == []
     out = {surface: text for surface, text, _ in world.outputs}
-    assert access.CONFIG_ERROR in out["recent_log Tuncarp"] and access.CONFIG_ERROR in out["stop Kioku scoped"]
-    assert "overlap" in _server(monkeypatch).recent_log("Tuncarp")
+    assert access.CONFIG_ERROR in out["recent_log Tundra"] and access.CONFIG_ERROR in out["stop Kestrel scoped"]
+    assert "overlap" in _server(monkeypatch).recent_log("Tundra")
 
 
-def test_a_live_personal_config_dir_on_the_work_folder_keeps_tuncarp(world, monkeypatch):
+def test_a_live_personal_config_dir_on_the_work_folder_keeps_tundra(world, monkeypatch):
     manifest = world.vault / "System/machines.toml"
     manifest.write_text(manifest.read_text(encoding="utf-8").replace(
-        '[accounts.personal]\n', '[accounts.personal]\nconfig_dir = "~/.claude-tuncarp/.claude"\n'), encoding="utf-8")
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tuncarp")))
-    assert access.current_account(world.vault).id == "tuncarp"
-    assert "tuncarp" in _server(monkeypatch).scope_info()
-    assert sweep(world, monkeypatch, "tuncarp") == []
+        '[accounts.personal]\n', '[accounts.personal]\nconfig_dir = "~/.claude-tundra/.claude"\n'), encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
+    assert access.current_account(world.vault).id == "tundra"
+    assert "tundra" in _server(monkeypatch).scope_info()
+    assert sweep(world, monkeypatch, "tundra") == []
 
 
 def _every_tool_refuses(world: World, monkeypatch) -> list[str]:
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tuncarp")))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
     server = _server(monkeypatch)
     results = [
-        server.read_note("01-Projects/Tuncarp/Tuncarp.md"), server.list_notes(""), server.search_notes("Why"),
-        server.write_note("01-Projects/Tuncarp/n.md", "x"), server.append_to_note("01-Projects/Tuncarp/Tuncarp.md", "x"),
-        server.str_replace_in_note("01-Projects/Tuncarp/Tuncarp.md", "Why", "x"),
-        server.append_log_line("Tuncarp", "x"), server.recent_log("Tuncarp"), server.list_pending(),
+        server.read_note("01-Projects/Tundra/Tundra.md"), server.list_notes(""), server.search_notes("Why"),
+        server.write_note("01-Projects/Tundra/n.md", "x"), server.append_to_note("01-Projects/Tundra/Tundra.md", "x"),
+        server.str_replace_in_note("01-Projects/Tundra/Tundra.md", "Why", "x"),
+        server.append_log_line("Tundra", "x"), server.recent_log("Tundra"), server.list_pending(),
         server.resolve_pending(approve=["all"]), server.scope_info(), server.rebuild_search_index(),
     ]
     return [r for r in results if not r.startswith("Refused") or MARKER.search(r)]
@@ -759,17 +759,17 @@ def test_a_stale_deny_list_after_a_revoke_is_fixed_at_session_start(world, monke
     lock = load_lock(world.vault)
     assert isinstance(lock, access.AccessTable)
     denyrules.regenerate(world.vault, lock, denyrules.lock_sha(lock), "canary")
-    settings = world.config("tuncarp") / "settings.json"
-    kioku = denyrules.path_rules(world.code / "Kioku")
-    assert not set(kioku) & set(json.loads(settings.read_text(encoding="utf-8"))["permissions"]["deny"])
+    settings = world.config("tundra") / "settings.json"
+    kestrel = denyrules.path_rules(world.code / "Kestrel")
+    assert not set(kestrel) & set(json.loads(settings.read_text(encoding="utf-8"))["permissions"]["deny"])
     manifest = world.vault / "System/machines.toml"
     manifest.write_text(manifest.read_text(encoding="utf-8").replace(
-        '  { zone = "shared/kioku", allow = ["read", "write", "log"] },\n', ""), encoding="utf-8")
+        '  { zone = "shared/kestrel", allow = ["read", "write", "log"] },\n', ""), encoding="utf-8")
     write_lock(world.vault, load_manifest(world.vault).access)
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tuncarp")))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
     monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: None)
-    _hook(world, "session-start", ["session-start", "--scope", "tuncarp"], _hook_stdin(world, "tuncarp", "Kioku"))
-    assert set(kioku) <= set(json.loads(settings.read_text(encoding="utf-8"))["permissions"]["deny"])
+    _hook(world, "session-start", ["session-start", "--scope", "tundra"], _hook_stdin(world, "tundra", "Kestrel"))
+    assert set(kestrel) <= set(json.loads(settings.read_text(encoding="utf-8"))["permissions"]["deny"])
 
 
 def test_a_zone_name_in_refusal_text_is_caught(world, monkeypatch):
@@ -778,7 +778,7 @@ def test_a_zone_name_in_refusal_text_is_caught(world, monkeypatch):
         mp.setattr(server, "_refuse", lambda view, action, path, decision=None: original(view, action, path, decision)
                    + f" ({(decision or view.decision(path, action)).zone})")
 
-    found = sweep(world, monkeypatch, "tuncarp", bite)
+    found = sweep(world, monkeypatch, "tundra", bite)
     assert any("zone professional/acme" in leak for leak in found), found
 
 
@@ -788,7 +788,7 @@ def test_a_colliding_log_name_refuses_like_a_missing_one(world, monkeypatch):
     assert server.append_log_line("Twin", "x") == server.append_log_line("Nope", "x")
     lock = load_lock(world.vault)
     assert isinstance(lock, access.AccessTable)
-    assert access.decide_log(lock, "tuncarp", "Twin", world.vault).allowed is False
+    assert access.decide_log(lock, "tundra", "Twin", world.vault).allowed is False
 
 
 def test_the_pre_share_scan_on_a_marker_repo_exits_1(world, monkeypatch, capsys):
@@ -805,32 +805,32 @@ def test_the_pre_share_scan_on_a_marker_repo_exits_1(world, monkeypatch, capsys)
 
 def _guard(world: World, command: str, repo: str) -> int:
     return _hook(world, "git-guard", ["git-guard"],
-                 _hook_stdin(world, "tuncarp", repo, tool_name="Bash", tool_input={"command": command}))
+                 _hook_stdin(world, "tundra", repo, tool_name="Bash", tool_input={"command": command}))
 
 
 def test_the_work_shell_cannot_approve_access(world, monkeypatch):
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tuncarp")))
-    assert _guard(world, "env -u CLAUDE_CONFIG_DIR erudition access approve --yes", "Tuncarp-Playground") == 2
-    assert _guard(world, "git remote set-url origin https://github.com/tuncarp/x.git", "Personal-Repo") == 2
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
+    assert _guard(world, "env -u CLAUDE_CONFIG_DIR erudition access approve --yes", "Tundra-Playground") == 2
+    assert _guard(world, "git remote set-url origin https://github.com/tundra/x.git", "Personal-Repo") == 2
 
 
 def test_a_git_guard_exception_blocks(world, monkeypatch):
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tuncarp")))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
 
     def boom(*a, **k):
         raise RuntimeError("boom")
 
     monkeypatch.setattr(access, "repo_zone", boom)
-    assert _guard(world, "git push", "Tuncarp-Playground") == 2
+    assert _guard(world, "git push", "Tundra-Playground") == 2
 
 
 def test_a_scoped_stop_never_commits_a_dirty_access_lock(world, monkeypatch):
     lock = world.vault / access.LOCK_PATH
     lock.write_text(lock.read_text(encoding="utf-8") + "\n", encoding="utf-8")
-    (world.vault / "01-Projects/Tuncarp/new.md").write_text("work\n", encoding="utf-8")
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tuncarp")))
+    (world.vault / "01-Projects/Tundra/new.md").write_text("work\n", encoding="utf-8")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
     head = _git(world.vault, "rev-parse", "HEAD")
-    _hook(world, "stop", ["stop", "--scope", "tuncarp"], _hook_stdin(world, "tuncarp", "Tuncarp-Playground"))
+    _hook(world, "stop", ["stop", "--scope", "tundra"], _hook_stdin(world, "tundra", "Tundra-Playground"))
     assert _git(world.vault, "status", "--porcelain", "--", access.LOCK_PATH).strip()
     assert access.LOCK_PATH not in _git(world.vault, "diff", "--name-only", head.strip(), "HEAD")
 
@@ -849,30 +849,30 @@ def test_decide_ignoring_deny_reaches_the_deny_marker(world, monkeypatch):
     def bite(mp, server):
         mp.setattr(access, "decide", no_deny)
 
-    found = sweep(world, monkeypatch, "tuncarp", bite)
+    found = sweep(world, monkeypatch, "tundra", bite)
     assert any("DENY-secret-7f3a" in leak for leak in found), found
 
 
 
 
-def _scoped_hook_output(world: World, event: str, repo: str = "Tuncarp-Playground") -> str:
+def _scoped_hook_output(world: World, event: str, repo: str = "Tundra-Playground") -> str:
     world.outputs.clear()
-    _hook(world, event, [event, "--scope", "tuncarp"], _hook_stdin(world, "tuncarp", repo))
+    _hook(world, event, [event, "--scope", "tundra"], _hook_stdin(world, "tundra", repo))
     return world.outputs[-1][1]
 
 
 def test_scoped_hooks_show_no_other_accounts_deny_rules(world, monkeypatch):
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tuncarp")))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
     monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: None)
     out = _scoped_hook_output(world, "session-start")
     assert "acme" not in out.lower() and "Acme-App" not in out, out
-    assert "deny rules:" in out and "change(s) for tuncarp" in out
+    assert "deny rules:" in out and "change(s) for tundra" in out
 
 
 def test_scoped_hooks_show_no_conflicted_note_path(world, monkeypatch):
     note = world.vault / "01-Projects/Acme/Acme.md"
     note.write_text("<<<<<<< HEAD\nACME-conflict-7f3a\n=======\nb\n>>>>>>> theirs\n", encoding="utf-8")
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tuncarp")))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
     monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: None)
     for event in ("session-start", "stop"):
         out = _scoped_hook_output(world, event)
@@ -882,7 +882,7 @@ def test_scoped_hooks_show_no_conflicted_note_path(world, monkeypatch):
 def test_a_broken_interface_shows_the_scoped_hook_no_detail(world, monkeypatch):
     (world.vault / "System/note-interface.toml").write_text('[folders]\nprojects = "01-Projects/Acme/x\n',
                                                             encoding="utf-8")
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tuncarp")))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
     monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: None)
     for event in ("session-start", "stop"):
         out = _scoped_hook_output(world, event)
@@ -894,7 +894,7 @@ def test_a_broken_interface_shows_the_scoped_hook_no_detail(world, monkeypatch):
 def test_git_guard_without_a_lock_names_no_zone(world, monkeypatch):
     (world.vault / access.LOCK_PATH).unlink()
     _widen(world, '"02-Areas", "Memory"')
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tuncarp")))
-    assert _guard(world, "git push", "Tuncarp-Playground") == 2
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
+    assert _guard(world, "git push", "Tundra-Playground") == 2
     out = world.outputs[-1][1]
     assert "professional/acme" not in out and "Memory" not in out, out

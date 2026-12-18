@@ -4,7 +4,7 @@
 
 ## Canary fixture
 
-A fixture vault built once per session (`tests/fixtures/canary_vault/` or generated in a fixture). It has the real Eru shape: the interface, `machines.toml` with a `tuncarp` scope, Templates, `System/Note-Interface.md`.
+A fixture vault built once per session (`tests/fixtures/canary_vault/` or generated in a fixture). It has the real Eru shape: the interface, `machines.toml` with a `tundra` scope, Templates, `System/Note-Interface.md`.
 
 Unique marker strings `CANARY-<place>-7f3a` are planted in every place a scope must not see:
 - `02-Areas/Fitness/Fitness.md` (body and title-like heading)
@@ -20,7 +20,7 @@ Unique marker strings `CANARY-<place>-7f3a` are planted in every place a scope m
 - `04-Archive/old.md`
 - a frontmatter field of a personal note
 
-Allowed markers `ALLOWED-<place>-7f3a` go in the scope's notes, the shared files and a `[[Amblee]]` Log line.
+Allowed markers `ALLOWED-<place>-7f3a` go in the scope's notes, the shared files and a `[[Amber]]` Log line.
 
 ## What the suite runs in scope mode
 

@@ -9,9 +9,9 @@
     - `..` and absolute paths are neither;
     - a backslash path normalises to the same answer.
   - Each validation error in the PRD, each in its own test that asserts the message names the scope.
-  - A symlink (POSIX) or junction (Windows) inside `01-Projects/Tuncarp/` pointing at `02-Areas/` makes a path through it neither readable nor writable. On a platform where the link can't be created in CI, skip with a reason.
-  - `covers_folder`: `01-Projects` → contains; `01-Projects/Tuncarp/Amblee` → inside; `02-Areas` → outside.
-  - `Scope.projects` on a fixture with `01-Projects/Tuncarp/Tuncarp.md`, `Tuncarp/Amblee/Amblee.md` and `Tuncarp/Amblee-Rewrite/Amblee-Rewrite.md` returns those three. A non-project note (`type: resource`) in the folder is excluded.
+  - A symlink (POSIX) or junction (Windows) inside `01-Projects/Tundra/` pointing at `02-Areas/` makes a path through it neither readable nor writable. On a platform where the link can't be created in CI, skip with a reason.
+  - `covers_folder`: `01-Projects` → contains; `01-Projects/Tundra/Amber` → inside; `02-Areas` → outside.
+  - `Scope.projects` on a fixture with `01-Projects/Tundra/Tundra.md`, `Tundra/Amber/Amber.md` and `Tundra/Amber-Rewrite/Amber-Rewrite.md` returns those three. A non-project note (`type: resource`) in the folder is excluded.
   - `resolve_scope`: unset → `None`; unknown → `ScopeError` listing known names; empty string → `None`.
   - Host override wins over `config_dir`, and `~` expands.
 - **Claude-runs (bite):** make `writable` return `readable`. The shared-file test fails (paste). Revert.

@@ -6,12 +6,12 @@
 
 - **Spike first (environment fact for Q21):** does Claude Code apply a `permissions.deny` change in `settings.json` to a running session, or only at the next start? Record the answer and the Claude Code version in Amendments. If only at start: a newly approved lock reaches a work account's repo Read/Edit rules from its **next** session (no hook runs before Claude Code loads settings); 10's checks wait for that.
 - **git-guard (PreToolUse, Bash)** learns the account from the hook input's `transcript_path` (02), which a shell can't unset. For a non-personal account:
-  - a `git commit` or `git push` whose working repo (cwd per command segment, or `-C <path>`) has `repo_zone` = `personal`, or a zone the account can't `write`, is blocked: `tuncarp can't commit to <repo>: it is not in a zone tuncarp can write`;
+  - a `git commit` or `git push` whose working repo (cwd per command segment, or `-C <path>`) has `repo_zone` = `personal`, or a zone the account can't `write`, is blocked: `tundra can't commit to <repo>: it is not in a zone tundra can write`;
   - a working repo the guard can't resolve (`cd "$X" && git push`) is blocked: `can't tell which repo`;
   - `repo_zone` = None (someone else's repo, not claimed): not judged;
   - any command naming `machines.toml` or `access.lock` (Q10) is blocked;
   - any command running `erudition access approve|migrate|purge`, `erudition zone …` or `erudition scope add` is blocked (a work shell could otherwise edit and approve its own grants with `CLAUDE_CONFIG_DIR` unset);
-  - `git remote add|set-url|rename|remove` and `git config` writes to `remote.*` are blocked (rewriting a personal repo's origin to the Tuncarp org would move it into the professional zone);
+  - `git remote add|set-url|rename|remove` and `git config` writes to `remote.*` are blocked (rewriting a personal repo's origin to the Tundra org would move it into the professional zone);
   - with a lock problem, every `commit`/`push` under `projects_root` is blocked with 02's message.
   The destructive-command rules are unchanged for every account.
 - **Fail closed for repo checks:** today `_run_pre_tool_use` allows on any exception (`hooks.py`, "a broken guard must never stop work"). For a non-personal or unresolvable account, an exception in the account, lock or `repo_zone` path exits 2 with `git-guard couldn't check this command`. The destructive-pattern path stays fail-open.
@@ -29,10 +29,10 @@ Creating GitHub identities or tokens; blocking `git` reads; shell reads of perso
 
 ## Edge cases
 
-- Nested path (`Tuncarp-Playground/packages/x`): judged by its top-level folder under `projects_root`.
-- A personal repo moved into `shared/kioku` and approved: its deny entries disappear on the next hook run; git-guard allows commits.
+- Nested path (`Tundra-Playground/packages/x`): judged by its top-level folder under `projects_root`.
+- A personal repo moved into `shared/kestrel` and approved: its deny entries disappear on the next hook run; git-guard allows commits.
 - A repo cloned after the last approve: the fingerprint changes, so its deny entry appears at the next SessionStart, Stop or SessionEnd.
-- A new Tuncarp repo before its remote is added (`git init` under `projects_root`): personal, so commits are blocked until the remote is added or a `repos` entry claims it (08 documents this).
+- A new Tundra repo before its remote is added (`git init` under `projects_root`): personal, so commits are blocked until the remote is added or a `repos` entry claims it (08 documents this).
 - User-added deny rules in the work `settings.json` survive every regeneration.
 
 ## Files

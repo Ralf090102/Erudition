@@ -10,7 +10,7 @@
 
 **CI:** a `smoke` job on all three OSes runs `pytest -m smoke`; the default `pytest` run excludes it through `addopts = "-m 'not smoke'"` (stress keeps running by default, decision Q11).
 
-**Final smoke run on the real setup (wingoat11):** `erudition doctor` from `D:\GitHub\Eru`; `erudition lint` over the vault; the installed MCP server's `list_tools` through the same client; one `append_log_line` into today's Daily as the real write, logged as the version's own event.
+**Final smoke run on the real setup (winbox11):** `erudition doctor` from `D:\GitHub\Eru`; `erudition lint` over the vault; the installed MCP server's `list_tools` through the same client; one `append_log_line` into today's Daily as the real write, logged as the version's own event.
 
 **May touch:** `tests/test_smoke.py`, `pyproject.toml` (marker, addopts), `.github/workflows/tests.yml` (smoke job). **Must not touch:** `erudition/`.
 

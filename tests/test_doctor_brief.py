@@ -13,7 +13,7 @@ import pytest
 
 from erudition import doctor, hooks
 from erudition.manifest import host_key
-from test_hooks_scope import AMBLEE, _brief, _context, _hook, _write, env  # noqa: F401
+from test_hooks_scope import AMBER, _brief, _context, _hook, _write, env  # noqa: F401
 
 SENTINEL = "SENTINEL-detail-text"
 TAIL = "from the personal account"
@@ -43,46 +43,46 @@ def _line(env, capsys):
 
 
 def test_all_ok_gives_no_line(env, capsys):
-    _cache(env, "tuncarp", [("ok", "vault", None), ("info", "host", None)])
+    _cache(env, "tundra", [("ok", "vault", None), ("info", "host", None)])
     assert _line(env, capsys) is None
 
 
 def test_problems_list_fails_first_each_id_once_three_at_most(env, capsys):
-    _cache(env, "tuncarp", [("warn", "settings", None), ("fail", "commands", "git"), ("fail", "skills", None),
+    _cache(env, "tundra", [("warn", "settings", None), ("fail", "commands", "git"), ("fail", "skills", None),
                             ("warn", "hooks", None), ("fail", "commands", "uv"), ("ok", "vault", None)])
     assert _line(env, capsys) == (
-        f"doctor (today): ❌ commands, ❌ skills, ⚠️ settings, +1 more → run erudition doctor --scope tuncarp {TAIL}")
+        f"doctor (today): ❌ commands, ❌ skills, ⚠️ settings, +1 more → run erudition doctor --scope tundra {TAIL}")
 
 
 def test_missing_file(env, capsys):
     assert _line(env, capsys) == (
-        f"doctor: no result on this host yet → run erudition doctor --scope tuncarp {TAIL}")
+        f"doctor: no result on this host yet → run erudition doctor --scope tundra {TAIL}")
 
 
 def test_stale_all_ok(env, capsys):
-    _cache(env, "tuncarp", [("ok", "vault", None)], age_days=8)
+    _cache(env, "tundra", [("ok", "vault", None)], age_days=8)
     assert _line(env, capsys) == (
-        f"doctor (8d ago, stale): no problems then → rerun erudition doctor --scope tuncarp {TAIL}")
+        f"doctor (8d ago, stale): no problems then → rerun erudition doctor --scope tundra {TAIL}")
 
 
 def test_age_is_whole_days_and_stale_after_seven(env, capsys):
-    _cache(env, "tuncarp", [("fail", "skills", None)], age_days=1)
+    _cache(env, "tundra", [("fail", "skills", None)], age_days=1)
     assert _line(env, capsys).startswith("doctor (1d ago): ❌ skills")
-    _cache(env, "tuncarp", [("fail", "skills", None)], age_days=7)
+    _cache(env, "tundra", [("fail", "skills", None)], age_days=7)
     assert _line(env, capsys).startswith("doctor (7d ago): ❌ skills")
-    _cache(env, "tuncarp", [("fail", "skills", None)], age_days=9)
+    _cache(env, "tundra", [("fail", "skills", None)], age_days=9)
     assert _line(env, capsys).startswith("doctor (9d ago, stale): ❌ skills")
-    _cache(env, "tuncarp", [("ok", "vault", None)], age_days=7)
+    _cache(env, "tundra", [("ok", "vault", None)], age_days=7)
     assert _line(env, capsys) is None
 
 
 def _unreadable(env, capsys):
-    return _line(env, capsys) == f"doctor: last result unreadable → rerun erudition doctor --scope tuncarp {TAIL}"
+    return _line(env, capsys) == f"doctor: last result unreadable → rerun erudition doctor --scope tundra {TAIL}"
 
 
 @pytest.mark.parametrize("text", ["{not json", "[" * 200_000], ids=["torn", "deep"])
 def test_bad_json_is_unreadable(env, capsys, text):
-    path = _cache(env, "tuncarp", [("ok", "vault", None)])
+    path = _cache(env, "tundra", [("ok", "vault", None)])
     path.write_text(text, encoding="utf-8")
     assert _unreadable(env, capsys)
 
@@ -97,36 +97,36 @@ def test_bad_json_is_unreadable(env, capsys, text):
     lambda d: d["checks"][0].update(id=["skills"]),
 ])
 def test_invalid_documents_are_unreadable(env, capsys, mutate):
-    _cache(env, "tuncarp", [("ok", "vault", None)], mutate=mutate)
+    _cache(env, "tundra", [("ok", "vault", None)], mutate=mutate)
     assert _unreadable(env, capsys)
 
 
 def test_a_json_list_is_unreadable(env, capsys):
-    path = _cache(env, "tuncarp", [("ok", "vault", None)])
+    path = _cache(env, "tundra", [("ok", "vault", None)])
     path.write_text("[1]", encoding="utf-8")
     assert _unreadable(env, capsys)
-    assert doctor.read_cached(env["vault"], "..", "tuncarp") == "unreadable"  # a host name that is a path
+    assert doctor.read_cached(env["vault"], "..", "tundra") == "unreadable"  # a host name that is a path
 
 
 def test_scoped_brief_ignores_personal_file_and_never_shows_details(env, capsys):
     _cache(env, "personal", [("fail", "skills", None), ("fail", "deny", None)])
     assert _line(env, capsys) == (
-        f"doctor: no result on this host yet → run erudition doctor --scope tuncarp {TAIL}")
-    _cache(env, "tuncarp", [("fail", "deny", None)])
+        f"doctor: no result on this host yet → run erudition doctor --scope tundra {TAIL}")
+    _cache(env, "tundra", [("fail", "deny", None)])
     brief = _brief(env, capsys)
     assert SENTINEL not in brief and "skills" not in brief
     assert str(env["vault"]) not in brief
 
 
 def test_the_line_follows_the_header(env, capsys):
-    _cache(env, "tuncarp", [("fail", "skills", None)])
+    _cache(env, "tundra", [("fail", "skills", None)])
     lines = _brief(env, capsys).splitlines()
-    assert lines[0].startswith("Scope tuncarp") and lines[1].startswith("doctor (today)")
+    assert lines[0].startswith("Scope tundra") and lines[1].startswith("doctor (today)")
 
 
 def test_line_is_at_most_200_bytes(env, capsys):
     ids = ["vault", "required_skills", "credential_helper", "user_config"]
-    _cache(env, "tuncarp", [("fail", i, None) for i in ids] + [("warn", "gh_login", None)], age_days=100)
+    _cache(env, "tundra", [("fail", i, None) for i in ids] + [("warn", "gh_login", None)], age_days=100)
     line = _line(env, capsys)
     assert len(line.encode("utf-8")) <= 200
     assert line.startswith("doctor (100d ago, stale): ❌ vault, ❌ required_skills, ❌ credential_helper, +2 more")
@@ -145,19 +145,19 @@ def test_worst_case_brief_fits_and_keeps_doctor_line_and_gotchas(env, capsys):
              + "\n".join(f"- look {i} " + "y" * 2000 for i in range(20)) + "\n")
     gotchas = "## Gotchas\n" + "\n".join(f"- gotcha {i} " + "z" * 2000 for i in range(40)) + "\n\n"
     decisions = "\n".join(f"- 2026-12-0{i} " + "d" * 400 for i in range(1, 9))
-    text = (AMBLEE.replace("- [ ] fix the login flow", long_now)
+    text = (AMBER.replace("- [ ] fix the login flow", long_now)
             .replace("## Why\nClient app.\n", "## Why\nClient app.\n" + state)
             .replace("## Links\n", gotchas + "## Links\n")
             .replace("- 2026-12-04 Deploy on Fly.", decisions))
-    _write(env["vault"] / "01-Projects/Tuncarp/Amblee/Amblee.md", text)
+    _write(env["vault"] / "01-Projects/Tundra/Amber/Amber.md", text)
     daily = next((env["vault"] / "Daily").iterdir())
-    _write(daily, "---\ntype: daily\n---\n\n## Log\n" + "".join(f"- [[Amblee]] {'w' * 300} (manual)\n" for _ in range(8)))
-    _cache(env, "tuncarp", [("fail", "vault", None), ("fail", "credential_helper", None),
+    _write(daily, "---\ntype: daily\n---\n\n## Log\n" + "".join(f"- [[Amber]] {'w' * 300} (manual)\n" for _ in range(8)))
+    _cache(env, "tundra", [("fail", "vault", None), ("fail", "credential_helper", None),
                             ("fail", "required_skills", None), ("warn", "gh_login", None)], age_days=100)
     brief = _brief(env, capsys)
     assert len(brief.encode("utf-8")) <= hooks.BRIEF_LIMIT
     assert "doctor (100d ago, stale): ❌ vault" in brief
-    assert "Gotchas:\n- gotcha 0" in brief and "[[Amblee#Gotchas]]" in brief
+    assert "Gotchas:\n- gotcha 0" in brief and "[[Amber#Gotchas]]" in brief
     for part in ("Now:", "Where to look first:", "Next ticket: 02 login-fix", "Recent decisions:", "Recent Log:"):
         assert part in brief
 
@@ -167,9 +167,9 @@ def test_a_failing_reader_fails_open(env, capsys, monkeypatch):
         raise RuntimeError(SENTINEL)
 
     monkeypatch.setattr(doctor, "read_cached", boom)
-    code, out, err = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    code, out, err = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     brief = _context(out)
-    assert code == 0 and brief.startswith("Scope tuncarp") and "doctor" not in brief
+    assert code == 0 and brief.startswith("Scope tundra") and "doctor" not in brief
     assert err.strip().splitlines() == ["doctor line skipped"]
 
 
@@ -192,16 +192,16 @@ def test_personal_missing_and_unreadable(env):
 
 
 def test_the_real_hook_as_a_subprocess(env):
-    _cache(env, "tuncarp", [("fail", "skills", None)])
+    _cache(env, "tundra", [("fail", "skills", None)])
     child_env = {k: v for k, v in os.environ.items() if k not in ("CLAUDE_CONFIG_DIR", "ERUDITION_SCOPE")}
     child_env.update(CLAUDE_CONFIG_DIR=str(env["config"]), ERUDITION_VAULT_PATH=str(env["vault"]),
                      ERUDITION_HOST=host_key())
-    done = subprocess.run([sys.executable, "-m", "erudition", "hook", "session-start", "--scope", "tuncarp"],
+    done = subprocess.run([sys.executable, "-m", "erudition", "hook", "session-start", "--scope", "tundra"],
                           input=json.dumps({"cwd": str(env["repo"])}), capture_output=True, text=True,
                           env=child_env, timeout=60)
     assert done.returncode == 0, done.stderr
     context = json.loads(done.stdout)["hookSpecificOutput"]["additionalContext"]
-    assert f"doctor (today): ❌ skills → run erudition doctor --scope tuncarp {TAIL}" in context
+    assert f"doctor (today): ❌ skills → run erudition doctor --scope tundra {TAIL}" in context
     assert SENTINEL not in context
 
 

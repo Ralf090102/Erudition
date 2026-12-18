@@ -1,5 +1,5 @@
 """A temp vault, home and code folder for the repo-guard and deny-rule tests
-(v6 ticket 06): a work account `tuncarp` with its own config folder, and
+(v6 ticket 06): a work account `tundra` with its own config folder, and
 repos under `projects_root` with real git origins."""
 
 from __future__ import annotations
@@ -28,31 +28,31 @@ schema = 2
 [accounts.personal]
 github = ["Ralf090102"]
 
-[accounts.tuncarp]
+[accounts.tundra]
 config_dir = "~/.claude-work/.claude"
 grants = [
-  {{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }},
+  {{ zone = "professional/tundra", allow = ["read", "write", "log"] }},
 ]
 
-[zones."professional/tuncarp"]
-notes = ["01-Projects/Tuncarp"]
-remotes = ["github.com/tuncarp"]
+[zones."professional/tundra"]
+notes = ["01-Projects/Tundra"]
+remotes = ["github.com/tundra"]
 """
 
-KIOKU_ZONE = '\n[zones."shared/kioku"]\nnotes = ["01-Projects/Kioku"]\nrepos = ["Kioku"]\n'
+KESTREL_ZONE = '\n[zones."shared/kestrel"]\nnotes = ["01-Projects/Kestrel"]\nrepos = ["Kestrel"]\n'
 
-def with_grant(zone: str, allow: str, extra: str = KIOKU_ZONE) -> str:
-    """MANIFEST with tuncarp granted `allow` (`"read", "write"`) on `zone`,
+def with_grant(zone: str, allow: str, extra: str = KESTREL_ZONE) -> str:
+    """MANIFEST with tundra granted `allow` (`"read", "write"`) on `zone`,
     plus the `extra` zone tables."""
-    mine = '  {{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }},\n'
+    mine = '  {{ zone = "professional/tundra", allow = ["read", "write", "log"] }},\n'
     assert mine in MANIFEST
     return MANIFEST.replace(mine, mine + f'  {{{{ zone = "{zone}", allow = [{allow}] }}}},\n') + extra
 
 
 REPOS = {
-    "Kioku": "git@github.com:Ralf090102/Kioku.git",
+    "Kestrel": "git@github.com:Ralf090102/Kestrel.git",
     "JAT": "https://github.com/Ralf090102/Job-Application-Tracker.git",
-    "Playground": "https://github.com/Tuncarp/playground.git",
+    "Playground": "https://github.com/Tundra/playground.git",
     "ThirdParty": "https://github.com/someone-else/lib.git",
 }
 
@@ -108,8 +108,8 @@ def build(tmp: Path, monkeypatch) -> World:
     for rel, text in {
         "System/note-interface.toml": '[folders]\nprojects = "01-Projects"\ndaily = "Daily/{yyyy}-{mm}-{dd}.md"\n'
                                       'daily_template = "Templates/Daily.md"\n',
-        "01-Projects/Tuncarp/Tuncarp.md": "---\ntype: project\n---\n\n# Tuncarp\n",
-        "01-Projects/Kioku/Kioku.md": "---\ntype: project\n---\n\n# Kioku\n",
+        "01-Projects/Tundra/Tundra.md": "---\ntype: project\n---\n\n# Tundra\n",
+        "01-Projects/Kestrel/Kestrel.md": "---\ntype: project\n---\n\n# Kestrel\n",
     }.items():
         (world.vault / rel).parent.mkdir(parents=True, exist_ok=True)
         (world.vault / rel).write_text(text, encoding="utf-8")

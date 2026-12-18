@@ -273,19 +273,19 @@ def test_resolve_keeps_the_draft_for_edits_it_cannot_use_and_reports_an_id_named
            "- [[Alpha]] drafted (auto:session@win) ^a1\n"
            "- [[Alpha]] second (auto:session@win) ^b2\n"
            "- [[Alpha]] third (auto:session@win) ^c3\n"
-           "- [[Alpha]] fourth (auto:session@win, tuncarp) ^d4\n")
+           "- [[Alpha]] fourth (auto:session@win, tundra) ^d4\n")
     report = pending.resolve_pending(
         vault, interface, approve=["a1", "a1"],
         edits={"a1": "new", "b2": "[[Beta]] moved\n project", "c3": "→ ", "d4": "fourth, edited"},
-        today=TODAY, account="tuncarp",
+        today=TODAY, account="tundra",
     )
     assert (report.approved, report.unknown, report.paths) == (["a1", "b2", "c3", "d4"], ["a1"], [DAILY])
     assert daily(vault) == (
         "## Log\n"
         "- [[Alpha]] hand-edited, no source ^a1\n"
-        "- [[Beta]] moved project (auto:session@win, tuncarp) ^b2\n"
+        "- [[Beta]] moved project (auto:session@win, tundra) ^b2\n"
         "- [[Alpha]] third (auto:session@win) ^c3\n"
-        "- [[Alpha]] fourth, edited (auto:session@win, tuncarp) ^d4"
+        "- [[Alpha]] fourth, edited (auto:session@win, tundra) ^d4"
     )
 
 
