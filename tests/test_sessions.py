@@ -1062,7 +1062,6 @@ def test_never_used_names_what_no_call_touched_from_the_tenth_prompt_after_the_c
     assert sessions.never_used(read(log.data(), tmp_path), split) == []
     attached(log, type="queued_command", prompt="And one more", commandMode="prompt")
     assert sessions.never_used(read(log.data(), tmp_path), split) == [
-        reported("acme-skills:report", 340, kind="skill", key="acme-skills:report"),
         reported("plan-trip", 120, kind="skill", key="plan-trip"),
     ]
     assert read(log.data(), tmp_path).tokens == 30_000
@@ -1174,3 +1173,23 @@ def test_the_notes_come_from_the_providers_own_steps(tmp_path, monkeypatch):
     record = toy.open(toy.transcripts(tmp_path)[0]).read()
     assert split_for(toy, record, None, tmp_path / "cache").as_json()["parts"] == [
         {"name": "Talk", "group": "conversation", "tokens": 33}, {"name": "Vault notes", "group": "notes", "tokens": 7}]
+
+
+@pytest.mark.parametrize(("rows", "used", "unused"), [
+    (["pdf"], ["anthropic-skills:pdf"], []),
+    (["anthropic-skills:deep-research"], ["deep-research"], []),
+    (["pdf", "anthropic-skills:pdf"], ["anthropic-skills:pdf"], ["pdf"]),
+    (["pdf", "anthropic-skills:pdf"], ["pdf"], ["anthropic-skills:pdf"]),
+    (["pdf"], ["notpdf", "acme:pdfs"], ["pdf"]),
+])
+def test_a_skill_listed_bare_or_prefixed_counts_as_used_under_the_other_spelling(tmp_path, rows, used, unused):
+    """`/context` lists some claude.ai sync skills bare (`pdf`) while the
+    Skill tool runs them prefixed (`anthropic-skills:pdf`); two rows that
+    differ only by the prefix stay two skills."""
+    log = Log()
+    for n in range(sessions.NEVER_USED_FROM):
+        log.prompt(f"Go {n}")
+    said(log, "a1", 50_000, *(call(f"t{n}", "Skill", skill=name) for n, name in enumerate(used)))
+    split = sessions.Split(60_000, 400_000, [{"name": "Skills", "group": "setup", "tokens": 100, "items": [
+        reported(name, 10, kind="claude.ai sync", key=name) for name in rows]}])
+    assert [item["name"] for item in sessions.never_used(read(log.data(), tmp_path), split)] == unused

@@ -258,19 +258,34 @@ def never_used(record: Record, split: Split | None) -> list[dict[str, Any]]:
     """The servers and skills in the split the session never used, largest
     first, each `{"name", "kind": "server" or "skill", "tokens", "source",
     "key"}`; none before the `NEVER_USED_FROM`th prompt by a person since
-    the latest compaction. A skill counts as used only under its name as
-    the split prints it: `pdf` and `acme:pdf` are two skills."""
+    the latest compaction. `/context` lists some prefixed skills bare
+    (`pdf` for the Skill tool's `anthropic-skills:pdf`), so a skill also
+    counts as used under the other spelling, unless the split lists that
+    spelling as a skill of its own."""
     if split is None or record.prompts < NEVER_USED_FROM:
         return []
     unused = []
     for part in split.parts:
+        listed = {item["name"] for item in part.get("items", [])} if part["name"] == "Skills" else set()
         for item in part.get("items", []):
             name = item["name"]
             if part["name"] == "MCP tools" and name not in record.servers_used:
                 unused.append({**_without(item, "items"), "kind": "server"})
-            elif part["name"] == "Skills" and name not in record.skills_used:
+            elif part["name"] == "Skills" and not _skill_used(name, record.skills_used, listed):
                 unused.append({**item, "kind": "skill"})
     return sorted(unused, key=lambda item: -item["tokens"])
+
+
+def _skill_used(name: str, used: set[str], listed: set[str]) -> bool:
+    """`name` as the split lists it was used as written, or under its other
+    spelling (bare for prefixed, any `prefix:name` for bare) that the split
+    doesn't list."""
+    if name in used:
+        return True
+    if ":" in name:
+        bare = name.rsplit(":", 1)[1]
+        return bare in used and bare not in listed
+    return any(spelling.endswith(f":{name}") and spelling not in listed for spelling in used)
 
 
 def _without(item: dict[str, Any], key: str) -> dict[str, Any]:
