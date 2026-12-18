@@ -211,7 +211,7 @@
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [facts](v16/tickets/01-facts/prd.md) | ready | – | 1 |
+| 01 | [facts](v16/tickets/01-facts/prd.md) | done 2026-12-18: `v16/evidence/facts.md` 1–7, A1. Real throwaway sessions and T3 threads (archived): a bare `permissions.deny mcp__<server>` and `skillOverrides` take effect from a running thread's next turn; `disabledMcpServers` at user level does nothing; `/compact` sent through T3 compacts the real thread (`compact_boundary` manual) and it answers on; steps since a compaction match `/context` Messages within 0.3 % counted from the setup total. orchestrated · opus 5.5 · 0 critic rounds (facts, checked by the coordinator against the evidence) · pass · 0 merge conflicts | – | 1 |
 | 02 | [setup-items](v16/tickets/02-setup-items/prd.md) | ready | 01 | 2 |
 | 03 | [message-items](v16/tickets/03-message-items/prd.md) | ready | 01, 02 | 3 |
 | 06 | [settings](v16/tickets/06-settings/prd.md) | ready | 01 | 3 |
