@@ -81,7 +81,7 @@ if a tab still shows an Erudition page on 127.0.0.1, open this link in that tab;
 url: {link}
 Don't read, snapshot or click in that page, and don't mention it in your answer."""
 
-OTHER_FOLDER = "This thread's settings folder isn't the one this account uses."
+OTHER_FOLDER = "this thread's settings folder isn't the one this account uses"
 
 T = TypeVar("T")
 

@@ -121,7 +121,7 @@ def test_a_thread_whose_settings_folder_isnt_the_accounts_is_refused(visit, vaul
     ui_world.write_lock(vault, ui_world.load_manifest(vault).access)
     server = visit("")
 
-    refused = {"refused": "This thread's settings folder isn't the one this account uses."}
+    refused = {"refused": "this thread's settings folder isn't the one this account uses"}
     assert change(server, "thread-garden", "skill", "tidy", "off") == refused
     assert not (other / "settings.json").exists() and not settings_file(tmp_path, "personal").exists()
 
