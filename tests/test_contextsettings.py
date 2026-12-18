@@ -455,6 +455,17 @@ def test_a_change_record_whose_settings_write_never_landed_is_ignored(world, mon
     assert "permissions" not in json.loads(_settings(world).read_text())
 
 
+@pytest.mark.parametrize("bad", [{"at": 3}, {"before": None}, {"thread": ["x"]}, {"undone": 1}, {"pending": "yes"}])
+def test_a_change_record_with_a_field_of_another_type_is_skipped(world, bad):
+    acct = _account(world)
+    good = cs.set_skill(acct, "docs", "off")
+    record = json.loads((acct.changes / f"{good.id}.json").read_text())
+    (acct.changes / "20990101T000000000000Z-0000beef.json").write_text(json.dumps({**record, "item": "other", **bad}))
+
+    assert [c["id"] for c in cs.state(acct)["changed"]] == [good.id]
+    cs.undo(acct, good.id)
+
+
 def test_a_skill_two_sources_list_under_one_key_has_one_state_and_one_entry(world):
     """02 may list `tdd` as a User and a Built-in skill with one key: one
     `skillOverrides` entry covers both, and a protected key stays protected."""

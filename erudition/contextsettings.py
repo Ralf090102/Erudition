@@ -445,13 +445,23 @@ def _records(acct: Account, settings: dict) -> list[Change]:
     return sorted(found, key=lambda c: (c.at, c.id), reverse=True)
 
 
+_TEXT_FIELDS = ("at", "account", "item", "before", "after")
+
+
 def _record(path: Path) -> Change | None:
+    """The change a record file holds, or None when a field is missing, of
+    another type, or unknown."""
     data = dailynote.read_json(path)
     try:
         change = Change(id=path.stem, **{k: v for k, v in data.items() if k != "id"})
     except TypeError:
         return None
-    return change if change.kind in ("server", "skill") else None
+    well_typed = (
+        all(isinstance(getattr(change, name), str) for name in _TEXT_FIELDS)
+        and all(getattr(change, name) is None or isinstance(getattr(change, name), str) for name in ("thread", "undone"))
+        and isinstance(change.pending, bool)
+    )
+    return change if well_typed and change.kind in ("server", "skill") else None
 
 
 def _without_pending(change: Change) -> dict:
