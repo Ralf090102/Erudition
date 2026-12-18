@@ -2186,6 +2186,33 @@ def check_compact_now(site: Callable[..., Site], shots: Path) -> None:
     page.screenshot(path=shots / "compact-refused-400-dark.png")
 
 
+def check_compact_now_that_t3_code_was_slow_to_take_keeps_watching(site: Callable[..., Site], shots: Path) -> None:
+    s = site(normal, page_world)
+    page = s.beside(GARDEN)
+    form = page.locator("form.compact")
+    form.wait_for()
+    asks: list[Route] = []
+
+    def slow(route: Route) -> None:
+        asks.append(route)
+        route.fulfill(json={"asked": True, "unsure": True})
+    page.route("**/api/compact", slow)
+    button = form.get_by_role("button", name="Compact now")
+    button.click()
+    form.get_by_text("T3 Code took long to answer; the compaction may still come").wait_for()
+    assert button.get_attribute("aria-disabled") == "true"
+    button.click(force=True)
+    page.wait_for_timeout(300)
+    assert len(asks) == 1, "a second compaction was asked while one may still come"
+    page.set_viewport_size({"width": 400, "height": 900})
+    no_findings(page)
+    page.screenshot(path=shots / "compact-unsure-400.png")
+    answers(page, "/api/thread", lambda said: said["context"].update(compactions=said["context"]["compactions"] + 1))
+    form.get_by_text("Compacted", exact=True).wait_for(timeout=12_000)
+    assert button.get_attribute("aria-disabled") is None
+    s.close()
+
+
 def check_compact_now_is_only_on_the_accounts_own_thread(site: Callable[..., Site]) -> None:
     s = site(normal, page_world)
     page = s.beside("thread-bakery")

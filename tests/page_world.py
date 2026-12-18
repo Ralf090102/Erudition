@@ -48,7 +48,7 @@ CONTEXT = """\
 | mcp__my-notes__read_note | my-notes | 900 |
 | mcp__my-notes__write_note | my-notes | 700 |
 | mcp__weather__forecast | weather | 480 |
-| mcp__my__tracker__list_tasks | my__tracker | 20 |
+| mcp__my__tracker__list_tasks | my__tracker | 1.2k |
 
 ### Memory Files
 

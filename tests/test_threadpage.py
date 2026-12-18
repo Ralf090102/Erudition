@@ -227,7 +227,7 @@ def test_the_context_names_what_fills_it_item_by_item(vault):
     assert ("read_note", "01-Projects/Bakery/Oven.md", 9) in [(i["name"], i.get("target"), i["times"]) for i in found["notes"]["items"]]
     assert named(found["repeats"]["items"]) == [("read_note", "01-Projects/Bakery/Oven.md")]
     assert [(item["name"], item["kind"]) for item in found["never_used"]["items"]] == [
-        ("weather", "server"), ("plan-trip", "skill"), ("tidy", "skill"), ("my__tracker", "server")]
+        ("my__tracker", "server"), ("weather", "server"), ("plan-trip", "skill"), ("tidy", "skill")]
     top = found["top"]
     assert len(top) == 10 and [item["tokens"] for item in top] == sorted((item["tokens"] for item in top), reverse=True)
     assert {item["group"] for item in top} >= {"Messages", "Memory files"}

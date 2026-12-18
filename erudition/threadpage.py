@@ -32,7 +32,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
 from erudition import access, contextsettings, dailynote, home, hooks, lint, logline, objectives, sessions, summarise, themes, threads
 from erudition.access import AccountView
@@ -280,18 +280,24 @@ def _waits_on_answer(command: str, thread: str) -> bool | None:
     return count > 0 if type(count) is int else None
 
 
-def _send(thread: str, message: str) -> bool:
+Sent = Literal["sent", "not sent", "unsure"]
+
+
+def _send(thread: str, message: str) -> Sent:
     """Give `message` to T3 Code for `thread`, as its next turn. The message
-    goes on stdin, so no shell or `.cmd` reads it."""
+    goes on stdin, so no shell or `.cmd` reads it. "unsure" when T3 Code
+    took longer than `SEND_TIMEOUT` to answer: it may have queued it."""
     command = _t3(thread)
     if command is None:
-        return False
+        return "not sent"
     try:
         # platform: `t3 thread send <thread> -` reads the message from stdin.
         done = summarise.run([command, "thread", "send", thread, "-"], message, SEND_TIMEOUT, None, dict(os.environ))
+    except subprocess.TimeoutExpired:
+        return "unsure"
     except (OSError, subprocess.SubprocessError):
-        return False
-    return done.returncode == 0
+        return "not sent"
+    return "sent" if done.returncode == 0 else "not sent"
 
 
 class Threads:
@@ -394,8 +400,11 @@ class Threads:
         next turn (v16 fact 4: queued behind a running turn, nothing
         interrupted), for a thread of the viewer's own account. Refused while
         the thread waits on a question, which the text would answer, and
-        when T3 Code doesn't say. The page sees the compaction in the
-        thread's `compactions`."""
+        when T3 Code doesn't say. `t3 thread send` has no way to refuse
+        while a question is open, so a question asked between the check and
+        the send still takes the text as its answer. `{"asked": True,
+        "unsure": True}` when T3 Code was too slow to say it took it. The
+        page sees the compaction in the thread's `compactions`."""
         bound = lookup(self.vault, thread, view)
         if bound is None or bound.account != (view.account if view else access.PERSONAL):
             return {"refused": NOT_HERE}
@@ -407,7 +416,8 @@ class Threads:
         waits = _waits_on_answer(command, bound.thread)
         if waits is not False:
             return {"refused": NOT_SEEN if waits is None else WAITING}
-        return {"asked": True} if _send(bound.thread, f"/compact {instructions}".rstrip()) else {"refused": NOT_TAKEN}
+        sent = _send(bound.thread, f"/compact {instructions}".rstrip())
+        return {"asked": True} if sent == "sent" else {"asked": True, "unsure": True} if sent == "unsure" else {"refused": NOT_TAKEN}
 
     def _own_account(self, thread: str, view: AccountView | None) -> contextsettings.Account | None:
         """The account of the thread's session, when it is the viewer's own:

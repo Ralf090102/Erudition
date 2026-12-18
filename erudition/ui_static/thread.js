@@ -131,28 +131,29 @@ async function undo(thread, t, id) {
 
 /* "Compact now": one request at a time; after T3 Code took it, the
    thread's compactions say whether it came. */
+const WATCHING = ["asked", "unsure"];
 async function compactNow(thread, t) {
-  if (t.compact.state === "sending" || t.compact.state === "asked") return;
+  if (t.compact.state === "sending" || WATCHING.includes(t.compact.state)) return;
   const from = t.doc?.context?.compactions ?? 0;
   t.compact = {state: "sending", from};
   draw();
   const said = await call("/api/compact", {thread, instructions: t.compactText.trim()});
   if (said.asked) {
-    t.compact = {state: "asked", from, timer: setTimeout(() => {
-      if (t.compact.state !== "asked") return;
+    t.compact = {state: said.unsure ? "unsure" : "asked", from, timer: setTimeout(() => {
+      if (!WATCHING.includes(t.compact.state)) return;
       t.compact = {state: "none"};
       say("No compaction seen.");
       drawSoon();
     }, COMPACT_WAIT_MS)};
     t.compactText = "";
-    say("Compaction asked.");
+    say(said.unsure ? "T3 Code took long to answer; the compaction may still come." : "Compaction asked.");
   } else {
     t.compact = {state: "refused", reason: `${reason(said.refused ?? said.error)}.`};
   }
   draw();
 }
 function sawCompaction(t) {
-  if (t.compact.state !== "asked" || (t.doc.context?.compactions ?? 0) <= t.compact.from) return;
+  if (!WATCHING.includes(t.compact.state) || (t.doc.context?.compactions ?? 0) <= t.compact.from) return;
   clearTimeout(t.compact.timer);
   t.compact = {state: "done"};
   say("Compacted.");

@@ -179,13 +179,14 @@ def test_a_change_still_pending_isnt_told(visit, vault):
 # --- compact now --------------------------------------------------------------------------
 
 FAKE_T3 = """\
-import json, os, sys
+import json, os, sys, time
 if sys.argv[1:3] == ["thread", "show"]:
     shown = os.environ.get("FAKE_T3_SHOW")
     print(shown if shown is not None else json.dumps({"thread": {"threadId": sys.argv[3], "pendingRequestCount": int(os.environ.get("FAKE_T3_PENDING", "0"))}}))
     sys.exit(0)
 with open(os.environ["FAKE_T3_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read()}) + "\\n")
+time.sleep(float(os.environ.get("FAKE_T3_SLOW", "0")))
 sys.exit(int(os.environ.get("FAKE_T3_EXIT", "0")))
 """
 
@@ -245,6 +246,17 @@ def test_instructions_are_one_line_of_at_most_500_characters(visit, t3, instruct
 def test_compact_now_says_when_t3_code_didnt_take_it(visit, t3, monkeypatch):
     monkeypatch.setenv("FAKE_T3_EXIT", "1")
     assert compact(visit("acme"), "thread-bakery", "x") == {"refused": "T3 Code didn't take the message."}
+
+
+def test_compact_now_that_t3_code_was_slow_to_take_says_it_may_still_come(vault, t3, monkeypatch):
+    """The send started and T3 Code didn't answer in time: it may have
+    queued the message, so the page is told it doesn't know, not refused."""
+    import ui_world
+
+    monkeypatch.setenv("FAKE_T3_SLOW", "10")
+    monkeypatch.setattr(threadpage, "SEND_TIMEOUT", 1.5)
+    assert threadpage.Threads(ui_world.config()).compact("thread-garden", "x", None) == {"asked": True, "unsure": True}
+    assert [call["stdin"] for call in t3()] == ["/compact x"]
 
 
 def test_compact_now_says_when_there_is_no_t3_code(visit, tmp_path, monkeypatch):

@@ -42,10 +42,11 @@ export function contextPart(context, asking, live) {
 /* --- compacting now: one request at a time, then the thread's compactions
    say whether it came --- */
 
-const COMPACT_SAYS = {sending: "Asking T3 Code\u2026", asked: "Compaction asked", done: "Compacted", none: "No compaction seen"};
+const COMPACT_SAYS = {sending: "Asking T3 Code\u2026", asked: "Compaction asked", done: "Compacted", none: "No compaction seen",
+  unsure: "T3 Code took long to answer; the compaction may still come"};
 function compactPart(context, live) {
   if (!context.compact || !live) return null;
-  const {state, reason} = live.compact, busy = state === "sending" || state === "asked";
+  const {state, reason} = live.compact, busy = ["sending", "asked", "unsure"].includes(state);
   const text = h("input", {type: "text", maxlength: 500, "data-k": "compact text", "aria-label": "What the compaction should keep, if anything",
     placeholder: "What to keep, if anything", oninput: event => live.typed(event.target.value)});
   text.value = live.compactText;

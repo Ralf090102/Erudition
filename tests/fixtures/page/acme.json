@@ -309,13 +309,13 @@
        },
        {
         "name": "my__tracker",
-        "tokens": 20,
+        "tokens": 1200,
         "source": "reported",
         "key": "my__tracker",
         "items": [
          {
           "name": "list_tasks",
-          "tokens": 20,
+          "tokens": 1200,
           "source": "reported",
           "key": "mcp__my__tracker__list_tasks"
          }
@@ -532,13 +532,13 @@
         },
         {
          "name": "my__tracker",
-         "tokens": 20,
+         "tokens": 1200,
          "source": "reported",
          "key": "my__tracker",
          "items": [
           {
            "name": "list_tasks",
-           "tokens": 20,
+           "tokens": 1200,
            "source": "reported",
            "key": "mcp__my__tracker__list_tasks"
           }
@@ -1251,6 +1251,14 @@
     "never_used": {
      "items": [
       {
+       "name": "my__tracker",
+       "tokens": 1200,
+       "source": "reported",
+       "key": "my__tracker",
+       "kind": "server",
+       "switchable": false
+      },
+      {
        "name": "weather",
        "tokens": 480,
        "source": "reported",
@@ -1270,14 +1278,6 @@
        "source": "reported",
        "kind": "skill",
        "key": "tidy"
-      },
-      {
-       "name": "my__tracker",
-       "tokens": 20,
-       "source": "reported",
-       "key": "my__tracker",
-       "kind": "server",
-       "switchable": false
       }
      ],
      "more": 0
@@ -1334,6 +1334,14 @@
       "group": "Messages"
      },
      {
+      "name": "list_tasks",
+      "tokens": 1200,
+      "source": "reported",
+      "key": "mcp__my__tracker__list_tasks",
+      "parent": "my__tracker",
+      "group": "MCP tools"
+     },
+     {
       "name": "<code>/Shop-Site/CLAUDE.md",
       "tokens": 1200,
       "source": "reported",
@@ -1355,14 +1363,6 @@
       "source": "estimate",
       "times": 1,
       "group": "Messages"
-     },
-     {
-      "name": "read_note",
-      "tokens": 900,
-      "source": "reported",
-      "key": "mcp__my-notes__read_note",
-      "parent": "my-notes",
-      "group": "MCP tools"
      }
     ],
     "compact": true
