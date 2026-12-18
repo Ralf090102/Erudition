@@ -66,7 +66,7 @@ enabled = true
 """
 
 FAKE_CLAUDE = textwrap.dedent(
-    """
+    r"""
     import json, os, sys
     args = sys.argv[1:]
     home = os.environ.get("USERPROFILE") if os.name == "nt" else os.environ["HOME"]
@@ -74,6 +74,24 @@ FAKE_CLAUDE = textwrap.dedent(
     path = os.path.join(folder, ".claude.json")
     if args[:2] == ["auth", "status"]:
         print(json.dumps({"loggedIn": False}))
+        sys.exit(0)
+    if args[:1] == ["-p"] and args[-1:] == ["/context"]:
+        mine = os.environ.get("CLAUDE_CONFIG_DIR")
+        owner = os.path.basename(os.path.dirname(mine)).removeprefix(".claude-").upper() if mine else "PERSONAL"
+        vault = os.path.join(os.path.dirname(home), "vault")
+        rows = [
+            "**Tokens:** 20k / 200k (10%)", "", "| Category | Tokens | Percentage |", "|---|---|---|",
+            "| System prompt | 3k | 1.5% |", "| MCP tools | 1k | 0.5% |", "| Memory files | 2k | 1% |",
+            "| Skills | 200 | 0.1% |", "| Messages | 14k | 7% |", "| Free space | 147k | 73.5% |",
+            "| Autocompact buffer | 33k | 16.5% |", "", "### MCP Tools", "", "| Tool | Server | Tokens |", "|---|---|---|",
+            f"| mcp__{owner.lower()}-notes__read_note | {owner.lower()}-notes | 1k |", "", "### Memory Files", "",
+            "| Type | Path | Tokens |", "|---|---|---|",
+            f"| Project | {vault}/05-Self/PERSONAL-claudemd-7f3a/CLAUDE.md | 1k |",
+            f"| Project | {vault}\\05-Self\\PERSONAL-backslash-7f3a\\CLAUDE.md | 600 |",
+            f"| User | {folder}/CLAUDE.md | 400 |", "", "### Skills", "", "| Skill | Source | Tokens |", "|---|---|---|",
+            f"| {owner}-skill-7f3a | User | ~200 |",
+        ]
+        print(json.dumps({"type": "result", "is_error": False, "result": "\n".join(rows)}))
         sys.exit(0)
     data = json.load(open(path, encoding="utf-8")) if os.path.exists(path) else {}
     servers = data.setdefault("mcpServers", {})

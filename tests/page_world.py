@@ -33,11 +33,40 @@ CONTEXT = """\
 
 | Category | Tokens | Percentage |
 |----------|--------|------------|
-| System prompt | 5k | 2.5% |
-| Messages | 45k | 22.5% |
+| System prompt | 2.7k | 1.4% |
+| MCP tools | 2.1k | 1.1% |
+| Memory files | 2k | 1% |
+| Skills | 200 | 0.1% |
+| Messages | 43k | 21.5% |
 | Free space | 117k | 58.5% |
 | Autocompact buffer | 33k | 16.5% |
+
+### MCP Tools
+
+| Tool | Server | Tokens |
+|------|--------|--------|
+| mcp__my-notes__read_note | my-notes | 900 |
+| mcp__my-notes__write_note | my-notes | 700 |
+| mcp__weather__forecast | weather | 480 |
+| mcp__my__tracker__list_tasks | my__tracker | 1.2k |
+
+### Memory Files
+
+| Type | Path | Tokens |
+|------|------|--------|
+| Project | {code}/Shop-Site/CLAUDE.md | 1.2k |
+| Project | {vault}/01-Projects/Garden/CLAUDE.md | 800 |
+
+### Skills
+
+| Skill | Source | Tokens |
+|-------|--------|--------|
+| plan-trip | User | ~120 |
+| tidy | Built-in | ~60 |
 """
+"""What `claude`'s `/context` says of both sessions: a memory file in the
+vault that acme may not read, one outside it, and a server and skills
+neither session uses."""
 NOTES = {
     "01-Projects/Bakery/Bakery.md": """\
 ---
@@ -130,6 +159,7 @@ def garden_session(vault: Path, code: Path) -> Transcript:
     log.compaction(167_000, 12_000)
     log.tool("mcp__my-notes__append_log_line", {"project": "Garden", "what": "Measured the beds", "outcome": "3 m each"},
              "Logged to Daily/2026-03-10.md: …", 50_000)
+    busy(log, "01-Projects/Garden/Beds.md", 52_000)
     return log
 
 
@@ -145,15 +175,28 @@ def bakery_session(vault: Path, code: Path) -> Transcript:
     log.tool("mcp__my-notes__append_log_line", {"project": "Garden", "what": "Not for acme", "outcome": ""}, "Logged to …", 14_000)
     log.tool("mcp__my-notes__append_log_line", {"project": "Bakery", "what": "Fixed the order form", "outcome": "Live"},
              "Logged to …", 40_000)
+    log.tool("Grep", {"pattern": "Garden plans"}, "No matches found", 41_000)
+    log.tool("Read", {"file_path": "README.md"}, "z" * 2000, 43_000)
+    log.tool("Read", {"file_path": f"../../{vault.name}/01-Projects/Garden/Garden.md"}, "<tool_use_error>Refused</tool_use_error>", 43_500)
+    busy(log, "01-Projects/Bakery/Oven.md", 44_000)
     return log
 
 
-def fake_claude(folder: Path, monkeypatch) -> None:
-    """A `claude` that answers `/context` with `CONTEXT`. It stands in for
-    the real one, whose table tests/test_sessions.py describes."""
+def busy(log: Transcript, note: str, tokens: int) -> None:
+    """Ten prompts by a person, each answered by reading `note` again: a
+    repeat, and enough prompts for "loaded, never used"."""
+    for n in range(10):
+        log.prompt(f"And step {n + 1}")
+        log.tool("mcp__my-notes__read_note", {"path": note}, "y" * 400, tokens + n * 500)
+
+
+def fake_claude(folder: Path, monkeypatch, vault: Path, code: Path, context: str = CONTEXT) -> None:
+    """A `claude` that answers `/context` with `context`. It stands in for
+    the real one, whose tables tests/test_sessions.py describes."""
     folder.mkdir(exist_ok=True)
     script = folder / "fake.py"
-    script.write_text(f"import json\nprint(json.dumps({{'type': 'result', 'is_error': False, 'result': {CONTEXT!r}}}))\n",
+    context = context.format(vault=vault, code=code)
+    script.write_text(f"import json\nprint(json.dumps({{'type': 'result', 'is_error': False, 'result': {context!r}}}))\n",
                       encoding="utf-8")
     if os.name == "nt":
         (folder / "claude.cmd").write_text(f'@"{sys.executable}" "{script}" %*\n', encoding="utf-8")
@@ -161,6 +204,40 @@ def fake_claude(folder: Path, monkeypatch) -> None:
         (folder / "claude").write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
         (folder / "claude").chmod(0o755)
     monkeypatch.setenv("PATH", str(folder) + os.pathsep + os.environ["PATH"])
+
+
+FAKE_T3 = """\
+import json, sys
+from pathlib import Path
+here = Path(sys.argv[0]).parent
+if sys.argv[1:3] == ["thread", "show"]:
+    pending = here / "t3-pending"
+    count = int(pending.read_text()) if pending.exists() else 0
+    print(json.dumps({"thread": {"threadId": sys.argv[3], "projectId": "p-page", "providerInstanceId": "page", "pendingRequestCount": count}}))
+elif sys.argv[1:3] == ["thread", "send"]:
+    with open(here / "t3-sent.jsonl", "a", encoding="utf-8") as sent:
+        sent.write(json.dumps({"thread": sys.argv[3], "text": sys.stdin.read()}) + "\\n")
+else:
+    sys.exit(1)
+"""
+
+
+def fake_t3(folder: Path, monkeypatch) -> None:
+    """T3 Code's `t3` as the page uses it: `thread show` says how many
+    requests wait (`t3-pending` beside it, else none), `thread send` writes
+    the message to `t3-sent.jsonl` beside it. The real one's shape is v16's
+    fact 4 and threadpage's `_waits_on_answer`."""
+    folder.mkdir(exist_ok=True)
+    script = folder / "fake_t3.py"
+    script.write_text(FAKE_T3, encoding="utf-8")
+    if os.name == "nt":
+        command = folder / "t3.cmd"
+        command.write_text(f'@"{sys.executable}" "{script}" %*\n', encoding="utf-8")
+    else:
+        command = folder / "t3"
+        command.write_text(f'#!/bin/sh\nexec "{sys.executable}" "{script}" "$@"\n', encoding="utf-8")
+        command.chmod(0o755)
+    monkeypatch.setenv("T3CODE_CLI_PATH", str(command))
 
 
 def build(tmp: Path, monkeypatch) -> Path:
@@ -189,7 +266,8 @@ def build(tmp: Path, monkeypatch) -> Path:
         threadpage.bind(vault, thread, str(session.save(home / folder)))
     for path in [*vault.rglob("*.md"), *home.rglob("*.md")]:
         os.utime(path, (NOTES_AT, NOTES_AT))
-    fake_claude(tmp / "bin", monkeypatch)
+    fake_claude(tmp / "bin", monkeypatch, vault, code)
+    fake_t3(tmp / "bin", monkeypatch)
     ui_world.write(vault, ".gitignore", ".erudition/\n")
     git(tmp, "init", "-q", "--bare", "remote.git")
     git(vault, "init", "-q", "-b", "main")

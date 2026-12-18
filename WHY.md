@@ -73,6 +73,8 @@ It shows any note but has no editor, because Obsidian is a better one and a seco
 
 An agent's answer rarely says which notes it worked from, or that its context is nearly full. The thread's page shows both. It takes them from the conversation Claude Code already saves, so the agent reports nothing and can't forget to. The agent is asked for one thing, to open the page, because only it can reach the browser beside its thread. How full a context is counts against the point where threads really compact, since a share of the model's window would look low right before it happens. What depends on Claude Code sits behind one adapter, so another program can be added without touching the page.
 
+The list of what fills a context mixes three kinds of number, and the page marks which is which instead of pretending to one precision. The total at each answer is exact: Claude Code records it. The set-up items are what Claude Code's `/context` reports. Nothing reports how one step's growth divides among the files, results and prompts that came in, so Erudition estimates each from its size and scales the estimates to the step's exact growth; the items then add up to the total `/context` gives, and the page never shows two totals that disagree. Turning a server or skill off writes the account's own settings rather than a repo's: T3 Code runs every thread in a fresh worktree, and a repo's untracked settings file would neither reach the next thread nor stay with one account.
+
 The file that ties a thread to its session can be written by any shell, so it only says where to look. Whose thread it is follows from the account folder the conversation really lies in.
 
 ### Sync holds what nobody has seen

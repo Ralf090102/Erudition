@@ -264,17 +264,119 @@
      {
       "name": "System prompt",
       "group": "setup",
-      "tokens": 5000
+      "tokens": 2700
+     },
+     {
+      "name": "MCP tools",
+      "group": "setup",
+      "tokens": 2100,
+      "items": [
+       {
+        "name": "my-notes",
+        "tokens": 1600,
+        "source": "reported",
+        "key": "my-notes",
+        "items": [
+         {
+          "name": "read_note",
+          "tokens": 900,
+          "source": "reported",
+          "key": "mcp__my-notes__read_note"
+         },
+         {
+          "name": "write_note",
+          "tokens": 700,
+          "source": "reported",
+          "key": "mcp__my-notes__write_note"
+         }
+        ],
+        "more": 0
+       },
+       {
+        "name": "weather",
+        "tokens": 480,
+        "source": "reported",
+        "key": "weather",
+        "items": [
+         {
+          "name": "forecast",
+          "tokens": 480,
+          "source": "reported",
+          "key": "mcp__weather__forecast"
+         }
+        ],
+        "more": 0
+       },
+       {
+        "name": "my__tracker",
+        "tokens": 1200,
+        "source": "reported",
+        "key": "my__tracker",
+        "items": [
+         {
+          "name": "list_tasks",
+          "tokens": 1200,
+          "source": "reported",
+          "key": "mcp__my__tracker__list_tasks"
+         }
+        ],
+        "more": 0,
+        "switchable": false
+       }
+      ],
+      "more": 0
+     },
+     {
+      "name": "Memory files",
+      "group": "setup",
+      "tokens": 2000,
+      "items": [
+       {
+        "name": "<code>/Shop-Site/CLAUDE.md",
+        "tokens": 1200,
+        "source": "reported",
+        "kind": "Project"
+       },
+       {
+        "name": "a vault note",
+        "tokens": 800,
+        "source": "reported",
+        "kind": "Project"
+       }
+      ],
+      "more": 0
+     },
+     {
+      "name": "Skills",
+      "group": "setup",
+      "tokens": 200,
+      "items": [
+       {
+        "name": "plan-trip",
+        "tokens": 120,
+        "source": "reported",
+        "kind": "User",
+        "key": "plan-trip"
+       },
+       {
+        "name": "tidy",
+        "tokens": 60,
+        "source": "reported",
+        "kind": "Built-in",
+        "key": "tidy"
+       }
+      ],
+      "more": 0
      },
      {
       "name": "Messages",
       "group": "conversation",
-      "tokens": 44996
+      "tokens": 37976
      },
      {
       "name": "Vault notes",
       "group": "notes",
-      "tokens": 4
+      "tokens": 5024
      },
      {
       "name": "Free space",
@@ -303,10 +405,10 @@
    "provider": "claude",
    "title": "Order form",
    "context": {
-    "tokens": 40000,
+    "tokens": 48500,
     "window": 200000,
     "limit": 167000,
-    "share": 0.2395,
+    "share": 0.2904,
     "compactions": 0,
     "growth": [
      [
@@ -324,6 +426,58 @@
      [
       "2026-03-10T07:08:00.000Z",
       40000
+     ],
+     [
+      "2026-03-10T07:10:00.000Z",
+      41000
+     ],
+     [
+      "2026-03-10T07:12:00.000Z",
+      43000
+     ],
+     [
+      "2026-03-10T07:14:00.000Z",
+      43500
+     ],
+     [
+      "2026-03-10T07:17:00.000Z",
+      44000
+     ],
+     [
+      "2026-03-10T07:20:00.000Z",
+      44500
+     ],
+     [
+      "2026-03-10T07:23:00.000Z",
+      45000
+     ],
+     [
+      "2026-03-10T07:26:00.000Z",
+      45500
+     ],
+     [
+      "2026-03-10T07:29:00.000Z",
+      46000
+     ],
+     [
+      "2026-03-10T07:32:00.000Z",
+      46500
+     ],
+     [
+      "2026-03-10T07:35:00.000Z",
+      47000
+     ],
+     [
+      "2026-03-10T07:38:00.000Z",
+      47500
+     ],
+     [
+      "2026-03-10T07:41:00.000Z",
+      48000
+     ],
+     [
+      "2026-03-10T07:44:00.000Z",
+      48500
      ]
     ],
     "split": {
@@ -333,17 +487,119 @@
       {
        "name": "System prompt",
        "group": "setup",
-       "tokens": 5000
+       "tokens": 2700
+      },
+      {
+       "name": "MCP tools",
+       "group": "setup",
+       "tokens": 2100,
+       "items": [
+        {
+         "name": "my-notes",
+         "tokens": 1600,
+         "source": "reported",
+         "key": "my-notes",
+         "items": [
+          {
+           "name": "read_note",
+           "tokens": 900,
+           "source": "reported",
+           "key": "mcp__my-notes__read_note"
+          },
+          {
+           "name": "write_note",
+           "tokens": 700,
+           "source": "reported",
+           "key": "mcp__my-notes__write_note"
+          }
+         ],
+         "more": 0
+        },
+        {
+         "name": "weather",
+         "tokens": 480,
+         "source": "reported",
+         "key": "weather",
+         "items": [
+          {
+           "name": "forecast",
+           "tokens": 480,
+           "source": "reported",
+           "key": "mcp__weather__forecast"
+          }
+         ],
+         "more": 0
+        },
+        {
+         "name": "my__tracker",
+         "tokens": 1200,
+         "source": "reported",
+         "key": "my__tracker",
+         "items": [
+          {
+           "name": "list_tasks",
+           "tokens": 1200,
+           "source": "reported",
+           "key": "mcp__my__tracker__list_tasks"
+          }
+         ],
+         "more": 0,
+         "switchable": false
+        }
+       ],
+       "more": 0
+      },
+      {
+       "name": "Memory files",
+       "group": "setup",
+       "tokens": 2000,
+       "items": [
+        {
+         "name": "<code>/Shop-Site/CLAUDE.md",
+         "tokens": 1200,
+         "source": "reported",
+         "kind": "Project"
+        },
+        {
+         "name": "a vault note",
+         "tokens": 800,
+         "source": "reported",
+         "kind": "Project"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "name": "Skills",
+       "group": "setup",
+       "tokens": 200,
+       "items": [
+        {
+         "name": "plan-trip",
+         "tokens": 120,
+         "source": "reported",
+         "kind": "User",
+         "key": "plan-trip"
+        },
+        {
+         "name": "tidy",
+         "tokens": 60,
+         "source": "reported",
+         "kind": "Built-in",
+         "key": "tidy"
+        }
+       ],
+       "more": 0
       },
       {
        "name": "Messages",
        "group": "conversation",
-       "tokens": 44996
+       "tokens": 37976
       },
       {
        "name": "Vault notes",
        "group": "notes",
-       "tokens": 4
+       "tokens": 5024
       },
       {
        "name": "Free space",
@@ -356,7 +612,760 @@
        "tokens": 33000
       }
      ]
-    }
+    },
+    "messages": {
+     "items": [
+      {
+       "name": "Reply",
+       "kind": "reply",
+       "tokens": 21998,
+       "source": "estimate",
+       "times": 2
+      },
+      {
+       "name": "append_log_line",
+       "kind": "tool",
+       "tokens": 5002,
+       "source": "estimate",
+       "times": 2
+      },
+      {
+       "name": "Your prompt",
+       "kind": "prompt",
+       "tokens": 3000,
+       "source": "estimate",
+       "times": 1
+      },
+      {
+       "name": "Reply",
+       "kind": "reply",
+       "tokens": 2137,
+       "source": "estimate",
+       "times": 10
+      },
+      {
+       "name": "Reply",
+       "kind": "reply",
+       "tokens": 1239,
+       "source": "estimate",
+       "times": 1
+      },
+      {
+       "name": "Reply",
+       "kind": "reply",
+       "tokens": 1000,
+       "source": "estimate",
+       "times": 1
+      },
+      {
+       "name": "Grep",
+       "kind": "tool",
+       "tokens": 1000,
+       "source": "estimate",
+       "times": 1
+      },
+      {
+       "name": "Read",
+       "kind": "file",
+       "tokens": 497,
+       "source": "estimate",
+       "target": "<code>/Shop-Site/README.md",
+       "target_kind": "path",
+       "times": 1
+      },
+      {
+       "name": "Reply",
+       "kind": "reply",
+       "tokens": 245,
+       "source": "estimate",
+       "times": 2
+      },
+      {
+       "name": "Read",
+       "kind": "tool",
+       "tokens": 206,
+       "source": "estimate",
+       "target": "a vault note",
+       "target_kind": "path",
+       "times": 1
+      },
+      {
+       "name": "Your prompt",
+       "kind": "prompt",
+       "tokens": 52,
+       "source": "estimate",
+       "times": 1
+      },
+      {
+       "name": "Your prompt",
+       "kind": "prompt",
+       "tokens": 12,
+       "source": "estimate",
+       "times": 1
+      },
+      {
+       "name": "Your prompt",
+       "kind": "prompt",
+       "tokens": 11,
+       "source": "estimate",
+       "times": 1
+      },
+      {
+       "name": "Your prompt",
+       "kind": "prompt",
+       "tokens": 11,
+       "source": "estimate",
+       "times": 1
+      },
+      {
+       "name": "Your prompt",
+       "kind": "prompt",
+       "tokens": 11,
+       "source": "estimate",
+       "times": 1
+      },
+      {
+       "name": "Your prompt",
+       "kind": "prompt",
+       "tokens": 11,
+       "source": "estimate",
+       "times": 1
+      },
+      {
+       "name": "Your prompt",
+       "kind": "prompt",
+       "tokens": 11,
+       "source": "estimate",
+       "times": 1
+      },
+      {
+       "name": "Your prompt",
+       "kind": "prompt",
+       "tokens": 11,
+       "source": "estimate",
+       "times": 1
+      },
+      {
+       "name": "Your prompt",
+       "kind": "prompt",
+       "tokens": 11,
+       "source": "estimate",
+       "times": 1
+      },
+      {
+       "name": "Your prompt",
+       "kind": "prompt",
+       "tokens": 11,
+       "source": "estimate",
+       "times": 1
+      }
+     ],
+     "more": 0,
+     "unplaced": 0,
+     "steps": [
+      {
+       "at": "2026-03-10T07:02:00.000Z",
+       "tokens": 10000,
+       "growth": 3000,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "Your prompt",
+         "kind": "prompt",
+         "tokens": 3000,
+         "source": "estimate"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "at": "2026-03-10T07:04:00.000Z",
+       "tokens": 12000,
+       "growth": 2000,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "Reply",
+         "kind": "reply",
+         "tokens": 1651,
+         "source": "estimate"
+        },
+        {
+         "name": "read_note",
+         "kind": "note",
+         "tokens": 349,
+         "source": "estimate",
+         "target": "a vault note",
+         "target_kind": "path"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "at": "2026-03-10T07:06:00.000Z",
+       "tokens": 14000,
+       "growth": 2000,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "Reply",
+         "kind": "reply",
+         "tokens": 1239,
+         "source": "estimate"
+        },
+        {
+         "name": "write_note",
+         "kind": "note",
+         "tokens": 761,
+         "source": "estimate",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "at": "2026-03-10T07:08:00.000Z",
+       "tokens": 40000,
+       "growth": 26000,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "Reply",
+         "kind": "reply",
+         "tokens": 21153,
+         "source": "estimate"
+        },
+        {
+         "name": "append_log_line",
+         "kind": "tool",
+         "tokens": 4847,
+         "source": "estimate"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "at": "2026-03-10T07:10:00.000Z",
+       "tokens": 41000,
+       "growth": 1000,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "Reply",
+         "kind": "reply",
+         "tokens": 845,
+         "source": "estimate"
+        },
+        {
+         "name": "append_log_line",
+         "kind": "tool",
+         "tokens": 155,
+         "source": "estimate"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "at": "2026-03-10T07:12:00.000Z",
+       "tokens": 43000,
+       "growth": 2000,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "Reply",
+         "kind": "reply",
+         "tokens": 1000,
+         "source": "estimate"
+        },
+        {
+         "name": "Grep",
+         "kind": "tool",
+         "tokens": 1000,
+         "source": "estimate"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "at": "2026-03-10T07:14:00.000Z",
+       "tokens": 43500,
+       "growth": 500,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "Read",
+         "kind": "file",
+         "tokens": 497,
+         "source": "estimate",
+         "target": "<code>/Shop-Site/README.md",
+         "target_kind": "path"
+        },
+        {
+         "name": "Reply",
+         "kind": "reply",
+         "tokens": 3,
+         "source": "estimate"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "at": "2026-03-10T07:17:00.000Z",
+       "tokens": 44000,
+       "growth": 500,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "Reply",
+         "kind": "reply",
+         "tokens": 242,
+         "source": "estimate"
+        },
+        {
+         "name": "Read",
+         "kind": "tool",
+         "tokens": 206,
+         "source": "estimate",
+         "target": "a vault note",
+         "target_kind": "path"
+        },
+        {
+         "name": "Your prompt",
+         "kind": "prompt",
+         "tokens": 52,
+         "source": "estimate"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "at": "2026-03-10T07:20:00.000Z",
+       "tokens": 44500,
+       "growth": 500,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "read_note",
+         "kind": "note",
+         "tokens": 435,
+         "source": "estimate",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        {
+         "name": "Reply",
+         "kind": "reply",
+         "tokens": 54,
+         "source": "estimate"
+        },
+        {
+         "name": "Your prompt",
+         "kind": "prompt",
+         "tokens": 11,
+         "source": "estimate"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "at": "2026-03-10T07:23:00.000Z",
+       "tokens": 45000,
+       "growth": 500,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "read_note",
+         "kind": "note",
+         "tokens": 435,
+         "source": "estimate",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        {
+         "name": "Reply",
+         "kind": "reply",
+         "tokens": 54,
+         "source": "estimate"
+        },
+        {
+         "name": "Your prompt",
+         "kind": "prompt",
+         "tokens": 11,
+         "source": "estimate"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "at": "2026-03-10T07:26:00.000Z",
+       "tokens": 45500,
+       "growth": 500,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "read_note",
+         "kind": "note",
+         "tokens": 435,
+         "source": "estimate",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        {
+         "name": "Reply",
+         "kind": "reply",
+         "tokens": 54,
+         "source": "estimate"
+        },
+        {
+         "name": "Your prompt",
+         "kind": "prompt",
+         "tokens": 11,
+         "source": "estimate"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "at": "2026-03-10T07:29:00.000Z",
+       "tokens": 46000,
+       "growth": 500,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "read_note",
+         "kind": "note",
+         "tokens": 435,
+         "source": "estimate",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        {
+         "name": "Reply",
+         "kind": "reply",
+         "tokens": 54,
+         "source": "estimate"
+        },
+        {
+         "name": "Your prompt",
+         "kind": "prompt",
+         "tokens": 11,
+         "source": "estimate"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "at": "2026-03-10T07:32:00.000Z",
+       "tokens": 46500,
+       "growth": 500,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "read_note",
+         "kind": "note",
+         "tokens": 435,
+         "source": "estimate",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        {
+         "name": "Reply",
+         "kind": "reply",
+         "tokens": 54,
+         "source": "estimate"
+        },
+        {
+         "name": "Your prompt",
+         "kind": "prompt",
+         "tokens": 11,
+         "source": "estimate"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "at": "2026-03-10T07:35:00.000Z",
+       "tokens": 47000,
+       "growth": 500,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "read_note",
+         "kind": "note",
+         "tokens": 435,
+         "source": "estimate",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        {
+         "name": "Reply",
+         "kind": "reply",
+         "tokens": 54,
+         "source": "estimate"
+        },
+        {
+         "name": "Your prompt",
+         "kind": "prompt",
+         "tokens": 11,
+         "source": "estimate"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "at": "2026-03-10T07:38:00.000Z",
+       "tokens": 47500,
+       "growth": 500,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "read_note",
+         "kind": "note",
+         "tokens": 435,
+         "source": "estimate",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        {
+         "name": "Reply",
+         "kind": "reply",
+         "tokens": 54,
+         "source": "estimate"
+        },
+        {
+         "name": "Your prompt",
+         "kind": "prompt",
+         "tokens": 11,
+         "source": "estimate"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "at": "2026-03-10T07:41:00.000Z",
+       "tokens": 48000,
+       "growth": 500,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "read_note",
+         "kind": "note",
+         "tokens": 435,
+         "source": "estimate",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        {
+         "name": "Reply",
+         "kind": "reply",
+         "tokens": 54,
+         "source": "estimate"
+        },
+        {
+         "name": "Your prompt",
+         "kind": "prompt",
+         "tokens": 11,
+         "source": "estimate"
+        }
+       ],
+       "more": 0
+      },
+      {
+       "at": "2026-03-10T07:44:00.000Z",
+       "tokens": 48500,
+       "growth": 500,
+       "unscaled": false,
+       "items": [
+        {
+         "name": "read_note",
+         "kind": "note",
+         "tokens": 434,
+         "source": "estimate",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        {
+         "name": "Reply",
+         "kind": "reply",
+         "tokens": 54,
+         "source": "estimate"
+        },
+        {
+         "name": "Your prompt",
+         "kind": "prompt",
+         "tokens": 12,
+         "source": "estimate"
+        }
+       ],
+       "more": 0
+      }
+     ]
+    },
+    "notes": {
+     "items": [
+      {
+       "name": "read_note",
+       "kind": "note",
+       "tokens": 3914,
+       "source": "estimate",
+       "target": "01-Projects/Bakery/Oven.md",
+       "target_kind": "path",
+       "times": 9
+      },
+      {
+       "name": "write_note",
+       "kind": "note",
+       "tokens": 761,
+       "source": "estimate",
+       "target": "01-Projects/Bakery/Oven.md",
+       "target_kind": "path",
+       "times": 1
+      },
+      {
+       "name": "read_note",
+       "kind": "note",
+       "tokens": 349,
+       "source": "estimate",
+       "target": "a vault note",
+       "target_kind": "path",
+       "times": 1
+      }
+     ],
+     "more": 0
+    },
+    "repeats": {
+     "items": [
+      {
+       "name": "read_note",
+       "kind": "note",
+       "tokens": 3914,
+       "source": "estimate",
+       "target": "01-Projects/Bakery/Oven.md",
+       "target_kind": "path",
+       "times": 9
+      }
+     ],
+     "more": 0
+    },
+    "never_used": {
+     "items": [
+      {
+       "name": "my__tracker",
+       "tokens": 1200,
+       "source": "reported",
+       "key": "my__tracker",
+       "kind": "server",
+       "switchable": false
+      },
+      {
+       "name": "weather",
+       "tokens": 480,
+       "source": "reported",
+       "key": "weather",
+       "kind": "server"
+      },
+      {
+       "name": "plan-trip",
+       "tokens": 120,
+       "source": "reported",
+       "kind": "skill",
+       "key": "plan-trip"
+      },
+      {
+       "name": "tidy",
+       "tokens": 60,
+       "source": "reported",
+       "kind": "skill",
+       "key": "tidy"
+      }
+     ],
+     "more": 0
+    },
+    "top": [
+     {
+      "name": "Reply",
+      "kind": "reply",
+      "tokens": 21998,
+      "source": "estimate",
+      "times": 2,
+      "group": "Messages"
+     },
+     {
+      "name": "append_log_line",
+      "kind": "tool",
+      "tokens": 5002,
+      "source": "estimate",
+      "times": 2,
+      "group": "Messages"
+     },
+     {
+      "name": "read_note",
+      "kind": "note",
+      "tokens": 3914,
+      "source": "estimate",
+      "target": "01-Projects/Bakery/Oven.md",
+      "target_kind": "path",
+      "times": 9,
+      "group": "Vault notes"
+     },
+     {
+      "name": "Your prompt",
+      "kind": "prompt",
+      "tokens": 3000,
+      "source": "estimate",
+      "times": 1,
+      "group": "Messages"
+     },
+     {
+      "name": "Reply",
+      "kind": "reply",
+      "tokens": 2137,
+      "source": "estimate",
+      "times": 10,
+      "group": "Messages"
+     },
+     {
+      "name": "Reply",
+      "kind": "reply",
+      "tokens": 1239,
+      "source": "estimate",
+      "times": 1,
+      "group": "Messages"
+     },
+     {
+      "name": "list_tasks",
+      "tokens": 1200,
+      "source": "reported",
+      "key": "mcp__my__tracker__list_tasks",
+      "parent": "my__tracker",
+      "group": "MCP tools"
+     },
+     {
+      "name": "<code>/Shop-Site/CLAUDE.md",
+      "tokens": 1200,
+      "source": "reported",
+      "kind": "Project",
+      "group": "Memory files"
+     },
+     {
+      "name": "Reply",
+      "kind": "reply",
+      "tokens": 1000,
+      "source": "estimate",
+      "times": 1,
+      "group": "Messages"
+     },
+     {
+      "name": "Grep",
+      "kind": "tool",
+      "tokens": 1000,
+      "source": "estimate",
+      "times": 1,
+      "group": "Messages"
+     }
+    ],
+    "compact": true
    },
    "project": {
     "name": "Bakery",
@@ -418,6 +1427,56 @@
    ],
    "story": {
     "events": [
+     {
+      "kind": "read",
+      "at": "2026-03-10T07:45:00.000Z",
+      "path": "01-Projects/Bakery/Oven.md"
+     },
+     {
+      "kind": "read",
+      "at": "2026-03-10T07:42:00.000Z",
+      "path": "01-Projects/Bakery/Oven.md"
+     },
+     {
+      "kind": "read",
+      "at": "2026-03-10T07:39:00.000Z",
+      "path": "01-Projects/Bakery/Oven.md"
+     },
+     {
+      "kind": "read",
+      "at": "2026-03-10T07:36:00.000Z",
+      "path": "01-Projects/Bakery/Oven.md"
+     },
+     {
+      "kind": "read",
+      "at": "2026-03-10T07:33:00.000Z",
+      "path": "01-Projects/Bakery/Oven.md"
+     },
+     {
+      "kind": "read",
+      "at": "2026-03-10T07:30:00.000Z",
+      "path": "01-Projects/Bakery/Oven.md"
+     },
+     {
+      "kind": "read",
+      "at": "2026-03-10T07:27:00.000Z",
+      "path": "01-Projects/Bakery/Oven.md"
+     },
+     {
+      "kind": "read",
+      "at": "2026-03-10T07:24:00.000Z",
+      "path": "01-Projects/Bakery/Oven.md"
+     },
+     {
+      "kind": "read",
+      "at": "2026-03-10T07:21:00.000Z",
+      "path": "01-Projects/Bakery/Oven.md"
+     },
+     {
+      "kind": "read",
+      "at": "2026-03-10T07:18:00.000Z",
+      "path": "01-Projects/Bakery/Oven.md"
+     },
      {
       "kind": "logged",
       "at": "2026-03-10T07:09:00.000Z",
@@ -555,11 +1614,11 @@
      "title": "Order form",
      "cwd": "<code>/Shop-Site",
      "model": "claude-opus-5-5",
-     "tokens": 40000,
+     "tokens": 48500,
      "window": 200000,
      "limit": 167000,
-     "share": 0.2395,
-     "updated": "2026-03-10T07:09:00.000Z",
+     "share": 0.2904,
+     "updated": "2026-03-10T07:45:00.000Z",
      "thread": "thread-bakery"
     }
    ]

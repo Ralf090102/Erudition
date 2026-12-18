@@ -677,10 +677,22 @@ In T3 Code, each new thread you start with Claude Code opens its own page in the
 
 From top to bottom:
 
-- **How full the context is**, measured against the point where the thread compacts by itself, and how often it has. "Show what fills it" lists set-up, conversation and vault notes, and draws how the thread grew.
+- **How full the context is**, measured against the point where the thread compacts by itself, and how often it has. "Show what fills it" names everything in it (see below) and draws how the thread grew.
 - **Drafts** waiting for you.
 - **The project** of the repo: its state, its open objectives, its last decision.
 - **The story**, newest first: notes read, notes changed with what changed in them, Log lines, compactions.
+
+**What fills it.** Each part opens to its items, largest first: the MCP servers and their tools, the CLAUDE.md files, the skills, and what came in since the last compaction: your prompts, the replies, each tool's results with the file or note they touched, the hooks' text, images, what subagents returned and the compaction summary. A line above the list names the 10 largest items anywhere, and a note read more than once says so ("Beds.md read 3 times, ≈9k"). Each step of the growth chart tells what it added. Numbers carry a mark for how sure they are:
+
+| Mark | Source |
+|---|---|
+| none | exact: Claude Code's own count of the context at each answer |
+| reported | as Claude Code's `/context` reports it |
+| ≈ | Erudition's estimate: an item's characters, scaled so a step's items add up to that step's exact growth |
+
+**Turning parts of it off.** Servers and skills listed as "loaded, never used since the last compaction" have a "Turn off" button, and every server and skill in the list has a control: a server on or off, a skill on, off or name only. A change applies to every thread of that account from its next turn, and only to that account. It is written to the account's own `settings.json` (a server as a `permissions.deny` entry `mcp__<server>`, a skill under `skillOverrides`), which `erudition bootstrap` leaves in place. A toast offers Undo, "Changed here" lists what the page changed with "Turn back on", and the thread's story notes each change. What Erudition needs for that account has no control, nor has what the vault's setup turns off ("Off by your setup") or a server whose name holds `__`, which no deny entry can name alone. A built-in tool, a CLAUDE.md or a single message can't be removed from the page.
+
+**Compact now** asks the thread to compact, with your instructions if you give any ("keep the file list"). It sends `/compact` to the thread through T3 Code, which runs it after any turn in progress. While the thread is asking you a question it refuses, since the question would take the text as its answer. The check and the send are two calls to T3 Code, which has no way to refuse a message while a question is open, so a question asked in the moment between them still gets the text. When T3 Code is slow to say it took the message, the page says the compaction may still come and keeps watching for it.
 
 **How it opens.** The session-start hook gives the agent a login link and asks it to open the link once, before its first answer. An agent told to use no tools or no browser won't. Threads an agent started are skipped when T3 Code says so. A tab you closed stays closed. To get it back, ask the agent to open Erudition.
 
@@ -691,7 +703,8 @@ From top to bottom:
 **Limits.**
 
 - The context figures and the story exist for Claude Code only.
-- The share of vault notes is an estimate, 4 characters a token. The other parts come from Claude Code's own `/context`, run on a copy of the session that isn't saved; it asks no model. They are missing when `claude` isn't on the `PATH`.
+- The set-up items come from Claude Code's own `/context`, run on a copy of the session that isn't saved; it asks no model. They are missing when `claude` isn't on the `PATH`; the items since the last compaction come from the transcript and show either way.
+- On a work account's page, a note the account may not read is "a vault note", and search patterns, commands' arguments and prompt text aren't shown; only the program a command ran is.
 - Until a thread of that account and model has compacted by itself, the compaction point is the model's window less what Claude Code keeps free.
 - Notes a subagent or a shell command reads or changes don't show in the story.
 

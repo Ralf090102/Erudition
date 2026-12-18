@@ -19,21 +19,26 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import hashlib
+import heapq
 import json
 import os
+import posixpath
+import re
+import shutil
+import subprocess
 import threading
 import time
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any, TypeVar
+from typing import Any, Literal, TypeVar
 
-from erudition import access, dailynote, home, hooks, lint, logline, objectives, sessions, themes, threads
+from erudition import access, contextsettings, dailynote, home, hooks, lint, logline, objectives, sessions, summarise, themes, threads
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
 from erudition.interface import load_interface
-from erudition.manifest import host_key, load_manifest
+from erudition.manifest import folded, host_key, load_manifest
 
 FOLDER = "threads"
 SESSION_CACHE = "sessions"
@@ -45,7 +50,19 @@ COUNT_DAYS = 7
 STORY_LIMIT = 300
 READERS_KEPT = 24
 JUST_STARTED = dt.timedelta(minutes=10)
+ITEMS_KEPT = 500
+STEPS_KEPT = sessions.GROWTH_POINTS
+LARGEST_STEPS = 20
+STEP_ITEMS = 5
+TOP_ITEMS = 10
+HIDDEN_NOTE = "a vault note"
 OPEN_SECONDS = 5.0
+NOT_HERE = "This thread isn't this page's account's."
+NOT_TAKEN = "T3 Code didn't take the message."
+WAITING = "The thread is waiting on a question."
+NOT_SEEN = "T3 Code didn't say whether the thread is waiting on a question."
+COMPACT_CHARS = 500
+SEND_TIMEOUT = 20.0
 DEFAULTS: dict[str, bool | str] = {"open_in_threads": True, "theme": themes.DEFAULT, "appearance": "system", "accent": ""}
 SETTING_RULES: dict[str, str] = {
     "open_in_threads": "true or false", "theme": "a theme's id", "appearance": "system, light or dark",
@@ -63,6 +80,8 @@ Erudition's page for this thread was open before, and its login has ended. Call 
 if a tab still shows an Erudition page on 127.0.0.1, open this link in that tab; else leave it.
 url: {link}
 Don't read, snapshot or click in that page, and don't mention it in your answer."""
+
+OTHER_FOLDER = "this thread's settings folder isn't the one this account uses"
 
 T = TypeVar("T")
 
@@ -240,6 +259,47 @@ def _by_an_agent(thread: str) -> bool:
 
 
 
+def _t3(thread: str) -> str | None:
+    """T3 Code's command, when there is one and `thread` can be one of its threads."""
+    # platform: T3 Code's sessions get its command's path in T3CODE_CLI_PATH.
+    command = shutil.which(os.environ.get("T3CODE_CLI_PATH") or "t3")
+    return command if command and threads._THREAD_ID.fullmatch(thread) else None
+
+
+def _waits_on_answer(command: str, thread: str) -> bool | None:
+    """Whether T3 Code holds a request of `thread` open (a question, an
+    approval); None when it doesn't say."""
+    try:
+        # platform: `t3 thread show <id> --json` counts the thread's open requests as `thread.pendingRequestCount`; a message sent then is taken as the answer.
+        done = summarise.run([command, "thread", "show", thread, "--json", "--messages", "0"], "", SEND_TIMEOUT, None, dict(os.environ))
+        if done.returncode != 0:
+            return None
+        count = json.loads(done.stdout)["thread"]["pendingRequestCount"]
+    except (OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.SubprocessError):
+        return None
+    return count > 0 if type(count) is int else None
+
+
+Sent = Literal["sent", "not sent", "unsure"]
+
+
+def _send(thread: str, message: str) -> Sent:
+    """Give `message` to T3 Code for `thread`, as its next turn. The message
+    goes on stdin, so no shell or `.cmd` reads it. "unsure" when T3 Code
+    took longer than `SEND_TIMEOUT` to answer: it may have queued it."""
+    command = _t3(thread)
+    if command is None:
+        return "not sent"
+    try:
+        # platform: `t3 thread send <thread> -` reads the message from stdin.
+        done = summarise.run([command, "thread", "send", thread, "-"], message, SEND_TIMEOUT, None, dict(os.environ))
+    except subprocess.TimeoutExpired:
+        return "unsure"
+    except (OSError, subprocess.SubprocessError):
+        return "not sent"
+    return "sent" if done.returncode == 0 else "not sent"
+
+
 class Threads:
     """The sessions this machine's page shows. It keeps one reader per
     transcript, so a poll reads only what was added."""
@@ -275,10 +335,10 @@ class Threads:
             "account": bound.account if bound else None,
             "provider": bound.provider if bound else None,
             "title": shown.title or None if shown else None,
-            "context": part("context", lambda: self._context(bound, shown), None),
+            "context": part("context", lambda: self._context(bound, shown, view), None),
             "project": part("project", lambda: self._project(shown, view), None),
             "drafts": part("drafts", lambda: home.drafts(self.config, now, view), nothing),
-            "story": part("story", lambda: self._story(shown, view), {"events": [], "more": False}),
+            "story": part("story", lambda: self._story(bound, shown, view), {"events": [], "more": False}),
             "problems": problems,
         }
 
@@ -300,7 +360,78 @@ class Threads:
             return None
         folder = None if access.same_folder(bound.config_dir, access.personal_config_dir()) else bound.config_dir
         split = sessions.split_for(sessions.PROVIDERS[bound.provider], record, folder, self._cache(), vault=self.vault)
-        return split.as_json() if split else None
+        return _split_json(split, Shown(self.vault, view)) if split else None
+
+    def context_settings(self, thread: str, view: AccountView | None) -> dict[str, Any]:
+        """`settings`: what the thread's account's `settings.json` says
+        (`contextsettings.state`) with `live`, as changes reach each running
+        thread from its next turn; None for a thread that isn't the viewer's
+        account's, with `refused` when the account's settings can't be read."""
+        try:
+            acct = self._own_account(thread, view)
+            return {"settings": None if acct is None else {**contextsettings.state(acct), "live": True}}
+        except contextsettings.Refused as exc:
+            return {"settings": None, "refused": exc.reason}
+
+    def change_setting(self, thread: str, kind: str, key: str, to: str, view: AccountView | None) -> dict[str, Any]:
+        """Turn a server or skill of the thread's account to `to`; `change` is
+        the recorded change's id, None when it already was so."""
+        try:
+            acct = self._own_account(thread, view)
+            if acct is None:
+                return {"refused": NOT_HERE}
+            made = (contextsettings.set_server if kind == "server" else contextsettings.set_skill)(acct, key, to, thread)
+        except contextsettings.Refused as exc:
+            return {"refused": exc.reason}
+        return {"ok": True, "change": made.id if made else None}
+
+    def undo_setting(self, thread: str, change: str, view: AccountView | None) -> dict[str, Any]:
+        try:
+            acct = self._own_account(thread, view)
+            if acct is None:
+                return {"refused": NOT_HERE}
+            contextsettings.undo(acct, change)
+        except contextsettings.Refused as exc:
+            return {"refused": exc.reason}
+        return {"ok": True}
+
+    def compact(self, thread: str, instructions: str, view: AccountView | None) -> dict[str, Any]:
+        """Ask T3 Code to run `/compact <instructions>` in the thread as its
+        next turn (v16 fact 4: queued behind a running turn, nothing
+        interrupted), for a thread of the viewer's own account. Refused while
+        the thread waits on a question, which the text would answer, and
+        when T3 Code doesn't say. `t3 thread send` has no way to refuse
+        while a question is open, so a question asked between the check and
+        the send still takes the text as its answer. `{"asked": True,
+        "unsure": True}` when T3 Code was too slow to say it took it. The
+        page sees the compaction in the thread's `compactions`."""
+        bound = lookup(self.vault, thread, view)
+        if bound is None or bound.account != (view.account if view else access.PERSONAL):
+            return {"refused": NOT_HERE}
+        if len(instructions) > COMPACT_CHARS or not instructions.isprintable():
+            return {"refused": f"Instructions are one line of at most {COMPACT_CHARS} characters."}
+        command = _t3(bound.thread)
+        if command is None:
+            return {"refused": NOT_TAKEN}
+        waits = _waits_on_answer(command, bound.thread)
+        if waits is not False:
+            return {"refused": NOT_SEEN if waits is None else WAITING}
+        sent = _send(bound.thread, f"/compact {instructions}".rstrip())
+        return {"asked": True} if sent == "sent" else {"asked": True, "unsure": True} if sent == "unsure" else {"refused": NOT_TAKEN}
+
+    def _own_account(self, thread: str, view: AccountView | None) -> contextsettings.Account | None:
+        """The account of the thread's session, when it is the viewer's own:
+        the personal page changes no work thread's account. Refused when
+        the session ran from another config folder than the one the lock
+        gives the account, whose `settings.json` it never reads."""
+        bound = lookup(self.vault, thread, view)
+        viewer = view.account if view else access.PERSONAL
+        if bound is None or bound.account != viewer:
+            return None
+        acct = contextsettings.account(self.vault, bound.account)
+        if not access.same_folder(bound.config_dir, acct.config_dir):
+            raise contextsettings.Refused(OTHER_FOLDER, f"{bound.config_dir} against {acct.config_dir}")
+        return acct
 
     def _cache(self) -> Path:
         dailynote.ensure_workdir(self.vault / dailynote.WORKDIR)
@@ -329,22 +460,51 @@ class Threads:
         young = started is not None and dt.datetime.now(dt.timezone.utc) - started < JUST_STARTED
         return "waiting" if young else "unreadable"
 
-    def _context(self, bound: Bound | None, record: sessions.Record | None) -> dict[str, Any] | None:
+    def _context(self, bound: Bound | None, record: sessions.Record | None, view: AccountView | None) -> dict[str, Any] | None:
+        """How full the context is and, item by item, what fills it, as
+        `view` may see it (`Shown`). Every list of items is `items` with
+        `more`, how many were cut beyond `ITEMS_KEPT`; `top` is the
+        `TOP_ITEMS` largest of the split's and the messages' items, each
+        with its `group` (the part it is in). `messages` is None from a
+        program that gives no steps. `compact`: the viewer may ask for a
+        compaction here, its own account's thread in T3 Code."""
         if bound is None or record is None:
             return None
         provider, cache = sessions.PROVIDERS[bound.provider], self._cache()
         limit = sessions.compacts_at(provider, record, bound.account, cache)
         split = sessions.kept_split(provider, record, cache)
+        shown = Shown(self.vault, view)
+        steps = sessions.steps_for(provider, record, split)
+        found = sessions.message_items(record, split, self.vault) if steps is not None else {}
+        messages = [shown.item(item) for item in found.get("items", [])]
+        notes = [shown.item(item) for item in found.get("notes", [])]
+        setup = _split_json(split, shown) if split else None
         return {
             "tokens": record.tokens, "window": record.window or sessions.known_window(provider, record.model, cache),
             "limit": limit, "share": sessions.share_of(record.tokens, limit), "compactions": record.compactions,
-            "growth": [list(point) for point in record.growth], "split": split.as_json() if split else None,
+            "growth": [list(point) for point in record.growth], "split": setup,
+            "messages": None if steps is None else {
+                **_listed(messages), "unplaced": found["unplaced"], "steps": _steps(steps, shown)},
+            "notes": _listed(notes),
+            "repeats": _listed([shown.item(item) for item in found.get("repeats", [])]),
+            "never_used": _listed([_switchable(shown.item(item)) if item["kind"] == "server" else shown.item(item)
+                                   for item in sessions.never_used(record, split)]),
+            "top": _top(setup, messages, notes),
+            "compact": bound.account == (view.account if view else access.PERSONAL) and _t3(bound.thread) is not None,
         }
 
-    def _story(self, record: sessions.Record | None, view: AccountView | None) -> dict[str, Any]:
-        if record is None:
+    def _story(self, bound: Bound | None, record: sessions.Record | None, view: AccountView | None) -> dict[str, Any]:
+        """The session's events and the setting changes made from this
+        thread's page, newest first."""
+        if bound is None or record is None:
             return {"events": [], "more": False}
-        told = sessions.story(record, self.vault, view, self._projects_root())
+        never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+
+        def when(event: dict[str, Any]) -> dt.datetime:
+            return sessions._timestamp(event["at"]) or never
+
+        changes = sorted(setting_events(self.vault, bound), key=when)
+        told = list(heapq.merge(sessions.story(record, self.vault, view, self._projects_root()), changes, key=when))
         return {"events": told[::-1][:STORY_LIMIT], "more": len(told) > STORY_LIMIT}
 
     def _projects_root(self) -> str:
@@ -376,6 +536,150 @@ class Threads:
             return home.where_the_error_is(view.account)
         self._told.add(key)
         return home.scoped_error(self.vault, view.account, exc)
+
+
+def setting_events(vault: Path, bound: Bound) -> list[dict[str, Any]]:
+    """Each change made from `bound`'s thread to its account's settings,
+    and each undo, as `contextsettings` recorded them. A record still
+    pending (its settings write may never have landed) isn't told."""
+    folder = vault / contextsettings.CHANGES / bound.account
+    found = []
+    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+        record = dailynote.read_json(path)
+        fields = [record.get(key) for key in ("item", "kind", "before", "after", "at")]
+        if record.get("thread") != bound.thread or record.get("pending") or not all(
+                isinstance(value, str) for value in fields):
+            continue
+        item, kind, before, after, at = fields
+        event = {"kind": "setting", "item": item, "item_kind": kind}
+        found.append({**event, "state": after, "at": at})
+        if isinstance(record.get("undone"), str):
+            found.append({**event, "state": before, "at": record["undone"]})
+    return found
+
+
+class Shown:
+    """Items as one viewer may see them. A path in the vault is its vault
+    path, or `HIDDEN_NOTE` when the viewer may not read it; a path outside
+    the vault is as it was given: it is the thread's own account's. A text
+    target (a Grep pattern, a prompt's first line) is shown to the personal
+    account only. A path counts as in the vault however it is spelled:
+    with either separator, `..`, another letter case or Unicode form, or
+    through a link; a relative path is a vault path."""
+
+    def __init__(self, vault: Path, view: AccountView | None) -> None:
+        self.view = view
+        self.roots = [_folded_parts(str(vault)), _folded_parts(os.path.realpath(vault))]
+
+    def item(self, item: dict[str, Any]) -> dict[str, Any]:
+        shown = {**item}
+        if item.get("target_kind") == "path":
+            shown["target"] = self.path(item["target"])
+        elif "target" in item and self.view is not None:
+            del shown["target"], shown["target_kind"]
+        return shown
+
+    def setup_item(self, item: dict[str, Any]) -> dict[str, Any]:
+        """An item of the split. Servers, tools and skills carry the `key`
+        their settings know them by; an item without one is a file, named by
+        its path however that is written."""
+        is_file = "key" not in item and "items" not in item
+        shown = {**item, "name": self.path(item["name"]) if is_file else item["name"]}
+        if "items" in item:
+            shown.update(_listed([self.setup_item(one) for one in item["items"]]))
+        return shown
+
+    def path(self, path: str) -> str:
+        rel = self._relative(path)
+        if rel is None:
+            return path
+        if self.view is None:
+            return rel or path
+        return rel if rel and self.view.may(rel, "read") else HIDDEN_NOTE
+
+    def _relative(self, path: str) -> str | None:
+        """The vault path; "" for one in the vault that names no note in
+        it, None outside it."""
+        if "\x00" in path:
+            return ""
+        slashed = _unprefixed(path.replace("\\", "/"))
+        if not _is_absolute(slashed):
+            return access.normalise(slashed) or ""
+        for spelling in (slashed, Path(os.path.realpath(slashed)).as_posix()):
+            parts = _parts(spelling)
+            for root in self.roots:
+                if [folded(part) for part in parts[: len(root)]] == root:
+                    return access.normalise("/".join(parts[len(root):])) or ""
+        return None
+
+
+def _unprefixed(path: str) -> str:
+    # platform: Windows writes long and device paths `\\?\C:\…`; macOS reaches every folder through the firmlink `/System/Volumes/Data`, which `realpath` doesn't fold.
+    for prefix in ("//?/", "//./"):
+        if path.startswith(prefix):
+            rest = path[len(prefix):]
+            path = rest if re.match(r"[A-Za-z]:/", rest) else "/" + rest.lstrip("/")
+    firmlink = "/System/Volumes/Data/"
+    return path[len(firmlink) - 1:] if path.startswith(firmlink) else path
+
+
+def _is_absolute(path: str) -> bool:
+    return bool(re.match(r"[\\/]|[A-Za-z]:[\\/]", path))
+
+
+def _parts(path: str) -> list[str]:
+    """A path with `/` as its parts, `..` taken back."""
+    return [part for part in posixpath.normpath(path).split("/") if part]
+
+
+def _folded_parts(path: str) -> list[str]:
+    return [folded(part) for part in _parts(Path(path).as_posix())]
+
+
+def _listed(items: list[dict[str, Any]]) -> dict[str, Any]:
+    return {"items": items[:ITEMS_KEPT], "more": max(len(items) - ITEMS_KEPT, 0)}
+
+
+def _split_json(split: sessions.Split, shown: Shown) -> dict[str, Any]:
+    def item(part: dict[str, Any], one: dict[str, Any]) -> dict[str, Any]:
+        found = shown.setup_item(one)
+        return _switchable(found) if part["name"] == "MCP tools" else found
+
+    parts = [{**part, **_listed([item(part, one) for one in part["items"]])} if "items" in part else part
+             for part in split.parts]
+    return {**split.as_json(), "parts": parts}
+
+
+def _switchable(server: dict[str, Any]) -> dict[str, Any]:
+    """A server item, marked `switchable: False` when the settings can't
+    turn it off alone."""
+    if contextsettings.switchable_server(server.get("key", "")):
+        return server
+    return {**server, "switchable": False}
+
+
+def _steps(steps: list[sessions.Step], shown: Shown) -> list[dict[str, Any]]:
+    """At most `STEPS_KEPT` steps, the `LARGEST_STEPS` largest by growth
+    among them, each with its `STEP_ITEMS` largest items."""
+    largest = set(sorted(range(len(steps)), key=lambda i: -steps[i]["growth"])[:LARGEST_STEPS])
+    chosen = sessions._thinned([(step["at"], i) for i, step in enumerate(steps)], largest)
+    told = []
+    for _, i in chosen:
+        items = sorted(steps[i]["items"], key=lambda item: -item["tokens"])
+        told.append({**steps[i], "items": [shown.item(item) for item in items[:STEP_ITEMS]],
+                     "more": max(len(items) - STEP_ITEMS, 0)})
+    return told
+
+
+def _top(split: dict[str, Any] | None, messages: list[dict[str, Any]], notes: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """The largest items over every group, a server's tools each on its
+    own with the server as `parent`."""
+    found = [{**item, "group": "Messages"} for item in messages] + [{**item, "group": "Vault notes"} for item in notes]
+    for part in split["parts"] if split else []:
+        for item in part.get("items", []):
+            leaves = [{**leaf, "parent": item["name"]} for leaf in item["items"]] if "items" in item else [item]
+            found += [{**leaf, "group": part["name"]} for leaf in leaves]
+    return sorted(found, key=lambda item: -item["tokens"])[:TOP_ITEMS]
 
 
 def project_of(config: EruditionConfig, cwd: str, view: AccountView | None) -> lint.Note | None:

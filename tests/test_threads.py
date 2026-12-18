@@ -87,6 +87,9 @@ class World:
     def __init__(self, tmp: Path, monkeypatch: pytest.MonkeyPatch):
         self.vault, self.home, self.code = tmp / "my-vault", tmp / "home", tmp / "code"
         self.env = monkeypatch
+        # A busy machine can take over 2 s to start the stub's Python; the
+        # tests that want a timeout set their own.
+        monkeypatch.setattr(threads, "SHOW_TIMEOUT", 30.0)
         for name in [name for name in os.environ if name.startswith(("ERUDITION_", "CLAUDE_", "T3CODE"))]:
             monkeypatch.delenv(name)
         monkeypatch.delenv("ERU_AUTOMATION", raising=False)

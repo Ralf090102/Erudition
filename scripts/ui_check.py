@@ -786,14 +786,15 @@ def go(page: Page, at: str) -> None:
 
 
 def answers(page: Page, path: str, change: Callable[[dict], object]) -> None:
-    """Make `change` to each answer the server gives to `path`."""
+    """Make `change` to each answer the server gives to `path`, asked with
+    or without a query."""
     def handle(route: Route) -> None:
         got = route.fetch()
         document = got.json()
         change(document)
         route.fulfill(response=got, json=document)
 
-    page.route(f"**{path}", handle)
+    page.route(re.compile(rf"{re.escape(path)}(\?.*)?$"), handle)
 
 
 def come_back(page: Page) -> None:
@@ -913,6 +914,10 @@ def check_every_theme_reads_well(site: Callable[..., Site], shots: Path) -> None
             page = s.beside(SHOP)
             page.locator(".setup").wait_for()
             page.get_by_role("button", name="Show what fills it").click()
+            page.locator("#fills .items").wait_for()
+            for twisty in page.locator("#fills .items > .tree > li > .line .twisty").all():
+                twisty.click()
+            page.locator("#fills .setting").first.wait_for()
             canvas = themes.palette(themes.BUILT_IN[theme], scheme)["canvas"]  # type: ignore[arg-type]
             assert page.evaluate("getComputedStyle(document.body).backgroundColor") == rgb(canvas), theme
             for view in ("thread", "home"):
@@ -1752,6 +1757,494 @@ def check_the_parts_of_a_full_context_add_up(site: Callable[..., Site]) -> None:
     now.update(limit=None, share=None, tokens=182_000)
     page.get_by_text("182k tokens in use.").wait_for(timeout=8_000)
     assert page.locator(".part.free").count() == 0 and "Free" not in page.locator(".legend").inner_text()
+
+
+# --- what fills it, item by item (v16) -----------------------------------------
+
+GARDEN = "thread-garden"
+
+
+def filled_in(site: Callable[..., Site], scheme: str = "light", before: Callable[[Site], object] = lambda s: None,
+              wait: str = ".part.setup", settled: bool = True) -> tuple[Site, Page]:
+    """The garden thread's tab (ten prompts, a repeat, servers and skills it
+    never used) with "Show what fills it" open. `before` runs before the
+    tab opens, to change what the server answers. Settled, the thread was
+    asked again once the split was known, as the page does."""
+    s = site(normal, page_world, color_scheme=scheme)
+    before(s)
+    page = s.beside(GARDEN)
+    page.locator(wait).wait_for()
+    page.get_by_role("button", name="Show what fills it").click()
+    if settled:
+        page.locator("#fills").get_by_text("The model can hold 200k.", exact=False).wait_for(timeout=12_000)
+    return s, page
+
+
+def rows(page: Page, within: str = "#fills .items > .tree") -> list[str]:
+    """The names on one level of the list, in order."""
+    return page.locator(f"{within} > li > .line .name").all_inner_texts()
+
+
+def opens(page: Page, name: str) -> None:
+    page.locator(".twisty", has=page.locator(".name", has_text=re.compile(rf"^{re.escape(name)}$"))).first.click()
+
+
+def shots_at(page: Page, shots: Path, name: str, widths: tuple[int, ...] = WIDTHS) -> None:
+    for width in widths:
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(50)
+        fits(page, name)
+        lines = page.evaluate("""[...document.querySelectorAll('#fills .line, #fills .chip')].filter(el => el.offsetParent)
+            .filter(el => el.scrollHeight > el.clientHeight + 2 || [...el.children].some(kid => kid.getBoundingClientRect().height > 26))
+            .map(el => el.textContent)""")
+        assert not lines, f"{name} at {width} px: rows wrap: {lines}"
+        page.screenshot(path=shots / f"{name}-{width}.png", full_page=True)
+
+
+def check_what_fills_it_item_by_item(site: Callable[..., Site], shots: Path) -> None:
+    for scheme in ("light", "dark"):
+        s, page = filled_in(site, scheme)
+        page.locator("#fills .tree").first.wait_for()
+        assert page.locator(".chips li").count() == 10, page.locator(".chips").inner_text()
+        assert page.locator(".chips li").first.inner_text().split("\n") == ["Not in the transcript", "\u224843k"]
+        assert rows(page) == ["Messages", "Vault notes", "System prompt", "MCP tools", "Memory files", "Skills"], rows(page)
+        fills = page.locator("#fills")
+        line = squeeze(fills.locator(".items > .tree > li").first.inner_text())
+        assert line == "Messages 46k 23% \u2248", line
+        assert squeeze(fills.locator(".items > .tree > li").nth(2).inner_text()) == "System prompt 3k 1% reported"
+        key = fills.locator(".key")
+        assert key.inner_text() == "No mark: exact. reported: as the program reported it. \u2248: Erudition's estimate.", key.inner_text()
+        opens(page, "MCP tools")
+        assert rows(page, "#fills .items > .tree > li > .tree") == ["my-notes", "my__tracker", "weather"]
+        opens(page, "my-notes")
+        assert page.get_by_text("write_note", exact=True).is_visible()
+        opens(page, "my-notes")
+        assert page.get_by_text("write_note", exact=True).count() == 0, "my-notes didn't fold"
+        opens(page, "my-notes")
+        opens(page, "Messages")
+        assert fills.locator(".said").inner_text() == "Beds.md read 9 times, \u22484k"
+        assert rows(page, "#fills .items > .tree > li:first-child > .tree") == ["Not in the transcript", "Replies", "The rest (2)"]
+        opens(page, "Replies")
+        assert page.locator(".items").get_by_text("Reply \u00b7 append_log_line", exact=True).is_visible()
+        opens(page, "Vault notes")
+        assert page.locator(".items").get_by_text("01-Projects/Garden/Beds.md", exact=True).is_visible()
+        unused = fills.locator(".unused")
+        assert squeeze(unused.locator("h3").inner_text()) == "Loaded, never used since the last compaction"
+        unused.get_by_role("button").first.wait_for()
+        assert [squeeze(text) for text in unused.locator("li").all_inner_texts()] == [
+            "my__tracker server 1k 1% reported", "weather server Turn off 480 <1% reported", "plan-trip skill Turn off 120 <1% reported", "tidy skill Turn off 60 <1% reported"], unused.locator("li").all_inner_texts()
+        assert page.locator(".step").count() == 11 and page.locator(".step.big").count() == 1
+        no_findings(page)
+        shots_at(page, shots, f"fills-{scheme}")
+        s.close()
+
+
+def check_a_long_list_shows_eight_then_more(site: Callable[..., Site], shots: Path) -> None:
+    """Twelve tool results over 0.5 % of the window and three under it."""
+    def many(said: dict) -> None:
+        tools = [{"name": "Read", "kind": "tool", "tokens": 5_000 - i * 200, "source": "estimate", "times": 1,
+                  "target": f"src/a-rather-long-folder-name/module_{i}_with_a_long_name.py", "target_kind": "path"} for i in range(12)]
+        small = [{"name": "Grep", "kind": "tool", "tokens": 100 + i, "source": "estimate", "times": 1} for i in range(3)]
+        said["context"]["messages"]["items"] = tools + small + said["context"]["messages"]["items"]
+
+    s, page = filled_in(site, before=lambda s: answers(s.context, "/api/thread", many))
+    opens(page, "Messages")
+    opens(page, "Tool results")
+    level = "#fills .items > .tree > li:first-child > .tree > li:first-child > .tree"
+    assert len(rows(page, level)) == 9 and rows(page, level)[-1] == "The rest (4)", rows(page, level)
+    more = page.get_by_role("button", name="4 more")
+    assert more.is_visible()
+    name = page.locator(f"{level} .name").first
+    assert name.locator(".head").evaluate("el => el.scrollWidth > el.clientWidth") is False
+    shots_at(page, shots, "fills-many", (400,))
+    assert name.locator(".head").evaluate("el => el.scrollWidth > el.clientWidth"), "a long name isn't cut at 400 px"
+    assert name.evaluate("el => el.querySelector('.tail').clientWidth > 3 * el.querySelector('.head').clientWidth"), "a long name's file name isn't first"
+    assert name.get_attribute("title") == "Read \u00b7 src/a-rather-long-folder-name/module_0_with_a_long_name.py"
+    more.click()
+    assert len(rows(page, level)) == 13 and page.get_by_role("button", name="Fewer").is_visible()
+    opens(page, "The rest (4)")
+    assert page.get_by_text("Grep", exact=True).count() == 3
+    no_findings(page)
+
+
+def check_the_four_states_of_what_fills_it(site: Callable[..., Site], shots: Path) -> None:
+    # No split yet: the program is still being asked.
+    s, page = filled_in(site, before=lambda s: s.context.route("**/api/split", lambda route: None), wait=".part.used", settled=False)
+    setup = page.locator("#fills .items > .tree > li", has_text="Set-up")
+    assert squeeze(setup.inner_text()) == "Set-up asking\u2026", setup.inner_text()
+    assert page.locator("#fills .items > .tree > li", has_text="Messages").count() == 1
+    shots_at(page, shots, "fills-asking", (400,))
+    s.close()
+    # The split failed: the set-up is what the rest leaves.
+    s, page = filled_in(site, before=lambda s: answers(s.context, "/api/split", lambda said: said.update(split=None)), wait=".part.used", settled=False)
+    page.get_by_text("What fills it isn't known right now.").wait_for()
+    setup = page.locator("#fills .items > .tree > li", has_text="Set-up")
+    assert re.fullmatch(r"Set-up \d+k? \d+% \u2248", squeeze(setup.inner_text())), setup.inner_text()
+    shots_at(page, shots, "fills-failed", (400,))
+    s.close()
+
+    # A program that names no items: the bar's own list only.
+    def plain(said: dict) -> None:
+        context = said["context"]
+        context.update(messages=None, top=[], notes={"items": [], "more": 0}, repeats={"items": [], "more": 0}, never_used={"items": [], "more": 0})
+        if context["split"]:
+            context["split"]["parts"] = [{key: value for key, value in part.items() if key not in ("items", "more")} for part in context["split"]["parts"]]
+
+    def no_items(s: Site) -> None:
+        answers(s.context, "/api/thread", plain)
+        answers(s.context, "/api/split", lambda said: said.update(split=None))
+    s, page = filled_in(site, before=no_items, wait=".part.used", settled=False)
+    page.get_by_text("What fills it isn't known right now.").wait_for()
+    assert page.locator("#fills .items, #fills .chips, .step").count() == 0
+    assert page.locator("#fills .legend li").count() == 2
+    shots_at(page, shots, "fills-no-items", (400,))
+    s.close()
+
+    # Just compacted: no step since.
+    def compacted(said: dict) -> None:
+        said["context"].update(messages={"items": [], "more": 0, "unplaced": 0, "steps": []}, top=[], notes={"items": [], "more": 0},
+                               repeats={"items": [], "more": 0}, never_used={"items": [], "more": 0})
+    s, page = filled_in(site, before=lambda s: answers(s.context, "/api/thread", compacted))
+    page.get_by_text("Just compacted: the summary, \u2248").wait_for()
+    said = page.locator("#fills .items").inner_text()
+    assert re.search(r"^Just compacted: the summary, \u2248\d+k\.$", said, re.M) and "Messages" not in said, said
+    shots_at(page, shots, "fills-compacted", (400,))
+    no_findings(page)
+
+
+def check_a_step_tells_what_came_in_by_keyboard(site: Callable[..., Site], shots: Path) -> None:
+    s, page = filled_in(site)
+    for _ in range(80):
+        page.keyboard.press("Tab")
+        if page.evaluate("document.activeElement.classList.contains('step')"):
+            break
+    else:
+        raise AssertionError("no step takes the focus")
+    tip = page.locator(".tip")
+    assert tip.is_visible()
+    assert tip.locator("p").all_inner_texts()[0] == "08:06: grew 43k", tip.inner_text()
+    assert page.evaluate("document.activeElement.classList.contains('big')")
+    page.keyboard.press("ArrowRight")
+    said = tip.locator("p").all_inner_texts()
+    assert said[0] == "08:09: grew 2k" and len(said) == 4, said
+    assert [line.split("\n")[0] for line in said[1:]] == ["Reply \u00b7 append_log_line", "append_log_line", "Your prompt \u00b7 And step 1"], said
+    label = page.evaluate("document.activeElement.getAttribute('aria-label')")
+    assert label.startswith("08:09: grew 2k tokens. Reply \u00b7 append_log_line \u22481k"), label
+    page.keyboard.press("End")
+    assert tip.locator("p").first.inner_text() == "08:36: grew 500"
+    page.set_viewport_size({"width": 400, "height": 900})
+    page.wait_for_timeout(50)
+    fits(page, "a step's tip")
+    for _ in ("first", "last"):
+        inside = page.evaluate("""(() => { const tip = document.querySelector('.tip').getBoundingClientRect(),
+            card = document.querySelector('#fills').getBoundingClientRect();
+            return tip.top >= card.top && tip.bottom <= card.bottom && tip.left >= card.left && tip.right <= card.right; })()""")
+        assert inside, "the step's tip leaves its card"
+        page.keyboard.press("Home")
+    page.screenshot(path=shots / "fills-step-400.png", full_page=True)
+    page.keyboard.press("Tab")
+    assert not tip.is_visible()
+
+
+# --- changing the set-up and compacting now (v16/07, 08) ---------------------------
+
+LIVE = "for this account from each thread's next turn."
+
+
+def settings_json(s: Site) -> dict:
+    path = s.vault.parent / "home/.claude/settings.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def control(page: Page, name: str) -> Locator:
+    return page.get_by_role("group", name=name)
+
+
+def pressed(group: Locator) -> list[str]:
+    return [b.inner_text() for b in group.get_by_role("button").all() if b.get_attribute("aria-pressed") == "true"]
+
+
+def opened_setup(site: Callable[..., Site], scheme: str = "light", before: Callable[[Site], object] = lambda s: None) -> tuple[Site, Page]:
+    """The garden thread with its servers and skills open, their controls drawn."""
+    s, page = filled_in(site, scheme, before)
+    opens(page, "MCP tools")
+    opens(page, "Skills")
+    control(page, "weather, server").wait_for(timeout=8_000)
+    return s, page
+
+
+def toast(page: Page, words: str) -> Locator:
+    found = page.locator("#toasts .toast", has_text=words)
+    found.wait_for(timeout=8_000)
+    return found
+
+
+def check_a_server_turns_off_with_undo_and_back_on(site: Callable[..., Site], shots: Path) -> None:
+    for scheme in ("light", "dark"):
+        server_off_and_on(*opened_setup(site, scheme), shots, scheme)
+
+
+def server_off_and_on(s: Site, page: Page, shots: Path, scheme: str) -> None:
+    weather = control(page, "weather, server")
+    assert weather.get_by_role("button").all_inner_texts() == ["On", "Off"] and pressed(weather) == ["On"]
+    tidy = control(page, "tidy, skill")
+    assert tidy.get_by_role("button").all_inner_texts() == ["On", "Name only", "Off"] and pressed(tidy) == ["On"]
+    weather.get_by_role("button", name="Off").click()
+    said = toast(page, f"Off {LIVE}")
+    assert pressed(weather) == ["Off"]
+    assert "mcp__weather" in settings_json(s)["permissions"]["deny"], settings_json(s)
+    changed = page.locator("#fills .changed")
+    changed.wait_for()
+    assert squeeze(changed.locator("li").inner_text()) == "weather server, off Turn back on", changed.inner_text()
+    unused = page.locator("#fills .unused li", has_text="weather")
+    assert squeeze(unused.locator(".off").inner_text()) == "Off"
+    no_findings(page)
+    shots_at(page, shots, f"setting-{scheme}", (1280, 400))
+    said.get_by_role("button", name="Undo").click()
+    soon(page, lambda: pressed(weather) == ["On"])
+    assert "mcp__weather" not in json.dumps(settings_json(s)) and page.locator("#fills .changed").count() == 0
+    weather.get_by_role("button", name="Off").click()
+    toast(page, f"Off {LIVE}")
+    page.get_by_role("button", name="Turn back on weather").click()
+    toast(page, f"On {LIVE}")
+    soon(page, lambda: pressed(weather) == ["On"] and page.locator("#fills .changed").count() == 0)
+    assert "mcp__weather" not in json.dumps(settings_json(s))
+    s.close()
+
+
+def check_a_skill_is_set_to_name_only_and_the_story_says_so(site: Callable[..., Site], shots: Path) -> None:
+    s, page = opened_setup(site)
+    tidy = control(page, "tidy, skill")
+    tidy.get_by_role("button", name="Name only").click()
+    toast(page, f"Name only {LIVE}")
+    assert settings_json(s)["skillOverrides"] == {"tidy": "name-only"} and pressed(tidy) == ["Name only"]
+    page.locator("#story").get_by_text("Set skill tidy to name only").wait_for(timeout=12_000)
+    page.get_by_role("button", name="Turn back on tidy").click()
+    page.locator("#story").get_by_text("Turned back on skill tidy").wait_for(timeout=12_000)
+    assert settings_json(s).get("skillOverrides", {}) == {} and pressed(tidy) == ["On"]
+    page.set_viewport_size({"width": 400, "height": 900})
+    page.locator("#story").scroll_into_view_if_needed()
+    page.screenshot(path=shots / "setting-story-400.png", full_page=True)
+
+
+def check_turn_off_on_what_was_never_used(site: Callable[..., Site]) -> None:
+    s, page = opened_setup(site)
+    unused = page.locator("#fills .unused")
+    assert [b.get_attribute("aria-label") for b in unused.get_by_role("button").all()] == [
+        "Turn off weather", "Turn off plan-trip", "Turn off tidy"], unused.inner_html()
+    unused.get_by_role("button", name="Turn off plan-trip").click()
+    toast(page, f"Off {LIVE}")
+    soon(page, lambda: squeeze(unused.locator("li", has_text="plan-trip").locator(".off").inner_text()) == "Off")
+    assert settings_json(s)["skillOverrides"] == {"plan-trip": "off"}
+    assert pressed(control(page, "plan-trip, skill")) == ["Off"]
+    assert page.locator("#fills .unused li[data-key]").count() == 4
+
+
+def check_a_server_named_with_a_double_underscore_has_no_control(site: Callable[..., Site]) -> None:
+    """No deny entry names `my__tracker` alone (v16 A1), so the page offers
+    nothing that would be refused."""
+    s, page = opened_setup(site)
+    line = page.locator("#fills .items .line", has=page.locator(".name", has_text=re.compile(r"^my__tracker$"))).first
+    line.wait_for()
+    assert control(page, "my__tracker, server").count() == 0
+    unused = page.locator("#fills .unused li", has_text="my__tracker")
+    assert unused.get_by_role("button").count() == 0 and unused.locator(".setting").count() == 0, unused.inner_html()
+
+
+def check_what_erudition_needs_has_no_control(site: Callable[..., Site], shots: Path) -> None:
+    def needs(said: dict) -> None:
+        if said.get("settings"):
+            said["settings"]["protected"]["servers"].append("my-notes")
+            said["settings"]["protected"]["skills"].append("tidy")
+    s, page = opened_setup(site, before=lambda s: answers(s.context, "/api/context-settings", needs))
+    for name in ("my-notes", "tidy"):
+        line = page.locator("#fills .items .line", has=page.locator(".name", has_text=re.compile(rf"^{name}$"))).first
+        setting = line.locator("xpath=following-sibling::*[1]")
+        assert setting.get_attribute("class") == "setting small muted" and setting.inner_text() == "Erudition needs this", setting.inner_text()
+    assert control(page, "my-notes, server").count() == control(page, "tidy, skill").count() == 0
+    tidy = page.locator("#fills .unused li", has_text="tidy")
+    assert tidy.locator(".setting").inner_text() == "Erudition needs this" and tidy.get_by_role("button").count() == 0
+    shots_at(page, shots, "setting-needed", (400,))
+
+
+def check_what_the_setup_sets_says_so_without_a_control(site: Callable[..., Site], shots: Path) -> None:
+    def set_by_setup(said: dict) -> None:
+        if said.get("settings"):
+            said["settings"]["protected"]["set_off"] = {"servers": ["weather"], "skills": ["tidy"]}
+            said["settings"]["servers"]["weather"] = "off"
+            said["settings"]["skills"]["tidy"] = "name-only"
+    s, page = filled_in(site, before=lambda s: answers(s.context, "/api/context-settings", set_by_setup))
+    opens(page, "MCP tools")
+    opens(page, "Skills")
+    control(page, "my-notes, server").wait_for(timeout=8_000)
+    for name, words in (("weather", "Off by your setup"), ("tidy", "Name only by your setup")):
+        line = page.locator("#fills .items .line", has=page.locator(".name", has_text=re.compile(rf"^{name}$"))).first
+        setting = line.locator("xpath=following-sibling::*[1]")
+        assert setting.inner_text() == words, setting.inner_text()
+        unused = page.locator("#fills .unused li", has_text=name)
+        assert unused.locator(".setting").inner_text() == words and unused.get_by_role("button").count() == 0
+    assert control(page, "weather, server").count() == control(page, "tidy, skill").count() == 0
+    no_findings(page)
+    shots_at(page, shots, "setting-set-by-setup", (400,))
+
+
+def check_a_refused_change_goes_back_and_says_why(site: Callable[..., Site]) -> None:
+    s, page = opened_setup(site)
+    page.route("**/api/context-setting", lambda route: route.fulfill(json={"refused": "changed elsewhere"}))
+    weather = control(page, "weather, server")
+    weather.get_by_role("button", name="Off").click()
+    toast(page, "Changed elsewhere, try again.")
+    assert pressed(weather) == ["On"] and settings_json(s) == {}
+    page.unroute("**/api/context-setting")
+    page.route("**/api/context-setting", lambda route: route.fulfill(json={"refused": "settings.json isn't valid JSON"}))
+    control(page, "tidy, skill").get_by_role("button", name="Off").click()
+    said = toast(page, "Settings.json isn't valid JSON.")
+    assert said.get_by_role("button").count() == 0 and pressed(control(page, "tidy, skill")) == ["On"]
+    no_findings(page)
+
+
+def check_settings_change_by_keyboard_only(site: Callable[..., Site]) -> None:
+    s, page = opened_setup(site)
+    page.locator("[data-k=title]").focus()
+    for _ in range(120):
+        page.keyboard.press("Tab")
+        if focused(page) == "setting server weather off":
+            break
+    else:
+        raise AssertionError("the weather server's Off takes no focus")
+    page.keyboard.press("Enter")
+    toast(page, f"Off {LIVE}")
+    soon(page, lambda: pressed(control(page, "weather, server")) == ["Off"])
+    assert focused(page) == "setting server weather off", focused(page)
+    page.keyboard.press("Shift+Tab")
+    page.keyboard.press("Space")
+    soon(page, lambda: pressed(control(page, "weather, server")) == ["On"])
+    assert "mcp__weather" not in json.dumps(settings_json(s))
+
+
+def check_a_page_without_settings_shows_no_controls(site: Callable[..., Site]) -> None:
+    s, page = filled_in(site, before=lambda s: answers(s.context, "/api/context-settings", lambda said: said.update(settings=None)))
+    opens(page, "MCP tools")
+    page.wait_for_timeout(600)
+    assert page.locator("#fills .setting, #fills .unused button, #fills .changed").count() == 0
+
+
+def sent(s: Site) -> list[dict]:
+    log = s.vault.parent / "bin/t3-sent.jsonl"
+    return [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()] if log.exists() else []
+
+
+def check_compact_now(site: Callable[..., Site], shots: Path) -> None:
+    s = site(normal, page_world)
+    page = s.beside(GARDEN)
+    form = page.locator("form.compact")
+    form.wait_for()
+    box, button = form.get_by_role("textbox", name="What the compaction should keep, if anything"), form.get_by_role("button", name="Compact now")
+    assert box.get_attribute("maxlength") == "500"
+    held: list[Route] = []
+    page.route("**/api/compact", lambda route: held.append(route))
+    box.fill("keep the bed sizes")
+    button.click()
+    soon(page, lambda: len(held) == 1)
+    assert button.get_attribute("aria-disabled") == "true" and form.get_by_text("Asking T3 Code\u2026").is_visible()
+    button.click(force=True)
+    box.press("Enter")
+    page.wait_for_timeout(300)
+    assert len(held) == 1, "a second compaction was asked while one was out"
+    held[0].continue_()
+    page.unroute("**/api/compact")
+    form.get_by_text("Compaction asked").wait_for()
+    assert sent(s) == [{"thread": GARDEN, "text": "/compact keep the bed sizes"}], sent(s)
+    assert button.get_attribute("aria-disabled") == "true" and box.input_value() == ""
+    button.click(force=True)
+    page.wait_for_timeout(300)
+    assert len(sent(s)) == 1
+    page.set_viewport_size({"width": 400, "height": 900})
+    fits(page, "compaction asked")
+    page.screenshot(path=shots / "compact-asked-400.png")
+    page.clock.fast_forward("05:01")
+    form.get_by_text("No compaction seen").wait_for()
+    assert button.get_attribute("aria-disabled") is None
+    page.screenshot(path=shots / "compact-none-400.png")
+    s.close()
+
+    s = site(normal, page_world, color_scheme="dark")
+    page = s.beside(GARDEN)
+    form = page.locator("form.compact")
+    form.get_by_role("button", name="Compact now").click()
+    form.get_by_text("Compaction asked").wait_for()
+    answers(page, "/api/thread", lambda said: said["context"].update(compactions=said["context"]["compactions"] + 1))
+    form.get_by_text("Compacted", exact=True).wait_for(timeout=12_000)
+    assert form.get_by_role("button", name="Compact now").get_attribute("aria-disabled") is None
+    page.set_viewport_size({"width": 400, "height": 900})
+    no_findings(page)
+    page.screenshot(path=shots / "compact-done-400-dark.png")
+    (s.vault.parent / "bin/t3-pending").write_text("1")
+    form.get_by_role("button", name="Compact now").click()
+    form.get_by_text("The thread is waiting on a question.", exact=True).wait_for()
+    assert len(sent(s)) == 1 and form.get_by_role("button", name="Compact now").get_attribute("aria-disabled") is None
+    page.screenshot(path=shots / "compact-refused-400-dark.png")
+
+
+def check_compact_now_that_t3_code_was_slow_to_take_keeps_watching(site: Callable[..., Site], shots: Path) -> None:
+    s = site(normal, page_world)
+    page = s.beside(GARDEN)
+    form = page.locator("form.compact")
+    form.wait_for()
+    asks: list[Route] = []
+
+    def slow(route: Route) -> None:
+        asks.append(route)
+        route.fulfill(json={"asked": True, "unsure": True})
+    page.route("**/api/compact", slow)
+    button = form.get_by_role("button", name="Compact now")
+    button.click()
+    form.get_by_text("T3 Code took long to answer; the compaction may still come").wait_for()
+    assert button.get_attribute("aria-disabled") == "true"
+    button.click(force=True)
+    page.wait_for_timeout(300)
+    assert len(asks) == 1, "a second compaction was asked while one may still come"
+    page.set_viewport_size({"width": 400, "height": 900})
+    no_findings(page)
+    page.screenshot(path=shots / "compact-unsure-400.png")
+    answers(page, "/api/thread", lambda said: said["context"].update(compactions=said["context"]["compactions"] + 1))
+    form.get_by_text("Compacted", exact=True).wait_for(timeout=12_000)
+    assert button.get_attribute("aria-disabled") is None
+    s.close()
+
+
+def check_compact_now_is_only_on_the_accounts_own_thread(site: Callable[..., Site]) -> None:
+    s = site(normal, page_world)
+    page = s.beside("thread-bakery")
+    page.locator(".part.setup").wait_for()
+    assert page.locator("form.compact").count() == 0
+    page = s.beside("thread-bakery", "acme")
+    page.locator("form.compact").wait_for()
+
+
+def check_a_long_path_keeps_its_file_name(site: Callable[..., Site], shots: Path) -> None:
+    s, page = filled_in(site)
+    opens(page, "Memory files")
+    page.set_viewport_size({"width": 400, "height": 900})
+    page.wait_for_timeout(50)
+    name = page.locator("#fills .name.cut", has=page.locator(".tail", has_text="/CLAUDE.md")).first
+    full = str(s.vault.parent / "code/Shop-Site/CLAUDE.md")
+    assert name.get_attribute("title") == full and name.text_content() == full, name.get_attribute("title")
+    assert name.locator(".head").evaluate("el => el.scrollWidth > el.clientWidth"), "the path isn't cut"
+    assert name.locator(".tail").evaluate("el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().width > 0")
+    shots_at(page, shots, "fills-path", (400,))
+
+
+def check_the_largest_strip_shows_it_scrolls(site: Callable[..., Site]) -> None:
+    s, page = filled_in(site)
+    page.set_viewport_size({"width": 400, "height": 900})
+    chips = page.locator(".chips")
+    soon(page, lambda: chips.evaluate("el => el.classList.contains('more-after') && !el.classList.contains('more-before')"))
+    assert chips.evaluate("el => getComputedStyle(el).maskImage") != "none"
+    chips.evaluate("el => { el.scrollLeft = el.scrollWidth; }")
+    soon(page, lambda: chips.evaluate("el => el.classList.contains('more-before') && !el.classList.contains('more-after')"))
+    page.set_viewport_size({"width": 1280, "height": 900})
+    soon(page, lambda: chips.evaluate("el => getComputedStyle(el).maskImage") == "none")
 
 
 def check_midnight_names_the_day(site: Callable[..., Site]) -> None:

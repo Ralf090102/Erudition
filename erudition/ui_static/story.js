@@ -46,6 +46,8 @@ const KINDS = {
   compacted: (one, context) => [h("p", {}, h("b", {}, "Compacted")), one.before ? muted(context?.limit
     ? `From ${percent(Math.min(one.before / context.limit, 1))} to ${percent(one.after / context.limit)}` : `From ${tokens(one.before)} to ${tokens(one.after)} tokens`) : null],
   started: () => h("p", {}, "The thread started"),
+  setting: one => h("p", {}, one.state === "off" ? `Turned off ${one.item_kind} ${one.item}`
+    : one.state === "name-only" ? `Set ${one.item_kind} ${one.item} to name only` : `Turned back on ${one.item_kind} ${one.item}`),
 };
 
 /* Lines that both texts start or end with say nothing about the change. */

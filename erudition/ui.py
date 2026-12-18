@@ -441,6 +441,21 @@ class Server(ThreadingHTTPServer):
     def split(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         return {"split": self.threads.split(_text(body, "thread", _ID_CHARS), view)}
 
+    def context_settings(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        return self.threads.context_settings(_text(body, "thread", _ID_CHARS), view)
+
+    def change_setting(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        thread, kind, key, to = (_text(body, name, _ID_CHARS) for name in ("thread", "kind", "key", "state"))
+        if kind not in ("server", "skill"):
+            raise Refused(400, "kind is server or skill.")
+        return self.threads.change_setting(thread, kind, key, to, view)
+
+    def undo_setting(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        return self.threads.undo_setting(_text(body, "thread", _ID_CHARS), _text(body, "change", _ID_CHARS), view)
+
+    def compact(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        return self.threads.compact(_text(body, "thread", _ID_CHARS), _text(body, "instructions", empty=True), view)
+
     def note(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         note = reader.note(self.config.vault_path, _text(body, "path"), view)
         return {**note, "open": home.note_link(self.config.vault_path, note["path"])["open"]}
@@ -733,6 +748,8 @@ _ROUTES: dict[str, _Route] = {
     "/api/memories/undo": Server.undo_memory, "/api/sync": Server.sync, "/api/settings": Server.save_settings,
     "/api/look": Server.look,
     "/api/count": Server.count, "/api/drafts": Server.drafts,
+    "/api/context-setting": Server.change_setting, "/api/context-setting/undo": Server.undo_setting,
+    "/api/compact": Server.compact,
 }
 """Every question about the vault: the body and the viewer, None for personal."""
 
@@ -800,6 +817,9 @@ class Handler(BaseHTTPRequestHandler):
         view = self._viewer() if path.startswith("/api/") else None
         if path == "/api/image":
             return self._image(view)
+        if path == "/api/context-settings":
+            asked = {name: values[0] for name, values in parse_qs(urlsplit(self.path).query).items()}
+            return self._json(self.server.context_settings(asked, view))
         if path != "/api/home":
             raise Refused(404, "Nothing here.")
         self.server.session.seen()
