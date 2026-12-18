@@ -6,8 +6,8 @@ Found 4 note(s) matching 'Why':
 01-Projects/Personal/Personal.md
   L6: ## Why
 
-01-Projects/Tuncarp/Amblee/Amblee.md
+01-Projects/Tundra/Amber/Amber.md
   L6: ## Why
 
-01-Projects/Tuncarp/Tuncarp.md
+01-Projects/Tundra/Tundra.md
   L6: ## Why

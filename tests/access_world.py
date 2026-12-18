@@ -31,26 +31,26 @@ deny_terms = ["Exampleco"]
 [access]
 schema = 2
 
-[accounts.tuncarp]
+[accounts.tundra]
 config_dir = "~/.claude-work/.claude"
 grants = [
-  {{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }},
+  {{ zone = "professional/tundra", allow = ["read", "write", "log"] }},
   {{ zone = "shared/reference", allow = ["read"] }},
-  {{ zone = "shared/kioku", allow = ["read", "write", "log"] }},
+  {{ zone = "shared/kestrel", allow = ["read", "write", "log"] }},
 ]
 
-[zones."professional/tuncarp"]
-notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+[zones."professional/tundra"]
+notes = ["01-Projects/Tundra", "00-Inbox/Tundra"]
 
 [zones."shared/reference"]
 notes = ["Memory/writing.md", "Templates"]
 
-[zones."shared/kioku"]
-notes = ["01-Projects/Kioku"]
-repos = ["Kioku"]
+[zones."shared/kestrel"]
+notes = ["01-Projects/Kestrel"]
+repos = ["Kestrel"]
 """
 
-WITHOUT_KIOKU = """\
+WITHOUT_KESTREL = """\
 # Machine manifest: this comment stays.
 [notes]
 interface = "System/note-interface.toml"
@@ -64,15 +64,15 @@ deny_terms = ["Exampleco"]
 [access]
 schema = 2
 
-[accounts.tuncarp]
+[accounts.tundra]
 config_dir = "~/.claude-work/.claude"
 grants = [
-  {{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }},
+  {{ zone = "professional/tundra", allow = ["read", "write", "log"] }},
   {{ zone = "shared/reference", allow = ["read"] }},
 ]
 
-[zones."professional/tuncarp"]
-notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+[zones."professional/tundra"]
+notes = ["01-Projects/Tundra", "00-Inbox/Tundra"]
 
 [zones."shared/reference"]
 notes = ["Memory/writing.md", "Templates"]
@@ -97,30 +97,30 @@ FILES = {
     "Templates/Project.md": "---\ntype: project\nstatus: building\n---\n\n# {{title}}\n",
     "Memory/writing.md": "Write plainly.\n",
     "Memory/user_profile.md": "Private profile.\n",
-    "01-Projects/Tuncarp/Tuncarp.md": project("Tuncarp", "Agency work.", "[personal, tuncarp]"),
-    "01-Projects/Tuncarp/Amblee/Amblee.md": project("Amblee", "Client app."),
-    "00-Inbox/Tuncarp/.gitkeep": "",
-    "01-Projects/Kioku/Kioku.md": project("Kioku", "A spaced-repetition study app."),
-    "01-Projects/Kioku/decks.md": "---\ntype: resource\ntouched_by: [tuncarp]\n---\n\n# Decks\n\nDeck format.\n",
+    "01-Projects/Tundra/Tundra.md": project("Tundra", "Agency work.", "[personal, tundra]"),
+    "01-Projects/Tundra/Amber/Amber.md": project("Amber", "Client app."),
+    "00-Inbox/Tundra/.gitkeep": "",
+    "01-Projects/Kestrel/Kestrel.md": project("Kestrel", "A spaced-repetition study app."),
+    "01-Projects/Kestrel/decks.md": "---\ntype: resource\ntouched_by: [tundra]\n---\n\n# Decks\n\nDeck format.\n",
     "01-Projects/Orion/Orion.md": project("Orion", "Local assistant."),
     "02-Areas/Fitness/Fitness.md": "---\ntype: area\n---\n\n# Fitness\n\nRunning plan.\n",
     f"Daily/{OLD.isoformat()}.md": (
-        "---\ntype: daily\n---\n\n## Log\n- [[Tuncarp]] kickoff (manual)\n- [[Fitness]] ran 5k (manual)\n"
+        "---\ntype: daily\n---\n\n## Log\n- [[Tundra]] kickoff (manual)\n- [[Fitness]] ran 5k (manual)\n"
     ),
     f"Daily/{TODAY.isoformat()}.md": (
         "---\ntype: daily\n---\n\n## Log\n"
-        "- [[Amblee]] fixed deploy (manual, tuncarp)\n"
+        "- [[Amber]] fixed deploy (manual, tundra)\n"
         "- [[Fitness]] swam (manual)\n"
-        "- [[Kioku]] added a deck (auto:session, tuncarp)\n"
+        "- [[Kestrel]] added a deck (auto:session, tundra)\n"
         "\n## Log (pending)\n"
-        "- [[Amblee]] draft release notes (auto:session, tuncarp) ^abcd1234\n"
+        "- [[Amber]] draft release notes (auto:session, tundra) ^abcd1234\n"
     ),
 }
 
 TAGGED = [
-    "- [[Amblee]] fixed deploy (manual, tuncarp)",
-    "- [[Kioku]] added a deck (auto:session, tuncarp)",
-    "- [[Amblee]] draft release notes (auto:session, tuncarp) ^abcd1234",
+    "- [[Amber]] fixed deploy (manual, tundra)",
+    "- [[Kestrel]] added a deck (auto:session, tundra)",
+    "- [[Amber]] draft release notes (auto:session, tundra) ^abcd1234",
 ]
 
 
@@ -165,7 +165,7 @@ def build(tmp: Path, manifest: str = MANIFEST, files: dict[str, str] | None = No
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(text, encoding="utf-8")
     world.manifest.write_text(manifest.format(code=world.code.as_posix()), encoding="utf-8")
-    make_repo(world.code / "Kioku", {"README.md": "# Kioku\n\nA spaced-repetition study app.\n"})
+    make_repo(world.code / "Kestrel", {"README.md": "# Kestrel\n\nA spaced-repetition study app.\n"})
     (world.code / "Orion").mkdir(parents=True)
     return world
 

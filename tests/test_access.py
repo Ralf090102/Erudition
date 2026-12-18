@@ -32,33 +32,33 @@ schema = 2
 config_dir = "~/.claude"
 github = ["Ralf090102"]
 
-[accounts.tuncarp]
+[accounts.tundra]
 config_dir = "~/.claude-work/.claude"
 grants = [
-  { zone = "professional/tuncarp", allow = ["read", "write", "log"] },
+  { zone = "professional/tundra", allow = ["read", "write", "log"] },
   { zone = "shared/reference",     allow = ["read"] },
-  { zone = "shared/kioku",         allow = ["read", "write", "log"] },
+  { zone = "shared/kestrel",         allow = ["read", "write", "log"] },
 ]
-deny = ["01-Projects/Tuncarp/Secret"]
+deny = ["01-Projects/Tundra/Secret"]
 
-[zones."professional/tuncarp"]
-label = "Tuncarp"
-notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
-remotes = ["github.com/Tuncarp/"]
+[zones."professional/tundra"]
+label = "Tundra"
+notes = ["01-Projects/Tundra", "00-Inbox/Tundra"]
+remotes = ["github.com/Tundra/"]
 repos = []
 
 [zones."shared/reference"]
 notes = ["Memory/writing.md", "Memory/working-style.md", "System/Note-Interface.md", "Templates"]
 
-[zones."shared/kioku"]
-notes = ["01-Projects/Kioku"]
-repos = ["Kioku"]
+[zones."shared/kestrel"]
+notes = ["01-Projects/Kestrel"]
+repos = ["Kestrel"]
 
 [automation]
 projects = { JAT = "JAT", Erudition = "Erudition" }
 
-[hosts.wingoat11]
-account_config_dir.tuncarp = "C:/Users/me/.claude-work/.claude"
+[hosts.winbox11]
+account_config_dir.tundra = "C:/Users/me/.claude-work/.claude"
 """
 
 PROJECTS = Path("/home/me/GitHub")
@@ -97,15 +97,15 @@ def no_ssh(monkeypatch):
 
 
 def test_plan_example_parses(table):
-    assert set(table.accounts) == {"personal", "tuncarp"}
-    assert set(table.zones) == {"professional/tuncarp", "shared/reference", "shared/kioku"}
-    tuncarp = table.accounts["tuncarp"]
-    assert tuncarp.config_dir == "~/.claude-work/.claude"
-    assert tuncarp.host_config_dirs == {"wingoat11": "C:/Users/me/.claude-work/.claude"}
-    assert tuncarp.deny == ("01-Projects/Tuncarp/Secret",)
-    zone = table.zones["professional/tuncarp"]
-    assert (zone.kind, zone.name, zone.label) == ("professional", "tuncarp", "Tuncarp")
-    assert zone.remotes == ("github.com/tuncarp",)
+    assert set(table.accounts) == {"personal", "tundra"}
+    assert set(table.zones) == {"professional/tundra", "shared/reference", "shared/kestrel"}
+    tundra = table.accounts["tundra"]
+    assert tundra.config_dir == "~/.claude-work/.claude"
+    assert tundra.host_config_dirs == {"winbox11": "C:/Users/me/.claude-work/.claude"}
+    assert tundra.deny == ("01-Projects/Tundra/Secret",)
+    zone = table.zones["professional/tundra"]
+    assert (zone.kind, zone.name, zone.label) == ("professional", "tundra", "Tundra")
+    assert zone.remotes == ("github.com/tundra",)
     assert table.zones["shared/reference"].label == "reference"
     assert table.accounts["personal"].github == ("ralf090102",)
 
@@ -115,12 +115,12 @@ def test_no_access_and_no_scopes_gives_only_the_implicit_personal_account(tmp_pa
     table = load_manifest(tmp_path).access
     assert table.zones == {}
     assert decide(table, "personal", "02-Areas/x.md", "write", tmp_path).allowed
-    assert not decide(table, "tuncarp", "02-Areas/x.md", "read", tmp_path).allowed
+    assert not decide(table, "tundra", "02-Areas/x.md", "read", tmp_path).allowed
 
 
 def test_account_config_dir_per_host(table):
-    assert access.account_config_dir(table, "tuncarp", "wingoat11") == Path("C:/Users/me/.claude-work/.claude")
-    assert access.account_config_dir(table, "tuncarp", "mac") == Path.home() / ".claude-work/.claude"
+    assert access.account_config_dir(table, "tundra", "winbox11") == Path("C:/Users/me/.claude-work/.claude")
+    assert access.account_config_dir(table, "tundra", "mac") == Path.home() / ".claude-work/.claude"
     assert access.account_config_dir(table, "personal", "mac") == Path.home() / ".claude"
     assert access.account_config_dir(table, "acme", "mac") is None
 
@@ -131,33 +131,33 @@ def test_account_config_dir_per_host(table):
 @pytest.mark.parametrize(
     ("rel", "read", "write", "log"),
     [
-        ("01-Projects/Tuncarp/Tuncarp.md", True, True, True),
-        ("00-Inbox/Tuncarp/capture.md", True, True, True),
+        ("01-Projects/Tundra/Tundra.md", True, True, True),
+        ("00-Inbox/Tundra/capture.md", True, True, True),
         ("Memory/writing.md", True, False, False),
         ("Templates/Daily.md", True, False, False),
-        ("01-Projects/Kioku/Kioku.md", True, True, True),
+        ("01-Projects/Kestrel/Kestrel.md", True, True, True),
         ("02-Areas/x.md", False, False, False),
         ("Memory/user_profile.md", False, False, False),
         ("Daily/2026-12-08.md", False, False, False),
-        ("01-Projects/TuncarpOther/x.md", False, False, False),
-        ("01-Projects/Tuncarp/Secret/plan.md", False, False, False),
-        ("01-Projects/Tuncarp/../../02-Areas/x.md", False, False, False),
+        ("01-Projects/TundraOther/x.md", False, False, False),
+        ("01-Projects/Tundra/Secret/plan.md", False, False, False),
+        ("01-Projects/Tundra/../../02-Areas/x.md", False, False, False),
         ("../outside.md", False, False, False),
         ("/etc/passwd", False, False, False),
         ("C:/Windows/win.ini", False, False, False),
-        ("01-Projects\\Tuncarp\\Tuncarp.md", True, True, True),
-        ("./01-Projects/Tuncarp/./Tuncarp.md", True, True, True),
+        ("01-Projects\\Tundra\\Tundra.md", True, True, True),
+        ("./01-Projects/Tundra/./Tundra.md", True, True, True),
     ],
 )
-def test_decide_for_tuncarp(table, tmp_path, rel, read, write, log):
-    assert decide(table, "tuncarp", rel, "read", tmp_path).allowed is read
-    assert decide(table, "tuncarp", rel, "write", tmp_path).allowed is write
-    assert decide(table, "tuncarp", rel, "log", tmp_path).allowed is log
+def test_decide_for_tundra(table, tmp_path, rel, read, write, log):
+    assert decide(table, "tundra", rel, "read", tmp_path).allowed is read
+    assert decide(table, "tundra", rel, "write", tmp_path).allowed is write
+    assert decide(table, "tundra", rel, "log", tmp_path).allowed is log
 
 
 @pytest.mark.parametrize(
     "rel",
-    ["02-Areas/x.md", "Memory/user_profile.md", "Daily/2026-12-08.md", "01-Projects/Tuncarp/Tuncarp.md",
+    ["02-Areas/x.md", "Memory/user_profile.md", "Daily/2026-12-08.md", "01-Projects/Tundra/Tundra.md",
      "System/machines.toml", ".erudition/search.db", "Memory\\user_profile.md", ""],
 )
 def test_personal_may_do_anything_inside_the_vault(table, tmp_path, rel):
@@ -172,27 +172,27 @@ def test_outside_the_vault_is_refused_even_to_personal(table, tmp_path, rel):
 
 
 def test_decision_names_zone_and_rule(table, tmp_path):
-    granted = decide(table, "tuncarp", "01-Projects/Tuncarp/x.md", "write", tmp_path)
-    assert (granted.zone, granted.rule) == ("professional/tuncarp", "grant professional/tuncarp:write")
-    partial = decide(table, "tuncarp", "Memory/writing.md", "write", tmp_path)
+    granted = decide(table, "tundra", "01-Projects/Tundra/x.md", "write", tmp_path)
+    assert (granted.zone, granted.rule) == ("professional/tundra", "grant professional/tundra:write")
+    partial = decide(table, "tundra", "Memory/writing.md", "write", tmp_path)
     assert (partial.zone, partial.rule) == ("shared/reference", "no write grant on shared/reference")
-    none = decide(table, "tuncarp", "02-Areas/x.md", "read", tmp_path)
+    none = decide(table, "tundra", "02-Areas/x.md", "read", tmp_path)
     assert (none.zone, none.rule) == ("personal", "no grant on personal")
-    denied = decide(table, "tuncarp", "01-Projects/Tuncarp/Secret/a.md", "read", tmp_path)
-    assert denied.rule == "deny 01-Projects/Tuncarp/Secret"
+    denied = decide(table, "tundra", "01-Projects/Tundra/Secret/a.md", "read", tmp_path)
+    assert denied.rule == "deny 01-Projects/Tundra/Secret"
 
 
 def test_refusal_message_names_only_the_accounts_own_side(table, tmp_path):
     messages = {
-        decide(table, "tuncarp", rel, "write", tmp_path).message
-        for rel in ("02-Areas/x.md", "Memory/writing.md", "01-Projects/Tuncarp/Secret/a.md",
+        decide(table, "tundra", rel, "write", tmp_path).message
+        for rel in ("02-Areas/x.md", "Memory/writing.md", "01-Projects/Tundra/Secret/a.md",
                     ".erudition/search.db", "../x.md", "01-Projects/Nope/Nope.md")
     }
-    assert messages == {"tuncarp has no grant for this path"}
+    assert messages == {"tundra has no grant for this path"}
 
 
 def test_deny_beats_a_write_grant(table, tmp_path):
-    decision = decide(table, "tuncarp", "01-Projects/Tuncarp/Secret/plan.md", "write", tmp_path)
+    decision = decide(table, "tundra", "01-Projects/Tundra/Secret/plan.md", "write", tmp_path)
     assert not decision.allowed
     assert decision.rule.startswith("deny ")
 
@@ -202,19 +202,19 @@ def test_deny_beats_a_write_grant(table, tmp_path):
 )
 def test_hard_deny_holds_whatever_the_grants(table, tmp_path, rel):
     for action in ("read", "write", "log"):
-        decision = decide(table, "tuncarp", rel, action, tmp_path)
+        decision = decide(table, "tundra", rel, action, tmp_path)
         assert not decision.allowed
         assert decision.rule.startswith("hard deny ")
 
 
 def test_unknown_account_is_refused(table, tmp_path):
-    decision = decide(table, "acme", "01-Projects/Tuncarp/x.md", "read", tmp_path)
+    decision = decide(table, "acme", "01-Projects/Tundra/x.md", "read", tmp_path)
     assert not decision.allowed and decision.rule == "unknown account acme"
 
 
 @pytest.mark.skipif(sys.platform.startswith("linux"), reason="case-sensitive filesystem")
 def test_paths_compare_case_insensitively_off_linux(table, tmp_path):
-    assert decide(table, "tuncarp", "01-projects/tuncarp/x.md", "write", tmp_path).allowed
+    assert decide(table, "tundra", "01-projects/tundra/x.md", "write", tmp_path).allowed
 
 
 NFC, NFD = "Caf\u00e9", "Cafe\u0301"
@@ -304,7 +304,7 @@ def test_a_link_from_a_professional_folder_into_areas_is_refused(table, tmp_path
     areas = tmp_path / "02-Areas"
     areas.mkdir()
     (areas / "secret.md").write_text("personal\n", encoding="utf-8")
-    link = tmp_path / "01-Projects" / "Tuncarp" / "escape"
+    link = tmp_path / "01-Projects" / "Tundra" / "escape"
     link.parent.mkdir(parents=True)
     try:
         _link_dir(link, areas)
@@ -312,23 +312,23 @@ def test_a_link_from_a_professional_folder_into_areas_is_refused(table, tmp_path
         pytest.skip(f"can't create a directory link here: {exc}")
 
     for action in ("read", "write"):
-        assert not decide(table, "tuncarp", "01-Projects/Tuncarp/escape/secret.md", action, tmp_path).allowed
-        assert not decide(table, "tuncarp", "01-Projects/Tuncarp/escape/new.md", action, tmp_path).allowed
+        assert not decide(table, "tundra", "01-Projects/Tundra/escape/secret.md", action, tmp_path).allowed
+        assert not decide(table, "tundra", "01-Projects/Tundra/escape/new.md", action, tmp_path).allowed
 
 
 def test_zone_of(table):
-    assert zone_of(table, "01-Projects/Tuncarp/Amblee/Amblee.md") == "professional/tuncarp"
+    assert zone_of(table, "01-Projects/Tundra/Amber/Amber.md") == "professional/tundra"
     assert zone_of(table, "Templates/Daily.md") == "shared/reference"
-    assert zone_of(table, "01-Projects/Kioku") == "shared/kioku"
+    assert zone_of(table, "01-Projects/Kestrel") == "shared/kestrel"
     assert zone_of(table, "01-Projects") == "personal"
-    assert zone_of(table, "01-Projects/TuncarpOther/x.md") == "personal"
+    assert zone_of(table, "01-Projects/TundraOther/x.md") == "personal"
 
 
 # --- v5 compatibility -------------------------------------------------------
 
 ONE_SCOPE_MIGRATED = """
-[hosts.wingoat11]
-account_config_dir.tuncarp = "C:/Users/me/.claude-work/.claude"
+[hosts.winbox11]
+account_config_dir.tundra = "C:/Users/me/.claude-work/.claude"
 
 [access]
 schema = 2
@@ -336,12 +336,12 @@ schema = 2
 [zones."shared/reference"]
 notes = ["Memory/writing.md", "Memory/working-style.md", "System/Note-Interface.md", "Templates"]
 
-[zones."professional/tuncarp"]
-notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+[zones."professional/tundra"]
+notes = ["01-Projects/Tundra", "00-Inbox/Tundra"]
 
-[accounts.tuncarp]
+[accounts.tundra]
 config_dir = "~/.claude-work/.claude"
-grants = [{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }, { zone = "shared/reference", allow = ["read"] }]
+grants = [{ zone = "professional/tundra", allow = ["read", "write", "log"] }, { zone = "shared/reference", allow = ["read"] }]
 skills = ["eru-catchup", "eru-session-end", "eru-note", "tdd"]
 claude_md = "System/Global-Claude-Setup/CLAUDE.scope.md"
 """
@@ -351,39 +351,39 @@ claude_md = "System/Global-Claude-Setup/CLAUDE.scope.md"
 def test_v5_parity_through_decide(tmp_path, rel, readable, writable):
     write_manifest(tmp_path, ONE_SCOPE_MIGRATED)
     table = load_manifest(tmp_path).access
-    assert decide(table, "tuncarp", rel, "read", tmp_path).allowed is readable
-    assert decide(table, "tuncarp", rel, "write", tmp_path).allowed is writable
+    assert decide(table, "tundra", rel, "read", tmp_path).allowed is readable
+    assert decide(table, "tundra", rel, "write", tmp_path).allowed is writable
 
 
 def test_v5_log_name_collision_parity(tmp_path):
     write_manifest(tmp_path, ONE_SCOPE_MIGRATED)
     table = load_manifest(tmp_path).access
-    project_note(tmp_path, "01-Projects/Tuncarp/Tuncarp.md")
-    project_note(tmp_path, "01-Projects/Tuncarp/Website/Website.md")
+    project_note(tmp_path, "01-Projects/Tundra/Tundra.md")
+    project_note(tmp_path, "01-Projects/Tundra/Website/Website.md")
     project_note(tmp_path, "01-Projects/Website/Website.md")
-    assert decide_log(table, "tuncarp", "Tuncarp", tmp_path).allowed
-    assert not decide_log(table, "tuncarp", "Website", tmp_path).allowed
+    assert decide_log(table, "tundra", "Tundra", tmp_path).allowed
+    assert not decide_log(table, "tundra", "Website", tmp_path).allowed
 
 
 # --- decide_log --------------------------------------------------------------
 
 
 def test_decide_log(table, tmp_path):
-    project_note(tmp_path, "01-Projects/Tuncarp/Tuncarp.md")
-    project_note(tmp_path, "01-Projects/Tuncarp/Amblee/Amblee.md")
-    project_note(tmp_path, "01-Projects/Kioku/Kioku.md")
+    project_note(tmp_path, "01-Projects/Tundra/Tundra.md")
+    project_note(tmp_path, "01-Projects/Tundra/Amber/Amber.md")
+    project_note(tmp_path, "01-Projects/Kestrel/Kestrel.md")
     project_note(tmp_path, "01-Projects/Erudition/Erudition.md")
-    project_note(tmp_path, "01-Projects/Tuncarp/Website/Website.md")
+    project_note(tmp_path, "01-Projects/Tundra/Website/Website.md")
     project_note(tmp_path, "02-Areas/Website.md", note_type="area")
 
-    assert decide_log(table, "tuncarp", "Tuncarp", tmp_path).allowed
-    assert decide_log(table, "tuncarp", "amblee", tmp_path).allowed
-    assert decide_log(table, "tuncarp", "Kioku", tmp_path).allowed
+    assert decide_log(table, "tundra", "Tundra", tmp_path).allowed
+    assert decide_log(table, "tundra", "amber", tmp_path).allowed
+    assert decide_log(table, "tundra", "Kestrel", tmp_path).allowed
     assert decide_log(table, "personal", "Erudition", tmp_path).allowed
 
-    refusals = [decide_log(table, "tuncarp", name, tmp_path) for name in ("Erudition", "Nope", "Website")]
+    refusals = [decide_log(table, "tundra", name, tmp_path) for name in ("Erudition", "Nope", "Website")]
     assert not any(d.allowed for d in refusals)
-    assert {d.message for d in refusals} == {"tuncarp has no grant to log to this project"}
+    assert {d.message for d in refusals} == {"tundra has no grant to log to this project"}
     assert {d.zone for d in refusals} == {None}
 
 
@@ -394,18 +394,18 @@ def test_decide_log_waits_out_a_project_note_mid_replace(table, tmp_path, monkey
     sharing violation, raised by the first two reads of the note; it doesn't
     prove the real Windows timing (tests/test_concurrency_accounts.py races
     the real thing)."""
-    project_note(tmp_path, "01-Projects/Kioku/Kioku.md")
+    project_note(tmp_path, "01-Projects/Kestrel/Kestrel.md")
     real_read_text, refusals = Path.read_text, []
 
     def read_text(self, *args, **kwargs):
-        if self.name == "Kioku.md" and len(refusals) < 2:
+        if self.name == "Kestrel.md" and len(refusals) < 2:
             refusals.append(self)
             raise PermissionError(13, "The process cannot access the file", str(self))
         return real_read_text(self, *args, **kwargs)
 
     monkeypatch.setattr(Path, "read_text", read_text)
     monkeypatch.setattr(access.sys, "platform", "win32")
-    assert decide_log(table, "tuncarp", "Kioku", tmp_path).allowed
+    assert decide_log(table, "tundra", "Kestrel", tmp_path).allowed
     assert len(refusals) == 2
 
 
@@ -414,13 +414,13 @@ def test_an_unreadable_note_costs_no_wait_off_windows(table, tmp_path):
     """Only Windows refuses a read while another writer replaces the note, so
     elsewhere an unreadable note is "not a project" at once: one such note
     must not hold up every log decision."""
-    project_note(tmp_path, "01-Projects/Kioku/Kioku.md")
+    project_note(tmp_path, "01-Projects/Kestrel/Kestrel.md")
     project_note(tmp_path, "01-Projects/Locked/Locked.md")
     locked = tmp_path / "01-Projects/Locked/Locked.md"
     locked.chmod(0)
     try:
         started = time.monotonic()
-        assert decide_log(table, "tuncarp", "Kioku", tmp_path).allowed
+        assert decide_log(table, "tundra", "Kestrel", tmp_path).allowed
         assert time.monotonic() - started < 1.0
     finally:
         locked.chmod(0o644)
@@ -428,17 +428,17 @@ def test_an_unreadable_note_costs_no_wait_off_windows(table, tmp_path):
 
 def test_decide_log_needs_the_log_grant(tmp_path):
     write_manifest(tmp_path, PLAN_EXAMPLE.replace(
-        '{ zone = "shared/kioku",         allow = ["read", "write", "log"] }',
-        '{ zone = "shared/kioku", allow = ["read", "write"] }',
+        '{ zone = "shared/kestrel",         allow = ["read", "write", "log"] }',
+        '{ zone = "shared/kestrel", allow = ["read", "write"] }',
     ))
     table = load_manifest(tmp_path).access
-    project_note(tmp_path, "01-Projects/Kioku/Kioku.md")
-    assert not decide_log(table, "tuncarp", "Kioku", tmp_path).allowed
+    project_note(tmp_path, "01-Projects/Kestrel/Kestrel.md")
+    assert not decide_log(table, "tundra", "Kestrel", tmp_path).allowed
 
 
 def test_decide_log_ignores_a_note_that_is_not_a_project(table, tmp_path):
-    project_note(tmp_path, "01-Projects/Tuncarp/Brand/Brand.md", note_type="resource")
-    assert not decide_log(table, "tuncarp", "Brand", tmp_path).allowed
+    project_note(tmp_path, "01-Projects/Tundra/Brand/Brand.md", note_type="resource")
+    assert not decide_log(table, "tundra", "Brand", tmp_path).allowed
 
 
 # --- remotes and repos -------------------------------------------------------
@@ -447,22 +447,22 @@ def test_decide_log_ignores_a_note_that_is_not_a_project(table, tmp_path):
 @pytest.mark.parametrize(
     "url",
     [
-        "git@github.com:Tuncarp/Amblee.git",
-        "https://github.com/Tuncarp/Amblee",
-        "https://github.com/tuncarp/Amblee.git",
-        "ssh://git@github.com/Tuncarp/Amblee",
-        "ssh://git@GitHub.com:22/Tuncarp/Amblee.git/",
+        "git@github.com:Tundra/Amber.git",
+        "https://github.com/Tundra/Amber",
+        "https://github.com/tundra/Amber.git",
+        "ssh://git@github.com/Tundra/Amber",
+        "ssh://git@GitHub.com:22/Tundra/Amber.git/",
     ],
 )
 def test_normalise_remote_forms_agree(url):
     remote = normalise_remote(url)
     assert remote is not None
-    assert (remote.host, remote.owner, remote.repo) == ("github.com", "tuncarp", "Amblee")
+    assert (remote.host, remote.owner, remote.repo) == ("github.com", "tundra", "Amber")
 
 
 def test_normalise_remote_alias_host_and_unparseable():
-    remote = normalise_remote("git@github-work:Tuncarp/Amblee.git")
-    assert remote is not None and (remote.host, remote.owner, remote.via_ssh) == ("github-work", "tuncarp", True)
+    remote = normalise_remote("git@github-work:Tundra/Amber.git")
+    assert remote is not None and (remote.host, remote.owner, remote.via_ssh) == ("github-work", "tundra", True)
     assert normalise_remote("/srv/git/repo.git") is None
     assert normalise_remote("") is None
     assert normalise_remote("https://github.com/onlyowner") is None
@@ -471,16 +471,16 @@ def test_normalise_remote_alias_host_and_unparseable():
 @pytest.mark.parametrize(
     ("folder", "remote", "expected"),
     [
-        ("Amblee", "git@github.com:Tuncarp/Amblee.git", "professional/tuncarp"),
-        ("Amblee", "https://github.com/tuncarp/Amblee", "professional/tuncarp"),
+        ("Amber", "git@github.com:Tundra/Amber.git", "professional/tundra"),
+        ("Amber", "https://github.com/tundra/Amber", "professional/tundra"),
         ("JAT", "https://github.com/Ralf090102/JAT", "personal"),
         ("JAT", "git@github-personal:Ralf090102/JAT.git", "personal"),
-        ("Kioku", "https://github.com/Ralf090102/Kioku", "shared/kioku"),
-        ("Kioku", "git@github.com:Tuncarp/Kioku.git", "shared/kioku"),
+        ("Kestrel", "https://github.com/Ralf090102/Kestrel", "shared/kestrel"),
+        ("Kestrel", "git@github.com:Tundra/Kestrel.git", "shared/kestrel"),
         ("Scratch", None, "personal"),
         ("Lib", "https://github.com/someone/lib", None),
-        ("X", "https://github.com/tuncarpentry/x", None),
-        ("Mirror", "https://gitlab.com/Tuncarp/x", None),
+        ("X", "https://github.com/tundrafolk/x", None),
+        ("Mirror", "https://gitlab.com/Tundra/x", None),
         ("Erudition", "https://github.com/someone/fork", "personal"),
     ],
 )
@@ -495,26 +495,26 @@ def test_repo_zone(table, tmp_path, folder, remote, expected):
 
 def test_repo_outside_projects_root_is_unjudged(table):
     assert repo_zone(table, Path("/elsewhere/Scratch"), None, PROJECTS) is None
-    assert repo_zone(table, Path("/elsewhere/Amblee"), "git@github.com:Tuncarp/Amblee.git", PROJECTS) is None
+    assert repo_zone(table, Path("/elsewhere/Amber"), "git@github.com:Tundra/Amber.git", PROJECTS) is None
     assert repo_zone(table, PROJECTS, None, PROJECTS) is None
 
 
 def test_automation_mapping_to_a_professional_note_is_not_personal(table, tmp_path):
-    project_note(tmp_path, "01-Projects/Tuncarp/Amblee/Amblee.md")
+    project_note(tmp_path, "01-Projects/Tundra/Amber/Amber.md")
     zone = repo_zone(
-        table, PROJECTS / "AmbleeFork", "https://github.com/someone/x", PROJECTS,
-        automation_projects={"AmbleeFork": "Amblee"}, vault=tmp_path,
+        table, PROJECTS / "AmberFork", "https://github.com/someone/x", PROJECTS,
+        automation_projects={"AmberFork": "Amber"}, vault=tmp_path,
     )
     assert zone is None
 
 
 def test_folder_name_claim_beats_remote_claim(tmp_path):
-    write_manifest(tmp_path, PLAN_EXAMPLE.replace('repos = ["Kioku"]', 'repos = ["Amblee"]'))
+    write_manifest(tmp_path, PLAN_EXAMPLE.replace('repos = ["Kestrel"]', 'repos = ["Amber"]'))
     table = load_manifest(tmp_path).access
-    assert repo_zone(table, PROJECTS / "Amblee", "git@github.com:Tuncarp/Amblee.git", PROJECTS) == "shared/kioku"
-    write_manifest(tmp_path, PLAN_EXAMPLE.replace('"github.com/Tuncarp/"', '"github.com/Tuncarp/Amblee.git"'))
+    assert repo_zone(table, PROJECTS / "Amber", "git@github.com:Tundra/Amber.git", PROJECTS) == "shared/kestrel"
+    write_manifest(tmp_path, PLAN_EXAMPLE.replace('"github.com/Tundra/"', '"github.com/Tundra/Amber.git"'))
     table = load_manifest(tmp_path).access
-    assert repo_zone(table, PROJECTS / "X", "git@github.com:Tuncarp/Amblee.git", PROJECTS) == "professional/tuncarp"
+    assert repo_zone(table, PROJECTS / "X", "git@github.com:Tundra/Amber.git", PROJECTS) == "professional/tundra"
 
 
 def test_alias_host_matches_a_prefix_only_when_ssh_resolves_it(table, monkeypatch):
@@ -525,22 +525,22 @@ def test_alias_host_matches_a_prefix_only_when_ssh_resolves_it(table, monkeypatc
         return {"github-work": "user git\nhostname github.com\nport 22\n"}.get(alias)
 
     monkeypatch.setattr(access, "_ssh_config", fake)
-    url = "git@github-work:Tuncarp/Amblee.git"
-    assert repo_zone(table, PROJECTS / "Amblee", url, PROJECTS) == "professional/tuncarp"
-    assert repo_zone(table, PROJECTS / "Amblee2", url, PROJECTS) == "professional/tuncarp"
+    url = "git@github-work:Tundra/Amber.git"
+    assert repo_zone(table, PROJECTS / "Amber", url, PROJECTS) == "professional/tundra"
+    assert repo_zone(table, PROJECTS / "Amber2", url, PROJECTS) == "professional/tundra"
     assert calls == ["github-work"]
-    assert repo_zone(table, PROJECTS / "Other", "git@github-other:Tuncarp/x.git", PROJECTS) is None
+    assert repo_zone(table, PROJECTS / "Other", "git@github-other:Tundra/x.git", PROJECTS) is None
 
 
 def test_alias_without_ssh_binary_never_matches(table, monkeypatch):
     monkeypatch.setattr(access.subprocess, "run", lambda *a, **k: (_ for _ in ()).throw(FileNotFoundError("ssh")))
     monkeypatch.setattr(access, "_ssh_config", REAL_SSH_CONFIG)
-    assert repo_zone(table, PROJECTS / "Amblee", "git@github-work:Tuncarp/Amblee.git", PROJECTS) is None
+    assert repo_zone(table, PROJECTS / "Amber", "git@github-work:Tundra/Amber.git", PROJECTS) is None
 
 
 @pytest.mark.skipif(sys.platform.startswith("linux"), reason="case-sensitive filesystem")
 def test_folder_claim_is_case_insensitive_off_linux(table):
-    assert repo_zone(table, PROJECTS / "kioku", "https://github.com/someone/x", PROJECTS) == "shared/kioku"
+    assert repo_zone(table, PROJECTS / "kestrel", "https://github.com/someone/x", PROJECTS) == "shared/kestrel"
 
 
 # --- canonical -----------------------------------------------------------------
@@ -551,10 +551,10 @@ def test_canonical_ignores_key_order_path_spelling_and_remote_form(tmp_path):
     write_manifest(a, PLAN_EXAMPLE)
     reordered = (
         PLAN_EXAMPLE
-        .replace('remotes = ["github.com/Tuncarp/"]', 'remotes = ["https://GitHub.com/tuncarp"]')
-        .replace('notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]', 'notes = ["00-Inbox/Tuncarp/", "./01-Projects/Tuncarp"]')
-        .replace('label = "Tuncarp"\n', "")
-        .replace('[zones."professional/tuncarp"]\n', '[zones."professional/tuncarp"]\nlabel = "Tuncarp"\n')
+        .replace('remotes = ["github.com/Tundra/"]', 'remotes = ["https://GitHub.com/tundra"]')
+        .replace('notes = ["01-Projects/Tundra", "00-Inbox/Tundra"]', 'notes = ["00-Inbox/Tundra/", "./01-Projects/Tundra"]')
+        .replace('label = "Tundra"\n', "")
+        .replace('[zones."professional/tundra"]\n', '[zones."professional/tundra"]\nlabel = "Tundra"\n')
     )
     write_manifest(b, reordered)
     first, second = canonical(load_manifest(a).access), canonical(load_manifest(b).access)
@@ -589,7 +589,7 @@ def _manifest(body: str) -> str:
         ('[zones."shared/a"]\nnotes = [".erudition/x"]\n', "shared/a"),
         ('[zones."shared/a"]\nnotes = ["A"]\n[zones."shared/b"]\nnotes = ["A/B"]\n', "shared/b"),
         ('[zones."shared/a"]\nnotes = ["A"]\n[zones."shared/b"]\nnotes = ["A"]\n', "shared/b"),
-        ('[zones."shared/a"]\nrepos = ["Kioku"]\n[zones."shared/b"]\nrepos = ["Kioku"]\n', "Kioku"),
+        ('[zones."shared/a"]\nrepos = ["Kestrel"]\n[zones."shared/b"]\nrepos = ["Kestrel"]\n', "Kestrel"),
         ('[zones."shared/a"]\nremotes = ["github.com/Org/"]\n[zones."shared/b"]\nremotes = ["github.com/org/repo"]\n',
          "github.com/org"),
         ('[zones."shared/a"]\nremotes = ["github.com/Org/"]\n[zones."shared/b"]\nremotes = ["github.com/org"]\n',
@@ -689,26 +689,26 @@ def test_valid_edge_cases_load(tmp_path):
 
 
 def test_a_symlink_loop_is_refused_not_raised(table, tmp_path):
-    folder = tmp_path / "01-Projects" / "Tuncarp"
+    folder = tmp_path / "01-Projects" / "Tundra"
     folder.mkdir(parents=True)
     try:
         os.symlink(folder / "loop", folder / "loop")
     except OSError as exc:
         pytest.skip(f"can't create a symlink here: {exc}")
-    assert not decide(table, "tuncarp", "01-Projects/Tuncarp/loop", "read", tmp_path).allowed
+    assert not decide(table, "tundra", "01-Projects/Tundra/loop", "read", tmp_path).allowed
     assert repo_zone(table, folder / "loop", None, tmp_path / "elsewhere") is None
 
 
 def test_repo_under_a_symlinked_projects_root_is_judged(table, tmp_path):
     physical = tmp_path / "Data" / "GitHub"
-    (physical / "Kioku").mkdir(parents=True)
+    (physical / "Kestrel").mkdir(parents=True)
     linked = tmp_path / "GitHub"
     try:
         os.symlink(physical, linked, target_is_directory=True)
     except OSError as exc:
         pytest.skip(f"can't create a symlink here: {exc}")
-    assert repo_zone(table, physical / "Kioku", None, linked) == "shared/kioku"
-    assert repo_zone(table, linked / "Kioku", None, physical) == "shared/kioku"
+    assert repo_zone(table, physical / "Kestrel", None, linked) == "shared/kestrel"
+    assert repo_zone(table, linked / "Kestrel", None, physical) == "shared/kestrel"
 
 
 @pytest.mark.skipif(sys.platform.startswith("linux"), reason="case-sensitive filesystem")
@@ -719,30 +719,30 @@ def test_config_folder_case_variants_collide_off_linux(tmp_path):
 
 
 def test_same_name_notes_inside_one_zone_still_log(table, tmp_path):
-    project_note(tmp_path, "01-Projects/Tuncarp/Kioku2/Kioku2.md")
-    project_note(tmp_path, "01-Projects/Tuncarp/Archive/Kioku2.md", note_type="resource")
-    assert decide_log(table, "tuncarp", "Kioku2", tmp_path).allowed
-    project_note(tmp_path, ".trash/Kioku2.md", note_type="area")
-    assert decide_log(table, "tuncarp", "Kioku2", tmp_path).allowed
-    project_note(tmp_path, "02-Areas/Kioku2.md", note_type="area")
-    assert not decide_log(table, "tuncarp", "Kioku2", tmp_path).allowed
+    project_note(tmp_path, "01-Projects/Tundra/Kestrel2/Kestrel2.md")
+    project_note(tmp_path, "01-Projects/Tundra/Archive/Kestrel2.md", note_type="resource")
+    assert decide_log(table, "tundra", "Kestrel2", tmp_path).allowed
+    project_note(tmp_path, ".trash/Kestrel2.md", note_type="area")
+    assert decide_log(table, "tundra", "Kestrel2", tmp_path).allowed
+    project_note(tmp_path, "02-Areas/Kestrel2.md", note_type="area")
+    assert not decide_log(table, "tundra", "Kestrel2", tmp_path).allowed
 
 
 def test_a_symlinked_project_folder_is_found_like_v5(table, tmp_path):
-    real = tmp_path / "01-Projects" / "Tuncarp" / "Real"
-    project_note(tmp_path, "01-Projects/Tuncarp/Real/Linked.md")
+    real = tmp_path / "01-Projects" / "Tundra" / "Real"
+    project_note(tmp_path, "01-Projects/Tundra/Real/Linked.md")
     try:
-        os.symlink(real, tmp_path / "01-Projects" / "Tuncarp" / "Linked", target_is_directory=True)
+        os.symlink(real, tmp_path / "01-Projects" / "Tundra" / "Linked", target_is_directory=True)
     except OSError as exc:
         pytest.skip(f"can't create a symlink here: {exc}")
-    assert decide_log(table, "tuncarp", "Linked", tmp_path).allowed
+    assert decide_log(table, "tundra", "Linked", tmp_path).allowed
 
 
 def test_a_remote_host_starting_with_dash_is_never_passed_to_ssh(table, monkeypatch):
     calls: list[str] = []
     monkeypatch.setattr(access, "_ssh_config", lambda alias: calls.append(alias))
-    assert normalise_remote("-Fcfg:tuncarp/x") is None
-    assert repo_zone(table, PROJECTS / "X", "-Fcfg:tuncarp/x", PROJECTS) == access.PERSONAL
+    assert normalise_remote("-Fcfg:tundra/x") is None
+    assert repo_zone(table, PROJECTS / "X", "-Fcfg:tundra/x", PROJECTS) == access.PERSONAL
     assert calls == []
 
 
@@ -760,16 +760,16 @@ def test_ssh_g_gets_the_alias_after_double_dash(monkeypatch):
 
 def test_two_zones_matching_one_remote_through_an_alias_leave_it_unjudged(tmp_path, monkeypatch):
     write_manifest(tmp_path, PLAN_EXAMPLE.replace(
-        '[zones."shared/kioku"]\nnotes = ["01-Projects/Kioku"]\n',
-        '[zones."shared/kioku"]\nnotes = ["01-Projects/Kioku"]\nremotes = ["github-work/tuncarp/"]\n',
+        '[zones."shared/kestrel"]\nnotes = ["01-Projects/Kestrel"]\n',
+        '[zones."shared/kestrel"]\nnotes = ["01-Projects/Kestrel"]\nremotes = ["github-work/tundra/"]\n',
     ))
     table = load_manifest(tmp_path).access
     monkeypatch.setattr(access, "_ssh_config", lambda alias: "hostname github.com\n")
-    assert repo_zone(table, PROJECTS / "X", "git@github-work:Tuncarp/x.git", PROJECTS) is None
+    assert repo_zone(table, PROJECTS / "X", "git@github-work:Tundra/x.git", PROJECTS) is None
 
 
 def test_a_host_override_for_an_unknown_account_is_rejected(tmp_path):
-    write_manifest(tmp_path, PLAN_EXAMPLE.replace("account_config_dir.tuncarp", "account_config_dir.tuncrap"))
+    write_manifest(tmp_path, PLAN_EXAMPLE.replace("account_config_dir.tundra", "account_config_dir.tuncrap"))
     with pytest.raises(ManifestError, match="tuncrap"):
         load_manifest(tmp_path)
 
@@ -778,19 +778,19 @@ def test_canonical_dedupes_lists(tmp_path):
     a, b = tmp_path / "a", tmp_path / "b"
     write_manifest(a, PLAN_EXAMPLE)
     write_manifest(b, PLAN_EXAMPLE.replace(
-        'deny = ["01-Projects/Tuncarp/Secret"]', 'deny = ["01-Projects/Tuncarp/Secret", "01-Projects/Tuncarp/Secret/"]'
+        'deny = ["01-Projects/Tundra/Secret"]', 'deny = ["01-Projects/Tundra/Secret", "01-Projects/Tundra/Secret/"]'
     ))
     assert canonical(load_manifest(a).access) == canonical(load_manifest(b).access)
 
 
 def test_account_view_folders_and_projects(table, tmp_path):
-    view = access.AccountView("tuncarp", table, tmp_path)
-    assert view.covers_folder("01-Projects/Tuncarp/Sub") == "inside"
+    view = access.AccountView("tundra", table, tmp_path)
+    assert view.covers_folder("01-Projects/Tundra/Sub") == "inside"
     assert view.covers_folder("../x") == "outside"
-    (tmp_path / "01-Projects/Tuncarp").mkdir(parents=True)
-    (tmp_path / "01-Projects/Tuncarp/Tuncarp.md").write_bytes(b"---\ntype: project\n---\n\xff\n")
+    (tmp_path / "01-Projects/Tundra").mkdir(parents=True)
+    (tmp_path / "01-Projects/Tundra/Tundra.md").write_bytes(b"---\ntype: project\n---\n\xff\n")
     assert view.projects() == []
-    project_note(tmp_path, "01-Projects/Tuncarp/Tuncarp.md")
-    assert view.projects() == ["Tuncarp"]
-    project_note(tmp_path, "02-Areas/Tuncarp.md", note_type="area")
+    project_note(tmp_path, "01-Projects/Tundra/Tundra.md")
+    assert view.projects() == ["Tundra"]
+    project_note(tmp_path, "02-Areas/Tundra.md", note_type="area")
     assert view.projects() == []

@@ -18,7 +18,7 @@ Ships as Erudition **0.3.0**. Source of the scope: Eru `00-Inbox/Eru-v2/Roadmap.
 5. **Bootstrap:** `erudition bootstrap`.
 6. **Doctor:** `erudition doctor`.
 7. **CI matrix + 0.3.0 release.**
-8. **Eru cutover:** the vault and this machine (`WinGOAT11`) move to the new setup.
+8. **Eru cutover:** the vault and this machine (`WinBox11`) move to the new setup.
 
 ## Non-goals
 
@@ -32,7 +32,7 @@ Ships as Erudition **0.3.0**. Source of the scope: Eru `00-Inbox/Eru-v2/Roadmap.
 - The vault is found through a user-level config file `~/.config/erudition/erudition.toml` written by `bootstrap`, not an `ERU_VAULT` environment variable (GUI-launched apps on macOS don't see shell-profile variables; `ERU_` would leak the vault's name into a public package). Amends Eru P32.
 - Resolution order for `vault_path`: `ERUDITION_VAULT_PATH` env > `$CLAUDE_PROJECT_DIR` (hooks only) > `ERUDITION_CONFIG` file > `./erudition.toml` > user config file.
 - One manifest file `System/machines.toml` in the vault: `erudition_version`, `[hosts.<key>]`, `[bootstrap]`, `[git_sync]`, `[ticket_gate]`, `[checks]`.
-- Host key = short hostname, lowercased, `.local` stripped; `ERUDITION_HOST` overrides. Known hosts: `wingoat11` (Windows PC), `tuncarp001s-macbook-air` (Mac). Only `bootstrap` prompts for an unknown host; hooks warn once and use defaults.
+- Host key = short hostname, lowercased, `.local` stripped; `ERUDITION_HOST` overrides. Known hosts: `winbox11` (Windows PC), `work-macbook-air` (Mac). Only `bootstrap` prompts for an unknown host; hooks warn once and use defaults.
 - Local memory folder = `dirname(transcript_path)/memory` in hooks; Claude Code's slug rule (non-alphanumerics → `-`) only as fallback; `ERUDITION_LOCAL_MEMORY_DIR` overrides both.
 - Sync refuses only when the vault's memory folder is missing (user, 2026-12-04: many deletions may just be cleanup). Missing local folder is created.
 - Git sync: `pull --no-rebase`, abort on conflict; Stop commits `erudition: stop <YYYY-MM-DD HH:MM:SS>` with an `index.lock` retry and pushes; both skip when conflict markers exist; opt-in via the manifest.

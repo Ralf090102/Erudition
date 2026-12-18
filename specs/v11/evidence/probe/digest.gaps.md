@@ -39,7 +39,7 @@ the ones named here.
 | 212-213 | gap-low | left: needs the vault folder under `projects_root` and claimed by a shared zone; the scope fixtures keep the vault outside `code/`, so it needs a new world. |
 | 215-216 | gap-low | pinned: `test_a_shared_repo_session_logs_to_its_project_with_the_account_tag` (all 4 cases) adds a transcript outside `projects_root` and asserts the skipped count (`1`/`2 not allowlisted`), which also rules out an error line. Bites. |
 | 221-222, 222 | gap-low | pinned: same assertion; in the read+write (no log) cases the session is `not allowlisted`, not `outside the scope`. Both bite. |
-| 226-227, 227 | gap-low | pinned: same test adds a second project note `01-Projects/Kioku/Decks/Decks.md` in the zone; the drafted cases still draft to `[[Kioku]]`. Both bite. |
+| 226-227, 227 | gap-low | pinned: same test adds a second project note `01-Projects/Kestrel/Decks/Decks.md` in the zone; the drafted cases still draft to `[[Kestrel]]`. Both bite. |
 | 254 | gap-low | pinned: `test_backfill_end_to_end` asserts `report.git_skipped == {"Notes": "vault"}`. Bites. |
 | 275-279, 276-279, 277 | gap-low | pinned: `test_backfill_end_to_end` asserts a `.erudition/git-counted/2026-12-0*.json` day file exists. All three bite. |
 | 320 | gap-low | pinned: the `Nothing to digest since <iso>.` assertion (77-78). Bites. |
@@ -49,12 +49,12 @@ the ones named here.
 | 392-393 | gap-low | pinned: same test, `ERUDITION_HOST=laptop` → exact `digest: no projects_root for host laptop in the manifest`. Bites. |
 | 394-395, 395 | gap-low | pinned: same test, `[automation] enabled = true` with no projects → exact `digest: no allowlisted projects ([automation.projects])`. 394-395 bites (395 alone is the same `return`). |
 | 406-407 | **dead** | deleted, confirmed: `run_as` returns a name only for an `account`-kind Account (access.py:983-985), which `current_account` builds only from an `AccessTable` lock (access.py:947-951; the same `lock` is passed), or on the personal path after access.py:990 refused a non-table. Replaced by `assert isinstance(lock, access.AccessTable)`: mypy needs the narrowing (2 arg-type errors without it). |
-| 410-411 | gap-low | pinned: `test_hooks_scope.py::test_unknown_scope_digest_fails_cleanly` drops the account's `config_dir`, re-approves, and asserts exit 0 and exactly `digest: account tuncarp has no config_dir`. Bites (TypeError). |
+| 410-411 | gap-low | pinned: `test_hooks_scope.py::test_unknown_scope_digest_fails_cleanly` drops the account's `config_dir`, re-approves, and asserts exit 0 and exactly `digest: account tundra has no config_dir`. Bites (TypeError). |
 | 426-428 | equivalent | untouched. |
 | 440 | caught | skipped, per the task. |
 | 455 | gap-low | pinned: `test_cli_usage` asserts stdout starts `usage: erudition digest` (argparse's `print_usage` writes to stdout, not stderr as the triage sketch said). Bites. |
 | 472 | **gap-high** | pinned: `test_cli_lock_held` asserts no Daily and no state file after the `already running` run. Bites. |
-| 480-481, 481 | gap-low | pinned: `test_scoped_digest_writes_one_amblee_draft` asserts stderr holds `digest: 1 session(s) dropped: no log grant on their project` (the fixture's Personal-Repo session). Both bite. |
+| 480-481, 481 | gap-low | pinned: `test_scoped_digest_writes_one_amber_draft` asserts stderr holds `digest: 1 session(s) dropped: no log grant on their project` (the fixture's Personal-Repo session). Both bite. |
 
 ## erudition/dailynote.py
 
@@ -108,7 +108,7 @@ digest 364 is counted as pinned with its bite visible only on Windows.
 - Extended (assertions or steps only; no existing assertion changed): test_digest.py `test_backfill_end_to_end`,
   `test_rerun_resume_approve_discard`, `test_dry_run_writes_nothing`, `test_backfill_skips_quiet_window_and_advances`,
   `test_refused_summary_is_not_written`, `test_cli_off_and_automation_env`, `test_cli_runs_and_json`,
-  `test_cli_lock_held`, `test_cli_usage`; test_hooks_scope.py `test_scoped_digest_writes_one_amblee_draft`,
+  `test_cli_lock_held`, `test_cli_usage`; test_hooks_scope.py `test_scoped_digest_writes_one_amber_draft`,
   `test_unknown_scope_digest_fails_cleanly`, `test_a_shared_repo_session_logs_to_its_project_with_the_account_tag`
   (gains `capsys`); test_pending.py `test_add_to_daily_without_log_section`, `test_approve_edit_discard`;
   test_verdicts.py `test_a_record_with_a_wrong_field_type_is_unreadable_not_a_crash`.

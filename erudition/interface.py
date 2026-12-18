@@ -73,7 +73,7 @@ class Tier:
 @dataclass(frozen=True)
 class LogSpec:
     """`sources` are fnmatch patterns, e.g. "manual", "auto:*". A tag may
-    add an account ID after a comma (`manual, tuncarp`); the source part is
+    add an account ID after a comma (`manual, tundra`); the source part is
     matched and the suffix must be shaped like an account ID."""
 
     sources: tuple[str, ...] = ("manual",)

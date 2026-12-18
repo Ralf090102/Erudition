@@ -7,10 +7,10 @@
 - New module `erudition/access.py`:
   - `AccountSpec(id, config_dir, grants, deny, github, skills, claude_md)`, `ZoneSpec(id, kind, name, label, notes, repos, remotes)`, `AccessTable(schema, accounts, zones)`.
   - `Action = Literal["read", "write", "log"]`.
-  - `decide(table, account_id, rel_path, action) -> Decision(allowed, zone, rule)`. `rule` names what decided it (`"personal account"`, `"grant professional/tuncarp:write"`, `"deny Memory/user_profile.md"`, `"no grant on personal"`). Callers outside 05's `access show` never show `zone` or `rule` to a non-personal account (Q20).
+  - `decide(table, account_id, rel_path, action) -> Decision(allowed, zone, rule)`. `rule` names what decided it (`"personal account"`, `"grant professional/tundra:write"`, `"deny Memory/user_profile.md"`, `"no grant on personal"`). Callers outside 05's `access show` never show `zone` or `rule` to a non-personal account (Q20).
   - `zone_of(table, rel_path) -> str`: the zone that claims the path, else `"personal"`.
   - `repo_zone(table, repo_dir, remote_url, projects_root) -> str | None`: `None` (unjudged) for any repo outside `projects_root`. Inside it: the zone that claims the repo by folder name (`repos`, the top-level folder under `projects_root`), then by remote prefix (`remotes`); else `"personal"` when the remote's owner segment is a personal `github` login (on any host, so SSH aliases such as `git@github-personal:Ralf090102/JAT.git` count), the repo has no `origin`, or the folder maps to a personal note in `[automation.projects]`; else `None`.
-  - `normalise_remote(url) -> Remote(host, owner, repo)`: `git@github.com:Org/Repo.git`, `https://github.com/Org/Repo(.git)`, `ssh://git@github.com/Org/Repo` and alias hosts (`git@github-work:Org/Repo.git`) all parse; host and owner lowercased. A `remotes` prefix matches on whole path segments (`github.com/tuncarp/` matches `github.com/tuncarp/x`, never `github.com/tuncarpentry/x`); an alias host matches a prefix's host only when `ssh -G <alias>` resolves it to that hostname (resolved once per process, cached; no `ssh` binary → no match).
+  - `normalise_remote(url) -> Remote(host, owner, repo)`: `git@github.com:Org/Repo.git`, `https://github.com/Org/Repo(.git)`, `ssh://git@github.com/Org/Repo` and alias hosts (`git@github-work:Org/Repo.git`) all parse; host and owner lowercased. A `remotes` prefix matches on whole path segments (`github.com/tundra/` matches `github.com/tundra/x`, never `github.com/tundrafolk/x`); an alias host matches a prefix's host only when `ssh -G <alias>` resolves it to that hostname (resolved once per process, cached; no `ssh` binary → no match).
   - `decide_log(table, account_id, project, vault) -> Decision`: resolves the project name to exactly one project note anywhere in the vault (the v5 collision rule, `scope.py` `projects()`); an ambiguous or missing name returns the same refusal as an ungranted one, so a refusal never tells which names exist. Allowed only with `log` on the zone holding that note.
   - `canonical(table) -> bytes`: stable serialisation (sorted keys, normalised paths and remotes); 02's lock stores and compares it.
   - `json_schema() -> dict`: the schema of `[access]`, `[accounts]` and `[zones]`, for a future UI.
@@ -42,7 +42,7 @@ Glob patterns; grants on paths; grant expiry (backlog); hosts other than github.
 - Case-insensitive path and folder comparison on Windows and macOS (as `manifest.py`); remote owner always case-insensitive.
 - A zone whose folders don't exist yet: valid; `doctor` reports it (05).
 - An account with no grants: valid, reads nothing.
-- A repo with a folder-name claim in `shared/kioku` whose remote also matches `professional/tuncarp`: `shared/kioku` (folder name wins).
+- A repo with a folder-name claim in `shared/kestrel` whose remote also matches `professional/tundra`: `shared/kestrel` (folder name wins).
 
 ## Files
 

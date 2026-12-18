@@ -17,7 +17,7 @@ Scope source: the private digest eval's prompt hillclimb (its `plan.md`, "Step 9
 |---|---|---|
 | 01 | prompt-flags: `PROMPT` = the measured v13 text, byte for byte; `DEFAULT_SUMMARIZER` gains `--safe-mode --tools=`; `doctor` fails when the installed `claude` lacks a long option the summarizer passes | D2–D5 |
 | 02 | docs-release: README digest section (default summarizer, safe mode, opt-out, the doctor check), Status line; then the 0.11.0 release PR | D6 |
-| 03 | smoke-run: the real CLI drafts through the new default on a temp vault before the release; the real vault (Mac, then wingoat11) after it | D7 |
+| 03 | smoke-run: the real CLI drafts through the new default on a temp vault before the release; the real vault (Mac, then winbox11) after it | D7 |
 
 ## Non-goals
 
@@ -55,7 +55,7 @@ Numbered as in the hand-off. Each line: the decision, why, and what it beat. The
 - D4 doctor: fails on a missing default option, warns on others.
 - D5 prompt lock: a sha256 test.
 - D6 version: 0.11.0.
-- D7 Windows: CI tests, plus a wingoat11 step after the release.
+- D7 Windows: CI tests, plus a winbox11 step after the release.
 - D8 build: sequential.
 
 
@@ -65,7 +65,7 @@ Numbered as in the hand-off. Each line: the decision, why, and what it beat. The
 - **D4 Doctor check:** in 01. When `[automation]` is enabled and the summarizer's command is `claude`, `doctor` runs `claude --help` and fails (`❌ summarizer`) if a long option the default passes (`--model`, `--no-session-persistence`, `--safe-mode`, `--tools`) is in the summarizer but not in the help; other unlisted options only warn, because some real options are hidden from `--help`. An older CLI exits 1 on `--safe-mode` (`error: unknown option`, checked on 2.1.339 with a made-up flag), and every draft would then fall back to its title without a word outside `digest.log`. Eval decision 6 made safe mode conditional on this check. Beat: no check (silent fallbacks); a version floor (the version that added `--safe-mode` is unknown; the help lists what the CLI accepts, hidden options aside); retrying without the flags (sends an unmeasured configuration).
 - **D5 Lock the prompt by hash:** a test asserts sha256 of `PROMPT` is the measured v13 hash, next to behaviour tests (the four values reach the summarizer's stdin; the v13 rule headings are in it). A later prompt change must come from an eval and change the hash on purpose. Beat: substring checks only (a one-word drift passes).
 - **D6 Version:** 0.11.0, because every new draft reads differently and the default command changes. Beat: 0.10.2 (a patch for a behaviour change).
-- **D7 Windows:** wingoat11 is a post-release smoke step (both doctors, and the first hook run's `digest.log` line with 0 fallbacks), as v9 did. The eval ran every case on the Mac. 01's tests cover `--tools=` through non-POSIX `shlex` and a `claude.cmd` hop on the Windows CI leg; only the real node CLI behind the npm shim is unmeasured. A failure there degrades drafts to title fallbacks, which `digest.log` counts, and loses nothing. Beat: the eval plan's older line "after one baseline-vs-winner run on wingoat11" (superseded by step 9's "After", which names no such run; Windows-machine cases are in the test split already).
+- **D7 Windows:** winbox11 is a post-release smoke step (both doctors, and the first hook run's `digest.log` line with 0 fallbacks), as v9 did. The eval ran every case on the Mac. 01's tests cover `--tools=` through non-POSIX `shlex` and a `claude.cmd` hop on the Windows CI leg; only the real node CLI behind the npm shim is unmeasured. A failure there degrades drafts to title fallbacks, which `digest.log` counts, and loses nothing. Beat: the eval plan's older line "after one baseline-vs-winner run on winbox11" (superseded by step 9's "After", which names no such run; Windows-machine cases are in the test split already).
 - **D8 Build mode:** sequential. Three tickets in a chain, one code ticket.
 
 ## Known limits (accepted at sign-off)
@@ -79,7 +79,7 @@ Numbered as in the hand-off. Each line: the decision, why, and what it beat. The
 One fresh-context critic (read-only, strongest model), 17 items; each claim checked against the code, the CLI and the eval files before fixing. All fixed in the tickets:
 - 01's doctor check: the help-matching rule is pinned as a regex anchored at two leading spaces with aliases (real help mentions options on 40-space description lines and has `--a, --b` alias entries); only options the default passes can fail, others warn (`--max-turns` and `--append-system-prompt-file` work but aren't in `--help`); `--help` runs through `summarise._run` (a plain timeout leaves an npm `.cmd` child holding the pipe on Windows) with a named `HELP_TIMEOUT_SECONDS`, and no `Options:` line warns; `parse_summarizer` and `is_claude` named as the shared interface; `--scope` runs record nothing; the doctor golden files stay unchanged; `FROZEN_CHECK_IDS` always changes; a Windows `claude.cmd` argv test; more mutations.
 - 01's and 03's real-CLI doctor runs pass `--vault <temp vault>` from `env -u CLAUDE_CONFIG_DIR` (doctor is personal-only and ignores `ERUDITION_VAULT_PATH`, so it would have checked the real vault and overwritten its doctor cache).
-- 03's checks name the real `Report` fields (`llm`, `fallback`, `refused`, `errors`, `would_write`) and drop the length check that `cut()` makes unfailable; steps 3–4 check the hook run's `digest.log` count line instead of a dry run that would skip the session as unchanged, and only counts go on the board; wingoat11's doctors and log line become Claude-runs after the owner's install.
+- 03's checks name the real `Report` fields (`llm`, `fallback`, `refused`, `errors`, `would_write`) and drop the length check that `cut()` makes unfailable; steps 3–4 check the hook run's `digest.log` count line instead of a dry run that would skip the session as unchanged, and only counts go on the board; winbox11's doctors and log line become Claude-runs after the owner's install.
 - Temp manifests are written with the file tools: the work account's git-guard refuses a shell command naming the manifest file.
 - D3 corrected: the eval used `claude-haiku-5-5`, not the alias; the alias was probed and served the same id; 03 step 1 checks the exact key.
 - Safe-mode wording follows the CLI's help (managed policy and managed plugins' hooks still apply); 02 qualifies the README's "guards stay on" clause.
@@ -91,4 +91,4 @@ One fresh-context critic (read-only, strongest model), 17 items; each claim chec
 - 2026-12-11 (build, code review of PR #92): does `--safe-mode` drop auth or routing set in user `settings.json`? Spiked on CLI 2.1.339 with throwaway `CLAUDE_CONFIG_DIR`s holding no login: no settings → `Not logged in` in both modes; an `env` block with an unreachable `ANTHROPIC_BASE_URL` and a fake key → both modes hang on the dead URL (the `env` applies); an `apiKeyHelper` that touches a marker file → the marker appears in both modes. So the default keeps `env` and `apiKeyHelper` auth, as the help's "Auth … work normally" says; no README caveat or doctor warning added. Also from that review: a summariser work folder that can't be created raises again instead of drafting a fallback (as on `main`), and `parse_summarizer('""')` raises.
 
 ## Post-release
-- 2026-12-12 (close): the user closed v10. Done on the personal account: 0.11.0 pinned in the vault manifest and installed on the Mac (`erudition upgrade`; the vault sets no `summarizer`, so it takes the new default; `doctor --json` `summarizer` ok) and installed on wingoat11 (user). Left in `specs/backlog.md` "Left from v10 at close".
+- 2026-12-12 (close): the user closed v10. Done on the personal account: 0.11.0 pinned in the vault manifest and installed on the Mac (`erudition upgrade`; the vault sets no `summarizer`, so it takes the new default; `doctor --json` `summarizer` ok) and installed on winbox11 (user). Left in `specs/backlog.md` "Left from v10 at close".

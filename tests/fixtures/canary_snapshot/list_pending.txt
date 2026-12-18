@@ -1,5 +1,5 @@
 <D0> (Daily/<D0>.md):
-  - [[Tuncarp]] drafted brief (auto:session) ^aaaa1111
+  - [[Tundra]] drafted brief (auto:session) ^aaaa1111
   - [[Fitness]] stretched (auto:session) ^bbbb2222
   - [[Personal]] CANARY-pending-7f3a (auto:session) ^dddd4444
 <D-3> (Daily/<D-3>.md):

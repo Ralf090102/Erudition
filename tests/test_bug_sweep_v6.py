@@ -34,8 +34,8 @@ def test_an_absolute_dash_c_does_not_undo_a_redirected_git_dir(world, capsys, co
 
 @pytest.mark.parametrize("command", [
     "env -u CLAUDE_CONFIG_DIR python -m erudition.cli access approve --yes",
-    "erudition-mcp access purge tuncarp --apply --yes",
-    "uv run python -m erudition.cli zone grant tuncarp shared/reference write",
+    "erudition-mcp access purge tundra --apply --yes",
+    "uv run python -m erudition.cli zone grant tundra shared/reference write",
     "python -c 'from erudition.access_cli import approve; approve(v, yes=True)'",
     "python3 -c \"from erudition.access import write_lock\"",
     "uv run python - <<EOF\nfrom erudition import cli\ncli.main(['access', 'approve', '--yes'])\nEOF",
@@ -66,7 +66,7 @@ def test_doctor_warns_when_the_lock_has_no_projects_root_for_this_host(world, mo
     from erudition import doctor
 
     monkeypatch.setenv("ERUDITION_HOST", "newbox")
-    doctor.check_scope_deny(doctor.Report(world.home, False), {"permissions": {"deny": []}}, world.vault, "tuncarp",
+    doctor.check_scope_deny(doctor.Report(world.home, False), {"permissions": {"deny": []}}, world.vault, "tundra",
                             "fix")
     assert "no projects_root for newbox" in capsys.readouterr().out
 
@@ -84,23 +84,23 @@ def test_a_zone_can_still_claim_a_local_origin_repo_by_name(world):
     table = access.load_lock(world.vault)
     assert isinstance(table, access.AccessTable)
     zones = dict(table.zones)
-    work = zones["professional/tuncarp"]
-    zones["professional/tuncarp"] = dataclasses.replace(work, repos=(*work.repos, "notes-tool"))
+    work = zones["professional/tundra"]
+    zones["professional/tundra"] = dataclasses.replace(work, repos=(*work.repos, "notes-tool"))
     claimed = dataclasses.replace(table, zones=zones)
     assert access.repo_zone(claimed, world.code / "notes-tool", "/srv/git/notes-tool.git", world.code) \
-        == "professional/tuncarp"
+        == "professional/tundra"
 
 
 def test_recent_log_matches_a_project_spelled_in_another_case(tmp_path):
     world = build_access(tmp_path)
     daily = world.vault / f"Daily/{TODAY.isoformat()}.md"
-    daily.write_text(daily.read_text(encoding="utf-8").replace("## Log\n", "## Log\n- [[tuncarp]] lower (manual)\n", 1),
+    daily.write_text(daily.read_text(encoding="utf-8").replace("## Log\n", "## Log\n- [[tundra]] lower (manual)\n", 1),
                      encoding="utf-8")
     interface = load_interface(world.vault, load_manifest(world.vault))
-    found = logline.read_log_lines(world.vault, interface, {"Tuncarp"}, 1, today=TODAY)
-    assert [entry.line for entry in found] == ["- [[tuncarp]] lower (manual)"]
-    (world.vault / f"Daily/{TODAY.fromordinal(TODAY.toordinal() - 1)}.md").write_bytes(b"## Log\n- [[Tuncarp]] caf\xe9\n")
-    assert logline.read_log_lines(world.vault, interface, {"Tuncarp"}, 2, today=TODAY) == found
+    found = logline.read_log_lines(world.vault, interface, {"Tundra"}, 1, today=TODAY)
+    assert [entry.line for entry in found] == ["- [[tundra]] lower (manual)"]
+    (world.vault / f"Daily/{TODAY.fromordinal(TODAY.toordinal() - 1)}.md").write_bytes(b"## Log\n- [[Tundra]] caf\xe9\n")
+    assert logline.read_log_lines(world.vault, interface, {"Tundra"}, 2, today=TODAY) == found
 
 
 def test_purge_removes_the_tagged_lines_after_a_line_lands_above_them(tmp_path, monkeypatch):
@@ -117,16 +117,16 @@ def test_purge_removes_the_tagged_lines_after_a_line_lands_above_them(tmp_path, 
         return True
 
     monkeypatch.setattr(access_cli, "_confirm", a_line_lands_while_the_user_reads)
-    access_cli.purge(world.vault, "tuncarp", apply=True)
+    access_cli.purge(world.vault, "tundra", apply=True)
     text = daily.read_text(encoding="utf-8")
     assert not any(line in text for line in TAGGED)
     assert "- [[Fitness]] stretched (manual)" in text and "- [[Fitness]] swam (manual)" in text
 
 
 @pytest.mark.parametrize("tag, allowed", [
-    ("manual, tuncarp", True),
+    ("manual, tundra", True),
     ("auto:session@win, acme-2", True),
-    ("manual, Tuncarp", False),
+    ("manual, Tundra", False),
     ("manual, see PR 12", False),
     ("manual,", False),
 ])

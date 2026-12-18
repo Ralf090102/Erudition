@@ -18,45 +18,45 @@ def note(vault: Path, rel: str, note_type: str = "project") -> None:
 
 
 @pytest.fixture
-def tuncarp(tmp_path) -> Scope:
-    return Scope("tuncarp", ("01-Projects/Tuncarp", "00-Inbox/Tuncarp"), vault_path=tmp_path)
+def tundra(tmp_path) -> Scope:
+    return Scope("tundra", ("01-Projects/Tundra", "00-Inbox/Tundra"), vault_path=tmp_path)
 
 
 # --- readable / writable ---------------------------------------------------
 
 
 READABLE_WRITABLE_CASES = [
-    ("01-Projects/Tuncarp/Tuncarp.md", True, True),
-    ("01-Projects/Tuncarp/Amblee/Amblee.md", True, True),
-    ("00-Inbox/Tuncarp/capture.md", True, True),
+    ("01-Projects/Tundra/Tundra.md", True, True),
+    ("01-Projects/Tundra/Amber/Amber.md", True, True),
+    ("00-Inbox/Tundra/capture.md", True, True),
     ("Memory/writing.md", True, False),
     ("Templates/Daily.md", True, False),
     ("Templates", True, False),
     ("02-Areas/x.md", False, False),
     ("Memory/user_profile.md", False, False),
     ("Daily/2026-12-07.md", False, False),
-    ("01-Projects/TuncarpOther/x.md", False, False),
+    ("01-Projects/TundraOther/x.md", False, False),
     ("01-Projects", False, False),
     ("", False, False),
     (".", False, False),
-    ("01-Projects/Tuncarp/../../02-Areas/x.md", False, False),
+    ("01-Projects/Tundra/../../02-Areas/x.md", False, False),
     ("../outside.md", False, False),
     ("/etc/passwd", False, False),
     ("C:/Windows/win.ini", False, False),
-    ("01-Projects\\Tuncarp\\Tuncarp.md", True, True),
+    ("01-Projects\\Tundra\\Tundra.md", True, True),
     ("Memory\\writing.md", True, False),
-    ("./01-Projects/Tuncarp/./Tuncarp.md", True, True),
+    ("./01-Projects/Tundra/./Tundra.md", True, True),
 ]
 
 
 @pytest.mark.parametrize(("rel", "readable", "writable"), READABLE_WRITABLE_CASES)
-def test_readable_writable_truth_table(tuncarp, rel, readable, writable):
-    assert tuncarp.writable(rel) is writable
+def test_readable_writable_truth_table(tundra, rel, readable, writable):
+    assert tundra.writable(rel) is writable
 
 
 @pytest.mark.skipif(sys.platform.startswith("linux"), reason="case-sensitive filesystem")
-def test_paths_compare_case_insensitively_off_linux(tuncarp):
-    assert tuncarp.writable("01-projects/tuncarp/Tuncarp.md")
+def test_paths_compare_case_insensitively_off_linux(tundra):
+    assert tundra.writable("01-projects/tundra/Tundra.md")
 
 
 def _link_dir(link: Path, target: Path) -> None:
@@ -68,11 +68,11 @@ def _link_dir(link: Path, target: Path) -> None:
         os.symlink(target, link, target_is_directory=True)
 
 
-def test_a_link_inside_notes_pointing_outside_is_neither(tmp_path, tuncarp):
+def test_a_link_inside_notes_pointing_outside_is_neither(tmp_path, tundra):
     areas = tmp_path / "02-Areas"
     areas.mkdir()
     (areas / "secret.md").write_text("personal\n", encoding="utf-8")
-    link = tmp_path / "01-Projects" / "Tuncarp" / "escape"
+    link = tmp_path / "01-Projects" / "Tundra" / "escape"
     link.parent.mkdir(parents=True)
     try:
         _link_dir(link, areas)
@@ -80,40 +80,40 @@ def test_a_link_inside_notes_pointing_outside_is_neither(tmp_path, tuncarp):
         pytest.skip(f"can't create a directory link here: {exc}")
 
     assert (link / "secret.md").is_file()
-    assert not tuncarp.writable("01-Projects/Tuncarp/escape/secret.md")
-    assert not tuncarp.writable("01-Projects/Tuncarp/escape/new.md")
+    assert not tundra.writable("01-Projects/Tundra/escape/secret.md")
+    assert not tundra.writable("01-Projects/Tundra/escape/new.md")
     outside = tmp_path.parent / f"{tmp_path.name}-outside"
     outside.mkdir()
     _link_dir(link.parent / "away", outside)
-    assert tuncarp.writable("01-Projects/Tuncarp/away/new.md") is False
+    assert tundra.writable("01-Projects/Tundra/away/new.md") is False
 
 
 # --- projects --------------------------------------------------------------
 
 
-def test_projects_finds_depth_one_and_two_project_notes_only(tmp_path, tuncarp):
-    note(tmp_path, "01-Projects/Tuncarp/Tuncarp.md")
-    note(tmp_path, "01-Projects/Tuncarp/Amblee/Amblee.md")
-    note(tmp_path, "01-Projects/Tuncarp/Amblee-Rewrite/Amblee-Rewrite.md")
-    note(tmp_path, "01-Projects/Tuncarp/Brand/Brand.md", note_type="resource")
-    note(tmp_path, "01-Projects/Tuncarp/Amblee/Deep/Deep.md")
+def test_projects_finds_depth_one_and_two_project_notes_only(tmp_path, tundra):
+    note(tmp_path, "01-Projects/Tundra/Tundra.md")
+    note(tmp_path, "01-Projects/Tundra/Amber/Amber.md")
+    note(tmp_path, "01-Projects/Tundra/Amber-Rewrite/Amber-Rewrite.md")
+    note(tmp_path, "01-Projects/Tundra/Brand/Brand.md", note_type="resource")
+    note(tmp_path, "01-Projects/Tundra/Amber/Deep/Deep.md")
     note(tmp_path, "01-Projects/Erudition/Erudition.md")
 
-    assert sorted(tuncarp.projects()) == ["Amblee", "Amblee-Rewrite", "Tuncarp"]
+    assert sorted(tundra.projects()) == ["Amber", "Amber-Rewrite", "Tundra"]
 
 
-def test_projects_drops_a_name_a_note_outside_the_scope_shares(tmp_path, tuncarp):
-    note(tmp_path, "01-Projects/Tuncarp/Tuncarp.md")
-    note(tmp_path, "01-Projects/Tuncarp/Website/Website.md")
+def test_projects_drops_a_name_a_note_outside_the_scope_shares(tmp_path, tundra):
+    note(tmp_path, "01-Projects/Tundra/Tundra.md")
+    note(tmp_path, "01-Projects/Tundra/Website/Website.md")
     note(tmp_path, "01-Projects/Website/Website.md")
 
-    assert tuncarp.projects() == ["Tuncarp"]
+    assert tundra.projects() == ["Tundra"]
 
 
-def test_projects_is_read_fresh_each_call(tmp_path, tuncarp):
-    assert tuncarp.projects() == []
-    note(tmp_path, "01-Projects/Tuncarp/Tuncarp.md")
-    assert tuncarp.projects() == ["Tuncarp"]
+def test_projects_is_read_fresh_each_call(tmp_path, tundra):
+    assert tundra.projects() == []
+    note(tmp_path, "01-Projects/Tundra/Tundra.md")
+    assert tundra.projects() == ["Tundra"]
 
 
 # --- ERUDITION_SCOPE -------------------------------------------------------
@@ -143,6 +143,6 @@ def test_empty_scope_counts_as_unset(tmp_path, env):
 
 def test_scope_is_never_read_from_erudition_toml(tmp_path, env):
     cfg = tmp_path / "erudition.toml"
-    cfg.write_text('scope = "tuncarp"\n', encoding="utf-8")
+    cfg.write_text('scope = "tundra"\n', encoding="utf-8")
     env.setenv("ERUDITION_CONFIG", str(cfg))
     assert load_config().scope is None

@@ -66,12 +66,12 @@ schema = 2
 [zones."shared/reference"]
 notes = ["Memory/writing.md", "Templates"]
 
-[zones."professional/tuncarp"]
-notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+[zones."professional/tundra"]
+notes = ["01-Projects/Tundra", "00-Inbox/Tundra"]
 
-[accounts.tuncarp]
+[accounts.tundra]
 config_dir = "~/.claude-work/.claude"
-grants = [{{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }}, {{ zone = "shared/reference", allow = ["read"] }}]
+grants = [{{ zone = "professional/tundra", allow = ["read", "write", "log"] }}, {{ zone = "shared/reference", allow = ["read"] }}]
 skills = ["eru-catchup", "tdd"]
 claude_md = "System/Claude/CLAUDE.scope.md"
 """
@@ -119,10 +119,10 @@ def setup(tmp_path, monkeypatch):
     (vault / "System" / "machines.toml").write_text(
         MANIFEST.format(root=root, version=erudition.__version__), encoding="utf-8"
     )
-    for rel in ("01-Projects/Tuncarp/Tuncarp.md", "01-Projects/Tuncarp/Amblee/Amblee.md"):
+    for rel in ("01-Projects/Tundra/Tundra.md", "01-Projects/Tundra/Amber/Amber.md"):
         (vault / rel).parent.mkdir(parents=True, exist_ok=True)
         (vault / rel).write_text("---\ntype: project\n---\n", encoding="utf-8")
-    (vault / "00-Inbox" / "Tuncarp").mkdir(parents=True)
+    (vault / "00-Inbox" / "Tundra").mkdir(parents=True)
     approve(vault)
 
     (bin_dir / "fake_claude.py").write_text(FAKE_CLAUDE, encoding="utf-8")
@@ -168,16 +168,16 @@ def _settings(setup):
 
 
 def test_scope_bootstrap_builds_the_config_folder(setup, capsys):
-    code, out = _run(setup, capsys, "--scope", "tuncarp")
+    code, out = _run(setup, capsys, "--scope", "tundra")
     assert code == 0, out
     assert "\n\nChanged: CLAUDE.md, skills, settings, deny, mcp.\n" in out
     config = setup["config"]
 
     claude_md = (config / "CLAUDE.md").read_text(encoding="utf-8")
-    assert "# Work setup (tuncarp)" in claude_md and "You work for Tuncarp." in claude_md
-    assert "- 01-Projects/Tuncarp\n- 00-Inbox/Tuncarp" in claude_md
+    assert "# Work setup (tundra)" in claude_md and "You work for Tundra." in claude_md
+    assert "- 01-Projects/Tundra\n- 00-Inbox/Tundra" in claude_md
     assert "- Memory/writing.md\n- Templates" in claude_md
-    assert "Projects: Amblee, Tuncarp" in claude_md
+    assert "Projects: Amber, Tundra" in claude_md
     assert f"Vault: {setup['vault'].as_posix()}." in claude_md
     assert "{scope}" not in claude_md and "{{not_a_placeholder}}" in claude_md
     assert not claude_md.startswith("@")
@@ -189,7 +189,7 @@ def test_scope_bootstrap_builds_the_config_folder(setup, capsys):
 
 
 def test_scope_settings_hooks_deny_and_fragment(setup, capsys):
-    _run(setup, capsys, "--scope", "tuncarp")
+    _run(setup, capsys, "--scope", "tundra")
     settings = _settings(setup)
 
     commands = [
@@ -199,16 +199,16 @@ def test_scope_settings_hooks_deny_and_fragment(setup, capsys):
         for hook in group["hooks"]
     ]
     for name in ("session-start", "stop", "session-end", "git-guard", "ticket-gate"):
-        assert f"erudition hook {name} --scope tuncarp" in commands
+        assert f"erudition hook {name} --scope tundra" in commands
     assert set(settings["hooks"]) == {"SessionStart", "Stop", "SessionEnd", "PreToolUse", "PostToolUse"}
     filters, = settings["hooks"]["PostToolUse"]
-    assert [h["command"] for h in filters["hooks"]] == ["erudition hook thread-filter --scope tuncarp"]
+    assert [h["command"] for h in filters["hooks"]] == ["erudition hook thread-filter --scope tundra"]
     read = ("thread_read", "thread_search", "thread_wait", "queue", "pending_request", "project_read")
     assert all(re.fullmatch(filters["matcher"], f"mcp__t3-code__t3_{tool}") for tool in read)
     assert not re.fullmatch(filters["matcher"], "mcp__t3-code__t3_thread_list")
     assert {g["matcher"]: [h["command"] for h in g["hooks"]] for g in settings["hooks"]["PreToolUse"]} == {
-        "Bash": ["erudition hook git-guard --scope tuncarp"],
-        "Edit|Write|NotebookEdit": ["erudition hook ticket-gate --scope tuncarp"],
+        "Bash": ["erudition hook git-guard --scope tundra"],
+        "Edit|Write|NotebookEdit": ["erudition hook ticket-gate --scope tundra"],
     }
 
     rule = bootstrap.vault_rule(setup["vault"])
@@ -237,10 +237,10 @@ def test_old_hand_rules_and_vault_dirs_removed_unrelated_keys_kept(setup, capsys
         "theme": "dark",
         "permissions": {
             "deny": [f"Read({rule}/02-Areas/**)", f"Edit({vault.as_posix()}/Memory/**)", "Bash(rm -rf:*)"],
-            "additionalDirectories": [str(vault / "01-Projects" / "Tuncarp"), "C:/elsewhere"],
+            "additionalDirectories": [str(vault / "01-Projects" / "Tundra"), "C:/elsewhere"],
         },
     }), encoding="utf-8")
-    code, out = _run(setup, capsys, "--scope", "tuncarp")
+    code, out = _run(setup, capsys, "--scope", "tundra")
     assert code == 0, out
     settings = _settings(setup)
 
@@ -260,28 +260,28 @@ def test_unscoped_erudition_hooks_are_dropped_and_doctor_flags_them(setup, capsy
         "hooks": {"SessionStart": [{"hooks": [personal_start, other]}], "Notification": "x",
                   "PreToolUse": [{"matcher": "Read", "hooks": [{"type": "command", "command": "erudition hook stop"}]}]},
     }), encoding="utf-8")
-    code, out = _run(setup, capsys, "--scope", "tuncarp")
+    code, out = _run(setup, capsys, "--scope", "tundra")
     assert code == 0, out
     assert _settings(setup)["hooks"]["Notification"] == "x"
     assert [g.get("matcher") for g in _settings(setup)["hooks"]["PreToolUse"]] == ["Bash", "Edit|Write|NotebookEdit"]
     commands = [h["command"] for g in _settings(setup)["hooks"]["SessionStart"] for h in g["hooks"]]
     assert "erudition hook session-start" not in commands
-    assert "echo hi" in commands and "erudition hook session-start --scope tuncarp" in commands
+    assert "echo hi" in commands and "erudition hook session-start --scope tundra" in commands
 
     settings = _settings(setup)
     settings["hooks"]["Stop"][0]["hooks"].append({"type": "command", "command": "erudition hook stop"})
     (setup["config"] / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
-    code, out = _doctor(setup, capsys, "--scope", "tuncarp")
+    code, out = _doctor(setup, capsys, "--scope", "tundra")
     assert code == 1 and "without --scope" in out
 
 
 def test_mcp_added_with_scope_env_under_the_config_dir(setup, capsys):
-    _run(setup, capsys, "--scope", "tuncarp")
+    _run(setup, capsys, "--scope", "tundra")
     adds = [c for c in _calls(setup) if c["args"][:2] == ["mcp", "add"]]
     assert len(adds) == 1
     args = adds[0]["args"]
     assert args[:5] == ["mcp", "add", "-s", "user", "eru"]
-    assert "ERUDITION_SCOPE=tuncarp" in args
+    assert "ERUDITION_SCOPE=tundra" in args
     assert f"ERUDITION_VAULT_PATH={setup['vault'].as_posix()}" in args
     assert args[-2:] == ["--", "erudition"]
     assert Path(adds[0]["config_dir"]) == setup["config"]
@@ -292,42 +292,42 @@ def test_mcp_with_different_env_is_replaced(setup, capsys):
     setup["config"].mkdir(parents=True)
     (setup["config"] / ".claude.json").write_text(json.dumps({"mcpServers": {"eru": {
         "type": "stdio", "command": "erudition", "args": [], "env": {"ERUDITION_SCOPE": "old"}}}}), encoding="utf-8")
-    _run(setup, capsys, "--scope", "tuncarp")
+    _run(setup, capsys, "--scope", "tundra")
     kinds = [c["args"][1] for c in _calls(setup) if c["args"][0] == "mcp"]
     assert kinds == ["remove", "add"]
 
 
 def test_second_scope_run_changes_nothing(setup, capsys):
-    _run(setup, capsys, "--scope", "tuncarp")
+    _run(setup, capsys, "--scope", "tundra")
     before = _hash_tree(setup["config"])
     calls = len(_calls(setup))
-    code, out = _run(setup, capsys, "--scope", "tuncarp")
+    code, out = _run(setup, capsys, "--scope", "tundra")
     assert code == 0, out
     assert _hash_tree(setup["config"]) == before
     assert not [c for c in _calls(setup)[calls:] if c["args"][0] == "mcp"]
     assert "✅" not in out and "Nothing to change" in out
     assert [line.split(":")[0] for line in out.splitlines() if line[:1] in ("✅", "↷", "❌", "•")] == [
         "↷ vault", "↷ scope", "↷ prerequisites", "↷ CLAUDE.md", "↷ skills", "↷ settings", "↷ deny", "↷ mcp"]
-    _, out = _run(setup, capsys, "--scope", "tuncarp", "--dry-run")
+    _, out = _run(setup, capsys, "--scope", "tundra", "--dry-run")
     assert "↷ deny: rules match the approved lock\n" in out
 
 
 def test_changed_template_backs_up_and_replaces_claude_md(setup, capsys):
-    _run(setup, capsys, "--scope", "tuncarp")
+    _run(setup, capsys, "--scope", "tundra")
     (setup["vault"] / "System/Claude/CLAUDE.scope.md").write_text("New {scope}\n", encoding="utf-8")
-    _run(setup, capsys, "--scope", "tuncarp")
-    assert (setup["config"] / "CLAUDE.md").read_text(encoding="utf-8") == "New tuncarp\n"
+    _run(setup, capsys, "--scope", "tundra")
+    assert (setup["config"] / "CLAUDE.md").read_text(encoding="utf-8") == "New tundra\n"
     assert list(setup["config"].glob("CLAUDE.md.bak-*"))
 
 
 def test_stale_vault_skill_link_removed_others_kept(setup, capsys):
-    _run(setup, capsys, "--scope", "tuncarp")
+    _run(setup, capsys, "--scope", "tundra")
     skills = setup["config"] / "skills"
     bootstrap._make_link(skills / "eru-daily", setup["vault"] / "System/Claude/skills/eru-daily")
     own = setup["tmp"] / "own-skill"
     own.mkdir()
     bootstrap._make_link(skills / "mine", own)
-    _, out = _run(setup, capsys, "--scope", "tuncarp")
+    _, out = _run(setup, capsys, "--scope", "tundra")
     assert "✅ skills: removed eru-daily" in out
     assert not os.path.lexists(skills / "eru-daily")
     assert bootstrap._points_at(skills / "mine", own)
@@ -338,7 +338,7 @@ def test_missing_skill_fails_the_rest_link(setup, capsys):
     manifest.write_text(manifest.read_text(encoding="utf-8").replace(
         'skills = ["eru-catchup", "tdd"]', 'skills = ["eru-catchup", "nope", "tdd"]'), encoding="utf-8")
     approve(setup["vault"])
-    code, out = _run(setup, capsys, "--scope", "tuncarp")
+    code, out = _run(setup, capsys, "--scope", "tundra")
     assert code == 1
     assert "❌ skills: nope" in out
     assert bootstrap._points_at(setup["config"] / "skills" / "tdd", setup["vault"] / "System/Claude/skills/tdd")
@@ -349,20 +349,20 @@ def test_empty_skill_list_is_fine(setup, capsys):
     manifest.write_text(manifest.read_text(encoding="utf-8").replace(
         'skills = ["eru-catchup", "tdd"]', "skills = []"), encoding="utf-8")
     approve(setup["vault"])
-    code, out = _run(setup, capsys, "--scope", "tuncarp")
+    code, out = _run(setup, capsys, "--scope", "tundra")
     assert code == 0, out
 
 
 def test_unknown_scope_stops(setup, capsys):
     code, out = _run(setup, capsys, "--scope", "nope")
     assert code == 1
-    assert "tuncarp" in out
+    assert "tundra" in out
     assert not setup["config"].exists()
 
 
 def test_scope_bootstrap_refuses_without_an_approved_lock(setup, capsys):
     (setup["vault"] / "System" / "access.lock").unlink()
-    code, out = _run(setup, capsys, "--scope", "tuncarp")
+    code, out = _run(setup, capsys, "--scope", "tundra")
     assert code == 1
     assert "access.lock is missing" in out and "erudition access approve" in out
     assert not setup["config"].exists()
@@ -373,7 +373,7 @@ def test_scope_bootstrap_uses_the_lock_not_the_live_manifest(setup, capsys):
     manifest = setup["vault"] / "System" / "machines.toml"
     manifest.write_text(manifest.read_text(encoding="utf-8").replace(
         'skills = ["eru-catchup", "tdd"]', 'skills = ["eru-catchup", "eru-daily", "tdd"]'), encoding="utf-8")
-    code, out = _run(setup, capsys, "--scope", "tuncarp")
+    code, out = _run(setup, capsys, "--scope", "tundra")
     assert code == 0, out
     assert not os.path.lexists(setup["config"] / "skills" / "eru-daily")
 
@@ -381,29 +381,29 @@ def test_scope_bootstrap_uses_the_lock_not_the_live_manifest(setup, capsys):
 def test_doctor_scope_reports_refusals(setup, capsys):
     from erudition import refusals
 
-    _run(setup, capsys, "--scope", "tuncarp")
+    _run(setup, capsys, "--scope", "tundra")
     for _ in range(2):
-        refusals.record(setup["vault"], account="tuncarp", surface="read_note", path="Memory/user_profile.md",
+        refusals.record(setup["vault"], account="tundra", surface="read_note", path="Memory/user_profile.md",
                         action="read", rule="no grant", zone=None)
     refusals.record(setup["vault"], account="other", surface="read_note", path="Memory/user_profile.md",
                     action="read", rule="no grant", zone=None)
-    doctor.run(["--vault", str(setup["vault"]), "--home", str(setup["home"]), "--scope", "tuncarp"])
+    doctor.run(["--vault", str(setup["vault"]), "--home", str(setup["home"]), "--scope", "tundra"])
     out = capsys.readouterr().out
     assert "refusals: 2 in the last 7 days: no grant 2" in out
 
 
 def test_next_steps_printed(setup, capsys):
-    _, out = _run(setup, capsys, "--scope", "tuncarp")
+    _, out = _run(setup, capsys, "--scope", "tundra")
     assert "CLAUDE_CONFIG_DIR" in out and "/login" in out
     assert str(setup["config"]) in out
     assert "\n\nNext steps (bootstrap does not do these):\n" in out
-    assert f"  2. T3 Code: add a provider with driver Claude, a display name (e.g. Claude tuncarp) and CLAUDE_CONFIG_DIR path {setup['config']}\n" in out
-    assert out.endswith("  3. Check it: erudition doctor --scope tuncarp\n")
+    assert f"  2. T3 Code: add a provider with driver Claude, a display name (e.g. Claude tundra) and CLAUDE_CONFIG_DIR path {setup['config']}\n" in out
+    assert out.endswith("  3. Check it: erudition doctor --scope tundra\n")
 
 
 def test_claude_missing_fails_mcp_other_steps_run(setup, capsys, monkeypatch):
     monkeypatch.setattr(bootstrap.shutil, "which", lambda name: None)
-    code, out = _run(setup, capsys, "--scope", "tuncarp")
+    code, out = _run(setup, capsys, "--scope", "tundra")
     assert code == 1
     assert "❌ mcp: claude not found" in out
     assert (setup["config"] / "settings.json").is_file()
@@ -416,7 +416,7 @@ def test_personal_bootstrap_refuses_in_a_scope_shell(setup, capsys, monkeypatch)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(setup["config"]))
     code, out = _run(setup, capsys)
     assert code == 1
-    assert "Refused: this shell is scope 'tuncarp'" in out
+    assert "Refused: this shell is scope 'tundra'" in out
     assert not (setup["home"] / ".claude").exists()
     assert not (setup["home"] / ".config").exists()
     assert _calls(setup) == []
@@ -426,7 +426,7 @@ def test_personal_doctor_refuses_in_a_scope_shell(setup, capsys, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(setup["config"]))
     code, out = _doctor(setup, capsys)
     assert code == 1
-    assert "Refused: this shell is scope 'tuncarp'" in out
+    assert "Refused: this shell is scope 'tundra'" in out
 
 
 def test_personal_bootstrap_strips_an_unrelated_config_dir(setup, capsys, monkeypatch):
@@ -441,8 +441,8 @@ def test_personal_bootstrap_strips_an_unrelated_config_dir(setup, capsys, monkey
 
 
 def test_doctor_scope_all_ok_after_bootstrap(setup, capsys):
-    _run(setup, capsys, "--scope", "tuncarp")
-    code, out = _doctor(setup, capsys, "--scope", "tuncarp")
+    _run(setup, capsys, "--scope", "tundra")
+    code, out = _doctor(setup, capsys, "--scope", "tundra")
     assert code == 0, out
     assert "❌" not in out
     for check in ("scope", "notes", "CLAUDE.md", "skills", "hooks", "deny", "mcp", "version"):
@@ -451,8 +451,8 @@ def test_doctor_scope_all_ok_after_bootstrap(setup, capsys):
 
 
 def test_doctor_scope_flags_vault_project_hooks_a_scope_session_runs(setup, capsys):
-    _run(setup, capsys, "--scope", "tuncarp")
-    code, out = _doctor(setup, capsys, "--scope", "tuncarp")
+    _run(setup, capsys, "--scope", "tundra")
+    code, out = _doctor(setup, capsys, "--scope", "tundra")
     assert "✅ vault hooks:" in out
     hooks_json = {"hooks": {
         "SessionStart": [{"hooks": [{"type": "command", "command": "erudition hook session-start"}]}],
@@ -465,8 +465,8 @@ def test_doctor_scope_flags_vault_project_hooks_a_scope_session_runs(setup, caps
 
     write("settings.json", hooks_json)
     write("settings.local.json", {"hooks": {"SessionEnd": [{"hooks": [
-        {"type": "command", "command": "erudition hook session-end --scope tuncarp"}]}]}})
-    code, out = _doctor(setup, capsys, "--scope", "tuncarp")
+        {"type": "command", "command": "erudition hook session-end --scope tundra"}]}]}})
+    code, out = _doctor(setup, capsys, "--scope", "tundra")
     assert code == 0, out
     line = next(line for line in out.splitlines() if "vault hooks:" in line)
     assert line.startswith("⚠️ vault hooks:")
@@ -476,30 +476,30 @@ def test_doctor_scope_flags_vault_project_hooks_a_scope_session_runs(setup, caps
 
 
 def test_doctor_scope_missing_skill_link_fails(setup, capsys):
-    _run(setup, capsys, "--scope", "tuncarp")
+    _run(setup, capsys, "--scope", "tundra")
     bootstrap._remove_link(setup["config"] / "skills" / "tdd")
-    code, out = _doctor(setup, capsys, "--scope", "tuncarp")
+    code, out = _doctor(setup, capsys, "--scope", "tundra")
     assert code == 1
     assert "❌ skills: not linked: tdd" in out
 
 
 def test_doctor_scope_missing_notes_folder_and_drifted_parts(setup, capsys):
-    _run(setup, capsys, "--scope", "tuncarp")
-    (setup["vault"] / "00-Inbox" / "Tuncarp").rmdir()
+    _run(setup, capsys, "--scope", "tundra")
+    (setup["vault"] / "00-Inbox" / "Tundra").rmdir()
     settings = _settings(setup)
     settings["permissions"]["deny"] = []
     (setup["config"] / "settings.json").write_text(json.dumps(settings), encoding="utf-8")
     (setup["config"] / "CLAUDE.md").write_text("edited\n", encoding="utf-8")
-    code, out = _doctor(setup, capsys, "--scope", "tuncarp")
+    code, out = _doctor(setup, capsys, "--scope", "tundra")
     assert code == 1
-    assert "❌ notes: missing 00-Inbox/Tuncarp" in out
+    assert "❌ notes: missing 00-Inbox/Tundra" in out
     assert "❌ deny:" in out
     assert "❌ CLAUDE.md:" in out
 
 
 def test_scope_dry_run_says_what_it_would_link(setup, capsys):
     vault = _hash_tree(setup["vault"])
-    code, out = _run(setup, capsys, "--scope", "tuncarp", "--dry-run")
+    code, out = _run(setup, capsys, "--scope", "tundra", "--dry-run")
     assert code == 0, out
     assert "• skills: would link eru-catchup, tdd" in out
     assert not (setup["config"] / "skills").exists()
@@ -516,11 +516,11 @@ def test_bootstrap_and_doctor_agree_on_repo_deny_rules(setup, capsys):
     repo = setup["tmp"] / "Code" / "Diary"
     repo.mkdir(parents=True)
     subprocess.run(["git", "-C", str(repo), "init", "-q"], check=True)
-    code, out = _run(setup, capsys, "--scope", "tuncarp")
+    code, out = _run(setup, capsys, "--scope", "tundra")
     assert code == 0, out
     rule = bootstrap.vault_rule(repo)
     assert f"Read({rule}/**)" in _settings(setup)["permissions"]["deny"]
-    code, out = _doctor(setup, capsys, "--scope", "tuncarp")
+    code, out = _doctor(setup, capsys, "--scope", "tundra")
     assert "✅ deny: 30 rule(s) match the approved lock" in out, out
 
 
@@ -543,8 +543,8 @@ def test_identity_warns_only_when_work_and_personal_match(capsys, work, personal
 def test_doctor_scope_prints_the_identity_lines(setup, capsys, monkeypatch):
     monkeypatch.setattr(doctor, "_git_value", lambda folder, *args, env=None: "same@example.com" if args[-1] == "user.email" else None)
     monkeypatch.setattr(doctor, "_gh_login", lambda env: "someone")
-    _run(setup, capsys, "--scope", "tuncarp")
-    _, out = _doctor(setup, capsys, "--scope", "tuncarp")
+    _run(setup, capsys, "--scope", "tundra")
+    _, out = _doctor(setup, capsys, "--scope", "tundra")
     assert "git email: same@example.com (global; no granted repo here)" in out
     assert "gh login: someone" in out
     assert "identity: git email same@example.com is the personal one" in out
@@ -577,26 +577,26 @@ def test_identity_reads_the_accounts_git_env(setup, monkeypatch, tmp_path):
     (config / "settings.json").write_text(json.dumps({"env": {"GIT_CONFIG_GLOBAL": str(work_global)}}),
                                           encoding="utf-8")
     monkeypatch.setattr(doctor, "_gh_login", lambda env: None)
-    identity = doctor.account_identity(setup["vault"], "tuncarp", config)
+    identity = doctor.account_identity(setup["vault"], "tundra", config)
     assert identity.email == "me@work.example"
     (config / "settings.json").write_text(json.dumps({"env": {"GIT_AUTHOR_EMAIL": "author@work.example"}}),
                                           encoding="utf-8")
-    assert doctor.account_identity(setup["vault"], "tuncarp", config).email == "author@work.example"
+    assert doctor.account_identity(setup["vault"], "tundra", config).email == "author@work.example"
 
 
 def test_a_missing_scope_template_fails_bootstrap_and_doctor_with_the_fix(setup, capsys):
     (setup["vault"] / "System/Claude/CLAUDE.scope.md").unlink()
     line = "❌ CLAUDE.md: System/Claude/CLAUDE.scope.md is not in the vault → add it or fix claude_md in [accounts]"
-    code, out = _run(setup, capsys, "--scope", "tuncarp")
+    code, out = _run(setup, capsys, "--scope", "tundra")
     assert code == 1 and line in out.splitlines()
     assert "↷ CLAUDE.md" not in out
     assert not (setup["config"] / "CLAUDE.md").exists()
-    code, out = _doctor(setup, capsys, "--scope", "tuncarp")
+    code, out = _doctor(setup, capsys, "--scope", "tundra")
     assert code == 1 and line in out.splitlines()
 
 
 @pytest.mark.parametrize(("case", "lines", "code"), [
-    ("no config_dir", ["❌ scope: account tuncarp has no config_dir → add config_dir to [accounts.tuncarp]"], 1),
+    ("no config_dir", ["❌ scope: account tundra has no config_dir → add config_dir to [accounts.tundra]"], 1),
     ("no skills_dir", ["❌ skills: the manifest has no [bootstrap] skills_dir → add it"], 1),
     ("skills is a file", ["❌ skills: can't link eru-catchup: ", "❌ skills: can't link tdd: "], 1),
     ("bad settings", ["❌ settings: {settings} isn't valid JSON ("], 1),
@@ -616,7 +616,7 @@ def test_scope_steps_that_cant_finish_say_why(setup, capsys, monkeypatch, case, 
     elif case == "broken interface":
         manifest.write_text(text + '\n[notes]\ninterface = "System/nope.toml"\n', encoding="utf-8")
     elif case == "lock gone mid-run":
-        scope = bootstrap.approved_scope(vault, None, "tuncarp")
+        scope = bootstrap.approved_scope(vault, None, "tundra")
         monkeypatch.setattr(bootstrap, "approved_scope", lambda *args: scope)
         (vault / "System" / "access.lock").unlink()
     else:
@@ -628,11 +628,11 @@ def test_scope_steps_that_cant_finish_say_why(setup, capsys, monkeypatch, case, 
         else:
             from erudition import denyrules
 
-            record = denyrules.record_path(vault, "tuncarp")
+            record = denyrules.record_path(vault, "tundra")
             record.parent.mkdir(parents=True, exist_ok=True)
             record.write_text("{not json", encoding="utf-8")
 
-    got, out = _run(setup, capsys, "--scope", "tuncarp")
+    got, out = _run(setup, capsys, "--scope", "tundra")
 
     assert got == code, out
     failed = [line for line in out.splitlines() if line.startswith("❌")]
@@ -642,4 +642,4 @@ def test_scope_steps_that_cant_finish_say_why(setup, capsys, monkeypatch, case, 
     if case == "skills is a file":
         assert "↷ skills: 0 already linked" in out
     if case == "broken interface":
-        assert "Projects: Amblee, Tuncarp" in (config / "CLAUDE.md").read_text(encoding="utf-8")
+        assert "Projects: Amber, Tundra" in (config / "CLAUDE.md").read_text(encoding="utf-8")

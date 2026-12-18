@@ -36,6 +36,6 @@
 - **Claude-runs: `notes`.** A writable zone whose entry is a file passes `notes` (fails on the `is_dir()` code).
 - **Claude-runs: work account.** As a work account, `erudition doctor --json` still refuses with exit 1.
 - **Claude-runs:** `pytest -m smoke` (the venv's installed entry point, as the smoke suite runs it), then the full suite, ruff and mypy.
-- **Claude-runs (08, personal-account session on the Mac):** `erudition doctor --json` and `doctor --scope tuncarp --json` parse, and their IDs match the registry. With one skill link removed, `skills` is `fail` and the exit code is 1; restore the link. **User-checks (wingoat11, personal account):** the same two commands parse.
+- **Claude-runs (08, personal-account session on the Mac):** `erudition doctor --json` and `doctor --scope tundra --json` parse, and their IDs match the registry. With one skill link removed, `skills` is `fail` and the exit code is 1; restore the link. **User-checks (winbox11, personal account):** the same two commands parse.
 
 **Done when:** every check above passes and the change is merged into `v7/build`.

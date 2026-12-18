@@ -28,7 +28,7 @@ The detail goes to stderr only, which the session doesn't see.
   - The first `ready` row of the repo's `specs/board.md`, if any.
   - The scope's last 5 Log lines (through `read_log_lines` from 03).
 - Repo → project mapping: the repo's folder under the host's `projects_root` through `[automation.projects]`, accepted only if the mapped project is in `scope.projects`.
-  - Not mapped, or mapped outside the scope: the brief is built from the scope's top-level index note (the depth-1 project in `notes`, e.g. `Tuncarp`) and its Log lines.
+  - Not mapped, or mapped outside the scope: the brief is built from the scope's top-level index note (the depth-1 project in `notes`, e.g. `Tundra`) and its Log lines.
   - cwd not under `projects_root`: the brief is the index-note version.
 
 **stop**
@@ -80,4 +80,4 @@ A personal-mode session-start brief (backlog); rendering a per-scope CURRENT.md 
 **May touch:** `erudition/hooks.py`, `erudition/digest.py`, `erudition/transcript.py`, `erudition/gate.py`, `erudition/lint.py` (`stop_check` gains `only=` and `state_name=`; default behaviour unchanged), `erudition/cli.py` (hook and digest `--scope` flags only), `erudition/launch.py` (env for the summarizer), `tests/test_hooks*.py`, `tests/test_digest*.py`, `tests/test_gate*.py`, `tests/test_lint*.py`, `scripts/make_snapshot.py` (add hooks), `tests/fixtures/personal_snapshot/**`.
 **Must not touch:** `server.py`, `bootstrap.py`, `doctor.py`, `scope.py`, `logline.py` (use `read_log_lines` as shipped by 03).
 
-**Depends on:** 01, 02 (Amblee is a depth-2 project), 03 (`read_log_lines`, snapshot script).
+**Depends on:** 01, 02 (Amber is a depth-2 project), 03 (`read_log_lines`, snapshot script).

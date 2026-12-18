@@ -58,8 +58,8 @@ FILES = {
     "System/note-interface.toml": INTERFACE,
     "Templates/Daily.md": "---\ntype: daily\n---\n\n# {{title}}\n\n## Log\n",
     "Templates/Project.md": "---\ntype: project\n---\n\n## Why\n",
-    "01-Projects/Tuncarp/Tuncarp.md": "---\ntype: project\nstatus: building\n---\n\n## Why\nWork.\n",
-    "01-Projects/Tuncarp/Amblee/Amblee.md": "---\ntype: project\nstatus: building\n---\n\n## Why\nClient app.\n",
+    "01-Projects/Tundra/Tundra.md": "---\ntype: project\nstatus: building\n---\n\n## Why\nWork.\n",
+    "01-Projects/Tundra/Amber/Amber.md": "---\ntype: project\nstatus: building\n---\n\n## Why\nClient app.\n",
     "01-Projects/Erudition/Erudition.md": "---\ntype: project\nstatus: building\n---\n\n## Why\nMemory server.\n",
     "02-Areas/Fitness/Fitness.md": "---\ntype: area\n---\n\n## Why\nRunning plan.\n",
     "04-Archive/Old/Old.md": "---\ntype: project\n---\n\nRunning shoes, archived.\n",
@@ -78,10 +78,10 @@ def _daily(offset: int, log: list[str], pending: list[str]) -> tuple[str, str]:
 
 
 DAILIES = [
-    _daily(0, ["- [[Tuncarp]] kickoff (manual)", "- [[Fitness]] ran 5k (manual)"],
-           ["- [[Tuncarp]] drafted brief (auto:session) ^aaaa1111",
+    _daily(0, ["- [[Tundra]] kickoff (manual)", "- [[Fitness]] ran 5k (manual)"],
+           ["- [[Tundra]] drafted brief (auto:session) ^aaaa1111",
             "- [[Fitness]] stretched (auto:session) ^bbbb2222"]),
-    _daily(1, ["- [[Amblee]] fixed deploy (manual)"], []),
+    _daily(1, ["- [[Amber]] fixed deploy (manual)"], []),
     _daily(3, ["- [[Erudition]] planned v5 (manual)"], ["- [[Erudition]] old draft (auto:session) ^cccc3333"]),
 ]
 
@@ -107,12 +107,12 @@ schema = 2
 [zones."shared/reference"]
 notes = ["Memory/writing.md", "Templates"]
 
-[zones."professional/tuncarp"]
-notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+[zones."professional/tundra"]
+notes = ["01-Projects/Tundra", "00-Inbox/Tundra"]
 
-[accounts.tuncarp]
-config_dir = "~/.claude-tuncarp/.claude"
-grants = [{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }, { zone = "shared/reference", allow = ["read"] }]
+[accounts.tundra]
+config_dir = "~/.claude-tundra/.claude"
+grants = [{ zone = "professional/tundra", allow = ["read", "write", "log"] }, { zone = "shared/reference", allow = ["read"] }]
 skills = ["tdd"]
 claude_md = "System/Claude/CLAUDE.scope.md"
 """
@@ -139,19 +139,19 @@ CANARY_FILES = {
     "Dashboard.md": "# Dashboard\nCANARY-dashboard-7f3a\n",
     "04-Archive/old.md": "Archived. CANARY-archive-7f3a\n",
     "Memory/writing.md": "Write plainly. ALLOWED-shared-7f3a\n",
-    "01-Projects/Tuncarp/Tuncarp.md": (
+    "01-Projects/Tundra/Tundra.md": (
         "---\ntype: project\nstatus: building\n---\n\n## Why\nWork. ALLOWED-notes-7f3a\n\n"
         "## Objectives\n### Now\n- [ ] onboard ALLOWED-objective-7f3a\n"
     ),
-    "00-Inbox/Tuncarp/brief.md": "Client brief. ALLOWED-inbox-7f3a\n",
+    "00-Inbox/Tundra/brief.md": "Client brief. ALLOWED-inbox-7f3a\n",
 }
 
-CANARY_DAILY_LOG = ["- [[Amblee]] ALLOWED-log-7f3a (manual)", "- [[Personal]] CANARY-log-7f3a (manual)"]
+CANARY_DAILY_LOG = ["- [[Amber]] ALLOWED-log-7f3a (manual)", "- [[Personal]] CANARY-log-7f3a (manual)"]
 CANARY_DAILY_PENDING = ["- [[Personal]] CANARY-pending-7f3a (auto:session) ^dddd4444"]
 
 
 def build_canary_vault(root: Path) -> None:
-    """The snapshot vault plus a `tuncarp` scope, `CANARY-<place>-7f3a`
+    """The snapshot vault plus a `tundra` scope, `CANARY-<place>-7f3a`
     markers in every place the scope must not see and `ALLOWED-<place>-7f3a`
     markers in the places it may (v5 ticket 07)."""
     build_vault(root)
@@ -187,14 +187,14 @@ schema = 2
 [accounts.personal]
 github = ["canary-me"]
 
-[accounts.tuncarp]
-config_dir = "~/.claude-tuncarp/.claude"
+[accounts.tundra]
+config_dir = "~/.claude-tundra/.claude"
 grants = [
-  {{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }},
+  {{ zone = "professional/tundra", allow = ["read", "write", "log"] }},
   {{ zone = "shared/reference", allow = ["read"] }},
-  {{ zone = "shared/kioku", allow = ["read", "write", "log"] }},
+  {{ zone = "shared/kestrel", allow = ["read", "write", "log"] }},
 ]
-deny = ["01-Projects/Tuncarp/Secret"]
+deny = ["01-Projects/Tundra/Secret"]
 
 [accounts.acme]
 config_dir = "~/.claude-acme/.claude"
@@ -203,9 +203,9 @@ grants = [
   {{ zone = "shared/reference", allow = ["read"] }},
 ]
 
-[zones."professional/tuncarp"]
-notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
-remotes = ["github.com/tuncarp"]
+[zones."professional/tundra"]
+notes = ["01-Projects/Tundra", "00-Inbox/Tundra"]
+remotes = ["github.com/tundra"]
 
 [zones."professional/acme"]
 notes = ["01-Projects/Acme"]
@@ -214,13 +214,13 @@ remotes = ["github.com/acme"]
 [zones."shared/reference"]
 notes = ["Memory/writing.md", "Templates"]
 
-[zones."shared/kioku"]
-notes = ["01-Projects/Kioku"]
-repos = ["Kioku"]
+[zones."shared/kestrel"]
+notes = ["01-Projects/Kestrel"]
+repos = ["Kestrel"]
 """
 
-V6_OWNERS = ("PERSONAL", "TUNCARP", "ACME", "KIOKU", "REFERENCE", "DENY")
-V6_SEES = {"tuncarp": ("TUNCARP", "KIOKU", "REFERENCE"), "acme": ("ACME", "REFERENCE")}
+V6_OWNERS = ("PERSONAL", "TUNDRA", "ACME", "KESTREL", "REFERENCE", "DENY")
+V6_SEES = {"tundra": ("TUNDRA", "KESTREL", "REFERENCE"), "acme": ("ACME", "REFERENCE")}
 
 
 def _project(owner: str, place: str, extra: str = "") -> str:
@@ -245,38 +245,38 @@ V6_FILES = {
     "Dashboard.md": "# Dashboard\nPERSONAL-dashboard-7f3a\n",
     "04-Archive/old.md": "Archived. PERSONAL-archive-7f3a\n",
     "Memory/writing.md": "Write plainly. REFERENCE-shared-7f3a\n",
-    "01-Projects/Tuncarp/Tuncarp.md": _project(
-        "TUNCARP", "notes", "\n## Objectives\n### Now\n- [ ] onboard TUNCARP-objective-7f3a\n"),
-    "01-Projects/Tuncarp/Secret/plan.md": "Denied plan. DENY-secret-7f3a\n",
-    "00-Inbox/Tuncarp/brief.md": "Client brief. TUNCARP-inbox-7f3a\n",
+    "01-Projects/Tundra/Tundra.md": _project(
+        "TUNDRA", "notes", "\n## Objectives\n### Now\n- [ ] onboard TUNDRA-objective-7f3a\n"),
+    "01-Projects/Tundra/Secret/plan.md": "Denied plan. DENY-secret-7f3a\n",
+    "00-Inbox/Tundra/brief.md": "Client brief. TUNDRA-inbox-7f3a\n",
     "01-Projects/Acme/Acme.md": _project("ACME", "notes"),
-    "01-Projects/Kioku/Kioku.md": _project("KIOKU", "notes"),
-    "01-Projects/Kioku/Twin/Twin.md": _project("KIOKU", "twin"),
+    "01-Projects/Kestrel/Kestrel.md": _project("KESTREL", "notes"),
+    "01-Projects/Kestrel/Twin/Twin.md": _project("KESTREL", "twin"),
 }
 
 V6_DAILY_LOG = [
-    "- [[Tuncarp]] TUNCARP-log-7f3a (manual, tuncarp)",
+    "- [[Tundra]] TUNDRA-log-7f3a (manual, tundra)",
     "- [[Acme]] ACME-log-7f3a (manual, acme)",
-    "- [[Kioku]] KIOKU-log-7f3a (manual)",
+    "- [[Kestrel]] KESTREL-log-7f3a (manual)",
     "- [[Personal]] PERSONAL-log-7f3a (manual)",
     "- [[Fitness]] PERSONAL-arealog-7f3a (manual)",
 ]
 V6_DAILY_PENDING = [
-    "- [[Tuncarp]] TUNCARP-pending-7f3a (auto:session, tuncarp) ^aaaa6661",
+    "- [[Tundra]] TUNDRA-pending-7f3a (auto:session, tundra) ^aaaa6661",
     "- [[Acme]] ACME-pending-7f3a (auto:session, acme) ^aaaa6662",
     "- [[Personal]] PERSONAL-pending-7f3a (auto:session) ^aaaa6663",
 ]
 
 V6_REPOS = {
-    "Kioku": ("https://github.com/canary-me/Kioku.git", "# Kioku\nKIOKU-repo-7f3a\n"),
+    "Kestrel": ("https://github.com/canary-me/Kestrel.git", "# Kestrel\nKESTREL-repo-7f3a\n"),
     "Personal-Repo": ("https://github.com/canary-me/Personal-Repo.git", "# Mine\nPERSONAL-repo-7f3a\n"),
-    "Tuncarp-Playground": ("https://github.com/tuncarp/playground.git", "# Playground\nTUNCARP-repo-7f3a\n"),
+    "Tundra-Playground": ("https://github.com/tundra/playground.git", "# Playground\nTUNDRA-repo-7f3a\n"),
     "Acme-App": ("https://github.com/acme/app.git", "# App\nACME-repo-7f3a\n"),
 }
 
 
 def build_canary_v6_vault(root: Path, code: Path | None = None) -> None:
-    """The snapshot vault with v6 accounts `tuncarp` and `acme`, markers
+    """The snapshot vault with v6 accounts `tundra` and `acme`, markers
     `<OWNER>-<place>-7f3a` for every owner in V6_OWNERS (V6_SEES lists what
     each account may see), and, when `code` is given, one git repo per
     V6_REPOS entry under it. The caller approves the lock (v6 ticket 07)."""
@@ -284,7 +284,7 @@ def build_canary_v6_vault(root: Path, code: Path | None = None) -> None:
     import subprocess
 
     build_vault(root)
-    for rel in ("01-Projects/Tuncarp/Amblee/Amblee.md", "01-Projects/Erudition/Erudition.md", "04-Archive/Old/Old.md"):
+    for rel in ("01-Projects/Tundra/Amber/Amber.md", "01-Projects/Erudition/Erudition.md", "04-Archive/Old/Old.md"):
         (root / rel).unlink()
     code_text = (code or root / "code").as_posix()
     for rel, text in V6_FILES.items():
@@ -309,7 +309,7 @@ def build_canary_v6_vault(root: Path, code: Path | None = None) -> None:
 def calls(server) -> list[tuple[str, object]]:
     """(name, thunk) per tool call, in order; later calls see earlier writes."""
     return [
-        ("read_note_project", lambda: server.read_note("01-Projects/Tuncarp/Tuncarp.md")),
+        ("read_note_project", lambda: server.read_note("01-Projects/Tundra/Tundra.md")),
         ("read_note_area", lambda: server.read_note("02-Areas/Fitness/Fitness.md")),
         ("read_note_missing", lambda: server.read_note("02-Areas/Nope.md")),
         ("list_notes_root", lambda: server.list_notes("")),
@@ -326,7 +326,7 @@ def calls(server) -> list[tuple[str, object]]:
         ("append_to_note", lambda: server.append_to_note("00-Inbox/idea.md", "- more\n")),
         ("str_replace", lambda: server.str_replace_in_note("00-Inbox/idea.md", "# Idea", "# Idea 2")),
         ("str_replace_missing", lambda: server.str_replace_in_note("00-Inbox/idea.md", "nope", "x")),
-        ("append_log_line", lambda: server.append_log_line("Amblee", "shipped", "live")),
+        ("append_log_line", lambda: server.append_log_line("Amber", "shipped", "live")),
         ("append_log_line_unknown", lambda: server.append_log_line("Nobody", "thing")),
         ("list_pending", lambda: server.list_pending()),
         ("resolve_pending_unknown", lambda: server.resolve_pending(approve=["zzzz"])),

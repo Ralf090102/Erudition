@@ -108,11 +108,11 @@ Tally, access.py (56 rows): dead 16; gap-high 11 (289-290, 290, 589-593, 590-593
 | 271-272 | equivalent-ish | Pinned by test_show_counts_refusals_by_rule_and_path. | none |
 | 272 | equivalent-ish | Pinned by test_show_counts_refusals_by_rule_and_path. | none |
 | 273-277 | equivalent-ish | Pinned by test_show_lists_zones_lock_and_the_path_decision. | none |
-| 293-294 | gap-low | `None` then prints as `None` instead of `none` in the approve diff (a projects_root, config_dir or claude_md that appears or goes). | test_access_cli.py::test_approve_diff_shows_none_for_an_added_claude_md: add `claude_md` to an approved account; assert `~ claude_md tuncarp none -> …` in stdout |
+| 293-294 | gap-low | `None` then prints as `None` instead of `none` in the approve diff (a projects_root, config_dir or claude_md that appears or goes). | test_access_cli.py::test_approve_diff_shows_none_for_an_added_claude_md: add `claude_md` to an approved account; assert `~ claude_md tundra none -> …` in stdout |
 | 294 | gap-low | Same as 293-294. | same test |
-| 297-298 | gap-low | `host_config_dirs` then prints as a Python dict repr (`{'h': '~/x'}`) instead of `h=~/x`. | test_access_cli.py::test_approve_diff_shows_a_host_config_dir_as_key_value: add `[hosts.h] account_config_dir.tuncarp`; assert `host_config_dirs tuncarp none -> h=` |
+| 297-298 | gap-low | `host_config_dirs` then prints as a Python dict repr (`{'h': '~/x'}`) instead of `h=~/x`. | test_access_cli.py::test_approve_diff_shows_a_host_config_dir_as_key_value: add `[hosts.h] account_config_dir.tundra`; assert `host_config_dirs tundra none -> h=` |
 | 298 | gap-low | Same as 297-298. | same test |
-| 299 | gap-low | Every string value then prints as `None`: the diff the user approves reads `~ config_dir tuncarp None -> None`, so a changed config folder can't be seen before approving. | test_access_cli.py::test_approve_diff_names_the_old_and_new_config_dir: change config_dir; assert `~ config_dir tuncarp ~/.claude-a -> ~/.claude-b` |
+| 299 | gap-low | Every string value then prints as `None`: the diff the user approves reads `~ config_dir tundra None -> None`, so a changed config folder can't be seen before approving. | test_access_cli.py::test_approve_diff_names_the_old_and_new_config_dir: change config_dir; assert `~ config_dir tundra ~/.claude-a -> ~/.claude-b` |
 | 306-309 | gap-high | With no `~ projects_root` line, a change to only `[hosts.<h>] projects_root` gives `diff_lines` = [] and `approve` (343-347) answers "already approved; nothing changed" without writing the lock: the change can never be approved, repo zones keep the old root, and `approval_line` reports "access table changed" forever. Wrong refusal of an access change. | test_access_cli.py::test_approve_writes_a_projects_root_change: approve, edit only projects_root, approve --yes; assert `~ projects_root` in stdout and the lock's canonical equals the live table |
 | 308-309 | gap-high | Same as 306-309. | same test |
 | 313-315 | equivalent-ish | Pinned by test_access_cli.py::test_approve_prints_removed_zones_grants_and_accounts_in_order. | none |
@@ -132,11 +132,11 @@ Tally, access.py (56 rows): dead 16; gap-high 11 (289-290, 290, 589-593, 590-593
 | 575 | gap-low | Same. | same test |
 | 586 | gap-low | Interactive only: the user is asked "N hit(s) in X. Share it anyway?" without seeing the hits. | test_suggest.py::test_a_personal_offer_prints_its_hits_before_asking: patched tty and `ask`; assert the hit line precedes the question |
 | 596 | gap-low | Interactive only: an offer that fails to apply is counted as accepted (598), so `suggest` says "Accepted 1" and `approve` rewrites the manifest and tells the user the lock wasn't written. | test_suggest.py::test_an_offer_that_fails_to_apply_is_not_counted |
-| 605 | gap-high | `access suggest` then runs in a non-personal account: it prints link targets in personal zones ("Links not offered", the offer list) to a work session, and with a terminal can write the manifest. | test_access_cli.py::test_suggest_refuses_a_non_personal_account: run with CLAUDE_CONFIG_DIR = the tuncarp folder after approve; assert exit 1, "only the personal account", manifest unchanged |
+| 605 | gap-high | `access suggest` then runs in a non-personal account: it prints link targets in personal zones ("Links not offered", the offer list) to a work session, and with a terminal can write the manifest. | test_access_cli.py::test_suggest_refuses_a_non_personal_account: run with CLAUDE_CONFIG_DIR = the tundra folder after approve; assert exit 1, "only the personal account", manifest unchanged |
 | 608-610 | equivalent-ish | Pinned by test_suggest.py::test_access_suggest_refuses_anything_but_a_shared_zone (subprocess). | none |
 | 612-613 | gap-low | Output only: "No suggestions for X." becomes "No suggestion accepted; nothing changed." | test_suggest.py::test_suggest_with_nothing_to_offer_says_so: assert "No suggestions for" |
-| 622 | gap-high | `zone add` then runs in a non-personal account: it edits `System/machines.toml`, and for a `shared/…` zone the prescan prints hits made of personal note titles to that session. | test_access_cli.py::test_zone_add_refuses_a_non_personal_account: CLAUDE_CONFIG_DIR = tuncarp folder; assert exit 1 and manifest bytes unchanged |
-| 624-625 | gap-high | `zone add` on an existing zone replaces its whole table (`set_table`): the old label, notes, repos and remotes are lost and the command reports success. Data loss in the manifest. | test_access_cli.py::test_zone_add_an_existing_zone_refuses: `zone add shared/kioku --notes X`; assert exit 1, "already exists", manifest unchanged |
+| 622 | gap-high | `zone add` then runs in a non-personal account: it edits `System/machines.toml`, and for a `shared/…` zone the prescan prints hits made of personal note titles to that session. | test_access_cli.py::test_zone_add_refuses_a_non_personal_account: CLAUDE_CONFIG_DIR = tundra folder; assert exit 1 and manifest bytes unchanged |
+| 624-625 | gap-high | `zone add` on an existing zone replaces its whole table (`set_table`): the old label, notes, repos and remotes are lost and the command reports success. Data loss in the manifest. | test_access_cli.py::test_zone_add_an_existing_zone_refuses: `zone add shared/kestrel --notes X`; assert exit 1, "already exists", manifest unchanged |
 | 636-637 | equivalent-ish | Pinned by test_access_cli.py::test_zone_grant_with_an_unknown_action_changes_nothing. | none |
 | 645-646 | equivalent-ish | Still refused, other wording: an `[accounts.personal]` table gets grants that `load_access` rejects (access.py:503-508) via `_checked_table`, or with no such table 647-648 says "Unknown account". | delete only with a message change; or keep for the clearer message |
 | 647-648 | equivalent-ish | Still refused: with no `[accounts.<id>]` header `_require_plain` (658) raises before `dict(raw)`; only the message changes. | as above |
@@ -144,7 +144,7 @@ Tally, access.py (56 rows): dead 16; gap-high 11 (289-290, 290, 589-593, 590-593
 | 669-670 | equivalent-ish | Still refused: the grant on an unknown zone fails `_checked_table` in `_write_shared` (504, access.py:537-538) before any write; the message changes to "Nothing changed: accounts.x.grants: unknown zone". | delete only with a message change |
 | 678-679 | gap-low | `zone grant … read` with no offer accepted then rewrites the same manifest and prints "Accepted 0 suggestion(s)." before the result line. | test_access_cli.py::test_zone_grant_read_without_suggestions_prints_only_the_grant: assert stdout starts with "Granted" |
 | 679 | gap-low | Same. | same test |
-| 688 | gap-low | An account table with no `grants` key (hand-written) crashes `zone grant`/`revoke` with KeyError at 689. | test_access_cli.py::test_zone_grant_to_an_account_without_grants: `[accounts.x] config_dir = …` only; `zone grant x shared/kioku read`; assert exit 0 and the grant written |
+| 688 | gap-low | An account table with no `grants` key (hand-written) crashes `zone grant`/`revoke` with KeyError at 689. | test_access_cli.py::test_zone_grant_to_an_account_without_grants: `[accounts.x] config_dir = …` only; `zone grant x shared/kestrel read`; assert exit 0 and the grant written |
 | 801-802 | equivalent-ish | Pinned by test_access_cli.py::test_export_takes_the_zone_its_log_and_notes_the_account_touched. | none |
 | 802 | equivalent-ish | Same. | none |
 | 819-822 | equivalent-ish | Pinned by test_access_cli.py::test_export_into_the_vault_refuses. | none |
@@ -172,7 +172,7 @@ Tally, access.py (56 rows): dead 16; gap-high 11 (289-290, 290, 589-593, 590-593
 | 919-920 | gap-low | A block-list `touched_by:\n  - a\n  - b` keeps its item rows after the rewritten line, so the account stays in `touched_by` (parse_frontmatter appends the leftovers) while purge reports it dropped. Erudition writes the inline form; the block form is hand-written (server.py:276-284 reads both). | test_access_cli.py::test_purge_apply_drops_the_account_from_a_block_list: assert `_touched_names` no longer has it |
 | 922 | equivalent-ish | Pinned by test_purge_apply_removes_the_tags_and_keeps_every_note. | none |
 | 923 | equivalent-ish | Same. | none |
-| 932 | gap-high | `purge` then runs in a non-personal account, and `--apply --yes` needs no terminal: a work session can delete Log lines and rewrite notes' frontmatter. The report also lists the notes it touched, personal zone included. | test_access_cli.py::test_purge_refuses_a_non_personal_account: CLAUDE_CONFIG_DIR = tuncarp folder, `purge tuncarp --apply --yes`; assert exit 1 and the Daily notes unchanged |
+| 932 | gap-high | `purge` then runs in a non-personal account, and `--apply --yes` needs no terminal: a work session can delete Log lines and rewrite notes' frontmatter. The report also lists the notes it touched, personal zone included. | test_access_cli.py::test_purge_refuses_a_non_personal_account: CLAUDE_CONFIG_DIR = tundra folder, `purge tundra --apply --yes`; assert exit 1 and the Daily notes unchanged |
 | 933-934 | gap-low | `purge personal` then reports (and with `--apply` removes) lines tagged `(personal)` instead of refusing. Personal lines are normally untagged, so it's mostly a wording change. | test_access_cli.py::test_purge_personal_refuses: assert exit 1 and "nothing to purge" |
 | 953-956 | equivalent-ish | Pinned by test_purge_reports_and_changes_nothing. | none |
 | 955-956 | equivalent-ish | Same. | none |
@@ -183,7 +183,7 @@ Tally, access.py (56 rows): dead 16; gap-high 11 (289-290, 290, 589-593, 590-593
 | 988 | equivalent-ish | Same. | none |
 | 989 | equivalent-ish | Same. | none |
 | 990 | equivalent-ish | Same. | none |
-| 991 | gap-low | Prints `None` instead of the "Purged X: removed N Log line(s)…" summary. | test_access_cli.py::test_purge_apply_prints_what_it_did: assert "Purged tuncarp" |
+| 991 | gap-low | Prints `None` instead of the "Purged X: removed N Log line(s)…" summary. | test_access_cli.py::test_purge_apply_prints_what_it_did: assert "Purged tundra" |
 | 1042-1043 | equivalent-ish | Pinned by test_access_cli.py::test_approve_without_a_terminal_exits_2_and_writes_nothing. | none |
 | 1047 | equivalent-ish | Pinned by test_approve_prints_one_line_per_change. | none |
 | 1075 | equivalent-ish | Pinned by test_approve_without_a_terminal_exits_2_and_writes_nothing. | none |

@@ -1,6 +1,6 @@
 # 09 eru-cutover
 
-**Goal:** the user's real vault and both machines move from the 2026-12-07 stopgap to a `tuncarp` scope on Erudition 0.6.0.
+**Goal:** the user's real vault and both machines move from the 2026-12-07 stopgap to a `tundra` scope on Erudition 0.6.0.
 
 This ticket edits the **Eru vault** (`D:\GitHub\Eru`, committed straight to `main` per the vault's rules), not this repo, except for one board line. Close all Claude sessions on a machine before upgrading Erudition there (Windows locks the exe).
 
@@ -8,8 +8,8 @@ This ticket edits the **Eru vault** (`D:\GitHub\Eru`, committed straight to `mai
 
 1. **`System/machines.toml`:**
    - pin `erudition_version = "0.6.0"`;
-   - add the `[scopes]` defaults and `[scopes.tuncarp]` exactly as decided in grill Q6 (shared: `writing.md`, `working-style.md`, `Note-Interface.md`, `Templates`; skills: eru-catchup, eru-session-end, eru-note, tdd, grilling, codebase-design, domain-modeling, orchestration, writing-for-agents, llm-council, design-system; `config_dir = "~/.claude-work/.claude"`);
-   - add `[automation.projects]` entries `"Tuncarp-Playground" = "Amblee"` and `"Amblee-Rewrite" = "Amblee-Rewrite"`.
+   - add the `[scopes]` defaults and `[scopes.tundra]` exactly as decided in grill Q6 (shared: `writing.md`, `working-style.md`, `Note-Interface.md`, `Templates`; skills: eru-catchup, eru-session-end, eru-note, tdd, grilling, codebase-design, domain-modeling, orchestration, writing-for-agents, llm-council, design-system; `config_dir = "~/.claude-work/.claude"`);
+   - add `[automation.projects]` entries `"Tundra-Playground" = "Amber"` and `"Amber-Rewrite" = "Amber-Rewrite"`.
    - In `System/note-interface.toml`: add `"01-Projects/*/*/{folder}.md" = "project"` so nested projects get full lint (02).
 2. **`System/Global-Claude-Setup/CLAUDE.scope.md`:** the template, made from today's work CLAUDE.md (`~/.claude-work/.claude/CLAUDE.md`).
    - Use placeholders for the scope name and folders.
@@ -28,7 +28,7 @@ This ticket edits the **Eru vault** (`D:\GitHub\Eru`, committed straight to `mai
    - **eru-note:** routes only into the scope's folders, and refuses to create notes elsewhere with a message to use the personal account.
    - **Every skill in the scope's list** is read once for personal content (names of areas, people, the job search, side projects, examples drawn from personal notes). Such text moves out or gets generalised. Structural words that name vault files (`threads.md`, `Memory/`) may stay, since they describe the system, not the person.
 5. **`01-Projects/Eru/Eru.md`:** under the v2.1 test objective, an amendment: from <cutover date>, work-session digests add work days to the test window (Q1).
-6. **`01-Projects/Tuncarp/Tuncarp.md`:**
+6. **`01-Projects/Tundra/Tundra.md`:**
    - supersede the 2026-12-07 work-account Decision with one line on the scope design;
    - replace the "hand-kept list" Gotcha with "new employer: `erudition scope add`".
 
@@ -36,7 +36,7 @@ This ticket edits the **Eru vault** (`D:\GitHub\Eru`, committed straight to `mai
 
 1. Close Claude sessions; `uv tool install --force erudition-mcp==0.6.0`.
 2. `erudition bootstrap` (personal: picks up the pin, unchanged otherwise) then `erudition doctor`: all ✅.
-3. `erudition bootstrap --scope tuncarp` → it replaces the stopgap's CLAUDE.md, removes the 56 hand rules and the `additionalDirectories`, adds the scoped hooks and the `eru` MCP, and links the skills. Then `erudition doctor --scope tuncarp`: all ✅, info line `Tuncarp Pte. Ltd.`.
+3. `erudition bootstrap --scope tundra` → it replaces the stopgap's CLAUDE.md, removes the 56 hand rules and the `additionalDirectories`, adds the scoped hooks and the `eru` MCP, and links the skills. Then `erudition doctor --scope tundra`: all ✅, info line `Tundra Pte. Ltd.`.
 4. Restart T3 Code (its Claude (Work) provider is unchanged: same `CLAUDE_CONFIG_DIR`).
 
 ## Non-goals

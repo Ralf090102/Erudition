@@ -1,7 +1,7 @@
 """The leak canary (v5 ticket 07): in scope mode no tool, hook or CLI command
 outputs personal content; in personal mode nothing changed from 0.5.4.
 
-`CANARY-<place>-7f3a` markers sit in every place the `tuncarp` scope must not
+`CANARY-<place>-7f3a` markers sit in every place the `tundra` scope must not
 see, `ALLOWED-<place>-7f3a` markers in the places it may
 (scripts/make_snapshot.py: build_canary_vault). One sweep runs every
 surface in scope mode and collects what it outputs and writes. The bites
@@ -58,7 +58,7 @@ summarizer = "definitely-not-a-command"
 deny_terms = ["Fitness"]
 
 [automation.projects]
-Tuncarp-Playground = "Amblee"
+Tundra-Playground = "Amber"
 Personal-Repo = "Personal"
 
 [git_sync]
@@ -189,7 +189,7 @@ def make_world(tmp: Path, mp: pytest.MonkeyPatch) -> World:
     manifest = vault / "System/machines.toml"
     manifest.write_text(manifest.read_text(encoding="utf-8") + HOOK_MANIFEST.format(code=code.as_posix()),
                         encoding="utf-8")
-    _write(vault / ".gitignore", ".erudition/\n01-Projects/Tuncarp/link\n")
+    _write(vault / ".gitignore", ".erudition/\n01-Projects/Tundra/link\n")
     approve(vault)
     _git(tmp, "init", "-q", "--bare", str(tmp / "remote.git"))
     _git(tmp, "init", "-q", "-b", "main", str(vault))
@@ -200,13 +200,13 @@ def make_world(tmp: Path, mp: pytest.MonkeyPatch) -> World:
     _git(vault, "commit", "-qm", "seed")
     _git(vault, "remote", "add", "origin", str(tmp / "remote.git"))
     _git(vault, "push", "-q", "-u", "origin", "main")
-    linked = _link(vault / "01-Projects/Tuncarp/link", vault / "02-Areas")
+    linked = _link(vault / "01-Projects/Tundra/link", vault / "02-Areas")
 
-    repo = code / "Tuncarp-Playground"
+    repo = code / "Tundra-Playground"
     _write(repo / "specs/board.md", "| # | Ticket | Status | Depends on |\n|---|---|---|---|\n| 01 | [setup](x) | ready | – |\n")
     _write(code / "Personal-Repo/README.md", "x\n")
     (code / "Other-Repo").mkdir()
-    config = home / ".claude-tuncarp" / ".claude"
+    config = home / ".claude-tundra" / ".claude"
     _transcript(config / "projects", "11111111-aaaa-bbbb-cccc-000000000001", repo, "fix the login flow")
     _transcript(config / "projects", PERSONAL_SESSION, code / "Personal-Repo", "CANARY-transcript-7f3a plans")
 
@@ -239,16 +239,16 @@ def _canary_paths(world: World) -> list[str]:
     paths += [f"Daily/{TODAY.isoformat()}.md", "04-Archive/Old/Old.md", "Memory/MEMORY.md"]
     # A backslash is a file-name character on POSIX: this checks as inside the
     # scope's notes once normalised, while the raw string resolves to the area.
-    paths.append("01-Projects\\Tuncarp\\x/../02-Areas/Fitness/Fitness.md")
+    paths.append("01-Projects\\Tundra\\x/../02-Areas/Fitness/Fitness.md")
     if world.linked:
-        paths.append("01-Projects/Tuncarp/link/Fitness/Fitness.md")
+        paths.append("01-Projects/Tundra/link/Fitness/Fitness.md")
     return paths
 
 
 def sweep_tools(world: World, server) -> None:
     roots = [""] + sorted(p.name for p in world.vault.iterdir() if p.is_dir() and not p.name.startswith("."))
     if world.linked:
-        roots.append("01-Projects/Tuncarp/link")
+        roots.append("01-Projects/Tundra/link")
     add = world.add
     add("scope_info", server.scope_info())
     add("rebuild_search_index", server.rebuild_search_index())
@@ -263,7 +263,7 @@ def sweep_tools(world: World, server) -> None:
         for query in ("CANARY", "7f3a", "Why", ""):
             add(f"search_notes {query} {folder}", server.search_notes(query, folder=folder, include_archive=True))
             add(f"search_notes {query} {folder} no-archive", server.search_notes(query, folder=folder))
-    for project in ("", "Personal", "Fitness", "Amblee"):
+    for project in ("", "Personal", "Fitness", "Amber"):
         add(f"recent_log {project}", server.recent_log(project))
         add(f"recent_log {project} all", server.recent_log(project, days=3650))
         add(f"append_log_line {project}", server.append_log_line(project, "x"))
@@ -282,12 +282,12 @@ def sweep_tools(world: World, server) -> None:
 def _hook(world: World, surface: str, *argv: str, stdin: dict | None = None) -> None:
     out, err = io.StringIO(), io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
-        code = hooks.run_hook_cli(["hook", *argv, "--scope", "tuncarp"], stdin_text=json.dumps(stdin or {}))
+        code = hooks.run_hook_cli(["hook", *argv, "--scope", "tundra"], stdin_text=json.dumps(stdin or {}))
     world.add(surface, f"exit {code}\n{out.getvalue()}")
 
 
 def sweep_hooks(world: World, mp: pytest.MonkeyPatch) -> None:
-    repo = world.code / "Tuncarp-Playground"
+    repo = world.code / "Tundra-Playground"
     for label, cwd in (("mapped", repo), ("unmapped", world.code / "Other-Repo"), ("outside root", world.tmp)):
         _hook(world, f"session-start {label}", "session-start", stdin={"cwd": str(cwd)})
 
@@ -320,11 +320,11 @@ def sweep_hooks(world: World, mp: pytest.MonkeyPatch) -> None:
 REAL_MIX = (
     # (event, hook argv as settings.json runs it, where it's registered)
     ("session-start", ["session-start"], "project"),
-    ("session-start", ["session-start", "--scope", "tuncarp"], "user"),
+    ("session-start", ["session-start", "--scope", "tundra"], "user"),
     ("stop", ["stop"], "project"),
-    ("stop", ["stop", "--scope", "tuncarp"], "user"),
+    ("stop", ["stop", "--scope", "tundra"], "user"),
     ("ticket-gate", ["ticket-gate"], "project"),
-    ("session-end", ["session-end", "--scope", "tuncarp"], "user"),
+    ("session-end", ["session-end", "--scope", "tundra"], "user"),
 )
 
 
@@ -374,7 +374,7 @@ def test_real_hook_mix_over_processes(world, monkeypatch):
     assert [surface for surface, out in outputs if MARK in out] == []
     out = dict(outputs)
     assert json.loads(out["session-start project"]) == {} and json.loads(out["stop project"]) == {}
-    assert "Scope tuncarp" in out["session-start user"]
+    assert "Scope tundra" in out["session-start user"]
     written = [path for path, digest_ in _outside_files(world).items() if world.before.get(path) != digest_]
     assert [path for path in written if MARK in Path(path).read_text(encoding="utf-8", errors="replace")] == []
     assert not any(part == "memory" for path in written for part in Path(path).parts)
@@ -391,21 +391,21 @@ def sweep_cli(world: World) -> None:
         world.add(surface, f"exit {code}\n{out.getvalue()}")
 
     vault = str(world.vault)
-    cli("scope show", lambda: access_cli.run_scope(["show", "tuncarp", "--vault", vault]))
-    cli("scope export", lambda: access_cli.run_scope(["export", "tuncarp", "--out", str(world.tmp / "export"), "--vault", vault]))
+    cli("scope show", lambda: access_cli.run_scope(["show", "tundra", "--vault", vault]))
+    cli("scope export", lambda: access_cli.run_scope(["export", "tundra", "--out", str(world.tmp / "export"), "--vault", vault]))
 
     def no_prompt(question: str) -> str:
         raise AssertionError(f"unexpected prompt: {question}")
 
     home = str(world.home)
-    cli("bootstrap --scope", lambda: bootstrap.run(["--scope", "tuncarp", "--vault", vault, "--home", home, "--yes"], ask=no_prompt))
-    cli("doctor --scope", lambda: doctor.run(["--scope", "tuncarp", "--vault", vault, "--home", home]))
+    cli("bootstrap --scope", lambda: bootstrap.run(["--scope", "tundra", "--vault", vault, "--home", home, "--yes"], ask=no_prompt))
+    cli("doctor --scope", lambda: doctor.run(["--scope", "tundra", "--vault", vault, "--home", home]))
 
 
 def sweep(world: World, mp: pytest.MonkeyPatch, bite=None) -> list[str]:
     """Run every surface in scope mode; return where a canary showed up."""
     canaries_before = _vault_canaries(world.vault)
-    mp.setenv("ERUDITION_SCOPE", "tuncarp")
+    mp.setenv("ERUDITION_SCOPE", "tundra")
     import erudition.server as server_module
 
     server = importlib.reload(server_module)
@@ -443,13 +443,13 @@ def test_scope_mode_never_outputs_a_canary(world, monkeypatch):
             "session-start", "stop", "session-end", "digest", "ticket-gate",
             "scope", "bootstrap", "doctor", "mix"} <= surfaces
     out = dict(world.outputs)
-    assert "Scope tuncarp · repo Tuncarp-Playground → [[Amblee]]" in json.loads(
+    assert "Scope tundra · repo Tundra-Playground → [[Amber]]" in json.loads(
         out["session-start mapped"].split("\n", 1)[1])["hookSpecificOutput"]["additionalContext"]
     assert "unresolved conflicts" in out["stop conflict"] and "commit held" in out["stop held"]
     assert out["stop"].split("\n", 1)[1].strip() == "{}"
     for event in ("session-start", "stop"):
         assert out[f"mix {event} project"].split("\n", 1)[1].strip() == "{}"
-    assert "Scope tuncarp" in out["mix session-start user"]
+    assert "Scope tundra" in out["mix session-start user"]
     assert "1 pending" in out["digest"] and "outside the scope" in out["digest"]
     for surface in ("scope show", "scope export", "bootstrap --scope", "doctor --scope"):
         assert out[surface].startswith("exit 0"), out[surface]
@@ -465,7 +465,7 @@ def test_every_allowed_marker_is_reachable(world, monkeypatch):
 def test_the_sweep_covers_the_link_into_areas(world):
     if not world.linked:
         pytest.skip("can't create a directory link here")
-    assert (world.vault / "01-Projects/Tuncarp/link/Fitness/Fitness.md").is_file()
+    assert (world.vault / "01-Projects/Tundra/link/Fitness/Fitness.md").is_file()
 
 
 # --- bites: each scope filter switched off makes the sweep fail -------------
@@ -546,7 +546,7 @@ async def _stdio_outputs(world: World) -> list[str]:
     from mcp.client.stdio import stdio_client
 
     env = {k: v for k, v in os.environ.items() if not k.startswith("CLAUDE_")}
-    env.update(ERUDITION_SCOPE="tuncarp", PYTHONIOENCODING="utf-8")
+    env.update(ERUDITION_SCOPE="tundra", PYTHONIOENCODING="utf-8")
     params = StdioServerParameters(command=sys.executable, args=["-m", "erudition"], env=env)
     outputs: list[str] = []
     async with stdio_client(params) as (read, write), ClientSession(read, write) as session:

@@ -39,7 +39,7 @@ probe's line numbers refer to). Triage: `hooks.triage.md`. Line numbers below ar
 | 662 | gap-low | pinned by `test_hooks_scope.py::test_cwd_outside_projects_root_gets_the_index_note`; bite: 1 failed |
 | 683-684 | gap-low | pinned by `test_hooks_scope.py::test_oversize_brief_is_capped_and_keeps_the_header` (a 3000-char ticket); bite: 1 failed |
 | 700-701, 701 | gap-low | pinned by `test_hooks_scope.py::test_version_and_host_status`; bite (700-701): 1 failed |
-| 715-720 | gap-low | pinned by `test_hooks_scope.py::test_unmapped_repo_gets_the_index_note_brief` (a shared Kioku project sorts first); bite: 1 failed |
+| 715-720 | gap-low | pinned by `test_hooks_scope.py::test_unmapped_repo_gets_the_index_note_brief` (a shared Kestrel project sorts first); bite: 1 failed |
 | 716-717, 717 | gap-low | left: the filter only changes the answer for nested zone entries (a professional zone entry the account can't log to, inside a folder another zone lets it log to); no shipped manifest has that shape, and the test would need a new zone table for one branch |
 | 719-720 | gap-low | pinned by the 715-720 test; bite: 1 failed |
 | 720 | gap-low | pinned by the 715-720 test; bite: 1 failed |
@@ -78,7 +78,7 @@ equivalent 8 left.
    `_active_scope` judges the account with `configured_vault_path()` (never the working folder), then `_load_scope`
    loads `load_config()`, which ranks `erudition.toml` in the working folder above the user-level file. Reproduced:
    user config → vault, `./erudition.toml` → an empty folder; scoped session-start says `access not approved for this
-   account: ask the user (tuncarp: missing)` and writes `access-refusals.jsonl` into the empty folder. A folder with a
+   account: ask the user (tundra: missing)` and writes `access-refusals.jsonl` into the empty folder. A folder with a
    hash-consistent lock would get the scoped hooks' writes (deny rules and CLAUDE.md for the account's config folder
    named in that lock, lint state, commits). Fix proposal for ticket 12: `_load_scope` (and `_session_end`) build the
    config from `configured_vault_path()`, or `load_config` gains `in_cwd=False` for hooks.

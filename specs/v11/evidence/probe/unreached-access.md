@@ -28,7 +28,7 @@ every one made its test fail.
 | 230 → 230 | pinned at base | same | same |
 | 246 → 246 | gap-high | `access show personal` | `test_show_lists_zones_lock_and_the_path_decision` asserts the "Zones: every zone …" line. Bite fails |
 | 309 → 309 | pinned at base | projects_root diff line | `test_approve_with_nothing_changed_says_so` |
-| 370 → 370 | external | `write_lock` refusing after `_require_personal` passed needs the lock to change between the two reads (another process); user-visible refusal | monkeypatch `access.write_lock` to raise in `test_approve_calls_regenerate_once_with_the_lock_hash`: exact "Refused: … (current account: tuncarp)", no lock, no deny-rule regeneration. Bite fails |
+| 370 → 370 | external | `write_lock` refusing after `_require_personal` passed needs the lock to change between the two reads (another process); user-visible refusal | monkeypatch `access.write_lock` to raise in `test_approve_calls_regenerate_once_with_the_lock_hash`: exact "Refused: … (current account: tundra)", no lock, no deny-rule regeneration. Bite fails |
 | 371 → 371 | external | same | same |
 | 417 → 416-417 | gap-high | a link in a zone to a file outside the vault (`relative_to` raises ValueError) must not be exported | `test_export_skips_a_link_out_of_the_zone` adds a link to `tmp/outside.md`: not copied, its text absent. Bite: `pass` reuses a stale path and exports it, fails |
 | 434 → 434 | pinned at base | phone candidate that isn't a phone | `test_prescan.py::test_the_shared_notes_repo_names_and_account_ids_are_not_personal_terms` |
@@ -62,7 +62,7 @@ every one made its test fail.
 | lines (4936cc1 → base) | verdict | why / evidence | test or deletion |
 |---|---|---|---|
 | 196 → 194 | platform (Python 3.13) | from 3.13 `resolve()` returns a link loop unresolved instead of raising | reached by `test_access.py::test_a_symlink_loop_is_refused_not_raised` on CI's 3.13 legs. Bite on 3.13: fails; on 3.11: passes (`bite313.py`) |
-| 278 → 273 | gap-high | a project note that isn't UTF-8 is no project, so nothing logs to it | `test_account_view_folders_and_projects` writes `Tuncarp.md` with `\xff`: `projects() == []`. Bite fails |
+| 278 → 273 | gap-high | a project note that isn't UTF-8 is no project, so nothing logs to it | `test_account_view_folders_and_projects` writes `Tundra.md` with `\xff`: `projects() == []`. Bite fails |
 | 287 → 282 | pinned at base | unknown account → None | `test_account_config_dir_per_host` |
 | 339 → 332 | external | `ssh -G` exiting non-zero | left: a failing ssh prints no `hostname` line either, so the alias resolves to None both ways |
 | 387 → 379-380 | gap-low | a repo path that is a link loop (3.11 raises RuntimeError) | one line in `test_a_symlink_loop_is_refused_not_raised`: `repo_zone(…, loop, None, elsewhere) is None` on both versions. Bite (3.11) fails |

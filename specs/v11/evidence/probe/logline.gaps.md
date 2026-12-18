@@ -42,7 +42,7 @@ Every pinned row below failed its test under that mutation (`rc=1`) and passes o
 | 185-186 | pinned | new `test_pending.py::test_resolve_keeps_the_draft_for_edits_it_cannot_use_and_reports_an_id_named_twice` | failed (AttributeError) |
 | 188 | pinned | same new test (edit `"[[Beta]] moved\n project"`) | failed |
 | 195-196 | pinned (gap-high) | same new test (edit `"→ "` approves the draft unchanged) | failed |
-| 198-199 | pinned | same new test (already tagged draft edited by `tuncarp`: one tag) | failed |
+| 198-199 | pinned | same new test (already tagged draft edited by `tundra`: one tag) | failed |
 | 207-208 | pinned | same new test (the unparseable draft approved) | failed (AttributeError) |
 | 258-260 | pinned | same new test (`approve=["a1", "a1"]` → `unknown == ["a1"]`) | failed (IndexError) |
 | 274 | pinned | same new test (`report.paths == [DAILY]`) | failed |

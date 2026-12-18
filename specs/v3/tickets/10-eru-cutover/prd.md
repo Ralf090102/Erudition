@@ -8,7 +8,7 @@ Applied in the Eru vault after the user publishes 0.5.0 (the edits that are harm
 3. `System/Global-Claude-Setup/settings.fragment.json`: `SessionEnd` → `erudition hook session-end`. Harmless early (0.4.3 prints `{}`).
 4. `skills/eru-session-end`: first step calls `list_pending`, shows the drafts with the session's own events, and resolves them in the same reply (approve all / edit / discard). `skills/eru-daily`: mentions pending lines if the nudge shows any.
 5. `System/Note-Interface.md`: the pending section and the `auto:session@` / `auto:git` lines documented.
-6. `erudition bootstrap` + `erudition doctor` on wingoat11; Mac follows in Eru Phase 10.
+6. `erudition bootstrap` + `erudition doctor` on winbox11; Mac follows in Eru Phase 10.
 
 ## Non-goals
 Mac setup (Eru Phase 10); the 4-week success test (tracked in Eru's `Eru.md` objectives).

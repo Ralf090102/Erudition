@@ -81,7 +81,7 @@ Grilled 2026-12-09 (Q1–Q14, user, work-account thread on `v7/plan`); checked b
 
 ## Build
 
-Orchestrated (user, 2026-12-09: "utilize agent orchestration"), coordinated from one work-provider thread on wingoat11.
+Orchestrated (user, 2026-12-09: "utilize agent orchestration"), coordinated from one work-provider thread on winbox11.
 - Branches: `v7/build` from `v7/plan`. Each ticket is built on `v7/<NN-slug>` in its own worktree and merged into `v7/build` after its critic passes. One PR, `v7/build` → `main`, follows ticket 07 and is merged on the user's word.
 - Publishing: the 0.8.0 PyPI publish is the user's.
 - Tests: from a work account they run as `env -u CLAUDE_CONFIG_DIR uv run pytest -q` (repo CLAUDE.md).
@@ -100,7 +100,7 @@ Orchestrated (user, 2026-12-09: "utilize agent orchestration"), coordinated from
 - 06 compares a fresh render with the file instead of keeping a fingerprint, and shares one config-folder lookup with the deny rules.
 - 03 uses a `conftest.py` autouse `GIT_CONFIG_*` fixture (there is no shared repo-init helper), names `logline.py` and `git_utils.py`, and narrows its test files so wave 1 stays disjoint.
 - 01's existing export test asserts the leak, so it flips and is the failing-first test.
-- 08 adds a second throwaway zone that tuncarp can't read, reverts every grant, and turns User-checks into Claude-runs (pty, hook subprocess) where it can.
+- 08 adds a second throwaway zone that tundra can't read, reverts every grant, and turns User-checks into Claude-runs (pty, hook subprocess) where it can.
 - The 07 PR needs 0.7.4 merged into `main` first.
 
 ## Amendments

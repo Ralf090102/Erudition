@@ -60,7 +60,7 @@ Hiding tools; per-note ACLs; filtering inside SQL (the result loop is enough at 
 
 `scripts/make_snapshot.py` runs every tool, and, from 04 on, every hook, in personal mode on a given fixture vault. It writes normalised outputs (timestamps and temp paths replaced) to `tests/fixtures/personal_snapshot/`. 03 creates the script and commits the snapshot generated from a `main` (0.5.4) worktree. A test compares current outputs to the snapshot. 04 and 07 extend the same script.
 - `read_note` on a shared folder entry (`Templates`) reads files under it, not the folder.
-- `append_log_line` for a parent (`Tuncarp`) and a child (`Amblee`) both work.
+- `append_log_line` for a parent (`Tundra`) and a child (`Amber`) both work.
 - `resolve_pending(approve=["all"])` with zero scope lines returns "nothing to resolve in scope".
 
 ## Files

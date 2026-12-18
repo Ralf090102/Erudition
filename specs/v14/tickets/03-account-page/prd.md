@@ -22,7 +22,7 @@
 7. **Errors:** everything an account's login can be sent is a fixed sentence, with no path and no exception text: each panel's "couldn't read", a draft's `failed` reason, git `warnings`, and the catch-all 500. The detail goes to the refusal log, as `hooks._scoped_error` does. Not to stderr: when a work agent started the server, that is its own shell's output.
 8. **Drafts:** `/api/drafts` accepts only ids the account's list holds, and passes the account on, so an edit carries its tag as `resolve_pending` does over MCP. An id it may not touch is answered exactly as one that doesn't exist, and is written to the refusal log as over MCP. The rule is `server._scoped_review`, moved into `pending.py` and called from both.
 9. **"New since your last visit"** is kept per account, in its own file under `.erudition/`.
-10. **The header** of an account's page says which account it is, e.g. `tuncarp's view`. The personal page says nothing extra.
+10. **The header** of an account's page says which account it is, e.g. `tundra's view`. The personal page says nothing extra.
 11. **Doctor in the background** is started by personal pages only. Its process drops `CLAUDE_CONFIG_DIR` and `ERUDITION_*`, or a server a work shell started would run it as that account and be refused. Refresh on an account's page rereads.
 
 ## Non-goals

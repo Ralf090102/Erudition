@@ -186,7 +186,7 @@ def format_line(
     project: str, what: str, outcome: str = "", source: str = "manual", id: str = "", account: str = "",
 ) -> str:
     """One Log line. A non-personal `account` goes after the source:
-    `(manual, tuncarp)`."""
+    `(manual, tundra)`."""
     line = f"- [[{project}]] {what}"
     if outcome:
         line += f" → {outcome}"

@@ -5,14 +5,14 @@
 ## Behaviour
 
 - `erudition access show <account> [--path <rel>]`: zones with actions, deny entries, skills and hooks it gets, repos it may commit to (folder names and remote prefixes), whether the lock matches the live table, and refusal counts for the last 7 days by rule with the top 5 paths (from 03's log; Q18). With `--path`, the full `Decision` for read/write/log on that path. Personal account only; a non-personal caller is refused. `doctor --scope` run from a non-personal account prints refusal totals only (no rules, zones or paths).
-- `erudition access approve [--yes]`: personal account only (02's resolver, transcript-free: an unset or `~/.claude` `CLAUDE_CONFIG_DIR`; 06's git-guard also blocks it from a work shell). Prints the diff between the live table and the current lock, one line per change (`+ grant tuncarp shared/kioku read,write,log`, `- zone shared/smoke`, `~ remotes professional/tuncarp …`), or `first approval`; asks; then `write_lock` (02) and calls `denyrules.regenerate(vault, table, lock_sha, host)` once per non-personal config folder on this machine. Other machines pick the lock up by git pull (Q10).
+- `erudition access approve [--yes]`: personal account only (02's resolver, transcript-free: an unset or `~/.claude` `CLAUDE_CONFIG_DIR`; 06's git-guard also blocks it from a work shell). Prints the diff between the live table and the current lock, one line per change (`+ grant tundra shared/kestrel read,write,log`, `- zone shared/smoke`, `~ remotes professional/tundra …`), or `first approval`; asks; then `write_lock` (02) and calls `denyrules.regenerate(vault, table, lock_sha, host)` once per non-personal config folder on this machine. Other machines pick the lock up by git pull (Q10).
 - **Prompts without a TTY:** `approve`, `purge --apply` and a scan with hits, run without a terminal and without `--yes`, exit 2 with `rerun with --yes` and change nothing.
 - **Editing `machines.toml`:** `migrate`, `zone …` and `scope add` edit the file textually (insert or replace whole tables, as `bootstrap._insert_into_section` does), keeping comments, host sections and key order; temp file + rename.
 - `erudition access migrate [--dry-run]`: v5 `[scopes]` → v6 tables in `machines.toml`, by temp file and rename; refuses when `[access]` exists. Prints the next step: `erudition access approve`.
 - `erudition zone add <kind>/<name> [--label L] [--notes P …] [--repos R …] [--remotes U …]`, `erudition zone grant <account> <zone> <actions>`, `erudition zone revoke <account> <zone> [<actions>]`. Each edits `machines.toml` only; the change reaches non-personal accounts after `access approve`.
 - **Pre-share scan (Q19):** `zone add` with kind `shared`, and `zone grant` on a `shared/*` zone, scan every note path in the zone and every repo it claims, before writing anything:
   - `deny_terms`; email addresses; phone numbers (7+ digits with separators);
-  - the H1 and file name of the notes `scripts/transcript_grep.py` treats as personal today (`02-Areas`, `05-Self`, top-level `00-Inbox`, project folders), **minus the notes and repo being shared** (otherwise sharing Kioku would always hit on "Kioku"); that list moves into `erudition/terms.py` so both use it;
+  - the H1 and file name of the notes `scripts/transcript_grep.py` treats as personal today (`02-Areas`, `05-Self`, top-level `00-Inbox`, project folders), **minus the notes and repo being shared** (otherwise sharing Kestrel would always hit on "Kestrel"); that list moves into `erudition/terms.py` so both use it;
   - files named `.env*`, `*.pem`, `*.key`, `credentials*`, `id_rsa*`;
   - for repos: tracked files (`git ls-files`) and the last 50 commit messages.
   Hits print as `path:line: <kind>: <matched text>`. With hits and no `--yes`, exit 1 and change nothing.
@@ -39,7 +39,7 @@
 - **Approve and deny rules.** `access approve` calls `denyrules.regenerate(vault, table, lock_sha, host)` once. Looping over this machine's non-personal config folders is `regenerate`'s job (06), so "once per non-personal config folder" holds without a second loop here.
 - **Exit codes.** With hits, a scan run without a terminal and without `--yes` exits 2 (`rerun with --yes`), like `approve` and `purge --apply`. In a terminal, answering anything but `y` exits 1 and changes nothing. That is the eval's "exit 1" case, tested through a pseudo-terminal and skipped on Windows.
 - **Pre-share scan.**
-  - Account IDs are never personal terms, alongside the shared notes and the repo names. Otherwise a `touched_by: [tuncarp]` stamp in the shared notes always hits on the `Tuncarp` project title.
+  - Account IDs are never personal terms, alongside the shared notes and the repo names. Otherwise a `touched_by: [tundra]` stamp in the shared notes always hits on the `Tundra` project title.
   - ISO dates are blanked before the phone check, because `2026-12-09` has 8 digits with separators.
   - A claimed repo that is missing or isn't a git repository is reported as a hit (`not scanned`), never skipped.
 - **`scope` aliases.**

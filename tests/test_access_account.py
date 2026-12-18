@@ -27,15 +27,15 @@ schema = 2
 [accounts.personal]
 github = ["Me"]
 
-[accounts.tuncarp]
+[accounts.tundra]
 config_dir = '{work}'
 grants = [
-  {{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }},
+  {{ zone = "professional/tundra", allow = ["read", "write", "log"] }},
   {{ zone = "shared/reference", allow = ["read"] }},
 ]
 
-[zones."professional/tuncarp"]
-notes = ["01-Projects/Tuncarp"]
+[zones."professional/tundra"]
+notes = ["01-Projects/Tundra"]
 
 [zones."shared/reference"]
 notes = ["Memory/writing.md"]
@@ -73,7 +73,7 @@ def edit(vault: Path, old: str, new: str) -> None:
     path.write_text(text.replace(old, new, 1), encoding="utf-8")
 
 
-TUNCARP = Account("tuncarp", "account")
+TUNDRA = Account("tundra", "account")
 
 
 # --- current_account ------------------------------------------------------------
@@ -83,15 +83,15 @@ def test_unset_env_is_personal(world):
     assert current_account(world["vault"]) == access.PERSONAL_IDENTITY
 
 
-def test_env_naming_the_work_folder_is_tuncarp(world):
+def test_env_naming_the_work_folder_is_tundra(world):
     world["mp"].setenv("CLAUDE_CONFIG_DIR", str(world["work"]))
-    assert current_account(world["vault"]) == TUNCARP
+    assert current_account(world["vault"]) == TUNDRA
 
 
 @pytest.mark.parametrize("spell", ["{work}/", "{work}//", "{work}/./"])
 def test_env_spellings_of_the_work_folder(world, spell):
     world["mp"].setenv("CLAUDE_CONFIG_DIR", spell.format(work=world["work"]))
-    assert current_account(world["vault"]) == TUNCARP
+    assert current_account(world["vault"]) == TUNDRA
 
 
 def test_tilde_env_matches(world):
@@ -100,26 +100,26 @@ def test_tilde_env_matches(world):
     edit(world["vault"], f"config_dir = '{world['work'].as_posix()}'", "config_dir = '~/.claude-work'")
     write_lock(world["vault"], load_manifest(world["vault"]).access)
     world["mp"].setenv("CLAUDE_CONFIG_DIR", "~/.claude-work")
-    assert current_account(world["vault"]) == TUNCARP
+    assert current_account(world["vault"]) == TUNDRA
 
 
 @pytest.mark.skipif(sys.platform.startswith("linux"), reason="case-sensitive filesystem")
 def test_env_in_another_case_matches_off_linux(world):
     world["mp"].setenv("CLAUDE_CONFIG_DIR", str(world["work"]).upper())
-    assert current_account(world["vault"]) == TUNCARP
+    assert current_account(world["vault"]) == TUNDRA
 
 
-def test_transcript_inside_the_work_folder_is_tuncarp(world):
+def test_transcript_inside_the_work_folder_is_tundra(world):
     transcript = world["work"] / "projects" / "-x" / "s.jsonl"
-    assert current_account(world["vault"], str(transcript)) == TUNCARP
+    assert current_account(world["vault"], str(transcript)) == TUNDRA
     edit(world["vault"], f"config_dir = '{world['work'].as_posix()}'", "config_dir = '~/.claude/work'")
     write_lock(world["vault"], load_manifest(world["vault"]).access)
-    assert current_account(world["vault"], str(world["home"] / ".claude/work/projects/s.jsonl")) == TUNCARP
+    assert current_account(world["vault"], str(world["home"] / ".claude/work/projects/s.jsonl")) == TUNDRA
 
 
 def test_transcript_beats_env(world):
     world["mp"].setenv("CLAUDE_CONFIG_DIR", str(world["home"] / ".claude"))
-    assert current_account(world["vault"], str(world["work"] / "projects/s.jsonl")) == TUNCARP
+    assert current_account(world["vault"], str(world["work"] / "projects/s.jsonl")) == TUNDRA
     world["mp"].setenv("CLAUDE_CONFIG_DIR", str(world["work"]))
     personal = world["home"] / ".claude" / "projects" / "s.jsonl"
     assert current_account(world["vault"], str(personal)) == access.PERSONAL_IDENTITY
@@ -127,7 +127,7 @@ def test_transcript_beats_env(world):
 
 def test_a_transcript_in_no_known_folder_falls_back_to_env(world):
     world["mp"].setenv("CLAUDE_CONFIG_DIR", str(world["work"]))
-    assert current_account(world["vault"], str(world["tmp"] / "elsewhere/s.jsonl")) == TUNCARP
+    assert current_account(world["vault"], str(world["tmp"] / "elsewhere/s.jsonl")) == TUNDRA
 
 
 def test_lock_recorded_custom_personal_folder_is_personal(world):
@@ -147,11 +147,11 @@ def test_lock_recorded_custom_personal_folder_is_personal(world):
     assert cli.account_refusal("erudition doctor", []) is None
     world["mp"].setenv("CLAUDE_CONFIG_DIR", str(world["work"]))
     assert cli.account_refusal("erudition doctor", []) == (
-        "Refused: only the personal account can run erudition doctor (this is tuncarp).")
+        "Refused: only the personal account can run erudition doctor (this is tundra).")
     world["mp"].delenv("ERUDITION_VAULT_PATH")
     world["mp"].chdir(world["vault"])
     assert cli.account_refusal("erudition doctor", []) == (
-        "Refused: only the personal account can run erudition doctor (this is tuncarp).")
+        "Refused: only the personal account can run erudition doctor (this is tundra).")
 
 
 def test_unknown_folder_is_foreign(world):
@@ -201,7 +201,7 @@ def test_live_manifest_making_the_work_folder_personal_changes_nothing(world):
     edit(world["vault"], "[accounts.personal]\n", f"[accounts.personal]\nconfig_dir = '{world['work'].as_posix()}'\n")
     assert load_manifest(world["vault"]).access.accounts["personal"].config_dir == world["work"].as_posix()
     world["mp"].setenv("CLAUDE_CONFIG_DIR", str(world["work"]))
-    assert current_account(world["vault"]) == TUNCARP
+    assert current_account(world["vault"]) == TUNDRA
 
 
 def test_an_account_in_the_manifest_but_not_the_lock_is_foreign(world):
@@ -221,32 +221,32 @@ def test_personal_may_narrow_and_reads_the_lock_table(world):
     lock = load_lock(vault)
     assert run_as(access.PERSONAL_IDENTITY, None, lock) is None
     assert run_as(access.PERSONAL_IDENTITY, "personal", lock) is None
-    assert run_as(access.PERSONAL_IDENTITY, "tuncarp", lock) == "tuncarp"
+    assert run_as(access.PERSONAL_IDENTITY, "tundra", lock) == "tundra"
 
 
 def test_personal_narrowing_to_an_unknown_account_names_the_approved_ones(world):
-    with pytest.raises(AccessRefused, match="approved accounts: tuncarp"):
+    with pytest.raises(AccessRefused, match="approved accounts: tundra"):
         run_as(access.PERSONAL_IDENTITY, "acme", load_lock(world["vault"]))
 
 
-def test_tuncarp_runs_only_as_itself(world):
+def test_tundra_runs_only_as_itself(world):
     lock = load_lock(world["vault"])
-    assert run_as(TUNCARP, None, lock) == "tuncarp"
-    assert run_as(TUNCARP, "tuncarp", lock) == "tuncarp"
+    assert run_as(TUNDRA, None, lock) == "tundra"
+    assert run_as(TUNDRA, "tundra", lock) == "tundra"
     for other in ("personal", "acme"):
-        with pytest.raises(AccessRefused, match="this Claude account is tuncarp"):
-            run_as(TUNCARP, other, lock)
+        with pytest.raises(AccessRefused, match="this Claude account is tundra"):
+            run_as(TUNDRA, other, lock)
 
 
-def test_a_hook_asked_for_personal_mode_in_tuncarp_does_nothing(world):
-    with pytest.raises(AccessRefused, match="personal mode skipped: this Claude account is tuncarp"):
-        run_as(TUNCARP, None, load_lock(world["vault"]), hook=True)
+def test_a_hook_asked_for_personal_mode_in_tundra_does_nothing(world):
+    with pytest.raises(AccessRefused, match="personal mode skipped: this Claude account is tundra"):
+        run_as(TUNDRA, None, load_lock(world["vault"]), hook=True)
 
 
 def test_foreign_never_narrows(world):
     lock = load_lock(world["vault"])
     with pytest.raises(AccessRefused) as excinfo:
-        run_as(access.FOREIGN, "tuncarp", lock)
+        run_as(access.FOREIGN, "tundra", lock)
     assert str(excinfo.value) == NOT_APPROVED
     with pytest.raises(AccessRefused, match="not the personal Claude account"):
         run_as(access.FOREIGN, None, lock)

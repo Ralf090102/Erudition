@@ -43,7 +43,7 @@ the rules and rewrites the record; `settings.json` changes only if the rules dif
 | doctor | 621-623 | left: unreachable from `run_scope` while 413 stays; only a direct call with a corrupt lock reaches it |
 | doctor | 638-639, 645-646 | left: need a PATH without `claude` / a failing `auth status` in a scope run, new scenarios |
 | doctor | 740-741 | left: needs a work-account `current_account` in a new test; the CLI refuses a work account first |
-| doctor | 766-767 | pinned: `test_doctor_brief.py::test_a_json_list_is_unreadable` (+ `read_cached(vault, "..", "tuncarp") == "unreadable"`; mutated it reads `missing`); bites |
+| doctor | 766-767 | pinned: `test_doctor_brief.py::test_a_json_list_is_unreadable` (+ `read_cached(vault, "..", "tundra") == "unreadable"`; mutated it reads `missing`); bites |
 | gate | 50 | pinned: new `test_gate.py::test_macos_paths_match_the_root_in_any_case` (monkeypatched `darwin`; runs on every OS); bites |
 | gate | 66-67 | pinned: `test_gate.py::test_paths_outside_the_projects_root_pass` (+ a file directly in projects_root passes); bites |
 | gate | 84 | pinned: `test_gate.py::test_v10_is_newer_than_v2` (+ the same App2 check with `glob.glob` returning `v10` before `v2`); bites |

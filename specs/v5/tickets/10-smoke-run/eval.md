@@ -3,8 +3,8 @@
 - **Claude-runs (Windows):**
   - `pytest -m smoke` green with 15 tools (paste);
   - `scripts/transcript_grep.py <transcript> --terms <list>` → `0 hits in assistant/tool records` (paste);
-  - the Amblee objective present, then removed;
-  - the `[[Amblee]]`/`[[Tuncarp]]` Log line present (paste the line);
+  - the Amber objective present, then removed;
+  - the `[[Amber]]`/`[[Tundra]]` Log line present (paste the line);
   - the digest draft present (paste the line);
   - a personal session's start shows the CURRENT.md injection; `erudition doctor` all ✅.
 - **Claude-runs (bite):** run `transcript_grep.py` on a transcript where the personal account read `02-Areas/Fitness/Fitness.md` (any personal session from this week). It reports hits (paste), which proves the grep can fail.

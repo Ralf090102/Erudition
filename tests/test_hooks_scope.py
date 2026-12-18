@@ -53,7 +53,7 @@ summarizer = "definitely-not-a-command"
 deny_terms = ["Fitness"]
 
 [automation.projects]
-Tuncarp-Playground = "Amblee"
+Tundra-Playground = "Amber"
 Personal-Repo = "Erudition"
 
 [access]
@@ -62,15 +62,15 @@ schema = 2
 [zones."shared/reference"]
 notes = ["Memory/writing.md", "Templates"]
 
-[zones."professional/tuncarp"]
-notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+[zones."professional/tundra"]
+notes = ["01-Projects/Tundra", "00-Inbox/Tundra"]
 
-[accounts.tuncarp]
+[accounts.tundra]
 config_dir = '{config}'
-grants = [{{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }}, {{ zone = "shared/reference", allow = ["read"] }}]
+grants = [{{ zone = "professional/tundra", allow = ["read", "write", "log"] }}, {{ zone = "shared/reference", allow = ["read"] }}]
 """
 
-AMBLEE = """\
+AMBER = """\
 ---
 type: project
 status: building
@@ -96,7 +96,7 @@ Client app.
 ## Links
 """
 
-TUNCARP = """\
+TUNDRA = """\
 ---
 type: project
 status: building
@@ -142,14 +142,14 @@ def env(tmp_path, monkeypatch):
     _write(vault / "Memory/user_profile.md", "Private profile.\n")
     _write(vault / "Memory/threads.md", "- open thread about Fitness\n")
     _write(vault / "Memory/CURRENT.md", "# Current (rendered old)\n")
-    _write(vault / "01-Projects/Tuncarp/Tuncarp.md", TUNCARP)
-    _write(vault / "01-Projects/Tuncarp/Amblee/Amblee.md", AMBLEE)
+    _write(vault / "01-Projects/Tundra/Tundra.md", TUNDRA)
+    _write(vault / "01-Projects/Tundra/Amber/Amber.md", AMBER)
     _write(vault / "01-Projects/Erudition/Erudition.md", "---\ntype: project\nstatus: building\n---\n\n## Why\nx\n")
     _write(vault / "02-Areas/Fitness/Fitness.md", "---\ntype: area\n---\n\n## Why\nFitness plan.\n")
     _write(vault / f"Daily/{D0}.md",
-           "---\ntype: daily\n---\n\n## Log\n- [[Tuncarp]] kickoff call (manual)\n"
-           "- [[Amblee]] fixed deploy (manual)\n- [[Fitness]] ran 5k (manual)\n")
-    repo = code / "Tuncarp-Playground"
+           "---\ntype: daily\n---\n\n## Log\n- [[Tundra]] kickoff call (manual)\n"
+           "- [[Amber]] fixed deploy (manual)\n- [[Fitness]] ran 5k (manual)\n")
+    repo = code / "Tundra-Playground"
     _write(repo / "specs/board.md",
            "## v1\n\n| # | Ticket | Status | Depends on |\n|---|---|---|---|\n"
            "| 01 | [setup](x) | done | – |\n| 02 | [login-fix](y) | ready | 01 |\n| 03 | [later](z) | ready | 02 |\n")
@@ -177,10 +177,10 @@ def test_session_start_brief_for_a_mapped_repo(env, capsys):
     board = env["repo"] / "specs/board.md"
     legend = "| Status | Meaning |\n|---|---|\n| ready | can start |\n\n"
     board.write_text(legend + board.read_text(encoding="utf-8"), encoding="utf-8")
-    code, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    code, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     assert code == 0
     brief = _context(out)
-    assert brief.startswith("Scope tuncarp · repo Tuncarp-Playground → [[Amblee]]")
+    assert brief.startswith("Scope tundra · repo Tundra-Playground → [[Amber]]")
     assert "- fix the login flow" in brief and "- write the runbook" in brief
     assert "ship v1" not in brief and "later thing" not in brief
     assert "Use Postgres" not in brief
@@ -196,119 +196,119 @@ def test_session_start_brief_for_a_mapped_repo(env, capsys):
 def test_unmapped_repo_gets_the_index_note_brief(env, capsys):
     other = env["code"] / "Other-Repo"
     other.mkdir()
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(other)})
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(other)})
     brief = _context(out)
-    assert brief.startswith("Scope tuncarp · repo Other-Repo → [[Tuncarp]]")
+    assert brief.startswith("Scope tundra · repo Other-Repo → [[Tundra]]")
     assert "onboard properly" in brief and "fix the login flow" not in brief
     assert "Next ticket" not in brief
-    _write(env["vault"] / "System/machines.toml", SHARED_KIOKU.format(
+    _write(env["vault"] / "System/machines.toml", SHARED_KESTREL.format(
         code=env["code"].as_posix(), config=env["config"].as_posix(), allow='"read", "write", "log"'))
-    _write(env["vault"] / "01-Projects/Kioku/Kioku.md", "---\ntype: project\nstatus: building\n---\n\n## Why\nx\n")
+    _write(env["vault"] / "01-Projects/Kestrel/Kestrel.md", "---\ntype: project\nstatus: building\n---\n\n## Why\nx\n")
     approve(env["vault"])
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(other)})
-    assert _context(out).startswith("Scope tuncarp · repo Other-Repo → [[Tuncarp]]")
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(other)})
+    assert _context(out).startswith("Scope tundra · repo Other-Repo → [[Tundra]]")
 
 
 def test_repo_mapped_outside_the_scope_gets_the_index_note(env, capsys):
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["code"] / "Personal-Repo")})
-    assert "→ [[Tuncarp]]" in _context(out).splitlines()[0]
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["code"] / "Personal-Repo")})
+    assert "→ [[Tundra]]" in _context(out).splitlines()[0]
     assert "Erudition" not in _context(out).split("\n", 1)[1]
 
 
 def test_cwd_outside_projects_root_gets_the_index_note(env, capsys):
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["tmp"])})
-    assert "→ [[Tuncarp]]" in _context(out).splitlines()[0]
-    for rel in ("01-Projects/Tuncarp/Tuncarp.md", "01-Projects/Tuncarp/Amblee/Amblee.md"):
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["tmp"])})
+    assert "→ [[Tundra]]" in _context(out).splitlines()[0]
+    for rel in ("01-Projects/Tundra/Tundra.md", "01-Projects/Tundra/Amber/Amber.md"):
         (env["vault"] / rel).unlink()
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["tmp"])})
-    assert _context(out).splitlines()[0] == f"Scope tuncarp · repo {env['tmp'].name} → [[tuncarp]]"
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["tmp"])})
+    assert _context(out).splitlines()[0] == f"Scope tundra · repo {env['tmp'].name} → [[tundra]]"
 
 
 def test_oversize_brief_is_capped_and_keeps_the_header(env, capsys):
-    note = env["vault"] / "01-Projects/Tuncarp/Amblee/Amblee.md"
+    note = env["vault"] / "01-Projects/Tundra/Amber/Amber.md"
     long_now = "\n".join(f"- [ ] item {i} " + "x" * 2000 for i in range(5))
     where = "\n".join(f"- look {i} " + "y" * 2000 for i in range(20))
     gotchas = "\n".join(f"- gotcha {i} " + "z" * 2000 for i in range(40))
-    note.write_text(AMBLEE.replace("- [ ] fix the login flow", long_now)
+    note.write_text(AMBER.replace("- [ ] fix the login flow", long_now)
                     .replace("## Why\nClient app.\n", f"## Why\nClient app.\n\n## State\n**Where to look first:**\n{where}\n")
                     .replace("## Links\n", f"## Gotchas\n{gotchas}\n\n## Links\n"), encoding="utf-8")
     board = env["repo"] / "specs/board.md"
     board.write_text(board.read_text(encoding="utf-8").replace("[login-fix](y)", "login-fix " + "w" * 3000),
                      encoding="utf-8")
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     brief = _context(out)
     assert len(brief.encode("utf-8")) <= hooks.BRIEF_LIMIT + 1
     assert "Next ticket" not in brief and "Recent Log" not in brief
     assert brief.endswith("- 2026-12-04 Deploy on Fly.\n")
-    assert brief.startswith("Scope tuncarp · repo Tuncarp-Playground → [[Amblee]]")
+    assert brief.startswith("Scope tundra · repo Tundra-Playground → [[Amber]]")
     assert "Now:" in brief and "x" * (hooks._BRIEF_ITEM_CHARS + 1) not in brief
-    assert "- (14 more, and full text in [[Amblee#State]])" in brief
-    assert "full text in [[Amblee#Gotchas]])" in brief
+    assert "- (14 more, and full text in [[Amber#State]])" in brief
+    assert "full text in [[Amber#Gotchas]])" in brief
 
 
-AMBLEE_STATE = """
+AMBER_STATE = """
 ## State
 Onboarded with a deep-dive.
 
 - **Size:** large.
 
 **Where to look first:**
-- Hand-offs: [[Amblee-Architecture#Surface hand-offs]].
+- Hand-offs: [[Amber-Architecture#Surface hand-offs]].
 - Deploys: `scripts/environments.json`, `docs/ops/`.
   continued detail that stays out
-- Before refactoring: [[Amblee-Architecture-Review]].
+- Before refactoring: [[Amber-Architecture-Review]].
 
 Text after the list.
 - not part of the list
 """
 
-AMBLEE_GOTCHAS = """## Gotchas
+AMBER_GOTCHAS = """## Gotchas
 - **Environment names are swapped.** Read the environments file, never the names.
 - **No code comments** in the source folders.
 
 """
 
 
-def _amblee(env, state: str = "", gotchas: str = "", repo_line: str = "") -> None:
-    text = AMBLEE.replace("status: building\n", f"status: building\n{repo_line}", 1)
+def _amber(env, state: str = "", gotchas: str = "", repo_line: str = "") -> None:
+    text = AMBER.replace("status: building\n", f"status: building\n{repo_line}", 1)
     text = text.replace("## Why\nClient app.\n", "## Why\nClient app.\n" + state)
     text = text.replace("## Links\n", gotchas + "## Links\n")
-    _write(env["vault"] / "01-Projects/Tuncarp/Amblee/Amblee.md", text)
+    _write(env["vault"] / "01-Projects/Tundra/Amber/Amber.md", text)
 
 
 def _brief(env, capsys, cwd=None) -> str:
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(cwd or env["repo"])})
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(cwd or env["repo"])})
     return _context(out)
 
 
 def test_brief_has_where_to_look_first_after_now(env, capsys):
-    _amblee(env, state=AMBLEE_STATE)
+    _amber(env, state=AMBER_STATE)
     brief = _brief(env, capsys)
     block = brief.split("Where to look first:\n", 1)[1].split("\n\n", 1)[0].splitlines()
     assert block == [
-        "- Hand-offs: [[Amblee-Architecture#Surface hand-offs]].",
+        "- Hand-offs: [[Amber-Architecture#Surface hand-offs]].",
         "- Deploys: `scripts/environments.json`, `docs/ops/`.",
-        "- Before refactoring: [[Amblee-Architecture-Review]].",
+        "- Before refactoring: [[Amber-Architecture-Review]].",
     ]
     assert brief.index("Now:") < brief.index("Where to look first:") < brief.index("Recent decisions:")
     assert "Size:" not in brief and "not part of the list" not in brief
 
 
 def test_brief_without_where_block_or_state_skips_it(env, capsys):
-    _amblee(env, state="\n## State\nOnboarded.\n- **Size:** large.\n")
+    _amber(env, state="\n## State\nOnboarded.\n- **Size:** large.\n")
     assert "Where to look first" not in _brief(env, capsys)
-    _amblee(env)
+    _amber(env)
     brief = _brief(env, capsys)
     assert "Where to look first" not in brief and "fix the login flow" in brief
 
 
 def test_where_label_outside_state_is_ignored(env, capsys):
-    _amblee(env, gotchas="## Gotchas\n**Where to look first:**\n- wrong place\n\n")
+    _amber(env, gotchas="## Gotchas\n**Where to look first:**\n- wrong place\n\n")
     assert "\nWhere to look first:\n" not in _brief(env, capsys)
 
 
 def test_brief_has_gotchas_after_where(env, capsys):
-    _amblee(env, state=AMBLEE_STATE, gotchas=AMBLEE_GOTCHAS)
+    _amber(env, state=AMBER_STATE, gotchas=AMBER_GOTCHAS)
     brief = _brief(env, capsys)
     block = brief.split("Gotchas:\n", 1)[1].split("\n\n", 1)[0].splitlines()
     assert block == [
@@ -320,40 +320,40 @@ def test_brief_has_gotchas_after_where(env, capsys):
 
 
 def test_brief_without_gotchas_skips_them(env, capsys):
-    _amblee(env, state=AMBLEE_STATE)
+    _amber(env, state=AMBER_STATE)
     assert "Gotchas" not in _brief(env, capsys)
-    _amblee(env, gotchas="## Gotchas\n\n")
+    _amber(env, gotchas="## Gotchas\n\n")
     assert "Gotchas" not in _brief(env, capsys)
 
 
 def test_gotchas_are_capped_with_a_pointer_to_the_note(env, capsys):
     many = "## Gotchas\n" + "".join(f"- **Gotcha {i}.** " + "detail " * 60 + "\n" for i in range(30)) + "\n"
-    _amblee(env, state=AMBLEE_STATE, gotchas=many)
+    _amber(env, state=AMBER_STATE, gotchas=many)
     brief = _brief(env, capsys)
     block = brief.split("Gotchas:\n", 1)[1].split("\n\n", 1)[0].splitlines()
     *items, pointer = block
     assert len("\n".join(items).encode("utf-8")) <= hooks._BRIEF_GOTCHAS_BYTES
     assert all(len(item) <= hooks._BRIEF_GOTCHA_CHARS and item.endswith("…") for item in items)
     assert items[0].startswith("- **Gotcha 0.**")
-    assert pointer == f"- ({30 - len(items)} more, and full text in [[Amblee#Gotchas]])"
+    assert pointer == f"- ({30 - len(items)} more, and full text in [[Amber#Gotchas]])"
     assert "Recent decisions:" in brief and len(brief.encode("utf-8")) <= hooks.BRIEF_LIMIT
 
 
 def test_one_clipped_gotcha_still_points_to_the_note(env, capsys):
-    _amblee(env, gotchas="## Gotchas\n- **Long.** " + "word " * 80 + "\n\n")
+    _amber(env, gotchas="## Gotchas\n- **Long.** " + "word " * 80 + "\n\n")
     block = _brief(env, capsys).split("Gotchas:\n", 1)[1].split("\n\n", 1)[0].splitlines()
-    assert block[1] == "- (full text in [[Amblee#Gotchas]])"
+    assert block[1] == "- (full text in [[Amber#Gotchas]])"
 
 
 def test_nested_project_matched_by_repo_frontmatter(env, capsys):
     repo = env["code"] / "Rewrite-Repo"
     repo.mkdir()
-    _write(env["vault"] / "01-Projects/Tuncarp/Rewrite/Rewrite.md",
+    _write(env["vault"] / "01-Projects/Tundra/Rewrite/Rewrite.md",
            "---\ntype: project\nstatus: building\nrepo: Rewrite-Repo\n---\n\n## Why\nx\n\n"
            "## State\n**Where to look first:**\n- the rewrite map\n\n## Objectives\n### Now\n- [ ] port auth\n\n"
            "## Gotchas\n- **Old names.** Keep them.\n\n## Links\n")
     brief = _brief(env, capsys, cwd=repo)
-    assert brief.startswith("Scope tuncarp · repo Rewrite-Repo → [[Rewrite]]")
+    assert brief.startswith("Scope tundra · repo Rewrite-Repo → [[Rewrite]]")
     assert "- port auth" in brief and "- the rewrite map" in brief and "- **Old names.** Keep them." in brief
 
 
@@ -363,30 +363,30 @@ def test_repo_frontmatter_outside_the_scope_is_not_matched(env, capsys):
     _write(env["vault"] / "02-Areas/Fitness/Plan/Plan.md",
            "---\ntype: project\nstatus: building\nrepo: Private-Repo\n---\n\n## Gotchas\n- Fitness secret\n")
     brief = _brief(env, capsys, cwd=repo)
-    assert "→ [[Tuncarp]]" in brief.splitlines()[0] and "Fitness" not in brief
+    assert "→ [[Tundra]]" in brief.splitlines()[0] and "Fitness" not in brief
 
 
 def test_session_start_renders_nothing(env, capsys):
     vault = env["vault"]
     before = {name: (vault / name).stat().st_mtime_ns if (vault / name).exists() else None
               for name in ("Memory/CURRENT.md", "Dashboard.md", "Installed.md")}
-    _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     after = {name: (vault / name).stat().st_mtime_ns if (vault / name).exists() else None for name in before}
     assert before == after
 
 
 def test_scope_from_env_when_no_flag(env, capsys):
-    env["mp"].setenv("ERUDITION_SCOPE", "tuncarp")
+    env["mp"].setenv("ERUDITION_SCOPE", "tundra")
     _, out, _ = _hook(capsys, "session-start", stdin={"cwd": str(env["repo"])})
-    assert _context(out).startswith("Scope tuncarp")
+    assert _context(out).startswith("Scope tundra")
 
 
 def test_unknown_scope_exits_0_with_no_output(env, capsys):
     for name in ("session-start", "stop", "session-end"):
         code, out, err = _hook(capsys, name, "--scope", "nope")
-        assert code == 0 and json.loads(out) == {} and "tuncarp" in err
+        assert code == 0 and json.loads(out) == {} and "tundra" in err
     code, out, err = _hook(capsys, "session-start", "--scope=nope")
-    assert code == 0 and json.loads(out) == {} and "tuncarp" in err
+    assert code == 0 and json.loads(out) == {} and "tundra" in err
 
 
 # --- stop ------------------------------------------------------------------
@@ -396,30 +396,30 @@ def test_scoped_stop_mirrors_no_memory(env, capsys):
     target = env["tmp"] / "mirror"
     env["mp"].setenv("ERUDITION_LOCAL_MEMORY_DIR", str(target))
     env["config"].mkdir()
-    _hook(capsys, "stop", "--scope", "tuncarp")
+    _hook(capsys, "stop", "--scope", "tundra")
     assert not target.exists() or not any(target.iterdir())
     assert "permissions" in json.loads((env["config"] / "settings.json").read_text(encoding="utf-8"))
 
 
 def test_scoped_stop_lints_only_scope_notes(env, capsys):
     vault = env["vault"]
-    _hook(capsys, "stop", "--scope", "tuncarp")
+    _hook(capsys, "stop", "--scope", "tundra")
     _write(vault / "02-Areas/Fitness/Fitness.md", "no frontmatter at all\n")
-    _write(vault / "01-Projects/Tuncarp/Amblee/Amblee.md", "---\ntype: project\n---\n\n## Why\nx\n")
-    _, out, _ = _hook(capsys, "stop", "--scope", "tuncarp")
+    _write(vault / "01-Projects/Tundra/Amber/Amber.md", "---\ntype: project\n---\n\n## Why\nx\n")
+    _, out, _ = _hook(capsys, "stop", "--scope", "tundra")
     message = json.loads(out).get("systemMessage", "")
-    assert "Amblee.md" in message
+    assert "Amber.md" in message
     assert "Fitness" not in message
-    assert (vault / ".erudition/lint-tuncarp.json").is_file()
+    assert (vault / ".erudition/lint-tundra.json").is_file()
     assert not (vault / ".erudition/lint.json").exists()
 
 
 def test_personal_stop_keeps_its_own_baseline(env, capsys):
     vault = env["vault"]
     _hook(capsys, "stop")
-    _hook(capsys, "stop", "--scope", "tuncarp")
+    _hook(capsys, "stop", "--scope", "tundra")
     _write(vault / "02-Areas/Fitness/Fitness.md", "no frontmatter at all\n")
-    _hook(capsys, "stop", "--scope", "tuncarp")
+    _hook(capsys, "stop", "--scope", "tundra")
     _, out, _ = _hook(capsys, "stop")
     assert "Fitness" in json.loads(out).get("systemMessage", "")
 
@@ -445,22 +445,22 @@ def synced(env):
 
 
 def test_scoped_stop_commits_and_pushes(env, synced, capsys):
-    _write(env["vault"] / "01-Projects/Tuncarp/new.md", "x\n")
-    code, out, _ = _hook(capsys, "stop", "--scope", "tuncarp")
+    _write(env["vault"] / "01-Projects/Tundra/new.md", "x\n")
+    code, out, _ = _hook(capsys, "stop", "--scope", "tundra")
     assert code == 0
     log = subprocess.run(["git", "--git-dir", str(synced), "log", "-1", "--name-only", "--format=%s", "main"],
                          capture_output=True, text=True, check=True).stdout
-    assert "01-Projects/Tuncarp/new.md" in log
+    assert "01-Projects/Tundra/new.md" in log
     assert log.startswith("erudition: stop ")
 
 
 def test_status_text_is_fixed_strings(env, synced, capsys):
     vault = env["vault"]
     _write(vault / "02-Areas/Fitness/Fitness.md", "<<<<<<< HEAD\na\n=======\nb\n>>>>>>> x\n")
-    _, out, err = _hook(capsys, "stop", "--scope", "tuncarp")
+    _, out, err = _hook(capsys, "stop", "--scope", "tundra")
     assert json.loads(out)["systemMessage"] == "Vault has unresolved conflicts; open a personal session."
     assert "Fitness" not in err
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     brief = _context(out)
     assert brief.rstrip().endswith("Vault has unresolved conflicts; open a personal session.")
     assert "Fitness" not in brief and "02-Areas" not in brief
@@ -469,9 +469,9 @@ def test_status_text_is_fixed_strings(env, synced, capsys):
 def test_held_commit_is_a_fixed_string(env, synced, capsys):
     vault = env["vault"]
     daily = vault / f"Daily/{D0}.md"
-    daily.write_text(daily.read_text(encoding="utf-8") + "- [[Amblee]] trained for Fitness (auto:session@win) ^abcd1234\n",
+    daily.write_text(daily.read_text(encoding="utf-8") + "- [[Amber]] trained for Fitness (auto:session@win) ^abcd1234\n",
                      encoding="utf-8")
-    _, out, err = _hook(capsys, "stop", "--scope", "tuncarp")
+    _, out, err = _hook(capsys, "stop", "--scope", "tundra")
     assert json.loads(out)["systemMessage"] == "Vault commit held: a Daily line needs fixing; open a personal session."
     assert "Fitness" not in out and "Fitness" not in err
 
@@ -480,11 +480,11 @@ def test_version_and_host_status(env, capsys):
     manifest = env["vault"] / "System/machines.toml"
     manifest.write_text('erudition_version = "0.0.1"\n' + manifest.read_text(encoding="utf-8"), encoding="utf-8")
     env["mp"].setenv("ERUDITION_HOST", "stranger")
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     lines = _context(out).splitlines()
     import erudition
 
-    assert lines[0] == "Scope tuncarp · repo Tuncarp-Playground → [[Tuncarp]]"
+    assert lines[0] == "Scope tundra · repo Tundra-Playground → [[Tundra]]"
     assert f"Erudition {erudition.__version__} differs from the pinned 0.0.1." in lines
     assert "Unknown host stranger in the manifest." in lines
 
@@ -497,11 +497,11 @@ def test_scoped_session_end_launches_the_scope_digest_without_config_dir(env, ca
     monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: calls.append((argv, vault, env)))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env["config"]))
     env["config"].mkdir()
-    _hook(capsys, "session-end", "--scope", "tuncarp",
+    _hook(capsys, "session-end", "--scope", "tundra",
           stdin={"session_id": "abc", "transcript_path": "t.jsonl", "cwd": str(env["repo"])})
     assert "permissions" in json.loads((env["config"] / "settings.json").read_text(encoding="utf-8"))
     (argv, _, launch_env), = calls
-    assert argv[-7:] == ["--session", "abc", "--transcript", "t.jsonl", "--then-backfill", "--scope", "tuncarp"]
+    assert argv[-7:] == ["--session", "abc", "--transcript", "t.jsonl", "--then-backfill", "--scope", "tundra"]
     assert launch_env is not None and "CLAUDE_CONFIG_DIR" not in launch_env
 
 
@@ -528,7 +528,7 @@ def test_ticket_gate_allows_in_scope_mode(env, capsys):
     edit = {"tool_name": "Edit", "tool_input": {"file_path": str(env["repo"] / "src/app.py")}}
     code, _, _ = _hook(capsys, "ticket-gate", stdin=edit)
     assert code == 2
-    code, out, err = _hook(capsys, "ticket-gate", "--scope", "tuncarp", stdin=edit)
+    code, out, err = _hook(capsys, "ticket-gate", "--scope", "tundra", stdin=edit)
     assert (code, out, err) == (0, "", "")
 
 
@@ -565,12 +565,12 @@ def transcripts(env, monkeypatch):
     return git_calls
 
 
-def test_scoped_digest_writes_one_amblee_draft(env, transcripts, capsys):
-    assert digest.run(["--backfill", "--scope", "tuncarp"]) == 0
+def test_scoped_digest_writes_one_amber_draft(env, transcripts, capsys):
+    assert digest.run(["--backfill", "--scope", "tundra"]) == 0
     text = (env["vault"] / f"Daily/{D0}.md").read_text(encoding="utf-8")
     pending = [line for line in text.split("## Log (pending)")[1].splitlines() if line.startswith("- ")]
     assert len(pending) == 1
-    assert pending[0].startswith("- [[Amblee]] worked on it (auto:session@")
+    assert pending[0].startswith("- [[Amber]] worked on it (auto:session@")
     print(pending[0])
     assert "digest: 1 session(s) dropped: no log grant on their project\n" in capsys.readouterr().err
 
@@ -578,10 +578,10 @@ def test_scoped_digest_writes_one_amblee_draft(env, transcripts, capsys):
 def test_scoped_backfill_keeps_the_personal_watermark(env, transcripts):
     with state.editing(env["vault"]) as live:
         live["last_run"] = "2020-01-01T00:00:00+00:00"
-    digest.run(["--backfill", "--scope", "tuncarp"])
+    digest.run(["--backfill", "--scope", "tundra"])
     data = state.load(env["vault"])
     assert data["last_run"] == "2020-01-01T00:00:00+00:00"
-    assert data["last_run_tuncarp"]
+    assert data["last_run_tundra"]
     assert transcripts == []
 
 
@@ -592,13 +592,13 @@ def test_personal_backfill_still_runs_git(env, transcripts):
 
 def test_unknown_scope_digest_fails_cleanly(env, capsys):
     assert digest.run(["--backfill", "--scope", "nope"]) == 1
-    assert "tuncarp" in capsys.readouterr().out
+    assert "tundra" in capsys.readouterr().out
     manifest = env["vault"] / "System/machines.toml"
     manifest.write_text(manifest.read_text(encoding="utf-8").replace(
         f"config_dir = '{env['config'].as_posix()}'\n", ""), encoding="utf-8")
     approve(env["vault"])
-    assert digest.run(["--backfill", "--scope", "tuncarp"]) == 0
-    assert capsys.readouterr().out == "digest: account tuncarp has no config_dir\n"
+    assert digest.run(["--backfill", "--scope", "tundra"]) == 0
+    assert capsys.readouterr().out == "digest: account tundra has no config_dir\n"
 
 
 # --- the running account decides the scope (0.6.5) ---------------------------
@@ -641,7 +641,7 @@ def test_unscoped_session_start_in_a_scoped_account_injects_nothing(env, capsys)
     before = current.stat().st_mtime_ns
     code, out, err = _hook(capsys, "session-start", stdin={"cwd": str(env["vault"])})
     assert code == 0 and json.loads(out) == {}
-    assert "tuncarp" in err
+    assert "tundra" in err
     assert current.stat().st_mtime_ns == before
 
 
@@ -676,7 +676,7 @@ def test_a_tilde_config_dir_matches_the_expanded_env(env, capsys):
     env["mp"].setenv("CLAUDE_CONFIG_DIR", str(folder))
     env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
     _, out, err = _hook(capsys, "session-start", stdin={"cwd": str(env["vault"])})
-    assert json.loads(out) == {} and "tuncarp" in err
+    assert json.loads(out) == {} and "tundra" in err
 
 
 def test_a_host_override_config_dir_marks_the_account(env, capsys):
@@ -685,20 +685,20 @@ def test_a_host_override_config_dir_marks_the_account(env, capsys):
     manifest = env["vault"] / "System/machines.toml"
     manifest.write_text(
         manifest.read_text(encoding="utf-8").replace(
-            "[hosts.box]\n", f"[hosts.box]\naccount_config_dir = {{ tuncarp = '{other.as_posix()}' }}\n"),
+            "[hosts.box]\n", f"[hosts.box]\naccount_config_dir = {{ tundra = '{other.as_posix()}' }}\n"),
         encoding="utf-8",
     )
     approve(env["vault"])
     env["mp"].setenv("CLAUDE_CONFIG_DIR", str(other))
     env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
     _, out, err = _hook(capsys, "session-start", stdin={"cwd": str(env["vault"])})
-    assert json.loads(out) == {} and "tuncarp" in err
+    assert json.loads(out) == {} and "tundra" in err
 
 
 def test_the_scope_flag_matching_the_account_runs_scoped(env, capsys):
     _work_account(env, project_dir=False)
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
-    assert _context(out).startswith("Scope tuncarp")
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
+    assert _context(out).startswith("Scope tundra")
 
 
 def test_another_scope_flag_in_a_scoped_account_does_nothing(env, capsys):
@@ -707,13 +707,13 @@ def test_another_scope_flag_in_a_scoped_account_does_nothing(env, capsys):
     for name in ("session-start", "stop", "session-end"):
         code, out, err = _hook(capsys, name, "--scope", "acme", stdin={"cwd": str(env["repo"])})
         assert code == 0 and json.loads(out) == {}, name
-        assert "tuncarp" in err
+        assert "tundra" in err
 
 
 def test_the_personal_account_may_narrow_to_a_scope(env, capsys):
     env["mp"].setenv("CLAUDE_PROJECT_DIR", str(env["vault"]))
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
-    assert _context(out).startswith("Scope tuncarp")
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
+    assert _context(out).startswith("Scope tundra")
 
 
 def test_an_unknown_config_dir_runs_no_unscoped_hook(env, capsys):
@@ -727,7 +727,7 @@ def test_an_unknown_config_dir_runs_no_unscoped_hook(env, capsys):
     _, out, _ = _hook(capsys, "stop", stdin={"transcript_path": str(transcript)})
     assert json.loads(out) == {}
     assert not (transcript.parent / "memory").exists()
-    _, out, err = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    _, out, err = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     assert json.loads(out) == {} and "access not approved for this account" in err
 
 
@@ -737,7 +737,7 @@ def test_a_manifest_edit_never_changes_the_account(env, capsys):
     manifest.write_text(manifest.read_text(encoding="utf-8").replace(
         f"config_dir = '{env['config'].as_posix()}'", "config_dir = '~/.claude-elsewhere'"), encoding="utf-8")
     _, out, err = _hook(capsys, "session-start", stdin={"cwd": str(env["vault"])})
-    assert json.loads(out) == {} and "tuncarp" in err
+    assert json.loads(out) == {} and "tundra" in err
 
 
 def test_an_unreadable_manifest_in_a_non_personal_account_fails_closed(env, capsys):
@@ -806,7 +806,7 @@ def test_mirror_guard_refuses_a_non_personal_config_dir(env, monkeypatch):
 def test_a_refused_hook_says_why_on_stderr(env, capsys):
     (env["vault"] / "System/access.lock").unlink()
     _work_account(env, project_dir=False)
-    _, out, err = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    _, out, err = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     assert json.loads(out) == {}
     assert "access not approved for this account" in err and "missing" in err
 
@@ -820,7 +820,7 @@ def test_without_a_vault_no_lock_from_cwd_is_trusted(env, capsys, monkeypatch):
     forged.write_text(lock, encoding="utf-8")
     monkeypatch.setattr(hooks, "_access_vault", lambda: (_ for _ in ()).throw(RuntimeError("no vault")))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env["config"]))
-    _, out, err = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["tmp"])})
+    _, out, err = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["tmp"])})
     assert json.loads(out) == {} and "access not approved" in err
     assert "account check without a vault: no vault" in err.splitlines()
 
@@ -840,8 +840,8 @@ def test_scoped_stop_never_commits_changed_access_files(env, synced, capsys, rel
     vault = env["vault"]
     target = vault / rel
     target.write_text(target.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")
-    _write(vault / "01-Projects/Tuncarp/new.md", "x\n")
-    code, out, _ = _hook(capsys, "stop", "--scope", "tuncarp")
+    _write(vault / "01-Projects/Tundra/new.md", "x\n")
+    code, out, _ = _hook(capsys, "stop", "--scope", "tundra")
     assert code == 0
     assert json.loads(out)["systemMessage"] == (
         "stop: access files changed outside the personal account; not committed"
@@ -862,7 +862,7 @@ def test_scoped_stop_never_pushes_a_committed_access_change(env, synced, capsys)
     manifest = vault / "System/machines.toml"
     manifest.write_text(manifest.read_text(encoding="utf-8") + "\n# forged\n", encoding="utf-8")
     _git(vault, "commit", "-qam", "forged")
-    _, out, _ = _hook(capsys, "stop", "--scope", "tuncarp")
+    _, out, _ = _hook(capsys, "stop", "--scope", "tundra")
     assert json.loads(out)["systemMessage"] == (
         "stop: access files changed outside the personal account; not committed"
     )
@@ -887,32 +887,32 @@ def test_scoped_stop_lint_never_names_a_denied_path(env, capsys):
     text = manifest.read_text(encoding="utf-8")
     table, config_line = text[text.index("[access]"):], text[text.index("config_dir = "):].splitlines()[0]
     manifest.write_text(text.replace(table, (
-        "[access]\nschema = 2\n\n[accounts.tuncarp]\n" + config_line + "\n"
-        'grants = [{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }]\n'
-        'deny = ["01-Projects/Tuncarp/Secret"]\n\n'
-        '[zones."professional/tuncarp"]\nnotes = ["01-Projects/Tuncarp"]\n')), encoding="utf-8")
+        "[access]\nschema = 2\n\n[accounts.tundra]\n" + config_line + "\n"
+        'grants = [{ zone = "professional/tundra", allow = ["read", "write", "log"] }]\n'
+        'deny = ["01-Projects/Tundra/Secret"]\n\n'
+        '[zones."professional/tundra"]\nnotes = ["01-Projects/Tundra"]\n')), encoding="utf-8")
     approve(vault)
-    _hook(capsys, "stop", "--scope", "tuncarp")
-    _write(vault / "01-Projects/Tuncarp/Secret/Secret.md", "no frontmatter at all\n")
-    _write(vault / "01-Projects/Tuncarp/Amblee/Amblee.md", "---\ntype: project\n---\n\n## Why\nx\n")
-    _, out, _ = _hook(capsys, "stop", "--scope", "tuncarp")
+    _hook(capsys, "stop", "--scope", "tundra")
+    _write(vault / "01-Projects/Tundra/Secret/Secret.md", "no frontmatter at all\n")
+    _write(vault / "01-Projects/Tundra/Amber/Amber.md", "---\ntype: project\n---\n\n## Why\nx\n")
+    _, out, _ = _hook(capsys, "stop", "--scope", "tundra")
     message = json.loads(out).get("systemMessage", "")
-    assert "Amblee.md" in message and "Secret" not in message
+    assert "Amber.md" in message and "Secret" not in message
 
 
 def test_a_refused_hook_is_logged(env, capsys):
     from erudition import refusals
 
     (env["vault"] / "System/access.lock").unlink()
-    _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     entry = refusals.read(env["vault"])[-1]
-    assert (entry["account"], entry["rule"], entry["surface"]) == ("tuncarp", "lock: missing", "session-start")
+    assert (entry["account"], entry["rule"], entry["surface"]) == ("tundra", "lock: missing", "session-start")
     # The lock is read again when the scope loads: one that went away after the account was judged still refuses.
-    env["mp"].setattr(hooks, "_active_scope", lambda requested, hook_input, surface: "tuncarp")
-    assert _hook(capsys, "stop", "--scope", "tuncarp") == (
-        0, "", f"erudition hook stop: {access.NOT_APPROVED} (tuncarp: missing)\n")
+    env["mp"].setattr(hooks, "_active_scope", lambda requested, hook_input, surface: "tundra")
+    assert _hook(capsys, "stop", "--scope", "tundra") == (
+        0, "", f"erudition hook stop: {access.NOT_APPROVED} (tundra: missing)\n")
     entry = refusals.read(env["vault"])[-1]
-    assert (entry["account"], entry["rule"], entry["surface"]) == ("tuncarp", "lock: missing", "stop")
+    assert (entry["account"], entry["rule"], entry["surface"]) == ("tundra", "lock: missing", "stop")
 
 
 def test_digest_takes_the_account_from_the_transcript_location(env):
@@ -920,10 +920,10 @@ def test_digest_takes_the_account_from_the_transcript_location(env):
     _write(transcript, "{}\n")
     ctx, why = digest.load_context(transcript=str(transcript))
     assert ctx is not None, why
-    assert ctx.scope is not None and ctx.scope.name == "tuncarp"
+    assert ctx.scope is not None and ctx.scope.name == "tundra"
 
 
-SHARED_KIOKU = """\
+SHARED_KESTREL = """\
 [notes]
 interface = "System/note-interface.toml"
 
@@ -935,24 +935,24 @@ enabled = true
 summarizer = "definitely-not-a-command"
 
 [automation.projects]
-Tuncarp-Playground = "Amblee"
+Tundra-Playground = "Amber"
 
 [access]
 schema = 2
 
-[accounts.tuncarp]
+[accounts.tundra]
 config_dir = '{config}'
 grants = [
-  {{ zone = "professional/tuncarp", allow = ["read", "write", "log"] }},
-  {{ zone = "shared/kioku", allow = [{allow}] }},
+  {{ zone = "professional/tundra", allow = ["read", "write", "log"] }},
+  {{ zone = "shared/kestrel", allow = [{allow}] }},
 ]
 
-[zones."professional/tuncarp"]
-notes = ["01-Projects/Tuncarp", "00-Inbox/Tuncarp"]
+[zones."professional/tundra"]
+notes = ["01-Projects/Tundra", "00-Inbox/Tundra"]
 
-[zones."shared/kioku"]
-notes = ["01-Projects/Kioku"]
-repos = ["Kioku"]
+[zones."shared/kestrel"]
+notes = ["01-Projects/Kestrel"]
+repos = ["Kestrel"]
 """
 
 
@@ -961,51 +961,51 @@ repos = ["Kioku"]
 def test_a_shared_repo_session_logs_to_its_project_with_the_account_tag(env, monkeypatch, allow, drafted, in_worktree,
                                                                          capsys):
     vault = env["vault"]
-    _write(vault / "System/machines.toml", SHARED_KIOKU.format(
+    _write(vault / "System/machines.toml", SHARED_KESTREL.format(
         code=env["code"].as_posix(), config=env["config"].as_posix(), allow=allow))
-    _write(vault / "01-Projects/Kioku/Kioku.md", "---\ntype: project\nstatus: building\n---\n\n## Why\nx\n")
-    _write(vault / "01-Projects/Kioku/Decks/Decks.md", "---\ntype: project\nstatus: building\n---\n\n## Why\nx\n")
-    kioku = env["code"] / "Kioku"
-    _write(kioku / "README.md", "x\n")
+    _write(vault / "01-Projects/Kestrel/Kestrel.md", "---\ntype: project\nstatus: building\n---\n\n## Why\nx\n")
+    _write(vault / "01-Projects/Kestrel/Decks/Decks.md", "---\ntype: project\nstatus: building\n---\n\n## Why\nx\n")
+    kestrel = env["code"] / "Kestrel"
+    _write(kestrel / "README.md", "x\n")
     approve(vault)
-    cwd = _worktrees(kioku, env["tmp"] / "t3-worktrees")[1] if in_worktree else kioku
+    cwd = _worktrees(kestrel, env["tmp"] / "t3-worktrees")[1] if in_worktree else kestrel
     _transcript(env["config"] / "projects", "33333333-aaaa-bbbb-cccc-000000000003", cwd, "add decks")
     _transcript(env["config"] / "projects", "55555555-aaaa-bbbb-cccc-000000000005", env["tmp"] / "elsewhere", "x")
     monkeypatch.setattr(digest, "summarise", lambda record, project, *a, **k: Summary("added decks", "", "llm"))
     monkeypatch.setattr(digest, "digest_git", lambda *a, **k: None)
-    assert digest.run(["--backfill", "--scope", "tuncarp"]) == 0
+    assert digest.run(["--backfill", "--scope", "tundra"]) == 0
     assert f" skipped ({1 if drafted else 2} not allowlisted)," in capsys.readouterr().out
     text = (vault / f"Daily/{D0}.md").read_text(encoding="utf-8")
-    kioku = [line for line in text.splitlines() if line.startswith("- [[Kioku]]")]
+    kestrel = [line for line in text.splitlines() if line.startswith("- [[Kestrel]]")]
     if drafted:
-        assert len(kioku) == 1 and kioku[0].startswith("- [[Kioku]] added decks (auto:session@")
-        assert ", tuncarp)" in kioku[0]
+        assert len(kestrel) == 1 and kestrel[0].startswith("- [[Kestrel]] added decks (auto:session@")
+        assert ", tundra)" in kestrel[0]
     else:
-        assert kioku == []
+        assert kestrel == []
 
 
 def test_where_list_with_blank_lines_between_bullets_is_read_whole(env, capsys):
-    _amblee(env, state="\n## State\n**Where to look first:**\n\n- A\n\n- B\n\n- C\n\nAfter.\n- D\n")
+    _amber(env, state="\n## State\n**Where to look first:**\n\n- A\n\n- B\n\n- C\n\nAfter.\n- D\n")
     block = _brief(env, capsys).split("Where to look first:\n", 1)[1].split("\n\n", 1)[0].splitlines()
     assert block == ["- A", "- B", "- C"]
 
 
 def test_where_list_ends_at_a_code_fence(env, capsys):
-    _amblee(env, state="\n## State\n**Where to look first:**\n- A\n```\ncode\n```\n- unrelated\n")
+    _amber(env, state="\n## State\n**Where to look first:**\n- A\n```\ncode\n```\n- unrelated\n")
     block = _brief(env, capsys).split("Where to look first:\n", 1)[1].split("\n\n", 1)[0].splitlines()
     assert block == ["- A"]
 
 
 def test_long_where_list_points_to_the_state_section(env, capsys):
     items = "".join(f"- look {i}\n" for i in range(9))
-    _amblee(env, state=f"\n## State\n**Where to look first:**\n{items}")
+    _amber(env, state=f"\n## State\n**Where to look first:**\n{items}")
     block = _brief(env, capsys).split("Where to look first:\n", 1)[1].split("\n\n", 1)[0].splitlines()
     assert block == [f"- look {i}" for i in range(hooks._BRIEF_WHERE_ITEMS)] + [
-        f"- ({9 - hooks._BRIEF_WHERE_ITEMS} more, and full text in [[Amblee#State]])"]
+        f"- ({9 - hooks._BRIEF_WHERE_ITEMS} more, and full text in [[Amber#State]])"]
 
 
 def test_gotcha_with_inner_double_space_is_not_reported_clipped(env, capsys):
-    _amblee(env, gotchas="## Gotchas\n- **Env.**  Two spaces here.\n\n")
+    _amber(env, gotchas="## Gotchas\n- **Env.**  Two spaces here.\n\n")
     brief = _brief(env, capsys)
     assert "- **Env.** Two spaces here." in brief and "full text in" not in brief
 
@@ -1013,9 +1013,9 @@ def test_gotcha_with_inner_double_space_is_not_reported_clipped(env, capsys):
 def test_repo_frontmatter_url_with_dot_git_matches(env, capsys):
     repo = env["code"] / "Rewrite-Repo"
     repo.mkdir()
-    _write(env["vault"] / "01-Projects/Tuncarp/Rewrite/Rewrite.md",
+    _write(env["vault"] / "01-Projects/Tundra/Rewrite/Rewrite.md",
            "---\ntype: project\nstatus: building\nrepo: https://github.com/org/Rewrite-Repo.git\n---\n\n## Why\nx\n")
-    assert _brief(env, capsys, cwd=repo).startswith("Scope tuncarp · repo Rewrite-Repo → [[Rewrite]]")
+    assert _brief(env, capsys, cwd=repo).startswith("Scope tundra · repo Rewrite-Repo → [[Rewrite]]")
 
 
 # --- linked worktrees ------------------------------------------------------
@@ -1038,7 +1038,7 @@ def _worktrees(repo: Path, outside: Path) -> list[Path]:
 def test_a_linked_worktree_gets_its_main_checkouts_brief(env, capsys):
     for worktree in _worktrees(env["repo"], env["tmp"] / "t3-worktrees"):
         brief = _brief(env, capsys, cwd=worktree / "specs")
-        assert brief.startswith("Scope tuncarp · repo Tuncarp-Playground → [[Amblee]]"), worktree
+        assert brief.startswith("Scope tundra · repo Tundra-Playground → [[Amber]]"), worktree
         assert "- fix the login flow" in brief and "Next ticket: 02 login-fix" in brief
     worktree = env["tmp"] / "t3-worktrees" / "t3-27987029-56aa680754ff23f5"
     board = worktree / "specs/board.md"
@@ -1057,9 +1057,9 @@ def test_a_session_in_a_linked_worktree_is_digested_to_its_repos_project(env, mo
     _transcript(env["config"] / "projects", "44444444-aaaa-bbbb-cccc-000000000004", worktree, "fix login")
     monkeypatch.setattr(digest, "summarise", lambda record, project, *a, **k: Summary("fixed login", "", "llm"))
     monkeypatch.setattr(digest, "digest_git", lambda *a, **k: None)
-    assert digest.run(["--backfill", "--scope", "tuncarp"]) == 0
+    assert digest.run(["--backfill", "--scope", "tundra"]) == 0
     text = (env["vault"] / f"Daily/{D0}.md").read_text(encoding="utf-8")
-    assert "- [[Amblee]] fixed login (auto:session@" in text
+    assert "- [[Amber]] fixed login (auto:session@" in text
 
 
 # --- v11/03 fallback fixes 1, 3 and 13 in a scoped hook --------------------------------
@@ -1073,9 +1073,9 @@ def test_scoped_stop_holds_the_commit_when_the_branch_has_no_upstream(env, synce
     """Fix 3: without an upstream git can't say the access files are the pushed ones."""
     vault = env["vault"]
     _git(vault, "branch", "--unset-upstream")
-    _write(vault / "01-Projects/Tuncarp/new.md", "x\n")
+    _write(vault / "01-Projects/Tundra/new.md", "x\n")
     before = _local_head(vault)
-    _, out, _ = _hook(capsys, "stop", "--scope", "tuncarp")
+    _, out, _ = _hook(capsys, "stop", "--scope", "tundra")
     assert json.loads(out)["systemMessage"] == "Vault commit held: the branch has no upstream; open a personal session."
     assert _local_head(vault) == before
 
@@ -1089,9 +1089,9 @@ def test_scoped_stop_holds_the_commit_when_the_daily_scan_cannot_run(env, synced
 
     monkeypatch.setattr(git_utils, "unsafe_daily_lines", boom)
     vault = env["vault"]
-    _write(vault / "01-Projects/Tuncarp/new.md", "x\n")
+    _write(vault / "01-Projects/Tundra/new.md", "x\n")
     before = _local_head(vault)
-    _, out, err = _hook(capsys, "stop", "--scope", "tuncarp")
+    _, out, err = _hook(capsys, "stop", "--scope", "tundra")
     assert json.loads(out)["systemMessage"] == "Vault commit held: a Daily line needs fixing; open a personal session."
     assert _local_head(vault) == before
     assert "Fitness" not in out + err
@@ -1103,7 +1103,7 @@ def test_scoped_stop_holds_the_commit_when_the_note_interface_cannot_be_loaded(e
     vault = env["vault"]
     _write(vault / "System/note-interface.toml", "[folders\n")
     before = _local_head(vault)
-    _, out, err = _hook(capsys, "stop", "--scope", "tuncarp")
+    _, out, err = _hook(capsys, "stop", "--scope", "tundra")
     assert json.loads(out)["systemMessage"] == "Vault commit held: a Daily line needs fixing; open a personal session."
     assert _local_head(vault) == before
     assert f"lint skipped: {access.CONFIG_ERROR}" in err.splitlines()
@@ -1112,8 +1112,8 @@ def test_scoped_stop_holds_the_commit_when_the_note_interface_cannot_be_loaded(e
 def test_a_scoped_brief_that_cannot_be_built_is_the_header_alone(env, capsys):
     """The settled keep in docs/fallback-audit.md: a fixed stderr line, and the session still starts."""
     _write(env["vault"] / "System/note-interface.toml", "[folders\n")
-    _, out, err = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
-    assert _context(out) == "Scope tuncarp\n"
+    _, out, err = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
+    assert _context(out) == "Scope tundra\n"
     assert err == f"scope brief skipped: {access.CONFIG_ERROR}\n"
 
 
@@ -1121,7 +1121,7 @@ def test_scoped_session_end_without_a_session_id_says_so(env, capsys, monkeypatc
     """Fix 13."""
     calls = []
     monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: calls.append(argv))
-    code, out, err = _hook(capsys, "session-end", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    code, out, err = _hook(capsys, "session-end", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     assert code == 0 and json.loads(out) == {} and calls == []
     assert "erudition hook session-end: no session_id in the hook input; nothing digested" in err.splitlines()
 
@@ -1135,6 +1135,6 @@ def test_a_scoped_hook_never_takes_its_vault_from_the_working_folder(env, capsys
     _write(Path.home() / ".config/erudition/erudition.toml", f'vault_path = "{env["vault"].as_posix()}"\n')
     _write(env["repo"] / "erudition.toml", f'vault_path = "{decoy.as_posix()}"\n')
     monkeypatch.chdir(env["repo"])
-    _, out, _ = _hook(capsys, "session-start", "--scope", "tuncarp", stdin={"cwd": str(env["repo"])})
+    _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     assert "- fix the login flow" in _context(out)
     assert sorted(p.relative_to(decoy) for p in decoy.rglob("*")) == before

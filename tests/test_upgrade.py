@@ -116,7 +116,7 @@ def world(tmp_path, monkeypatch):
     )
     for folder in (vault / "System", home / ".claude-work" / ".claude", root, path_dir, tools, uv_bin, scripts):
         folder.mkdir(parents=True)
-    manifest = SCOPE_MANIFEST.replace("tuncarp", "acme").replace("Tuncarp", "Acme")
+    manifest = SCOPE_MANIFEST.replace("tundra", "acme").replace("Tundra", "Acme")
     (vault / "System" / "machines.toml").write_text(manifest.format(root=root, version=PIN), encoding="utf-8")
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))
