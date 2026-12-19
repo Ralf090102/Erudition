@@ -583,10 +583,11 @@ class Threads:
         shown = Shown(self.vault, view)
         steps = sessions.steps_for(provider, record, split)
         found = sessions.message_items(record, split, self.vault) if steps is not None else {}
-        messages = [shown.item(item) for item in found.get("items", [])]
-        notes = [shown.item(item) for item in found.get("notes", [])]
+        messages = [{**shown.item(item), "fill_group": item_group(item)} for item in found.get("items", [])]
+        notes = [{**shown.item(item), "fill_group": "memory"} for item in found.get("notes", [])]
         setup = _split_json(split, shown) if split else None
         return {
+            "groups": groups(record.tokens, split, messages) if split and steps is not None else None,
             "tokens": record.tokens, "window": record.window or sessions.known_window(provider, record.model, cache),
             "limit": limit, "share": sessions.share_of(record.tokens, limit), "compactions": record.compactions,
             "growth": [list(point) for point in record.growth], "split": setup,
@@ -747,14 +748,80 @@ def _listed(items: list[dict[str, Any]]) -> dict[str, Any]:
     return {"items": items[:ITEMS_KEPT], "more": max(len(items) - ITEMS_KEPT, 0)}
 
 
+GROUPS = ("conversation", "tools", "servers", "memory", "system")
+"""The five groups of what fills a context (the plan's T3), in the bar's order."""
+_PART_GROUPS = {"MCP tools": "servers", "Memory files": "memory", "Skills": "memory"}
+_TALK_KINDS = ("prompt", "reply", "summary")
+
+
+def fill_group(part: dict[str, Any]) -> str | None:
+    """Which of `GROUPS` a part of a split is in; None for the free space
+    and what the program keeps free. A setup row no table names is System."""
+    if part["group"] in ("free", "reserved"):
+        return None
+    if part["group"] in ("conversation", "notes"):
+        return "conversation" if part["group"] == "conversation" else "memory"
+    return _PART_GROUPS.get(part["name"], "system")
+
+
+def item_group(item: dict[str, Any]) -> str:
+    """Which of `GROUPS` an item of the conversation is in."""
+    if item["kind"] == "note":
+        return "memory"
+    return "conversation" if item["kind"] in _TALK_KINDS else "tools"
+
+
+def groups(tokens: int, split: sessions.Split, items: list[dict[str, Any]]) -> dict[str, int]:
+    """The five groups' tokens, adding up to `tokens` as 0.17's bar did: the
+    setup's parts and the notes as the split gives them, while they fit,
+    and the rest the conversation, shared between Conversation and Tool
+    results as its `items` (`sessions.message_items`) are."""
+    sizes = dict.fromkeys(GROUPS, 0)
+    left = tokens
+    for kind in ("setup", "notes"):
+        for part in split.parts:
+            group = fill_group(part)
+            if part["group"] == kind and group:
+                size = min(part["tokens"], left)
+                sizes[group] += size
+                left -= size
+    talk = [sum(item["tokens"] for item in items if item_group(item) == group) for group in ("conversation", "tools")]
+    sizes["conversation"], sizes["tools"] = sessions._shares(left, talk) if sum(talk) else (left, 0)
+    return sizes
+
+
 def _split_json(split: sessions.Split, shown: Shown) -> dict[str, Any]:
+    """Each part and item with its `fill_group`, and a parent's tokens the
+    sum of its children's: items the program lists past their part (a
+    deferred server's whole schema) are sized as shares of it, and keep
+    what was listed as `listed`."""
     def item(part: dict[str, Any], one: dict[str, Any]) -> dict[str, Any]:
-        found = shown.setup_item(one)
+        found = _grouped(shown.setup_item(one), fill_group(part))
         return _switchable(found) if part["name"] == "MCP tools" else found
 
-    parts = [{**part, **_listed([item(part, one) for one in part["items"]])} if "items" in part else part
+    parts = [{**part, "fill_group": fill_group(part),
+              **(_listed(_fitted([item(part, one) for one in part["items"]], part["tokens"])) if "items" in part else {})}
              for part in split.parts]
     return {**split.as_json(), "parts": parts}
+
+
+def _grouped(item: dict[str, Any], group: str | None) -> dict[str, Any]:
+    found = {**item, "fill_group": group}
+    if "items" in item:
+        found["items"] = [_grouped(one, group) for one in item["items"]]
+    return found
+
+
+def _fitted(items: list[dict[str, Any]], total: int) -> list[dict[str, Any]]:
+    listed = [item["tokens"] for item in items]
+    sizes = listed if sum(listed) in (0, total) else sessions._shares(total, listed)
+    fitted = []
+    for item, size in zip(items, sizes, strict=True):
+        one = {**item, "tokens": size, **({"listed": item["tokens"]} if size != item["tokens"] else {})}
+        if "items" in item:
+            one["items"] = _fitted(item["items"], size)
+        fitted.append(one)
+    return fitted
 
 
 def _switchable(server: dict[str, Any]) -> dict[str, Any]:

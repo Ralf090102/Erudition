@@ -17,7 +17,7 @@ import pytest
 
 import page_world
 import ui_world
-from erudition import sessions, threadpage, ui
+from erudition import access, sessions, threadpage, ui
 from erudition.access import personal_config_dir
 
 
@@ -194,3 +194,59 @@ def test_a_row_has_its_whole_title_without_skill_words_and_its_project(vault):
 def test_t3_codes_delegated_thread_ids_are_asked_about_and_no_path_is(tmp_path, monkeypatch, thread, accepted):
     page_world.fake_t3(tmp_path / "bin", monkeypatch)
     assert (threadpage.t3_thread(thread) is not None) is accepted
+
+
+DEFERRED = page_world.CONTEXT.replace("| MCP tools | 2.1k | 1.1% |", "| MCP tools | 766 | 0.4% |\n| MCP tools (deferred) | 19k | 9.5% |").replace(
+    "| mcp__my__tracker__list_tasks | my__tracker | 1.2k |",
+    "| mcp__my__tracker__list_tasks | my__tracker | 1.2k |\n" + "".join(
+        f"| mcp__big__tool_{n} | big | 1.6k |\n" for n in range(10)).rstrip("\n"))
+"""`/context` with tool search on (v16 A1): the MCP tools row is what the
+tools' names cost, while its table lists each tool's whole schema."""
+
+
+def split_of(vault, thread: str, view=None) -> dict:
+    split = threadpage.Threads(ui_world.config()).split(thread, view)
+    assert split is not None
+    return split
+
+
+def groups_of(vault, thread: str, view=None) -> tuple[dict, int]:
+    document = threadpage.Threads(ui_world.config()).document(thread, view, ui_world.NOW)
+    return document["context"]["groups"], document["context"]["tokens"]
+
+
+@pytest.mark.parametrize("context", [page_world.CONTEXT, DEFERRED], ids=["tables", "deferred tools"])
+@pytest.mark.parametrize("thread, viewer", [("thread-garden", None), ("thread-bakery", "acme")])
+def test_the_five_groups_add_up_to_the_total_the_bar_shows(vault, tmp_path, monkeypatch, context, thread, viewer):
+    page_world.fake_claude(tmp_path / "bin", monkeypatch, vault, tmp_path / "code", context)
+    view = acme_view(vault) if viewer else None
+    assert groups_of(vault, thread, view)[0] is None
+    split = split_of(vault, thread, view)
+    groups, tokens = groups_of(vault, thread, view)
+    assert list(groups) == ["conversation", "tools", "servers", "memory", "system"]
+    assert sum(groups.values()) == tokens and min(groups.values()) >= 0
+    notes = sum(part["tokens"] for part in split["parts"] if part["name"] == "Vault notes")
+    servers = 766 if context == DEFERRED else 2100
+    assert (groups["system"], groups["servers"], groups["memory"]) == (2700, servers, 2200 + notes)
+    assert groups["conversation"] > 0 and groups["tools"] > 0
+
+
+def acme_view(vault):
+    lock = access.load_lock(vault)
+    assert isinstance(lock, access.AccessTable)
+    return access.AccountView("acme", lock, vault)
+
+
+def test_a_parent_is_the_sum_of_its_children_deferred_tools_included(vault, tmp_path, monkeypatch):
+    page_world.fake_claude(tmp_path / "bin", monkeypatch, vault, tmp_path / "code", DEFERRED)
+    parts = {part["name"]: part for part in split_of(vault, "thread-garden")["parts"]}
+    servers = parts["MCP tools"]["items"]
+    assert parts["MCP tools"]["tokens"] == sum(server["tokens"] for server in servers) == 766
+    assert all(server["tokens"] == sum(tool["tokens"] for tool in server["items"]) for server in servers)
+    assert {server["name"]: server["listed"] for server in servers}["big"] == 16_000
+    for part in parts.values():
+        assert sum(item["tokens"] for item in part.get("items", [])) in (0, part["tokens"])
+    assert {name: part["fill_group"] for name, part in parts.items()} == {
+        "System prompt": "system", "MCP tools": "servers", "Memory files": "memory", "Skills": "memory",
+        "Messages": "conversation", "Vault notes": "memory", "Free space": None, "Autocompact buffer": None}
+    assert {item["fill_group"] for item in servers} == {"servers"}
