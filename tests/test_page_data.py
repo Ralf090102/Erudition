@@ -168,3 +168,29 @@ def test_threads_are_ordered_by_share_full_with_an_unknown_share_last(vault):
     limit = sessions._cache_file(cache, "limit", sessions.PROVIDERS["claude"], f"acme\n{page_world.MODEL}")
     limit.write_text(json.dumps({"limit": 50_000, "at": "2026-03-10T07:00:00Z"}), encoding="utf-8")
     assert [(row["thread"], row["share"]) for row in active(vault, now, told)] == [("thread-bakery", 0.97), garden]
+
+
+def append(vault, thread: str, *lines: dict) -> None:
+    bound = threadpage.lookup(vault, thread)
+    assert bound is not None
+    with bound.transcript.open("a", encoding="utf-8", newline="\n") as file:
+        file.write("".join(json.dumps(line) + "\n" for line in lines))
+
+
+def test_a_row_has_its_whole_title_without_skill_words_and_its_project(vault):
+    title = "$assignment $tdd There is a mismatch on the app's order form between the price list and what the oven page says"
+    append(vault, "thread-garden", {"type": "custom-title", "customTitle": title})
+    now = last_write(vault, "thread-garden") + dt.timedelta(minutes=1)
+    rows = {row["thread"]: row for row in active(vault, now)}
+    assert rows["thread-garden"]["title"] == title.removeprefix("$assignment $tdd ")
+    assert rows["thread-bakery"]["project"] == {"letter": "B", "name": "Bakery", "path": "01-Projects/Bakery/Bakery.md"}
+    assert rows["thread-bakery"]["machine"] == "my-laptop"
+
+
+@pytest.mark.parametrize("thread, accepted", [
+    ("thread:delegated-task:command%3Amcp%3A" + "a1b2c3%3A" * 20, True), ("mcp:e0340701-cff5-4791-9d89-4dbe87e69140", True),
+    ("02297d24-7428-4171-99f1-76a83385943f", True), ("thread:../../etc", False), ("thread:a/b", False), ("a\\b", False),
+    ("-flag", False), ("%2e%2e", False)])
+def test_t3_codes_delegated_thread_ids_are_asked_about_and_no_path_is(tmp_path, monkeypatch, thread, accepted):
+    page_world.fake_t3(tmp_path / "bin", monkeypatch)
+    assert (threadpage.t3_thread(thread) is not None) is accepted

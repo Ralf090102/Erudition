@@ -275,6 +275,7 @@ T3_THREAD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.%-]{0,1023}")
 characters, 01 §1); never a path's separator."""
 T3_WORKING = ("preparing", "queued", "starting", "running", "waiting")
 WORKING_WRITE = dt.timedelta(minutes=2)
+_SKILL_WORDS = re.compile(r"^(?:\$[\w:.-]+\s+)+")
 
 
 def _t3(thread: str) -> str | None:
@@ -427,19 +428,22 @@ class Threads:
             state, known = thread_state(said(bound.thread), last, now)
             if state == "idle" and now - last >= idle_for:
                 continue
-            rows.append(self._row(bound, record, state, known, last, int(kept["near_limit"])))
+            rows.append(self._row(bound, record, view, state, known, int(kept["near_limit"])))
         never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
         rows.sort(key=lambda row: sessions._timestamp(row["since"]) or never, reverse=True)
         rows.sort(key=lambda row: -1.0 if row["share"] is None else row["share"], reverse=True)
         return rows
 
-    def _row(self, bound: Bound, record: sessions.Record, state: str, known: bool, last: dt.datetime,
+    def _row(self, bound: Bound, record: sessions.Record, view: AccountView | None, state: str, known: bool,
              near_limit: int) -> dict[str, Any]:
         provider, cache = sessions.PROVIDERS[bound.provider], self._cache()
         limit = sessions.compacts_at(provider, record, bound.account, cache)
         share = sessions.share_of(record.tokens, limit)
+        note = project_of(self.config, record.cwd, view) if record.cwd else None
+        project = {"letter": Path(note.rel).stem[:1].upper(), "name": Path(note.rel).stem, "path": note.rel} if note else None
         return {
-            "thread": bound.thread, "title": record.title, "project": None, "machine": host_key(), "state": state,
+            "thread": bound.thread, "title": _SKILL_WORDS.sub("", record.title), "project": project, "machine": host_key(),
+            "state": state,
             "since": record.updated, "waiting_known": known, "tokens": record.tokens, "compacts_at": limit, "share": share,
             "near": share is not None and share * 100 >= near_limit,
         }
