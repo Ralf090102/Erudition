@@ -1,6 +1,6 @@
 ---
 version: v15
-status: building
+status: done
 signed_off: 2026-12-17
 build: orchestrated
 ---
@@ -93,4 +93,6 @@ D1, plus: searching T3 Code threads; threads of linked machines; a provider othe
 - **Linked machine threads, all toward closed:** a linked project's origin is the remote T3 Code names `origin` (`repositoryIdentity.locator.remoteName`), anything else or any other answer shape is "no origin", which stays closed even when a zone claims the folder by name; off a Windows drive path, folder names match exactly; an ssh alias host on a linked machine matches no remote prefix and is never resolved here; an `environmentId` equal to `<T3CODE_HOME>/userdata/environment-id` is this machine. 0.14.1's stored `"origin": null` entries count as no origin.
 - **Changed with the user (2026-12-19):** a corrupt or unknown-schema mirror record no longer keeps every differing file for good (v13/02 prd:50 said "treated as empty"). The run takes a copy as Erudition's when the vault's git history holds its bytes at that path, as an upgrade's first run does, and deletes nothing; the `writing` entry carries `adopting`, so a crash in that run doesn't turn the next one into a deleting first run.
 - **Left as decided:** the health summary stays in the tracked vault (v13 D12). The cookie finding no longer applies (v14 T1), nor `erudition ui` in the refused-commands sweep (v14 D5).
+
+**A8 (2026-12-19, the user, close).** v15 closes on the user's word: they will use the page daily from here, which stands in for ticket 11's week of use. Ctrl-C on Windows was not run; it moves to `specs/backlog.md` "Left from v15 at close". The sweep fixes and the narrow-screen story fix shipped as 0.17.1 (PRs #127–#129).
 
