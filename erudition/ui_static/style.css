@@ -96,8 +96,8 @@ kbd { font: 10.5px var(--mono); border: 1px solid var(--border); border-radius: 
 a { color: inherit; text-decoration-color: var(--input); text-underline-offset: 3px; overflow-wrap: anywhere; border-radius: var(--rounded-key); }
 a:hover { text-decoration-color: var(--accent); color: var(--accent); }
 /* In lists, headings and the frame a link is its words: underlined on hover and focus only. */
-:is(li, h1, h2, h3, nav, .crumbs, .card-title) a { text-decoration: none; }
-:is(li, h1, h2, h3, nav, .crumbs, .card-title) a:is(:hover, :focus-visible) { text-decoration: underline; text-decoration-color: currentColor; }
+:is(li, h1, h2, h3, nav, .crumbs, .card-title, .row) a { text-decoration: none; }
+:is(li, h1, h2, h3, nav, .crumbs, .card-title, .row) a:is(:hover, :focus-visible) { text-decoration: underline; text-decoration-color: currentColor; }
 .text li a { text-decoration: underline; text-decoration-color: var(--input); }
 summary { cursor: pointer; padding: 2px 0; min-height: 24px; overflow-wrap: anywhere; border-radius: var(--rounded-key); }
 summary::marker { color: var(--text-muted); }
