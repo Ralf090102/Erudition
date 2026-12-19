@@ -394,7 +394,7 @@ def test_the_split_names_what_fills_the_context(claude, record, tmp_path, monkey
     for name in ("T3CODE_THREAD_ID", "ERUDITION_VAULT_PATH", "CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_CONFIG_DIR"):
         monkeypatch.setenv(name, "inherited")
     account = tmp_path / "work"
-    split = split_for(CLAUDE, record, account, tmp_path / "cache")
+    split = split_for(CLAUDE, record, "personal", account, tmp_path / "cache")
     assert split is not None
     assert split.as_json() == {"tokens": 60_500, "window": 200_000, "parts": [
         {"name": "System prompt", "group": "setup", "tokens": 5_400},
@@ -454,7 +454,7 @@ def test_the_setup_parts_name_their_items(claude, record, tmp_path):
     facts 1 and 6) with made-up names; the fake `claude` stands in for the
     real one, so this shows the parse, not that `/context` still prints it."""
     claude.set("good", SETUP_ITEMS)
-    assert split_for(CLAUDE, record, None, tmp_path / "cache").as_json() == SETUP_SPLIT
+    assert split_for(CLAUDE, record, "personal", None, tmp_path / "cache").as_json() == SETUP_SPLIT
 
 
 @pytest.mark.parametrize("part, broken", [
@@ -468,14 +468,14 @@ def test_the_setup_parts_name_their_items(claude, record, tmp_path):
 ])
 def test_a_setup_table_that_does_not_read_costs_only_its_own_items(claude, record, tmp_path, part, broken):
     claude.set("good", SETUP_ITEMS.replace(*broken))
-    parts = split_for(CLAUDE, record, None, tmp_path / "cache").as_json()["parts"]
+    parts = split_for(CLAUDE, record, "personal", None, tmp_path / "cache").as_json()["parts"]
     assert parts == [{k: v for k, v in p.items() if k != "items" or p["name"] != part} for p in SETUP_SPLIT["parts"]]
 
 
 @pytest.mark.parametrize("config_dir", [None, "default"])
 def test_the_personal_account_runs_without_a_config_folder(claude, record, tmp_path, config_dir):
     folder = Path.home() / ".claude" if config_dir else None
-    assert split_for(CLAUDE, record, folder, tmp_path / "cache")
+    assert split_for(CLAUDE, record, "personal", folder, tmp_path / "cache")
     assert claude.runs[0]["env"] == {"ERU_AUTOMATION": "1"}
 
 
@@ -498,7 +498,7 @@ def notes_read(vault: Path) -> Record:
 def test_vault_notes_are_the_scaled_note_items_taken_out_of_the_conversation(claude, tmp_path):
     vault = tmp_path / "my-vault"
     record = notes_read(vault)
-    split = split_for(CLAUDE, record, None, tmp_path / "cache", vault=vault)
+    split = split_for(CLAUDE, record, "personal", None, tmp_path / "cache", vault=vault)
     assert [p for p in split.parts if p["group"] in ("conversation", "notes")] == [
         {"name": "Messages", "group": "conversation", "tokens": 53_600},
         {"name": "Vault notes", "group": "notes", "tokens": 400}]
@@ -508,14 +508,14 @@ def test_vault_notes_are_the_scaled_note_items_taken_out_of_the_conversation(cla
     assert [(i["kind"], i["name"], i["target"][:13], i["tokens"]) for i in found["items"]] == [
         ("file", "Read", "/code/main.py", 577), ("prompt", "Your prompt", "x" * 13, 100),
         ("reply", "Reply", "read_note, Re", 23)]
-    sizes = {p["group"]: p["tokens"] for p in split_for(CLAUDE, record, None, tmp_path / "other", vault=None).parts}
+    sizes = {p["group"]: p["tokens"] for p in split_for(CLAUDE, record, "personal", None, tmp_path / "other", vault=None).parts}
     assert (sizes["notes"], sizes["conversation"]) == (200, 53_800)
 
 
 def test_vault_notes_are_never_more_than_the_conversation_holds(claude, tmp_path):
     claude.set("good", TABLE.replace("| Messages | 54k |", "| Messages | 300 |"))
     vault = tmp_path / "my-vault"
-    split = split_for(CLAUDE, notes_read(vault), None, tmp_path / "cache", vault=vault)
+    split = split_for(CLAUDE, notes_read(vault), "personal", None, tmp_path / "cache", vault=vault)
     sizes = {p["group"]: p["tokens"] for p in split.parts}
     assert (sizes["notes"], sizes["conversation"]) == (300, 0)
 
@@ -545,7 +545,7 @@ def gone(pid: int) -> bool:
 def test_a_hanging_claude_is_killed_with_its_child(claude, record, tmp_path):
     claude.set("hang")
     begun = time.monotonic()
-    assert split_for(CLAUDE, record, None, tmp_path / "cache", timeout=5) is None
+    assert split_for(CLAUDE, record, "personal", None, tmp_path / "cache", timeout=5) is None
     assert time.monotonic() - begun < 20
     pids = [int(p) for p in (claude.folder / "pids").read_text(encoding="utf-8").split()]
     deadline = time.monotonic() + 10
@@ -567,14 +567,14 @@ def test_an_answer_that_is_not_the_table_gives_no_split_and_is_not_asked_again_a
     claude, record, tmp_path, mode, table
 ):
     claude.set(mode, table)
-    assert split_for(CLAUDE, record, None, tmp_path / "cache") is None
+    assert split_for(CLAUDE, record, "personal", None, tmp_path / "cache") is None
     claude.set("good")
-    assert split_for(CLAUDE, record, None, tmp_path / "cache") is None
+    assert split_for(CLAUDE, record, "personal", None, tmp_path / "cache") is None
     assert len(claude.runs) == 1
     # platform: Windows' monotonic clock ticks every ~15 ms, so this whole test can run inside one tick,
     # and (now + 60) - 60 can round to just above now: put the deadline a second in the past.
     sessions._failed = {key: until - sessions.RETRY_SECONDS - 1 for key, until in sessions._failed.items()}
-    split = split_for(CLAUDE, record, None, tmp_path / "cache")
+    split = split_for(CLAUDE, record, "personal", None, tmp_path / "cache")
     assert len(claude.runs) == 2
     assert split is not None
 
@@ -585,44 +585,44 @@ def test_an_answer_that_is_not_the_table_gives_no_split_and_is_not_asked_again_a
 def test_a_session_that_cannot_be_resumed_runs_nothing(claude, record, tmp_path, change):
     for name, value in change.items():
         setattr(record, name, value)
-    assert split_for(CLAUDE, record, None, tmp_path / "cache") is None
+    assert split_for(CLAUDE, record, "personal", None, tmp_path / "cache") is None
     assert claude.runs == []
 
 
 def test_no_claude_on_this_machine_gives_no_split(claude, record, tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
-    assert split_for(CLAUDE, record, None, tmp_path / "cache") is None
+    assert split_for(CLAUDE, record, "personal", None, tmp_path / "cache") is None
 
 
 def test_a_split_is_kept_until_the_session_moved(claude, record, tmp_path):
     cache = tmp_path / "cache"
-    first = split_for(CLAUDE, record, None, cache)
+    first = split_for(CLAUDE, record, "personal", None, cache)
     record.tokens += 3_999
-    assert split_for(CLAUDE, record, None, cache) == first
+    assert split_for(CLAUDE, record, "personal", None, cache) == first
     assert len(claude.runs) == 1
     record.tokens += 1
-    split_for(CLAUDE, record, None, cache)
+    split_for(CLAUDE, record, "personal", None, cache)
     assert len(claude.runs) == 2
     record.compactions += 1
-    split_for(CLAUDE, record, None, cache)
+    split_for(CLAUDE, record, "personal", None, cache)
     assert len(claude.runs) == 3
     for kept in cache.iterdir():
         kept.write_text('{"parts": [3]}', encoding="utf-8")
-    assert split_for(CLAUDE, record, None, cache) == first
+    assert split_for(CLAUDE, record, "personal", None, cache) == first
     assert len(claude.runs) == 4
 
 
 def test_a_kept_split_keeps_its_items_and_one_kept_before_items_is_asked_again(claude, record, tmp_path):
     cache = tmp_path / "cache"
     claude.set("good", SETUP_ITEMS)
-    first = split_for(CLAUDE, record, None, cache)
-    assert split_for(CLAUDE, record, None, cache) == first
+    first = split_for(CLAUDE, record, "personal", None, cache)
+    assert split_for(CLAUDE, record, "personal", None, cache) == first
     assert len(claude.runs) == 1
     kept = next(cache.glob("split-*"))
     v15 = json.loads(kept.read_text(encoding="utf-8"))
     v15["parts"] = [{k: p[k] for k in ("name", "group", "tokens")} for p in v15["parts"]]
     kept.write_text(json.dumps(v15), encoding="utf-8")
-    assert split_for(CLAUDE, record, None, cache) == first
+    assert split_for(CLAUDE, record, "personal", None, cache) == first
     assert len(claude.runs) == 2
 
 
@@ -646,16 +646,16 @@ ITEM = '{"name": "x", "tokens": 5, "source": "reported"}'
 def test_a_forged_split_is_asked_again(claude, record, tmp_path, text):
     """The cached file lies where every account's shell can write."""
     cache = tmp_path / "cache"
-    first = split_for(CLAUDE, record, None, cache)
+    first = split_for(CLAUDE, record, "personal", None, cache)
     next(cache.glob("split-*")).write_text(text, encoding="utf-8")
-    assert split_for(CLAUDE, record, None, cache) == first
+    assert split_for(CLAUDE, record, "personal", None, cache) == first
     assert len(claude.runs) == 2
 
 
 @pytest.mark.parametrize("value", ["Infinity", "NaN", "-5", "true", HUGE, "[" * 200_000])
 def test_a_forged_window_or_limit_is_unknown(claude, record, tmp_path, value):
     cache = tmp_path / "cache"
-    split_for(CLAUDE, record, None, cache)
+    split_for(CLAUDE, record, "personal", None, cache)
     log = compacted_at(900_000)
     log.save(tmp_path / "work")
     assert recent(CLAUDE, {"acme": tmp_path / "work"}, cache_dir=cache)[0]["limit"] == 900_000
@@ -706,7 +706,7 @@ def test_a_file_tools_error_counts_without_its_flag(tmp_path):
 def test_a_model_seen_once_gives_the_next_session_its_window(claude, record, tmp_path):
     cache = tmp_path / "cache"
     assert known_window(CLAUDE, record.model, cache) is None
-    split_for(CLAUDE, record, None, cache)
+    split_for(CLAUDE, record, "personal", None, cache)
     assert known_window(CLAUDE, record.model, cache) == 200_000
     assert known_window(CLAUDE, "claude-never-seen", cache) is None
 
@@ -714,7 +714,7 @@ def test_a_model_seen_once_gives_the_next_session_its_window(claude, record, tmp
 def test_callers_at_the_same_moment_share_one_run(claude, record, tmp_path):
     claude.set("slow")
     got: list[Split | None] = []
-    callers = [threading.Thread(target=lambda: got.append(split_for(CLAUDE, record, None, tmp_path / "c")))
+    callers = [threading.Thread(target=lambda: got.append(split_for(CLAUDE, record, "personal", None, tmp_path / "c")))
                for _ in range(4)]
     for caller in callers:
         caller.start()
@@ -784,7 +784,7 @@ def test_recent_finds_what_lies_outside_a_long_files_last_part(tmp_path, monkeyp
 
 def test_recent_shows_a_windows_last_known_size(claude, record, tmp_path):
     person().save(tmp_path)
-    split_for(CLAUDE, record, None, tmp_path / "cache")
+    split_for(CLAUDE, record, "personal", None, tmp_path / "cache")
     (row,) = recent(CLAUDE, {"work": tmp_path}, cache_dir=tmp_path / "cache")
     assert row["window"] == 200_000
 
@@ -814,7 +814,7 @@ def test_a_context_is_full_where_the_accounts_last_automatic_compaction_started(
 
 def test_without_a_compaction_it_is_the_window_less_what_is_kept_free(claude, record, tmp_path):
     cache = tmp_path / "cache"
-    split_for(CLAUDE, record, None, cache)
+    split_for(CLAUDE, record, "personal", None, cache)
     assert compacts_at(CLAUDE, record, "work", cache) == 167_000
 
 
@@ -860,8 +860,8 @@ def test_another_provider_works_through_the_same_functions(tmp_path, monkeypatch
     toy = PROVIDERS["toy"]
     record = toy.open(toy.transcripts(tmp_path)[0]).read()
     assert story(record, tmp_path) == [{"kind": "read", "at": "", "path": "A.md"}]
-    split = split_for(toy, record, None, tmp_path / "cache")
-    assert split_for(toy, record, None, tmp_path / "cache") == split
+    split = split_for(toy, record, "personal", None, tmp_path / "cache")
+    assert split_for(toy, record, "personal", None, tmp_path / "cache") == split
     assert split.as_json()["parts"] == [{"name": "Talk", "group": "conversation", "tokens": 30},
                                         {"name": "Vault notes", "group": "notes", "tokens": 10}]
     assert toy.asked == 1
@@ -1046,7 +1046,7 @@ def test_message_items_sum_each_item_over_the_scaled_steps_and_name_repeats(tmp_
 
 def test_never_used_names_what_no_call_touched_from_the_tenth_prompt_after_the_compaction(claude, record, tmp_path):
     claude.set("good", SETUP_ITEMS)
-    split = split_for(CLAUDE, record, None, tmp_path / "cache")
+    split = split_for(CLAUDE, record, "personal", None, tmp_path / "cache")
     log = Log()
     for n in range(12):
         log.prompt(f"Go {n}")
@@ -1172,7 +1172,7 @@ def test_the_notes_come_from_the_providers_own_steps(tmp_path, monkeypatch):
     (tmp_path / "s1.toy").write_text("A.md", encoding="utf-8")
     toy = PROVIDERS["toy"]
     record = toy.open(toy.transcripts(tmp_path)[0]).read()
-    assert split_for(toy, record, None, tmp_path / "cache").as_json()["parts"] == [
+    assert split_for(toy, record, "personal", None, tmp_path / "cache").as_json()["parts"] == [
         {"name": "Talk", "group": "conversation", "tokens": 33}, {"name": "Vault notes", "group": "notes", "tokens": 7}]
 
 

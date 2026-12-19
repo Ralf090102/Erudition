@@ -824,6 +824,22 @@ def test_the_personal_page_names_every_planted_item(world):
     assert all(json.loads(answers[surface].split(" ", 1)[1])["split"] for surface in ("split t-tundra", "split t-personal"))
 
 
+def test_a_split_kept_for_one_account_is_not_shown_to_another_with_the_same_session(world, monkeypatch):
+    """A session id is the program's, not the account's: a transcript
+    copied into another account's folder keeps it."""
+    monkeypatch.setitem(SESSION_OF, "tundra", SESSION_OF["personal"])
+    world.transcript("tundra", "Personal-Repo").unlink()
+    plant_threads(world, "tundra")
+    for account in ("personal", "tundra"):
+        server, ask = page_server(world, account)
+        try:
+            ask(f"split t-{account}", "/api/split", {"thread": f"t-{account}"})
+        finally:
+            server.finish()
+    seen = _answers(world)["page split t-tundra"]
+    assert "TUNDRA-skill-7f3a" in seen and _forbidden("tundra", seen) == []
+
+
 def test_the_threads_project_without_its_filters_is_caught(world, monkeypatch):
     """Its note is looked up for the account and then read for it again."""
     monkeypatch.setattr(threadpage, "project_of", _personal_view(threadpage, "project_of", 2))

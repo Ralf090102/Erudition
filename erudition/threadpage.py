@@ -359,7 +359,7 @@ class Threads:
         if bound is None or record is None or not record.started:
             return None
         folder = None if access.same_folder(bound.config_dir, access.personal_config_dir()) else bound.config_dir
-        split = sessions.split_for(sessions.PROVIDERS[bound.provider], record, folder, self._cache(), vault=self.vault)
+        split = sessions.split_for(sessions.PROVIDERS[bound.provider], record, bound.account, folder, self._cache(), vault=self.vault)
         return _split_json(split, Shown(self.vault, view)) if split else None
 
     def context_settings(self, thread: str, view: AccountView | None) -> dict[str, Any]:
@@ -472,7 +472,7 @@ class Threads:
             return None
         provider, cache = sessions.PROVIDERS[bound.provider], self._cache()
         limit = sessions.compacts_at(provider, record, bound.account, cache)
-        split = sessions.kept_split(provider, record, cache)
+        split = sessions.kept_split(provider, record, bound.account, cache)
         shown = Shown(self.vault, view)
         steps = sessions.steps_for(provider, record, split)
         found = sessions.message_items(record, split, self.vault) if steps is not None else {}
