@@ -87,6 +87,7 @@ _ACCOUNT_WARNINGS = {"done": _STEP_FAILED, "refused": "Nothing was changed: this
 _OTHER_ACCOUNTS_THREAD = "Another account works in this thread now."
 _NOTE_TYPES = ("project", "area")
 _ID_CHARS = 128
+_THREAD_CHARS = 1024
 
 
 @dataclass(frozen=True)
@@ -109,6 +110,9 @@ class Limits:
     doctor_fresh: float = 24 * 3600
     doctor_recheck: float = 60
     doctor_timeout: float = 120
+    t3_every: float = 15
+    t3_stale: float = 30
+    t3_written: float = 26 * 3600
     body: int = 64 * 1024
 
 
@@ -202,6 +206,61 @@ class Doctor:
         except (OSError, ValueError) as exc:
             why = str(exc)
         return f"erudition doctor gave no result ({why})"
+
+
+class T3Watch:
+    """T3 Code's word on this machine's bound threads, asked beside the
+    server, never while a request waits: every `t3_every` seconds while a
+    page asks for anything, and at once when the kept word is older than
+    that. A word older than `t3_stale` seconds counts as none. Only threads
+    whose transcript was written in the last `t3_written` seconds are asked
+    about."""
+
+    def __init__(self, threads: threadpage.Threads, limits: Limits,
+                 ask: Callable[[str], threadpage.T3Said | None] = threadpage.t3_thread):
+        self.threads, self.limits, self.ask = threads, limits, ask
+        self.kept: dict[str, threadpage.T3Said] = {}
+        self.wake, self.stopped = threading.Event(), threading.Event()
+        self.lock = threading.Lock()
+        self.worker: threading.Thread | None = None
+        self.asked_at = 0.0
+        self.refreshed_at = float("-inf")
+
+    def said(self, thread: str) -> threadpage.T3Said | None:
+        found = self.kept.get(thread)
+        return found if found and time.monotonic() - found.at <= self.limits.t3_stale else None
+
+    def asked(self) -> None:
+        """A page asked for something: keep the word fresh while pages ask."""
+        with self.lock:
+            self.asked_at = time.monotonic()
+            if self.worker is None:
+                self.worker = threading.Thread(target=self._run, name="t3 watch", daemon=True)
+                self.worker.start()
+        if time.monotonic() - self.refreshed_at > self.limits.t3_every:
+            self.wake.set()
+
+    def stop(self) -> None:
+        self.stopped.set()
+        self.wake.set()
+
+    def _run(self) -> None:
+        while not self.stopped.is_set():
+            if time.monotonic() - self.asked_at < self.limits.page_silent:
+                self.refresh()
+            self.wake.wait(self.limits.t3_every)
+            self.wake.clear()
+
+    def refresh(self) -> None:
+        self.refreshed_at = time.monotonic()
+        for thread in self.threads.written_within(self.limits.t3_written):
+            if self.stopped.is_set():
+                return
+            found = self.ask(thread)
+            if found is None:
+                self.kept.pop(thread, None)
+            else:
+                self.kept[thread] = found
 
 
 class Syncer:
@@ -396,6 +455,7 @@ class Server(ThreadingHTTPServer):
         self.doctor = Doctor(config, limits, doctor_command)
         self.syncer = Syncer(config, limits)
         self.threads = threadpage.Threads(config)
+        self.t3 = T3Watch(self.threads, limits)
         self.remembered: dict[str, tuple[float, list[reader.Extra]]] = {}
         self.static = static_files()
         self.busy = 0
@@ -444,29 +504,40 @@ class Server(ThreadingHTTPServer):
         return document
 
     def thread(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        document = self.threads.document(_text(body, "thread", _ID_CHARS), view, dt.datetime.now().astimezone())
+        thread = _text(body, "thread", _THREAD_CHARS)
+        document = self.threads.document(thread, view, dt.datetime.now().astimezone(), self.t3.said(thread),
+                                         self._settings(view))
         return {**document, "sync": self.syncer.document(view)}
 
     def recent(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         return {"threads": self.threads.listing(view)}
 
+    def active(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """The viewer's working, waiting and lately idle threads, from kept
+        data and the background refresh's word: it asks nothing."""
+        return {"threads": self.threads.active(view, self._settings(view), dt.datetime.now().astimezone(), self.t3.said)}
+
+    def _settings(self, view: AccountView | None) -> dict[str, threadpage.Setting]:
+        return threadpage.settings(self.config.vault_path, view.account if view else access.PERSONAL)
+
     def split(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        return {"split": self.threads.split(_text(body, "thread", _ID_CHARS), view)}
+        return {"split": self.threads.split(_text(body, "thread", _THREAD_CHARS), view)}
 
     def context_settings(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        return self.threads.context_settings(_text(body, "thread", _ID_CHARS), view)
+        return self.threads.context_settings(_text(body, "thread", _THREAD_CHARS), view)
 
     def change_setting(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        thread, kind, key, to = (_text(body, name, _ID_CHARS) for name in ("thread", "kind", "key", "state"))
+        thread = _text(body, "thread", _THREAD_CHARS)
+        kind, key, to = (_text(body, name, _ID_CHARS) for name in ("kind", "key", "state"))
         if kind not in ("server", "skill"):
             raise Refused(400, "kind is server or skill.")
         return self.threads.change_setting(thread, kind, key, to, view)
 
     def undo_setting(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        return self.threads.undo_setting(_text(body, "thread", _ID_CHARS), _text(body, "change", _ID_CHARS), view)
+        return self.threads.undo_setting(_text(body, "thread", _THREAD_CHARS), _text(body, "change", _ID_CHARS), view)
 
     def compact(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        return self.threads.compact(_text(body, "thread", _ID_CHARS), _text(body, "instructions", empty=True), view)
+        return self.threads.compact(_text(body, "thread", _THREAD_CHARS), _text(body, "instructions", empty=True), view)
 
     def note(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         note = reader.note(self.config.vault_path, _text(body, "path"), view)
@@ -700,6 +771,7 @@ class Server(ThreadingHTTPServer):
     def finish(self) -> None:
         """Take no new request and let the running ones end. A second Ctrl-C
         stops the waiting."""
+        self.t3.stop()
         self.shutdown()
         self.server_close()
         with contextlib.suppress(KeyboardInterrupt), self.idle:
@@ -757,7 +829,8 @@ def _draft_answer(report: pending.ResolveReport, warnings: list[str | None]) -> 
 
 _Route = Callable[[Server, dict[str, Any], AccountView | None], dict[str, Any]]
 _ROUTES: dict[str, _Route] = {
-    "/api/thread": Server.thread, "/api/threads": Server.recent, "/api/split": Server.split, "/api/note": Server.note,
+    "/api/thread": Server.thread, "/api/threads": Server.recent, "/api/active": Server.active, "/api/split": Server.split,
+    "/api/note": Server.note,
     "/api/search": Server.search, "/api/objectives": Server.objectives, "/api/memories": Server.all_memories,
     "/api/memories/change": Server.change_memory, "/api/memories/delete": Server.delete_memory,
     "/api/memories/undo": Server.undo_memory, "/api/sync": Server.sync, "/api/settings": Server.save_settings,
@@ -871,7 +944,7 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(400, "account is missing.")
         if path == "/control/login-link" and thread is None:
             return self._json({"link": self.server.login_link(account), "account": account})
-        thread = _text(body, "thread", _ID_CHARS)
+        thread = _text(body, "thread", _THREAD_CHARS)
         if path == "/control/login-link":
             return self._json({"link": self.server.login_link(account, thread), "account": account})
         if path == "/control/bind":
@@ -909,7 +982,7 @@ class Handler(BaseHTTPRequestHandler):
         if path not in ("/api/ping", "/api/bye"):
             raise Refused(404, "Nothing here.")
         page = _text(body, "page", 64)
-        thread = None if body.get("thread") is None else _text(body, "thread", _ID_CHARS)
+        thread = None if body.get("thread") is None else _text(body, "thread", _THREAD_CHARS)
         assert self.login is not None
         (session.seen if path == "/api/ping" else session.closed)(page, Login(self.login.account, thread))
         return self._json({"ok": True})
@@ -940,6 +1013,7 @@ class Handler(BaseHTTPRequestHandler):
         self.login = self.server.session.login_of(self.headers.get(KEY_HEADER))
         if self.login is None:
             raise Refused(403, _LOGGED_OUT, "login")
+        self.server.t3.asked()
         return self.server.view_of(self.login.account)
 
     def _json(self, document: dict[str, Any], status: int = 200) -> None:

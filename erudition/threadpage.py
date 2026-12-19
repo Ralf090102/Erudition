@@ -482,6 +482,16 @@ class Threads:
             "ridge": {"points": [list(point) for point in record.growth], "marks": marks},
         }
 
+    def written_within(self, seconds: float) -> list[str]:
+        """Every bound thread on this machine, of any account, whose
+        transcript was written in the last `seconds`."""
+        oldest, found = time.time() - seconds, []
+        for bound in self._bound(None):
+            with contextlib.suppress(OSError):
+                if bound.transcript.stat().st_mtime >= oldest:
+                    found.append(bound.thread)
+        return found
+
     def _bound(self, view: AccountView | None) -> list[Bound]:
         """The viewer's bound threads, one a transcript: the latest bound."""
         folders = _folders(self.vault, view)

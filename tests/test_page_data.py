@@ -333,3 +333,73 @@ def test_the_thread_page_gives_state_near_frees_and_turns_left(vault):
     assert (document["frees"], document["turns_left"], document["context"]["groups"]) == (row["frees"], row["turns_left"], row["groups"])
     unknown = thread_page(vault, None)
     assert (unknown["thread_state"], unknown["waiting_known"], unknown["link"]) == ("working", False, None)
+
+
+def plant_threads(vault, tmp_path, count: int) -> list[str]:
+    """`count` more personal threads like Garden's, each its own session."""
+    planted = []
+    for n in range(count):
+        session = f"44444444-2222-4333-8444-{n:012}"
+        log = page_world.garden_session(vault, tmp_path / "code")
+        log.base["sessionId"] = session
+        log.lines = [json.dumps({**json.loads(line), "sessionId": session}) for line in log.lines]
+        threadpage.bind(vault, f"thread-planted-{n}", str(log.save(personal_config_dir())))
+        planted.append(f"thread-planted-{n}")
+    return planted
+
+
+@pytest.fixture
+def clock(vault, monkeypatch):
+    """`datetime.now()` a minute after Garden's last write, running on."""
+    real = dt.datetime
+    late = real.now(dt.timezone.utc) - (last_write(vault, "thread-garden") + dt.timedelta(minutes=1))
+
+    class Shifted(real):
+        @classmethod
+        def now(cls, tz=None):
+            return real.now(tz) - late
+
+    monkeypatch.setattr(dt, "datetime", Shifted)
+
+
+def test_active_answers_fast_and_asks_neither_the_program_nor_t3_code(vault, tmp_path, page, monkeypatch, clock):
+    """Spies on every way out: `summarise.run` (T3 Code and the program's
+    `/context`) and the program's split."""
+    plant_threads(vault, tmp_path, 10)
+    calls: list[str] = []
+    real_run, real_split = summarise_run(), sessions.ClaudeCode.split
+    monkeypatch.setattr("erudition.summarise.run", lambda *a, **k: calls.append(threading.current_thread().name) or real_run(*a, **k))
+    monkeypatch.setattr(sessions.ClaudeCode, "split", lambda *a, **k: calls.append("split") or real_split(*a, **k))
+    server = page(t3_every=3600)
+    server.server.t3.stop()
+    status, first = server.ask("/api/active", {})
+    assert status == 200 and len(first["threads"]) == 12
+    started = time.perf_counter()
+    status, again = server.ask("/api/active", {})
+    took = time.perf_counter() - started
+    assert status == 200 and took < 0.3, f"{took:.3f} s"
+    assert calls == []
+    assert {row["waiting_known"] for row in again["threads"]} == {False}
+
+
+def summarise_run():
+    from erudition import summarise
+
+    return summarise.run
+
+
+def test_the_background_refresh_gives_t3_codes_word_to_the_route(vault, tmp_path, page, clock):
+    (tmp_path / "bin/t3-status").write_text("running", encoding="utf-8")
+    (tmp_path / "bin/t3-pending").write_text("1", encoding="utf-8")
+    server = page(t3_every=0.2)
+    for _ in range(100):
+        rows = {row["thread"]: row for row in server.ask("/api/active", {})[1]["threads"]}
+        if rows and all(row["waiting_known"] for row in rows.values()):
+            break
+        time.sleep(0.1)
+    assert {thread: (row["state"], row["waiting_known"]) for thread, row in rows.items()} == {
+        "thread-garden": ("waiting", True), "thread-bakery": ("waiting", True)}
+    assert rows["thread-garden"]["link"] == "https://app.t3.codes/threads/env-page/thread-garden"
+    shown = (tmp_path / "bin/t3-shown.txt").read_text(encoding="utf-8").split()
+    assert set(shown) == {"thread-garden", "thread-bakery"}
+
