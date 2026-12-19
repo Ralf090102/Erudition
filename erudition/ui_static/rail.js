@@ -18,18 +18,25 @@ const narrow = matchMedia("(max-width: 899.98px)");
 
 /* --- what it reads --- */
 
-/* The newest `/api/home` answer, from the rail's own asking or from Home's. */
+/* The newest `/api/home` answer, from the rail's own asking or from Home's:
+   every asker takes a turn from `asking()` before it asks, and an answer to
+   an older turn than the one drawn is dropped. */
 export const homeDoc = () => R.doc;
 export const homeFailed = () => R.failed;
-export function heard(doc) {
-  if (!doc || doc.error) return;
+export const asking = () => ++R.asked;
+export function heard(doc, turn) {
+  if (!doc || doc.error || turn < R.drawn) return;
+  R.drawn = turn;
   R.doc = doc;
   R.failed = null;
   news();
 }
-export async function refresh() {
+/* The server records each `/api/home` call as a visit that showed the Log
+   lines; a view that shows them asks with `visit`, the rail's own looks say
+   they are polls. */
+export async function refresh(visit = false) {
   if (!S.key || S.out || !S.entry) return;
-  const turn = ++R.asked, said = await call("/api/home");
+  const turn = asking(), said = await call(visit ? "/api/home" : "/api/home?poll=1");
   if (turn < R.drawn || S.out) return;
   R.drawn = turn;
   if (said.error) R.failed = said.error;
@@ -41,8 +48,8 @@ function news() {
   document.title = tabTitle(R.part);
   dispatchEvent(new Event("home-changed"));
 }
-setInterval(refresh, POLL_MS);
-document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") refresh(); });
+setInterval(() => { if (!document.hidden) refresh(); }, POLL_MS);
+document.addEventListener("visibilitychange", () => { if (!document.hidden) refresh(); });
 
 const rail = () => R.doc?.rail ?? null;
 const counts = () => rail()?.counts ?? {};

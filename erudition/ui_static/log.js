@@ -42,7 +42,7 @@ function entry(line, group, first, last) {
 
 /* --- the route --- */
 
-export const load = () => refresh();
+export const load = () => refresh(true);
 export function view(el) {
   const home = homeDoc();
   el.append(...[home ? storyPart(home) : homeFailed() ? failed("The log couldn't be loaded.", `${homeFailed()}.`, load) : muted("Loading")].flat(Infinity));
