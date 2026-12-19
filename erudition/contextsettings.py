@@ -369,8 +369,8 @@ def _tidy(acct: Account) -> None:
         with contextlib.suppress(OSError):
             if isinstance(undone, str) and _undone_before(undone, oldest):
                 path.unlink()
-            elif not found["key"]:
-                thread = record.get("thread")
+            elif not found["key"] and "thread" in record:
+                thread = record["thread"]
                 os.replace(path, path.with_name(f"{thread_key(thread if isinstance(thread, str) else None)}-{path.name}"))
 
 

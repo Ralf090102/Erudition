@@ -15,6 +15,8 @@ import json
 import os
 import subprocess
 import sys
+import threading
+import time
 
 import pytest
 
@@ -43,10 +45,14 @@ def test_ctrl_c_in_its_console_stops_it_and_leaves_no_state(vault, tmp_path):
         env={**os.environ, "PYTHONIOENCODING": "utf-8"}, creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=hidden)
     try:
         assert server.stdout is not None
-        said = [server.stdout.readline()]
-        while said[-1] and not said[-1].startswith("http://"):
-            said.append(server.stdout.readline())
-        assert said[-1].startswith("http://"), said
+        said: list[str] = []
+        reader = threading.Thread(target=lambda: said.extend(iter(server.stdout.readline, "")), daemon=True)
+        reader.start()
+        deadline = time.monotonic() + 60
+        while not any(line.startswith("http://") for line in said) and time.monotonic() < deadline:
+            assert server.poll() is None, said
+            time.sleep(0.1)
+        assert any(line.startswith("http://") for line in said), said
         assert (vault / ".erudition/ui.json").exists()
 
         sent = subprocess.run([sys.executable, "-c", SEND_CTRL_C, str(server.pid)], capture_output=True, text=True,
@@ -54,10 +60,12 @@ def test_ctrl_c_in_its_console_stops_it_and_leaves_no_state(vault, tmp_path):
         assert sent.returncode == 0, sent.stderr
 
         assert server.wait(30) == 0
-        assert "Stopped." in server.stdout.read()
+        reader.join(10)
+        assert "Stopped." in "".join(said)
         assert not (vault / ".erudition/ui.json").exists()
     finally:
-        server.kill()
+        # platform: kill() ends only the Python process; /T takes its children with it
+        subprocess.run(["taskkill", "/F", "/T", "/PID", str(server.pid)], capture_output=True, timeout=30)
         server.wait(10)
         if server.stdout:
             server.stdout.close()

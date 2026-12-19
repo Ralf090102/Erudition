@@ -660,3 +660,19 @@ def test_a_record_name_that_holds_no_real_time_is_left_alone(world):
     cs.set_skill(acct, "docs", "off", thread="thread-1")
 
     assert odd.exists()
+
+
+def test_an_old_record_that_cant_be_read_keeps_its_name(world, monkeypatch):
+    """A read that fails (Windows, while another writer renames the file)
+    must not rename the record under the no-thread key: it would leave its
+    thread's story for good."""
+    acct = _account(world)
+    change = cs.set_skill(acct, "tidy", "off", thread="thread-1")
+    old = acct.changes / f"{change.id.split('-', 1)[1]}.json"
+    (acct.changes / f"{change.id}.json").rename(old)
+    reads = cs.dailynote.read_json
+    monkeypatch.setattr(cs.dailynote, "read_json", lambda path: {} if path == old else reads(path))
+
+    cs.set_skill(acct, "docs", "off", thread="thread-2")
+
+    assert old.exists()
