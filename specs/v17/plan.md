@@ -237,4 +237,9 @@ What holds and stays: no sideways scroll at any width, the bar's colours and swa
 
 ## Amendments
 
+- 2026-12-19 (the user, at sign-off): **0.17.2 builds in parallel** with waves 1 and 2 on its own branch (no shared files), ships as planned, and is merged into the version branch before wave 3. Wave 1 no longer waits on it.
+- 2026-12-19 (the user): **PR shape**: the waves merge into the version branch `v17/build`; PRs to `main` are the 0.17.2 fixes, release 0.17.2, v17 whole (after 13), release 0.18.0, and 0.18.1 if the smoke run finds faults. Each merges on the user's ship through the merge gate.
+- 2026-12-19 (the user): **T12 without pauses**: each wave's screenshots are posted to the user and the build continues; a change the user asks for is logged here.
+- 2026-12-19 (the user): **01's fallbacks apply without asking**: no way to focus a thread from the page gives the no-button waiting card; no source for another machine's thread sizes leaves those threads off Home and drops `linked_machines`.
+
 (none)
