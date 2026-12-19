@@ -77,14 +77,11 @@ h2 + .memory { border-top: 0; padding-top: 0; }
   .note h1 { font-size: 21px; }
 }
 
-/* Search results. */
-.snippet { overflow-wrap: break-word; }
-
 /* New since you last looked, at the top of Memories (D17). */
 #new { gap: 12px; }
 #new > .row { align-items: center; }
 .new-list { display: grid; gap: 8px; }
-.new-list li { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 2px 12px; align-items: baseline; }
+.new-list li { display: grid; grid-template-columns: 76px minmax(0, 1fr); gap: 2px 12px; align-items: baseline; overflow-wrap: anywhere; }
 .new-list li > .small { grid-column: 2; }
 .new-list .title { font-weight: 600; }
 
@@ -92,7 +89,6 @@ h2 + .memory { border-top: 0; padding-top: 0; }
 .health { display: grid; grid-template-columns: minmax(0, 1fr); gap: 22px; }
 .health > section { display: grid; gap: 10px; }
 .health .summary { font-size: var(--typography-card-title-font-size); font-weight: 600; }
-.problem { overflow-wrap: break-word; }
 .run { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 4px 6px; max-width: 100%; vertical-align: middle; }
 .run code { background: var(--code-bg); border-radius: var(--r-small); padding: 1px 5px; overflow-wrap: anywhere; }
 .run button { padding: 2px 8px; }

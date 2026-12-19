@@ -200,7 +200,7 @@ def check_memories_are_corrected_and_deleted(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     tools = s.vault.parent / "home/.claude/projects/-code-garden/memory/tools.md"
     page = s.beside(SHOP, at="#/memories")
-    assert page.locator(".card h2").all_inner_texts()[0] == "In your notes"
+    assert page.locator(".card:not(#new) h2").all_inner_texts()[0] == "In your notes"
     only, text = page.get_by_label("Show only memories with this text"), page.get_by_label("The text of Garden tools")
     only.press_sequentially("shed")
     assert page.locator(".memory").count() == 1 and only.input_value() == "shed"
@@ -613,6 +613,7 @@ def check_new_items_are_drawn_newest_first(site: Callable[..., Site]) -> None:
     assert titles == ["Newest", "Middle", "Oldest"], titles
     page.get_by_role("link", name="Middle").click()
     soon(page, lambda: "open=m1" in page.url)
+    s.context.unroute_all(behavior="ignoreErrors")
 
 
 def check_memory_names_are_words_and_copies_say_where_else(site: Callable[..., Site]) -> None:
@@ -631,6 +632,7 @@ def check_memory_names_are_words_and_copies_say_where_else(site: Callable[..., S
     assert memory(page, "Feedback no trailers").count() == 1 and page.get_by_text("feedback_no_trailers").count() == 0
     copies = [squeeze(text) for text in memory(page, copied[0]).locator("summary").all_inner_texts()]
     assert len(copies) == 2 and all("also in" in text for text in copies), copies
+    s.context.unroute_all(behavior="ignoreErrors")
 
 
 def check_a_note_has_one_way_back(site: Callable[..., Site]) -> None:

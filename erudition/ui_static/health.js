@@ -57,7 +57,10 @@ function withCode(text, key) {
     return COMMAND.test(code) ? command(code, `${key} ${at}`) : h("code", {}, code);
   });
 }
-const command = (text, key) => h("span", {class: "run"}, h("code", {class: "command"}, text), " ", copyButton(text, `copy ${key}`));
+/* Only the personal account runs these: a work account is shown them as
+   code, without Copy, so none is pasted into its own sessions. */
+const isPersonal = () => homeDoc()?.rail?.account ? homeDoc().rail.account.reads === null : false;
+const command = (text, key) => h("span", {class: "run"}, h("code", {class: "command"}, text), isPersonal() ? [" ", copyButton(text, `copy ${key}`)] : null);
 function problemRow(problem, at) {
   const key = `${problem.account ?? ""} ${problem.name} ${at}`;
   return h("p", {class: "problem"}, h("b", {}, `${problem.name}${problem.status === "fail" ? " failed" : ", warning"}`),
