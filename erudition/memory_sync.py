@@ -17,6 +17,7 @@ import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Literal
 
 from erudition import logline
 from erudition.dailynote import WORKDIR, _retrying, ensure_workdir, read_json, write_bytes_atomic
@@ -163,14 +164,16 @@ class _Mirror:
         The agent takes no lock, so a file that changed meanwhile starts the
         merge over; one that keeps changing is left to the next run."""
         dest = self.target / INDEX
-        lines = None if source is None else source.decode("utf-8").replace("\r\n", "\n").rstrip("\n").split("\n")
-        if self._blocked(dest):
+        text = _utf8(source)
+        if self._blocked(dest) or text is False:
             self.kept.append(INDEX)
             return self.last_block
+        lines = None if text is None else text.replace("\r\n", "\n").rstrip("\n").split("\n")
         for _ in range(_INDEX_TRIES):
             raw = dest.read_bytes() if dest.exists() else None
             start_over = raw is not None and self.first_run and (raw == source or self._ours(INDEX, raw))
-            merged = self._merged("" if raw is None or start_over else raw.decode("utf-8"), lines)
+            have = _utf8(None if start_over else raw)
+            merged = None if have is False else self._merged(have or "", lines)
             if merged is None:
                 self.kept.append(INDEX)
                 return self.last_block
@@ -274,6 +277,14 @@ def _replace_if_it_holds(vault: Path, target: Path, data: bytes, expected: bytes
         return _retrying(replace, temp)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def _utf8(data: bytes | None) -> str | None | Literal[False]:
+    """`data` as text; None for None, False for bytes that aren't UTF-8."""
+    try:
+        return None if data is None else data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
 
 
 def _is_inside(rel: object) -> bool:

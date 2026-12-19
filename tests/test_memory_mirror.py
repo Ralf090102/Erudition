@@ -278,6 +278,18 @@ def test_crlf_outside_the_block_is_kept(world):
     assert data.startswith(b"# Notes\r\n\r\nmine\r\n") and b"\n" not in data.replace(b"\r\n", b"")
 
 
+@pytest.mark.parametrize("where", ["local", "vault"])
+def test_an_index_that_is_not_utf8_is_left_alone_and_named(world, where):
+    source, target = world.vault / "Memory", world.claude(world.vault)
+    index = put(target / "MEMORY.md", "mine\n")
+    (index if where == "local" else source / "MEMORY.md").write_bytes(b"caf\xe9\n")
+    before = index.read_bytes()
+    report = memory_sync.mirror(source, target, "Memory")
+    assert report.ok and report.kept == ["MEMORY.md"]
+    assert index.read_bytes() == before
+    assert (target / "feedback_style.md").read_text() == "Short commits.\n"
+
+
 def test_the_block_goes_when_the_vault_has_no_index(world):
     folder = world.claude(world.vault)
     own_memories(folder)
