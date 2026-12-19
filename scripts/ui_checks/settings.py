@@ -140,3 +140,39 @@ def check_the_setting_is_kept(site: Callable[..., Site]) -> None:
     s.page.reload()
     s.page.wait_for_selector("#app[aria-busy=false]")
     assert not box.is_checked() and threadpage.settings(s.vault, "personal")["open_in_threads"] is False
+
+
+# --- the Settings view (v17/09) -------------------------------------------------
+
+TABS = {"appearance": "Appearance", "home": "Home", "context": "Context window", "access": "Account and access",
+        "machines": "Machines", "about": "About"}
+
+
+def settings_tabs(page: Page) -> Locator:
+    return page.locator("#app").get_by_role("navigation", name="Settings")
+
+
+def current_tab(page: Page) -> str:
+    return settings_tabs(page).locator("[aria-current=page]").inner_text()
+
+
+def check_each_settings_tab_has_its_own_address(site: Callable[..., Site]) -> None:
+    """A tab is in the address: it can be linked, it survives a reload, and
+    Back goes to the tab before it."""
+    s = site(shop, page_world)
+    page = s.page
+    go(page, "#/settings")
+    assert settings_tabs(page).get_by_role("link").all_inner_texts() == list(TABS.values())
+    assert current_tab(page) == "Appearance"
+    for slug, name in TABS.items():
+        settings_tabs(page).get_by_role("link", name=name, exact=True).click()
+        page.wait_for_url(f"**/#/settings/{slug}")
+        soon(page, lambda name=name: current_tab(page) == name)
+        page.locator("#app").get_by_role("heading", name=name, exact=True).wait_for()
+    page.reload()
+    page.wait_for_selector("#app[aria-busy=false]")
+    assert current_tab(page) == "About"
+    page.go_back()
+    page.wait_for_url("**/#/settings/machines")
+    soon(page, lambda: current_tab(page) == "Machines")
+    page.locator("#app").get_by_role("heading", name="Machines", exact=True).wait_for()
