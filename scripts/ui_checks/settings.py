@@ -457,3 +457,73 @@ def check_sign_out_leaves_the_signed_out_view(site: Callable[..., Site]) -> None
     page.reload()
     page.get_by_text(LOGGED_OUT).wait_for()
     assert not keyed, keyed
+
+
+def with_a_broken_theme(vault: Path) -> None:
+    dusky(vault)
+    (vault / themes.FOLDER / "Half.json").write_text('{"name": "Half", "accent": ', encoding="utf-8")
+
+
+def check_every_settings_tab_reads_well(site: Callable[..., Site], shots: Path) -> None:
+    """axe finds nothing serious on any tab, night or day; at 400, 560 and
+    1280 px nothing scrolls sideways but the tab bar, inside itself."""
+    for scheme, name in (("dark", "night"), ("light", "day")):
+        s = site(with_a_broken_theme, page_world, color_scheme=scheme)
+        page = s.page
+        for tab in TABS:
+            tab_text(page, tab)
+            no_findings(page)
+            for width in WIDTHS:
+                page.set_viewport_size({"width": width, "height": 900})
+                page.wait_for_timeout(50)
+                fits(page, f"settings {tab} {name}")
+                bar = page.evaluate("(el => [el.scrollWidth, el.clientWidth])(document.querySelector('.settings-tabs'))")
+                assert bar[0] > bar[1] if width == 400 else width == 560 or bar[0] <= bar[1], (tab, width, bar)
+                page.screenshot(path=shots / f"settings-{name}-{tab}-{width}.png", full_page=True)
+            page.set_viewport_size({"width": 1280, "height": 900})
+        s.close()
+
+
+def stops(page: Page, limit: int = 40) -> list[str]:
+    """What Tab reaches in the view, from the first tab of the bar on."""
+    page.locator(".settings-tabs a").first.focus()
+    found = [focused(page)]
+    for _ in range(limit):
+        page.keyboard.press("Tab")
+        if not page.evaluate("document.getElementById('app').contains(document.activeElement)"):
+            break
+        found.append(focused(page))
+    return found
+
+
+def check_every_settings_control_works_by_keyboard(site: Callable[..., Site]) -> None:
+    """Every control of a tab is a Tab stop, a radio group moves with the
+    arrows, a tab is chosen with Enter and keeps the focus on the bar."""
+    s = site(shop, page_world)
+    page = appearance_tab(s)
+    reached = stops(page)
+    assert reached == [*(f"tab {slug}" for slug in TABS), "appearance system", "accent Red", "accent hex", "theme", "motion system"], reached
+    page.get_by_role("radiogroup", name="Day or night").get_by_role("radio", name="System").focus()
+    with page.expect_response("**/api/settings"):
+        page.keyboard.press("ArrowLeft")
+    soon(page, lambda: threadpage.settings(s.vault, "personal")["appearance"] == "dark")
+    page.get_by_role("radio", name="Red", exact=True).focus()
+    with page.expect_response("**/api/settings"):
+        page.keyboard.press("ArrowRight")
+    soon(page, lambda: threadpage.settings(s.vault, "personal")["accent"] == themes.ACCENTS["Amber"])
+    page.locator(".settings-tabs a", has_text="Context window").focus()
+    page.keyboard.press("Enter")
+    page.wait_for_url("**/#/settings/context")
+    soon(page, lambda: current_tab(page) == "Context window")
+    page.get_by_label("Near its limit").wait_for()
+    assert focused(page) == "tab context", focused(page)
+    reached = stops(page)
+    assert reached[6:] == ["near_limit", "breakdown_open largest"], reached
+    go(page, "#/settings/home")
+    assert stops(page)[6:] == ["idle_hours", "today_lines", "open_in_threads"]
+    page.get_by_label("Open the page beside every new thread").focus()
+    with page.expect_response("**/api/settings"):
+        page.keyboard.press("Space")
+    soon(page, lambda: threadpage.settings(s.vault, "personal")["open_in_threads"] is False)
+    go(page, "#/settings/about")
+    assert stops(page)[6:] == ["about health", "licence anton", "licence montserrat", "licence dm-mono", "sign out"]
