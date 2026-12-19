@@ -1172,6 +1172,20 @@ def check_a_note_reads_well(site: Callable[..., Site]) -> None:
     assert -1 < at < 400, f"the heading is at {at}"
 
 
+def check_a_heading_in_a_note_has_more_room_above_it_than_a_paragraph(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at=f"#/note/{OVEN}")
+    page.locator(".note .text h2").first.wait_for()
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(50)
+        gaps = page.evaluate("""[...document.querySelectorAll('.note .text > *')].slice(1).map(el => [
+            /^H[12]$/.test(el.tagName), el.getBoundingClientRect().top - el.previousElementSibling.getBoundingClientRect().bottom])""")
+        above = [gap for heading, gap in gaps if heading]
+        others = [gap for heading, gap in gaps if not heading]
+        assert above and others and min(above) > max(others), f"at {width} px: headings {above}, the rest {others}"
+
+
 def check_obsidian_opens_and_is_counted(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.beside(SHOP, at=f"#/note/{OVEN}")
@@ -1222,6 +1236,27 @@ def check_search_as_you_type(site: Callable[..., Site]) -> None:
     theirs = s.beside("thread-bakery", "acme", at="#/search/form")
     theirs.locator(".hit", has_text="10 Mar").first.wait_for()
     assert theirs.get_by_role("link", name="10 Mar").count() == 0, "a day the account can't open is a link"
+
+
+def check_a_snippet_is_one_line_of_text(site: Callable[..., Site]) -> None:
+    """Each match sits right after the text before it, or starts a new line
+    at the snippet's left edge: the snippet wraps as text, never as columns."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search/oven")
+    page.locator(".hit mark").first.wait_for()
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(50)
+        gaps = page.evaluate("""[...document.querySelectorAll('.hit mark')].map(mark => {
+            const before = mark.previousSibling, own = mark.getClientRects()[0];
+            if (!before || before.nodeType !== Node.TEXT_NODE || !before.textContent.trim()) return 0;
+            const range = document.createRange();
+            range.selectNodeContents(before);
+            const end = [...range.getClientRects()].at(-1);
+            return Math.abs(own.top - end.top) < 2 ? own.left - end.right : own.left - mark.parentElement.getBoundingClientRect().left;
+        })""")
+        assert gaps and all(abs(gap) < 2 for gap in gaps), f"at {width} px a match stands apart from its text: {gaps}"
+        assert page.locator(".hit").first.bounding_box()["height"] < 200, f"at {width} px a result is a column"
 
 
 def check_a_later_answer_never_replaces_a_newer_one(site: Callable[..., Site]) -> None:
@@ -1776,6 +1811,25 @@ def check_the_parts_of_a_full_context_add_up(site: Callable[..., Site]) -> None:
     assert page.locator(".part.free").count() == 0 and "Free" not in page.locator(".legend").inner_text()
 
 
+
+def check_the_legend_and_the_tree_share_one_base(site: Callable[..., Site]) -> None:
+    """Set-up 40k of a thread that compacts at 160k is 25 % in both, not
+    20 % of the model's 200k window in the tree."""
+    s, page = working(site)
+    split = {"tokens": 100_000, "window": 200_000, "parts": [
+        {"group": "setup", "name": "System prompt", "tokens": 40_000,
+         "items": [{"name": "the prompt", "tokens": 40_000, "source": "reported"}]},
+        {"group": "conversation", "name": "Messages", "tokens": 60_000}]}
+    now = {"tokens": 100_000, "limit": 160_000, "share": 0.625, "window": 200_000, "split": split, "messages": None, "top": []}
+    answers(page, "/api/thread", lambda said: said["context"].update(now))
+    page.get_by_role("button", name="Show what fills it").click()
+    page.get_by_text("100k tokens in use.").wait_for(timeout=8_000)
+    legend = [squeeze(text) for text in page.locator(".legend li").all_inner_texts()]
+    tree = [squeeze(text) for text in page.locator("#fills .items > .tree > li > .line").all_inner_texts()]
+    assert "Set-up: tools, skills, CLAUDE.md 25%" in legend and "Conversation 38%" in legend, legend
+    assert tree == ["Messages 60k 38% reported", "System prompt 40k 25% reported"], tree
+
+
 # --- what fills it, item by item (v16) -----------------------------------------
 
 GARDEN = "thread-garden"
@@ -1827,8 +1881,8 @@ def check_what_fills_it_item_by_item(site: Callable[..., Site], shots: Path) -> 
         assert rows(page) == ["Messages", "Vault notes", "System prompt", "MCP tools", "Memory files", "Skills"], rows(page)
         fills = page.locator("#fills")
         line = squeeze(fills.locator(".items > .tree > li").first.inner_text())
-        assert line == "Messages 46k 23% \u2248", line
-        assert squeeze(fills.locator(".items > .tree > li").nth(2).inner_text()) == "System prompt 3k 1% reported"
+        assert line == "Messages 46k 27% \u2248", line
+        assert squeeze(fills.locator(".items > .tree > li").nth(2).inner_text()) == "System prompt 3k 2% reported"
         key = fills.locator(".key")
         assert key.inner_text() == "No mark: exact. reported: as the program reported it. \u2248: Erudition's estimate.", key.inner_text()
         opens(page, "MCP tools")

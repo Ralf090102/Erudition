@@ -195,9 +195,9 @@ def test_a_look_is_kept_per_account_and_saving_twice_is_saving_once(vault):
 
 def test_counts_are_of_the_last_week_and_kept_for_sixty_days(vault):
     for back in (61, 59, 7, 6, 0, 0):
-        threadpage.count(vault, "open", TODAY - dt.timedelta(days=back))
-    threadpage.count(vault, "search", TODAY)
-    assert threadpage.counts(vault, TODAY) == {"open": 3, "search": 1, "obsidian": 0}
+        threadpage.count(vault, "personal", "open", TODAY - dt.timedelta(days=back))
+    threadpage.count(vault, "personal", "search", TODAY)
+    assert threadpage.counts(vault, "personal", TODAY) == {"open": 3, "search": 1, "obsidian": 0}
     kept = json.loads((vault / ".erudition/ui-counts.json").read_text(encoding="utf-8"))
     assert (TODAY - dt.timedelta(days=59)).isoformat() in kept and (TODAY - dt.timedelta(days=61)).isoformat() not in kept
 

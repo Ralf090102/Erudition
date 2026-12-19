@@ -77,7 +77,7 @@ function result(hit) {
   const to = hit.path && (outside ? address("memories", "", {open: hit.path}) : address("note", hit.path));
   return h("li", {class: "hit"}, h("p", {}, to ? h("a", {href: to, "data-k": `hit ${hit.kind} ${hit.path} ${hit.line[0]?.[0] ?? ""}`}, name) : h("b", {}, name), tag(KINDS[hit.kind] ?? hit.kind),
     h("span", {class: "small muted"}, " ", isLog ? hit.where : folderName(hit.where))),
-    h("p", {class: "small line"}, hit.line.map(([text, isHit]) => isHit ? h("mark", {}, text) : text.replace(/\[\[|\]\]/g, ""))));
+    h("p", {class: "small snippet"}, hit.line.map(([text, isHit]) => isHit ? h("mark", {}, text) : text.replace(/\[\[|\]\]/g, ""))));
 }
 const links = () => [...document.querySelectorAll(".hit a")];
 /* The arrows walk over the results and back up into the box. */

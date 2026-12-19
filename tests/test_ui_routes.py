@@ -197,6 +197,13 @@ def test_search_names_the_projects_the_viewer_may_see(visit):
         assert post(acme, "/api/search", {"query": query})[1]["projects"] == ["Bakery"]
 
 
+def test_home_counts_only_the_personal_accounts_own_clicks(visit):
+    personal, acme = visit(), visit("acme")
+    assert post(acme, "/api/count", {"what": "open"})[1] == {"ok": True}
+    assert post(personal, "/api/count", {"what": "open"})[1] == {"ok": True}
+    assert personal.home()["counts"] == {"open": 1, "search": 0, "obsidian": 0}
+
+
 def test_a_tick_is_stamped_with_the_servers_day(visit):
     """The server's clock stands at `NOW`; `date.today()` would be the real day."""
     _, answer = post(visit(), "/api/objectives", {"path": BAKERY, "request": {"do": "tick", "line": "- [ ] Holiday menu page"}})
