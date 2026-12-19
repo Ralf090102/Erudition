@@ -727,7 +727,7 @@ def check_compact_now(site: Callable[..., Site], shots: Path) -> None:
     page = s.beside(GARDEN)
     form = page.locator("form.compact")
     form.wait_for()
-    box, button = form.get_by_role("textbox", name="What the compaction should keep, if anything"), form.get_by_role("button", name="Compact now")
+    box, button = form.get_by_role("textbox", name="What the compaction should keep, if anything"), form.get_by_role("button", name="Compact", exact=True)
     assert box.get_attribute("maxlength") == "500"
     held: list[Route] = []
     page.route("**/api/compact", lambda route: held.append(route))
@@ -759,18 +759,18 @@ def check_compact_now(site: Callable[..., Site], shots: Path) -> None:
     s = site(normal, page_world, color_scheme="dark")
     page = s.beside(GARDEN)
     form = page.locator("form.compact")
-    form.get_by_role("button", name="Compact now").click()
+    form.get_by_role("button", name="Compact", exact=True).click()
     form.get_by_text("Compaction asked").wait_for()
     answers(page, "/api/thread", lambda said: said["context"].update(compactions=said["context"]["compactions"] + 1))
     form.get_by_text("Compacted", exact=True).wait_for(timeout=12_000)
-    assert form.get_by_role("button", name="Compact now").get_attribute("aria-disabled") is None
+    assert form.get_by_role("button", name="Compact", exact=True).get_attribute("aria-disabled") is None
     page.set_viewport_size({"width": 400, "height": 900})
     no_findings(page)
     page.screenshot(path=shots / "compact-done-400-dark.png")
     (s.vault.parent / "bin/t3-pending").write_text("1")
-    form.get_by_role("button", name="Compact now").click()
+    form.get_by_role("button", name="Compact", exact=True).click()
     form.get_by_text("The thread is waiting on a question.", exact=True).wait_for()
-    assert len(sent(s)) == 1 and form.get_by_role("button", name="Compact now").get_attribute("aria-disabled") is None
+    assert len(sent(s)) == 1 and form.get_by_role("button", name="Compact", exact=True).get_attribute("aria-disabled") is None
     page.screenshot(path=shots / "compact-refused-400-dark.png")
 
 
@@ -785,7 +785,7 @@ def check_compact_now_that_t3_code_was_slow_to_take_keeps_watching(site: Callabl
         asks.append(route)
         route.fulfill(json={"asked": True, "unsure": True})
     page.route("**/api/compact", slow)
-    button = form.get_by_role("button", name="Compact now")
+    button = form.get_by_role("button", name="Compact", exact=True)
     button.click()
     form.get_by_text("T3 Code took long to answer; the compaction may still come").wait_for()
     assert button.get_attribute("aria-disabled") == "true"
@@ -869,3 +869,38 @@ def check_another_thread_without_a_server_says_why(site: Callable[..., Site]) ->
     page.get_by_role("button", name="Try again").click()
     title(page, "Plan the beds")
     s.trouble[:] = [text for text in s.trouble if "ERR_FAILED" not in text]
+
+
+def check_compact_counts_from_when_it_is_pressed(site: Callable[..., Site]) -> None:
+    """The thread compacted on its own while the box held the focus (and the
+    page held its redraws for the typing): the compaction asked for after
+    it isn't taken for done by that one. The answers are changed in the
+    browser, standing in for a thread that compacted and goes on working."""
+    s = site(normal, page_world)
+    page = s.beside(GARDEN)
+    form = page.locator("form.compact")
+    form.wait_for()
+    box = form.get_by_role("textbox", name="What the compaction should keep, if anything")
+    box.click()
+    page.keyboard.type("keep the bed sizes")
+    form.evaluate("el => { el.dataset.held = 'yes'; }")
+    turns = iter(range(1, 1_000))
+
+    def compacted_and_working(said: dict) -> None:
+        context = said["context"]
+        context.update(compactions=context["compactions"] + 1, tokens=context["tokens"] + next(turns))
+    answers(page, "/api/thread", compacted_and_working)
+    with page.expect_response("**/api/thread", timeout=12_000):
+        pass
+    with page.expect_response("**/api/thread", timeout=12_000):
+        pass
+    page.wait_for_timeout(200)
+    assert form.evaluate("el => el.dataset.held") == "yes", "the form was drawn again: its count isn't the old one"
+    box.press("Enter")
+    form.get_by_text("Compaction asked").wait_for()
+    page.keyboard.press("Tab")
+    for _ in range(2):
+        with page.expect_response("**/api/thread", timeout=12_000):
+            pass
+    page.wait_for_timeout(300)
+    assert form.get_by_text("Compacted", exact=True).count() == 0, form.inner_text()

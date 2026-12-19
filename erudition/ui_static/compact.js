@@ -24,7 +24,7 @@ export function compactControl(thread, frees) {
     placeholder: "What to keep, if anything", oninput: event => { asked.text = event.target.value; }});
   text.value = asked.text;
   return h("form", {class: "compact", onsubmit: event => { event.preventDefault(); compactNow(thread); }}, text,
-    h("button", {"data-k": "compact", "aria-disabled": busy ? "true" : null}, "Compact now"),
+    h("button", {"data-k": "compact", "aria-disabled": busy ? "true" : null}, "Compact"),
     frees ? h("span", {class: "frees mono muted"}, `Frees ${tokens(frees)}`) : null,
     asked.state === "idle" ? null : h("p", {class: asked.state === "refused" ? "bad small" : "small muted"}, asked.state === "refused" ? asked.reason : SAYS[asked.state]));
 }
@@ -32,7 +32,7 @@ export function compactControl(thread, frees) {
 async function compactNow({thread, compactions}) {
   const asked = of(thread);
   if (asked.state === "sending" || WATCHING.includes(asked.state)) return;
-  const from = compactions ?? 0;
+  const from = asked.latest ?? compactions ?? 0;
   Object.assign(asked, {state: "sending", from});
   draw();
   const said = await call("/api/compact", {thread, instructions: asked.text.trim()});
@@ -50,11 +50,13 @@ async function compactNow({thread, compactions}) {
   draw();
 }
 
-/* Each answer about the thread: a compaction since the one asked for ends
-   the wait. */
+/* Each answer about the thread: the count a press starts from, since the
+   drawn form may be older while redraws wait for typing; and a compaction
+   since the one asked for ends the wait. */
 export function seen(thread, compactions) {
-  const asked = kept.get(thread);
-  if (!asked || !WATCHING.includes(asked.state) || (compactions ?? 0) <= asked.from) return;
+  const asked = of(thread);
+  asked.latest = compactions ?? 0;
+  if (!WATCHING.includes(asked.state) || asked.latest <= asked.from) return;
   clearTimeout(asked.timer);
   asked.state = "done";
   say("Compacted.");
