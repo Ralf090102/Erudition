@@ -248,10 +248,10 @@ details details, .objectives details > div { padding-top: 4px; }
 .story > li:first-child::before { background: var(--accent); }
 .story > li::after { content: ""; position: absolute; left: 60px; top: 7px; bottom: -7px; width: 1px; background: var(--border); }
 .story > li:last-child::after { bottom: 8px; }
-.untimed > li > .at { display: none; }
-.untimed > li { grid-template-columns: minmax(0, 1fr); padding-left: 22px; }
-.untimed > li::before { left: 0; }
-.untimed > li::after { left: 4px; }
+.story.untimed > li > .at { display: none; }
+.story.untimed > li { grid-template-columns: minmax(0, 1fr); padding-left: 22px; }
+.story.untimed > li::before { left: 0; }
+.story.untimed > li::after { left: 4px; }
 .story > li > .at { line-height: 22px; }
 .story > li > div { min-width: 0; display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; justify-items: start; }
 .story > li > div > * { max-width: 100%; }
