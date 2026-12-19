@@ -10,7 +10,7 @@ import {syncLine, watch} from "./sync.js";
 import {notify} from "./toasts.js";
 import * as memories from "./memories.js";
 import * as look from "./look.js";
-import {heard} from "./rail.js";
+import {heard, asking} from "./rail.js";
 import {healthPanel, below, foldState} from "./health.js";
 import {storyPart} from "./log.js";
 
@@ -23,14 +23,14 @@ function load(refresh) {
   loadThreads();
 }
 async function loadHome(refresh = false) {
-  const turn = ++H.asked;
+  const turn = ++H.asked, railTurn = asking();
   const home = await call(refresh ? "/api/refresh" : "/api/home", refresh ? {} : undefined);
   if (turn < H.drawn) return;
   H.drawn = turn;
   H.error = home.error ?? null;
   if (!home.error) {
     S.home = home;
-    heard(home);
+    heard(home, railTurn);
     watch(home.sync);
     clearTimeout(H.timer);
     if (home.doctor_running) H.timer = setTimeout(loadHome, DOCTOR_MS);

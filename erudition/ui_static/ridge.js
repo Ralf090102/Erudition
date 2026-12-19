@@ -1,6 +1,28 @@
 /* The drawing every view shares: the context bar, the ridge of how a
    thread's context grew, and a thread's card. `ground` says what a drawing
-   sits on, "canvas" or "panel", and picks the colour roles' forms. */
+   sits on, "canvas" or "panel", and picks the colour roles' forms.
+
+   The contract views call (v17's Shared contracts):
+
+   bar(groups, reserve, {ground, tokens, total}) -> a `div` with role img
+     groups   {conversation, tools, servers, memory, system}, each in tokens,
+              drawn in that order with 2 px gaps; null when what fills the
+              context isn't known yet
+     reserve  tokens held back at the end, hatched; null or 0 draws none
+     ground   "canvas" (default) or "panel"
+     tokens   the tokens in use, drawn as one neutral part; read only when
+              `groups` is null
+     total    the bar's whole in tokens; by default what is used plus the
+              reserve, and what is left of it is drawn as Free (a thread's
+              card passes `compacts_at + reserve`)
+
+   ridge(points, marks, limit, {ground, interactive}) -> a `div`
+     points `[[iso, tokens]]` oldest first; marks `[{at, tokens, label,
+     kind}]`; limit where it compacts by itself, or null; interactive, the
+     marks and the end take the focus and show a tip.
+
+   legend(ground) -> the five groups' swatches and names.
+   threadCard(row, {ground}) -> a row of `/api/active` as a card. */
 
 import {address} from "./state.js";
 import {h} from "./dom.js";

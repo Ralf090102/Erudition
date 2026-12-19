@@ -261,6 +261,8 @@ ROUTES = {"home": "#/", "thread": "#/thread", "note": f"#/note/{OVEN}", "search"
           "settings": "#/settings", "project": f"#/project/{BAKERY}"}
 NAV = ["Home", "Memories", "Log", "Health", "Settings"]
 TITLE = re.compile(r"^(Near limit · )?(\(\d+\) )?Erudition( · .+)?$")
+ASKED_HOME = re.compile(r"/api/home(\?poll=1)?$")
+"""`/api/home` as a view asks it, or as the rail polls it."""
 
 
 def check_an_unknown_address_keeps_it_and_says_so(site: Callable[..., Site]) -> None:
@@ -442,12 +444,12 @@ def check_the_rail_draws_its_names_without_its_data(site: Callable[..., Site]) -
     rail = page.locator("#rail")
     assert rail.locator(".places .name").all_inner_texts() == NAV
     assert rail.locator(".places .count").count() == rail.locator(".projects, .machines").count() == 0
-    page.route("**/api/home", lambda route: route.fulfill(status=500, json={"error": "disk full"}))
-    with page.expect_response("**/api/home"):
+    page.route(ASKED_HOME, lambda route: route.fulfill(status=500, json={"error": "disk full"}))
+    with page.expect_response(ASKED_HOME):
         come_back(page)
     page.locator(".memory").first.wait_for()
     assert rail.locator(".places .name").all_inner_texts() == NAV
-    page.unroute("**/api/home")
+    page.unroute(ASKED_HOME)
     railed(page)
     poll(page)
     rail.locator(".projects a").first.wait_for()
@@ -629,3 +631,105 @@ def check_a_thread_card_opens_its_thread(site: Callable[..., Site]) -> None:
     box = draw(s.page, "threadCard", [{**ROW, "share": None, "groups": None, "near": True, "state": "waiting"}], 380)
     text = squeeze(box.inner_text()).lower()
     assert "36%" not in text and "waiting on your answer" in text and box.locator("[data-part=unknown]").count() == 1, text
+
+
+POLLED = re.compile(r"/api/home\?poll=1$")
+
+
+def check_the_rail_polls_only_a_shown_tab_and_says_so(site: Callable[..., Site]) -> None:
+    """Each `/api/home` call records a visit, so the rail's look every 30 s
+    says it is a poll, and a hidden tab doesn't look at all. Headless
+    Chromium never hides a tab: the check sets `document.hidden`, standing
+    in for a tab in the background."""
+    s = site(normal)
+    go(s.page, "#/memories")
+    asked: list[str] = []
+    s.page.on("request", lambda request: asked.append(request.url) if "/api/home" in request.url else None)
+    poll(s.page)
+    soon(s.page, lambda: len(asked) == 1)
+    s.page.wait_for_timeout(200)
+    assert asked == [f"{s.origin}/api/home?poll=1"], asked
+    s.page.evaluate("""for (const [name, value] of [['hidden', true], ['visibilityState', 'hidden']])
+        Object.defineProperty(document, name, {configurable: true, get: () => value})""")
+    asked.clear()
+    for _ in range(3):
+        poll(s.page)
+    s.page.wait_for_timeout(300)
+    assert asked == [], asked
+
+
+def check_a_slow_rail_answer_doesnt_undo_a_newer_home(site: Callable[..., Site]) -> None:
+    """The rail asked before Home did; its answer comes last and is older:
+    the tab title keeps Home's count."""
+    s = site(shop, page_world)
+    given = railed(s.context, waiting=1)
+    page = s.beside(SHOP, at="#/")
+    soon(page, lambda: page.title() == "(1) Erudition")
+    held: list[tuple[Route, object, dict]] = []
+    older = json.loads(json.dumps(given))
+
+    def hold(route: Route) -> None:
+        got = route.fetch()
+        held.append((route, got, {**got.json(), "rail": older}))
+    page.route(POLLED, hold)
+    poll(page)
+    soon(page, lambda: len(held) == 1)
+    given["counts"]["waiting"] = 5
+    with page.expect_response(re.compile(r"/api/home$")):
+        come_back(page)
+    soon(page, lambda: page.title() == "(5) Erudition")
+    for route, got, document in held:
+        route.fulfill(response=got, json=document)  # type: ignore[arg-type]
+    page.wait_for_timeout(300)
+    assert page.title() == "(5) Erudition", page.title()
+
+
+INSIDE_RAIL = "document.getElementById('rail').contains(document.activeElement)"
+
+
+def check_the_open_menu_holds_the_focus_and_gives_it_back(site: Callable[..., Site]) -> None:
+    """The sheet under 900 px is modal: Tab and Shift+Tab stay in it and the
+    page behind is inert; Escape and the scrim give the focus back to the
+    menu button, a chosen place to the new view's title."""
+    s = site(shop, page_world)
+    railed(s.context)
+    page = s.beside(SHOP, at="#/")
+    page.set_viewport_size({"width": 400, "height": 900})
+    menu = page.get_by_role("button", name="Menu", exact=True)
+    menu.click()
+    page.locator("#rail").wait_for()
+    assert page.evaluate("document.getElementById('main').inert && document.getElementById('skip').inert")
+    for key in ("Tab", "Shift+Tab"):
+        for _ in range(25):
+            page.keyboard.press(key)
+            assert page.evaluate(INSIDE_RAIL), (key, focused(page))
+    page.locator("#scrim").click(position={"x": 380, "y": 450})
+    page.locator("#rail").wait_for(state="hidden")
+    assert focused(page) == "rail menu" and not page.evaluate("document.getElementById('main').inert")
+    menu.click()
+    page.locator("#rail").get_by_role("link", name="Memories").click()
+    page.locator(".memory").first.wait_for()
+    soon(page, lambda: focused(page) == "title")
+    assert not page.evaluate("document.getElementById('main').inert || document.getElementById('skip').inert")
+    menu.click()
+    page.locator("#rail").get_by_role("link", name="Memories").click()
+    page.locator("#rail").wait_for(state="hidden")
+    soon(page, lambda: focused(page) == "title")
+
+
+def check_the_rail_cuts_long_names_on_its_own_rules(site: Callable[..., Site]) -> None:
+    """A long project or machine name ends in an ellipsis on the rail's own
+    rules: with the thread view's stylesheet off, as a rewrite of it may
+    leave it, the rail is unchanged and nothing spills sideways."""
+    s = site(shop, page_world)
+    given = json.loads(json.dumps(RAIL))
+    given["projects"][0]["name"] = "The bakery's whole long project name " * 3
+    given["machines"][0]["name"] = "A machine with a very long name indeed " * 3
+    railed(s.context, given)
+    page = s.beside(SHOP, at="#/")
+    page.locator("#rail .projects a").first.wait_for()
+    page.evaluate("document.querySelector('link[href=\"/thread.css\"]').disabled = true")
+    for name in (page.locator("#rail .projects .name").first, page.locator("#rail .machines .name").first):
+        assert name.evaluate("""el => { const style = getComputedStyle(el);
+            return style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap' && el.scrollWidth > el.clientWidth; }"""), name.inner_text()
+    assert page.evaluate("document.getElementById('rail').scrollWidth <= document.getElementById('rail').clientWidth")

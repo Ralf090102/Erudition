@@ -353,3 +353,16 @@ def check_images_arrive_without_redrawing_the_note(site: Callable[..., Site]) ->
     go(page, f"#/note/{OVEN}")
     page.locator(".text img").nth(11).wait_for()
     assert page.evaluate("drawn") <= 3, page.evaluate("drawn")
+
+
+def check_the_health_page_leaves_homes_fold_as_it_was(site: Callable[..., Site]) -> None:
+    """The `health` route shows the report open; Home's Health fold, closed
+    before the visit, is still closed after it."""
+    s = site(normal)
+    fold = "document.querySelector('#health details')?.open"
+    assert s.page.evaluate(fold) is False
+    go(s.page, "#/health")
+    s.page.locator("#health details[open]").wait_for()
+    go(s.page, "#/")
+    s.page.locator("#health summary").wait_for()
+    assert s.page.evaluate(fold) is False, "Home's Health fold opened"

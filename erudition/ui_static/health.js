@@ -7,7 +7,9 @@ import {h, muted, table, fold, stateText, tag, failed} from "./dom.js";
 import {plural, moment, ago} from "./format.js";
 import {homeDoc, homeFailed, refresh} from "./rail.js";
 
-export const below = (key, name, line, body) => h("section", {id: key}, fold(key, [h("b", {}, name), h("span", {class: "muted"}, ` ${line}`)], h("div", {class: "small"}, body)));
+/* `open` is the key the fold's state is kept under: Home's, by default,
+   and the route's own, so a visit to one leaves the other as it was. */
+export const below = (key, name, line, body, open = key) => h("section", {id: key}, fold(open, [h("b", {}, name), h("span", {class: "muted"}, ` ${line}`)], h("div", {class: "small"}, body)));
 export const foldState = panel => panel.state === "error" ? "Couldn't be read" : "Off";
 
 function machineTrouble(machine) {
@@ -29,24 +31,25 @@ function machineRow(machine, pin) {
   const quiet = {silent: "Silent for over 7 days.", never: "Never reported.", unreadable: "Its report can't be read."}[machine.state];
   return [[h("b", {}, machine.host), machine.this_machine ? h("p", {class: "muted"}, "this machine") : null], [quiet, accounts], version];
 }
-export function healthPanel(panel, running) {
-  if (panel.state !== "ok") return below("health", "Health", foldState(panel), stateText(panel, "health"));
+export function healthPanel(panel, running, open = "health") {
+  if (panel.state !== "ok") return below("health", "Health", foldState(panel), stateText(panel, "health"), open);
   const problems = panel.problems.map(problem => h("p", {}, h("b", {}, `${problem.name}${problem.status === "fail" ? " failed" : ", warning"}`),
     tag(problem.account), `: ${problem.detail ?? ""}`, problem.fix ? [" → ", h("code", {}, problem.fix)] : null));
   return below("health", "Health", healthLine(panel, running), [panel.message ? h("p", {class: "bad"}, panel.message) : null,
     table(panel.machines.map(machine => machineRow(machine, panel.pin))), problems,
-    h("p", {class: "muted"}, panel.lint ? `Notes: ${plural(panel.lint.errors, "error")}, ${plural(panel.lint.warnings, "warning")}, checked ${ago(panel.lint.age_hours)}.` : "Notes haven't been checked on this machine.")]);
+    h("p", {class: "muted"}, panel.lint ? `Notes: ${plural(panel.lint.errors, "error")}, ${plural(panel.lint.warnings, "warning")}, checked ${ago(panel.lint.age_hours)}.` : "Notes haven't been checked on this machine.")], open);
 }
 
 /* --- the route --- */
 
+const ROUTE_FOLD = "health page";
 export async function load() {
-  S.open.add("health");
+  S.open.add(ROUTE_FOLD);
   await refresh();
 }
 export function view(el) {
   const home = homeDoc();
-  el.append(...[home?.health ? healthPanel(home.health, home.doctor_running)
+  el.append(...[home?.health ? healthPanel(home.health, home.doctor_running, ROUTE_FOLD)
     : homeFailed() ? failed("Health couldn't be loaded.", `${homeFailed()}.`, load) : muted("Loading")].flat(Infinity).filter(Boolean));
 }
 export const ready = () => !!(homeDoc() || homeFailed());
