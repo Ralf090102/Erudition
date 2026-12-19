@@ -187,6 +187,8 @@ if sys.argv[1:3] == ["thread", "show"]:
 with open(os.environ["FAKE_T3_LOG"], "a", encoding="utf-8") as f:
     f.write(json.dumps({"argv": sys.argv[1:], "stdin": sys.stdin.read()}) + "\\n")
 time.sleep(float(os.environ.get("FAKE_T3_SLOW", "0")))
+said = os.environ.get("FAKE_T3_SENT")
+print(said if said is not None else json.dumps({"threadId": sys.argv[-2], "delivery": os.environ.get("FAKE_T3_DELIVERY", "queued")}))
 sys.exit(int(os.environ.get("FAKE_T3_EXIT", "0")))
 """
 
@@ -194,9 +196,11 @@ sys.exit(int(os.environ.get("FAKE_T3_EXIT", "0")))
 @pytest.fixture
 def t3(tmp_path, monkeypatch):
     """A `t3` that writes down the arguments and text of each `thread send`;
-    it stands in for T3 Code's command, whose `thread send … -` queues the
-    message. Its `thread show` says `FAKE_T3_PENDING` requests wait (none
-    by default), or prints `FAKE_T3_SHOW`."""
+    it stands in for T3 Code's command, whose `thread send --json … -`
+    queues the message and says how it went in `delivery`
+    (`FAKE_T3_DELIVERY`, `queued` by default; `FAKE_T3_SENT` replaces the
+    whole answer). Its `thread show` says `FAKE_T3_PENDING` requests wait
+    (none by default), or prints `FAKE_T3_SHOW`."""
     script, log = tmp_path / "t3.py", tmp_path / "t3-calls.jsonl"
     script.write_text(FAKE_T3, encoding="utf-8")
     if sys.platform == "win32":
@@ -226,8 +230,8 @@ def test_compact_now_sends_the_command_into_the_thread(visit, t3, account, threa
     server = visit(account)
     assert compact(server, thread, "keep the file list; drop the \"rest\" & 100%") == {"asked": True}
     assert compact(server, thread, "") == {"asked": True}
-    assert t3() == [{"argv": ["thread", "send", thread, "-"], "stdin": "/compact keep the file list; drop the \"rest\" & 100%"},
-                    {"argv": ["thread", "send", thread, "-"], "stdin": "/compact"}]
+    assert t3() == [{"argv": ["thread", "send", "--json", thread, "-"], "stdin": "/compact keep the file list; drop the \"rest\" & 100%"},
+                    {"argv": ["thread", "send", "--json", thread, "-"], "stdin": "/compact"}]
 
 
 @pytest.mark.parametrize("account, theirs", [("acme", "thread-garden"), ("", "thread-bakery")])
@@ -241,6 +245,29 @@ def test_compact_now_reaches_no_other_accounts_thread(visit, t3, account, theirs
 def test_instructions_are_one_line_of_at_most_500_characters(visit, t3, instructions):
     assert compact(visit("acme"), "thread-bakery", instructions) == {"refused": "Instructions are one line of at most 500 characters."}
     assert t3() == []
+
+
+@pytest.mark.parametrize("delivery", ["queued", "started"])
+def test_compact_now_is_asked_when_t3_code_queued_or_started_it(visit, t3, monkeypatch, delivery):
+    """`t3 thread send --json` says `queued` behind a running turn and
+    `started` on an idle thread (v17 03 spike)."""
+    monkeypatch.setenv("FAKE_T3_DELIVERY", delivery)
+    assert compact(visit("acme"), "thread-bakery", "x") == {"asked": True}
+
+
+def test_compact_now_says_when_a_question_opened_in_time_to_take_the_text(visit, t3, monkeypatch):
+    """The check found no open question; one opened before the send, which
+    T3 Code then gave the text as its answer (`delivery: answered`, v17 03
+    spike). It can't be taken back, so the page is told."""
+    monkeypatch.setenv("FAKE_T3_DELIVERY", "answered")
+    assert compact(visit("acme"), "thread-bakery", "x") == {"refused": threadpage.ANSWERED}
+    assert [call["stdin"] for call in t3()] == ["/compact x"]
+
+
+@pytest.mark.parametrize("sent", ["", "not json", "[]", '{"delivery": 3}', '{"delivery": "elsewhere"}'])
+def test_compact_now_that_t3_code_doesnt_say_how_it_went_may_still_come(visit, t3, monkeypatch, sent):
+    monkeypatch.setenv("FAKE_T3_SENT", sent)
+    assert compact(visit("acme"), "thread-bakery", "x") == {"asked": True, "unsure": True}
 
 
 def test_compact_now_says_when_t3_code_didnt_take_it(visit, t3, monkeypatch):
