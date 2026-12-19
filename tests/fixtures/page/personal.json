@@ -852,7 +852,7 @@
    "waiting": null,
    "near": false,
    "frees": {
-    "tokens": 41939,
+    "tokens": 33586,
     "mark": "≈"
    },
    "turns_left": {
@@ -3161,7 +3161,7 @@
      },
      "reserve": 33000,
      "frees": {
-      "tokens": 41939,
+      "tokens": 33586,
       "mark": "≈"
      },
      "turns_left": {

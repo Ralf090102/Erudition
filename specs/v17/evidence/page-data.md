@@ -54,7 +54,7 @@ The route reads kept data only: the transcript (read on from where the last read
  },
  "reserve": 33000,
  "frees": {
-  "tokens": 41939,
+  "tokens": 33586,
   "mark": "≈"
  },
  "turns_left": {
@@ -168,7 +168,7 @@ New keys beside 0.17's: `thread_state`, `waiting_known`, `link`, `near`, `frees`
  "waiting": null,
  "near": false,
  "frees": {
-  "tokens": 41939,
+  "tokens": 33586,
   "mark": "≈"
  },
  "turns_left": {
