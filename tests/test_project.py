@@ -390,8 +390,9 @@ def commit(vault: Path, when: str) -> None:
 
 
 def test_state_gives_the_day_its_lines_last_changed(vault):
-    """By git: a later change elsewhere in the note isn't one to State, and
-    a change not yet committed is the file's own time."""
+    """By git: a later change elsewhere in the note isn't one to State, a
+    change not yet committed is the file's own time, and committing it
+    gives the commit's."""
     note(vault, SHOP, FULL)
     assert doc(vault)["state"]["changed"] is None
     git(vault, "init", "-q", "-b", "main")
@@ -403,6 +404,8 @@ def test_state_gives_the_day_its_lines_last_changed(vault):
     stamp = dt.datetime(2026, 3, 9, 12, tzinfo=dt.timezone.utc).timestamp()
     os.utime(vault / SHOP, (stamp, stamp))
     assert doc(vault)["state"]["changed"] == "2026-03-09"
+    commit(vault, "2026-03-11T10:00:00+00:00")
+    assert doc(vault)["state"]["changed"] == "2026-03-11"
 
 
 def test_the_route_answers_a_project_the_account_may_read_and_nothing_else(start, vault, tmp_path, monkeypatch):  # noqa: F811

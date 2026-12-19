@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import functools
 import re
 import sqlite3
 from collections.abc import Iterable, Iterator
@@ -70,7 +71,7 @@ class _Project:
         self.name = search_index.stem(self.rel)
 
     def document(self, page: int) -> dict[str, Any]:
-        decisions, goals, threads = self.decisions(), self.objectives(), self.threads()
+        decisions, goals, threads = self.decisions, self.objectives, self.threads()
         waiting, activity = self.waiting(), self.activity(page)
         newest = self.activity(0)["items"][:1] if page else activity["items"][:1]
         return {
@@ -130,12 +131,12 @@ class _Project:
         said: dict[str, list[str]] = {}
         for item in logs:
             said.setdefault(item["at"][:10], []).append(_plain(item["text"] + " " + (item["outcome"] or "")))
-        goals = self.objectives() or {"items": []}
+        goals = self.objectives or {"items": []}
         ticks = [{"kind": "tick", "at": item["done_on"], "text": item["text"], "outcome": None}
                  for item in goals["items"] if item["done"] and item["done_on"]
                  and not any(_plain(item["text"]) in line for line in said.get(item["done_on"], []))]
         decided = [{"kind": "decision", "at": item["date"], "text": item["decision"], "outcome": None}
-                   for item in self.decisions() or [] if item["date"]]
+                   for item in self.decisions or [] if item["date"]]
         merged = sorted([*logs, *ticks, *decided], key=_newest, reverse=True)
         return {"items": merged[page * ACTIVITY_PAGE:(page + 1) * ACTIVITY_PAGE], "total": len(merged), "page": page}
 
@@ -186,25 +187,10 @@ class _Project:
         end = next((index for index, level, _ in self.note.headings if index > start and level <= 2), len(self.note.lines))
         if end - start < 2:
             return None
-        blamed = git_utils.git_output(self.vault, "blame", "--porcelain", "-L", f"{start + 2},{end}", "--", self.rel,
-                                      timeout=BLAME_SECONDS)
-        if blamed is None:
-            return None
-        times: dict[str, float] = {}
-        shas: list[str] = []
-        for line in blamed.splitlines():
-            if head := _BLAME_LINE.match(line):
-                shas.append(head[1])
-            elif line.startswith("committer-time ") and shas:
-                times[shas[-1]] = float(line.split()[1])
-        try:
-            if _UNCOMMITTED in shas:
-                times[_UNCOMMITTED] = (self.vault / self.rel).stat().st_mtime
-        except OSError:
-            return None
-        newest = max((times.get(sha, 0.0) for sha in shas), default=None)
+        newest = _last_change(self.vault, self.rel, start + 2, end)
         return None if newest is None else dt.datetime.fromtimestamp(newest, self.now.tzinfo).date().isoformat()
 
+    @functools.cached_property
     def decisions(self) -> list[dict[str, Any]] | None:
         """The Decisions' lines and those of the notes they spilled to (notes
         beside this one whose name holds "Decisions", as `home` reads them),
@@ -228,6 +214,7 @@ class _Project:
                       and rel.lower().endswith(".md") and "decisions" in search_index.stem(rel).casefold()
                       and not self.files.hidden(rel))
 
+    @functools.cached_property
     def objectives(self) -> dict[str, Any] | None:
         """Open ones in the note's order, then done ones newest first; None
         without the section."""
@@ -294,6 +281,45 @@ def _waiting_page(config: EruditionConfig, now: dt.datetime, view: AccountView |
     """Home's build for the viewer, whose Waiting on you the project's is."""
     seen = home.SeenStore(config.vault_path, view.account if view else access.PERSONAL, record=False)
     return home._page_of(config, now, seen, view)
+
+
+_BLAMED: dict[tuple[object, ...], float | None] = {}
+BLAMES_KEPT = 256
+
+
+def _last_change(vault: Path, rel: str, first: int, last: int) -> float | None:
+    """When lines `first` to `last` (counted from 1) of the note last
+    changed, by `git blame`; a line not yet committed is the file's own
+    time. None without git or a history. Kept while the note and the
+    repo's index stay as they are: a commit or an edit asks git again."""
+    try:
+        status = (vault / rel).stat()
+    except OSError:
+        return None
+    try:
+        index: int | None = (vault / ".git" / "index").stat().st_mtime_ns
+    except OSError:
+        index = None
+    key = (str(vault), rel, first, last, status.st_mtime_ns, status.st_size, index)
+    if key not in _BLAMED:
+        if len(_BLAMED) >= BLAMES_KEPT:
+            _BLAMED.clear()
+        _BLAMED[key] = _blamed(vault, rel, first, last, status.st_mtime)
+    return _BLAMED[key]
+
+
+def _blamed(vault: Path, rel: str, first: int, last: int, written: float) -> float | None:
+    found = git_utils.git_output(vault, "blame", "--porcelain", "-L", f"{first},{last}", "--", rel, timeout=BLAME_SECONDS)
+    if found is None:
+        return None
+    times: dict[str, float] = {_UNCOMMITTED: written}
+    shas: list[str] = []
+    for line in found.splitlines():
+        if head := _BLAME_LINE.match(line):
+            shas.append(head[1])
+        elif line.startswith("committer-time ") and shas and shas[-1] != _UNCOMMITTED:
+            times[shas[-1]] = float(line.split()[1])
+    return max((times.get(sha, 0.0) for sha in shas), default=None)
 
 
 class _Kinds:
