@@ -107,9 +107,9 @@ def check_home_has_a_second_column_from_900_px(site: Callable[..., Site]) -> Non
     for width, beside in ((1280, True), (900, True), (899, False), (400, False)):
         s.page.set_viewport_size({"width": width, "height": 900})
         story, projects, box = (s.page.locator(id).bounding_box() for id in ("#story", "#projects", "#q"))
-        assert story and projects and box
+        assert story and projects
         assert (projects["x"] > story["x"] + story["width"]) == beside, f"{width} px"
-        assert (box["x"] == projects["x"]) and (box["y"] < projects["y"]), f"{width} px"
+        assert (box is not None and box["x"] + box["width"] < story["x"]) == beside, f"{width} px: search sits in the rail"
 
 
 def check_only_commands_for_this_machine_are_copied(site: Callable[..., Site]) -> None:

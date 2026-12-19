@@ -4,6 +4,8 @@ Run by scripts/ui_check.py, which gives every name used here."""
 
 from __future__ import annotations
 
+from zoneinfo import ZoneInfo
+
 from ui_check import *  # noqa: F403
 
 
@@ -149,7 +151,7 @@ def check_a_tab_keeps_its_thread_and_back_works(site: Callable[..., Site]) -> No
     page = s.beside(SHOP)
     title(page, "Order form and prices")
     assert page.url == f"{s.origin}/#/thread"
-    page.get_by_role("link", name="Home").click()
+    page.locator("#bar").get_by_role("link", name="Home").click()
     page.get_by_role("link", name="Plan the beds").click()
     title(page, "Plan the beds")
     page.go_back()
@@ -268,7 +270,7 @@ def check_an_unknown_address_keeps_it_and_says_so(site: Callable[..., Site]) -> 
         go(s.page, at)
         s.page.get_by_role("heading", name="No such page").wait_for()
         assert s.page.url == f"{s.origin}/{at}", s.page.url
-        assert s.page.title() == "Erudition · No such page", s.page.title()
+        assert TITLE.match(s.page.title()) and s.page.title().endswith("Erudition · No such page"), s.page.title()
         s.page.locator("#app").get_by_role("link", name="Home").click()
         title(s.page, "Today")
         assert s.page.url == f"{s.origin}/#/"
@@ -310,7 +312,7 @@ def check_at_400_px_the_rail_is_behind_the_menu(site: Callable[..., Site], shots
     s = site(shop, page_world)
     railed(s.context)
     page = s.beside(SHOP)
-    menu = page.get_by_role("button", name="Menu")
+    menu = page.get_by_role("button", name="Menu", exact=True)
     for width in (400, 899):
         page.set_viewport_size({"width": width, "height": 900})
         for at in ("#/", "#/thread", f"#/note/{OVEN}", "#/settings"):
@@ -348,8 +350,7 @@ def check_the_skip_link_leads_to_the_view(site: Callable[..., Site]) -> None:
     page = s.beside(SHOP)
     for at in (f"#/note/{OVEN}", "#/health"):
         go(page, at)
-        page.evaluate("document.activeElement.blur()")
-        page.keyboard.press("Tab")
+        from_the_top(page)
         skip = page.get_by_role("link", name="Skip to the view")
         assert page.evaluate("document.activeElement.textContent") == "Skip to the view" and skip.is_visible(), at
         page.keyboard.press("Enter")
@@ -360,12 +361,22 @@ def check_the_skip_link_leads_to_the_view(site: Callable[..., Site]) -> None:
         assert page.evaluate("document.getElementById('app').contains(document.activeElement)"), (at, focused(page))
 
 
+def from_the_top(page: Page) -> None:
+    """Tab as a fresh page takes it: from the start of the document, wherever
+    the last focus was."""
+    page.evaluate("(() => { const start = document.createElement('span'); start.id = 'start'; start.tabIndex = -1; document.body.prepend(start); start.focus(); })()")
+    page.keyboard.press("Tab")
+    page.evaluate("document.getElementById('start').remove()")
+
+
 def tab_order(page: Page, stops: int = 40) -> list[str]:
     """What Tab reaches from the top of the page, until it enters the view."""
-    page.evaluate("document.activeElement.blur()")
     order = []
-    for _ in range(stops):
-        page.keyboard.press("Tab")
+    for stop in range(stops):
+        if stop:
+            page.keyboard.press("Tab")
+        else:
+            from_the_top(page)
         said = page.evaluate("""(() => { const el = document.activeElement;
             return [el.closest('#app') ? 'view' : el.closest('#rail') ? 'rail' : el.closest('#bar') ? 'band' : 'page',
                     (el.getAttribute('aria-label') || el.textContent || el.placeholder || el.id).trim().replace(/\\s+/g, ' ').slice(0, 40)]; })()""")
@@ -398,7 +409,7 @@ def check_the_shell_reads_well_in_both_appearances(site: Callable[..., Site], sh
                 page.screenshot(path=shots / f"ridge-{name}-{view}-{width}.png")
             page.set_viewport_size({"width": 1280, "height": 900})
         page.set_viewport_size({"width": 400, "height": 900})
-        page.get_by_role("button", name="Menu").click()
+        page.get_by_role("button", name="Menu", exact=True).click()
         page.locator("#rail").wait_for()
         no_findings(page)
         page.screenshot(path=shots / f"ridge-{name}-menu-400.png")
@@ -439,14 +450,14 @@ def check_the_rail_draws_its_names_without_its_data(site: Callable[..., Site]) -
     railed(page)
     poll(page)
     rail.locator(".projects a").first.wait_for()
-    counts = [squeeze(text) for text in rail.locator(".places a").all_inner_texts()]
-    assert counts == ["Home", "Memories 3 new", "Log 12 today", "Health 2 to fix", "Settings"], counts
-    assert rail.locator(".places .count.accent").all_inner_texts() == ["3 new"]
-    projects = [squeeze(text) for text in rail.locator(".projects li").all_inner_texts()]
-    assert projects == ["B Bakery 1 thread working 2/5", "G Garden 1 thread idle 4/5"], projects
-    machines = [squeeze(text) for text in rail.locator(".machines li").all_inner_texts()]
-    assert machines == ["This Mac 2", "Laptop, silent"], machines
-    assert squeeze(rail.locator(".account").inner_text()).startswith("my-notes Work account · reads 5 folders")
+    counts = said(rail.locator(".places a"))
+    assert counts == ["home", "memories 3 new", "log 12 today", "health 2 to fix", "settings"], counts
+    assert said(rail.locator(".places .count.accent")) == ["3 new", "2 to fix"]
+    projects = said(rail.locator(".projects li"))
+    assert projects == ["b bakery 1 thread working 2/5", "g garden 1 thread idle 4/5"], projects
+    machines = said(rail.locator(".machines li"))
+    assert machines == ["this mac 2", "laptop, silent"], machines
+    assert said(rail.locator(".account"))[0].startswith("my-notes work account · reads 5 folders")
     rail.get_by_role("link", name="Bakery").click()
     title(page, "Bakery")
     assert page.url.endswith(f"#/project/{BAKERY}")
@@ -497,6 +508,21 @@ def check_the_bar_draws_the_data_to_a_pixel(site: Callable[..., Site]) -> None:
     box = draw(s.page, "bar", [None, 100_000, {"tokens": 500_000, "total": 1_000_000}], 300)
     assert [part for part, _ in widths(box)] == ["unknown", "free", "reserve"], widths(box)
     assert "what fills it isn't known yet" in (box.locator(".bar").get_attribute("aria-label") or "")
+
+
+def said(where: Locator) -> list[str]:
+    """Each element's words, in lower case: mono labels draw in capitals."""
+    return [squeeze(text).lower() for text in where.all_inner_texts()]
+
+
+def kilo(tokens: int) -> str:
+    """format.js's `tokens` under a million: thousands, half up."""
+    return f"{int(tokens / 1000 + 0.5)}k"
+
+
+def local(stamp: str) -> str:
+    """A stamp's HH:MM where the checks' browser lives."""
+    return dt.datetime.fromisoformat(stamp).astimezone(ZoneInfo("Europe/Paris")).strftime("%H:%M")
 
 
 START = dt.datetime(2026, 3, 10, 9, 12, tzinfo=dt.timezone.utc)
@@ -561,20 +587,24 @@ def check_the_ridge_tip_and_its_words(site: Callable[..., Site]) -> None:
     page = s.page
     points = grown(60, falls=(20, 45))
     box = draw(page, "ridge", [points, MARKS[:2], 900_000, {"ground": "panel", "interactive": True}], 400, "panel")
-    said = box.locator("svg").get_attribute("aria-label") or ""
-    for words in ("now 58k of 900k", "compacts at 900k", "compacted at 09:54 from 67k to 6k", "compacted at 10:44 from 68k to 6k"):
-        assert words in said, (words, said)
+    alt = box.locator("svg").get_attribute("aria-label") or ""
+    falls = [(at, before, after) for (_, before), (at, after) in zip(points, points[1:], strict=False) if after < before / 2]
+    assert len(falls) == 2
+    expected = [f"now {kilo(points[-1][1])} of 900k", "compacts at 900k",
+                *(f"compacted at {local(at)} from {kilo(before)} to {kilo(after)}" for at, before, after in falls)]
+    for words in expected:
+        assert words in alt, (words, alt)
     tip, dot = box.locator(".tip"), box.locator(".at").first
     dot.focus()
     assert tip.is_visible() and "Read 14 files" in tip.inner_text(), tip.inner_text()
     page.keyboard.press("Escape")
     assert not tip.is_visible(), "Escape left the tip"
-    dot.focus()
-    assert tip.is_visible()
+    box.locator(".at").nth(1).focus()
+    assert tip.is_visible() and "Test run" in tip.inner_text(), tip.inner_text()
     page.evaluate("document.activeElement.blur()")
     assert not tip.is_visible(), "the tip stayed after the focus left"
-    dot.hover()
-    assert tip.is_visible()
+    box.locator(".at").last.hover()
+    assert tip.is_visible() and "Now" in tip.inner_text(), tip.inner_text()
     page.mouse.move(0, 0)
     assert not tip.is_visible()
     still = draw(page, "ridge", [points, MARKS[:2], 900_000, {"ground": "panel"}], 400, "panel")
@@ -590,11 +620,11 @@ ROW = {"thread": "thread-shop", "title": "Order form and prices", "project": {"l
 def check_a_thread_card_opens_its_thread(site: Callable[..., Site]) -> None:
     s = site(normal)
     box = draw(s.page, "threadCard", [ROW], 380)
-    said = squeeze(box.inner_text())
-    for words in ("B Bakery · This Mac", "Order form and prices", "36%", "324k of 900k", "Working"):
-        assert words in said, (words, said)
+    text = squeeze(box.inner_text()).lower()
+    for words in ("b bakery · this mac", "order form and prices", "36%", "324k of 900k", "working"):
+        assert words in text, (words, text)
     assert box.get_by_role("link", name="Order form and prices").get_attribute("href") == "#/thread/thread-shop"
     assert box.locator(".bar > *").count() == 7
     box = draw(s.page, "threadCard", [{**ROW, "share": None, "groups": None, "near": True, "state": "waiting"}], 380)
-    said = squeeze(box.inner_text())
-    assert "36%" not in said and "Waiting on your answer" in said and box.locator("[data-part=unknown]").count() == 1, said
+    text = squeeze(box.inner_text()).lower()
+    assert "36%" not in text and "waiting on your answer" in text and box.locator("[data-part=unknown]").count() == 1, text
