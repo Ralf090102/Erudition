@@ -215,9 +215,10 @@ if sys.argv[1:3] == ["thread", "show"]:
     count = int(pending.read_text()) if pending.exists() else 0
     print(json.dumps({"thread": {"threadId": sys.argv[3], "projectId": "p-page", "providerInstanceId": "page", "pendingRequestCount": count}}))
 elif sys.argv[1:3] == ["thread", "send"]:
+    thread = [arg for arg in sys.argv[3:] if not arg.startswith("-")][0]
     with open(here / "t3-sent.jsonl", "a", encoding="utf-8") as sent:
-        sent.write(json.dumps({"thread": sys.argv[3], "text": sys.stdin.read()}) + "\\n")
-    print(json.dumps({"threadId": sys.argv[3], "delivery": "queued"}))
+        sent.write(json.dumps({"thread": thread, "text": sys.stdin.read()}) + "\\n")
+    print(json.dumps({"threadId": thread, "delivery": "queued"}))
 else:
     sys.exit(1)
 """

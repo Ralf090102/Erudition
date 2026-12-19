@@ -175,7 +175,7 @@ def check_a_snippet_is_one_line_of_text(site: Callable[..., Site]) -> None:
             return Math.abs(own.top - end.top) < 2 ? own.left - end.right : own.left - mark.parentElement.getBoundingClientRect().left;
         })""")
         assert gaps and all(abs(gap) < 2 for gap in gaps), f"at {width} px a match stands apart from its text: {gaps}"
-        assert page.locator(".hit").first.bounding_box()["height"] < 200, f"at {width} px a result is a column"
+        assert page.evaluate("document.querySelector('.hit').getBoundingClientRect().height") < 200, f"at {width} px a result is a column"
 
 
 def check_a_later_answer_never_replaces_a_newer_one(site: Callable[..., Site]) -> None:
