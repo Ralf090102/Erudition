@@ -2,7 +2,7 @@
    asks again every few seconds while it is seen and redraws on a change. */
 
 import {S, draw, drawSoon, say} from "./state.js";
-import {h, title, card, muted, bad, noteLink, failed} from "./dom.js";
+import {h, title, card, muted, bad, noteLink, failed, reason} from "./dom.js";
 import {plain, shortDay} from "./format.js";
 import {call, ask} from "./server.js";
 import {contextPart, fullness, FILLS} from "./context.js";
@@ -11,15 +11,16 @@ import {storyPart} from "./story.js";
 import {draftsCard} from "./drafts.js";
 import {block, feed, mark} from "./objectives.js";
 import {syncLine, isTrouble, watch} from "./sync.js";
+import {seen} from "./compact.js";
 
-const POLL_MS = 5_000, STEP = 30, COMPACT_WAIT_MS = 5 * 60_000;
+const POLL_MS = 5_000, STEP = 30;
 const kept = new Map();
 
 const id = () => S.route.arg || S.thread;
 function current() {
   if (!kept.has(id())) {
     kept.set(id(), {asked: 0, drawn: 0, text: "", doc: null, split: null, asking: false, askedAt: "", error: null, shown: STEP,
-      settings: undefined, refused: null, settingsAsked: 0, settingsDrawn: 0, moving: new Map(), compact: {state: "idle"}, compactText: ""});
+      settings: undefined, refused: null, settingsAsked: 0, settingsDrawn: 0, moving: new Map()});
   }
   return kept.get(id());
 }
@@ -49,7 +50,7 @@ async function load() {
     if (project && !feed(project.note.path, project.objectives, from)) return;
     [t.doc, t.text] = [doc, text];
     keepSplit(t);
-    sawCompaction(t);
+    seen(thread, t.doc.context?.compactions);
     drawSoon();
     watch(doc.sync);
   }
@@ -99,13 +100,6 @@ async function askSettings(thread, t) {
 }
 const WHEN = live => live ? "from each thread's next turn" : "from its next thread";
 const STATE_SAID = {off: "Off", on: "On", "name-only": "Name only"};
-const REASONS = {"changed elsewhere": "Changed elsewhere, try again", "changed since": "Changed since, try again"};
-/* A refusal as one sentence without its full stop. */
-function reason(said) {
-  const text = said.replace(/\.$/, "");
-  return REASONS[text] ?? (/required by this account's setup|written by bootstrap/.test(text) ? "Erudition needs this"
-    : text.charAt(0).toUpperCase() + text.slice(1));
-}
 /* One click is one change: the control shows it at once and goes back
    when it is refused. */
 async function change(thread, t, kind, key, state) {
@@ -129,40 +123,10 @@ async function undo(thread, t, id) {
   draw();
 }
 
-/* "Compact now": one request at a time; after T3 Code took it, the
-   thread's compactions say whether it came. */
-const WATCHING = ["asked", "unsure"];
-async function compactNow(thread, t) {
-  if (t.compact.state === "sending" || WATCHING.includes(t.compact.state)) return;
-  const from = t.doc?.context?.compactions ?? 0;
-  t.compact = {state: "sending", from};
-  draw();
-  const said = await call("/api/compact", {thread, instructions: t.compactText.trim()});
-  if (said.asked) {
-    t.compact = {state: said.unsure ? "unsure" : "asked", from, timer: setTimeout(() => {
-      if (!WATCHING.includes(t.compact.state)) return;
-      t.compact = {state: "none"};
-      say("No compaction seen.");
-      drawSoon();
-    }, COMPACT_WAIT_MS)};
-    t.compactText = "";
-    say(said.unsure ? "T3 Code took long to answer; the compaction may still come." : "Compaction asked.");
-  } else {
-    t.compact = {state: "refused", reason: `${reason(said.refused ?? said.error)}.`};
-  }
-  draw();
-}
-function sawCompaction(t) {
-  if (!WATCHING.includes(t.compact.state) || (t.doc.context?.compactions ?? 0) <= t.compact.from) return;
-  clearTimeout(t.compact.timer);
-  t.compact = {state: "done"};
-  say("Compacted.");
-}
 function live(thread, t) {
   if (S.open.has(FILLS) && !t.settingsAsked) askSettings(thread, t);
-  return {settings: t.settings, refused: t.refused, moving: t.moving, compact: t.compact, compactText: t.compactText,
-    change: (kind, key, state) => change(thread, t, kind, key, state),
-    typed: text => { t.compactText = text; }, compactNow: () => compactNow(thread, t)};
+  return {thread, settings: t.settings, refused: t.refused, moving: t.moving,
+    change: (kind, key, state) => change(thread, t, kind, key, state)};
 }
 
 const STATES = {
