@@ -682,3 +682,36 @@ def check_a_slow_rail_answer_doesnt_undo_a_newer_home(site: Callable[..., Site])
         route.fulfill(response=got, json=document)  # type: ignore[arg-type]
     page.wait_for_timeout(300)
     assert page.title() == "(5) Erudition", page.title()
+
+
+INSIDE_RAIL = "document.getElementById('rail').contains(document.activeElement)"
+
+
+def check_the_open_menu_holds_the_focus_and_gives_it_back(site: Callable[..., Site]) -> None:
+    """The sheet under 900 px is modal: Tab and Shift+Tab stay in it and the
+    page behind is inert; Escape and the scrim give the focus back to the
+    menu button, a chosen place to the new view's title."""
+    s = site(shop, page_world)
+    railed(s.context)
+    page = s.beside(SHOP, at="#/")
+    page.set_viewport_size({"width": 400, "height": 900})
+    menu = page.get_by_role("button", name="Menu", exact=True)
+    menu.click()
+    page.locator("#rail").wait_for()
+    assert page.evaluate("document.getElementById('main').inert && document.getElementById('skip').inert")
+    for key in ("Tab", "Shift+Tab"):
+        for _ in range(25):
+            page.keyboard.press(key)
+            assert page.evaluate(INSIDE_RAIL), (key, focused(page))
+    page.locator("#scrim").click(position={"x": 380, "y": 450})
+    page.locator("#rail").wait_for(state="hidden")
+    assert focused(page) == "rail menu" and not page.evaluate("document.getElementById('main').inert")
+    menu.click()
+    page.locator("#rail").get_by_role("link", name="Memories").click()
+    page.locator(".memory").first.wait_for()
+    soon(page, lambda: focused(page) == "title")
+    assert not page.evaluate("document.getElementById('main').inert || document.getElementById('skip').inert")
+    menu.click()
+    page.locator("#rail").get_by_role("link", name="Memories").click()
+    page.locator("#rail").wait_for(state="hidden")
+    soon(page, lambda: focused(page) == "title")

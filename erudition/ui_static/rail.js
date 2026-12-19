@@ -88,7 +88,13 @@ function keepFocus(el, build) {
   if (had) el.querySelector(`[data-k="${CSS.escape(had)}"]`)?.focus({preventScroll: true});
 }
 const current = place => place === currentPlace() ? "page" : null;
-const closeOnNarrow = () => { if (narrow.matches) sheet(false); };
+/* A place chosen in the sheet closes it; the new view's drawing takes the
+   focus to its title, and the place already shown takes it there now. */
+function closeOnNarrow(event) {
+  if (!R.open) return;
+  sheet(false, null);
+  if (event?.currentTarget?.getAttribute?.("href") === location.hash) toView();
+}
 
 function places(given) {
   const said = {
@@ -180,33 +186,52 @@ export function arrived() {
   }
   drawRail();
 }
-function sheet(open) {
+/* Open, the sheet is modal: the page behind it is inert and Tab goes round
+   inside it. Closed by Escape or the scrim, the focus goes back to the menu
+   button; `back` null leaves it to whoever closed it. */
+function sheet(open, back = "menu") {
+  const was = R.open;
   R.open = open && narrow.matches;
   $("rail").classList.toggle("open", R.open);
   $("scrim").hidden = !R.open;
+  $("main").inert = $("skip").inert = R.open;
   R.bandKey = "";
   const button = $("bar").querySelector(".menu");
   button?.setAttribute("aria-expanded", String(R.open));
   if (R.open) $("q").focus();
+  else if (was && back === "menu") button?.focus();
+}
+const TABBABLE = "a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex='-1'])";
+function goRound(event) {
+  const stops = [...$("rail").querySelectorAll(TABBABLE)].filter(el => el.offsetParent);
+  if (!stops.length) return;
+  const at = stops.indexOf(document.activeElement), last = stops.length - 1;
+  const to = at < 0 ? (event.shiftKey ? last : 0) : event.shiftKey ? (at === 0 ? last : null) : at === last ? 0 : null;
+  if (to === null) return;
+  event.preventDefault();
+  stops[to].focus();
 }
 /* Wide, the rail is always shown; narrow, a sheet opened before the change
    arrived stays open. */
-narrow.addEventListener("change", () => { if (!narrow.matches) sheet(false); });
+narrow.addEventListener("change", () => { if (!narrow.matches) sheet(false, null); });
 $("scrim").addEventListener("click", () => sheet(false));
 $("find").addEventListener("submit", closeOnNarrow);
 addEventListener("keydown", event => {
-  if (event.key === "Escape" && R.open && !event.defaultPrevented) {
-    sheet(false);
-    $("bar").querySelector(".menu")?.focus();
-  }
+  if (event.key === "Escape" && R.open) sheet(false);
+  if (event.key === "Tab" && R.open) goRound(event);
   /* search.js puts the focus in the field; the field has to be shown first. */
   if (event.key === "/" && narrow.matches && !R.open && R.shown && !S.out && !event.ctrlKey && !event.metaKey && !event.altKey
     && !event.target.closest?.("input:not([type=checkbox]), textarea, select")) sheet(true);
 }, true);
-$("skip").addEventListener("click", event => {
-  event.preventDefault();
+/* The skip link, and a place chosen that is already shown: the view's
+   title, else the view. */
+function toView() {
   const target = $("app").querySelector("[data-k=title]") ?? $("bar").querySelector("[data-k=title]");
   if (target) return target.focus();
   $("app").tabIndex = -1;
   $("app").focus();
+}
+$("skip").addEventListener("click", event => {
+  event.preventDefault();
+  toView();
 });
