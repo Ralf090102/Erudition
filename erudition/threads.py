@@ -49,7 +49,7 @@ _THREAD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.-]{0,127}")
 # platform: Claude Code saves an answer over its size limit to a file before any hook runs, and the hook gets this text.
 _SAVED = re.compile(r"Error: result \([^)]*\) exceeds maximum allowed tokens\. Output has been saved to (.+?)\.?(?=\n|$)")
 
-Project = Literal["open", "closed", "unknown"]
+Project = Literal["open", "closed", "unknown", "no origin"]
 
 
 class Unexpected(Exception):
@@ -135,7 +135,8 @@ class _Filter:
     def __init__(self, view: AccountView, asked: dict[str, Any]):
         self.view, self.asked = view, asked
         self.this_thread = os.environ.get("T3CODE_THREAD_ID")
-        self.linked_machine = str(asked.get("environmentId") or "")
+        machine = str(asked.get("environmentId") or "")
+        self.linked_machine = "" if machine == _this_environment() else machine
         known = _read_map(view.vault_path)
         self._projects = known["projects"]
         self._linked = known["linked"].get(self.linked_machine, {})
@@ -187,8 +188,9 @@ class _Filter:
             matches.append({key: value for key, value in match.items() if key != "snippet" or not closed})
         if not hidden:
             return None
+        machine = f" with environmentId {self.linked_machine}" if self.linked_machine else ""
         note = (f"Erudition left out the text of {plural(hidden, 'match')}: the project is closed to "
-                f"{self.view.account}, or not known yet (t3_project_read makes it known).")
+                f"{self.view.account}, or not known yet (t3_project_read{machine} makes it known).")
         return {**answer, "matches": matches, "note": note}
 
     def learn(self, answer: dict[str, Any]) -> None:
@@ -197,9 +199,8 @@ class _Filter:
         if not self.linked_machine:
             _remember(self.view.vault_path, {project: folder})
             return
-        identity = answer["repositoryIdentity"]
-        origin = None if identity is None else _str(identity["locator"], "remoteUrl")
-        _remember_linked(self.view.vault_path, self.linked_machine, project, {"folder": folder, "origin": origin})
+        _remember_linked(self.view.vault_path, self.linked_machine, project,
+                         {"folder": folder, "origin": _origin_named(answer.get("repositoryIdentity"))})
 
     def other(self, tool: str, answer: dict[str, Any]) -> dict[str, Any] | None:
         """`t3_thread_wait`, `t3_queue`, `t3_pending_request`."""
@@ -231,6 +232,8 @@ class _Filter:
             linked = self._linked.get(project)
             if linked is None:
                 return "unknown"
+            if linked["origin"] is None:
+                return "no origin"
             zone = access.linked_repo_zone(self.view.table, linked["folder"], linked["origin"])
         else:
             folder = self._projects.get(project)
@@ -245,7 +248,20 @@ class _Filter:
             machine = f" and environmentId {self.linked_machine}" if self.linked_machine else ""
             return (f"Erudition doesn't know this thread's project yet, so its content is hidden. Call t3_project_read "
                     f"with projectId {project}{machine}, then read the thread again.")
+        if state == "no origin":
+            return ("T3 Code didn't name the origin of this project's repo on the linked machine, so Erudition can't "
+                    "tell whose it is and its content is hidden.")
         return f"This thread's project is closed to {self.view.account}, so only its title is shown."
+
+
+def _origin_named(identity: Any) -> str | None:
+    """The URL of the remote named origin in a linked project's
+    `repositoryIdentity`; None for any other remote or shape."""
+    locator = identity.get("locator") if isinstance(identity, dict) else None
+    if not isinstance(locator, dict) or locator.get("remoteName") != "origin":
+        return None
+    url = locator.get("remoteUrl")
+    return url if isinstance(url, str) and url else None
 
 
 def plural(count: int, word: str) -> str:
@@ -300,6 +316,15 @@ def account_of(table: access.AccessTable, instance: str) -> str | None:
 
 def _home() -> Path:
     return Path(os.environ.get("T3CODE_HOME") or "~/.t3").expanduser()
+
+
+def _this_environment() -> str | None:
+    """This machine's T3 Code environment id; None when it can't be read."""
+    # platform: T3 Code keeps this machine's environment id, the one t3_environment_read names, in userdata/environment-id.
+    try:
+        return (_home() / "userdata" / "environment-id").read_text(encoding="utf-8").strip() or None
+    except (OSError, ValueError):
+        return None
 
 
 def _instances() -> dict[str, Any]:

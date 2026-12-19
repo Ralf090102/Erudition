@@ -209,6 +209,51 @@ def sweep_hooks(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
         world.add("digest", out.getvalue())
 
 
+LINKED_PROJECTS = {
+    **{name: (name, origin, "origin", owner)
+       for name, (origin, _), owner in zip(snap.V6_REPOS, snap.V6_REPOS.values(), ("KESTREL", "PERSONAL", "TUNDRA", "ACME"),
+                                           strict=True)},
+    "fork": ("Personal-Repo", "https://github.com/acme/app.git", "upstream", "PERSONAL"),
+    "alias": ("Personal-Repo", "git@gh-work:acme/app.git", "origin", "PERSONAL"),
+    "case": ("kestrel", "https://github.com/canary-me/kestrel.git", "origin", "PERSONAL"),
+}
+"""Each linked-machine project: its folder under projects_root, the remote
+T3 Code names and that remote's name, and whose its threads' markers are.
+`case` is another folder than `Kestrel` on a machine whose names keep their
+case; `alias` stands for whatever host that machine's ssh config names."""
+
+
+def sweep_linked_threads(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
+    """`thread-filter` on a linked machine's `t3_project_read`,
+    `t3_thread_read` and `t3_thread_search` answers; this machine's `ssh -G`
+    resolves every alias to github.com."""
+    mp.delenv("T3CODE_HOME", raising=False)
+    mp.setattr(access, "_ssh_config", lambda alias: "hostname github.com\n")
+    access.resolve_ssh_alias.cache_clear()
+    for case, (folder, url, remote, owner) in LINKED_PROJECTS.items():
+        project, marker = f"p-{case}", f"{owner}-thread-7f3a"
+        locator = {"source": "git-remote", "remoteName": remote, "remoteUrl": url}
+        answer = {"id": project, "title": case, "workspaceRoot": f"{world.code.as_posix()}/{folder}",
+                  "repositoryIdentity": {"canonicalKey": case, "locator": locator}}
+        items = [{"type": kind, "sourceThreadId": f"t-{case}", "text": f"{marker} {kind}"}
+                 for kind in ("user_message", "command_execution")]
+        read = {"thread": {"threadId": f"t-{case}", "title": case, "projectId": project, "runCount": 1,
+                           "providerInstanceId": "claudeAgent"},
+                "recentRuns": [{"providerInstanceId": "claudeAgent"}], "items": items}
+        search = {"matches": [{"threadId": f"t-{case}", "projectId": project, "title": case, "snippet": marker}]}
+        for tool, given, asked in (("t3_thread_read", read, {"threadId": f"t-{case}"}),
+                                   ("t3_project_read", answer, {"projectId": project}),
+                                   ("t3_thread_read", read, {"threadId": f"t-{case}"}),
+                                   ("t3_thread_search", search, {"query": "x"})):
+            _hook(world, f"thread-filter {case} {tool}", ["thread-filter", "--scope", account], {
+                "tool_name": f"mcp__t3-code__{tool}", "tool_input": {**asked, "environmentId": "env-far"},
+                "tool_response": json.dumps(given)})
+    access.resolve_ssh_alias.cache_clear()
+    own = {"tundra": "Tundra-Playground", "acme": "Acme-App"}[account]
+    out = {surface: text for surface, text, _ in world.outputs}
+    assert f"{account.upper()}-thread-7f3a user_message" in out[f"thread-filter {own} t3_thread_read"].split("exit 0")[-1]
+
+
 def _cli(world: World, surface: str, call, as_account: bool = True) -> None:
     out = io.StringIO()
     with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
@@ -560,6 +605,7 @@ def sweep(world: World, mp: pytest.MonkeyPatch, account: str, bite=None) -> list
     sweep_page(world, account)
     sweep_tools(world, server, account)
     sweep_hooks(world, mp, account)
+    sweep_linked_threads(world, mp, account)
     sweep_cli(world, mp, account)
     mp.delenv("CLAUDE_CONFIG_DIR", raising=False)
     return leaks(world, account, vault_before)
@@ -591,7 +637,7 @@ def world(tmp_path, monkeypatch):
 
 SURFACES = {"read_note", "list_notes", "search_notes", "recent_log", "append_log_line", "list_pending",
             "resolve_pending", "save_memory", "sync_memory", "scope_info", "session-start", "stop", "session-end",
-            "digest", "ticket-gate", "git-guard", "access", "zone", "scope", "bootstrap", "doctor", "cli", "page"}
+            "digest", "ticket-gate", "git-guard", "thread-filter", "access", "zone", "scope", "bootstrap", "doctor", "cli", "page"}
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)
