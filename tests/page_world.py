@@ -220,9 +220,10 @@ if sys.argv[1:3] == ["thread", "show"]:
         "status": status.read_text().strip() if status.exists() else "completed",
         "pendingQuestionRequestIds": asked.read_text().split() if asked.exists() else [],
         "link": "https://app.t3.codes/threads/env-page/" + sys.argv[3]}}))
-elif sys.argv[1:3] == ["thread", "send"]:
+elif sys.argv[1:4] == ["thread", "send", "--json"]:
     with open(here / "t3-sent.jsonl", "a", encoding="utf-8") as sent:
-        sent.write(json.dumps({"thread": sys.argv[3], "text": sys.stdin.read()}) + "\\n")
+        sent.write(json.dumps({"thread": sys.argv[4], "text": sys.stdin.read()}) + "\\n")
+    print(json.dumps({"delivery": "queued"}))
 else:
     sys.exit(1)
 """
@@ -233,9 +234,9 @@ def fake_t3(folder: Path, monkeypatch) -> None:
     requests wait (`t3-pending` beside it, else none), the thread's status
     (`t3-status`, else completed), the open questions' request ids
     (`t3-questions`) and its link, and writes the thread to `t3-shown.txt`;
-    `thread send` writes the message to `t3-sent.jsonl` beside it. The real
-    one's shape is v16's fact 4, v17's 01 §1 and §2, and threadpage's
-    `t3_thread`."""
+    `thread send --json` writes the message to `t3-sent.jsonl` beside it
+    and says it was queued. The real one's shape is v16's fact 4, v17's 01
+    §1 and §2 and 03's spike, and threadpage's `t3_thread` and `_send`."""
     folder.mkdir(exist_ok=True)
     script = folder / "fake_t3.py"
     script.write_text(FAKE_T3, encoding="utf-8")
