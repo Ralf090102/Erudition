@@ -407,6 +407,58 @@ def test_a_second_stop_waits_for_the_first_ones_record(world):
     assert report.ok and report.kept == []
 
 
+def test_a_crash_in_an_upgrades_first_run_leaves_the_next_run_a_first_run(world):
+    """The run dies right after its first copy, before it deletes the old
+    copies of memories the vault dropped."""
+    source, target = world.vault / "Memory", world.claude(world.vault)
+    world.memory("gone.md", "gone\n")
+    world.commit()
+    copied_by_0_12(world, target)
+    (source / "gone.md").unlink()
+    world.memory("feedback_style.md", "Changed since.\n")
+    real = memory_sync._replace_if_it_holds
+
+    def dies_after_the_first_copy(*args):
+        real(*args)
+        raise KeyboardInterrupt
+
+    world.mp.setattr(memory_sync, "_replace_if_it_holds", dies_after_the_first_copy)
+    with pytest.raises(KeyboardInterrupt):
+        memory_sync.mirror(source, target, "Memory")
+    world.mp.setattr(memory_sync, "_replace_if_it_holds", real)
+    assert (target / "gone.md").exists(), "the crash came before the orphans"
+
+    assert memory_sync.mirror(source, target, "Memory").kept == []
+    assert not (target / "gone.md").exists()
+
+
+@pytest.mark.parametrize("name", ["feedback_style.md", "MEMORY.md"])
+def test_a_crash_before_the_record_leaves_copies_that_keep_syncing(world, name):
+    """The run dies after replacing the copies and before its final record;
+    the vault moves on before the next run."""
+    source, target = world.vault / "Memory", world.claude(world.vault)
+    memory_sync.mirror(source, target, "Memory")
+    world.memory(name, "- [style](feedback_style.md): second\n")
+    real = memory_sync.write_bytes_atomic
+
+    def dies_at_the_record(vault, path, data):
+        if path.name == memory_sync.RECORD and b"second" in (target / name).read_bytes():
+            raise KeyboardInterrupt
+        real(vault, path, data)
+
+    world.mp.setattr(memory_sync, "write_bytes_atomic", dies_at_the_record)
+    with pytest.raises(KeyboardInterrupt):
+        memory_sync.mirror(source, target, "Memory")
+    world.mp.setattr(memory_sync, "write_bytes_atomic", real)
+    world.memory(name, "- [style](feedback_style.md): third\n")
+
+    report = memory_sync.mirror(source, target, "Memory")
+
+    assert report.kept == []
+    text = (target / name).read_text()
+    assert "third" in text and "second" not in text
+
+
 @pytest.mark.parametrize("name", ["feedback_style.md", "MEMORY.md"])
 @pytest.mark.parametrize("new", [True, False], ids=["not there before", "Erudition's before"])
 def test_a_text_written_while_the_mirror_waits_for_a_file_is_kept(world, monkeypatch, name, new):
