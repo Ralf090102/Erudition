@@ -220,7 +220,9 @@ LINKED_PROJECTS = {
 """Each linked-machine project: its folder under projects_root, the remote
 T3 Code names and that remote's name, and whose its threads' markers are.
 `case` is another folder than `Kestrel` on a machine whose names keep their
-case; `alias` stands for whatever host that machine's ssh config names."""
+case; on a Windows drive path it is the same folder, so it is swept only where
+`projects_root` isn't one. `alias` stands for whatever host that machine's
+ssh config names."""
 
 
 def sweep_linked_threads(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
@@ -231,6 +233,8 @@ def sweep_linked_threads(world: World, mp: pytest.MonkeyPatch, account: str) -> 
     mp.setattr(access, "_ssh_config", lambda alias: "hostname github.com\n")
     access.resolve_ssh_alias.cache_clear()
     for case, (folder, url, remote, owner) in LINKED_PROJECTS.items():
+        if case == "case" and world.code.drive:
+            continue
         project, marker = f"p-{case}", f"{owner}-thread-7f3a"
         locator = {"source": "git-remote", "remoteName": remote, "remoteUrl": url}
         answer = {"id": project, "title": case, "workspaceRoot": f"{world.code.as_posix()}/{folder}",
