@@ -88,7 +88,9 @@ What holds and stays: no sideways scroll at any width, the bar's colours and swa
 - **Identity, round 3** (replaces round 2 on the canvas): each direction has a mark, an ownable colour, a face with character and one recurring motif. Rubric (lapis rail, vellum, red italic labels, gold; a red initial E; a lettered tile per project), Blueprint (the whole page blue with a grid, white linework, condensed capitals, yellow for actions; the bar under a dimension line), Marigold (marigold rail, black ink, thick outlines, a heavy grotesque; bars filled by pattern as well as colour). All keep the timeline.
 - **Identity pick (user, 2026-12-19): Marigold** ("I like Marigold a LOT"): marigold rail, black ink, thick outlines, Bricolage Grotesque, the three-bar E mark, bars filled by pattern as well as colour.
 - **Round 4, Marigold three ways** (same canvas, a row under round 3): Sticker (hard black shadows, labels as marigold stickers), Highlighter (paper rail, thin outlines, marigold as a highlighter under the title, the number and the current place), Night (the dark appearance: ink ground, cream outlines, the rail still marigold).
-- **Waiting on:** which Marigold, and what happens to v15's themes and pickable accent.
+- **Marigold dropped (user, 2026-12-19):** "nothing is clicking, but we're definitely going there": keep round 3's strength of identity, clean and professional, no marigold. What carried over from Marigold: a solid coloured rail, the three-bar E mark, a lettered tile per project, bars told apart by pattern as well as colour.
+- **Round 5** (same canvas, the bottom row): Signal (white page, black rail, rules in place of boxes, heavy tight grotesque, one vermilion), Blue ink (every line, word and fill one blue on paper, tints and hatching for the rest, serif italic numerals), Evergreen (deep green rail, chalk ground, soft cards, lime as a highlighter only).
+- **Waiting on:** the identity pick, and what happens to v15's themes and pickable accent.
 
 ## Open before grilling
 
