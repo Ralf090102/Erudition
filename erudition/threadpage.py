@@ -61,6 +61,7 @@ NOT_HERE = "This thread isn't this page's account's."
 NOT_TAKEN = "T3 Code didn't take the message."
 WAITING = "The thread is waiting on a question."
 NOT_SEEN = "T3 Code didn't say whether the thread is waiting on a question."
+ANSWERED = "A question opened just as it was sent and took the text as its answer; nothing was compacted."
 COMPACT_CHARS = 500
 SEND_TIMEOUT = 20.0
 DEFAULTS: dict[str, bool | str] = {"open_in_threads": True, "theme": themes.DEFAULT, "appearance": "system", "accent": ""}
@@ -280,24 +281,34 @@ def _waits_on_answer(command: str, thread: str) -> bool | None:
     return count > 0 if type(count) is int else None
 
 
-Sent = Literal["sent", "not sent", "unsure"]
+Sent = Literal["sent", "answered", "not sent", "unsure"]
 
 
 def _send(thread: str, message: str) -> Sent:
     """Give `message` to T3 Code for `thread`, as its next turn. The message
-    goes on stdin, so no shell or `.cmd` reads it. "unsure" when T3 Code
-    took longer than `SEND_TIMEOUT` to answer: it may have queued it."""
+    goes on stdin, so no shell or `.cmd` reads it. "answered" when a
+    question was open and took it as its answer; "unsure" when T3 Code took
+    longer than `SEND_TIMEOUT` to answer, or took it without saying how:
+    it may have queued it."""
     command = _t3(thread)
     if command is None:
         return "not sent"
     try:
-        # platform: `t3 thread send <thread> -` reads the message from stdin.
-        done = summarise.run([command, "thread", "send", thread, "-"], message, SEND_TIMEOUT, None, dict(os.environ))
+        # platform: `t3 thread send --json <thread> -` reads the message from stdin and prints `delivery`: `queued`, `started` or `answered` (v17 03 spike).
+        done = summarise.run([command, "thread", "send", "--json", thread, "-"], message, SEND_TIMEOUT, None, dict(os.environ))
     except subprocess.TimeoutExpired:
         return "unsure"
     except (OSError, subprocess.SubprocessError):
         return "not sent"
-    return "sent" if done.returncode == 0 else "not sent"
+    if done.returncode != 0:
+        return "not sent"
+    try:
+        delivery = json.loads(done.stdout).get("delivery")
+    except (ValueError, AttributeError, RecursionError):
+        return "unsure"
+    if delivery in ("queued", "started"):
+        return "sent"
+    return "answered" if delivery == "answered" else "unsure"
 
 
 class Threads:
@@ -402,9 +413,11 @@ class Threads:
         the thread waits on a question, which the text would answer, and
         when T3 Code doesn't say. `t3 thread send` has no way to refuse
         while a question is open, so a question asked between the check and
-        the send still takes the text as its answer. `{"asked": True,
-        "unsure": True}` when T3 Code was too slow to say it took it. The
-        page sees the compaction in the thread's `compactions`."""
+        the send still takes the text; T3 Code then says so, and the answer
+        is `ANSWERED`. A text queued behind a turn stays queued when that
+        turn asks a question (v17 03 spike). `{"asked": True, "unsure":
+        True}` when T3 Code was too slow to say it took it, or didn't say
+        how. The page sees the compaction in the thread's `compactions`."""
         bound = lookup(self.vault, thread, view)
         if bound is None or bound.account != (view.account if view else access.PERSONAL):
             return {"refused": NOT_HERE}
@@ -417,7 +430,9 @@ class Threads:
         if waits is not False:
             return {"refused": NOT_SEEN if waits is None else WAITING}
         sent = _send(bound.thread, f"/compact {instructions}".rstrip())
-        return {"asked": True} if sent == "sent" else {"asked": True, "unsure": True} if sent == "unsure" else {"refused": NOT_TAKEN}
+        answers: dict[Sent, dict[str, Any]] = {"sent": {"asked": True}, "unsure": {"asked": True, "unsure": True},
+                                               "answered": {"refused": ANSWERED}, "not sent": {"refused": NOT_TAKEN}}
+        return answers[sent]
 
     def _own_account(self, thread: str, view: AccountView | None) -> contextsettings.Account | None:
         """The account of the thread's session, when it is the viewer's own:

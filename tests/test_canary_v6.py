@@ -393,7 +393,8 @@ if sys.argv[1:3] == ["thread", "show"]:
     print(json.dumps({"thread": {"threadId": sys.argv[3], "pendingRequestCount": 0}}))
     sys.exit(0)
 with open(os.environ["FAKE_T3_LOG"], "a", encoding="utf-8") as f:
-    f.write(sys.argv[3] + "\\n")
+    f.write(sys.argv[-2] + "\\n")
+print(json.dumps({"threadId": sys.argv[-2], "delivery": "queued"}))
 """
 COMPACTED = {"t-personal": "PERSONAL", "t-tundra": "TUNDRA", "t-acme": "ACME", "t-forged": "PERSONAL"}
 """Whose thread `t3` was asked to compact; `t-side` is the account's own."""
