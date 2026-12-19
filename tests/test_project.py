@@ -6,6 +6,7 @@ asks T3 Code or a program."""
 from __future__ import annotations
 
 import datetime as dt
+import json
 import os
 from pathlib import Path
 
@@ -13,6 +14,7 @@ import pytest
 
 import ui_world
 from page_world import git
+from test_ui_server import start  # noqa: F401  (fixture)
 from erudition import access, home, project
 from erudition.access import load_lock
 
@@ -400,3 +402,25 @@ def test_state_gives_the_day_its_lines_last_changed(vault):
     stamp = dt.datetime(2026, 3, 9, 12, tzinfo=dt.timezone.utc).timestamp()
     os.utime(vault / SHOP, (stamp, stamp))
     assert doc(vault)["state"]["changed"] == "2026-03-09"
+
+
+def test_the_route_answers_a_project_the_account_may_read_and_nothing_else(start, vault, tmp_path, monkeypatch):  # noqa: F811
+    """As acme: a personal project's path is answered as one that doesn't
+    exist, byte for byte; a note of its own that isn't a project is
+    refused with the reason."""
+    note(vault, "01-Projects/Diary/Diary.md", "---\ntype: project\n---\n\n# Diary\n\n## Why\nPERSONAL-why-7f3a\n")
+    note(vault, "01-Projects/Bakery/Oven.md", "---\ntype: note\n---\n\n# Oven\n")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "home/.claude-acme"))
+    server = start().login()
+    answers = {path: server.ask("POST", "/api/project", {"path": path})[:2]
+               for path in ("01-Projects/Diary/Diary.md", "01-Projects/Nope/Nope.md", BAKERY, "01-Projects/Bakery/Oven.md")}
+    assert answers["01-Projects/Diary/Diary.md"] == answers["01-Projects/Nope/Nope.md"]
+    assert answers["01-Projects/Nope/Nope.md"][0] == 404
+    status, text = answers[BAKERY]
+    assert status == 200 and json.loads(text)["name"] == "Bakery"
+    assert answers["01-Projects/Bakery/Oven.md"] == (400, json.dumps(
+        {"error": "01-Projects/Bakery/Oven.md isn't a project note: its type is note."}))
+    for page in ("1", -1, True, 1.5):
+        assert server.ask("POST", "/api/project", {"path": BAKERY, "page": page})[0] == 400
+    status, text = server.ask("POST", "/api/project", {"path": BAKERY, "page": 1})[:2]
+    assert status == 200 and json.loads(text)["activity"]["page"] == 1

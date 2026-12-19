@@ -101,8 +101,9 @@ class _Project:
         with _Links.of(self.vault, self.files) as graph:
             first = graph.neighbours(self.rel) - {self.rel}
             around = {rel: graph.neighbours(rel) - {rel} for rel in first}
-            titles = graph.titles(first)
-        ranked = sorted(first, key=lambda rel: (-len(around[rel]), titles.get(rel, rel).casefold(), rel))
+            found = graph.titles(first)
+        titles = {rel: found.get(rel) or search_index.stem(rel) for rel in first}
+        ranked = sorted(first, key=lambda rel: (-len(around[rel]), titles[rel].casefold(), rel))
         shown = ranked[:LINKS_SHOWN]
         kinds = _Kinds(self.vault, self.interface)
         further: dict[str, list[str]] = {}
@@ -110,7 +111,7 @@ class _Project:
             for other in sorted(around[rel] - first - {self.rel}):
                 further.setdefault(other, []).append(rel)
         return {
-            "nodes": [{"path": rel, "title": titles.get(rel, search_index.stem(rel)), "kind": kinds.of(rel),
+            "nodes": [{"path": rel, "title": titles[rel], "kind": kinds.of(rel),
                        "links": len(around[rel])} for rel in shown],
             "edges": [list(edge) for edge in sorted({tuple(sorted((rel, other))) for rel in shown for other in around[rel]
                                                      if other in shown})],
@@ -126,7 +127,7 @@ class _Project:
         Home lists them, the ticks and the decisions, each in its note's
         order. A tick is left out on a day a Log line holds its text."""
         logs = [_log_item(entry) for entry in self.log_entries()]
-        said = {}
+        said: dict[str, list[str]] = {}
         for item in logs:
             said.setdefault(item["at"][:10], []).append(_plain(item["text"] + " " + (item["outcome"] or "")))
         goals = self.objectives() or {"items": []}
