@@ -211,14 +211,19 @@ import json, sys
 from pathlib import Path
 here = Path(sys.argv[0]).parent
 if sys.argv[1:3] == ["thread", "show"]:
-    pending = here / "t3-pending"
+    pending, status, asked = here / "t3-pending", here / "t3-status", here / "t3-questions"
     count = int(pending.read_text()) if pending.exists() else 0
-    print(json.dumps({"thread": {"threadId": sys.argv[3], "projectId": "p-page", "providerInstanceId": "page", "pendingRequestCount": count}}))
-elif sys.argv[1:3] == ["thread", "send"]:
-    thread = [arg for arg in sys.argv[3:] if not arg.startswith("-")][0]
+    with open(here / "t3-shown.txt", "a", encoding="utf-8") as shown:
+        shown.write(sys.argv[3] + "\\n")
+    print(json.dumps({"thread": {
+        "threadId": sys.argv[3], "projectId": "p-page", "providerInstanceId": "page", "pendingRequestCount": count,
+        "status": status.read_text().strip() if status.exists() else "completed",
+        "pendingQuestionRequestIds": asked.read_text().split() if asked.exists() else [],
+        "link": "https://app.t3.codes/threads/env-page/" + sys.argv[3]}}))
+elif sys.argv[1:4] == ["thread", "send", "--json"]:
     with open(here / "t3-sent.jsonl", "a", encoding="utf-8") as sent:
-        sent.write(json.dumps({"thread": thread, "text": sys.stdin.read()}) + "\\n")
-    print(json.dumps({"threadId": thread, "delivery": "queued"}))
+        sent.write(json.dumps({"thread": sys.argv[4], "text": sys.stdin.read()}) + "\\n")
+    print(json.dumps({"delivery": "queued"}))
 else:
     sys.exit(1)
 """
@@ -226,10 +231,12 @@ else:
 
 def fake_t3(folder: Path, monkeypatch) -> None:
     """T3 Code's `t3` as the page uses it: `thread show` says how many
-    requests wait (`t3-pending` beside it, else none), `thread send` writes
-    the message to `t3-sent.jsonl` beside it and says it was queued. The
-    real one's shape is v16's fact 4, threadpage's `_waits_on_answer`, and
-    v17/03's `--json` delivery."""
+    requests wait (`t3-pending` beside it, else none), the thread's status
+    (`t3-status`, else completed), the open questions' request ids
+    (`t3-questions`) and its link, and writes the thread to `t3-shown.txt`;
+    `thread send --json` writes the message to `t3-sent.jsonl` beside it
+    and says it was queued. The real one's shape is v16's fact 4, v17's 01
+    §1 and §2 and 03's spike, and threadpage's `t3_thread` and `_send`."""
     folder.mkdir(exist_ok=True)
     script = folder / "fake_t3.py"
     script.write_text(FAKE_T3, encoding="utf-8")
