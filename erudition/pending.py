@@ -246,7 +246,7 @@ def _edited(original: str, edit: str, account: str = "") -> str | None:
         project, edit = lead.group(1), lead.group(2)
     what, _, outcome = edit.partition("→")
     what, outcome = logline.neutralise(what), logline.neutralise(outcome)
-    project = project.replace("[", "").replace("]", "").replace("|", "").strip()
+    project = project.partition("|")[0].replace("[", "").replace("]", "").strip()
     if not what or not project:
         return None
     return logline.format_line(project, what, outcome, parsed.source, parsed.id, account or parsed.account)

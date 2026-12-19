@@ -156,6 +156,12 @@ def test_approve_edit_discard(vault, interface):
     assert dt.datetime.fromisoformat(sessions["c3"]["last_seen"]).tzinfo  # the 60-day pruning needs a stamp
 
 
+def test_an_edit_naming_an_aliased_project_keeps_the_link_not_the_alias(vault, interface):
+    pending.add_pending(vault, interface, draft(id="a1"))
+    pending.resolve_pending(vault, interface, edits={"a1": "[[Projects/Beta|Beta]] moved project"}, today=TODAY)
+    assert "- [[Projects/Beta]] moved project (auto:session@win) ^a1" in daily(vault)
+
+
 def test_approve_all(vault, interface):
     pending.add_pending(vault, interface, draft(id="a1"))
     pending.add_pending(vault, interface, draft(id="b2", date="2026-12-04"))
