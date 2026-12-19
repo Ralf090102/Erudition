@@ -164,7 +164,8 @@ class Doctor:
 
     def _run_all(self) -> None:
         try:
-            self.problem = self._run() or next(filter(None, map(self._run, self._accounts_here())), None)
+            problems = [self._run(), *(self._run(account) for account in self._accounts_here())]
+            self.problem = next(filter(None, problems), None)
         finally:
             self.running = False
 

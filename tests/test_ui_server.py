@@ -555,6 +555,17 @@ def test_a_doctor_without_a_result_is_named_and_waits_for_refresh(start, vault, 
     assert len(server.runs()) == 2
 
 
+def test_a_run_without_a_result_still_runs_every_other_account(start, vault, tmp_path, monkeypatch):
+    monkeypatch.setenv("STUB_PRINTS", "Traceback")
+    (vault / ".erudition/doctor/my-laptop/personal.json").unlink()
+    (tmp_path / "home/.claude-acme").mkdir()
+    server = start().login()
+    server.home()
+    document = server.settled()
+    assert "gave no result" in document["health"]["message"]
+    assert server.runs() == [f"--json --vault {vault}", f"--json --vault {vault} --scope acme"]
+
+
 def test_a_vault_without_a_manifest_never_runs_doctor(start, vault):
     (vault / DEFAULT_MANIFEST_PATH).unlink()
     (vault / ".erudition/doctor/my-laptop/personal.json").unlink()
