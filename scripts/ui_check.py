@@ -1224,6 +1224,27 @@ def check_search_as_you_type(site: Callable[..., Site]) -> None:
     assert theirs.get_by_role("link", name="10 Mar").count() == 0, "a day the account can't open is a link"
 
 
+def check_a_snippet_is_one_line_of_text(site: Callable[..., Site]) -> None:
+    """Each match sits right after the text before it, or starts a new line
+    at the snippet's left edge: the snippet wraps as text, never as columns."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search/oven")
+    page.locator(".hit mark").first.wait_for()
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(50)
+        gaps = page.evaluate("""[...document.querySelectorAll('.hit mark')].map(mark => {
+            const before = mark.previousSibling, own = mark.getClientRects()[0];
+            if (!before || before.nodeType !== Node.TEXT_NODE || !before.textContent.trim()) return 0;
+            const range = document.createRange();
+            range.selectNodeContents(before);
+            const end = [...range.getClientRects()].at(-1);
+            return Math.abs(own.top - end.top) < 2 ? own.left - end.right : own.left - mark.parentElement.getBoundingClientRect().left;
+        })""")
+        assert gaps and all(abs(gap) < 2 for gap in gaps), f"at {width} px a match stands apart from its text: {gaps}"
+        assert page.locator(".hit").first.bounding_box()["height"] < 200, f"at {width} px a result is a column"
+
+
 def check_a_later_answer_never_replaces_a_newer_one(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.beside(SHOP)
@@ -1774,6 +1795,7 @@ def check_the_parts_of_a_full_context_add_up(site: Callable[..., Site]) -> None:
     now.update(limit=None, share=None, tokens=182_000)
     page.get_by_text("182k tokens in use.").wait_for(timeout=8_000)
     assert page.locator(".part.free").count() == 0 and "Free" not in page.locator(".legend").inner_text()
+
 
 
 # --- what fills it, item by item (v16) -----------------------------------------
