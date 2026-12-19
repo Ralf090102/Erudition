@@ -121,6 +121,9 @@ function filling(bar) {
 /* A thread can stand over its limit for a moment; its parts still add up to 100%. */
 const whole = context => Math.max(context.limit, context.tokens);
 const size = (part, context) => context.limit ? percent(part.tokens / whole(context)) : `${tokens(part.tokens)} tokens`;
+/* What the tree's shares are of: the bar's whole while the limit is known,
+   so a part reads the same in the legend and the tree; else the window. */
+const base = context => context.limit ? whole(context) : context.window ?? whole(context);
 
 function legend(context, parts, asking) {
   const free = context.limit ? {group: "free", name: "Free", tokens: whole(context) - context.tokens} : null;
@@ -225,7 +228,7 @@ function groups(context, asking) {
 function items(context, asking, live) {
   const {split, messages} = context;
   if (!messages && !split?.parts.some(part => part.items)) return null;
-  const window = context.window ?? whole(context);
+  const window = base(context);
   const compacted = messages && !messages.steps.length && !messages.items.length && context.compactions;
   const summary = split ? filled(context).find(part => part.group === "conversation")?.tokens ?? 0 : null;
   return h("div", {class: "items"},

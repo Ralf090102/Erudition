@@ -1798,6 +1798,24 @@ def check_the_parts_of_a_full_context_add_up(site: Callable[..., Site]) -> None:
 
 
 
+def check_the_legend_and_the_tree_share_one_base(site: Callable[..., Site]) -> None:
+    """Set-up 40k of a thread that compacts at 160k is 25 % in both, not
+    20 % of the model's 200k window in the tree."""
+    s, page = working(site)
+    split = {"tokens": 100_000, "window": 200_000, "parts": [
+        {"group": "setup", "name": "System prompt", "tokens": 40_000,
+         "items": [{"name": "the prompt", "tokens": 40_000, "source": "reported"}]},
+        {"group": "conversation", "name": "Messages", "tokens": 60_000}]}
+    now = {"tokens": 100_000, "limit": 160_000, "share": 0.625, "window": 200_000, "split": split, "messages": None, "top": []}
+    answers(page, "/api/thread", lambda said: said["context"].update(now))
+    page.get_by_role("button", name="Show what fills it").click()
+    page.get_by_text("100k tokens in use.").wait_for(timeout=8_000)
+    legend = [squeeze(text) for text in page.locator(".legend li").all_inner_texts()]
+    tree = [squeeze(text) for text in page.locator("#fills .items > .tree > li > .line").all_inner_texts()]
+    assert "Set-up: tools, skills, CLAUDE.md 25%" in legend and "Conversation 38%" in legend, legend
+    assert tree == ["Messages 60k 38% reported", "System prompt 40k 25% reported"], tree
+
+
 # --- what fills it, item by item (v16) -----------------------------------------
 
 GARDEN = "thread-garden"
@@ -1849,8 +1867,8 @@ def check_what_fills_it_item_by_item(site: Callable[..., Site], shots: Path) -> 
         assert rows(page) == ["Messages", "Vault notes", "System prompt", "MCP tools", "Memory files", "Skills"], rows(page)
         fills = page.locator("#fills")
         line = squeeze(fills.locator(".items > .tree > li").first.inner_text())
-        assert line == "Messages 46k 23% \u2248", line
-        assert squeeze(fills.locator(".items > .tree > li").nth(2).inner_text()) == "System prompt 3k 1% reported"
+        assert line == "Messages 46k 27% \u2248", line
+        assert squeeze(fills.locator(".items > .tree > li").nth(2).inner_text()) == "System prompt 3k 2% reported"
         key = fills.locator(".key")
         assert key.inner_text() == "No mark: exact. reported: as the program reported it. \u2248: Erudition's estimate.", key.inner_text()
         opens(page, "MCP tools")
