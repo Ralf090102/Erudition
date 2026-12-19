@@ -4,6 +4,7 @@ Run by scripts/ui_check.py, which gives every name used here."""
 
 from __future__ import annotations
 
+from playwright.sync_api import Error as PlaywrightError
 from ui_check import *  # noqa: F403
 
 
@@ -39,33 +40,51 @@ def check_every_theme_reads_well(site: Callable[..., Site], shots: Path) -> None
             s.close()
 
 
+def appearance_tab(s: Site, page: Page | None = None) -> Page:
+    """The Settings view's Appearance tab, its controls drawn."""
+    page = page or s.page
+    go(page, "#/settings/appearance")
+    page.get_by_role("radiogroup", name="Day or night").wait_for()
+    return page
+
+
+def accent_of_the_tab(page: Page) -> str:
+    return page.evaluate("getComputedStyle(document.querySelector('.settings-tabs [aria-current=page]')).borderBottomColor")
+
+
 def check_the_look_changes_at_once_and_is_kept(site: Callable[..., Site]) -> None:
+    """Theme, day or night and accent from the Appearance tab: each shows at
+    once, says Saved by its row, and is there after a reload."""
     s = site(dusky, page_world, color_scheme="light")
-    page = s.page
+    page = appearance_tab(s)
     body = "getComputedStyle(document.body).backgroundColor"
     dusk = themes.theme_from("vault/Dusky", json.loads(DUSKY))
+    theme = page.get_by_label("Theme", exact=True)
+    assert theme.locator("option").all_inner_texts() == ["Ridge", "Dusky"], theme.locator("option").all_inner_texts()
     with page.expect_response("**/api/settings"):
-        page.get_by_role("radio", name="Dusky").check()
+        theme.select_option(label="Dusky")
     until(lambda: page.evaluate(body) == rgb(themes.palette(dusk, "light")["canvas"]))
+    page.locator("#set-theme").get_by_text("Saved").wait_for()
     with page.expect_response("**/api/settings"):
-        page.get_by_role("radio", name="Dark").check()
+        page.get_by_role("radio", name="Night").check()
     until(lambda: page.evaluate(body) == rgb(dusk.canvas or ""))
     with page.expect_response("**/api/settings"):
         page.get_by_role("radio", name="Blue").check()
     blue = themes.palette(dusk, "dark", themes.ACCENTS["Blue"])["accent"]
-    until(lambda: page.evaluate("getComputedStyle(document.querySelector('.segmented .choice:has(:checked)')).backgroundColor") == rgb(blue))
+    until(lambda: accent_of_the_tab(page) == rgb(blue))
     assert threadpage.settings(s.vault, "personal") | {"open_in_threads": True} == {
         **threadpage.DEFAULTS, "open_in_threads": True, "theme": "vault/Dusky", "appearance": "dark", "accent": themes.ACCENTS["Blue"]}
     page.reload()
     page.wait_for_selector("#app[aria-busy=false]")
     assert page.evaluate(body) == rgb(dusk.canvas or "")
-    for name in ("Dusky", "Dark", "Blue"):
+    assert theme.input_value() == "vault/Dusky"
+    for name in ("Night", "Blue"):
         assert page.get_by_role("radio", name=name).is_checked(), name
     with page.expect_response("**/api/settings"):
-        page.get_by_role("radio", name="Theme's own").check()
+        page.get_by_role("button", name="Use the theme's own accent").click()
     assert threadpage.settings(s.vault, "personal")["accent"] == ""
     with page.expect_response("**/api/settings"):
-        page.get_by_role("radio", name="Ridge").check()
+        theme.select_option(label="Ridge")
     until(lambda: page.evaluate(body) == rgb(themes.palette(themes.BUILT_IN["ridge"], "dark")["canvas"]))
 
 
@@ -75,7 +94,7 @@ def check_a_removed_built_in_draws_as_ridge(site: Callable[..., Site]) -> None:
     s = site(themed("dusk"), page_world, color_scheme="dark")
     ridge = themes.palette(themes.BUILT_IN["ridge"], "dark")
     assert s.page.evaluate("getComputedStyle(document.body).backgroundColor") == rgb(ridge["canvas"])
-    assert s.page.get_by_role("radio", name="Ridge").is_checked()
+    assert appearance_tab(s).get_by_label("Theme", exact=True).input_value() == "ridge"
 
 
 FACES = {"Anton": "84px Anton", "Montserrat": "600 13px Montserrat", "DM Mono": "10.5px 'DM Mono'"}
@@ -119,6 +138,8 @@ def check_the_three_faces_load_with_the_network_blocked(site: Callable[..., Site
 
 
 def check_a_broken_theme_file_is_named_and_the_page_goes_on(site: Callable[..., Site]) -> None:
+    """A vault theme file with bad JSON is listed as unusable, with its
+    reason, and can't be picked; the good one beside it can."""
     def broken(vault: Path) -> None:
         shop(vault)
         folder = vault / themes.FOLDER
@@ -127,16 +148,29 @@ def check_a_broken_theme_file_is_named_and_the_page_goes_on(site: Callable[..., 
         (folder / "Mine.json").write_text('{"name": "Mine", "canvas": "#f4f1fb", "accent": "#7a3cc2"}', encoding="utf-8")
 
     s = site(broken, page_world)
-    assert s.page.get_by_role("radio", name="Mine").count() == 1
-    s.page.get_by_text("Not used: Half (isn't JSON (line 1)).").wait_for()
+    theme = appearance_tab(s).get_by_label("Theme", exact=True)
+    assert theme.locator("option:not([disabled])").all_inner_texts() == ["Ridge", "Mine"]
+    half = theme.locator("option[disabled]")
+    assert half.all_inner_texts() == ["Half (can't be used)"], half.all_inner_texts()
+    s.page.locator("#set-theme").get_by_text("Half.json can't be used: isn't JSON (line 1).").wait_for()
+    assert half.is_disabled()
+    try:
+        theme.select_option("vault/Half", timeout=1500)
+    except PlaywrightError:
+        pass
+    else:
+        raise AssertionError("Half could be picked")
+    assert theme.input_value() == "ridge" and threadpage.settings(s.vault, "personal")["theme"] == "ridge"
 
 
 def check_the_setting_is_kept(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
-    box = s.page.get_by_label("Open this page in every new thread")
+    go(s.page, "#/settings/home")
+    box = s.page.get_by_label("Open the page beside every new thread")
     assert box.is_checked()
     with s.page.expect_response("**/api/settings"):
         box.uncheck()
+    s.page.locator("#set-open_in_threads").get_by_text("Saved").wait_for()
     s.page.reload()
     s.page.wait_for_selector("#app[aria-busy=false]")
     assert not box.is_checked() and threadpage.settings(s.vault, "personal")["open_in_threads"] is False
