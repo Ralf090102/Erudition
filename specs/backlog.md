@@ -230,3 +230,7 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 
 - `tests/test_thread_hook.py`'s wall-clock limits (`a server that never comes up costs five seconds`, `a step that hangs costs no more than that`) failed under a load average near 30 from other sessions; they pass at normal load. Fix or group them before they hit CI.
 
+## Left from v15 at close (2026-12-19, user)
+
+- Ctrl-C on Windows ends `erudition ui` with exit 0 and no `ui.json` left behind: never run on the Windows machine (v15/11).
+
