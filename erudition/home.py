@@ -69,16 +69,23 @@ class Live:
     marked: dt.datetime | None = None
 
 
-def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore,
-          view: access.AccountView | None = None, live: Live | None = None) -> dict[str, Any]:
+def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: access.AccountView | None = None,
+          live: Live | Callable[[], Live] | None = None) -> dict[str, Any]:
     """The page's document: the personal account's, or with `view` that
     account's, which names it as `viewer`. `now` is this machine's local
-    time, with its timezone."""
+    time, with its timezone. `live` may be how to get it: it is then got
+    inside the panels that read it, so its failure is theirs."""
     home = _page_of(config, now, seen, view)
-    live = live or Live()
-    waiting = home.panel(lambda: home.waiting(live))
+    kept: list[Live] = []
+
+    def got() -> Live:
+        if not kept:
+            kept.append(live() if callable(live) else live or Live())
+        return kept[0]
+
+    waiting = home.panel(lambda: home.waiting(got()))
     return {
-        "rail": home.panel(lambda: home.rail(live, waiting)),
+        "rail": home.panel(lambda: home.rail(got(), waiting)),
         "waiting": waiting,
         "about": {"version": erudition.__version__, "vault_pin": home.pin_if_other()},
         **({"viewer": view.account} if view else {}),

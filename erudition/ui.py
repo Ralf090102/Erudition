@@ -496,7 +496,7 @@ class Server(ThreadingHTTPServer):
     def document(self, view: AccountView | None) -> dict[str, Any]:
         seen = home.SeenStore(self.config.vault_path, view.account if view else access.PERSONAL)
         now = dt.datetime.now().astimezone()
-        document = home.build(self.config, now, seen, view, self.live(view, now))
+        document = home.build(self.config, now, seen, view, lambda: self.live(view, now))
         document["sync"] = self.syncer.document(view)
         document["settings"] = threadpage.settings(self.config.vault_path, view.account if view else access.PERSONAL)
         if view is None:
@@ -523,7 +523,9 @@ class Server(ThreadingHTTPServer):
     def active(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """The viewer's working, waiting and lately idle threads, from kept
         data and the background refresh's word: it asks nothing."""
-        return {"threads": self.threads.active(view, self._settings(view), dt.datetime.now().astimezone(), self.t3.said)}
+        problems: list[dict[str, str]] = []
+        rows = self.threads.active(view, self._settings(view), dt.datetime.now().astimezone(), self.t3.said, problems)
+        return {"threads": rows, "problems": problems}
 
     def _settings(self, view: AccountView | None) -> dict[str, threadpage.Setting]:
         return threadpage.settings(self.config.vault_path, view.account if view else access.PERSONAL)

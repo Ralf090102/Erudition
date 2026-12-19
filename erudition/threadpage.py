@@ -424,12 +424,15 @@ class Threads:
                  "thread": bound.get(Path(row["transcript"]).resolve())} for row in rows]
 
     def active(self, view: AccountView | None, kept: dict[str, Setting], now: dt.datetime,
-               said: Callable[[str], T3Said | None]) -> list[dict[str, Any]]:
+               said: Callable[[str], T3Said | None], problems: list[dict[str, str]] | None = None) -> list[dict[str, Any]]:
         """The viewer's threads that are working, waiting, or idle for less
         than `idle_hours`, fullest first and those whose share isn't known
         last, by last write. Only sessions bound to a T3 Code thread on this
         machine. `said` is what the background refresh kept of T3 Code's
-        word; nothing here asks T3 Code or the program."""
+        word; nothing here asks T3 Code or the program. A row whose project
+        can't be found has none, and the failure goes to `problems` once,
+        with a fixed sentence for an account."""
+        problems = [] if problems is None else problems
         idle_for = dt.timedelta(hours=int(kept["idle_hours"]))
         rows = []
         for bound in self._bound(view):
@@ -440,16 +443,21 @@ class Threads:
             state, known = thread_state(said(bound.thread), last, now)
             if state == "idle" and now - last >= idle_for:
                 continue
-            rows.append(self._row(bound, record, view, said(bound.thread), state, known, int(kept["near_limit"])))
+            rows.append(self._row(bound, record, view, said(bound.thread), state, known, int(kept["near_limit"]), problems))
         never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
         rows.sort(key=lambda row: sessions._timestamp(row["since"]) or never, reverse=True)
         rows.sort(key=lambda row: -1.0 if row["share"] is None else row["share"], reverse=True)
         return [{**row, "ridge": row["ridge"] if n == 0 else None} for n, row in enumerate(rows)]
 
     def _row(self, bound: Bound, record: sessions.Record, view: AccountView | None, said: T3Said | None, state: str,
-             known: bool, near_limit: int) -> dict[str, Any]:
-        note = project_of(self.config, record.cwd, view) if record.cwd else None
-        project = {"letter": Path(note.rel).stem[:1].upper(), "name": Path(note.rel).stem, "path": note.rel} if note else None
+             known: bool, near_limit: int, problems: list[dict[str, str]]) -> dict[str, Any]:
+        try:
+            note = project_of(self.config, record.cwd, view) if record.cwd else None
+        except Exception as exc:  # noqa: BLE001
+            note = None
+            if not problems:
+                problems.append({"part": "project", "message": self._reason(exc, view)})
+        project = _project_row(note, view)
         fills = self._fills(bound, record, Shown(self.vault, view), near_limit)
         return {
             "thread": bound.thread, "title": _SKILL_WORDS.sub("", record.title), "project": project, "machine": host_key(),
@@ -969,6 +977,14 @@ def project_of(config: EruditionConfig, cwd: str, view: AccountView | None) -> l
     mapped = manifest.automation.project_for(repo)
     name = mapped if mapped in names else hooks._project_by_repo(vault, view, root, names, repo)
     return hooks._project_note(vault, view, root, name) if name else None
+
+
+def _project_row(note: lint.Note | None, view: AccountView | None) -> dict[str, str] | None:
+    """A thread row's project, read for the viewer again: `project_of`
+    found it for that viewer, and this is the second look."""
+    if note is None or (view is not None and not view.may(note.rel, "read")):
+        return None
+    return {"letter": Path(note.rel).stem[:1].upper(), "name": Path(note.rel).stem, "path": note.rel}
 
 
 def _first_paragraph(note: lint.Note) -> str:

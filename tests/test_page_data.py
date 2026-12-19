@@ -522,3 +522,13 @@ def test_seen_sets_the_mark_and_a_memory_saved_after_it_is_new(vault, page, cloc
     for wrong in ({}, {"at": "yesterday"}, {"at": "2026-03-10T09:00:00"}):
         assert server.ask("/api/seen", wrong)[0] == 400
 
+
+
+def test_a_broken_manifest_fails_panels_and_projects_not_the_page(vault, page, clock):
+    (vault / "System/machines.toml").write_text('[notes]\ninterface = "broken\n', encoding="utf-8")
+    server = page("acme")
+    status, document = server.ask("/api/home")
+    assert status == 200 and document["rail"]["state"] == "error" and document["waiting"]["state"] == "error"
+    status, answer = server.ask("/api/active", {})
+    assert status == 200 and [row["project"] for row in answer["threads"]] == [None]
+    assert answer["problems"] == [{"part": "project", "message": home.where_the_error_is("acme")}]

@@ -331,7 +331,7 @@ SESSIONS = {"personal": "Personal-Repo", "tundra": "Tundra-Playground", "acme": 
 SESSION_OF = {"personal": "1", "tundra": "5", "acme": "6"}
 """Each account's session has its own id, as real ones do: what is kept of
 a session is kept by its id."""
-THREADS = ("t-personal", "t-tundra", "t-acme", "t-forged", "t-side", "t-none")
+THREADS = ("t-personal", "t-tundra", "t-acme", "t-forged", "t-side", "t-far", "t-none")
 LINKED = {owner: f"05-Self/{owner}-path-7f3a.md" if owner == "PERSONAL" else f"01-Projects/{owner.title()}/{owner}-path-7f3a.md"
           for owner in ("PERSONAL", "TUNDRA", "ACME")}
 PICTURE = "01-Projects/{}/picture.svg"
@@ -363,6 +363,7 @@ def plant_threads(world: World, account: str) -> None:
             keep_personal_split(world, owner)
     own = world.config(account)
     threadpage.bind(vault, "t-side", str(page_session(world, own, account, "Personal-Repo", "2")))
+    threadpage.bind(vault, "t-far", str(page_session(world, world.home / "far-machine/.claude", "personal", "Personal-Repo", "3")))
     threadpage.bind(vault, "t-forged", f"{own}/projects/../../../.claude/projects/-x/{SESSION.format(n=1)}.jsonl")
     syncing._keep(vault, syncing.SyncResult("failed", ["PERSONAL-sync-7f3a ACME-sync-7f3a TUNDRA-sync-7f3a"], ["System/machines.toml"],
                                             "2026-12-17T10:00:00+00:00", "PERSONAL-version-7f3a"))
@@ -414,7 +415,8 @@ def plant_settings(world: World) -> dict[str, str]:
 FAKE_T3 = """\
 import json, os, sys
 if sys.argv[1:3] == ["thread", "show"]:
-    print(json.dumps({"thread": {"threadId": sys.argv[3], "pendingRequestCount": 0}}))
+    print(json.dumps({"thread": {"threadId": sys.argv[3], "pendingRequestCount": 0, "status": "running",
+                                 "link": "https://app.t3.codes/threads/env/" + sys.argv[3]}}))
     sys.exit(0)
 with open(os.environ["FAKE_T3_LOG"], "a", encoding="utf-8") as f:
     f.write(sys.argv[-2] + "\\n")
@@ -426,7 +428,8 @@ COMPACTED = {"t-personal": "PERSONAL", "t-tundra": "TUNDRA", "t-acme": "ACME", "
 
 def fake_t3(world: World) -> tuple[dict[str, str | None], Path]:
     """A `t3` that writes down which thread it sent to, as T3CODE_CLI_PATH,
-    and the environment it replaced. No thread waits on a question."""
+    and the environment it replaced. Every thread runs, and none waits on a
+    question, so the page lists every thread it may."""
     script, log = world.tmp / "bin/fake_t3.py", world.tmp / "t3-calls.txt"
     _write(script, FAKE_T3)
     if os.name == "nt":
@@ -524,6 +527,7 @@ def sweep_page(world: World, account: str) -> None:
     planted = {owner: settings_of(world, owner).read_bytes() for owner in SESSIONS}
     env, sent = fake_t3(world)
     server, ask = page_server(world, account)
+    server.t3.refresh()
 
     def written(state: str) -> None:
         """What the routes changed of each account's settings, and whose
@@ -554,6 +558,8 @@ def sweep_page(world: World, account: str) -> None:
                 ask(f"undo {owner}'s {thread}, {state}", "/api/context-setting/undo", {"thread": thread, "change": id})
             ask(f"compact {thread}, {state}", "/api/compact", {"thread": thread, "instructions": "keep the plan"})
         ask(f"threads, {state}", "/api/threads", {})
+        ask(f"active, {state}", "/api/active", {})
+        ask(f"seen, {state}", "/api/seen", {"at": "2026-03-10T09:00:00+00:00"})
         for path in (*_paths(), *LINKED.values(), "01-Projects/Nope/Nope.md"):
             ask(f"note {path}, {state}", "/api/note", {"path": path or "/"})
             ask(f"objectives {path}, {state}", "/api/objectives", {"path": path or "/"})
@@ -602,10 +608,12 @@ def sweep_page(world: World, account: str) -> None:
 
 def page_leaks(world: World, account: str) -> list[str]:
     """Beyond the markers: counts of another account, and where a note lies
-    that the account can't read, with either system's separator."""
+    that the account can't read (a zone, another project's folder), with
+    either system's separator."""
     others = [str(errors) for other, errors in LINT_ERRORS.items() if other != account]
     hidden = [z for z in ZONES if z not in READABLE[account]]
-    words = [*others, *hidden, "Daily/", "System/", "attic", ".erudition"]
+    notes = [f"01-Projects/{name.title()}/" for name in SESSIONS if name != account]
+    words = [*others, *hidden, *notes, "Daily/", "System/", "attic", ".erudition"]
     page = [(surface, text) for surface, text, _ in world.outputs if surface.startswith("page ")]
     return [f"{surface}: {found}" for surface, text in page
             for found in [*_forbidden(account, text), *(word for word in words if word in text.replace(r"\\", "/"))]
@@ -747,6 +755,7 @@ THREAD_SHOWS = {
     "thread t-side": ["{OWN}-session-7f3a", "{OWN}-told-7f3a"],
     "split t-{own}": ["{OWN}-skill-7f3a", '"name": "a vault note", "tokens": 600', '"source": "reported"'],
     "threads": ["{OWN}-session-7f3a"],
+    "active": ["{OWN}-session-7f3a", '"state": "working"', "app.t3.codes/threads/env/t-{own}"],
     "context settings t-{own}": ["{OWN}-server-7f3a", "{OWN}-setting-7f3a", "{OWN}-undo-7f3a", '"live": true'],
     "setting skill t-{own}": ['"ok": true'],
     "undo {own}'s t-{own}": ['{"ok": true}'],
@@ -786,7 +795,7 @@ def test_what_an_account_may_not_see_is_answered_as_what_does_not_exist(world, a
     sweep_page(world, account)
     answers, other = _answers(world), "acme" if account == "tundra" else "tundra"
     for state in ("whole", "broken the interface"):
-        for thread in ("t-personal", f"t-{other}", "t-forged"):
+        for thread in ("t-personal", f"t-{other}", "t-forged", "t-far"):
             assert answers[f"page thread {thread}, {state}"].replace(thread, "t-none") == answers[f"page thread t-none, {state}"]
             assert answers[f"page split {thread}, {state}"] == answers[f"page split t-none, {state}"]
             asked = ["context settings {}", "setting server {}", "setting skill {}", "compact {}",
@@ -833,6 +842,8 @@ PAGE_FILTERS = {
     "drafts scoping": (ui.Server, "resolve_drafts", 2),
     "the look": (themes, "look", 1),
     "the never-used items": (sessions, "kept_split", 2, access.PERSONAL),
+    "the active threads": (threadpage.Threads, "_bound", 1),
+    "a row's project": ((threadpage, "project_of", 2), (threadpage, "_project_row", 1)),
 }
 """Each filter a route takes, as `(module, name, at)` or with what stands
 for the personal account there; a filter of two or three checks, one
