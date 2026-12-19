@@ -21,7 +21,8 @@ def thread_doc(page: Page, thread: str) -> dict:
 def check_the_panel_says_how_full(site: Callable[..., Site]) -> None:
     """The share in large numerals, the tokens over where it compacts, the
     five parts of the bar in the panel's colours, then what is free and the
-    hatched reserve, all apart and readable on the panel (D6, R3)."""
+    hatched reserve, all apart and readable on the panel (D6, R3); axe finds
+    nothing night and day at every width."""
     s = site(normal, page_world)
     for scheme in ("light", "dark"):
         page = s.beside(GARDEN)
@@ -39,7 +40,10 @@ def check_the_panel_says_how_full(site: Callable[..., Site]) -> None:
         ground = luminance(panel.evaluate("el => getComputedStyle(el).backgroundColor"))
         lights = [luminance(color) for name, color, *_ in drawn[:5]]
         assert all(contrast(light, ground) >= 3 for light in lights), lights
-        no_findings(page)
+        for width in WIDTHS:
+            page.set_viewport_size({"width": width, "height": 900})
+            page.wait_for_timeout(50)
+            no_findings(page)
         page.close()
 
 
