@@ -442,7 +442,24 @@ class _Home:
                 "done": sum(task.done for task in entry.tasks), "total": len(entry.tasks)}
 
     def new_items(self, live: Live) -> list[dict[str, Any]]:
-        return []
+        """What came since the viewer's mark, newest first (`new_since`)."""
+        since = live.marked or self.now - dt.timedelta(days=NEW_DAYS)
+        found = [item for item in map(_new_memory, live.memories) if _after(item["at"], since)]
+        found += [item for item in self._decisions() if item["at"] >= since.date().isoformat()]
+        return sorted(found, key=lambda item: (item["at"][:10], item["at"]), reverse=True)
+
+    def _decisions(self) -> Iterator[dict[str, Any]]:
+        """Dated lines of the readable project notes' Decisions, and of their
+        spill notes: notes beside one whose name holds "Decisions"."""
+        for entry in self._rail_entries():
+            note = self.scan.notes.get(entry.rel)
+            lines = [note.lines[i] for i, _ in note.section("Decisions")] if note else []
+            folder = entry.rel.rpartition("/")[0]
+            for rel, spill in self.scan.notes.items():
+                if (rel.rpartition("/")[0] == folder and rel != entry.rel and "decisions" in Path(rel).stem.casefold()
+                        and self.note(rel) is not None):
+                    yield from _dated(spill.lines, rel, entry.name)
+            yield from _dated(lines, entry.rel, entry.name)
 
     def projects(self) -> dict[str, Any]:
         entries = sorted(self.project_entries(), key=lambda entry: _STATUS_ORDER.get(entry.status, 2))
@@ -531,6 +548,78 @@ class _AccountHome(_Home):
 
     def reads(self) -> int | None:
         return sum("read" in grant.allow for grant in self.view.table.accounts[self.view.account].grants)
+
+
+NEW_DAYS = 7
+NEW_LISTED = 50
+MARK_STORE = "ui-marked.json"
+_DATED = re.compile(r"\s*[-*] (\d{4}-\d\d-\d\d)\b[:\s]*(.+)")
+
+
+def new_since(config: EruditionConfig, now: dt.datetime, view: access.AccountView | None, live: Live) -> dict[str, Any]:
+    """What is new since the viewer's mark (D17), or in the last `NEW_DAYS`
+    without one: memories it may read whose `created` (else the file's time)
+    is after the mark, and dated Decisions of project notes it may read on or
+    after the mark's day. The newest `NEW_LISTED`, and the total."""
+    seen = SeenStore(config.vault_path, view.account if view else access.PERSONAL)
+    found = _page_of(config, now, seen, view).new_items(live)
+    return {"items": found[:NEW_LISTED], "total": len(found)}
+
+
+def _new_memory(memory: dict[str, Any]) -> dict[str, Any]:
+    created = lint.parse_frontmatter(str(memory.get("text", "")).removeprefix("\ufeff"))[0].get("created")
+    at = str(created) if _is_time(str(created)) else memory["modified"]
+    return {"kind": "memory", "title": memory["title"], "path": None, "project": None, "at": at, "id": memory["id"]}
+
+
+def _is_time(text: str) -> bool:
+    try:
+        dt.datetime.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _after(at: str, since: dt.datetime) -> bool:
+    """A day is after the mark when it is the mark's day or later; a time
+    without a zone is UTC."""
+    when = dt.datetime.fromisoformat(at)
+    if len(at) == 10:
+        return when.date() >= since.date()
+    return (when if when.tzinfo else when.replace(tzinfo=dt.timezone.utc)) > since
+
+
+def _dated(lines: list[str], rel: str, project: str) -> Iterator[dict[str, Any]]:
+    for line in lines:
+        found = _DATED.match(line)
+        if found and _is_time(found[1]):
+            yield {"kind": "decision", "title": found[2].strip(), "path": rel, "project": project, "at": found[1], "id": None}
+
+
+class MarkStore:
+    """The moment this machine's viewer last marked what is new as seen, in
+    `.erudition/ui-marked.json`, or `ui-marked-<account>.json` for an
+    account that isn't personal (as `SeenStore` names its files). A file
+    that can't be read is no mark."""
+
+    def __init__(self, vault: Path, account: str = access.PERSONAL):
+        self.vault = vault
+        self.path = vault / dailynote.WORKDIR / (MARK_STORE if account == access.PERSONAL else f"ui-marked-{account}.json")
+
+    def read(self) -> dt.datetime | None:
+        try:
+            marked = dt.datetime.fromisoformat(dailynote.read_json(self.path)["marked_at"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        return marked if marked.tzinfo else None
+
+    def mark(self, at: dt.datetime, now: dt.datetime) -> dt.datetime:
+        """Mark `at`, the newest item the page showed, never later than `now`;
+        written in one rename."""
+        marked = min(at, now)
+        dailynote.ensure_workdir(self.vault / dailynote.WORKDIR)
+        dailynote.write_atomic(self.vault, self.path, json.dumps({"marked_at": marked.isoformat()}) + "\n")
+        return marked
 
 
 def scoped_error(vault: Path, account: str, why: Exception | str) -> str:

@@ -437,7 +437,7 @@ def test_waiting_is_ordered_by_kind_and_keeps_every_source(vault):
 def test_the_rail_of_a_work_account_holds_its_own_projects_and_machines(vault):
     rows = [{"thread": "thread-bakery", "state": "working", "machine": "my-laptop", "near": True,
              "project": {"letter": "B", "name": "Bakery", "path": "01-Projects/Bakery/Bakery.md"}}]
-    rail = home_of(vault, acme_view(vault), home.Live(rows=rows, memories=[{"id": "m"}] * 3))["rail"]
+    rail = home_of(vault, acme_view(vault), home.Live(rows=rows, memories=[memory(f"m{n}", ui_world.NOW - dt.timedelta(days=30)) for n in range(3)]))["rail"]
     assert rail["projects"] == [{"letter": "B", "name": "Bakery", "path": "01-Projects/Bakery/Bakery.md",
                                  "threads": "1 thread working", "done": 1, "total": 3}]
     assert [(m["name"], m["this_machine"], m["threads"]) for m in rail["machines"]] == [("my-laptop", True, 1), ("desk-pc", False, None)]
@@ -448,3 +448,77 @@ def test_the_rail_of_a_work_account_holds_its_own_projects_and_machines(vault):
     personal = home_of(vault)["rail"]
     assert [p["name"] for p in personal["projects"]] == ["Bakery", "Garden"] and personal["account"]["reads"] is None
     assert sorted(m["name"] for m in personal["machines"]) == ["attic", "desk-pc", "my-laptop", "old-pc"]
+
+
+def memory(title: str, modified: dt.datetime, created: str | None = None) -> dict:
+    """A memory as `memories.Memories.listing` gives it."""
+    front = f"name: {title}\n" + (f"created: {created}\n" if created else "")
+    return {"id": f"id-{title}", "title": title, "where": "vault", "account": "personal", "text": f"---\n{front}---\n\nx\n",
+            "modified": modified.astimezone(dt.timezone.utc).isoformat(timespec="seconds")}
+
+
+def new_of(vault, live: home.Live, view=None) -> tuple[int, list[dict]]:
+    document = home_of(vault, view, live)
+    return document["rail"]["counts"]["new"], home.new_since(ui_world.config(), ui_world.NOW, view, live)["items"]
+
+
+def test_without_a_mark_what_came_in_the_last_seven_days_is_new(vault):
+    mems = [memory("Fresh", ui_world.NOW - dt.timedelta(days=6)), memory("Stale", ui_world.NOW - dt.timedelta(days=8)),
+            memory("Backdated", ui_world.NOW, created="2026-02-01")]
+    count, items = new_of(vault, home.Live(memories=mems))
+    assert [(item["kind"], item["title"]) for item in items] == [("decision", "prices in one table."), ("memory", "Fresh")]
+    assert count == 2 and items[0] == {"kind": "decision", "title": "prices in one table.", "path": "01-Projects/Bakery/Bakery.md",
+                                       "project": "Bakery", "at": "2026-03-09", "id": None}
+
+
+def test_a_decision_dated_today_and_one_in_a_spill_note_count_after_the_mark(vault):
+    ui_world.write(vault, "01-Projects/Garden/Garden Decisions.md", "# Garden decisions\n\n- 2026-03-10: raised beds, they drain.\n")
+    marked = ui_world.NOW.replace(hour=0)
+    count, items = new_of(vault, home.Live(marked=marked))
+    assert [(item["title"], item["project"]) for item in items] == [("raised beds, they drain.", "Garden")] and count == 1
+    assert new_of(vault, home.Live(marked=marked), acme_view(vault)) == (0, [])
+
+
+def test_marking_seen_stores_the_shown_moment_never_later_than_now(vault):
+    store = home.MarkStore(vault, "personal")
+    assert store.read() is None
+    later = ui_world.NOW + dt.timedelta(days=2)
+    assert store.mark(later, ui_world.NOW) == ui_world.NOW == store.read()
+    assert json.loads((vault / ".erudition/ui-marked.json").read_text(encoding="utf-8")) == {"marked_at": ui_world.NOW.isoformat()}
+    earlier = ui_world.NOW - dt.timedelta(hours=1)
+    home.MarkStore(vault, "acme").mark(earlier, ui_world.NOW)
+    assert (store.read(), home.MarkStore(vault, "acme").read()) == (ui_world.NOW, earlier)
+    assert (vault / ".erudition/ui-marked-acme.json").is_file() and not list((vault / ".erudition").glob("ui-seen*.json"))
+
+
+def test_a_crash_between_the_temp_file_and_the_rename_leaves_the_old_mark(vault, monkeypatch):
+    store = home.MarkStore(vault, "personal")
+    store.mark(ui_world.NOW - dt.timedelta(days=1), ui_world.NOW)
+
+    def crash(*args, **kwargs):
+        raise OSError("power cut")
+
+    monkeypatch.setattr("os.replace", crash)
+    with pytest.raises(OSError):
+        store.mark(ui_world.NOW, ui_world.NOW)
+    monkeypatch.undo()
+    assert store.read() == ui_world.NOW - dt.timedelta(days=1)
+
+
+def test_seen_sets_the_mark_and_a_memory_saved_after_it_is_new(vault, page, clock):
+    server = page()
+    count = lambda: server.ask("/api/home")[1]["rail"]["counts"]["new"]  # noqa: E731
+    before = count()
+    assert before > 0
+    shown = dt.datetime.now(dt.timezone.utc).isoformat()
+    assert server.ask("/api/seen", {"at": shown})[0] == 200
+    assert count() == 0 and server.ask("/api/memories", {})[1]["new"] == {"items": [], "total": 0}
+    time.sleep(1.1)
+    ui_world.write(vault, "Memory/later.md", "---\nname: Saved later\ndescription: After the mark.\n---\n\nNew.\n")
+    assert count() == 1
+    assert [item["title"] for item in server.ask("/api/memories", {})[1]["new"]["items"]] == ["Saved later"]
+    assert page("acme").ask("/api/home")[1]["rail"]["counts"]["new"] >= 0
+    assert home.MarkStore(vault, "acme").read() is None
+    for wrong in ({}, {"at": "yesterday"}, {"at": "2026-03-10T09:00:00"}):
+        assert server.ask("/api/seen", wrong)[0] == 400
+

@@ -482,6 +482,11 @@ class Threads:
             "ridge": {"points": [list(point) for point in record.growth], "marks": marks},
         }
 
+    def question(self, thread: str, view: AccountView | None, said: T3Said | None) -> str | None:
+        """The open question's text of the viewer's thread (`_question`)."""
+        bound = lookup(self.vault, thread, view)
+        return _question(self._record(bound), said) if bound else None
+
     def written_within(self, seconds: float) -> list[str]:
         """Every bound thread on this machine, of any account, whose
         transcript was written in the last `seconds`."""

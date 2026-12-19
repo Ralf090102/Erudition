@@ -485,10 +485,18 @@ class Server(ThreadingHTTPServer):
             raise Refused(403, _NO_ACCESS, "access")
         return AccountView(account, lock, self.config.vault_path)
 
+    def live(self, view: AccountView | None, now: dt.datetime) -> home.Live:
+        """What the rail and Waiting on you read beside the vault."""
+        rows = self.threads.active(view, self._settings(view), now, self.t3.said)
+        questions = {row["thread"]: self.threads.question(row["thread"], view, self.t3.said(row["thread"]))
+                     for row in rows if row["state"] == "waiting"}
+        marked = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL).read()
+        return home.Live(rows, questions, self._memories(view).listing(), marked)
+
     def document(self, view: AccountView | None) -> dict[str, Any]:
         seen = home.SeenStore(self.config.vault_path, view.account if view else access.PERSONAL)
         now = dt.datetime.now().astimezone()
-        document = home.build(self.config, now, seen, view)
+        document = home.build(self.config, now, seen, view, self.live(view, now))
         document["sync"] = self.syncer.document(view)
         document["settings"] = threadpage.settings(self.config.vault_path, view.account if view else access.PERSONAL)
         if view is None:
@@ -600,8 +608,24 @@ class Server(ThreadingHTTPServer):
         return lint.parse_frontmatter(text.removeprefix("\ufeff"))[0].get("type") in _NOTE_TYPES
 
     def all_memories(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        found = self._memories(view)
-        return {"memories": found.listing(), "trash": found.trash()}
+        """Every memory, the trash, and what is new since the viewer's mark."""
+        found, now = self._memories(view), dt.datetime.now().astimezone()
+        listing = found.listing()
+        marked = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL).read()
+        new = home.new_since(self.config, now, view, home.Live(memories=listing, marked=marked))
+        return {"memories": listing, "trash": found.trash(), "new": new}
+
+    def seen(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """Mark what is new as seen up to `at`, the newest item the page showed."""
+        try:
+            at = dt.datetime.fromisoformat(_text(body, "at", 64))
+        except ValueError:
+            raise Refused(400, "at is a time with its zone.") from None
+        if at.tzinfo is None:
+            raise Refused(400, "at is a time with its zone.")
+        viewer = view.account if view else access.PERSONAL
+        marked = home.MarkStore(self.config.vault_path, viewer).mark(at, dt.datetime.now().astimezone())
+        return {"marked_at": marked.isoformat()}
 
     def change_memory(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         id, version = _text(body, "id", _ID_CHARS), _text(body, "version", _ID_CHARS)
@@ -834,7 +858,7 @@ _ROUTES: dict[str, _Route] = {
     "/api/search": Server.search, "/api/objectives": Server.objectives, "/api/memories": Server.all_memories,
     "/api/memories/change": Server.change_memory, "/api/memories/delete": Server.delete_memory,
     "/api/memories/undo": Server.undo_memory, "/api/sync": Server.sync, "/api/settings": Server.save_settings,
-    "/api/look": Server.look,
+    "/api/look": Server.look, "/api/seen": Server.seen,
     "/api/count": Server.count, "/api/drafts": Server.drafts,
     "/api/context-setting": Server.change_setting, "/api/context-setting/undo": Server.undo_setting,
     "/api/compact": Server.compact,
