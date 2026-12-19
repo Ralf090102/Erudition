@@ -25,7 +25,7 @@ Body `{}`. A row per thread of the viewer's own account bound to a T3 Code threa
 - `tokens`, `compacts_at`, `share` as 0.17; `near`: `share * 100 >= near_limit`.
 - `groups`: the five groups' tokens, adding up to `tokens` exactly (0.17's bar: the setup's parts and the notes as the kept split gives them, the rest the conversation, shared between Conversation and Tool results as the steps' items are). `null` until a split is kept: opening the thread page asks for one, as today.
 - `reserve`: the window less `compacts_at` (the hatched part), `null` until both are known.
-- `frees`: `{"tokens", "mark": "≈"}`, T6: Conversation and Tool results less the last compaction's summary (8 % of them for a thread that never compacted, or whose summary isn't in its steps); `null` without `groups`.
+- `frees`: `{"tokens", "mark": "≈"}`, T6 as measured: Conversation and Tool results less all the last compaction left of the conversation (Claude Code's `postTokens`: the summary, the messages it kept and its file references), or 8 % of them for a thread that never compacted; `null` without `groups`. The plan's "less the summary" missed by 28 % on a real compaction (see the end).
 - `turns_left`: `{"turns", "mark": "≈"}`, T6: the room before `compacts_at` over the median growth of the last 10 steps since the latest compaction; `null` before 5 steps, without `compacts_at`, or when the steps didn't grow.
 - `ridge`: on the first row only. `points` are the growth since the thread began (`[iso, tokens]`); `marks` are each compaction (`kind: "compaction"`, `tokens` the size it compacted at, label "Compacted") and the 3 largest steps since the latest compaction (`kind: "step"`, labelled with the step's largest item as the viewer may see it: a vault path, "a vault note", or the item's name).
 
@@ -497,3 +497,34 @@ The mark is `.erudition/ui-marked.json` (personal) or `ui-marked-<account>.json`
 New keys, each refused with its rule's text when wrong (`"idle_hours is a whole number from 0 to 24."`): `idle_hours` 0–24 (2), `today_lines` 5–50 (12), `near_limit` 50–95 (80), `motion` `system`/`on`/`reduced` (`system`), `breakdown_open` `largest`/`all`/`none` (`largest`). A request naming any key that isn't a setting is refused whole: `"There's no setting <key>."`. Settings kept before these keys existed load with the defaults.
 
 ## Measured on this machine
+
+All numbers come from the page's own code (`sessions`, `threadpage.groups`, `threadpage.frees_about`) run over this machine's work-account transcripts, with a scratch cache, never a vault. Splits were asked the way the page asks them (`claude -p --resume <session> --fork-session` with `/context`).
+
+### The five groups add up to the split's total
+
+| Session | Tokens | Share of its limit | Compactions | Conversation | Tool results | Servers | Memory | System | Sum = tokens |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---|
+| `175fc286` | 355,940 | 36.8 % | 0 | 95,997 | 229,794 | 649 | 11,400 | 18,100 | yes |
+| `889383cc` | 360,411 | **98.5 %** | 2 | 93,610 | 207,031 | 2,800 | 38,858 | 18,112 | yes |
+| `d7c2fbce` | 324,560 | **88.7 %** | 0 | 70,869 | 218,930 | 649 | 16,000 | 18,112 | yes |
+| `9550bf36` | 246,501 | 67.4 % | 0 | | | | | | yes |
+| `6a8754ff` | 221,303 | 60.5 % | 2 | | | | | | yes |
+| `a4fd7db4` | 165,523 | 45.2 % | 1 | | | | | | yes |
+
+Six threads, two over 80 %; the sum check ran on each, the per-group numbers were kept for three.
+
+### `frees` against real compactions
+
+Two throwaway T3 Code threads made for this in this project, filled only with read-only file reads (Claude Sonnet 5.5, work account), compacted by hand with `/compact`, then sent one word so the next answer's usage shows the window after:
+
+- **A**, never compacted before: `mcp:bde2dc2f-2178-47e0-a4be-a6f3b741baaf`, transcript `91673f27`.
+- **B**, compacted once before (142,323 → 12,419), refilled, then compacted again: `mcp:56d912ca-2243-4bbd-a1b3-5b9ce8724fb2`, transcript `d7488b86`.
+
+"Freed" is the window's drop: the last answer's context before the compaction less the first answer's after it. That is what the bar shows falling, so it is what "frees about N" promises. Claude Code's own `cumulativeDroppedTokens` (`preTokens − postTokens`) counts messages only and leaves out what it sends again after a compaction (the skill and tool listings, about 7k here), so it overstates the room by 30–40k.
+
+| | Before | After (first answer) | Freed | Conversation + Tool results | Left by the last compaction | `frees` (T6 as built) | Off by | `frees` (T6 as planned, less the summary) | Off by |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| A | 142,302 | 49,883 | 92,419 | 112,053 | none: 8 % = 8,964 | 103,089 | **+11.5 %** | 103,089 | +11.5 % |
+| B | 118,045 | 50,518 | 67,527 | 87,796 | 12,419 (`postTokens`) | 75,377 | **+11.6 %** | 86,229 (summary 1,567) | +27.7 % |
+
+B is why T6 changed: a compaction keeps more than its summary (the last few messages and pointers to the files read), and Claude Code records that size as `postTokens`, which the reader already keeps as `step_start`. Both estimates run high by about 11 % for the same reason: after a compaction the window holds about 7.4k more than the setup groups (Servers + Memory + System, 30,249 on both) plus `postTokens` (A: 49,883 against 30,249 + 12,376; B: 50,518 against 30,249 + 12,850). Those are the listings Claude Code sends again, and `frees` doesn't count them back. B's "before" is the page's reading of its transcript cut just before the second compaction (`sessions.PROVIDERS["claude"].open(cut).read()`: tokens 118,045, one compaction, `step_start` 12,419); its groups were read live just before `/compact`.
