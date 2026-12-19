@@ -5,11 +5,14 @@ asks T3 Code or a program."""
 
 from __future__ import annotations
 
+import datetime as dt
+import os
 from pathlib import Path
 
 import pytest
 
 import ui_world
+from page_world import git
 from erudition import access, home, project
 from erudition.access import load_lock
 
@@ -260,3 +263,140 @@ def test_activity_gives_twenty_and_the_total_and_the_rest_by_page(vault):
     assert [[item["text"] for item in page["items"]] for page in pages] == [
         [f"Day {day}" for day in range(25, 5, -1)], [f"Day {day}" for day in range(5, 0, -1)], []]
     assert {page["total"] for page in pages} == {25} and [page["page"] for page in pages] == [0, 1, 2]
+
+
+def test_its_links_are_the_notes_linked_from_or_to_it_with_one_step_further_as_points(vault):
+    note(vault, SHOP, "---\ntype: project\n---\n\n## Links\n- [[Oven]]\n- [rules](../../Memory/oven-rules.md)\n"
+         "- [[Cafe]]\n- [[Nowhere]]\n- [the site](https://example.com/shop)\n")
+    note(vault, "01-Projects/Shop/Oven.md", "# Oven\n\nSee [[Shop]], [[Recipes]] and [[Cafe]].\n")
+    note(vault, "01-Projects/Cafe/Cafe.md", "---\ntype: project\n---\n\n# Cafe\n")
+    note(vault, "03-Resources/Recipes.md", "# Recipes\n\nCakes.\n")
+    note(vault, "Memory/oven-rules.md", "---\nname: Oven rules\n---\n\n# Oven rules\n\nHot.\n")
+    ui_world.daily(vault, "2026-03-09", "- [[Shop]] Baked (manual)\n")
+    links = doc(vault)["links"]
+    assert [(node["title"], node["kind"], node["path"], node["links"]) for node in links["nodes"]] == [
+        ("Oven", "note", "01-Projects/Shop/Oven.md", 3),
+        ("Cafe", "project", "01-Projects/Cafe/Cafe.md", 2),
+        ("2026-03-09", "daily", "Daily/2026-03-09.md", 1),
+        ("Oven rules", "memory", "Memory/oven-rules.md", 1),
+    ]
+    assert links["edges"] == [["01-Projects/Cafe/Cafe.md", "01-Projects/Shop/Oven.md"]]
+    assert links["points"] == [{"of": ["01-Projects/Shop/Oven.md"]}]
+    assert (links["total"], links["more"]) == (4, 0)
+
+
+def test_fifty_five_linked_notes_give_the_forty_with_most_links_and_fifteen_more(vault):
+    note(vault, SHOP, "---\ntype: project\n---\n\n## Links\n" + "".join(f"- [[Note {n:02}]]\n" for n in range(55)))
+    for n in range(55):
+        far = "".join(f" [[Far {n:02}-{k}]]" for k in range(n % 4))
+        note(vault, f"03-Resources/Note {n:02}.md", f"# Note {n:02}\n\nOne of many.{far}\n")
+    for n in range(55):
+        for k in range(n % 4):
+            note(vault, f"03-Resources/Far/Far {n:02}-{k}.md", f"# Far {n:02}-{k}\n")
+    links = doc(vault)["links"]
+    assert (len(links["nodes"]), links["more"], links["total"]) == (40, 15, 55)
+    assert [node["links"] for node in links["nodes"]] == [4] * 13 + [3] * 14 + [2] * 13
+    assert links["nodes"][0]["title"] == "Note 03" and len(links["points"]) == 13 * 3 + 14 * 2 + 13
+
+
+def test_the_counts_for_the_header_band(vault):
+    note(vault, SHOP, ACTIVE + "\n## Links\n")
+    ui_world.daily(vault, "2026-03-09", "- [[Shop]] 09:10 Started the day (manual)\n")
+    live = home.Live(rows=[row("One", state="waiting", thread="t-1"), row("Two", thread="t-2")])
+    assert doc(vault, live=live)["counts"] == {"objectives_done": 2, "objectives_total": 2, "waiting": 1, "threads": 2,
+                                                "last_touched": "2026-03-09T09:10"}
+    note(vault, "01-Projects/Empty/Empty.md", "---\ntype: project\n---\n")
+    assert doc(vault, "01-Projects/Empty/Empty.md")["counts"] == {"objectives_done": 0, "objectives_total": 0, "waiting": 0, "threads": 0,
+                                    "last_touched": None}
+
+
+SECRET = "05-Self/Secret.md"
+WORK = """\
+---
+type: project
+---
+
+# Bakery
+
+## Why
+Cakes.
+
+## Objectives
+- [x] Order form ✅ 2026-03-10
+
+## Decisions
+Spilled to [[Bakery-Decisions]].
+
+## Links
+- [[Secret]]
+- [[Oven]]
+"""
+
+
+def plant_secret(vault: Path) -> None:
+    """A personal note linked from and to acme's project, a spilled
+    decision acme may not read, and a note one step further that only the
+    personal note links to. No Daily links to it."""
+    for daily in (vault / "Daily").glob("*.md"):
+        daily.unlink()
+    note(vault, BAKERY, WORK)
+    note(vault, "01-Projects/Bakery/Oven.md", "# Oven\n\nSee [[Bakery]].\n")
+    note(vault, SECRET, "# Secret\n\nSee [[Bakery]] and [[Diary]].\n")
+    note(vault, "05-Self/Diary.md", "# Diary\n")
+    note(vault, "05-Self/Other.md", "# Other\n\nSee [[Bakery]].\n")
+    note(vault, "01-Projects/Bakery/Bakery-Decisions.md", "- 2026-03-04: Two ovens. Why: speed.\n")
+
+
+def test_the_personal_account_and_an_account_get_the_same_shape(vault):
+    plant_secret(vault)
+    mine, theirs = doc(vault, BAKERY), doc(vault, BAKERY, view=acme(vault))
+
+    def shape(value: object) -> object:
+        if isinstance(value, dict):
+            return {key: shape(kept) for key, kept in value.items()}
+        return type(value).__name__ if not isinstance(value, list) else "list"
+
+    assert shape(mine) == shape(theirs)
+    assert [node["path"] for node in mine["links"]["nodes"]] == [SECRET, "01-Projects/Bakery/Bakery-Decisions.md", "05-Self/Other.md", "01-Projects/Bakery/Oven.md"]
+    assert mine["links"]["points"] == [{"of": [SECRET]}]
+
+
+def test_a_note_an_account_may_not_read_leaves_no_trace(vault, monkeypatch):
+    """Bakery is acme's; the personal notes beside it are not, nor is a
+    spill note acme's zone doesn't hold."""
+    plant_secret(vault)
+    manifest = vault / "System/machines.toml"
+    manifest.write_text(manifest.read_text(encoding="utf-8").replace(
+        'notes = ["01-Projects/Bakery"]', 'notes = ["01-Projects/Bakery/Bakery.md", "01-Projects/Bakery/Oven.md"]'),
+        encoding="utf-8")
+    ui_world.write_lock(vault, ui_world.load_manifest(vault).access)
+    found = doc(vault, BAKERY, view=acme(vault))
+    assert found["links"] == {"nodes": [{"path": "01-Projects/Bakery/Oven.md", "title": "Oven", "kind": "note", "links": 1}],
+                              "edges": [], "points": [], "total": 1, "more": 0}
+    assert found["decisions"]["total"] == 0 and [item["kind"] for item in found["activity"]["items"]] == ["tick"]
+    assert "Secret" not in str(found) and "05-Self" not in str(found) and "Two ovens" not in str(found)
+
+
+def commit(vault: Path, when: str) -> None:
+    os.environ["GIT_COMMITTER_DATE"] = os.environ["GIT_AUTHOR_DATE"] = when
+    try:
+        git(vault, "add", "-A")
+        git(vault, "commit", "-qm", "notes")
+    finally:
+        del os.environ["GIT_COMMITTER_DATE"], os.environ["GIT_AUTHOR_DATE"]
+
+
+def test_state_gives_the_day_its_lines_last_changed(vault):
+    """By git: a later change elsewhere in the note isn't one to State, and
+    a change not yet committed is the file's own time."""
+    note(vault, SHOP, FULL)
+    assert doc(vault)["state"]["changed"] is None
+    git(vault, "init", "-q", "-b", "main")
+    commit(vault, "2026-03-02T10:00:00+00:00")
+    note(vault, SHOP, FULL.replace("People order", "Everyone orders"))
+    commit(vault, "2026-03-06T10:00:00+00:00")
+    assert doc(vault)["state"]["changed"] == "2026-03-02"
+    note(vault, SHOP, FULL.replace("Prices come next.", "Prices are in."))
+    stamp = dt.datetime(2026, 3, 9, 12, tzinfo=dt.timezone.utc).timestamp()
+    os.utime(vault / SHOP, (stamp, stamp))
+    assert doc(vault)["state"]["changed"] == "2026-03-09"

@@ -10,26 +10,32 @@ trace in it, not even in a count.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import re
+import sqlite3
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
-from erudition import access, home, lint, logline, objectives, reader, render, search_index
+from erudition import access, git_utils, home, lint, logline, objectives, reader, render, search_index
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
 from erudition.interface import Interface, load_interface
-from erudition.manifest import folded, load_manifest
+from erudition.manifest import folded, load_manifest, path_under
 
 DECISIONS_SHOWN = 3
 IN_THREAD_FROM = 12
 ACTIVITY_PAGE = 20
+LINKS_SHOWN = 40
+BLAME_SECONDS = 5.0
 
 _DECISION = re.compile(r"(?P<date>\d{4}-\d\d-\d\d):\s*(?P<rest>.+)")
 _REASON = re.compile(r"\s+Why:\s*")
 _BEAT = re.compile(r"\s+Beat:\s*")
 _DONE = re.compile(r"✅\s*(\d{4}-\d\d-\d\d)")
+_BLAME_LINE = re.compile(r"([0-9a-f]{40}) \d+ \d+(?: \d+)?")
+_UNCOMMITTED = "0" * 40
 _BULLET = re.compile(r"\s*[-*+]\s+(?!\[[ xX]\])(?P<text>.*\S)")
 
 
@@ -64,20 +70,53 @@ class _Project:
         self.name = search_index.stem(self.rel)
 
     def document(self, page: int) -> dict[str, Any]:
-        decisions = self.decisions()
+        decisions, goals, threads = self.decisions(), self.objectives(), self.threads()
+        waiting, activity = self.waiting(), self.activity(page)
+        newest = self.activity(0)["items"][:1] if page else activity["items"][:1]
         return {
             "path": self.rel,
             "name": self.name,
             "title": search_index.page_title(self.rel, self.note),
             "letter": self.name[:1].upper(),
+            "counts": {"objectives_done": goals["done"] if goals else 0, "objectives_total": goals["total"] if goals else 0,
+                       "waiting": waiting["total"], "threads": len(threads),
+                       "last_touched": newest[0]["at"] if newest else None},
             "why": _paragraph(self.note, "Why"),
-            "state": _paragraph(self.note, "State"),
+            "state": self.state(),
             "decisions": None if decisions is None else {
                 "items": decisions[:DECISIONS_SHOWN], "all": decisions, "total": len(decisions)},
-            "objectives": self.objectives(),
-            "threads": self.threads(),
-            "waiting": self.waiting(),
-            "activity": self.activity(page),
+            "waiting": waiting,
+            "objectives": goals,
+            "threads": threads,
+            "activity": activity,
+            "links": self.links(),
+        }
+
+    def links(self) -> dict[str, Any]:
+        """The notes linked from or to the project (`nodes`, the
+        `LINKS_SHOWN` with most links of their own), the links between
+        them (`edges`), and the notes one step further as bare `points`,
+        each tied to the nodes it links with. Only notes the viewer may
+        read, in every part and every count."""
+        with _Links.of(self.vault, self.files) as graph:
+            first = graph.neighbours(self.rel) - {self.rel}
+            around = {rel: graph.neighbours(rel) - {rel} for rel in first}
+            titles = graph.titles(first)
+        ranked = sorted(first, key=lambda rel: (-len(around[rel]), titles.get(rel, rel).casefold(), rel))
+        shown = ranked[:LINKS_SHOWN]
+        kinds = _Kinds(self.vault, self.interface)
+        further: dict[str, list[str]] = {}
+        for rel in shown:
+            for other in sorted(around[rel] - first - {self.rel}):
+                further.setdefault(other, []).append(rel)
+        return {
+            "nodes": [{"path": rel, "title": titles.get(rel, search_index.stem(rel)), "kind": kinds.of(rel),
+                       "links": len(around[rel])} for rel in shown],
+            "edges": [list(edge) for edge in sorted({tuple(sorted((rel, other))) for rel in shown for other in around[rel]
+                                                     if other in shown})],
+            "points": [{"of": sorted(near)} for _, near in sorted(further.items())],
+            "total": len(first),
+            "more": len(first) - len(shown),
         }
 
     def activity(self, page: int) -> dict[str, Any]:
@@ -140,6 +179,37 @@ class _Project:
     def threads(self) -> list[dict[str, Any]]:
         """The listed threads (`/api/active`'s rows) whose project this is."""
         return [row for row in self.live.rows if (row.get("project") or {}).get("path") == self.rel]
+
+    def state(self) -> dict[str, Any] | None:
+        found = _paragraph(self.note, "State")
+        return None if found is None else {**found, "changed": self.changed("State")}
+
+    def changed(self, title: str) -> str | None:
+        """The day the section's lines last changed, by git, in this page's
+        time zone; a line not yet committed is the file's own time. None
+        without git or a history."""
+        start = next(index for index, level, heading in self.note.headings if level == 2 and heading == title)
+        end = next((index for index, level, _ in self.note.headings if index > start and level <= 2), len(self.note.lines))
+        if end - start < 2:
+            return None
+        blamed = git_utils.git_output(self.vault, "blame", "--porcelain", "-L", f"{start + 2},{end}", "--", self.rel,
+                                      timeout=BLAME_SECONDS)
+        if blamed is None:
+            return None
+        times: dict[str, float] = {}
+        shas: list[str] = []
+        for line in blamed.splitlines():
+            if head := _BLAME_LINE.match(line):
+                shas.append(head[1])
+            elif line.startswith("committer-time ") and shas:
+                times[shas[-1]] = float(line.split()[1])
+        try:
+            if _UNCOMMITTED in shas:
+                times[_UNCOMMITTED] = (self.vault / self.rel).stat().st_mtime
+        except OSError:
+            return None
+        newest = max((times.get(sha, 0.0) for sha in shas), default=None)
+        return None if newest is None else dt.datetime.fromtimestamp(newest, self.now.tzinfo).date().isoformat()
 
     def decisions(self) -> list[dict[str, Any]] | None:
         """The Decisions' lines and those of the notes they spilled to (notes
@@ -205,6 +275,79 @@ def _paragraph(note: lint.Note, title: str) -> dict[str, Any] | None:
         elif found:
             break
     return {"text": " ".join(found), "more": any(line for line in rest)}
+
+
+class _Kinds:
+    """What a linked note is to the graph: a project note, a memory, a Daily
+    note, or a note."""
+
+    def __init__(self, vault: Path, interface: Interface | None):
+        self.interface = interface
+        root = interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
+        self.projects = set(access._project_notes(vault, root))
+
+    def of(self, rel: str) -> str:
+        if rel in self.projects:
+            return "project"
+        if self.interface and path_under(rel, self.interface.folders.memory.strip("/")):
+            return "memory"
+        if self.interface and self.interface.daily_date(rel) is not None:
+            return "daily"
+        return "note"
+
+
+class _Links:
+    """The vault's wikilinks and in-vault markdown links as one viewer may
+    follow them: from the search index brought up to date once, else read
+    from the notes. A note the viewer may not read neither links nor is
+    linked."""
+
+    def __init__(self, files: reader._Files, conn: sqlite3.Connection | None):
+        self.files, self.conn = files, conn
+        self.scanned: list[tuple[search_index.Page, list[search_index.Link]]] = []
+        if conn is None:
+            self.scanned = list(search_index.read_pages(files.vault))
+
+    @classmethod
+    @contextlib.contextmanager
+    def of(cls, vault: Path, files: reader._Files) -> Iterator[_Links]:
+        try:
+            with search_index.current_index(vault) as conn:
+                yield cls(files, conn)
+                return
+        except (search_index.SearchIndexUnavailable, sqlite3.Error):
+            pass
+        yield cls(files, None)
+
+    def neighbours(self, rel: str) -> set[str]:
+        """The readable notes `rel` links to or that link to it."""
+        if self.files.hidden(rel):
+            return set()
+        out = {found[0] for target, wiki in self._targets(rel) if (found := self.files.note_for(target, wiki, rel))}
+        into = {link.source for link in self._named(search_index.stem(rel).lower())
+                if link.source != rel and link.source in self.files.known and not self.files.hidden(link.source)
+                and (self.files.note_for(link.target, link.wiki, link.source) or ("",))[0] == rel}
+        return out | into
+
+    def titles(self, notes: Iterable[str]) -> dict[str, str]:
+        wanted = set(notes)
+        if self.conn is None:
+            return {page.path: page.title for page, _ in self.scanned if page.path in wanted}
+        rows = self.conn.execute("SELECT pages.path, pages_fts.title FROM pages JOIN pages_fts ON pages_fts.rowid = pages.id")
+        return {path: title for path, title in rows if path in wanted}
+
+    def _targets(self, rel: str) -> set[tuple[str, bool]]:
+        if self.conn is None:
+            return {(link.target, link.wiki) for page, links in self.scanned if page.path == rel for link in links}
+        rows = self.conn.execute("SELECT page_links.target, page_links.wiki FROM page_links "
+                                 "JOIN pages ON pages.id = page_links.page WHERE pages.path = ?", (rel,))
+        return {(target, bool(wiki)) for target, wiki in rows}
+
+    def _named(self, name: str) -> list[search_index.Link]:
+        if self.conn is None:
+            return [link for _, links in self.scanned for link in links
+                    if name in search_index.link_names(link.target, link.wiki)]
+        return search_index.links_named(self.conn, name)
 
 
 def _newest(item: dict[str, Any]) -> tuple[str, bool, str]:
