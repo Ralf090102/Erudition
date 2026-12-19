@@ -287,3 +287,44 @@ def check_a_refused_save_puts_the_control_back(site: Callable[..., Site]) -> Non
     page.locator("#set-idle_hours").get_by_text("Saved").wait_for()
     assert threadpage.settings(s.vault, "personal")["idle_hours"] == 6
     s.trouble[:] = [text for text in s.trouble if not re.search(r"status of (400|500)\b", text)]
+
+
+ACCENT_NOW = """(() => {
+  const probe = document.body.appendChild(document.createElement('i'));
+  probe.style.color = 'var(--accent)';
+  const colour = getComputedStyle(probe).color;
+  probe.remove();
+  return colour;
+})()"""
+
+
+def check_the_rails_switch_and_the_appearance_control_agree(site: Callable[..., Site]) -> None:
+    """D9: one setting, two controls; each shows what the other chose."""
+    s = site(shop, page_world, color_scheme="light")
+    page = appearance_tab(s)
+    switch = page.locator("#rail").get_by_role("group", name="Day or night")
+    day_or_night = page.get_by_role("radiogroup", name="Day or night")
+    with page.expect_response("**/api/settings"):
+        switch.get_by_role("button", name="Night").click()
+    soon(page, lambda: day_or_night.get_by_role("radio", name="Night").is_checked())
+    with page.expect_response("**/api/settings"):
+        day_or_night.get_by_role("radio", name="Day").check()
+    soon(page, lambda: switch.get_by_role("button", name="Day").get_attribute("aria-pressed") == "true")
+    assert switch.get_by_role("button", name="Night").get_attribute("aria-pressed") == "false"
+    assert threadpage.settings(s.vault, "personal")["appearance"] == "light"
+
+
+def check_a_second_tab_takes_a_changed_accent_within_10_s(site: Callable[..., Site]) -> None:
+    """There is no push from the server: the other tab of the account
+    re-reads the look while it is shown, and paints the new accent within
+    10 s of the save."""
+    s = site(shop, page_world, color_scheme="dark")
+    other = s.open(s.new_link())
+    page = appearance_tab(s)
+    blue = rgb(themes.palette(themes.BUILT_IN["ridge"], "dark", themes.ACCENTS["Blue"])["accent"])
+    assert other.evaluate(ACCENT_NOW) != blue
+    with page.expect_response("**/api/settings"):
+        page.get_by_role("radio", name="Blue").check()
+    saved = time.monotonic()
+    until(lambda: other.evaluate(ACCENT_NOW) == blue, within=10)
+    print(f"  the other tab took it after {time.monotonic() - saved:.1f} s")

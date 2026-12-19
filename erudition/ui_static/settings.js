@@ -12,7 +12,7 @@ import {S, address, draw, drawSoon, say} from "./state.js";
 import {h, btn, muted, failed, reason} from "./dom.js";
 import {call} from "./server.js";
 import * as look from "./look.js";
-import {homeDoc, homeFailed, refresh} from "./rail.js";
+import {homeDoc, homeFailed, refresh, drawRail} from "./rail.js";
 import {bar} from "./ridge.js";
 
 const TABS = [["appearance", "Appearance"], ["home", "Home"], ["context", "Context window"],
@@ -221,3 +221,21 @@ export function band() {
   return {back: [["Home", address("home")]], name: "Settings"};
 }
 addEventListener("home-changed", () => { if (S.route.name === "settings") drawSoon(); });
+
+/* --- the look changed in another tab --- */
+
+/* The server pushes nothing, so every tab of the account, in any view,
+   reads the look again while it is shown. An answer is dropped when the
+   look changed here while it was on its way, or a change here waits. */
+const LOOK_MS = 5_000;
+const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+async function lookAgain() {
+  if (document.hidden || !S.key || S.out || !S.entry || !S.look || Object.keys(V.pending).length) return;
+  const before = S.settings, answer = await call("/api/look", {});
+  if (answer.error || S.settings !== before || Object.keys(V.pending).length) return;
+  if (same(answer.look, S.look) && same(answer.settings, S.settings)) return;
+  look.apply(answer);
+  drawRail();
+  drawSoon();
+}
+setInterval(lookAgain, LOOK_MS);
