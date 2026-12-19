@@ -7,6 +7,11 @@ from __future__ import annotations
 from ui_check import *  # noqa: F403
 
 
+def numeral(page: Page, share: str) -> Locator:
+    """The panel's large share, once it reads `share`."""
+    return page.locator(".thread-panel .numeral").filter(has_text=re.compile(rf"^{re.escape(share)}$"))
+
+
 def thread_doc(page: Page, thread: str) -> dict:
     """What the server says of `thread` to this tab now."""
     return page.evaluate("""thread => fetch('/api/thread', {method: 'POST', body: JSON.stringify({thread}),
@@ -74,7 +79,7 @@ def check_the_thread_refreshes_only_on_a_change(site: Callable[..., Site]) -> No
     log.tool("mcp__my-notes__write_note", {"path": "01-Projects/Bakery/Prices.md", "content": "# Prices"}, "Written: 01-Projects/Bakery/Prices.md", 99_000)
     save(s.vault, log)
     page.get_by_text("Wrote Prices").wait_for(timeout=8_000)
-    page.get_by_text("59% full").wait_for()
+    numeral(page, "59%").wait_for()
     page.wait_for_timeout(500)
     assert asked.count("split") == 1 and page.locator(KNOWN).count() == 1
 
@@ -327,15 +332,16 @@ def check_news_waits_for_the_person(site: Callable[..., Site]) -> None:
     caret, and a word an input method composes: all while the agent works."""
     s, page = working(site)
     log = agent(s, 89_000)
-    page.get_by_text("53% full").wait_for()
+    numeral(page, "53%").wait_for()
     page.evaluate("getSelection().selectAllChildren(document.querySelector('.decided'))")
     chosen = page.evaluate("String(getSelection())")
     drawn_after(page, lambda: agent(s, 95_000, log=log))
     assert chosen and page.evaluate("String(getSelection())") == chosen
     page.evaluate("getSelection().removeAllRanges()")
-    page.get_by_text("57% full").wait_for(timeout=1_000)
+    numeral(page, "57%").wait_for(timeout=1_000)
 
-    twisty = page.locator("#fills .groups > li[data-group=conversation] .twisty")
+    closed = page.locator("#fills .groups > li:has(> .line .twisty[aria-expanded=false])").first.get_attribute("data-group")
+    twisty = page.locator(f"#fills .groups > li[data-group={closed}] > .line .twisty")
     box = twisty.bounding_box()
     assert box and twisty.get_attribute("aria-expanded") == "false"
     page.mouse.move(box["x"] + 5, box["y"] + 5)
@@ -343,7 +349,7 @@ def check_news_waits_for_the_person(site: Callable[..., Site]) -> None:
     drawn_after(page, lambda: agent(s, 100_000, log=log))
     page.mouse.up()
     soon(page, lambda: twisty.get_attribute("aria-expanded") == "true")
-    page.get_by_text("60% full").wait_for(timeout=1_000)
+    numeral(page, "60%").wait_for(timeout=1_000)
 
     page.get_by_role("button", name="Add an objective").click()
     page.keyboard.type("abc")
@@ -361,7 +367,7 @@ def check_news_waits_for_the_person(site: Callable[..., Site]) -> None:
     ime.send("Input.insertText", {"text": "仮名か"})
     assert field.input_value() == "仮名か"
     page.get_by_role("button", name="Cancel").focus()
-    page.get_by_text("69% full").wait_for(timeout=1_000)
+    numeral(page, "69%").wait_for(timeout=1_000)
 
 
 def check_the_keyboard_keeps_its_place(site: Callable[..., Site]) -> None:

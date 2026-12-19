@@ -101,6 +101,11 @@
 .thread .changed .leaf { padding-left: 0; }
 .thread .changed li > button { flex: none; }
 
+/* The tip the ridge's points show (ridge.js); `.ridge .tip` in style.css places it. */
+.tip { position: absolute; bottom: calc(100% + 6px); z-index: 1; width: max-content; max-width: min(300px, 100%); display: grid; gap: 2px;
+  background: var(--text); color: var(--canvas); border-radius: var(--r-control); padding: 6px 10px; font-size: 13px; box-shadow: var(--float); pointer-events: none; }
+.tip .head { font-weight: 600; }
+
 @media (prefers-reduced-motion: no-preference) {
   .thread-panel .bar.fills-in { position: relative; }
   .thread-panel .bar.fills-in::after { content: ""; position: absolute; inset: 0; background: var(--panel); transform-origin: right;
