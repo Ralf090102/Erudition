@@ -45,7 +45,7 @@ erudition = "erudition.cli:main"
 packages = ["erudition"]
 
 [tool.setuptools.package-data]
-erudition = ["ui_static/*"]
+erudition = ["ui_static/*", "ui_static/**/*"]
 
 [tool.setuptools.dynamic]
 version = { attr = "erudition.__version__" }

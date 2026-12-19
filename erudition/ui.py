@@ -58,18 +58,15 @@ PROTOCOL = 3
 `ui.json` says otherwise is replaced, whatever its version."""
 CONTROL_HEADER = "X-Erudition-Control"
 KEY_HEADER = "X-Erudition-Key"
-STATIC = {
-    "index.html": "text/html; charset=utf-8",
-    **dict.fromkeys((
-        "app.js", "context.js", "dom.js", "drafts.js", "format.js", "home.js", "memories.js",
-        "note.js", "objectives.js", "search.js", "server.js", "state.js", "story.js", "sync.js",
-        "look.js", "thread.js", "toasts.js",
-    ), "text/javascript; charset=utf-8"),
-    "style.css": "text/css; charset=utf-8",
-    "icon.svg": "image/svg+xml",
+STATIC_TYPES = {
+    "html": "text/html; charset=utf-8",
+    "js": "text/javascript; charset=utf-8",
+    "css": "text/css; charset=utf-8",
+    "svg": "image/svg+xml",
+    "woff2": "font/woff2",
+    "txt": "text/plain; charset=utf-8",
 }
-"""Every file the page may load, with its type. They are read at start, so
-no path from a URL ever reaches the file system."""
+"""The kinds of file the page may load, by extension, with their types."""
 
 _HEADERS = {
     "Cache-Control": "no-store",
@@ -118,9 +115,23 @@ class Limits:
 DOCTOR = (sys.executable, "-P", "-m", "erudition", "doctor")
 
 
-def static_files() -> dict[str, bytes]:
-    folder = resources.files("erudition") / "ui_static"
-    return {name: (folder / name).read_bytes() for name in STATIC}
+def static_files(folder: Path | None = None) -> dict[str, tuple[str, bytes]]:
+    """Every file under `ui_static/` of a kind in `STATIC_TYPES`, by its path
+    from the folder, with its type. They are read at start, so no path from a
+    URL ever reaches the file system; a hidden file, and a link that leads out
+    of the folder, are left out."""
+    root = (folder or Path(str(resources.files("erudition") / "ui_static"))).resolve()
+    found: dict[str, tuple[str, bytes]] = {}
+    for at, folders, names in os.walk(root):
+        folders[:] = [name for name in folders if not name.startswith(".")]
+        for name in names:
+            path = Path(at) / name
+            kind = STATIC_TYPES.get(path.suffix.removeprefix("."))
+            if kind and not name.startswith(".") and path.resolve().is_relative_to(root):
+                found[path.relative_to(root).as_posix()] = (kind, path.read_bytes())
+    if "index.html" not in found:
+        raise FileNotFoundError(root / "index.html")
+    return found
 
 
 class Doctor:
@@ -814,7 +825,7 @@ class Handler(BaseHTTPRequestHandler):
     def _get(self, path: str) -> None:
         name = "index.html" if path == "/" else path.removeprefix("/")
         if name in self.server.static:
-            return self._send(200, STATIC[name], self.server.static[name])
+            return self._send(200, *self.server.static[name])
         view = self._viewer() if path.startswith("/api/") else None
         if path == "/api/image":
             return self._image(view)
@@ -933,7 +944,7 @@ class Handler(BaseHTTPRequestHandler):
         self._send(status, "application/json; charset=utf-8", json.dumps(document, ensure_ascii=False).encode(errors="replace"))
 
     def _html(self, status: int, text: str) -> None:
-        self._send(status, STATIC["index.html"], _PAGE.format(text=text).encode())
+        self._send(status, STATIC_TYPES["html"], _PAGE.format(text=text).encode())
 
     def _send(self, status: int, kind: str, body: bytes, headers: dict[str, str] | None = None) -> None:
         self.send_response(status)

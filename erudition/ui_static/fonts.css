@@ -1,0 +1,25 @@
+/* The three faces Ridge draws with, bundled in fonts/ and subset to Latin,
+   Latin-1, Latin Extended-A and the punctuation and arrows the page uses.
+   Each is under the SIL Open Font License; its text sits beside the font.
+   The page never asks another host for a font. */
+@font-face {
+  font-family: "Anton";
+  src: url("/fonts/anton.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Montserrat";
+  src: url("/fonts/montserrat.woff2") format("woff2");
+  font-weight: 400 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: "DM Mono";
+  src: url("/fonts/dm-mono.woff2") format("woff2");
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
