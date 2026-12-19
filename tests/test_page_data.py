@@ -622,7 +622,9 @@ def test_seen_sets_the_mark_and_a_memory_saved_after_it_is_new(vault, page, cloc
     ui_world.write(vault, "Memory/later.md", "---\nname: Saved later\ndescription: After the mark.\n---\n\nNew.\n")
     assert count() == 1
     assert [item["title"] for item in server.ask("/api/memories", {})[1]["new"]["items"]] == ["Saved later"]
-    assert page("acme").ask("/api/home")[1]["rail"]["counts"]["new"] >= 0
+    acme = page("acme")
+    assert [item["title"] for item in acme.ask("/api/memories", {})[1]["new"]["items"]] == ["Deploying the shop", "prices in one table."]
+    assert acme.ask("/api/home")[1]["rail"]["counts"]["new"] == 2
     assert home.MarkStore(vault, "acme").read() is None
     for wrong in ({}, {"at": "yesterday"}, {"at": "2026-03-10T09:00:00"}):
         assert server.ask("/api/seen", wrong)[0] == 400

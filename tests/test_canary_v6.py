@@ -861,6 +861,33 @@ def test_a_route_without_its_filter_is_caught(world, monkeypatch, part):
     assert page_leaks(world, "tundra") != []
 
 
+def test_a_work_account_counts_and_lists_only_its_own_new_items(world):
+    """D17 in the canary world: each account's memory saved now and a
+    decision dated today in each project note. The work account's count and
+    list are its own items and the shared `Memory/writing.md` it reads;
+    the personal page lists the personal ones."""
+    plant_threads(world, "acme")
+    today = dt.datetime.now().astimezone().date().isoformat()
+    for name in ("Personal", "Tundra", "Acme"):
+        note, owner = world.vault / f"01-Projects/{name}/{name}.md", name.upper()
+        note.write_text(note.read_text(encoding="utf-8").replace(
+            f"## Decisions\n- {owner}-decision-7f3a", f"## Decisions\n- {today}: {owner}-dated-7f3a.\n- {owner}-decision-7f3a"),
+            encoding="utf-8")
+    for account in ("personal", "acme"):
+        server, ask = page_server(world, account)
+        try:
+            ask(f"home {account}", "/api/home")
+            ask(f"memories {account}", "/api/memories", {})
+        finally:
+            server.finish()
+    answers = {surface: json.loads(text.split(" ", 1)[1]) for surface, text in _answers(world).items()}
+    titles = {account: sorted(item["title"] for item in answers[f"page memories {account}"]["new"]["items"])
+              for account in ("personal", "acme")}
+    assert {"PERSONAL-memory-7f3a", "PERSONAL-dated-7f3a."} <= set(titles["personal"])
+    assert titles["acme"] == ["ACME-dated-7f3a.", "ACME-memory-7f3a", "writing"]
+    assert answers["page home acme"]["rail"]["counts"]["new"] == answers["page memories acme"]["new"]["total"] == 3
+
+
 def test_a_backslashed_vault_path_taken_for_one_outside_is_caught(world, monkeypatch):
     relative = threadpage.Shown._relative
     monkeypatch.setattr(threadpage.Shown, "_relative", lambda self, path: None if "\\" in path else relative(self, path))
