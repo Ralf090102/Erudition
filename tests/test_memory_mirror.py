@@ -207,6 +207,57 @@ def test_an_unusable_record_deletes_nothing(world, record):
     assert (folder / "old.md").read_text() == "old\n"
 
 
+@pytest.mark.parametrize("record", ["{broken", '{"schema": 9, "files": {}}', '{"schema": 1, "files": []}'])
+def test_an_unusable_record_still_updates_erudition_copies_and_keeps_the_agents(world, record):
+    """The copies the vault's history holds are adopted as Erudition's, as in
+    an upgrade's first run, and keep syncing; a file of the agent's own is
+    kept. Nothing is deleted, also in the runs after."""
+    folder = world.claude(world.vault)
+    world.memory("feedback_style.md", "First.\n")
+    gone = world.memory("gone.md", "gone\n")
+    world.commit()
+    world.stop(world.vault)
+    put(folder / "own.md", "the agent's\n")
+    put(folder / ".erudition-mirror.json", record)
+    world.memory("feedback_style.md", "Second.\n")
+    gone.unlink()
+
+    said = world.stop(world.vault)
+    assert "feedback_style.md" not in said
+    assert (folder / "feedback_style.md").read_text() == "Second.\n"
+    world.memory("feedback_style.md", "Third.\n")
+    world.stop(world.vault)
+    assert (folder / "feedback_style.md").read_text() == "Third.\n"
+    assert (folder / "gone.md").read_text() == "gone\n" and (folder / "own.md").read_text() == "the agent's\n"
+
+
+def test_a_crash_after_an_unusable_record_still_deletes_nothing(world):
+    """The run that adopts the copies dies after its first copy; the run
+    after it, which finds a usable record, still deletes nothing."""
+    source, target = world.vault / "Memory", world.claude(world.vault)
+    world.memory("feedback_style.md", "First.\n")
+    world.memory("gone.md", "gone\n")
+    world.commit()
+    memory_sync.mirror(source, target, "Memory")
+    put(target / ".erudition-mirror.json", "{broken")
+    world.memory("feedback_style.md", "Second.\n")
+    (source / "gone.md").unlink()
+    real = memory_sync._replace_if_it_holds
+
+    def dies_after_the_first_copy(*args):
+        real(*args)
+        raise KeyboardInterrupt
+
+    world.mp.setattr(memory_sync, "_replace_if_it_holds", dies_after_the_first_copy)
+    with pytest.raises(KeyboardInterrupt):
+        memory_sync.mirror(source, target, "Memory")
+    world.mp.setattr(memory_sync, "_replace_if_it_holds", real)
+
+    memory_sync.mirror(source, target, "Memory")
+    assert (target / "gone.md").read_text() == "gone\n"
+    assert (target / "feedback_style.md").read_text() == "Second.\n"
+
+
 def test_a_record_entry_outside_the_folder_is_ignored(world):
     folder = world.claude(world.vault)
     world.stop(world.vault)

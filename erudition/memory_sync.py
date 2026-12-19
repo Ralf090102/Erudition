@@ -106,8 +106,9 @@ class _Mirror:
         self.last_block: str | None = block if usable and isinstance(block, str) else None
         self.was_kept = kept if usable and isinstance(kept, list) else []
         self.unfinished = _Unfinished.read(record.get("writing") if usable else None)
-        self.first_run = not (target / RECORD).exists() or self.unfinished.first_run
-        self.planned = _Unfinished(self.first_run)
+        self.adopting = ((target / RECORD).exists() and not usable) or self.unfinished.adopting
+        self.first_run = not (target / RECORD).exists() or self.adopting or self.unfinished.first_run
+        self.planned = _Unfinished(self.first_run, adopting=self.adopting)
         self.announced = False
         self.files: dict[str, str] = {}
         self.kept: list[str] = []
@@ -152,7 +153,7 @@ class _Mirror:
 
     def _delete_orphans(self, sources: set[str]) -> None:
         candidates = set(self.recorded)
-        if self.first_run:
+        if self.first_run and not self.adopting:
             candidates |= {p.relative_to(self.target).as_posix() for p in self.target.rglob("*.md")}
         for rel in sorted(candidates - sources - {INDEX}):
             dest = self.target / rel
@@ -162,8 +163,8 @@ class _Mirror:
 
     def _ours(self, rel: str, have: bytes) -> bool:
         """Whether Erudition wrote these bytes: the record says so, or, with
-        no record yet, the vault's git history has them (a copy made by a
-        version that kept no record)."""
+        no record yet or an unusable one, the vault's git history has them (a
+        copy made by a version that kept no record)."""
         if digest(have) in self.unfinished.files.get(rel, []):
             return True
         if self.first_run:
@@ -304,11 +305,13 @@ def _replace_if_it_holds(vault: Path, target: Path, data: bytes, expected: bytes
 class _Unfinished:
     """What a run was writing when the record last changed: the digests each
     file may hold and the index blocks, kept until a run finishes. A run that
-    started as a first run stays one until a run finishes."""
+    started as a first run stays one until a run finishes, and one that
+    adopted copies after an unusable record stays one that deletes nothing."""
 
     first_run: bool
     files: dict[str, list[str]] = field(default_factory=dict)
     blocks: list[str] = field(default_factory=list)
+    adopting: bool = False
 
     @classmethod
     def read(cls, writing: object) -> _Unfinished:
@@ -319,14 +322,16 @@ class _Unfinished:
             writing.get("first_run") is True,
             {rel: [d for d in digests if isinstance(d, str)] for rel, digests in files.items()
              if _is_inside(rel) and isinstance(digests, list)} if isinstance(files, dict) else {},
-            [block for block in blocks if isinstance(block, str)] if isinstance(blocks, list) else [])
+            [block for block in blocks if isinstance(block, str)] if isinstance(blocks, list) else [],
+            writing.get("adopting") is True)
 
     def merged(self, other: _Unfinished) -> _Unfinished:
         files = {rel: sorted({*self.files.get(rel, []), *other.files.get(rel, [])}) for rel in {*self.files, *other.files}}
-        return _Unfinished(self.first_run or other.first_run, files, list(dict.fromkeys([*self.blocks, *other.blocks])))
+        return _Unfinished(self.first_run or other.first_run, files, list(dict.fromkeys([*self.blocks, *other.blocks])),
+                           self.adopting or other.adopting)
 
     def as_json(self) -> dict:
-        return {"first_run": self.first_run, "files": self.files, "index_blocks": self.blocks}
+        return {"first_run": self.first_run, "files": self.files, "index_blocks": self.blocks, "adopting": self.adopting}
 
 
 def _index_lines(source: bytes | None) -> list[str] | None | Literal[False]:

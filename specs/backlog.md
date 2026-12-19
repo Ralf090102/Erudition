@@ -228,6 +228,5 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 
 ## From the v15 smoke run sweeps (2026-12-19)
 
-- A corrupt or unknown-schema memory-mirror record keeps every differing file for good: the first run after it rewrites the record valid but empty (v13/02 prd:50 decided "treated as empty"). A middle way: adopt and overwrite like a first run, never delete. Needs the user.
 - `tests/test_thread_hook.py`'s wall-clock limits (`a server that never comes up costs five seconds`, `a step that hangs costs no more than that`) failed under a load average near 30 from other sessions; they pass at normal load. Fix or group them before they hit CI.
 

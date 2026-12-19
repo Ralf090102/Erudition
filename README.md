@@ -334,7 +334,7 @@ If your agent also keeps its own local memory folder (Claude Code does), `sync_m
 
 The agent writes memories of its own into that folder, so the sync tells the two apart:
 
-- **A file is overwritten or deleted only if Erudition wrote exactly what it holds.** `.erudition-mirror.json` in the folder records that. Any other file with a vault memory's name is left alone and named: `memory sync left <file> in <folder> alone: not what Erudition wrote. Delete a file there to get the vault's copy.`
+- **A file is overwritten or deleted only if Erudition wrote exactly what it holds.** `.erudition-mirror.json` in the folder records that. Any other file with a vault memory's name is left alone and named: `memory sync left <file> in <folder> alone: not what Erudition wrote. Delete a file there to get the vault's copy.` If that record can't be read (damaged, or written by a newer version), a file is taken as Erudition's when the vault's git history holds its exact bytes at that path, as on the first sync after an upgrade, and that run deletes nothing.
 - **`MEMORY.md` is shared.** The vault's lines sit between `<!-- erudition:start -->` and `<!-- erudition:end -->`; everything around them is the agent's and stays. A line the agent adds inside the block is moved below it.
 - **A copy goes when its memory is deleted from the vault**, unless it was edited since.
 - **Only the vault's own sessions get the copies.** A session in another repo has memories of its own, so the hook does nothing there. `memory_mirror = "everywhere"` copies the vault's memories into every repo's folder, under the same rules.
