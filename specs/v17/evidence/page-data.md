@@ -25,11 +25,11 @@ Body `{}`. A row per thread of the viewer's own account bound to a T3 Code threa
 - `tokens`, `compacts_at`, `share` as 0.17; `near`: `share * 100 >= near_limit`.
 - `groups`: the five groups' tokens, adding up to `tokens` exactly (0.17's bar: the setup's parts and the notes as the kept split gives them, the rest the conversation, shared between Conversation and Tool results as the steps' items are). `null` until a split is kept: opening the thread page asks for one, as today.
 - `reserve`: the window less `compacts_at` (the hatched part), `null` until both are known.
-- `frees`: `{"tokens", "mark": "≈"}`, T6 as measured: Conversation and Tool results less all the last compaction left of the conversation (Claude Code's `postTokens`: the summary, the messages it kept and its file references), or 8 % of them for a thread that never compacted; `null` without `groups`. The plan's "less the summary" missed by 28 % on a real compaction (see the end).
+- `frees`: `{"tokens", "mark": "≈"}`, T6 as measured: Conversation and Tool results less all the last compaction left of the conversation (Claude Code's `postTokens`: the summary, the messages it kept and its file references), or 8 % of them for a thread that never compacted; `null` without `groups`. When the last compaction's `postTokens` wasn't recorded, what it kept isn't known: `{"tokens": null, "mark": "≈"}`. The plan's "less the summary" missed by 28 % on a real compaction (see the end).
 - `turns_left`: `{"turns", "mark": "≈"}`, T6: the room before `compacts_at` over the median growth of the last 10 steps since the latest compaction; `null` before 5 steps, without `compacts_at`, or when the steps didn't grow.
 - `ridge`: on the first row only. `points` are the growth since the thread began (`[iso, tokens]`); `marks` are each compaction (`kind: "compaction"`, `tokens` the size it compacted at, label "Compacted") and the 3 largest steps since the latest compaction (`kind: "step"`, labelled with the step's largest item as the viewer may see it: a vault path, "a vault note", or the item's name).
 
-The route reads kept data only: the transcript (read on from where the last read ended), the kept split, the kept limits, and T3 Code's word as the background refresh kept it. It never asks the program for a split and never runs `t3`. The refresh (`ui.T3Watch`) runs beside the server while a page asks for anything: every 15 s, and at once when the kept word is older than that; it asks `t3 thread show <id> --json --messages 0` for each bound thread on this machine written in the last 26 hours (about 0.23 s each, 01 §1).
+The route reads kept data only: the transcript (read on from where the last read ended), the kept split, the kept limits, and T3 Code's word as the background refresh kept it. It never asks the program for a split and never runs `t3`. A bound thread whose transcript wasn't written within `idle_hours` is left unread unless T3 Code's kept word says it works or waits (bindings are kept 60 days, so this keeps a poll from rereading old transcripts). The refresh (`ui.T3Watch`) runs beside the server while a page asks for anything: every 15 s, and at once when the kept word is older than that; it asks `t3 thread show <id> --json --messages 0` (about 0.23 s each, 01 §1) for each bound thread on this machine written in the last 26 hours, and for each whose last word was that it works or waits (a thread waiting on a question writes nothing). Four asks run at once, the threads of accounts whose pages asked lately first; a refresh waits at most 15 s, an answer that comes later is kept when it comes, and a thread still being asked about isn't asked again.
 
 <!-- example: a thread row -->
 ```json
@@ -278,6 +278,9 @@ A panel (`state`, `message`, `fix`, then its keys), so a failure is the rail's o
 - `projects`: the viewer's readable projects by name, each `letter`, `name`, `path`, `threads` ("1 thread working", "2 threads waiting": the most urgent state among its listed threads; `null` for none), `done` and `total` objectives.
 - `machines`: the machines `health` gives the viewer (a work account: this one and those that reported on it), each `name`, `this_machine`, `state`, `threads` (this machine's listed threads; `null` for another, 01 §8), `last_seen` (its newest doctor result, `null` for never).
 - `account`: `vault` (the vault folder's name), `name` (the viewer), `reads` (how many zones it reads; `null` for the personal account, which reads everything).
+- `problems`: what couldn't be found for the listed threads, as `/api/active` gives it (`{"part": "project", "message"}`, a fixed sentence for an account).
+
+`GET /api/home?poll=1` is the rail's poll: the same document, but it records no visit (`ui-seen*.json` is left as it was), so the Log's new lines move only when the page is loaded.
 
 <!-- example: rail -->
 ```json
@@ -345,7 +348,8 @@ A panel (`state`, `message`, `fix`, then its keys), so a failure is the rail's o
   "vault": "my-vault",
   "name": "personal",
   "reads": null
- }
+ },
+ "problems": []
 }
 ```
 
@@ -435,7 +439,7 @@ The running version, and the vault's pinned version when it differs (`null` when
 
 ## New since you last looked (D17)
 
-The mark is `.erudition/ui-marked.json` (personal) or `ui-marked-<account>.json`, `{"marked_at": iso}`, written in one rename by `POST /api/seen` only. With no mark, the last 7 days count. New: the viewer's memories whose frontmatter `created` (else the file's time) is after the mark; dated lines (`- 2026-03-09: …`) in the `## Decisions` of the viewer's readable project notes, and in their spill notes (notes beside the project note whose name holds "Decisions"), dated on or after the mark's day. `/api/memories` gains `new`: the newest 50 and the total; `rail.counts.new` is that total.
+The mark is `.erudition/ui-marked.json` (personal) or `ui-marked-<account>.json`, `{"marked_at": iso}`, written in one rename by `POST /api/seen` only. The mark never moves back: a request for an earlier moment keeps the later mark. With no mark, the last 7 days count. New: the viewer's memories whose frontmatter `created` (else the file's time) is after the mark; dated lines (`- 2026-03-09: …`) in the `## Decisions` of the viewer's readable project notes, and in their spill notes (notes beside the project note whose name holds "Decisions"), dated on or after the mark's day. `/api/memories` gains `new`: the newest 50 and the total; `rail.counts.new` is that total.
 
 <!-- example: new since the mark -->
 ```json

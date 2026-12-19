@@ -56,7 +56,8 @@
      "vault": "my-vault",
      "name": "acme",
      "reads": 1
-    }
+    },
+    "problems": []
    },
    "waiting": {
     "state": "ok",
@@ -2758,7 +2759,8 @@
      "vault": "my-vault",
      "name": "acme",
      "reads": 1
-    }
+    },
+    "problems": []
    },
    "waiting": {
     "state": "ok",
