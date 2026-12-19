@@ -345,8 +345,11 @@ def plant_threads(world: World, account: str) -> None:
     vault = world.vault
     for name, repo in (("Personal", "Personal-Repo"), ("Tundra", "Tundra-Playground"), ("Acme", "Acme-App")):
         note = vault / f"01-Projects/{name}/{name}.md"
-        note.write_text(note.read_text(encoding="utf-8").replace("type: project\n", f"type: project\nrepo: {repo}\n")
-                        + f"\n## State\n{name.upper()}-state-7f3a\n\n## Decisions\n- {name.upper()}-decision-7f3a\n", encoding="utf-8")
+        text = note.read_text(encoding="utf-8")
+        goals = "" if "## Objectives" in text else f"\n## Objectives\n### Now\n- [ ] {name.upper()}-objective-7f3a\n"
+        note.write_text(text.replace("type: project\n", f"type: project\nrepo: {repo}\n")
+                        + f"\n## State\n{name.upper()}-state-7f3a\n\n## Decisions\n- {name.upper()}-decision-7f3a\n{goals}",
+                        encoding="utf-8")
         _write(vault / PICTURE.format(name), f"<svg>{name.upper()}-picture-7f3a</svg>")
     for owner, rel in LINKED.items():
         _write(vault / rel, f"# {owner}-title-7f3a\n\nSee [[Tundra]], [[Acme]] and [[Personal]]. {owner}-linked-7f3a\n")
@@ -355,11 +358,32 @@ def plant_threads(world: World, account: str) -> None:
         _write(folder / "projects/-x/memory/note.md", f"---\nname: {owner.upper()}-memory-7f3a\n---\n\n{owner.upper()}-remembered-7f3a\n")
         threadpage.bind(vault, f"t-{owner}", str(page_session(world, folder, owner, repo, SESSION_OF[owner])))
         memories.Memories(load_config(in_cwd=False), {owner: folder}).delete(*_memory(world, owner, folder, "gone"))
+    for owner in SESSIONS:
+        if owner != "personal":
+            keep_personal_split(world, owner)
     own = world.config(account)
     threadpage.bind(vault, "t-side", str(page_session(world, own, account, "Personal-Repo", "2")))
     threadpage.bind(vault, "t-forged", f"{own}/projects/../../../.claude/projects/-x/{SESSION.format(n=1)}.jsonl")
     syncing._keep(vault, syncing.SyncResult("failed", ["PERSONAL-sync-7f3a ACME-sync-7f3a TUNDRA-sync-7f3a"], ["System/machines.toml"],
                                             "2026-12-17T10:00:00+00:00", "PERSONAL-version-7f3a"))
+
+
+def keep_personal_split(world: World, owner: str) -> None:
+    """A split the personal account kept for a session with the id of
+    `owner`'s: a session id is the program's, so a transcript copied between
+    accounts keeps it. Its servers and skills, which the session never
+    used, are the personal account's."""
+    provider = sessions.PROVIDERS["claude"]
+    bound = threadpage.lookup(world.vault, f"t-{owner}")
+    assert bound is not None
+    record = provider.open(bound.transcript).read()
+    split = sessions.Split(record.tokens or 1000, 200_000, [
+        {"name": "MCP tools", "group": "setup", "tokens": 600, "items": [
+            {"name": "PERSONAL-unusedserver-7f3a", "tokens": 600, "source": "reported", "key": "PERSONAL-unusedserver-7f3a"}]},
+        {"name": "Skills", "group": "setup", "tokens": 400, "items": [
+            {"name": "PERSONAL-unusedskill-7f3a", "tokens": 400, "source": "reported", "kind": "User",
+             "key": "PERSONAL-unusedskill-7f3a"}]}])
+    sessions._keep(provider, record, access.PERSONAL, split, world.vault / ".erudition" / threadpage.SESSION_CACHE)
 
 
 def settings_of(world: World, owner: str) -> Path:
@@ -431,7 +455,8 @@ def page_session(world: World, folder: Path, owner: str, repo: str, n: str) -> P
     """A session that read, changed and logged everything there is, tried
     to read a personal note and searched for a personal note's title."""
     log = page_world.Transcript(SESSION.format(n=n), world.code / repo)
-    log.prompt(f"{owner.upper()}-session-7f3a")
+    for _ in range(sessions.NEVER_USED_FROM):
+        log.prompt(f"{owner.upper()}-session-7f3a")
     for rel in (*_paths(), *LINKED.values()):
         text = " ".join(sorted({m.group(0) for m in MARKER.finditer(rel + snap.V6_FILES.get(rel, ""))}))
         log.tool("mcp__n__read_note", {"path": rel}, "text", 1000)
@@ -583,7 +608,28 @@ def page_leaks(world: World, account: str) -> list[str]:
     words = [*others, *hidden, "Daily/", "System/", "attic", ".erudition"]
     page = [(surface, text) for surface, text, _ in world.outputs if surface.startswith("page ")]
     return [f"{surface}: {found}" for surface, text in page
-            for found in [*_forbidden(account, text), *(word for word in words if word in text.replace(r"\\", "/"))]]
+            for found in [*_forbidden(account, text), *(word for word in words if word in text.replace(r"\\", "/"))]
+            ] + _drafts_told(world, account)
+
+
+DRAFT_OWNERS = {"aaaa6661": "TUNDRA", "aaaa6662": "ACME", "aaaa6663": "PERSONAL"}
+"""Whose each planted draft is (`make_snapshot`'s pending lines)."""
+
+
+def _drafts_told(world: World, account: str) -> list[str]:
+    """Another account's draft the drafts route answered otherwise than a
+    draft that doesn't exist (`nope`) in the same state of the vault."""
+    answers = {surface.removeprefix("page drafts "): text for surface, text, _ in world.outputs
+               if surface.startswith("page drafts ")}
+
+    def where(id: str, state: str) -> list[str]:
+        body = json.loads(answers[f"{id}, {state}"].split(" ", 1)[1])
+        return sorted(key for key, ids in body.items() if isinstance(ids, list | dict) and id in ids)
+
+    states = [key.split(", ", 1)[1] for key in answers if key.startswith("nope, ")]
+    return [f"page drafts {id}, {state}: {owner}-draft-7f3a" for state in states for id, owner in DRAFT_OWNERS.items()
+            if owner not in snap.V6_SEES[account] and f"{id}, {state}" in answers
+            and where(id, state) != where("nope", state)]
 
 
 def _server(mp: pytest.MonkeyPatch):
@@ -755,16 +801,18 @@ def test_what_an_account_may_not_see_is_answered_as_what_does_not_exist(world, a
         assert answers[f"page image Personal, {state}"] == answers[f"page image {other.title()}, {state}"] == answers[f"page image Nope, {state}"]
 
 
-def _personal_view(module, name: str, at: int | str):
+def _personal_view(module, name: str, at: int | str, personal: str | None = None):
     """`module.name`, always called for the personal account: its `view` is
-    the argument at `at`, or the one with that name."""
+    the argument at `at`, or the one with that name; `personal` is what
+    stands for that account there (None for a view, its name for an
+    account's name)."""
     real = getattr(module, name)
 
     def call(*args, **kwargs):
         if isinstance(at, int) and len(args) > at:
-            args = (*args[:at], None, *args[at + 1:])
+            args = (*args[:at], personal, *args[at + 1:])
         if "view" in kwargs:
-            kwargs["view"] = None
+            kwargs["view"] = personal
         return real(*args, **kwargs)
 
     return call
@@ -781,14 +829,23 @@ PAGE_FILTERS = {
     "a setting's change": (threadpage.Threads, "change_setting", 5),
     "a setting's undo": (threadpage.Threads, "undo_setting", 3),
     "compact now": (threadpage.Threads, "compact", 3),
+    "the objectives": ((ui.Server, "_has_objectives", 2), (objectives, "read", 2), (objectives, "change", 3)),
+    "drafts scoping": (ui.Server, "resolve_drafts", 2),
+    "the look": (themes, "look", 1),
+    "the never-used items": (sessions, "kept_split", 2, access.PERSONAL),
 }
+"""Each filter a route takes, as `(module, name, at)` or with what stands
+for the personal account there; a filter of two or three checks, one
+behind the other, as a tuple of them (`test_objectives_without_their_
+filters_are_caught` shows one alone isn't enough)."""
 
 
 @pytest.mark.parametrize("part", list(PAGE_FILTERS))
 def test_a_route_without_its_filter_is_caught(world, monkeypatch, part):
     """Each place a route takes the account's view, given the personal one."""
-    module, name, at = PAGE_FILTERS[part]
-    monkeypatch.setattr(module, name, _personal_view(module, name, at))
+    filters = PAGE_FILTERS[part]
+    for module, name, *at in filters if isinstance(filters[0], tuple) else [filters]:
+        monkeypatch.setattr(module, name, _personal_view(module, name, *at))
     sweep_page(world, "tundra")
     assert page_leaks(world, "tundra") != []
 
