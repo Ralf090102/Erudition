@@ -1,0 +1,631 @@
+"""The shell's checks: logging in and out of a tab, the frame every view sits in, motion, and text no view may run.
+
+Run by scripts/ui_check.py, which gives every name used here."""
+
+from __future__ import annotations
+
+from zoneinfo import ZoneInfo
+
+from ui_check import *  # noqa: F403
+
+
+def check_a_stopped_server_is_said(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    s.process.send_signal(signal.SIGINT)
+    assert s.ended(10)
+    bar = s.page.get_by_role("alert").filter(has_text="Erudition has stopped. Run `erudition ui` again. This page is from 09:")
+    bar.wait_for(timeout=35_000)
+    assert s.page.locator("#needs .item").count() == 9
+    s.trouble[:] = [text for text in s.trouble if "ERR_CONNECTION_REFUSED" not in text]
+
+
+def check_a_reload_keeps_it_and_a_closed_tab_stops_it(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    s.page.reload()
+    s.page.wait_for_selector("#app[aria-busy=false]")
+    assert not s.ended(12), "a reload stopped the server"
+    second = s.open(s.new_link())
+    s.page.close()
+    assert not s.ended(12), "closing one of two tabs stopped the server"
+    second.close()
+    assert s.ended(15) and s.process.returncode == 0
+
+
+def check_a_login_is_for_one_tab(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    assert s.page.url == f"{s.origin}/", "the address still holds the token"
+    s.page.reload()
+    s.page.wait_for_selector("#needs .item")
+    given: list[str] = []
+    s.context.on("response", lambda answer: given.append(answer.url) if "/api/" in answer.url and answer.status == 200 else None)
+    second = s.open()
+    second.wait_for_timeout(500)
+    assert squeeze(second.locator("body").inner_text()) == LOGGED_OUT
+    used = s.open(s.link)
+    assert squeeze(used.locator("body").inner_text()) == LOGGED_OUT and used.url == f"{s.origin}/"
+    assert not given, given
+    s.trouble[:] = [text for text in s.trouble if "403" not in text]
+    s.page.reload()
+    s.page.wait_for_selector("#needs .item")
+
+
+def check_an_account_without_access_is_told(site: Callable[..., Site]) -> None:
+    s = site(ui_world.with_acme)
+    theirs = s.open(s.new_link("acme"))
+    ui_world.break_lock(s.vault)
+    theirs.get_by_role("button", name="Refresh").click()
+    theirs.get_by_text("This account no longer has access.").wait_for()
+    assert squeeze(theirs.locator("body").inner_text()) == "This account no longer has access."
+    s.trouble[:] = [text for text in s.trouble if "403" not in text]
+
+
+def check_a_work_session_clears_the_personal_tab_in_every_view(site: Callable[..., Site], shots: Path) -> None:
+    """Within 5 s, whatever is on screen, open in an editor or waiting in a
+    message, and what the scripts held with it: going back to where the tab
+    was, with a login of the other account, shows nothing of it."""
+    s = site(shop, page_world)
+    secrets = re.compile("Garden|Bakery|Oven|seeds|beds|my own words", re.IGNORECASE)
+    for at in ("#/thread", "#/", f"#/note/{OVEN}", "#/search/oven", "#/search", "#/memories"):
+        page = s.beside(SHOP, at=at)
+        page.wait_for_timeout(500)
+        if at == "#/memories":
+            memory(page, "Garden tools").locator("summary").click()
+            page.get_by_role("button", name="Edit").first.click()
+            page.locator("textarea").fill("my own words")
+        assert secrets.search(page.evaluate(HELD)), at
+        page.evaluate("() => { window.before = true; }")
+        bound_by(s, "acme", SHOP)
+        page.get_by_text(ENDED).wait_for(timeout=7_000)
+        assert not page.evaluate("window.before"), "the scripts still hold what they held"
+        assert not secrets.search(page.evaluate(HELD)), f"{at}: {page.evaluate(HELD)}"
+        assert squeeze(page.locator("body").inner_text()) == ENDED
+        page.screenshot(path=shots / "login-ended.png")
+        page.close()
+    s.trouble[:] = [text for text in s.trouble if "403" not in text]
+
+
+def check_a_tab_that_is_shown_again_asks_at_once(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search")
+    with page.expect_request("**/api/ping", timeout=1_000):
+        come_back(page)
+    bound_by(s, "acme", SHOP)
+    come_back(page)
+    page.get_by_text(ENDED).wait_for(timeout=1_500)
+    s.trouble[:] = [text for text in s.trouble if "403" not in text]
+
+
+def check_a_link_of_another_account_shows_nothing_of_the_login_before(site: Callable[..., Site]) -> None:
+    """The agent opens its link in the tab a personal session left: the words
+    the scripts held are gone before the new login draws."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator("#project").wait_for()
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("my own words")
+    go(page, "#/")
+    page.locator("#projects", has_text="Garden").wait_for()
+    link = ui.link_for(s.vault, "acme", SHOP, time.monotonic() + 5)
+    page.evaluate("""() => { window.before = true; }""")
+    held: list[Route] = []
+    page.route("**/api/home", held.append)
+    page.evaluate("link => { location.href = link; }", link)
+    page.wait_for_function("() => !window.before && document.querySelector('#app h1')")
+    go_to_home = "() => { location.hash = '#/'; }"
+    page.evaluate("import('/state.js').then(state => { window.typed = state.edits.size; })")
+    page.evaluate(go_to_home)
+    page.wait_for_timeout(500)
+    assert page.evaluate("typed") == 0 and "Garden" not in page.evaluate(HELD) and "Loading" in page.locator("#app").inner_text()
+    for route in held:
+        route.continue_()
+
+
+def check_a_logged_out_tab_keeps_nothing_running(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    s.open()
+    s.page.close()
+    assert s.ended(15) and s.process.returncode == 0
+
+
+def check_a_new_link_in_a_logged_in_tab_replaces_its_login(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    before = s.page.evaluate("sessionStorage.getItem('key')")
+    s.page.goto(s.new_link())
+    s.page.wait_for_function("before => ![null, before].includes(sessionStorage.getItem('key'))", arg=before)
+    s.page.wait_for_selector("#needs .item")
+    assert s.page.url == f"{s.origin}/"
+
+
+def check_blocked_storage_keeps_the_login_until_a_reload(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    blocked = s.context.new_page()
+    blocked.add_init_script("Object.defineProperty(window, 'sessionStorage', {get() { throw new DOMException('blocked', 'SecurityError'); }})")
+    blocked.goto(s.new_link())
+    blocked.wait_for_selector("#needs .item")
+    blocked.reload()
+    blocked.get_by_text(LOGGED_OUT).wait_for()
+
+
+def check_a_tab_keeps_its_thread_and_back_works(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    title(page, "Order form and prices")
+    assert page.url == f"{s.origin}/#/thread"
+    page.locator("#bar").get_by_role("link", name="Home").click()
+    page.get_by_role("link", name="Plan the beds").click()
+    title(page, "Plan the beds")
+    page.go_back()
+    title(page, "Today")
+    page.get_by_role("link", name="Back to the thread").click()
+    title(page, "Order form and prices")
+    assert page.url == f"{s.origin}/#/thread"
+    page.reload()
+    title(page, "Order form and prices")
+    page.locator(".change").wait_for()
+    page.get_by_role("link", name="Oven").first.click()
+    title(page, "Oven")
+    page.get_by_role("button", name="Back to the thread").click()
+    title(page, "Order form and prices")
+    assert page.evaluate("document.activeElement.textContent") == "Oven", "the focus isn't on the link that was followed"
+
+
+def check_reduced_motion_moves_nothing(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(".setup").wait_for()
+    page.get_by_role("button", name="Show what fills it").click()
+    for at in ("", "#/", f"#/note/{OVEN}"):
+        if at:
+            go(page, at)
+        assert page.evaluate(MOVING) == [], at or "thread"
+
+
+def check_with_motion_everything_settles(site: Callable[..., Site]) -> None:
+    """Motion on: the bar fills to its size, a fold opens to show its notes,
+    and a new view is fully there, each within half a second of its end."""
+    s = site(shop, page_world, reduced_motion="no-preference")
+    page = s.beside(SHOP)
+    page.locator(".part.setup").wait_for()
+    assert page.evaluate(MOVING) != [], "nothing moves"
+    page.wait_for_timeout(900)
+    drawn = page.evaluate("[...document.querySelectorAll('.part')].map(part => part.getBoundingClientRect()).map(b => [b.left, b.right])")
+    used = (drawn[2][1] - drawn[0][0]) / (drawn[-1][1] - drawn[0][0])
+    assert abs(used - 88.5 / 167) < 0.02, f"{used:.0%} of the bar is filled"
+    page.locator("summary", has_text="Read 4 notes").click()
+    page.wait_for_timeout(500)
+    assert page.locator("#story details a").all_inner_texts() == ["Beds", "Garden", "Oven", "Bakery"]
+    go(page, "#/")
+    page.wait_for_timeout(500)
+    assert page.evaluate("getComputedStyle(document.getElementById('app')).opacity") == "1"
+
+
+def poisoned(value: object, text: str) -> object:
+    """`value` with every free text in it replaced. A note's tree keeps its
+    tags; a web link in it leads to `javascript:`."""
+    if isinstance(value, str):
+        return text
+    if isinstance(value, dict):
+        return {key: "javascript:alert(1)" if key == "href" else inner if key in KEPT and isinstance(inner, str) else poisoned(inner, text)
+                for key, inner in value.items()}
+    if isinstance(value, list):
+        if len(value) == 2 and isinstance(value[1], int) and not isinstance(value[1], bool):
+            return value
+        is_node = len(value) == 3 and isinstance(value[0], str) and isinstance(value[1], dict)
+        return [value[0] if is_node and at == 0 else poisoned(inner, text) for at, inner in enumerate(value)]
+    return value
+
+
+def check_hostile_text_stays_text(site: Callable[..., Site]) -> None:
+    """Every free text of every answer, on every view and in the rail:
+    markup, an address that runs a script, then one word of 500 characters,
+    still wider than any width the page is drawn at (01 §6: 10,000 cost 175 s
+    in Chromium's layout and tested nothing more). The tags and attributes in
+    `odd` are ones the server never sends: they stand in for a server that
+    lets one through."""
+    odd = [["script", {}, ["alert(1)"]], ["iframe", {"src": "https://evil.example"}, []], ["a", {"href": "javascript:alert(1)"}, ["go"]],
+           ["p", {"onclick": "alert(1)", "style": "position:fixed"}, ["words"]], ["image", {"path": "https://evil.example/x.png", "alt": EVIL}, []]]
+    s = site(shop, page_world)
+    for text in (f"{EVIL}<script>alert(1)</script>", "javascript:alert(1)", "w" * 500):
+        page = s.beside(SHOP)
+        for path in ("home", "thread", "threads", "note", "search", "memories", "objectives"):
+            def change(said: dict, path: str = path, text: str = text) -> None:
+                if path == "home":
+                    said["rail"] = json.loads(json.dumps(RAIL))
+                for key, value in said.items():
+                    said[key] = value if key in KEPT and isinstance(value, str) else poisoned(value, text)
+                if path == "note":
+                    said["blocks"] += odd
+                    said["properties"] = [["type", "project"], [text, text]]
+            answers(page, f"/api/{path}", change)
+        for at in ("#/", "#/thread", f"#/note/{OVEN}", "#/search/oven", "#/memories", "#/health", "#/log"):
+            go(page, at)
+            page.wait_for_timeout(600)
+            if page.get_by_role("button", name="Show what fills it").count():
+                page.get_by_role("button", name="Show what fills it").click()
+            page.evaluate("for (const el of document.querySelectorAll('details')) el.open = true")
+            assert page.locator("body :is(script, iframe, object, [onerror], [onclick])").count() == 0, at
+            assert page.locator("a[href^='javascript'], #app [style*=fixed]").count() == 0, at
+            assert text[:40] in (page.locator("#app").text_content() or ""), f"{at} shows none of it"
+            assert text[:40] in (page.locator("#rail").text_content() or ""), f"{at}: the rail shows none of it"
+            for width in WIDTHS:
+                page.set_viewport_size({"width": width, "height": 900})
+                fits(page, at)
+        page.close()
+    s.trouble[:] = [text for text in s.trouble if not re.search(r"\b40[04]\b", text)]
+
+
+# --- the frame every view sits in (v17/04) ------------------------------------
+
+ROUTES = {"home": "#/", "thread": "#/thread", "note": f"#/note/{OVEN}", "search": "#/search/oven", "memories": "#/memories",
+          "log": "#/log", "health": "#/health", "waiting": "#/waiting", "objectives": "#/objectives",
+          "settings": "#/settings", "project": f"#/project/{BAKERY}"}
+NAV = ["Home", "Memories", "Log", "Health", "Settings"]
+TITLE = re.compile(r"^(Near limit · )?(\(\d+\) )?Erudition( · .+)?$")
+
+
+def check_an_unknown_address_keeps_it_and_says_so(site: Callable[..., Site]) -> None:
+    """F9: not Home under the wrong address, and a tab title of its own."""
+    s = site(normal)
+    for at in ("#/nowhere", "#/nowhere/at/all?x=1", "#/Thread"):
+        go(s.page, at)
+        s.page.get_by_role("heading", name="No such page").wait_for()
+        assert s.page.url == f"{s.origin}/{at}", s.page.url
+        assert TITLE.match(s.page.title()) and s.page.title().endswith("Erudition · No such page"), s.page.title()
+        s.page.locator("#app").get_by_role("link", name="Home").click()
+        title(s.page, "Today")
+        assert s.page.url == f"{s.origin}/#/"
+
+
+def check_every_route_has_its_own_tab_title(site: Callable[..., Site]) -> None:
+    """Every route 04 registers answers, none of the stubs throws (the world
+    fails on any page error), and no two views share a tab title."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    seen: dict[str, str] = {}
+    for name, at in ROUTES.items():
+        go(page, at)
+        seen[name] = page.title()
+        assert TITLE.match(seen[name]), (name, seen[name])
+        assert (" · " in seen[name]) == (name != "home"), (name, seen[name])
+    print(f"  titles: {json.dumps(seen)}")
+    assert len(set(seen.values())) == len(seen), seen
+    not_found(s)
+
+
+def check_the_rails_current_item_follows_the_route(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    railed(s.context)
+    page = s.beside(SHOP)
+    for at, current in (("#/", "Home"), ("#/memories", "Memories"), ("#/log", "Log"), ("#/health", "Health"), ("#/settings", "Settings"),
+                        (f"#/project/{BAKERY}", "Bakery"), ("#/thread", None), (f"#/note/{OVEN}", None), ("#/search/oven", None)):
+        go(page, at)
+        page.locator("#rail .projects a").first.wait_for()
+        marked = page.locator("#rail [aria-current=page]")
+        assert marked.count() == (1 if current else 0), (at, marked.all_inner_texts())
+        if current:
+            assert marked.locator(".name").inner_text() == current, (at, marked.inner_text())
+
+
+def check_at_400_px_the_rail_is_behind_the_menu(site: Callable[..., Site], shots: Path) -> None:
+    """T10: under 900 px the rail is a sheet the header band's menu opens;
+    nothing scrolls sideways; Escape and a chosen place close it."""
+    s = site(shop, page_world)
+    railed(s.context)
+    page = s.beside(SHOP)
+    menu = page.get_by_role("button", name="Menu", exact=True)
+    for width in (400, 899):
+        page.set_viewport_size({"width": width, "height": 900})
+        for at in ("#/", "#/thread", f"#/note/{OVEN}", "#/settings"):
+            go(page, at)
+            assert not page.locator("#rail").is_visible() and menu.is_visible(), (width, at)
+            assert page.evaluate("document.documentElement.scrollWidth === document.documentElement.clientWidth"), (width, at)
+    page.set_viewport_size({"width": 400, "height": 900})
+    menu.click()
+    page.locator("#rail").wait_for()
+    assert menu.get_attribute("aria-expanded") == "true" and page.evaluate("document.activeElement.id") == "q"
+    fits(page, "the open menu")
+    page.keyboard.press("Escape")
+    page.locator("#rail").wait_for(state="hidden")
+    assert menu.get_attribute("aria-expanded") == "false" and focused(page) == "rail menu"
+    menu.click()
+    page.locator("#rail").get_by_role("link", name="Memories").click()
+    page.locator(".memory").first.wait_for()
+    assert not page.locator("#rail").is_visible() and page.url.endswith("#/memories")
+    page.set_viewport_size({"width": 900, "height": 900})
+    assert page.locator("#rail").is_visible() and not menu.is_visible()
+
+
+def check_slash_focuses_search_at_every_width(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    for width in (1280, 400):
+        s.page.set_viewport_size({"width": width, "height": 900})
+        s.page.evaluate("document.activeElement.blur()")
+        s.page.keyboard.press("/")
+        s.page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
+        assert s.page.evaluate("document.activeElement.id") == "q", width
+        assert s.page.locator("#q").is_visible() and s.page.get_by_placeholder("Search notes").count() == 1
+
+
+def check_the_skip_link_leads_to_the_view(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    for at in (f"#/note/{OVEN}", "#/health"):
+        go(page, at)
+        from_the_top(page)
+        skip = page.get_by_role("link", name="Skip to the view")
+        assert page.evaluate("document.activeElement.textContent") == "Skip to the view" and skip.is_visible(), at
+        page.keyboard.press("Enter")
+        assert page.url.endswith(at), page.url
+        assert page.evaluate("document.querySelector('#app, #bar h1') && (document.getElementById('app').contains(document.activeElement) "
+                             "|| document.activeElement.matches('#bar [data-k=title]'))"), (at, focused(page))
+        page.keyboard.press("Tab")
+        assert page.evaluate("document.getElementById('app').contains(document.activeElement)"), (at, focused(page))
+
+
+def from_the_top(page: Page) -> None:
+    """Tab as a fresh page takes it: from the start of the document, wherever
+    the last focus was."""
+    page.evaluate("(() => { const start = document.createElement('span'); start.id = 'start'; start.tabIndex = -1; document.body.prepend(start); start.focus(); })()")
+    page.keyboard.press("Tab")
+    page.evaluate("document.getElementById('start').remove()")
+
+
+def tab_order(page: Page, stops: int = 40) -> list[str]:
+    """What Tab reaches from the top of the page, until it enters the view."""
+    order = []
+    for stop in range(stops):
+        if stop:
+            page.keyboard.press("Tab")
+        else:
+            from_the_top(page)
+        said = page.evaluate("""(() => { const el = document.activeElement;
+            return [el.closest('#app') ? 'view' : el.closest('#rail') ? 'rail' : el.closest('#bar') ? 'band' : 'page',
+                    (el.getAttribute('aria-label') || el.textContent || el.placeholder || el.id).trim().replace(/\\s+/g, ' ').slice(0, 40)]; })()""")
+        order.append(f"{said[0]}: {said[1]}")
+        if said[0] == "view":
+            break
+    return order
+
+
+def check_the_shell_reads_well_in_both_appearances(site: Callable[..., Site], shots: Path) -> None:
+    """Axe finds nothing serious in the frame, night and day, wide and as the
+    open menu; the tab order goes skip link, rail, band, view."""
+    for scheme, name in (("dark", "night"), ("light", "day")):
+        s = site(shop, page_world, color_scheme=scheme)
+        railed(s.context, waiting=2)
+        page = s.beside(SHOP, at="#/")
+        page.locator("#rail .projects a").first.wait_for()
+        no_findings(page)
+        order = tab_order(page)
+        print(f"  tab order, {name}: {' → '.join(order)}")
+        places = [stop.split(":")[0] for stop in order]
+        assert places[0] == "page" and order[0].endswith("Skip to the view"), order
+        assert places[1:] == sorted(places[1:], key=["rail", "band", "view"].index), order
+        for at, view in (("#/", "home"), ("#/thread", "thread"), (f"#/project/{BAKERY}", "project"), ("#/settings", "settings")):
+            go(page, at)
+            for width in WIDTHS:
+                page.set_viewport_size({"width": width, "height": 900})
+                page.wait_for_timeout(50)
+                fits(page, f"{view} at {width}")
+                page.screenshot(path=shots / f"ridge-{name}-{view}-{width}.png")
+            page.set_viewport_size({"width": 1280, "height": 900})
+        page.set_viewport_size({"width": 400, "height": 900})
+        page.get_by_role("button", name="Menu", exact=True).click()
+        page.locator("#rail").wait_for()
+        no_findings(page)
+        page.screenshot(path=shots / f"ridge-{name}-menu-400.png")
+        s.close()
+
+
+def check_the_tab_title_counts_what_waits(site: Callable[..., Site]) -> None:
+    """D18, from `rail.counts` at each answer of `/api/home`; the view's own
+    part stays after it."""
+    s = site(shop, page_world)
+    given = railed(s.context, waiting=0, near=0)
+    page = s.beside(SHOP, at="#/")
+    soon(page, lambda: page.title() == "Erudition")
+    for counts, said in (({"waiting": 3}, "(3) Erudition"), ({"near": 1}, "Near limit · (3) Erudition"),
+                         ({"waiting": 0}, "Near limit · Erudition"), ({"near": 0, "waiting": 3}, "(3) Erudition")):
+        given["counts"].update(counts)
+        poll(page)
+        soon(page, lambda said=said: page.title() == said)
+    go(page, "#/settings")
+    assert page.title() == "(3) Erudition · Settings", page.title()
+
+
+def check_the_rail_draws_its_names_without_its_data(site: Callable[..., Site]) -> None:
+    """Before 05 lands `rail` is absent, and the route may fail: the rail
+    still names its places and the view still loads. With the data it
+    draws counts, projects and machines, with `new` in the accent."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/memories")
+    rail = page.locator("#rail")
+    assert rail.locator(".places .name").all_inner_texts() == NAV
+    assert rail.locator(".places .count").count() == rail.locator(".projects, .machines").count() == 0
+    page.route("**/api/home", lambda route: route.fulfill(status=500, json={"error": "disk full"}))
+    with page.expect_response("**/api/home"):
+        come_back(page)
+    page.locator(".memory").first.wait_for()
+    assert rail.locator(".places .name").all_inner_texts() == NAV
+    page.unroute("**/api/home")
+    railed(page)
+    poll(page)
+    rail.locator(".projects a").first.wait_for()
+    counts = said(rail.locator(".places a"))
+    assert counts == ["home", "memories 3 new", "log 12 today", "health 2 to fix", "settings"], counts
+    assert said(rail.locator(".places .count.accent")) == ["3 new", "2 to fix"]
+    projects = said(rail.locator(".projects li"))
+    assert projects == ["b bakery 1 thread working 2/5", "g garden 1 thread idle 4/5"], projects
+    machines = said(rail.locator(".machines li"))
+    assert machines == ["this mac 2", "laptop, silent"], machines
+    assert said(rail.locator(".account"))[0].startswith("my-notes work account · reads 5 folders")
+    rail.get_by_role("link", name="Bakery").click()
+    title(page, "Bakery")
+    assert page.url.endswith(f"#/project/{BAKERY}")
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+
+
+# --- the drawing every view shares: ridge.js -------------------------------------
+
+DRAW = """async ([what, args, width, ground]) => {
+  const ridge = await import('/ridge.js');
+  let box = document.getElementById('drawn');
+  if (!box) {
+    box = document.body.appendChild(document.createElement('div'));
+    box.id = 'drawn';
+  }
+  box.className = ground === 'panel' ? 'panel' : '';
+  box.style.width = `${width}px`;
+  box.replaceChildren(ridge[what](...args));
+}"""
+
+
+def draw(page: Page, what: str, args: list, width: int = 400, ground: str = "canvas") -> Locator:
+    page.evaluate(DRAW, [what, args, width, ground])
+    return page.locator("#drawn")
+
+
+GROUPS = {"conversation": 441_000, "tools": 238_000, "servers": 61_000, "memory": 24_000, "system": 19_000}
+
+
+def widths(box: Locator) -> list[tuple[str, float]]:
+    return [(part, width) for part, width in box.evaluate(
+        "box => [...box.querySelectorAll('.bar > *')].map(el => [el.dataset.part, el.getBoundingClientRect().width])")]
+
+
+def check_the_bar_draws_the_data_to_a_pixel(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    for ground in ("canvas", "panel"):
+        box = draw(s.page, "bar", [GROUPS, 100_000, {"total": 1_000_000, "ground": ground}], 500)
+        drawn = widths(box)
+        assert [part for part, _ in drawn] == [*GROUPS, "free", "reserve"], drawn
+        whole = box.locator(".bar").evaluate("el => el.getBoundingClientRect().width")
+        room = whole - 2 * (len(drawn) - 1)
+        for (part, width), tokens in zip(drawn, [*GROUPS.values(), 1_000_000 - sum(GROUPS.values()) - 100_000, 100_000], strict=True):
+            assert abs(width - room * tokens / 1_000_000) <= 1, (ground, part, width, room * tokens / 1_000_000)
+        assert abs(sum(width for _, width in drawn) - room) < 0.5, (drawn, room)
+    box = draw(s.page, "bar", [{**GROUPS, "servers": 2_000}, 100_000, {"total": 1_000_000}], 300)
+    assert dict(widths(box))["servers"] == 1, widths(box)
+    box = draw(s.page, "bar", [None, 100_000, {"tokens": 500_000, "total": 1_000_000}], 300)
+    assert [part for part, _ in widths(box)] == ["unknown", "free", "reserve"], widths(box)
+    assert "what fills it isn't known yet" in (box.locator(".bar").get_attribute("aria-label") or "")
+
+
+def said(where: Locator) -> list[str]:
+    """Each element's words, in lower case: mono labels draw in capitals."""
+    return [squeeze(text).lower() for text in where.all_inner_texts()]
+
+
+def kilo(tokens: int) -> str:
+    """format.js's `tokens` under a million: thousands, half up."""
+    return f"{int(tokens / 1000 + 0.5)}k"
+
+
+def local(stamp: str) -> str:
+    """A stamp's HH:MM where the checks' browser lives."""
+    return dt.datetime.fromisoformat(stamp).astimezone(ZoneInfo("Europe/Paris")).strftime("%H:%M")
+
+
+START = dt.datetime(2026, 3, 10, 9, 12, tzinfo=dt.timezone.utc)
+
+
+def grown(steps: int, idle_at: int | None = None, falls: tuple[int, ...] = ()) -> list:
+    """`steps` points two minutes apart (nine hours apart at `idle_at`),
+    growing, dropping to a tenth at each step in `falls`."""
+    points, at, size = [], START, 20_000
+    for step in range(steps):
+        at += dt.timedelta(hours=9) if step == idle_at else dt.timedelta(minutes=2)
+        size = size // 10 if step in falls else size + 2_500
+        points.append([at.isoformat(), size])
+    return points
+
+
+INSIDE = """box => {
+  const svg = box.querySelector('svg'), plot = box.querySelector('.plot').getBoundingClientRect(), to = svg.getScreenCTM();
+  return [...box.querySelector('.line').points].map(point => point.matrixTransform(to))
+    .filter(at => at.x < plot.left - 0.5 || at.x > plot.right + 0.5 || at.y < plot.top - 0.5 || at.y > plot.bottom + 0.5)
+    .map(at => [Math.round(at.x - plot.left), Math.round(at.y - plot.top), Math.round(plot.width), Math.round(plot.height)]);
+}"""
+
+
+def check_every_ridge_point_is_inside_its_plot(site: Callable[..., Site]) -> None:
+    """F12 and R6: one step, two, three hundred, and a nine-hour pause."""
+    s = site(normal)
+    for name, points in (("one", grown(1)), ("two", grown(2)), ("300", grown(300, falls=(150,))), ("idle", grown(40, idle_at=20))):
+        for width, ground in ((400, "panel"), (260, "canvas")):
+            box = draw(s.page, "ridge", [points, [], 900_000, {"ground": ground}], width, ground)
+            assert box.evaluate("box => box.querySelector('.line').points.length") == len(points), name
+            outside = box.evaluate(INSIDE)
+            assert not outside, (name, width, outside[:5])
+    idle = draw(s.page, "ridge", [grown(40, idle_at=20), [], 900_000, {}])
+    xs = idle.evaluate("box => [...box.querySelector('.line').points].map(point => point.x)")
+    steps = [b - a for a, b in zip(xs, xs[1:], strict=False)]
+    assert max(steps) <= 3 * min(steps), f"the pause takes the plot: {max(steps):.1f} against {min(steps):.1f}"
+
+
+MARKS = [{"at": grown(30)[at][0], "tokens": grown(30)[at][1], "label": label, "kind": kind} for at, label, kind in (
+    (3, "Read 14 files · +96k", "step"), (4, "Test run · +41k", "step"), (5, "Compacted to 58k", "compaction"),
+    (6, "Read 3 files · +12k", "step"), (28, "Wrote the plan · +8k", "step"))]
+
+
+def check_no_two_ridge_labels_overlap(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    for width in (400, 300):
+        box = draw(s.page, "ridge", [grown(30), MARKS, 120_000, {"ground": "panel"}], width, "panel")
+        boxes = box.evaluate("box => [...box.querySelectorAll('.label rect')].map(r => r.getBoundingClientRect()).map(b => [b.left, b.top, b.right, b.bottom])")
+        assert len(boxes) >= 3, boxes
+        clash = [(a, b) for i, a in enumerate(boxes) for b in boxes[i + 1:] if a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]]
+        assert not clash, (width, clash)
+        whole = box.locator("svg").bounding_box()
+        assert whole and all(b[0] >= whole["x"] - 0.5 and b[2] <= whole["x"] + whole["width"] + 0.5 for b in boxes), (boxes, whole)
+
+
+def check_the_ridge_tip_and_its_words(site: Callable[..., Site]) -> None:
+    """The tip shows on hover and focus and is gone after Escape and after
+    the focus leaves; the text alternative names the total, the limit and
+    each compaction."""
+    s = site(normal)
+    page = s.page
+    points = grown(60, falls=(20, 45))
+    box = draw(page, "ridge", [points, MARKS[:2], 900_000, {"ground": "panel", "interactive": True}], 400, "panel")
+    alt = box.locator("svg").get_attribute("aria-label") or ""
+    falls = [(at, before, after) for (_, before), (at, after) in zip(points, points[1:], strict=False) if after < before / 2]
+    assert len(falls) == 2
+    expected = [f"now {kilo(points[-1][1])} of 900k", "compacts at 900k",
+                *(f"compacted at {local(at)} from {kilo(before)} to {kilo(after)}" for at, before, after in falls)]
+    for words in expected:
+        assert words in alt, (words, alt)
+    tip, dot = box.locator(".tip"), box.locator(".at").first
+    dot.focus()
+    assert tip.is_visible() and "Read 14 files" in tip.inner_text(), tip.inner_text()
+    page.keyboard.press("Escape")
+    assert not tip.is_visible(), "Escape left the tip"
+    box.locator(".at").nth(1).focus()
+    assert tip.is_visible() and "Test run" in tip.inner_text(), tip.inner_text()
+    page.evaluate("document.activeElement.blur()")
+    assert not tip.is_visible(), "the tip stayed after the focus left"
+    box.locator(".at").last.hover()
+    assert tip.is_visible() and "Now" in tip.inner_text(), tip.inner_text()
+    page.mouse.move(0, 0)
+    assert not tip.is_visible()
+    still = draw(page, "ridge", [points, MARKS[:2], 900_000, {"ground": "panel"}], 400, "panel")
+    assert still.locator(".at").count() == 0 and still.locator(".tip").count() == 0
+
+
+ROW = {"thread": "thread-shop", "title": "Order form and prices", "project": {"letter": "B", "name": "Bakery", "path": "01-Projects/Bakery/Bakery.md"},
+       "machine": "This Mac", "state": "working", "since": "2026-03-10T09:12:00+01:00", "waiting_known": True, "tokens": 324_000,
+       "compacts_at": 900_000, "share": 0.36, "near": False, "groups": {"conversation": 140_000, "tools": 90_000, "servers": 61_000, "memory": 14_000, "system": 19_000},
+       "reserve": 100_000, "frees": 210_000, "turns_left": None, "ridge": None}
+
+
+def check_a_thread_card_opens_its_thread(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    box = draw(s.page, "threadCard", [ROW], 380)
+    text = squeeze(box.inner_text()).lower()
+    for words in ("b bakery · this mac", "order form and prices", "36%", "324k of 900k", "working"):
+        assert words in text, (words, text)
+    assert box.get_by_role("link", name="Order form and prices").get_attribute("href") == "#/thread/thread-shop"
+    assert box.locator(".bar > *").count() == 7
+    box = draw(s.page, "threadCard", [{**ROW, "share": None, "groups": None, "near": True, "state": "waiting"}], 380)
+    text = squeeze(box.inner_text()).lower()
+    assert "36%" not in text and "waiting on your answer" in text and box.locator("[data-part=unknown]").count() == 1, text

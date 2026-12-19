@@ -109,3 +109,11 @@ export function stateText(panel, key) {
 }
 /* A whole view that couldn't be loaded. */
 export const failed = (what, why, again) => [h("p", {class: "bad", role: "alert"}, what), muted(why), h("p", {}, btn("Try again", again, "again"))];
+
+const REASONS = {"changed elsewhere": "Changed elsewhere, try again", "changed since": "Changed since, try again"};
+/* A refusal from the server as one sentence without its full stop. */
+export function reason(said) {
+  const text = said.replace(/\.$/, "");
+  return REASONS[text] ?? (/required by this account's setup|written by bootstrap/.test(text) ? "Erudition needs this"
+    : text.charAt(0).toUpperCase() + text.slice(1));
+}

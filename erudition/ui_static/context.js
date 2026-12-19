@@ -5,6 +5,7 @@ import {S} from "./state.js";
 import {h, btn, flip} from "./dom.js";
 import {tokens, percent, times, time, moment, dayOf, unique} from "./format.js";
 import {reduced} from "./look.js";
+import {compactControl} from "./compact.js";
 
 const SOON = 0.8, NOW_MS = 10 * 60_000;
 const PARTS = [["setup", "Set-up: tools, skills, CLAUDE.md"], ["conversation", "Conversation"], ["notes", "Vault notes, estimated"]];
@@ -26,33 +27,17 @@ export function fullness(context) {
     compactions ? `compacted ${times(compactions)}` : null].filter(Boolean).join(", ");
 }
 /* `live` is what the page may change here: the account's settings (null:
-   none here; undefined: not known yet), what is being changed, and the
-   compaction asked for, with the thread view's actions. */
+   none here; undefined: not known yet), what is being changed, the thread,
+   with the thread view's actions. */
 export const FILLS = "what fills it";
 export function contextPart(context, asking, live) {
   const key = FILLS, open = S.open.has(key), parts = filled(context);
   const bar = filling(h("div", {class: "context", role: "img", "aria-label": `${fullness(context)}: ${parts.map(part => `${part.name} ${size(part, context)}`).join("; ")}`},
     parts.map(part => grown(h("span", {class: `part ${part.group}`, title: `${part.name}: ${tokens(part.tokens)} tokens`}), part.tokens)),
     context.limit ? grown(h("span", {class: "part free", title: "Free"}), whole(context) - context.tokens) : null));
-  return [bar, compactPart(context, live), btn(open ? "Hide what fills it" : "Show what fills it", () => flip(key), key, "text small"),
+  return [bar, context.compact && live ? compactControl({thread: live.thread, compactions: context.compactions}, context.frees ?? null) : null, btn(open ? "Hide what fills it" : "Show what fills it", () => flip(key), key, "text small"),
     open ? h("section", {class: "card", id: "fills", "aria-label": "What fills it"}, legend(context, parts, asking), largest(context),
       items(context, asking, live), growth(context)) : null];
-}
-
-/* --- compacting now: one request at a time, then the thread's compactions
-   say whether it came --- */
-
-const COMPACT_SAYS = {sending: "Asking T3 Code\u2026", asked: "Compaction asked", done: "Compacted", none: "No compaction seen",
-  unsure: "T3 Code took long to answer; the compaction may still come"};
-function compactPart(context, live) {
-  if (!context.compact || !live) return null;
-  const {state, reason} = live.compact, busy = ["sending", "asked", "unsure"].includes(state);
-  const text = h("input", {type: "text", maxlength: 500, "data-k": "compact text", "aria-label": "What the compaction should keep, if anything",
-    placeholder: "What to keep, if anything", oninput: event => live.typed(event.target.value)});
-  text.value = live.compactText;
-  return h("form", {class: "compact", onsubmit: event => { event.preventDefault(); live.compactNow(); }}, text,
-    h("button", {"data-k": "compact", "aria-disabled": busy ? "true" : null}, "Compact now"),
-    state === "idle" ? null : h("p", {class: state === "refused" ? "bad small" : "small muted"}, state === "refused" ? reason : COMPACT_SAYS[state]));
 }
 
 /* --- turning set-up items off and on, through the account's settings --- */

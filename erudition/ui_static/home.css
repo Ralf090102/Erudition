@@ -1,0 +1,12 @@
+/* Home: two columns from 900 px. */
+.columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
+.main, .side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
+.on-home .top { justify-content: start; }
+.asof { margin-left: auto; }
+.asof button { font-size: 13px; }
+.viewer { overflow-wrap: anywhere; }
+.on-home details > div > div { display: grid; gap: 8px; padding: 6px 0 2px 16px; }
+.on-home #app > section { border-top: 1px solid var(--hairline); padding-top: 14px; }
+@media (min-width: 900px) {
+  .columns { grid-template-columns: minmax(0, 1fr) 340px; gap: 40px; }
+}
