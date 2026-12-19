@@ -393,7 +393,7 @@ def test_the_look_follows_the_saved_settings(visit, vault):
     _theme_files(vault)
     personal = visit()
     status, answer = post(personal, "/api/look", {})
-    assert status == 200 and answer["look"]["theme"] == "erudition"
+    assert status == 200 and answer["look"]["theme"] == themes.DEFAULT
     assert "vault/Mine" in [t["id"] for t in answer["look"]["themes"]]
     status, answer = post(personal, "/api/settings", {"theme": "vault/Mine", "appearance": "dark", "accent": "#13837a"})
     assert status == 200 and answer["settings"]["appearance"] == "dark"
@@ -409,5 +409,5 @@ def test_an_account_never_gets_a_theme_it_may_not_read(visit, vault):
     assert post(acme, "/api/settings", {"theme": "vault/Mine"})[0] == 400
     threadpage.save_settings(vault, "acme", {"theme": "vault/Mine"})
     status, answer = post(acme, "/api/look", {})
-    assert status == 200 and answer["look"]["theme"] == answer["settings"]["theme"] == "erudition"
+    assert status == 200 and answer["look"]["theme"] == answer["settings"]["theme"] == themes.DEFAULT
     assert "Mine" not in json.dumps(answer) and "System/" not in json.dumps(answer)
