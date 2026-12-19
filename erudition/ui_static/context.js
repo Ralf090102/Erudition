@@ -9,6 +9,7 @@ import {h, btn, flip} from "./dom.js";
 import {tokens, percent, times, plural, unique} from "./format.js";
 import {bar, legend as names, ridge, GROUPS} from "./ridge.js";
 import {compactControl} from "./compact.js";
+import {reduced} from "./look.js";
 
 /* The breakdown's words for the groups; the legend's are `GROUPS`'. */
 const LABELS = {conversation: "Conversation", tools: "Tool results", servers: "Connected servers", memory: "Memory and notes", system: "System"};
@@ -58,8 +59,23 @@ export function panel(doc, asking, live) {
   return h("section", {class: "thread-panel on-panel", "aria-label": "How full it is"},
     h("div", {class: "figure"}, h("p", {class: doc.near ? "numeral accent" : "numeral", "data-k": "share"}, figure),
       h("p", {class: "mono muted of"}, said)),
-    bar(context.groups, reserve, {ground: "panel", tokens: context.tokens, total: limit ? limit + (reserve ?? 0) : null}),
+    filling(bar(context.groups, reserve, {ground: "panel", tokens: context.tokens, total: limit ? limit + (reserve ?? 0) : null})),
     legendOf(context, asking), growth, compacting(doc, live));
+}
+
+/* The bar fills the first time a view shows it. A redraw while it fills
+   makes a new bar, which goes on from the same moment. */
+const FILL_MS = 600;
+let fill = {entry: null, at: 0};
+function filling(drawn) {
+  if (reduced()) return drawn;
+  if (fill.entry !== S.entry?.id) fill = {entry: S.entry?.id, at: performance.now()};
+  const gone = performance.now() - fill.at;
+  if (gone < FILL_MS) {
+    drawn.classList.add("fills-in");
+    drawn.style.animationDelay = `-${Math.round(gone)}ms`;
+  }
+  return drawn;
 }
 
 /* "Compacts by itself at N." and what compacting now would free, beside

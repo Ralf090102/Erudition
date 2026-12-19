@@ -10,21 +10,19 @@ from ui_check import *  # noqa: F403
 def check_every_theme_reads_well(site: Callable[..., Site], shots: Path) -> None:
     """Each built-in theme, light and dark, beside a thread and at full width:
     it fits, axe finds nothing serious, the canvas is the theme's, and the
-    0.17 bar's parts draw in the roles that answer for them (v17/02)."""
+    thread panel's bar draws its parts in the panel's roles (v17/02, 07)."""
     for theme in themes.BUILT_IN:
         for scheme in ("light", "dark"):
             s = site(themed(theme), page_world, color_scheme=scheme)
             page = s.beside(SHOP)
-            page.locator(".setup").wait_for()
-            page.get_by_role("button", name="Show what fills it").click()
-            page.locator("#fills .items").wait_for()
-            for twisty in page.locator("#fills .items > .tree > li > .line .twisty").all():
-                twisty.click()
-            page.locator("#fills .setting").first.wait_for()
+            page.locator(KNOWN).wait_for(timeout=12_000)
+            while (closed := page.locator("#fills .groups > li > .line .twisty[aria-expanded=false]")).count():
+                closed.first.click()
+            page.locator("#fills [role=switch]").first.wait_for()
             colours = themes.palette(themes.BUILT_IN[theme], scheme)  # type: ignore[arg-type]
             assert page.evaluate("getComputedStyle(document.body).backgroundColor") == rgb(colours["canvas"]), theme
-            for part, role in ((".setup", "contextSystem"), (".conversation", "contextConversation"), (".notes", "contextMemory")):
-                drawn = page.locator(f".part{part}").first.evaluate("el => getComputedStyle(el).backgroundColor")
+            for part, role in ((".system", "panelContextSystem"), (".conversation", "panelContextConversation"), (".memory", "panelContextMemory")):
+                drawn = page.locator(f".thread-panel .bar > {part}").first.evaluate("el => getComputedStyle(el).backgroundColor")
                 assert drawn == rgb(colours[role]), (theme, scheme, part, drawn)
             for view in ("thread", "home"):
                 if view == "home":

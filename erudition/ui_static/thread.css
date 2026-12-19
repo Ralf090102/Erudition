@@ -101,6 +101,11 @@
 .thread .changed .leaf { padding-left: 0; }
 .thread .changed li > button { flex: none; }
 
+@media (prefers-reduced-motion: no-preference) {
+  .thread-panel .bar.fills-in { position: relative; }
+  .thread-panel .bar.fills-in::after { content: ""; position: absolute; inset: 0; background: var(--panel); transform-origin: right;
+    animation: uncover var(--motion-fill-duration) var(--ease) both; animation-delay: inherit; }
+}
 @media (max-width: 420px) {
   .thread .line { grid-template-columns: minmax(0, 1fr) 3.2em 4.2em 4.2em; gap: 5px; }
   .thread .tree .tree, .thread .said { padding-left: 10px; }

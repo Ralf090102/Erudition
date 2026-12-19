@@ -11,7 +11,7 @@ def check_every_view_looks_right(site: Callable[..., Site], shots: Path) -> None
     for scheme in ("light", "dark"):
         s = site(shop, page_world, color_scheme=scheme)
         page = s.beside(SHOP)
-        page.locator(".setup").wait_for()
+        page.locator(KNOWN).wait_for(timeout=12_000)
 
         def shoot(name: str, page: Page = page, scheme: str = scheme) -> None:
             for width in WIDTHS:
@@ -23,7 +23,6 @@ def check_every_view_looks_right(site: Callable[..., Site], shots: Path) -> None
 
         assert not page.get_by_text("A second oven").is_visible(), "Someday stands open"
         shoot("thread")
-        page.get_by_role("button", name="Show what fills it").click()
         page.locator("summary", has_text="Read 4 notes").click()
         page.locator("summary", has_text="Later").click()
         page.get_by_role("button", name="Show all 2 changes").click()
@@ -56,7 +55,7 @@ def check_every_view_looks_right(site: Callable[..., Site], shots: Path) -> None
         shoot("note-gone")
         shoot("thread-unknown", s.beside("thread-nobody"))
         theirs = s.beside("thread-bakery", "acme")
-        theirs.locator(".setup").wait_for()
+        theirs.locator(KNOWN).wait_for(timeout=12_000)
         shoot("thread-acme", theirs)
         not_found(s)
         s.close()
