@@ -224,19 +224,21 @@
 
 ## v17: the page, redrawn as Ridge, with a project view and settings (Erudition 0.18.0; planning, not signed off)
 
+Before wave 1: 0.17.2 (five fixes, logged under Post-release in `v16/plan.md`) is merged and released.
+
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [facts](v17/tickets/01-facts/prd.md) | ready | – | 1 |
-| 02 | [design-system](v17/tickets/02-design-system/prd.md) | ready | – | 1 |
-| 03 | [fixes](v17/tickets/03-fixes/prd.md) | ready | – | 1 |
+| 01 | [facts](v17/tickets/01-facts/prd.md) | ready | 0.17.2 merged | 1 |
+| 02 | [design-system](v17/tickets/02-design-system/prd.md) | ready | 0.17.2 merged | 1 |
+| 03 | [fixes](v17/tickets/03-fixes/prd.md) | ready | 01 | 2 |
 | 04 | [shell](v17/tickets/04-shell/prd.md) | ready | 02 | 2 |
-| 05 | [page-data](v17/tickets/05-page-data/prd.md) | ready | 01, 03 | 2 |
-| 06 | [home](v17/tickets/06-home/prd.md) | ready | 04, 05 | 3 |
-| 07 | [thread](v17/tickets/07-thread/prd.md) | ready | 04, 05; `ridge.js` from 06 | 3 |
-| 08 | [project-data](v17/tickets/08-project-data/prd.md) | ready | 01, 05 | 3 |
-| 09 | [settings](v17/tickets/09-settings/prd.md) | ready | 04, 05 | 3 |
-| 10 | [other-views](v17/tickets/10-other-views/prd.md) | ready | 04 | 3 |
-| 11 | [project](v17/tickets/11-project/prd.md) | ready | 04, 08 | 4 |
-| 12 | [links-graph](v17/tickets/12-links-graph/prd.md) | ready | 11 | 5 |
-| 13 | [docs-release](v17/tickets/13-docs-release/prd.md) | ready | 01–12 | 6 |
-| 14 | [smoke-run](v17/tickets/14-smoke-run/prd.md) | ready | 13 | 7 |
+| 05 | [page-data](v17/tickets/05-page-data/prd.md) | ready | 01, 03 | 3 |
+| 06 | [home](v17/tickets/06-home/prd.md) | ready | 04, 05 | 4 |
+| 07 | [thread](v17/tickets/07-thread/prd.md) | ready | 04, 05 | 4 |
+| 08 | [project-data](v17/tickets/08-project-data/prd.md) | ready | 01, 05 | 4 |
+| 09 | [settings](v17/tickets/09-settings/prd.md) | ready | 04, 05 | 4 |
+| 10 | [other-views](v17/tickets/10-other-views/prd.md) | ready | 04, 05 | 4 |
+| 11 | [project](v17/tickets/11-project/prd.md) | ready | 04, 05, 08 | 5 |
+| 12 | [links-graph](v17/tickets/12-links-graph/prd.md) | ready | 08, 11 | 6 |
+| 13 | [docs-release](v17/tickets/13-docs-release/prd.md) | ready | 01–12 | 7 |
+| 14 | [smoke-run](v17/tickets/14-smoke-run/prd.md) | ready | 13 | 8 |

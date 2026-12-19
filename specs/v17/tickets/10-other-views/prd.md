@@ -1,6 +1,6 @@
 # 10 other-views
 
-The views v17 doesn't redesign, moved into Ridge with their review faults fixed: the note reader, search, memories, Health, the whole log, the full Waiting list and the objectives list. Same content and actions as 0.17.
+The views v17 doesn't redesign, moved into Ridge with their review faults fixed: the note reader, search, memories, Health, the whole log and the objectives list (the full Waiting list is 06's). Same content and actions as 0.17.
 
 ## Behaviour
 
@@ -13,5 +13,5 @@ The views v17 doesn't redesign, moved into Ridge with their review faults fixed:
 
 ## Files
 
-**May touch:** `erudition/ui_static/note.js`, `search.js`, `memories.js`, `objectives.js`, `views.css`, `erudition/ui_static/health.js` (new, if Health's drawing is moved out of `home.js`; then the move is the only edit this ticket makes to `home.js`, agreed with 06 in the brief), `scripts/ui_checks/views.py`, `tests/page_world.py` and `tests/fixtures/page/` (worlds for the faults). `erudition/reader.py` and `erudition/search_index.py` only where a fault is in the data (F8's line number), with a test.
-**Must not touch:** `style.css`, `thread.js`, `context.js`, `drafts.js`, `server.js`, `erudition/home.py`, `erudition/threadpage.py`, `erudition/sessions.py`.
+**May touch:** `erudition/ui_static/note.js`, `search.js`, `memories.js`, `objectives.js`, `health.js`, `log.js`, `views.css`, `scripts/ui_checks/views.py` (its worlds are built there). `erudition/reader.py` and `erudition/search_index.py` only where a fault is in the data (F8's line number), with a test in their own test files. Health's summary text (F5) is fixed in `health.js` from the counts the data already gives.
+**Must not touch:** `style.css`, `home.js`, `thread.js`, `context.js`, `drafts.js`, `server.js`, `app.js`, `state.js`, `erudition/home.py`, `erudition/threadpage.py`, `erudition/sessions.py`, `tests/page_world.py`, `tests/fixtures/`.

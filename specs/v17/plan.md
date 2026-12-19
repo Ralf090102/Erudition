@@ -49,38 +49,88 @@ Technical choices (Claude's; each can be overturned at sign-off):
 | # | Choice |
 |---|---|
 | T1 | **Themes stay, as JSON, colours only.** The format already derives every role from `canvas` and `accent`, so the redesign costs new derived roles, not a new mechanism. Built-ins become one, `ridge` (night canvas `#0b0b0c`, day canvas `#f4f1ec`, accent `#d42a20`); a kept setting that names a removed built-in gets `ridge`. A vault's own theme files keep working unchanged: the new roles are derived for them and can be overridden like any role. Fonts, rulers, hatching, grid and corner sizes are not themeable. Beat: dropping themes (it would delete working, tested code and the vault's own files would stop loading) and keeping five built-ins (four more palettes to tune against a design drawn for one). |
-| T2 | New roles in `themes.py`: `panel`, `panelText`, `panelMuted` (the contrasting panel); `rule` (ruler edge and ticks); `ok` (a working thread's dot); five bar roles `contextConversation`, `contextToolResults`, `contextServers`, `contextMemory`, `contextSystem`, each in a canvas and a panel form. They replace `contextSetup` and `contextNotes`; a vault theme that sets a removed role has it ignored with a note in `Theme.notes`. Every pair passes the existing ratios; the five bar colours also pass a colour-blind separation check (02) and are never the only signal (legend, order, labels). |
+| T2 | New roles in `themes.py`: `panel`, `panelText`, `panelMuted` (the contrasting panel); `rule` (ruler edge and ticks); `ok` (a working thread's dot); five bar roles `contextConversation`, `contextToolResults`, `contextServers`, `contextMemory`, `contextSystem`, each in a canvas and a panel form. They replace `contextSetup` and `contextNotes`, which stay as aliases (of `contextSystem` and `contextMemory`) until 13 removes them, so the 0.17 views draw until their tickets land; a vault theme that sets one of the two has it applied to its alias with a note in `Theme.notes`. The four removed built-in ids resolve to `ridge` from 02 on. Every pair passes the existing ratios; the five bar colours also pass a colour-blind separation check (02) and are never the only signal (legend, order, labels). |
 | T3 | The five groups are assigned in the data, not in the page: Conversation (prompts, replies, the compaction summary), Tool results (tool results, files read, subagent returns, hook text, attachments), Connected servers (MCP tools), Memory and notes (memory files, CLAUDE.md, skills, vault notes read), System (system prompt, built-in tools). Sums stay v16's: the five add up to the same total. |
 | T4 | A thread is **working** when its transcript was written in the last 2 minutes, **waiting** when T3 Code says it holds a request open, **idle** otherwise. Home shows working and waiting threads, and idle ones for 2 hours (a setting, 0 to 24). Only sessions bound to a T3 thread are listed, so every row opens. 01 confirms the signals on real threads; if T3 Code gives a better running signal it replaces the 2-minute rule. |
-| T5 | "A thread stopped to ask" shows the question's text only if 01 finds a documented way to read it; otherwise the card reads "<thread title> is waiting on your answer". The button opens the thread in T3 Code if 01 finds a way to focus it from the page; otherwise the card names the thread and has no button. Erudition never answers for the user. |
+| T5 | "A thread stopped to ask" shows the question's text only if 01 finds a documented way to read it; otherwise the card reads "<thread title> is waiting on your answer". Its button is labelled "Open in T3 Code" (never "Answer", which the frames show) and is the view's one filled button; if 01 finds no way to focus a thread from the page, the card has no button and a second line, "Answer it in T3 Code". Erudition never answers for the user. The search field reads "Search notes" (the frames' "notes, threads" is not built, D11). |
 | T6 | "Frees about N" is the Conversation and Tool results groups minus the size of the last compaction summary (or 8 % of them when the thread has never compacted), marked `≈`. "About N turns left" is the room before the compaction point over the median growth of the last 10 steps, shown only from 5 steps on. |
 | T7 | Project data comes from one new module, `erudition/project.py`, behind `/api/project`: the note's sections by the vault's note interface, its waiting items, its threads (T4), its activity (its Daily Log lines, objective ticks and dated decisions, newest first) and its links. Why and State show their first paragraph with "more"; Decisions the newest 3 with "All N". Nothing in the view writes except objective ticks, through `objectives.change`. |
 | T8 | The graph is laid out in the page by a fixed, seeded force layout written in `ui_static` (no library, no download), capped at 40 first-step nodes (largest link count first, "N more in the list"). A node exists only if `AccountView` lets the account read that note; a note it may not read is left out of nodes, edges, dots and every count. Web links are nodes of their own kind. The list holds the same items and is what keyboard and screen-reader users get. |
-| T9 | `style.css` is split by view and `scripts/ui_check.py`'s checks move into `scripts/ui_checks/<view>.py` (04), so the view tickets of one wave touch disjoint files. |
-| T10 | At 400 px (beside a chat) the rail becomes a menu button in the header band, counts wrap two by two, and columns stack: Home as Working now, Waiting on you, Today; Project as work, facts, Activity, Links. The thread page is drawn at 400 first. |
-| T11 | Settings keys added to `threadpage.DEFAULTS`: `idle_hours` (2), `linked_machines` (true), `today_lines` (12), `near_limit` (80), `motion` (`system`), `breakdown_open` (`largest`). Account and access, and Machines, are read-only in v17. |
-| T12 | A view is never "done" by tests alone: each view ticket ends with screenshots at 400, 560 and 1280 px, night and day, put beside the frame in `specs/v17/design/` and shown to the user. |
+| T9 | `style.css` is split by view, `scripts/ui_check.py`'s checks move into `scripts/ui_checks/<view>.py`, and the shared drawing code and every route are created up front (04), so the view tickets of one wave touch disjoint files (Shared contracts). |
+| T10 | At 400 px (beside a chat) the rail becomes a menu button in the header band, counts wrap two by two, and columns stack: Home as Working now, Waiting on you, Today; Project in its wide reading order (facts, work, Activity, Links) with Why and State folded to one line each, so the document order and the focus order are the same at every width. The thread page is drawn at 400 first. |
+| T11 | Settings keys added to `threadpage.DEFAULTS` per the table under Shared contracts (its type widens to hold whole numbers). Account and access, and Machines, are read-only in v17. |
+| T12 | A view is never "done" by tests alone: each view ticket ends with screenshots at 400, 560 and 1280 px, night and day, saved beside the frame in `specs/v17/design/`; the coordinator shows them to the user once a wave (Shared contracts). |
 
 Added beyond the ask, as a practitioner would: every view reachable and operable by keyboard with a visible focus ring; reduced motion honoured; the ridge and the graph each have a text alternative. Outside checks, other than Claude or the user: axe on every view in both appearances, the contrast and colour-blind scripts on the palette, and the canary sweep over every new route.
+
+## Shared contracts (fixed here so tickets built side by side agree)
+
+**Thread state** (T4). One state a thread, decided in this order:
+
+| State | When | Notes |
+|---|---|---|
+| waiting | T3 Code says the thread holds a request open | beats working. When T3 Code doesn't answer, the thread is not waiting and carries `waiting_known: false` |
+| working | the transcript's last write is under 2 minutes old | 01 may replace the rule |
+| idle | otherwise, while the last write is under `idle_hours` old | measured from the last write |
+| not listed | older than that, or not bound to a T3 thread | there is no "finished" state and no count of finished threads; the frames' "3 finished" is not built |
+
+Order: by share full, largest first; a thread whose share isn't known sorts last, by last write.
+
+**Context groups** (T3). The id is the value of `group` in the data and the suffix of the role:
+
+| id | Role | Label in the breakdown | Label in the legend |
+|---|---|---|---|
+| `conversation` | `contextConversation` | Conversation | Conversation |
+| `tools` | `contextToolResults` | Tool results | Tool results |
+| `servers` | `contextServers` | Connected servers | Servers |
+| `memory` | `contextMemory` | Memory and notes | Memory |
+| `system` | `contextSystem` | System | System |
+
+"Free before it compacts" is a last, uncoloured row of the breakdown. Where a frame's wording differs from this table or from a ticket, the table and the ticket win; the frames are the reference for layout and look.
+
+**Active threads** come from a new route, `/api/active`; `/api/threads` keeps its 0.17 shape until 06 lands and 13 removes it. A row: `{"thread","title","project":{"letter","name","path"}|null,"machine","state","since","waiting_known","tokens","compacts_at","share","near","groups":{"conversation","tools","servers","memory","system"}|null,"reserve","frees","turns_left","ridge":{"points":[[iso,tokens]],"marks":[{"at","tokens","label","kind"}]}|null}`. `groups` comes from the kept split and is null until one exists; the route never asks the program for a split and never calls T3 Code inline (waiting state is read from a cache a background refresh keeps, with its age). `ridge` is given for the fullest thread only.
+
+**Rail data**, the key `rail` in `/api/home`: `{"counts":{"memories":214,"log_today":12,"health_to_fix":2},"projects":[{"letter":"B","name":"Bakery site","path":"…","threads":"1 thread working","done":2,"total":5}],"machines":[{"name":"This Mac","state":"ok","threads":2,"last_seen":"…"}],"account":{"vault":"my-notes","name":"Work","reads":5}}`. A machine other than this one gives `threads: null` unless 01 §8 finds a source.
+
+**Settings keys** (T11), kept for the account on this machine (`.erudition/ui-settings.json`):
+
+| Key | Type | Values | Default |
+|---|---|---|---|
+| `idle_hours` | whole number | 0 to 24 | 2 |
+| `linked_machines` | true or false | | true (dropped if 01 §8 finds no source) |
+| `today_lines` | whole number | 5 to 50 | 12 |
+| `near_limit` | whole number | 50 to 95 | 80 |
+| `motion` | text | `system`, `on`, `reduced` | `system` |
+| `breakdown_open` | text | `largest`, `all`, `none` | `largest` |
+
+`/api/settings` refuses a request that names any unknown key.
+
+**Static files and routes.** 02 makes the server serve whatever is in `ui_static/` by extension, so no later ticket edits `ui.py` to add a file. 04 creates every v17 module as a stub and registers every route in `state.js`; a view ticket fills its own file and never edits `app.js`, `state.js` or another view's file. Owners: `rail.js`, `ridge.js` (the bar, the ridge and the thread card), `compact.js` (the Compact control, moved out of `context.js` and `thread.js`), `state.js`, `app.js`: 04. `home.js`, `waiting.js`, `drafts.js`: 06. `thread.js`, `context.js`, `server.js`: 07. `settings.js`: 09. `note.js`, `search.js`, `memories.js`, `objectives.js`, `health.js`, `log.js`: 10. `project.js`: 11. `graph.js`: 12.
+
+**Fixtures.** `tests/fixtures/page/*.json` are whole-visit snapshots the server is held to; only 05 and then 08 regenerate them, by the documented command. A view ticket builds its browser worlds inside its own `scripts/ui_checks/<view>.py` from the helpers 04 leaves in `scripts/ui_check.py`, and touches neither the snapshots nor `tests/page_world.py`.
+
+**The user's look.** A view ticket is finished by its builder at "checks pass and screenshots are saved beside the frames"; the coordinator shows each wave's screenshots to the user once, and a change the user asks for is a small change logged under Amendments.
 
 ## In scope
 
 | # | Ticket | Depends on | Wave |
 |---|---|---|---|
-| 01 | facts | – | 1 |
-| 02 | design-system | – | 1 |
-| 03 | fixes | – | 1 |
+| 01 | facts | 0.17.2 merged | 1 |
+| 02 | design-system | 0.17.2 merged | 1 |
+| 03 | fixes | 01 | 2 |
 | 04 | shell | 02 | 2 |
-| 05 | page-data | 01, 03 | 2 |
-| 06 | home | 04, 05 | 3 |
-| 07 | thread | 04, 05 | 3 |
-| 08 | project-data | 01, 05 | 3 |
-| 09 | settings | 04, 05 | 3 |
-| 10 | other-views | 04 | 3 |
-| 11 | project | 04, 08 | 4 |
-| 12 | links-graph | 11 | 5 |
-| 13 | docs-release | 01–12 | 6 |
-| 14 | smoke-run | 13 | 7 |
+| 05 | page-data | 01, 03 | 3 |
+| 06 | home | 04, 05 | 4 |
+| 07 | thread | 04, 05 | 4 |
+| 08 | project-data | 01, 05 | 4 |
+| 09 | settings | 04, 05 | 4 |
+| 10 | other-views | 04, 05 | 4 |
+| 11 | project | 04, 05, 08 | 5 |
+| 12 | links-graph | 08, 11 | 6 |
+| 13 | docs-release | 01–12 | 7 |
+| 14 | smoke-run | 13 | 8 |
+
+If 12 is cut (its own first paragraph), the coordinator marks it `cut` on the board with the evidence, and 13 and 14 read "the links list" wherever they say "the graph".
 
 ## Non-goals
 

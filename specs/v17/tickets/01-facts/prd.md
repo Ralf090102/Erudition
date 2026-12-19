@@ -12,6 +12,9 @@ A spike on the real thing before anything is built on a guess. Its output is `sp
 6. **The slow check.** Why "hostile text stays text" took 143 s in `ui_check` when its neighbours take 1 to 7 s.
 7. **Canvas band.** Whether `#0b0b0c` and `#f4f1ec` sit inside `themes.CANVAS_BAND`, and what the derived roles look like if the band moves them.
 
+8. **Other machines' threads.** What this machine can know about a thread running on a linked machine (T3 Code's data, the vault's synced files): its title, state, tokens. If nothing gives tokens, say so: such threads are then left off Home and `linked_machines` is dropped (logged under Amendments).
+9. **A newer version.** Whether a module already learns of a newer release without a network call made by the page (`upgrade`, `health`); if not, About shows only the running version.
+
 ## Files
 
 **May touch:** `specs/v17/evidence/facts.md`, throwaway scripts outside the repo.
