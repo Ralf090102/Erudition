@@ -150,7 +150,7 @@ def test_edit_is_neutralised(vault, interface):
         vault, interface, edits={"a1": "[[B|alias]] used [[X]] and ^ref → done → twice"}, today=dt.date(2026, 12, 5)
     )
     text = (vault / "Daily/2026-12/2026-12-05.md").read_text(encoding="utf-8")
-    assert "- [[Balias]] used [X] and ref → done -> twice (auto:session@win) ^a1" in text
+    assert "- [[B]] used [X] and ref → done -> twice (auto:session@win) ^a1" in text
 
 
 def test_pending_list_bad_days_is_usage(capsys):
