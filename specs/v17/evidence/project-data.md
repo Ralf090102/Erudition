@@ -348,4 +348,26 @@ Every part goes through `access.AccountView`, and the canary sweep (`tests/test_
 
 ## Measured
 
-(filled in below)
+**On the real vault: not run.** The eval asks for `/api/project` on the real vault as the work account, warm, under 300 ms. The page refuses to start as the work account on this machine, as 01 found (§5), and reading the vault folder outside the vault tools is what this account doesn't do:
+
+```
+$ uv run erudition ui --link          # this branch, as the work account
+⚠️ erudition ui stopped. The full error is in `erudition access show tuncarp`, from the personal account.
+```
+
+So, as 01 did for the links, the route was timed on synthetic vaults shaped like the real one, with the page's own server over HTTP (`ui.Server`, logged in as each account, the request the page sends). Each vault: N notes of about 4.8 KB with 15 wikilinks, 3 in-vault markdown links and 2 web links each; 131 notes readable by the account `work` (one zone, as the work account reads 131 today, 01 §3); a project note in that zone with 25 objectives, 60 dated decisions and 60 links; 365 Daily notes with three of its Log lines each; 300 commits of the project note (for `git blame`). Cold is the first request (it builds the search index); warm are the ten after it.
+
+```
+$ uv run python timing.py <scratch>/v2000 2000 300
+vault 2000 notes (131 readable by work), 300 commits of the project note
+  personal: status 200, nodes 40 of 425, points 916, activity 1164; cold 4992 ms, warm 287, 224, 236, 236, 227, 205, 244, 193, 231, 192 ms
+  work: status 200, nodes 5 of 5, points 9, activity 1164; cold 127 ms, warm 117, 128, 132, 152, 170, 160, 168, 154, 170, 180 ms
+$ uv run python timing.py <scratch>/v5000 5000 300
+vault 5000 notes (131 readable by work), 300 commits of the project note
+  personal: status 200, nodes 40 of 425, points 1145, activity 1164; cold 38927 ms, warm 527, 404, 478, 571, 791, 736, 460, 415, 352, 302 ms
+  work: status 200, nodes 0 of 0, points 0, activity 1164; cold 300 ms, warm 273, 229, 202, 244, 247, 223, 186, 243, 246, 187 ms
+```
+
+- **The work account holds the bar** on both: 117 to 180 ms warm at 2,000 notes, 186 to 273 ms at 5,000.
+- **The personal account doesn't at 5,000 notes** (302 to 791 ms). Profiled warm: the index's own stat walk before it answers (`search_index.sync_index` → `_note_mtimes`, a `rglob` of the whole vault, about half; search pays the same), and resolving the links of 425 first-step notes (the 365 Dailies that name the project each count as one) through `reader._Files.note_for`. The eval's bar is the work account's; the personal one is reported, not fixed: a faster walk belongs to `search_index`, which this ticket doesn't touch.
+- `git blame` of State's lines cost about 60 ms at 300 commits, and grows with the note's history. Its answer is kept per note (its time and size) and per state of the repo's index, so a warm request doesn't run it (`project._last_change`).
