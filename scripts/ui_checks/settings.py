@@ -328,3 +328,38 @@ def check_a_second_tab_takes_a_changed_accent_within_10_s(site: Callable[..., Si
     saved = time.monotonic()
     until(lambda: other.evaluate(ACCENT_NOW) == blue, within=10)
     print(f"  the other tab took it after {time.monotonic() - saved:.1f} s")
+
+
+def check_settings_that_cant_be_loaded_say_why(site: Callable[..., Site]) -> None:
+    """A tab that changes settings shows no guessed value: it says why it
+    has none and offers Try again."""
+    s = site(shop, page_world)
+    page = s.page
+    page.route("**/api/look", lambda route: route.fulfill(status=500, json={"error": "The vault can't be read."}))
+    for tab in ("appearance", "home", "context"):
+        go(page, f"#/settings/{tab}")
+        page.locator("#app").get_by_text("Settings couldn't be loaded.").wait_for()
+        page.locator("#app").get_by_text("The vault can't be read.").wait_for()
+        assert page.locator("#app").locator("input, select").count() == 0, tab
+    page.unroute("**/api/look")
+    page.get_by_role("button", name="Try again").click()
+    page.get_by_label("Near its limit").wait_for()
+    assert page.get_by_label("Near its limit").input_value() == "80"
+    s.trouble[:] = [text for text in s.trouble if "status of 500" not in text]
+
+
+def check_a_deleted_theme_file_is_named(site: Callable[..., Site]) -> None:
+    """The theme kept for the account loses its file: the list shows Ridge
+    in use and one line names the file that is gone."""
+    s = site(dusky, page_world, color_scheme="dark")
+    page = appearance_tab(s)
+    with page.expect_response("**/api/settings"):
+        page.get_by_label("Theme", exact=True).select_option(label="Dusky")
+    (s.vault / themes.FOLDER / "Dusky.json").unlink()
+    page.reload()
+    page.wait_for_selector("#app[aria-busy=false]")
+    theme = appearance_tab(s).get_by_label("Theme", exact=True)
+    assert theme.input_value() == "ridge"
+    page.locator("#set-theme").get_by_text("Dusky.json is gone from the vault's themes folder, so Ridge is used.").wait_for()
+    ridge = themes.palette(themes.BUILT_IN["ridge"], "dark")
+    assert page.evaluate("getComputedStyle(document.body).backgroundColor") == rgb(ridge["canvas"])

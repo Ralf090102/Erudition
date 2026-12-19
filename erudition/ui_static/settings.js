@@ -114,8 +114,23 @@ function accent() {
     h("label", {}, h("input", {type: "radio", name: "accent", value: colour, "aria-label": name, checked: colour.toLowerCase() === now,
       "data-k": `accent ${name}`, onchange: () => { V.hex = null; save("accent", colour); }}), painted(h("i", {"aria-hidden": "true"}), colour)))), hex];
 }
+/* The server answers a kept theme it can't find as Ridge, without its
+   name: the tab keeps the vault theme it last saw chosen, under its own
+   login as look.js keeps colours, to name a file that has gone since. */
+const chosenKey = () => `theme ${S.key}`;
+function chosen(id) {
+  try { sessionStorage.setItem(chosenKey(), id); } catch { /* Blocked storage: a gone file goes unnamed. */ }
+}
+function gone() {
+  let id = null;
+  try { id = sessionStorage.getItem(chosenKey()); } catch { /* Blocked storage. */ }
+  const missing = id?.startsWith("vault/") && S.look.theme !== id
+    && !S.look.themes.some(one => one.id === id) && !S.look.refused.some(one => one.id === id);
+  return missing ? h("small", {class: "bad"}, `${stem(id)}.json is gone from the vault's themes folder, so Ridge is used.`) : null;
+}
 function theme() {
-  const select = h("select", {"data-k": "theme", ...named("theme"), onchange: event => save("theme", event.target.value)},
+  if (S.look.theme.startsWith("vault/")) chosen(S.look.theme);
+  const select = h("select", {"data-k": "theme", ...named("theme"), onchange: event => { chosen(event.target.value); save("theme", event.target.value); }},
     S.look.themes.map(one => h("option", {value: one.id, selected: one.id === shown("theme")}, one.name)),
     S.look.refused.map(one => h("option", {value: one.id, disabled: true}, `${stem(one.id)} (can't be used)`)));
   return select;
@@ -162,7 +177,7 @@ function appearance() {
     row("appearance", "Day or night", "Follow the system, or fix one.",
       choices("appearance", [["light", "Day"], ["dark", "Night"], ["system", "System"]])),
     row("accent", "Accent", "Used for what waits on you, where you are, and the one action on a view.", accent(), own),
-    row("theme", "Theme", "Ridge is built in. Any JSON file in the vault's themes folder is listed here too. A theme changes colours only.", theme(),
+    row("theme", "Theme", "Ridge is built in. Any JSON file in the vault's themes folder is listed here too. A theme changes colours only.", theme(), gone(),
       S.look.refused.map(one => h("small", {class: "bad"}, `${stem(one.id)}.json can't be used: ${one.reason}.`)),
       S.look.notes.length ? h("small", {class: "muted"}, `This theme: ${S.look.notes.join("; ")}.`) : null),
     row("motion", "Motion", "Chart and bar transitions. Reduced also follows the system setting.",
