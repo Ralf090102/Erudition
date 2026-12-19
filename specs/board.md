@@ -222,3 +222,21 @@
 | 09 | [docs-release](v16/tickets/09-docs-release/prd.md) | done 2026-12-18: README (what fills it, the marks, turning parts off, Compact now, limits) and WHY; bug sweep 8 findings, 8 fixed red-first, 1 open in Eru Later (a question opening between compact's check and send). PR #124 (16 checks; first Windows run found 4 test-only spelling and encoding faults, fixed), release PR #125 (19 checks), Release run 50269707019 "releasing 0.17.0" green, tag on the merge SHA, clean install from PyPI shows 0.17.0. The Mac's personal upgrade and Windows: the user's checklist | 05, 07, 08 | 8 |
 | 10 | [smoke-run](v16/tickets/10-smoke-run/prd.md) | done 2026-12-19 (leak check from a work thread on 0.17.1, A7); Claude-runs done 2026-12-18 (`v16/evidence/smoke.md`): 0.17.0 from PyPI on real threads, steps against `/context` −0.03 % and −0.17 %; the SessionStart hook an item; `claude_ai_Meetings` off on the real work account, gone from a new session and from this running thread at its next turn, undone byte-equal. Waiting on the user's checklist and look | 09 | 9 |
 
+## v17: the page, redrawn as Ridge, with a project view and settings (Erudition 0.18.0; planning, not signed off)
+
+| # | Ticket | Status | Depends on | Wave |
+|---|---|---|---|---|
+| 01 | [facts](v17/tickets/01-facts/prd.md) | ready | – | 1 |
+| 02 | [design-system](v17/tickets/02-design-system/prd.md) | ready | – | 1 |
+| 03 | [fixes](v17/tickets/03-fixes/prd.md) | ready | – | 1 |
+| 04 | [shell](v17/tickets/04-shell/prd.md) | ready | 02 | 2 |
+| 05 | [page-data](v17/tickets/05-page-data/prd.md) | ready | 01, 03 | 2 |
+| 06 | [home](v17/tickets/06-home/prd.md) | ready | 04, 05 | 3 |
+| 07 | [thread](v17/tickets/07-thread/prd.md) | ready | 04, 05; `ridge.js` from 06 | 3 |
+| 08 | [project-data](v17/tickets/08-project-data/prd.md) | ready | 01, 05 | 3 |
+| 09 | [settings](v17/tickets/09-settings/prd.md) | ready | 04, 05 | 3 |
+| 10 | [other-views](v17/tickets/10-other-views/prd.md) | ready | 04 | 3 |
+| 11 | [project](v17/tickets/11-project/prd.md) | ready | 04, 08 | 4 |
+| 12 | [links-graph](v17/tickets/12-links-graph/prd.md) | ready | 11 | 5 |
+| 13 | [docs-release](v17/tickets/13-docs-release/prd.md) | ready | 01–12 | 6 |
+| 14 | [smoke-run](v17/tickets/14-smoke-run/prd.md) | ready | 13 | 7 |

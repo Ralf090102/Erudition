@@ -93,3 +93,7 @@ D5's subagent windows, D10's left-out changes, a second provider's adapter, per-
 
 **A7 (2026-12-19, the user, close).** v16 closes on the user's word. The user looked at the page on the Mac and used it; the one layout bug found (Home's untimed days on narrow screens) dated from v15 and shipped in 0.17.1 (PR #128). Leak check on the installed 0.17.1 from a work thread: `read_note` and `list_notes` on personal paths refused, the work page lists the probe as "a vault note", 0 hits for either path in its data or text. Not run: comparing the personal page side by side, and the personal-account `bootstrap`/`doctor` after the upgrade (the user's). New wishes for the page go to v17, small fixes to this version's features as polish.
 
+## Post-release
+
+- **Planned 2026-12-19 for 0.17.2 (not built yet; from v17 planning, the user's answer):** key the split cache by the transcript's account as well as the session id (`sessions._cache_file`); `/api/count` asks which account is calling; search snippets drawn as one line of text (the `line` class clash, `search.js:80`); one percentage base for the bar's legend and the tree (`context.js`); note headings keep their own spacing (`style.css:310`). Each with a test or `ui_check` check that fails first.
+

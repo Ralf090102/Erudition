@@ -3,33 +3,97 @@ version: v17
 status: planning
 ---
 
-# v17 (draft: the list so far, not grilled)
+# v17: the page, redrawn as Ridge, with a project view and settings (Erudition 0.18.0)
 
-Scope source: the 2026-12-19 planning thread. The user has more to add; nothing below is settled, and no ticket exists yet.
+**Goal:** every view of the page is rebuilt in the Ridge design the user picked, Home lists the threads that are working now with what fills each, a project opens as a view of its parts with its links as a graph, and the look and behaviour are set from a Settings view.
 
-## Candidates: new capability
+Scope source: the 2026-12-19 planning thread (the UI review, design rounds 1–16, the scope answers). Builds on 0.17.1. The frames the user accepted are in `specs/v17/design/` (HTML and PNG, night and day: home, project, thread, settings); they are the reference for layout, spacing and wording, and `DESIGN.md` (ticket 02) is the reference for tokens.
 
-| # | Item | From | Known today |
+## Before v17: 0.17.2 (polish on v16, the user's answer 2026-12-19)
+
+Five fixes go out first as 0.17.2, logged under Post-release in `specs/v16/plan.md`, so they don't wait for the redesign: P1 (split cache keyed by account), P2 (`/api/count` asks which account calls), F1 (search snippets), F2 (one percentage base for legend and tree), F4 (note headings). v17's tickets assume they are merged.
+
+## Facts this plan starts from (2026-12-19, 0.17.1)
+
+- The page is `home.py` → `ui.py` → `ui_static/` (one `style.css`, 384 lines; `home.js`, `thread.js`, `context.js`, `note.js`, `search.js`, `memories.js`, `objectives.js`, `drafts.js`, `server.js`, `app.js`, `dom.js`). `scripts/ui_check.py` holds 98 checks in one file and passed on main; every fault in the review passed them, so each fix needs a check that fails first.
+- A theme is already JSON: `canvas` and `accent`, every other role derived in `themes.py` with WCAG AA checked, single roles overridable, a vault's own files in `System/erudition-themes`. Five built-ins (`erudition`, `paper`, `slate`, `moss`, `dusk`), nine accent swatches, three context-bar roles.
+- Settings are kept per account by `threadpage.save_settings` (`DEFAULTS`: `open_in_threads`, `theme`, `appearance`, `accent`) and changed through `/api/settings`; there is no settings view, only controls on Home.
+- Home's threads come from `sessions.recent` (the 12 newest sessions per account, any state); a row links only when its session is bound to a T3 thread (`threadpage.listing`).
+- `threadpage._waits_on_answer` asks T3 Code whether a thread holds a request open. It returns yes, no or unknown, not the question's text.
+- A project row on Home opens the note reader on the whole note. Notes follow the vault's note interface (`## Objectives`, `## Decisions`, `## Links`, with Why and State before them); `objectives.py` already reads and changes objectives through `AccountView`.
+- No module builds links between notes for the page.
+
+## Decisions (the user's, 2026-12-19)
+
+| # | Decision |
+|---|---|
+| D1 | The look is **Ridge**: near-black or warm-paper ground with a hairline grid; one contrasting panel a view (paper on night, black on day) for the thing that leads it; one accent, red by default; Anton for numbers and short section labels, Montserrat for text, DM Mono for small spaced labels; 8 px and 4 px corners, no pills; hatching for the reserve and the ridge. It beat fifteen earlier rounds (Design record below). `DIRECTION.md`'s "calm and exact" thesis is replaced. |
+| D2 | The accent marks three things only: what waits on you, where you are, and the one action of a view. It is also the fullness number of a thread near its limit, the ridge line, the square before a section label and the newest timeline dot. |
+| D3 | Areas are separated by **ruler** dividers (a line with ticks, the ridge chart's axis). It beat hairline panes, a paper tape and hatched gaps. **Settings has no rulers**: tabs across the full width. |
+| D4 | No sentence headline. The top of a view is a header band: the view's name at text size and up to four counts. |
+| D5 | **Home:** Working now (the fullest thread as the panel with its ridge, the rest as cards), Waiting on you under it at full width, Today as one long column on the right. |
+| D6 | Every thread shown carries its context bar, coloured by what fills it, in five groups plus the hatched reserve. |
+| D7 | Compacting is a plain "Compact" button with what it would free beside it, on the featured thread and on the thread page. Never a filled accent button. |
+| D8 | **Thread page:** the number, the bar and legend, "How it grew" as the ridge, Compact, then "What fills it" as the full breakdown with a switch per server, then Story. |
+| D9 | **Project view** in three columns: facts (Why, State, Decisions) \| work (what waits on you, Objectives, Threads) \| Activity at full height; Links across the first two columns under them. It replaces opening the whole note; the note stays one click away. |
+| D10 | A project's Links are a **graph** like Obsidian's: the project in the middle, a node per linked note by kind, one step further as faint dots, a list behind "As a list". Its own ticket, cut to the list if it runs long. |
+| D11 | Home lists **active and working threads**, not recent sessions. Erudition does not repeat what T3 Code does: no thread search, no archive. |
+| D12 | A **Settings view**. The accent is changed there. Tabs: Appearance, Home, Context window, Account and access, Machines, About. |
+| D13 | Themes: the user left it to Claude (see T1). |
+| D14 | Out of v17: searching T3 threads (S1), a subagent's own window (S2), approving and editing access from the page (S3), the desktop app (S4). |
+| D15 | The three fonts are bundled in the package. The page never fetches from the network. |
+| D16 | Day appearance: the two grounds swapped, the same structure. |
+
+Technical choices (Claude's; each can be overturned at sign-off):
+
+| # | Choice |
+|---|---|
+| T1 | **Themes stay, as JSON, colours only.** The format already derives every role from `canvas` and `accent`, so the redesign costs new derived roles, not a new mechanism. Built-ins become one, `ridge` (night canvas `#0b0b0c`, day canvas `#f4f1ec`, accent `#d42a20`); a kept setting that names a removed built-in gets `ridge`. A vault's own theme files keep working unchanged: the new roles are derived for them and can be overridden like any role. Fonts, rulers, hatching, grid and corner sizes are not themeable. Beat: dropping themes (it would delete working, tested code and the vault's own files would stop loading) and keeping five built-ins (four more palettes to tune against a design drawn for one). |
+| T2 | New roles in `themes.py`: `panel`, `panelText`, `panelMuted` (the contrasting panel); `rule` (ruler edge and ticks); `ok` (a working thread's dot); five bar roles `contextConversation`, `contextToolResults`, `contextServers`, `contextMemory`, `contextSystem`, each in a canvas and a panel form. They replace `contextSetup` and `contextNotes`; a vault theme that sets a removed role has it ignored with a note in `Theme.notes`. Every pair passes the existing ratios; the five bar colours also pass a colour-blind separation check (02) and are never the only signal (legend, order, labels). |
+| T3 | The five groups are assigned in the data, not in the page: Conversation (prompts, replies, the compaction summary), Tool results (tool results, files read, subagent returns, hook text, attachments), Connected servers (MCP tools), Memory and notes (memory files, CLAUDE.md, skills, vault notes read), System (system prompt, built-in tools). Sums stay v16's: the five add up to the same total. |
+| T4 | A thread is **working** when its transcript was written in the last 2 minutes, **waiting** when T3 Code says it holds a request open, **idle** otherwise. Home shows working and waiting threads, and idle ones for 2 hours (a setting, 0 to 24). Only sessions bound to a T3 thread are listed, so every row opens. 01 confirms the signals on real threads; if T3 Code gives a better running signal it replaces the 2-minute rule. |
+| T5 | "A thread stopped to ask" shows the question's text only if 01 finds a documented way to read it; otherwise the card reads "<thread title> is waiting on your answer". The button opens the thread in T3 Code if 01 finds a way to focus it from the page; otherwise the card names the thread and has no button. Erudition never answers for the user. |
+| T6 | "Frees about N" is the Conversation and Tool results groups minus the size of the last compaction summary (or 8 % of them when the thread has never compacted), marked `≈`. "About N turns left" is the room before the compaction point over the median growth of the last 10 steps, shown only from 5 steps on. |
+| T7 | Project data comes from one new module, `erudition/project.py`, behind `/api/project`: the note's sections by the vault's note interface, its waiting items, its threads (T4), its activity (its Daily Log lines, objective ticks and dated decisions, newest first) and its links. Why and State show their first paragraph with "more"; Decisions the newest 3 with "All N". Nothing in the view writes except objective ticks, through `objectives.change`. |
+| T8 | The graph is laid out in the page by a fixed, seeded force layout written in `ui_static` (no library, no download), capped at 40 first-step nodes (largest link count first, "N more in the list"). A node exists only if `AccountView` lets the account read that note; a note it may not read is left out of nodes, edges, dots and every count. Web links are nodes of their own kind. The list holds the same items and is what keyboard and screen-reader users get. |
+| T9 | `style.css` is split by view and `scripts/ui_check.py`'s checks move into `scripts/ui_checks/<view>.py` (04), so the view tickets of one wave touch disjoint files. |
+| T10 | At 400 px (beside a chat) the rail becomes a menu button in the header band, counts wrap two by two, and columns stack: Home as Working now, Waiting on you, Today; Project as work, facts, Activity, Links. The thread page is drawn at 400 first. |
+| T11 | Settings keys added to `threadpage.DEFAULTS`: `idle_hours` (2), `linked_machines` (true), `today_lines` (12), `near_limit` (80), `motion` (`system`), `breakdown_open` (`largest`). Account and access, and Machines, are read-only in v17. |
+| T12 | A view is never "done" by tests alone: each view ticket ends with screenshots at 400, 560 and 1280 px, night and day, put beside the frame in `specs/v17/design/` and shown to the user. |
+
+Added beyond the ask, as a practitioner would: every view reachable and operable by keyboard with a visible focus ring; reduced motion honoured; the ridge and the graph each have a text alternative. Outside checks, other than Claude or the user: axe on every view in both appearances, the contrast and colour-blind scripts on the palette, and the canary sweep over every new route.
+
+## In scope
+
+| # | Ticket | Depends on | Wave |
 |---|---|---|---|
-| S1 | Search T3 Code threads from the page; threads of linked machines in the list | backlog, After v15 | T3 Code has its own thread search; see S7's rule |
-| S2 | A subagent's own context window on the thread page | backlog, v16 D5 | v16 counts only the text a subagent returned |
-| S3 | Approving and editing access from the page | backlog, v13 and v15 | `access_cli.approve`, `zone_grant`, `zone_add` mix decisions with terminal prompts; the manifest edit takes no lock. Needs a plan/apply split first. Personal account only |
-| S4 | The page as a desktop app | backlog, v13 | wraps the same page and API; phone stays out (threat model) |
-| S5 | A project view that isn't the note: each project concise, in parts, no long scroll | user, 2026-12-19 | Home's project rows link to the note reader (`home.js` `projectsCard` → `noteLink`), which draws the whole note |
-| S6 | Home's threads: every row opens, and each shows its context as v16 does (the breakdown), not one number | user, 2026-12-19 | a row is a link only when its session is bound to a T3 thread (`threadpage.listing`, `thread` null otherwise); a row shows "% full" or a token count only |
-| S7 | Active and working threads in place of "Recent threads"; Erudition doesn't repeat what T3 Code does | user, 2026-12-19 | `sessions.recent` lists the 12 newest sessions per account, whatever their state |
+| 01 | facts | – | 1 |
+| 02 | design-system | – | 1 |
+| 03 | fixes | – | 1 |
+| 04 | shell | 02 | 2 |
+| 05 | page-data | 01, 03 | 2 |
+| 06 | home | 04, 05 | 3 |
+| 07 | thread | 04, 05 | 3 |
+| 08 | project-data | 01, 05 | 3 |
+| 09 | settings | 04, 05 | 3 |
+| 10 | other-views | 04 | 3 |
+| 11 | project | 04, 08 | 4 |
+| 12 | links-graph | 11 | 5 |
+| 13 | docs-release | 01–12 | 6 |
+| 14 | smoke-run | 13 | 7 |
 
-## Candidates: fixes to v15 and v16 (the user put them in v17, 2026-12-19)
+## Non-goals
 
-| # | Item | Where |
-|---|---|---|
-| P1 | Key the split cache by the transcript's account as well as the session id | `sessions._cache_file` |
-| P2 | `/api/count` asks which account is calling | `ui.py` |
-| P3 | Prune undone context-setting change records, or index them by thread | `.erudition/sessions/changes/` |
-| P4 | "Compact now": a question opening between the check and the send takes the text as its answer | `threadpage.compact` |
-| P5 | Wall-clock limits in `tests/test_thread_hook.py` fail under heavy load | tests |
-| P6 | `PAGE_FILTERS` entries for objectives, drafts scoping, `/api/look` and never-used items | `tests/test_canary_v6.py` |
-| P7 | Ctrl-C on Windows ends `erudition ui` cleanly: never run there | the user's Windows machine |
+- Searching T3 Code threads, threads not bound to a T3 thread, any archive of threads (D11, D14).
+- A subagent's own context window; approving or editing access; unlinking a machine; the desktop app (D14, T11).
+- Editing Why, State, Decisions or Links from the project view (T7).
+- A whole-vault graph, dragging nodes, saved layouts (T8).
+- A second accent, per-view themes, themeable fonts or shapes (T1).
+- New context controls beyond v16's.
+
+## Where the review's findings went
+
+F1, F2, F4, P1, P2: 0.17.2. P3–P6 and the slow hostile-text check: 03. P7 (Ctrl-C on Windows): a User-check in 14. F9, R2, R11: 04. F6, F7, R7, R8, R9, S6, S7: 05 and 06. F3, F12, F14, R3–R6: 05 and 07. F5, F8, F10, F11, R10, R12: 10. F13: 02. R1, S5: 08 and 11.
 
 ## UI review (2026-12-19)
 
@@ -78,7 +142,8 @@ What holds and stays: no sideways scroll at any width, the bar's colours and swa
 - R1 is S5; R9 is S6 and S7. F1 to F13 are fixes and join P1 to P7.
 - R2 to R8 and R10 to R12 are new candidates from the review. R3, R4 and R8 change the layout the 2026-12-17 wireframe pick fixed, so each needs the user's yes and a pass of `design-system` (canvas first, then `DESIGN.md`/`DIRECTION.md`), not a build from this table.
 
-## Design pass (`design-system`, started 2026-12-19)
+
+## Design record (`design-system`, 2026-12-19; the rounds that led to Ridge)
 
 - **Intake.** Constraints: `DIRECTION.md`'s hard constraints stand (colour roles only, AA in both appearances, no motion under reduced motion, themes set colours only, 400 px to a full window). Usage: glances beside a chat at about 400 px, longer reads in a full window; widths 400, 560, 1280; light and dark. Modes: Home and the thread page are Operate, the note reader and project view are Read. What exists: the committed `DESIGN.md` (lint 0/0) is the v0 and the control. Annoyances: the UI review above and the user's three (a project is the whole note; threads rows that don't open and show one number; recent threads repeat T3 Code).
 - **Wireframes, round 1** (greyscale, made-up content, no vault text): canvas "Erudition design", https://claude.ai/artifact/R8LEsLwguNqpmsnWH7EiDG. Thread at 400 px: A gauge first, B tabs, C what to do. Home at 1280: A two columns (control), B side rail, C by project. Project at 1280: A one summary column, B work left and facts right, C tabs.
@@ -110,17 +175,8 @@ What holds and stays: no sideways scroll at any width, the bar's colours and swa
 - **Round 14, three other separations** (Home only, a new row on the canvas): Tape (the timeline is a strip of paper torn at both ends, entries in mono, so the record of what happened is paper and what you act on stays dark), Ruler (dividers are measuring edges with ticks, the ridge chart's axis reused as the separator), Slabs (the ground between areas is hatched, the pattern of the ridge and the bar's reserve, and each area is a solid slab on it).
 - **Separation pick (user, 2026-12-19): Ruler.** It beat Tape (my recommendation: a second paper region) and Slabs (hatching over the whole page), and the hairline panes of round 13.
 - **Round 15, Ruler on every view** (the Ridge row on the canvas): a divider is a line with ticks, the ridge chart's axis reused. Vertical rulers stand left of Today (Home), of the work column and of Activity (Project); horizontal ones sit above Waiting on you (Home), Links (Project), What fills it and Story (thread). Header strips carry no line of their own, and the solid pane ground and the crosses of round 13 are gone.
-- **Waiting on:** a light appearance, then `DIRECTION.md` and `DESIGN.md`; what happens to v15's themes and pickable accent; then the user's further v17 items and the grilling.
+- **Round 16 (user, 2026-12-19):** the light appearance drawn (the two grounds swapped: paper page, black panel) and a Settings view. Settings as tabs across the full width with no ruler dividers (user, same day); Appearance is the tab drawn.
 
-## Open before grilling
-
-- S1 against S7's rule: T3 Code already searches threads.
-- S6 and S7 may be one feature: a list of T3 threads only has no rows that can't open.
-- Size: S3 and S4 are each a version's worth of work.
-- P1 and P2 are access fixes; inside v17 they wait for its release.
-- With the review, v17 is a page version: S5 to S7 and R1 to R12. S2 (subagent windows) fits it; S1, S3 and S4 don't and may each be their own version.
-- F1, F2 and F4 are visible defects on the released page; like P1 and P2 they could go out first.
-- Which of R3, R4 and R8 the user wants, before any canvas is drawn.
 
 ## Amendments
 
