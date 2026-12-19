@@ -5,7 +5,7 @@ remote.
 `tests/fixtures/page/<viewer>.json` is a visit by each account to this world:
 every route in turn, with its request, status and whole answer. `<vault>`,
 `<code>`, `<version>`, `<time>` and `<key>` stand for what differs between
-runs. tests/test_ui_routes.py holds the server to them, so the page can be
+runs; the notes' commit is dated `NOTES_AT`, as their files are. tests/test_ui_routes.py holds the server to them, so the page can be
 built on them."""
 
 from __future__ import annotations
@@ -78,6 +78,10 @@ repo: Shop-Site
 
 # Bakery
 
+## Why
+People order cakes for pickup.
+Each lost order costs a day.
+
 ## State
 The order form is live.
 Prices come next.
@@ -110,10 +114,12 @@ MEMORIES = {
 }
 
 
-def git(folder: Path, *args: str) -> str:
+def git(folder: Path, *args: str, at: float | None = None) -> str:
+    """`at`: the commit's time, in place of now."""
+    dated = {name: f"@{int(at)} +0000" for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE")} if at else {}
     return subprocess.run(
         ["git", "-C", str(folder), "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false", *args],
-        check=True, capture_output=True, text=True, encoding="utf-8", timeout=60).stdout
+        check=True, capture_output=True, text=True, encoding="utf-8", timeout=60, env={**os.environ, **dated}).stdout
 
 
 class Transcript:
@@ -284,7 +290,7 @@ def build(tmp: Path, monkeypatch) -> Path:
     for name, value in (("user.name", "T"), ("user.email", "t@example.com"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")):
         git(vault, "config", name, value)
     git(vault, "add", "-A")
-    git(vault, "commit", "-qm", "notes")
+    git(vault, "commit", "-qm", "notes", at=NOTES_AT)
     git(vault, "remote", "add", "origin", str(tmp / "remote.git"))
     git(vault, "push", "-q", "-u", "origin", "main")
     return vault

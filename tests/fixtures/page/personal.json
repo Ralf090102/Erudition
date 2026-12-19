@@ -3610,6 +3610,705 @@
   }
  },
  {
+  "route": "POST /api/project",
+  "request": {
+   "path": "01-Projects/Bakery/Bakery.md"
+  },
+  "status": 200,
+  "answer": {
+   "path": "01-Projects/Bakery/Bakery.md",
+   "name": "Bakery",
+   "title": "Bakery",
+   "letter": "B",
+   "counts": {
+    "objectives_done": 1,
+    "objectives_total": 3,
+    "waiting": 2,
+    "threads": 1,
+    "last_touched": "2026-03-10"
+   },
+   "why": {
+    "text": "People order cakes for pickup. Each lost order costs a day.",
+    "more": false
+   },
+   "state": {
+    "text": "The order form is live. Prices come next.",
+    "more": true,
+    "changed": "2026-03-09"
+   },
+   "decisions": {
+    "items": [
+     {
+      "date": "2026-03-09",
+      "decision": "prices in one table.",
+      "why": null,
+      "beat": null,
+      "line": "2026-03-09: prices in one table."
+     },
+     {
+      "date": "2026-03-01",
+      "decision": "one form for all orders, simpler than two.",
+      "why": null,
+      "beat": null,
+      "line": "2026-03-01: one form for all orders, simpler than two."
+     }
+    ],
+    "all": [
+     {
+      "date": "2026-03-09",
+      "decision": "prices in one table.",
+      "why": null,
+      "beat": null,
+      "line": "2026-03-09: prices in one table."
+     },
+     {
+      "date": "2026-03-01",
+      "decision": "one form for all orders, simpler than two.",
+      "why": null,
+      "beat": null,
+      "line": "2026-03-01: one form for all orders, simpler than two."
+     }
+    ],
+    "total": 2
+   },
+   "waiting": {
+    "items": [
+     {
+      "kind": "blocked",
+      "title": "Bakery is blocked",
+      "detail": "Waiting for the price list",
+      "note": {
+       "path": "01-Projects/Bakery/Bakery.md",
+       "open": "<vault>/01-Projects/Bakery/Bakery.md"
+      },
+      "command": null,
+      "project": "Bakery"
+     },
+     {
+      "kind": "draft",
+      "title": "Planned the holiday menu",
+      "detail": null,
+      "note": {
+       "path": "Daily/2026-03-05.md",
+       "open": "<vault>/Daily/2026-03-05.md"
+      },
+      "command": null,
+      "id": "d1",
+      "date": "2026-03-05",
+      "project": "Bakery",
+      "what": "Planned the holiday menu",
+      "outcome": "",
+      "account": "acme",
+      "line": "- [[Bakery]] Planned the holiday menu (auto:session, acme) ^d1"
+     }
+    ],
+    "totals": {
+     "question": 0,
+     "error": 0,
+     "check": 0,
+     "access": 0,
+     "blocked": 1,
+     "machine": 0,
+     "draft": 1
+    },
+    "total": 2
+   },
+   "objectives": {
+    "items": [
+     {
+      "text": "Holiday menu page",
+      "line": "- [ ] Holiday menu page",
+      "done": false,
+      "done_on": null,
+      "section": null,
+      "depth": 0,
+      "in_thread": false
+     },
+     {
+      "text": "Photos of the cakes",
+      "line": "- [ ] Photos of the cakes",
+      "done": false,
+      "done_on": null,
+      "section": "Later",
+      "depth": 0,
+      "in_thread": false
+     },
+     {
+      "text": "Order form",
+      "line": "- [x] Order form ✅ 2026-03-10",
+      "done": true,
+      "done_on": "2026-03-10",
+      "section": null,
+      "depth": 0,
+      "in_thread": false
+     }
+    ],
+    "writable": true,
+    "done": 1,
+    "total": 3
+   },
+   "threads": [
+    {
+     "thread": "thread-bakery",
+     "title": "Order form",
+     "project": {
+      "letter": "B",
+      "name": "Bakery",
+      "path": "01-Projects/Bakery/Bakery.md"
+     },
+     "machine": "my-laptop",
+     "state": "idle",
+     "since": "2026-03-10T07:45:00.000Z",
+     "waiting_known": true,
+     "tokens": 48500,
+     "compacts_at": 167000,
+     "share": 0.2904,
+     "near": false,
+     "groups": null,
+     "reserve": 33000,
+     "frees": null,
+     "turns_left": {
+      "turns": 237,
+      "mark": "≈"
+     },
+     "ridge": null,
+     "link": "https://app.t3.codes/threads/env-page/thread-bakery"
+    }
+   ],
+   "activity": {
+    "items": [
+     {
+      "kind": "log",
+      "at": "2026-03-10",
+      "text": "Fixed the form rejecting long names",
+      "outcome": ""
+     },
+     {
+      "kind": "log",
+      "at": "2026-03-10",
+      "text": "22 commits",
+      "outcome": "latest: tidy the form"
+     },
+     {
+      "kind": "log",
+      "at": "2026-03-10",
+      "text": "Fixed the order form",
+      "outcome": "Live, two orders resent"
+     },
+     {
+      "kind": "decision",
+      "at": "2026-03-09",
+      "text": "prices in one table.",
+      "outcome": null
+     },
+     {
+      "kind": "decision",
+      "at": "2026-03-01",
+      "text": "one form for all orders, simpler than two.",
+      "outcome": null
+     }
+    ],
+    "total": 5,
+    "page": 0
+   },
+   "links": {
+    "nodes": [
+     {
+      "path": "01-Projects/Garden/Garden.md",
+      "title": "Garden",
+      "kind": "project",
+      "links": 6
+     },
+     {
+      "path": "Daily/2026-03-05.md",
+      "title": "2026-03-05",
+      "kind": "daily",
+      "links": 2
+     },
+     {
+      "path": "Daily/2026-03-10.md",
+      "title": "2026-03-10",
+      "kind": "daily",
+      "links": 2
+     },
+     {
+      "path": "01-Projects/Bakery/Oven.md",
+      "title": "Oven",
+      "kind": "note",
+      "links": 1
+     }
+    ],
+    "edges": [
+     [
+      "01-Projects/Garden/Garden.md",
+      "Daily/2026-03-05.md"
+     ],
+     [
+      "01-Projects/Garden/Garden.md",
+      "Daily/2026-03-10.md"
+     ]
+    ],
+    "points": [
+     {
+      "of": [
+       "01-Projects/Garden/Garden.md"
+      ]
+     },
+     {
+      "of": [
+       "01-Projects/Garden/Garden.md"
+      ]
+     },
+     {
+      "of": [
+       "01-Projects/Garden/Garden.md"
+      ]
+     }
+    ],
+    "total": 4,
+    "more": 0
+   }
+  }
+ },
+ {
+  "route": "POST /api/project",
+  "request": {
+   "path": "01-Projects/Garden/Garden.md"
+  },
+  "status": 200,
+  "answer": {
+   "path": "01-Projects/Garden/Garden.md",
+   "name": "Garden",
+   "title": "Garden",
+   "letter": "G",
+   "counts": {
+    "objectives_done": 0,
+    "objectives_total": 4,
+    "waiting": 1,
+    "threads": 0,
+    "last_touched": "2026-03-10"
+   },
+   "why": null,
+   "state": null,
+   "decisions": null,
+   "waiting": {
+    "items": [
+     {
+      "kind": "draft",
+      "title": "Labelled the photos",
+      "detail": "41 photos",
+      "note": {
+       "path": "Daily/2026-03-10.md",
+       "open": "<vault>/Daily/2026-03-10.md"
+      },
+      "command": null,
+      "id": "d2",
+      "date": "2026-03-10",
+      "project": "Garden",
+      "what": "Labelled the photos",
+      "outcome": "41 photos",
+      "account": "",
+      "line": "- [[Garden]] Labelled the photos → 41 photos (auto:session) ^d2"
+     }
+    ],
+    "totals": {
+     "question": 0,
+     "error": 0,
+     "check": 0,
+     "access": 0,
+     "blocked": 0,
+     "machine": 0,
+     "draft": 1
+    },
+    "total": 1
+   },
+   "objectives": {
+    "items": [
+     {
+      "text": "Check the two beds",
+      "line": "- [ ] Check the two beds",
+      "done": false,
+      "done_on": null,
+      "section": "Now",
+      "depth": 0,
+      "in_thread": false
+     },
+     {
+      "text": "Order seeds",
+      "line": "- [ ] Order seeds",
+      "done": false,
+      "done_on": null,
+      "section": "Now",
+      "depth": 0,
+      "in_thread": false
+     },
+     {
+      "text": "Compost",
+      "line": "- [ ] Compost",
+      "done": false,
+      "done_on": null,
+      "section": "Later",
+      "depth": 0,
+      "in_thread": false
+     },
+     {
+      "text": "Fence",
+      "line": "- [ ] Fence",
+      "done": false,
+      "done_on": null,
+      "section": "Later",
+      "depth": 0,
+      "in_thread": false
+     }
+    ],
+    "writable": true,
+    "done": 0,
+    "total": 4
+   },
+   "threads": [],
+   "activity": {
+    "items": [
+     {
+      "kind": "log",
+      "at": "2026-03-10",
+      "text": "Checked the frost dates",
+      "outcome": "Last frost around 20 April"
+     },
+     {
+      "kind": "log",
+      "at": "2026-03-08",
+      "text": "1 commit",
+      "outcome": "latest: add the seed list"
+     },
+     {
+      "kind": "log",
+      "at": "2026-03-05",
+      "text": "Moved the seed list",
+      "outcome": "Old list archived → kept a copy"
+     },
+     {
+      "kind": "log",
+      "at": "2026-02-20",
+      "text": "Too old for the page",
+      "outcome": ""
+     }
+    ],
+    "total": 4,
+    "page": 0
+   },
+   "links": {
+    "nodes": [
+     {
+      "path": "01-Projects/Bakery/Bakery.md",
+      "title": "Bakery",
+      "kind": "project",
+      "links": 4
+     },
+     {
+      "path": "Daily/2026-03-05.md",
+      "title": "2026-03-05",
+      "kind": "daily",
+      "links": 2
+     },
+     {
+      "path": "Daily/2026-03-10.md",
+      "title": "2026-03-10",
+      "kind": "daily",
+      "links": 2
+     },
+     {
+      "path": "Daily/2026-02-20.md",
+      "title": "2026-02-20",
+      "kind": "daily",
+      "links": 1
+     },
+     {
+      "path": "Daily/2026-03-08.md",
+      "title": "2026-03-08",
+      "kind": "daily",
+      "links": 1
+     },
+     {
+      "path": "01-Projects/Garden/Beds.md",
+      "title": "Beds",
+      "kind": "note",
+      "links": 1
+     }
+    ],
+    "edges": [
+     [
+      "01-Projects/Bakery/Bakery.md",
+      "Daily/2026-03-05.md"
+     ],
+     [
+      "01-Projects/Bakery/Bakery.md",
+      "Daily/2026-03-10.md"
+     ]
+    ],
+    "points": [
+     {
+      "of": [
+       "01-Projects/Bakery/Bakery.md"
+      ]
+     }
+    ],
+    "total": 6,
+    "more": 0
+   }
+  }
+ },
+ {
+  "route": "POST /api/project",
+  "request": {
+   "path": "01-Projects/Bakery/Oven.md"
+  },
+  "status": 400,
+  "answer": {
+   "error": "01-Projects/Bakery/Oven.md isn't a project note: its type is note."
+  }
+ },
+ {
+  "route": "POST /api/project",
+  "request": {
+   "path": "01-Projects/Nope/Nope.md"
+  },
+  "status": 404,
+  "answer": {
+   "error": "There is nothing here to show: no such file, or no access to it."
+  }
+ },
+ {
+  "route": "POST /api/project",
+  "request": {
+   "path": "01-Projects/Bakery/Bakery.md",
+   "page": 1
+  },
+  "status": 200,
+  "answer": {
+   "path": "01-Projects/Bakery/Bakery.md",
+   "name": "Bakery",
+   "title": "Bakery",
+   "letter": "B",
+   "counts": {
+    "objectives_done": 1,
+    "objectives_total": 3,
+    "waiting": 2,
+    "threads": 1,
+    "last_touched": "2026-03-10"
+   },
+   "why": {
+    "text": "People order cakes for pickup. Each lost order costs a day.",
+    "more": false
+   },
+   "state": {
+    "text": "The order form is live. Prices come next.",
+    "more": true,
+    "changed": "2026-03-09"
+   },
+   "decisions": {
+    "items": [
+     {
+      "date": "2026-03-09",
+      "decision": "prices in one table.",
+      "why": null,
+      "beat": null,
+      "line": "2026-03-09: prices in one table."
+     },
+     {
+      "date": "2026-03-01",
+      "decision": "one form for all orders, simpler than two.",
+      "why": null,
+      "beat": null,
+      "line": "2026-03-01: one form for all orders, simpler than two."
+     }
+    ],
+    "all": [
+     {
+      "date": "2026-03-09",
+      "decision": "prices in one table.",
+      "why": null,
+      "beat": null,
+      "line": "2026-03-09: prices in one table."
+     },
+     {
+      "date": "2026-03-01",
+      "decision": "one form for all orders, simpler than two.",
+      "why": null,
+      "beat": null,
+      "line": "2026-03-01: one form for all orders, simpler than two."
+     }
+    ],
+    "total": 2
+   },
+   "waiting": {
+    "items": [
+     {
+      "kind": "blocked",
+      "title": "Bakery is blocked",
+      "detail": "Waiting for the price list",
+      "note": {
+       "path": "01-Projects/Bakery/Bakery.md",
+       "open": "<vault>/01-Projects/Bakery/Bakery.md"
+      },
+      "command": null,
+      "project": "Bakery"
+     },
+     {
+      "kind": "draft",
+      "title": "Planned the holiday menu",
+      "detail": null,
+      "note": {
+       "path": "Daily/2026-03-05.md",
+       "open": "<vault>/Daily/2026-03-05.md"
+      },
+      "command": null,
+      "id": "d1",
+      "date": "2026-03-05",
+      "project": "Bakery",
+      "what": "Planned the holiday menu",
+      "outcome": "",
+      "account": "acme",
+      "line": "- [[Bakery]] Planned the holiday menu (auto:session, acme) ^d1"
+     }
+    ],
+    "totals": {
+     "question": 0,
+     "error": 0,
+     "check": 0,
+     "access": 0,
+     "blocked": 1,
+     "machine": 0,
+     "draft": 1
+    },
+    "total": 2
+   },
+   "objectives": {
+    "items": [
+     {
+      "text": "Holiday menu page",
+      "line": "- [ ] Holiday menu page",
+      "done": false,
+      "done_on": null,
+      "section": null,
+      "depth": 0,
+      "in_thread": false
+     },
+     {
+      "text": "Photos of the cakes",
+      "line": "- [ ] Photos of the cakes",
+      "done": false,
+      "done_on": null,
+      "section": "Later",
+      "depth": 0,
+      "in_thread": false
+     },
+     {
+      "text": "Order form",
+      "line": "- [x] Order form ✅ 2026-03-10",
+      "done": true,
+      "done_on": "2026-03-10",
+      "section": null,
+      "depth": 0,
+      "in_thread": false
+     }
+    ],
+    "writable": true,
+    "done": 1,
+    "total": 3
+   },
+   "threads": [
+    {
+     "thread": "thread-bakery",
+     "title": "Order form",
+     "project": {
+      "letter": "B",
+      "name": "Bakery",
+      "path": "01-Projects/Bakery/Bakery.md"
+     },
+     "machine": "my-laptop",
+     "state": "idle",
+     "since": "2026-03-10T07:45:00.000Z",
+     "waiting_known": true,
+     "tokens": 48500,
+     "compacts_at": 167000,
+     "share": 0.2904,
+     "near": false,
+     "groups": null,
+     "reserve": 33000,
+     "frees": null,
+     "turns_left": {
+      "turns": 237,
+      "mark": "≈"
+     },
+     "ridge": null,
+     "link": "https://app.t3.codes/threads/env-page/thread-bakery"
+    }
+   ],
+   "activity": {
+    "items": [],
+    "total": 5,
+    "page": 1
+   },
+   "links": {
+    "nodes": [
+     {
+      "path": "01-Projects/Garden/Garden.md",
+      "title": "Garden",
+      "kind": "project",
+      "links": 6
+     },
+     {
+      "path": "Daily/2026-03-05.md",
+      "title": "2026-03-05",
+      "kind": "daily",
+      "links": 2
+     },
+     {
+      "path": "Daily/2026-03-10.md",
+      "title": "2026-03-10",
+      "kind": "daily",
+      "links": 2
+     },
+     {
+      "path": "01-Projects/Bakery/Oven.md",
+      "title": "Oven",
+      "kind": "note",
+      "links": 1
+     }
+    ],
+    "edges": [
+     [
+      "01-Projects/Garden/Garden.md",
+      "Daily/2026-03-05.md"
+     ],
+     [
+      "01-Projects/Garden/Garden.md",
+      "Daily/2026-03-10.md"
+     ]
+    ],
+    "points": [
+     {
+      "of": [
+       "01-Projects/Garden/Garden.md"
+      ]
+     },
+     {
+      "of": [
+       "01-Projects/Garden/Garden.md"
+      ]
+     },
+     {
+      "of": [
+       "01-Projects/Garden/Garden.md"
+      ]
+     }
+    ],
+    "total": 4,
+    "more": 0
+   }
+  }
+ },
+ {
   "route": "POST /api/objectives",
   "request": {
    "path": "01-Projects/Bakery/Bakery.md"

@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import json
 import os
+import re
 from pathlib import Path
 
 import pytest
@@ -424,3 +425,34 @@ def test_the_route_answers_a_project_the_account_may_read_and_nothing_else(start
         assert server.ask("POST", "/api/project", {"path": BAKERY, "page": page})[0] == 400
     status, text = server.ask("POST", "/api/project", {"path": BAKERY, "page": 1})[:2]
     assert status == 200 and json.loads(text)["activity"]["page"] == 1
+
+
+SHAPE = Path(__file__).parents[1] / "specs/v17/evidence/project-data.md"
+EXAMPLE = re.compile(r"(<!-- example: (?P<name>[a-z ,']+) -->\n```json\n)(?P<body>(?:(?!```).)*?)(\n?```)", re.DOTALL)
+
+
+def shape_examples() -> dict[str, object]:
+    """Each example of the shape file, cut from the page fixtures."""
+    visits = {viewer: json.loads((Path(__file__).parent / f"fixtures/page/{viewer}.json").read_text(encoding="utf-8"))
+              for viewer in ("personal", "acme")}
+
+    def answer(viewer: str, **request: object) -> dict:
+        return next(step["answer"] for step in visits[viewer]
+                    if step["route"] == "POST /api/project" and step["request"] == request)
+
+    return {
+        "a project": answer("personal", path=BAKERY),
+        "the same project for acme, its links": answer("acme", path=BAKERY)["links"],
+        "a note that isn't a project": answer("acme", path="01-Projects/Bakery/Oven.md"),
+        "a note that isn't there or can't be read": answer("acme", path="01-Projects/Garden/Garden.md"),
+    }
+
+
+def test_each_example_in_the_shape_file_comes_from_the_fixtures():
+    """`PAGE_FIXTURES=write` writes them in, after the fixtures."""
+    text = SHAPE.read_text(encoding="utf-8")
+    made = {name: json.dumps(value, indent=1, ensure_ascii=False) for name, value in shape_examples().items()}
+    if os.environ.get("PAGE_FIXTURES") == "write":
+        SHAPE.write_text(EXAMPLE.sub(lambda m: m[1] + made[m["name"]] + "\n```", text), encoding="utf-8", newline="\n")
+        return
+    assert {m["name"]: m["body"].removesuffix("\n") for m in EXAMPLE.finditer(text)} == made
