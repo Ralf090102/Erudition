@@ -309,6 +309,79 @@ def test_a_linked_machines_thread_follows_its_projects_repo(filtered, folder, or
     assert [match.get("snippet") for match in got["matches"]] == (["SNIP-work"] if left else [None])
 
 
+def far_thread(filtered, identity: object, folder: str = "D:\\GitHub\\Work-App") -> dict:
+    """What acme reads of a linked machine's thread once T3 Code named its
+    project with `identity`; the project's answer must pass unchanged."""
+    answer = fixture("project_read") | {"id": "p-far", "workspaceRoot": folder, "repositoryIdentity": identity}
+    assert filtered("t3_project_read", answer, projectId="p-far", environmentId="env-2") == answer
+    return filtered("t3_thread_read", thread(project="p-far"), environmentId="env-2")
+
+
+ACME_URL = "https://github.com/acme/app.git"
+
+
+@pytest.mark.parametrize("identity", [
+    {"canonicalKey": "github.com/acme/app", "locator": {"source": "git-remote", "remoteName": "upstream", "remoteUrl": ACME_URL}},
+    {"canonicalKey": "github.com/acme/app", "locator": {"source": "git-remote", "remoteUrl": ACME_URL}},
+    {"canonicalKey": "github.com/acme/app", "locator": None},
+    {"canonicalKey": "github.com/acme/app", "locator": {"source": "git-remote", "remoteName": "origin"}},
+    {"canonicalKey": "github.com/acme/app", "locator": {"source": "git-remote", "remoteName": "origin", "remoteUrl": 7}},
+    {"canonicalKey": "github.com/acme/app"},
+    "github.com/acme/app",
+    None,
+])
+def test_a_linked_project_whose_origin_t3_code_doesnt_name_stays_closed(filtered, identity):
+    """Only the locator of the remote named origin says whose a linked repo
+    is: a fork's upstream can belong to the work account's owner."""
+    got = far_thread(filtered, identity)
+    assert got["items"] == [] and "origin" in got["note"] and "SAID-" not in json.dumps(got)
+
+
+@pytest.mark.parametrize("folder, left", [
+    ("/home/someone/src/Shared-Lib", TALK),
+    ("/home/someone/src/shared-lib", []),
+    ("/home/someone/SRC/Shared-Lib", []),
+    ("/Users/someone/src/SHARED-LIB/x", []),
+    ("d:/github/shared-lib", TALK),
+])
+def test_a_linked_paths_letter_case_counts_unless_it_is_a_windows_drive(filtered, folder, left):
+    """A case-sensitive machine's `shared-lib` is another folder than the
+    `Shared-Lib` a zone names."""
+    identity = {"canonicalKey": "github.com/me/lib", "locator": {
+        "source": "git-remote", "remoteName": "origin", "remoteUrl": "https://github.com/me/lib.git"}}
+    assert kinds(far_thread(filtered, identity, folder)) == left
+
+
+def test_a_linked_machines_ssh_alias_is_not_resolved_here(filtered, monkeypatch):
+    """An alias names whatever host the linked machine's ssh config says;
+    this machine's `ssh -G` (stubbed) says nothing about it."""
+    monkeypatch.setattr(access, "_ssh_config", lambda alias: "hostname github.com\n")
+    access.resolve_ssh_alias.cache_clear()
+    try:
+        identity = {"canonicalKey": "gh-work/acme/app", "locator": {
+            "source": "git-remote", "remoteName": "origin", "remoteUrl": "git@gh-work:acme/app.git"}}
+        assert far_thread(filtered, identity)["items"] == []
+    finally:
+        access.resolve_ssh_alias.cache_clear()
+
+
+def test_this_machines_own_environment_id_reads_as_this_machine(world, filtered):
+    """T3 Code keeps this machine's environment id in its userdata, as
+    `t3_environment_read` names it."""
+    ui_world.write(world.home, ".t3/userdata/environment-id", "env-here\n")
+    own = thread(project="p-home")
+    assert filtered("t3_thread_read", own, environmentId="env-here") == own
+    assert kinds(filtered("t3_thread_read", thread("claudeAgent"), environmentId="env-here")) == TALK
+    assert filtered("t3_thread_read", own, environmentId="env-2")["items"] == []
+
+
+def test_a_linked_machines_hidden_match_names_the_machine_to_ask(filtered):
+    found = fixture("thread_search")
+    found["matches"] = [found["matches"][0] | {"projectId": "p-far"}]
+    got = filtered("t3_thread_search", found, query="x", environmentId="env-2")
+    assert "t3_project_read with environmentId env-2" in got["note"]
+
+
 def test_each_machines_projects_are_its_own(world, filtered):
     """A project known on one machine says nothing about the same id on another."""
     filtered("t3_project_read", linked_project("D:/GitHub/Work-App", "acme/app"), projectId="p-far", environmentId="env-2")
