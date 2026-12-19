@@ -48,13 +48,16 @@ ALIASES = {"contextSetup": "contextSystem", "contextNotes": "contextMemory"}
 that sets one sets its replacement."""
 ROLES = (
     "canvas", "surface", "text", "textMuted", "border", "input", "accent", "accentForeground", "accentSurface",
+    "accentFill", "accentFillForeground",
     "focus", "error", "codeBackground", "changeBackground", "searchMatchBackground",
     "panel", "panelText", "panelMuted", "panelAccent", "rule", "ok", *BARS, *PANEL_BARS, *ALIASES,
 )
 """Every colour the page uses. Names follow T3 Code's where they mean the
 same thing; from `searchMatchBackground` on they are the page's own. The
 panel is the one contrasting region of a view (paper on a dark canvas,
-near-black on a light one), and the roles named `panel…` are drawn on it."""
+near-black on a light one), and the roles named `panel…` are drawn on it.
+`accentFill` is the one filled button's ground, with white text in both
+appearances; a focus ring on the panel is drawn in `panelAccent`."""
 
 TEXT_ON = {
     "text": ("canvas", "surface", "codeBackground", "changeBackground", "searchMatchBackground", "accentSurface"),
@@ -62,6 +65,7 @@ TEXT_ON = {
     "accent": ("canvas", "surface"),
     "error": ("canvas", "surface"),
     "accentForeground": ("accent",),
+    "accentFillForeground": ("accentFill",),
     "canvas": ("text", "error"),
     "panelText": ("panel",),
     "panelMuted": ("panel",),
@@ -252,6 +256,8 @@ def palette(theme: Theme, appearance: Appearance, accent: str | None = None) -> 
     put("accentForeground", _on(p["accent"]))
     if contrast(p["accent"], p["accentForeground"]) < TEXT_RATIO and "accent" not in own:
         p["accent"] = _ensure(p["accent"], [p["accentForeground"]], TEXT_RATIO)
+    fill = put("accentFill", _ensure(_hex(accent_lch), ["#ffffff"], TEXT_RATIO))
+    put("accentFillForeground", "#ffffff" if contrast("#ffffff", fill) >= TEXT_RATIO else _on(fill))
     put("focus", p["accent"])
     put("error", _ensure(_hex((0.72, 0.16, 25) if dark else (0.5, 0.19, 27)), backs, TEXT_RATIO))
     put("rule", _ensure(_hex((0.6 if dark else 0.62, tint, hue)), backs, SHAPE_RATIO))

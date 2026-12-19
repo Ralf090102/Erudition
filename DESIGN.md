@@ -16,6 +16,8 @@ colors:
     accent: "#d0251c"
     accent-foreground: "#ffffff"
     accent-surface: "#f4dfd8"
+    accent-fill: "#d42a20"
+    accent-fill-foreground: "#ffffff"
     focus: "#d0251c"
     error: "#b7191c"
     code-background: "#e8e5e0"
@@ -49,6 +51,8 @@ colors:
     accent: "#ea4235"
     accent-foreground: "#111113"
     accent-surface: "#271412"
+    accent-fill: "#d42a20"
+    accent-fill-foreground: "#ffffff"
     focus: "#ea4235"
     error: "#f97770"
     code-background: "#1e1e1f"
@@ -248,8 +252,8 @@ components:
     rounded: "{rounded.control}"
     padding: 8px 12px
   button-filled:
-    backgroundColor: "{colors.light.accent}"
-    textColor: "{colors.light.accent-foreground}"
+    backgroundColor: "{colors.light.accent-fill}"
+    textColor: "{colors.light.accent-fill-foreground}"
     typography: "{typography.button}"
     rounded: "{rounded.control}"
     padding: 8px 12px
@@ -375,8 +379,8 @@ components:
     rounded: "{rounded.control}"
     padding: 8px 12px
   button-filled-dark:
-    backgroundColor: "{colors.dark.accent}"
-    textColor: "{colors.dark.accent-foreground}"
+    backgroundColor: "{colors.dark.accent-fill}"
+    textColor: "{colors.dark.accent-fill-foreground}"
     typography: "{typography.button}"
     rounded: "{rounded.control}"
     padding: 8px 12px

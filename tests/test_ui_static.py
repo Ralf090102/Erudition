@@ -26,7 +26,8 @@ def test_the_server_serves_six_kinds_of_file():
 
 
 def test_every_file_of_the_folder_is_served_by_its_path():
-    files = {path.relative_to(FOLDER).as_posix() for path in FOLDER.rglob("*") if path.is_file()}
+    files = {path.relative_to(FOLDER).as_posix() for path in FOLDER.rglob("*")
+             if path.is_file() and not any(part.startswith(".") for part in path.relative_to(FOLDER).parts)}
     assert set(ui.static_files()) == files
     assert ui.static_files()["fonts/anton.woff2"][0] == "font/woff2"
 

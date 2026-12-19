@@ -252,3 +252,6 @@ What holds and stays: no sideways scroll at any width, the bar's colours and swa
 - 2026-12-19 (01 §4, §7): fonts are OFL 1.1 (ship each `OFL.txt`); DM Mono has no arrows and Anton four, so arrows fall back to Montserrat; the day canvas sits in the theme's `variants.light.canvas`.
 - 2026-12-19 (01): `erudition ui` refuses to start from the work account on this machine today (the reason is shown only to the personal account). The smoke run (14) needs it started; if it still refuses then, the user runs `erudition doctor` from the personal account first.
 - 2026-12-19 (coordinator, before 05): D17's mark file renamed to `ui-marked*.json`; the planned name was already `home.SeenStore`'s.
+- 2026-12-19 (the user, after 02): **a fill role.** `accentFill` with white `accentFillForeground` is the one filled button's colour in both appearances, as the frames draw it (`accent` stays the canvas form for text and lines). **Error and accent stay both red**; an error always carries a word, never colour alone. A focus ring on the panel is `panelAccent`. `DIRECTION.md` accepted as written.
+- 2026-12-19 (02's critic): the release check compares the installed wheel's page files with the source folder's, since files are no longer a fixed list. The panel forms of the bar roles are `panelContext*` (`themes.PANEL_BARS`); later tickets read them from there.
+

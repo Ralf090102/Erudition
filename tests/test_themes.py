@@ -285,3 +285,18 @@ def test_every_token_in_tokens_css_is_in_design_md():
     design = _design_tokens()
     assert {name: value for name, value in declared.items() if design.get(name) != value} == {}
     assert not any(name.startswith("--color-") for name in declared), "colours reach the page as roles, through look.js"
+
+
+def test_a_filled_button_keeps_white_text_on_the_accent_in_both_appearances():
+    """The user's answer (2026-12-19): the frames' filled button, the raw
+    accent with white text, at night too, where `accent` itself is lighter."""
+    for appearance in ("dark", "light"):
+        colours = themes.palette(themes.BUILT_IN["ridge"], appearance)
+        assert colours["accentFillForeground"] == "#ffffff"
+        assert themes.contrast(colours["accentFill"], "#ffffff") >= themes.TEXT_RATIO
+    assert themes.palette(themes.BUILT_IN["ridge"], "dark")["accentFill"] == themes.DEFAULT_ACCENT
+
+
+def test_a_light_accent_is_darkened_until_white_reads_on_its_fill():
+    colours = themes.palette(themes.BUILT_IN["ridge"], "dark", "#ffd84a")
+    assert themes.contrast(colours["accentFill"], colours["accentFillForeground"]) >= themes.TEXT_RATIO

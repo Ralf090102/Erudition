@@ -1,5 +1,5 @@
 ---
-status: provisional
+status: accepted
 drafted: 2026-12-19
 ---
 
@@ -55,8 +55,12 @@ Ask first:
 - a sentence as a headline;
 - a second panel in a view, or a change to a layout the frames fix.
 
+## Settled (the user, 2026-12-19)
+
+- **The filled button** is `accentFill` with white text (`accentFillForeground`) in both appearances, as the frames draw it; `accent` stays the canvas form for text and lines.
+- **Error and accent are both red.** A failure is something that waits on you, so it keeps a red close to the accent, and it always carries a word ("Failed", "Couldn't read"): colour alone never says an item failed.
+- **A focus ring on the panel** is drawn in `panelAccent`.
+
 ## Open questions
 
-- **The filled button at night.** The frames draw it `#d42a21` with white text in both appearances. `accent` at night is the canvas form (a lighter red, about `#ea4235`, so it reads on black), and white on it is 3.9:1, so `accentForeground` is near-black there (4.8:1). Matching the frames needs a fill role (the raw accent, 3.9:1 on the canvas as a shape, white on it at 5.1:1), which is a new role and so asks first.
-- **Error and accent are both red.** `error` keeps its own derivation; in Ridge both read as red. A failure is also something that waits on you, so this may be right; if they need telling apart, error could move toward orange or rely on its label alone.
 - Should the page follow T3 Code's own theme when there is one? Offered and not picked (2026-12-18); the vault folder was picked instead.

@@ -7,7 +7,8 @@ import {call} from "./server.js";
 
 const ROLE_VARS = {
   canvas: "canvas", surface: "surface", text: "text", textMuted: "text-muted", border: "border", input: "input",
-  accent: "accent", accentForeground: "accent-fg", accentSurface: "accent-surface", focus: "focus", error: "error",
+  accent: "accent", accentForeground: "accent-fg", accentSurface: "accent-surface", accentFill: "accent-fill",
+  accentFillForeground: "accent-fill-fg", focus: "focus", error: "error",
   codeBackground: "code-bg", changeBackground: "change-bg", searchMatchBackground: "match-bg",
   panel: "panel", panelText: "panel-text", panelMuted: "panel-muted", panelAccent: "panel-accent", rule: "rule", ok: "ok",
   contextConversation: "ctx-conversation", contextToolResults: "ctx-tools", contextServers: "ctx-servers",
