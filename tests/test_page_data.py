@@ -6,16 +6,19 @@ tests/fixtures/page/; the account sweep is tests/test_canary_v6.py."""
 
 from __future__ import annotations
 
+import datetime as dt
 import http.client
 import json
 import sys
 import threading
+import time
 
 import pytest
 
 import page_world
 import ui_world
-from erudition import threadpage, ui
+from erudition import sessions, threadpage, ui
+from erudition.access import personal_config_dir
 
 
 @pytest.fixture
@@ -90,3 +93,78 @@ def test_settings_refuse_a_wrong_value_and_an_unknown_key_with_the_rule(vault, p
     before = threadpage.settings(vault, "personal")
     assert page().ask("/api/settings", body) == (400, {"error": said})
     assert threadpage.settings(vault, "personal") == before
+
+
+def said(status: str = "completed", pending: int = 0, questions: tuple[str, ...] = (), link: str | None = None):
+    """What the background refresh kept of T3 Code's `t3 thread show --json`
+    (01 §1); it stands in for T3 Code, whose real answers are in
+    specs/v17/evidence/facts.md."""
+    return threadpage.T3Said(status=status, pending=pending, questions=questions, link=link, at=time.monotonic())
+
+
+def last_write(vault, thread: str) -> dt.datetime:
+    bound = threadpage.lookup(vault, thread)
+    assert bound is not None
+    stamp = sessions._timestamp(threadpage.Threads(ui_world.config())._record(bound).updated)
+    assert stamp is not None
+    return stamp
+
+
+def active(vault, now: dt.datetime, told: dict | None = None, view=None, **kept) -> list[dict]:
+    """The listing, T3 Code's word on each thread as `told` (a thread left
+    out: T3 Code didn't answer)."""
+    settings = {**threadpage.DEFAULTS, **kept}
+    return threadpage.Threads(ui_world.config()).active(view, settings, now, (told or {}).get)
+
+
+def test_a_session_not_bound_to_a_thread_is_never_listed(vault, tmp_path):
+    loose = page_world.Transcript("33333333-2222-4333-8444-555555555555", tmp_path / "code/Garden")
+    loose.prompt("Not in T3 Code")
+    loose.tool("Read", {"file_path": "README.md"}, "z" * 200, 9_000)
+    loose.save(personal_config_dir())
+    now = last_write(vault, "thread-garden") + dt.timedelta(minutes=1)
+    listed = active(vault, now, {"thread-garden": said("running"), "thread-bakery": said("running")})
+    assert sorted(row["thread"] for row in listed) == ["thread-bakery", "thread-garden"]
+
+
+@pytest.mark.parametrize("idle, hours, listed", [
+    (dt.timedelta(hours=1, minutes=59), 2, True), (dt.timedelta(hours=2, minutes=1), 2, False),
+    (dt.timedelta(minutes=5), 0, False)])
+def test_an_idle_thread_is_listed_for_idle_hours_after_its_last_write(vault, idle, hours, listed):
+    now = last_write(vault, "thread-garden") + idle
+    rows = active(vault, now, {"thread-garden": said("completed")}, idle_hours=hours)
+    assert ("thread-garden" in [row["thread"] for row in rows]) is listed
+    assert [row["state"] for row in rows if row["thread"] == "thread-garden"] in ([], ["idle"])
+
+
+@pytest.mark.parametrize("told, state", [(said("running"), "working"), (said("waiting"), "working"),
+                                         (said("running", pending=1), "waiting"), (said("completed", pending=2), "waiting")])
+def test_working_and_waiting_threads_are_listed_whatever_their_age_and_idle_hours(vault, told, state):
+    now = last_write(vault, "thread-garden") + dt.timedelta(hours=30)
+    rows = active(vault, now, {"thread-garden": told}, idle_hours=0)
+    assert [(row["thread"], row["state"], row["waiting_known"]) for row in rows] == [("thread-garden", state, True)]
+
+
+def test_a_thread_with_an_open_request_and_a_fresh_transcript_is_waiting(vault):
+    now = last_write(vault, "thread-garden") + dt.timedelta(seconds=10)
+    rows = active(vault, now, {"thread-garden": said("running", pending=1)})
+    assert [row["state"] for row in rows if row["thread"] == "thread-garden"] == ["waiting"]
+
+
+@pytest.mark.parametrize("age, state", [(dt.timedelta(seconds=90), "working"), (dt.timedelta(minutes=3), "idle")])
+def test_without_t3_codes_word_the_transcript_decides_and_nothing_is_waiting(vault, age, state):
+    now = last_write(vault, "thread-garden") + age
+    rows = [row for row in active(vault, now, {}) if row["thread"] == "thread-garden"]
+    assert [(row["state"], row["waiting_known"]) for row in rows] == [(state, False)]
+
+
+def test_threads_are_ordered_by_share_full_with_an_unknown_share_last(vault):
+    """Garden compacted by itself at 167k; nothing has told acme's limit yet."""
+    now = last_write(vault, "thread-garden") + dt.timedelta(minutes=1)
+    told = {"thread-garden": said("running"), "thread-bakery": said("running")}
+    garden = ("thread-garden", round(56_500 / 167_000, 4))
+    assert [(row["thread"], row["share"]) for row in active(vault, now, told)] == [garden, ("thread-bakery", None)]
+    cache = vault / ".erudition/sessions"
+    limit = sessions._cache_file(cache, "limit", sessions.PROVIDERS["claude"], f"acme\n{page_world.MODEL}")
+    limit.write_text(json.dumps({"limit": 50_000, "at": "2026-03-10T07:00:00Z"}), encoding="utf-8")
+    assert [(row["thread"], row["share"]) for row in active(vault, now, told)] == [("thread-bakery", 0.97), garden]

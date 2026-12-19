@@ -226,7 +226,7 @@ def fake_t3(folder: Path, monkeypatch) -> None:
     """T3 Code's `t3` as the page uses it: `thread show` says how many
     requests wait (`t3-pending` beside it, else none), `thread send` writes
     the message to `t3-sent.jsonl` beside it. The real one's shape is v16's
-    fact 4 and threadpage's `_waits_on_answer`."""
+    fact 4 and threadpage's `t3_thread`."""
     folder.mkdir(exist_ok=True)
     script = folder / "fake_t3.py"
     script.write_text(FAKE_T3, encoding="utf-8")

@@ -270,25 +270,63 @@ def _by_an_agent(thread: str) -> bool:
 
 
 
+T3_THREAD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.%-]{0,1023}")
+"""A thread id T3 Code may give, delegated tasks' included (`%`, over 128
+characters, 01 §1); never a path's separator."""
+T3_WORKING = ("preparing", "queued", "starting", "running", "waiting")
+WORKING_WRITE = dt.timedelta(minutes=2)
+
+
 def _t3(thread: str) -> str | None:
     """T3 Code's command, when there is one and `thread` can be one of its threads."""
     # platform: T3 Code's sessions get its command's path in T3CODE_CLI_PATH.
     command = shutil.which(os.environ.get("T3CODE_CLI_PATH") or "t3")
-    return command if command and threads._THREAD_ID.fullmatch(thread) else None
+    return command if command and T3_THREAD_ID.fullmatch(thread) else None
 
 
-def _waits_on_answer(command: str, thread: str) -> bool | None:
-    """Whether T3 Code holds a request of `thread` open (a question, an
-    approval); None when it doesn't say."""
+@dataclass(frozen=True)
+class T3Said:
+    """T3 Code's word on a thread: its `status`, how many requests it holds
+    open (`pending`, questions and approvals), the ids of the open questions,
+    its `link`, and when it was asked (`time.monotonic`)."""
+
+    status: str
+    pending: int
+    questions: tuple[str, ...]
+    link: str | None
+    at: float
+
+
+def t3_thread(thread: str) -> T3Said | None:
+    """T3 Code's word on `thread`; None when it doesn't say."""
+    command = _t3(thread)
+    if command is None:
+        return None
     try:
-        # platform: `t3 thread show <id> --json` counts the thread's open requests as `thread.pendingRequestCount`; a message sent then is taken as the answer.
+        # platform: `t3 thread show <id> --json` gives `thread.status`, `thread.pendingRequestCount`, `thread.pendingQuestionRequestIds` and `thread.link` (v17 01 §1, §2).
         done = summarise.run([command, "thread", "show", thread, "--json", "--messages", "0"], "", SEND_TIMEOUT, None, dict(os.environ))
         if done.returncode != 0:
             return None
-        count = json.loads(done.stdout)["thread"]["pendingRequestCount"]
-    except (OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.SubprocessError):
+        found = json.loads(done.stdout)["thread"]
+        count, status = found["pendingRequestCount"], found.get("status", "")
+        asked, link = found.get("pendingQuestionRequestIds") or [], found.get("link")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, subprocess.SubprocessError):
         return None
-    return count > 0 if type(count) is int else None
+    if type(count) is not int or not isinstance(status, str) or not isinstance(asked, list):
+        return None
+    return T3Said(status, count, tuple(id for id in asked if isinstance(id, str)),
+                  link if isinstance(link, str) and link.startswith("https://") else None, time.monotonic())
+
+
+def thread_state(said: T3Said | None, last_write: dt.datetime, now: dt.datetime) -> tuple[str, bool]:
+    """`waiting`, `working` or `idle` (the plan's T4 as 01 replaced it), and
+    whether T3 Code's word was had: without it the transcript's last write
+    decides, and no thread waits."""
+    if said is None:
+        return ("working" if now - last_write < WORKING_WRITE else "idle"), False
+    if said.pending > 0:
+        return "waiting", True
+    return ("working" if said.status in T3_WORKING else "idle"), True
 
 
 Sent = Literal["sent", "answered", "not sent", "unsure"]
@@ -372,6 +410,47 @@ class Threads:
         return [{**{key: value for key, value in row.items() if key != "transcript"},
                  "thread": bound.get(Path(row["transcript"]).resolve())} for row in rows]
 
+    def active(self, view: AccountView | None, kept: dict[str, Setting], now: dt.datetime,
+               said: Callable[[str], T3Said | None]) -> list[dict[str, Any]]:
+        """The viewer's threads that are working, waiting, or idle for less
+        than `idle_hours`, fullest first and those whose share isn't known
+        last, by last write. Only sessions bound to a T3 Code thread on this
+        machine. `said` is what the background refresh kept of T3 Code's
+        word; nothing here asks T3 Code or the program."""
+        idle_for = dt.timedelta(hours=int(kept["idle_hours"]))
+        rows = []
+        for bound in self._bound(view):
+            record = self._record(bound)
+            last = sessions._timestamp(record.updated) if record else None
+            if record is None or last is None:
+                continue
+            state, known = thread_state(said(bound.thread), last, now)
+            if state == "idle" and now - last >= idle_for:
+                continue
+            rows.append(self._row(bound, record, state, known, last, int(kept["near_limit"])))
+        never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+        rows.sort(key=lambda row: sessions._timestamp(row["since"]) or never, reverse=True)
+        rows.sort(key=lambda row: -1.0 if row["share"] is None else row["share"], reverse=True)
+        return rows
+
+    def _row(self, bound: Bound, record: sessions.Record, state: str, known: bool, last: dt.datetime,
+             near_limit: int) -> dict[str, Any]:
+        provider, cache = sessions.PROVIDERS[bound.provider], self._cache()
+        limit = sessions.compacts_at(provider, record, bound.account, cache)
+        share = sessions.share_of(record.tokens, limit)
+        return {
+            "thread": bound.thread, "title": record.title, "project": None, "machine": host_key(), "state": state,
+            "since": record.updated, "waiting_known": known, "tokens": record.tokens, "compacts_at": limit, "share": share,
+            "near": share is not None and share * 100 >= near_limit,
+        }
+
+    def _bound(self, view: AccountView | None) -> list[Bound]:
+        """The viewer's bound threads, one a transcript: the latest bound."""
+        folders = _folders(self.vault, view)
+        records = [dailynote.read_json(path) for path in (self.vault / dailynote.WORKDIR / FOLDER).glob("*.json")]
+        found = sorted((bound for record in records if (bound := _bound(record, folders, view))), key=lambda bound: bound.at)
+        return list({bound.transcript: bound for bound in found}.values())
+
     def split(self, thread: str, view: AccountView | None) -> dict[str, Any] | None:
         """What fills the thread's context, asked of its program if it isn't
         known; it can take as long as that program."""
@@ -433,12 +512,11 @@ class Threads:
             return {"refused": NOT_HERE}
         if len(instructions) > COMPACT_CHARS or not instructions.isprintable():
             return {"refused": f"Instructions are one line of at most {COMPACT_CHARS} characters."}
-        command = _t3(bound.thread)
-        if command is None:
+        if _t3(bound.thread) is None:
             return {"refused": NOT_TAKEN}
-        waits = _waits_on_answer(command, bound.thread)
-        if waits is not False:
-            return {"refused": NOT_SEEN if waits is None else WAITING}
+        found = t3_thread(bound.thread)
+        if found is None or found.pending:
+            return {"refused": NOT_SEEN if found is None else WAITING}
         sent = _send(bound.thread, f"/compact {instructions}".rstrip())
         answers: dict[Sent, dict[str, Any]] = {"sent": {"asked": True}, "unsure": {"asked": True, "unsure": True},
                                                "answered": {"refused": ANSWERED}, "not sent": {"refused": NOT_TAKEN}}
