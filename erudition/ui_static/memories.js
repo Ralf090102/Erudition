@@ -2,13 +2,14 @@
    goes out with the version it was made from, so a newer text is shown and
    never overwritten unseen. */
 
-import {S, draw, drawSoon, edits, open, sending, saved, passFocus, drawAnswer} from "./state.js";
+import {S, address, draw, drawSoon, edits, open, sending, saved, passFocus, drawAnswer} from "./state.js";
 import {h, btn, title, muted, bad, fold, tag, failed, field, editForm, GONE} from "./dom.js";
-import {dayOf, shortDay} from "./format.js";
+import {dayOf, shortDay, moment, plural} from "./format.js";
 import {call} from "./server.js";
 import {notify} from "./toasts.js";
+import {refresh} from "./rail.js";
 
-const M = {asked: 0, text: "", list: null, trash: [], error: null, filter: "", asking: null, told: null};
+const M = {asked: 0, text: "", list: null, trash: [], error: null, filter: "", asking: null, told: null, new: null, marking: false, unmarked: null, markedAt: null};
 
 /* Whether there is anything new. */
 async function ask() {
@@ -17,7 +18,7 @@ async function ask() {
   const text = JSON.stringify(said), isNew = text !== M.text;
   M.text = text;
   M.error = said.error ?? null;
-  if (!said.error) [M.list, M.trash] = [said.memories, said.trash];
+  if (!said.error) [M.list, M.trash, M.new] = [said.memories, said.trash, said.new ?? null];
   return isNew;
 }
 export async function load() {
@@ -74,9 +75,68 @@ const body = text => text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n+/, "");
 const editOf = memory => edits.get(`memory ${memory.id}`);
 const told = id => M.told?.id === id ? h("p", {class: "bad small", role: "status"}, M.told.text) : null;
 
+/* A name made of a file's words reads as words: "feedback_no_trailers" is "Feedback no trailers" (R12). */
+export const nameOf = title => /^[\p{L}\p{N}]+(?:[_-]+[\p{L}\p{N}]+)+(?:\.md)?$/u.test(title)
+  ? (words => words.charAt(0).toUpperCase() + words.slice(1))(title.replace(/\.md$/i, "").replace(/[_-]+/g, " ")) : title;
+/* The other places that hold the same memory, word for word. */
+const sameText = memory => `${memory.title}\n${body(memory.text).trim()}`;
+const copiesOf = memory => [...new Set(M.list.filter(other => other.id !== memory.id && other.where !== memory.where && sameText(other) === sameText(memory)).map(other => other.where))];
+
+/* --- new since you last looked (D17) --- */
+
+/* When an item happened, as a moment: a decision's day counts to its end,
+   since the server compares decisions by day; a time without a zone is UTC. */
+function instant(item) {
+  if (/^\d{4}-\d{2}-\d{2}$/.test(item.at)) {
+    const [year, month, day] = item.at.split("-").map(Number);
+    return new Date(year, month - 1, day + 1);
+  }
+  return new Date(/(Z|[+-]\d{2}:?\d{2})$/.test(item.at) ? item.at : `${item.at}Z`);
+}
+const two = n => String(Math.abs(n)).padStart(2, "0");
+function withZone(date) {
+  const offset = -date.getTimezoneOffset();
+  return `${dayOf(date)}T${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}${offset < 0 ? "-" : "+"}${two(Math.trunc(offset / 60))}:${two(offset % 60)}`;
+}
+const newItems = () => [...(M.new?.items ?? [])].sort((a, b) => instant(b) - instant(a));
+/* The newest item shown is the mark: whatever was saved after the list was
+   drawn stays new. */
+async function markSeen(items) {
+  const newest = items[0], at = /^\d{4}-\d{2}-\d{2}$/.test(newest.at) || !/(Z|[+-]\d{2}:?\d{2})$/.test(newest.at) ? withZone(instant(newest)) : newest.at;
+  [M.marking, M.unmarked] = [true, null];
+  draw();
+  const said = await call("/api/seen", {at});
+  M.marking = false;
+  if (said.error) {
+    M.unmarked = `Couldn't mark them seen: ${said.error.replace(/\.$/, "")}.`;
+  } else {
+    [M.new, M.markedAt, M.text] = [{items: [], total: 0}, said.marked_at, ""];
+    S.focus = "title";
+    refresh();
+  }
+  draw();
+}
+function newSince() {
+  const items = newItems();
+  if (!items.length) return null;
+  const since = M.markedAt ? `New since ${moment(M.markedAt)}` : "New since you last looked";
+  const more = (M.new.total ?? items.length) - items.length;
+  return h("section", {id: "new", class: "card"}, h("div", {class: "row"}, h("h2", {class: "section-label"}, since),
+    btn(M.marking ? "Marking…" : "Mark seen", () => markSeen(items), "mark seen")),
+    M.unmarked ? h("p", {class: "bad small", role: "status"}, M.unmarked) : null,
+    h("ul", {class: "bare new-list"}, items.map(item => h("li", {},
+      h("span", {class: "mono muted"}, item.kind === "decision" ? "Decision" : "Memory"),
+      h("a", {class: "title", href: item.kind === "decision" ? address("project", item.path) : address("memories", "", {open: item.id}),
+        "data-k": `new ${item.kind} ${item.id ?? item.path} ${item.title}`}, nameOf(item.title)),
+      h("span", {class: "small muted"}, [item.project, /^\d{4}-\d{2}-\d{2}$/.test(item.at) ? shortDay(item.at) : moment(instant(item).toISOString())].filter(Boolean).join(" · "))))),
+    more > 0 ? muted(`and ${plural(more, "more")}`) : null);
+}
+
 function entry(memory) {
   const {id} = memory, edit = editOf(memory);
-  return fold(`memory ${id}`, [h("b", {}, memory.title), memory.description ? h("span", {class: "small muted"}, ` ${memory.description}`) : null],
+  const copies = copiesOf(memory);
+  return fold(`memory ${id}`, [h("b", {}, nameOf(memory.title)), memory.description ? h("span", {class: "small muted"}, ` ${memory.description}`) : null,
+    copies.length ? h("span", {class: "small muted"}, ` · also in ${copies.map(placeName).join(", ")}`) : null],
     [told(id), edit ? editor(memory, edit) : [h("p", {class: "lines"}, body(memory.text).trim() || "It is empty."),
       memory.writable ? actions(memory) : muted("Only the personal account can change this one.")]], {class: "memory", id: `memory-${id}`});
 }
@@ -103,7 +163,7 @@ function view() {
   const places = [...new Set(shown.map(memory => memory.where))].sort((a, b) => (a !== "vault") - (b !== "vault") || a.localeCompare(b));
   const box = h("input", {type: "search", "data-k": "filter", placeholder: "Only those with…", "aria-label": "Show only memories with this text", oninput: event => { M.filter = event.target.value; draw(); }});
   box.value = M.filter;
-  return [title("What agents remember"), M.error ? bad(`Not up to date: ${M.error}.`) : null, M.list.length ? box : null,
+  return [title("What agents remember"), M.error ? bad(`Not up to date: ${M.error}.`) : null, newSince(), M.list.length ? box : null,
     gone.map(edit => h("section", {class: "card"}, h("h2", {}, edit.title), editForm(edit, {back: "title", told: GONE}, area(edit)))),
     places.map(where => {
       const own = shown.filter(memory => memory.where === where), accounts = new Set(own.map(memory => memory.account));
@@ -113,4 +173,8 @@ function view() {
     M.trash.length ? h("section", {class: "card"}, fold("trash", h("b", {}, `Deleted in the last 30 days, ${M.trash.length}`), M.trash.map(gone =>
       h("div", {class: "item"}, h("div", {class: "row"}, h("div", {}, gone.title, h("span", {class: "small muted"}, ` ${placeName(gone.where)}, ${shortDay(dayOf(new Date(gone.deleted)))}`)), btn("Undo", () => bringBack(gone.undo), `undo ${gone.undo}`)), told(gone.undo))))) : null];
 }
-export default {load, view, enter, ready: () => !!(M.list || M.error), title: () => "What agents remember"};
+function band() {
+  const counts = M.list ? [{label: "Memories", value: M.list.length}, ...(M.new?.total ? [{label: "New", value: M.new.total}] : [])] : [];
+  return {back: [["Home", address("home")]], place: "Memories", counts};
+}
+export default {load, view, enter, band, ready: () => !!(M.list || M.error), title: () => "What agents remember"};

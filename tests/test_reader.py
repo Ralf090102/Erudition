@@ -511,6 +511,14 @@ def test_a_long_line_is_cut_around_its_hit(vault):
     assert ["needle", True] in hit["line"] and sum(len(text) for text, _ in hit["line"]) <= 200
 
 
+def test_a_cut_line_starts_and_ends_at_whole_words(vault):
+    write(vault, "Long.md", "alpha " * 60 + "needle " + "omega " * 60 + "\n")
+    [hit] = search(vault, "needle")["results"]
+    text = "".join(part for part, _ in hit["line"])
+    assert text.startswith("… alpha") and text.endswith("omega …"), text
+    assert ["needle", True] in hit["line"] and len(text) <= 200
+
+
 def test_log_lines_keep_a_place_beside_many_notes(vault):
     for n in range(50):
         write(vault, f"N/{n}.md", "oven\n")

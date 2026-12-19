@@ -42,6 +42,7 @@ MAX_SOURCE = 400 * 1024
 MAX_IMAGE = 20 * 1024 * 1024
 MAX_BACKLINKS = 50
 MAX_LINE = 200
+CUT = "…"
 MAX_WORDS = 16
 MAX_PARAGRAPH = 50_000
 MAX_SCAN = 5_000_000
@@ -650,12 +651,29 @@ class _Words:
         """Up to `MAX_LINE` characters around the first hit, as [text, is a hit]."""
         first = self._any.search(line)
         start = max(0, min((first.start() if first else 0) - MAX_LINE // 3, len(line) - MAX_LINE))
-        line = line[start:start + MAX_LINE]
+        end = start + MAX_LINE
+        if start > 0:
+            start = _word_start(line, start + len(CUT) + 1, first.start() if first else end)
+        if end < len(line):
+            end = _word_end(line, end - len(CUT) - 1, first.end() if first else start)
+        line = f"{CUT + ' ' if start > 0 else ''}{line[start:end]}{' ' + CUT if end < len(line) else ''}"
         out, at = [], 0
         for hit in self._any.finditer(line):
             out += [[line[at:hit.start()], False], [hit[0], True]]
             at = hit.end()
         return [part for part in [*out, [line[at:], False]] if part[0]]
+
+
+def _word_start(line: str, at: int, hit: int) -> int:
+    """The first whole word at or after `at`, never past the hit."""
+    space = line.find(" ", at - 1, hit)
+    return at if space < 0 else space + 1
+
+
+def _word_end(line: str, at: int, hit: int) -> int:
+    """The end of the last whole word before `at`, never before the hit."""
+    space = line.rfind(" ", hit, at + 1)
+    return at if space < 0 else space
 
 
 def _starting(word: str) -> re.Pattern[str]:

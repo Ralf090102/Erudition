@@ -81,7 +81,7 @@ def check_a_note_reads_well(site: Callable[..., Site]) -> None:
     page.locator(".text a", has_text="Bakery").last.click()
     title(page, "Bakery")
     assert page.evaluate("scrollY") == 0 and top > 500
-    page.get_by_role("button", name="Back", exact=True).click()
+    page.locator("#bar").get_by_role("link", name="Oven").click()
     title(page, "Oven")
     page.wait_for_timeout(400)
     assert abs(page.evaluate("scrollY") - top) < 3, (page.evaluate("scrollY"), top)
@@ -147,7 +147,7 @@ def check_search_as_you_type(site: Callable[..., Site]) -> None:
     assert page.evaluate("document.activeElement.id") == "q"
     page.keyboard.press("Enter")
     title(page, "Oven")
-    page.get_by_role("button", name="Back to the search").click()
+    page.locator("#bar").get_by_role("link", name="Search").click()
     page.get_by_role("link", name="Deploying the shop").click()
     title(page, "What agents remember")
     page.get_by_text("Push to main, then wait for the oven page.").wait_for()
@@ -156,7 +156,9 @@ def check_search_as_you_type(site: Callable[..., Site]) -> None:
     title(page, "2026-03-10")
     theirs = s.beside("thread-bakery", "acme", at="#/search/form")
     theirs.locator(".hit", has_text="10 Mar").first.wait_for()
-    assert theirs.get_by_role("link", name="10 Mar").count() == 0, "a day the account can't open is a link"
+    theirs.get_by_role("link", name="10 Mar").first.click()
+    theirs.locator("#log mark", has_text="form").first.wait_for()
+    assert "#/log?day=2026-03-10" in theirs.url, "a day the account can't open isn't a link to the whole log"
 
 
 def check_a_snippet_is_one_line_of_text(site: Callable[..., Site]) -> None:
@@ -358,13 +360,15 @@ def check_images_arrive_without_redrawing_the_note(site: Callable[..., Site]) ->
 
 
 def check_the_health_page_leaves_homes_fold_as_it_was(site: Callable[..., Site]) -> None:
-    """The `health` route shows the report open; Home's Health fold, closed
-    before the visit, is still closed after it."""
+    """The `health` route shows the report open, under its summary (no
+    fold since v17/10); Home's Health fold, closed before the visit, is
+    still closed after it."""
     s = site(normal)
     fold = "document.querySelector('#health details')?.open"
     assert s.page.evaluate(fold) is False
     go(s.page, "#/health")
-    s.page.locator("#health details[open]").wait_for()
+    s.page.locator("#health .summary").wait_for()
+    assert s.page.locator("#health details").count() == 0
     go(s.page, "#/")
     s.page.locator("#health summary").wait_for()
     assert s.page.evaluate(fold) is False, "Home's Health fold opened"
@@ -444,17 +448,22 @@ def check_inline_code_breaks_only_when_wider_than_its_column(site: Callable[...,
         page.set_viewport_size({"width": width, "height": 900})
         page.wait_for_timeout(50)
         found = page.evaluate("""name => [...document.querySelectorAll('.note .text code')].filter(el => el.textContent === name).map(el => {
-            const rects = [...el.getClientRects()], column = el.closest('p').clientWidth, range = document.createRange();
+            const inside = document.createRange();
+            inside.selectNodeContents(el);
+            const rects = [...inside.getClientRects()].filter(rect => rect.width > 0), column = el.closest('p').clientWidth, range = document.createRange();
             range.setStart(el.nextSibling, 0);
             range.setEnd(el.nextSibling, 1);
-            const comma = Math.abs(range.getClientRects()[0].bottom - rects.at(-1).bottom) < 2;
-            return [rects.length, rects.reduce((sum, rect) => sum + rect.width, 0), column, comma];
+            const [own, last] = [range.getClientRects()[0], rects.at(-1)], comma = own.top < last.bottom - 2 && own.bottom > last.top + 2;
+            const style = getComputedStyle(el), padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+            return [new Set(rects.map(rect => Math.round(rect.top))).size, rects.reduce((sum, rect) => sum + rect.width, padding), column, comma];
         })""", IDENT)
         assert len(found) == 12, found
         split = [(lines, round(wide), column) for lines, wide, column, _ in found if lines > 1 and wide <= column]
         assert not split, f"at {width} px a name that fits its column is cut: {split}"
         assert all(comma for *_, comma in found), f"at {width} px a comma stands alone on a line"
         print(f"  {width} px: the name is {round(found[0][1])} px, the column {found[0][2]} px")
+        if width == 1280:
+            assert found[0][1] <= found[0][2], "the name is wider than the column even at 1280"
 
 
 def check_a_wide_table_scrolls_inside_itself(site: Callable[..., Site]) -> None:
@@ -481,9 +490,9 @@ def check_a_long_note_has_a_contents_list(site: Callable[..., Site]) -> None:
     contents.wait_for()
     names = contents.get_by_role("link").all_inner_texts()
     assert names[:3] == ["Part 1", "Notes on part 1", "Part 2"] and names[-2:] == ["Times", "The end"], names
-    contents.get_by_role("link", name="The end").click()
+    contents.get_by_role("link", name="Part 3", exact=True).click()
     page.wait_for_timeout(200)
-    at = page.get_by_role("heading", name="The end").evaluate("el => el.getBoundingClientRect().top")
+    at = page.get_by_role("heading", name="Part 3", exact=True).evaluate("el => el.getBoundingClientRect().top")
     assert -1 < at < 300, f"the heading is at {at}"
     go(page, f"#/note/{BAKERY}")
     page.locator(".objective").first.wait_for()
@@ -562,9 +571,9 @@ def check_new_since_you_last_looked(site: Callable[..., Site]) -> None:
     page = s.beside(SHOP, at="#/memories")
     new = page.locator("#new")
     new.locator("li").first.wait_for()
-    assert squeeze(new.locator("h2").inner_text()).startswith("New since"), new.locator("h2").inner_text()
-    rows = [squeeze(text) for text in new.locator("li").all_inner_texts()]
-    assert len(rows) == 4 and rows[0].startswith("Decision") and "prices in one table." in rows[0] and "Bakery" in rows[0], rows
+    assert squeeze(new.locator("h2").text_content()).startswith("New since"), new.locator("h2").text_content()
+    rows = [squeeze(text).lower() for text in new.locator("li").all_inner_texts()]
+    assert len(rows) == 4 and rows[0].startswith("decision") and "prices in one table." in rows[0] and "bakery" in rows[0], rows
     assert new.get_by_role("link", name="prices in one table.").get_attribute("href") == f"#/project/{BAKERY}"
     page.locator("#rail .places a", has_text="4 new").wait_for()
     ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-10T09:01:00+01:00\n---\n\nSaved after the list was drawn.\n")
@@ -613,13 +622,15 @@ def check_memory_names_are_words_and_copies_say_where_else(site: Callable[..., S
     def change(said: dict) -> None:
         first = said["memories"][0]
         said["memories"] += [{**first, "id": "x1", "title": "feedback_no_trailers", "where": "vault"},
-                             {**first, "id": "x2", "where": "-code-garden"}]
+                             {**first, "id": "x2", "where": "-code-elsewhere"}]
+        copied.append(first["title"])
+    copied: list[str] = []
     answers(s.context, "/api/memories", change)
     page = s.beside(SHOP, at="#/memories")
     page.locator(".memory").first.wait_for()
     assert memory(page, "Feedback no trailers").count() == 1 and page.get_by_text("feedback_no_trailers").count() == 0
-    copies = page.locator(".memory", has_text=page.locator(".memory").first.locator("b").first.inner_text())
-    assert any("also in" in text for text in copies.all_inner_texts()), copies.all_inner_texts()
+    copies = [squeeze(text) for text in memory(page, copied[0]).locator("summary").all_inner_texts()]
+    assert len(copies) == 2 and all("also in" in text for text in copies), copies
 
 
 def check_a_note_has_one_way_back(site: Callable[..., Site]) -> None:
