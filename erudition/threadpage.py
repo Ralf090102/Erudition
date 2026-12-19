@@ -394,7 +394,8 @@ class Threads:
 
         shown = record if record is not None and record.started else None
         last = sessions._timestamp(shown.updated) if shown else None
-        state, known = thread_state(said, last, now) if last else (None, said is not None)
+        said = said if bound else None
+        state, known = thread_state(said, last, now) if last else (None, False)
         fills = part("context", lambda: self._fills(bound, shown, Shown(self.vault, view), int((kept or DEFAULTS)["near_limit"])),
                      None) if bound and shown else None
         return {

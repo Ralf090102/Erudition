@@ -80,6 +80,17 @@ def synced(server: Ui) -> dict:
     raise AssertionError("the sync never ended")
 
 
+def settled(server: Ui) -> None:
+    """Until the background refresh has T3 Code's word on every listed
+    thread, so the answers don't race it."""
+    for _ in range(600):
+        rows = json.loads(server.ask("POST", "/api/active", {})[1])["threads"]
+        if rows and all(row["waiting_known"] for row in rows):
+            return
+        time.sleep(0.05)
+    raise AssertionError("T3 Code's word never came")
+
+
 def plain(answer: object, vault: Path) -> object:
     """An answer with what differs between runs replaced by its name."""
     places = {str(vault): "<vault>", str(vault.parent / "code"): "<code>"}
@@ -121,6 +132,8 @@ def test_every_route_answers_as_written(visit, vault, viewer, thread):
         told.append({**step, "status": status, "answer": plain(json.loads(text), vault)})
         if path in ("/api/login", "/api/sync"):
             synced(server)
+        if path == "/api/login":
+            settled(server)
     if os.environ.get("PAGE_FIXTURES") == "write":
         target.write_text(json.dumps(told, indent=1, ensure_ascii=False) + "\n", encoding="utf-8")
         return
@@ -211,7 +224,7 @@ def test_a_tick_is_stamped_with_the_servers_day(visit):
 
 
 @pytest.mark.parametrize("path, body", [
-    ("/api/thread", {}), ("/api/thread", {"thread": 3}), ("/api/thread", {"thread": "t" * 129}), ("/api/split", {}),
+    ("/api/thread", {}), ("/api/thread", {"thread": 3}), ("/api/thread", {"thread": "t" * 1025}), ("/api/split", {}),
     ("/api/note", {"path": ["x"]}), ("/api/search", {}), ("/api/search", {"query": "x", "archive": 1}),
     ("/api/objectives", {"path": BAKERY, "request": "tick"}), ("/api/memories/change", {"id": "a", "version": "b"}),
     ("/api/memories/undo", {"undo": None}), ("/api/sync", {"push_access": 1}), ("/api/settings", {}),
