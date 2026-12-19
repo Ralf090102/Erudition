@@ -1,6 +1,17 @@
-/* Compacting a thread now (D7): a plain button, what it would free beside
-   it, and what the compaction should keep. One request at a time; after
-   T3 Code took it, the thread's compactions say whether it came. */
+/* Compacting a thread now (D7): a plain "Compact" button, what it would
+   free beside it, and what the compaction should keep. One request at a
+   time; after T3 Code took it, the thread's compactions say whether it came.
+
+   The contract views call (v17's Shared contracts):
+
+   compactControl({thread, compactions}, frees) -> a `form`
+     thread       the thread's id
+     compactions  how often it compacted, as the drawn answer says
+     frees        the tokens compacting would free, shown as "Frees N"
+                  beside the button; null shows nothing
+   seen(thread, compactions), with every answer about the thread: a press
+     counts from the newest answer's compactions, and a compaction after
+     the one asked for ends the wait. */
 
 import {draw, drawSoon, say} from "./state.js";
 import {h, reason} from "./dom.js";
@@ -16,8 +27,6 @@ const of = id => {
   return kept.get(id);
 };
 
-/* `thread` is `{thread, compactions}`: its id and how often it compacted so
-   far. `frees` is the tokens compacting would free, when known. */
 export function compactControl(thread, frees) {
   const asked = of(thread.thread), busy = ["sending", ...WATCHING].includes(asked.state);
   const text = h("input", {type: "text", maxlength: 500, "data-k": "compact text", "aria-label": "What the compaction should keep, if anything",
