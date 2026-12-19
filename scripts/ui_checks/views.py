@@ -267,18 +267,22 @@ def check_typed_text_outlives_its_memory(site: Callable[..., Site]) -> None:
 
 
 def check_an_unchanged_answer_draws_nothing(site: Callable[..., Site]) -> None:
+    """Waits for the page to have handled every answer it asked for, not for
+    a fixed time: under load a view's first answers came after 500 ms and
+    were counted as a redraw."""
     s, page = working(site, at="#/memories")
-    page.wait_for_timeout(500)
     count = "window.drawn = 0; new MutationObserver(() => window.drawn++).observe(document.querySelector('#app'), {childList: true})"
+    page.evaluate(ANSWERS_HANDLED)
     page.evaluate(count)
     for at, path in (("", "memories"), (f"#/note/{OVEN}", "note"), (f"#/note/{BAKERY}", "objectives")):
         if at:
-            go(page, at)
-            page.wait_for_timeout(500)
+            with page.expect_response(f"**/api/{path}"):
+                go(page, at)
+        page.wait_for_function("window.asking === 0")
         page.evaluate("window.drawn = 0")
         with page.expect_response(f"**/api/{path}"):
             come_back(page)
-        page.wait_for_timeout(300)
+        page.wait_for_function("window.asking === 0")
         assert page.evaluate("drawn") == 0, path
 
 

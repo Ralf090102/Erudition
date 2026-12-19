@@ -17,6 +17,7 @@ start at `ui_world.NOW`, so the vault's dates stay "today". Doctor and the
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import importlib
 import json
 import os
@@ -478,6 +479,20 @@ def drawn_after(page: Page, happens: Callable[[], object]) -> None:
     page.wait_for_timeout(150)
 
 
+ANSWERS_HANDLED = """() => {
+  window.asking = 0;
+  const fetched = window.fetch;
+  window.fetch = (...args) => {
+    window.asking++;
+    const done = () => setTimeout(() => window.asking--);
+    return fetched(...args).then(answer => { answer.clone().text().then(done, done); return answer; }, error => { done(); throw error; });
+  };
+}"""
+"""Counts the page's requests whose answers it hasn't read yet: each is
+counted down a task after its body arrived, so the page's own handling of it,
+and any redraw, has run by then."""
+
+
 def focused(page: Page) -> str:
     return page.evaluate("document.activeElement.dataset.k ?? document.activeElement.tagName")
 
@@ -596,6 +611,34 @@ KEPT = {"id", "thread", "path", "kind", "state", "at", "date", "generated_at", "
 program could fill."""
 
 
+# --- the rail's data (v17/05's `rail` key, stubbed until it lands) --------------
+
+RAIL = {
+    "counts": {"memories": 214, "log_today": 12, "health_to_fix": 2, "new": 3, "waiting": 0, "near": 0},
+    "projects": [{"letter": "B", "name": "Bakery", "path": "01-Projects/Bakery/Bakery.md", "threads": "1 thread working", "done": 2, "total": 5},
+                 {"letter": "G", "name": "Garden", "path": "01-Projects/Garden/Garden.md", "threads": "1 thread idle", "done": 4, "total": 5}],
+    "machines": [{"name": "This Mac", "state": "ok", "threads": 2, "last_seen": "2026-03-10T09:00:00+01:00"},
+                 {"name": "Laptop", "state": "silent", "threads": None, "last_seen": "2026-03-01T09:00:00+01:00"}],
+    "account": {"vault": "my-notes", "name": "Work", "reads": 5},
+}
+"""The plan's example of `/api/home`'s `rail`, on `page_world`'s projects."""
+
+
+def railed(page: Page | object, rail: dict | None = None, **counts: int) -> dict:
+    """Every `/api/home` answer to `page` (or a context) gains `rail`, as
+    05 will give it. The dict returned is the one sent: change it and the
+    next answer carries the change."""
+    given = json.loads(json.dumps(rail or RAIL))
+    given["counts"].update(counts)
+    answers(page, "/api/home", lambda said: said.update(rail=given))  # type: ignore[arg-type]
+    return given
+
+
+def poll(page: Page) -> None:
+    """The rail's next look at `/api/home`, without waiting for it."""
+    page.clock.fast_forward(31_000)
+
+
 # --- running ------------------------------------------------------------------
 
 
@@ -638,10 +681,10 @@ def all_checks() -> list[tuple[str, Callable[..., None]]]:
 def main() -> int:
     parser = argparse.ArgumentParser(description=(__doc__ or "").split("\n", 1)[0])
     parser.add_argument("--shots", type=Path, default=Path(tempfile.gettempdir()) / "erudition-ui-shots")
-    parser.add_argument("--only", default="", help="run the checks whose name holds this word")
+    parser.add_argument("--only", default="", help="run the checks whose name holds this word (or one of these, comma-separated)")
     args = parser.parse_args()
     args.shots.mkdir(parents=True, exist_ok=True)
-    checks = [(name, check) for name, check in all_checks() if args.only in f"check_{name}"]
+    checks = [(name, check) for name, check in all_checks() if any(word in f"check_{name}" for word in args.only.split(","))]
     red = 0
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch()
