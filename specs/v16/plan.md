@@ -1,6 +1,6 @@
 ---
 version: v16
-status: building
+status: done
 signed_off: 2026-12-18
 build: orchestrated
 ---
@@ -90,3 +90,6 @@ D5's subagent windows, D10's left-out changes, a second provider's adapter, per-
 **A5 (2026-12-18, coordinator).** To save a wave, the server halves of 07 and 08 (routes, story event, compact, access sweep) are built in a worktree beside 05, which touches only `ui_static/`, `ui_check.py` and page worlds; the page halves of 07 and 08 follow on the merged tree. The page fixtures are regenerated once, after the merge. 04's live leak check (a work thread that tries personal reads) can't run from the work account, whose own rules refuse the reads; it moves to the user's checklist, and the canary's planted markers stand for it here.
 
 **A6 (2026-12-18, 07/08 server and critic).** Routes as built: `GET /api/context-settings?thread=` → `{settings: {servers, skills, changed, protected, live}}` (`null` for a thread not the page account's); `POST /api/context-setting` `{thread, kind, key, state}` (`key`, not `item`, per 02's item `key`) → `{ok, change}` or `{refused}`; `POST /api/context-setting/undo` `{thread, change}`; `POST /api/compact` `{thread, instructions}` → `{asked}` or `{refused}`, sent as `t3 thread send <id> -` with the text on stdin. A thread waiting on a question would take `/compact` as its answer (`t3 thread send --help`), so the compact route refuses while the thread waits on one, and the page disables the button while a request is out. Undo works from any thread of the same account (not a leak). Change records are never pruned; each poll reads them all (backlog).
+
+**A7 (2026-12-19, the user, close).** v16 closes on the user's word. The user looked at the page on the Mac and used it; the one layout bug found (Home's untimed days on narrow screens) dated from v15 and shipped in 0.17.1 (PR #128). Leak check on the installed 0.17.1 from a work thread: `read_note` and `list_notes` on personal paths refused, the work page lists the probe as "a vault note", 0 hits for either path in its data or text. Not run: comparing the personal page side by side, and the personal-account `bootstrap`/`doctor` after the upgrade (the user's). New wishes for the page go to v17, small fixes to this version's features as polish.
+
