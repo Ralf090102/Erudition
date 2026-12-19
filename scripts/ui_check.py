@@ -1112,6 +1112,23 @@ def check_the_story(site: Callable[..., Site]) -> None:
     assert page.locator("#story .story > li").count() == 70 and page.get_by_text("What happened before this isn't listed.").count() == 1
 
 
+def check_every_story_line_has_the_rows_width_beside_its_dot(site: Callable[..., Site]) -> None:
+    """Home's day with and without times, at every width: each line's text
+    starts right of the dot and takes the rest of the row."""
+    timed = ui_world.LOG["2026-03-10"] + "- 09:15 [[Garden]] Watered the beds (manual)\n"
+    for change, kind in ((normal, ".untimed"), (lambda vault: ui_world.daily(vault, "2026-03-10", timed, ui_world.DRAFTS["2026-03-10"]),
+                                                 ":not(.untimed)")):
+        s = site(change)
+        s.page.locator(f"#story .story{kind}").wait_for()
+        for width in WIDTHS:
+            s.page.set_viewport_size({"width": width, "height": 900})
+            for row in s.page.locator("#story .story > li").all():
+                dot = row.evaluate("li => parseFloat(getComputedStyle(li, '::before').left) + li.getBoundingClientRect().left + 9")
+                text, whole = row.locator(":scope > div").bounding_box(), row.bounding_box()
+                assert text and whole and text["x"] >= dot and text["x"] + text["width"] >= whole["x"] + whole["width"] - 1, \
+                    (kind, width, row.inner_text())
+
+
 def check_a_thread_without_a_story_says_why(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.beside("thread-nobody")
