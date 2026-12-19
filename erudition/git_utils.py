@@ -90,11 +90,16 @@ def git_output(repo: Path, *args: str, **options) -> str | None:
 
 
 def knows_content(repo: Path, rel: str, file: Path) -> bool:
-    """Whether `file` (anywhere on disk) holds what the repo once stored for
-    the path `rel`: git has an object for its content, after the line-ending
-    rules of `rel`. False without git or a repo."""
+    """Whether `file` (anywhere on disk) holds what a commit on HEAD's
+    history stored at the path `rel`, after the line-ending rules of `rel`.
+    The same bytes stored under another path don't count. False without git
+    or a repo."""
     blob = git_output(repo, "hash-object", f"--path={rel}", "--", str(file))
-    return blob is not None and git_output(repo, "cat-file", "-e", blob.strip()) is not None
+    raw = git_output(repo, "log", "-m", "--raw", "--no-abbrev", "--no-renames", "--format=", "--", rel)
+    if blob is None or raw is None:
+        return False
+    stored = {field for line in raw.splitlines() if line.startswith(":") for field in line.split()[2:4]}
+    return blob.strip() in stored
 
 
 def committed_lines(repo: Path, rel: str) -> set[str]:

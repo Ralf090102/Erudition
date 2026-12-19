@@ -316,6 +316,17 @@ def test_an_upgrade_takes_over_old_copies_even_after_the_vault_moved_on(world):
     assert (folder / "MEMORY.md").read_text() == f"{START}\n# Index\n\n- [style](feedback_style.md): changed\n{END}\n"
 
 
+@pytest.mark.parametrize("elsewhere", ["Notes/blank.md", "Memory/other.md"])
+def test_an_upgrade_keeps_a_file_whose_bytes_the_vault_only_stored_under_another_path(world, elsewhere):
+    folder = world.claude(world.vault)
+    put(world.vault / elsewhere, "")
+    world.commit()
+    copied_by_0_12(world, folder)
+    put(folder / "scratch.md", "")
+    world.stop(world.vault)
+    assert (folder / "scratch.md").exists()
+
+
 def test_an_upgrade_drops_old_pointers_from_an_index_claude_added_to(world):
     folder = world.claude(world.vault)
     world.memory("MEMORY.md", "# Index\n\n- [style](feedback_style.md): short commits\n- [gone](gone.md): x\n")
