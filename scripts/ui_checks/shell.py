@@ -715,3 +715,21 @@ def check_the_open_menu_holds_the_focus_and_gives_it_back(site: Callable[..., Si
     page.locator("#rail").get_by_role("link", name="Memories").click()
     page.locator("#rail").wait_for(state="hidden")
     soon(page, lambda: focused(page) == "title")
+
+
+def check_the_rail_cuts_long_names_on_its_own_rules(site: Callable[..., Site]) -> None:
+    """A long project or machine name ends in an ellipsis on the rail's own
+    rules: with the thread view's stylesheet off, as a rewrite of it may
+    leave it, the rail is unchanged and nothing spills sideways."""
+    s = site(shop, page_world)
+    given = json.loads(json.dumps(RAIL))
+    given["projects"][0]["name"] = "The bakery's whole long project name " * 3
+    given["machines"][0]["name"] = "A machine with a very long name indeed " * 3
+    railed(s.context, given)
+    page = s.beside(SHOP, at="#/")
+    page.locator("#rail .projects a").first.wait_for()
+    page.evaluate("document.querySelector('link[href=\"/thread.css\"]').disabled = true")
+    for name in (page.locator("#rail .projects .name").first, page.locator("#rail .machines .name").first):
+        assert name.evaluate("""el => { const style = getComputedStyle(el);
+            return style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap' && el.scrollWidth > el.clientWidth; }"""), name.inner_text()
+    assert page.evaluate("document.getElementById('rail').scrollWidth <= document.getElementById('rail').clientWidth")

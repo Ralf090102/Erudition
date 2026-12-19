@@ -171,6 +171,7 @@ td:first-child { min-width: 88px; }
 .projects a { grid-template-columns: 28px minmax(0, 1fr) auto; }
 .places a:hover, .projects a:hover { background: var(--hover); color: inherit; text-decoration: none; }
 #rail a[aria-current="page"] { background: var(--hover); font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); }
+#rail .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .places .count { color: var(--text-muted); }
 .places .count.accent { color: var(--accent); }
 .rail-label { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
