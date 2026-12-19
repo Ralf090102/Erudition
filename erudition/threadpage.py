@@ -540,11 +540,11 @@ class Threads:
 
 def setting_events(vault: Path, bound: Bound) -> list[dict[str, Any]]:
     """Each change made from `bound`'s thread to its account's settings,
-    and each undo, as `contextsettings` recorded them. A record still
-    pending (its settings write may never have landed) isn't told."""
-    folder = vault / contextsettings.CHANGES / bound.account
+    and each undo, as `contextsettings` recorded them; only that thread's
+    records are opened. A record still pending (its settings write may
+    never have landed) isn't told."""
     found = []
-    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+    for path in contextsettings.thread_records(vault, bound.account, bound.thread):
         record = dailynote.read_json(path)
         fields = [record.get(key) for key in ("item", "kind", "before", "after", "at")]
         if record.get("thread") != bound.thread or record.get("pending") or not all(

@@ -18,7 +18,11 @@ could prevent. Every key and entry the change doesn't own keeps its value
 and order. Each change is recorded as its own file under the vault's
 `.erudition/sessions/changes/<account>/`, saved `pending` before the
 settings rename and confirmed after it; `undo` puts its `before` back only
-while the setting still equals its `after`.
+while the setting still equals its `after`. A record's name starts with its
+thread's `thread_key`, so one thread's records are found without opening
+the rest (`thread_records`). Each record written also drops the records
+undone more than `UNDONE_KEPT_DAYS` ago and renames a record named before
+v17 to carry its thread's key.
 
 Refusals raise `Refused`: a required item (`bootstrap`'s MCP server, a
 server a `bootstrap` hook needs, a linked vault skill), a deny entry or
@@ -29,7 +33,9 @@ JSON object (comments and trailing commas included) or is a symlink.
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import hashlib
 import json
 import os
 import re
@@ -46,10 +52,14 @@ SERVER_STATES = ("on", "off")
 SKILL_STATES = ("on", "off", "name-only")
 TRIES = 3
 CHANGES = Path(dailynote.WORKDIR) / "sessions" / "changes"
+UNDONE_KEPT_DAYS = 30
 
 Kind = Literal["server", "skill"]
 
 _SERVER_KEY = re.compile(r"[A-Za-z0-9_.-]+")
+_STAMP = "%Y%m%dT%H%M%S%fZ"
+_NOW = "%Y-%m-%dT%H:%M:%S.%fZ"
+_RECORD_NAME = re.compile(r"(?:(?P<key>[0-9a-f]{16})-)?(?P<stamp>\d{8}T\d{12}Z)-[0-9a-f]{8}")
 _HOOK_SERVER = re.compile(r"^mcp__(.+?)__")
 
 
@@ -254,8 +264,8 @@ def undo(acct: Account, change_id: str) -> None:
     """Put change `change_id`'s `before` back, only while the setting still
     equals its `after`; else `Refused("changed since")`. The record stays,
     marked `undone`."""
-    path = acct.changes / f"{change_id}.json"
-    if not re.fullmatch(r"[0-9A-Za-z-]+", change_id) or not path.is_file():
+    path = _record_path(acct, change_id)
+    if path is None:
         raise Refused("no such change")
     change = _record(path)
     if change is None or change.account != acct.name:
@@ -288,6 +298,7 @@ def undo(acct: Account, change_id: str) -> None:
     _write(acct, guarded)
     stamp = _now()
     _save_record(acct, path, Change(**{**asdict(change), "undone": stamp}))
+    _tidy(acct)
 
 
 def _change(acct: Account, kind: Kind, item: str, to: str, apply, thread: str | None) -> Change | None:
@@ -295,7 +306,7 @@ def _change(acct: Account, kind: Kind, item: str, to: str, apply, thread: str | 
     confirms it after, so a crash between the two leaves a record that
     still owns what the rename wrote."""
     at = _now()
-    change_id = f"{at.replace(':', '').replace('-', '').replace('.', '')}-{uuid.uuid4().hex[:8]}"
+    change_id = f"{thread_key(thread)}-{at.replace(':', '').replace('-', '').replace('.', '')}-{uuid.uuid4().hex[:8]}"
     path = acct.changes / f"{change_id}.json"
     made: list[Change] = []
 
@@ -309,7 +320,79 @@ def _change(acct: Account, kind: Kind, item: str, to: str, apply, thread: str | 
     if not _write(acct, guarded, before_rename):
         return None
     _save_record(acct, path, made[0])
+    _tidy(acct)
     return made[0]
+
+
+def thread_key(thread: str | None) -> str:
+    """The start of the name of every record made from `thread`; a change
+    made from no thread has the key of the empty name."""
+    return hashlib.sha256((thread or "").encode(errors="surrogatepass")).hexdigest()[:16]
+
+
+def thread_records(vault: Path, account: str, thread: str) -> list[Path]:
+    """The record files of `account`'s changes made from `thread`, oldest
+    first, found by name; a key two threads share brings the other's too,
+    so a reader still checks each record's `thread`."""
+    folder = Path(vault) / CHANGES / account
+    return sorted(folder.glob(f"{thread_key(thread)}-*.json")) if folder.is_dir() else []
+
+
+def _record_path(acct: Account, change_id: str) -> Path | None:
+    """The record file of `change_id`, also when `_tidy` renamed it since
+    the page was given its name from before v17."""
+    found = _RECORD_NAME.fullmatch(change_id)
+    if found is None:
+        return None
+    path = acct.changes / f"{change_id}.json"
+    if path.is_file():
+        return path
+    renamed = [] if found["key"] else sorted(acct.changes.glob(f"*-{change_id}.json"))
+    return renamed[0] if renamed else None
+
+
+def _tidy(acct: Account) -> None:
+    """Drop the records undone more than `UNDONE_KEPT_DAYS` ago and give a
+    record named before v17 its thread's key. Only those two kinds are
+    opened: a record is undone after it was made, and its name holds when
+    it was made. Another writer may have moved a file first; that file is
+    left to it."""
+    if not acct.changes.is_dir():
+        return
+    oldest = _parsed(_now()) - dt.timedelta(days=UNDONE_KEPT_DAYS)
+    for path in acct.changes.glob("*.json"):
+        found = _RECORD_NAME.fullmatch(path.stem)
+        if found is None or (found["key"] and not _made_before(found["stamp"], oldest)):
+            continue
+        record = dailynote.read_json(path)
+        undone = record.get("undone")
+        with contextlib.suppress(OSError):
+            if isinstance(undone, str) and _undone_before(undone, oldest):
+                path.unlink()
+            elif not found["key"]:
+                thread = record.get("thread")
+                os.replace(path, path.with_name(f"{thread_key(thread if isinstance(thread, str) else None)}-{path.name}"))
+
+
+def _made_before(stamp: str, oldest: dt.datetime) -> bool:
+    """Whether a record's name says it was made before `oldest`; a name
+    that holds no real time says so too, so its record is opened."""
+    try:
+        return dt.datetime.strptime(stamp, _STAMP).replace(tzinfo=dt.timezone.utc) < oldest
+    except ValueError:
+        return True
+
+
+def _undone_before(undone: str, oldest: dt.datetime) -> bool:
+    try:
+        return _parsed(undone) < oldest
+    except ValueError:
+        return False
+
+
+def _parsed(stamp: str) -> dt.datetime:
+    """A time as `_now` writes it."""
+    return dt.datetime.strptime(stamp, _NOW).replace(tzinfo=dt.timezone.utc)
 
 
 _WRITING: dict[str, threading.Lock] = {}
@@ -482,4 +565,4 @@ def _save_record(acct: Account, path: Path, change: Change) -> None:
 
 
 def _now() -> str:
-    return dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+    return dt.datetime.now(dt.timezone.utc).strftime(_NOW)
