@@ -205,7 +205,7 @@ def theme_from(id: str, data: dict[str, object], source: Literal["built-in", "va
 def _roles(value: object, where: str, notes: list[str]) -> dict[str, str]:
     if not isinstance(value, dict):
         raise ValueError(f"its {where} isn't an object")
-    roles = {}
+    roles: dict[str, str] = {}
     for role, colour in value.items():
         if role in ALIASES and is_hex(colour):
             notes.append(f"{where}: {role} is now {ALIASES[role]}")
