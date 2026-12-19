@@ -223,7 +223,7 @@
     "total": 11
    },
    "about": {
-    "version": "0.17.1",
+    "version": "<version>",
     "vault_pin": "0.13.0"
    },
    "schema": 2,
@@ -3286,7 +3286,8 @@
      "ridge": null,
      "link": "https://app.t3.codes/threads/env-page/thread-bakery"
     }
-   ]
+   ],
+   "problems": []
   }
  },
  {
@@ -4360,7 +4361,7 @@
     "total": 11
    },
    "about": {
-    "version": "0.17.1",
+    "version": "<version>",
     "vault_pin": "0.13.0"
    },
    "schema": 2,

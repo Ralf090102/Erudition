@@ -109,7 +109,7 @@ def plain(answer: object, vault: Path) -> object:
             return "<key>"
         if key in ("at", "generated_at", "deleted") and TIME.fullmatch(value):
             return "<time>"
-        return "<version>" if key in ("erudition", "installed") and value == erudition.__version__ else value
+        return "<version>" if key in ("erudition", "installed", "version") and value == erudition.__version__ else value
 
     return put(answer)
 

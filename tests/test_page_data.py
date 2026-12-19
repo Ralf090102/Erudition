@@ -9,9 +9,12 @@ from __future__ import annotations
 import datetime as dt
 import http.client
 import json
+import os
+import re
 import sys
 import threading
 import time
+from pathlib import Path
 
 import pytest
 
@@ -532,3 +535,44 @@ def test_a_broken_manifest_fails_panels_and_projects_not_the_page(vault, page, c
     status, answer = server.ask("/api/active", {})
     assert status == 200 and [row["project"] for row in answer["threads"]] == [None]
     assert answer["problems"] == [{"part": "project", "message": home.where_the_error_is("acme")}]
+
+
+SHAPES = Path(__file__).parents[1] / "specs/v17/evidence/page-data.md"
+EXAMPLE = re.compile(r"(<!-- example: (?P<name>[a-z ,']+) -->\n```json\n)(?P<body>(?:(?!```).)*?)(\n?```)", re.DOTALL)
+
+
+def examples() -> dict[str, object]:
+    """Each example of the shapes file, cut from the page fixtures."""
+    visits = {viewer: json.loads((Path(__file__).parent / f"fixtures/page/{viewer}.json").read_text(encoding="utf-8"))
+              for viewer in ("personal", "acme")}
+
+    def answer(viewer: str, route: str, n: int = 0, **request: object) -> dict:
+        found = [step for step in visits[viewer] if step["route"] == route and all(
+            step.get("request", {}).get(key) == value for key, value in request.items())]
+        return found[n]["answer"]
+
+    document = answer("personal", "POST /api/thread", thread="thread-garden")
+    parts = answer("personal", "POST /api/split", thread="thread-garden")["split"]["parts"]
+    last_home = [step["answer"] for step in visits["personal"] if step["route"] == "GET /api/home"][-1]
+    return {
+        "a thread row": answer("personal", "POST /api/active")["threads"][0],
+        "the thread document's new keys": {
+            **{key: document[key] for key in ("thread_state", "waiting_known", "link", "waiting", "near", "frees", "turns_left")},
+            "context": {"groups": document["context"]["groups"]}},
+        "a part of the split": next(part for part in parts if part["name"] == "MCP tools"),
+        "rail": last_home["rail"],
+        "waiting on you": answer("acme", "GET /api/home")["waiting"],
+        "about": last_home["about"],
+        "new since the mark": answer("personal", "POST /api/memories")["new"],
+        "seen": {"request": {"at": "2026-03-10T09:00:00+01:00"}, "answer": answer("personal", "POST /api/seen")},
+    }
+
+
+def test_each_example_in_the_shapes_file_comes_from_the_fixtures():
+    """`PAGE_FIXTURES=write` writes them in, after the fixtures."""
+    text = SHAPES.read_text(encoding="utf-8")
+    made = {name: json.dumps(value, indent=1, ensure_ascii=False) for name, value in examples().items()}
+    if os.environ.get("PAGE_FIXTURES") == "write":
+        SHAPES.write_text(EXAMPLE.sub(lambda m: m[1] + made[m["name"]] + "\n```", text), encoding="utf-8", newline="\n")
+        return
+    assert {m["name"]: m["body"].removesuffix("\n") for m in EXAMPLE.finditer(text)} == made

@@ -20,6 +20,7 @@ import contextlib
 import datetime as dt
 import hashlib
 import heapq
+import itertools
 import json
 import os
 import posixpath
@@ -879,7 +880,7 @@ def turns_left(record: sessions.Record, limit: int | None) -> dict[str, Any] | N
     when the steps didn't grow. A first step from nothing is the setup
     coming in, not a turn."""
     sizes = [record.step_start, *(step["tokens"] for step in record.steps)]
-    growth = [after - before for before, after in zip(sizes, sizes[1:])][1 if not record.step_start else 0:]
+    growth = [after - before for before, after in itertools.pairwise(sizes)][1 if not record.step_start else 0:]
     if limit is None or len(record.steps) < TURNS_FROM:
         return None
     median = statistics.median(growth[-TURNS_OVER:])

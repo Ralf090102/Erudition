@@ -123,7 +123,7 @@
     "total": 4
    },
    "about": {
-    "version": "0.17.1",
+    "version": "<version>",
     "vault_pin": "0.13.0"
    },
    "viewer": "acme",
@@ -1996,7 +1996,8 @@
      },
      "link": "https://app.t3.codes/threads/env-page/thread-bakery"
     }
-   ]
+   ],
+   "problems": []
   }
  },
  {
@@ -2824,7 +2825,7 @@
     "total": 4
    },
    "about": {
-    "version": "0.17.1",
+    "version": "<version>",
     "vault_pin": "0.13.0"
    },
    "viewer": "acme",
