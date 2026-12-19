@@ -13,6 +13,7 @@ import {h, btn, muted, failed, reason} from "./dom.js";
 import {call} from "./server.js";
 import * as look from "./look.js";
 import {homeDoc, homeFailed, refresh} from "./rail.js";
+import {bar} from "./ridge.js";
 
 const TABS = [["appearance", "Appearance"], ["home", "Home"], ["context", "Context window"],
   ["access", "Account and access"], ["machines", "Machines"], ["about", "About"]];
@@ -49,11 +50,14 @@ function settle(upTo, error) {
   for (const [key, {turn}] of Object.entries(V.pending)) {
     if (turn > upTo) continue;
     delete V.pending[key];
-    V.said[key] = error ? {text: `Not saved: ${reason(error)}.`, bad: true} : {text: "Saved", bad: false};
+    V.said[key] = error ? {text: `Not saved: ${refusal(key, error)}.`, bad: true} : {text: "Saved", bad: false};
   }
   say(error ? `Not saved: ${reason(error)}.` : "Saved");
   draw();
 }
+/* The server names the setting in its rule ("idle_hours is a whole number
+   from 0 to 24"); by its row the rule is enough. */
+const refusal = (key, error) => error.startsWith(`${key} is `) ? `give ${error.slice(key.length + 4)}` : reason(error);
 
 /* --- rows and controls --- */
 
@@ -94,7 +98,7 @@ function accent() {
   const now = (shown("accent") || S.look.default_accent).toLowerCase();
   const hex = h("input", {type: "text", class: "hex mono", "data-k": "accent hex", "aria-label": "Accent as a hex colour", "aria-describedby": "accent-about",
     spellcheck: "false", autocomplete: "off", maxlength: 7, "aria-invalid": V.hex?.bad ? "true" : null,
-    oninput: event => { V.hex = {text: event.target.value, bad: false}; },
+    oninput: event => { V.hex = {text: event.target.value, bad: false}; paintSamples(); },
     onchange: event => {
       const text = event.target.value.trim();
       if (!HEX.test(text)) {
@@ -116,6 +120,42 @@ function theme() {
     S.look.refused.map(one => h("option", {value: one.id, disabled: true}, `${stem(one.id)} (can't be used)`)));
   return select;
 }
+/* The preview: one card on the night ground and one on the day ground, in
+   the saved palettes with what is chosen but not saved yet put over them. */
+const SAMPLE = {conversation: 397_000, tools: 214_000, servers: 55_000, memory: 22_000, system: 17_000};
+const SAMPLE_ROLES = {canvas: "canvas", surface: "surface", text: "text", textMuted: "text-muted", border: "border", input: "input",
+  accent: "accent", accentFill: "accent-fill", accentFillForeground: "accent-fill-fg", contextConversation: "ctx-conversation",
+  contextToolResults: "ctx-tools", contextServers: "ctx-servers", contextMemory: "ctx-memory", contextSystem: "ctx-system"};
+function unsaved() {
+  const typed = V.hex && HEX.test(V.hex.text.trim()) ? V.hex.text.trim() : null;
+  const pickedTheme = "theme" in V.pending ? S.look.themes.find(one => one.id === V.pending.theme.value) : null;
+  const picked = typed ?? ("accent" in V.pending ? V.pending.accent.value || (pickedTheme?.swatch[2] ?? S.look.default_accent) : null);
+  return {accent: picked ?? (pickedTheme && !shown("accent") ? pickedTheme.swatch[2] : null), canvases: pickedTheme?.swatch};
+}
+function paintSamples() {
+  const {accent, canvases} = unsaved();
+  for (const card of document.querySelectorAll(".sample")) {
+    const ground = card.dataset.ground, colours = S.look.palettes[ground];
+    for (const [role, name] of Object.entries(SAMPLE_ROLES)) card.style.setProperty(`--${name}`, colours[role]);
+    if (canvases) for (const name of ["canvas", "surface"]) card.style.setProperty(`--${name}`, canvases[ground === "light" ? 0 : 1]);
+    if (accent) for (const name of ["accent", "accent-fill"]) card.style.setProperty(`--${name}`, accent);
+  }
+}
+function sample(ground, word) {
+  const set = shown("appearance");
+  return h("div", {class: "sample", "data-ground": ground}, h("p", {class: "mono muted"}, set === ground ? `${word} · in use` : word),
+    h("div", {class: "figures"}, h("span", {class: "numeral accent"}, "87%"), h("span", {class: "mono muted"}, "783k of 900k")),
+    bar(SAMPLE, 90_000, {total: 900_000}),
+    h("p", {class: "acts"}, h("span", {class: "button fill"}, "Open in T3 Code"), h("span", {class: "button"}, "Compact"),
+      h("span", {class: "mono accent to-fix"}, "2 to fix")));
+}
+function preview() {
+  const figure = h("figure", {class: "samples", "aria-label": "Preview: a thread near its limit, at night and by day, in the colours chosen"},
+    h("figcaption", {class: "mono muted", "aria-hidden": "true"}, "Preview"),
+    h("div", {class: "pair", "aria-hidden": "true"}, sample("dark", "Night"), sample("light", "Day")));
+  queueMicrotask(paintSamples);
+  return figure;
+}
 function appearance() {
   const own = shown("accent") ? btn("Use the theme's own accent", () => { V.hex = null; save("accent", ""); }, "accent own", "text small") : null;
   return [
@@ -127,6 +167,7 @@ function appearance() {
       S.look.notes.length ? h("small", {class: "muted"}, `This theme: ${S.look.notes.join("; ")}.`) : null),
     row("motion", "Motion", "Chart and bar transitions. Reduced also follows the system setting.",
       choices("motion", [["system", "System"], ["on", "On"], ["reduced", "Reduced"]])),
+    preview(),
   ];
 }
 

@@ -210,3 +210,80 @@ def check_each_settings_tab_has_its_own_address(site: Callable[..., Site]) -> No
     page.wait_for_url("**/#/settings/machines")
     soon(page, lambda: current_tab(page) == "Machines")
     page.locator("#app").get_by_role("heading", name="Machines", exact=True).wait_for()
+
+
+SAMPLE_ACCENT = "ground => getComputedStyle(document.querySelector(`.sample[data-ground=${ground}] .numeral`)).color"
+
+
+def held_saves(page: Page) -> list[Route]:
+    """Every `/api/settings` the page sends waits in the browser until the
+    check lets it go with `continue_()`."""
+    held: list[Route] = []
+    page.route("**/api/settings", held.append)
+    return held
+
+
+def check_the_preview_takes_the_accent_before_the_save(site: Callable[..., Site]) -> None:
+    """A swatch, or a hex colour as it is typed, shows in the preview's night
+    and day cards while nothing is saved; the tab bar takes the accent once
+    the server has it."""
+    s = site(shop, page_world, color_scheme="dark")
+    page = appearance_tab(s)
+    ridge = themes.BUILT_IN["ridge"]
+    for ground, appearance in (("dark", "dark"), ("light", "light")):
+        assert page.evaluate(SAMPLE_ACCENT, ground) == rgb(themes.palette(ridge, appearance)["accent"]), ground
+    before = accent_of_the_tab(page)
+    held = held_saves(page)
+    page.get_by_role("radio", name="Green").check()
+    soon(page, lambda: len(held) == 1)
+    soon(page, lambda: page.evaluate(SAMPLE_ACCENT, "dark") == rgb(themes.ACCENTS["Green"]))
+    assert page.evaluate(SAMPLE_ACCENT, "light") == rgb(themes.ACCENTS["Green"])
+    assert accent_of_the_tab(page) == before
+    held[0].continue_()
+    soon(page, lambda: accent_of_the_tab(page) == rgb(themes.palette(ridge, "dark", themes.ACCENTS["Green"])["accent"]))
+    page.locator("#set-accent").get_by_text("Saved").wait_for()
+    page.get_by_label("Accent as a hex colour").fill("#8458d8")
+    soon(page, lambda: page.evaluate(SAMPLE_ACCENT, "light") == rgb("#8458d8"))
+    assert len(held) == 1 and threadpage.settings(s.vault, "personal")["accent"] == themes.ACCENTS["Green"]
+
+
+def check_an_invalid_hex_is_refused_in_place(site: Callable[..., Site]) -> None:
+    """The typed text stays to be put right, the row says why, and nothing
+    is sent: the stored accent is the one before."""
+    s = site(themed("ridge", accent=themes.ACCENTS["Blue"]), page_world)
+    page = appearance_tab(s)
+    held = held_saves(page)
+    field = page.get_by_label("Accent as a hex colour")
+    assert field.input_value() == themes.ACCENTS["Blue"]
+    field.fill("#12345z")
+    field.press("Enter")
+    page.locator("#set-accent").get_by_text("Not a colour: write it as #rrggbb, like #d42a20.").wait_for()
+    assert field.input_value() == "#12345z" and field.get_attribute("aria-invalid") == "true"
+    page.wait_for_timeout(400)
+    assert not held and threadpage.settings(s.vault, "personal")["accent"] == themes.ACCENTS["Blue"]
+    assert page.get_by_role("radio", name="Blue").is_checked()
+
+
+def check_a_refused_save_puts_the_control_back(site: Callable[..., Site]) -> None:
+    """With the settings route failing the choice returns to the stored one
+    and its row says why; a number the server refuses is put back with the
+    server's rule."""
+    s = site(shop, page_world)
+    page = appearance_tab(s)
+    page.route("**/api/settings", lambda route: route.fulfill(status=500, json={"error": "The disk is full."}))
+    page.get_by_role("radio", name="Night").check()
+    page.locator("#set-appearance").get_by_text("Not saved: The disk is full.").wait_for()
+    day_or_night = page.get_by_role("radiogroup", name="Day or night")
+    assert day_or_night.get_by_role("radio", name="System").is_checked() and not day_or_night.get_by_role("radio", name="Night").is_checked()
+    page.unroute("**/api/settings")
+    go(page, "#/settings/home")
+    hours = page.get_by_label("Idle threads")
+    hours.fill("30")
+    hours.press("Enter")
+    page.locator("#set-idle_hours").get_by_text("Not saved: give a whole number from 0 to 24.").wait_for()
+    assert hours.input_value() == "2" and threadpage.settings(s.vault, "personal")["idle_hours"] == 2
+    hours.fill("6")
+    hours.press("Enter")
+    page.locator("#set-idle_hours").get_by_text("Saved").wait_for()
+    assert threadpage.settings(s.vault, "personal")["idle_hours"] == 6
+    s.trouble[:] = [text for text in s.trouble if not re.search(r"status of (400|500)\b", text)]

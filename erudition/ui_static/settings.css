@@ -74,3 +74,19 @@
   .set .how { justify-content: flex-start; }
   .set .said { text-align: left; }
 }
+
+/* The preview's cards: each sets the roles of its own ground (settings.js). */
+.samples { margin: 22px 0 0; display: grid; gap: 10px; }
+.samples .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.sample { display: grid; gap: 8px; padding: 16px; background: var(--surface); color: var(--text); border: 1px solid var(--border);
+  border-radius: var(--rounded-card); min-width: 0; }
+.sample .figures { margin-top: 2px; }
+.sample .numeral { font-size: var(--typography-numeral-setting-font-size); }
+.sample .acts { margin-top: 4px; }
+.sample .button { cursor: default; }
+.sample .button:hover { background: none; }
+.sample .button.fill, .sample .button.fill:hover { background: var(--accent-fill); color: var(--accent-fill-fg); border-color: var(--accent-fill); }
+.sample .to-fix { margin-left: auto; }
+@media (max-width: 600px) {
+  .samples .pair { grid-template-columns: minmax(0, 1fr); }
+}
