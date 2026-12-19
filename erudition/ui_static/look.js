@@ -9,7 +9,13 @@ const ROLE_VARS = {
   canvas: "canvas", surface: "surface", text: "text", textMuted: "text-muted", border: "border", input: "input",
   accent: "accent", accentForeground: "accent-fg", accentSurface: "accent-surface", focus: "focus", error: "error",
   codeBackground: "code-bg", changeBackground: "change-bg", searchMatchBackground: "match-bg",
-  contextSetup: "ctx-setup", contextConversation: "ctx-conversation", contextNotes: "ctx-notes",
+  panel: "panel", panelText: "panel-text", panelMuted: "panel-muted", panelAccent: "panel-accent", rule: "rule", ok: "ok",
+  contextConversation: "ctx-conversation", contextToolResults: "ctx-tools", contextServers: "ctx-servers",
+  contextMemory: "ctx-memory", contextSystem: "ctx-system",
+  panelContextConversation: "panel-ctx-conversation", panelContextToolResults: "panel-ctx-tools",
+  panelContextServers: "panel-ctx-servers", panelContextMemory: "panel-ctx-memory", panelContextSystem: "panel-ctx-system",
+  /* 0.17's bar roles, answered by contextSystem and contextMemory until v17/13. */
+  contextSetup: "ctx-setup", contextNotes: "ctx-notes",
 };
 const SAVE_WAIT_MS = 150;
 /* Only colours are kept, and only for this tab's login: another account

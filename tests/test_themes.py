@@ -47,13 +47,13 @@ def test_light_and_dark_canvases_are_light_and_dark():
 
 
 def test_a_dark_theme_keeps_its_canvas_in_dark_and_gets_a_light_one():
-    dusk = BUILT_IN["dusk"]
+    dusk = Theme("dusk", "Dusk", "#15161e", "#9d8cf5")
     assert palette(dusk, "dark")["canvas"] == dusk.canvas
     assert contrast(palette(dusk, "light")["canvas"], "#000000") > 15
 
 
 def test_the_picked_accent_replaces_the_themes_own():
-    theme = BUILT_IN["erudition"]
+    theme = BUILT_IN[themes.DEFAULT]
     teal = palette(theme, "light", "#13837a")["accent"]
     assert teal != palette(theme, "light")["accent"]
     assert contrast(teal, "#13837a") < 1.3
@@ -144,28 +144,20 @@ def test_no_folder_gives_the_built_ins(tmp_path):
 
 
 ROOT = __import__("pathlib").Path(__file__).resolve().parent.parent
-CSS_NAMES = {
-    "canvas": "canvas", "surface": "surface", "text": "text", "textMuted": "text-muted", "border": "border", "input": "input",
-    "accent": "accent", "accentForeground": "accent-fg", "accentSurface": "accent-surface", "focus": "focus", "error": "error",
-    "codeBackground": "code-bg", "changeBackground": "change-bg", "searchMatchBackground": "match-bg",
-    "contextSetup": "ctx-setup", "contextConversation": "ctx-conversation", "contextNotes": "ctx-notes",
-}
 
 
-def test_the_stylesheet_and_design_md_hold_the_default_theme():
-    """The page's first look, and the design record, are what `themes.py`
-    derives for the built-in default: none drifts from the others."""
+def test_design_md_holds_the_default_theme():
+    """The design record is what `themes.py` derives for the built-in
+    default. (`style.css` keeps 0.17's first-paint colours until v17/04
+    redraws it; the server's look replaces them before the page shows.)"""
     import re
 
-    light, dark = (palette(BUILT_IN[themes.DEFAULT], a) for a in APPEARANCES)
-    css = (ROOT / "erudition/ui_static/style.css").read_text(encoding="utf-8")
-    for role, name in CSS_NAMES.items():
-        assert f"--{name}: light-dark({light[role]}, {dark[role]});" in css, role
     design = (ROOT / "DESIGN.md").read_text(encoding="utf-8").split("\n---\n", 1)[0]
-    for appearance, colours in (("light", light), ("dark", dark)):
+    for appearance in APPEARANCES:
+        colours = palette(BUILT_IN[themes.DEFAULT], appearance)
         block = design.split(f"\n  {appearance}:\n", 1)[1].split("\n  dark:\n", 1)[0]
         kept = dict(re.findall(r'^    ([a-z-]+): "(#[0-9a-f]{6})"$', block, re.M))
-        for role in ("canvas", "surface", "text", "textMuted", "accent", "error"):
+        for role in ROLES:
             assert kept[re.sub(r"([A-Z])", lambda m: "-" + m[1].lower(), role)] == colours[role], (appearance, role)
 
 
@@ -175,3 +167,121 @@ def test_the_stylesheet_names_no_colour_outside_its_defaults():
     css = (ROOT / "erudition/ui_static/style.css").read_text(encoding="utf-8")
     loose = [line for line in css.splitlines() if re.search(r"#[0-9a-fA-F]{3,8}\b", line) and "light-dark(" not in line]
     assert loose == []
+
+
+# --- Ridge (v17/02) -------------------------------------------------------------------
+
+RIDGE_NIGHT, RIDGE_DAY, RED = "#0b0b0c", "#f4f1ec", "#d42a20"
+NEW_TEXT = {"panelText", "panelMuted", "panelAccent"}
+BARS = ("contextConversation", "contextToolResults", "contextServers", "contextMemory", "contextSystem")
+NEW_SHAPES = {"rule", "ok", *BARS, *(f"panel{bar[0].upper()}{bar[1:]}" for bar in BARS)}
+
+
+def test_ridge_is_the_one_built_in_with_its_grounds_swapped_by_day():
+    """T1 and D16: night is near-black with a paper panel, day the two
+    grounds swapped; red is the default accent."""
+    assert list(BUILT_IN) == ["ridge"] and themes.DEFAULT == "ridge" and themes.DEFAULT_ACCENT == RED
+    night, day = palette(BUILT_IN["ridge"], "dark"), palette(BUILT_IN["ridge"], "light")
+    assert (night["canvas"], night["panel"]) == (RIDGE_NIGHT, RIDGE_DAY)
+    assert (day["canvas"], day["panel"]) == (RIDGE_DAY, RIDGE_NIGHT)
+    assert contrast(night["panelAccent"], RED) < 1.05, "the frames' red on paper is 4.49:1, so it moves only a hair"
+
+
+def test_the_swatches_are_the_six_named():
+    assert list(themes.ACCENTS) == ["Red", "Amber", "Green", "Blue", "Violet", "Rose"]
+    assert themes.ACCENTS["Red"] == RED
+
+
+def test_every_new_role_is_held_to_a_ratio():
+    """T2's roles each sit in the pairs that are checked: text at 4.5:1 on the
+    panel, shapes at 3:1 on what they're drawn on."""
+    assert NEW_TEXT | NEW_SHAPES <= set(ROLES)
+    assert all(themes.TEXT_ON[role] == ("panel",) for role in NEW_TEXT)
+    assert {role for role in NEW_SHAPES if role.startswith("panel")} == {r for r, on in themes.SHAPES_ON.items() if on == ("panel",)}
+    assert {role for role in NEW_SHAPES if not role.startswith("panel")} <= {r for r, on in themes.SHAPES_ON.items() if "canvas" in on}
+
+
+@pytest.mark.parametrize("accent", list(themes.ACCENTS.values()), ids=list(themes.ACCENTS))
+@pytest.mark.parametrize("appearance", APPEARANCES)
+def test_every_swatch_on_ridge_passes_aa(accent, appearance):
+    assert shortfalls(palette(BUILT_IN["ridge"], appearance, accent)) == []
+
+
+def test_the_panel_is_the_far_end_from_the_canvas():
+    """Paper on a dark canvas, near-black on a light one, whatever the canvas."""
+    rng = random.Random(17)
+    for _ in range(200):
+        theme = Theme("x", "X", f"#{rng.randrange(1 << 24):06x}", f"#{rng.randrange(1 << 24):06x}")
+        for appearance in APPEARANCES:
+            colours = palette(theme, appearance)
+            dark_ground = contrast(colours["canvas"], "#ffffff") > contrast(colours["canvas"], "#000000")
+            assert contrast(colours["panel"], "#000000" if dark_ground else "#ffffff") > 15, (theme.canvas, appearance)
+
+
+@pytest.mark.parametrize("removed", ["erudition", "paper", "slate", "moss", "dusk"])
+def test_a_kept_setting_naming_a_removed_built_in_gets_ridge(tmp_path, removed):
+    assert themes.find(tmp_path, None, removed).id == "ridge"
+    assert themes.look(tmp_path, None, removed, "")["theme"] == "ridge"
+
+
+def test_the_two_old_bar_roles_answer_as_their_aliases():
+    """Until v17/13 the 0.17 page draws `contextSetup` and `contextNotes`."""
+    for appearance in APPEARANCES:
+        colours = palette(BUILT_IN["ridge"], appearance)
+        assert colours["contextSetup"] == colours["contextSystem"]
+        assert colours["contextNotes"] == colours["contextMemory"]
+
+
+def test_a_theme_written_for_0_17_loads_with_one_note(tmp_path):
+    folder = tmp_path / themes.FOLDER
+    folder.mkdir(parents=True)
+    (folder / "Old.json").write_text(json.dumps({"name": "Old", "canvas": "#fafaf9", "accent": "#4f5bd5",
+                                                 "colors": {"contextSetup": "#6044b5"}}), encoding="utf-8")
+    shown = themes.look(tmp_path, None, "vault/Old", "")
+    assert shown["theme"] == "vault/Old" and shown["refused"] == []
+    assert shown["palettes"]["light"]["contextSystem"] == shown["palettes"]["light"]["contextSetup"] == "#6044b5"
+    assert [note for note in shown["notes"] if "contextSetup" in note] == ["colors: contextSetup is now contextSystem"]
+    assert len(themes.find(tmp_path, None, "vault/Old").notes) == 1
+
+
+def test_every_role_reaches_the_page_as_a_custom_property():
+    """look.js paints each role the server derives; one left out would leave
+    the page on its stylesheet's fallback."""
+    import re
+
+    script = (ROOT / "erudition/ui_static/look.js").read_text(encoding="utf-8")
+    table = script.split("const ROLE_VARS = {", 1)[1].split("};", 1)[0]
+    painted = dict(re.findall(r'(\w+): "([a-z-]+)"', table))
+    assert set(painted) == set(ROLES)
+    assert len(set(painted.values())) == len(painted)
+
+
+def _design_tokens() -> dict[str, str]:
+    """DESIGN.md's front matter flattened to the custom property names
+    `design.md export` gives (`spacing.ruler.depth` is `--spacing-ruler-depth`)."""
+    import re
+
+    front = (ROOT / "DESIGN.md").read_text(encoding="utf-8").split("\n---\n", 1)[0].removeprefix("---\n")
+    category = {"colors": "color"}
+    path: list[tuple[int, str]] = []
+    found = {}
+    for line in front.splitlines():
+        indent, key, value = re.match(r"^( *)([\w.-]+):\s*(.*)$", line).groups()  # type: ignore[union-attr]
+        path = [(i, k) for i, k in path if i < len(indent)]
+        if value:
+            names = [category.get(k, k) for _, k in path] + [key]
+            found["--" + "-".join(re.sub(r"([A-Z])", lambda m: "-" + m[1].lower(), n) for n in names)] = (value[1:-1] if value[:1] == value[-1:] and value[:1] in "\"'" else value)
+        else:
+            path.append((len(indent), key))
+    return found
+
+
+def test_every_token_in_tokens_css_is_in_design_md():
+    import re
+
+    css = (ROOT / "erudition/ui_static/tokens.css").read_text(encoding="utf-8")
+    declared = dict(re.findall(r"^\s*(--[\w-]+):\s*([^;]+);", css, re.M))
+    assert declared, "tokens.css declares nothing"
+    design = _design_tokens()
+    assert {name: value for name, value in declared.items() if design.get(name) != value} == {}
+    assert not any(name.startswith("--color-") for name in declared), "colours reach the page as roles, through look.js"
