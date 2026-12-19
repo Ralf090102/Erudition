@@ -442,13 +442,16 @@ def memory(page: Page, words: str) -> Locator:
 THREE = "- [ ] First\n- [ ] Second\n- [ ] Third\n"
 
 
-def working(site: Callable[..., Site], at: str = "") -> tuple[Site, Page]:
-    """The thread's tab, with First, Second and Third to do."""
+def working(site: Callable[..., Site], at: str = "", counted: bool = False) -> tuple[Site, Page]:
+    """The thread's tab, with First, Second and Third to do; `counted`, with
+    `ANSWERS_HANDLED` in place before the page's own scripts ask anything."""
     def change(vault: Path) -> None:
         shop(vault)
         write_objectives(vault, "- [ ] Holiday menu page\n", THREE)
 
     s = site(change, page_world)
+    if counted:
+        s.context.add_init_script(f"({ANSWERS_HANDLED})()")
     page = s.beside(SHOP, at=at)
     page.locator(".objective, .memory, .hit").first.wait_for()
     page.locator(".part.setup").wait_for() if not at else None

@@ -266,23 +266,34 @@ def check_typed_text_outlives_its_memory(site: Callable[..., Site]) -> None:
     s.trouble[:] = [text for text in s.trouble if "404" not in text]
 
 
+def handled(page: Page) -> None:
+    """Until the page has read every answer it asked for (`ANSWERS_HANDLED`).
+    Polled from here: the page's CSP refuses the string `wait_for_function`
+    evaluates once an init script is in place."""
+    for _ in range(600):
+        if page.evaluate("window.asking") == 0:
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError(f"{page.evaluate('window.asking')} answers never read")
+
+
 def check_an_unchanged_answer_draws_nothing(site: Callable[..., Site]) -> None:
     """Waits for the page to have handled every answer it asked for, not for
     a fixed time: under load a view's first answers came after 500 ms and
-    were counted as a redraw."""
-    s, page = working(site, at="#/memories")
+    were counted as a redraw. The count starts before the page asks
+    anything, so a slow first answer (the thread's split) is waited for too."""
+    s, page = working(site, at="#/memories", counted=True)
     count = "window.drawn = 0; new MutationObserver(() => window.drawn++).observe(document.querySelector('#app'), {childList: true})"
-    page.evaluate(ANSWERS_HANDLED)
     page.evaluate(count)
     for at, path in (("", "memories"), (f"#/note/{OVEN}", "note"), (f"#/note/{BAKERY}", "objectives")):
         if at:
             with page.expect_response(f"**/api/{path}"):
                 go(page, at)
-        page.wait_for_function("window.asking === 0")
+        handled(page)
         page.evaluate("window.drawn = 0")
         with page.expect_response(f"**/api/{path}"):
             come_back(page)
-        page.wait_for_function("window.asking === 0")
+        handled(page)
         assert page.evaluate("drawn") == 0, path
 
 
