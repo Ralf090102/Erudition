@@ -87,3 +87,9 @@ D1, plus: searching T3 Code threads; threads of linked machines; a provider othe
 - **Motion:** short, subtle transitions on hover, folds opening, changes between screens, toasts and the context bar filling. All of it goes when the system asks for reduced motion.
 - **Responsive** from the panel beside a thread (400 px) up to a full window.
 - Release as 0.16.0 when every check passes, then both machines get it through personal threads, as with 0.15.0.
+
+**A7 (2026-12-19, ticket 11, the two sweeps).** `/code-review high` over v13's diff (v0.12.0..v0.13.0: 9 findings) and over 0.14.1's (v0.14.0..v0.14.1: 8). Settled by the coordinator:
+- **Memory mirror:** the record now gains a `writing` entry before the first file is replaced (the digests each file may hold, the index blocks, whether it is a first run), and the final record, still written last, drops it. A crash between the copies and the record leaves copies the next run knows as Erudition's. v13/02's "written atomically and last" still holds for the final record. Schema stays 1.
+- **Linked machine threads, all toward closed:** a linked project's origin is the remote T3 Code names `origin` (`repositoryIdentity.locator.remoteName`), anything else or any other answer shape is "no origin", which stays closed even when a zone claims the folder by name; off a Windows drive path, folder names match exactly; an ssh alias host on a linked machine matches no remote prefix and is never resolved here; an `environmentId` equal to `<T3CODE_HOME>/userdata/environment-id` is this machine. 0.14.1's stored `"origin": null` entries count as no origin.
+- **Left as decided:** a corrupt or unknown-schema mirror record is treated as empty and keeps differing files (v13/02 prd); the health summary stays in the tracked vault (v13 D12). The cookie finding no longer applies (v14 T1), nor `erudition ui` in the refused-commands sweep (v14 D5).
+
