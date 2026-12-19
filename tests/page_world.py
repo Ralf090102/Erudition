@@ -217,6 +217,7 @@ if sys.argv[1:3] == ["thread", "show"]:
 elif sys.argv[1:3] == ["thread", "send"]:
     with open(here / "t3-sent.jsonl", "a", encoding="utf-8") as sent:
         sent.write(json.dumps({"thread": sys.argv[3], "text": sys.stdin.read()}) + "\\n")
+    print(json.dumps({"threadId": sys.argv[3], "delivery": "queued"}))
 else:
     sys.exit(1)
 """
@@ -225,8 +226,9 @@ else:
 def fake_t3(folder: Path, monkeypatch) -> None:
     """T3 Code's `t3` as the page uses it: `thread show` says how many
     requests wait (`t3-pending` beside it, else none), `thread send` writes
-    the message to `t3-sent.jsonl` beside it. The real one's shape is v16's
-    fact 4 and threadpage's `_waits_on_answer`."""
+    the message to `t3-sent.jsonl` beside it and says it was queued. The
+    real one's shape is v16's fact 4, threadpage's `_waits_on_answer`, and
+    v17/03's `--json` delivery."""
     folder.mkdir(exist_ok=True)
     script = folder / "fake_t3.py"
     script.write_text(FAKE_T3, encoding="utf-8")
