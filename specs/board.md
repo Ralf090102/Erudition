@@ -231,8 +231,8 @@ Before wave 1: 0.17.2 (five fixes, logged under Post-release in `v16/plan.md`) i
 | 01 | [facts](v17/tickets/01-facts/prd.md) | done (evidence/facts.md; plan amended from it) · orchestrated · opus-5.5 · 0 critic rounds (spike, checked by coordinator) · pass · 0 conflicts | 0.17.2 merged | 1 |
 | 02 | [design-system](v17/tickets/02-design-system/prd.md) | done (merged tree: 3613 passed, ui_check 103/103 before the fill role; design.md lint 0 errors) · orchestrated · opus-5.5 · 1 critic round, 1 must-fix fixed by coordinator · pass · 0 conflicts | 0.17.2 merged | 1 |
 | 03 | [fixes](v17/tickets/03-fixes/prd.md) | done (merged tree: 3631 passed, 13 skipped; ruff, mypy clean; P7 runs on Windows CI only) · orchestrated · opus-5.5 · 1 critic round, 2 must-fix fixed by coordinator · pass · 0 conflicts | 01 | 2 |
-| 04 | [shell](v17/tickets/04-shell/prd.md) | ready | 02 | 2 |
-| 05 | [page-data](v17/tickets/05-page-data/prd.md) | ready | 01, 03 | 3 |
+| 04 | [shell](v17/tickets/04-shell/prd.md) | done (merged tree with 05: 3737 passed, 13 skipped; ui_check 123/123) · orchestrated · opus-5.5 · 2 critic rounds (2 must-fix, fixed by a second builder) · pass · 1 conflict (tests/page_world.py, fake t3) | 02 | 2 |
+| 05 | [page-data](v17/tickets/05-page-data/prd.md) | done (same merged tree; evidence/page-data.md, frees within 12 % on two real compactions) · orchestrated · opus-5.5 · 2 critic rounds (2 must-fix, fixed by a second builder) · pass · 1 conflict (tests/page_world.py) | 01, 03 | 3 |
 | 06 | [home](v17/tickets/06-home/prd.md) | ready | 04, 05 | 4 |
 | 07 | [thread](v17/tickets/07-thread/prd.md) | ready | 04, 05 | 4 |
 | 08 | [project-data](v17/tickets/08-project-data/prd.md) | ready | 01, 05 | 4 |
