@@ -321,7 +321,7 @@ def t3_thread(thread: str) -> T3Said | None:
                   link if isinstance(link, str) and link.startswith("https://") else None, time.monotonic())
 
 
-def _busy(said: T3Said | None) -> bool:
+def busy(said: T3Said | None) -> bool:
     """T3 Code's word says the thread works or waits on a request."""
     return said is not None and (said.pending > 0 or said.status in T3_WORKING)
 
@@ -451,7 +451,7 @@ class Threads:
         idle_for = dt.timedelta(hours=int(kept["idle_hours"]))
         rows = []
         for bound in self._bound(view):
-            if not _busy(said(bound.thread)) and not _written_since(bound.transcript, now - idle_for):
+            if not busy(said(bound.thread)) and not _written_since(bound.transcript, now - idle_for):
                 continue
             record = self._record(bound)
             last = sessions._timestamp(record.updated) if record else None
@@ -512,15 +512,11 @@ class Threads:
         bound = lookup(self.vault, thread, view)
         return _question(self._record(bound), said) if bound else None
 
-    def written_within(self, seconds: float) -> list[str]:
+    def to_watch(self, seconds: float, busy: set[str]) -> list[Bound]:
         """Every bound thread on this machine, of any account, whose
-        transcript was written in the last `seconds`."""
-        oldest, found = time.time() - seconds, []
-        for bound in self._bound(None):
-            with contextlib.suppress(OSError):
-                if bound.transcript.stat().st_mtime >= oldest:
-                    found.append(bound.thread)
-        return found
+        transcript was written in the last `seconds` or that is in `busy`."""
+        since = dt.datetime.fromtimestamp(time.time() - seconds, dt.timezone.utc)
+        return [bound for bound in self._bound(None) if bound.thread in busy or _written_since(bound.transcript, since)]
 
     def _bound(self, view: AccountView | None) -> list[Bound]:
         """The viewer's bound threads, one a transcript: the latest bound."""

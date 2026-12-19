@@ -445,6 +445,63 @@ def test_the_background_refresh_gives_t3_codes_word_to_the_route(vault, tmp_path
 
 
 
+def said_long_ago(status: str, pending: int = 0) -> threadpage.T3Said:
+    """A word the background refresh kept a minute ago: stale by now."""
+    return threadpage.T3Said(status=status, pending=pending, questions=(), link=None, at=time.monotonic() - 60)
+
+
+@pytest.mark.parametrize("last, asked", [(said_long_ago("running", pending=1), True), (said_long_ago("running"), True),
+                                         (said_long_ago("completed"), False)], ids=["waiting", "working", "idle"])
+def test_a_thread_whose_last_word_was_waiting_or_working_is_asked_about_however_long_ago_it_wrote(vault, last, asked):
+    """A thread waiting on a question writes nothing while it waits: past
+    `t3_written` it is still asked about, so it stays in Waiting on you.
+    `ask` stands in for T3 Code's `t3 thread show`."""
+    garden = threadpage.lookup(vault, "thread-garden")
+    assert garden is not None
+    hours_ago = time.time() - 30 * 3600
+    os.utime(garden.transcript, (hours_ago, hours_ago))
+    told: list[str] = []
+    watch = ui.T3Watch(threadpage.Threads(ui_world.config()), ui.Limits(),
+                       lambda thread: told.append(thread) or said("running", pending=1))
+    watch.kept["thread-garden"] = last
+    watch.refresh()
+    assert sorted(told) == (["thread-bakery", "thread-garden"] if asked else ["thread-bakery"])
+    assert (watch.said("thread-garden") is not None) is asked
+
+
+def test_the_refresh_asks_forty_slow_threads_at_once_and_a_hanging_one_holds_up_none(vault, tmp_path):
+    """`ask` stands in for `t3 thread show`: 0.2 s each, one that hangs. The
+    open page's account's threads are asked about first."""
+    plant_threads(vault, tmp_path, 40)
+    binding = threadpage._file(vault, "thread-bakery", ".json")
+    binding.write_text(json.dumps({**json.loads(binding.read_text(encoding="utf-8")), "at": "2099-01-01T00:00:00+00:00"}),
+                       encoding="utf-8")
+    hangs, told = threading.Event(), []
+
+    def ask(thread: str) -> threadpage.T3Said | None:
+        told.append(thread)
+        if thread == "thread-planted-7":
+            hangs.wait(60)
+            return None
+        time.sleep(0.2)
+        return said("running")
+
+    watch = ui.T3Watch(threadpage.Threads(ui_world.config()), ui.Limits(), ask)
+    watch.asked("acme")
+    refresh = threading.Thread(target=watch.refresh, daemon=True)
+    started = time.perf_counter()
+    refresh.start()
+    try:
+        while len(watch.kept) < 41 and time.perf_counter() - started < ui.Limits().t3_stale:
+            time.sleep(0.05)
+        took = time.perf_counter() - started
+    finally:
+        hangs.set()
+    refresh.join(5)
+    assert len(watch.kept) == 41 and "thread-planted-7" not in watch.kept and took < 6, f"{took:.1f} s"
+    assert not refresh.is_alive() and "thread-bakery" in told[:ui.T3_ASKS_AT_ONCE]
+
+
 def home_of(vault, view=None, live: home.Live | None = None) -> dict:
     seen = home.SeenStore(vault, view.account if view else "personal")
     return home.build(ui_world.config(), ui_world.NOW, seen, view, live or home.Live())
