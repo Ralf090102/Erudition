@@ -745,8 +745,9 @@ def save_settings(vault: Path, account: str, changed: dict[str, bool | str]) -> 
     return settings(vault, account)
 
 
-def count(vault: Path, what: str, today: dt.date) -> None:
-    """One more `what` (of `COUNTED`) today. Days over `KEEP_DAYS` go."""
+def count(vault: Path, account: str, what: str, today: dt.date) -> None:
+    """One more `what` (of `COUNTED`) today, the account's own. Days over
+    `KEEP_DAYS` go."""
     oldest = (today - dt.timedelta(days=KEEP_DAYS)).isoformat()
 
     def change(data: dict[str, Any]) -> dict[str, Any]:
@@ -754,14 +755,20 @@ def count(vault: Path, what: str, today: dt.date) -> None:
         own = days.get(today.isoformat(), {})
         return {**days, today.isoformat(): {**own, what: _number(own.get(what)) + 1}}
 
-    _change(vault, COUNTS, change)
+    _change(vault, _counts_file(account), change)
 
 
-def counts(vault: Path, today: dt.date) -> dict[str, int]:
-    """How often each was counted in the last `COUNT_DAYS` days."""
-    kept = dailynote.read_json(vault / dailynote.WORKDIR / COUNTS)
+def counts(vault: Path, account: str, today: dt.date) -> dict[str, int]:
+    """How often the account counted each in the last `COUNT_DAYS` days."""
+    kept = dailynote.read_json(vault / dailynote.WORKDIR / _counts_file(account))
     days = [kept.get((today - dt.timedelta(days=back)).isoformat()) for back in range(COUNT_DAYS)]
     return {what: sum(_number(day.get(what)) for day in days if isinstance(day, dict)) for what in COUNTED}
+
+
+def _counts_file(account: str) -> str:
+    """The personal account's counts stay where they were before accounts
+    had their own."""
+    return COUNTS if account == access.PERSONAL else f"ui-counts-{account}.json"
 
 
 def _number(value: object) -> int:
