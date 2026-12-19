@@ -141,6 +141,9 @@ async function send(action, leaving = false) {
   drawSoon();
   if (!S.gone) reload();
 }
+/* Drafts approved or discarded here that the server hasn't counted yet:
+   the tab's title leaves them out, as Waiting on you does. */
+export const held = () => D.waiting.reduce((sum, action) => sum + action.items.length, 0);
 export const sendWaiting = () => D.waiting.filter(action => !action.sent).forEach(action => send(action, true));
 
 alsoShow(() => D.waiting.map(action => {

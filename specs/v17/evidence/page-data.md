@@ -47,14 +47,14 @@ The route reads kept data only: the transcript (read on from where the last read
  "near": false,
  "groups": {
   "conversation": 1965,
-  "tools": 43621,
-  "servers": 2100,
+  "tools": 42421,
+  "servers": 3300,
   "memory": 6114,
   "system": 2700
  },
  "reserve": 33000,
  "frees": {
-  "tokens": 33586,
+  "tokens": 32386,
   "mark": "≈"
  },
  "turns_left": {
@@ -168,7 +168,7 @@ New keys beside 0.17's: `thread_state`, `waiting_known`, `link`, `near`, `frees`
  "waiting": null,
  "near": false,
  "frees": {
-  "tokens": 33586,
+  "tokens": 32386,
   "mark": "≈"
  },
  "turns_left": {
@@ -178,8 +178,8 @@ New keys beside 0.17's: `thread_state`, `waiting_known`, `link`, `near`, `frees`
  "context": {
   "groups": {
    "conversation": 1965,
-   "tools": 43621,
-   "servers": 2100,
+   "tools": 42421,
+   "servers": 3300,
    "memory": 6114,
    "system": 2700
   }
@@ -196,17 +196,17 @@ Every part has `fill_group`; every item under it has its part's. A parent's `tok
 {
  "name": "MCP tools",
  "group": "setup",
- "tokens": 2100,
+ "tokens": 3300,
  "items": [
   {
    "name": "my-notes",
-   "tokens": 1025,
+   "tokens": 1610,
    "source": "reported",
    "key": "my-notes",
    "items": [
     {
      "name": "read_note",
-     "tokens": 577,
+     "tokens": 906,
      "source": "reported",
      "key": "mcp__my-notes__read_note",
      "fill_group": "servers",
@@ -214,7 +214,7 @@ Every part has `fill_group`; every item under it has its part's. A parent's `tok
     },
     {
      "name": "write_note",
-     "tokens": 448,
+     "tokens": 704,
      "source": "reported",
      "key": "mcp__my-notes__write_note",
      "fill_group": "servers",
@@ -227,13 +227,13 @@ Every part has `fill_group`; every item under it has its part's. A parent's `tok
   },
   {
    "name": "weather",
-   "tokens": 307,
+   "tokens": 483,
    "source": "reported",
    "key": "weather",
    "items": [
     {
      "name": "forecast",
-     "tokens": 307,
+     "tokens": 483,
      "source": "reported",
      "key": "mcp__weather__forecast",
      "fill_group": "servers",
@@ -246,13 +246,13 @@ Every part has `fill_group`; every item under it has its part's. A parent's `tok
   },
   {
    "name": "my__tracker",
-   "tokens": 768,
+   "tokens": 1207,
    "source": "reported",
    "key": "my__tracker",
    "items": [
     {
      "name": "list_tasks",
-     "tokens": 768,
+     "tokens": 1207,
      "source": "reported",
      "key": "mcp__my__tracker__list_tasks",
      "fill_group": "servers",

@@ -55,7 +55,7 @@ def check_the_look_changes_at_once_and_is_kept(site: Callable[..., Site]) -> Non
     blue = themes.palette(dusk, "dark", themes.ACCENTS["Blue"])["accent"]
     until(lambda: page.evaluate("getComputedStyle(document.querySelector('.segmented .choice:has(:checked)')).backgroundColor") == rgb(blue))
     assert threadpage.settings(s.vault, "personal") | {"open_in_threads": True} == {
-        "open_in_threads": True, "theme": "vault/Dusky", "appearance": "dark", "accent": themes.ACCENTS["Blue"]}
+        **threadpage.DEFAULTS, "open_in_threads": True, "theme": "vault/Dusky", "appearance": "dark", "accent": themes.ACCENTS["Blue"]}
     page.reload()
     page.wait_for_selector("#app[aria-busy=false]")
     assert page.evaluate(body) == rgb(dusk.canvas or "")

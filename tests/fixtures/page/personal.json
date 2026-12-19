@@ -688,17 +688,17 @@
      {
       "name": "MCP tools",
       "group": "setup",
-      "tokens": 2100,
+      "tokens": 3300,
       "items": [
        {
         "name": "my-notes",
-        "tokens": 1025,
+        "tokens": 1610,
         "source": "reported",
         "key": "my-notes",
         "items": [
          {
           "name": "read_note",
-          "tokens": 577,
+          "tokens": 906,
           "source": "reported",
           "key": "mcp__my-notes__read_note",
           "fill_group": "servers",
@@ -706,7 +706,7 @@
          },
          {
           "name": "write_note",
-          "tokens": 448,
+          "tokens": 704,
           "source": "reported",
           "key": "mcp__my-notes__write_note",
           "fill_group": "servers",
@@ -719,13 +719,13 @@
        },
        {
         "name": "weather",
-        "tokens": 307,
+        "tokens": 483,
         "source": "reported",
         "key": "weather",
         "items": [
          {
           "name": "forecast",
-          "tokens": 307,
+          "tokens": 483,
           "source": "reported",
           "key": "mcp__weather__forecast",
           "fill_group": "servers",
@@ -738,13 +738,13 @@
        },
        {
         "name": "my__tracker",
-        "tokens": 768,
+        "tokens": 1207,
         "source": "reported",
         "key": "my__tracker",
         "items": [
          {
           "name": "list_tasks",
-          "tokens": 768,
+          "tokens": 1207,
           "source": "reported",
           "key": "mcp__my__tracker__list_tasks",
           "fill_group": "servers",
@@ -813,7 +813,7 @@
      {
       "name": "Messages",
       "group": "conversation",
-      "tokens": 39086,
+      "tokens": 37886,
       "fill_group": "conversation"
      },
      {
@@ -853,7 +853,7 @@
    "waiting": null,
    "near": false,
    "frees": {
-    "tokens": 33586,
+    "tokens": 32386,
     "mark": "≈"
    },
    "turns_left": {
@@ -866,8 +866,8 @@
    "context": {
     "groups": {
      "conversation": 1965,
-     "tools": 43621,
-     "servers": 2100,
+     "tools": 42421,
+     "servers": 3300,
      "memory": 6114,
      "system": 2700
     },
@@ -951,17 +951,17 @@
       {
        "name": "MCP tools",
        "group": "setup",
-       "tokens": 2100,
+       "tokens": 3300,
        "items": [
         {
          "name": "my-notes",
-         "tokens": 1025,
+         "tokens": 1610,
          "source": "reported",
          "key": "my-notes",
          "items": [
           {
            "name": "read_note",
-           "tokens": 577,
+           "tokens": 906,
            "source": "reported",
            "key": "mcp__my-notes__read_note",
            "fill_group": "servers",
@@ -969,7 +969,7 @@
           },
           {
            "name": "write_note",
-           "tokens": 448,
+           "tokens": 704,
            "source": "reported",
            "key": "mcp__my-notes__write_note",
            "fill_group": "servers",
@@ -982,13 +982,13 @@
         },
         {
          "name": "weather",
-         "tokens": 307,
+         "tokens": 483,
          "source": "reported",
          "key": "weather",
          "items": [
           {
            "name": "forecast",
-           "tokens": 307,
+           "tokens": 483,
            "source": "reported",
            "key": "mcp__weather__forecast",
            "fill_group": "servers",
@@ -1001,13 +1001,13 @@
         },
         {
          "name": "my__tracker",
-         "tokens": 768,
+         "tokens": 1207,
          "source": "reported",
          "key": "my__tracker",
          "items": [
           {
            "name": "list_tasks",
-           "tokens": 768,
+           "tokens": 1207,
            "source": "reported",
            "key": "mcp__my__tracker__list_tasks",
            "fill_group": "servers",
@@ -1076,7 +1076,7 @@
       {
        "name": "Messages",
        "group": "conversation",
-       "tokens": 39086,
+       "tokens": 37886,
        "fill_group": "conversation"
       },
       {
@@ -1104,7 +1104,7 @@
       {
        "name": "Not in the transcript",
        "kind": "other",
-       "tokens": 43000,
+       "tokens": 41800,
        "source": "estimate",
        "times": 1,
        "fill_group": "tools"
@@ -1244,13 +1244,13 @@
       {
        "at": "2026-03-10T07:06:00.000Z",
        "tokens": 50000,
-       "growth": 43000,
+       "growth": 41800,
        "unscaled": false,
        "items": [
         {
          "name": "Not in the transcript",
          "kind": "other",
-         "tokens": 43000,
+         "tokens": 41800,
          "source": "estimate"
         }
        ],
@@ -1653,7 +1653,7 @@
      {
       "name": "Not in the transcript",
       "kind": "other",
-      "tokens": 43000,
+      "tokens": 41800,
       "source": "estimate",
       "times": 1,
       "fill_group": "tools",
@@ -1669,6 +1669,16 @@
       "times": 9,
       "fill_group": "memory",
       "group": "Vault notes"
+     },
+     {
+      "name": "list_tasks",
+      "tokens": 1207,
+      "source": "reported",
+      "key": "mcp__my__tracker__list_tasks",
+      "fill_group": "servers",
+      "listed": 1200,
+      "parent": "my__tracker",
+      "group": "MCP tools"
      },
      {
       "name": "<code>/Shop-Site/CLAUDE.md",
@@ -1690,6 +1700,16 @@
       "group": "Messages"
      },
      {
+      "name": "read_note",
+      "tokens": 906,
+      "source": "reported",
+      "key": "mcp__my-notes__read_note",
+      "fill_group": "servers",
+      "listed": 900,
+      "parent": "my-notes",
+      "group": "MCP tools"
+     },
+     {
       "name": "01-Projects/Garden/CLAUDE.md",
       "tokens": 800,
       "source": "reported",
@@ -1698,13 +1718,13 @@
       "group": "Memory files"
      },
      {
-      "name": "list_tasks",
-      "tokens": 768,
+      "name": "write_note",
+      "tokens": 704,
       "source": "reported",
-      "key": "mcp__my__tracker__list_tasks",
+      "key": "mcp__my-notes__write_note",
       "fill_group": "servers",
-      "listed": 1200,
-      "parent": "my__tracker",
+      "listed": 700,
+      "parent": "my-notes",
       "group": "MCP tools"
      },
      {
@@ -1717,16 +1737,6 @@
       "group": "Messages"
      },
      {
-      "name": "read_note",
-      "tokens": 577,
-      "source": "reported",
-      "key": "mcp__my-notes__read_note",
-      "fill_group": "servers",
-      "listed": 900,
-      "parent": "my-notes",
-      "group": "MCP tools"
-     },
-     {
       "name": "Reply",
       "kind": "reply",
       "tokens": 486,
@@ -1736,16 +1746,6 @@
       "times": 9,
       "fill_group": "conversation",
       "group": "Messages"
-     },
-     {
-      "name": "write_note",
-      "tokens": 448,
-      "source": "reported",
-      "key": "mcp__my-notes__write_note",
-      "fill_group": "servers",
-      "listed": 700,
-      "parent": "my-notes",
-      "group": "MCP tools"
      }
     ],
     "compact": true
@@ -3155,14 +3155,14 @@
      "near": false,
      "groups": {
       "conversation": 1965,
-      "tools": 43621,
-      "servers": 2100,
+      "tools": 42421,
+      "servers": 3300,
       "memory": 6114,
       "system": 2700
      },
      "reserve": 33000,
      "frees": {
-      "tokens": 33586,
+      "tokens": 32386,
       "mark": "≈"
      },
      "turns_left": {

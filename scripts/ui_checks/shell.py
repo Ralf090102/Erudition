@@ -442,8 +442,18 @@ def check_the_rail_draws_its_names_without_its_data(site: Callable[..., Site]) -
     s = site(shop, page_world)
     page = s.beside(SHOP, at="#/memories")
     rail = page.locator("#rail")
+
+    def without_rail(route) -> None:
+        answer = route.fetch()
+        route.fulfill(response=answer, json={key: value for key, value in answer.json().items() if key != "rail"})
+
+    page.route(ASKED_HOME, without_rail)
+    with page.expect_response(ASKED_HOME):
+        come_back(page)
+    page.locator(".memory").first.wait_for()
     assert rail.locator(".places .name").all_inner_texts() == NAV
     assert rail.locator(".places .count").count() == rail.locator(".projects, .machines").count() == 0
+    page.unroute(ASKED_HOME)
     page.route(ASKED_HOME, lambda route: route.fulfill(status=500, json={"error": "disk full"}))
     with page.expect_response(ASKED_HOME):
         come_back(page)

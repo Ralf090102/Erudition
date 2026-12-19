@@ -8,7 +8,7 @@ import {S, $, address, drawSoon} from "./state.js";
 import {h} from "./dom.js";
 import {plural} from "./format.js";
 import {call} from "./server.js";
-import {needs} from "./drafts.js";
+import {needs, held} from "./drafts.js";
 import * as look from "./look.js";
 
 const POLL_MS = 30_000;
@@ -61,7 +61,7 @@ const isCount = n => Number.isInteger(n) && n >= 0;
 export function tabTitle(part) {
   R.part = part ?? "";
   const {waiting, near} = counts();
-  const count = isCount(waiting) ? waiting : R.doc?.needs_you ? needs(R.doc).length : 0;
+  const count = isCount(waiting) ? Math.max(0, waiting - held()) : R.doc?.needs_you ? needs(R.doc).length : 0;
   return `${near > 0 ? "Near limit · " : ""}${count ? `(${count}) ` : ""}Erudition${R.part ? ` · ${R.part}` : ""}`;
 }
 

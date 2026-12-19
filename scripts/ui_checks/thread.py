@@ -460,12 +460,12 @@ def check_what_fills_it_item_by_item(site: Callable[..., Site], shots: Path) -> 
         s, page = filled_in(site, scheme)
         page.locator("#fills .tree").first.wait_for()
         assert page.locator(".chips li").count() == 10, page.locator(".chips").inner_text()
-        assert page.locator(".chips li").first.inner_text().split("\n") == ["Not in the transcript", "\u224843k"]
-        assert rows(page) == ["Messages", "Vault notes", "System prompt", "MCP tools", "Memory files", "Skills"], rows(page)
+        assert page.locator(".chips li").first.inner_text().split("\n") == ["Not in the transcript", "\u224842k"]
+        assert rows(page) == ["Messages", "Vault notes", "MCP tools", "System prompt", "Memory files", "Skills"], rows(page)
         fills = page.locator("#fills")
         line = squeeze(fills.locator(".items > .tree > li").first.inner_text())
-        assert line == "Messages 46k 27% \u2248", line
-        assert squeeze(fills.locator(".items > .tree > li").nth(2).inner_text()) == "System prompt 3k 2% reported"
+        assert line == "Messages 44k 27% \u2248", line
+        assert squeeze(fills.locator(".items > .tree > li").nth(3).inner_text()) == "System prompt 3k 2% reported"
         key = fills.locator(".key")
         assert key.inner_text() == "No mark: exact. reported: as the program reported it. \u2248: Erudition's estimate.", key.inner_text()
         opens(page, "MCP tools")
@@ -576,7 +576,7 @@ def check_a_step_tells_what_came_in_by_keyboard(site: Callable[..., Site], shots
         raise AssertionError("no step takes the focus")
     tip = page.locator(".tip")
     assert tip.is_visible()
-    assert tip.locator("p").all_inner_texts()[0] == "08:06: grew 43k", tip.inner_text()
+    assert tip.locator("p").all_inner_texts()[0] == "08:06: grew 42k", tip.inner_text()
     assert page.evaluate("document.activeElement.classList.contains('big')")
     page.keyboard.press("ArrowRight")
     said = tip.locator("p").all_inner_texts()

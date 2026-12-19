@@ -199,7 +199,7 @@ def test_t3_codes_delegated_thread_ids_are_asked_about_and_no_path_is(tmp_path, 
     assert (threadpage.t3_thread(thread) is not None) is accepted
 
 
-DEFERRED = page_world.CONTEXT.replace("| MCP tools | 2.1k | 1.1% |", "| MCP tools | 766 | 0.4% |\n| MCP tools (deferred) | 19k | 9.5% |").replace(
+DEFERRED = page_world.CONTEXT.replace("| MCP tools | 3.3k | 1.6% |", "| MCP tools | 766 | 0.4% |\n| MCP tools (deferred) | 19k | 9.5% |").replace(
     "| mcp__my__tracker__list_tasks | my__tracker | 1.2k |",
     "| mcp__my__tracker__list_tasks | my__tracker | 1.2k |\n" + "".join(
         f"| mcp__big__tool_{n} | big | 1.6k |\n" for n in range(10)).rstrip("\n"))
@@ -229,7 +229,7 @@ def test_the_five_groups_add_up_to_the_total_the_bar_shows(vault, tmp_path, monk
     assert list(groups) == ["conversation", "tools", "servers", "memory", "system"]
     assert sum(groups.values()) == tokens and min(groups.values()) >= 0
     notes = sum(part["tokens"] for part in split["parts"] if part["name"] == "Vault notes")
-    servers = 766 if context == DEFERRED else 2100
+    servers = 766 if context == DEFERRED else 3300
     assert (groups["system"], groups["servers"], groups["memory"]) == (2700, servers, 2200 + notes)
     assert groups["conversation"] > 0 and groups["tools"] > 0
 

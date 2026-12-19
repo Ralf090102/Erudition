@@ -34,10 +34,10 @@ CONTEXT = """\
 | Category | Tokens | Percentage |
 |----------|--------|------------|
 | System prompt | 2.7k | 1.4% |
-| MCP tools | 2.1k | 1.1% |
+| MCP tools | 3.3k | 1.6% |
 | Memory files | 2k | 1% |
 | Skills | 200 | 0.1% |
-| Messages | 43k | 21.5% |
+| Messages | 41.8k | 20.9% |
 | Free space | 117k | 58.5% |
 | Autocompact buffer | 33k | 16.5% |
 
