@@ -246,3 +246,6 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 - **Editing Why, State and Decisions from the project view:** read-only in v17 (T7).
 - **The other separations drawn in planning** (a paper tape for timelines, hatched gaps): on the design canvas; Ruler was picked (D3).
 
+- **Adding an objective or an inbox line from the page** (suggested 2026-12-19, the user sent it here): the smallest step toward not needing Obsidian, but a new write path with its own access checks and leak tests.
+- **What a compaction dropped** (suggested 2026-12-19): show what the summary kept and offer to save the rest before compacting. Needs a spike on whether the transcript holds enough.
+- **Memory hygiene** (suggested 2026-12-19): memories duplicated, contradicting each other, or never loaded by any thread. Closest to the product's purpose; a version of its own.

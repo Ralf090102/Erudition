@@ -9,6 +9,7 @@ The views v17 doesn't redesign, moved into Ridge with their review faults fixed:
 3. **Search** (F8): a result opens the note at the matching line with the match marked; a Log result is a link to its day; snippets are cut at word ends and show no raw backticks.
 4. **Health** (F5, F11): the summary line agrees with the counts under it (errors named first); a machine on an older version than this one is marked; code is drawn as code; every command has Copy.
 5. **Memories and objectives** (R12): "0 next" shows nothing; memory names in words; a copy marked "also in …".
+6. **New since you last looked** (D17): at the top of Memories, when `new` isn't empty, a section "New since <when>" listing each memory and decision (kind, title, project, when; a decision opens its project, a memory opens itself) and one **Mark seen** button that posts the newest shown item's time, empties the section and clears the rail's count; a failed post says so and keeps the list.
 6. Every existing check for these views still passes; each numbered fault gets a check that fails first.
 
 ## Files

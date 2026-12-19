@@ -1,6 +1,7 @@
 ---
 version: v17
-status: planning
+status: building
+build: orchestrated
 ---
 
 # v17: the page, redrawn as Ridge, with a project view and settings (Erudition 0.18.0)
@@ -43,6 +44,8 @@ Five fixes go out first as 0.17.2, logged under Post-release in `specs/v16/plan.
 | D14 | Out of v17: searching T3 threads (S1), a subagent's own window (S2), approving and editing access from the page (S3), the desktop app (S4). |
 | D15 | The three fonts are bundled in the package. The page never fetches from the network. |
 | D16 | Day appearance: the two grounds swapped, the same structure. |
+| D17 | **New since you last looked:** memories saved and decisions recorded since the user last marked them seen, listed at the top of Memories with one "Mark seen" button, and counted beside Memories in the rail. |
+| D18 | **The tab's title carries the count:** "(N) Erudition" for N items waiting on you, and "Near limit · " before it while a listed thread is at or past `near_limit`; the page is useful as a background tab. |
 
 Technical choices (Claude's; each can be overturned at sign-off):
 
@@ -92,6 +95,8 @@ Order: by share full, largest first; a thread whose share isn't known sorts last
 
 **Rail data**, the key `rail` in `/api/home`: `{"counts":{"memories":214,"log_today":12,"health_to_fix":2},"projects":[{"letter":"B","name":"Bakery site","path":"…","threads":"1 thread working","done":2,"total":5}],"machines":[{"name":"This Mac","state":"ok","threads":2,"last_seen":"…"}],"account":{"vault":"my-notes","name":"Work","reads":5}}`. A machine other than this one gives `threads: null` unless 01 §8 finds a source.
 
+**New since you last looked** (D17). One mark per account on this machine, `.erudition/ui-seen-<account>.json` (`{"seen_at": iso}`; its own file, so it never races the settings), written only by "Mark seen" (`POST /api/seen`), atomically. With no mark, everything of the last 7 days counts as new. New items: memory files the account may read whose `created` (else the file's time) is after the mark; dated lines in the Decisions of project notes the account may read (and their spill notes) whose date is on or after the mark's date. `/api/home`'s `rail.counts` gains `new` (that total), `waiting` (the Waiting on you total) and `near` (listed threads at or past `near_limit`); `/api/memories` gains `new: [{"kind":"memory"|"decision","title","path","project"|null,"at"}]`, newest first, 50 and the total.
+
 **Settings keys** (T11), kept for the account on this machine (`.erudition/ui-settings.json`):
 
 | Key | Type | Values | Default |
@@ -129,6 +134,8 @@ Order: by share full, largest first; a thread whose share isn't known sorts last
 | 12 | links-graph | 08, 11 | 6 |
 | 13 | docs-release | 01–12 | 7 |
 | 14 | smoke-run | 13 | 8 |
+
+D17 is built by 05 (data), 04 (rail count) and 10 (the list); D18 by 05 (counts) and 04 (the title).
 
 If 12 is cut (its own first paragraph), the coordinator marks it `cut` on the board with the evidence, and 13 and 14 read "the links list" wherever they say "the graph".
 

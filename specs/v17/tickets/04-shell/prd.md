@@ -14,7 +14,8 @@ The frame every view sits in, built in Ridge, the drawing code the views share, 
 8. **`ridge.js`**, the drawing every view shares, with its checks here: `bar(groups, reserve, {ground})` (the five parts in the plan's order with 2 px gaps, a part under 1 px still 1 px, `groups: null` drawn as one neutral part of the total with the label "what fills it isn't known yet"); `ridge(points, marks, limit, {ground, interactive})` (points spaced by step with idle gaps capped, every point inside the plot, the limit line and the end labelled, marked moments with labels that don't overlap, a tip on hover and focus that closes on blur and Escape when `interactive`, and a text alternative naming the total, the limit and each compaction); `threadCard(row)` (a row of `/api/active` as the card of the frames, a link to its thread page). `ground` is `canvas` or `panel` and picks the role forms.
 9. **`compact.js`:** the Compact control moved out of `context.js` and `thread.js` unchanged in behaviour (confirm, instructions, refusals), exporting `compactControl(thread, frees)`: a plain button with "Frees N" beside it (D7).
 10. **The slow check** (01 §6) is fixed or split while the checks move, so none runs over 20 s.
-11. Keyboard: every rail item and header control reachable in order, a visible focus ring, a skip link to the view.
+11. **The tab's title** (D18), from `rail.counts` each time `/api/home` answers: "Erudition" with nothing waiting, "(N) Erudition", and "Near limit · " before either while `near` is above 0; a view's own title part stays after it ("(2) Erudition · Settings"). Memories in the rail shows `new` as an accent count when above 0.
+12. Keyboard: every rail item and header control reachable in order, a visible focus ring, a skip link to the view.
 
 ## Files
 

@@ -11,10 +11,11 @@ Everything Home, the rail and the thread page need that the server does not give
 5. **Waiting on you**, ordered (R7), every source of `home.need_sources` kept: threads waiting on an answer; a source that couldn't be read; doctor's failed checks; the access change (personal account only); blocked projects; quiet machines; drafts. Each item carries its `kind` and, where it has one, its project. Drafts, blocked projects and quiet machines are capped at five each with their totals (F6); the first four kinds are never capped.
 6. **Settings keys** per the plan's table in `threadpage.DEFAULTS` and `SETTING_RULES`, validated; `/api/settings` refuses a request naming any unknown key (today it drops them); the listing honours `idle_hours`, `linked_machines` and `today_lines`; `near_limit` is returned with each thread as `near` (true or false).
 7. **Story** (F14): what 01 §5 found is fixed here if it was stale data; if it was by design, the story also lists compactions (context-setting changes are already merged in).
-8. Every new key that can hold a vault path, a note name or another account's thread goes through `AccountView` or `Shown`, and joins `PAGE_FILTERS`.
-9. **The shapes are written down** in `specs/v17/evidence/page-data.md` (one JSON example each for a thread row, the thread document's new keys, `rail` and Waiting), because 06, 07, 08, 09 and 04's rail read them.
+8. **New since you last looked** (D17) per the plan's contract: the mark file, `POST /api/seen` (sets the mark to the time of the newest item the caller was shown, sent in the request, never later than now), `rail.counts.new`, `waiting` and `near`, and `new` in `/api/memories`. A work account counts and lists only what it may read; the mark is per account.
+9. Every new key that can hold a vault path, a note name or another account's thread goes through `AccountView` or `Shown`, and joins `PAGE_FILTERS`.
+10. **The shapes are written down** in `specs/v17/evidence/page-data.md` (one JSON example each for a thread row, the thread document's new keys, `rail` and Waiting), because 06, 07, 08, 09 and 04's rail read them.
 
 ## Files
 
-**May touch:** `erudition/home.py`, `erudition/threadpage.py`, `erudition/sessions.py`, `erudition/ui.py` (`/api/active`, `/api/thread`, `/api/home`, `/api/settings`), `tests/test_canary_v6.py`, `tests/page_world.py`, `tests/fixtures/page/`, their test files, `specs/v17/evidence/page-data.md`.
+**May touch:** `erudition/home.py`, `erudition/threadpage.py`, `erudition/sessions.py`, `erudition/ui.py` (`/api/active`, `/api/thread`, `/api/home`, `/api/settings`, `/api/memories`, `/api/seen`), `tests/test_canary_v6.py`, `tests/page_world.py`, `tests/fixtures/page/`, their test files, `specs/v17/evidence/page-data.md`.
 **Must not touch:** `erudition/ui_static/`, `erudition/themes.py`, `erudition/access.py`, `scripts/`.
