@@ -78,6 +78,12 @@ What holds and stays: no sideways scroll at any width, the bar's colours and swa
 - R1 is S5; R9 is S6 and S7. F1 to F13 are fixes and join P1 to P7.
 - R2 to R8 and R10 to R12 are new candidates from the review. R3, R4 and R8 change the layout the 2026-12-17 wireframe pick fixed, so each needs the user's yes and a pass of `design-system` (canvas first, then `DESIGN.md`/`DIRECTION.md`), not a build from this table.
 
+## Design pass (`design-system`, started 2026-12-19)
+
+- **Intake.** Constraints: `DIRECTION.md`'s hard constraints stand (colour roles only, AA in both appearances, no motion under reduced motion, themes set colours only, 400 px to a full window). Usage: glances beside a chat at about 400 px, longer reads in a full window; widths 400, 560, 1280; light and dark. Modes: Home and the thread page are Operate, the note reader and project view are Read. What exists: the committed `DESIGN.md` (lint 0/0) is the v0 and the control. Annoyances: the UI review above and the user's three (a project is the whole note; threads rows that don't open and show one number; recent threads repeat T3 Code).
+- **Wireframes, round 1** (greyscale, made-up content, no vault text): canvas "Erudition design", https://claude.ai/artifact/R8LEsLwguNqpmsnWH7EiDG. Thread at 400 px: A gauge first, B tabs, C what to do. Home at 1280: A two columns (control), B side rail, C by project. Project at 1280: A one summary column, B work left and facts right, C tabs.
+- **Waiting on the pick** per screen. `DIRECTION.md` and `DESIGN.md` are unchanged until then; hi-fi in every theme follows the pick on the same canvas.
+
 ## Open before grilling
 
 - S1 against S7's rule: T3 Code already searches threads.
