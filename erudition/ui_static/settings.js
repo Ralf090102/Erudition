@@ -10,7 +10,8 @@
 
 import {S, address, draw, drawSoon, say} from "./state.js";
 import {h, btn, muted, failed, reason} from "./dom.js";
-import {call} from "./server.js";
+import {plural, moment} from "./format.js";
+import {call, bye, startOver} from "./server.js";
 import * as look from "./look.js";
 import {homeDoc, homeFailed, refresh, drawRail} from "./rail.js";
 import {bar} from "./ridge.js";
@@ -61,7 +62,7 @@ const refusal = (key, error) => error.startsWith(`${key} is `) ? `give ${error.s
 
 /* --- rows and controls --- */
 
-function row(key, name, about, control, ...below) {
+function row(key, name, about, control = null, ...below) {
   const said = V.said[key];
   return h("div", {class: "set", id: `set-${key}`},
     h("div", {class: "what"}, h("b", {id: `${key}-name`}, name), h("small", {id: `${key}-about`, class: "muted"}, about), below),
@@ -207,6 +208,63 @@ function contextTab() {
   ];
 }
 
+/* --- Account and access, Machines, About: what `/api/home` gives --- */
+
+const capital = text => text.charAt(0).toUpperCase() + text.slice(1);
+const viewer = doc => doc.viewer ?? doc.rail?.account?.name ?? "personal";
+const zones = (account, right) => account.zones.filter(zone => zone.allow.includes(right)).map(zone => zone.zone);
+function accessTab(doc) {
+  const name = viewer(doc), personal = name === "personal", panel = doc.access;
+  const own = panel?.state === "ok" ? panel.in_force.find(account => account.account === name) : null;
+  const list = right => personal || own?.everything ? "Everything in the vault"
+    : own ? zones(own, right).join(", ") || "Nothing" : "Couldn't be read";
+  return [
+    row("account", "Account", capital(name)),
+    row("reads", "Reads", list("read")),
+    row("writes", "Writes", list("write")),
+    personal ? null : h("p", {class: "small muted"}, "Access is set in the vault's machine manifest and approved from the personal account. It can't be changed from this page."),
+  ];
+}
+const STATES = {ok: "Fine", failed: "Failed checks", silent: "Silent", never: "Never reported", unreadable: "Report can't be read"};
+function machinesTab(doc) {
+  const list = doc.rail?.state === "ok" ? doc.rail.machines : null;
+  if (!list) return h("p", {class: "bad"}, "The machines couldn't be read.");
+  if (!list.length) return muted("No machine has reported yet.");
+  return list.map(machine => {
+    const seen = machine.last_seen ? `last reported ${moment(machine.last_seen)}` : "no report yet";
+    const state = [STATES[machine.state] ?? capital(machine.state), Number.isInteger(machine.threads) ? plural(machine.threads, "thread") : null];
+    return row(`machine-${machine.name}`, machine.name, machine.this_machine ? `This machine · ${seen}` : capital(seen),
+      h("span", {class: "state"}, h("span", {class: machine.state === "ok" ? "dot ok" : "dot quiet", "aria-hidden": "true"}),
+        h("span", {class: "small"}, state.filter(Boolean).join(" · "))));
+  });
+}
+const FONTS = [["Anton", "anton"], ["Montserrat", "montserrat"], ["DM Mono", "dm-mono"]];
+function aboutTab(doc) {
+  const about = doc.about ?? {version: doc.erudition, vault_pin: null}, toFix = doc.rail?.counts?.health_to_fix;
+  return [
+    row("version", "Version", `Erudition ${about.version}.${about.vault_pin ? ` This vault pins ${about.vault_pin}.` : ""}`),
+    row("health", "Health", Number.isInteger(toFix) ? h("a", {href: address("health"), "data-k": "about health"}, toFix ? `${toFix} to fix` : "Nothing to fix")
+      : h("a", {href: address("health"), "data-k": "about health"}, "See Health")),
+    row("fonts", "Fonts", "Anton, Montserrat and DM Mono are bundled with Erudition under the SIL Open Font License 1.1.", null,
+      h("small", {class: "licences"}, FONTS.map(([name, file]) => h("a", {href: `/fonts/${file}-OFL.txt`, "data-k": `licence ${file}`}, `${name} licence`)))),
+    row("sign_out", "Sign out", "Ends this tab's login. To open the page again, run erudition ui, or ask the agent in the thread.",
+      btn("Sign out of this page", signOut, "sign out")),
+  ];
+}
+/* Says goodbye as a closing tab does, then forgets the tab's key: with no
+   key the page asks nothing, and its next load shows the signed-out words
+   once (server.js reads `parting`). */
+const SIGNED_OUT = "You signed out of this page. To open it again, run `erudition ui`, or ask the agent in the thread.";
+async function signOut() {
+  await bye();
+  try {
+    sessionStorage.removeItem("key");
+    sessionStorage.setItem("parting", SIGNED_OUT);
+  } catch { /* Blocked storage: the key goes with this page. */ }
+  S.key = null;
+  startOver();
+}
+
 /* --- the view --- */
 
 /* A tab chosen from the bar keeps the focus on the bar, not on the title. */
@@ -215,13 +273,16 @@ export function enter(route) {
   V.tabbed = null;
   load(route);
 }
-const BODIES = {appearance, home: homeTab, context: contextTab, access: () => null, machines: () => null, about: () => null};
+const BODIES = {appearance, home: homeTab, context: contextTab, access: accessTab, machines: machinesTab, about: aboutTab};
 function body(tab) {
   if (KEPT.has(tab)) {
     if (V.error && !V.loaded) return failed("Settings couldn't be loaded.", `${reason(V.error)}.`, () => { V.error = null; draw(); load(); });
     if (!V.loaded || !S.look) return muted("Loading");
+    return BODIES[tab]();
   }
-  return BODIES[tab]();
+  const doc = homeDoc();
+  if (!doc) return homeFailed() ? failed("This tab couldn't be loaded.", `${reason(homeFailed())}.`, load) : muted("Loading");
+  return BODIES[tab](doc);
 }
 export function view(el, route) {
   const [tab, name] = tabOf(route);
@@ -233,7 +294,10 @@ export function view(el, route) {
 export const ready = route => KEPT.has(tabOf(route)[0]) ? V.loaded || !!V.error : !!(homeDoc() || homeFailed());
 export const title = () => "Settings";
 export function band() {
-  return {back: [["Home", address("home")]], name: "Settings"};
+  const doc = homeDoc(), counts = doc ? [doc.rail?.account?.vault ? {label: "Vault", value: doc.rail.account.vault} : null,
+    {label: "Account", value: capital(viewer(doc))}, {label: "Version", value: doc.about?.version ?? doc.erudition}] : [];
+  return {back: [["Home", address("home")]], name: "Settings",
+    counts: [...counts.filter(Boolean), {label: "Kept for", value: "This account, on this machine"}]};
 }
 addEventListener("home-changed", () => { if (S.route.name === "settings") drawSoon(); });
 

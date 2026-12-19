@@ -90,3 +90,5 @@
 @media (max-width: 600px) {
   .samples .pair { grid-template-columns: minmax(0, 1fr); }
 }
+.set .licences { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.set .state { display: inline-flex; align-items: center; }

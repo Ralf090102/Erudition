@@ -7,6 +7,8 @@ from __future__ import annotations
 from playwright.sync_api import Error as PlaywrightError
 from ui_check import *  # noqa: F403
 
+import erudition
+
 
 def check_every_theme_reads_well(site: Callable[..., Site], shots: Path) -> None:
     """Each built-in theme, light and dark, beside a thread and at full width:
@@ -363,3 +365,95 @@ def check_a_deleted_theme_file_is_named(site: Callable[..., Site]) -> None:
     page.locator("#set-theme").get_by_text("Dusky.json is gone from the vault's themes folder, so Ridge is used.").wait_for()
     ridge = themes.palette(themes.BUILT_IN["ridge"], "dark")
     assert page.evaluate("getComputedStyle(document.body).backgroundColor") == rgb(ridge["canvas"])
+
+
+def band(page: Page) -> list[tuple[str, str]]:
+    cells = page.locator("#bar .counts > div")
+    return [(cell.locator("dt").text_content() or "", cell.locator("dd").text_content() or "") for cell in cells.all()]
+
+
+def tab_text(page: Page, tab: str) -> str:
+    go(page, f"#/settings/{tab}")
+    page.locator("#app").get_by_role("heading", name=TABS[tab], exact=True).wait_for()
+    return squeeze(page.locator(".settings-tab").inner_text())
+
+
+def check_the_read_only_tabs_show_what_the_server_gives(site: Callable[..., Site]) -> None:
+    """The header band names the vault, the account, the version and whom
+    the settings are kept for; Account and access, Machines and About show
+    the server's answer in words."""
+    s = site(shop, page_world)
+    page = s.page
+    go(page, "#/settings")
+    soon(page, lambda: len(band(page)) == 4)
+    assert band(page) == [("Vault", s.vault.name), ("Account", "Personal"), ("Version", erudition.__version__),
+                          ("Kept for", "This account, on this machine")], band(page)
+    access = tab_text(page, "access")
+    for said in ("Account Personal", "Reads Everything in the vault", "Writes Everything in the vault"):
+        assert said in access, (said, access)
+    machines = tab_text(page, "machines")
+    for said in ("my-laptop This machine · last reported 10 Mar, 07:00 Failed checks · 3 threads",
+                 "attic No report yet Never reported", "desk-pc Last reported 9 Mar, 21:00 Failed checks",
+                 "old-pc Last reported 1 Mar, 08:00 Silent"):
+        assert said in machines, (said, machines)
+    about = tab_text(page, "about")
+    for said in (f"Version Erudition {erudition.__version__}. This vault pins 0.13.0.", "Health 9 to fix",
+                 "Anton, Montserrat and DM Mono are bundled with Erudition under the SIL Open Font License 1.1."):
+        assert said in about, (said, about)
+    assert [link.get_attribute("href") for link in page.locator(".settings-tab a").all()] == [
+        "#/health", "/fonts/anton-OFL.txt", "/fonts/montserrat-OFL.txt", "/fonts/dm-mono-OFL.txt"]
+    page.locator(".settings-tab").get_by_role("link", name="9 to fix").click()
+    title(page, "Health")
+
+
+PLANTED = ("Secret-Launch-7f3a", "Private-Journal-7f3a", "Therapy-Notes-7f3a", "Hidden-7f3a", "shared/recipes", "Garden")
+"""Personal folders, notes and a theme acme may not read, a zone waiting
+for approval that isn't acme's, and the personal account's project."""
+
+
+def check_a_work_account_sees_only_its_own_access(site: Callable[..., Site]) -> None:
+    """As acme, no tab of Settings names a folder, note, theme or zone it
+    may not see; Account and access lists its own zone and says where
+    access is changed."""
+    def planted(vault: Path) -> None:
+        shop(vault)
+        ui_world.write(vault, "01-Projects/Secret-Launch-7f3a/Secret-Launch-7f3a.md", ui_world.project("active", "", "- [ ] Launch\n"))
+        ui_world.write(vault, "Private-Journal-7f3a/Therapy-Notes-7f3a.md", "# Notes\n")
+        ui_world.write(vault, f"{themes.FOLDER}/Hidden-7f3a.json", '{"name": "Hidden-7f3a", "canvas": "#101010", "accent": "#d42a20"}')
+
+    s = site(planted, page_world)
+    theirs = s.beside("thread-bakery", "acme", at="#/settings")
+    texts = {tab: tab_text(theirs, tab) for tab in TABS}
+    shown = " ".join([*texts.values(), squeeze(theirs.locator("#bar").inner_text()), theirs.title()])
+    assert not [name for name in PLANTED if name.casefold() in shown.casefold()], [name for name in PLANTED if name.casefold() in shown.casefold()]
+    for said in ("Account Acme", "Reads professional/acme", "Writes professional/acme",
+                 "Access is set in the vault's machine manifest and approved from the personal account. It can't be changed from this page."):
+        assert said in texts["access"], (said, texts["access"])
+    assert ("Account", "Acme") in band(theirs)
+    assert "Hidden-7f3a" in squeeze(tab_text(s.page, "appearance")), "the personal account lists the planted theme"
+
+
+def check_sign_out_leaves_the_signed_out_view(site: Callable[..., Site]) -> None:
+    """Sign out says goodbye through `/api/bye`, forgets the tab's key and
+    shows the signed-out view; from then on the page sends nothing with a
+    key, and a call it makes is refused before it leaves the page. The
+    server keeps the key itself until the login runs out: `/api/bye` only
+    closes the page."""
+    s = site(shop, page_world)
+    page = s.page
+    go(page, "#/settings/about")
+    keyed: list[str] = []
+    page.on("request", lambda request: keyed.append(request.url) if request.headers.get("x-erudition-key") else None)
+    with page.expect_request("**/api/bye"):
+        page.get_by_role("button", name="Sign out of this page").click()
+    page.get_by_text("You signed out of this page.", exact=False).wait_for()
+    assert page.locator("#rail").is_hidden() and page.locator("#bar").is_hidden()
+    assert page.evaluate("sessionStorage.getItem('key')") is None
+    keyed.clear()
+    page.clock.fast_forward(61_000)
+    page.wait_for_timeout(300)
+    assert page.evaluate("import('/server.js').then(server => server.call('/api/look', {}))") == {"error": "no answer"}
+    assert not keyed, keyed
+    page.reload()
+    page.get_by_text(LOGGED_OUT).wait_for()
+    assert not keyed, keyed
