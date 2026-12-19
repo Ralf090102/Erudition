@@ -478,7 +478,6 @@ class Threads:
         scaled = sessions.steps_for(provider, record, split)
         items = sessions.message_items(record, split, self.vault)["items"] if scaled is not None else []
         found = groups(record.tokens, split, items) if split and scaled is not None else None
-        summary = sum(item["tokens"] for item in items if item["kind"] == "summary") if record.compactions else None
         window = record.window or sessions.known_window(provider, record.model, cache)
         largest = sorted(scaled or [], key=lambda step: -step["growth"])[:RIDGE_STEPS]
         marks = [{"at": event["at"], "tokens": event["before"], "label": "Compacted", "kind": "compaction"}
@@ -488,7 +487,7 @@ class Threads:
         return {
             "limit": limit, "share": share, "near": share is not None and share * 100 >= near_limit, "groups": found,
             "reserve": window - limit if window and limit and window > limit else None,
-            "frees": frees_about(found, summary or None) if found else None, "turns_left": turns_left(record, limit),
+            "frees": frees_about(found, record.step_start if record.compactions else None) if found else None, "turns_left": turns_left(record, limit),
             "ridge": {"points": [list(point) for point in record.growth], "marks": marks},
         }
 
@@ -864,12 +863,13 @@ TURNS_OVER = 10
 RIDGE_STEPS = 3
 
 
-def frees_about(found: dict[str, int], summary: int | None) -> dict[str, Any]:
+def frees_about(found: dict[str, int], left: int | None) -> dict[str, Any]:
     """What compacting would free (the plan's T6): Conversation and Tool
-    results less the size of the last compaction's summary, or
+    results less what the last compaction left of the conversation (its
+    summary, the messages it kept and the files it pointed back to), or
     `NEVER_COMPACTED_SUMMARY` of them for a thread that never compacted."""
     talk = found["conversation"] + found["tools"]
-    kept = summary if summary is not None else round(talk * NEVER_COMPACTED_SUMMARY)
+    kept = left if left is not None else round(talk * NEVER_COMPACTED_SUMMARY)
     return {"tokens": max(talk - kept, 0), "mark": "≈"}
 
 

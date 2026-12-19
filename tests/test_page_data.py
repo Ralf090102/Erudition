@@ -255,10 +255,18 @@ def test_a_parent_is_the_sum_of_its_children_deferred_tools_included(vault, tmp_
     assert {item["fill_group"] for item in servers} == {"servers"}
 
 
-@pytest.mark.parametrize("summary, frees", [(None, 73_600), (5_000, 75_000)], ids=["never compacted", "compacted"])
-def test_frees_is_the_talk_less_the_last_summary_or_eight_percent_of_it(summary, frees):
+@pytest.mark.parametrize("left, frees", [(None, 73_600), (5_000, 75_000)], ids=["never compacted", "compacted"])
+def test_frees_is_the_talk_less_what_the_last_compaction_left_or_eight_percent_of_it(left, frees):
     found = {"conversation": 30_000, "tools": 50_000, "servers": 9_000, "memory": 4_000, "system": 12_000}
-    assert threadpage.frees_about(found, summary) == {"tokens": frees, "mark": "≈"}
+    assert threadpage.frees_about(found, left) == {"tokens": frees, "mark": "≈"}
+
+
+def test_a_compacted_threads_frees_counts_all_its_last_compaction_left_not_only_the_summary(vault):
+    split_of(vault, "thread-garden")
+    now = last_write(vault, "thread-garden") + dt.timedelta(minutes=1)
+    garden = active(vault, now, {"thread-garden": said("running")})[0]
+    talk = garden["groups"]["conversation"] + garden["groups"]["tools"]
+    assert garden["frees"]["tokens"] == talk - 12_000
 
 
 def steps(*tokens: int) -> list[dict]:
