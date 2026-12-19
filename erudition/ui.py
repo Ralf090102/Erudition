@@ -25,6 +25,7 @@ import hmac
 import html
 import json
 import os
+import queue
 import secrets
 import socketserver
 import subprocess
@@ -88,6 +89,7 @@ _OTHER_ACCOUNTS_THREAD = "Another account works in this thread now."
 _NOTE_TYPES = ("project", "area")
 _ID_CHARS = 128
 _THREAD_CHARS = 1024
+T3_ASKS_AT_ONCE = 4
 
 
 @dataclass(frozen=True)
@@ -212,17 +214,23 @@ class T3Watch:
     """T3 Code's word on this machine's bound threads, asked beside the
     server, never while a request waits: every `t3_every` seconds while a
     page asks for anything, and at once when the kept word is older than
-    that. A word older than `t3_stale` seconds counts as none. Only threads
-    whose transcript was written in the last `t3_written` seconds are asked
-    about."""
+    that. A word older than `t3_stale` seconds counts as none. Threads whose
+    transcript was written in the last `t3_written` seconds are asked about,
+    and those whose last word was that they work or wait, which write
+    nothing while they wait on a question. `T3_ASKS_AT_ONCE` asks run at a
+    time, the threads of accounts whose pages asked lately first."""
 
     def __init__(self, threads: threadpage.Threads, limits: Limits,
                  ask: Callable[[str], threadpage.T3Said | None] = threadpage.t3_thread):
         self.threads, self.limits, self.ask = threads, limits, ask
         self.kept: dict[str, threadpage.T3Said] = {}
+        self.viewers: dict[str, float] = {}
         self.wake, self.stopped = threading.Event(), threading.Event()
         self.lock = threading.Lock()
         self.worker: threading.Thread | None = None
+        self.asking: set[str] = set()
+        self.queue: queue.SimpleQueue[tuple[str, threading.Event]] = queue.SimpleQueue()
+        self.askers: list[threading.Thread] = []
         self.asked_at = 0.0
         self.refreshed_at = float("-inf")
 
@@ -230,10 +238,11 @@ class T3Watch:
         found = self.kept.get(thread)
         return found if found and time.monotonic() - found.at <= self.limits.t3_stale else None
 
-    def asked(self) -> None:
-        """A page asked for something: keep the word fresh while pages ask."""
+    def asked(self, account: str = access.PERSONAL) -> None:
+        """A page of `account` asked for something: keep the word fresh while
+        pages ask."""
         with self.lock:
-            self.asked_at = time.monotonic()
+            self.asked_at = self.viewers[account] = time.monotonic()
             if self.worker is None:
                 self.worker = threading.Thread(target=self._run, name="t3 watch", daemon=True)
                 self.worker.start()
@@ -252,15 +261,54 @@ class T3Watch:
             self.wake.clear()
 
     def refresh(self) -> None:
+        """Ask about every thread to watch, waiting at most `t3_every`
+        seconds for the answers; one still being asked about since an
+        earlier refresh isn't asked again. An answer that comes later is
+        kept when it comes."""
         self.refreshed_at = time.monotonic()
-        for thread in self.threads.written_within(self.limits.t3_written):
-            if self.stopped.is_set():
+        waits = []
+        for thread in self._to_ask():
+            with self.lock:
+                if thread in self.asking:
+                    continue
+                self.asking.add(thread)
+            waits.append(threading.Event())
+            self.queue.put((thread, waits[-1]))
+        self._start_askers()
+        until = time.monotonic() + self.limits.t3_every
+        for answered in waits:
+            if not answered.wait(max(until - time.monotonic(), 0)):
                 return
-            found = self.ask(thread)
-            if found is None:
-                self.kept.pop(thread, None)
-            else:
-                self.kept[thread] = found
+
+    def _to_ask(self) -> list[str]:
+        lately = time.monotonic() - self.limits.page_silent
+        with self.lock:
+            viewers = {account for account, at in self.viewers.items() if at >= lately}
+            busy = {thread for thread, found in self.kept.items() if threadpage.busy(found)}
+        watched = self.threads.to_watch(self.limits.t3_written, busy)
+        return [bound.thread for bound in sorted(watched, key=lambda bound: bound.account not in viewers)]
+
+    def _start_askers(self) -> None:
+        with self.lock:
+            self.askers = [asker for asker in self.askers if asker.is_alive()]
+            while len(self.askers) < T3_ASKS_AT_ONCE:
+                self.askers.append(threading.Thread(target=self._ask_on, name="t3 ask", daemon=True))
+                self.askers[-1].start()
+
+    def _ask_on(self) -> None:
+        while True:
+            thread, answered = self.queue.get()
+            try:
+                found = None if self.stopped.is_set() else self.ask(thread)
+                with self.lock:
+                    if found is None:
+                        self.kept.pop(thread, None)
+                    else:
+                        self.kept[thread] = found
+            finally:
+                with self.lock:
+                    self.asking.discard(thread)
+                answered.set()
 
 
 class Syncer:
@@ -487,14 +535,17 @@ class Server(ThreadingHTTPServer):
 
     def live(self, view: AccountView | None, now: dt.datetime) -> home.Live:
         """What the rail and Waiting on you read beside the vault."""
-        rows = self.threads.active(view, self._settings(view), now, self.t3.said)
+        problems: list[dict[str, str]] = []
+        rows = self.threads.active(view, self._settings(view), now, self.t3.said, problems)
         questions = {row["thread"]: self.threads.question(row["thread"], view, self.t3.said(row["thread"]))
                      for row in rows if row["state"] == "waiting"}
         marked = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL).read()
-        return home.Live(rows, questions, self._memories(view).listing(), marked)
+        return home.Live(rows, questions, self._memories(view).listing(), marked, problems)
 
-    def document(self, view: AccountView | None) -> dict[str, Any]:
-        seen = home.SeenStore(self.config.vault_path, view.account if view else access.PERSONAL)
+    def document(self, view: AccountView | None, visit: bool = True) -> dict[str, Any]:
+        """The home document; a request that isn't a `visit` (the rail's
+        poll) records nothing of what it showed."""
+        seen = home.SeenStore(self.config.vault_path, view.account if view else access.PERSONAL, record=visit)
         now = dt.datetime.now().astimezone()
         document = home.build(self.config, now, seen, view, lambda: self.live(view, now))
         document["sync"] = self.syncer.document(view)
@@ -937,7 +988,7 @@ class Handler(BaseHTTPRequestHandler):
         if path != "/api/home":
             raise Refused(404, "Nothing here.")
         self.server.session.seen()
-        document = self.server.document(view)
+        document = self.server.document(view, visit=parse_qs(urlsplit(self.path).query).get("poll") != ["1"])
         if view is None:
             self.server.doctor.start_if_old()
         return self._json(self.server.with_doctor(document, view))
@@ -1039,7 +1090,7 @@ class Handler(BaseHTTPRequestHandler):
         self.login = self.server.session.login_of(self.headers.get(KEY_HEADER))
         if self.login is None:
             raise Refused(403, _LOGGED_OUT, "login")
-        self.server.t3.asked()
+        self.server.t3.asked(self.login.account)
         return self.server.view_of(self.login.account)
 
     def _json(self, document: dict[str, Any], status: int = 200) -> None:

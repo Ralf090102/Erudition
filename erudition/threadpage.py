@@ -321,6 +321,20 @@ def t3_thread(thread: str) -> T3Said | None:
                   link if isinstance(link, str) and link.startswith("https://") else None, time.monotonic())
 
 
+def busy(said: T3Said | None) -> bool:
+    """T3 Code's word says the thread works or waits on a request."""
+    return said is not None and (said.pending > 0 or said.status in T3_WORKING)
+
+
+def _written_since(transcript: Path, since: dt.datetime) -> bool:
+    """The transcript changed at or after `since`: its last record can be no
+    later. One that can't be looked at wasn't."""
+    try:
+        return dt.datetime.fromtimestamp(transcript.stat().st_mtime, dt.timezone.utc) >= since
+    except (OSError, OverflowError, ValueError):
+        return False
+
+
 def thread_state(said: T3Said | None, last_write: dt.datetime, now: dt.datetime) -> tuple[str, bool]:
     """`waiting`, `working` or `idle` (the plan's T4 as 01 replaced it), and
     whether T3 Code's word was had: without it the transcript's last write
@@ -437,6 +451,8 @@ class Threads:
         idle_for = dt.timedelta(hours=int(kept["idle_hours"]))
         rows = []
         for bound in self._bound(view):
+            if not busy(said(bound.thread)) and not _written_since(bound.transcript, now - idle_for):
+                continue
             record = self._record(bound)
             last = sessions._timestamp(record.updated) if record else None
             if record is None or last is None:
@@ -496,15 +512,11 @@ class Threads:
         bound = lookup(self.vault, thread, view)
         return _question(self._record(bound), said) if bound else None
 
-    def written_within(self, seconds: float) -> list[str]:
+    def to_watch(self, seconds: float, busy: set[str]) -> list[Bound]:
         """Every bound thread on this machine, of any account, whose
-        transcript was written in the last `seconds`."""
-        oldest, found = time.time() - seconds, []
-        for bound in self._bound(None):
-            with contextlib.suppress(OSError):
-                if bound.transcript.stat().st_mtime >= oldest:
-                    found.append(bound.thread)
-        return found
+        transcript was written in the last `seconds` or that is in `busy`."""
+        since = dt.datetime.fromtimestamp(time.time() - seconds, dt.timezone.utc)
+        return [bound for bound in self._bound(None) if bound.thread in busy or _written_since(bound.transcript, since)]
 
     def _bound(self, view: AccountView | None) -> list[Bound]:
         """The viewer's bound threads, one a transcript: the latest bound."""
@@ -867,7 +879,11 @@ def frees_about(found: dict[str, int], left: int | None) -> dict[str, Any]:
     """What compacting would free (the plan's T6): Conversation and Tool
     results less what the last compaction left of the conversation (its
     summary, the messages it kept and the files it pointed back to), or
-    `NEVER_COMPACTED_SUMMARY` of them for a thread that never compacted."""
+    `NEVER_COMPACTED_SUMMARY` of them for a thread that never compacted
+    (`left` None). `left` 0 is a compaction whose size after wasn't
+    recorded: what it frees isn't known, and `tokens` is None."""
+    if left == 0:
+        return {"tokens": None, "mark": "≈"}
     talk = found["conversation"] + found["tools"]
     kept = left if left is not None else round(talk * NEVER_COMPACTED_SUMMARY)
     return {"tokens": max(talk - kept, 0), "mark": "≈"}

@@ -434,7 +434,7 @@ def test_a_running_request_ends_before_the_server(vault, monkeypatch):
     server = ui.Server(ui_world.config(), ui.Limits(drain=5), ("true",))
     inside, release = threading.Event(), threading.Event()
 
-    def slow(self, view):
+    def slow(self, view, visit=True):
         inside.set()
         release.wait(5)
         return {}
