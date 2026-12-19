@@ -58,7 +58,7 @@ class _Project:
     def __init__(self, config: EruditionConfig, rel: str, view: AccountView | None, now: dt.datetime, live: home.Live):
         self.config, self.view, self.now, self.live = config, view, now, live
         self.vault = Path(config.vault_path)
-        self.files = reader._Files(self.vault, view)
+        self.files = _files(self.vault, view)
         self.rel, path = self.files.locate(rel, (".md",))
         try:
             text = reader._read(path)
@@ -140,23 +140,16 @@ class _Project:
         return {"items": merged[page * ACTIVITY_PAGE:(page + 1) * ACTIVITY_PAGE], "total": len(merged), "page": page}
 
     def log_entries(self) -> list[logline.LogEntry]:
-        """The project's Log lines of the last `LOG_DAYS` days, newest first:
-        for an account only when it may log to the project, as `recent_log`
-        has it."""
         if self.interface is None:
             return []
-        name: str | None = self.name
-        if self.view is not None:
-            name = self.view.project_named(self.name, self.interface.folders.projects)
-        return logline.read_log_lines(self.vault, self.interface, {name}, reader.LOG_DAYS, today=self.now.date()) if name else []
+        return _log_entries(self.vault, self.interface, self.name, self.view, self.now.date())
 
     def waiting(self) -> dict[str, Any]:
         """Waiting on you as Home gives it (`home._Home.waiting`: its order,
         its caps and the total), from this project's sources only: its
         threads that wait on an answer, the note's `blocked`, and its drafts
         with what couldn't be read of them."""
-        seen = home.SeenStore(self.vault, self.view.account if self.view else access.PERSONAL, record=False)
-        page = home._page_of(self.config, self.now, seen, self.view)
+        page = _waiting_page(self.config, self.now, self.view)
         own = folded(self.name)
 
         def blocked() -> Iterator[dict[str, Any]]:
@@ -276,6 +269,31 @@ def _paragraph(note: lint.Note, title: str) -> dict[str, Any] | None:
         elif found:
             break
     return {"text": " ".join(found), "more": any(line for line in rest)}
+
+
+def _files(vault: Path, view: AccountView | None) -> reader._Files:
+    """The notes as the viewer knows them: the project note, the notes its
+    decisions spilled to, and every note of its links are found here."""
+    return reader._Files(vault, view)
+
+
+def _log_entries(vault: Path, interface: Interface, name: str, view: AccountView | None,
+                 today: dt.date) -> list[logline.LogEntry]:
+    """The project's Log lines of the last `LOG_DAYS` days, newest first:
+    for an account only when it may log to the project, as `recent_log`
+    has it."""
+    if view is not None:
+        found = view.project_named(name, interface.folders.projects)
+        if found is None:
+            return []
+        name = found
+    return logline.read_log_lines(vault, interface, {name}, reader.LOG_DAYS, today=today)
+
+
+def _waiting_page(config: EruditionConfig, now: dt.datetime, view: AccountView | None) -> home._Home:
+    """Home's build for the viewer, whose Waiting on you the project's is."""
+    seen = home.SeenStore(config.vault_path, view.account if view else access.PERSONAL, record=False)
+    return home._page_of(config, now, seen, view)
 
 
 class _Kinds:
