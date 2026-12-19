@@ -584,7 +584,10 @@ class Server(ThreadingHTTPServer):
     def save_settings(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Changes the named settings, and answers with all of them and the
         look they give."""
-        wanted = {name: value for name, value in body.items() if name in threadpage.DEFAULTS}
+        unknown = [name for name in body if name not in threadpage.DEFAULTS]
+        if unknown:
+            raise Refused(400, f"There's no setting {unknown[0][:64]}.")
+        wanted = dict(body)
         if not wanted:
             raise Refused(400, f"Name a setting: {', '.join(threadpage.DEFAULTS)}.")
         for name, value in wanted.items():

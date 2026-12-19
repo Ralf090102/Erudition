@@ -64,11 +64,21 @@ NOT_SEEN = "T3 Code didn't say whether the thread is waiting on a question."
 ANSWERED = "A question opened just as it was sent and took the text as its answer; nothing was compacted."
 COMPACT_CHARS = 500
 SEND_TIMEOUT = 20.0
-DEFAULTS: dict[str, bool | str] = {"open_in_threads": True, "theme": themes.DEFAULT, "appearance": "system", "accent": ""}
+Setting = bool | str | int
+DEFAULTS: dict[str, Setting] = {
+    "open_in_threads": True, "theme": themes.DEFAULT, "appearance": "system", "accent": "",
+    "idle_hours": 2, "today_lines": 12, "near_limit": 80, "motion": "system", "breakdown_open": "largest",
+}
 SETTING_RULES: dict[str, str] = {
     "open_in_threads": "true or false", "theme": "a theme's id", "appearance": "system, light or dark",
     "accent": "a hex colour, or empty for the theme's own",
+    "idle_hours": "a whole number from 0 to 24", "today_lines": "a whole number from 5 to 50",
+    "near_limit": "a whole number from 50 to 95", "motion": "system, on or reduced",
+    "breakdown_open": "largest, all or none",
 }
+_WHOLE_SETTINGS = {"idle_hours": (0, 24), "today_lines": (5, 50), "near_limit": (50, 95)}
+_CHOICE_SETTINGS = {"appearance": ("system", "light", "dark"), "motion": ("system", "on", "reduced"),
+                    "breakdown_open": ("largest", "all", "none")}
 
 ASK = ("If the user asks you to open Erudition: run `erudition ui --link` and open the link it prints with `preview_open`.")
 OPEN = """\
@@ -739,20 +749,23 @@ def valid_setting(name: str, value: object) -> bool:
         return isinstance(value, bool)
     if name == "theme":
         return isinstance(value, str) and 0 < len(value) <= 80 and value.isprintable()
-    if name == "appearance":
-        return value in ("system", "light", "dark")
+    if name in _CHOICE_SETTINGS:
+        return value in _CHOICE_SETTINGS[name]
+    if name in _WHOLE_SETTINGS:
+        low, high = _WHOLE_SETTINGS[name]
+        return type(value) is int and low <= value <= high
     if name == "accent":
         return value == "" or themes.is_hex(value)
     return False
 
 
-def settings(vault: Path, account: str) -> dict[str, bool | str]:
+def settings(vault: Path, account: str) -> dict[str, Setting]:
     kept = dailynote.read_json(vault / dailynote.WORKDIR / SETTINGS).get(account)
     kept = kept if isinstance(kept, dict) else {}
     return {name: kept[name] if name in kept and valid_setting(name, kept[name]) else default for name, default in DEFAULTS.items()}
 
 
-def save_settings(vault: Path, account: str, changed: dict[str, bool | str]) -> dict[str, bool | str]:
+def save_settings(vault: Path, account: str, changed: dict[str, Setting]) -> dict[str, Setting]:
     def change(data: dict[str, Any]) -> dict[str, Any]:
         return {**data, account: {**settings(vault, account), **changed}}
 
