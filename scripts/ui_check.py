@@ -1172,6 +1172,20 @@ def check_a_note_reads_well(site: Callable[..., Site]) -> None:
     assert -1 < at < 400, f"the heading is at {at}"
 
 
+def check_a_heading_in_a_note_has_more_room_above_it_than_a_paragraph(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at=f"#/note/{OVEN}")
+    page.locator(".note .text h2").first.wait_for()
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(50)
+        gaps = page.evaluate("""[...document.querySelectorAll('.note .text > *')].slice(1).map(el => [
+            /^H[12]$/.test(el.tagName), el.getBoundingClientRect().top - el.previousElementSibling.getBoundingClientRect().bottom])""")
+        above = [gap for heading, gap in gaps if heading]
+        others = [gap for heading, gap in gaps if not heading]
+        assert above and others and min(above) > max(others), f"at {width} px: headings {above}, the rest {others}"
+
+
 def check_obsidian_opens_and_is_counted(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.beside(SHOP, at=f"#/note/{OVEN}")
