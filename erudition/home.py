@@ -621,9 +621,10 @@ class MarkStore:
         return marked if marked.tzinfo else None
 
     def mark(self, at: dt.datetime, now: dt.datetime) -> dt.datetime:
-        """Mark `at`, the newest item the page showed, never later than `now`;
-        written in one rename."""
-        marked = min(at, now)
+        """Mark `at`, the newest item the page showed, never later than `now`
+        and never before the mark already kept; written in one rename."""
+        kept = self.read()
+        marked = min(at, now) if kept is None else max(kept, min(at, now))
         dailynote.ensure_workdir(self.vault / dailynote.WORKDIR)
         dailynote.write_atomic(self.vault, self.path, json.dumps({"marked_at": marked.isoformat()}) + "\n")
         return marked
@@ -694,16 +695,19 @@ class SeenStore:
     `.erudition/ui-seen.json`, or `ui-seen-<account>.json` for an account
     that isn't personal. `baseline` holds what earlier visits showed,
     `shown` adds this one's. A store that can't be read or written makes
-    nothing new."""
+    nothing new. One that doesn't `record` answers each visit as the
+    stored one would and writes nothing: the rail's poll is no visit."""
 
-    def __init__(self, vault: Path, account: str = access.PERSONAL):
-        self.vault = vault
+    def __init__(self, vault: Path, account: str = access.PERSONAL, record: bool = True):
+        self.vault, self.record = vault, record
         name = SEEN_STORE if account == access.PERSONAL else f"ui-seen-{account}.json"
         self.path = vault / dailynote.WORKDIR / name
 
     def visit(self, keys: dict[str, str], now: dt.datetime) -> Visit:
         """Record that the page shows `keys` (line key to its day, ISO)."""
         try:
+            if not self.record:
+                return self._visit(keys, now)
             with logline.file_lock(self.path.with_suffix(".lock")):
                 return self._visit(keys, now)
         except (OSError, ValueError):
@@ -720,7 +724,8 @@ class SeenStore:
         store |= {"schema": _SEEN_SCHEMA, "last_build": now.isoformat(),
                   "baseline": {key: day for key, day in store["baseline"].items() if day >= oldest},
                   "shown": {key: day for key, day in (store["shown"] | keys).items() if day >= oldest}}
-        dailynote.write_atomic(self.vault, self.path, json.dumps(store, indent=1, sort_keys=True) + "\n")
+        if self.record:
+            dailynote.write_atomic(self.vault, self.path, json.dumps(store, indent=1, sort_keys=True) + "\n")
         return Visit(new, dt.date.fromisoformat(store["previous_visit"]))
 
     def _read(self) -> dict[str, Any] | None:

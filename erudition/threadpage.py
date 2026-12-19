@@ -321,6 +321,20 @@ def t3_thread(thread: str) -> T3Said | None:
                   link if isinstance(link, str) and link.startswith("https://") else None, time.monotonic())
 
 
+def _busy(said: T3Said | None) -> bool:
+    """T3 Code's word says the thread works or waits on a request."""
+    return said is not None and (said.pending > 0 or said.status in T3_WORKING)
+
+
+def _written_since(transcript: Path, since: dt.datetime) -> bool:
+    """The transcript changed at or after `since`: its last record can be no
+    later. One that can't be looked at wasn't."""
+    try:
+        return dt.datetime.fromtimestamp(transcript.stat().st_mtime, dt.timezone.utc) >= since
+    except (OSError, OverflowError, ValueError):
+        return False
+
+
 def thread_state(said: T3Said | None, last_write: dt.datetime, now: dt.datetime) -> tuple[str, bool]:
     """`waiting`, `working` or `idle` (the plan's T4 as 01 replaced it), and
     whether T3 Code's word was had: without it the transcript's last write
@@ -437,6 +451,8 @@ class Threads:
         idle_for = dt.timedelta(hours=int(kept["idle_hours"]))
         rows = []
         for bound in self._bound(view):
+            if not _busy(said(bound.thread)) and not _written_since(bound.transcript, now - idle_for):
+                continue
             record = self._record(bound)
             last = sessions._timestamp(record.updated) if record else None
             if record is None or last is None:
@@ -867,7 +883,11 @@ def frees_about(found: dict[str, int], left: int | None) -> dict[str, Any]:
     """What compacting would free (the plan's T6): Conversation and Tool
     results less what the last compaction left of the conversation (its
     summary, the messages it kept and the files it pointed back to), or
-    `NEVER_COMPACTED_SUMMARY` of them for a thread that never compacted."""
+    `NEVER_COMPACTED_SUMMARY` of them for a thread that never compacted
+    (`left` None). `left` 0 is a compaction whose size after wasn't
+    recorded: what it frees isn't known, and `tokens` is None."""
+    if left == 0:
+        return {"tokens": None, "mark": "≈"}
     talk = found["conversation"] + found["tools"]
     kept = left if left is not None else round(talk * NEVER_COMPACTED_SUMMARY)
     return {"tokens": max(talk - kept, 0), "mark": "≈"}

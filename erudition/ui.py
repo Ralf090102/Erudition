@@ -493,8 +493,10 @@ class Server(ThreadingHTTPServer):
         marked = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL).read()
         return home.Live(rows, questions, self._memories(view).listing(), marked)
 
-    def document(self, view: AccountView | None) -> dict[str, Any]:
-        seen = home.SeenStore(self.config.vault_path, view.account if view else access.PERSONAL)
+    def document(self, view: AccountView | None, visit: bool = True) -> dict[str, Any]:
+        """The home document; a request that isn't a `visit` (the rail's
+        poll) records nothing of what it showed."""
+        seen = home.SeenStore(self.config.vault_path, view.account if view else access.PERSONAL, record=visit)
         now = dt.datetime.now().astimezone()
         document = home.build(self.config, now, seen, view, lambda: self.live(view, now))
         document["sync"] = self.syncer.document(view)
@@ -937,7 +939,7 @@ class Handler(BaseHTTPRequestHandler):
         if path != "/api/home":
             raise Refused(404, "Nothing here.")
         self.server.session.seen()
-        document = self.server.document(view)
+        document = self.server.document(view, visit=parse_qs(urlsplit(self.path).query).get("poll") != ["1"])
         if view is None:
             self.server.doctor.start_if_old()
         return self._json(self.server.with_doctor(document, view))

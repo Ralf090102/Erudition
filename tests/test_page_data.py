@@ -255,8 +255,11 @@ def test_a_parent_is_the_sum_of_its_children_deferred_tools_included(vault, tmp_
     assert {item["fill_group"] for item in servers} == {"servers"}
 
 
-@pytest.mark.parametrize("left, frees", [(None, 73_600), (5_000, 75_000)], ids=["never compacted", "compacted"])
+@pytest.mark.parametrize("left, frees", [(None, 73_600), (5_000, 75_000), (0, None)],
+                         ids=["never compacted", "compacted", "compacted, what it left not recorded"])
 def test_frees_is_the_talk_less_what_the_last_compaction_left_or_eight_percent_of_it(left, frees):
+    """A compaction whose `postTokens` Claude Code didn't record leaves 0:
+    what it kept isn't known, so neither is what compacting frees."""
     found = {"conversation": 30_000, "tools": 50_000, "servers": 9_000, "memory": 4_000, "system": 12_000}
     assert threadpage.frees_about(found, left) == {"tokens": frees, "mark": "≈"}
 
@@ -393,6 +396,32 @@ def test_active_answers_fast_and_asks_neither_the_program_nor_t3_code(vault, tmp
     assert {row["waiting_known"] for row in again["threads"]} == {False}
 
 
+def test_active_reads_no_transcript_idle_past_idle_hours_with_sixty_threads_bound(vault, tmp_path, page, monkeypatch, clock):
+    """Bindings are kept 60 days: one whose transcript wasn't written within
+    `idle_hours` is left unread unless T3 Code's kept word says it works or
+    waits, so a poll never rereads old transcripts from their start."""
+    old = plant_threads(vault, tmp_path, 60)
+    long_ago = (last_write(vault, "thread-garden") - dt.timedelta(days=3)).timestamp()
+    for thread in old:
+        bound = threadpage.lookup(vault, thread)
+        assert bound is not None
+        bound.transcript.write_text(bound.transcript.read_text(encoding="utf-8").replace('"2026-03-10T', '"2026-03-07T'),
+                                    encoding="utf-8", newline="\n")
+        os.utime(bound.transcript, (long_ago, long_ago))
+    read: list[str] = []
+    real_read = sessions.ClaudeReader.read
+    monkeypatch.setattr(sessions.ClaudeReader, "read", lambda self: read.append(self.path.name) or real_read(self))
+    server = page(t3_every=3600)
+    server.server.t3.stop()
+    assert sorted(row["thread"] for row in server.ask("/api/active", {})[1]["threads"]) == ["thread-bakery", "thread-garden"]
+    read.clear()
+    started = time.perf_counter()
+    status, again = server.ask("/api/active", {})
+    took = time.perf_counter() - started
+    assert status == 200 and len(again["threads"]) == 2 and took < 0.3, f"{took:.3f} s"
+    assert sorted(read) == sorted(f"{session}.jsonl" for session in (page_world.GARDEN, page_world.BAKERY))
+
+
 def summarise_run():
     from erudition import summarise
 
@@ -502,6 +531,14 @@ def test_marking_seen_stores_the_shown_moment_never_later_than_now(vault):
     assert (vault / ".erudition/ui-marked-acme.json").is_file() and not list((vault / ".erudition").glob("ui-seen*.json"))
 
 
+def test_a_mark_never_moves_backwards(vault):
+    store = home.MarkStore(vault, "personal")
+    store.mark(ui_world.NOW, ui_world.NOW)
+    assert store.mark(ui_world.NOW - dt.timedelta(hours=1), ui_world.NOW) == ui_world.NOW == store.read()
+    later = ui_world.NOW + dt.timedelta(minutes=5)
+    assert store.mark(later, later + dt.timedelta(minutes=1)) == later == store.read()
+
+
 def test_a_crash_between_the_temp_file_and_the_rename_leaves_the_old_mark(vault, monkeypatch):
     store = home.MarkStore(vault, "personal")
     store.mark(ui_world.NOW - dt.timedelta(days=1), ui_world.NOW)
@@ -533,6 +570,18 @@ def test_seen_sets_the_mark_and_a_memory_saved_after_it_is_new(vault, page, cloc
     for wrong in ({}, {"at": "yesterday"}, {"at": "2026-03-10T09:00:00"}):
         assert server.ask("/api/seen", wrong)[0] == 400
 
+
+
+def test_the_rails_poll_records_no_visit_and_a_load_does(vault, page):
+    """The rail asks `/api/home?poll=1` every 30 s; only a load of the page
+    is a visit that moves what the Log shows as new."""
+    server, seen = page(), vault / ".erudition/ui-seen.json"
+    status, polled = server.ask("/api/home?poll=1")
+    assert status == 200 and polled["rail"]["state"] == "ok" and not seen.exists()
+    assert server.ask("/api/home")[0] == 200
+    visited = seen.read_bytes()
+    assert server.ask("/api/home?poll=1")[0] == 200 and seen.read_bytes() == visited
+    assert server.ask("/api/home")[0] == 200 and seen.read_bytes() != visited
 
 
 def test_a_broken_manifest_fails_panels_and_projects_not_the_page(vault, page, clock):
