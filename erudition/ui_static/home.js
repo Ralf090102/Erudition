@@ -1,26 +1,26 @@
-/* Home: what waits, the story over all projects, and beside it the
-   projects, threads, memories and the sync. Health and access fold below. */
+/* Home (D5): the header band with the day and four counts; Working now,
+   the fullest thread as the panel and the others as cards; Waiting on you
+   under it; Today's Log lines beside them, under them below 820 px of
+   room. It reads `/api/home` (its own load records a visit) and
+   `/api/active`, and each part that couldn't be read says why in its
+   place while the others stand. */
 
-import {S, address, draw, drawSoon} from "./state.js";
-import {h, btn, title, card, muted, tag, table, noteLink, stateText, limited, row, bad, failed} from "./dom.js";
-import {plural, longDay, time, percent, tokens} from "./format.js";
+import {S, address, drawSoon} from "./state.js";
+import {h, btn, muted, bad, stateText, tag} from "./dom.js";
+import {longDay, dayOf, asDay, time, percent, plain, plural, tokens as size} from "./format.js";
 import {call} from "./server.js";
-import {needsCard} from "./drafts.js";
+import {bar, legend, ridge, threadCard} from "./ridge.js";
+import {compactControl, seen} from "./compact.js";
+import {waitingPart, total, asked, openInT3} from "./waiting.js";
 import {syncLine, watch} from "./sync.js";
-import {notify} from "./toasts.js";
-import * as memories from "./memories.js";
-import * as look from "./look.js";
-import {heard, asking} from "./rail.js";
-import {healthPanel, below, foldState} from "./health.js";
-import {storyPart} from "./log.js";
+import {heard, asking, homeDoc} from "./rail.js";
 
-const MAX_ITEMS = 8, MEMORIES = 3, DOCTOR_MS = 5_000;
-const H = {asked: 0, drawn: 0, threads: null, threadsAsked: 0, threadsError: null, error: null, timer: 0};
+const DOCTOR_MS = 5_000, ACTIVE_AGAIN_MS = 10_000, YESTERDAY_LINES = 3;
+const H = {asked: 0, drawn: 0, error: null, timer: 0, active: null, activeError: null, activeAsked: 0, activeAt: 0};
 
 function load(refresh) {
   loadHome(refresh === true);
-  memories.load();
-  loadThreads();
+  loadActive();
 }
 async function loadHome(refresh = false) {
   const turn = ++H.asked, railTurn = asking();
@@ -37,114 +37,156 @@ async function loadHome(refresh = false) {
   }
   drawSoon();
 }
-async function loadThreads() {
-  const turn = ++H.threadsAsked, said = await call("/api/threads", {});
-  if (turn !== H.threadsAsked) return;
-  H.threadsError = said.error ?? null;
-  H.threads = said.threads ?? H.threads;
+/* What fails here leaves the rows drawn before, marked as not up to date. */
+async function loadActive() {
+  const turn = ++H.activeAsked;
+  H.activeAt = Date.now();
+  const said = await call("/api/active", {});
+  if (turn !== H.activeAsked) return;
+  H.activeError = said.error ?? null;
+  if (!said.error) {
+    H.active = said.threads ?? [];
+    H.active.filter(row => row.ridge).forEach(row => seen(row.thread, compactions(row)));
+  }
   drawSoon();
 }
+/* The rail's poll brings a newer `/api/home`; the threads are asked again with it. */
+addEventListener("home-changed", () => {
+  if (S.route.name !== "home" || !homeDoc()) return;
+  S.home = homeDoc();
+  if (Date.now() - H.activeAt > ACTIVE_AGAIN_MS) loadActive();
+  drawSoon();
+});
 
-/* --- beside it --- */
+/* --- Working now --- */
 
-function projectsCard(panel) {
-  if (panel.state !== "ok") return card("projects", h("h2", {}, "Projects"), stateText(panel, "projects"));
-  const [shown, more] = limited("projects", panel.projects, MAX_ITEMS);
-  const state = project => project.blocked ? "blocked" : !["active", "building", ""].includes(project.status ?? "") ? project.status : `${project.next_count} next`;
-  return card("projects", h("h2", {}, "Projects"), shown.length ? shown.map(project => row(noteLink(project.note, project.name), state(project)))
-    : h("p", {class: "muted"}, "No projects yet."), more);
+/* `ridge.marks` names every compaction, and the ridge is given with the fullest thread. */
+const compactions = row => (row.ridge?.marks ?? []).filter(mark => mark.kind === "compaction").length;
+const letterOf = project => String(project?.letter ?? project?.name ?? "").slice(0, 1).toUpperCase();
+const STATES = {working: ["ok", () => "Working"], waiting: ["accent", () => "Waiting on your answer"]};
+function stateLine(row) {
+  const [dot, words] = STATES[row.state] ?? ["quiet", () => row.since ? `Idle since ${time(row.since)}` : "Idle"];
+  return h("p", {class: "state mono muted"}, h("span", {class: `dot ${dot}`, "aria-hidden": "true"}), words());
 }
-function threadsCard() {
-  const [shown, more] = limited("threads", H.threads ?? [], MAX_ITEMS);
-  return card("threads", h("h2", {}, "Recent threads"), H.threadsError ? bad(`This part couldn't be read: ${H.threadsError}.`) : null,
-    shown.map(one => row([one.thread ? h("a", {href: address("thread", one.thread === S.thread ? "" : one.thread), "data-k": `thread ${one.thread}`}, one.title || "Untitled") : one.title || "Untitled", tag(one.account)],
-      one.share == null ? `${tokens(one.tokens)} tokens` : `${percent(one.share)} full`)), more,
-    H.threads?.length || H.threadsError ? null : muted(H.threads ? "Nothing yet. Threads with Claude Code show here." : "Loading"));
+function compactsLine(row) {
+  if (!row.compacts_at) return "Where it compacts by itself isn't known yet.";
+  const turns = row.turns_left?.turns;
+  return `Compacts by itself at ${size(row.compacts_at)}${turns ? `, in about ${plural(turns, "turn")}` : ""}.`;
 }
-function memoriesCard() {
-  const newest = memories.newest(MEMORIES);
-  return card("memories", h("h2", {}, "What agents remember"), memories.problem() ? bad(`This part couldn't be read: ${memories.problem()}.`) : null,
-    newest?.map(memory => h("p", {}, h("a", {href: address("memories", "", {open: memory.id}), "data-k": `memory ${memory.id}`}, memory.title))),
-    newest?.length ? h("p", {}, h("a", {href: address("memories"), "data-k": "all memories"}, `See all ${memories.total()}`))
-      : memories.problem() ? null : muted(newest ? "Nothing yet." : "Loading"));
+/* The fullest thread, on the view's one panel. When it waits on an answer
+   the panel shows the question and its button, and Waiting on you leaves
+   it out. */
+function feature(row, question) {
+  const where = [row.project?.name, row.machine].filter(Boolean).join(" \u00b7 "), letter = letterOf(row.project);
+  const of = row.tokens == null ? null : row.compacts_at ? `${size(row.tokens)} of ${size(row.compacts_at)}` : `${size(row.tokens)} tokens`;
+  const reserve = row.reserve > 0 ? row.reserve : 0;
+  return h("article", {class: "feature thread-card on-panel", "aria-label": `The fullest thread: ${row.title || "Untitled"}`},
+    h("div", {class: "top"},
+      h("div", {class: "lead"},
+        where ? h("p", {class: "where mono muted"}, letter ? [h("i", {class: "tile", "aria-hidden": "true"}, letter), " "] : null, where) : null,
+        h("h3", {class: "card-title"}, h("a", {href: address("thread", row.thread), "data-k": `card ${row.thread}`}, row.title || "Untitled")),
+        row.share == null ? h("p", {class: "small muted"}, "Size not known yet")
+          : h("p", {class: row.near ? "numeral big accent" : "numeral big"}, percent(row.share)),
+        of ? h("p", {class: "mono muted"}, of) : null),
+      row.ridge?.points?.length ? ridge(row.ridge.points, row.ridge.marks, row.compacts_at, {ground: "panel", interactive: true}) : null),
+    h("div", {class: "filled-by"}, bar(row.groups, row.reserve, {ground: "panel", tokens: row.tokens, total: row.compacts_at ? row.compacts_at + reserve : null}),
+      legend("panel")),
+    question ? h("div", {class: "asks"}, h("p", {class: "card-title"}, asked(question)), openInT3(question, true))
+      : row.state === "waiting" ? h("div", {class: "asks"}, h("p", {}, `${row.title || "This thread"} is waiting on your answer`), h("p", {class: "small"}, "Answer it in T3 Code")) : null,
+    h("div", {class: "foot"}, h("div", {class: "compacts"}, h("p", {class: "muted"}, compactsLine(row)), stateLine(row)),
+      h("div", {class: "acts"}, compactControl({thread: row.thread, compactions: compactions(row)}, row.frees?.tokens ?? null),
+        h("a", {class: "button", href: address("thread", row.thread), "data-k": `open ${row.thread}`}, "Open thread"))));
+}
+function nothingRunning(hours) {
+  return `Nothing is running. Threads show here while they work${hours > 0 ? ` and for ${plural(hours, "hour")} after` : ""}.`;
+}
+function working(home) {
+  const rows = H.active, loading = !rows && !H.activeError;
+  const fullest = rows?.[0], question = fullest?.state === "waiting" ? questionOf(home, fullest.thread) : null;
+  const trouble = H.activeError ? bad(rows ? `Not up to date: ${H.activeError}.` : `Threads couldn't be read: ${H.activeError}.`) : null;
+  return h("section", {id: "working", class: "working", "aria-labelledby": "working-title", "aria-busy": loading ? "true" : null},
+    h("div", {class: "head"}, h("h2", {id: "working-title", class: "section-label"}, "Working now"), h("span", {class: "mono muted"}, "Fullest first")),
+    trouble, loading ? skeletonPanel() : fullest ? [feature(fullest, question),
+      rows.length > 1 ? h("div", {class: "cards"}, rows.slice(1).map(row => threadCard(row))) : null]
+      : rows ? h("p", {class: "muted"}, nothingRunning(home?.settings?.idle_hours ?? 2)) : null);
+}
+const questionOf = (home, thread) => (home?.waiting?.items ?? []).find(item => item.kind === "question" && item.thread === thread) ?? null;
+function skeletonPanel() {
+  return h("article", {class: "feature thread-card on-panel loading", "aria-hidden": "true"},
+    h("div", {class: "top"}, h("div", {class: "lead"}, h("i", {class: "skeleton short"}), h("i", {class: "skeleton"}), h("i", {class: "skeleton big"}),
+      h("i", {class: "skeleton short"})), h("i", {class: "skeleton plot"})),
+    h("i", {class: "skeleton"}), h("i", {class: "skeleton half"}));
 }
 
-/* --- below it --- */
+/* --- Today --- */
 
-function accessPanel(panel) {
-  if (panel.state !== "ok") return below("access", "Access", foldState(panel), stateText(panel, "access"));
-  const waiting = panel.pending_lines;
-  const line = S.home.viewer ? plural(panel.in_force[0].zones.length, "zone")
-    : `${plural(panel.in_force.length, "account")}, ${waiting.length ? `${plural(waiting.length, "change")} to approve` : "nothing to approve"}`;
-  return below("access", "Access", line, [
-    table(panel.in_force.map(account => [h("b", {}, account.account), account.everything ? "everything"
-      : account.zones.length ? account.zones.map(zone => h("p", {}, `${zone.zone}: ${zone.allow.join(", ")}`)) : "nothing"])),
-    waiting.length ? [h("p", {}, h("b", {}, "Waiting for your approval")), waiting.map(line => h("p", {}, h("code", {}, line)))] : null]);
+const hasTime = line => line.at.includes("T");
+/* A day's lines, newest first: by their time where they have one, else in
+   the order the server gives (each project's newest first). */
+function linesOf(activity, date) {
+  const day = activity.days.find(one => one.date === date);
+  if (!day) return [];
+  const all = day.projects.flatMap(group => group.lines.map(line => ({line, group})));
+  const at = one => hasTime(one.line) ? one.line.at.slice(11, 16) : "";
+  return all.map((one, order) => ({...one, order})).sort((a, b) => at(b).localeCompare(at(a)) || a.order - b.order);
 }
-function settings(home) {
-  const box = h("input", {type: "checkbox", "data-k": "open in threads", onchange: async event => {
-    const said = await call("/api/settings", {open_in_threads: event.target.checked});
-    if (said.settings) S.home.settings = said.settings;
-    else notify(`Not saved: ${said.error}.`);
-    draw();
-  }});
-  box.checked = home.settings.open_in_threads;
-  const {counts} = home;
-  return h("footer", {}, h("label", {}, box, " Open this page in every new thread"),
-    counts ? muted(`Last 7 days: opened ${counts.open === 0 ? "never" : plural(counts.open, "time")}, ${plural(counts.search, "search").replace(/searchs$/, "searches")}, ${plural(counts.obsidian, "note")} opened in Obsidian.`) : null);
+function dayBefore(date) {
+  const day = asDay(date);
+  day.setDate(day.getDate() - 1);
+  return dayOf(day);
+}
+function timeline(lines) {
+  return h("ol", {class: lines.some(one => hasTime(one.line)) ? "timeline" : "timeline untimed"}, lines.map(({line, group}) => {
+    const path = group.note?.path;
+    return h("li", {}, h("span", {class: "at mono muted"}, hasTime(line) ? line.at.slice(11, 16) : ""),
+      h("div", {}, h("p", {}, plain(line.what), line.outcome ? h("span", {class: "muted"}, ` \u2192 ${plain(line.outcome)}`) : null, tag(line.account)),
+        h("p", {class: "small muted"}, path ? h("a", {href: address("project", path), "data-k": `today project ${path} ${line.key}`}, group.name || "Other") : group.name || "Other")));
+  }));
+}
+function today(home) {
+  const head = h("div", {class: "head"}, h("h2", {id: "today-title", class: "section-label"}, "Today"),
+    h("a", {class: "mono muted", href: address("log"), "data-k": "whole log"}, "Whole log"));
+  const part = (...body) => h("section", {id: "today", class: "today", "aria-labelledby": "today-title", "aria-busy": home || H.error ? null : "true"}, head, body);
+  if (!home) return part(H.error ? bad(`This part couldn't be read: ${H.error}.`)
+    : h("ol", {class: "timeline untimed", "aria-hidden": "true"}, [1, 2, 3, 4, 5, 6].map(() => h("li", {}, h("div", {}, h("i", {class: "skeleton"}), h("i", {class: "skeleton short"}))))));
+  if (home.activity?.state !== "ok") return part(stateText(home.activity ?? {state: "error", message: null}, "activity"));
+  const date = home.generated_at.slice(0, 10), lines = linesOf(home.activity, date);
+  if (lines.length) return part(timeline(lines.slice(0, home.settings?.today_lines ?? 12)));
+  const before = linesOf(home.activity, dayBefore(date)).slice(0, YESTERDAY_LINES);
+  return part(muted("Nothing in the Log today."), before.length ? [h("h3", {class: "day"}, "Yesterday"), timeline(before)] : null);
 }
 
-/* Theme, light or dark, and accent. A change shows as soon as the server has
-   the palette, and is kept for the account. */
-function appearance() {
-  const shown = S.look, set = S.settings;
-  if (!shown) return null;
-  const save = changes => look.change(changes, error => {
-    if (!error) return drawSoon();
-    notify(`Not saved: ${error}.`);
-    draw();
-  });
-  const choice = (group, value, label, checked, onchange, ...before) => h("label", {class: "choice"},
-    h("input", {type: "radio", name: group, value, checked, "data-k": `${group} ${value}`, onchange}), ...before, h("span", {}, label));
-  const accent = set.accent || shown.default_accent;
-  const own = !set.accent;
-  return h("section", {id: "appearance", "aria-labelledby": "appearance-title"},
-    h("h2", {id: "appearance-title"}, "Appearance"),
-    h("fieldset", {}, h("legend", {class: "small muted"}, "Theme"), h("div", {class: "choices themes"},
-      shown.themes.map(theme => choice("theme", theme.id, theme.name, shown.theme === theme.id, () => save({theme: theme.id}),
-        painted(h("span", {class: "preview", "aria-hidden": "true"}, h("span", {}), h("span", {}), h("i", {})), theme.swatch))))),
-    h("fieldset", {}, h("legend", {class: "small muted"}, "Light or dark"), h("div", {class: "choices segmented"},
-      [["system", "System"], ["light", "Light"], ["dark", "Dark"]].map(([value, label]) =>
-        choice("appearance", value, label, set.appearance === value, () => save({appearance: value}))))),
-    h("fieldset", {}, h("legend", {class: "small muted"}, "Accent"), h("div", {class: "choices accents"},
-      choice("accent", "", "Theme's own", own, () => save({accent: ""}), painted(h("span", {class: "dot", "aria-hidden": "true"}), [shown.default_accent])),
-      Object.entries(shown.accents).map(([name, colour]) => choice("accent", colour, name, !own && set.accent === colour,
-        () => save({accent: colour}), painted(h("span", {class: "dot", "aria-hidden": "true"}), [colour]))),
-      h("label", {class: "choice"}, h("input", {type: "color", value: accent, "data-k": "accent picker", "aria-label": "Any accent colour",
-        oninput: event => save({accent: event.target.value})}), h("span", {}, "Any colour")))),
-    shown.notes.length ? muted(`This theme: ${shown.notes.join("; ")}.`) : null,
-    shown.refused.length ? muted(`Not used: ${shown.refused.map(r => `${r.id.replace(/^vault\//, "")} (${r.reason})`).join("; ")}.`) : null);
+/* --- the foot: how fresh it is, and the sync --- */
+
+function foot(home) {
+  return h("footer", {class: "home-foot"},
+    home ? h("p", {class: "small muted"}, `As of ${time(home.generated_at)} `, btn("Refresh", () => load(true), "refresh", "text")) : null,
+    H.error ? h("div", {class: "acts"}, bad(home ? `Not up to date: ${H.error}.` : `Home couldn't be loaded: ${H.error}.`), btn("Try again", () => load(true), "again")) : null,
+    home ? h("section", {id: "sync", "aria-label": "Sync"}, syncLine(home.sync)) : null);
 }
-/* Colours go in through the style object: the page's policy refuses style attributes. */
-function painted(el, colours) {
-  const parts = el.children.length ? [...el.children] : [el];
-  parts.forEach((part, i) => { part.style.background = colours[Math.min(i, colours.length - 1)]; });
-  return el;
+
+/* --- the band --- */
+
+const known = value => value == null ? "\u2013" : value;
+function band() {
+  const home = S.home, rail = home?.rail && home.rail.state !== "error" ? home.rail : null;
+  const waiting = total(home);
+  const open = Array.isArray(rail?.projects) ? rail.projects.reduce((sum, project) => sum + Math.max(0, (project.total ?? 0) - (project.done ?? 0)), 0) : null;
+  return {place: "Home", name: longDay(home ? home.generated_at.slice(0, 10) : dayOf(new Date())), counts: [
+    {label: "Threads working", value: known(H.active ? H.active.filter(row => row.state === "working").length : null)},
+    {label: "Waiting on you", value: known(waiting), accent: waiting > 0},
+    {label: "Objectives open", value: known(open)},
+    {label: "Log lines today", value: known(rail?.counts?.log_today)},
+  ]};
 }
 
 function view() {
-  const home = S.home;
-  if (!home) return H.error ? [title("Today"), failed("Home couldn't be loaded.", `${H.error}.`, load)] : [title("Today"), muted("Loading")];
-  const today = home.generated_at.slice(0, 10);
-  return [h("div", {class: "columns"},
-    h("div", {class: "main"}, h("div", {class: "top"}, title("Today"), h("span", {class: "small muted"}, longDay(today)),
-      home.viewer ? h("b", {class: "viewer"}, `${home.viewer}'s view`) : null,
-      h("span", {class: "small muted asof"}, `As of ${time(home.generated_at)} `, btn("Refresh", () => load(true), "refresh", "text"))),
-      H.error ? bad(`Not up to date: ${H.error}.`) : null, needsCard(home), storyPart(home)),
-    h("div", {class: "side"}, projectsCard(home.projects), threadsCard(), memoriesCard(), h("section", {id: "sync", "aria-label": "Sync"}, syncLine(home.sync)))),
-    healthPanel(home.health, home.doctor_running), accessPanel(home.access), appearance(), settings(home)];
+  const home = S.home, fullest = H.active?.[0];
+  const skip = fullest?.state === "waiting" && questionOf(home, fullest.thread) ? fullest.thread : null;
+  return [h("div", {class: "home"}, h("div", {class: "home-grid"}, working(home), waitingPart(home, H.error, skip), today(home))), foot(home)];
 }
 export default {
-  load, view, enter: () => load(), ready: () => !!(S.home || H.error),
+  load, view, band, enter: () => load(),
+  ready: () => !!(S.home || H.error) && !!(H.active || H.activeError),
   title: () => "",
 };

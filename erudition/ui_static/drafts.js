@@ -1,33 +1,29 @@
-/* What waits for the owner: drafts of Log lines, and on the home screen the
-   checks, changes and machines too. An action on a draft leaves the list at
-   once and is sent when its undo time is over, or when the page is left. The
-   server moves only a draft whose line is still the one shown here. */
+/* What waits for the owner: drafts of Log lines, and on Home and the
+   `waiting` route the checks, changes and machines too (waiting.js lays
+   them out). An action on a draft leaves the list at once and is sent when
+   its undo time is over, or when the page is left. The server moves only a
+   draft whose line is still the one shown here. */
 
 import {S, UNDO_MS, draw, drawSoon, reload, edits, open, isChanged} from "./state.js";
-import {h, btn, muted, tag, cut, limited, noteLink, copyButton, stateText, card, field, editForm, GONE} from "./dom.js";
+import {h, btn, muted, tag, cut, limited, noteLink, copyButton, card, field, editForm, GONE} from "./dom.js";
 import {plain, unlinked, shortDay, moment} from "./format.js";
 import {call} from "./server.js";
 import {notify, toasts, alsoShow} from "./toasts.js";
 
-const MAX_ITEMS = 8, MAX_BESIDE = 3;
+const MAX_BESIDE = 3;
 const D = {waiting: [], done: new Set(), ticked: new Set(), told: new Map(), listed: []};
 
 const hidden = id => D.done.has(id) || D.waiting.some(action => action.items.some(item => item.id === id));
 const editOf = id => edits.get(`draft ${id}`);
+export const isEdited = id => !!editOf(id);
+/* Approved or discarded here: it leaves every list at once. */
+export const isHandled = hidden;
 export const needs = home => (home.needs_you.items ?? []).filter(item => item.kind !== "draft" || !hidden(item.id));
+/* The drafts shown now, in order: an action moves the focus to the next. */
+export const listing = drafts => { D.listed = drafts; };
 
-/* --- the cards --- */
+/* --- the items --- */
 
-export function needsCard(home) {
-  const panel = home.needs_you, items = needs(home), drafts = items.filter(item => item.kind === "draft");
-  const [shown, more] = limited("needs", items.filter(item => item.kind !== "draft"), MAX_ITEMS);
-  const gone = editsWithout(drafts, panel.state === "ok");
-  D.listed = drafts;
-  return card("needs", h("h2", {}, items.length ? `Waiting for you, ${items.length}` : "Waiting for you"),
-    gone,
-    panel.state !== "ok" ? stateText(panel, "needs") : items.length ? [bulkBar(drafts), drafts.map(item => draftItem(item, drafts.length > 1)),
-      shown.map(item => needItem(item, home)), more] : gone.length ? null : h("p", {class: "muted"}, "Nothing is waiting for you."));
-}
 /* Beside a thread its project's drafts come first. */
 export function draftsCard(found, project, known) {
   const own = item => item.project === project ? 0 : 1;
@@ -39,10 +35,11 @@ export function draftsCard(found, project, known) {
 }
 
 /* The open edits whose draft isn't in the list; `known` says the list could be read. */
-const editsWithout = (drafts, known) => [...edits.values()].filter(edit => edit.kind === "draft" && !drafts.some(item => item.id === edit.id))
+export const editsWithout = (drafts, known) => [...edits.values()].filter(edit => edit.kind === "draft" && !drafts.some(item => item.id === edit.id))
   .map(edit => h("div", {class: "item"}, editForm(edit, {back: "title", told: known ? GONE : null}, fields(edit))));
 
-function needItem(item, home) {
+/* `label` is the item's kind as waiting.js names it. */
+export function needItem(item, home, label = null) {
   const key = [item.kind, item.title, item.account].join(" ");
   const bad = item.kind === "check" || item.kind === "error", blocked = item.kind === "blocked";
   const more = [
@@ -50,23 +47,23 @@ function needItem(item, home) {
     item.kind === "machine" && item.checked_at ? `Last report ${moment(item.checked_at)}.` : null,
     item.fix && !item.command ? `Fix: ${item.fix}` : null,
   ].filter(Boolean).join(" ");
-  return h("div", {class: "item"},
-    h("p", {class: bad ? "bad" : ""}, item.note ? noteLink(item.note, item.title) : item.title, tag(item.account)),
+  return h("div", {class: bad ? "item failed" : "item"}, label,
+    h("p", {class: "title"}, item.note ? noteLink(item.note, item.title) : item.title, tag(item.account)),
     item.detail ? cut(key, "small muted lines", blocked ? plain(item.detail) : item.detail) : null,
     more ? muted(more) : null,
     item.command ? h("p", {class: "command"}, h("code", {}, item.command), " ",
       !item.host || item.host === home.host ? copyButton(item.command, `copy ${key}`) : null) : null);
 }
-function draftItem(item, several) {
+export function draftItem(item, several, label = null) {
   const box = several && h("input", {type: "checkbox", "data-k": `tick ${item.id}`, "aria-label": `Select the draft: ${plain(item.what).slice(0, 60)}`,
     onchange: event => { event.target.checked ? D.ticked.add(item.id) : D.ticked.delete(item.id); draw(); }});
   const edit = editOf(item.id);
   if (box) box.checked = D.ticked.has(item.id);
-  return h("div", {class: "item"},
+  return h("div", {class: "item"}, label,
     h("p", {class: "small muted"}, h("label", {class: "pick"}, box, item.project || "Draft"), tag(item.account), ", ", noteLink(item.note, shortDay(item.date))),
     edit ? editor(item, edit) : [cut(`draft ${item.id}`, "", plain(item.what), item.outcome ? h("span", {class: "muted"}, ` → ${plain(item.outcome)}`) : null),
       h("div", {class: "acts"},
-        btn("Approve", () => act("approve", [item]), `approve ${item.id}`, "main"),
+        btn("Approve", () => act("approve", [item]), `approve ${item.id}`),
         btn("Edit", () => open(`draft ${item.id}`, textOf(item), {kind: "draft", id: item.id, line: item.line, changed: false}), `edit ${item.id}`),
         btn("Discard", () => act("discard", [item]), `discard ${item.id}`))],
     D.told.has(item.id) ? h("p", {class: "bad small", role: "status"}, D.told.get(item.id)) : null);
@@ -77,9 +74,9 @@ function editor(item, edit) {
   return editForm(edit, {save: () => act("approve", [item]), word: "Save and approve", back: `edit ${item.id}`},
     edit.changed ? [muted("It now reads:"), h("p", {class: "small quote"}, [item.what, item.outcome].filter(Boolean).map(plain).join(" → "))] : null, fields(edit));
 }
-function bulkBar(drafts) {
+export function bulkBar(drafts) {
   const ticked = drafts.filter(item => D.ticked.has(item.id));
-  return ticked.length ? h("div", {class: "bulk"}, `${ticked.length} selected:`, btn("Approve", () => act("approve", ticked), "bulk approve", "main"),
+  return ticked.length ? h("div", {class: "bulk"}, `${ticked.length} selected:`, btn("Approve", () => act("approve", ticked), "bulk approve"),
     btn("Discard", () => act("discard", ticked), "bulk discard")) : null;
 }
 

@@ -1,12 +1,112 @@
-/* Home: two columns from 900 px. */
-.columns { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; }
-.main, .side { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-content: start; }
-.on-home .top { justify-content: start; }
-.asof { margin-left: auto; }
-.asof button { font-size: 13px; }
-.viewer { overflow-wrap: anywhere; }
-.on-home details > div > div { display: grid; gap: 8px; padding: 6px 0 2px 16px; }
-.on-home #app > section { border-top: 1px solid var(--hairline); padding-top: 14px; }
-@media (min-width: 900px) {
-  .columns { grid-template-columns: minmax(0, 1fr) 340px; gap: 40px; }
+/* Home: Working now and Waiting on you in the main column, Today beside
+   them behind a ruler once the view has 820 px of room (at a 900 px window
+   the rail leaves about 600, so Home stacks: Working now, Waiting on you,
+   Today). The `waiting` route's list is drawn here too. */
+.home { container: home / inline-size; }
+.home-grid { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--spacing-gutter); align-items: start; }
+.home .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; margin-bottom: var(--spacing-md); }
+.home .head a { text-decoration: none; }
+.home .head a:is(:hover, :focus-visible) { text-decoration: underline; }
+.working, .waiting, .today { min-width: 0; }
+
+/* Today below the others: a ruler above it; beside them: a ruler on its left. */
+.today { border-top: 1px solid var(--ruler); }
+.today::before { content: ""; display: block; height: var(--spacing-ruler-depth); margin-bottom: var(--spacing-md);
+  background: repeating-linear-gradient(to right, var(--tick) 0 1px, transparent 1px 50px), repeating-linear-gradient(to right, var(--tick-minor) 0 1px, transparent 1px 10px);
+  background-size: 100% var(--spacing-ruler-depth), 100% var(--spacing-ruler-minor-depth); background-repeat: no-repeat; }
+.waiting::before { margin-bottom: var(--spacing-md); }
+@container home (min-width: 820px) {
+  .home-grid { grid-template-columns: minmax(0, 1fr) 330px; grid-template-rows: auto 1fr; column-gap: 0; row-gap: var(--spacing-xl); }
+  .working { grid-column: 1; grid-row: 1; padding-right: var(--spacing-gutter); }
+  .waiting { grid-column: 1; grid-row: 2; padding-right: var(--spacing-gutter); }
+  .today { grid-column: 2; grid-row: 1 / span 2; align-self: stretch; border-top: 0; border-left: 1px solid var(--ruler); position: relative;
+    padding-left: var(--spacing-xl); min-height: 100%; }
+  .today::before { position: absolute; left: 0; top: 0; bottom: 0; width: var(--spacing-ruler-depth); height: auto; margin: 0; pointer-events: none;
+    background: repeating-linear-gradient(to bottom, var(--tick) 0 1px, transparent 1px 50px), repeating-linear-gradient(to bottom, var(--tick-minor) 0 1px, transparent 1px 10px);
+    background-size: var(--spacing-ruler-depth) 100%, var(--spacing-ruler-minor-depth) 100%; background-repeat: no-repeat; }
 }
+
+/* The panel: the fullest thread. */
+.feature { container: feature / inline-size; padding: 18px; gap: var(--spacing-md); }
+.feature .top { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--spacing-lg); align-items: end; }
+.feature .lead { display: grid; gap: var(--spacing-sm); align-content: start; min-width: 0; }
+.feature .card-title { margin: 2px 0 6px; }
+.feature .numeral.big { font-size: var(--typography-numeral-panel-font-size); line-height: var(--typography-numeral-panel-line-height); }
+.feature .numeral.accent, .feature .accent { color: var(--panel-accent); }
+.feature .where { display: flex; align-items: center; }
+.feature .tile { background: var(--panel-text); color: var(--panel); margin-right: 8px; }
+.feature .ridge { min-width: 0; }
+.feature .filled-by { display: grid; gap: 10px; }
+.feature .asks { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: var(--spacing-sm) var(--spacing-md);
+  padding-top: var(--spacing-md); border-top: 1px solid color-mix(in oklab, var(--panel-text) 18%, transparent); }
+.feature .foot { display: grid; gap: 10px; padding-top: var(--spacing-md); border-top: 1px solid color-mix(in oklab, var(--panel-text) 18%, transparent); }
+.feature .compacts { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 16px; }
+.feature .acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--spacing-sm); }
+.feature .acts .compact { flex: 1 1 18em; }
+.feature .compact input[type="text"] { background: none; color: var(--panel-text); border-color: color-mix(in oklab, var(--panel-text) 35%, transparent); }
+.feature .compact input::placeholder { color: var(--panel-muted); }
+.feature .compact input:focus { border-color: var(--panel-accent); }
+.feature button, .feature .button { color: var(--panel-text); }
+.feature a:hover { color: var(--panel-accent); }
+.feature .bad { color: var(--panel-accent); }
+.feature .dot.quiet { border-color: var(--panel-muted); }
+@container feature (max-width: 559.98px) {
+  .feature .compact input[type="text"] { flex: 1 0 100%; }
+}
+@container feature (min-width: 560px) {
+  .feature .top { grid-template-columns: 210px minmax(0, 1fr); gap: var(--spacing-xl); }
+}
+
+/* The other threads: a card a row when narrow; the whole card opens the thread. */
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: var(--spacing-md); margin-top: var(--spacing-md); }
+.cards .thread-card { position: relative; }
+.cards .thread-card .card-title a::after { content: ""; position: absolute; inset: 0; border-radius: var(--rounded-card); }
+.cards .thread-card:hover { border-color: var(--text-muted); }
+
+/* The one filled button of a view. */
+.button.filled { background: var(--accent-fill); color: var(--accent-fill-fg); border-color: var(--accent-fill); }
+.button.filled:hover { background: color-mix(in oklab, var(--accent-fill), var(--text) 14%); color: var(--accent-fill-fg); }
+.feature .button.filled { color: var(--accent-fill-fg); }
+
+/* Waiting on you, on Home and its own view: two columns of items. */
+.waiting .items, .waiting-all .items { list-style: none; margin: 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  column-gap: var(--spacing-gutter); align-items: start; }
+.waiting .items > li, .waiting-all .items > li { min-width: 0; }
+.items > li > .item { padding-bottom: var(--spacing-md); }
+.item .kind { display: flex; gap: 10px; }
+.item .kind .n { min-width: 18px; }
+.item .title { font-weight: 600; }
+.item.failed .kind { color: var(--error); }
+.item .title a { text-decoration: none; }
+.item .title a:is(:hover, :focus-visible) { text-decoration: underline; }
+.waiting-all { display: grid; gap: var(--spacing-xl); }
+.kind-group h2 { margin-bottom: var(--spacing-sm); }
+.only a { color: var(--text); }
+
+/* Today: a 1 px line with 9 px dots, the time in a 50 px column, the newest dot in the accent. */
+.timeline { list-style: none; margin: 0; padding: 0; }
+.timeline > li { position: relative; display: grid; grid-template-columns: 50px minmax(0, 1fr); padding: 0 0 14px var(--spacing-timeline-indent); }
+.timeline > li::before { content: ""; position: absolute; left: 0; top: 5px; width: var(--spacing-timeline-dot); height: var(--spacing-timeline-dot);
+  border-radius: 50%; background: var(--canvas); box-shadow: inset 0 0 0 1.5px var(--text); z-index: 1; }
+.timeline > li:first-child::before { background: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.timeline > li::after { content: ""; position: absolute; left: 4px; top: 8px; bottom: -6px; width: 1px; background: color-mix(in oklab, var(--text) 28%, transparent); }
+.timeline > li:last-child::after { display: none; }
+.timeline.untimed > li { grid-template-columns: minmax(0, 1fr); }
+.timeline.untimed > li > .at { display: none; }
+.timeline > li > .at { line-height: 19px; }
+.timeline > li > div { min-width: 0; display: grid; gap: 2px; }
+.timeline .small a { text-decoration: none; }
+.timeline .small a:is(:hover, :focus-visible) { text-decoration: underline; }
+.today .day { margin: var(--spacing-md) 0 var(--spacing-sm); }
+
+/* The foot: how fresh Home is, and the sync. */
+.home-foot { margin-top: var(--spacing-xl); }
+
+/* While a part loads: grey bars where its text will be. */
+.skeleton { display: block; height: 12px; width: 100%; border-radius: var(--rounded-bar); background: color-mix(in oklab, var(--text) 10%, transparent); }
+.skeleton.short { width: 40%; }
+.skeleton.half { width: 60%; }
+.skeleton.big { height: 64px; width: 55%; }
+.skeleton.plot { height: 150px; }
+.feature .skeleton { background: color-mix(in oklab, var(--panel-text) 12%, transparent); }
+.item .skeleton, .timeline .skeleton { margin: 3px 0; }
