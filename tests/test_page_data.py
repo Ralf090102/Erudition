@@ -641,6 +641,19 @@ def test_the_rails_poll_records_no_visit_and_a_load_does(vault, page):
     assert server.ask("/api/home")[0] == 200 and seen.read_bytes() != visited
 
 
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_home_tells_a_threads_project_that_couldnt_be_found_as_active_does(vault, page, clock, monkeypatch, account):
+    def lost(*args, **kwargs):
+        raise ValueError("PERSONAL-lost-7f3a")
+
+    monkeypatch.setattr(threadpage, "project_of", lost)
+    server = page(account)
+    rail, active = server.ask("/api/home")[1]["rail"], server.ask("/api/active", {})[1]
+    assert rail["state"] == "ok" and rail["problems"] == active["problems"]
+    said = "PERSONAL-lost-7f3a" if account == "personal" else home.where_the_error_is("acme")
+    assert active["problems"] == [{"part": "project", "message": said}]
+
+
 def test_a_broken_manifest_fails_panels_and_projects_not_the_page(vault, page, clock):
     (vault / "System/machines.toml").write_text('[notes]\ninterface = "broken\n', encoding="utf-8")
     server = page("acme")

@@ -61,12 +61,15 @@ class Live:
     """What the page knows beside the vault, for the rail and Waiting on
     you: the viewer's listed threads (`threadpage.Threads.active`'s rows),
     the open question's text of each waiting one, the viewer's memories
-    (`memories.Memories.listing`) and the viewer's mark of what is new."""
+    (`memories.Memories.listing`), the viewer's mark of what is new, and
+    what couldn't be found for the rows (`problems`, as `/api/active`
+    gives them)."""
 
     rows: list[dict[str, Any]] = dataclasses.field(default_factory=list)
     questions: dict[str, str | None] = dataclasses.field(default_factory=dict)
     memories: list[dict[str, Any]] = dataclasses.field(default_factory=list)
     marked: dt.datetime | None = None
+    problems: list[dict[str, str]] = dataclasses.field(default_factory=list)
 
 
 def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: access.AccountView | None = None,
@@ -405,7 +408,8 @@ class _Home:
 
     def rail(self, live: Live, waiting: dict[str, Any]) -> dict[str, Any]:
         """The side rail: counts, the viewer's projects with their threads
-        and objectives, its machines, and whose page it is."""
+        and objectives, its machines, whose page it is, and what couldn't
+        be found for its threads."""
         today = sum(1 for entry in self.log_entries() if entry.date == self.today)
         return {
             "counts": {"memories": len(live.memories), "log_today": today, "health_to_fix": self._to_fix(),
@@ -417,6 +421,7 @@ class _Home:
                           "last_seen": max((entry.checked_at for entry in machine.accounts.values()), default=None)}
                          for machine in self.machines],
             "account": {"vault": self.vault.name, "name": self.account, "reads": self.reads()},
+            "problems": live.problems,
         }
 
     def reads(self) -> int | None:

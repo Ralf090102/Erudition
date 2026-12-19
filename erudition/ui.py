@@ -535,11 +535,12 @@ class Server(ThreadingHTTPServer):
 
     def live(self, view: AccountView | None, now: dt.datetime) -> home.Live:
         """What the rail and Waiting on you read beside the vault."""
-        rows = self.threads.active(view, self._settings(view), now, self.t3.said)
+        problems: list[dict[str, str]] = []
+        rows = self.threads.active(view, self._settings(view), now, self.t3.said, problems)
         questions = {row["thread"]: self.threads.question(row["thread"], view, self.t3.said(row["thread"]))
                      for row in rows if row["state"] == "waiting"}
         marked = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL).read()
-        return home.Live(rows, questions, self._memories(view).listing(), marked)
+        return home.Live(rows, questions, self._memories(view).listing(), marked, problems)
 
     def document(self, view: AccountView | None, visit: bool = True) -> dict[str, Any]:
         """The home document; a request that isn't a `visit` (the rail's
