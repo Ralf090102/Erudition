@@ -289,7 +289,7 @@ def _bars(dark: bool, hue: float) -> list[str]:
     colour-blind eyes."""
     if dark:
         return [_hex(lch) for lch in ((0.947, 0.004, hue), (0.764, 0.13, 74), (0.73, 0.12, 246), (0.81, 0.11, 140), (0.57, 0.012, hue))]
-    return [_hex(lch) for lch in ((0.191, 0.0, hue), (0.606, 0.136, 65), (0.49, 0.12, 266), (0.57, 0.11, 140), (0.63, 0.013, hue))]
+    return [_hex(lch) for lch in ((0.191, 0.0, hue), (0.606, 0.136, 65), (0.47, 0.12, 266), (0.55, 0.11, 140), (0.63, 0.013, hue))]
 
 
 def shortfalls(colours: dict[str, str]) -> list[str]:
