@@ -90,7 +90,7 @@ def test_the_document(vault):
         {"kind": "access", "title": "An access change waits for your approval", "note": None,
          "command": "erudition access approve"},
         {"kind": "blocked", "title": "Bakery is blocked", "detail": "Waiting for the price list",
-         "note": note("01-Projects/Bakery/Bakery.md"), "command": None},
+         "note": note("01-Projects/Bakery/Bakery.md"), "command": None, "project": "Bakery"},
         {"kind": "machine", "title": "attic has never reported", "note": None, "detail": (
             "This is my-laptop. Run it on attic, with Erudition 0.13.0 or newer; the result arrives with the vault's next "
             "sync.\nIf attic was renamed or is gone, remove [hosts.attic] from System/machines.toml."),
@@ -152,7 +152,7 @@ def test_the_document_of_a_work_account(vault):
     advice = "Run `erudition doctor --scope acme` from the personal account."
     by_hand = hashlib.sha256(b"2026-03-10 - [[Bakery]] Fixed the form rejecting long names (manual)").hexdigest()[:16]
     here = {"account": "acme", "checked_at": "2026-03-10T05:00:00Z", "detail": advice, "fix": None}
-    assert doc == {
+    assert {key: value for key, value in doc.items() if key not in ("rail", "waiting", "about")} == {
         "viewer": "acme", "schema": 2, "generated_at": "2026-03-10T09:00:00+01:00", "host": "my-laptop",
         "erudition": erudition.__version__,
         "needs_you": {**ok, "items": [
@@ -161,7 +161,7 @@ def test_the_document_of_a_work_account(vault):
             {"kind": "check", "title": "Skills failed on desk-pc", "note": None, "command": None, "host": "desk-pc",
              **here, "checked_at": "2026-03-09T20:00:00Z"},
             {"kind": "blocked", "title": "Bakery is blocked", "detail": "Waiting for the price list", "note": bakery,
-             "command": None},
+             "command": None, "project": "Bakery"},
             {"kind": "draft", "title": "Planned the holiday menu", "detail": None, "note": None, "command": None, "id": "d1",
              "date": "2026-03-05", "project": "Bakery", "what": "Planned the holiday menu", "outcome": "",
              "account": "acme", "line": "- [[Bakery]] Planned the holiday menu (auto:session, acme) ^d1"}]},

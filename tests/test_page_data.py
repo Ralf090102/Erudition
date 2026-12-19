@@ -17,7 +17,7 @@ import pytest
 
 import page_world
 import ui_world
-from erudition import access, sessions, threadpage, ui
+from erudition import access, home, sessions, threadpage, ui
 from erudition.access import personal_config_dir
 
 
@@ -403,3 +403,48 @@ def test_the_background_refresh_gives_t3_codes_word_to_the_route(vault, tmp_path
     shown = (tmp_path / "bin/t3-shown.txt").read_text(encoding="utf-8").split()
     assert set(shown) == {"thread-garden", "thread-bakery"}
 
+
+
+def home_of(vault, view=None, live: home.Live | None = None) -> dict:
+    seen = home.SeenStore(vault, view.account if view else "personal")
+    return home.build(ui_world.config(), ui_world.NOW, seen, view, live or home.Live())
+
+
+def test_waiting_caps_drafts_at_five_with_their_total(vault):
+    drafts = "".join(f"- [[Garden]] Draft number {n} (auto:session) ^p{n:02}\n" for n in range(46))
+    ui_world.daily(vault, "2026-03-09", "- [[Garden]] Watered (manual)\n", drafts)
+    waiting = home_of(vault)["waiting"]
+    assert [item["kind"] for item in waiting["items"]].count("draft") == 5
+    assert waiting["totals"]["draft"] == 48 and waiting["total"] == sum(waiting["totals"].values())
+
+
+RANK = ["question", "error", "check", "access", "blocked", "machine", "draft"]
+
+
+def test_waiting_is_ordered_by_kind_and_keeps_every_source(vault):
+    row = {"thread": "thread-garden", "title": "Plan the beds", "state": "waiting", "link": "https://app.t3.codes/threads/e/g",
+           "project": {"letter": "G", "name": "Garden", "path": "01-Projects/Garden/Garden.md"}}
+    (vault / "Daily/2026-03-04.md").write_bytes(b"\xff\xfe not text")
+    found = home_of(vault, live=home.Live(rows=[row], questions={"thread-garden": "Which bed?"}))["waiting"]
+    kinds = [item["kind"] for item in found["items"]]
+    assert kinds == sorted(kinds, key=RANK.index) and set(kinds) == set(RANK)
+    assert found["items"][0] == {"kind": "question", "title": "Plan the beds is waiting on your answer", "question": "Which bed?",
+                                 "thread": "thread-garden", "link": "https://app.t3.codes/threads/e/g", "project": "Garden"}
+    assert {item["project"] for item in found["items"] if item["kind"] in ("blocked", "draft")} <= {"Bakery", "Garden"}
+    assert all("project" in item for item in found["items"] if item["kind"] in ("blocked", "draft"))
+
+
+def test_the_rail_of_a_work_account_holds_its_own_projects_and_machines(vault):
+    rows = [{"thread": "thread-bakery", "state": "working", "machine": "my-laptop", "near": True,
+             "project": {"letter": "B", "name": "Bakery", "path": "01-Projects/Bakery/Bakery.md"}}]
+    rail = home_of(vault, acme_view(vault), home.Live(rows=rows, memories=[{"id": "m"}] * 3))["rail"]
+    assert rail["projects"] == [{"letter": "B", "name": "Bakery", "path": "01-Projects/Bakery/Bakery.md",
+                                 "threads": "1 thread working", "done": 1, "total": 3}]
+    assert [(m["name"], m["this_machine"], m["threads"]) for m in rail["machines"]] == [("my-laptop", True, 1), ("desk-pc", False, None)]
+    assert rail["account"] == {"vault": "my-vault", "name": "acme", "reads": 1}
+    counts = rail["counts"]
+    assert (counts["memories"], counts["near"], counts["log_today"]) == (3, 1, 3)
+    assert counts["waiting"] == home_of(vault, acme_view(vault))["waiting"]["total"]
+    personal = home_of(vault)["rail"]
+    assert [p["name"] for p in personal["projects"]] == ["Bakery", "Garden"] and personal["account"]["reads"] is None
+    assert sorted(m["name"] for m in personal["machines"]) == ["attic", "desk-pc", "my-laptop", "old-pc"]

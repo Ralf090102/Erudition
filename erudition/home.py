@@ -50,13 +50,37 @@ class PanelOff(Exception):
     """The vault doesn't set this panel up; the text names the setting."""
 
 
+WAITING_KINDS = ("question", "error", "check", "access", "blocked", "machine", "draft")
+"""Waiting on you's order (the plan's R7)."""
+WAITING_CAPPED = ("blocked", "machine", "draft")
+WAITING_SHOWN = 5
+
+
+@dataclasses.dataclass(frozen=True)
+class Live:
+    """What the page knows beside the vault, for the rail and Waiting on
+    you: the viewer's listed threads (`threadpage.Threads.active`'s rows),
+    the open question's text of each waiting one, the viewer's memories
+    (`memories.Memories.listing`) and the viewer's mark of what is new."""
+
+    rows: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+    questions: dict[str, str | None] = dataclasses.field(default_factory=dict)
+    memories: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+    marked: dt.datetime | None = None
+
+
 def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore,
-          view: access.AccountView | None = None) -> dict[str, Any]:
+          view: access.AccountView | None = None, live: Live | None = None) -> dict[str, Any]:
     """The page's document: the personal account's, or with `view` that
     account's, which names it as `viewer`. `now` is this machine's local
     time, with its timezone."""
     home = _page_of(config, now, seen, view)
+    live = live or Live()
+    waiting = home.panel(lambda: home.waiting(live))
     return {
+        "rail": home.panel(lambda: home.rail(live, waiting)),
+        "waiting": waiting,
+        "about": {"version": erudition.__version__, "vault_pin": home.pin_if_other()},
         **({"viewer": view.account} if view else {}),
         "schema": SCHEMA,
         "generated_at": now.isoformat(timespec="seconds"),
@@ -218,7 +242,8 @@ class _Home:
     def _blocked(self) -> Iterator[dict[str, Any]]:
         for project in self.project_entries():
             if project.blocked:
-                yield _item("blocked", f"{project.name} is blocked", project.blocked, note=self.note(project.rel))
+                yield _item("blocked", f"{project.name} is blocked", project.blocked, note=self.note(project.rel),
+                            project=project.name)
 
     def _quiet_machines(self) -> Iterator[dict[str, Any]]:
         """Never this machine: opening the page checks it."""
@@ -356,6 +381,69 @@ class _Home:
     def _access_diff(self, lock: access.AccessTable) -> list[str]:
         return access_cli.diff_lines(lock, self.manifest.access)
 
+    def waiting(self, live: Live) -> dict[str, Any]:
+        """Waiting on you, in `WAITING_KINDS` order: a thread that waits on
+        an answer first, a source that couldn't be read next. Each of
+        `WAITING_CAPPED` shows its first `WAITING_SHOWN`; `totals` counts
+        every kind whole."""
+        asked = [{"kind": "question", "title": f"{row['title']} is waiting on your answer",
+                  "question": live.questions.get(row["thread"]), "thread": row["thread"], "link": row.get("link"),
+                  "project": row["project"]["name"] if row.get("project") else None}
+                 for row in live.rows if row["state"] == "waiting"]
+        found = sorted([*asked, *self.needs_you()["items"]], key=lambda item: WAITING_KINDS.index(item["kind"]))
+        totals = {kind: sum(item["kind"] == kind for item in found) for kind in WAITING_KINDS}
+        shown = [item for kind in WAITING_KINDS for item in [one for one in found if one["kind"] == kind][
+            :WAITING_SHOWN if kind in WAITING_CAPPED else None]]
+        return {"items": shown, "totals": totals, "total": len(found)}
+
+    def rail(self, live: Live, waiting: dict[str, Any]) -> dict[str, Any]:
+        """The side rail: counts, the viewer's projects with their threads
+        and objectives, its machines, and whose page it is."""
+        today = sum(1 for entry in self.log_entries() if entry.date == self.today)
+        return {
+            "counts": {"memories": len(live.memories), "log_today": today, "health_to_fix": self._to_fix(),
+                       "new": len(self.new_items(live)), "waiting": waiting.get("total", 0),
+                       "near": sum(1 for row in live.rows if row.get("near"))},
+            "projects": [self._rail_project(entry, live.rows) for entry in self._rail_entries()],
+            "machines": [{"name": machine.host, "this_machine": machine.this_machine, "state": machine.state,
+                          "threads": sum(row["machine"] == machine.host for row in live.rows) if machine.this_machine else None,
+                          "last_seen": max((entry.checked_at for entry in machine.accounts.values()), default=None)}
+                         for machine in self.machines],
+            "account": {"vault": self.vault.name, "name": self.account, "reads": self.reads()},
+        }
+
+    def reads(self) -> int | None:
+        """How many zones the viewer reads; None for the personal account, which reads everything."""
+        return None
+
+    def pin_if_other(self) -> str | None:
+        """The Erudition version the vault expects, when it isn't this one."""
+        try:
+            pin = self.manifest.erudition_version
+        except Exception:  # noqa: BLE001
+            return None
+        return pin if pin and pin != erudition.__version__ else None
+
+    def _to_fix(self) -> int:
+        return sum(len(entry.failed) + len(entry.warned) for machine in self.machines for entry in machine.accounts.values())
+
+    def _rail_entries(self) -> list[render.Entry]:
+        try:
+            return sorted(self.project_entries(), key=lambda entry: entry.name.casefold())
+        except PanelOff:
+            return []
+
+    def _rail_project(self, entry: render.Entry, rows: list[dict[str, Any]]) -> dict[str, Any]:
+        states = [row["state"] for row in rows if (row.get("project") or {}).get("path") == entry.rel]
+        state = next((one for one in ("waiting", "working", "idle") if one in states), None)
+        count = states.count(state) if state else 0
+        return {"letter": entry.name[:1].upper(), "name": entry.name, "path": entry.rel,
+                "threads": f"{count} thread{'s' if count > 1 else ''} {state}" if state else None,
+                "done": sum(task.done for task in entry.tasks), "total": len(entry.tasks)}
+
+    def new_items(self, live: Live) -> list[dict[str, Any]]:
+        return []
+
     def projects(self) -> dict[str, Any]:
         entries = sorted(self.project_entries(), key=lambda entry: _STATUS_ORDER.get(entry.status, 2))
         return {"projects": [{
@@ -440,6 +528,9 @@ class _AccountHome(_Home):
 
     def access_panel(self) -> dict[str, Any]:
         return {"in_force": [_in_force(self.view.table.accounts[self.view.account])], "pending_lines": []}
+
+    def reads(self) -> int | None:
+        return sum("read" in grant.allow for grant in self.view.table.accounts[self.view.account].grants)
 
 
 def scoped_error(vault: Path, account: str, why: Exception | str) -> str:
