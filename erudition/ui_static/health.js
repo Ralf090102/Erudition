@@ -61,10 +61,15 @@ function withCode(text, key) {
    code, without Copy, so none is pasted into its own sessions. */
 const isPersonal = () => homeDoc()?.rail?.account ? homeDoc().rail.account.reads === null : false;
 const command = (text, key) => h("span", {class: "run"}, h("code", {class: "command"}, text), isPersonal() ? [" ", copyButton(text, `copy ${key}`)] : null);
+/* A fix may say a few words before its command ("install it: brew install git"): only the command is code. */
+function fixOf(fix, key) {
+  const said = /^([^:`]{1,40}:\s*)(.+)$/.exec(fix);
+  return said && COMMAND.test(said[2]) ? [said[1], command(said[2], key)] : command(fix, key);
+}
 function problemRow(problem, at) {
   const key = `${problem.account ?? ""} ${problem.name} ${at}`;
   return h("p", {class: "problem"}, h("b", {}, `${problem.name}${problem.status === "fail" ? " failed" : ", warning"}`),
-    tag(problem.account), problem.detail ? [": ", withCode(problem.detail, key)] : null, problem.fix ? [" → ", command(problem.fix, `fix ${key}`)] : null);
+    tag(problem.account), problem.detail ? [": ", withCode(problem.detail, key)] : null, problem.fix ? [" → ", fixOf(problem.fix, `fix ${key}`)] : null);
 }
 const lintLine = panel => panel.lint ? `Notes: ${plural(panel.lint.errors, "error")}, ${plural(panel.lint.warnings, "warning")}, checked ${ago(panel.lint.age_hours)}.`
   : "Notes haven't been checked on this machine.";
@@ -77,13 +82,25 @@ export function healthPanel(panel, running, open = "health") {
 /* --- the route: the same report, open, under its summary --- */
 
 export const load = () => refresh();
+const checksOf = (panel, key) => panel.machines.reduce((all, machine) => all + Object.values(machine.accounts).reduce((n, account) => n + account[key].length, 0), 0);
+/* What failed first, then what warns, then the machines (F5). */
+function summary(panel, running) {
+  const lint = panel.lint ?? {errors: 0, warnings: 0}, failedChecks = checksOf(panel, "failed"), warned = checksOf(panel, "warned");
+  const errors = [failedChecks ? `${plural(failedChecks, "check")} failed` : null, lint.errors ? `${plural(lint.errors, "error")} in notes` : null];
+  const warnings = [warned ? plural(warned, "warning") : null, lint.warnings ? `${plural(lint.warnings, "warning")} in notes` : null];
+  const trouble = panel.machines.map(machineTrouble).filter(Boolean), count = panel.machines.length;
+  const machines = trouble.length ? `${trouble.length} of ${count} machines need a look` : count === 1 ? "this machine is fine" : `all ${count} machines fine`;
+  const said = [...errors, ...warnings].filter(Boolean);
+  const line = said.length ? `${said.join(", ")}; ${machines}` : `Nothing to fix; ${machines}`;
+  return running ? `${line}, checking now` : line;
+}
 function report(panel, running) {
   if (panel.state !== "ok") return h("section", {id: "health"}, stateText(panel, "health"));
-  return h("section", {id: "health", class: "health"}, h("p", {class: "summary"}, healthLine(panel, running)),
+  return h("section", {id: "health", class: "health"}, h("p", {class: "summary"}, summary(panel, running)),
     panel.message ? h("p", {class: "bad"}, panel.message) : null,
     panel.problems.length ? h("section", {}, h("h2", {class: "section-label"}, "To fix"), panel.problems.map(problemRow)) : null,
     h("section", {}, h("h2", {class: "section-label"}, "Machines"), h("div", {class: "machine-table"}, table(panel.machines.map(machine => machineRow(machine, panel))))),
-    h("section", {}, h("h2", {class: "section-label"}, "Notes"), h("p", {}, lintLine(panel))));
+    h("section", {}, h("h2", {class: "section-label"}, "Notes"), h("p", {}, lintLine(panel).replace(/^Notes: (.)/, (_, first) => first.toUpperCase()))));
 }
 export function view(el) {
   const home = homeDoc();
@@ -93,8 +110,7 @@ export function view(el) {
 export function band() {
   const panel = homeDoc()?.health;
   if (panel?.state !== "ok") return {back: [["Home", address("home")]], name: "Health"};
-  const sum = key => panel.machines.reduce((all, machine) => all + Object.values(machine.accounts).reduce((n, account) => n + account[key].length, 0), 0);
-  return {back: [["Home", address("home")]], name: "Health", counts: [{label: "Failed", value: sum("failed")}, {label: "Warnings", value: sum("warned")},
+  return {back: [["Home", address("home")]], name: "Health", counts: [{label: "Failed", value: checksOf(panel, "failed")}, {label: "Warnings", value: checksOf(panel, "warned")},
     {label: "Note errors", value: panel.lint?.errors ?? 0}, {label: "Machines", value: panel.machines.length}]};
 }
 export const ready = () => !!(homeDoc() || homeFailed());

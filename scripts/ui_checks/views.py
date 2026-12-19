@@ -548,7 +548,7 @@ def check_health_names_errors_and_gives_every_command_copy(site: Callable[..., S
     summary = page.locator("#health .summary")
     summary.wait_for()
     said = squeeze(summary.inner_text())
-    assert said.lower().startswith("2 errors"), said
+    assert said.startswith("6 checks failed, 2 errors in notes, 3 warnings, 1 warning in notes;"), said
     page.get_by_text("older than this one").first.wait_for()
     assert page.locator("#health").get_by_text("`").count() == 0, "a backtick is drawn"
     commands = page.locator("#health code.command")
@@ -674,3 +674,24 @@ def check_the_objectives_list_shows_each_projects_open_ones(site: Callable[..., 
     text = page.locator("#app").inner_text()
     assert "Bakery" in text and "Garden" in text and "Holiday menu page" in text, text
     assert not re.search(r"\b0 next\b", text)
+
+
+def check_the_other_views_look_right(site: Callable[..., Site], shots: Path) -> None:
+    """Each of 10's views, night and day, at 400, 560 and 1280: nothing
+    scrolls sideways, axe finds nothing serious, and a screenshot of each."""
+    for scheme in ("light", "dark"):
+        s = site(reading, page_world, color_scheme=scheme)
+        page = s.beside(SHOP)
+        for name, at, ready in (("v10-note-long", f"#/note/{READING}", ".note .text p"), ("v10-note-project", f"#/note/{BAKERY}", ".objective"),
+                                ("v10-search", f"#/search/{FAR}", ".hit"), ("v10-memories", "#/memories", "#new li"),
+                                ("v10-health", "#/health", "#health .summary"), ("v10-log", "#/log", "#log .log"),
+                                ("v10-objectives", "#/objectives", ".objective")):
+            go(page, at)
+            page.locator(ready).first.wait_for()
+            for width in WIDTHS:
+                page.set_viewport_size({"width": width, "height": 900})
+                page.wait_for_timeout(80)
+                fits(page, name)
+                page.screenshot(path=shots / f"{name}-{scheme}-{width}.png", full_page=True)
+            no_findings(page)
+        s.close()
