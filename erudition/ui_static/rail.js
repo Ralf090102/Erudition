@@ -182,7 +182,9 @@ function sheet(open) {
   button?.setAttribute("aria-expanded", String(R.open));
   if (R.open) $("q").focus();
 }
-narrow.addEventListener("change", () => sheet(false));
+/* Wide, the rail is always shown; narrow, a sheet opened before the change
+   arrived stays open. */
+narrow.addEventListener("change", () => { if (!narrow.matches) sheet(false); });
 $("scrim").addEventListener("click", () => sheet(false));
 $("find").addEventListener("submit", closeOnNarrow);
 addEventListener("keydown", event => {

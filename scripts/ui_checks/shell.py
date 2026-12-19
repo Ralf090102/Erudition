@@ -341,6 +341,7 @@ def check_slash_focuses_search_at_every_width(site: Callable[..., Site]) -> None
         s.page.set_viewport_size({"width": width, "height": 900})
         s.page.evaluate("document.activeElement.blur()")
         s.page.keyboard.press("/")
+        s.page.evaluate("new Promise(done => requestAnimationFrame(() => requestAnimationFrame(done)))")
         assert s.page.evaluate("document.activeElement.id") == "q", width
         assert s.page.locator("#q").is_visible() and s.page.get_by_placeholder("Search notes").count() == 1
 
