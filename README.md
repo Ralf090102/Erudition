@@ -756,7 +756,7 @@ Notes, objectives, Log lines and the vault's memories are markdown in the vault.
 | `threads/` | which session runs in which T3 Code thread, for 60 days |
 | `memory-trash/` | memories deleted in the page, for 30 days; often the only copy left |
 | `ui-settings.json`, `ui-seen.json` | the page's setting per account, and your last visit |
-| `ui-counts.json` | how often you opened the page, searched, and went to Obsidian, per day for 60 days; sent nowhere |
+| `ui-counts.json`, `ui-counts-<account>.json` | how often you opened the page, searched, and went to Obsidian, per day for 60 days, one file per account; sent nowhere |
 | `sync.json`, `doctor/` | the last sync, the last `doctor` results |
 | `digest-state.json`, `git-counted/`, `verdicts.jsonl` | the [digest's](#transcript-digest) state |
 
