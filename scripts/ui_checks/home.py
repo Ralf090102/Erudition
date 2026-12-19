@@ -1,115 +1,627 @@
-"""Home's checks: what waits, the drafts, the story beside the projects, health and access.
+"""Home's checks (v17/06): the header band, Working now with the fullest
+thread as the panel, Waiting on you, Today, the `waiting` route, and the
+drafts' actions.
 
-Run by scripts/ui_check.py, which gives every name used here."""
+Run by scripts/ui_check.py, which gives every name used here.
 
+The thread rows and some Waiting items are given to the page in the
+browser (`stubbed`): the server's own rows are real only for the shop
+thread of `page_world`. A pass says how the page draws a row of
+`/api/active` as `specs/v17/evidence/page-data.md` gives it, not that the
+server makes such a row."""
+
+# ruff: noqa: F405
 from __future__ import annotations
 
+import copy
+
 from ui_check import *  # noqa: F403
+
+DAY = "Tuesday 10 March"
+"""`ui_world.NOW`'s day, the band's title."""
+NOW_Z = "2026-03-10T08:00:00.000Z"
+
+
+def split(tokens: int) -> dict:
+    """Five groups that add up to `tokens`."""
+    parts = {"conversation": tokens * 50 // 100, "tools": tokens * 30 // 100, "servers": tokens * 8 // 100, "memory": tokens * 7 // 100}
+    return {**parts, "system": tokens - sum(parts.values())}
+
+
+RIDGE = {
+    "points": [["2026-03-10T06:12:00.000Z", 20_000], ["2026-03-10T06:30:00.000Z", 180_000], ["2026-03-10T06:48:00.000Z", 420_000],
+               ["2026-03-10T07:00:00.000Z", 612_000], ["2026-03-10T07:00:00.000Z", 58_000], ["2026-03-10T07:20:00.000Z", 300_000],
+               ["2026-03-10T07:40:00.000Z", 610_000], ["2026-03-10T07:58:00.000Z", 783_000]],
+    "marks": [{"at": "2026-03-10T07:00:00.000Z", "tokens": 612_000, "label": "Compacted", "kind": "compaction"},
+              {"at": "2026-03-10T07:20:00.000Z", "tokens": 300_000, "label": "Read 14 files", "kind": "step"},
+              {"at": "2026-03-10T07:40:00.000Z", "tokens": 610_000, "label": "Test run", "kind": "step"}],
+}
+
+
+def row(thread: str, title: str, share: float | None, state: str = "working", *, letter: str = "B", name: str = "Bakery",
+        compacts_at: int = 900_000, reserve: int | None = 100_000, groups: bool = True, frees: int | None = 610_000,
+        turns: int | None = 9, ridge: dict | None = None, since: str = "2026-03-10T07:40:00.000Z") -> dict:
+    """A row of `/api/active` as page-data.md shapes it."""
+    tokens = round(share * compacts_at) if share is not None else 120_000
+    return {"thread": thread, "title": title, "project": {"letter": letter, "name": name, "path": f"01-Projects/{name}/{name}.md"},
+            "machine": "my-laptop", "state": state, "since": since, "waiting_known": True, "tokens": tokens,
+            "compacts_at": compacts_at if share is not None else None, "share": share,
+            "near": share is not None and share >= 0.8, "groups": split(tokens) if groups else None,
+            "reserve": reserve if share is not None else None, "frees": {"tokens": frees, "mark": "≈"} if frees else None,
+            "turns_left": {"turns": turns, "mark": "≈"} if turns else None, "ridge": ridge,
+            "link": f"https://app.t3.codes/threads/env-page/{thread}"}
+
+
+def threads(*states: str) -> list[dict]:
+    """The frame's three threads, the first in the state given (working by default)."""
+    first = states[0] if states else "working"
+    return [row("thread-a", "Retry failed card payments", 0.87, first, ridge=copy.deepcopy(RIDGE)),
+            row("thread-b", "Import the old tickets", 0.36, "working", letter="A", name="Atlas", frees=None, turns=None),
+            row("thread-c", "Weekly digest", 0.22, "idle", letter="G", name="Garden", turns=None, since="2026-03-10T07:20:00.000Z")]
+
+
+def question(thread: str, title: str, text: str | None, link: bool = True) -> dict:
+    return {"kind": "question", "title": f"{title} is waiting on your answer", "question": text, "thread": thread,
+            "link": f"https://app.t3.codes/threads/env-page/{thread}" if link else None, "project": "Bakery",
+            "detail": None, "note": None, "command": None}
+
+
+def stub(target: object, path: str, change: Callable[[dict], object]) -> None:
+    """`answers`, but quiet when the page closes while an answer is on its
+    way, as it may at the end of a check."""
+    def handle(route: Route) -> None:
+        try:
+            got = route.fetch()
+            document = got.json()
+        except Exception as error:  # noqa: BLE001
+            print(f"  stub: {path} not fetched: {str(error).splitlines()[0]}", flush=True)
+            try:
+                route.abort()
+            except Exception:  # noqa: BLE001, S110
+                pass
+            return
+        change(document)
+        try:
+            route.fulfill(response=got, json=document)
+        except Exception:  # noqa: BLE001, S110
+            pass
+
+    target.route(re.compile(rf"{re.escape(path)}(\?.*)?$"), handle)  # type: ignore[attr-defined]
+
+
+def stubbed(site: Callable[..., Site], rows: list[dict] | None, change: Callable[[Path], None] = normal, base: ModuleType = ui_world,
+            home: Callable[[dict], object] | None = None, **context) -> Site:
+    """A server on `change`'s vault whose `/api/active` answers `rows`, and
+    whose `/api/home` answers go through `home` first."""
+    s = site(change, base, **context)
+    if rows is not None:
+        given = copy.deepcopy(rows)
+        stub(s.context, "/api/active", lambda said: said.update(threads=copy.deepcopy(given), problems=[]))
+    if home:
+        stub(s.context, "/api/home", home)
+    s.page.reload()
+    s.page.wait_for_selector("#app[aria-busy=false]")
+    return s
+
+
+def asking(*items: dict) -> Callable[[dict], None]:
+    """Waiting on you holds `items` before what the server found."""
+    def change(home: dict) -> None:
+        waiting = home["waiting"]
+        waiting["items"][:0] = copy.deepcopy(list(items))
+        waiting["totals"]["question"] = waiting["totals"].get("question", 0) + len(items)
+        waiting["total"] += len(items)
+        home["rail"]["counts"]["waiting"] = waiting["total"]
+    return change
+
+
+def section(page: Page, name: str) -> Locator:
+    return page.locator("#app section", has=page.locator("h2", has_text=re.compile(rf"^{re.escape(name)}$")))
+
+
+def band_count(page: Page, label: str) -> str:
+    return page.locator("#bar .counts > div", has=page.locator("dt", has_text=re.compile(rf"^{re.escape(label)}$"))).locator("dd").inner_text()
+
+
+OVERLAPS = """() => {
+  const boxes = [...document.querySelectorAll('#app *')].filter(el => !el.closest('svg') && el.offsetParent
+    && [...el.childNodes].some(node => node.nodeType === 3 && node.textContent.trim()))
+    .map(el => [el, ...el.getClientRects()]);
+  const found = [];
+  for (let i = 0; i < boxes.length; i++) for (let j = i + 1; j < boxes.length; j++) {
+    const [a, ...ra] = boxes[i], [b, ...rb] = boxes[j];
+    if (a.contains(b) || b.contains(a)) continue;
+    for (const x of ra) for (const y of rb)
+      if (x.width && y.width && x.left < y.right - 2 && y.left < x.right - 2 && x.top < y.bottom - 2 && y.top < x.bottom - 2)
+        found.push(a.textContent.slice(0, 30) + ' / ' + b.textContent.slice(0, 30));
+  }
+  return found.slice(0, 5);
+}"""
+"""Text drawn over other text in the view."""
+
+
+def no_text_over_text(page: Page, what: str) -> None:
+    found = page.evaluate(OVERLAPS)
+    assert not found, f"{what}: {found}"
+
+
+# --- the header band ----------------------------------------------------------------
+
+
+def check_the_band_says_home_the_day_and_four_counts(site: Callable[..., Site]) -> None:
+    s = stubbed(site, threads(), home=asking(question("thread-x", "Plan the beds", None)))
+    page = s.page
+    title(page, DAY)
+    assert page.locator("#bar .crumbs").inner_text().strip().upper() == "HOME"
+    labels = page.locator("#bar .counts dt").all_inner_texts()
+    assert [label.upper() for label in labels] == ["THREADS WORKING", "WAITING ON YOU", "OBJECTIVES OPEN", "LOG LINES TODAY"], labels
+    doc = s.document()
+    open_ = sum(project["total"] - project["done"] for project in doc["rail"]["projects"])
+    assert band_count(page, "Threads working") == "2" and band_count(page, "Waiting on you") == "10", page.locator("#bar").inner_text()
+    assert band_count(page, "Objectives open") == str(open_) and band_count(page, "Log lines today") == str(doc["rail"]["counts"]["log_today"])
+    waiting = page.locator("#bar .counts dd").nth(1)
+    assert "accent" in (waiting.get_attribute("class") or "")
+    assert "accent" not in (page.locator("#bar .counts dd").first.get_attribute("class") or "")
+
+
+# --- Working now ----------------------------------------------------------------
+
+
+def check_the_fullest_thread_is_the_panel_and_the_rest_are_cards(site: Callable[..., Site]) -> None:
+    s = stubbed(site, threads())
+    page = s.page
+    working = section(page, "Working now")
+    panel = working.locator(".feature")
+    assert panel.count() == 1
+    text = squeeze(panel.inner_text()).upper()
+    for shown in ("Bakery", "my-laptop", "Retry failed card payments", "87%", "783k of 900k", "Compacts by itself at 900k, in about 9 turns.",
+                  "Open thread", "Compact", "Frees 610k"):
+        assert shown.upper() in text, f"{shown!r} is not in the panel: {text}"
+    assert "accent" in (panel.locator(".numeral").first.get_attribute("class") or ""), "87 % is near its limit"
+    assert panel.locator(".ridge svg").count() == 1 and panel.locator(".ridge circle.mark").count() == 3
+    assert panel.locator(".ridge line.limit").count() == 1, "the dashed compaction line"
+    assert [text.upper() for text in panel.locator(".legend-row li").all_inner_texts()] == ["CONVERSATION", "TOOL RESULTS", "SERVERS", "MEMORY", "SYSTEM"]
+    cards = working.locator(".thread-card:not(.feature)")
+    assert cards.count() == 2
+    assert squeeze(cards.nth(0).inner_text()).upper().startswith("A ATLAS · MY-LAPTOP IMPORT THE OLD TICKETS 36%")
+    assert "IDLE SINCE 08:20" in cards.nth(1).inner_text().upper()
+
+
+def check_every_thread_card_is_a_link_to_its_thread_page(site: Callable[..., Site]) -> None:
+    s = stubbed(site, threads())
+    page = s.page
+    working = section(page, "Working now")
+    for at, card in enumerate(working.locator(".thread-card").all()):
+        thread = ("thread-a", "thread-b", "thread-c")[at]
+        hrefs = card.locator("a[href]").evaluate_all("links => links.map(link => link.getAttribute('href'))")
+        assert f"#/thread/{thread}" in hrefs, (thread, hrefs)
+    assert working.get_by_role("link", name="Open thread").get_attribute("href") == "#/thread/thread-a"
+    card = working.locator(".thread-card:not(.feature)").first
+    box = card.bounding_box()
+    assert box
+    page.mouse.click(box["x"] + box["width"] - 12, box["y"] + box["height"] - 12)
+    page.wait_for_function("location.hash === '#/thread/thread-b'")
+    s.trouble[:] = [text for text in s.trouble if "thread-b" not in text and "404" not in text]
+
+
+def check_a_card_opens_the_real_thread(site: Callable[..., Site]) -> None:
+    """With the server's own row: the shop thread's panel opens its page."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/")
+    page.locator("#app .feature").get_by_role("link", name="Order form and prices").click()
+    title(page, "Order form and prices")
+
+
+def check_the_bars_five_widths_match_the_data(site: Callable[..., Site]) -> None:
+    rows = threads()
+    s = stubbed(site, rows)
+    for card, given in zip(section(s.page, "Working now").locator(".thread-card").all(), rows, strict=True):
+        bar = card.locator(".bar")
+        width = bar.evaluate("el => el.getBoundingClientRect().width")
+        whole = given["compacts_at"] + given["reserve"]
+        parts = {**given["groups"], "free": whole - given["tokens"] - given["reserve"], "reserve": given["reserve"]}
+        drawn = [name for name, n in parts.items() if n > 0]
+        room = width - 2 * (len(drawn) - 1)
+        for name in ("conversation", "tools", "servers", "memory", "system"):
+            got = bar.locator(f"[data-part={name}]").evaluate("el => el.getBoundingClientRect().width")
+            want = room * parts[name] / whole
+            assert abs(got - want) <= 1, (given["thread"], name, got, want)
+
+
+def check_compact_sits_beside_what_it_frees_and_is_plain(site: Callable[..., Site]) -> None:
+    s = stubbed(site, threads())
+    panel = s.page.locator(".feature")
+    button = panel.get_by_role("button", name="Compact", exact=True)
+    frees = panel.locator(".frees")
+    assert frees.inner_text().upper() == "FREES 610K"
+    b, f = button.bounding_box(), frees.bounding_box()
+    assert b and f
+    assert f["y"] < b["y"] + b["height"] and b["y"] < f["y"] + f["height"], "on one line"
+    assert min(abs(f["x"] - (b["x"] + b["width"])), abs(b["x"] - (f["x"] + f["width"]))) <= 24, (b, f)
+    assert "main" not in (button.get_attribute("class") or "")
+    fill = s.page.evaluate("getComputedStyle(document.documentElement).getPropertyValue('--accent-fill')")
+    assert button.evaluate("el => getComputedStyle(el).backgroundColor") != s.page.evaluate(
+        "fill => { const probe = document.body.appendChild(document.createElement('i')); probe.style.color = fill;"
+        " const got = getComputedStyle(probe).color; probe.remove(); return got; }", fill)
+
+
+def check_the_ridge_says_how_it_grew(site: Callable[..., Site]) -> None:
+    s = stubbed(site, threads())
+    said = s.page.locator(".feature .ridge svg").get_attribute("aria-label") or ""
+    assert "How the context grew: now 783k of 900k" in said and "compacted at 08:00 from 612k to 58k" in said, said
+
+
+# --- the states of Working now --------------------------------------------------------
+
+
+def check_only_idle_threads(site: Callable[..., Site]) -> None:
+    rows = [{**one, "state": "idle"} for one in threads()]
+    s = stubbed(site, rows)
+    panel = s.page.locator(".feature")
+    assert "IDLE SINCE 08:40" in panel.inner_text().upper()
+    assert band_count(s.page, "Threads working") == "0"
+
+
+def check_the_fullest_thread_waits_on_you(site: Callable[..., Site]) -> None:
+    ask = question("thread-a", "Retry failed card payments", "Refund the whole order, or only the failed item?")
+    s = stubbed(site, threads("waiting"), home=asking(ask))
+    page = s.page
+    panel = page.locator(".feature")
+    assert "“Refund the whole order, or only the failed item?”" in panel.inner_text()
+    opener = panel.get_by_role("link", name="Open in T3 Code")
+    assert opener.get_attribute("href") == ask["link"]
+    assert "filled" in (opener.get_attribute("class") or "")
+    waiting = section(page, "Waiting on you")
+    assert "Refund the whole order" not in waiting.inner_text(), "the question is shown once"
+    assert band_count(page, "Waiting on you") == "10"
+    assert page.locator("#app .filled, #app button.main").count() == 1
+
+
+def check_the_waiting_question_opens_in_t3_code_and_nothing_answers(site: Callable[..., Site]) -> None:
+    asked = question("thread-z", "Plan the beds", "Water at dawn or at dusk?")
+    plain_one = question("thread-y", "Price list", None)
+    no_link = question("thread-w", "Sort the seeds", None, link=False)
+    s = stubbed(site, threads(), home=asking(asked, plain_one, no_link))
+    page = s.page
+    waiting = section(page, "Waiting on you")
+    first = waiting.locator(".item").nth(0)
+    assert "“Water at dawn or at dusk?”" in first.inner_text()
+    assert "A THREAD STOPPED TO ASK" in first.inner_text().upper()
+    opener = first.get_by_role("link", name="Open in T3 Code")
+    assert opener.get_attribute("href") == asked["link"] and "filled" in (opener.get_attribute("class") or "")
+    second = waiting.locator(".item").nth(1)
+    assert "Price list is waiting on your answer" in second.inner_text()
+    assert "filled" not in (second.get_by_role("link", name="Open in T3 Code").get_attribute("class") or ""), "one filled button a view"
+    third = waiting.locator(".item").nth(2)
+    assert third.get_by_role("link").filter(has_text="Open in T3 Code").count() == 0 and "Answer it in T3 Code" in third.inner_text()
+    assert page.locator("#app").get_by_role("button", name=re.compile("Answer", re.I)).count() == 0
+    assert page.locator("#app").get_by_role("link", name=re.compile("^Answer", re.I)).count() == 0
+    assert page.locator("#app .filled, #app button.main").count() == 1
+
+
+def check_a_compaction_asked_for_shows_its_own_state(site: Callable[..., Site]) -> None:
+    s = stubbed(site, threads())
+    page = s.page
+    page.route("**/api/compact", lambda route: route.fulfill(json={"asked": True}))
+    panel = page.locator(".feature")
+    panel.get_by_role("button", name="Compact", exact=True).click()
+    panel.get_by_text("Compaction asked").wait_for()
+    come_back(page)
+    page.wait_for_timeout(300)
+    assert panel.get_by_text("Compaction asked").count() == 1
+    assert panel.get_by_role("button", name="Compact", exact=True).get_attribute("aria-disabled") == "true"
+
+
+def check_what_isnt_known_is_said(site: Callable[..., Site]) -> None:
+    rows = [row("thread-a", "Retry failed card payments", 0.87, groups=False, frees=None, ridge=copy.deepcopy(RIDGE)),
+            row("thread-b", "No size yet", None, frees=None, turns=None)]
+    s = stubbed(site, rows)
+    panel, card = s.page.locator(".feature"), s.page.locator(".thread-card:not(.feature)")
+    assert panel.locator(".bar [data-part=unknown]").count() == 1 and panel.locator(".bar [data-part=conversation]").count() == 0
+    assert "isn't known" in (panel.locator(".bar").get_attribute("aria-label") or "")
+    assert "Frees" not in panel.inner_text()
+    assert card.locator(".numeral").count() == 0 and "size not known yet" in card.inner_text().lower()
+
+
+def check_threads_that_couldnt_be_read_leave_the_rest(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    s.context.route("**/api/active", lambda route: route.fulfill(status=500, json={"error": "the threads couldn't be read"}))
+    s.page.reload()
+    s.page.wait_for_selector("#app[aria-busy=false]")
+    working = section(s.page, "Working now")
+    assert "Threads couldn't be read: the threads couldn't be read." in squeeze(working.inner_text()), working.inner_text()
+    assert section(s.page, "Waiting on you").locator(".item").count() == 9
+    assert section(s.page, "Today").locator(".timeline li").count() > 0
+    assert band_count(s.page, "Threads working") == "–"
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+
+
+def check_no_thread_working(site: Callable[..., Site]) -> None:
+    s = stubbed(site, [])
+    says(s, "working", "Nothing is running. Threads show here while they work and for 2 hours after.")
+    assert s.page.locator(".feature, .thread-card").count() == 0
+
+
+def check_one_thread_is_the_panel_alone(site: Callable[..., Site]) -> None:
+    s = stubbed(site, threads()[:1])
+    assert s.page.locator(".feature").count() == 1 and s.page.locator(".thread-card:not(.feature)").count() == 0
+
+
+def check_while_it_loads_the_frame_stands(site: Callable[..., Site]) -> None:
+    """Grey bars where the parts will be, and nothing moves sideways when they come."""
+    s = stubbed(site, threads())
+    held: list[Route] = []
+    s.page.route(re.compile(r"/api/(home|active)(\?.*)?$"), held.append)
+    s.page.reload()
+    s.page.locator("#app .skeleton").first.wait_for()
+    boxes = """() => ['#working', '#needs', '#today'].map(id => document.querySelector(id)?.getBoundingClientRect())
+        .map(box => box && {x: box.x, y: box.y, width: box.width})"""
+    before = s.page.evaluate(boxes)
+    assert all(before), ("every part's frame is drawn while it loads", before)
+    assert s.page.locator("#app[aria-busy=true]").count() == 1
+    for route in held:
+        route.fallback()
+    s.page.wait_for_selector("#app[aria-busy=false]")
+    s.page.locator(".feature:not(.loading)").wait_for()
+    after = s.page.evaluate(boxes)
+    for name, was, now in zip(("working", "needs", "today"), before, after, strict=True):
+        assert abs(was["x"] - now["x"]) < 1 and abs(was["width"] - now["width"]) < 1, (name, was, now)
+    assert abs(before[0]["y"] - after[0]["y"]) < 1
+
+
+def check_a_part_that_failed_says_why_and_the_rest_stands(site: Callable[..., Site]) -> None:
+    def broken(home: dict) -> None:
+        home["waiting"] = {"state": "error", "message": "Daily notes couldn't be read.", "fix": None}
+        home["activity"] = {"state": "error", "message": "The Log couldn't be read.", "fix": None}
+
+    s = stubbed(site, threads(), home=broken)
+    says(s, "needs", "This part couldn't be read.", "Daily notes couldn't be read.")
+    says(s, "today", "This part couldn't be read.", "The Log couldn't be read.")
+    assert s.page.locator(".feature").count() == 1 and s.page.locator(".thread-card:not(.feature)").count() == 2
+
+
+def check_nothing_waits(site: Callable[..., Site]) -> None:
+    s = stubbed(site, threads(), ui_world.quiet, home=lambda home: home.update(waiting={**home["waiting"], "items": [], "totals": {}, "total": 0}))
+    says(s, "needs", "Nothing waits on you.")
+    assert section(s.page, "Waiting on you").get_by_role("link", name=re.compile(r"^All")).count() == 0
+
+
+def check_no_log_lines_today_shows_yesterdays_last_three(site: Callable[..., Site]) -> None:
+    def yesterday(vault: Path) -> None:
+        (vault / "Daily/2026-03-10.md").unlink()
+        ui_world.daily(vault, "2026-03-09", "".join(f"- [[Garden]] Yesterday's line {i} (manual)\n" for i in range(1, 6)))
+
+    s = stubbed(site, threads(), yesterday)
+    today = section(s.page, "Today")
+    assert today.locator("h3").inner_text() == "Yesterday"
+    shown = [squeeze(text) for text in today.locator(".timeline li").all_inner_texts()]
+    assert shown == ["Yesterday's line 5 Garden", "Yesterday's line 4 Garden", "Yesterday's line 3 Garden"], (shown, today.inner_text())
+
+
+# --- Waiting on you --------------------------------------------------------------------
 
 
 def check_the_page_says_what_the_document_says(site: Callable[..., Site]) -> None:
     for change in STATES.values():
-        s = site(change)
-        show_everything(s.page)
+        s = stubbed(site, [], change)
         home = s.document()
-        items = home["needs_you"]["items"]
-        says(s, "needs", f"Waiting for you, {len(items)}" if items else "Nothing is waiting for you.")
-        assert s.page.title() == (f"({len(items)}) Erudition" if items else "Erudition")
-        assert s.page.locator("#needs .item").count() == len(items)
-        for item in items:
-            says(s, "needs", plain(s, item["title"]), item["command"] or "", item.get("project", ""))
-        for panel in ("activity", "health", "access", "projects"):
-            if home[panel]["state"] != "ok":
-                says(s, "story" if panel == "activity" else panel, home[panel]["message"], "couldn't be read" if home[panel]["state"] == "error" else "Off")
-        if home["activity"]["state"] == "ok":
-            new, groups = home["activity"]["new_count"], [g for day in home["activity"]["days"] for g in day["projects"]]
-            assert s.page.locator("#story p.new").count() == bool(new)
-            assert s.page.locator("#story .log").count() == sum(len(group["lines"]) for group in groups)
-            for group in groups:
-                says(s, "story", group["name"], f"{group['commits']} commit" if group["commits"] else "",
-                     *(plain(s, line["what"]) for line in group["lines"]))
-            if not groups:
-                says(s, "story", "Nothing in the last 14 days.")
-        if home["health"]["state"] == "ok":
-            lint = home["health"]["lint"]
-            says(s, "health", f"{lint['errors']} errors, {lint['warnings']} warnings",
-                 *(problem["detail"] for problem in home["health"]["problems"]))
-            for machine in home["health"]["machines"]:
-                says(s, "health", machine["host"], *(check for account in machine["accounts"].values()
-                                                     for check in account["failed"] + account["warned"]))
-        if home["access"]["state"] == "ok":
-            says(s, "access", f"{len(home['access']['in_force'])} accounts", *home["access"]["pending_lines"])
-        if home["projects"]["state"] == "ok":
-            for project in home["projects"]["projects"]:
-                state = "blocked" if project["blocked"] else project["status"] if project["status"] == "paused" else f"{project['next_count']} next"
-                says(s, "projects", f"{project['name']}{state}")
+        if home["waiting"].get("state", "ok") == "ok":
+            items = home["waiting"]["items"]
+            assert s.page.locator("#needs .item").count() == len(items)
+            assert s.page.title() == (f"({home['waiting']['total']}) Erudition" if home["waiting"]["total"] else "Erudition")
+            for item in items:
+                says(s, "needs", plain(s, item["title"]), item["command"] or "", item.get("project") or "")
+        if home["activity"]["state"] != "ok":
+            says(s, "today", home["activity"]["message"], "couldn't be read" if home["activity"]["state"] == "error" else "Off")
+        else:
+            today = [line for day in home["activity"]["days"] if day["date"] == "2026-03-10" for group in day["projects"] for line in group["lines"]]
+            assert s.page.locator("#today .timeline li").count() == min(len(today), home["settings"]["today_lines"]) or not today
+            for line in today[:home["settings"]["today_lines"]]:
+                says(s, "today", plain(s, line["what"]))
+        for gone in ("#projects", "#threads", "#health", "#access", "#appearance", "#memories"):
+            assert s.page.locator(gone).count() == 0, gone
         s.close()
 
 
-def check_a_fold_sums_up_its_panel(site: Callable[..., Site]) -> None:
-    for change, health, access in ((normal, "4 of 4 machines need a look", "2 accounts, 2 changes to approve"),
-                                   (ui_world.quiet, "All 4 machines fine", "2 accounts, nothing to approve")):
-        s = site(change)
-        assert squeeze(s.page.locator("#health summary").inner_text()) == f"Health {health}"
-        assert squeeze(s.page.locator("#access summary").inner_text()) == f"Access {access}"
+def check_waiting_shows_at_most_five_a_kind_and_all_opens_with_a_way_back(site: Callable[..., Site]) -> None:
+    checks = [{"kind": "check", "title": f"Check {i} failed on this machine", "detail": None, "note": None, "command": None, "fix": None,
+               "host": "my-laptop", "account": "personal", "checked_at": "2026-03-10T05:00:00Z"} for i in range(7)]
+
+    def many(home: dict) -> None:
+        for panel in (home["waiting"], home["needs_you"]):
+            panel["items"] = [item for item in panel["items"] if item["kind"] != "check"]
+            at = next((i for i, item in enumerate(panel["items"]) if item["kind"] not in ("question", "error")), 0)
+            panel["items"][at:at] = copy.deepcopy(checks)
+        home["waiting"]["totals"]["check"] = 7
+        home["waiting"]["total"] = len(home["needs_you"]["items"])
+        home["rail"]["counts"]["waiting"] = home["waiting"]["total"]
+
+    s = stubbed(site, [], home=many)
+    page = s.page
+    waiting = section(page, "Waiting on you")
+    shown = waiting.locator(".item", has_text=re.compile(r"Check \d failed"))
+    assert shown.count() == 5
+    total = s.document()["waiting"]["total"]
+    every = waiting.get_by_role("link", name=f"All {total}")
+    every.click()
+    page.wait_for_function("location.hash === '#/waiting'")
+    page.wait_for_selector("#app[aria-busy=false]")
+    title(page, "Waiting on you")
+    assert page.locator("#app .item", has_text=re.compile(r"Check \d failed")).count() == 7
+    groups = page.locator("#app section h2").all_inner_texts()
+    assert groups and len(groups) == len(set(groups)), groups
+    page.locator("#bar").get_by_role("link", name="Home").click()
+    title(page, DAY)
 
 
-def check_note_text_is_text(site: Callable[..., Site]) -> None:
+def check_the_waiting_route_filtered_to_a_project_lists_only_its_items(site: Callable[..., Site]) -> None:
     s = site(much)
-    show_everything(s.page)
-    assert s.page.locator("img").count() == 0
-    says(s, "story", f"{EVIL} and the bakery with code and bold")
+    go(s.page, "#/waiting?project=Garden")
+    items = s.page.locator("#app .item")
+    drafts = [item for item in s.document()["needs_you"]["items"] if item.get("project") == "Garden"]
+    assert items.count() == len(drafts) and len(drafts) > 5, (items.count(), len(drafts))
+    assert all("Garden" in text for text in items.all_inner_texts())
+    assert "Bakery" not in s.page.locator("#app").inner_text()
+    assert s.page.get_by_role("link", name=re.compile("every project", re.I)).get_attribute("href") == "#/waiting"
+
+
+def forty_eight(vault: Path) -> None:
+    """47 drafts today and the Bakery's of 5 March."""
+    drafts = "".join(f"- [[Garden]] Draft {i} with a few words → ok (auto:session) ^q{i}\n" for i in range(47))
+    ui_world.daily(vault, "2026-03-10", ui_world.LOG["2026-03-10"], drafts)
+
+
+def check_with_48_drafts_home_stays_short(site: Callable[..., Site]) -> None:
+    s = stubbed(site, threads(), forty_eight)
+    assert s.document()["waiting"]["totals"]["draft"] == 48
+    assert s.page.locator("#needs .item", has_text=re.compile(r"Draft \d")).count() == 4 and s.page.locator("#needs .item", has_text="holiday menu").count() == 1
+    height = s.page.evaluate("document.documentElement.scrollHeight")
+    assert height < 2400, height
+
+
+def check_today_is_cut_to_the_setting(site: Callable[..., Site]) -> None:
+    def many_lines(vault: Path) -> None:
+        much(vault)
+        threadpage.save_settings(vault, "personal", {"today_lines": 5})
+
+    s = stubbed(site, [], many_lines)
+    today = section(s.page, "Today")
+    assert today.locator(".timeline li").count() == 5
+    assert squeeze(today.locator(".timeline li").first.inner_text()).startswith("Line 29 of the day"), today.inner_text()
+    assert today.get_by_role("link", name="Whole log").get_attribute("href") == "#/log"
+
+
+def check_today_draws_the_newest_dot_in_the_accent(site: Callable[..., Site]) -> None:
+    timed = ui_world.LOG["2026-03-10"] + "- [[Garden]] 07:15 Watered the beds (manual)\n- [[Bakery]] 08:05 Lit the oven (manual)\n"
+    s = stubbed(site, [], lambda vault: ui_world.daily(vault, "2026-03-10", timed))
+    rows = section(s.page, "Today").locator(".timeline li")
+    first, second = squeeze(rows.nth(0).inner_text()), squeeze(rows.nth(1).inner_text())
+    assert first.startswith("08:05 Lit the oven") and second.startswith("07:15 Watered"), (first, second)
+    dot = "(el, which) => getComputedStyle(el, '::before').backgroundColor"
+    accent = s.page.evaluate("getComputedStyle(document.querySelector('.section-label'), '::before').backgroundColor")
+    assert rows.nth(0).evaluate(dot, None) == accent and rows.nth(1).evaluate(dot, None) != accent
+
+
+# --- the layout -------------------------------------------------------------------------
+
+
+def check_home_holds_its_layout_at_900_px(site: Callable[..., Site]) -> None:
+    """At 900 px the rail takes 228: Home stacks, and Working now has the whole column."""
+    s = stubbed(site, threads())
+    page = s.page
+    for width in (900, 1100):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(50)
+        fits(page, f"home at {width}")
+        no_text_over_text(page, f"home at {width}")
+        working = section(page, "Working now").bounding_box()
+        app = page.locator("#app").bounding_box()
+        assert working and app and working["width"] >= 0.6 * app["width"], (width, working, app)
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.wait_for_timeout(50)
+    working, waiting, today = (section(page, name).bounding_box() for name in ("Working now", "Waiting on you", "Today"))
+    assert working and waiting and today
+    assert today["x"] >= working["x"] + working["width"] and waiting["y"] > working["y"], "two columns at 1280"
+    assert abs(waiting["width"] - working["width"]) < 2, "Waiting runs across the column"
+
+
+def check_narrow_home_reads_working_waiting_today(site: Callable[..., Site]) -> None:
+    s = stubbed(site, threads())
+    page = s.page
+    page.set_viewport_size({"width": 400, "height": 900})
+    page.wait_for_timeout(50)
+    working, waiting, today = (section(page, name).bounding_box() for name in ("Working now", "Waiting on you", "Today"))
+    assert working and waiting and today and working["y"] < waiting["y"] < today["y"]
+    number, plot = page.locator(".feature .lead .numeral").bounding_box(), page.locator(".feature .ridge").bounding_box()
+    assert number and plot and plot["y"] >= number["y"] + number["height"], "the ridge under the number"
+    cards = [card.bounding_box() for card in page.locator(".thread-card:not(.feature)").all()]
+    assert all(cards) and cards[1]["y"] >= cards[0]["y"] + cards[0]["height"], "one card a row"  # type: ignore[index]
+
+
+def check_keyboard_reaches_every_card_and_action_in_reading_order(site: Callable[..., Site]) -> None:
+    s = stubbed(site, threads(), home=asking(question("thread-z", "Plan the beds", None)))
+    page = s.page
+    stops = page.evaluate("""[...document.querySelectorAll('#app a[href], #app button:not([disabled]), #app input, #app [tabindex="0"]')]
+        .filter(el => el.offsetParent && !el.closest('[hidden]')).map(el => el.dataset.k ?? el.getAttribute('href') ?? el.textContent)""")
+    page.locator("#bar [data-k=title]").focus()
+    reached = []
+    for _ in range(len(stops) + 5):
+        page.keyboard.press("Tab")
+        at = page.evaluate("""(() => { const el = document.activeElement; return document.getElementById('app').contains(el)
+            ? el.dataset.k ?? el.getAttribute('href') ?? el.textContent : null; })()""")
+        if at is None and reached:
+            break
+        if at is not None:
+            reached.append(at)
+    assert reached == stops, (reached, stops)
+    for card in ("thread-a", "thread-b", "thread-c"):
+        assert any(f"thread-{card[-1]}" in str(stop) for stop in reached), card
 
 
 def check_every_state_looks_right(site: Callable[..., Site], shots: Path) -> None:
-    for name, change in STATES.items():
+    """Night and day, at 400, 560 and 1280 px: it fits, no text lies over
+    text, and axe finds nothing serious."""
+    worlds: list[tuple[str, list[dict] | None, Callable[[Path], None], ModuleType, Callable[[dict], object] | None]] = [
+        ("frame", threads(), normal, ui_world, None),
+        ("asking", threads("waiting"), normal, ui_world,
+         asking(question("thread-a", "Retry failed card payments", "Refund the whole order, or only the failed item?"))),
+        ("quiet", [], ui_world.quiet, ui_world, None),
+        ("failed", threads(), ui_world.break_lock, ui_world, None),
+        ("off", threads()[:1], ui_world.drop_interface, ui_world, None),
+        ("much", threads(), much, ui_world, None),
+        ("shop", None, shop, page_world, None),
+    ]
+    for name, rows, change, base, home in worlds:
         for scheme in ("light", "dark"):
-            s = site(change, color_scheme=scheme)
+            s = stubbed(site, rows, change, base, home, color_scheme=scheme)
             for width in WIDTHS:
                 s.page.set_viewport_size({"width": width, "height": 900})
+                s.page.wait_for_timeout(50)
                 fits(s.page, name)
-                s.page.screenshot(path=shots / f"home-{name}-{scheme}-{width}.png", full_page=True)
-            show_everything(s.page)
+                no_text_over_text(s.page, f"{name} {scheme} {width}")
+                s.page.screenshot(path=shots / f"home-{name}-{'day' if scheme == 'light' else 'night'}-{width}.png", full_page=True)
             no_findings(s.page)
-            fits(s.page, f"{name}, opened,")
-            s.page.screenshot(path=shots / f"home-{name}-{scheme}-{width}-open.png", full_page=True)
             s.close()
 
 
+def check_the_waiting_route_looks_right(site: Callable[..., Site], shots: Path) -> None:
+    for scheme in ("light", "dark"):
+        s = stubbed(site, threads(), much, color_scheme=scheme, home=asking(question("thread-z", "Plan the beds", "Water at dawn?")))
+        go(s.page, "#/waiting")
+        for width in WIDTHS:
+            s.page.set_viewport_size({"width": width, "height": 900})
+            s.page.wait_for_timeout(50)
+            fits(s.page, "waiting")
+            s.page.screenshot(path=shots / f"waiting-{'day' if scheme == 'light' else 'night'}-{width}.png", full_page=True)
+        no_findings(s.page)
+        s.close()
+
+
+# --- what Home still shows from 0.17 ----------------------------------------------------
+
+
+def odd_last(vault: Path) -> None:
+    """`much`, with every line of the day in Today, and the project whose
+    path needs encoding blocked, so Waiting on you links it."""
+    much(vault)
+    ui_world.write(vault, "01-Projects/Bits & bolts #2/Bits & bolts #2.md", ui_world.project("active", "Waiting for the bolts", "- [ ] Sort **bolts**\n"))
+    threadpage.save_settings(vault, "personal", {"today_lines": 50})
+
+
+def check_note_text_is_text(site: Callable[..., Site]) -> None:
+    s = stubbed(site, [], odd_last)
+    assert s.page.locator("img").count() == 0
+    says(s, "today", f"{EVIL} and the bakery with code and bold")
+
+
 def check_long_text_is_cut_and_opens(site: Callable[..., Site]) -> None:
-    s = site(much)
+    s = stubbed(site, [], much)
     needs = s.page.locator("#needs")
-    show_everything(s.page)
     more = needs.get_by_role("button", name="More", exact=True)
-    assert more.count() == 8, more.count()
+    cut = more.count()
+    assert cut >= 1 and needs.locator(".item", has_text="Compared three ways").get_by_role("button", name="More").count() == 1
     more.first.click()
-    assert (more.count(), needs.get_by_role("button", name="Less", exact=True).count()) == (7, 1)
-
-
-def check_every_draft_is_listed(site: Callable[..., Site]) -> None:
-    """However many other items wait: those alone are cut to 8."""
-    def crowded(vault: Path) -> None:
-        much(vault)
-        for i in range(5):
-            ui_world.write(vault, f"01-Projects/B{i}/B{i}.md", ui_world.project("paused", f"Reason {i}", "- [ ] Task\n"))
-
-    s = site(crowded)
-    items = s.document()["needs_you"]["items"]
-    drafts = [item for item in items if item["kind"] == "draft"]
-    assert len(drafts) > 40 and s.page.locator("#needs .item input[type=checkbox]").count() == len(drafts)
-    assert s.page.locator("#needs .item").count() == 8 + len(drafts)
-    s.page.locator("#needs").get_by_role("button", name=f"Show all ({len(items) - len(drafts)})").click()
-    assert s.page.locator("#needs .item").count() == len(items)
-
-
-def check_home_has_a_second_column_from_900_px(site: Callable[..., Site]) -> None:
-    s = site(normal)
-    for width, beside in ((1280, True), (900, True), (899, False), (400, False)):
-        s.page.set_viewport_size({"width": width, "height": 900})
-        story, projects, box = (s.page.locator(id).bounding_box() for id in ("#story", "#projects", "#q"))
-        assert story and projects
-        assert (projects["x"] > story["x"] + story["width"]) == beside, f"{width} px"
-        assert (box is not None and box["x"] + box["width"] < story["x"]) == beside, f"{width} px: search sits in the rail"
+    assert (more.count(), needs.get_by_role("button", name="Less", exact=True).count()) == (cut - 1, 1)
 
 
 def check_only_commands_for_this_machine_are_copied(site: Callable[..., Site]) -> None:
@@ -121,11 +633,11 @@ def check_only_commands_for_this_machine_are_copied(site: Callable[..., Site]) -
 
 
 def check_links_name_existing_notes(site: Callable[..., Site]) -> None:
-    s = site(much)
-    show_everything(s.page)
-    paths = s.page.eval_on_selector_all("a[href^='#/note/']", "links => links.map(link => decodeURIComponent(link.hash.slice(7)))")
+    s = stubbed(site, [], odd_last)
+    paths = s.page.eval_on_selector_all("#app a[href^='#/note/'], #app a[href^='#/project/']",
+                                        "links => links.map(link => decodeURIComponent(link.hash.split('/').slice(2).join('/')))")
     assert paths and all((s.vault / path).is_file() for path in paths), paths
-    assert any("Bits & bolts #2" in path for path in paths)
+    assert any("Bits & bolts #2" in path for path in paths), paths
 
 
 def check_a_command_is_copied(site: Callable[..., Site]) -> None:
@@ -138,18 +650,14 @@ def check_a_command_is_copied(site: Callable[..., Site]) -> None:
 def check_coming_back_shows_new_lines_in_place(site: Callable[..., Site]) -> None:
     """The check sends the event a browser fires for a tab that is shown
     again: headless Chromium never hides a tab."""
-    s = site(much)
-    s.page.locator("#health summary").click()
+    s = stubbed(site, threads(), much)
     s.page.evaluate("scrollTo(0, 300)")
     note = s.vault / "Daily/2026-03-10.md"
-    note.write_text(note.read_text(encoding="utf-8").replace("## Log\n", "## Log\n- [[Bakery]] Back again (manual) ^back\n", 1),
+    note.write_text(note.read_text(encoding="utf-8").replace("\n## Log (pending)", "- [[Bakery]] Back again (manual) ^back\n\n## Log (pending)", 1),
                     encoding="utf-8")
-    s.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
-    s.page.wait_for_selector("#story p.new")
+    come_back(s.page)
+    section(s.page, "Today").locator(".timeline li", has_text="Back again").wait_for()
     assert s.page.evaluate("scrollY") == 300
-    assert s.page.evaluate("document.querySelector('#health details').open")
-    show_everything(s.page)
-    assert s.page.locator("#story .log", has_text="Back again").locator(".new").inner_text().strip() == "New"
 
 
 def check_a_refresh_keeps_focus(site: Callable[..., Site]) -> None:
@@ -165,21 +673,70 @@ def check_two_accounts_side_by_side(site: Callable[..., Site], shots: Path) -> N
     for scheme in ("light", "dark"):
         s = site(ui_world.with_acme, color_scheme=scheme)
         theirs = s.open(s.new_link("acme"))
-        show_everything(theirs)
         text = squeeze(theirs.locator("#app").inner_text())
-        for shown in ("acme's view", "Bakery is blocked", "Planned the holiday menu", "Skills failed on desk-pc", "Access 1 zone"):
+        for shown in ("Bakery is blocked", "Planned the holiday menu", "Skills failed on desk-pc"):
             assert shown in text, f"{shown!r} is not in {text}"
         for hidden in ("Garden", "personal:", "not linked", "attic", "old-pc", "shared/recipes"):
             assert hidden not in text, hidden
         assert theirs.get_by_role("button", name="Copy command").count() == 0
         s.page.reload()
         s.page.wait_for_selector("#needs .item")
-        assert "Garden" in s.page.locator("#app").inner_text() and "view" not in s.page.locator(".top").inner_text()
+        assert "Garden" in s.page.locator("#app").inner_text(), s.page.locator("#app").inner_text()
         no_findings(theirs)
         for width in WIDTHS:
             theirs.set_viewport_size({"width": width, "height": 900})
             fits(theirs, "acme's home")
-            theirs.screenshot(path=shots / f"home-acme-{scheme}-{width}.png", full_page=True)
+            theirs.screenshot(path=shots / f"home-acme-{'day' if scheme == 'light' else 'night'}-{width}.png", full_page=True)
+
+
+def check_today_s_lines_have_the_rows_width_beside_their_dot(site: Callable[..., Site]) -> None:
+    """Today with and without times, at every width: each line's text
+    starts right of the dot and takes the rest of the row."""
+    timed = ui_world.LOG["2026-03-10"] + "- [[Garden]] 08:15 Watered the beds (manual)\n"
+    for change in (normal, lambda vault: ui_world.daily(vault, "2026-03-10", timed, ui_world.DRAFTS["2026-03-10"])):
+        s = stubbed(site, [], change)
+        for width in WIDTHS:
+            s.page.set_viewport_size({"width": width, "height": 900})
+            for line in s.page.locator("#today .timeline > li").all():
+                dot = line.evaluate("li => parseFloat(getComputedStyle(li, '::before').left) + li.getBoundingClientRect().left + 9")
+                text, whole = line.locator(":scope > div").bounding_box(), line.bounding_box()
+                assert text and whole and text["x"] >= dot and text["x"] + text["width"] >= whole["x"] + whole["width"] - 1, \
+                    (width, line.inner_text())
+        s.close()
+
+
+def check_the_sync_line(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/")
+    page.locator("#sync").get_by_text("Synced 09:").wait_for(timeout=10_000)
+    ui_world.write(s.vault, ACCESS_LIST, (s.vault / ACCESS_LIST).read_text(encoding="utf-8") + "\n# one more line\n")
+    page.get_by_role("button", name="Sync now").click()
+    page.get_by_text(f"Not synced: the list of machines and accounts ({ACCESS_LIST}) changed here and waits for your word.").wait_for(timeout=15_000)
+    with page.expect_request("**/api/sync") as asked:
+        page.get_by_role("button", name="Sync now").click()
+    assert json.loads(asked.value.post_data or "")["push_access"]
+    page.locator("#sync").get_by_text("Synced 09:").wait_for(timeout=15_000)
+    assert "# one more line" in page_world.git(s.vault, "show", f"origin/main:{ACCESS_LIST}")
+    theirs = s.beside("thread-bakery", "acme")
+    answers(theirs, "/api/thread", lambda said: said.update(sync={"state": "failed", "at": None}))
+    theirs.get_by_text("Not synced.", exact=True).wait_for(timeout=8_000)
+
+
+def check_home_loads_all_of_itself_again(site: Callable[..., Site]) -> None:
+    """The thread's transcript grows, as a thread's does: Refresh, and a
+    tab shown again, show the new size."""
+    s, page = working(site)
+    go(page, "#/")
+    page.locator(".feature").get_by_text("53%").wait_for()
+    log = agent(s, 150_000)
+    page.get_by_role("button", name="Refresh").click()
+    page.locator(".feature").get_by_text("90%").wait_for(timeout=3_000)
+    agent(s, 100_000, log=log)
+    come_back(page)
+    page.locator(".feature").get_by_text("60%").wait_for(timeout=3_000)
+
+
+# --- the drafts -----------------------------------------------------------------------
 
 
 def check_approve_edit_and_discard(site: Callable[..., Site]) -> None:
@@ -191,7 +748,7 @@ def check_approve_edit_and_discard(site: Callable[..., Site]) -> None:
     s.page.get_by_label("Outcome").fill("Two questions")
     s.page.get_by_role("button", name="Save and approve").click()
     draft(s, "Labelled the photos").get_by_role("button", name="Discard").click()
-    assert s.page.locator("#needs h2").inner_text() == "Waiting for you, 7" and s.page.title() == "(7) Erudition"
+    assert band_count(s.page, "Waiting on you") == "7" and s.page.title() == "(7) Erudition"
     assert s.page.locator(".toast").all_inner_texts() == ["Approved.\nUndo", "Discarded.\nUndo"]
     assert D1 in waiting_in(s, MARCH_5), "sent before the undo time was over"
     until(lambda: not waiting_in(s, MARCH_5) and not waiting_in(s, MARCH_10) and len(verdicts.read(s.vault)[0]) == 2)
@@ -310,40 +867,6 @@ def check_a_stopped_server_gives_the_draft_back(site: Callable[..., Site]) -> No
     s.trouble[:] = [text for text in s.trouble if "ERR_CONNECTION_REFUSED" not in text]
 
 
-def check_every_story_line_has_the_rows_width_beside_its_dot(site: Callable[..., Site]) -> None:
-    """Home's day with and without times, at every width: each line's text
-    starts right of the dot and takes the rest of the row."""
-    timed = ui_world.LOG["2026-03-10"] + "- 09:15 [[Garden]] Watered the beds (manual)\n"
-    for change, kind in ((normal, ".untimed"), (lambda vault: ui_world.daily(vault, "2026-03-10", timed, ui_world.DRAFTS["2026-03-10"]),
-                                                 ":not(.untimed)")):
-        s = site(change)
-        s.page.locator(f"#story .story{kind}").wait_for()
-        for width in WIDTHS:
-            s.page.set_viewport_size({"width": width, "height": 900})
-            for row in s.page.locator("#story .story > li").all():
-                dot = row.evaluate("li => parseFloat(getComputedStyle(li, '::before').left) + li.getBoundingClientRect().left + 9")
-                text, whole = row.locator(":scope > div").bounding_box(), row.bounding_box()
-                assert text and whole and text["x"] >= dot and text["x"] + text["width"] >= whole["x"] + whole["width"] - 1, \
-                    (kind, width, row.inner_text())
-
-
-def check_the_sync_line(site: Callable[..., Site]) -> None:
-    s = site(shop, page_world)
-    page = s.beside(SHOP, at="#/")
-    page.locator("#sync").get_by_text("Synced 09:").wait_for(timeout=10_000)
-    ui_world.write(s.vault, ACCESS_LIST, (s.vault / ACCESS_LIST).read_text(encoding="utf-8") + "\n# one more line\n")
-    page.get_by_role("button", name="Sync now").click()
-    page.get_by_text(f"Not synced: the list of machines and accounts ({ACCESS_LIST}) changed here and waits for your word.").wait_for(timeout=15_000)
-    with page.expect_request("**/api/sync") as asked:
-        page.get_by_role("button", name="Sync now").click()
-    assert json.loads(asked.value.post_data or "")["push_access"]
-    page.locator("#sync").get_by_text("Synced 09:").wait_for(timeout=15_000)
-    assert "# one more line" in page_world.git(s.vault, "show", f"origin/main:{ACCESS_LIST}")
-    theirs = s.beside("thread-bakery", "acme")
-    answers(theirs, "/api/thread", lambda said: said.update(sync={"state": "failed", "at": None}))
-    theirs.get_by_text("Not synced.", exact=True).wait_for(timeout=8_000)
-
-
 def check_typed_text_comes_back_with_its_draft(site: Callable[..., Site]) -> None:
     """On Undo, and when the draft changed before it was sent; saving it again
     then puts it over the text that was shown."""
@@ -363,17 +886,3 @@ def check_typed_text_comes_back_with_its_draft(site: Callable[..., Site]) -> Non
     s.page.get_by_role("button", name="Save and approve").click()
     answered(s)
     until(lambda: "My words → 41 photos" in log_of(s, MARCH_10))
-
-
-def check_home_loads_all_of_itself_again(site: Callable[..., Site]) -> None:
-    s, page = working(site)
-    go(page, "#/")
-    page.locator("#threads").get_by_text("53% full").wait_for()
-    agent(s, 150_000)
-    page.get_by_role("button", name="Refresh").click()
-    page.locator("#threads").get_by_text("90% full").wait_for(timeout=3_000)
-    agent(s, 100_000)
-    ui_world.write(s.vault, "Memory/frost.md", "---\nname: Frost dates\n---\n\nApril.\n")
-    come_back(page)
-    page.locator("#threads").get_by_text("60% full").wait_for(timeout=3_000)
-    page.locator("#memories").get_by_text("Frost dates").wait_for(timeout=3_000)
