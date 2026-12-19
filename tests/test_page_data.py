@@ -250,3 +250,86 @@ def test_a_parent_is_the_sum_of_its_children_deferred_tools_included(vault, tmp_
         "System prompt": "system", "MCP tools": "servers", "Memory files": "memory", "Skills": "memory",
         "Messages": "conversation", "Vault notes": "memory", "Free space": None, "Autocompact buffer": None}
     assert {item["fill_group"] for item in servers} == {"servers"}
+
+
+@pytest.mark.parametrize("summary, frees", [(None, 73_600), (5_000, 75_000)], ids=["never compacted", "compacted"])
+def test_frees_is_the_talk_less_the_last_summary_or_eight_percent_of_it(summary, frees):
+    found = {"conversation": 30_000, "tools": 50_000, "servers": 9_000, "memory": 4_000, "system": 12_000}
+    assert threadpage.frees_about(found, summary) == {"tokens": frees, "mark": "≈"}
+
+
+def steps(*tokens: int) -> list[dict]:
+    return [{"at": f"2026-03-10T07:{n:02}:00Z", "tokens": size, "items": []} for n, size in enumerate(tokens)]
+
+
+@pytest.mark.parametrize("record, limit, left", [
+    (sessions.Record("s", tokens=28_000, step_start=10_000, steps=steps(20_000, 21_000, 23_000, 24_000, 27_000, 28_000)),
+     40_000, 8),
+    (sessions.Record("s", tokens=24_000, step_start=10_000, steps=steps(20_000, 21_000, 23_000, 24_000)), 40_000, None),
+    (sessions.Record("s", tokens=28_000, steps=steps(*range(19_000, 28_001, 1_000))), 40_000, 12),
+    (sessions.Record("s", tokens=28_000, steps=steps(*range(19_000, 28_001, 1_000))), None, None),
+    (sessions.Record("s", tokens=28_000, steps=steps(28_000, 28_000, 28_000, 28_000, 28_000, 28_000)), 40_000, None),
+], ids=["from 5 steps", "under 5 steps", "a first step from nothing doesn't count", "no limit", "no growth"])
+def test_turns_left_is_the_room_over_the_median_step_of_the_last_ten(record, limit, left):
+    assert threadpage.turns_left(record, limit) == (None if left is None else {"turns": left, "mark": "≈"})
+
+
+ROW_KEYS = ["thread", "title", "project", "machine", "state", "since", "waiting_known", "tokens", "compacts_at", "share", "near",
+            "groups", "reserve", "frees", "turns_left", "ridge"]
+
+
+def test_a_row_has_the_contracts_keys_and_only_the_fullest_has_its_ridge(vault):
+    split_of(vault, "thread-garden")
+    now = last_write(vault, "thread-garden") + dt.timedelta(minutes=1)
+    rows = active(vault, now, {"thread-garden": said("running", link="https://app.t3.codes/threads/e/thread-garden")})
+    assert [list(row)[:len(ROW_KEYS)] for row in rows] == [ROW_KEYS, ROW_KEYS]
+    garden, bakery = rows
+    assert (garden["thread"], garden["link"], bakery["link"]) == ("thread-garden", "https://app.t3.codes/threads/e/thread-garden", None)
+    assert garden["groups"] and sum(garden["groups"].values()) == garden["tokens"] and bakery["groups"] is None
+    assert garden["reserve"] == bakery["reserve"] == 200_000 - 167_000
+    assert garden["frees"]["mark"] == "≈" and 0 < garden["frees"]["tokens"] < garden["tokens"]
+    assert garden["turns_left"]["turns"] >= 0 and bakery["ridge"] is None
+    marks = garden["ridge"]["marks"]
+    assert [mark["kind"] for mark in marks].count("compaction") == 1 and [mark["kind"] for mark in marks].count("step") == 3
+    assert next(mark for mark in marks if mark["kind"] == "compaction")["tokens"] == 167_000
+    assert all(mark["label"] and mark["at"] for mark in marks)
+    assert garden["ridge"]["points"][0] == [garden["ridge"]["points"][0][0], 20_000]
+
+
+ASKED = {"type": "assistant", "timestamp": "2026-03-10T07:59:00.000Z", "message": {"model": page_world.MODEL, "content": [
+    {"type": "tool_use", "id": "toolu_q1", "name": "AskUserQuestion", "input": {"questions": [
+        {"question": "Which bed gets the tomatoes?", "header": "Bed", "multiSelect": False,
+         "options": [{"label": "North", "description": "North"}, {"label": "South", "description": "South"}]}]}}],
+    "usage": {"input_tokens": 57_000}}}
+REQUEST = "runtime-request:provider:claudeAgent:provider-turn:t1:native-request:toolu_q1:a4100fc3-1111"
+
+
+def thread_page(vault, told, view=None, thread: str = "thread-garden") -> dict:
+    now = last_write(vault, thread) + dt.timedelta(minutes=1)
+    return threadpage.Threads(ui_world.config()).document(thread, view, now, told, threadpage.DEFAULTS)
+
+
+@pytest.mark.parametrize("told, answered, question", [
+    (said("running", 1, (REQUEST,)), False, "Which bed gets the tomatoes?"),
+    (said("running", 1, (REQUEST.replace("toolu_q1", "toolu_q2"),)), False, None),
+    (said("running", 1, ()), False, None),
+    (said("running", 1, (REQUEST,)), True, None)], ids=["its question", "another id", "an approval", "answered"])
+def test_the_question_is_given_only_when_t3_codes_open_request_names_it(vault, told, answered, question):
+    answer = {"type": "user", "timestamp": "2026-03-10T08:00:00.000Z", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "toolu_q1", "content": "South"}]}}
+    append(vault, "thread-garden", ASKED, *([answer] if answered else []))
+    document = thread_page(vault, told)
+    assert (document["thread_state"], document["waiting"]) == ("waiting", {"question": question})
+    assert document["waiting_known"] is True
+
+
+def test_the_thread_page_gives_state_near_frees_and_turns_left(vault):
+    split_of(vault, "thread-garden")
+    link = "https://app.t3.codes/threads/e/thread-garden"
+    document = thread_page(vault, said("completed", link=link))
+    row = active(vault, last_write(vault, "thread-garden") + dt.timedelta(minutes=1), {"thread-garden": said("completed")})[0]
+    assert {key: document[key] for key in ("thread_state", "waiting_known", "waiting", "link", "near")} == {
+        "thread_state": "idle", "waiting_known": True, "waiting": None, "link": link, "near": False}
+    assert (document["frees"], document["turns_left"], document["context"]["groups"]) == (row["frees"], row["turns_left"], row["groups"])
+    unknown = thread_page(vault, None)
+    assert (unknown["thread_state"], unknown["waiting_known"], unknown["link"]) == ("working", False, None)

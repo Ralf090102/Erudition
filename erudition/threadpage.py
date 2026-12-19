@@ -25,6 +25,7 @@ import os
 import posixpath
 import re
 import shutil
+import statistics
 import subprocess
 import threading
 import time
@@ -371,9 +372,12 @@ class Threads:
         self._told: set[tuple[str, str]] = set()
         self._lock = threading.Lock()
 
-    def document(self, thread: str, view: AccountView | None, now: dt.datetime) -> dict[str, Any]:
+    def document(self, thread: str, view: AccountView | None, now: dt.datetime, said: T3Said | None = None,
+                 kept: dict[str, Setting] | None = None) -> dict[str, Any]:
         """One thread's page. A part that can't be built is empty and named
-        in `problems`, with a fixed sentence for an account."""
+        in `problems`, with a fixed sentence for an account. `said` is what
+        the background refresh kept of T3 Code's word on the thread, `kept`
+        the viewer's settings."""
         bound = lookup(self.vault, thread, view)
         record = self._record(bound)
         problems: list[dict[str, str]] = []
@@ -389,9 +393,16 @@ class Threads:
                 return empty
 
         shown = record if record is not None and record.started else None
+        last = sessions._timestamp(shown.updated) if shown else None
+        state, known = thread_state(said, last, now) if last else (None, said is not None)
+        fills = part("context", lambda: self._fills(bound, shown, Shown(self.vault, view), int((kept or DEFAULTS)["near_limit"])),
+                     None) if bound and shown else None
         return {
             "thread": thread,
             "state": self._state(bound, record),
+            "thread_state": state, "waiting_known": known, "link": said.link if said and bound else None,
+            "waiting": {"question": _question(shown, said)} if state == "waiting" else None,
+            **{key: fills[key] if fills else None for key in ("near", "frees", "turns_left")},
             "account": bound.account if bound else None,
             "provider": bound.provider if bound else None,
             "title": shown.title or None if shown else None,
@@ -428,24 +439,47 @@ class Threads:
             state, known = thread_state(said(bound.thread), last, now)
             if state == "idle" and now - last >= idle_for:
                 continue
-            rows.append(self._row(bound, record, view, state, known, int(kept["near_limit"])))
+            rows.append(self._row(bound, record, view, said(bound.thread), state, known, int(kept["near_limit"])))
         never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
         rows.sort(key=lambda row: sessions._timestamp(row["since"]) or never, reverse=True)
         rows.sort(key=lambda row: -1.0 if row["share"] is None else row["share"], reverse=True)
-        return rows
+        return [{**row, "ridge": row["ridge"] if n == 0 else None} for n, row in enumerate(rows)]
 
-    def _row(self, bound: Bound, record: sessions.Record, view: AccountView | None, state: str, known: bool,
-             near_limit: int) -> dict[str, Any]:
+    def _row(self, bound: Bound, record: sessions.Record, view: AccountView | None, said: T3Said | None, state: str,
+             known: bool, near_limit: int) -> dict[str, Any]:
+        note = project_of(self.config, record.cwd, view) if record.cwd else None
+        project = {"letter": Path(note.rel).stem[:1].upper(), "name": Path(note.rel).stem, "path": note.rel} if note else None
+        fills = self._fills(bound, record, Shown(self.vault, view), near_limit)
+        return {
+            "thread": bound.thread, "title": _SKILL_WORDS.sub("", record.title), "project": project, "machine": host_key(),
+            "state": state, "since": record.updated, "waiting_known": known, "tokens": record.tokens,
+            "compacts_at": fills.pop("limit"), **fills, "link": said.link if said else None,
+        }
+
+    def _fills(self, bound: Bound, record: sessions.Record, shown: Shown, near_limit: int) -> dict[str, Any]:
+        """How full the thread is and with what, from kept data only: no
+        split is asked for. `ridge` is how it grew since it started, each
+        compaction and the `RIDGE_STEPS` largest steps since the latest
+        marked; the caller keeps it for one thread."""
         provider, cache = sessions.PROVIDERS[bound.provider], self._cache()
         limit = sessions.compacts_at(provider, record, bound.account, cache)
         share = sessions.share_of(record.tokens, limit)
-        note = project_of(self.config, record.cwd, view) if record.cwd else None
-        project = {"letter": Path(note.rel).stem[:1].upper(), "name": Path(note.rel).stem, "path": note.rel} if note else None
+        split = sessions.kept_split(provider, record, bound.account, cache)
+        scaled = sessions.steps_for(provider, record, split)
+        items = sessions.message_items(record, split, self.vault)["items"] if scaled is not None else []
+        found = groups(record.tokens, split, items) if split and scaled is not None else None
+        summary = sum(item["tokens"] for item in items if item["kind"] == "summary") if record.compactions else None
+        window = record.window or sessions.known_window(provider, record.model, cache)
+        largest = sorted(scaled or [], key=lambda step: -step["growth"])[:RIDGE_STEPS]
+        marks = [{"at": event["at"], "tokens": event["before"], "label": "Compacted", "kind": "compaction"}
+                 for event in record.events if event["kind"] == "compacted"]
+        marks += [{"at": step["at"], "tokens": step["tokens"], "label": _label(step, shown), "kind": "step"}
+                  for step in sorted(largest, key=lambda step: step["at"])]
         return {
-            "thread": bound.thread, "title": _SKILL_WORDS.sub("", record.title), "project": project, "machine": host_key(),
-            "state": state,
-            "since": record.updated, "waiting_known": known, "tokens": record.tokens, "compacts_at": limit, "share": share,
-            "near": share is not None and share * 100 >= near_limit,
+            "limit": limit, "share": share, "near": share is not None and share * 100 >= near_limit, "groups": found,
+            "reserve": window - limit if window and limit and window > limit else None,
+            "frees": frees_about(found, summary or None) if found else None, "turns_left": turns_left(record, limit),
+            "ridge": {"points": [list(point) for point in record.growth], "marks": marks},
         }
 
     def _bound(self, view: AccountView | None) -> list[Bound]:
@@ -646,6 +680,15 @@ class Threads:
         return home.scoped_error(self.vault, view.account, exc)
 
 
+def _question(record: sessions.Record | None, said: T3Said | None) -> str | None:
+    """The open question's text, when T3 Code's open question names the
+    call the transcript holds without an answer (01 §2); else None."""
+    if record is None or said is None:
+        return None
+    named = {part for request in said.questions for part in request.split(":")}
+    return next((text for call, text in reversed(record.asking.items()) if call in named and text), None)
+
+
 def setting_events(vault: Path, bound: Bound) -> list[dict[str, Any]]:
     """Each change made from `bound`'s thread to its account's settings,
     and each undo, as `contextsettings` recorded them; only that thread's
@@ -790,6 +833,37 @@ def groups(tokens: int, split: sessions.Split, items: list[dict[str, Any]]) -> d
     return sizes
 
 
+NEVER_COMPACTED_SUMMARY = 0.08
+TURNS_FROM = 5
+TURNS_OVER = 10
+RIDGE_STEPS = 3
+
+
+def frees_about(found: dict[str, int], summary: int | None) -> dict[str, Any]:
+    """What compacting would free (the plan's T6): Conversation and Tool
+    results less the size of the last compaction's summary, or
+    `NEVER_COMPACTED_SUMMARY` of them for a thread that never compacted."""
+    talk = found["conversation"] + found["tools"]
+    kept = summary if summary is not None else round(talk * NEVER_COMPACTED_SUMMARY)
+    return {"tokens": max(talk - kept, 0), "mark": "≈"}
+
+
+def turns_left(record: sessions.Record, limit: int | None) -> dict[str, Any] | None:
+    """About how many more answers fit before the thread compacts: the room
+    left over the median growth of the last `TURNS_OVER` steps since the
+    latest compaction; None before `TURNS_FROM` steps, without a limit, or
+    when the steps didn't grow. A first step from nothing is the setup
+    coming in, not a turn."""
+    sizes = [record.step_start, *(step["tokens"] for step in record.steps)]
+    growth = [after - before for before, after in zip(sizes, sizes[1:])][1 if not record.step_start else 0:]
+    if limit is None or len(record.steps) < TURNS_FROM:
+        return None
+    median = statistics.median(growth[-TURNS_OVER:])
+    if median <= 0:
+        return None
+    return {"turns": int(max(limit - record.tokens, 0) // median), "mark": "≈"}
+
+
 def _split_json(split: sessions.Split, shown: Shown) -> dict[str, Any]:
     """Each part and item with its `fill_group`, and a parent's tokens the
     sum of its children's: items the program lists past their part (a
@@ -830,6 +904,14 @@ def _switchable(server: dict[str, Any]) -> dict[str, Any]:
     if contextsettings.switchable_server(server.get("key", "")):
         return server
     return {**server, "switchable": False}
+
+
+def _label(step: sessions.Step, shown: Shown) -> str:
+    """A step named by its largest item, as the viewer may see it."""
+    if not step["items"]:
+        return sessions.UNSEEN
+    item = shown.item(max(step["items"], key=lambda item: item["tokens"]))
+    return str(item.get("target") or item["name"])
 
 
 def _steps(steps: list[sessions.Step], shown: Shown) -> list[dict[str, Any]]:

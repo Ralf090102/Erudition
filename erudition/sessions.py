@@ -76,7 +76,9 @@ class Record:
     maybe a `target` (`scaled_steps`).
     `step_start` is the size the latest compaction left (0 without one),
     `prompts` how many prompts by a person came since it, and
-    `servers_used` and `skills_used` what the session ever used."""
+    `servers_used` and `skills_used` what the session ever used. `asking`
+    holds the questions the session asked the person that have no answer
+    yet, by the call's id."""
 
     session: str
     title: str = ""
@@ -97,6 +99,7 @@ class Record:
     prompts: int = 0
     servers_used: set[str] = field(default_factory=set)
     skills_used: set[str] = field(default_factory=set)
+    asking: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -684,6 +687,7 @@ class _ClaudeLog:
     _BOOKKEEPING = (
         "hook_success", "deferred_tools_record", "prompt_snapshot", "command_permissions", "credential_org", "auto_mode")
     _COMMAND = re.compile(r"<command-name>\s*/?([^<]*?)\s*</command-name>")
+    _ASK = "AskUserQuestion"
 
     def __init__(self, session: str) -> None:
         self.record = Record(session)
@@ -714,6 +718,7 @@ class _ClaudeLog:
             steps=list(self.record.steps),
             servers_used=set(self.record.servers_used),
             skills_used=set(self.record.skills_used),
+            asking=dict(self.record.asking),
         )
 
     def feed(self, line: bytes) -> None:
@@ -811,6 +816,10 @@ class _ClaudeLog:
             self.record.servers_used.add(name[5:].rsplit("__", 1)[0])
         if name == "Skill" and _text(given.get("skill")):
             self.record.skills_used.add(_text(given.get("skill")))
+        if name == self._ASK and isinstance(call, str):
+            questions = given.get("questions")
+            asked = [_text(_dict(one).get("question")).strip() for one in questions] if isinstance(questions, list) else []
+            self.record.asking[call] = "\n".join(filter(None, asked))
         if isinstance(call, str):
             self.tools[call] = (name, given)
             if self._tool(name):
@@ -876,6 +885,8 @@ class _ClaudeLog:
 
     def _result(self, block: dict[str, Any]) -> None:
         call = block.get("tool_use_id")
+        if isinstance(call, str):
+            self.record.asking.pop(call, None)
         tool, given = self.tools.pop(call, ("", {})) if isinstance(call, str) else ("", {})
         item = self._named(tool, given)
         text = unwrapped(_result_text(block.get("content")))
