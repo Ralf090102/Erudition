@@ -31,12 +31,62 @@ Scope source: the 2026-12-19 planning thread. The user has more to add; nothing 
 | P6 | `PAGE_FILTERS` entries for objectives, drafts scoping, `/api/look` and never-used items | `tests/test_canary_v6.py` |
 | P7 | Ctrl-C on Windows ends `erudition ui` cleanly: never run there | the user's Windows machine |
 
+## UI review (2026-12-19)
+
+Walked on the real site as the work account (0.17.1, `erudition ui --link`): Home, three real threads (22 %, 36 %, 87 % full), project notes, search, memories; 400, 560 and 1280 px, light and dark. States the real data lacks came from `scripts/ui_check.py --shots` (worlds normal, quiet, failed, off, much). Four reviewers (the coordinator and three fresh ones, one per area). Each line below was seen on the page or measured; the three marked *code* were also confirmed in the source.
+
+What holds and stays: no sideways scroll at any width, the bar's colours and swatches, tabular number columns, the story's dot and line, first paint of a thread in about 150 ms and a note in about 190 ms, Back and Forward keeping the scroll position, the search in the URL, `/` and arrow keys in search, a visible focus ring in every theme, the confirm step on a memory's delete.
+
+### Faults (wrong today; fixes, no design choice)
+
+| # | Fault | Where |
+|---|---|---|
+| F1 | Search snippets fall apart into four columns: text, each match and the rest land in separate cells, one result 608 px tall, ten results 5,787 px at 400. The snippet's class `line` is the context tree's four-column grid (*code*: `search.js:80`, `style.css:160`) | search, every width |
+| F2 | The same tokens carry different percentages: legend 69 %, tree 63 % on one thread (26 % and 24 % on another). The bar and legend divide by the compaction point, the tree by the model's window (*code*: `context.js` `whole` and `window`). While the split loads the tree read 25 % and the window "1M", then 400k | thread, what fills it |
+| F3 | A tree parent smaller than its children: "MCP tools 766" over about 19k of servers (deferred tools, v16 A1), and the server switches sit three levels down under "The rest (2)" | thread, tree |
+| F4 | Headings inside a note get a paragraph's gap: `.note .text > * {margin:0}` outranks the heading rule (*code*: `style.css:310`, `313`); h3 is body size; h4 to h6 have no style | note reader |
+| F5 | Health's summary says "Both machines fine" over "2 errors, 9 warnings", and shows 0.16.0 for a Mac on 0.17.1 without a mark | Home, Health |
+| F6 | Waiting lists every draft: 48 drafts make a 7,211 px page with the failures under all of them (`drafts.js:28` maps drafts whole; other lists cap at 8) | Home, world `much` |
+| F7 | "Show all" can't be undone, and "Show all (N)" (expands) and "See all N" (navigates) name two behaviours alike | Home |
+| F8 | A search result opens the note at its top with no match marked, though each hit knows its line; a Log result is bold text, not a link; snippets are cut inside words and show raw backticks and table pipes | search |
+| F9 | An unknown address shows Home under the wrong URL; Home and the Erudition project note share one tab title | app |
+| F10 | Inline code breaks inside words (`overflow-wrap:anywhere`): names split across lines, commas alone on a line; wide tables wrap instead of scrolling | note reader, 400 |
+| F11 | Health shows backticks raw and gives Copy to only some commands; "Bakery acme , 5 Mar" has a space before the comma | Home |
+| F12 | The growth chart's points sit outside the plot (left −7 to −3 px) and its tip stays up after focus leaves, covering rows | thread, chart |
+| F13 | Type off the scale in `DESIGN.md` (22/16/15/13): 15/700 on the viewer tag and fold summaries, 13/700, 12/500, 14/400; the viewer tag is heavier than the page title. Accent on things that can't be acted on ("5 new", "New", chips), against "one accent for what can be done" | Home |
+| F14 | The story of a thread shows two events ("Read", "The thread started") for a thread with an hour of work behind it | thread, story (to confirm in grilling: by design or stale) |
+
+### Redesign candidates (each changes what a view shows or where; DIRECTION.md says ask first)
+
+| # | Candidate | Evidence |
+|---|---|---|
+| R1 | **A project view** (S5): header with status and repo; Why in two lines; objectives (Now, Later) live; State's first paragraph with the rest behind "more"; the project's last five Log lines; open milestones with done ones folded ("19 done"); the newest three decisions and gotchas with a link and count; links and "Linked from" compact; "Read the whole note" as its own view | Objectives start 1,854 px down at 1280 and 3,424 px at 400 on a 9,469 px page; status sits in a closed "Properties" fold; 19 ticked milestones take 828 px |
+| R2 | **One way to know where you are and get back:** a single sticky bar with a breadcrumb from the folder (Home › Project › Note) in place of the two back rows; the same bar on memories; tab titles by view | Two back controls take 105 px at 400; after a link "Back" names no place; memories has none |
+| R3 | **The thread page in order of what matters:** the fullness number large and beside the bar; a mark on the bar where it compacts and a visible change near full; the breakdown open under the bar; Compact now after it, a main button only when nearly full; State clamped to three lines; the story's latest five; two columns from about 1,100 px (breakdown left, project and story right) | "36 % full" is 13 px muted, far right of the title; at 87 % "compacts soon" is grey 13 px; 6,600 px tall at 400 (breakdown 2,800, project 1,150, story 2,340); 760 px column in a 1,280 window |
+| R4 | **The breakdown in a person's words:** legend and tree share three groups (Set-up, Conversation, Vault notes) with MCP servers a first-level row under Set-up; plain labels for `skill_listing`, `deferred_tools_delta`, `task-notification` and the like; repeated rows ("Bash" six times, "Reply" twelve) told apart; memory files as "Global CLAUDE.md", "Project CLAUDE.md"; the mark (reported, ≈) once per group; "Erudition needs this" reworded; "Largest" a top five or gone when the tree is open; deeper indent | Seen on three threads; at 400 three "never used" rows read the same `claude_ai…` |
+| R5 | **Turning things off, safely and in fewer rows:** a switch or bordered button, not a text link; the five largest unused then "N more"; one "Turn off all unused" with undo | 54 "Turn off" links make the breakdown 2,700 px on one thread |
+| R6 | **A growth chart that reads:** points spaced by step or with idle gaps capped; the dashed line labelled "compacts at 368k", the end labelled with the total now; the running total in the tip | A 32-minute gap squeezes 11 points into 7 px; a flat line with no scale |
+| R7 | **Waiting, ordered:** failures, then approvals, then blocked, then drafts, each group labelled, drafts capped at five; "Select all" once two drafts wait; one main Approve per group | Failures sit between drafts and a blocked project; the bulk bar shows only after a tick |
+| R8 | **Home at narrow widths, and what leads it:** Projects and threads before the story under about 900 px (or jump links); story lines clamped to two with the outcome on its own line; the account chip only when it isn't the viewer's; Appearance in a closed fold; one "Today"; sync status in the header line; one container pattern and left edge for every section | Projects start 3,180 px down at 400; lines run 4 to 8 rows; "tuncarp" on every line of "tuncarp's view"; Appearance takes 300 to 450 px |
+| R9 | **Threads on Home** (S6, S7): one unit a row, titles without `$skill` words and cut at a word, a tooltip with the whole title, the bar in v16's three colours | "34 % full" beside "140k tokens"; "…$assignment There is a mismatch on the ap…" |
+| R10 | **Reading a long note:** text capped at about 70 characters a line; a contents list from h2 and h3 on a note over three screens; tables at 13 to 14 px that scroll sideways with a fade; mermaid source folded; no card frame under 600 px; "Linked from" with folder, date and the linking line | 97 characters a line at 1280; a 62-item decisions list is 6,193 px; six mermaid blocks 7,969 px; 338 px of text in a 400 px panel |
+| R11 | **Links and buttons look like what they are:** links without underline until hover in lists and headings; actions as buttons; Delete quieter than Edit; hit areas of 24 px | Every link underlined ("striped"); "Show what fills it", "Open project", "Add an objective", "Turn off" all look alike; project links 15 px tall |
+| R12 | **Small wording and layout:** "0 next" as nothing; a heading over the objective groups on the project card; memory names in words, a copy marked "also in…"; the search box wide enough for its placeholder; Health and Access tables capped and stacked under 600 px; the last split kept, dimmed, while a new one loads | Seen as listed; the split takes 6.3 s on a full thread with a grey bar meanwhile |
+
+### How this lands on the list above
+
+- R1 is S5; R9 is S6 and S7. F1 to F13 are fixes and join P1 to P7.
+- R2 to R8 and R10 to R12 are new candidates from the review. R3, R4 and R8 change the layout the 2026-12-17 wireframe pick fixed, so each needs the user's yes and a pass of `design-system` (canvas first, then `DESIGN.md`/`DIRECTION.md`), not a build from this table.
+
 ## Open before grilling
 
 - S1 against S7's rule: T3 Code already searches threads.
 - S6 and S7 may be one feature: a list of T3 threads only has no rows that can't open.
 - Size: S3 and S4 are each a version's worth of work.
 - P1 and P2 are access fixes; inside v17 they wait for its release.
+- With the review, v17 is a page version: S5 to S7 and R1 to R12. S2 (subagent windows) fits it; S1, S3 and S4 don't and may each be their own version.
+- F1, F2 and F4 are visible defects on the released page; like P1 and P2 they could go out first.
+- Which of R3, R4 and R8 the user wants, before any canvas is drawn.
 
 ## Amendments
 
