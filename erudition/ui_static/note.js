@@ -208,7 +208,7 @@ function marked(text, query, line) {
   const asked = [...new Set(plainWords(query))];
   if (!asked.length) return null;
   const lineWords = plainWords(line), inner = lineWords.length > 2 ? lineWords.slice(1, -1) : lineWords;
-  const blocks = [...text.querySelectorAll(BLOCKS)].map(el => [el, ` ${plainWords(el.textContent).join(" ")} `]);
+  const blocks = [...text.querySelectorAll(BLOCKS)].map(el => [el, ` ${plainWords(ownText(el).map(node => node.textContent).join("")).join(" ")} `]);
   const holding = blocks.filter(([, said]) => asked.every(word => said.includes(` ${word}`)));
   const byLine = inner.length ? holding.filter(([, said]) => said.includes(` ${inner.join(" ")} `)) : [];
   const candidates = byLine.length ? byLine : holding;
@@ -216,9 +216,7 @@ function marked(text, query, line) {
   if (!chosen) return null;
   chosen.classList.add("found");
   const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(?:${asked.map(escaped).join("|")})`, "giu");
-  const walker = document.createTreeWalker(chosen, NodeFilter.SHOW_TEXT), nodes = [];
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) nodes.push(node);
-  for (const node of nodes) {
+  for (const node of ownText(chosen)) {
     const own = node.textContent, said = folded(own);
     if (said.length !== own.length) continue;
     const parts = [];
@@ -230,6 +228,13 @@ function marked(text, query, line) {
     if (parts.length) node.replaceWith(...parts, own.slice(at));
   }
   return chosen;
+}
+/* The note's own text in `el`: an image's name, shown until the image
+   comes, isn't. */
+function ownText(el) {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement.closest("[data-image]")) nodes.push(node);
+  return nodes;
 }
 /* Until the reader moves, an image that arrives above the line doesn't move it away. */
 function land() {
