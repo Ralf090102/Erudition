@@ -695,3 +695,12 @@ def check_the_other_views_look_right(site: Callable[..., Site], shots: Path) -> 
                 page.screenshot(path=shots / f"{name}-{scheme}-{width}.png", full_page=True)
             no_findings(page)
         s.close()
+
+
+def check_a_match_in_the_frontmatter_opens_the_properties(site: Callable[..., Site]) -> None:
+    """F8: the Oven note's best line for "baking" is its `tags:` line."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search/baking")
+    page.locator(".hit a", has_text="Oven").first.click()
+    title(page, "Oven")
+    page.locator(".note details[open] mark", has_text="baking").wait_for()

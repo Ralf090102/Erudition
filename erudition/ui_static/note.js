@@ -148,11 +148,17 @@ function view() {
   if (!note) return N.error ? [title(stem(S.route.arg)), N.error.status === 404 ? h("p", {class: "muted", role: "alert"}, `${N.error.error}.`)
     : failed("This note couldn't be loaded.", `${N.error.error}.`, load), unsaved(S.route.arg)] : [title(stem(S.route.arg)), muted("Loading")];
   const [heading, blocks] = headed(note), text = h("div", {class: "text"}, withObjectives(note, blocks));
-  const find = S.route.params.get("find");
-  if (find && marked(text, find, S.route.params.get("line") ?? "")) land();
+  const propertiesKey = `properties ${note.path}`, find = S.route.params.get("find"), line = S.route.params.get("line") ?? "";
+  const properties = note.properties.length ? fold(propertiesKey, `Properties, ${note.properties.length}`, table(note.properties.map(([name, value]) => [name, value])), {class: "small"}) : null;
+  /* A match in the frontmatter is among the properties, which open to show it. */
+  const inProperties = find && !marked(text, find, line) && properties && marked(properties, find, line);
+  if (inProperties) {
+    S.open.add(propertiesKey);
+    properties.open = true;
+  }
+  if (find && (inProperties || text.querySelector(".found"))) land();
   const article = h("article", {class: "card note"}, h("div", {class: "row"}, h("div", {}, heading), inObsidian(note.open, "Open in Obsidian", "button")),
-    muted([folderName(note.folder), changed(note)].filter(Boolean).join(" · ")),
-    note.properties.length ? fold(`properties ${note.path}`, `Properties, ${note.properties.length}`, table(note.properties.map(([name, value]) => [name, value])), {class: "small"}) : null,
+    muted([folderName(note.folder), changed(note)].filter(Boolean).join(" · ")), properties,
     text, note.cut ? muted("This note is long, so only its start is shown.") : null,
     note.linked_from.length ? h("section", {id: "linked"}, h("h2", {}, "Linked from"), h("ul", {class: "bare"}, note.linked_from.map(link => h("li", {}, noteLink(link, link.title))))) : null);
   return h("div", {class: "reading"}, article, contents(note.path, blocks));
@@ -195,15 +201,17 @@ const folded = text => text.normalize("NFD").replace(/\p{M}/gu, "");
 const plainWords = text => folded(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
 const BLOCKS = "p, li, td, th, h2, h3, h4, h5, h6, pre";
 const escaped = word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-/* The narrowest block whose words hold the line's (less its ends, which a
-   cut may have left short), else the first that holds every word asked. */
+/* Of the blocks that hold every word asked, the narrowest that holds the
+   line's words (less its ends, which a cut may have left short), else the
+   narrowest of them. */
 function marked(text, query, line) {
   const asked = [...new Set(plainWords(query))];
   if (!asked.length) return null;
   const lineWords = plainWords(line), inner = lineWords.length > 2 ? lineWords.slice(1, -1) : lineWords;
   const blocks = [...text.querySelectorAll(BLOCKS)].map(el => [el, ` ${plainWords(el.textContent).join(" ")} `]);
-  const byLine = inner.length ? blocks.filter(([, said]) => said.includes(` ${inner.join(" ")} `)) : [];
-  const candidates = byLine.length ? byLine : blocks.filter(([, said]) => asked.every(word => said.includes(` ${word}`)));
+  const holding = blocks.filter(([, said]) => asked.every(word => said.includes(` ${word}`)));
+  const byLine = inner.length ? holding.filter(([, said]) => said.includes(` ${inner.join(" ")} `)) : [];
+  const candidates = byLine.length ? byLine : holding;
   const chosen = candidates.sort(([, a], [, b]) => a.length - b.length)[0]?.[0];
   if (!chosen) return null;
   chosen.classList.add("found");
