@@ -207,6 +207,57 @@ def test_an_unusable_record_deletes_nothing(world, record):
     assert (folder / "old.md").read_text() == "old\n"
 
 
+@pytest.mark.parametrize("record", ["{broken", '{"schema": 9, "files": {}}', '{"schema": 1, "files": []}'])
+def test_an_unusable_record_still_updates_erudition_copies_and_keeps_the_agents(world, record):
+    """The copies the vault's history holds are adopted as Erudition's, as in
+    an upgrade's first run, and keep syncing; a file of the agent's own is
+    kept. Nothing is deleted, also in the runs after."""
+    folder = world.claude(world.vault)
+    world.memory("feedback_style.md", "First.\n")
+    gone = world.memory("gone.md", "gone\n")
+    world.commit()
+    world.stop(world.vault)
+    put(folder / "own.md", "the agent's\n")
+    put(folder / ".erudition-mirror.json", record)
+    world.memory("feedback_style.md", "Second.\n")
+    gone.unlink()
+
+    said = world.stop(world.vault)
+    assert "feedback_style.md" not in said
+    assert (folder / "feedback_style.md").read_text() == "Second.\n"
+    world.memory("feedback_style.md", "Third.\n")
+    world.stop(world.vault)
+    assert (folder / "feedback_style.md").read_text() == "Third.\n"
+    assert (folder / "gone.md").read_text() == "gone\n" and (folder / "own.md").read_text() == "the agent's\n"
+
+
+def test_a_crash_after_an_unusable_record_still_deletes_nothing(world):
+    """The run that adopts the copies dies after its first copy; the run
+    after it, which finds a usable record, still deletes nothing."""
+    source, target = world.vault / "Memory", world.claude(world.vault)
+    world.memory("feedback_style.md", "First.\n")
+    world.memory("gone.md", "gone\n")
+    world.commit()
+    memory_sync.mirror(source, target, "Memory")
+    put(target / ".erudition-mirror.json", "{broken")
+    world.memory("feedback_style.md", "Second.\n")
+    (source / "gone.md").unlink()
+    real = memory_sync._replace_if_it_holds
+
+    def dies_after_the_first_copy(*args):
+        real(*args)
+        raise KeyboardInterrupt
+
+    world.mp.setattr(memory_sync, "_replace_if_it_holds", dies_after_the_first_copy)
+    with pytest.raises(KeyboardInterrupt):
+        memory_sync.mirror(source, target, "Memory")
+    world.mp.setattr(memory_sync, "_replace_if_it_holds", real)
+
+    memory_sync.mirror(source, target, "Memory")
+    assert (target / "gone.md").read_text() == "gone\n"
+    assert (target / "feedback_style.md").read_text() == "Second.\n"
+
+
 def test_a_record_entry_outside_the_folder_is_ignored(world):
     folder = world.claude(world.vault)
     world.stop(world.vault)
@@ -278,6 +329,18 @@ def test_crlf_outside_the_block_is_kept(world):
     assert data.startswith(b"# Notes\r\n\r\nmine\r\n") and b"\n" not in data.replace(b"\r\n", b"")
 
 
+@pytest.mark.parametrize("where", ["local", "vault"])
+def test_an_index_that_is_not_utf8_is_left_alone_and_named(world, where):
+    source, target = world.vault / "Memory", world.claude(world.vault)
+    index = put(target / "MEMORY.md", "mine\n")
+    (index if where == "local" else source / "MEMORY.md").write_bytes(b"caf\xe9\n")
+    before = index.read_bytes()
+    report = memory_sync.mirror(source, target, "Memory")
+    assert report.ok and report.kept == ["MEMORY.md"]
+    assert index.read_bytes() == before
+    assert (target / "feedback_style.md").read_text() == "Short commits.\n"
+
+
 def test_the_block_goes_when_the_vault_has_no_index(world):
     folder = world.claude(world.vault)
     own_memories(folder)
@@ -314,6 +377,17 @@ def test_an_upgrade_takes_over_old_copies_even_after_the_vault_moved_on(world):
     assert not (folder / "gone.md").exists()
     assert (folder / "my_own.md").exists()
     assert (folder / "MEMORY.md").read_text() == f"{START}\n# Index\n\n- [style](feedback_style.md): changed\n{END}\n"
+
+
+@pytest.mark.parametrize("elsewhere", ["Notes/blank.md", "Memory/other.md"])
+def test_an_upgrade_keeps_a_file_whose_bytes_the_vault_only_stored_under_another_path(world, elsewhere):
+    folder = world.claude(world.vault)
+    put(world.vault / elsewhere, "")
+    world.commit()
+    copied_by_0_12(world, folder)
+    put(folder / "scratch.md", "")
+    world.stop(world.vault)
+    assert (folder / "scratch.md").exists()
 
 
 def test_an_upgrade_drops_old_pointers_from_an_index_claude_added_to(world):
@@ -382,6 +456,58 @@ def test_a_second_stop_waits_for_the_first_ones_record(world):
     second_done.set()
     first.join()
     assert report.ok and report.kept == []
+
+
+def test_a_crash_in_an_upgrades_first_run_leaves_the_next_run_a_first_run(world):
+    """The run dies right after its first copy, before it deletes the old
+    copies of memories the vault dropped."""
+    source, target = world.vault / "Memory", world.claude(world.vault)
+    world.memory("gone.md", "gone\n")
+    world.commit()
+    copied_by_0_12(world, target)
+    (source / "gone.md").unlink()
+    world.memory("feedback_style.md", "Changed since.\n")
+    real = memory_sync._replace_if_it_holds
+
+    def dies_after_the_first_copy(*args):
+        real(*args)
+        raise KeyboardInterrupt
+
+    world.mp.setattr(memory_sync, "_replace_if_it_holds", dies_after_the_first_copy)
+    with pytest.raises(KeyboardInterrupt):
+        memory_sync.mirror(source, target, "Memory")
+    world.mp.setattr(memory_sync, "_replace_if_it_holds", real)
+    assert (target / "gone.md").exists(), "the crash came before the orphans"
+
+    assert memory_sync.mirror(source, target, "Memory").kept == []
+    assert not (target / "gone.md").exists()
+
+
+@pytest.mark.parametrize("name", ["feedback_style.md", "MEMORY.md"])
+def test_a_crash_before_the_record_leaves_copies_that_keep_syncing(world, name):
+    """The run dies after replacing the copies and before its final record;
+    the vault moves on before the next run."""
+    source, target = world.vault / "Memory", world.claude(world.vault)
+    memory_sync.mirror(source, target, "Memory")
+    world.memory(name, "- [style](feedback_style.md): second\n")
+    real = memory_sync.write_bytes_atomic
+
+    def dies_at_the_record(vault, path, data):
+        if path.name == memory_sync.RECORD and b"second" in (target / name).read_bytes():
+            raise KeyboardInterrupt
+        real(vault, path, data)
+
+    world.mp.setattr(memory_sync, "write_bytes_atomic", dies_at_the_record)
+    with pytest.raises(KeyboardInterrupt):
+        memory_sync.mirror(source, target, "Memory")
+    world.mp.setattr(memory_sync, "write_bytes_atomic", real)
+    world.memory(name, "- [style](feedback_style.md): third\n")
+
+    report = memory_sync.mirror(source, target, "Memory")
+
+    assert report.kept == []
+    text = (target / name).read_text()
+    assert "third" in text and "second" not in text
 
 
 @pytest.mark.parametrize("name", ["feedback_style.md", "MEMORY.md"])

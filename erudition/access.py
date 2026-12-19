@@ -346,16 +346,17 @@ def resolve_ssh_alias(alias: str) -> str | None:
     return None
 
 
-def _prefix_matches(prefix: str, remote: Remote) -> bool:
+def _prefix_matches(prefix: str, remote: Remote, resolve_aliases: bool = True) -> bool:
     """A `remotes` prefix matches on whole path segments; an alias host
-    matches the prefix's host only when ssh resolves it to that hostname."""
+    matches the prefix's host only when ssh resolves it to that hostname,
+    and never without `resolve_aliases`."""
     want = prefix.split("/")
     have = [remote.host, remote.owner, *remote.repo.casefold().split("/")]
     if len(want) > len(have) or want[1:] != have[1 : len(want)]:
         return False
     if want[0] == remote.host:
         return True
-    return remote.via_ssh and resolve_ssh_alias(remote.host) == want[0]
+    return resolve_aliases and remote.via_ssh and resolve_ssh_alias(remote.host) == want[0]
 
 
 def _top_folder(repo_dir: Path, projects_root: Path) -> str | None:
@@ -387,7 +388,8 @@ def _physical(path: Path) -> Path:
 def repo_zone(
     table: AccessTable, repo_dir: Path, remote_url: str | None, projects_root: Path,
     *, automation_projects: Mapping[str, str] | None = None, vault: Path | None = None,
-    projects_notes: str = DEFAULT_PROJECTS_NOTES,
+    projects_notes: str = DEFAULT_PROJECTS_NOTES, name_key: Callable[[str], str] = same_path_key,
+    resolve_aliases: bool = True,
 ) -> str | None:
     """The zone a code repo belongs to, or None (unjudged).
 
@@ -396,19 +398,21 @@ def repo_zone(
     "personal" when the origin's owner is a personal `github` login (on any
     host), it has no origin or one that isn't a hosted remote (a local path,
     `file://`), or its folder maps (`[automation.projects]`) to
-    a personal project note; else None.
+    a personal project note; else None. `name_key` is the form folder names
+    are compared in; without `resolve_aliases` an ssh alias host matches no
+    `remotes` prefix.
     """
     folder = _top_folder(repo_dir, projects_root)
     if folder is None:
         return None
-    key = same_path_key(folder)
+    key = name_key(folder)
     for zone in table.zones.values():
-        if any(same_path_key(name) == key for name in zone.repos):
+        if any(name_key(name) == key for name in zone.repos):
             return zone.id
     remote = normalise_remote(remote_url)
     if remote is None:
         return PERSONAL
-    claims = [z.id for z in table.zones.values() if any(_prefix_matches(p, remote) for p in z.remotes)]
+    claims = [z.id for z in table.zones.values() if any(_prefix_matches(p, remote, resolve_aliases) for p in z.remotes)]
     if claims:
         return claims[0] if len(claims) == 1 else None
     if remote.owner in table.accounts.get(PERSONAL, PERSONAL_ACCOUNT).github:
@@ -425,21 +429,27 @@ def repo_zone(
 def linked_repo_zone(table: AccessTable, folder: str, remote_url: str | None) -> str | None:
     """`repo_zone` of a repo on another machine, judged by its path's text
     against every machine's `projects_root`. None outside them all, and when
-    two of them give different answers."""
-    tops = {top for raw in table.projects_roots.values() if (top := _top_folder_elsewhere(folder, raw))}
+    two of them give different answers. Letter case counts unless the path
+    is on a Windows drive, and an ssh alias host claims nothing: what that
+    machine's ssh config makes of it isn't known here."""
+    key = str.casefold if _WINDOWS_DRIVE.fullmatch(_parts_elsewhere(folder)[0]) else str
+    tops = {top for raw in table.projects_roots.values() if (top := _top_folder_elsewhere(folder, raw, key))}
     root = Path("/projects")
-    zones = {repo_zone(table, root / top, remote_url, root) for top in tops}
+    zones = {repo_zone(table, root / top, remote_url, root, name_key=key, resolve_aliases=False) for top in tops}
     return next(iter(zones)) if len(zones) == 1 else None
 
 
-def _top_folder_elsewhere(folder: str, projects_root: str) -> str | None:
+_WINDOWS_DRIVE = re.compile(r"[A-Za-z]:")
+
+
+def _top_folder_elsewhere(folder: str, projects_root: str, key: Callable[[str], str]) -> str | None:
     have, want = (_parts_elsewhere(text) for text in (folder, projects_root))
     if want[0] == "~":
-        in_a_home = len(have) > 3 and have[1].casefold() in ("users", "home")
+        in_a_home = len(have) > 3 and key(have[1]) in (key("Users"), key("home"))
         have, want = (have[3:] if in_a_home else ()), want[1:]
     if ".." in have or not want or len(have) <= len(want):
         return None
-    under = [part.casefold() for part in have[: len(want)]] == [part.casefold() for part in want]
+    under = [key(part) for part in have[: len(want)]] == [key(part) for part in want]
     return have[len(want)] if under else None
 
 

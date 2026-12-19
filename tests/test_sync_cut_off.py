@@ -269,7 +269,8 @@ def test_windows_line_ends_dont_hide_a_cut_off_note(behind, cut_off):
 def test_a_really_ended_merge_of_many_notes_loses_none(world, monkeypatch, grace):  # noqa: F811
     """Real git, really ended at moments all through its checkout. A killed
     one leaves its locks, as on Windows: the test removes them as a user would.
-    On Windows the merge may end before the kill reaches it; then this proves only that it counts as merged."""
+    On Windows the merge may end before the kill reaches it; then this proves only that it counts as merged.
+    The first limit, 2 ms, is shorter than any merge of these notes, so a fast runner still cuts one off."""
     a, b, notes = world["a"], world["b"], 1200
     monkeypatch.setattr(git_utils, "_LOCK_RETRY_SECONDS", 0.1)
     for number, text in enumerate(("one", "two")):
@@ -283,7 +284,7 @@ def test_a_really_ended_merge_of_many_notes_loses_none(world, monkeypatch, grace
     base, half = _head(a), 0
     for k in range(40):
         with monkeypatch.context() as short:
-            short.setattr(git_utils, "MERGE_TIMEOUT_SECONDS", 0.02 + 0.008 * k)
+            short.setattr(git_utils, "MERGE_TIMEOUT_SECONDS", 0.002 + 0.008 * k)
             short.setattr(git_utils, "_GRACE_SECONDS", grace)
             if git_utils.merge_upstream(a).outcome == "merged":
                 break

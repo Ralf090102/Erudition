@@ -17,6 +17,7 @@ import re
 import threading
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import Literal
 
 from erudition import logline
 from erudition.dailynote import WORKDIR, _retrying, ensure_workdir, read_json, write_bytes_atomic
@@ -96,7 +97,6 @@ class _Mirror:
 
     def __init__(self, vault: Path, source: Path, target: Path, memory_folder: str):
         self.vault, self.source, self.target, self.memory_folder = vault, source, target, memory_folder
-        self.first_run = not (target / RECORD).exists()
         record = read_json(target / RECORD)
         files = record.get("files")
         usable = record.get("schema") == 1 and isinstance(files, dict)
@@ -105,6 +105,11 @@ class _Mirror:
         block, kept = record.get("index_block"), record.get("kept")
         self.last_block: str | None = block if usable and isinstance(block, str) else None
         self.was_kept = kept if usable and isinstance(kept, list) else []
+        self.unfinished = _Unfinished.read(record.get("writing") if usable else None)
+        self.adopting = ((target / RECORD).exists() and not usable) or self.unfinished.adopting
+        self.first_run = not (target / RECORD).exists() or self.adopting or self.unfinished.first_run
+        self.planned = _Unfinished(self.first_run, adopting=self.adopting)
+        self.announced = False
         self.files: dict[str, str] = {}
         self.kept: list[str] = []
         self.deleted = 0
@@ -112,6 +117,9 @@ class _Mirror:
     def run(self) -> MirrorReport:
         sources = {p.relative_to(self.source).as_posix(): p.read_bytes() for p in sorted(self.source.rglob("*.md"))}
         index = sources.pop(INDEX, None)
+        self.planned.files = {rel: [digest(data)] for rel, data in sources.items()}
+        lines = _index_lines(index)
+        self.planned.blocks = [] if lines is None or lines is False else ["\n".join(lines)]
         for rel, data in sources.items():
             self._copy(rel, data)
         self._delete_orphans(set(sources))
@@ -128,14 +136,24 @@ class _Mirror:
         if have is not None and have != data and not self._ours(rel, have):
             self.kept.append(rel)
             return
-        if have != data and not _replace_if_it_holds(self.vault, dest, data, have):
+        if have != data and not self._replace(dest, data, have):
             self.kept.append(rel)
             return
         self.files[rel] = digest(data)
 
+    def _replace(self, dest: Path, data: bytes, have: bytes | None) -> bool:
+        """`_replace_if_it_holds`, once the record names what this run may
+        write: a crash between the copies and the final record leaves
+        copies the next run still knows as Erudition's."""
+        if not self.announced:
+            self.announced = True
+            self._write_record({"schema": 1, "files": self.recorded, "index_block": self.last_block, "kept": self.was_kept,
+                                "writing": self.unfinished.merged(self.planned).as_json()})
+        return _replace_if_it_holds(self.vault, dest, data, have)
+
     def _delete_orphans(self, sources: set[str]) -> None:
         candidates = set(self.recorded)
-        if self.first_run:
+        if self.first_run and not self.adopting:
             candidates |= {p.relative_to(self.target).as_posix() for p in self.target.rglob("*.md")}
         for rel in sorted(candidates - sources - {INDEX}):
             dest = self.target / rel
@@ -145,8 +163,10 @@ class _Mirror:
 
     def _ours(self, rel: str, have: bytes) -> bool:
         """Whether Erudition wrote these bytes: the record says so, or, with
-        no record yet, the vault's git history has them (a copy made by a
-        version that kept no record)."""
+        no record yet or an unusable one, the vault's git history has them (a
+        copy made by a version that kept no record)."""
+        if digest(have) in self.unfinished.files.get(rel, []):
+            return True
         if self.first_run:
             return knows_content(self.vault, f"{self.memory_folder}/{rel}", self.target / rel)
         return self.recorded.get(rel) == digest(have)
@@ -163,14 +183,15 @@ class _Mirror:
         The agent takes no lock, so a file that changed meanwhile starts the
         merge over; one that keeps changing is left to the next run."""
         dest = self.target / INDEX
-        lines = None if source is None else source.decode("utf-8").replace("\r\n", "\n").rstrip("\n").split("\n")
-        if self._blocked(dest):
+        lines = _index_lines(source)
+        if self._blocked(dest) or lines is False:
             self.kept.append(INDEX)
             return self.last_block
         for _ in range(_INDEX_TRIES):
             raw = dest.read_bytes() if dest.exists() else None
             start_over = raw is not None and self.first_run and (raw == source or self._ours(INDEX, raw))
-            merged = self._merged("" if raw is None or start_over else raw.decode("utf-8"), lines)
+            have = _utf8(None if start_over else raw)
+            merged = None if have is False else self._merged(have or "", lines)
             if merged is None:
                 self.kept.append(INDEX)
                 return self.last_block
@@ -183,7 +204,7 @@ class _Mirror:
         """Whether `dest`, which held `raw`, now holds `merged`; an empty
         index is no file."""
         if merged:
-            return merged == raw or _replace_if_it_holds(self.vault, dest, merged, raw)
+            return merged == raw or self._replace(dest, merged, raw)
         if raw is None:
             return True
         if dest.read_bytes() != raw:
@@ -216,10 +237,12 @@ class _Mirror:
 
     def _earlier_lines(self) -> set[str]:
         """Lines the vault's index held before: the block as last written,
-        else (no record of it) every line in its git history."""
+        else (no record of it) every line in its git history; and every
+        block a run that never finished was writing."""
+        unfinished = {line for block in self.unfinished.blocks for line in block.split("\n")}
         if self.last_block is not None:
-            return set(self.last_block.split("\n"))
-        return committed_lines(self.vault, f"{self.memory_folder}/{INDEX}")
+            return set(self.last_block.split("\n")) | unfinished
+        return committed_lines(self.vault, f"{self.memory_folder}/{INDEX}") | unfinished
 
     def _without_old_pointers(self, text: str, lines: list[str] | None) -> str:
         """`text` without the pointer lines older versions copied into it."""
@@ -230,7 +253,9 @@ class _Mirror:
                        if not (_POINTER.match(line) and line.rstrip("\r\n") in old))
 
     def _save(self, block: str | None) -> None:
-        record = {"schema": 1, "files": self.files, "index_block": block, "kept": self.kept}
+        self._write_record({"schema": 1, "files": self.files, "index_block": block, "kept": self.kept})
+
+    def _write_record(self, record: dict) -> None:
         data = (json.dumps(record, ensure_ascii=False, indent=1, sort_keys=True) + "\n").encode()
         path = self.target / RECORD
         if not path.exists() or path.read_bytes() != data:
@@ -274,6 +299,53 @@ def _replace_if_it_holds(vault: Path, target: Path, data: bytes, expected: bytes
         return _retrying(replace, temp)
     finally:
         temp.unlink(missing_ok=True)
+
+
+@dataclass
+class _Unfinished:
+    """What a run was writing when the record last changed: the digests each
+    file may hold and the index blocks, kept until a run finishes. A run that
+    started as a first run stays one until a run finishes, and one that
+    adopted copies after an unusable record stays one that deletes nothing."""
+
+    first_run: bool
+    files: dict[str, list[str]] = field(default_factory=dict)
+    blocks: list[str] = field(default_factory=list)
+    adopting: bool = False
+
+    @classmethod
+    def read(cls, writing: object) -> _Unfinished:
+        if not isinstance(writing, dict):
+            return cls(False)
+        files, blocks = writing.get("files"), writing.get("index_blocks")
+        return cls(
+            writing.get("first_run") is True,
+            {rel: [d for d in digests if isinstance(d, str)] for rel, digests in files.items()
+             if _is_inside(rel) and isinstance(digests, list)} if isinstance(files, dict) else {},
+            [block for block in blocks if isinstance(block, str)] if isinstance(blocks, list) else [],
+            writing.get("adopting") is True)
+
+    def merged(self, other: _Unfinished) -> _Unfinished:
+        files = {rel: sorted({*self.files.get(rel, []), *other.files.get(rel, [])}) for rel in {*self.files, *other.files}}
+        return _Unfinished(self.first_run or other.first_run, files, list(dict.fromkeys([*self.blocks, *other.blocks])),
+                           self.adopting or other.adopting)
+
+    def as_json(self) -> dict:
+        return {"first_run": self.first_run, "files": self.files, "index_blocks": self.blocks, "adopting": self.adopting}
+
+
+def _index_lines(source: bytes | None) -> list[str] | None | Literal[False]:
+    """The vault's index as lines; None without one, False when it isn't UTF-8."""
+    text = _utf8(source)
+    return text if text is None or text is False else text.replace("\r\n", "\n").rstrip("\n").split("\n")
+
+
+def _utf8(data: bytes | None) -> str | None | Literal[False]:
+    """`data` as text; None for None, False for bytes that aren't UTF-8."""
+    try:
+        return None if data is None else data.decode("utf-8")
+    except UnicodeDecodeError:
+        return False
 
 
 def _is_inside(rel: object) -> bool:

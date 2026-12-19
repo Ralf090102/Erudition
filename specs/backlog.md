@@ -225,3 +225,8 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 
 - **The split cache is keyed by provider and session id only** (`sessions._cache_file`, found in v16/04). A work account that wrote a transcript in its own folder under a personal session's id would be served that session's split (skills, servers, memory paths outside the vault). It needs the personal session's UUID, which a work account can't list. Fix: key the split by the transcript's account as well, keeping the shared per-model window.
 - **Context-setting change records are never pruned** (v16/07): each thread page poll reads every record of the account. Prune undone records older than 30 days, or index by thread.
+
+## From the v15 smoke run sweeps (2026-12-19)
+
+- `tests/test_thread_hook.py`'s wall-clock limits (`a server that never comes up costs five seconds`, `a step that hangs costs no more than that`) failed under a load average near 30 from other sessions; they pass at normal load. Fix or group them before they hit CI.
+
