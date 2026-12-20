@@ -405,6 +405,17 @@ def test_signing_out_ends_the_key_and_a_reload_does_not(start):
     assert status == 403 and json.loads(text)["reason"] == "login"
 
 
+def test_signing_out_of_one_tab_leaves_another_tabs_key(start):
+    first = start(bye=5).login()
+    second = start().login()
+    for tab, page in ((first, "a"), (second, "b")):
+        assert tab.ask("POST", "/api/ping", {"page": page})[0] == 200
+    assert first.ask("POST", "/api/bye", {"page": "a", "sign_out": True})[0] == 200
+    assert first.ask("POST", "/api/ping", {"page": "c"})[0] == 403
+    assert second.ask("POST", "/api/ping", {"page": "b"})[0] == 200
+    second.home()
+
+
 def test_a_page_without_a_login_keeps_nothing_running(start):
     server = start(bye=0.6).login()
     server.ask("POST", "/api/ping", {"page": "a"})
