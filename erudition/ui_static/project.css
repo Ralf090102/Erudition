@@ -47,7 +47,7 @@ button.head-link:hover { background: none; }
 .goal-list .objective label { align-items: flex-start; }
 .goal-list .objective.done label span { text-decoration: none; }
 .goals > .small { margin-top: 6px; }
-.threads .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--spacing-md); }
+.threads .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--spacing-md); }
 
 /* Activity: the timeline (home.css draws it), then the way to the rest. */
 .activity .earlier { padding-left: var(--spacing-timeline-indent); }
