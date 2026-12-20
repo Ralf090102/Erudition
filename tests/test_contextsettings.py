@@ -634,15 +634,18 @@ def test_an_undone_change_older_than_30_days_is_dropped_at_the_next_write(world,
     assert kept[31].id not in {p.stem for p in acct.changes.glob("*.json")}
 
 
-def test_a_record_named_before_v17_joins_its_threads_story_at_the_next_write(world):
-    """0.17 named a record `<time>-<random>`; the page may still hold that
-    name, and undo takes it."""
+def test_a_record_named_before_v17_is_in_its_threads_story_before_and_after_the_next_write(world):
+    """0.17 named a record `<time>-<random>`; the story shows it until the
+    next write renames it, the page may still hold that name, and undo
+    takes it."""
     acct = _account(world)
     change = cs.set_skill(acct, "tidy", "off", thread="thread-1")
     old_id = change.id.split("-", 1)[1]
     (acct.changes / f"{change.id}.json").rename(acct.changes / f"{old_id}.json")
     bound = threadpage.Bound("thread-1", "claude", "tundra", world["work"], world["work"] / "x.jsonl", "")
-    assert threadpage.setting_events(world["vault"], bound) == []
+    other = threadpage.Bound("thread-2", "claude", "tundra", world["work"], world["work"] / "x.jsonl", "")
+    assert [event["item"] for event in threadpage.setting_events(world["vault"], bound)] == ["tidy"]
+    assert threadpage.setting_events(world["vault"], other) == []
 
     cs.set_skill(acct, "docs", "off", thread="thread-2")
 

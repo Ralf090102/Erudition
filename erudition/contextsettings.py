@@ -20,7 +20,8 @@ and order. Each change is recorded as its own file under the vault's
 settings rename and confirmed after it; `undo` puts its `before` back only
 while the setting still equals its `after`. A record's name starts with its
 thread's `thread_key`, so one thread's records are found without opening
-the rest (`thread_records`). Each record written also drops the records
+the rest (`thread_records`; one named before v17 is opened until it is
+renamed). Each record written also drops the records
 undone more than `UNDONE_KEPT_DAYS` ago and renames a record named before
 v17 to carry its thread's key.
 
@@ -331,11 +332,15 @@ def thread_key(thread: str | None) -> str:
 
 
 def thread_records(vault: Path, account: str, thread: str) -> list[Path]:
-    """The record files of `account`'s changes made from `thread`, oldest
-    first, found by name; a key two threads share brings the other's too,
-    so a reader still checks each record's `thread`."""
+    """The record files of `account`'s changes made from `thread`, found by
+    name, and every record named before v17 that `_tidy` hasn't renamed
+    yet; a key two threads share brings the other's too, so a reader still
+    checks each record's `thread`."""
     folder = Path(vault) / CHANGES / account
-    return sorted(folder.glob(f"{thread_key(thread)}-*.json")) if folder.is_dir() else []
+    if not folder.is_dir():
+        return []
+    unkeyed = [path for path in folder.glob("*.json") if (found := _RECORD_NAME.fullmatch(path.stem)) and not found["key"]]
+    return sorted(folder.glob(f"{thread_key(thread)}-*.json")) + sorted(unkeyed)
 
 
 def _record_path(acct: Account, change_id: str) -> Path | None:
