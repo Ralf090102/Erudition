@@ -24,6 +24,21 @@ settings.register_profile("ci", max_examples=50, deadline=None)
 settings.register_profile("deep", max_examples=500, deadline=None)
 settings.load_profile(os.environ.get("HYPOTHESIS_PROFILE", "ci"))
 
+@pytest.hookimpl(hookwrapper=True)
+def pytest_collection_modifyitems(config, items):
+    """In a CI shard (`--splits`), the slowest tests come first, so xdist starts them at once and a
+    long test can't start last and keep the shard open after the other workers finish. Runs after
+    pytest-split has picked the shard; durations come from the same `.test_durations` it reads."""
+    yield
+    if not getattr(config.option, "splits", None):
+        return
+    import json
+
+    with open(config.option.durations_path, encoding="utf-8") as file:
+        durations = json.load(file)
+    items.sort(key=lambda item: -durations.get(item.nodeid, 0.0))
+
+
 _ENV_VARS = (
     "ERUDITION_VAULT_PATH",
     "ERUDITION_CONFIG",
