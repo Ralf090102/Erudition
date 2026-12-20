@@ -125,7 +125,7 @@ function facts(doc) {
     doc.decisions ? decisions(path, doc.decisions) : null].filter(Boolean);
   if (parts.length) parts[0].querySelector(".head .aside").prepend(openNote(path));
   else parts.push(h("p", {}, openNote(path)));
-  return h("div", {class: "facts", "aria-label": "Facts"}, parts);
+  return h("div", {class: "facts"}, parts);
 }
 
 /* --- the work: what waits, the objectives, the threads --- */
@@ -220,7 +220,7 @@ export function view(el, route) {
   }
   el.append(h("div", {class: "project"}, failure ? bad(`Not up to date: ${failure.error}.`) : null,
     h("div", {class: "project-grid"}, facts(doc),
-      h("div", {class: "work", "aria-label": "Work"}, waitingCard(doc), objectives(doc), threads(doc)),
+      h("div", {class: "work"}, waitingCard(doc), objectives(doc), threads(doc)),
       activity(doc), links(doc))));
 }
 export const ready = route => P.docs.has(pathOf(route)) || P.failures.has(pathOf(route));
