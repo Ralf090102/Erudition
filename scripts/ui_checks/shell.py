@@ -164,7 +164,7 @@ def check_a_tab_keeps_its_thread_and_back_works(site: Callable[..., Site]) -> No
     page.locator(".change").wait_for()
     page.get_by_role("link", name="Oven").first.click()
     title(page, "Oven")
-    page.get_by_role("button", name="Back to the thread").click()
+    page.locator("#bar").get_by_role("link", name="Thread").click()
     title(page, "Order form and prices")
     assert page.evaluate("document.activeElement.textContent") == "Oven", "the focus isn't on the link that was followed"
 
