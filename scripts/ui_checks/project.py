@@ -553,6 +553,23 @@ def check_fifty_five_links_draw_forty_nodes_and_fifteen_more_not_shown(site: Cal
     assert "in the list" not in (graph_of(s.page).locator("svg").get_attribute("aria-label") or "")
 
 
+def check_the_arrow_key_hint_never_covers_more_not_shown(site: Callable[..., Site]) -> None:
+    """While the focus is in the graph its hint shows under it, beside
+    "15 more not shown", at every width the graph is drawn at; both stay
+    visible and apart."""
+    s = site(fifty_five, page_world)
+    page = s.page
+    drawn(page)
+    for width in [width for width in WIDTHS if width >= 560]:
+        page.set_viewport_size({"width": width, "height": 900})
+        nodes_of(page).first.focus()
+        hint, more = graph_of(page).locator(".graph-hint"), page.locator("#app .links").get_by_text("15 more not shown", exact=True)
+        assert hint.is_visible() and more.is_visible(), width
+        (hint_box,), (more_box,) = boxes(hint), boxes(more)
+        apart = hint_box[3] <= more_box[1] or more_box[3] <= hint_box[1] or hint_box[2] <= more_box[0] or more_box[2] <= hint_box[0]
+        assert apart, (width, hint_box, more_box)
+
+
 def check_with_reduced_motion_the_links_graph_never_moves(site: Callable[..., Site]) -> None:
     """From the first look at the graph to 700 ms later, nothing in it moves
     or fades (measured from the graph's own corner, so a shift of the page
