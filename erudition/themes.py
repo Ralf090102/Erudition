@@ -306,6 +306,17 @@ def shortfalls(colours: dict[str, str]) -> list[str]:
             if contrast(colours[f], colours[b]) < need]
 
 
+def _gone(vault: Path, view: AccountView | None, theme_id: str, listed: list[str]) -> str | None:
+    """The kept vault theme `theme_id` when its file has gone from a folder
+    the account may read; a file it may not read is never named."""
+    stem = theme_id.removeprefix("vault/")
+    if stem == theme_id or not _STEM.fullmatch(stem) or theme_id in listed:
+        return None
+    if view is not None and not view.may(f"{FOLDER}/{stem}.json", "read"):
+        return None
+    return theme_id
+
+
 def look(vault: Path, view: AccountView | None, theme_id: str, accent: str) -> dict[str, object]:
     """What the page needs to draw itself: the palette in both appearances,
     and every theme it may offer."""
@@ -315,6 +326,7 @@ def look(vault: Path, view: AccountView | None, theme_id: str, accent: str) -> d
     notes = [*theme.notes, *(f"{a}: {s}" for a in APPEARANCES for s in shortfalls(palettes[a]))]
     return {
         "theme": theme.id, "palettes": palettes, "notes": notes,
+        "missing": _gone(vault, view, theme_id, [t.id for t in themes] + [r.id for r in refused]),
         "themes": [{"id": t.id, "name": t.name, "source": t.source,
                     "swatch": [palette(t, "light")["canvas"], palette(t, "dark")["canvas"], t.accent or DEFAULT_ACCENT]}
                    for t in themes],

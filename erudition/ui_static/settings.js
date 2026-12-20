@@ -115,23 +115,13 @@ function accent() {
     h("label", {}, h("input", {type: "radio", name: "accent", value: colour, "aria-label": name, checked: colour.toLowerCase() === now,
       "data-k": `accent ${name}`, onchange: () => { V.hex = null; save("accent", colour); }}), painted(h("i", {"aria-hidden": "true"}), colour)))), hex];
 }
-/* The server answers a kept theme it can't find as Ridge, without its
-   name: the tab keeps the vault theme it last saw chosen, under its own
-   login as look.js keeps colours, to name a file that has gone since. */
-const chosenKey = () => `theme ${S.key}`;
-function chosen(id) {
-  try { sessionStorage.setItem(chosenKey(), id); } catch { /* Blocked storage: a gone file goes unnamed. */ }
-}
+/* The server names a kept vault theme whose file has gone, in every tab. */
 function gone() {
-  let id = null;
-  try { id = sessionStorage.getItem(chosenKey()); } catch { /* Blocked storage. */ }
-  const missing = id?.startsWith("vault/") && S.look.theme !== id
-    && !S.look.themes.some(one => one.id === id) && !S.look.refused.some(one => one.id === id);
-  return missing ? h("small", {class: "bad"}, `${stem(id)}.json is gone from the vault's themes folder, so Ridge is used.`) : null;
+  const id = S.look.missing;
+  return id ? h("small", {class: "bad"}, `${stem(id)}.json is gone from the vault's themes folder, so Ridge is used.`) : null;
 }
 function theme() {
-  if (S.look.theme.startsWith("vault/")) chosen(S.look.theme);
-  const select = h("select", {"data-k": "theme", ...named("theme"), onchange: event => { chosen(event.target.value); save("theme", event.target.value); }},
+  const select = h("select", {"data-k": "theme", ...named("theme"), onchange: event => save("theme", event.target.value)},
     S.look.themes.map(one => h("option", {value: one.id, selected: one.id === shown("theme")}, one.name)),
     S.look.refused.map(one => h("option", {value: one.id, disabled: true}, `${stem(one.id)} (can't be used)`)));
   return select;

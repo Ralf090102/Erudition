@@ -350,7 +350,8 @@ def check_settings_that_cant_be_loaded_say_why(site: Callable[..., Site]) -> Non
 
 def check_a_deleted_theme_file_is_named(site: Callable[..., Site]) -> None:
     """The theme kept for the account loses its file: the list shows Ridge
-    in use and one line names the file that is gone."""
+    in use and one line names the file that is gone, in this tab and in a
+    tab of a new login that never saw it chosen (09's report)."""
     s = site(dusky, page_world, color_scheme="dark")
     page = appearance_tab(s)
     with page.expect_response("**/api/settings"):
@@ -363,6 +364,8 @@ def check_a_deleted_theme_file_is_named(site: Callable[..., Site]) -> None:
     page.locator("#set-theme").get_by_text("Dusky.json is gone from the vault's themes folder, so Ridge is used.").wait_for()
     ridge = themes.palette(themes.BUILT_IN["ridge"], "dark")
     assert page.evaluate("getComputedStyle(document.body).backgroundColor") == rgb(ridge["canvas"])
+    fresh = appearance_tab(s, s.open(s.new_link()))
+    fresh.locator("#set-theme").get_by_text("Dusky.json is gone from the vault's themes folder, so Ridge is used.").wait_for(timeout=3000)
 
 
 def band(page: Page) -> list[tuple[str, str]]:

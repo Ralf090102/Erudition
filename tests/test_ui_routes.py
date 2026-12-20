@@ -422,6 +422,18 @@ def test_the_look_follows_the_saved_settings(visit, vault):
     assert answer["look"]["palettes"]["light"]["accent"] != post(visit(), "/api/settings", {"accent": ""})[1]["look"]["palettes"]["light"]["accent"]
 
 
+def test_the_look_names_a_kept_vault_theme_whose_file_is_gone(visit, vault):
+    """Any tab can say which file went, not only the one that chose it."""
+    _theme_files(vault)
+    personal = visit()
+    assert post(personal, "/api/settings", {"theme": "vault/Mine"})[1]["look"]["missing"] is None
+    (vault / themes.FOLDER / "Mine.json").unlink()
+    status, answer = post(visit(), "/api/look", {})
+    assert status == 200 and answer["look"]["theme"] == themes.DEFAULT and answer["look"]["missing"] == "vault/Mine"
+    threadpage.save_settings(vault, "personal", {"theme": "slate"})
+    assert post(personal, "/api/look", {})[1]["look"]["missing"] is None
+
+
 def test_an_account_never_gets_a_theme_it_may_not_read(visit, vault):
     _theme_files(vault)
     acme = visit("acme")
@@ -431,3 +443,5 @@ def test_an_account_never_gets_a_theme_it_may_not_read(visit, vault):
     status, answer = post(acme, "/api/look", {})
     assert status == 200 and answer["look"]["theme"] == answer["settings"]["theme"] == themes.DEFAULT
     assert "Mine" not in json.dumps(answer) and "System/" not in json.dumps(answer)
+    (vault / themes.FOLDER / "Mine.json").unlink()
+    assert post(acme, "/api/look", {}) == (status, answer)
