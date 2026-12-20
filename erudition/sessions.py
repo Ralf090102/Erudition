@@ -76,7 +76,9 @@ class Record:
     maybe a `target` (`scaled_steps`).
     `step_start` is the size the latest compaction left (0 without one),
     `prompts` how many prompts by a person came since it, and
-    `servers_used` and `skills_used` what the session ever used."""
+    `servers_used` and `skills_used` what the session ever used. `asking`
+    holds the questions the session asked the person that have no answer
+    yet, by the call's id."""
 
     session: str
     title: str = ""
@@ -97,6 +99,7 @@ class Record:
     prompts: int = 0
     servers_used: set[str] = field(default_factory=set)
     skills_used: set[str] = field(default_factory=set)
+    asking: dict[str, str] = field(default_factory=dict)
 
 
 @dataclass(frozen=True)
@@ -179,7 +182,7 @@ def scaled_steps(record: Record, split: Split | None = None) -> list[Step]:
             found, guesses = [{"name": UNSEEN, "kind": "other"}], [1.0]
         sizes = _shares(growth, guesses) if scaled else [round(guess) for guess in guesses]
         items = [{"name": item["name"], "kind": item["kind"], "tokens": size, "source": "estimate",
-                  **{key: item[key] for key in ("target", "target_kind") if key in item}}
+                  **{key: item[key] for key in ("target", "target_kind", "tool") if key in item}}
                  for item, size in zip(found, sizes, strict=True)]
         told.append({"at": raw["at"], "tokens": raw["tokens"], "growth": growth, "unscaled": not scaled, "items": items})
     return told
@@ -206,7 +209,8 @@ def _shares(total: int, weights: list[float]) -> list[int]:
 
 def message_items(record: Record, split: Split | None = None, vault: Path | None = None) -> dict[str, Any]:
     """What came into the conversation since the latest compaction, summed
-    over the scaled steps by kind, name and target: `items`, each an item
+    over the scaled steps by kind, name (a server tool's whole `tool` name)
+    and target: `items`, each an item
     of `scaled_steps` with `times` (how many steps it came in), largest
     first; `repeats`, the file and note items that came more than once;
     `unplaced`, the estimated tokens of the unscaled steps; `notes`, the
@@ -226,7 +230,7 @@ def _totals(steps: list[Step], place: _Vault | None) -> dict[str, Any]:
             continue
         for item in found["items"]:
             item = _placed(item, place)
-            row = rows.setdefault((item["kind"], item["name"], item.get("target", "")), {**item, "tokens": 0, "times": 0})
+            row = rows.setdefault((item["kind"], item.get("tool", item["name"]), item.get("target", "")), {**item, "tokens": 0, "times": 0})
             row["tokens"] += item["tokens"]
             row["times"] += 1
     ordered = sorted(rows.values(), key=lambda row: (-row["tokens"], row["kind"], row["name"], row.get("target", "")))
@@ -684,6 +688,7 @@ class _ClaudeLog:
     _BOOKKEEPING = (
         "hook_success", "deferred_tools_record", "prompt_snapshot", "command_permissions", "credential_org", "auto_mode")
     _COMMAND = re.compile(r"<command-name>\s*/?([^<]*?)\s*</command-name>")
+    _ASK = "AskUserQuestion"
 
     def __init__(self, session: str) -> None:
         self.record = Record(session)
@@ -714,6 +719,7 @@ class _ClaudeLog:
             steps=list(self.record.steps),
             servers_used=set(self.record.servers_used),
             skills_used=set(self.record.skills_used),
+            asking=dict(self.record.asking),
         )
 
     def feed(self, line: bytes) -> None:
@@ -811,6 +817,10 @@ class _ClaudeLog:
             self.record.servers_used.add(name[5:].rsplit("__", 1)[0])
         if name == "Skill" and _text(given.get("skill")):
             self.record.skills_used.add(_text(given.get("skill")))
+        if name == self._ASK and isinstance(call, str):
+            questions = given.get("questions")
+            asked = [_text(_dict(one).get("question")).strip() for one in questions] if isinstance(questions, list) else []
+            self.record.asking[call] = "\n".join(filter(None, asked))
         if isinstance(call, str):
             self.tools[call] = (name, given)
             if self._tool(name):
@@ -876,8 +886,12 @@ class _ClaudeLog:
 
     def _result(self, block: dict[str, Any]) -> None:
         call = block.get("tool_use_id")
+        if isinstance(call, str):
+            self.record.asking.pop(call, None)
         tool, given = self.tools.pop(call, ("", {})) if isinstance(call, str) else ("", {})
         item = self._named(tool, given)
+        if tool.startswith("mcp__"):
+            item["tool"] = tool
         text = unwrapped(_result_text(block.get("content")))
         if item["kind"] in ("file", "note") and (block.get("is_error") or text.startswith("<tool_use_error>")):
             item["kind"] = "tool"

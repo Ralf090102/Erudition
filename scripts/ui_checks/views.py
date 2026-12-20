@@ -1,0 +1,835 @@
+"""The other views' checks: the note reader, search and memories.
+
+Run by scripts/ui_check.py, which gives every name used here."""
+
+from __future__ import annotations
+
+from ui_check import *  # noqa: F403
+
+from erudition import lint
+
+
+def check_every_view_looks_right(site: Callable[..., Site], shots: Path) -> None:
+    for scheme in ("light", "dark"):
+        s = site(shop, page_world, color_scheme=scheme)
+        page = s.beside(SHOP)
+        page.locator(KNOWN).wait_for(timeout=12_000)
+
+        def shoot(name: str, page: Page = page, scheme: str = scheme) -> None:
+            for width in WIDTHS:
+                page.set_viewport_size({"width": width, "height": 900})
+                page.wait_for_timeout(50)
+                fits(page, name)
+                page.screenshot(path=shots / f"{name}-{scheme}-{width}.png", full_page=True)
+            no_findings(page)
+
+        assert not page.get_by_text("A second oven").is_visible(), "Someday stands open"
+        shoot("thread")
+        page.locator("summary", has_text="Read 4 notes").click()
+        page.locator("summary", has_text="Later").click()
+        page.get_by_role("button", name="Show all 2 changes").click()
+        page.get_by_role("button", name="Change: Holiday menu page").click()
+        shoot("thread-open")
+        go(page, f"#/note/{OVEN}")
+        page.locator("img").wait_for()
+        page.get_by_text("couldn't be shown").wait_for()
+        page.locator("summary", has_text="Properties").click()
+        shoot("note")
+        go(page, f"#/note/{BAKERY}")
+        page.locator(".objective").first.wait_for()
+        shoot("note-project")
+        go(page, "#/search/oven")
+        page.locator(".hit").first.wait_for()
+        shoot("search")
+        go(page, "#/search/zebra")
+        page.locator("#app").get_by_text("Nothing found").wait_for()
+        shoot("search-nothing")
+        go(page, "#/memories")
+        page.locator(".memory summary").first.click()
+        page.get_by_role("button", name="Edit").click()
+        page.locator(".memory summary").nth(1).click()
+        shoot("memories")
+        go(page, "#/")
+        page.locator("#working .thread-card a").first.wait_for()
+        shoot("home-threads")
+        go(page, "#/note/Nope.md")
+        shoot("note-gone")
+        shoot("thread-unknown", s.beside("thread-nobody"))
+        theirs = s.beside("thread-bakery", "acme")
+        theirs.locator(KNOWN).wait_for(timeout=12_000)
+        shoot("thread-acme", theirs)
+        not_found(s)
+        s.close()
+
+
+def check_a_note_reads_well(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at=f"#/note/{OVEN}")
+    page.locator("img").wait_for()
+    page.get_by_text("Image: broken.png (it couldn't be shown)").wait_for()
+    assert page.get_by_role("heading", name="Oven", exact=True).count() == 1, "the title is there twice"
+    assert "Projects / Bakery · changed " in page.locator(".note").inner_text()
+    assert not page.locator("details").first.evaluate("el => el.open")
+    assert page.locator(".task input:checked").count() == 1 and page.locator(".note input:enabled").count() == 0
+    assert page.get_by_role("link", name="https://example.com/oven").get_attribute("rel") == "noopener noreferrer"
+    assert page.locator("#linked a").all_inner_texts() == ["Bakery"]
+    page.evaluate("scrollTo(0, document.body.scrollHeight)")
+    page.wait_for_timeout(100)
+    top = page.evaluate("scrollY")
+    page.locator(".text a", has_text="Bakery").last.click()
+    title(page, "Bakery")
+    assert page.evaluate("scrollY") == 0 and top > 500
+    page.locator("#bar").get_by_role("link", name="Oven").click()
+    title(page, "Oven")
+    page.wait_for_timeout(400)
+    assert abs(page.evaluate("scrollY") - top) < 3, (page.evaluate("scrollY"), top)
+    page.set_viewport_size({"width": 560, "height": 400})
+    page.get_by_role("link", name="the decisions").click()
+    title(page, "Bakery")
+    page.wait_for_timeout(100)
+    at = page.get_by_role("heading", name="Decisions").evaluate("el => el.getBoundingClientRect().top")
+    assert -1 < at < 400, f"the heading is at {at}"
+
+
+def check_a_heading_in_a_note_has_more_room_above_it_than_a_paragraph(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at=f"#/note/{OVEN}")
+    page.locator(".note .text h2").first.wait_for()
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(50)
+        gaps = page.evaluate("""[...document.querySelectorAll('.note .text > *')].slice(1).map(el => [
+            /^H[12]$/.test(el.tagName), el.getBoundingClientRect().top - el.previousElementSibling.getBoundingClientRect().bottom])""")
+        above = [gap for heading, gap in gaps if heading]
+        others = [gap for heading, gap in gaps if not heading]
+        assert above and others and min(above) > max(others), f"at {width} px: headings {above}, the rest {others}"
+
+
+def check_obsidian_opens_and_is_counted(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at=f"#/note/{OVEN}")
+    link = page.locator(".row").get_by_role("link", name="Open in Obsidian")
+    assert (link.get_attribute("href") or "").startswith("obsidian://open?path=")
+    link.evaluate("el => el.addEventListener('click', event => event.preventDefault())")
+    link.click()
+    go(page, "#/search/oven")
+    page.locator(".hit").first.wait_for()
+    go(page, "#/")
+    page.get_by_text("Last 7 days: opened 2 times, 1 search, 1 note opened in Obsidian.").wait_for()
+
+
+def check_search_as_you_type(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.keyboard.press("/")
+    page.keyboard.type("oven")
+    page.locator(".hit").first.wait_for()
+    assert page.url.endswith("#/search/oven") and page.evaluate("document.activeElement.id") == "q"
+    names = page.locator(".hit a").all_inner_texts()
+    assert names[0] == "Oven" and "Deploying the shop" in names and page.locator(".hit mark").first.inner_text().lower() == "oven", names
+    assert "Old oven" not in names
+    page.get_by_label("Include archive").check()
+    page.get_by_role("link", name="Old oven").wait_for()
+    assert page.locator("#projects-known option").evaluate_all("all => all.map(one => one.value)") == ["Bakery", "Garden"]
+    page.get_by_label("Project").fill("Bakery")
+    page.get_by_role("link", name="Old oven").wait_for(state="detached")
+    assert page.evaluate("document.activeElement.dataset.k") == "only project"
+    page.get_by_label("Project").fill("")
+    page.get_by_role("link", name="Deploying the shop").wait_for()
+    page.locator("#q").focus()
+    page.keyboard.press("ArrowDown")
+    page.keyboard.press("ArrowDown")
+    assert page.evaluate("document.activeElement === document.querySelectorAll('.hit a')[1]")
+    page.keyboard.press("ArrowUp")
+    page.keyboard.press("ArrowUp")
+    assert page.evaluate("document.activeElement.id") == "q"
+    page.keyboard.press("Enter")
+    title(page, "Oven")
+    page.locator("#bar").get_by_role("link", name="Search").click()
+    page.get_by_role("link", name="Deploying the shop").click()
+    title(page, "What agents remember")
+    page.get_by_text("Push to main, then wait for the oven page.").wait_for()
+    go(page, "#/search/frost")
+    page.get_by_role("link", name="10 Mar").click()
+    title(page, "2026-03-10")
+    theirs = s.beside("thread-bakery", "acme", at="#/search/form")
+    theirs.locator(".hit", has_text="10 Mar").first.wait_for()
+    theirs.get_by_role("link", name="10 Mar").first.click()
+    theirs.locator("#log mark", has_text="form").first.wait_for()
+    assert "#/log?day=2026-03-10" in theirs.url, "a day the account can't open isn't a link to the whole log"
+
+
+def check_a_snippet_is_one_line_of_text(site: Callable[..., Site]) -> None:
+    """Each match sits right after the text before it, or starts a new line
+    at the snippet's left edge: the snippet wraps as text, never as columns."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search/oven")
+    page.locator(".hit mark").first.wait_for()
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(50)
+        gaps = page.evaluate("""[...document.querySelectorAll('.hit mark')].map(mark => {
+            const before = mark.previousSibling, own = mark.getClientRects()[0];
+            if (!before || before.nodeType !== Node.TEXT_NODE || !before.textContent.trim()) return 0;
+            const range = document.createRange();
+            range.selectNodeContents(before);
+            const end = [...range.getClientRects()].at(-1);
+            return Math.abs(own.top - end.top) < 2 ? own.left - end.right : own.left - mark.parentElement.getBoundingClientRect().left;
+        })""")
+        assert gaps and all(abs(gap) < 2 for gap in gaps), f"at {width} px a match stands apart from its text: {gaps}"
+        assert page.evaluate("document.querySelector('.hit').getBoundingClientRect().height") < 200, f"at {width} px a result is a column"
+
+
+def check_a_later_answer_never_replaces_a_newer_one(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    slow: list[Route] = []
+    page.route("**/api/search", lambda route: slow.append(route) if '"fro"' in (route.request.post_data or "") else route.continue_())
+    page.locator("#q").fill("fro")
+    soon(page, lambda: bool(slow))
+    page.locator("#q").fill("oven")
+    page.locator(".hit a", has_text="Oven").first.wait_for()
+    slow[0].continue_()
+    page.wait_for_timeout(500)
+    assert page.locator(".hit a", has_text="Oven").count() and page.locator(".hit", has_text="frost").count() == 0
+
+
+def check_memories_are_corrected_and_deleted(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    tools = s.vault.parent / "home/.claude/projects/-code-garden/memory/tools.md"
+    page = s.beside(SHOP, at="#/memories")
+    assert page.locator(".card:not(#new) h2").all_inner_texts()[0] == "In your notes"
+    only, text = page.get_by_label("Show only memories with this text"), page.get_by_label("The text of Garden tools")
+    only.press_sequentially("shed")
+    assert page.locator(".memory").count() == 1 and only.input_value() == "shed"
+    memory(page, "Garden tools").locator("summary").click()
+    page.get_by_role("button", name="Edit").click()
+    text.fill(text.input_value().replace("shed", "cellar"))
+    page.get_by_role("button", name="Save").click()
+    page.get_by_text("Saved.").wait_for()
+    assert "In the cellar." in tools.read_text(encoding="utf-8")
+    only.fill("")
+    page.get_by_role("button", name="Edit").click()
+    text.fill("Mine")
+    tools.write_text("---\nname: Garden tools\n---\n\nOn the roof.\n", encoding="utf-8")
+    page.get_by_role("button", name="Save").click()
+    page.get_by_text("This changed meanwhile.").wait_for()
+    page.get_by_text("On the roof.").wait_for()
+    assert text.input_value() == "Mine" and "roof" in tools.read_text(encoding="utf-8")
+    page.get_by_role("button", name="Cancel").click()
+    page.get_by_role("button", name="Delete").click()
+    assert tools.exists() and page.get_by_text("Delete this memory?").count() == 1
+    page.get_by_role("button", name="Delete", exact=True).click()
+    page.locator(".toast", has_text="Deleted.").wait_for()
+    assert not tools.exists()
+    page.locator("summary", has_text="Deleted in the last 30 days, 1").click()
+    page.locator(".item").get_by_role("button", name="Undo").click()
+    page.get_by_text("It is back.").wait_for()
+    assert "roof" in tools.read_text(encoding="utf-8")
+    theirs = s.beside("thread-bakery", "acme", at="#/memories")
+    assert "Garden tools" not in theirs.locator("#app").inner_text()
+    answers(theirs, "/api/memories", lambda said: [one.update(writable=False) for one in said["memories"]])
+    come_back(theirs)
+    memory(theirs, "Deploying").locator("summary").click()
+    theirs.get_by_text("Only the personal account can change this one.").wait_for()
+    assert theirs.get_by_role("button", name="Edit").count() == 0
+
+
+def check_undo_changes_back_what_was_changed(site: Callable[..., Site]) -> None:
+    """With lines the agent put above it since the page was drawn."""
+    s, page = working(site)
+    go(page, f"#/note/{BAKERY}")
+    objective(page, "Third").wait_for()
+    for act, told in ((lambda: reword(page, "Third", "Third, better"), "Reworded."), (lambda: objective(page, "Third").get_by_role("checkbox").click(), "Ticked."),
+                      (lambda: (page.get_by_role("button", name="Change: Third").click(), page.get_by_role("button", name="Move to Later").click()), "Moved to Later.")):
+        before = note_of(s).replace("- [ ] First\n", f"- [x] {told} by the agent ✅ 2026-03-02\n- [ ] First\n")
+        (s.vault / BAKERY).write_text(before, encoding="utf-8", newline="\n")
+        act()
+        if told == "Reworded.":
+            page.keyboard.press("Enter")
+        toast = page.locator(".toast", has_text=told)
+        toast.wait_for()
+        assert note_of(s) != before
+        toast.get_by_role("button", name="Undo").click()
+        soon(page, lambda before=before: note_of(s) == before)
+        page.wait_for_timeout(200)
+
+
+def check_typed_text_outlives_its_memory(site: Callable[..., Site]) -> None:
+    s, page = working(site, at="#/memories")
+    tools = s.vault.parent / "home/.claude/projects/-code-garden/memory/tools.md"
+    memory(page, "Garden tools").locator("summary").click()
+    page.get_by_role("button", name="Edit").click()
+    page.locator("textarea").fill("In my words")
+    tools.unlink()
+    page.get_by_role("button", name="Save").click()
+    page.get_by_text("This is gone. Your text is still here to copy.").wait_for()
+    assert page.locator("textarea").input_value() == "In my words" and memory(page, "Garden tools").count() == 0
+    s.trouble[:] = [text for text in s.trouble if "404" not in text]
+
+
+def handled(page: Page) -> None:
+    """Until the page has read every answer it asked for (`ANSWERS_HANDLED`).
+    Polled from here: the page's CSP refuses the string `wait_for_function`
+    evaluates once an init script is in place."""
+    for _ in range(600):
+        if page.evaluate("window.asking") == 0:
+            return
+        page.wait_for_timeout(50)
+    raise AssertionError(f"{page.evaluate('window.asking')} answers never read")
+
+
+def check_an_unchanged_answer_draws_nothing(site: Callable[..., Site]) -> None:
+    """Waits for the page to have handled every answer it asked for, not for
+    a fixed time: under load a view's first answers came after 500 ms and
+    were counted as a redraw. The count starts before the page asks
+    anything, so a slow first answer (the thread's split) is waited for too."""
+    s, page = working(site, at="#/memories", counted=True)
+    count = "window.drawn = 0; new MutationObserver(() => window.drawn++).observe(document.querySelector('#app'), {childList: true})"
+    page.evaluate(count)
+    for at, path in (("", "memories"), (f"#/note/{OVEN}", "note"), (f"#/note/{BAKERY}", "objectives")):
+        if at:
+            with page.expect_response(f"**/api/{path}"):
+                go(page, at)
+        handled(page)
+        page.evaluate("window.drawn = 0")
+        with page.expect_response(f"**/api/{path}"):
+            come_back(page)
+        handled(page)
+        assert page.evaluate("drawn") == 0, path
+
+
+def check_a_result_stays_open_after_typing(site: Callable[..., Site]) -> None:
+    s, page = working(site, at="#/search/oven")
+    page.evaluate("""() => {
+        const box = document.querySelector("[data-k='only project']"), hit = document.querySelector(".hit a");
+        box.value = "Bak";
+        box.dispatchEvent(new Event("input"));
+        hit.click();
+    }""")
+    page.wait_for_timeout(700)
+    assert "#/note/" in page.url, page.url
+
+
+def check_a_project_typed_slowly_keeps_every_letter(site: Callable[..., Site]) -> None:
+    """The answer for the first letter comes just after the second key."""
+    s, page = working(site, at="#/search/oven")
+    page.locator(".hit").first.wait_for()
+    page.evaluate("""() => {
+        const real = window.fetch;
+        window.fetch = async (path, options) => {
+            const answer = await real(path, options);
+            if (path === "/api/search" && JSON.parse(options.body).project === "B") {
+                const box = document.querySelector("[data-k='only project']");
+                box.value = "Ba";
+                box.dispatchEvent(new Event("input"));
+                setTimeout(() => { window.kept = document.querySelector("[data-k='only project']").value; }, 80);
+            }
+            return answer;
+        };
+    }""")
+    page.get_by_label("Project").fill("B")
+    page.wait_for_timeout(700)
+    assert page.evaluate("window.kept") == "Ba", "a letter typed while the search ran is lost"
+    page.wait_for_timeout(300)
+    assert page.url.endswith("#/search/oven?project=Ba"), page.url
+    page.evaluate("""() => {
+        const type = (box, text) => { box.value = text; box.dispatchEvent(new Event("input")); };
+        type(document.querySelector("[data-k='only project']"), "Garden");
+        type(document.querySelector("#q"), "oven x");
+    }""")
+    page.wait_for_timeout(400)
+    assert page.url.endswith("#/search/oven%20x?project=Garden"), page.url
+
+
+def check_images_arrive_without_redrawing_the_note(site: Callable[..., Site]) -> None:
+    def many(vault: Path) -> None:
+        shop(vault)
+        for i in range(12):
+            (vault / f"01-Projects/Bakery/p{i}.png").write_bytes(picture(60, 10 + i))
+        ui_world.write(vault, OVEN, "# Oven\n\n" + "".join(f"![[p{i}.png]]\n\n" for i in range(12)))
+
+    s = site(many, page_world)
+    page = s.beside(SHOP)
+    page.evaluate("window.drawn = 0; new MutationObserver(() => window.drawn++).observe(document.querySelector('#app'), {childList: true})")
+    go(page, f"#/note/{OVEN}")
+    page.locator(".text img").nth(11).wait_for()
+    assert page.evaluate("drawn") <= 3, page.evaluate("drawn")
+
+
+# --- v17/10: the other views in Ridge ------------------------------------------
+
+READING = "01-Projects/Bakery/Reading.md"
+IDENT = "the-fullest-thread.frees-about-this-much-before-it-compacts-"
+FITS = "frees-about-this-much-before-it-compacts"
+"""A name in inline code narrower than the column at 400 px, where IDENT is wider."""
+assert len(IDENT) == 60
+FAR = "sourdough"
+"""A word only the Reading note's last part holds, far below its start."""
+WORDY = ("The oven keeps a steady heat once the stone has soaked for an hour, and the loaves that go in first take the most of it, "
+         "so the order of the trays matters more than the minutes on the dial or the colour of the crust at the end of the day.")
+
+
+def reading_text() -> str:
+    """Over three screens at every width: long paragraphs, a 60-character
+    name in inline code at several places in a line, a table wider than any
+    column, and headings for a contents list."""
+    parts = ["---\ntype: note\n---\n\n# Reading\n"]
+    for section in range(4):
+        parts.append(f"## Part {section + 1}\n")
+        for i in range(3):
+            lead = "word " * (i * 3 + section)
+            parts.append(f"{WORDY} {lead}Then `{IDENT}`, and {WORDY}\n")
+        parts.append(f"### Notes on part {section + 1}\n\n{WORDY} {'word ' * section}Then `{FITS}`, and {WORDY}\n")
+    parts.append("## Times\n\n| " + " | ".join(f"Column {i} with a long name" for i in range(8)) + " |\n|"
+                 + "--|" * 8 + "\n| " + " | ".join(f"value {i} of the row" for i in range(8)) + " |\n")
+    long_line = "Starter " * 30 + f"then the {FAR} goes in with " + "flour " * 40 + "at the very end."
+    parts.append(f"## The end\n\n{WORDY}\n\n{long_line}\n\nA `code` word, a | pipe and **bold** {FAR} text.\n")
+    return "\n".join(parts)
+
+
+def reading(vault: Path) -> None:
+    shop(vault)
+    ui_world.write(vault, READING, reading_text())
+    page_world.git(vault, "add", "-A")
+    page_world.git(vault, "commit", "-qm", "reading")
+    page_world.git(vault, "push", "-q")
+
+
+def check_a_notes_contents_follow_a_resize(site: Callable[..., Site]) -> None:
+    """A note is long when it is over three screens tall: the window grows
+    or shrinks without a reload, and the contents list comes and goes with
+    it (10's critic)."""
+    s = site(reading, page_world)
+    page = s.beside(SHOP, at=f"#/note/{READING}")
+    page.locator(".note .text p").first.wait_for()
+    nav = page.locator("nav.contents")
+    tall = page.evaluate("document.querySelector('.reading .note').offsetHeight")
+    for height, shown in ((tall // 3 + 200, False), (tall // 3 - 200, True), (tall // 3 + 200, False)):
+        page.set_viewport_size({"width": 1280, "height": height})
+        soon(page, lambda shown=shown: nav.is_visible() == shown)
+
+
+def check_a_line_of_note_text_is_at_most_75_characters(site: Callable[..., Site]) -> None:
+    """F10, R10: the text is set to a measure; at 1280 no line holds more than 75 characters."""
+    s = site(reading, page_world)
+    page = s.beside(SHOP, at=f"#/note/{READING}")
+    page.locator(".note .text p").first.wait_for()
+    widest = page.evaluate("""() => {
+        let most = 0;
+        for (const p of document.querySelectorAll('.note .text p')) {
+            const lines = new Map(), walker = document.createTreeWalker(p, NodeFilter.SHOW_TEXT);
+            for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+                for (let i = 0; i < node.length; i++) {
+                    const range = document.createRange();
+                    range.setStart(node, i);
+                    range.setEnd(node, i + 1);
+                    const rect = range.getClientRects()[0];
+                    if (!rect) continue;
+                    const top = Math.round(rect.top);
+                    lines.set(top, (lines.get(top) ?? 0) + 1);
+                }
+            }
+            most = Math.max(most, ...lines.values());
+        }
+        return most;
+    }""")
+    assert 55 <= widest <= 75, f"the widest line holds {widest} characters"
+
+
+def check_inline_code_breaks_only_when_wider_than_its_column(site: Callable[..., Site]) -> None:
+    """F10: a name in inline code moves to the next line whole; it is cut
+    only when it is wider than the column itself. At 400 px IDENT is wider
+    than the column, so FITS, which isn't, is held to it there (10's critic)."""
+    s = site(reading, page_world)
+    page = s.beside(SHOP, at=f"#/note/{READING}")
+    page.locator(".note .text code").first.wait_for()
+    for width, name, count in [*((width, IDENT, 12) for width in WIDTHS), *((width, FITS, 4) for width in WIDTHS)]:
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(50)
+        found = page.evaluate("""name => [...document.querySelectorAll('.note .text code')].filter(el => el.textContent === name).map(el => {
+            const inside = document.createRange();
+            inside.selectNodeContents(el);
+            const rects = [...inside.getClientRects()].filter(rect => rect.width > 0), column = el.closest('p').clientWidth, range = document.createRange();
+            range.setStart(el.nextSibling, 0);
+            range.setEnd(el.nextSibling, 1);
+            const [own, last] = [range.getClientRects()[0], rects.at(-1)], comma = own.top < last.bottom - 2 && own.bottom > last.top + 2;
+            const style = getComputedStyle(el), padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
+            return [new Set(rects.map(rect => Math.round(rect.top))).size, rects.reduce((sum, rect) => sum + rect.width, padding), column, comma];
+        })""", name)
+        assert len(found) == count, found
+        if name == FITS:
+            assert all(wide <= column for _, wide, column, _ in found), f"at {width} px {name} is wider than its column: {found}"
+        split = [(lines, round(wide), column) for lines, wide, column, _ in found if lines > 1 and wide <= column]
+        assert not split, f"at {width} px a name that fits its column is cut: {split}"
+        assert all(comma for *_, comma in found), f"at {width} px a comma stands alone on a line"
+        print(f"  {width} px: {name[:12]}… is {round(found[0][1])} px, the column {found[0][2]} px")
+        if width == 1280 and name == IDENT:
+            assert found[0][1] <= found[0][2], "the name is wider than the column even at 1280"
+
+
+def check_a_wide_table_scrolls_inside_itself(site: Callable[..., Site]) -> None:
+    """F10, R10: the page never scrolls sideways; the table does, its cells unwrapped."""
+    s = site(reading, page_world)
+    page = s.beside(SHOP, at=f"#/note/{READING}")
+    table = page.locator(".note .wide").first
+    table.wait_for()
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(50)
+        fits(page, "the note")
+        inside, shown = table.evaluate("el => [el.scrollWidth, el.clientWidth]")
+        assert inside > shown, f"at {width} px the table doesn't scroll: {inside} in {shown}"
+        tall = table.evaluate("el => [...el.querySelectorAll('th, td')].filter(cell => cell.getClientRects().length && cell.scrollHeight > 40).length")
+        assert tall == 0, f"at {width} px {tall} cells wrap"
+
+
+def check_a_long_note_has_a_contents_list(site: Callable[..., Site]) -> None:
+    """R10: a note over three screens lists its h2 and h3; a short one has none."""
+    s = site(reading, page_world)
+    page = s.beside(SHOP, at=f"#/note/{READING}")
+    contents = page.get_by_role("navigation", name="Contents")
+    contents.wait_for()
+    names = contents.get_by_role("link").all_inner_texts()
+    assert names[:3] == ["Part 1", "Notes on part 1", "Part 2"] and names[-2:] == ["Times", "The end"], names
+    contents.get_by_role("link", name="Part 3", exact=True).click()
+    page.wait_for_timeout(200)
+    at = page.get_by_role("heading", name="Part 3", exact=True).evaluate("el => el.getBoundingClientRect().top")
+    assert -1 < at < 300, f"the heading is at {at}"
+    go(page, f"#/note/{BAKERY}")
+    page.locator(".objective").first.wait_for()
+    page.wait_for_timeout(100)
+    assert page.get_by_role("navigation", name="Contents").count() == 0
+
+
+def check_a_search_result_lands_on_its_line_marked(site: Callable[..., Site]) -> None:
+    """F8: the note opens with the matched line in view and its words marked."""
+    s = site(reading, page_world)
+    page = s.beside(SHOP, at=f"#/search/{FAR}")
+    page.locator(".hit a", has_text="Reading").click()
+    title(page, "Reading")
+    marked = page.locator(".note .text mark", has_text=FAR).first
+    marked.wait_for()
+    page.wait_for_timeout(300)
+    top = marked.evaluate("el => el.getBoundingClientRect().top")
+    assert 0 <= top <= page.viewport_size["height"] - 20, f"the match is at {top}"  # type: ignore[index]
+    assert page.evaluate("scrollY") > 900
+
+
+def check_a_search_line_no_longer_in_the_note_says_so(site: Callable[..., Site]) -> None:
+    """The note changed after the search: the line it found is gone, and the
+    note says so at its top rather than open as if nothing was asked
+    (10's critic)."""
+    s = site(reading, page_world)
+    page = s.beside(SHOP, at=f"#/search/{FAR}")
+    hit = page.locator(".hit a", has_text="Reading")
+    hit.wait_for()
+    ui_world.write(s.vault, READING, reading_text().replace(FAR, "rye"))
+    hit.click()
+    title(page, "Reading")
+    page.locator(".note .text p").first.wait_for()
+    said = page.locator(".note [role=status]")
+    said.wait_for()
+    assert squeeze(said.inner_text()) == f"\u201c{FAR}\u201d isn't in this note now: it changed after the search.", said.inner_text()
+    assert page.locator(".note mark").count() == 0
+
+
+def check_a_log_result_is_a_link_to_its_day(site: Callable[..., Site]) -> None:
+    """F8: also for an account that can't open the day's note."""
+    s = site(shop, page_world)
+    for page in (s.beside(SHOP, at="#/search/frost"), s.beside("thread-bakery", "acme", at="#/search/form")):
+        hit = page.locator(".hit", has=page.locator(".tag, span", has_text="Log")).first
+        hit.wait_for()
+        assert hit.locator("a").count() == 1, hit.inner_html()
+        assert hit.locator("b").count() == 0
+
+
+def check_no_snippet_shows_a_backtick_or_ends_inside_a_word(site: Callable[..., Site]) -> None:
+    s = site(reading, page_world)
+    source = reading_text()
+    page = s.beside(SHOP, at=f"#/search/{FAR}")
+    page.locator(".hit").first.wait_for()
+    snippets = page.locator(".hit .snippet").all_inner_texts()
+    assert snippets and not any("`" in text or "|" in text or "**" in text for text in snippets), snippets
+    words = set(re.findall(r"\w+", source))
+    for text in snippets:
+        for end in (re.findall(r"\w+", text)[:1] + re.findall(r"\w+", text)[-1:]):
+            assert end in words, f"{end!r} is a cut word: {text}"
+
+
+def check_health_names_errors_and_gives_every_command_copy(site: Callable[..., Site]) -> None:
+    """F5, F11: errors first in the summary; an older machine marked; code drawn as code; Copy on every command."""
+    def linted(vault: Path) -> None:
+        shop(vault)
+        lint.write_state(vault, [lint.Finding("error", f"n{i}.md", "x", "m") for i in range(2)] + [lint.Finding("warn", "w.md", "x", "m")], {})
+
+    s = site(linted, page_world)
+    page = s.beside(SHOP, at="#/health")
+    summary = page.locator("#health .summary")
+    summary.wait_for()
+    said = squeeze(summary.inner_text())
+    assert said.startswith("6 checks failed, 2 errors in notes, 3 warnings, 1 warning in notes;"), said
+    page.get_by_text("older than this one").first.wait_for()
+    assert page.locator("#health").get_by_text("`").count() == 0, "a backtick is drawn"
+    commands = page.locator("#health code.command")
+    assert commands.count() >= 2
+    for i in range(commands.count()):
+        row = commands.nth(i).locator("xpath=..")
+        assert row.get_by_role("button", name="Copy command").count() == 1, row.inner_text()
+
+
+LATER = "Memory/later.md"
+
+
+def check_new_without_a_mark_names_the_servers_days(site: Callable[..., Site]) -> None:
+    """With no mark, the heading names the days the server counts back, as
+    `/api/memories` sends them; the page holds no number of its own."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    answers(page, "/api/memories", lambda said: said["new"].update(days=3))
+    go(page, "#/memories")
+    page.locator("#new li").first.wait_for()
+    assert squeeze(page.locator("#new h2").text_content()) == "New in the last 3 days", page.locator("#new h2").text_content()
+
+
+def check_new_since_you_last_looked(site: Callable[..., Site]) -> None:
+    """D17: what is new sits at the top of Memories, newest first, under "New
+    in the last 7 days" until a mark, then "New since" the mark in any tab;
+    Mark seen empties it and the rail's count; a memory saved after the list
+    was drawn is still new after it. The decision is the Bakery's dated line of
+    2026-03-09, the memories page_world's, all dated before the server's
+    clock (`ui_world.NOW`)."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/memories")
+    new = page.locator("#new")
+    new.locator("li").first.wait_for()
+    assert squeeze(new.locator("h2").text_content()) == "New in the last 7 days", new.locator("h2").text_content()
+    rows = [squeeze(text).lower() for text in new.locator("li").all_inner_texts()]
+    assert len(rows) == 4 and rows[0].startswith("decision") and "prices in one table." in rows[0] and "bakery" in rows[0], rows
+    assert new.get_by_role("link", name="prices in one table.").get_attribute("href") == f"#/project/{BAKERY}"
+    page.locator("#rail .places a", has_text="4 new").wait_for()
+    ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-10T09:01:00+01:00\n---\n\nSaved after the list was drawn.\n")
+    with page.expect_request("**/api/seen") as asked:
+        new.get_by_role("button", name="Mark seen").click()
+    assert asked.value.post_data_json == {"at": "2026-03-09T08:00:00+00:00", "decided": "2026-03-09"}, asked.value.post_data_json
+    page.locator("#new").wait_for(state="detached")
+    page.locator("#rail .places a", has_text="1 new").wait_for()
+    come_back(page)
+    page.locator("#new li", has_text="Later").wait_for()
+    assert page.locator("#new li").count() == 1
+    other = s.beside(SHOP, at="#/memories")
+    other.locator("#new li", has_text="Later").wait_for()
+    assert squeeze(other.locator("#new h2").text_content()) == "New since 9 Mar, 09:00", other.locator("#new h2").text_content()
+    other.close()
+    page.route("**/api/seen", lambda route: route.fulfill(status=500, json={"error": "disk full"}))
+    page.locator("#new").get_by_role("button", name="Mark seen").click()
+    page.locator("#new").get_by_text("Couldn't mark them seen").wait_for()
+    assert page.locator("#new li").count() == 1
+    poll(page)
+    page.wait_for_timeout(300)
+    page.locator("#rail .places a", has_text="1 new").wait_for()
+    page.unroute("**/api/seen")
+    page.locator("#new").get_by_role("button", name="Mark seen").click()
+    page.locator("#new").wait_for(state="detached")
+    soon(page, lambda: "new" not in page.locator("#rail .places a", has_text="Memories").inner_text())
+    not_found(s)
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+
+
+def check_memories_list_when_what_is_new_cant_be_read_and_say_so(site: Callable[..., Site]) -> None:
+    """A note interface that can't be read fails the new part alone: the
+    memories list, and the new part says it couldn't be read, with a word."""
+    def broken(vault: Path) -> None:
+        shop(vault)
+        ui_world.write(vault, "System/note-interface.toml", "[folders\n")
+
+    s = site(broken, page_world)
+    page = s.beside(SHOP, at="#/memories")
+    page.locator(".memory summary").first.wait_for()
+    new = page.locator("#new")
+    new.get_by_text("This part couldn't be read.").wait_for()
+    assert new.get_by_role("button", name="Mark seen").count() == 0, new.inner_text()
+
+
+def check_a_memory_created_on_a_day_alone_is_seen_once_marked(site: Callable[..., Site]) -> None:
+    """`created:` with a day and no time is a memory, not a decision: Mark
+    seen sends its moment and it stays off the list."""
+    def dated(vault: Path) -> None:
+        shop(vault)
+        ui_world.write(vault, LATER, "---\nname: Day only\ncreated: 2026-03-10\n---\n\nSaved today.\n")
+        saved = (ui_world.NOW - dt.timedelta(hours=1)).timestamp()
+        os.utime(vault / LATER, (saved, saved))
+
+    s = site(dated, page_world)
+    page = s.beside(SHOP, at="#/memories")
+    row = page.locator("#new li", has_text="Day only")
+    row.wait_for()
+    assert squeeze(row.locator(".mono").text_content()) == "Memory", row.inner_text()
+    page.locator("#new").get_by_role("button", name="Mark seen").click()
+    page.locator("#new").wait_for(state="detached")
+    come_back(page)
+    page.wait_for_timeout(500)
+    assert page.locator("#new li", has_text="Day only").count() == 0, page.locator("#new").all_inner_texts()
+
+
+def check_a_decision_dated_today_is_seen_once_marked_and_a_later_memory_stays_new(site: Callable[..., Site]) -> None:
+    """D17 with a decision dated the server's day: Mark seen takes it off the
+    list for good, and a memory saved after the list was drawn stays new."""
+    def today(vault: Path) -> None:
+        shop(vault)
+        ui_world.write(vault, "01-Projects/Bakery/Bakery Decisions.md", "# Bakery decisions\n\n- 2026-03-10: ovens on at six.\n")
+
+    s = site(today, page_world)
+    page = s.beside(SHOP, at="#/memories")
+    new = page.locator("#new")
+    new.locator("li").first.wait_for()
+    assert "ovens on at six." in new.locator("li").first.inner_text(), new.inner_text()
+    ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-10T09:01:00+01:00\n---\n\nSaved after the list was drawn.\n")
+    with page.expect_request("**/api/seen") as asked:
+        new.get_by_role("button", name="Mark seen").click()
+    assert asked.value.post_data_json.get("decided") == "2026-03-10", asked.value.post_data_json
+    page.locator("#new").wait_for(state="detached")
+    come_back(page)
+    page.locator("#new li", has_text="Later").wait_for()
+    assert page.locator("#new li").count() == 1, page.locator("#new").inner_text()
+    page.locator("#rail .places a", has_text="1 new").wait_for()
+
+
+def check_new_items_are_drawn_newest_first(site: Callable[..., Site]) -> None:
+    """With the server's list stubbed out of order."""
+    s = site(shop, page_world)
+    items = [{"kind": "memory", "title": "Middle", "path": None, "project": None, "at": "2026-03-09T12:00:00+00:00", "id": "m1"},
+             {"kind": "decision", "title": "Newest", "path": BAKERY, "project": "Bakery", "at": "2026-03-10", "id": None},
+             {"kind": "memory", "title": "Oldest", "path": None, "project": None, "at": "2026-03-08T07:00:00Z", "id": "m2"}]
+    answers(s.context, "/api/memories", lambda said: said.update(new={"items": items, "total": 3}))
+    page = s.beside(SHOP, at="#/memories")
+    page.locator("#new li").first.wait_for()
+    titles = page.locator("#new li .title").all_inner_texts()
+    assert titles == ["Newest", "Middle", "Oldest"], titles
+    page.get_by_role("link", name="Middle").click()
+    soon(page, lambda: "open=m1" in page.url)
+    s.context.unroute_all(behavior="ignoreErrors")
+
+
+def check_memories_group_by_project(site: Callable[..., Site]) -> None:
+    """A project folder's memories sit under the project the server names
+    for them, two folders of one project in one group, and a copy says that
+    name; a folder with no project keeps its place (11's critic)."""
+    s = site(shop, page_world)
+    bakery = {"letter": "B", "name": "Bakery", "path": BAKERY}
+
+    def change(said: dict) -> None:
+        first = said["memories"][0]
+        said["memories"] = [{**first, "id": "p1", "title": "Oven times", "text": "One.", "where": "-code-shop", "project": bakery},
+                            {**first, "id": "p2", "title": "Prices", "text": "Two.", "where": "Shop-Site", "project": bakery},
+                            {**first, "id": "p3", "title": "Prices", "text": "Two.", "where": "-code-loose", "project": None}]
+    answers(s.context, "/api/memories", change)
+    page = s.beside(SHOP, at="#/memories")
+    page.locator(".memory").first.wait_for()
+    places = [squeeze(text) for text in page.locator("#app section.card > h2").all_inner_texts()]
+    assert [place.split(" ")[0] for place in places] == ["Bakery", "code-loose"], places
+    assert page.locator("section.card", has=page.locator("h2", has_text="Bakery")).locator(".memory").count() == 2
+    copies = [squeeze(text) for text in page.locator(".memory summary", has_text="Prices").all_inner_texts()]
+    assert sorted("also in Bakery" in text for text in copies) == [False, True], copies
+    assert any("also in code-loose" in text for text in copies), copies
+    s.context.unroute_all(behavior="ignoreErrors")
+
+
+def check_memory_names_are_words_and_copies_say_where_else(site: Callable[..., Site]) -> None:
+    """R12: a file's name joined by `_` reads as words, one written with
+    hyphens stays as written; a project's place is named without the leading
+    dash of Claude Code's folder name (10's and 11's critics)."""
+    s = site(shop, page_world)
+
+    def change(said: dict) -> None:
+        first = said["memories"][0]
+        said["memories"] += [{**first, "id": "x1", "title": "feedback_no_trailers", "where": "vault"},
+                             {**first, "id": "x2", "where": "-code-elsewhere"},
+                             {**first, "id": "x3", "title": "follow-up-plan", "text": "Another text.", "where": "vault"}]
+        copied.append(first["title"])
+    copied: list[str] = []
+    answers(s.context, "/api/memories", change)
+    page = s.beside(SHOP, at="#/memories")
+    page.locator(".memory").first.wait_for()
+    assert memory(page, "Feedback no trailers").count() == 1 and page.get_by_text("feedback_no_trailers").count() == 0
+    assert memory(page, "follow-up-plan").count() == 1, "a hyphenated name stays as written"
+    copies = [squeeze(text) for text in memory(page, copied[0]).locator("summary").all_inner_texts()]
+    assert len(copies) == 2 and all("also in" in text for text in copies), copies
+    places = [squeeze(text) for text in page.locator("#app section.card > h2").all_inner_texts()]
+    assert "code-garden" in places and not [place for place in places if place.startswith("-")], places
+    assert any("also in code-elsewhere" in text for text in copies), copies
+    s.context.unroute_all(behavior="ignoreErrors")
+
+
+def check_a_note_has_one_way_back(site: Callable[..., Site]) -> None:
+    """R2: the band names where one came from, the view draws no back
+    control of its own, and the way back keeps where one was."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    band = page.locator("#bar .crumbs")
+    for start, word in (("#/search/oven", "Search"), ("#/memories", "Memories"), ("#/log", "Log"), (f"#/project/{BAKERY}", "Bakery")):
+        go(page, start)
+        go(page, f"#/note/{OVEN}")
+        title(page, "Oven")
+        assert page.locator("#app").get_by_role("button", name=re.compile("^Back")).count() == 0
+        band.get_by_role("link", name=word).wait_for()
+        band.get_by_role("link", name=word).click()
+        soon(page, lambda start=start: page.url.endswith(start))
+    go(page, "#/thread")
+    page.locator(".change").wait_for()
+    page.get_by_role("link", name="Oven").first.click()
+    title(page, "Oven")
+    band.get_by_role("link", name="Thread").click()
+    title(page, "Order form and prices")
+
+
+def check_the_whole_log_shows_every_line(site: Callable[..., Site]) -> None:
+    s = site(much)
+    home = s.document()
+    total = sum(len(group["lines"]) for day in home["activity"]["days"] for group in day["projects"])
+    go(s.page, "#/log")
+    s.page.locator("#log .log").first.wait_for()
+    assert s.page.locator("#log .log").count() == total > 12
+    assert s.page.get_by_role("button", name=re.compile("^Show all")).count() == 0
+
+
+def check_the_objectives_list_shows_each_projects_open_ones(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/objectives")
+    page.locator(".objective").first.wait_for()
+    text = page.locator("#app").inner_text()
+    assert "Bakery" in text and "Garden" in text and "Holiday menu page" in text, text
+
+
+def check_the_other_views_look_right(site: Callable[..., Site], shots: Path) -> None:
+    """Each of 10's views, night and day, at 400, 560 and 1280: nothing
+    scrolls sideways, axe finds nothing serious at each width (10's critic),
+    and a screenshot of each."""
+    for scheme in ("light", "dark"):
+        s = site(reading, page_world, color_scheme=scheme)
+        page = s.beside(SHOP)
+        for name, at, ready in (("v10-note-long", f"#/note/{READING}", ".note .text p"), ("v10-note-project", f"#/note/{BAKERY}", ".objective"),
+                                ("v10-search", f"#/search/{FAR}", ".hit"), ("v10-memories", "#/memories", "#new li"),
+                                ("v10-health", "#/health", "#health .summary"), ("v10-log", "#/log", "#log .log"),
+                                ("v10-objectives", "#/objectives", ".objective")):
+            go(page, at)
+            page.locator(ready).first.wait_for()
+            for width in WIDTHS:
+                page.set_viewport_size({"width": width, "height": 900})
+                page.wait_for_timeout(80)
+                fits(page, name)
+                page.screenshot(path=shots / f"{name}-{scheme}-{width}.png", full_page=True)
+                try:
+                    no_findings(page)
+                except AssertionError as found:
+                    raise AssertionError(f"{name}, {scheme}, {width} px: {found}") from None
+        s.close()
+
+
+def check_a_match_in_the_frontmatter_opens_the_properties(site: Callable[..., Site]) -> None:
+    """F8: the Oven note's best line for "baking" is its `tags:` line."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search/baking")
+    page.locator(".hit a", has_text="Oven").first.click()
+    title(page, "Oven")
+    page.locator(".note details[open] mark", has_text="baking").wait_for()

@@ -53,7 +53,7 @@ An account is who is acting (one Claude config folder); a zone is whose data it 
 
 ### One set of rules, wherever the vault shows
 
-The vault is not only read through its tools. The home screen shows it, and so does an app that keeps every account's conversations side by side, because a conversation quotes the notes it was about. Giving each of those places its own idea of who may see what would mean three lists that drift apart, and adding a company would mean three edits. So the approved grants are the only list. The tools, the page, the deny rules and the filter on threads each ask it one question, whether this account may read this zone, and a new company is one entry in the manifest.
+The vault is not only read through its tools. The page shows it, and so does an app that keeps every account's conversations side by side, because a conversation quotes the notes it was about. Giving each of those places its own idea of who may see what would mean three lists that drift apart, and adding a company would mean three edits. So the approved grants are the only list. The tools, the page, the deny rules and the filter on threads each ask it one question, whether this account may read this zone, and a new company is one entry in the manifest.
 
 The filter on threads breaks a rule the other hooks keep. They fail open: a broken hook should never stop your work. This one fails closed, and hides the thread, because Claude Code shows the unfiltered answer when a hook fails, and a thread you have to open by hand is a smaller loss than a personal one in a work session. It also treats everything it doesn't recognise as not allowed, since the app it filters changes often and tells nobody.
 
@@ -63,7 +63,7 @@ A shared note that links to a personal note looks like an invitation to follow t
 
 The lock's format stayed the same for this. Machines upgrade at different times, and a lock written by a newer version that an older one can't read would make every work account on the older machine refuse everything. Suggestions therefore write only what the lock could already express, and CI loads a lock written by the new version in the previous release.
 
-## The home screen: a local page that changes little
+## The page: local, and changing little
 
 Agents do most of the reading and writing in a vault, so the notes are shaped for them, and the person who owns it had no place to see what they did or what was waiting. `erudition ui` is that place. It is a page served from your own machine and gone when you close it, because the vault is already there: a hosted one would need a copy of your notes, an account and a sync.
 
@@ -76,6 +76,18 @@ An agent's answer rarely says which notes it worked from, or that its context is
 The list of what fills a context mixes three kinds of number, and the page marks which is which instead of pretending to one precision. The total at each answer is exact: Claude Code records it. The set-up items are what Claude Code's `/context` reports. Nothing reports how one step's growth divides among the files, results and prompts that came in, so Erudition estimates each from its size and scales the estimates to the step's exact growth; the items then add up to the total `/context` gives, and the page never shows two totals that disagree. Turning a server or skill off writes the account's own settings rather than a repo's: T3 Code runs every thread in a fresh worktree, and a repo's untracked settings file would neither reach the next thread nor stay with one account.
 
 The file that ties a thread to its session can be written by any shell, so it only says where to look. Whose thread it is follows from the account folder the conversation really lies in.
+
+### Only threads that open
+
+Home lists the threads bound to a T3 Code thread and nothing else. A session that never ran in T3 Code has no place the page could send you, and 0.17's list of recent sessions was mostly rows you could read but not open. The binding is also what gives a thread its state. T3 Code knows whether a thread is in a turn or holds a question for you; a transcript can't tell: a long tool call writes nothing for minutes, and bookkeeping writes look like work. So the list is short, and every row in it is current and leads somewhere. Finding an old thread stays with T3 Code, which has search and an archive; the page would only be a second, weaker copy of them.
+
+### The graph leaves out what an account can't read, without a count
+
+A work account's project graph holds only the notes the account may read. A note it may not read isn't drawn as a grey node, and the graph doesn't say "and 2 hidden": a count tells the account that something exists, and how much of it, which is itself something about the vault it wasn't granted. The graph is one more place that shows the vault, so it asks the same `AccountView` the tools do, and the canary sweep holds it to that, as it holds every route. The project note's own text still holds the links it was written with; the graph adds nothing to what the account could already read. The cost is a graph that can look sparser than the note, with nothing to say why.
+
+### Themes hold colours only
+
+A theme is a canvas, an accent and single colours, in JSON. It holds no CSS, fonts, sizes, shapes or layout. The page is read beside a chat at 400 px and in a full window, night and day, by keyboard and with reduced motion, and each of those is checked against one stylesheet. A theme that could change a font size or a corner could break any of them, and no test can see every vault's file. Colours are the part a machine can check: every derived pair is tested for contrast whatever the accent, and the bar's five colours for colour-blind separation, so a vault's theme can't make the page unreadable without the page saying which pair. A theme file is also something a work account may be granted, and a format that can't run or load anything keeps it data. One theme is built in rather than five, because the redesign was drawn for one palette: four more would each need tuning against it, and the format already lets anyone add their own.
 
 ### Sync holds what nobody has seen
 

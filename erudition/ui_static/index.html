@@ -5,17 +5,32 @@
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>Erudition</title>
 <link rel="icon" href="/icon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/fonts.css">
+<link rel="stylesheet" href="/tokens.css">
 <link rel="stylesheet" href="/style.css">
+<link rel="stylesheet" href="/home.css">
+<link rel="stylesheet" href="/thread.css">
+<link rel="stylesheet" href="/project.css">
+<link rel="stylesheet" href="/settings.css">
+<link rel="stylesheet" href="/views.css">
 <script type="module" src="/app.js"></script>
 </head>
 <body>
+<a id="skip" class="skip" href="#app" hidden>Skip to the view</a>
 <div id="gone" role="alert" hidden></div>
 <div id="page">
-<header id="bar" hidden>
-<form id="find" role="search"><label for="q" class="unseen">Search your notes</label><input id="q" type="search" placeholder="Search your notes" autocomplete="off" spellcheck="false" aria-keyshortcuts="/"></form>
-<a id="away" class="button" href="#/">Home</a>
-</header>
+<nav id="rail" aria-label="Erudition" hidden>
+<div class="rail-top">
+<p class="brand"><svg class="mark" width="24" height="24" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="4"/><path d="M7 6h13v3.4H7zM7 11.3h9v3.4H7zM7 16.6h13V20H7z"/></svg><span class="brand-name">Erudition</span><span id="version" class="mono muted"></span></p>
+<form id="find" role="search"><label for="q" class="unseen">Search notes</label><input id="q" type="search" placeholder="Search notes" autocomplete="off" spellcheck="false" aria-keyshortcuts="/"><kbd aria-hidden="true">/</kbd></form>
+</div>
+<div id="rail-body"></div>
+</nav>
+<div id="scrim" hidden></div>
+<div id="main">
+<header id="bar" hidden></header>
 <main id="app" aria-busy="true"><p class="muted">Loading</p></main>
+</div>
 </div>
 <div id="toasts" role="status"></div>
 <div id="said" class="unseen" role="status"></div>

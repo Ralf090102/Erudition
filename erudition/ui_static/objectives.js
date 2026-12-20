@@ -4,11 +4,12 @@
    change is older than the change, so `feed` refuses it (`mark` says when it
    began). */
 
-import {S, draw, edits, open, sending, saved, passFocus, drawAnswer} from "./state.js";
+import {S, address, draw, drawSoon, edits, open, sending, saved, passFocus, drawAnswer} from "./state.js";
 import {h, btn, limited, field, editForm, fold, GONE} from "./dom.js";
 import {plain, unique} from "./format.js";
 import {call} from "./server.js";
 import {notify} from "./toasts.js";
+import {homeDoc, homeFailed, refresh} from "./rail.js";
 
 const MAX_ITEMS = 8;
 const CHANGED = "This changed meanwhile.", TWICE = "This objective is there twice; change one of them in Obsidian.";
@@ -184,3 +185,48 @@ function adding(path) {
   };
   return editForm(edit, {word: "Add", back: key, save}, field(edit, "text", "New objective"));
 }
+
+/* --- the route: every readable project's open objectives, to tick and
+   change as on its note. Nothing is said of a project with none open. --- */
+
+const V = {asked: 0, loaded: false, failed: new Map()};
+function projectsOf() {
+  const home = homeDoc();
+  return home?.rail?.projects ?? home?.projects?.projects?.map(project => ({name: project.name, path: project.note?.path})) ?? null;
+}
+export async function load() {
+  if (!homeDoc()) await refresh();
+  const turn = ++V.asked, list = (projectsOf() ?? []).filter(project => project.path);
+  await Promise.all(list.map(async project => {
+    const from = mark(), read = await call("/api/objectives", {path: project.path});
+    if (turn !== V.asked) return;
+    if (read.error) V.failed.set(project.path, read.error);
+    else if (feed(project.path, read, from)) V.failed.delete(project.path);
+  }));
+  if (turn !== V.asked) return;
+  V.loaded = true;
+  drawSoon();
+}
+const openCount = path => O.lists.has(path) ? items(path).filter(item => !item.done).length : 0;
+export function view(el) {
+  const list = projectsOf();
+  if (!V.loaded || !list) {
+    el.append(homeFailed() && !list ? h("p", {class: "bad", role: "alert"}, `The projects couldn't be loaded: ${homeFailed()}.`) : h("p", {class: "small muted"}, "Loading"));
+    return;
+  }
+  const shown = list.filter(project => project.path && (O.lists.has(project.path) || V.failed.has(project.path)));
+  el.append(...shown.map(project => h("section", {class: "card project-objectives"},
+    h("div", {class: "row"}, h("h2", {}, h("i", {class: "tile", "aria-hidden": "true"}, (project.letter ?? project.name ?? "?").slice(0, 1).toUpperCase()), " ",
+      h("a", {href: address("project", project.path), "data-k": `objectives project ${project.path}`}, project.name)),
+      openCount(project.path) ? h("span", {class: "mono muted"}, `${openCount(project.path)} open`) : null),
+    V.failed.has(project.path) ? h("p", {class: "bad small"}, `Couldn't be read: ${V.failed.get(project.path).replace(/\.$/, "")}.`) : block(project.path, true))),
+  shown.length ? "" : h("p", {class: "muted"}, "No project with objectives yet."));
+}
+export function band() {
+  const list = V.loaded ? (projectsOf() ?? []).filter(project => O.lists.has(project.path)) : [];
+  return {back: [["Home", address("home")]], name: "Objectives",
+    counts: list.length ? [{label: "Open", value: list.reduce((sum, project) => sum + openCount(project.path), 0)}, {label: "Projects", value: list.length}] : []};
+}
+export const ready = () => V.loaded || !!homeFailed();
+export const title = () => "Objectives";
+addEventListener("home-changed", () => { if (S.route.name === "objectives" && !V.loaded) load(); });

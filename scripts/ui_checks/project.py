@@ -1,0 +1,766 @@
+"""The project view's checks (v17/11): a project note as its facts, its
+work, its activity and its links, from `/api/project`.
+
+Run by scripts/ui_check.py, which gives every name used here. The worlds are
+`page_world`'s Bakery (a project the personal account and acme may both
+read) and Garden (personal only); a state the vault can't easily hold is
+made by changing the server's answer (`answers`), which stands in for a
+vault in that state."""
+
+from __future__ import annotations
+
+from ui_check import *  # noqa: F403
+from ui_checks.shell import from_the_top
+
+PROJECT = f"#/project/{BAKERY}"
+GARDEN_NOTE, KILN = "01-Projects/Garden/Garden.md", "01-Projects/Kiln/Kiln.md"
+PARTS = ("facts", "work", "activity", "links")
+
+
+def kiln(vault: Path) -> None:
+    """A project note with nothing in it yet: no Why, State, Decisions,
+    objectives, threads, links or activity, and nothing waiting."""
+    ui_world.write(vault, KILN, "---\ntype: project\n---\n\n# Kiln\n")
+
+
+def view_of(page: Page) -> Locator:
+    return page.locator("#app .project")
+
+
+def exactly(page: Page, words: str) -> Locator:
+    """The objective that says `words`, and no more."""
+    return page.locator(".objective").filter(has=page.get_by_text(words, exact=True))
+
+
+def said(rows: Locator) -> list[str]:
+    return [squeeze(row.inner_text()) for row in rows.all()]
+
+
+def check_the_rails_project_row_opens_the_project_view(site: Callable[..., Site]) -> None:
+    """Not the note reader: the project's facts, work and activity."""
+    s = site(normal, page_world)
+    page = s.page
+    page.locator("#rail .projects a", has_text="Bakery").click()
+    title(page, "Bakery")
+    assert page.url.endswith(PROJECT), page.url
+    view_of(page).wait_for()
+    assert page.locator("#app .note").count() == 0
+    for name in ("Why", "State", "Decisions", "Objectives", "Threads", "Activity", "Links"):
+        view_of(page).get_by_role("heading", name=name, exact=True).wait_for()
+
+
+def check_open_the_note_lands_on_the_note_reader(site: Callable[..., Site]) -> None:
+    s = site(normal, page_world)
+    go(s.page, PROJECT)
+    view_of(s.page).get_by_role("link", name="Open the note").click()
+    s.page.locator("#app .note").wait_for()
+    assert s.page.url.endswith(f"#/note/{BAKERY}"), s.page.url
+    title(s.page, "Bakery")
+
+
+def check_two_waiting_items_show_the_first_and_one_more(site: Callable[..., Site]) -> None:
+    """The Bakery waits on two things (blocked, a draft): the card is the
+    first, and "and 1 more" opens Waiting on you for the Bakery alone."""
+    s = site(normal, page_world)
+    go(s.page, PROJECT)
+    card = view_of(s.page).locator(".first-wait")
+    assert squeeze(card.locator(".kind").text_content()) == "01 · Blocked"
+    assert "Bakery is blocked" in squeeze(card.text_content()) and "Planned the holiday menu" not in squeeze(card.text_content())
+    first_in_work = s.page.evaluate("document.querySelector('#app .work').firstElementChild.className")
+    assert first_in_work == "first-wait", first_in_work
+    card.get_by_role("link", name="and 1 more").click()
+    s.page.get_by_text("Only Bakery.").wait_for()
+    assert s.page.url.endswith("#/waiting?project=Bakery"), s.page.url
+    s.page.locator("#app .item", has_text="Planned the holiday menu").wait_for()
+
+
+def check_a_waiting_question_leads_with_the_open_in_t3_button(site: Callable[..., Site]) -> None:
+    """A question first: its words and the view's one filled button, a link
+    to the thread in T3 Code. The question is put into the server's answer,
+    standing in for T3 Code holding a request open."""
+    s = site(normal, page_world)
+    link = "https://app.t3.codes/threads/env-page/thread-bakery"
+    question = {"kind": "question", "title": "Order form is waiting on your answer", "detail": None, "note": None, "command": None,
+                "thread": "thread-bakery", "question": "Prices with tax or without?", "link": link, "project": "Bakery"}
+    answers(s.page, "/api/project", lambda said: said["waiting"].update(items=[question, *said["waiting"]["items"]], total=3))
+    go(s.page, PROJECT)
+    card = view_of(s.page).locator(".first-wait")
+    assert "“Prices with tax or without?”" in squeeze(card.text_content())
+    button = card.get_by_role("link", name="Open in T3 Code")
+    assert button.get_attribute("href") == link and "filled" in (button.get_attribute("class") or "")
+    assert card.get_by_role("link", name="and 2 more").count() == 1
+    assert s.page.locator("#app .filled, #app button.main").count() == 1
+
+
+def check_nothing_waiting_starts_the_work_with_objectives(site: Callable[..., Site]) -> None:
+    """The Garden waits on one draft; once it is put out of the answer
+    nothing waits, as when the draft is approved elsewhere."""
+    s = site(normal, page_world)
+    answers(s.page, "/api/project", lambda said: said["waiting"].update(items=[], total=0) or said["counts"].update(waiting=0))
+    go(s.page, f"#/project/{GARDEN_NOTE}")
+    view_of(s.page).wait_for()
+    assert s.page.locator("#app .first-wait").count() == 0
+    first = s.page.evaluate("document.querySelector('#app .work').firstElementChild.getAttribute('aria-label')")
+    assert first == "Objectives", first
+    count = s.page.locator("#bar .counts div", has_text="Waiting on you").locator("dd")
+    assert count.text_content() == "0" and "accent" not in (count.get_attribute("class") or "")
+
+
+def check_ticking_an_objective_moves_it_to_done_and_undo_puts_it_back(site: Callable[..., Site]) -> None:
+    s = site(normal, page_world)
+    page = s.page
+    go(page, PROJECT)
+    rows = view_of(page).locator(".goal-list .objective")
+    assert said(rows) == ["Holiday menu page NEXT", "Photos of the cakes", "Order form TODAY"], said(rows)
+    objective(page, "Holiday menu page").get_by_role("checkbox").check()
+    toast(page, "Ticked.")
+    today = ui_world.NOW.date().isoformat()
+    soon(page, lambda: f"- [x] Holiday menu page ✅ {today}\n" in note_of(s))
+    soon(page, lambda: said(rows)[0] == "Photos of the cakes NEXT")
+    holiday = objective(page, "Holiday menu page")
+    assert holiday.get_by_role("checkbox").is_checked() and squeeze(holiday.inner_text()) == "Holiday menu page TODAY"
+    assert "done" in (holiday.get_attribute("class") or "")
+    assert view_of(page).locator(".goals .head").text_content().endswith("2 of 3")
+    page.get_by_role("button", name="Undo").click()
+    toast(page, "Unticked.")
+    soon(page, lambda: "- [ ] Holiday menu page\n" in note_of(s) and said(rows)[0] == "Holiday menu page NEXT")
+    assert not objective(page, "Holiday menu page").get_by_role("checkbox").is_checked()
+
+
+def busy(vault: Path) -> None:
+    """The Bakery with 25 more Log lines on 8 March, so Activity has pages."""
+    normal(vault)
+    ui_world.daily(vault, "2026-03-08", "".join(f"- [[Bakery]] Older line {i} (manual)\n" for i in range(25)))
+
+
+def check_a_tick_after_opening_earlier_lines_keeps_every_line_once(site: Callable[..., Site]) -> None:
+    """A re-read (a tick, a poll) puts a new line on top: the earlier pages
+    already opened are read again, so no line is lost or shown twice."""
+    s = site(busy, page_world)
+    page = s.page
+    go(page, PROJECT)
+    activity = view_of(page).locator(".activity")
+    activity.locator(".earlier button").click()
+    soon(page, lambda: activity.locator(".timeline li").count() > 20)
+    objective(page, "Holiday menu page").get_by_role("checkbox").check()
+    toast(page, "Ticked.")
+    soon(page, lambda: activity.locator(".timeline li", has_text="Ticked \u201cHoliday menu page\u201d").count() == 1)
+    while activity.locator(".earlier button").count():
+        before = activity.locator(".timeline li").count()
+        activity.locator(".earlier button").click()
+        soon(page, lambda: activity.locator(".timeline li").count() > before)
+    lines = said(activity.locator(".timeline li"))
+    total = int(activity.get_by_text(re.compile(r"^\d+ in all$")).inner_text().split()[0])
+    assert len(lines) == len(set(lines)) == total, (len(lines), len(set(lines)), total)
+
+
+def check_a_note_changed_under_a_tick_says_so_and_reads_the_list_again(site: Callable[..., Site]) -> None:
+    """The list is read again by the tick itself: the rail's answers are held
+    while it ticks, and Home's sync watcher (it reloads the view shown 2 s
+    after Home saw a sync running) has had its turn before."""
+    s = site(normal, page_world)
+    page = s.page
+    go(page, PROJECT)
+    objective(page, "Holiday menu page").wait_for()
+    page.locator("#rail .projects a").first.wait_for()
+    page.wait_for_timeout(2_500)
+    held: list[Route] = []
+    page.route(re.compile(r"/api/home(\?.*)?$"), held.append)
+    write_objectives(s.vault, "- [ ] Holiday menu page\n", "- [ ] Holiday menu pages\n")
+    exactly(page, "Holiday menu page").get_by_role("checkbox").click()
+    view_of(page).get_by_role("status").filter(has_text="This changed meanwhile, so it wasn't saved.").wait_for()
+    objective(page, "Holiday menu pages").wait_for()
+    assert not objective(page, "Holiday menu pages").get_by_role("checkbox").is_checked()
+    assert "- [ ] Holiday menu pages\n" in note_of(s) and "✅ 2026-03-10\n- [x] Holiday" not in note_of(s)
+    page.unroute(re.compile(r"/api/home(\?.*)?$"))
+    for route in held:
+        route.continue_()
+
+
+def check_objectives_the_account_may_not_change_cant_be_ticked(site: Callable[..., Site]) -> None:
+    """`writable` false in the answer stands in for an account whose access
+    lets it read the note and not write it."""
+    s = site(normal, page_world)
+    answers(s.page, "/api/project", lambda said: said["objectives"].update(writable=False))
+    go(s.page, PROJECT)
+    boxes = view_of(s.page).locator(".goal-list input[type=checkbox]")
+    assert boxes.count() == 3 and all(box.is_disabled() for box in boxes.all())
+    view_of(s.page).get_by_text("This account may read this note but not change it, so its objectives can't be ticked here.").wait_for()
+
+
+def check_an_empty_project_says_what_is_missing(site: Callable[..., Site]) -> None:
+    """No objectives, no threads, no Why, State or Decisions, no links,
+    nothing waiting: each part says so or is absent, and the rest moves up."""
+    s = site(kiln, page_world)
+    go(s.page, f"#/project/{KILN}")
+    view = view_of(s.page)
+    view.get_by_text("No objectives yet.").wait_for()
+    assert "under ## Objectives" in squeeze(view.locator(".goals").text_content())
+    view.get_by_text("No thread is working on this.").wait_for()
+    for gone in ("Why", "State", "Decisions", "Links"):
+        assert view.get_by_role("heading", name=gone, exact=True).count() == 0, gone
+    assert view.locator(".links, .first-wait, .fact").count() == 0
+    view.locator(".facts").get_by_role("link", name="Open the note").wait_for()
+    view.get_by_text("Nothing has happened here yet.").wait_for()
+
+
+def check_a_project_without_why_or_state_starts_with_its_decisions(site: Callable[..., Site]) -> None:
+    def without(vault: Path) -> None:
+        text = (vault / BAKERY).read_text(encoding="utf-8")
+        ui_world.write(vault, BAKERY, text[:text.index("## Why")] + text[text.index("## Objectives"):])
+
+    s = site(without, page_world)
+    go(s.page, PROJECT)
+    facts = view_of(s.page).locator(".facts > .fact")
+    assert [fact.get_attribute("aria-label") for fact in facts.all()] == ["Decisions"]
+    facts.first.locator(".head").get_by_role("link", name="Open the note").wait_for()
+
+
+def check_while_it_loads_it_says_so(site: Callable[..., Site]) -> None:
+    s = site(normal, page_world)
+    held: list[Route] = []
+    s.page.route("**/api/project", held.append)
+    s.page.evaluate("at => { location.hash = at; }", PROJECT)
+    soon(s.page, lambda: bool(held))
+    assert s.page.locator("#app").get_attribute("aria-busy") == "true"
+    s.page.locator("#app").get_by_text("Loading").wait_for()
+    held[0].continue_()
+    view_of(s.page).wait_for()
+
+
+def check_a_work_account_asking_for_a_personal_project_sees_no_such_page(site: Callable[..., Site]) -> None:
+    s = site(normal, page_world)
+    theirs = s.beside("thread-bakery", "acme", at=f"#/project/{GARDEN_NOTE}")
+    title(theirs, "No such page")
+    theirs.get_by_text("Nothing is at this address").wait_for()
+    assert theirs.locator("#app .project").count() == 0 and "Garden" not in (theirs.locator("#app").text_content() or "")
+    assert theirs.title().endswith("No such page"), theirs.title()
+    not_found(s)
+
+
+def check_activity_reaches_the_bottom_of_the_view_at_1280(site: Callable[..., Site]) -> None:
+    s = site(kiln, page_world)
+    for at in (f"#/project/{KILN}", PROJECT):
+        go(s.page, at)
+        view_of(s.page).wait_for()
+        bottom, page, window = s.page.evaluate("""[document.querySelector('#app .activity').getBoundingClientRect().bottom + scrollY,
+            document.documentElement.scrollHeight, innerHeight]""")
+        assert abs(bottom - page) <= 1 and page >= window, (at, bottom, page, window)
+
+
+def check_the_project_view_reads_well_wide_and_narrow(site: Callable[..., Site], shots: Path) -> None:
+    """Axe finds nothing serious, night and day; Tab goes band, facts, work,
+    Activity, Links at 1280 and at 400; nothing scrolls sideways at 400, 560
+    and 1280. The Activity total is raised in the answer, so its "earlier"
+    button stands in the tab order."""
+    for scheme, name in (("dark", "night"), ("light", "day")):
+        s = site(normal, page_world, color_scheme=scheme)
+        page = s.page
+        answers(page, "/api/project", lambda said: said["activity"].update(total=26) if said["activity"]["page"] == 0 else None)
+        go(page, PROJECT)
+        view_of(page).wait_for()
+        for width in WIDTHS:
+            page.set_viewport_size({"width": width, "height": 900})
+            page.wait_for_timeout(80)
+            fits(page, f"project at {width}")
+            no_findings(page)
+            if width != 560:
+                order = parts_in_tab_order(page)
+                assert order == ["band", *PARTS], (width, order)
+            page.screenshot(path=shots / f"ridge-{name}-project-{width}.png", full_page=True)
+        s.close()
+
+
+def parts_in_tab_order(page: Page) -> list[str]:
+    """The parts Tab passes through from the top of the page, each once,
+    leaving the rail out (it is the frame's)."""
+    seen: list[str] = []
+    from_the_top(page)
+    for _ in range(80):
+        part = page.evaluate("""(() => { const el = document.activeElement;
+            if (el.closest('#bar')) return 'band';
+            const part = el.closest('#app .project-grid > *');
+            return part ? part.className.split(' ')[0] : el.closest('#app') ? 'view' : el === document.body ? 'end' : 'frame'; })()""")
+        if part == "end" or part == "frame" and seen:
+            break
+        if part != "frame" and (not seen or seen[-1] != part):
+            seen.append(part)
+        page.keyboard.press("Tab")
+    return seen
+
+
+# --- the links graph (v17/12) ----------------------------------------------------
+
+MILL = "01-Projects/Mill/Mill.md"
+MILL_PAGE = f"#/project/{MILL}"
+ASKED_PROJECT = "**/api/project"
+LONG = "Grinding stones and their upkeep"
+EIGHT = ("Garden", "2026-03-10", "style", "Flour", LONG, "Water wheel", "Sacks", "Sluice gate")
+CANARY = "Planted canary 4417"
+
+
+def note(title: str, body: str = "") -> str:
+    return f"---\ntype: note\n---\n\n# {title}\n\n{body}\n"
+
+
+def mill(names: tuple[str, ...], notes: dict[str, str]) -> Callable[[Path], None]:
+    """A project, Mill, whose Links name `names`, and the notes `notes`
+    (by file name in Mill's folder, or by path)."""
+    def change(vault: Path) -> None:
+        ui_world.write(vault, MILL, "---\ntype: project\n---\n\n# Mill\n\n## Links\n" + "".join(f"- [[{name}]]\n" for name in names))
+        for name, text in notes.items():
+            ui_world.write(vault, name if "/" in name else f"01-Projects/Mill/{name}.md", text)
+    return change
+
+
+eight = mill(EIGHT, {"Flour": note("Flour", "Kept in [[Sacks]], baked in the [[Oven]]."), LONG: note(LONG),
+                     "Water wheel": note("Water wheel", "Turned by the [[Sluice gate]]."), "Sacks": note("Sacks", "Stacked by the [[Beds]]."),
+                     "Sluice gate": note("Sluice gate")})
+"""Eight links of four kinds (a project, a Daily note, a memory, five notes),
+two edges between them, one title over 22 characters, and notes one step
+further (Oven, Beds, Garden's Daily notes)."""
+one = mill(("Flour",), {"Flour": note("Flour")})
+TWELVE = (*EIGHT, "Millpond", "Grain prices this season", "Miller's cottage", "Bran")
+twelve = mill(TWELVE, {"Flour": note("Flour", "Kept in [[Sacks]]."), LONG: note(LONG), "Water wheel": note("Water wheel"),
+                       "Sacks": note("Sacks"), "Sluice gate": note("Sluice gate", "Fed by the [[Millpond]]."), "Millpond": note("Millpond"),
+                       "Grain prices this season": note("Grain prices this season"), "Miller's cottage": note("Miller's cottage"),
+                       "Bran": note("Bran")})
+"""Twelve links, the most whose labels the prd keeps apart: the eight and
+four more notes, one of them over 22 characters."""
+PARTS_55 = tuple(f"Part {i:02d}" for i in range(1, 56))
+fifty_five = mill(PARTS_55, {name: note(name, f"Next: [[Part {i + 2:02d}]]." + (" By the [[Beds]]." if i % 9 == 0 else ""))
+                             for i, name in enumerate(PARTS_55)})
+twins = mill(("Sketch one", "Sketch two"), {"01-Projects/Mill/Plans/Sketch one.md": note("Sketch"),
+                                            "01-Projects/Mill/Yard/Sketch two.md": note("Sketch")})
+"""Two notes with the same title, in two folders."""
+
+
+def graph_of(page: Page) -> Locator:
+    return page.locator("#app .links .graph")
+
+
+def nodes_of(page: Page) -> Locator:
+    return graph_of(page).locator(".node-link")
+
+
+def boxes(locator: Locator) -> list[list[float]]:
+    return locator.evaluate_all("els => els.map(el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })")
+
+
+def drawn(page: Page, at: str = MILL_PAGE) -> None:
+    go(page, at)
+    graph_of(page).locator("svg").wait_for()
+
+
+def mill_links(page: Page) -> dict:
+    return page.evaluate("""path => fetch('/api/project', {method: 'POST', headers: {'X-Erudition-Key': sessionStorage.getItem('key'),
+        'Content-Type': 'application/json'}, body: JSON.stringify({path})}).then(answer => answer.json()).then(doc => doc.links)""", MILL)
+
+
+def check_the_links_graph_draws_the_same_picture_on_every_load(site: Callable[..., Site]) -> None:
+    """Two loads of one world, and the same world built again, put every
+    node, dot and label on the same pixel."""
+    def picture(page: Page) -> list:
+        return graph_of(page).locator(".node-link, .dot, .label, .node").evaluate_all(
+            "els => els.map(el => { const r = el.getBoundingClientRect(); return [el.getAttribute('class'), r.left, r.top, r.width, r.height]; })")
+
+    s = site(eight, page_world)
+    drawn(s.page)
+    first = picture(s.page)
+    assert len(first) > 20, first
+    s.page.reload()
+    s.page.wait_for_selector("#app[aria-busy=false]")
+    graph_of(s.page).locator("svg").wait_for()
+    assert picture(s.page) == first
+    again = site(eight, page_world)
+    drawn(again.page)
+    assert picture(again.page) == first
+
+
+def check_every_node_of_the_links_graph_stays_inside_the_band(site: Callable[..., Site]) -> None:
+    """At 1280 and 700 px, with 8 nodes and with 40, every node's box, dot
+    and label lies inside the Links band."""
+    for world in (eight, fifty_five):
+        s = site(world, page_world)
+        for width in (1280, 700):
+            s.page.set_viewport_size({"width": width, "height": 900})
+            drawn(s.page)
+            s.page.wait_for_timeout(100)
+            band = boxes(s.page.locator("#app .links"))[0]
+            parts = graph_of(s.page).locator(".node-link, .dot, .label, .node")
+            assert parts.count() > 8
+            outside = [box for box in boxes(parts) if box[0] < band[0] - 0.5 or box[1] < band[1] - 0.5 or box[2] > band[2] + 0.5 or box[3] > band[3] + 0.5]
+            assert not outside, (width, band, outside[:5])
+        s.close()
+
+
+def overlapping(found: list[list[float]]) -> list[tuple[int, int]]:
+    return [(i, j) for i, a in enumerate(found) for j, b in enumerate(found) if i < j and a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]]
+
+
+def check_eight_labels_of_the_links_graph_never_overlap(site: Callable[..., Site]) -> None:
+    """Every node keeps its label (the project's too), cut at 22 characters,
+    and no two labels' boxes meet, wide, at 700 px and at 400 as a graph."""
+    s = site(eight, page_world)
+    for width in (1280, 700, 400):
+        s.page.set_viewport_size({"width": width, "height": 900})
+        drawn(s.page) if width != 400 else go(s.page, MILL_PAGE)
+        if width == 400:
+            s.page.locator("#app .links").get_by_role("button", name="As a graph").click()
+            graph_of(s.page).locator("svg").wait_for()
+        s.page.wait_for_timeout(100)
+        labels = graph_of(s.page).locator("text.label")
+        texts = labels.all_text_contents()
+        assert len(texts) == 9 and "Mill" in texts, (width, texts)
+        assert f"{LONG[:21]}…" in texts and all(len(text) <= 22 for text in texts), texts
+        assert not overlapping(boxes(labels)), (width, overlapping(boxes(labels)), texts)
+    s.close()
+
+
+def check_twelve_labels_of_the_links_graph_never_overlap(site: Callable[..., Site]) -> None:
+    """Up to 12 first-step nodes every node keeps its label and no two
+    labels meet (12's prd, item 2), wide and at 700 px."""
+    s = site(twelve, page_world)
+    for width in (1280, 700):
+        s.page.set_viewport_size({"width": width, "height": 900})
+        drawn(s.page)
+        s.page.wait_for_timeout(100)
+        labels = graph_of(s.page).locator("text.label")
+        texts = labels.all_text_contents()
+        assert len(texts) == 13, (width, texts)
+        assert not overlapping(boxes(labels)), (width, overlapping(boxes(labels)), texts)
+    s.close()
+
+
+def check_a_hovered_node_is_marked_but_not_as_focused(site: Callable[..., Site]) -> None:
+    """Hover marks a node and its edges in the text's colour; only focus
+    draws the focus colour, as the link's ring, so the two never read alike
+    (12's critic)."""
+    s = site(eight, page_world)
+    page = s.page
+    drawn(page)
+    stroke = "n => { const el = document.querySelector(`#app .links .graph .node[data-n='${n}']`), style = getComputedStyle(el); return [style.stroke, style.strokeWidth]; }"
+    graph_of(page).get_by_role("link", name="Flour", exact=True).hover()
+    flour = graph_of(page).get_by_role("link", name="Flour", exact=True).evaluate("el => [...el.closest('ul').children].indexOf(el.parentElement)")
+    hovered, width = page.evaluate(stroke, flour)
+    text = page.evaluate("getComputedStyle(document.querySelector('#app .links')).color")
+    page.mouse.move(0, 0)
+    nodes_of(page).first.focus()
+    page.keyboard.press("ArrowRight")
+    ring = graph_of(page).locator(".node-link:focus").evaluate("el => getComputedStyle(el).outlineColor")
+    assert width != "0px" and hovered == text, (hovered, width, text)
+    assert hovered != ring, (hovered, ring)
+
+
+def check_the_graph_says_how_the_arrow_keys_move(site: Callable[..., Site]) -> None:
+    """Each node is described by a hint that the arrow keys move between
+    the notes, shown while the focus is in the graph."""
+    s = site(eight, page_world)
+    page = s.page
+    drawn(page)
+    hint = graph_of(page).locator(".graph-hint")
+    assert not hint.is_visible()
+    nodes_of(page).first.focus()
+    assert hint.is_visible() and "arrow keys" in squeeze(hint.inner_text()).lower(), hint.inner_text()
+    described = nodes_of(page).evaluate_all("els => els.map(el => document.getElementById(el.getAttribute('aria-describedby'))?.textContent)")
+    assert set(described) == {hint.text_content()}, described
+    page.keyboard.press("Tab")
+    assert not hint.is_visible()
+
+
+def check_a_redraw_under_the_pointer_keeps_its_tip(site: Callable[..., Site]) -> None:
+    """A rail poll redraws the graph; the node under the still pointer
+    keeps its tip and its marks (12's critic)."""
+    s = site(eight, page_world)
+    page = s.page
+    drawn(page)
+    graph_of(page).get_by_role("link", name=LONG, exact=True).hover()
+    tip = graph_of(page).locator(".graph-tip")
+    assert tip.is_visible()
+    svg = graph_of(page).locator("svg").element_handle()
+    with page.expect_response(ASKED_PROJECT):
+        poll(page)
+    soon(page, lambda: not svg.evaluate("el => el.isConnected"))
+    page.wait_for_timeout(100)
+    assert tip.is_visible() and squeeze(tip.inner_text()) == LONG, tip.inner_text() if tip.count() else "no tip"
+    assert graph_of(page).locator("line.on").count() >= 1
+
+
+def check_a_node_of_the_links_graph_opens_its_note(site: Callable[..., Site]) -> None:
+    s = site(eight, page_world)
+    drawn(s.page)
+    graph_of(s.page).get_by_role("link", name="Water wheel", exact=True).click()
+    s.page.locator("#app .note").wait_for()
+    assert s.page.url.endswith("#/note/01-Projects/Mill/Water%20wheel.md"), s.page.url
+    s.page.go_back()
+    graph_of(s.page).get_by_role("link", name="Garden", exact=True).click()
+    view_of(s.page).wait_for()
+    assert s.page.url.endswith(f"#/project/{GARDEN_NOTE}"), s.page.url
+
+
+def check_arrow_keys_visit_every_node_and_focus_marks_its_edges(site: Callable[..., Site]) -> None:
+    """One node takes Tab; the arrow keys go through every node in the
+    list's order and back. A focused node marks its edges and shows its
+    whole title."""
+    s = site(eight, page_world)
+    page = s.page
+    drawn(page)
+    hits = nodes_of(page)
+    assert [hit.get_attribute("tabindex") for hit in hits.all()].count("0") == 1
+    order = hits.evaluate_all("els => els.map(el => el.dataset.k)")
+    hits.first.focus()
+    visited = [focused(page)]
+    for _ in range(len(order) - 1):
+        page.keyboard.press("ArrowRight")
+        visited.append(focused(page))
+    assert visited == order, (visited, order)
+    page.keyboard.press("ArrowRight")
+    assert focused(page) == order[0]
+    page.keyboard.press("ArrowLeft")
+    assert focused(page) == order[-1]
+    long = graph_of(page).get_by_role("link", name=LONG, exact=True)
+    long.focus()
+    tip = graph_of(page).locator(".graph-tip")
+    assert tip.is_visible() and squeeze(tip.inner_text()) == LONG, tip.inner_text()
+    assert graph_of(page).locator("line.on").count() >= 1
+    page.keyboard.press("Tab")
+    assert graph_of(page).locator("line.on").count() == 0 and not tip.is_visible()
+
+
+def check_the_graph_keeps_a_tab_stop_when_its_focused_node_goes(site: Callable[..., Site]) -> None:
+    """The node last focused is the Tab stop; when the next read no longer
+    has it, the first node takes the stop."""
+    s = site(eight, page_world)
+    page = s.page
+    drawn(page)
+    hits = nodes_of(page)
+    gone = hits.nth(2).get_attribute("data-k").removeprefix("node ")
+    hits.nth(2).focus()
+    answers(s.context, "/api/project", lambda doc: doc["links"].update(nodes=[node for node in doc["links"]["nodes"] if node["path"] != gone]))
+    go(page, "#/")
+    drawn(page)
+    soon(page, lambda: nodes_of(page).count() == 7)
+    assert [hit.get_attribute("tabindex") for hit in nodes_of(page).all()].count("0") == 1
+
+
+def check_fifty_five_links_draw_forty_nodes_and_fifteen_more_not_shown(site: Callable[..., Site]) -> None:
+    """The data gives 40 and a count of the rest; the list holds the same
+    40, so the rest are "not shown", never promised "in the list"."""
+    s = site(fifty_five, page_world)
+    drawn(s.page)
+    assert nodes_of(s.page).count() == 40 and graph_of(s.page).locator(".node").count() == 40
+    s.page.locator("#app .links").get_by_text("15 more not shown", exact=True).wait_for()
+    assert "in the list" not in (graph_of(s.page).locator("svg").get_attribute("aria-label") or "")
+
+
+def check_the_arrow_key_hint_never_covers_more_not_shown(site: Callable[..., Site]) -> None:
+    """While the focus is in the graph its hint shows under it, beside
+    "15 more not shown", at every width the graph is drawn at; both stay
+    visible and apart."""
+    s = site(fifty_five, page_world)
+    page = s.page
+    drawn(page)
+    for width in [width for width in WIDTHS if width >= 560]:
+        page.set_viewport_size({"width": width, "height": 900})
+        nodes_of(page).first.focus()
+        hint, more = graph_of(page).locator(".graph-hint"), page.locator("#app .links").get_by_text("15 more not shown", exact=True)
+        assert hint.is_visible() and more.is_visible(), width
+        (hint_box,), (more_box,) = boxes(hint), boxes(more)
+        apart = hint_box[3] <= more_box[1] or more_box[3] <= hint_box[1] or hint_box[2] <= more_box[0] or more_box[2] <= hint_box[0]
+        assert apart, (width, hint_box, more_box)
+
+
+def check_with_reduced_motion_the_links_graph_never_moves(site: Callable[..., Site]) -> None:
+    """From the first look at the graph to 700 ms later, nothing in it moves
+    or fades (measured from the graph's own corner, so a shift of the page
+    around it isn't counted), and nothing in it has a transition or
+    animation. Sampled from here: the page's own timers and frames run on
+    the stand-in clock."""
+    s = site(eight, page_world)
+    look = """() => { const graph = document.querySelector('#app .links .graph');
+        if (!graph?.querySelector('svg')) return null;
+        const at = graph.getBoundingClientRect();
+        return JSON.stringify([at.width, at.height, ...[...graph.querySelectorAll('*')].map(el => {
+          const r = el.getBoundingClientRect(), style = getComputedStyle(el);
+          return [el.tagName, r.left - at.left, r.top - at.top, r.width, r.height, style.opacity, style.transform]; })]); }"""
+    s.page.evaluate("at => { location.hash = at; }", MILL_PAGE)
+    frames: list[str] = []
+    started, deadline = None, time.monotonic() + 15
+    while started is None or time.monotonic() - started < 0.7:
+        assert time.monotonic() < deadline, "the graph never showed"
+        frame = s.page.evaluate(look)
+        if frame:
+            started = started or time.monotonic()
+            frames.append(frame)
+    assert len(frames) > 5 and len(set(frames)) == 1, (len(frames), len(set(frames)))
+    first = graph_of(s.page).screenshot()
+    s.page.wait_for_timeout(400)
+    assert graph_of(s.page).screenshot() == first
+    moving = s.page.evaluate(MOVING.replace("document.querySelectorAll('*')", "document.querySelectorAll('#app .links .graph *')"))
+    assert not moving, moving
+
+
+def annex(links: str) -> Callable[[Path], None]:
+    def change(vault: Path) -> None:
+        ui_world.write(vault, "01-Projects/Bakery/Annex.md", f"---\ntype: project\n---\n\n# Annex\n\n## Links\n{links}")
+    return change
+
+
+def check_links_the_account_may_not_read_draw_as_no_links(site: Callable[..., Site]) -> None:
+    """Acme's Annex links only to the personal Garden: its page is the page
+    of an Annex with no links at all, to the byte."""
+    pages = []
+    for world in (annex("- [[Garden]]\n- [[Beds]]\n"), annex("")):
+        s = site(world, page_world)
+        theirs = s.beside("thread-bakery", "acme", at="#/project/01-Projects/Bakery/Annex.md")
+        view_of(theirs).wait_for()
+        theirs.wait_for_timeout(200)
+        pages.append(theirs.evaluate("[document.querySelector('#app').outerHTML, document.querySelector('#bar').outerHTML]"))
+    assert pages[0] == pages[1]
+    assert 'class="links"' not in pages[0][0] and "Garden" not in pages[0][0]
+
+
+def canary(vault: Path) -> None:
+    """A personal note acme may not read, linked from the Bakery and linking
+    to the Bakery's own notes, beside two notes acme may read."""
+    ui_world.write(vault, "01-Projects/Garden/Canary.md", note(CANARY, "See [[Oven]], [[Proofing]] and [[Flour bin]]."))
+    ui_world.write(vault, "01-Projects/Bakery/Proofing.md", note("Proofing", "Next to the [[Oven]], fed from the [[Flour bin]]."))
+    ui_world.write(vault, "01-Projects/Bakery/Flour bin.md", note("Flour bin"))
+    text = (vault / BAKERY).read_text(encoding="utf-8")
+    ui_world.write(vault, BAKERY, text.replace("- [[Oven]]\n", "- [[Oven]]\n- [[Proofing]]\n- [[Canary]]\n"))
+
+
+def check_the_canary_note_stays_out_of_the_work_accounts_graph(site: Callable[..., Site]) -> None:
+    """The personal account sees the planted note; acme's page holds its
+    title nowhere, in the DOM or the accessible names, and draws as many
+    nodes, dots and edges as acme's data has."""
+    s = site(canary, page_world)
+    drawn(s.page, PROJECT)
+    graph_of(s.page).get_by_role("link", name=CANARY).wait_for()
+    theirs = s.beside("thread-bakery", "acme", at=PROJECT)
+    graph_of(theirs).locator("svg").wait_for()
+    seen = theirs.evaluate("document.documentElement.outerHTML") + theirs.locator("body").aria_snapshot()
+    assert CANARY.lower() not in seen.lower() and "Canary" not in seen
+    data = theirs.evaluate("""path => fetch('/api/project', {method: 'POST', headers: {'X-Erudition-Key': sessionStorage.getItem('key'),
+        'Content-Type': 'application/json'}, body: JSON.stringify({path})}).then(answer => answer.json()).then(doc => doc.links)""", BAKERY)
+    graph = graph_of(theirs)
+    assert (len(data["nodes"]), len(data["points"]), len(data["edges"])) == (2, 1, 1), data
+    assert (graph.locator(".node").count(), graph.locator(".dot").count(), graph.locator("line.edge").count()) == (2, 1, 1)
+    assert graph.locator(".node-link").count() == 2 and graph.locator("line.spoke").count() == 2
+
+
+WALL_MS = 250
+"""Wall time per call, with Playwright's round trip in it: a loose bound beside the 50 ms of script time the eval measures."""
+
+
+def check_forty_nodes_settle_in_under_fifty_ms(site: Callable[..., Site]) -> None:
+    """The 40-node layout, and a whole redraw of the view that holds it,
+    each under 50 ms of script time, the slowest of 10. The page's own
+    clocks (`performance`, `Date`) follow the stand-in, so the time is the
+    browser's profiler's: its samples, idle left out; and the wall time
+    here, which holds the script time, under 50 ms too."""
+    s = site(fifty_five, page_world)
+    drawn(s.page)
+    s.page.evaluate("() => Promise.all([import('/graph.js'), import('/state.js')]).then(([graph, state]) => { window.timed = {graph, state}; })")
+    links = mill_links(s.page)
+    assert len(links["nodes"]) == 40
+    cdp = s.context.new_cdp_session(s.page)
+    cdp.send("Profiler.enable")
+    cdp.send("Profiler.setSamplingInterval", {"interval": 100})
+
+    def profiled(code: str) -> tuple[float, float]:
+        cdp.send("Profiler.start")
+        started = time.perf_counter()
+        s.page.evaluate(f"links => {{ {code}; }}", links)
+        wall = time.perf_counter() - started
+        profile = cdp.send("Profiler.stop")["profile"]
+        idle = {node["id"] for node in profile["nodes"] if node["callFrame"]["functionName"] in ("(idle)", "(program)")}
+        busy = sum(delta for sample, delta in zip(profile["samples"], profile["timeDeltas"]) if sample not in idle)
+        return busy / 1000, wall * 1000
+
+    for name, code in (("layout", "window.timed.graph.picture(links, 'Mill', 686)"), ("redraw", "window.timed.state.draw()")):
+        profiled(code)
+        runs = [profiled(code) for _ in range(10)]
+        took, wall = max(run[0] for run in runs), max(run[1] for run in runs)
+        print(f"     40 nodes, {name}: slowest {took:.1f} ms of script time, {wall:.1f} ms of wall time")
+        assert 0 < took < 50 and wall < WALL_MS, (name, runs)
+    assert nodes_of(s.page).count() == 40
+
+
+def check_the_links_graph_says_its_counts_and_has_the_list_behind_it(site: Callable[..., Site]) -> None:
+    """To a screen reader: one image named with the counts by kind, then
+    the list of nodes. Wide, "As a list" shows the list; under 560 px the
+    list comes first and "As a graph" shows the graph."""
+    s = site(eight, page_world)
+    page = s.page
+    drawn(page)
+    links = mill_links(page)
+    dots = len(links["points"])
+    image = graph_of(page).get_by_role("img")
+    assert image.get_attribute("aria-label") == f"Mill's links: 1 project, 5 notes, 1 memory, 1 daily note, and {dots} notes one step further.", \
+        image.get_attribute("aria-label")
+    tree = graph_of(page).aria_snapshot()
+    assert tree.index('img "') < tree.index("- list:"), tree
+    band = page.locator("#app .links")
+    band.get_by_role("button", name="As a list").click()
+    band.locator(".link-groups").wait_for()
+    assert not graph_of(page).is_visible() and focused(page) == f"links as graph {MILL}"
+    band.get_by_role("button", name="As a graph").click()
+    graph_of(page).locator("svg").wait_for()
+    assert not band.locator(".link-groups").is_visible()
+    narrow = site(eight, page_world, viewport={"width": 400, "height": 900})
+    drawn_list = narrow.page
+    go(drawn_list, MILL_PAGE)
+    band = drawn_list.locator("#app .links")
+    band.locator(".link-groups").wait_for()
+    assert not graph_of(drawn_list).is_visible()
+    band.get_by_role("button", name="As a graph").click()
+    graph_of(drawn_list).locator("svg").wait_for()
+
+
+def check_one_link_draws_the_project_and_its_node_centred(site: Callable[..., Site]) -> None:
+    s = site(one, page_world)
+    drawn(s.page)
+    graph = boxes(graph_of(s.page))[0]
+    parts = boxes(graph_of(s.page).locator(".node, .ring, .label"))
+    left, right = min(box[0] for box in parts), max(box[2] for box in parts)
+    top, bottom = min(box[1] for box in parts), max(box[3] for box in parts)
+    assert abs((left + right) / 2 - (graph[0] + graph[2]) / 2) <= 2 and abs((top + bottom) / 2 - (graph[1] + graph[3]) / 2) <= 2, (graph, parts)
+
+
+def check_two_notes_with_one_title_are_told_apart_by_their_folder(site: Callable[..., Site]) -> None:
+    s = site(twins, page_world)
+    drawn(s.page)
+    names = nodes_of(s.page).evaluate_all("els => els.map(el => el.textContent)")
+    assert sorted(names) == ["Sketch (Projects / Mill / Plans)", "Sketch (Projects / Mill / Yard)"], names
+    band = s.page.locator("#app .links")
+    band.get_by_role("button", name="As a list").click()
+    assert sorted(band.locator(".link-groups a").all_text_contents()) == names and len(set(names)) == 2
+
+
+def check_the_links_graph_reads_well_night_and_day(site: Callable[..., Site], shots: Path) -> None:
+    """Axe finds nothing serious; nothing scrolls sideways. Shots of the 1,
+    8 and 40 node worlds at 1280, 560 and 400 (400 as a graph and as the
+    list it opens on), night and day."""
+    for scheme, name in (("dark", "night"), ("light", "day")):
+        for world, called in ((one, "1"), (eight, "8"), (fifty_five, "40")):
+            s = site(world, page_world, color_scheme=scheme)
+            page = s.page
+            for width in WIDTHS:
+                page.set_viewport_size({"width": width, "height": 900})
+                drawn(page) if width != 400 else go(page, MILL_PAGE)
+                page.wait_for_timeout(100)
+                fits(page, f"links {called} at {width}")
+                no_findings(page)
+                band = page.locator("#app .links")
+                band.screenshot(path=shots / f"links-{name}-{called}-{width}.png")
+                if width == 400:
+                    band.get_by_role("button", name="As a graph").click()
+                    graph_of(page).locator("svg").wait_for()
+                    page.wait_for_timeout(100)
+                    fits(page, f"links {called} as a graph at 400")
+                    no_findings(page)
+                    band.screenshot(path=shots / f"links-{name}-{called}-400-graph.png")
+            page.set_viewport_size({"width": 1280, "height": 900})
+            page.screenshot(path=shots / f"links-{name}-{called}-page-1280.png", full_page=True)
+            s.close()

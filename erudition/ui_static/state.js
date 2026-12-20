@@ -52,7 +52,10 @@ export const drawAnswer = edit => edit || S.focus ? draw() : drawSoon();
 
 const encoded = path => path.split("/").map(encodeURIComponent).join("/");
 const decoded = text => { try { return decodeURIComponent(text); } catch { return text; } };
-const VIEWS = ["thread", "note", "search", "memories"];
+/* Every view v17 has, by the name its address starts with. `settings` takes
+   its tab as the argument, `project` and `note` a note's path. An address
+   naming none of them is the view `unknown`, under its own address. */
+export const ROUTES = ["home", "thread", "note", "search", "memories", "log", "health", "waiting", "objectives", "settings", "project"];
 
 export function address(name, arg = "", params = {}) {
   const query = new URLSearchParams(Object.entries(params).filter(([, value]) => value)).toString();
@@ -61,5 +64,6 @@ export function address(name, arg = "", params = {}) {
 export function routeOf(hash) {
   const [path, query = ""] = hash.replace(/^#\/?/, "").split("?", 2);
   const [name, ...rest] = path.split("/");
-  return {name: VIEWS.includes(name) ? name : "home", arg: rest.map(decoded).join("/"), params: new URLSearchParams(query)};
+  const known = name === "" ? "home" : ROUTES.includes(name) && name !== "home" ? name : "unknown";
+  return {name: known, arg: rest.map(decoded).join("/"), params: new URLSearchParams(query)};
 }

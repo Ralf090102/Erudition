@@ -234,3 +234,18 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 
 - Ctrl-C on Windows ends `erudition ui` with exit 0 and no `ui.json` left behind: never run on the Windows machine (v15/11).
 
+## From v17 planning (2026-12-19)
+
+- **Searching T3 Code threads from the page** (S1): left out again. T3 Code searches its own threads, and v17's rule is that Erudition doesn't repeat it (D11). Reopen only for something T3 Code can't do, such as searching by what filled a thread.
+- **A subagent's own context window** (S2): left out; v17 is a page version and this needs a spike on what transcripts record for subagents.
+- **Approving and editing access from the page** (S3): left out; about a version of work, starting with splitting the access commands into a plan step and an apply step. Settings shows access read-only until then.
+- **The page as a desktop app** (S4): left out; about a version of work. Better after the redesign settles.
+- **Unlinking a machine from Settings:** Machines is read-only in v17 (T11).
+- **A whole-vault graph, dragging and zoom:** the graph is one project's links, fixed layout (T8).
+- **More built-in themes:** v17 ships one, `ridge`; a vault's own JSON themes cover the rest (T1). Add built-ins only if users ask.
+- **Editing Why, State and Decisions from the project view:** read-only in v17 (T7).
+- **The other separations drawn in planning** (a paper tape for timelines, hatched gaps): on the design canvas; Ruler was picked (D3).
+
+- **Adding an objective or an inbox line from the page** (suggested 2026-12-19, the user sent it here): the smallest step toward not needing Obsidian, but a new write path with its own access checks and leak tests.
+- **What a compaction dropped** (suggested 2026-12-19): show what the summary kept and offer to save the rest before compacting. Needs a spike on whether the transcript holds enough.
+- **Memory hygiene** (suggested 2026-12-19): memories duplicated, contradicting each other, or never loaded by any thread. Closest to the product's purpose; a version of its own.

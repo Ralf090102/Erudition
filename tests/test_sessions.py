@@ -504,7 +504,7 @@ def test_vault_notes_are_the_scaled_note_items_taken_out_of_the_conversation(cla
         {"name": "Vault notes", "group": "notes", "tokens": 400}]
     found = sessions.message_items(record, split, vault)
     assert found["notes"] == [{**estimate("Read", "note", 200, path="B.md"), "times": 1},
-                              {**estimate("read_note", "note", 200, path="A.md"), "times": 1}]
+                              {**estimate("read_note", "note", 200, path="A.md"), "tool": "mcp__n__read_note", "times": 1}]
     assert [(i["kind"], i["name"], i["target"][:13], i["tokens"]) for i in found["items"]] == [
         ("file", "Read", "/code/main.py", 577), ("prompt", "Your prompt", "x" * 13, 100),
         ("reply", "Reply", "read_note, Re", 23)]
@@ -973,7 +973,7 @@ BEFORE_COMPACTION = [
     step(9, 8_462, 150, estimate("Reply", "reply", 21, text="Reading."),
          estimate("Read", "file", 100, path="/code/a.py"), estimate("Bash", "tool", 29, text="git")),
     step(14, 8_590, 128, estimate("Reply", "reply", 15, text="read_note, Skill"),
-         estimate("read_note", "note", 49, path="A.md"), estimate("Skill", "tool", 64, text="tidy")),
+         {**estimate("read_note", "note", 49, path="A.md"), "tool": "mcp__n__read_note"}, estimate("Skill", "tool", 64, text="tidy")),
     step(23, 9_528, 938, estimate("Reply", "reply", 36, text="Delegating."),
          estimate("Agent", "subagent", 64, text="Survey"), estimate("Read", "tool", 27, path="/code/b.py"),
          estimate("Image", "image", 800, text="screenshot"), estimate("Your prompt", "prompt", 6, text="Also the docs"),
@@ -1042,6 +1042,21 @@ def test_message_items_sum_each_item_over_the_scaled_steps_and_name_repeats(tmp_
         "repeats": [file_read],
         "unplaced": 10,
     }
+
+
+def test_a_server_tools_result_carries_its_full_name_so_two_servers_search_apart(tmp_path):
+    """Two servers each with a `search`: the page counts each server's calls
+    from `tool`, so they are two rows, not one under a shared name."""
+    log = Log()
+    log.prompt("p" * 40)
+    for n, (tool, tokens) in enumerate((("mcp__shop__search", 8_010), ("mcp__docs__search", 8_210), ("mcp__shop__search", 8_410))):
+        said(log, f"r{n}", tokens, call(f"t{n}", tool, query="x"))
+        result(log, f"t{n}", "x" * 386)
+    said(log, "r3", 8_610, {"type": "text", "text": "y" * 40})
+    found = sessions.message_items(read(log.data(), tmp_path), SETUP)
+    searches = {item["tool"]: item["times"] for item in found["items"] if item["name"] == "search"}
+    assert searches == {"mcp__shop__search": 2, "mcp__docs__search": 1}
+    assert all("tool" not in item for item in found["items"] if item["name"] != "search")
 
 
 def test_never_used_names_what_no_call_touched_from_the_tenth_prompt_after_the_compaction(claude, record, tmp_path):

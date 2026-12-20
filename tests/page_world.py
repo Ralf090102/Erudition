@@ -5,7 +5,7 @@ remote.
 `tests/fixtures/page/<viewer>.json` is a visit by each account to this world:
 every route in turn, with its request, status and whole answer. `<vault>`,
 `<code>`, `<version>`, `<time>` and `<key>` stand for what differs between
-runs. tests/test_ui_routes.py holds the server to them, so the page can be
+runs; the notes' commit is dated `NOTES_AT`, as their files are. tests/test_ui_routes.py holds the server to them, so the page can be
 built on them."""
 
 from __future__ import annotations
@@ -34,10 +34,10 @@ CONTEXT = """\
 | Category | Tokens | Percentage |
 |----------|--------|------------|
 | System prompt | 2.7k | 1.4% |
-| MCP tools | 2.1k | 1.1% |
+| MCP tools | 3.3k | 1.6% |
 | Memory files | 2k | 1% |
 | Skills | 200 | 0.1% |
-| Messages | 43k | 21.5% |
+| Messages | 41.8k | 20.9% |
 | Free space | 117k | 58.5% |
 | Autocompact buffer | 33k | 16.5% |
 
@@ -78,6 +78,10 @@ repo: Shop-Site
 
 # Bakery
 
+## Why
+People order cakes for pickup.
+Each lost order costs a day.
+
 ## State
 The order form is live.
 Prices come next.
@@ -110,10 +114,12 @@ MEMORIES = {
 }
 
 
-def git(folder: Path, *args: str) -> str:
+def git(folder: Path, *args: str, at: float | None = None) -> str:
+    """`at`: the commit's time, in place of now."""
+    dated = {name: f"@{int(at)} +0000" for name in ("GIT_AUTHOR_DATE", "GIT_COMMITTER_DATE")} if at else {}
     return subprocess.run(
         ["git", "-C", str(folder), "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "core.autocrlf=false", *args],
-        check=True, capture_output=True, text=True, encoding="utf-8", timeout=60).stdout
+        check=True, capture_output=True, text=True, encoding="utf-8", timeout=60, env={**os.environ, **dated}).stdout
 
 
 class Transcript:
@@ -211,12 +217,19 @@ import json, sys
 from pathlib import Path
 here = Path(sys.argv[0]).parent
 if sys.argv[1:3] == ["thread", "show"]:
-    pending = here / "t3-pending"
+    pending, status, asked = here / "t3-pending", here / "t3-status", here / "t3-questions"
     count = int(pending.read_text()) if pending.exists() else 0
-    print(json.dumps({"thread": {"threadId": sys.argv[3], "projectId": "p-page", "providerInstanceId": "page", "pendingRequestCount": count}}))
-elif sys.argv[1:3] == ["thread", "send"]:
+    with open(here / "t3-shown.txt", "a", encoding="utf-8") as shown:
+        shown.write(sys.argv[3] + "\\n")
+    print(json.dumps({"thread": {
+        "threadId": sys.argv[3], "projectId": "p-page", "providerInstanceId": "page", "pendingRequestCount": count,
+        "status": status.read_text().strip() if status.exists() else "completed",
+        "pendingQuestionRequestIds": asked.read_text().split() if asked.exists() else [],
+        "link": "https://app.t3.codes/threads/env-page/" + sys.argv[3]}}))
+elif sys.argv[1:4] == ["thread", "send", "--json"]:
     with open(here / "t3-sent.jsonl", "a", encoding="utf-8") as sent:
-        sent.write(json.dumps({"thread": sys.argv[3], "text": sys.stdin.read()}) + "\\n")
+        sent.write(json.dumps({"thread": sys.argv[4], "text": sys.stdin.read()}) + "\\n")
+    print(json.dumps({"delivery": "queued"}))
 else:
     sys.exit(1)
 """
@@ -224,9 +237,12 @@ else:
 
 def fake_t3(folder: Path, monkeypatch) -> None:
     """T3 Code's `t3` as the page uses it: `thread show` says how many
-    requests wait (`t3-pending` beside it, else none), `thread send` writes
-    the message to `t3-sent.jsonl` beside it. The real one's shape is v16's
-    fact 4 and threadpage's `_waits_on_answer`."""
+    requests wait (`t3-pending` beside it, else none), the thread's status
+    (`t3-status`, else completed), the open questions' request ids
+    (`t3-questions`) and its link, and writes the thread to `t3-shown.txt`;
+    `thread send --json` writes the message to `t3-sent.jsonl` beside it
+    and says it was queued. The real one's shape is v16's fact 4, v17's 01
+    §1 and §2 and 03's spike, and threadpage's `t3_thread` and `_send`."""
     folder.mkdir(exist_ok=True)
     script = folder / "fake_t3.py"
     script.write_text(FAKE_T3, encoding="utf-8")
@@ -274,7 +290,7 @@ def build(tmp: Path, monkeypatch) -> Path:
     for name, value in (("user.name", "T"), ("user.email", "t@example.com"), ("commit.gpgsign", "false"), ("core.autocrlf", "false")):
         git(vault, "config", name, value)
     git(vault, "add", "-A")
-    git(vault, "commit", "-qm", "notes")
+    git(vault, "commit", "-qm", "notes", at=NOTES_AT)
     git(vault, "remote", "add", "origin", str(tmp / "remote.git"))
     git(vault, "push", "-q", "-u", "origin", "main")
     return vault

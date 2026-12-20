@@ -392,6 +392,30 @@ def test_a_reload_keeps_it(start):
     server.home()
 
 
+def test_signing_out_ends_the_key_and_a_reload_does_not(start):
+    """A reload says goodbye too and keeps its key; signing out ends the key,
+    so a copy of it left in the tab opens nothing more."""
+    server = start(bye=5).login()
+    server.ask("POST", "/api/ping", {"page": "a"})
+    server.ask("POST", "/api/bye", {"page": "a"})
+    assert server.ask("POST", "/api/ping", {"page": "b"})[0] == 200
+    assert server.ask("POST", "/api/bye", {"page": "b", "sign_out": "yes"})[0] == 400
+    assert server.ask("POST", "/api/bye", {"page": "b", "sign_out": True})[0] == 200
+    status, text, _ = server.ask("POST", "/api/ping", {"page": "c"})
+    assert status == 403 and json.loads(text)["reason"] == "login"
+
+
+def test_signing_out_of_one_tab_leaves_another_tabs_key(start):
+    first = start(bye=5).login()
+    second = start().login()
+    for tab, page in ((first, "a"), (second, "b")):
+        assert tab.ask("POST", "/api/ping", {"page": page})[0] == 200
+    assert first.ask("POST", "/api/bye", {"page": "a", "sign_out": True})[0] == 200
+    assert first.ask("POST", "/api/ping", {"page": "c"})[0] == 403
+    assert second.ask("POST", "/api/ping", {"page": "b"})[0] == 200
+    second.home()
+
+
 def test_a_page_without_a_login_keeps_nothing_running(start):
     server = start(bye=0.6).login()
     server.ask("POST", "/api/ping", {"page": "a"})
@@ -434,7 +458,7 @@ def test_a_running_request_ends_before_the_server(vault, monkeypatch):
     server = ui.Server(ui_world.config(), ui.Limits(drain=5), ("true",))
     inside, release = threading.Event(), threading.Event()
 
-    def slow(self, view):
+    def slow(self, view, visit=True):
         inside.set()
         release.wait(5)
         return {}

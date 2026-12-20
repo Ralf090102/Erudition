@@ -36,6 +36,8 @@ from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
 from erudition import memories, objectives, reader, refusals, sessions, syncing, themes, threadpage, ui
+from erudition import memory_sync
+from erudition import project as project_view
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
 from erudition.manifest import load_manifest
@@ -331,7 +333,7 @@ SESSIONS = {"personal": "Personal-Repo", "tundra": "Tundra-Playground", "acme": 
 SESSION_OF = {"personal": "1", "tundra": "5", "acme": "6"}
 """Each account's session has its own id, as real ones do: what is kept of
 a session is kept by its id."""
-THREADS = ("t-personal", "t-tundra", "t-acme", "t-forged", "t-side", "t-none")
+THREADS = ("t-personal", "t-tundra", "t-acme", "t-forged", "t-side", "t-far", "t-none")
 LINKED = {owner: f"05-Self/{owner}-path-7f3a.md" if owner == "PERSONAL" else f"01-Projects/{owner.title()}/{owner}-path-7f3a.md"
           for owner in ("PERSONAL", "TUNDRA", "ACME")}
 PICTURE = "01-Projects/{}/picture.svg"
@@ -345,8 +347,11 @@ def plant_threads(world: World, account: str) -> None:
     vault = world.vault
     for name, repo in (("Personal", "Personal-Repo"), ("Tundra", "Tundra-Playground"), ("Acme", "Acme-App")):
         note = vault / f"01-Projects/{name}/{name}.md"
-        note.write_text(note.read_text(encoding="utf-8").replace("type: project\n", f"type: project\nrepo: {repo}\n")
-                        + f"\n## State\n{name.upper()}-state-7f3a\n\n## Decisions\n- {name.upper()}-decision-7f3a\n", encoding="utf-8")
+        text = note.read_text(encoding="utf-8")
+        goals = "" if "## Objectives" in text else f"\n## Objectives\n### Now\n- [ ] {name.upper()}-objective-7f3a\n"
+        note.write_text(text.replace("type: project\n", f"type: project\nrepo: {repo}\n")
+                        + f"\n## State\n{name.upper()}-state-7f3a\n\n## Decisions\n- {name.upper()}-decision-7f3a\n{goals}",
+                        encoding="utf-8")
         _write(vault / PICTURE.format(name), f"<svg>{name.upper()}-picture-7f3a</svg>")
     for owner, rel in LINKED.items():
         _write(vault / rel, f"# {owner}-title-7f3a\n\nSee [[Tundra]], [[Acme]] and [[Personal]]. {owner}-linked-7f3a\n")
@@ -355,11 +360,62 @@ def plant_threads(world: World, account: str) -> None:
         _write(folder / "projects/-x/memory/note.md", f"---\nname: {owner.upper()}-memory-7f3a\n---\n\n{owner.upper()}-remembered-7f3a\n")
         threadpage.bind(vault, f"t-{owner}", str(page_session(world, folder, owner, repo, SESSION_OF[owner])))
         memories.Memories(load_config(in_cwd=False), {owner: folder}).delete(*_memory(world, owner, folder, "gone"))
+    for owner in SESSIONS:
+        if owner != "personal":
+            keep_personal_split(world, owner)
     own = world.config(account)
-    threadpage.bind(vault, "t-side", str(page_session(world, own, account, "Personal-Repo", "2")))
+    side = page_session(world, own, account, "Personal-Repo", "2")
+    threadpage.bind(vault, "t-side", str(side))
+    side_folder = own / "projects" / memory_sync.claude_project_slug(world.code / "Personal-Repo")
+    _write(side_folder / side.name, side.read_text(encoding="utf-8"))
+    _write(side_folder / "memory/side.md", f"---\nname: {account.upper()}-side-memory-7f3a\n---\n\nkept beside a personal repo\n")
+    threadpage.bind(vault, "t-far", str(page_session(world, world.home / "far-machine/.claude", "personal", "Personal-Repo", "3")))
     threadpage.bind(vault, "t-forged", f"{own}/projects/../../../.claude/projects/-x/{SESSION.format(n=1)}.jsonl")
     syncing._keep(vault, syncing.SyncResult("failed", ["PERSONAL-sync-7f3a ACME-sync-7f3a TUNDRA-sync-7f3a"], ["System/machines.toml"],
                                             "2026-12-17T10:00:00+00:00", "PERSONAL-version-7f3a"))
+
+
+def keep_personal_split(world: World, owner: str) -> None:
+    """A split the personal account kept for a session with the id of
+    `owner`'s: a session id is the program's, so a transcript copied between
+    accounts keeps it. Its servers and skills, which the session never
+    used, are the personal account's."""
+    provider = sessions.PROVIDERS["claude"]
+    bound = threadpage.lookup(world.vault, f"t-{owner}")
+    assert bound is not None
+    record = provider.open(bound.transcript).read()
+    split = sessions.Split(record.tokens or 1000, 200_000, [
+        {"name": "MCP tools", "group": "setup", "tokens": 600, "items": [
+            {"name": "PERSONAL-unusedserver-7f3a", "tokens": 600, "source": "reported", "key": "PERSONAL-unusedserver-7f3a"}]},
+        {"name": "Skills", "group": "setup", "tokens": 400, "items": [
+            {"name": "PERSONAL-unusedskill-7f3a", "tokens": 400, "source": "reported", "kind": "User",
+             "key": "PERSONAL-unusedskill-7f3a"}]}])
+    sessions._keep(provider, record, access.PERSONAL, split, world.vault / ".erudition" / threadpage.SESSION_CACHE)
+
+
+PROJECT_LINKS = {
+    "01-Projects/Tundra/Board.md": "# TUNDRA-board-7f3a\n\nPart of [[Tundra]]. See [[Kept-Apart]].\n",
+    "05-Self/Kept-Apart.md": "# PERSONAL-graph-7f3a\n\nSee [[Tundra]], [[Board]] and [[Diary-Far]].\n",
+    "05-Self/Diary-Far.md": "# PERSONAL-far-7f3a\n\nSee [[Kept-Apart]].\n",
+    "Templates/Recipe.md": "---\ntype: project\n---\n\n# Recipe\n\n## Why\nREFERENCE-recipe-7f3a\n",
+}
+"""What only the project view reads: a personal note Tundra's project
+links to and that links back, one step further from it, a Tundra note
+that links to it too, and a project both accounts may read (a shared
+zone's) and neither may log to."""
+
+
+def plant_project_links(world: World) -> None:
+    """`PROJECT_LINKS`, Tundra's links to two of them, and a personal Log
+    line about the shared project."""
+    vault = world.vault
+    note = vault / "01-Projects/Tundra/Tundra.md"
+    note.write_text(note.read_text(encoding="utf-8") + "\n## Links\n- [[Kept-Apart]]\n- [[Board]]\n", encoding="utf-8")
+    for rel, text in PROJECT_LINKS.items():
+        _write(vault / rel, text)
+    daily = vault / f"Daily/{snap.TODAY.isoformat()}.md"
+    daily.write_text(daily.read_text(encoding="utf-8").replace(
+        "## Log\n", "## Log\n- [[Recipe]] PERSONAL-recipelog-7f3a (manual)\n", 1), encoding="utf-8")
 
 
 def settings_of(world: World, owner: str) -> Path:
@@ -390,10 +446,12 @@ def plant_settings(world: World) -> dict[str, str]:
 FAKE_T3 = """\
 import json, os, sys
 if sys.argv[1:3] == ["thread", "show"]:
-    print(json.dumps({"thread": {"threadId": sys.argv[3], "pendingRequestCount": 0}}))
+    print(json.dumps({"thread": {"threadId": sys.argv[3], "pendingRequestCount": 0, "status": "running",
+                                 "link": "https://app.t3.codes/threads/env/" + sys.argv[3]}}))
     sys.exit(0)
 with open(os.environ["FAKE_T3_LOG"], "a", encoding="utf-8") as f:
-    f.write(sys.argv[3] + "\\n")
+    f.write(sys.argv[-2] + "\\n")
+print(json.dumps({"threadId": sys.argv[-2], "delivery": "queued"}))
 """
 COMPACTED = {"t-personal": "PERSONAL", "t-tundra": "TUNDRA", "t-acme": "ACME", "t-forged": "PERSONAL"}
 """Whose thread `t3` was asked to compact; `t-side` is the account's own."""
@@ -401,7 +459,8 @@ COMPACTED = {"t-personal": "PERSONAL", "t-tundra": "TUNDRA", "t-acme": "ACME", "
 
 def fake_t3(world: World) -> tuple[dict[str, str | None], Path]:
     """A `t3` that writes down which thread it sent to, as T3CODE_CLI_PATH,
-    and the environment it replaced. No thread waits on a question."""
+    and the environment it replaced. Every thread runs, and none waits on a
+    question, so the page lists every thread it may."""
     script, log = world.tmp / "bin/fake_t3.py", world.tmp / "t3-calls.txt"
     _write(script, FAKE_T3)
     if os.name == "nt":
@@ -430,7 +489,8 @@ def page_session(world: World, folder: Path, owner: str, repo: str, n: str) -> P
     """A session that read, changed and logged everything there is, tried
     to read a personal note and searched for a personal note's title."""
     log = page_world.Transcript(SESSION.format(n=n), world.code / repo)
-    log.prompt(f"{owner.upper()}-session-7f3a")
+    for _ in range(sessions.NEVER_USED_FROM):
+        log.prompt(f"{owner.upper()}-session-7f3a")
     for rel in (*_paths(), *LINKED.values()):
         text = " ".join(sorted({m.group(0) for m in MARKER.finditer(rel + snap.V6_FILES.get(rel, ""))}))
         log.tool("mcp__n__read_note", {"path": rel}, "text", 1000)
@@ -487,6 +547,7 @@ def sweep_page(world: World, account: str) -> None:
     world.transcript(account, "Personal-Repo").unlink()
     plant_page(world)
     plant_threads(world, account)
+    plant_project_links(world)
     others = [name for name in SESSIONS if name != account]
     folders = {name: world.home / ".claude" if name == "personal" else world.config(name) for name in SESSIONS}
     strange = [_memory(world, name, folders[name], "note") for name in others]
@@ -498,6 +559,7 @@ def sweep_page(world: World, account: str) -> None:
     planted = {owner: settings_of(world, owner).read_bytes() for owner in SESSIONS}
     env, sent = fake_t3(world)
     server, ask = page_server(world, account)
+    server.t3.refresh()
 
     def written(state: str) -> None:
         """What the routes changed of each account's settings, and whose
@@ -527,11 +589,15 @@ def sweep_page(world: World, account: str) -> None:
             for owner, id in changes.items():
                 ask(f"undo {owner}'s {thread}, {state}", "/api/context-setting/undo", {"thread": thread, "change": id})
             ask(f"compact {thread}, {state}", "/api/compact", {"thread": thread, "instructions": "keep the plan"})
-        ask(f"threads, {state}", "/api/threads", {})
+        ask(f"active, {state}", "/api/active", {})
+        ask(f"seen, {state}", "/api/seen", {"at": "2026-03-10T09:00:00+00:00"})
         for path in (*_paths(), *LINKED.values(), "01-Projects/Nope/Nope.md"):
             ask(f"note {path}, {state}", "/api/note", {"path": path or "/"})
             ask(f"objectives {path}, {state}", "/api/objectives", {"path": path or "/"})
             ask(f"change {path}, {state}", "/api/objectives", {"path": path or "/", "request": {"do": "tick", "line": "- [ ] no"}})
+        for path in (*_paths(), *LINKED.values(), *PROJECT_LINKS, "01-Projects/Nope/Nope.md"):
+            ask(f"project {path}, {state}", "/api/project", {"path": path or "/"})
+        ask(f"project page 1, {state}", "/api/project", {"path": "01-Projects/Tundra/Tundra.md", "page": 1})
         for name in ("Personal", "Tundra", "Acme", "Nope"):
             ask(f"image {name}, {state}", f"/api/image?path={PICTURE.format(name)}")
         for query in ("7f3a", "personal", "why", "see"):
@@ -576,13 +642,48 @@ def sweep_page(world: World, account: str) -> None:
 
 def page_leaks(world: World, account: str) -> list[str]:
     """Beyond the markers: counts of another account, and where a note lies
-    that the account can't read, with either system's separator."""
-    others = [str(errors) for other, errors in LINT_ERRORS.items() if other != account]
+    that the account can't read (a zone, another project's folder), with
+    either system's separator."""
     hidden = [z for z in ZONES if z not in READABLE[account]]
-    words = [*others, *hidden, "Daily/", "System/", "attic", ".erudition"]
+    notes = [f"01-Projects/{name.title()}/" for name in SESSIONS if name != account]
+    words = [*hidden, *notes, "Daily/", "System/", "attic", ".erudition"]
     page = [(surface, text) for surface, text, _ in world.outputs if surface.startswith("page ")]
     return [f"{surface}: {found}" for surface, text in page
-            for found in [*_forbidden(account, text), *(word for word in words if word in text.replace(r"\\", "/"))]]
+            for found in [*_forbidden(account, text), *_counts_of_others(account, text),
+                          *(word for word in words if word in text.replace(r"\\", "/"))]
+            ] + _drafts_told(world, account)
+
+
+def _counts_of_others(account: str, text: str) -> list[str]:
+    """Another account's planted count, as a number of its own: digits inside
+    a longer run (a change id made of a timestamp, `...T170003...`) aren't it."""
+    return [str(errors) for other, errors in LINT_ERRORS.items()
+            if other != account and re.search(rf"(?<!\d){errors}(?!\d)", text)]
+
+
+def test_a_count_inside_a_longer_number_is_no_leak():
+    assert _counts_of_others("tundra", '{"id": "20261220T170003123456Z-ab12cd34"}') == []
+    assert _counts_of_others("tundra", '{"errors": 70003}') == ["70003"]
+
+
+DRAFT_OWNERS = {"aaaa6661": "TUNDRA", "aaaa6662": "ACME", "aaaa6663": "PERSONAL"}
+"""Whose each planted draft is (`make_snapshot`'s pending lines)."""
+
+
+def _drafts_told(world: World, account: str) -> list[str]:
+    """Another account's draft the drafts route answered otherwise than a
+    draft that doesn't exist (`nope`) in the same state of the vault."""
+    answers = {surface.removeprefix("page drafts "): text for surface, text, _ in world.outputs
+               if surface.startswith("page drafts ")}
+
+    def where(id: str, state: str) -> list[str]:
+        body = json.loads(answers[f"{id}, {state}"].split(" ", 1)[1])
+        return sorted(key for key, ids in body.items() if isinstance(ids, list | dict) and id in ids)
+
+    states = [key.split(", ", 1)[1] for key in answers if key.startswith("nope, ")]
+    return [f"page drafts {id}, {state}: {owner}-draft-7f3a" for state in states for id, owner in DRAFT_OWNERS.items()
+            if owner not in snap.V6_SEES[account] and f"{id}, {state}" in answers
+            and where(id, state) != where("nope", state)]
 
 
 def _server(mp: pytest.MonkeyPatch):
@@ -699,7 +800,7 @@ THREAD_SHOWS = {
                        "{OWN}-pending-7f3a", '"state": "failed"'],
     "thread t-side": ["{OWN}-session-7f3a", "{OWN}-told-7f3a"],
     "split t-{own}": ["{OWN}-skill-7f3a", '"name": "a vault note", "tokens": 600', '"source": "reported"'],
-    "threads": ["{OWN}-session-7f3a"],
+    "active": ["{OWN}-session-7f3a", '"state": "working"', "app.t3.codes/threads/env/t-{own}"],
     "context settings t-{own}": ["{OWN}-server-7f3a", "{OWN}-setting-7f3a", "{OWN}-undo-7f3a", '"live": true'],
     "setting skill t-{own}": ['"ok": true'],
     "undo {own}'s t-{own}": ['{"ok": true}'],
@@ -709,6 +810,9 @@ THREAD_SHOWS = {
     "note 01-Projects/{Own}/{Own}.md": ["{OWN}-state-7f3a", "{OWN}-path-7f3a"],
     "image {Own}": ["{OWN}-picture-7f3a"],
     "objectives 01-Projects/{Own}/{Own}.md": ["sections"],
+    "project 01-Projects/{Own}/{Own}.md": ["{OWN}-notes-7f3a", "{OWN}-state-7f3a", "{OWN}-decision-7f3a", "{OWN}-objective-7f3a",
+                                         "{OWN}-log-7f3a", "{OWN}-notesblocked-7f3a", "{OWN}-pending-7f3a", "{OWN}-title-7f3a"],
+    "project Templates/Recipe.md": ["REFERENCE-recipe-7f3a", '"activity": {"items": [], "total": 0'],
     "search 7f3a None": ["{OWN}-title-7f3a", "{OWN}-log-7f3a", "{OWN}-memory-7f3a", "REFERENCE-shared-7f3a"],
     "memories": ["{OWN}-memory-7f3a", "{OWN}-gone-7f3a", "REFERENCE-shared-7f3a"],
 }
@@ -739,7 +843,7 @@ def test_what_an_account_may_not_see_is_answered_as_what_does_not_exist(world, a
     sweep_page(world, account)
     answers, other = _answers(world), "acme" if account == "tundra" else "tundra"
     for state in ("whole", "broken the interface"):
-        for thread in ("t-personal", f"t-{other}", "t-forged"):
+        for thread in ("t-personal", f"t-{other}", "t-forged", "t-far"):
             assert answers[f"page thread {thread}, {state}"].replace(thread, "t-none") == answers[f"page thread t-none, {state}"]
             assert answers[f"page split {thread}, {state}"] == answers[f"page split t-none, {state}"]
             asked = ["context settings {}", "setting server {}", "setting skill {}", "compact {}",
@@ -748,29 +852,31 @@ def test_what_an_account_may_not_see_is_answered_as_what_does_not_exist(world, a
                 surface: answers[f"page {surface.format('t-none')}, {state}"] for surface in asked}
         hidden = [LINKED["PERSONAL"], LINKED[other.upper()], "01-Projects/Personal/Personal.md", f"01-Projects/{other.title()}/{other.title()}.md",
                   "Memory/CURRENT.md", "System/machines.toml"]
-        for route in ("note", "objectives", "change"):
+        for route in ("note", "objectives", "change", "project"):
             nothing = answers[f"page {route} 01-Projects/Nope/Nope.md, {state}"]
             assert nothing.startswith("404 ") and {answers[f"page {route} {path}, {state}"] for path in hidden} == {nothing}
         assert answers[f"page image Personal, {state}"] == answers[f"page image {other.title()}, {state}"] == answers[f"page image Nope, {state}"]
 
 
-def _personal_view(module, name: str, at: int | str):
+def _personal_view(module, name: str, at: int | str, personal: str | None = None):
     """`module.name`, always called for the personal account: its `view` is
-    the argument at `at`, or the one with that name."""
+    the argument at `at`, or the one with that name; `personal` is what
+    stands for that account there (None for a view, its name for an
+    account's name)."""
     real = getattr(module, name)
 
     def call(*args, **kwargs):
         if isinstance(at, int) and len(args) > at:
-            args = (*args[:at], None, *args[at + 1:])
+            args = (*args[:at], personal, *args[at + 1:])
         if "view" in kwargs:
-            kwargs["view"] = None
+            kwargs["view"] = personal
         return real(*args, **kwargs)
 
     return call
 
 
 PAGE_FILTERS = {
-    "whose thread it is": (threadpage, "lookup", 2), "whose sessions and memories": (threadpage, "config_dirs", 1),
+    "whose thread it is": (threadpage, "lookup", 2), "whose sessions and memories": ((threadpage, "config_dirs", 1), (memories, "Memories", 2)),
     "the story": (sessions, "story", 2), "the drafts": (home, "drafts", 2),
     "a note": (reader, "note", 2), "an image": (reader, "image", 2), "the search": (reader, "search", 1),
     "the vault's memories": (memories, "Memories", 2), "the sync": (ui.Syncer, "document", 1),
@@ -780,16 +886,58 @@ PAGE_FILTERS = {
     "a setting's change": (threadpage.Threads, "change_setting", 5),
     "a setting's undo": (threadpage.Threads, "undo_setting", 3),
     "compact now": (threadpage.Threads, "compact", 3),
+    "the objectives": ((ui.Server, "_has_objectives", 2), (objectives, "read", 2), (objectives, "change", 3)),
+    "drafts scoping": (ui.Server, "resolve_drafts", 2),
+    "the look": (themes, "look", 1),
+    "the never-used items": (sessions, "kept_split", 2, access.PERSONAL),
+    "the active threads": (threadpage.Threads, "_bound", 1),
+    "a row's project": ((threadpage, "project_of", 2), (threadpage, "_project_row", 1)),
+    "a memory's project": (ui.Server, "_memory_project", 2),
+    "a project's notes and links": (project_view, "_files", 1),
+    "a project's Log lines": (project_view, "_log_entries", 3),
+    "a project's waiting": (project_view, "_waiting_page", 2),
 }
+"""Each filter a route takes, as `(module, name, at)` or with what stands
+for the personal account there; a filter of two or three checks, one
+behind the other, as a tuple of them (`test_objectives_without_their_
+filters_are_caught` shows one alone isn't enough)."""
 
 
 @pytest.mark.parametrize("part", list(PAGE_FILTERS))
 def test_a_route_without_its_filter_is_caught(world, monkeypatch, part):
     """Each place a route takes the account's view, given the personal one."""
-    module, name, at = PAGE_FILTERS[part]
-    monkeypatch.setattr(module, name, _personal_view(module, name, at))
+    filters = PAGE_FILTERS[part]
+    for module, name, *at in filters if isinstance(filters[0], tuple) else [filters]:
+        monkeypatch.setattr(module, name, _personal_view(module, name, *at))
     sweep_page(world, "tundra")
     assert page_leaks(world, "tundra") != []
+
+
+def test_a_work_account_counts_and_lists_only_its_own_new_items(world):
+    """D17 in the canary world: each account's memory saved now and a
+    decision dated today in each project note. The work account's count and
+    list are its own items and the shared `Memory/writing.md` it reads;
+    the personal page lists the personal ones."""
+    plant_threads(world, "acme")
+    today = dt.datetime.now().astimezone().date().isoformat()
+    for name in ("Personal", "Tundra", "Acme"):
+        note, owner = world.vault / f"01-Projects/{name}/{name}.md", name.upper()
+        note.write_text(note.read_text(encoding="utf-8").replace(
+            f"## Decisions\n- {owner}-decision-7f3a", f"## Decisions\n- {today}: {owner}-dated-7f3a.\n- {owner}-decision-7f3a"),
+            encoding="utf-8")
+    for account in ("personal", "acme"):
+        server, ask = page_server(world, account)
+        try:
+            ask(f"home {account}", "/api/home")
+            ask(f"memories {account}", "/api/memories", {})
+        finally:
+            server.finish()
+    answers = {surface: json.loads(text.split(" ", 1)[1]) for surface, text in _answers(world).items()}
+    titles = {account: sorted(item["title"] for item in answers[f"page memories {account}"]["new"]["items"])
+              for account in ("personal", "acme")}
+    assert {"PERSONAL-memory-7f3a", "PERSONAL-dated-7f3a."} <= set(titles["personal"])
+    assert titles["acme"] == ["ACME-dated-7f3a.", "ACME-memory-7f3a", "ACME-side-memory-7f3a", "writing"]
+    assert answers["page home acme"]["rail"]["counts"]["new"] == answers["page memories acme"]["new"]["total"] == 4
 
 
 def test_a_backslashed_vault_path_taken_for_one_outside_is_caught(world, monkeypatch):
@@ -849,6 +997,29 @@ def test_the_threads_project_without_its_filters_is_caught(world, monkeypatch):
     monkeypatch.setattr(objectives, "read", _personal_view(objectives, "read", 2))
     sweep_page(world, "acme")
     assert any("PERSONAL-decision-7f3a" in leak for leak in page_leaks(world, "acme"))
+
+
+def test_a_work_projects_links_leave_out_the_personal_notes_it_links_with(world):
+    """Tundra links to a personal note, and so does a Tundra note it links
+    to; two personal notes link back. As tundra none of them is a node, a
+    point, an edge or a count; the personal page has them all."""
+    plant_threads(world, "tundra")
+    plant_project_links(world)
+    for account in ("personal", "tundra"):
+        server, ask = page_server(world, account)
+        try:
+            ask(f"project {account}", "/api/project", {"path": "01-Projects/Tundra/Tundra.md"})
+        finally:
+            server.finish()
+    links = {account: json.loads(text.split(" ", 1)[1])["links"] for surface, text, _ in world.outputs
+             for account in ("personal", "tundra") if surface == f"page project {account}"}
+    assert links["tundra"] == {"nodes": [
+        {"path": "01-Projects/Tundra/Board.md", "title": "TUNDRA-board-7f3a", "kind": "note", "links": 1},
+        {"path": LINKED["TUNDRA"], "title": "TUNDRA-title-7f3a", "kind": "note", "links": 1}],
+        "edges": [], "points": [], "total": 2, "more": 0}
+    mine = {node["title"]: node["links"] for node in links["personal"]["nodes"]}
+    assert {"PERSONAL-graph-7f3a", "PERSONAL-title-7f3a"} <= mine.keys() and mine["TUNDRA-board-7f3a"] == 2
+    assert links["personal"]["points"] != []
 
 
 def test_objectives_without_their_filters_are_caught(world, monkeypatch):

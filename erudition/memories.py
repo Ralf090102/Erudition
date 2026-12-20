@@ -78,8 +78,16 @@ class Place:
     rel: str | None = None
 
     @cached_property
+    def cwd(self) -> str:
+        """Where a project folder's sessions ran; "" for the vault's folder,
+        or when no transcript says."""
+        return "" if self.rel is not None else _session_cwd(self.folder.parent)
+
+    @cached_property
     def where(self) -> str:
-        return _VAULT if self.rel is not None else _project_name(self.folder.parent)
+        if self.rel is not None:
+            return _VAULT
+        return re.split(r"[/\\]", self.cwd.rstrip("/\\"))[-1] or _without_home(self.folder.parent.name)
 
 
 @dataclass(frozen=True)
@@ -120,9 +128,13 @@ class Memories:
     Claude config folder on this machine."""
 
     def __init__(self, config: EruditionConfig, config_dirs: dict[str, Path], view: AccountView | None = None,
-                 *, now: Callable[[], dt.datetime] = _utc_now):
+                 *, now: Callable[[], dt.datetime] = _utc_now, project_of: Callable[[str], dict[str, str] | None] | None = None):
+        """`project_of` names the project a session in a folder works on, as
+        the viewer may see it; without it no memory carries a project."""
         self.config, self.vault, self.view, self.now = config, config.vault_path, view, now
         self.config_dirs = config_dirs
+        self.project_of = project_of
+        self._projects: dict[str, dict[str, str] | None] = {}
         self.trash_dir = self.vault / WORKDIR / TRASH
 
     def places(self) -> list[Place]:
@@ -274,10 +286,17 @@ class Memories:
             modified = 0.0
         return {
             "id": _memory_id(place.key, path.name), "account": place.account, "where": place.where,
-            **_described_text(path.name, text), "text": text,
+            "project": self._project(place), **_described_text(path.name, text), "text": text,
             "modified": dt.datetime.fromtimestamp(modified, dt.timezone.utc).isoformat(timespec="seconds"),
             "writable": self._writable(place), "version": digest(data),
         }
+
+    def _project(self, place: Place) -> dict[str, str] | None:
+        if not place.cwd or self.project_of is None:
+            return None
+        if place.cwd not in self._projects:
+            self._projects[place.cwd] = self.project_of(place.cwd)
+        return self._projects[place.cwd]
 
     @contextlib.contextmanager
     def _locked(self, place: Place) -> Iterator[None]:
@@ -568,19 +587,17 @@ def _accepted(data: bytes, text: str) -> bytes | None:
     return new.replace("\n", "\r\n" if "\r\n" in old else "\n").encode()
 
 
-def _project_name(project: Path) -> str:
-    """The folder name a project's sessions ran in, from its newest
-    transcripts; else Claude Code's name for the project, without the home
-    folder. A session that
-    started in this very folder wins over one that only moved here."""
+def _session_cwd(project: Path) -> str:
+    """The folder a project's sessions ran in, from its newest transcripts;
+    "" when none says. A session that started in this very folder wins over
+    one that only moved here."""
     found = ""
     for path in _newest(project.glob("*.jsonl"))[:_TRANSCRIPTS_READ]:
         cwd = _first_cwd(path)
         if claude_project_slug(Path(cwd)) == project.name:
-            found = cwd
-            break
+            return cwd
         found = found or cwd
-    return re.split(r"[/\\]", found.rstrip("/\\"))[-1] or _without_home(project.name)
+    return found
 
 
 def _without_home(slug: str) -> str:

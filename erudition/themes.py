@@ -29,21 +29,35 @@ Appearance = Literal["light", "dark"]
 APPEARANCES: tuple[Appearance, ...] = ("light", "dark")
 FOLDER = "System/erudition-themes"
 """Where a vault keeps its own themes, one JSON file each."""
-DEFAULT = "erudition"
-DEFAULT_ACCENT = "#4f5bd5"
+DEFAULT = "ridge"
+DEFAULT_ACCENT = "#d42a20"
+REMOVED = ("erudition", "paper", "slate", "moss", "dusk")
+"""Built-ins before 0.18; a kept setting naming one gets `DEFAULT`."""
 MAX_BYTES = 64 * 1024
 MAX_FILES = 100
 MAX_NAME = 40
 _HEX = re.compile(r"#(?:[0-9a-fA-F]{3}){1,2}")
 _STEM = re.compile(r"[A-Za-z0-9][A-Za-z0-9 _.-]{0,59}")
 
+BARS = ("contextConversation", "contextToolResults", "contextServers", "contextMemory", "contextSystem")
+"""The context bar's five groups, in the bar's order."""
+PANEL_BARS = tuple(f"panel{bar[0].upper()}{bar[1:]}" for bar in BARS)
+"""The same five drawn on the panel."""
+RENAMED = {"contextSetup": "contextSystem", "contextNotes": "contextMemory"}
+"""0.17's bar roles, no longer drawn: a theme file that sets one sets the
+role that replaced it, with a note."""
 ROLES = (
     "canvas", "surface", "text", "textMuted", "border", "input", "accent", "accentForeground", "accentSurface",
+    "accentFill", "accentFillForeground",
     "focus", "error", "codeBackground", "changeBackground", "searchMatchBackground",
-    "contextSetup", "contextConversation", "contextNotes",
+    "panel", "panelText", "panelMuted", "panelAccent", "rule", "ok", *BARS, *PANEL_BARS,
 )
 """Every colour the page uses. Names follow T3 Code's where they mean the
-same thing; the last five are the page's own."""
+same thing; from `searchMatchBackground` on they are the page's own. The
+panel is the one contrasting region of a view (paper on a dark canvas,
+near-black on a light one), and the roles named `panel…` are drawn on it.
+`accentFill` is the one filled button's ground, with white text in both
+appearances; a focus ring on the panel is drawn in `panelAccent`."""
 
 TEXT_ON = {
     "text": ("canvas", "surface", "codeBackground", "changeBackground", "searchMatchBackground", "accentSurface"),
@@ -51,16 +65,21 @@ TEXT_ON = {
     "accent": ("canvas", "surface"),
     "error": ("canvas", "surface"),
     "accentForeground": ("accent",),
+    "accentFillForeground": ("accentFill",),
     "canvas": ("text", "error"),
+    "panelText": ("panel",),
+    "panelMuted": ("panel",),
+    "panelAccent": ("panel",),
 }
 """Each foreground, with every background the page puts it on (the toast and
 the "gone" bar draw the canvas colour on text and on error)."""
 SHAPES_ON = {
     "input": ("canvas", "surface"),
     "focus": ("canvas", "surface"),
-    "contextSetup": ("surface",),
-    "contextConversation": ("surface",),
-    "contextNotes": ("surface",),
+    "rule": ("canvas", "surface"),
+    "ok": ("canvas", "surface"),
+    **dict.fromkeys(BARS, ("canvas", "surface")),
+    **dict.fromkeys(PANEL_BARS, ("panel",)),
 }
 """Each shape that must be seen, with the backgrounds it sits on."""
 TEXT_RATIO, SHAPE_RATIO = 4.5, 3.0
@@ -68,6 +87,8 @@ CANVAS_BAND: dict[str, tuple[float, float]] = {"light": (0.94, 0.985), "dark": (
 """The OKLCH lightness a canvas may have: a theme's `canvas` outside it is
 moved in, so that text and every tint above it can still be read."""
 CANVAS_CHROMA = 0.04
+PANEL_FAR = {"light": 0.94, "dark": 0.2}
+"""The OKLCH lightness a panel reaches at least (light) or at most (dark)."""
 
 
 @dataclass(frozen=True)
@@ -84,17 +105,12 @@ class Theme:
 
 BUILT_IN = {
     theme.id: theme for theme in (
-        Theme("erudition", "Erudition", "#fbfbfa", DEFAULT_ACCENT),
-        Theme("paper", "Paper", "#f7f3ec", "#b0532c"),
-        Theme("slate", "Slate", "#f3f5f8", "#2f6fdb"),
-        Theme("moss", "Moss", "#f4f6f1", "#3d7a4f"),
-        Theme("dusk", "Dusk", "#15161e", "#9d8cf5"),
+        Theme("ridge", "Ridge", "#0b0b0c", DEFAULT_ACCENT, variants={"light": {"canvas": "#f4f1ec"}}),
     )
 }
 
 ACCENTS = {
-    "Indigo": DEFAULT_ACCENT, "Blue": "#2f6fdb", "Teal": "#13837a", "Green": "#3d7a4f",
-    "Amber": "#b7791f", "Rust": "#b0532c", "Rose": "#c2416b", "Violet": "#8458d8", "Graphite": "#5c6370",
+    "Red": DEFAULT_ACCENT, "Amber": "#b7791f", "Green": "#3d7a4f", "Blue": "#2f6fdb", "Violet": "#8458d8", "Rose": "#c2416b",
 }
 """The swatches the page offers; any other hex colour works too."""
 
@@ -137,8 +153,8 @@ def available(vault: Path, view: AccountView | None) -> tuple[list[Theme], list[
 
 def find(vault: Path, view: AccountView | None, id: str) -> Theme:
     """The theme `id` names when the account may use it, else the default."""
-    if id in BUILT_IN:
-        return BUILT_IN[id]
+    if id in BUILT_IN or id in REMOVED:
+        return BUILT_IN.get(id, BUILT_IN[DEFAULT])
     themes, _ = available(vault, view)
     return next((theme for theme in themes if theme.id == id), BUILT_IN[DEFAULT])
 
@@ -193,9 +209,12 @@ def theme_from(id: str, data: dict[str, object], source: Literal["built-in", "va
 def _roles(value: object, where: str, notes: list[str]) -> dict[str, str]:
     if not isinstance(value, dict):
         raise ValueError(f"its {where} isn't an object")
-    roles = {}
+    roles: dict[str, str] = {}
     for role, colour in value.items():
-        if role not in ROLES:
+        if role in RENAMED and is_hex(colour):
+            notes.append(f"{where}: {role} is now {RENAMED[role]}")
+            roles.setdefault(RENAMED[role], _long(colour))
+        elif role not in ROLES:
             notes.append(f"{where}: no role {str(role)[:30]!r}")
         elif not is_hex(colour):
             raise ValueError(f"{where}.{role} isn't a hex colour")
@@ -237,13 +256,44 @@ def palette(theme: Theme, appearance: Appearance, accent: str | None = None) -> 
     put("accentForeground", _on(p["accent"]))
     if contrast(p["accent"], p["accentForeground"]) < TEXT_RATIO and "accent" not in own:
         p["accent"] = _ensure(p["accent"], [p["accentForeground"]], TEXT_RATIO)
+    fill = put("accentFill", _ensure(_hex(accent_lch), ["#ffffff"], TEXT_RATIO))
+    put("accentFillForeground", "#ffffff" if contrast("#ffffff", fill) >= TEXT_RATIO else _on(fill))
     put("focus", p["accent"])
     put("error", _ensure(_hex((0.72, 0.16, 25) if dark else (0.5, 0.19, 27)), backs, TEXT_RATIO))
-    bar = [p["surface"]]
-    put("contextSetup", _ensure(_hex((0.62 if dark else 0.48, 0.17, 290)), bar, SHAPE_RATIO))
-    put("contextConversation", _ensure(_hex((0.68 if dark else 0.57, 0.15, 250)), bar, SHAPE_RATIO))
-    put("contextNotes", _ensure(_hex((0.78 if dark else 0.68, 0.15, 75)), bar, SHAPE_RATIO))
+    put("rule", _ensure(_hex((0.6 if dark else 0.62, tint, hue)), backs, SHAPE_RATIO))
+    put("ok", _ensure(_hex(_GREEN[dark]), backs, SHAPE_RATIO))
+    for role, colour in zip(BARS, _bars(dark, hue), strict=True):
+        put(role, _ensure(colour, backs, SHAPE_RATIO))
+    panel_dark = _luminance(p["canvas"]) >= 0.18
+    put("panel", _panel(_canvas(theme, "dark" if panel_dark else "light", accent_lch), panel_dark))
+    ground = _lch(p["panel"])
+    put("panelText", _ensure(_hex((0.94 if panel_dark else 0.21, min(ground[1], 0.012), ground[2])), [p["panel"]], 7.0))
+    put("panelMuted", _ensure(_hex((0.74 if panel_dark else 0.47, min(ground[1], 0.015), ground[2])), [p["panel"]], TEXT_RATIO))
+    put("panelAccent", _ensure(_hex(accent_lch), [p["panel"]], TEXT_RATIO))
+    for role, colour in zip(PANEL_BARS, _bars(panel_dark, ground[2]), strict=True):
+        put(role, _ensure(colour, [p["panel"]], SHAPE_RATIO))
     return {role: p[role] for role in ROLES}
+
+
+def _panel(ground: str, dark: bool) -> str:
+    """The other appearance's canvas, taken to the far end of its band."""
+    l, c, h = _lch(ground)
+    far = min(l, PANEL_FAR["dark"]) if dark else max(l, PANEL_FAR["light"])
+    return ground if far == l else _hex((far, c, h))
+
+
+_GREEN = {True: (0.795, 0.096, 157.0), False: (0.566, 0.117, 155.0)}
+
+
+def _bars(dark: bool, hue: float) -> list[str]:
+    """The five groups' colours on a dark or a light ground, before contrast:
+    the conversation in the text's tone, tool results amber, servers blue,
+    memory green, the system a grey. Blue and green differ in lightness as
+    well as hue, so scripts/palette_check.py tells them apart for
+    colour-blind eyes."""
+    if dark:
+        return [_hex(lch) for lch in ((0.947, 0.004, hue), (0.764, 0.13, 74), (0.73, 0.12, 246), (0.81, 0.11, 140), (0.57, 0.012, hue))]
+    return [_hex(lch) for lch in ((0.191, 0.0, hue), (0.606, 0.136, 65), (0.47, 0.12, 266), (0.55, 0.11, 140), (0.63, 0.013, hue))]
 
 
 def shortfalls(colours: dict[str, str]) -> list[str]:
@@ -252,6 +302,17 @@ def shortfalls(colours: dict[str, str]) -> list[str]:
     pairs += [(f, b, SHAPE_RATIO) for f, backs in SHAPES_ON.items() for b in backs]
     return [f"{f} on {b} {contrast(colours[f], colours[b]):.1f}:1" for f, b, need in pairs
             if contrast(colours[f], colours[b]) < need]
+
+
+def _gone(vault: Path, view: AccountView | None, theme_id: str, listed: list[str]) -> str | None:
+    """The kept vault theme `theme_id` when its file has gone from a folder
+    the account may read; a file it may not read is never named."""
+    stem = theme_id.removeprefix("vault/")
+    if stem == theme_id or not _STEM.fullmatch(stem) or theme_id in listed:
+        return None
+    if view is not None and not view.may(f"{FOLDER}/{stem}.json", "read"):
+        return None
+    return theme_id
 
 
 def look(vault: Path, view: AccountView | None, theme_id: str, accent: str) -> dict[str, object]:
@@ -263,6 +324,7 @@ def look(vault: Path, view: AccountView | None, theme_id: str, accent: str) -> d
     notes = [*theme.notes, *(f"{a}: {s}" for a in APPEARANCES for s in shortfalls(palettes[a]))]
     return {
         "theme": theme.id, "palettes": palettes, "notes": notes,
+        "missing": _gone(vault, view, theme_id, [t.id for t in themes] + [r.id for r in refused]),
         "themes": [{"id": t.id, "name": t.name, "source": t.source,
                     "swatch": [palette(t, "light")["canvas"], palette(t, "dark")["canvas"], t.accent or DEFAULT_ACCENT]}
                    for t in themes],

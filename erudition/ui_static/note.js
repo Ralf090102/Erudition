@@ -1,7 +1,7 @@
 /* A note to read. The server sends a tree of `[tag, attrs, kids]`; only the
    tags and attributes below become elements, anything else leaves its text. */
 
-import {S, address, drawSoon} from "./state.js";
+import {S, address, routeOf, drawSoon} from "./state.js";
 import {h, title, muted, noteLink, inObsidian, fold, table, failed} from "./dom.js";
 import {folderName, stem, when, dayOf, dayName, time} from "./format.js";
 import {ask, call} from "./server.js";
@@ -10,7 +10,7 @@ import {changedHere} from "./thread.js";
 
 const KEPT = 20, SAME_WRITE_MS = 120_000;
 const WITH_OBJECTIVES = ["project", "area"];
-const N = {asked: 0, notes: new Map(), error: null, images: new Map()};
+const N = {asked: 0, notes: new Map(), error: null, images: new Map(), long: new Map(), landed: null, landing: false};
 const shown = () => N.notes.get(S.route.arg);
 
 async function load() {
@@ -35,8 +35,9 @@ async function load() {
   if (N.notes.size > KEPT) N.notes.delete(N.notes.keys().next().value);
   if (wasError || note.text !== before?.text || note.objectives !== before.objectives || listed(path) !== list) drawSoon();
 }
-function enter(from) {
+function enter(from, fresh) {
   N.error = null;
+  remember(fresh);
   if (from !== S.route.arg) {
     N.images.forEach(image => image.url && URL.revokeObjectURL(image.url));
     N.images.clear();
@@ -51,7 +52,22 @@ const ALIGNED = new Set(["left", "center", "right"]);
 const WEB = /^(https?:\/\/|mailto:)/i;
 
 const node = (tree, open) => typeof tree === "string" ? tree : element(tree, open);
-const all = (kids, open) => kids.map(kid => node(kid, open));
+const all = (kids, open) => glued(kids.map(kid => node(kid, open)));
+/* Code and the stop after it stay on one line: a comma never starts one (F10). */
+const STOP = /^[,.;:!?)\]]+/;
+function glued(nodes) {
+  const out = [];
+  for (const one of nodes) {
+    const before = out.at(-1), stop = typeof one === "string" && STOP.exec(one);
+    if (stop && before instanceof Element && before.tagName === "CODE") {
+      out[out.length - 1] = h("span", {class: "glued"}, before, stop[0]);
+      out.push(one.slice(stop[0].length));
+    } else {
+      out.push(one);
+    }
+  }
+  return out;
+}
 const isTask = kids => kids[0]?.[0] === "check" || (kids[0]?.[0] === "p" && kids[0][2][0]?.[0] === "check");
 const words = tree => typeof tree === "string" ? tree : tree[2].map(words).join("");
 
@@ -128,24 +144,155 @@ function changed(note) {
   return `changed ${said}${Math.abs(here - at) < SAME_WRITE_MS ? " by this thread" : ""}`;
 }
 function view() {
-  const note = shown(), back = h("button", {type: "button", "data-k": "back", onclick: () => dispatchEvent(new Event("goback"))}, backWord());
-  if (!note) return [h("div", {class: "row"}, back), N.error ? [title(stem(S.route.arg)), N.error.status === 404 ? h("p", {class: "muted", role: "alert"}, `${N.error.error}.`)
-    : failed("This note couldn't be loaded.", `${N.error.error}.`, load), unsaved(S.route.arg)] : [title(stem(S.route.arg)), muted("Loading")]];
-  const [heading, blocks] = headed(note);
-  return [h("div", {class: "row"}, back, inObsidian(note.open, "Open in Obsidian", "button")),
-    h("article", {class: "card note"}, heading, muted([folderName(note.folder), changed(note)].filter(Boolean).join(" · ")),
-      note.properties.length ? fold(`properties ${note.path}`, `Properties, ${note.properties.length}`, table(note.properties.map(([name, value]) => [name, value])), {class: "small"}) : null,
-      h("div", {class: "text"}, withObjectives(note, blocks)),
-      note.cut ? muted("This note is long, so only its start is shown.") : null,
-      note.linked_from.length ? h("section", {id: "linked"}, h("h2", {}, "Linked from"), h("ul", {class: "bare"}, note.linked_from.map(link => h("li", {}, noteLink(link, link.title))))) : null)];
+  const note = shown();
+  if (!note) return N.error ? [title(stem(S.route.arg)), N.error.status === 404 ? h("p", {class: "muted", role: "alert"}, `${N.error.error}.`)
+    : failed("This note couldn't be loaded.", `${N.error.error}.`, load), unsaved(S.route.arg)] : [title(stem(S.route.arg)), muted("Loading")];
+  const [heading, blocks] = headed(note), text = h("div", {class: "text"}, withObjectives(note, blocks));
+  const propertiesKey = `properties ${note.path}`, find = S.route.params.get("find"), line = S.route.params.get("line") ?? "";
+  const properties = note.properties.length ? fold(propertiesKey, `Properties, ${note.properties.length}`, table(note.properties.map(([name, value]) => [name, value])), {class: "small"}) : null;
+  /* A match in the frontmatter is among the properties, which open to show it. */
+  const inProperties = find && !marked(text, find, line) && properties && marked(properties, find, line);
+  if (inProperties) {
+    S.open.add(propertiesKey);
+    properties.open = true;
+  }
+  const found = !!find && (inProperties || !!text.querySelector(".found"));
+  if (found) land();
+  const lost = find && !found ? h("p", {class: "small muted", role: "status"},
+    `\u201c${find}\u201d isn't in ${note.cut ? "the part of this note shown here" : "this note now: it changed after the search"}.`) : null;
+  const article = h("article", {class: "card note"}, h("div", {class: "row"}, h("div", {}, heading), inObsidian(note.open, "Open in Obsidian", "button")),
+    muted([folderName(note.folder), changed(note)].filter(Boolean).join(" · ")), lost, properties,
+    text, note.cut ? muted("This note is long, so only its start is shown.") : null,
+    note.linked_from.length ? h("section", {id: "linked"}, h("h2", {}, "Linked from"), h("ul", {class: "bare"}, note.linked_from.map(link => h("li", {}, noteLink(link, link.title))))) : null);
+  return h("div", {class: "reading"}, article, contents(note.path, blocks));
 }
-function backWord() {
-  const {from} = S.entry ?? {};
-  return {thread: "Back to the thread", home: "Back to Home", search: "Back to the search", memories: "Back to the memories", note: "Back"}[from ?? (S.thread ? "thread" : "home")];
+
+/* --- a long note's contents: its h2 and h3, shown once the note is over
+   three screens tall --- */
+
+const SCREENS = 3;
+function contents(path, blocks) {
+  const heads = blocks.filter(tree => tree[0] === "h2" || tree[0] === "h3").map(tree => [tree[0], words(tree).trim()]).filter(([, name]) => name);
+  if (heads.length < 2) return null;
+  const nav = h("nav", {class: "contents vr", "aria-label": "Contents", "data-path": path, hidden: N.long.get(path) !== true},
+    h("p", {class: "mono muted"}, "Contents"),
+    h("ul", {class: "bare"}, heads.map(([tag, name]) => h("li", {class: tag}, h("a", {href: address("note", path, {at: name}), "data-k": `contents ${name}`,
+      onclick: event => jump(event, name)}, name)))));
+  requestAnimationFrame(() => measure(path, nav));
+  return nav;
 }
+function measure(path, nav) {
+  const article = document.querySelector(".reading .note");
+  if (!article || !nav.isConnected) return;
+  const isLong = article.offsetHeight > SCREENS * innerHeight;
+  N.long.set(path, isLong);
+  nav.hidden = !isLong;
+}
+/* A window that grows or shrinks changes what three screens are. */
+addEventListener("resize", () => requestAnimationFrame(() => {
+  const nav = document.querySelector(".reading nav.contents");
+  if (nav) measure(nav.dataset.path, nav);
+}));
+/* A heading of this note is shown where it is; the address stays. */
+function jump(event, name) {
+  const heading = headingAt(name);
+  if (!heading || event.ctrlKey || event.metaKey || event.shiftKey) return;
+  event.preventDefault();
+  heading.tabIndex = -1;
+  heading.scrollIntoView();
+  heading.focus({preventScroll: true});
+}
+
+/* --- a search's line: the block that holds it, its words marked, scrolled
+   to once a visit --- */
+
+const folded = text => text.normalize("NFD").replace(/\p{M}/gu, "");
+const plainWords = text => folded(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
+const BLOCKS = "p, li, td, th, h2, h3, h4, h5, h6, pre";
+const escaped = word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+/* Of the blocks that hold every word asked, the narrowest that holds the
+   line's words (less its ends, which a cut may have left short), else the
+   narrowest of them. */
+function marked(text, query, line) {
+  const asked = [...new Set(plainWords(query))];
+  if (!asked.length) return null;
+  const lineWords = plainWords(line), inner = lineWords.length > 2 ? lineWords.slice(1, -1) : lineWords;
+  const blocks = [...text.querySelectorAll(BLOCKS)].map(el => [el, ` ${plainWords(ownText(el).map(node => node.textContent).join("")).join(" ")} `]);
+  const holding = blocks.filter(([, said]) => asked.every(word => said.includes(` ${word}`)));
+  const byLine = inner.length ? holding.filter(([, said]) => said.includes(` ${inner.join(" ")} `)) : [];
+  const candidates = byLine.length ? byLine : holding;
+  const chosen = candidates.sort(([, a], [, b]) => a.length - b.length)[0]?.[0];
+  if (!chosen) return null;
+  chosen.classList.add("found");
+  const pattern = new RegExp(`(?<![\\p{L}\\p{N}])(?:${asked.map(escaped).join("|")})`, "giu");
+  for (const node of ownText(chosen)) {
+    const own = node.textContent, said = folded(own);
+    if (said.length !== own.length) continue;
+    const parts = [];
+    let at = 0;
+    for (const hit of said.matchAll(pattern)) {
+      parts.push(own.slice(at, hit.index), h("mark", {}, own.slice(hit.index, hit.index + hit[0].length)));
+      at = hit.index + hit[0].length;
+    }
+    if (parts.length) node.replaceWith(...parts, own.slice(at));
+  }
+  return chosen;
+}
+/* The note's own text in `el`: an image's name, shown until the image
+   comes, isn't. */
+function ownText(el) {
+  const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = [];
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement.closest("[data-image]")) nodes.push(node);
+  return nodes;
+}
+/* Until the reader moves, an image that arrives above the line doesn't move it away. */
+function land() {
+  if (N.landed === S.entry?.id) return;
+  N.landed = S.entry?.id;
+  N.landing = true;
+  setTimeout(toFound);
+}
+const toFound = () => document.querySelector(".reading .found")?.scrollIntoView({block: "center"});
+addEventListener("grown", () => { if (N.landing) toFound(); });
+for (const moved of ["wheel", "pointerdown", "keydown", "touchstart"]) addEventListener(moved, () => { N.landing = false; }, {passive: true, capture: true});
+
+/* --- the way back (R2): the band names the view this note was opened from,
+   and following it goes back to it as it was --- */
+
+const PLACES = {home: "Home", thread: "Thread", search: "Search", memories: "Memories", log: "Log", health: "Health", waiting: "Waiting on you",
+  objectives: "Objectives", settings: "Settings"};
+let left = "#/";
+addEventListener("hashchange", event => { left = new URL(event.oldURL).hash || "#/"; }, true);
+function placeOf(hash) {
+  const route = routeOf(hash);
+  if (route.name === "note") return N.notes.get(route.arg)?.title ?? stem(route.arg);
+  if (route.name === "project") return stem(route.arg);
+  return PLACES[route.name] ?? "Back";
+}
+/* `fresh`: this visit is a new step in the tab's history, so the step
+   before it is where it came from. */
+function remember(fresh) {
+  if (!fresh || S.route.name !== "note" || !S.entry?.from) return;
+  S.entry.back = {hash: left, word: placeOf(left)};
+  history.replaceState(S.entry, "");
+}
+function band() {
+  const back = S.route.name === "note" ? S.entry?.back : null;
+  const crumbs = [["Home", address("home")]];
+  if (back && back.hash !== address("home")) crumbs.push([back.word, back.hash]);
+  return {back: crumbs, place: "Note"};
+}
+document.addEventListener("click", event => {
+  const link = event.target.closest?.("#bar .crumbs a"), back = S.entry?.back;
+  if (!link || !back || S.route.name !== "note" || event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+  if (link.getAttribute("href") !== back.hash) return;
+  event.preventDefault();
+  dispatchEvent(new Event("goback"));
+}, true);
+
 /* The heading a link leads to, if the note has it. */
 export function headingAt(name) {
   const same = text => text.replace(/\s+/g, " ").trim().toLowerCase();
   return [...document.querySelectorAll(".note .text :is(h1, h2, h3, h4, h5, h6)")].find(el => same(el.textContent) === same(name));
 }
-export default {load, view, enter, ready: () => !!(shown() || N.error), title: () => shown()?.title ?? stem(S.route.arg)};
+export default {load, view, enter, band, ready: () => !!(shown() || N.error), title: () => shown()?.title ?? stem(S.route.arg)};

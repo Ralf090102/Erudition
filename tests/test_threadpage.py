@@ -80,11 +80,22 @@ def test_a_link_out_of_the_accounts_folder_is_followed(vault, acme, tmp_path):
     link.symlink_to(tmp_path / "home/.claude/projects/-code" / f"{GARDEN}.jsonl")
     threadpage.bind(vault, "thread-linked", str(link))
     assert threadpage.lookup(vault, "thread-linked", acme) is None
-    assert GARDEN not in json.dumps(threadpage.Threads(ui_world.config()).listing(acme))
+    assert [row["thread"] for row in active_rows(vault, acme)] == ["thread-bakery"]
     own = tmp_path / "home/.claude-acme/projects"
     own.rename(own.with_name("moved"))
     own.symlink_to(tmp_path / "home/.claude/projects", target_is_directory=True)
-    assert threadpage.Threads(ui_world.config()).listing(acme) == []
+    assert threadpage.config_dirs(vault, acme) == {} and active_rows(vault, acme) == []
+
+
+def active_rows(vault: Path, view: AccountView) -> list[dict]:
+    """`/api/active`'s rows for `view`, a minute after the newest session's
+    last write; T3 Code answers nothing."""
+    threads = threadpage.Threads(ui_world.config())
+    writes = [sessions._timestamp(threads._record(bound).updated)
+              for bound in map(lambda thread: threadpage.lookup(vault, thread), ("thread-garden", "thread-bakery"))
+              if bound is not None]
+    now = max(stamp for stamp in writes if stamp is not None) + dt.timedelta(minutes=1)
+    return threads.active(view, dict(threadpage.DEFAULTS), now, lambda thread: None)
 
 
 def test_a_folder_two_accounts_share_is_shown_to_the_personal_one_only(vault, acme):
@@ -173,7 +184,8 @@ def test_a_project_an_account_may_not_read_is_none(vault, acme, tmp_path):
     assert threadpage.project_of(ui_world.config(), cwd, acme) is None
 
 
-DEFAULT_SETTINGS = {"open_in_threads": True, "theme": "erudition", "appearance": "system", "accent": ""}
+DEFAULT_SETTINGS = {"open_in_threads": True, "theme": "ridge", "appearance": "system", "accent": "", "idle_hours": 2,
+                    "today_lines": 12, "near_limit": 80, "motion": "system", "breakdown_open": "largest"}
 
 
 def test_settings_are_kept_per_account_and_default_to_on(vault):
