@@ -310,7 +310,7 @@ h2 + .item { border-top: 0; padding-top: 0; }
 .ridge .label.now text { fill: var(--ground); }
 .ridge text.axis { font: 9px var(--mono); letter-spacing: 0.06em; fill: var(--ink-muted); }
 .ridge .at { position: absolute; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; transform: translate(-50%, -50%); }
-.ridge .at:hover, .ridge .at:active { background: color-mix(in oklab, var(--ink) 12%, transparent); }
+.ridge .at.hot, .ridge .at:active { background: color-mix(in oklab, var(--ink) 12%, transparent); }
 .ridge .tip { bottom: auto; transform: translate(-12px, calc(-100% - 14px)); background: var(--ink); color: var(--ground); font-size: 12px; }
 .ridge .tip.left { transform: translate(calc(-100% + 12px), calc(-100% - 14px)); }
 

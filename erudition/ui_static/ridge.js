@@ -115,7 +115,7 @@ export function ridge(points, marks, limit, {ground = "canvas", interactive = fa
     return best;
   };
   const shown = (marks ?? []).map(mark => ({...mark, i: nearest(mark.at)})).filter(mark => mark.i >= 0)
-    .map(mark => ({...mark, x: xs[mark.i], y: y(mark.tokens ?? points[mark.i][1])})).sort((a, b) => a.x - b.x);
+    .map(mark => ({...mark, tokens: mark.tokens ?? points[mark.i][1], x: xs[mark.i], y: y(mark.tokens ?? points[mark.i][1])})).sort((a, b) => a.x - b.x);
   const labels = place([
     ...(limit ? [{text: `COMPACTS AT ${size(limit).toUpperCase()}`, x: 0, y: 0, fixed: Math.max(y(limit) - LABEL_H - 2, 0), kind: "limit"}] : []),
     ...(last ? [{text: `NOW ${size(last[1]).toUpperCase()}`, x: RIGHT, y: y(last[1]), align: "end", kind: "now"}] : []),
@@ -148,9 +148,12 @@ function said(points, limit) {
     .filter(Boolean).join("; ") + ".";
 }
 /* A tip on hover and focus, gone on Escape, on blur and when the pointer
-   leaves. */
+   leaves. Points close together have overlapping hover areas, so the
+   pointer shows the point nearest it, within a point's reach. */
+const REACH_PX = 12;
 function tips(plot, spots) {
   const tip = h("div", {class: "tip", hidden: true, "aria-hidden": "true"});
+  let hot = null;
   const show = spot => {
     tip.replaceChildren(h("p", {class: "head"}, `${time(spot.at)} · ${size(spot.tokens ?? 0)}`), spot.label ? h("p", {}, spot.label) : null);
     tip.style.left = `${spot.x / W * 100}%`;
@@ -159,15 +162,32 @@ function tips(plot, spots) {
     tip.hidden = false;
   };
   const hide = () => { tip.hidden = true; };
-  for (const spot of spots) {
+  const point = (dot, on) => {
+    hot?.classList.remove("hot");
+    hot = on ? dot : null;
+    hot?.classList.add("hot");
+  };
+  const dots = spots.map(spot => {
     const dot = h("button", {type: "button", class: "at", "aria-label": `${time(spot.at)}: ${size(spot.tokens ?? 0)}${spot.label ? `, ${spot.label}` : ""}`,
-      onfocus: () => show(spot), onblur: hide, onmouseenter: () => show(spot), onmouseleave: hide,
+      onfocus: () => show(spot), onblur: hide,
       onkeydown: event => { if (event.key === "Escape") { hide(); event.preventDefault(); } }});
     dot.style.left = `${spot.x / W * 100}%`;
     dot.style.top = `${spot.y / H * 100}%`;
-    plot.append(dot);
-  }
-  plot.append(tip);
+    return dot;
+  });
+  plot.addEventListener("pointermove", event => {
+    const reach = dots.map(dot => dot.getBoundingClientRect())
+      .map(box => Math.hypot(box.left + box.width / 2 - event.clientX, box.top + box.height / 2 - event.clientY));
+    const near = reach.reduce((best, d, i) => d <= REACH_PX && (best < 0 || d < reach[best]) ? i : best, -1);
+    if (near < 0) {
+      point(null, false);
+      return hide();
+    }
+    point(dots[near], true);
+    show(spots[near]);
+  });
+  plot.addEventListener("pointerleave", () => { point(null, false); hide(); });
+  plot.append(...dots, tip);
 }
 
 /* --- a thread's card --- */

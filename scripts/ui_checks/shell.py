@@ -646,6 +646,31 @@ def check_the_ridge_tip_and_its_words(site: Callable[..., Site]) -> None:
     assert still.locator(".at").count() == 0 and still.locator(".tip").count() == 0
 
 
+def check_the_nearest_ridge_mark_wins_the_hover(site: Callable[..., Site]) -> None:
+    """Marks two minutes apart on a narrow ridge have overlapping hover
+    areas: the pointer on a mark's dot, or nearer it than the next, shows
+    that mark's label and the running total there (07's critic)."""
+    s = site(normal)
+    page = s.page
+    points = grown(30)
+    box = draw(page, "ridge", [points, MARKS[:2], 900_000, {"ground": "panel", "interactive": True}], 300, "panel")
+    box.scroll_into_view_if_needed()
+    dots = box.locator("circle.mark")
+    tip = box.locator(".tip")
+    for i, (mark, lean) in enumerate(((MARKS[0], 2), (MARKS[1], -2), (MARKS[0], 0), (MARKS[1], 0))):
+        at = dots.nth(i % 2).bounding_box()
+        assert at
+        page.mouse.move(at["x"] + at["width"] / 2 + lean, at["y"] + at["height"] / 2)
+        words = squeeze(tip.inner_text()) if tip.is_visible() else "no tip"
+        assert mark["label"] in words and f"{local(mark['at'])} · {kilo(mark['tokens'])}" in words, (mark["label"], lean, words)
+    page.mouse.move(0, 0)
+    assert not tip.is_visible()
+    untold = [{**mark, "tokens": None} for mark in MARKS[:2]]
+    box = draw(page, "ridge", [points, untold, 900_000, {"ground": "panel", "interactive": True}], 400, "panel")
+    box.locator(".at").first.focus()
+    assert f"· {kilo(points[3][1])}" in box.locator(".tip").inner_text(), "a mark without tokens shows the running total at its point"
+
+
 ROW = {"thread": "thread-shop", "title": "Order form and prices", "project": {"letter": "B", "name": "Bakery", "path": "01-Projects/Bakery/Bakery.md"},
        "machine": "This Mac", "state": "working", "since": "2026-03-10T09:12:00+01:00", "waiting_known": True, "tokens": 324_000,
        "compacts_at": 900_000, "share": 0.36, "near": False, "groups": {"conversation": 140_000, "tools": 90_000, "servers": 61_000, "memory": 14_000, "system": 19_000},
