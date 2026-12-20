@@ -411,9 +411,8 @@ class _Home:
         """The side rail: counts, the viewer's projects with their threads
         and objectives, its machines, whose page it is, and what couldn't
         be found for its threads."""
-        today = sum(1 for entry in self.log_entries() if entry.date == self.today)
         return {
-            "counts": {"memories": len(live.memories), "log_today": today, "health_to_fix": self._to_fix(),
+            "counts": {"memories": len(live.memories), "log_today": self._log_today(), "health_to_fix": self._to_fix(),
                        "new": len(self.new_items(live)), "waiting": waiting.get("total", 0),
                        "near": sum(1 for row in live.rows if row.get("near"))},
             "projects": [self._rail_project(entry, live.rows) for entry in self._rail_entries()],
@@ -439,6 +438,13 @@ class _Home:
 
     def _to_fix(self) -> int:
         return sum(len(entry.failed) + len(entry.warned) for machine in self.machines for entry in machine.accounts.values())
+
+    def _log_today(self) -> int | None:
+        """Today's Log lines; None where the vault has no Log to count."""
+        try:
+            return sum(1 for entry in self.log_entries() if entry.date == self.today)
+        except PanelOff:
+            return None
 
     def _rail_entries(self) -> list[render.Entry]:
         try:

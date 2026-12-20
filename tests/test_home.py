@@ -309,6 +309,8 @@ def test_a_vault_without_a_note_interface(vault):
     assert "[notes] interface" in doc["activity"]["message"]
     assert doc["health"]["state"] == doc["access"]["state"] == "ok"
     assert {i["kind"] for i in doc["needs_you"]["items"]} == {"check", "access", "machine"}
+    assert doc["rail"]["state"] == "ok" and doc["rail"]["counts"]["log_today"] is None
+    assert doc["rail"]["projects"] == [] and doc["rail"]["machines"]
 
 
 def test_a_vault_without_a_manifest_or_an_access_table(tmp_path, monkeypatch):
