@@ -392,8 +392,9 @@ del, ins { text-decoration-thickness: 1px; }
   .acts button { flex: 1 1 auto; }
 }
 
-/* Motion: quiet, quick, and none at all when the system asks for less. */
-@media (prefers-reduced-motion: no-preference) {
+/* Motion: quiet, quick, and none at all when the system or the account's
+   Motion setting (look.js puts it on the root) asks for less. */
+@media (prefers-reduced-motion: no-preference) { :root:not([data-motion="reduced"]) {
   button, .button, a, input, textarea, summary, .choice, .card, .dots, .objective label span {
     transition: background-color var(--quick) var(--ease), border-color var(--quick) var(--ease), color var(--quick) var(--ease),
       box-shadow var(--quick) var(--ease), text-decoration-color var(--quick) var(--ease), transform var(--quick) var(--ease);
@@ -405,7 +406,7 @@ del, ins { text-decoration-thickness: 1px; }
   details::details-content { height: 0; overflow: clip; transition: height var(--calm) var(--ease), content-visibility var(--calm) allow-discrete; }
   details[open]::details-content { height: auto; }
   summary::marker { transition: color var(--quick); }
-}
+} }
 @keyframes arrive { from { opacity: 0; } }
 @keyframes uncover { to { transform: scaleX(0); } }
 @keyframes rise { from { opacity: 0; transform: translateY(10px); } }

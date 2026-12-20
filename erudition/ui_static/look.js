@@ -29,6 +29,7 @@ export function apply(answer) {
   S.look = answer.look;
   S.settings = {...S.settings, ...answer.settings};
   paint(answer.look.palettes, S.settings.appearance);
+  document.documentElement.dataset.motion = S.settings.motion ?? "system";
   try { sessionStorage.setItem(kept(), JSON.stringify([answer.look.palettes, S.settings.appearance])); } catch { /* Blocked storage. */ }
 }
 function paint({light, dark}, appearance) {
@@ -62,4 +63,6 @@ export function change(changes, told) {
     });
   }, SAVE_WAIT_MS);
 }
-export const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/* Reduced in Settings, or asked for by the system: "On" never outranks the
+   system, so with reduced motion asked for nothing moves (DIRECTION.md). */
+export const reduced = () => S.settings?.motion === "reduced" || matchMedia("(prefers-reduced-motion: reduce)").matches;

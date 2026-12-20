@@ -106,11 +106,11 @@
   background: var(--text); color: var(--canvas); border-radius: var(--r-control); padding: 6px 10px; font-size: 13px; box-shadow: var(--float); pointer-events: none; }
 .tip .head { font-weight: 600; }
 
-@media (prefers-reduced-motion: no-preference) {
+@media (prefers-reduced-motion: no-preference) { :root:not([data-motion="reduced"]) {
   .thread-panel .bar.fills-in { position: relative; }
   .thread-panel .bar.fills-in::after { content: ""; position: absolute; inset: 0; background: var(--panel); transform-origin: right;
     animation: uncover var(--motion-fill-duration) var(--ease) both; animation-delay: inherit; }
-}
+} }
 @media (max-width: 420px) {
   .thread .line { grid-template-columns: minmax(0, 1fr) 3.2em 4.2em 4.2em; gap: 5px; }
   .thread .tree .tree, .thread .said { padding-left: 10px; }

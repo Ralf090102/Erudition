@@ -179,6 +179,28 @@ def check_reduced_motion_moves_nothing(site: Callable[..., Site]) -> None:
         assert page.evaluate(MOVING) == [], at or "thread"
 
 
+def check_the_motion_setting_reduced_moves_nothing(site: Callable[..., Site]) -> None:
+    """The system asks for motion, the account's setting says Reduced: the
+    bar, a new view and the controls move nothing (09's report). Set from
+    Settings, it holds at once, without a reload."""
+    def reduced(vault: Path) -> None:
+        shop(vault)
+        threadpage.save_settings(vault, "personal", {"motion": "reduced"})
+
+    s = site(reduced, page_world, reduced_motion="no-preference")
+    page = s.beside(SHOP)
+    page.locator(".thread-panel .bar").wait_for()
+    for at in ("", "#/", f"#/note/{OVEN}"):
+        if at:
+            go(page, at)
+        assert page.evaluate(MOVING) == [], at or "thread"
+    go(page, "#/settings/appearance")
+    page.get_by_role("radio", name="On").check()
+    soon(page, lambda: page.evaluate(MOVING) != [])
+    page.get_by_role("radio", name="Reduced").check()
+    soon(page, lambda: page.evaluate(MOVING) == [])
+
+
 def check_with_motion_everything_settles(site: Callable[..., Site]) -> None:
     """Motion on: the bar fills to its size, a fold opens to show its notes,
     and a new view is fully there, each within half a second of its end."""
