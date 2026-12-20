@@ -141,6 +141,11 @@ def test_every_route_answers_as_written(visit, vault, viewer, thread):
         assert got == step
 
 
+def test_the_0_17_threads_route_is_gone(visit):
+    """Home lists `/api/active`; nothing reads 0.17's recent sessions."""
+    assert post(visit(""), "/api/threads", {})[0] == 404
+
+
 def test_an_image_is_served_to_run_nothing(visit, vault):
     server = visit("acme")
     connection = http.client.HTTPConnection("127.0.0.1", server.port, timeout=20)
@@ -174,7 +179,7 @@ def test_half_a_character_in_a_transcript_breaks_no_answer(visit, vault):
     status, document = post(server, "/api/thread", {"thread": "thread-garden"})
     assert (status, document["title"], document["problems"]) == (200, "cut ?", [])
     assert "cut ?" in json.dumps(document["story"])
-    status, listed = post(server, "/api/threads", {})
+    status, listed = post(server, "/api/active", {})
     assert status == 200 and "cut ?" in [row["title"] for row in listed["threads"]]
     assert post(server, "/api/split", {"thread": "thread-garden"})[0] == 200
 

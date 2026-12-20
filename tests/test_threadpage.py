@@ -80,11 +80,11 @@ def test_a_link_out_of_the_accounts_folder_is_followed(vault, acme, tmp_path):
     link.symlink_to(tmp_path / "home/.claude/projects/-code" / f"{GARDEN}.jsonl")
     threadpage.bind(vault, "thread-linked", str(link))
     assert threadpage.lookup(vault, "thread-linked", acme) is None
-    assert GARDEN not in json.dumps(threadpage.Threads(ui_world.config()).listing(acme))
+    assert threadpage.config_dirs(vault, acme)
     own = tmp_path / "home/.claude-acme/projects"
     own.rename(own.with_name("moved"))
     own.symlink_to(tmp_path / "home/.claude/projects", target_is_directory=True)
-    assert threadpage.Threads(ui_world.config()).listing(acme) == []
+    assert threadpage.config_dirs(vault, acme) == {}
 
 
 def test_a_folder_two_accounts_share_is_shown_to_the_personal_one_only(vault, acme):

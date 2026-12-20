@@ -429,15 +429,6 @@ class Threads:
             "problems": problems,
         }
 
-    def listing(self, view: AccountView | None) -> list[dict[str, Any]]:
-        """The sessions people started lately, newest first, each with the
-        thread it runs in."""
-        dirs = config_dirs(self.vault, view)
-        rows = [row for provider in sessions.PROVIDERS.values() for row in sessions.recent(provider, dirs, cache_dir=self._cache())]
-        bound = self._bound_threads(view)
-        return [{**{key: value for key, value in row.items() if key != "transcript"},
-                 "thread": bound.get(Path(row["transcript"]).resolve())} for row in rows]
-
     def active(self, view: AccountView | None, kept: dict[str, Setting], now: dt.datetime,
                said: Callable[[str], T3Said | None], problems: list[dict[str, str]] | None = None) -> list[dict[str, Any]]:
         """The viewer's threads that are working, waiting, or idle for less
@@ -697,12 +688,6 @@ class Threads:
             "name": Path(note.rel).stem, "note": home.note_link(self.vault, note.rel), "state": _first_paragraph(note),
             "objectives": objectives.read(self.vault, note.rel, view), "decision": _last_decision(note),
         }
-
-    def _bound_threads(self, view: AccountView | None) -> dict[Path, str]:
-        folders = _folders(self.vault, view)
-        records = [dailynote.read_json(path) for path in (self.vault / dailynote.WORKDIR / FOLDER).glob("*.json")]
-        found = [bound for record in records if (bound := _bound(record, folders, view))]
-        return {bound.transcript: bound.thread for bound in sorted(found, key=lambda bound: bound.at)}
 
     def _reason(self, exc: Exception, view: AccountView | None) -> str:
         """For an account a fixed sentence. The page asks every few seconds,

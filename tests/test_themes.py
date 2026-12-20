@@ -236,12 +236,10 @@ def test_a_kept_setting_naming_a_removed_built_in_gets_ridge(tmp_path, removed):
     assert themes.look(tmp_path, None, removed, "")["theme"] == "ridge"
 
 
-def test_the_two_old_bar_roles_answer_as_their_aliases():
-    """Until v17/13 the 0.17 page draws `contextSetup` and `contextNotes`."""
+def test_the_palette_holds_no_0_17_bar_role():
     for appearance in APPEARANCES:
-        colours = palette(BUILT_IN["ridge"], appearance)
-        assert colours["contextSetup"] == colours["contextSystem"]
-        assert colours["contextNotes"] == colours["contextMemory"]
+        assert not {"contextSetup", "contextNotes"} & palette(BUILT_IN["ridge"], appearance).keys()
+    assert not {"contextSetup", "contextNotes"} & set(themes.ROLES)
 
 
 def test_a_theme_written_for_0_17_loads_with_one_note(tmp_path):
@@ -251,7 +249,8 @@ def test_a_theme_written_for_0_17_loads_with_one_note(tmp_path):
                                                  "colors": {"contextSetup": "#6044b5"}}), encoding="utf-8")
     shown = themes.look(tmp_path, None, "vault/Old", "")
     assert shown["theme"] == "vault/Old" and shown["refused"] == []
-    assert shown["palettes"]["light"]["contextSystem"] == shown["palettes"]["light"]["contextSetup"] == "#6044b5"
+    assert shown["palettes"]["light"]["contextSystem"] == "#6044b5"
+    assert "contextSetup" not in shown["palettes"]["light"]
     assert [note for note in shown["notes"] if "contextSetup" in note] == ["colors: contextSetup is now contextSystem"]
     assert len(themes.find(tmp_path, None, "vault/Old").notes) == 1
 

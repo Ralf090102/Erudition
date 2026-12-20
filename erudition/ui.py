@@ -573,9 +573,6 @@ class Server(ThreadingHTTPServer):
                                          self._settings(view))
         return {**document, "sync": self.syncer.document(view)}
 
-    def recent(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        return {"threads": self.threads.listing(view)}
-
     def active(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """The viewer's working, waiting and lately idle threads, from kept
         data and the background refresh's word: it asks nothing."""
@@ -931,7 +928,7 @@ def _draft_answer(report: pending.ResolveReport, warnings: list[str | None]) -> 
 
 _Route = Callable[[Server, dict[str, Any], AccountView | None], dict[str, Any]]
 _ROUTES: dict[str, _Route] = {
-    "/api/thread": Server.thread, "/api/threads": Server.recent, "/api/active": Server.active, "/api/split": Server.split,
+    "/api/thread": Server.thread, "/api/active": Server.active, "/api/split": Server.split,
     "/api/note": Server.note, "/api/project": Server.project,
     "/api/search": Server.search, "/api/objectives": Server.objectives, "/api/memories": Server.all_memories,
     "/api/memories/change": Server.change_memory, "/api/memories/delete": Server.delete_memory,

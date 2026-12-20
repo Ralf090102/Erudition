@@ -15,8 +15,6 @@ const ROLE_VARS = {
   contextMemory: "ctx-memory", contextSystem: "ctx-system",
   panelContextConversation: "panel-ctx-conversation", panelContextToolResults: "panel-ctx-tools",
   panelContextServers: "panel-ctx-servers", panelContextMemory: "panel-ctx-memory", panelContextSystem: "panel-ctx-system",
-  /* 0.17's bar roles, answered by contextSystem and contextMemory until v17/13. */
-  contextSetup: "ctx-setup", contextNotes: "ctx-notes",
 };
 const SAVE_WAIT_MS = 150;
 /* Only colours are kept, and only for this tab's login: another account

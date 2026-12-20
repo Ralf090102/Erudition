@@ -584,7 +584,6 @@ def sweep_page(world: World, account: str) -> None:
             for owner, id in changes.items():
                 ask(f"undo {owner}'s {thread}, {state}", "/api/context-setting/undo", {"thread": thread, "change": id})
             ask(f"compact {thread}, {state}", "/api/compact", {"thread": thread, "instructions": "keep the plan"})
-        ask(f"threads, {state}", "/api/threads", {})
         ask(f"active, {state}", "/api/active", {})
         ask(f"seen, {state}", "/api/seen", {"at": "2026-03-10T09:00:00+00:00"})
         for path in (*_paths(), *LINKED.values(), "01-Projects/Nope/Nope.md"):
@@ -784,7 +783,6 @@ THREAD_SHOWS = {
                        "{OWN}-pending-7f3a", '"state": "failed"'],
     "thread t-side": ["{OWN}-session-7f3a", "{OWN}-told-7f3a"],
     "split t-{own}": ["{OWN}-skill-7f3a", '"name": "a vault note", "tokens": 600', '"source": "reported"'],
-    "threads": ["{OWN}-session-7f3a"],
     "active": ["{OWN}-session-7f3a", '"state": "working"', "app.t3.codes/threads/env/t-{own}"],
     "context settings t-{own}": ["{OWN}-server-7f3a", "{OWN}-setting-7f3a", "{OWN}-undo-7f3a", '"live": true'],
     "setting skill t-{own}": ['"ok": true'],
@@ -861,7 +859,7 @@ def _personal_view(module, name: str, at: int | str, personal: str | None = None
 
 
 PAGE_FILTERS = {
-    "whose thread it is": (threadpage, "lookup", 2), "whose sessions and memories": (threadpage, "config_dirs", 1),
+    "whose thread it is": (threadpage, "lookup", 2), "whose sessions and memories": ((threadpage, "config_dirs", 1), (memories, "Memories", 2)),
     "the story": (sessions, "story", 2), "the drafts": (home, "drafts", 2),
     "a note": (reader, "note", 2), "an image": (reader, "image", 2), "the search": (reader, "search", 1),
     "the vault's memories": (memories, "Memories", 2), "the sync": (ui.Syncer, "document", 1),

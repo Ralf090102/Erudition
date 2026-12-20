@@ -43,14 +43,14 @@ BARS = ("contextConversation", "contextToolResults", "contextServers", "contextM
 """The context bar's five groups, in the bar's order."""
 PANEL_BARS = tuple(f"panel{bar[0].upper()}{bar[1:]}" for bar in BARS)
 """The same five drawn on the panel."""
-ALIASES = {"contextSetup": "contextSystem", "contextNotes": "contextMemory"}
-"""0.17's bar roles, each answered by the role that replaced it; a theme
-that sets one sets its replacement."""
+RENAMED = {"contextSetup": "contextSystem", "contextNotes": "contextMemory"}
+"""0.17's bar roles, no longer drawn: a theme file that sets one sets the
+role that replaced it, with a note."""
 ROLES = (
     "canvas", "surface", "text", "textMuted", "border", "input", "accent", "accentForeground", "accentSurface",
     "accentFill", "accentFillForeground",
     "focus", "error", "codeBackground", "changeBackground", "searchMatchBackground",
-    "panel", "panelText", "panelMuted", "panelAccent", "rule", "ok", *BARS, *PANEL_BARS, *ALIASES,
+    "panel", "panelText", "panelMuted", "panelAccent", "rule", "ok", *BARS, *PANEL_BARS,
 )
 """Every colour the page uses. Names follow T3 Code's where they mean the
 same thing; from `searchMatchBackground` on they are the page's own. The
@@ -211,9 +211,9 @@ def _roles(value: object, where: str, notes: list[str]) -> dict[str, str]:
         raise ValueError(f"its {where} isn't an object")
     roles: dict[str, str] = {}
     for role, colour in value.items():
-        if role in ALIASES and is_hex(colour):
-            notes.append(f"{where}: {role} is now {ALIASES[role]}")
-            roles.setdefault(ALIASES[role], _long(colour))
+        if role in RENAMED and is_hex(colour):
+            notes.append(f"{where}: {role} is now {RENAMED[role]}")
+            roles.setdefault(RENAMED[role], _long(colour))
         elif role not in ROLES:
             notes.append(f"{where}: no role {str(role)[:30]!r}")
         elif not is_hex(colour):
@@ -272,8 +272,6 @@ def palette(theme: Theme, appearance: Appearance, accent: str | None = None) -> 
     put("panelAccent", _ensure(_hex(accent_lch), [p["panel"]], TEXT_RATIO))
     for role, colour in zip(PANEL_BARS, _bars(panel_dark, ground[2]), strict=True):
         put(role, _ensure(colour, [p["panel"]], SHAPE_RATIO))
-    for old, new in ALIASES.items():
-        p[old] = p[new]
     return {role: p[role] for role in ROLES}
 
 

@@ -249,7 +249,7 @@ def check_hostile_text_stays_text(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     for text in (f"{EVIL}<script>alert(1)</script>", "javascript:alert(1)", "w" * 500):
         page = s.beside(SHOP)
-        for path in ("home", "thread", "threads", "note", "search", "memories", "objectives"):
+        for path in ("home", "thread", "active", "note", "search", "memories", "objectives"):
             def change(said: dict, path: str = path, text: str = text) -> None:
                 if path == "home":
                     said["rail"] = json.loads(json.dumps(RAIL))
