@@ -233,11 +233,11 @@ Before wave 1: 0.17.2 (five fixes, logged under Post-release in `v16/plan.md`) i
 | 03 | [fixes](v17/tickets/03-fixes/prd.md) | done (merged tree: 3631 passed, 13 skipped; ruff, mypy clean; P7 runs on Windows CI only) · orchestrated · opus-5.5 · 1 critic round, 2 must-fix fixed by coordinator · pass · 0 conflicts | 01 | 2 |
 | 04 | [shell](v17/tickets/04-shell/prd.md) | done (merged tree with 05: 3737 passed, 13 skipped; ui_check 123/123) · orchestrated · opus-5.5 · 2 critic rounds (2 must-fix, fixed by a second builder) · pass · 1 conflict (tests/page_world.py, fake t3) | 02 | 2 |
 | 05 | [page-data](v17/tickets/05-page-data/prd.md) | done (same merged tree; evidence/page-data.md, frees within 12 % on two real compactions) · orchestrated · opus-5.5 · 2 critic rounds (2 must-fix, fixed by a second builder) · pass · 1 conflict (tests/page_world.py) | 01, 03 | 3 |
-| 06 | [home](v17/tickets/06-home/prd.md) | ready | 04, 05 | 4 |
-| 07 | [thread](v17/tickets/07-thread/prd.md) | ready | 04, 05 | 4 |
-| 08 | [project-data](v17/tickets/08-project-data/prd.md) | ready | 01, 05 | 4 |
-| 09 | [settings](v17/tickets/09-settings/prd.md) | ready | 04, 05 | 4 |
-| 10 | [other-views](v17/tickets/10-other-views/prd.md) | ready | 04, 05 | 4 |
+| 06 | [home](v17/tickets/06-home/prd.md) | done (merged wave 4: 3772 passed, 13 skipped; ruff, mypy clean; ui_check 188/188) · orchestrated · opus-5.5 · 1 critic round, 1 must-fix fixed by coordinator (builder relaunched once after an API timeout) · pass · 0 conflicts | 04, 05 | 4 |
+| 07 | [thread](v17/tickets/07-thread/prd.md) | done (same tree) · orchestrated · opus-5.5 · 1 critic round · pass · 0 conflicts | 04, 05 | 4 |
+| 08 | [project-data](v17/tickets/08-project-data/prd.md) | done (same tree; real-vault timing moved to 14) · orchestrated · opus-5.5 · 1 critic round, index fallback and two data bugs fixed by coordinator (builder relaunched once after an API timeout) · pass · 0 conflicts | 01, 05 | 4 |
+| 09 | [settings](v17/tickets/09-settings/prd.md) | done (same tree) · orchestrated · opus-5.5 · 1 critic round · pass · 0 conflicts | 04, 05 | 4 |
+| 10 | [other-views](v17/tickets/10-other-views/prd.md) | done (same tree; real-page check as the work account moved to 14) · orchestrated · opus-5.5 · 1 critic round, 1 must-fix fixed by coordinator (builder died on its last step after an API timeout) · pass · 1 conflict (scripts/ui_checks/views.py) | 04, 05 | 4 |
 | 11 | [project](v17/tickets/11-project/prd.md) | ready | 04, 05, 08 | 5 |
 | 12 | [links-graph](v17/tickets/12-links-graph/prd.md) | ready | 08, 11 | 6 |
 | 13 | [docs-release](v17/tickets/13-docs-release/prd.md) | ready | 01–12 | 7 |
