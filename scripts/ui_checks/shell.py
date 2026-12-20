@@ -104,7 +104,7 @@ def check_a_link_of_another_account_shows_nothing_of_the_login_before(site: Call
     page.get_by_role("button", name="Add an objective").click()
     page.keyboard.type("my own words")
     go(page, "#/")
-    page.locator("#projects", has_text="Garden").wait_for()
+    page.locator(".home", has_text="Garden").wait_for()
     link = ui.link_for(s.vault, "acme", SHOP, time.monotonic() + 5)
     page.evaluate("""() => { window.before = true; }""")
     held: list[Route] = []
@@ -155,7 +155,7 @@ def check_a_tab_keeps_its_thread_and_back_works(site: Callable[..., Site]) -> No
     page.get_by_role("link", name="Plan the beds").click()
     title(page, "Plan the beds")
     page.go_back()
-    title(page, "Today")
+    title(page, "Tuesday 10 March")
     page.get_by_role("link", name="Back to the thread").click()
     title(page, "Order form and prices")
     assert page.url == f"{s.origin}/#/thread"
@@ -274,7 +274,7 @@ def check_an_unknown_address_keeps_it_and_says_so(site: Callable[..., Site]) -> 
         assert s.page.url == f"{s.origin}/{at}", s.page.url
         assert TITLE.match(s.page.title()) and s.page.title().endswith("Erudition · No such page"), s.page.title()
         s.page.locator("#app").get_by_role("link", name="Home").click()
-        title(s.page, "Today")
+        title(s.page, "Tuesday 10 March")
         assert s.page.url == f"{s.origin}/#/"
 
 
