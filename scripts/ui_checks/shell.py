@@ -172,8 +172,7 @@ def check_a_tab_keeps_its_thread_and_back_works(site: Callable[..., Site]) -> No
 def check_reduced_motion_moves_nothing(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.beside(SHOP)
-    page.locator(".setup").wait_for()
-    page.get_by_role("button", name="Show what fills it").click()
+    page.locator(KNOWN).wait_for(timeout=12_000)
     for at in ("", "#/", f"#/note/{OVEN}"):
         if at:
             go(page, at)
@@ -185,12 +184,13 @@ def check_with_motion_everything_settles(site: Callable[..., Site]) -> None:
     and a new view is fully there, each within half a second of its end."""
     s = site(shop, page_world, reduced_motion="no-preference")
     page = s.beside(SHOP)
-    page.locator(".part.setup").wait_for()
+    page.locator(".thread-panel .bar").wait_for()
     assert page.evaluate(MOVING) != [], "nothing moves"
+    page.locator(KNOWN).wait_for(timeout=12_000)
     page.wait_for_timeout(900)
-    drawn = page.evaluate("[...document.querySelectorAll('.part')].map(part => part.getBoundingClientRect()).map(b => [b.left, b.right])")
-    used = (drawn[2][1] - drawn[0][0]) / (drawn[-1][1] - drawn[0][0])
-    assert abs(used - 88.5 / 167) < 0.02, f"{used:.0%} of the bar is filled"
+    drawn = page.evaluate("[...document.querySelectorAll('.thread-panel .bar > i')].map(part => part.getBoundingClientRect()).map(b => [b.left, b.right])")
+    used = (drawn[4][1] - drawn[0][0]) / (drawn[-1][1] - drawn[0][0])
+    assert abs(used - 88.5 / 200) < 0.02, f"{used:.0%} of the bar is filled"
     page.locator("summary", has_text="Read 4 notes").click()
     page.wait_for_timeout(500)
     assert page.locator("#story details a").all_inner_texts() == ["Beds", "Garden", "Oven", "Bakery"]

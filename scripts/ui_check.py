@@ -454,7 +454,7 @@ def working(site: Callable[..., Site], at: str = "", counted: bool = False) -> t
         s.context.add_init_script(f"({ANSWERS_HANDLED})()")
     page = s.beside(SHOP, at=at)
     page.locator(".objective, .memory, .hit").first.wait_for()
-    page.locator(".part.setup").wait_for() if not at else None
+    page.locator(KNOWN).wait_for() if not at else None
     return s, page
 
 
@@ -503,25 +503,26 @@ def focused(page: Page) -> str:
 # --- what fills it, item by item (v16) -----------------------------------------
 
 GARDEN = "thread-garden"
+KNOWN = ".thread-panel .bar > .system"
+"""The thread page's bar once what fills the context is known (v17/07)."""
 
 
 def filled_in(site: Callable[..., Site], scheme: str = "light", before: Callable[[Site], object] = lambda s: None,
-              wait: str = ".part.setup", settled: bool = True) -> tuple[Site, Page]:
+              wait: str = KNOWN, settled: bool = True) -> tuple[Site, Page]:
     """The garden thread's tab (ten prompts, a repeat, servers and skills it
-    never used) with "Show what fills it" open. `before` runs before the
-    tab opens, to change what the server answers. Settled, the thread was
-    asked again once the split was known, as the page does."""
+    never used). `before` runs before the tab opens, to change what the
+    server answers. Settled, the thread was asked again once the split was
+    known, as the page does, and the account's settings are drawn."""
     s = site(normal, page_world, color_scheme=scheme)
     before(s)
     page = s.beside(GARDEN)
-    page.locator(wait).wait_for()
-    page.get_by_role("button", name="Show what fills it").click()
+    page.locator(wait).wait_for(timeout=12_000)
     if settled:
-        page.locator("#fills").get_by_text("The model can hold 200k.", exact=False).wait_for(timeout=12_000)
+        page.locator("#fills .free").wait_for(timeout=12_000)
     return s, page
 
 
-def rows(page: Page, within: str = "#fills .items > .tree") -> list[str]:
+def rows(page: Page, within: str = "#fills .groups") -> list[str]:
     """The names on one level of the list, in order."""
     return page.locator(f"{within} > li > .line .name").all_inner_texts()
 
@@ -535,7 +536,7 @@ def shots_at(page: Page, shots: Path, name: str, widths: tuple[int, ...] = WIDTH
         page.set_viewport_size({"width": width, "height": 900})
         page.wait_for_timeout(50)
         fits(page, name)
-        lines = page.evaluate("""[...document.querySelectorAll('#fills .line, #fills .chip')].filter(el => el.offsetParent)
+        lines = page.evaluate("""[...document.querySelectorAll('#fills .line')].filter(el => el.offsetParent)
             .filter(el => el.scrollHeight > el.clientHeight + 2 || [...el.children].some(kid => kid.getBoundingClientRect().height > 26))
             .map(el => el.textContent)""")
         assert not lines, f"{name} at {width} px: rows wrap: {lines}"
@@ -560,12 +561,17 @@ def pressed(group: Locator) -> list[str]:
     return [b.inner_text() for b in group.get_by_role("button").all() if b.get_attribute("aria-pressed") == "true"]
 
 
+def switch(page: Page, name: str) -> Locator:
+    return page.get_by_role("switch", name=f"{name}, server")
+
+
 def opened_setup(site: Callable[..., Site], scheme: str = "light", before: Callable[[Site], object] = lambda s: None) -> tuple[Site, Page]:
     """The garden thread with its servers and skills open, their controls drawn."""
     s, page = filled_in(site, scheme, before)
-    opens(page, "MCP tools")
+    opens(page, "Connected servers")
+    opens(page, "Memory and notes")
     opens(page, "Skills")
-    control(page, "weather, server").wait_for(timeout=8_000)
+    switch(page, "weather").wait_for(timeout=8_000)
     return s, page
 
 
@@ -575,30 +581,32 @@ def toast(page: Page, words: str) -> Locator:
     return found
 
 
+def checked(toggle: Locator) -> bool:
+    return toggle.get_attribute("aria-checked") == "true"
+
+
 def server_off_and_on(s: Site, page: Page, shots: Path, scheme: str) -> None:
-    weather = control(page, "weather, server")
-    assert weather.get_by_role("button").all_inner_texts() == ["On", "Off"] and pressed(weather) == ["On"]
+    weather = switch(page, "weather")
+    assert checked(weather)
     tidy = control(page, "tidy, skill")
     assert tidy.get_by_role("button").all_inner_texts() == ["On", "Name only", "Off"] and pressed(tidy) == ["On"]
-    weather.get_by_role("button", name="Off").click()
+    weather.click()
     said = toast(page, f"Off {LIVE}")
-    assert pressed(weather) == ["Off"]
+    assert not checked(weather)
     assert "mcp__weather" in settings_json(s)["permissions"]["deny"], settings_json(s)
     changed = page.locator("#fills .changed")
     changed.wait_for()
     assert squeeze(changed.locator("li").inner_text()) == "weather server, off Turn back on", changed.inner_text()
-    unused = page.locator("#fills .unused li", has_text="weather")
-    assert squeeze(unused.locator(".off").inner_text()) == "Off"
     no_findings(page)
     shots_at(page, shots, f"setting-{scheme}", (1280, 400))
     said.get_by_role("button", name="Undo").click()
-    soon(page, lambda: pressed(weather) == ["On"])
+    soon(page, lambda: checked(weather))
     assert "mcp__weather" not in json.dumps(settings_json(s)) and page.locator("#fills .changed").count() == 0
-    weather.get_by_role("button", name="Off").click()
+    weather.click()
     toast(page, f"Off {LIVE}")
     page.get_by_role("button", name="Turn back on weather").click()
     toast(page, f"On {LIVE}")
-    soon(page, lambda: pressed(weather) == ["On"] and page.locator("#fills .changed").count() == 0)
+    soon(page, lambda: checked(weather) and page.locator("#fills .changed").count() == 0)
     assert "mcp__weather" not in json.dumps(settings_json(s))
     s.close()
 
