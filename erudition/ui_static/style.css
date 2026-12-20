@@ -47,6 +47,7 @@
   --hairline: var(--border);
   --hover: color-mix(in oklab, var(--text) 6%, transparent);
   --press: color-mix(in oklab, var(--text) 11%, transparent);
+  --shade: color-mix(in oklab, var(--text) 16%, transparent);
   --lift: none;
   --float: none;
   --r-card: var(--rounded-card); --r-control: var(--rounded-control); --r-small: var(--rounded-key);

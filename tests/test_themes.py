@@ -169,6 +169,18 @@ def test_the_stylesheet_names_no_colour_outside_its_defaults():
     assert loose == []
 
 
+def test_the_views_sheet_takes_its_body_size_and_its_shade_from_tokens():
+    """A size the type scale has is its token, and a shade of the text is a
+    variable style.css derives, so a theme or the scale moves them (10's
+    critic)."""
+    import re
+
+    css = (ROOT / "erudition/ui_static/views.css").read_text(encoding="utf-8")
+    body = re.search(r"--typography-body-font-size:\s*(\d+)px", (ROOT / "erudition/ui_static/tokens.css").read_text(encoding="utf-8"))
+    assert body
+    assert [line for line in css.splitlines() if f"font-size: {body[1]}px" in line or "color-mix(" in line] == []
+
+
 # --- Ridge (v17/02) -------------------------------------------------------------------
 
 RIDGE_NIGHT, RIDGE_DAY, RED = "#0b0b0c", "#f4f1ec", "#d42a20"

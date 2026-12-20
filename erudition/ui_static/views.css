@@ -13,7 +13,7 @@
 .text { overflow-wrap: break-word; line-height: 1.6; }
 .text :is(p, li, a, h1, h2, h3, h4, h5, h6, blockquote) { overflow-wrap: break-word; }
 .text h1 { font-size: 19px; } .text h2, #linked h2 { font-size: 17px; } .text h3 { font-size: 15px; }
-.text h4, .text h5, .text h6 { font-size: 13px; }
+.text h4, .text h5, .text h6 { font-size: var(--typography-body-font-size); }
 .text :is(h1, h2), .note .text > :is(h1, h2):not(:first-child) { margin-top: 10px; }
 .text :is(ul, ol) { padding-left: 22px; margin: 0; }
 .text li { margin: 3px 0; }
@@ -38,7 +38,7 @@
    itself; an edge fades where more of it is (R10). */
 .wide { contain: inline-size; overflow-x: auto; max-width: 100%; background-color: var(--ground, var(--surface));
   background-image: linear-gradient(to right, var(--ground, var(--surface)) 30%, transparent), linear-gradient(to left, var(--ground, var(--surface)) 30%, transparent),
-    linear-gradient(to right, color-mix(in oklab, var(--text) 16%, transparent), transparent), linear-gradient(to left, color-mix(in oklab, var(--text) 16%, transparent), transparent);
+    linear-gradient(to right, var(--shade), transparent), linear-gradient(to left, var(--shade), transparent);
   background-position: left, right, left, right; background-size: 28px 100%, 28px 100%, 14px 100%, 14px 100%; background-repeat: no-repeat;
   background-attachment: local, local, scroll, scroll; }
 .wide table { width: max-content; min-width: 100%; }
