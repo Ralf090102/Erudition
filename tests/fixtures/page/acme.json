@@ -823,6 +823,7 @@
        "kind": "tool",
        "tokens": 5002,
        "source": "estimate",
+       "tool": "mcp__my-notes__append_log_line",
        "times": 2,
        "fill_group": "tools"
       },
@@ -1011,7 +1012,8 @@
          "tokens": 349,
          "source": "estimate",
          "target": "a vault note",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         }
        ],
        "more": 0
@@ -1034,7 +1036,8 @@
          "tokens": 761,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__write_note"
         }
        ],
        "more": 0
@@ -1055,7 +1058,8 @@
          "name": "append_log_line",
          "kind": "tool",
          "tokens": 4847,
-         "source": "estimate"
+         "source": "estimate",
+         "tool": "mcp__my-notes__append_log_line"
         }
        ],
        "more": 0
@@ -1076,7 +1080,8 @@
          "name": "append_log_line",
          "kind": "tool",
          "tokens": 155,
-         "source": "estimate"
+         "source": "estimate",
+         "tool": "mcp__my-notes__append_log_line"
         }
        ],
        "more": 0
@@ -1166,7 +1171,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1195,7 +1201,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1224,7 +1231,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1253,7 +1261,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1282,7 +1291,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1311,7 +1321,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1340,7 +1351,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1369,7 +1381,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1398,7 +1411,8 @@
          "tokens": 434,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1426,6 +1440,7 @@
        "source": "estimate",
        "target": "01-Projects/Bakery/Oven.md",
        "target_kind": "path",
+       "tool": "mcp__my-notes__read_note",
        "times": 9,
        "fill_group": "memory"
       },
@@ -1436,6 +1451,7 @@
        "source": "estimate",
        "target": "01-Projects/Bakery/Oven.md",
        "target_kind": "path",
+       "tool": "mcp__my-notes__write_note",
        "times": 1,
        "fill_group": "memory"
       },
@@ -1446,6 +1462,7 @@
        "source": "estimate",
        "target": "a vault note",
        "target_kind": "path",
+       "tool": "mcp__my-notes__read_note",
        "times": 1,
        "fill_group": "memory"
       }
@@ -1461,6 +1478,7 @@
        "source": "estimate",
        "target": "01-Projects/Bakery/Oven.md",
        "target_kind": "path",
+       "tool": "mcp__my-notes__read_note",
        "times": 9
       }
      ],
@@ -1515,6 +1533,7 @@
       "kind": "tool",
       "tokens": 5002,
       "source": "estimate",
+      "tool": "mcp__my-notes__append_log_line",
       "times": 2,
       "fill_group": "tools",
       "group": "Messages"
@@ -1526,6 +1545,7 @@
       "source": "estimate",
       "target": "01-Projects/Bakery/Oven.md",
       "target_kind": "path",
+      "tool": "mcp__my-notes__read_note",
       "times": 9,
       "fill_group": "memory",
       "group": "Vault notes"

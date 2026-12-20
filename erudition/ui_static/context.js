@@ -143,13 +143,18 @@ function fitted(nodes, total) {
 }
 
 /* How often each server's tools came back into the context since the last
-   compaction, by its tools' names; a name two servers share counts for neither. */
+   compaction. An item names its tool whole (`mcp__<server>__<tool>`, the
+   tool's `key`); one read before items carried that falls back to the bare
+   name, and a bare name two servers share counts for neither. */
 function callsOf(context, servers) {
-  const owners = new Map();
-  for (const server of servers) for (const tool of server.items ?? []) owners.set(tool.name, owners.has(tool.name) ? null : server.name);
+  const owners = new Map(), whole = new Map();
+  for (const server of servers) for (const tool of server.items ?? []) {
+    owners.set(tool.name, owners.has(tool.name) ? null : server.name);
+    if (tool.key) whole.set(tool.key, server.name);
+  }
   const calls = new Map();
   for (const item of [...context.messages?.items ?? [], ...context.notes?.items ?? []]) {
-    const owner = owners.get(item.name);
+    const owner = item.tool ? whole.get(item.tool) : owners.get(item.name);
     if (owner) calls.set(owner, (calls.get(owner) ?? 0) + (item.times ?? 1));
   }
   return calls;

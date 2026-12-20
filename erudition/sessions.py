@@ -182,7 +182,7 @@ def scaled_steps(record: Record, split: Split | None = None) -> list[Step]:
             found, guesses = [{"name": UNSEEN, "kind": "other"}], [1.0]
         sizes = _shares(growth, guesses) if scaled else [round(guess) for guess in guesses]
         items = [{"name": item["name"], "kind": item["kind"], "tokens": size, "source": "estimate",
-                  **{key: item[key] for key in ("target", "target_kind") if key in item}}
+                  **{key: item[key] for key in ("target", "target_kind", "tool") if key in item}}
                  for item, size in zip(found, sizes, strict=True)]
         told.append({"at": raw["at"], "tokens": raw["tokens"], "growth": growth, "unscaled": not scaled, "items": items})
     return told
@@ -209,7 +209,8 @@ def _shares(total: int, weights: list[float]) -> list[int]:
 
 def message_items(record: Record, split: Split | None = None, vault: Path | None = None) -> dict[str, Any]:
     """What came into the conversation since the latest compaction, summed
-    over the scaled steps by kind, name and target: `items`, each an item
+    over the scaled steps by kind, name (a server tool's whole `tool` name)
+    and target: `items`, each an item
     of `scaled_steps` with `times` (how many steps it came in), largest
     first; `repeats`, the file and note items that came more than once;
     `unplaced`, the estimated tokens of the unscaled steps; `notes`, the
@@ -229,7 +230,7 @@ def _totals(steps: list[Step], place: _Vault | None) -> dict[str, Any]:
             continue
         for item in found["items"]:
             item = _placed(item, place)
-            row = rows.setdefault((item["kind"], item["name"], item.get("target", "")), {**item, "tokens": 0, "times": 0})
+            row = rows.setdefault((item["kind"], item.get("tool", item["name"]), item.get("target", "")), {**item, "tokens": 0, "times": 0})
             row["tokens"] += item["tokens"]
             row["times"] += 1
     ordered = sorted(rows.values(), key=lambda row: (-row["tokens"], row["kind"], row["name"], row.get("target", "")))
@@ -889,6 +890,8 @@ class _ClaudeLog:
             self.record.asking.pop(call, None)
         tool, given = self.tools.pop(call, ("", {})) if isinstance(call, str) else ("", {})
         item = self._named(tool, given)
+        if tool.startswith("mcp__"):
+            item["tool"] = tool
         text = unwrapped(_result_text(block.get("content")))
         if item["kind"] in ("file", "note") and (block.get("is_error") or text.startswith("<tool_use_error>")):
             item["kind"] = "tool"

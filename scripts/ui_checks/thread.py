@@ -556,6 +556,23 @@ def check_a_server_says_how_it_is_used_and_switches_at_the_second_level(site: Ca
     assert switch(page, "my__tracker").count() == 0
 
 
+def check_two_servers_with_a_tool_of_one_name_count_their_own_calls(site: Callable[..., Site]) -> None:
+    """The weather server's tool is renamed `read_note`, as my-notes' is: the
+    calls are told apart by the whole tool name the items carry, so
+    my-notes keeps its 9 calls (07's critic)."""
+    def rename(document: dict) -> None:
+        split = (document.get("context") or {}).get("split") or document.get("split")
+        for part in (split or {}).get("parts", []):
+            for server in part.get("items") or []:
+                if server.get("key") == "weather":
+                    server["items"][0].update(name="read_note", key="mcp__weather__read_note")
+
+    s, page = opened_setup(site, before=lambda s: [answers(s.context, path, rename) for path in ("/api/thread", "/api/split")])
+    servers = "#fills .groups > li[data-group=servers] > .tree > li"
+    said = {squeeze(line.inner_text()) for line in page.locator(f"{servers} > .line").all()}
+    assert "my-notes 9 calls 2k reported" in said, said
+
+
 def check_a_long_list_shows_eight_then_more(site: Callable[..., Site], shots: Path) -> None:
     """Twelve tool results over 0.5 % of the base and three under it; "N
     more" says what it holds."""
