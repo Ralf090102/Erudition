@@ -88,7 +88,7 @@ function spread(nodes, edges, random) {
     return [Math.cos(angle) * distance, Math.sin(angle) * distance];
   });
   for (let step = 0; step < STEPS; step++) {
-    const most_move = 0.1 * (1 - step / STEPS) + 0.002, push = at.map(() => [0, 0]);
+    const reach = 0.1 * (1 - step / STEPS) + 0.002, push = at.map(() => [0, 0]);
     for (let i = 0; i < n; i++) {
       for (let j = i + 1; j < n; j++) {
         const dx = at[i][0] - at[j][0], dy = at[i][1] - at[j][1], d = Math.max(1e-3, Math.hypot(dx, dy)), f = k * k / d / d;
@@ -103,7 +103,7 @@ function spread(nodes, edges, random) {
       push[a][0] -= dx * f; push[a][1] -= dy * f; push[b][0] += dx * f; push[b][1] += dy * f;
     }
     for (let i = 0; i < n; i++) {
-      const [dx, dy] = push[i], d = Math.hypot(dx, dy), move = d > most_move ? most_move / d : 1;
+      const [dx, dy] = push[i], d = Math.hypot(dx, dy), move = d > reach ? reach / d : 1;
       at[i][0] = clamp(at[i][0] + dx * move, -1, 1);
       at[i][1] = clamp(at[i][1] + dy * move, -1, 1);
     }
@@ -232,6 +232,7 @@ function linkOf(node) {
    at the width it will have, and the focus a redraw gives back finds its
    node. */
 const widths = new Map(), current = new Map();
+let hints = 0;
 const watcher = new ResizeObserver(entries => {
   for (const {target, contentRect} of entries) {
     if (!target.isConnected) { watcher.unobserve(target); continue; }
@@ -281,9 +282,10 @@ function fill(el, width) {
     shape("g", {"aria-hidden": "true"}, textUnder("label centre-label", middle), ...nodes.filter(node => node.label).map(node => textUnder("label", node))));
   const kept = current.get(key), chosen = nodes.some(node => node.path === kept) ? kept : nodes[0]?.path;
   const tip = h("p", {class: "graph-tip", "aria-hidden": "true", hidden: true});
+  const hint = h("p", {class: "graph-hint mono", id: `graph-hint-${++hints}`}, "Arrow keys move between the notes");
   const hits = nodes.map((node, i) => {
     const box = boxOf(node);
-    const hit = h("a", {class: "node-link", ...linkOf(node), "data-k": `node ${node.path}`, tabindex: node.path === chosen ? 0 : -1,
+    const hit = h("a", {class: "node-link", ...linkOf(node), "data-k": `node ${node.path}`, tabindex: node.path === chosen ? 0 : -1, "aria-describedby": hint.id,
       onfocus: () => { choose(el, key, i, nodes); mark(el, i, node, tip); }, onblur: () => unmark(el, tip), onpointerenter: () => mark(el, i, node, tip),
       onpointerleave: () => { if (document.activeElement !== hit) back(el, nodes, tip); }},
     h("span", {class: "name"}, node.name));
@@ -291,7 +293,7 @@ function fill(el, width) {
     return h("li", {}, hit);
   });
   const list = h("ul", {class: "graph-nodes", onkeydown: event => step(event, el, nodes, key)}, hits);
-  el.replaceChildren(svg, list, tip);
+  el.replaceChildren(svg, list, tip, hint);
   if (had) el.querySelector(`[data-k="${CSS.escape(had)}"]`)?.focus({preventScroll: true});
 }
 

@@ -293,6 +293,7 @@ def parts_in_tab_order(page: Page) -> list[str]:
 
 MILL = "01-Projects/Mill/Mill.md"
 MILL_PAGE = f"#/project/{MILL}"
+ASKED_PROJECT = "**/api/project"
 LONG = "Grinding stones and their upkeep"
 EIGHT = ("Garden", "2026-03-10", "style", "Flour", LONG, "Water wheel", "Sacks", "Sluice gate")
 CANARY = "Planted canary 4417"
@@ -319,6 +320,13 @@ eight = mill(EIGHT, {"Flour": note("Flour", "Kept in [[Sacks]], baked in the [[O
 two edges between them, one title over 22 characters, and notes one step
 further (Oven, Beds, Garden's Daily notes)."""
 one = mill(("Flour",), {"Flour": note("Flour")})
+TWELVE = (*EIGHT, "Millpond", "Grain prices this season", "Miller's cottage", "Bran")
+twelve = mill(TWELVE, {"Flour": note("Flour", "Kept in [[Sacks]]."), LONG: note(LONG), "Water wheel": note("Water wheel"),
+                       "Sacks": note("Sacks"), "Sluice gate": note("Sluice gate", "Fed by the [[Millpond]]."), "Millpond": note("Millpond"),
+                       "Grain prices this season": note("Grain prices this season"), "Miller's cottage": note("Miller's cottage"),
+                       "Bran": note("Bran")})
+"""Twelve links, the most whose labels the prd keeps apart: the eight and
+four more notes, one of them over 22 characters."""
 PARTS_55 = tuple(f"Part {i:02d}" for i in range(1, 56))
 fifty_five = mill(PARTS_55, {name: note(name, f"Next: [[Part {i + 2:02d}]]." + (" By the [[Beds]]." if i % 9 == 0 else ""))
                              for i, name in enumerate(PARTS_55)})
@@ -407,6 +415,75 @@ def check_eight_labels_of_the_links_graph_never_overlap(site: Callable[..., Site
         assert f"{LONG[:21]}…" in texts and all(len(text) <= 22 for text in texts), texts
         assert not overlapping(boxes(labels)), (width, overlapping(boxes(labels)), texts)
     s.close()
+
+
+def check_twelve_labels_of_the_links_graph_never_overlap(site: Callable[..., Site]) -> None:
+    """Up to 12 first-step nodes every node keeps its label and no two
+    labels meet (12's prd, item 2), wide and at 700 px."""
+    s = site(twelve, page_world)
+    for width in (1280, 700):
+        s.page.set_viewport_size({"width": width, "height": 900})
+        drawn(s.page)
+        s.page.wait_for_timeout(100)
+        labels = graph_of(s.page).locator("text.label")
+        texts = labels.all_text_contents()
+        assert len(texts) == 13, (width, texts)
+        assert not overlapping(boxes(labels)), (width, overlapping(boxes(labels)), texts)
+    s.close()
+
+
+def check_a_hovered_node_is_marked_but_not_as_focused(site: Callable[..., Site]) -> None:
+    """Hover marks a node and its edges in the text's colour; only focus
+    draws the focus colour, as the link's ring, so the two never read alike
+    (12's critic)."""
+    s = site(eight, page_world)
+    page = s.page
+    drawn(page)
+    stroke = "n => { const el = document.querySelector(`#app .links .graph .node[data-n='${n}']`), style = getComputedStyle(el); return [style.stroke, style.strokeWidth]; }"
+    graph_of(page).get_by_role("link", name="Flour", exact=True).hover()
+    flour = graph_of(page).get_by_role("link", name="Flour", exact=True).evaluate("el => [...el.closest('ul').children].indexOf(el.parentElement)")
+    hovered, width = page.evaluate(stroke, flour)
+    text = page.evaluate("getComputedStyle(document.querySelector('#app .links')).color")
+    page.mouse.move(0, 0)
+    nodes_of(page).first.focus()
+    page.keyboard.press("ArrowRight")
+    ring = graph_of(page).locator(".node-link:focus").evaluate("el => getComputedStyle(el).outlineColor")
+    assert width != "0px" and hovered == text, (hovered, width, text)
+    assert hovered != ring, (hovered, ring)
+
+
+def check_the_graph_says_how_the_arrow_keys_move(site: Callable[..., Site]) -> None:
+    """Each node is described by a hint that the arrow keys move between
+    the notes, shown while the focus is in the graph."""
+    s = site(eight, page_world)
+    page = s.page
+    drawn(page)
+    hint = graph_of(page).locator(".graph-hint")
+    assert not hint.is_visible()
+    nodes_of(page).first.focus()
+    assert hint.is_visible() and "arrow keys" in squeeze(hint.inner_text()).lower(), hint.inner_text()
+    described = nodes_of(page).evaluate_all("els => els.map(el => document.getElementById(el.getAttribute('aria-describedby'))?.textContent)")
+    assert set(described) == {hint.text_content()}, described
+    page.keyboard.press("Tab")
+    assert not hint.is_visible()
+
+
+def check_a_redraw_under_the_pointer_keeps_its_tip(site: Callable[..., Site]) -> None:
+    """A rail poll redraws the graph; the node under the still pointer
+    keeps its tip and its marks (12's critic)."""
+    s = site(eight, page_world)
+    page = s.page
+    drawn(page)
+    graph_of(page).get_by_role("link", name=LONG, exact=True).hover()
+    tip = graph_of(page).locator(".graph-tip")
+    assert tip.is_visible()
+    svg = graph_of(page).locator("svg").element_handle()
+    with page.expect_response(ASKED_PROJECT):
+        poll(page)
+    soon(page, lambda: not svg.evaluate("el => el.isConnected"))
+    page.wait_for_timeout(100)
+    assert tip.is_visible() and squeeze(tip.inner_text()) == LONG, tip.inner_text() if tip.count() else "no tip"
+    assert graph_of(page).locator("line.on").count() >= 1
 
 
 def check_a_node_of_the_links_graph_opens_its_note(site: Callable[..., Site]) -> None:

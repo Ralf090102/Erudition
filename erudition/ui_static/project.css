@@ -73,7 +73,7 @@ button.head-link:hover { background: none; }
 .graph .node { fill: var(--text); }
 .graph .node.of-memory { fill: var(--ok); }
 .graph .node.hollow { fill: var(--canvas); stroke: var(--text); stroke-width: 1.4; }
-.graph .node.on { stroke: var(--focus); stroke-width: 2; }
+.graph .node.on { stroke: var(--text); stroke-width: 2; }
 .graph .centre { fill: var(--accent); }
 .graph .ring { fill: none; stroke: var(--accent); stroke-opacity: 0.45; }
 .graph .label { font: 10px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; fill: var(--text-muted);
@@ -85,6 +85,9 @@ button.head-link:hover { background: none; }
 .graph-tip { position: absolute; z-index: 1; margin: 0; padding: 4px 8px; transform: translate(-50%, -100%); max-width: 280px; width: max-content;
   border-radius: var(--rounded-key); background: var(--text); color: var(--canvas); font-size: var(--typography-small-font-size); pointer-events: none; }
 .graph-tip.below { transform: translate(-50%, 0); }
+.graph-hint { display: none; position: absolute; z-index: 1; top: 100%; left: 0; margin: 0; padding: 2px 0; background: var(--canvas);
+  color: var(--text-muted); }
+.graph:focus-within .graph-hint { display: block; }
 .graph-tip.start { transform: translate(-12px, -100%); }
 .graph-tip.start.below { transform: translate(-12px, 0); }
 .graph-tip.end { transform: translate(calc(-100% + 12px), -100%); }
