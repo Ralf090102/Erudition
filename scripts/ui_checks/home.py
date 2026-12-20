@@ -422,6 +422,20 @@ def check_home_recovers_from_its_own_first_load_failing(site: Callable[..., Site
     s.trouble[:] = [text for text in s.trouble if "status of 500" not in text]
 
 
+def check_no_project_says_0_next(site: Callable[..., Site]) -> None:
+    """R12: a project with nothing next says nothing about it, on Home and in
+    its rail, where 0.17's Home wrote "0 next" (10's critic moved the check
+    here from the objectives view)."""
+    s = site(shop, page_world)
+    page = s.page
+    go(page, "#/")
+    section(page, "Today").locator(".timeline li").first.wait_for()
+    page.locator("#rail .projects a").first.wait_for()
+    text = page.locator("#app").inner_text() + page.locator("#rail").inner_text()
+    assert "Bakery" in text and "Garden" in text, text
+    assert not re.search(r"\b0 next\b", text), text
+
+
 def check_a_part_that_failed_says_why_and_the_rest_stands(site: Callable[..., Site]) -> None:
     def broken(home: dict) -> None:
         home["waiting"] = {"state": "error", "message": "Daily notes couldn't be read.", "fix": None}

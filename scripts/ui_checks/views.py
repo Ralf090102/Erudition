@@ -696,7 +696,6 @@ def check_the_objectives_list_shows_each_projects_open_ones(site: Callable[..., 
     page.locator(".objective").first.wait_for()
     text = page.locator("#app").inner_text()
     assert "Bakery" in text and "Garden" in text and "Holiday menu page" in text, text
-    assert not re.search(r"\b0 next\b", text)
 
 
 def check_the_other_views_look_right(site: Callable[..., Site], shots: Path) -> None:
