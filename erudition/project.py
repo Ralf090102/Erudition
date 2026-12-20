@@ -202,9 +202,10 @@ class _Project:
         lines = [self.note.lines[index] for index, _ in self.note.section("Decisions")]
         for rel in self.spill_notes():
             try:
-                lines += reader._read(self.vault / rel).split("\n")
+                text = reader._read(self.vault / rel)
             except OSError:
                 continue
+            lines += text.split("\n")[lint.parse_frontmatter(text)[1]:]
         found = [_decision(match["text"]) for match in _bullets(lines)]
         dated = sorted((item for item in found if item["date"]), key=lambda item: item["date"], reverse=True)
         return dated + [item for item in found if not item["date"]]

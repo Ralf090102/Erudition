@@ -128,7 +128,7 @@ def test_sixty_decisions_give_the_newest_three_and_sixty(vault):
 
 def test_decisions_spilled_to_a_note_beside_it_are_read_as_its_own(vault):
     note(vault, SHOP, "---\ntype: project\n---\n\n## Decisions\nSpilled to [[Shop-Decisions]].\n")
-    note(vault, "01-Projects/Shop/Shop-Decisions.md", "# Shop decisions\n\nPart of [[Shop]].\n\n"
+    note(vault, "01-Projects/Shop/Shop-Decisions.md", "---\ntags:\n- shop\n---\n# Shop decisions\n\nPart of [[Shop]].\n\n"
          "- 2026-03-01: One form. Why: simpler.\n- 2026-03-04: Two ovens. Beat: one oven.\n")
     assert [item["decision"] for item in doc(vault)["decisions"]["all"]] == ["Two ovens.", "One form."]
 
