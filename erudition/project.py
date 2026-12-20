@@ -302,11 +302,13 @@ def _last_change(vault: Path, rel: str, first: int, last: int) -> float | None:
     except OSError:
         index = None
     key = (str(vault), rel, first, last, status.st_mtime_ns, status.st_size, index)
-    if key not in _BLAMED:
-        if len(_BLAMED) >= BLAMES_KEPT:
-            _BLAMED.clear()
-        _BLAMED[key] = _blamed(vault, rel, first, last, status.st_mtime)
-    return _BLAMED[key]
+    with contextlib.suppress(KeyError):
+        return _BLAMED[key]
+    found = _blamed(vault, rel, first, last, status.st_mtime)
+    if len(_BLAMED) >= BLAMES_KEPT:
+        _BLAMED.clear()
+    _BLAMED[key] = found
+    return found
 
 
 def _blamed(vault: Path, rel: str, first: int, last: int, written: float) -> float | None:

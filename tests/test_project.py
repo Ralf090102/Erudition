@@ -489,3 +489,20 @@ def test_state_of_a_note_git_doesnt_track_yet_is_the_files_time(vault):
     stamp = dt.datetime(2026, 3, 9, 12, tzinfo=dt.timezone.utc).timestamp()
     os.utime(vault / SHOP, (stamp, stamp))
     assert doc(vault)["state"]["changed"] == "2026-03-09"
+
+
+def test_state_is_given_when_another_request_empties_the_kept_blames_meanwhile(vault, monkeypatch):
+    """Requests run on threads of their own and share what blame found; one
+    may empty it between another's store and read. `Emptied` stands in for
+    that other request, clearing right after each store."""
+    class Emptied(dict):
+        def __setitem__(self, key, value):
+            super().__setitem__(key, value)
+            self.clear()
+
+    monkeypatch.setattr(project, "_BLAMED", Emptied())
+    git(vault, "init", "-q", "-b", "main")
+    note(vault, SHOP, FULL)
+    stamp = dt.datetime(2026, 3, 9, 12, tzinfo=dt.timezone.utc).timestamp()
+    os.utime(vault / SHOP, (stamp, stamp))
+    assert doc(vault)["state"]["changed"] == "2026-03-09"
