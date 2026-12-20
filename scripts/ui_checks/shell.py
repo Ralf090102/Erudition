@@ -466,8 +466,13 @@ def check_the_rail_draws_its_names_without_its_data(site: Callable[..., Site]) -
     rail = page.locator("#rail")
 
     def without_rail(route) -> None:
-        answer = route.fetch()
-        route.fulfill(response=answer, json={key: value for key, value in answer.json().items() if key != "rail"})
+        """A poll still on its way when the check closes the page is dropped."""
+        try:
+            answer = route.fetch()
+            route.fulfill(response=answer, json={key: value for key, value in answer.json().items() if key != "rail"})
+        except PlaywrightError:
+            if not page.is_closed():
+                raise
 
     page.route(ASKED_HOME, without_rail)
     with page.expect_response(ASKED_HOME):
