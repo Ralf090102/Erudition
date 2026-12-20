@@ -1,4 +1,5 @@
-/* Settings: appearance. */
+/* 0.17's appearance controls: Home draws them until v17/06 lands, and the
+   thread page's switches use .segmented and .choice until v17/07 does. */
 #appearance { display: grid; gap: 14px; }
 #appearance fieldset { border: 0; margin: 0; padding: 0; display: grid; gap: 8px; min-width: 0; }
 #appearance legend { padding: 0; margin-bottom: 8px; }
@@ -21,3 +22,74 @@
 .accents input[type="color"] { width: 22px; height: 22px; padding: 0; border: 0; background: none; border-radius: 50%; cursor: pointer; flex: none; }
 .accents input[type="color"]::-webkit-color-swatch-wrapper { padding: 0; }
 .accents input[type="color"]::-webkit-color-swatch { border: 1px solid var(--hairline); border-radius: 50%; }
+
+/* The Settings view (v17/09): tabs across the full width, no rulers; a row
+   is a name, one line about it and its control on the right. */
+.on-settings #app { max-width: none; padding-top: 0; gap: 0; }
+.on-settings #bar .counts dd { font-size: 22px; overflow-wrap: anywhere; }
+.on-settings #bar .counts > div:last-child dd { font: 600 14px/1.3 var(--typography-body-font-family); letter-spacing: 0; margin-top: 8px; }
+.settings-tabs { display: flex; gap: var(--spacing-gutter); margin: 0 calc(-1 * var(--spacing-page)); padding: 0 var(--spacing-page);
+  border-bottom: 1px solid var(--border); overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
+.settings-tabs a { flex: none; padding: 14px 0 12px; font-weight: 500; color: var(--text-muted); white-space: nowrap; overflow-wrap: normal;
+  border-bottom: 2px solid transparent; border-radius: 0; }
+.settings-tabs a:hover { color: var(--text); }
+.settings-tabs a[aria-current="page"] { color: var(--text); font-weight: 600; border-bottom-color: var(--accent); }
+.settings-tabs a:focus-visible { outline-offset: -2px; }
+.settings-tab { display: grid; grid-template-columns: minmax(0, 1fr); padding-top: 8px; max-width: 980px; }
+.settings-tab > .bad, .settings-tab > .muted, .settings-tab > p { margin-top: 16px; }
+
+.set { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; padding: 16px 0; border-top: 1px solid var(--border); }
+.settings-tab > .set:first-of-type { border-top: 0; }
+.set .what { display: grid; gap: 2px; min-width: 0; justify-items: start; }
+.set .what > b { font-weight: 600; font-size: 14px; }
+.set .what > small { font-size: var(--typography-small-font-size); }
+.set .how { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
+.set .said { flex-basis: 100%; text-align: right; }
+
+.seg { display: inline-grid; grid-auto-flow: column; border: 1px solid var(--border); border-radius: var(--rounded-control); overflow: hidden; }
+.seg label { position: relative; display: block; padding: 6px 12px; color: var(--text-muted); cursor: pointer; white-space: nowrap; }
+.seg label + label { border-left: 1px solid var(--border); }
+.seg label:hover { background: var(--hover); }
+.seg label:has(:checked) { background: var(--press); color: var(--text); }
+.seg label:has(:focus-visible) { outline: var(--spacing-focus-width) solid var(--focus); outline-offset: -2px; }
+.seg input, .swatches input { position: absolute; inset: 0; width: 100%; height: 100%; margin: 0; opacity: 0; cursor: pointer; }
+
+.swatches { display: flex; gap: 8px; align-items: center; }
+.swatches label { position: relative; display: block; width: 20px; height: 20px; border-radius: var(--rounded-control); }
+.swatches i { display: block; width: 100%; height: 100%; border-radius: var(--rounded-control); }
+.swatches label:has(:checked) { box-shadow: 0 0 0 2px var(--canvas), 0 0 0 4px var(--text); }
+.swatches label:has(:focus-visible) { outline: var(--spacing-focus-width) solid var(--focus); outline-offset: 5px; }
+.set input.hex { width: 11.5ch; min-height: 30px; font-size: 12px; text-transform: none; letter-spacing: 0.04em; }
+.set input[aria-invalid="true"] { border-color: var(--error); }
+.set select { min-height: 30px; max-width: 100%; background: var(--surface); border: 1px solid var(--border); border-radius: var(--rounded-control); padding: 5px 8px; }
+.set select:focus { border-color: var(--focus); }
+.number { display: inline-flex; align-items: center; gap: 8px; }
+.number input { width: 76px; text-align: right; }
+.set input[role="switch"] { width: 18px; height: 18px; margin: 0; }
+
+@media (max-width: 899.98px) {
+  .settings-tabs { margin: 0 calc(-1 * var(--spacing-page-narrow)); padding: 0 var(--spacing-page-narrow); gap: 22px; }
+}
+@media (max-width: 600px) {
+  .set { grid-template-columns: minmax(0, 1fr); }
+  .set .how { justify-content: flex-start; }
+  .set .said { text-align: left; }
+}
+
+/* The preview's cards: each sets the roles of its own ground (settings.js). */
+.samples { margin: 22px 0 0; display: grid; gap: 10px; }
+.samples .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; }
+.sample { display: grid; gap: 8px; padding: 16px; background: var(--surface); color: var(--text); border: 1px solid var(--border);
+  border-radius: var(--rounded-card); min-width: 0; }
+.sample .figures { margin-top: 2px; }
+.sample .numeral { font-size: var(--typography-numeral-setting-font-size); }
+.sample .acts { margin-top: 4px; }
+.sample .button { cursor: default; }
+.sample .button:hover { background: none; }
+.sample .button.fill, .sample .button.fill:hover { background: var(--accent-fill); color: var(--accent-fill-fg); border-color: var(--accent-fill); }
+.sample .to-fix { margin-left: auto; }
+@media (max-width: 600px) {
+  .samples .pair { grid-template-columns: minmax(0, 1fr); }
+}
+.set .licences { display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.set .state { display: inline-flex; align-items: center; }
