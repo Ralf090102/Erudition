@@ -663,13 +663,14 @@ class MarkStore:
         """Mark `at`, the newest memory the page showed, never later than
         `now` and never before the mark already kept, with `decided`, the
         newest decision day it showed, never before the day kept; written in
-        one rename."""
-        kept, kept_day = self.read(), self.decided()
-        marked = min(at, now) if kept is None else max(kept, min(at, now))
-        day = max(filter(None, (kept_day, decided)), default=None)
-        record = {"marked_at": marked.isoformat()} | ({"decided": day.isoformat()} if day else {})
+        one rename, one mark at a time."""
         dailynote.ensure_workdir(self.vault / dailynote.WORKDIR)
-        dailynote.write_atomic(self.vault, self.path, json.dumps(record) + "\n")
+        with logline.file_lock(self.path.with_suffix(".lock")):
+            kept, kept_day = self.read(), self.decided()
+            marked = min(at, now) if kept is None else max(kept, min(at, now))
+            day = max(filter(None, (kept_day, decided)), default=None)
+            record = {"marked_at": marked.isoformat()} | ({"decided": day.isoformat()} if day else {})
+            dailynote.write_atomic(self.vault, self.path, json.dumps(record) + "\n")
         return marked
 
 

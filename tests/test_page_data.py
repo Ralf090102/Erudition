@@ -6,6 +6,7 @@ tests/fixtures/page/; the account sweep is tests/test_canary_v6.py."""
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import http.client
 import json
@@ -674,6 +675,37 @@ def test_a_mark_never_moves_backwards(vault):
     assert store.mark(ui_world.NOW - dt.timedelta(hours=1), ui_world.NOW) == ui_world.NOW == store.read()
     later = ui_world.NOW + dt.timedelta(minutes=5)
     assert store.mark(later, later + dt.timedelta(minutes=1)) == later == store.read()
+
+
+def test_two_marks_at_once_never_move_it_backwards(vault, monkeypatch):
+    """Two pages mark at the same moment, as `/api/seen` runs each request on
+    its own thread. The barrier lets both read before either writes, when
+    nothing keeps them apart; the earlier mark's write is made to land last."""
+    store = home.MarkStore(vault, "personal")
+    earlier, later = ui_world.NOW - dt.timedelta(hours=1), ui_world.NOW
+    both_read = threading.Barrier(2, timeout=1)
+    read, write = home.MarkStore.read, home.dailynote.write_atomic
+
+    def read_together(self):
+        found = read(self)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_read.wait()
+        return found
+
+    def earlier_lands_last(vault_, path, text):
+        if earlier.isoformat() in text:
+            time.sleep(0.3)
+        return write(vault_, path, text)
+
+    monkeypatch.setattr(home.MarkStore, "read", read_together)
+    monkeypatch.setattr(home.dailynote, "write_atomic", earlier_lands_last)
+    marks = [threading.Thread(target=store.mark, args=(at, ui_world.NOW)) for at in (earlier, later)]
+    for one in marks:
+        one.start()
+    for one in marks:
+        one.join(5)
+    monkeypatch.undo()
+    assert store.read() == later
 
 
 def test_a_crash_between_the_temp_file_and_the_rename_leaves_the_old_mark(vault, monkeypatch):
