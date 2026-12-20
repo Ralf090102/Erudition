@@ -92,8 +92,8 @@ function feature(row, question) {
       row.ridge?.points?.length ? ridge(row.ridge.points, row.ridge.marks, row.compacts_at, {ground: "panel", interactive: true}) : null),
     h("div", {class: "filled-by"}, bar(row.groups, row.reserve, {ground: "panel", tokens: row.tokens, total: row.compacts_at ? row.compacts_at + reserve : null}),
       legend("panel")),
-    question ? h("div", {class: "asks"}, h("p", {class: "card-title"}, asked(question)), openInT3(question, true))
-      : row.state === "waiting" ? h("div", {class: "asks"}, h("p", {}, `${row.title || "This thread"} is waiting on your answer`), h("p", {class: "small"}, "Answer it in T3 Code")) : null,
+    question ? h("div", {class: "asks"}, h("p", {class: "card-title"}, asked(question)), openInT3({...question, link: question.link || row.link}, true))
+      : row.state === "waiting" ? h("div", {class: "asks"}, h("p", {}, `${row.title || "This thread"} is waiting on your answer`), openInT3({thread: row.thread, link: row.link}, true)) : null,
     h("div", {class: "foot"}, h("div", {class: "compacts"}, h("p", {class: "muted"}, compactsLine(row)), stateLine(row)),
       h("div", {class: "acts"}, compactControl({thread: row.thread, compactions: compactions(row)}, row.frees?.tokens ?? null),
         h("a", {class: "button", href: address("thread", row.thread), "data-k": `open ${row.thread}`}, "Open thread"))));
@@ -186,10 +186,11 @@ function band() {
 
 function view() {
   const home = S.home, fullest = H.active?.[0];
-  const skip = fullest?.state === "waiting" && questionOf(home, fullest.thread) ? fullest.thread : null;
+  const skip = fullest?.state === "waiting" ? fullest.thread : null;
+  const panelFilled = !!skip && !!(questionOf(home, skip)?.link || fullest.link);
   const loading = !home && !H.error || !H.active && !H.activeError;
   return [loading ? h("p", {class: "unseen", role: "status"}, "Loading") : null,
-    h("div", {class: "home"}, h("div", {class: "home-grid"}, working(home), waitingPart(home, H.error, skip), today(home))), foot(home)];
+    h("div", {class: "home"}, h("div", {class: "home-grid"}, working(home), waitingPart(home, H.error, skip, !panelFilled), today(home))), foot(home)];
 }
 export default {
   load, view, band, enter: () => load(),

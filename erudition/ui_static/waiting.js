@@ -32,7 +32,7 @@ const ok = panel => !!panel && panel.state !== "error" && panel.state !== "off" 
 const visible = panel => panel.items.filter(item => item.kind !== "draft" || !isHandled(item.id));
 export const total = home => ok(home?.waiting) && Number.isInteger(home.waiting.total) ? Math.max(0, home.waiting.total - held()) : null;
 const kindLabel = (kind, number) => h("p", {class: kind === "question" ? "kind mono accent" : "kind mono muted"},
-  h("span", {class: "n"}, String(number).padStart(2, "0")), KINDS[kind]?.[0] ?? kind);
+  h("span", {class: "n", "aria-hidden": "true"}, String(number).padStart(2, "0")), KINDS[kind]?.[0] ?? kind);
 
 /* The waiting thread's question in its words, or the sentence that stands
    for it when T3 Code doesn't give them. */
@@ -57,8 +57,8 @@ function items(list, home, filled, start = 1) {
   return list.map((item, at) => {
     const number = start + at;
     if (item.kind === "question") {
-      const one = questionItem(item, number, first);
-      first = false;
+      const one = questionItem(item, number, first && !!item.link);
+      if (item.link) first = false;
       return h("li", {}, one);
     }
     return h("li", {}, item.kind === "draft" ? draftItem(item, drafts.length > 1, kindLabel("draft", number))
@@ -68,9 +68,10 @@ function items(list, home, filled, start = 1) {
 
 /* --- Home's part --- */
 
-/* `skip` is the thread Home's panel shows waiting, with its button; `error`
-   why `/api/home` couldn't be read at all. */
-export function waitingPart(home, error, skip = null) {
+/* `skip` is the thread Home's panel shows waiting; `error` why `/api/home`
+   couldn't be read at all; `filled` whether the list may take the view's
+   one filled button, which the panel holds when it can open T3 Code. */
+export function waitingPart(home, error, skip = null, filled = !skip) {
   const panel = home?.waiting, count = total(home);
   const head = h("div", {class: "head"}, h("h2", {id: "needs-title", class: "section-label"}, "Waiting on you"),
     count ? h("a", {class: "mono muted", href: address("waiting"), "data-k": "all waiting"}, `All ${count}`) : null);
@@ -83,8 +84,9 @@ export function waitingPart(home, error, skip = null) {
   const drafts = kept.filter(item => item.kind === "draft");
   listing(drafts);
   const gone = editsWithout(needs(home).filter(item => item.kind === "draft"), true);
-  return part(gone, bulkBar(drafts), kept.length ? h("ol", {class: "items"}, items(kept, home, !skip))
-    : gone.length ? null : h("p", {class: "muted"}, "Nothing waits on you."));
+  const onlyAbove = shown.length < visible(panel).length;
+  return part(gone, bulkBar(drafts), kept.length ? h("ol", {class: "items"}, items(kept, home, filled))
+    : gone.length ? null : h("p", {class: "muted"}, onlyAbove ? "Only the thread above waits on you." : "Nothing waits on you."));
 }
 function skeleton() {
   return h("ol", {class: "items", "aria-hidden": "true"}, [1, 2, 3, 4].map(() => h("li", {}, h("div", {class: "slot"},

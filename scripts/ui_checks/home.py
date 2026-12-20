@@ -412,6 +412,50 @@ def check_nothing_waits(site: Callable[..., Site]) -> None:
     assert section(s.page, "Waiting on you").get_by_role("link", name=re.compile(r"^All")).count() == 0
 
 
+def only(*items: dict) -> Callable[[dict], None]:
+    """Waiting on you holds `items` and nothing else."""
+    def change(home: dict) -> None:
+        home["waiting"].update(items=copy.deepcopy(list(items)), totals={"question": len(items)}, total=len(items))
+        home["rail"]["counts"]["waiting"] = len(items)
+    return change
+
+
+def check_the_fullest_threads_question_alone_isnt_nothing(site: Callable[..., Site]) -> None:
+    ask = question("thread-a", "Retry failed card payments", "Refund the whole order, or only the failed item?")
+    s = stubbed(site, threads("waiting"), home=only(ask))
+    waiting = section(s.page, "Waiting on you").inner_text()
+    assert "Nothing waits on you" not in waiting, waiting
+    assert "Only the thread above waits on you." in waiting, waiting
+
+
+def check_the_panel_opens_t3_code_from_its_row_when_the_question_is_missing(site: Callable[..., Site]) -> None:
+    s = stubbed(site, threads("waiting"))
+    opener = s.page.locator(".feature").get_by_role("link", name="Open in T3 Code")
+    assert opener.get_attribute("href") == "https://app.t3.codes/threads/env-page/thread-a"
+    assert "filled" in (opener.get_attribute("class") or "")
+
+
+def check_the_filled_button_goes_to_the_first_question_with_a_link(site: Callable[..., Site]) -> None:
+    no_link = question("thread-w", "Sort the seeds", None, link=False)
+    linked = question("thread-z", "Plan the beds", "Water at dawn or at dusk?")
+    s = stubbed(site, threads(), home=asking(no_link, linked))
+    waiting = section(s.page, "Waiting on you")
+    opener = waiting.locator(".item").nth(1).get_by_role("link", name="Open in T3 Code")
+    assert "filled" in (opener.get_attribute("class") or "")
+    assert s.page.locator("#app .filled, #app button.main").count() == 1
+
+
+def check_an_items_number_is_read_apart_from_its_kind(site: Callable[..., Site]) -> None:
+    s = stubbed(site, threads(), home=asking(question("thread-z", "Plan the beds", "Water at dawn or at dusk?")))
+    """The list is an `ol`, which numbers its items for a screen reader; the
+    drawn number is hidden from it, so "01" doesn't run into "A thread"."""
+    waiting = section(s.page, "Waiting on you")
+    assert waiting.locator("ol.items > li .item .kind").count() >= 1
+    said = waiting.locator(".item .kind").first.evaluate(
+        "el => [...el.childNodes].filter(n => !(n.nodeType === 1 && n.getAttribute('aria-hidden') === 'true')).map(n => n.textContent).join('')")
+    assert said == "A thread stopped to ask", said
+
+
 def check_no_log_lines_today_shows_yesterdays_last_three(site: Callable[..., Site]) -> None:
     def yesterday(vault: Path) -> None:
         (vault / "Daily/2026-03-10.md").unlink()
