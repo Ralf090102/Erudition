@@ -16,10 +16,11 @@ concurrency:
 # that isn't success, and the merge gate needs every check run green. OS-specific work goes in steps.
 
 # Which cells run (every cell runs the whole suite, split into shards):
-#   ordinary PR    Windows 3.11 in 10 shards; Ubuntu 3.11 and 3.15 in 2 shards each.
+#   ordinary PR    Windows 3.11 in 10 shards; Ubuntu 3.11 and 3.15 in 3 shards each.
 #   push to main   Windows and Ubuntu, both Pythons; Windows in 6 shards. No macOS: the PR already
 #                  ran, and macOS runs before every release on its release PR.
-#   release PR     push to main's cells plus macOS, both Pythons in 2 shards each.
+#   release PR     push to main's cells plus macOS, both Pythons in 2 shards each (5 macOS jobs
+#                  with its smoke: the cap).
 # Sizing: the longest test takes ~100 s on Windows, so a Windows shard can't finish much faster than
 # 10 shards gives; the account runs at most 20 jobs at once (5 on macOS), which caps the other counts.
 # Refresh `.test_durations` from a main run's shard logs when shards drift apart; a stale file
@@ -27,7 +28,8 @@ concurrency:
 # platform: a matrix can't read `env`, so the event conditions are repeated where they're needed.
 env:
   WINDOWS_SHARDS: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 10 || 6 }}
-  OTHER_SHARDS: 2
+  LINUX_SHARDS: 3
+  MACOS_SHARDS: 2
 
 jobs:
   release-check:
@@ -56,7 +58,7 @@ jobs:
     strategy:
       fail-fast: false
       # Every cell runs in shards (pytest-split, least_duration on .test_durations: medians from
-      # Windows runners); Windows in WINDOWS_SHARDS, the others in OTHER_SHARDS. `Tests summary`
+      # Windows runners); Windows in WINDOWS_SHARDS, Ubuntu in LINUX_SHARDS, macOS in MACOS_SHARDS. `Tests summary`
       # proves each cell's shards ran every test it collected, once.
       matrix:
         # GitHub leaves macOS jobs waiting 5 to 15 minutes for a runner, so macOS runs on release PRs only.
@@ -79,7 +81,6 @@ jobs:
           - {os: macos-latest, shard: 8}
           - {os: macos-latest, shard: 9}
           - {os: macos-latest, shard: 10}
-          - {os: ubuntu-latest, shard: 3}
           - {os: ubuntu-latest, shard: 4}
           - {os: ubuntu-latest, shard: 5}
           - {os: ubuntu-latest, shard: 6}
@@ -88,7 +89,7 @@ jobs:
           - {os: ubuntu-latest, shard: 9}
           - {os: ubuntu-latest, shard: 10}
     env:
-      SHARDS: ${{ matrix.os == 'windows-latest' && (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && 10 || 6) || 2 }}
+      SHARDS: ${{ matrix.os == 'windows-latest' && (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && 10 || 6) || matrix.os == 'ubuntu-latest' && 3 || 2 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -158,7 +159,7 @@ jobs:
           wanted=$(printf '%s\n' "${cells[@]}" | sort -u | xargs)
           test "$found" = "$wanted" || { echo "cells: wanted '$wanted', uploaded '$found'"; exit 1; }
           for cell in $wanted; do
-            case "$cell" in Windows-*) shards=$WINDOWS_SHARDS ;; *) shards=$OTHER_SHARDS ;; esac
+            case "$cell" in Windows-*) shards=$WINDOWS_SHARDS ;; Linux-*) shards=$LINUX_SHARDS ;; *) shards=$MACOS_SHARDS ;; esac
             echo "$cell, $shards shards"
             reports=()
             for shard in $(seq "$shards"); do
