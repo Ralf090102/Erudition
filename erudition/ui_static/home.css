@@ -109,4 +109,6 @@
 .skeleton.big { height: 64px; width: 55%; }
 .skeleton.plot { height: 150px; }
 .feature .skeleton { background: color-mix(in oklab, var(--panel-text) 12%, transparent); }
-.item .skeleton, .timeline .skeleton { margin: 3px 0; }
+/* An item's place while it loads; not an `.item`, so nothing takes it for one. */
+.items > li > .slot { display: grid; gap: 6px; padding: 12px 0 var(--spacing-md); border-top: 1px solid var(--hairline); }
+.slot .skeleton, .timeline .skeleton { margin: 3px 0; }

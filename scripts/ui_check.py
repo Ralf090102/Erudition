@@ -88,7 +88,6 @@ class Site:
         self.origin = "/".join(self.link.split("/")[:3])
         self.context = browser.new_context(**{"viewport": {"width": 1280, "height": 900}, "timezone_id": "Europe/Paris",
                                               "reduced_motion": "reduce", **context})
-        self.closed = False
         self.context.clock.install(time=ui_world.NOW)
         self.page = self.open(self.link)
 
@@ -130,12 +129,6 @@ class Site:
         return True
 
     def close(self) -> None:
-        # an answer still being changed when the context closes would raise in the next check
-        if not self.closed:
-            for page in self.context.pages:
-                page.unroute_all(behavior="ignoreErrors")
-            self.context.unroute_all(behavior="ignoreErrors")
-        self.closed = True
         self.context.close()
         self.process.kill()
         self.process.wait(10)

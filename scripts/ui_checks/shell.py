@@ -36,7 +36,6 @@ def check_a_login_is_for_one_tab(site: Callable[..., Site]) -> None:
     assert s.page.url == f"{s.origin}/", "the address still holds the token"
     s.page.reload()
     s.page.wait_for_selector("#needs .item")
-    s.page.wait_for_selector("#app[aria-busy=false]")
     given: list[str] = []
     s.context.on("response", lambda answer: given.append(answer.url) if "/api/" in answer.url and answer.status == 200 else None)
     second = s.open()

@@ -360,6 +360,7 @@ def check_while_it_loads_the_frame_stands(site: Callable[..., Site]) -> None:
     before = s.page.evaluate(boxes)
     assert all(before), ("every part's frame is drawn while it loads", before)
     assert s.page.locator("#app[aria-busy=true]").count() == 1
+    assert s.page.locator("#needs .item, #working .thread-card:not(.loading)").count() == 0, "a grey bar is never taken for an item"
     for route in held:
         route.fallback()
     s.page.wait_for_selector("#app[aria-busy=false]")

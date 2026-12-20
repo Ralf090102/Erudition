@@ -87,7 +87,7 @@ export function waitingPart(home, error, skip = null) {
     : gone.length ? null : h("p", {class: "muted"}, "Nothing waits on you."));
 }
 function skeleton() {
-  return h("ol", {class: "items", "aria-hidden": "true"}, [1, 2, 3, 4].map(() => h("li", {}, h("div", {class: "item"},
+  return h("ol", {class: "items", "aria-hidden": "true"}, [1, 2, 3, 4].map(() => h("li", {}, h("div", {class: "slot"},
     h("i", {class: "skeleton short"}), h("i", {class: "skeleton"}), h("i", {class: "skeleton half"})))));
 }
 
