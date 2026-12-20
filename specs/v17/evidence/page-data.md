@@ -479,7 +479,8 @@ The mark is `.erudition/ui-marked.json` (personal) or `ui-marked-<account>.json`
   }
  ],
  "total": 4,
- "marked_at": null
+ "marked_at": null,
+ "days": 7
 }
 ```
 

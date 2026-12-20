@@ -35,6 +35,10 @@ function enter() {
 /* A project's place is Claude Code's folder name for it; one outside the
    home folder starts with the path's dash ("-code-garden"), not a word. */
 export const placeName = where => where === "vault" ? "In your notes" : where.replace(/^-+/, "") || where;
+/* A memory's group: the project its folder's sessions work on, when the
+   server names one, else its place. */
+const groupOf = memory => memory.project?.path ?? memory.where;
+const groupName = memory => memory.project?.name ?? placeName(memory.where);
 export const newest = count => M.list && [...M.list].sort((a, b) => b.modified.localeCompare(a.modified)).slice(0, count);
 export const total = () => M.list?.length ?? 0;
 export const problem = () => M.error;
@@ -84,7 +88,7 @@ export const nameOf = title => /^[\p{L}\p{N}]+(?:_+[\p{L}\p{N}]+)+(?:\.md)?$/u.t
   ? (words => words.charAt(0).toUpperCase() + words.slice(1))(title.replace(/\.md$/i, "").replace(/_+/g, " ")) : title;
 /* The other places that hold the same memory, word for word. */
 const sameText = memory => `${memory.title}\n${body(memory.text).trim()}`;
-const copiesOf = memory => [...new Set(M.list.filter(other => other.id !== memory.id && other.where !== memory.where && sameText(other) === sameText(memory)).map(other => other.where))];
+const copiesOf = memory => [...new Set(M.list.filter(other => other.id !== memory.id && groupOf(other) !== groupOf(memory) && sameText(other) === sameText(memory)).map(groupName))];
 
 /* --- new since you last looked (D17) --- */
 
@@ -147,7 +151,7 @@ function entry(memory) {
   const {id} = memory, edit = editOf(memory);
   const copies = copiesOf(memory);
   return fold(`memory ${id}`, [h("b", {}, nameOf(memory.title)), memory.description ? h("span", {class: "small muted"}, ` ${memory.description}`) : null,
-    copies.length ? h("span", {class: "small muted"}, ` · also in ${copies.map(placeName).join(", ")}`) : null],
+    copies.length ? h("span", {class: "small muted"}, ` · also in ${copies.join(", ")}`) : null],
     [told(id), edit ? editor(memory, edit) : [h("p", {class: "lines"}, body(memory.text).trim() || "It is empty."),
       memory.writable ? actions(memory) : muted("Only the personal account can change this one.")]], {class: "memory", id: `memory-${id}`});
 }
@@ -171,14 +175,15 @@ function view() {
   const words = M.filter.trim().toLowerCase();
   const shown = M.list.filter(memory => [memory.title, memory.description, memory.text].some(text => text.toLowerCase().includes(words)) || editOf(memory));
   const gone = [...edits.values()].filter(edit => edit.kind === "memory" && !M.list.some(memory => memory.id === edit.id));
-  const places = [...new Set(shown.map(memory => memory.where))].sort((a, b) => (a !== "vault") - (b !== "vault") || a.localeCompare(b));
+  const named = new Map(shown.map(memory => [groupOf(memory), groupName(memory)]));
+  const groups = [...named.keys()].sort((a, b) => (a !== "vault") - (b !== "vault") || named.get(a).localeCompare(named.get(b)));
   const box = h("input", {type: "search", "data-k": "filter", placeholder: "Only those with…", "aria-label": "Show only memories with this text", oninput: event => { M.filter = event.target.value; draw(); }});
   box.value = M.filter;
   return [title("What agents remember"), M.error ? bad(`Not up to date: ${M.error}.`) : null, newSince(), M.list.length ? box : null,
     gone.map(edit => h("section", {class: "card"}, h("h2", {}, edit.title), editForm(edit, {back: "title", told: GONE}, area(edit)))),
-    places.map(where => {
-      const own = shown.filter(memory => memory.where === where), accounts = new Set(own.map(memory => memory.account));
-      return h("section", {class: "card"}, h("h2", {}, placeName(where), accounts.size === 1 ? tag(own[0].account) : null), own.map(entry));
+    groups.map(group => {
+      const own = shown.filter(memory => groupOf(memory) === group), accounts = new Set(own.map(memory => memory.account));
+      return h("section", {class: "card"}, h("h2", {}, named.get(group), accounts.size === 1 ? tag(own[0].account) : null), own.map(entry));
     }),
     shown.length ? null : h("p", {class: "muted"}, M.list.length ? "No memory holds this text." : "Nothing yet. What agents note down for later shows here."),
     M.trash.length ? h("section", {class: "card"}, fold("trash", h("b", {}, `Deleted in the last 30 days, ${M.trash.length}`), M.trash.map(gone =>

@@ -3066,6 +3066,7 @@
      "id": "3f9847c3a7a411fad32272c018a32910",
      "account": "acme",
      "where": "-code-shop",
+     "project": null,
      "title": "Deploying the shop",
      "description": "How it goes live.",
      "type": "",

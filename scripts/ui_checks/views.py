@@ -675,6 +675,30 @@ def check_new_items_are_drawn_newest_first(site: Callable[..., Site]) -> None:
     s.context.unroute_all(behavior="ignoreErrors")
 
 
+def check_memories_group_by_project(site: Callable[..., Site]) -> None:
+    """A project folder's memories sit under the project the server names
+    for them, two folders of one project in one group, and a copy says that
+    name; a folder with no project keeps its place (11's critic)."""
+    s = site(shop, page_world)
+    bakery = {"letter": "B", "name": "Bakery", "path": BAKERY}
+
+    def change(said: dict) -> None:
+        first = said["memories"][0]
+        said["memories"] = [{**first, "id": "p1", "title": "Oven times", "text": "One.", "where": "-code-shop", "project": bakery},
+                            {**first, "id": "p2", "title": "Prices", "text": "Two.", "where": "Shop-Site", "project": bakery},
+                            {**first, "id": "p3", "title": "Prices", "text": "Two.", "where": "-code-loose", "project": None}]
+    answers(s.context, "/api/memories", change)
+    page = s.beside(SHOP, at="#/memories")
+    page.locator(".memory").first.wait_for()
+    places = [squeeze(text) for text in page.locator("#app section.card > h2").all_inner_texts()]
+    assert [place.split(" ")[0] for place in places] == ["Bakery", "code-loose"], places
+    assert page.locator("section.card", has=page.locator("h2", has_text="Bakery")).locator(".memory").count() == 2
+    copies = [squeeze(text) for text in page.locator(".memory summary", has_text="Prices").all_inner_texts()]
+    assert sorted("also in Bakery" in text for text in copies) == [False, True], copies
+    assert any("also in code-loose" in text for text in copies), copies
+    s.context.unroute_all(behavior="ignoreErrors")
+
+
 def check_memory_names_are_words_and_copies_say_where_else(site: Callable[..., Site]) -> None:
     """R12: a file's name joined by `_` reads as words, one written with
     hyphens stays as written; a project's place is named without the leading

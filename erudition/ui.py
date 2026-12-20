@@ -644,7 +644,10 @@ class Server(ThreadingHTTPServer):
         return kept
 
     def _memories(self, view: AccountView | None) -> memories.Memories:
-        return memories.Memories(self.config, threadpage.config_dirs(self.config.vault_path, view), view)
+        def project(cwd: str) -> dict[str, str] | None:
+            return threadpage._project_row(threadpage.project_of(self.config, cwd, view), view)
+
+        return memories.Memories(self.config, threadpage.config_dirs(self.config.vault_path, view), view, project_of=project)
 
     def objectives(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Read, or with a `request` change, the objectives of a project or

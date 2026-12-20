@@ -748,3 +748,18 @@ def test_each_example_in_the_shapes_file_comes_from_the_fixtures():
         SHAPES.write_text(EXAMPLE.sub(lambda m: m[1] + made[m["name"]] + "\n```", text), encoding="utf-8", newline="\n")
         return
     assert {m["name"]: m["body"].removesuffix("\n") for m in EXAMPLE.finditer(text)} == made
+
+
+def test_a_project_folders_memories_carry_the_project_its_sessions_work_on(vault, page):
+    """Memories group by project (11's critic): a project folder's memories
+    carry the project its sessions' repo is mapped to, read for the viewer;
+    the vault's and a repo with no project carry none."""
+    folders = vault.parent / "home/.claude-acme/projects"
+    (folders / "-code-shop" / f"{page_world.BAKERY}.jsonl").write_bytes((folders / "-code" / f"{page_world.BAKERY}.jsonl").read_bytes())
+    bakery = {"letter": "B", "name": "Bakery", "path": "01-Projects/Bakery/Bakery.md"}
+    for account in ("personal", "acme"):
+        found = {memory["title"]: memory["project"] for memory in page(account).ask("/api/memories", {})[1]["memories"]}
+        assert found["Deploying the shop"] == bakery, account
+    assert found == {"Deploying the shop": bakery}
+    found = {memory["title"]: memory["project"] for memory in page().ask("/api/memories", {})[1]["memories"]}
+    assert found["Garden tools"] is None and found["Writing style"] is None
