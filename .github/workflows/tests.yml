@@ -16,17 +16,17 @@ concurrency:
 # that isn't success, and the merge gate needs every check run green. OS-specific work goes in steps.
 
 # Which cells run (every cell runs the whole suite, split into shards):
-#   ordinary PR    Windows 3.11 in 8 shards; Ubuntu 3.11 and 3.15 in 2 shards each.
+#   ordinary PR    Windows 3.11 in 10 shards; Ubuntu 3.11 and 3.15 in 2 shards each.
 #   push to main   Windows and Ubuntu, both Pythons; Windows in 6 shards. No macOS: the PR already
 #                  ran, and macOS runs before every release on its release PR.
 #   release PR     push to main's cells plus macOS, both Pythons in 2 shards each.
 # Sizing: the longest test takes ~100 s on Windows, so a Windows shard can't finish much faster than
-# 8 shards gives; the account runs at most 20 jobs at once (5 on macOS), which caps the other counts.
+# 10 shards gives; the account runs at most 20 jobs at once (5 on macOS), which caps the other counts.
 # Refresh `.test_durations` from a main run's shard logs when shards drift apart; a stale file
 # costs balance, never coverage.
 # platform: a matrix can't read `env`, so the event conditions are repeated where they're needed.
 env:
-  WINDOWS_SHARDS: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 8 || 6 }}
+  WINDOWS_SHARDS: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 10 || 6 }}
   OTHER_SHARDS: 2
 
 jobs:
@@ -62,27 +62,33 @@ jobs:
         # GitHub leaves macOS jobs waiting 5 to 15 minutes for a runner, so macOS runs on release PRs only.
         os: ${{ fromJSON(startsWith(github.head_ref, 'release/') && '["windows-latest", "macos-latest", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
         python-version: ["3.11", "3.15"]
-        shard: [1, 2, 3, 4, 5, 6, 7, 8]
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
         exclude:
-          # An ordinary PR runs Windows on the oldest Python only, in 8 shards; elsewhere Windows takes 6.
+          # An ordinary PR runs Windows on the oldest Python only, in 10 shards; elsewhere Windows takes 6.
           - os: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'windows-latest' || 'none' }}
             python-version: "3.15"
           - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 7}
           - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 8}
+          - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 9}
+          - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 10}
           - {os: macos-latest, shard: 3}
           - {os: macos-latest, shard: 4}
           - {os: macos-latest, shard: 5}
           - {os: macos-latest, shard: 6}
           - {os: macos-latest, shard: 7}
           - {os: macos-latest, shard: 8}
+          - {os: macos-latest, shard: 9}
+          - {os: macos-latest, shard: 10}
           - {os: ubuntu-latest, shard: 3}
           - {os: ubuntu-latest, shard: 4}
           - {os: ubuntu-latest, shard: 5}
           - {os: ubuntu-latest, shard: 6}
           - {os: ubuntu-latest, shard: 7}
           - {os: ubuntu-latest, shard: 8}
+          - {os: ubuntu-latest, shard: 9}
+          - {os: ubuntu-latest, shard: 10}
     env:
-      SHARDS: ${{ matrix.os == 'windows-latest' && (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && 8 || 6) || 2 }}
+      SHARDS: ${{ matrix.os == 'windows-latest' && (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && 10 || 6) || 2 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
