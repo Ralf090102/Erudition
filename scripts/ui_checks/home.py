@@ -445,6 +445,42 @@ def check_the_filled_button_goes_to_the_first_question_with_a_link(site: Callabl
     assert s.page.locator("#app .filled, #app button.main").count() == 1
 
 
+BAD_LINKS = ("javascript:alert(1)", "https://app.t3.codes.evil.example/threads/env/x", "http://app.t3.codes/threads/env/x",
+             "https://evil.example/threads/env/x", "t3code://evil/x", "data:text/html,hi")
+
+
+def check_only_t3_codes_own_links_become_buttons(site: Callable[..., Site]) -> None:
+    """A `link` that isn't T3 Code's own (https on app.t3.codes, or the app's
+    t3code://threads/) never becomes an href: the item reads "Answer it in
+    T3 Code" instead, on Home, on Waiting on you and on the thread page.
+    The app's own scheme still opens (07's and 09's critics)."""
+    asks = [{**question(f"thread-{i}", f"Thread {i}", None), "link": bad} for i, bad in enumerate(BAD_LINKS)]
+    rows = threads("waiting")
+    rows[0]["link"] = BAD_LINKS[0]
+    good = {**question("thread-g", "Plan the beds", None), "link": "t3code://threads/env-page/thread-g"}
+    s = stubbed(site, rows, change=shop, base=page_world, home=asking(good, *asks))
+    page = s.page
+
+    def hrefs() -> list[str]:
+        return page.evaluate("[...document.querySelectorAll('#app a[href]')].map(a => a.getAttribute('href'))")
+
+    for at in ("#/", "#/waiting"):
+        go(page, at)
+        page.locator("#app section").first.wait_for()
+        assert not [href for href in hrefs() if href in BAD_LINKS], (at, [href for href in hrefs() if href in BAD_LINKS])
+        assert good["link"] in hrefs(), at
+        if at == "#/":
+            feature = page.locator(".feature")
+            assert "Answer it in T3 Code" in feature.inner_text() and feature.locator(".filled").count() == 0
+    for bad in BAD_LINKS:
+        stub(s.context, "/api/thread", lambda said, bad=bad: said.update(link=bad, waiting={"question": None}))
+        go(page, "#/")
+        go(page, f"#/thread/{SHOP}")
+        page.get_by_text("Answer it in T3 Code.").wait_for()
+        assert bad not in hrefs(), bad
+        page.unroute(re.compile(r"/api/thread(\?.*)?$"))
+
+
 def check_an_items_number_is_read_apart_from_its_kind(site: Callable[..., Site]) -> None:
     s = stubbed(site, threads(), home=asking(question("thread-z", "Plan the beds", "Water at dawn or at dusk?")))
     """The list is an `ol`, which numbers its items for a screen reader; the

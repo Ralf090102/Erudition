@@ -5,7 +5,7 @@
 
 import {S, address, draw, drawSoon, say} from "./state.js";
 import {h, btn, title, card, muted, bad, failed, reason} from "./dom.js";
-import {plain, plural, shortDay, when} from "./format.js";
+import {plain, plural, shortDay, t3Link, when} from "./format.js";
 import {call, ask} from "./server.js";
 import {panel, breakdown} from "./context.js";
 import {homeDoc} from "./rail.js";
@@ -193,7 +193,7 @@ function question(doc) {
   const words = doc.waiting.question ?? `${doc.title ?? "This thread"} is waiting on your answer.`;
   return h("section", {class: "card question", "aria-label": "Waiting on your answer"}, h("p", {class: "mono accent"}, "Waiting on your answer"),
     h("p", {class: "asked lines"}, words),
-    doc.link ? h("a", {class: "button main", href: doc.link, "data-k": "open in t3"}, "Open in T3 Code") : muted("Answer it in T3 Code."));
+    t3Link(doc.link) ? h("a", {class: "button main", href: t3Link(doc.link), "data-k": "open in t3"}, "Open in T3 Code") : muted("Answer it in T3 Code."));
 }
 /* The story behind a ruler, its newest first, with "All N" while some are
    folded away. */

@@ -14,6 +14,7 @@ import {S, address, drawSoon} from "./state.js";
 import {h, muted, bad, stateText, failed} from "./dom.js";
 import {needs, needItem, draftItem, bulkBar, editsWithout, isEdited, isHandled, listing, held} from "./drafts.js";
 import {homeDoc, homeFailed, refresh} from "./rail.js";
+import {t3Link} from "./format.js";
 
 const KINDS = {
   question: ["A thread stopped to ask", "Threads that stopped to ask"],
@@ -38,7 +39,8 @@ const kindLabel = (kind, number) => h("p", {class: kind === "question" ? "kind m
    for it when T3 Code doesn't give them. */
 export const asked = item => item.question ? `\u201c${item.question}\u201d` : item.title;
 export function openInT3(item, filled) {
-  return item.link ? h("a", {class: filled ? "button filled" : "button", href: item.link, target: "_blank", rel: "noreferrer",
+  const link = t3Link(item.link);
+  return link ? h("a", {class: filled ? "button filled" : "button", href: link, target: "_blank", rel: "noreferrer",
     "data-k": `open in t3 ${item.thread}`}, "Open in T3 Code") : h("p", {class: "small"}, "Answer it in T3 Code");
 }
 function questionItem(item, number, filled) {
@@ -57,8 +59,8 @@ function items(list, home, filled, start = 1) {
   return list.map((item, at) => {
     const number = start + at;
     if (item.kind === "question") {
-      const one = questionItem(item, number, first && !!item.link);
-      if (item.link) first = false;
+      const one = questionItem(item, number, first && !!t3Link(item.link));
+      if (t3Link(item.link)) first = false;
       return h("li", {}, one);
     }
     return h("li", {}, item.kind === "draft" ? draftItem(item, drafts.length > 1, kindLabel("draft", number))

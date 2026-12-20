@@ -7,7 +7,7 @@
 
 import {S, address, drawSoon} from "./state.js";
 import {h, btn, muted, bad, stateText, tag} from "./dom.js";
-import {longDay, dayOf, asDay, time, percent, plain, plural, tokens as size} from "./format.js";
+import {longDay, dayOf, asDay, time, percent, plain, plural, t3Link, tokens as size} from "./format.js";
 import {call} from "./server.js";
 import {bar, legend, ridge, threadCard} from "./ridge.js";
 import {compactControl, seen} from "./compact.js";
@@ -92,7 +92,7 @@ function feature(row, question) {
       row.ridge?.points?.length ? ridge(row.ridge.points, row.ridge.marks, row.compacts_at, {ground: "panel", interactive: true}) : null),
     h("div", {class: "filled-by"}, bar(row.groups, row.reserve, {ground: "panel", tokens: row.tokens, total: row.compacts_at ? row.compacts_at + reserve : null}),
       legend("panel")),
-    question ? h("div", {class: "asks"}, h("p", {class: "card-title"}, asked(question)), openInT3({...question, link: question.link || row.link}, true))
+    question ? h("div", {class: "asks"}, h("p", {class: "card-title"}, asked(question)), openInT3({...question, link: t3Link(question.link) ?? row.link}, true))
       : row.state === "waiting" ? h("div", {class: "asks"}, h("p", {}, `${row.title || "This thread"} is waiting on your answer`), openInT3({thread: row.thread, link: row.link}, true)) : null,
     h("div", {class: "foot"}, h("div", {class: "compacts"}, h("p", {class: "muted"}, compactsLine(row)), stateLine(row)),
       h("div", {class: "acts"}, compactControl({thread: row.thread, compactions: compactions(row)}, row.frees?.tokens ?? null),
@@ -187,7 +187,7 @@ function band() {
 function view() {
   const home = S.home, fullest = H.active?.[0];
   const skip = fullest?.state === "waiting" ? fullest.thread : null;
-  const panelFilled = !!skip && !!(questionOf(home, skip)?.link || fullest.link);
+  const panelFilled = !!skip && !!(t3Link(questionOf(home, skip)?.link) || t3Link(fullest.link));
   const loading = !home && !H.error || !H.active && !H.activeError;
   return [loading ? h("p", {class: "unseen", role: "status"}, "Loading") : null,
     h("div", {class: "home"}, h("div", {class: "home-grid"}, working(home), waitingPart(home, H.error, skip, !panelFilled), today(home))), foot(home)];
