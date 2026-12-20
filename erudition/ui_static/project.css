@@ -1,1 +1,90 @@
-/* A project. Its rules arrive with the project view; until then it is the note reader. */
+/* A project (D9). Wide, three columns: facts | work | Activity at full
+   height, the work and Activity each behind a vertical ruler, and Links
+   behind a horizontal ruler under the first two. With less than 980 px of
+   room the four stack in the same order, each after the first behind a
+   horizontal ruler, and Why and State fold to one line (T10). The
+   document's order is that order at every width. */
+.on-project #app { max-width: none; flex: 1 0 auto; align-content: stretch; padding-top: 0; padding-bottom: 0; }
+.project { container: project / inline-size; display: grid; grid-template-rows: auto 1fr; min-width: 0; }
+.project-grid { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.project-grid > * { min-width: 0; padding: var(--spacing-lg) 0; }
+.project-grid > :last-child { padding-bottom: 90px; }
+
+/* The tile beside the project's name in the band; its letter is the view's
+   to set, and it is no part of the name read out. */
+.on-project #bar h1::before { content: var(--project-tile) / ""; display: inline-grid; place-items: center; width: 24px; height: 24px; margin-right: 10px;
+  border-radius: var(--rounded-control); background: var(--accent-fill); color: var(--accent-fill-fg); font: 400 14px/1 var(--display); vertical-align: 0.12em; }
+
+/* A section's head: its label, and what it counts or opens at the right. */
+.project .head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: baseline; gap: 4px 12px; margin-bottom: 10px; }
+.project .aside { display: flex; flex-wrap: wrap; gap: 4px 14px; align-items: baseline; }
+.project .aside a, .head-link { color: var(--text-muted); text-decoration: none; }
+.project .aside a:is(:hover, :focus-visible), .head-link:is(:hover, :focus-visible) { color: var(--accent); text-decoration: underline; }
+button.head-link { border: 0; background: none; padding: 2px 0; min-height: 24px; font: inherit; letter-spacing: inherit; }
+button.head-link:hover { background: none; }
+
+/* Facts: Why, State and Decisions, hairlines between them. */
+.facts .fact { padding-bottom: 18px; margin-bottom: 18px; border-bottom: 1px solid var(--hairline); display: grid; gap: 6px; justify-items: start; }
+.facts .fact:last-child { border-bottom: 0; margin-bottom: 0; padding-bottom: 0; }
+.facts .fact > * { max-width: 100%; }
+.facts .fact > .head { width: 100%; }
+.fact-text { line-height: 1.55; }
+.decisions { list-style: none; margin: 0; padding: 0; display: grid; width: 100%; }
+.decisions li { padding: 8px 0; border-top: 1px solid var(--hairline); display: grid; gap: 2px; }
+.decisions li:first-child { border-top: 0; padding-top: 0; }
+
+/* The work: the first thing that waits, the objectives, the threads. */
+.first-wait { border: 1px solid var(--accent); border-radius: var(--rounded-card); background: var(--surface); padding: var(--spacing-lg);
+  margin-bottom: var(--spacing-xl); display: grid; gap: var(--spacing-sm); }
+.first-wait .item { border-top: 0; padding-top: 0; }
+.first-wait .kind { margin: 0; }
+.goals { margin-bottom: var(--spacing-xl); }
+.progress { height: 6px; border-radius: var(--rounded-bar); overflow: hidden; background: color-mix(in oklab, var(--text) 12%, transparent); margin: 0 0 6px; }
+.progress b { display: block; height: 100%; background: var(--text); }
+.goal-list { list-style: none; margin: 0; padding: 0; }
+.goal-list .objective { padding: 10px 0; border-top: 1px solid var(--hairline); grid-template-columns: minmax(0, 1fr); gap: 2px; }
+.goal-list .objective:first-child { border-top: 0; }
+.goal-list .objective label { align-items: flex-start; }
+.goal-list .objective.done label span { text-decoration: none; }
+.goals > .small { margin-top: 6px; }
+.threads .cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: var(--spacing-md); }
+
+/* Activity: the timeline (home.css draws it), then the way to the rest. */
+.activity .earlier { padding-left: var(--spacing-timeline-indent); }
+
+/* Links: the list by kind, until the graph (v17/12). */
+.link-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--spacing-md) var(--spacing-xl); }
+.link-groups h3 { margin-bottom: 4px; font-weight: 400; }
+.link-groups li { padding: 3px 0; }
+
+/* Stacked: a horizontal ruler before each part after the facts; Why and
+   State one line each until "More". */
+@container project (max-width: 979.98px) {
+  .project-grid > :not(:first-child) { border-top: 1px solid var(--ruler); padding-top: 0; }
+  .project-grid > :not(:first-child)::before { content: ""; display: block; height: var(--spacing-ruler-depth); margin-bottom: var(--spacing-lg);
+    background: repeating-linear-gradient(to right, var(--tick) 0 1px, transparent 1px 50px), repeating-linear-gradient(to right, var(--tick-minor) 0 1px, transparent 1px 10px);
+    background-size: 100% var(--spacing-ruler-depth), 100% var(--spacing-ruler-minor-depth); background-repeat: no-repeat; }
+  .project-grid > :not(:last-child) { padding-bottom: var(--spacing-xl); }
+  .project .fact-text.clamp { -webkit-line-clamp: 1; }
+}
+
+/* Wide: three columns, Activity from the band to the bottom of the view. */
+@container project (min-width: 980px) {
+  .project-grid { grid-template-columns: 340px minmax(0, 1fr) 306px; grid-template-rows: auto 1fr; min-height: 100%;
+    margin: 0 calc(-1 * var(--spacing-page)); }
+  .project .fact-text.clamp { display: block; }
+  .facts { grid-column: 1; grid-row: 1; padding: 22px 24px 22px var(--spacing-page); }
+  .work, .activity { position: relative; border-left: 1px solid var(--ruler); }
+  .work::before, .activity::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: var(--spacing-ruler-depth); pointer-events: none;
+    background: repeating-linear-gradient(to bottom, var(--tick) 0 1px, transparent 1px 50px), repeating-linear-gradient(to bottom, var(--tick-minor) 0 1px, transparent 1px 10px);
+    background-size: var(--spacing-ruler-depth) 100%, var(--spacing-ruler-minor-depth) 100%; background-repeat: no-repeat; }
+  .work { grid-column: 2; grid-row: 1; padding: 22px 24px 22px 38px; }
+  .activity { grid-column: 3; grid-row: 1 / span 2; padding: 22px var(--spacing-page) 90px 24px; }
+  .links { grid-column: 1 / span 2; grid-row: 2; align-self: start; border-top: 1px solid var(--ruler); padding: 0 24px 90px var(--spacing-page); }
+  .links::before { content: ""; display: block; height: var(--spacing-ruler-depth); margin: 0 -24px var(--spacing-md) calc(-1 * var(--spacing-page));
+    background: repeating-linear-gradient(to right, var(--tick) 0 1px, transparent 1px 50px), repeating-linear-gradient(to right, var(--tick-minor) 0 1px, transparent 1px 10px);
+    background-size: 100% var(--spacing-ruler-depth), 100% var(--spacing-ruler-minor-depth); background-repeat: no-repeat; }
+}
+
+/* A ticked box is done, not an action: the muted ink, not the accent. */
+.goal-list input[type="checkbox"] { accent-color: var(--text-muted); }
