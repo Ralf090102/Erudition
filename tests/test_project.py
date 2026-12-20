@@ -459,3 +459,33 @@ def test_each_example_in_the_shape_file_comes_from_the_fixtures():
         SHAPE.write_text(EXAMPLE.sub(lambda m: m[1] + made[m["name"]] + "\n```", text), encoding="utf-8", newline="\n")
         return
     assert {m["name"]: m["body"].removesuffix("\n") for m in EXAMPLE.finditer(text)} == made
+
+
+def test_an_index_error_while_links_are_read_is_that_error_not_a_generator_fault(vault, monkeypatch):
+    """Only opening the index falls back to a scan; an error once it is in
+    use reaches the caller as itself."""
+    import sqlite3
+    note(vault, SHOP, "---\ntype: project\n---\n\n## Links\n- [[Oven]]\n")
+
+    def broken(self, rel):
+        raise sqlite3.OperationalError("disk I/O error")
+
+    monkeypatch.setattr(project._Links, "neighbours", broken)
+    with pytest.raises(sqlite3.OperationalError):
+        doc(vault)
+
+
+def test_a_short_objective_is_not_taken_for_a_log_line_that_holds_it(vault):
+    """The same 12 characters as `in_thread`: "Ship" ticked on a day whose
+    Log says "shipping" is still its own line."""
+    note(vault, SHOP, "---\ntype: project\n---\n\n## Objectives\n- [x] Ship ✅ 2026-03-09\n")
+    ui_world.daily(vault, "2026-03-09", "- [[Shop]] Started shipping (manual)\n")
+    assert [item["kind"] for item in doc(vault)["activity"]["items"]] == ["log", "tick"]
+
+
+def test_state_of_a_note_git_doesnt_track_yet_is_the_files_time(vault):
+    git(vault, "init", "-q", "-b", "main")
+    note(vault, SHOP, FULL)
+    stamp = dt.datetime(2026, 3, 9, 12, tzinfo=dt.timezone.utc).timestamp()
+    os.utime(vault / SHOP, (stamp, stamp))
+    assert doc(vault)["state"]["changed"] == "2026-03-09"

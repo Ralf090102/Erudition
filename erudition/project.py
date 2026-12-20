@@ -134,7 +134,8 @@ class _Project:
         goals = self.objectives or {"items": []}
         ticks = [{"kind": "tick", "at": item["done_on"], "text": item["text"], "outcome": None}
                  for item in goals["items"] if item["done"] and item["done_on"]
-                 and not any(_plain(item["text"]) in line for line in said.get(item["done_on"], []))]
+                 and not (len(_plain(item["text"])) >= IN_THREAD_FROM
+                          and any(_plain(item["text"]) in line for line in said.get(item["done_on"], [])))]
         decided = [{"kind": "decision", "at": item["date"], "text": item["decision"], "outcome": None}
                    for item in self.decisions or [] if item["date"]]
         merged = sorted([*logs, *ticks, *decided], key=_newest, reverse=True)
@@ -311,7 +312,8 @@ def _last_change(vault: Path, rel: str, first: int, last: int) -> float | None:
 def _blamed(vault: Path, rel: str, first: int, last: int, written: float) -> float | None:
     found = git_utils.git_output(vault, "blame", "--porcelain", "-L", f"{first},{last}", "--", rel, timeout=BLAME_SECONDS)
     if found is None:
-        return None
+        tracked = git_utils.git_output(vault, "ls-files", "--", rel, timeout=BLAME_SECONDS)
+        return written if tracked == "" else None
     times: dict[str, float] = {_UNCOMMITTED: written}
     shas: list[str] = []
     for line in found.splitlines():
@@ -356,13 +358,12 @@ class _Links:
     @classmethod
     @contextlib.contextmanager
     def of(cls, vault: Path, files: reader._Files) -> Iterator[_Links]:
-        try:
-            with search_index.current_index(vault) as conn:
-                yield cls(files, conn)
-                return
-        except (search_index.SearchIndexUnavailable, sqlite3.Error):
-            pass
-        yield cls(files, None)
+        with contextlib.ExitStack() as stack:
+            try:
+                conn: sqlite3.Connection | None = stack.enter_context(search_index.current_index(vault))
+            except (search_index.SearchIndexUnavailable, sqlite3.Error):
+                conn = None
+            yield cls(files, conn)
 
     def neighbours(self, rel: str) -> set[str]:
         """The readable notes `rel` links to or that link to it."""
