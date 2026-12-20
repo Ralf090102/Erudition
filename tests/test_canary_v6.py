@@ -644,14 +644,26 @@ def page_leaks(world: World, account: str) -> list[str]:
     """Beyond the markers: counts of another account, and where a note lies
     that the account can't read (a zone, another project's folder), with
     either system's separator."""
-    others = [str(errors) for other, errors in LINT_ERRORS.items() if other != account]
     hidden = [z for z in ZONES if z not in READABLE[account]]
     notes = [f"01-Projects/{name.title()}/" for name in SESSIONS if name != account]
-    words = [*others, *hidden, *notes, "Daily/", "System/", "attic", ".erudition"]
+    words = [*hidden, *notes, "Daily/", "System/", "attic", ".erudition"]
     page = [(surface, text) for surface, text, _ in world.outputs if surface.startswith("page ")]
     return [f"{surface}: {found}" for surface, text in page
-            for found in [*_forbidden(account, text), *(word for word in words if word in text.replace(r"\\", "/"))]
+            for found in [*_forbidden(account, text), *_counts_of_others(account, text),
+                          *(word for word in words if word in text.replace(r"\\", "/"))]
             ] + _drafts_told(world, account)
+
+
+def _counts_of_others(account: str, text: str) -> list[str]:
+    """Another account's planted count, as a number of its own: digits inside
+    a longer run (a change id made of a timestamp, `...T170003...`) aren't it."""
+    return [str(errors) for other, errors in LINT_ERRORS.items()
+            if other != account and re.search(rf"(?<!\d){errors}(?!\d)", text)]
+
+
+def test_a_count_inside_a_longer_number_is_no_leak():
+    assert _counts_of_others("tundra", '{"id": "20261220T170003123456Z-ab12cd34"}') == []
+    assert _counts_of_others("tundra", '{"errors": 70003}') == ["70003"]
 
 
 DRAFT_OWNERS = {"aaaa6661": "TUNDRA", "aaaa6662": "ACME", "aaaa6663": "PERSONAL"}
