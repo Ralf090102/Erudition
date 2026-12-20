@@ -274,7 +274,7 @@ function fill(el, width) {
     const box = boxOf(node);
     const hit = h("a", {class: "node-link", ...linkOf(node), "data-k": `node ${node.path}`, tabindex: node.path === chosen ? 0 : -1,
       onfocus: () => { choose(el, key, i, nodes); mark(el, i, node, tip); }, onblur: () => unmark(el, tip), onpointerenter: () => mark(el, i, node, tip),
-      onpointerleave: () => { if (document.activeElement !== hit) unmark(el, tip); }},
+      onpointerleave: () => { if (document.activeElement !== hit) back(el, nodes, tip); }},
     h("span", {class: "name"}, node.name));
     Object.assign(hit.style, {left: `${round(box.left)}px`, top: `${round(box.top)}px`, width: `${round(box.right - box.left)}px`, height: `${round(box.bottom - box.top)}px`});
     return h("li", {}, hit);
@@ -302,7 +302,6 @@ function choose(el, key, at, nodes) {
 
 function mark(el, i, node, tip) {
   unmark(el, tip);
-  el.classList.add("lit");
   for (const part of el.querySelectorAll(`[data-n="${i}"], [data-a="${i}"], [data-b="${i}"]`)) part.classList.add("on");
   const box = boxOf(node), above = box.top > 26;
   tip.textContent = node.name;
@@ -312,8 +311,12 @@ function mark(el, i, node, tip) {
   tip.classList.toggle("end", node.x > el.drawnAt - 140);
   Object.assign(tip.style, {left: `${round(node.x)}px`, top: `${round(above ? box.top - 4 : box.bottom + 4)}px`});
 }
+/* The pointer leaving a node gives the marks back to the focused one. */
+function back(el, nodes, tip) {
+  const at = nodes.findIndex(node => `node ${node.path}` === document.activeElement?.dataset.k);
+  at >= 0 && el.contains(document.activeElement) ? mark(el, at, nodes[at], tip) : unmark(el, tip);
+}
 function unmark(el, tip) {
-  el.classList.remove("lit");
   for (const part of el.querySelectorAll(".on")) part.classList.remove("on");
   tip.hidden = true;
 }
