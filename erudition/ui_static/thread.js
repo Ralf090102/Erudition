@@ -4,7 +4,7 @@
    and redraws on a change. */
 
 import {S, address, draw, drawSoon, say} from "./state.js";
-import {h, btn, title, card, muted, bad, noteLink, failed, reason} from "./dom.js";
+import {h, btn, title, card, muted, bad, failed, reason} from "./dom.js";
 import {plain, plural, shortDay, when} from "./format.js";
 import {call, ask} from "./server.js";
 import {panel, breakdown} from "./context.js";
@@ -222,7 +222,8 @@ function view() {
 }
 function projectCard(project) {
   const [, day, words] = /^(\d{4}-\d\d-\d\d)[:,.]?\s+(.*)$/s.exec(project.decision ?? "") ?? [null, null, project.decision];
-  return card("project", h("div", {class: "row"}, h("h2", {}, project.name), noteLink(project.note, "Open project")),
+  return card("project", h("div", {class: "row"}, h("h2", {}, project.name),
+    h("a", {href: address("project", project.note.path), "data-k": `project ${project.note.path}`}, "Open project")),
     project.state ? h("p", {}, plain(project.state)) : null, block(project.note.path, true),
     words ? h("div", {class: "decided"}, muted(day ? `Decided ${shortDay(day)}` : "Last decision"), h("p", {}, plain(words))) : null);
 }

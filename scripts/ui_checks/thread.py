@@ -138,8 +138,9 @@ def check_objectives_tick_and_undo(site: Callable[..., Site]) -> None:
     soon(page, lambda: "- [ ] Holiday menu page\n" in note_of(s) and not objective(page, "Holiday menu").get_by_role("checkbox").is_checked())
     page.get_by_role("link", name="Open project").click()
     title(page, "Bakery")
+    assert page.url.endswith(f"#/project/{BAKERY}"), page.url
     objective(page, "Order form").wait_for()
-    assert page.locator(".objective label").all_inner_texts() == ["Order form", "Holiday menu page", "Ask for prices", "Flour", "Photos of the cakes", "A second oven"]
+    assert page.locator(".objective label").all_inner_texts() == ["Holiday menu page", "Ask for prices", "Flour", "Photos of the cakes", "A second oven", "Order form"]
     assert page.get_by_role("heading", name="Objectives").count() == 1 and page.get_by_text("Holiday menu page").count() == 1
     objective(page, "Order form").get_by_role("checkbox").uncheck()
     page.get_by_text("Unticked.").wait_for()

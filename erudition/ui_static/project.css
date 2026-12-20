@@ -5,8 +5,8 @@
    horizontal ruler, and Why and State fold to one line (T10). The
    document's order is that order at every width. */
 .on-project #app { max-width: none; flex: 1 0 auto; align-content: stretch; padding-top: 0; padding-bottom: 0; }
-.project { container: project / inline-size; display: grid; grid-template-rows: auto 1fr; min-width: 0; }
-.project-grid { display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
+.project { container: project / inline-size; display: flex; flex-direction: column; min-width: 0; }
+.project-grid { flex: 1 0 auto; display: grid; grid-template-columns: minmax(0, 1fr); min-width: 0; }
 .project-grid > * { min-width: 0; padding: var(--spacing-lg) 0; }
 .project-grid > :last-child { padding-bottom: 90px; }
 
@@ -70,7 +70,7 @@ button.head-link:hover { background: none; }
 
 /* Wide: three columns, Activity from the band to the bottom of the view. */
 @container project (min-width: 980px) {
-  .project-grid { grid-template-columns: 340px minmax(0, 1fr) 306px; grid-template-rows: auto 1fr; min-height: 100%;
+  .project-grid { grid-template-columns: 340px minmax(0, 1fr) 306px; grid-template-rows: auto 1fr;
     margin: 0 calc(-1 * var(--spacing-page)); }
   .project .fact-text.clamp { display: block; }
   .facts { grid-column: 1; grid-row: 1; padding: 22px 24px 22px var(--spacing-page); }
