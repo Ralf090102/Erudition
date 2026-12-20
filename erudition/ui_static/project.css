@@ -76,7 +76,8 @@ button.head-link:hover { background: none; }
 .graph .node.on { stroke: var(--focus); stroke-width: 2; }
 .graph .centre { fill: var(--accent); }
 .graph .ring { fill: none; stroke: var(--accent); stroke-opacity: 0.45; }
-.graph .label { font: 10px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; fill: var(--text-muted); }
+.graph .label { font: 10px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; fill: var(--text-muted);
+  paint-order: stroke; stroke: var(--canvas); stroke-width: 3px; stroke-linejoin: round; }
 .graph .centre-label { fill: var(--text); }
 .graph-nodes { list-style: none; margin: 0; padding: 0; }
 .graph .node-link { position: absolute; display: block; }
