@@ -458,23 +458,27 @@ def check_fifty_five_links_draw_forty_nodes_and_fifteen_more_in_the_list(site: C
 
 
 def check_with_reduced_motion_the_links_graph_never_moves(site: Callable[..., Site]) -> None:
-    """From the first frame the graph shows to 40 frames later, nothing in
-    it moves or fades, and nothing in it has a transition or animation."""
+    """From the first look at the graph to 700 ms later, nothing in it moves
+    or fades, and nothing in it has a transition or animation. Sampled from
+    here: the page's own timers and frames run on the stand-in clock."""
     s = site(eight, page_world)
-    frames = s.page.evaluate("""at => new Promise(done => {
-        const seen = [];
-        const look = () => {
-          const graph = document.querySelector('#app .links .graph');
-          if (graph) seen.push(JSON.stringify([...graph.querySelectorAll('*')].map(el => {
-            const r = el.getBoundingClientRect(), style = getComputedStyle(el);
-            return [r.left, r.top, r.width, r.height, style.opacity, style.transform];
-          })));
-          seen.length < 40 ? requestAnimationFrame(look) : done(seen);
-        };
-        requestAnimationFrame(look);
-        location.hash = at;
-      })""", MILL_PAGE)
-    assert len(set(frames)) == 1, len(set(frames))
+    look = """() => { const graph = document.querySelector('#app .links .graph');
+        return graph && graph.querySelector('svg') ? JSON.stringify([...graph.querySelectorAll('*')].map(el => {
+          const r = el.getBoundingClientRect(), style = getComputedStyle(el);
+          return [el.tagName, r.left, r.top, r.width, r.height, style.opacity, style.transform]; })) : null; }"""
+    s.page.evaluate("at => { location.hash = at; }", MILL_PAGE)
+    frames: list[str] = []
+    started, deadline = None, time.monotonic() + 15
+    while started is None or time.monotonic() - started < 0.7:
+        assert time.monotonic() < deadline, "the graph never showed"
+        frame = s.page.evaluate(look)
+        if frame:
+            started = started or time.monotonic()
+            frames.append(frame)
+    assert len(frames) > 5 and len(set(frames)) == 1, (len(frames), len(set(frames)))
+    first = graph_of(s.page).screenshot()
+    s.page.wait_for_timeout(400)
+    assert graph_of(s.page).screenshot() == first
     moving = s.page.evaluate(MOVING.replace("document.querySelectorAll('*')", "document.querySelectorAll('#app .links .graph *')"))
     assert not moving, moving
 
@@ -496,7 +500,7 @@ def check_links_the_account_may_not_read_draw_as_no_links(site: Callable[..., Si
         theirs.wait_for_timeout(200)
         pages.append(theirs.evaluate("[document.querySelector('#app').outerHTML, document.querySelector('#bar').outerHTML]"))
     assert pages[0] == pages[1]
-    assert "Links" not in pages[0][0] and "links" not in pages[0][0].split("activity")[0], pages[0][0][:300]
+    assert 'class="links"' not in pages[0][0] and "Garden" not in pages[0][0]
 
 
 def canary(vault: Path) -> None:
@@ -529,8 +533,9 @@ def check_the_canary_note_stays_out_of_the_work_accounts_graph(site: Callable[..
 
 
 def check_forty_nodes_settle_in_under_fifty_ms(site: Callable[..., Site]) -> None:
-    """Script time of laying out and drawing the 40-node graph, by the
-    browser's own count (the page's clock is a stand-in)."""
+    """Script time of laying out and drawing the 40-node graph (the layout
+    and every element), by the browser's own count: the page's clock is a
+    stand-in, so its own timers can't measure it."""
     s = site(fifty_five, page_world)
     drawn(s.page)
     s.page.evaluate("path => import('/graph.js').then(graph => { window.graphOf = graph; })", MILL)
@@ -544,9 +549,10 @@ def check_forty_nodes_settle_in_under_fifty_ms(site: Callable[..., Site]) -> Non
         s.page.evaluate(code, links)
         return {m["name"]: m["value"] for m in cdp.send("Performance.getMetrics")["metrics"]}["ScriptDuration"] - before
 
-    script_time("links => window.graphOf.picture(links, 'Mill', 686)")
+    drawing = "links => window.graphOf.graph(links, {title: 'Mill', key: 'timed'}).childElementCount"
+    script_time(drawing)
     idle = min(script_time("links => links.nodes.length") for _ in range(5))
-    took = max(script_time("links => window.graphOf.picture(links, 'Mill', 686)") for _ in range(5)) - idle
+    took = max(script_time(drawing) for _ in range(5)) - idle
     print(f"     40 nodes: {took * 1000:.1f} ms of script time")
     assert took < 0.05, took
 
