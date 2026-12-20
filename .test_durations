@@ -2828,6 +2828,7 @@
     "tests/test_sessions.py::test_vault_notes_are_the_scaled_note_items_taken_out_of_the_conversation": 0.2263,
     "tests/test_sessions.py::test_windows_paths_are_told_with_slashes": 0.004,
     "tests/test_sessions.py::test_without_a_compaction_it_is_the_window_less_what_is_kept_free": 0.1192,
+    "tests/test_shard_order.py::test_a_shard_runs_its_slowest_tests_first": 20.0,
     "tests/test_shard_union.py::test_a_test_no_shard_ran_fails_and_is_named": 0.0612,
     "tests/test_shard_union.py::test_a_test_nobody_collected_fails_and_is_named": 0.0502,
     "tests/test_shard_union.py::test_a_test_two_shards_ran_fails_and_is_named": 0.0587,
