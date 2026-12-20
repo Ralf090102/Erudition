@@ -36,3 +36,15 @@ export function dayName(day, today = dayOf(new Date())) {
 /* "14:20" today, "9 Mar, 14:20" before. */
 export const when = stamp => dayOf(new Date(stamp)) === dayOf(new Date()) ? time(stamp) : moment(stamp);
 export const ago = hours => hours < 1 ? "under an hour ago" : hours < 48 ? `${plural(Math.round(hours), "hour")} ago` : `${plural(Math.round(hours / 24), "day")} ago`;
+/* T3 Code's own link to a thread, or null: its web app over https, or the
+   desktop app's t3code://threads/. Any other link never becomes an href. */
+export function t3Link(link) {
+  try {
+    const url = new URL(link);
+    if (url.username || url.password) return null;
+    const web = url.protocol === "https:" && url.host === "app.t3.codes" && url.pathname.startsWith("/threads/");
+    return web || url.protocol === "t3code:" && url.host === "threads" ? url.href : null;
+  } catch {
+    return null;
+  }
+}

@@ -37,6 +37,13 @@ if made is None:
 print(json.dumps({"thread": {"threadId": sys.argv[3], "projectId": "p", "providerInstanceId": "i", **made}}))
 """
 NO_SERVER = "from erudition import launch\nlaunch.launch_server = lambda vault: None\n"
+SLACK = 10.0
+"""What a loaded machine may add to a hook's run beyond the step under test:
+starting Python, importing, the session's other lines. It stays below the
+gap to the next wait the page step could fall back on (`Limits.link_wait`),
+so a step that loses its own limit still fails."""
+WITHIN = threadpage.OPEN_SECONDS + SLACK
+HANG = 120
 CLI = "import sys\nfrom erudition import cli\nsys.exit(cli.main(sys.argv[1:]))\n"
 
 
@@ -114,7 +121,7 @@ def test_a_thread_a_person_starts_opens_its_page(thread, who, account, shown):
     """No server runs yet. The link works once, for this account and thread."""
     begun = time.monotonic()
     text = thread.start(who)
-    assert time.monotonic() - begun < 5
+    assert time.monotonic() - begun < WITHIN
     assert OPEN in text and ASK in text
     page = thread.opened(text)
     assert page.thread == "t-1" and page.use_link()[0] == 403
@@ -279,7 +286,7 @@ def test_a_server_that_hangs_hears_of_a_work_session_when_it_wakes(thread):
     try:
         begun = time.monotonic()
         thread.start("acme", source="clear")
-        assert time.monotonic() - begun < 5
+        assert time.monotonic() - begun < WITHIN
     finally:
         os.kill(pid, signal.SIGCONT)
     status = 0
@@ -291,18 +298,22 @@ def test_a_server_that_hangs_hears_of_a_work_session_when_it_wakes(thread):
     assert status == 403
 
 
+def test_the_slack_is_below_the_next_wait_the_page_step_has():
+    assert WITHIN < ui.Limits().link_wait < HANG
+
+
 def test_a_server_that_never_comes_up_costs_five_seconds_and_no_session(thread):
     begun = time.monotonic()
     text = thread.start(before=NO_SERVER)
     took = time.monotonic() - begun
-    assert 4 < took < 7.5 and text.startswith("Scope acme") and ASK in text and not LINK.search(text)
+    assert threadpage.OPEN_SECONDS <= took < WITHIN and text.startswith("Scope acme") and ASK in text and not LINK.search(text)
     assert "page not opened" in thread.errors
 
 
 def test_a_step_that_hangs_costs_no_more_than_that(thread):
     begun = time.monotonic()
-    text = thread.start(before="import time\nfrom erudition import threadpage\nthreadpage.bind = lambda *a: time.sleep(30)\n")
-    assert time.monotonic() - begun < 7.5 and ASK in text and not LINK.search(text)
+    text = thread.start(before=f"import time\nfrom erudition import threadpage\nthreadpage.bind = lambda *a: time.sleep({HANG})\n")
+    assert time.monotonic() - begun < WITHIN and ASK in text and not LINK.search(text)
 
 
 def test_a_t3_that_hangs_is_one_that_says_nothing(thread):

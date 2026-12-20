@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Ridge light, settings</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Anton&family=DM+Mono:wght@400;500&family=Montserrat:wght@400;500;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0;font:13px/1.45 Montserrat,system-ui,sans-serif;color:#141414}
+*{box-sizing:border-box}p,h1,h2,h3,ul,ol{margin:0;padding:0}ul,ol{list-style:none}a{color:inherit;text-decoration:none}
+.pg{background-color:#f4f1ec;background-image:linear-gradient(rgba(20,20,20,.06) 1px,transparent 1px),linear-gradient(90deg,rgba(20,20,20,.06) 1px,transparent 1px);background-size:40px 40px;overflow:hidden}
+.d{font-family:Anton,Impact,sans-serif;font-weight:400;line-height:.95;letter-spacing:.01em}
+.mo{font-family:'DM Mono',ui-monospace,monospace;font-size:10.5px;letter-spacing:.12em;text-transform:uppercase}
+.dim{color:#5f5c57}.red{color:#d42a20}.paper .red{color:#ff4a40}
+.btn.go{background:#d42a21;border-color:#d42a21;color:#fff;opacity:1}
+.sh .d::before{content:"";display:inline-block;width:7px;height:7px;background:#d42a20;margin-right:9px;vertical-align:.18em}
+.c{background:#fbfaf7;border:1px solid rgba(20,20,20,.22);border-radius:8px;padding:16px}
+.paper{background:#0b0b0c;color:#ededf0;border-radius:8px;padding:18px}.paper .dim{color:#9c9ca3}
+.btn{display:inline-block;font:600 12px/1 Montserrat,sans-serif;padding:8px 12px;border-radius:4px;border:1px solid currentColor;opacity:.9}
+.tile.on{background:#d42a21;color:#fff}
+.tile{display:inline-grid;place-items:center;width:20px;height:20px;border-radius:4px;background:#141414;color:#f4f1ec;font:400 12px/1 Anton,sans-serif;font-style:normal;margin-right:8px;vertical-align:middle;letter-spacing:0;flex:none}
+.paper .tile{background:#ededf0;color:#0b0b0c}
+.ttl{font-weight:600;font-size:15px;line-height:1.25}
+.r{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+.dot{display:inline-block;width:7px;height:7px;border-radius:99px;background:#d42a20;margin-right:8px}
+.dot.ok{background:#2e8a57}.dot.q{background:none;border:1.5px solid #5f5c57}
+.bar{display:flex;gap:2px;height:10px;background:rgba(20,20,20,.09);border-radius:2px;overflow:hidden}
+.paper .bar{background:rgba(255,255,255,.1)}
+.bar i{display:block}.bar .rs{margin-left:auto;background:repeating-linear-gradient(135deg,#5f5c57 0 1px,transparent 1px 4px)}
+.paper .bar .rs{background:repeating-linear-gradient(135deg,#ededf0 0 1px,transparent 1px 4px)}
+.k1{background:#141414}.k2{background:#b86e00}.k3{background:#1f6fb8}.k4{background:#2e8a57}.k5{background:#8b877f}
+.paper .k1{background:#ededf0}.paper .k2{background:#e3a548}.paper .k3{background:#6fb1ea}.paper .k4{background:#86cfa4}.paper .k5{background:#77777f}
+.sw{display:inline-block;width:9px;height:9px;border-radius:2px;margin-right:6px;flex:none}
+.lg{display:flex;flex-wrap:wrap;gap:6px 16px}.lg span{display:inline-flex;align-items:center;white-space:nowrap}
+.tl li{position:relative;padding:0 0 12px 22px}.tl li::before{content:"";position:absolute;left:4px;top:8px;bottom:-8px;border-left:1px solid rgba(20,20,20,.28)}.tl li:last-child::before{display:none}
+.tl li::after{content:"";position:absolute;left:0;top:6px;width:9px;height:9px;border-radius:99px;border:1.5px solid #141414;background:#f4f1ec}.tl li.new::after{background:#d42a20;border-color:#d42a20}
+.tl .mo{display:inline-block;width:50px}
+.pane,.vr{border-left:1px solid rgba(20,20,20,.45);position:relative}.pane{padding-left:18px}
+.pane::after,.vr::after{content:"";position:absolute;left:0;top:0;bottom:0;width:14px;background:repeating-linear-gradient(to bottom,rgba(20,20,20,.6) 0 1px,transparent 1px 50px),repeating-linear-gradient(to bottom,rgba(20,20,20,.3) 0 1px,transparent 1px 10px);background-size:14px 100%,7px 100%;background-repeat:no-repeat}
+.rt{border-top:1px solid rgba(20,20,20,.45)}.rt::before{content:"";display:block;height:14px;background:repeating-linear-gradient(to right,rgba(20,20,20,.6) 0 1px,transparent 1px 50px),repeating-linear-gradient(to right,rgba(20,20,20,.3) 0 1px,transparent 1px 10px);background-size:100% 14px,100% 7px;background-repeat:no-repeat}
+.ph{display:flex;justify-content:space-between;align-items:baseline;padding:13px 20px 11px;}
+.ph .d{font-size:20px;text-transform:uppercase;letter-spacing:.03em}.ph .d::before{content:"";display:inline-block;width:7px;height:7px;background:#d42a20;margin-right:9px;vertical-align:.18em}
+.sh{display:flex;justify-content:space-between;align-items:baseline}.sh .d{font-size:20px;text-transform:uppercase;letter-spacing:.03em}
+
+.pg{width:1280px;height:900px;display:grid;grid-template-columns:228px 1fr}
+.rail{border-right:1px solid rgba(20,20,20,.22);background:#f4f1ec;display:flex;flex-direction:column}
+.rail>div{padding:16px 16px;border-bottom:1px solid rgba(20,20,20,.22)}.rail>div:last-child{border-bottom:0;border-top:1px solid rgba(20,20,20,.22);margin-top:auto}
+.brand{display:flex;align-items:center;gap:10px}.brand .d{font-size:19px;text-transform:uppercase;letter-spacing:.04em}
+.find{display:flex;justify-content:space-between;align-items:center;border:1px solid rgba(20,20,20,.22);border-radius:4px;padding:7px 9px;color:#5f5c57;margin-top:14px}
+kbd{font:10.5px 'DM Mono',monospace;border:1px solid rgba(20,20,20,.22);border-radius:3px;padding:0 5px;color:#5f5c57}
+.nav li{display:flex;justify-content:space-between;align-items:center;padding:7px 10px;margin:0 -10px;border-radius:4px;font-weight:500;color:#3a3835}
+.nav li.on{background:rgba(20,20,20,.08);color:#141414;font-weight:600;box-shadow:inset 2px 0 0 #d42a20}
+.rl{margin-bottom:8px;display:flex;justify-content:space-between}
+.proj li{display:grid;grid-template-columns:28px 1fr auto;align-items:center;padding:6px 10px;margin:0 -10px;border-radius:4px;font-weight:500}
+.proj li.on{background:rgba(20,20,20,.08);box-shadow:inset 2px 0 0 #d42a20}
+.proj small{display:block;font:10.5px 'DM Mono',monospace;color:#5f5c57;letter-spacing:.04em}
+.mini{display:block;width:34px;height:4px;background:rgba(20,20,20,.14);border-radius:2px;overflow:hidden}.mini b{display:block;height:100%;background:#141414}
+.mach li{display:flex;align-items:center;padding:5px 0;color:#3a3835}.mach .mo{margin-left:auto}
+.seg{display:grid;grid-template-columns:1fr 1fr;border:1px solid rgba(20,20,20,.22);border-radius:4px;margin-top:10px;text-align:center}.seg span{padding:5px 0}.seg .on{background:rgba(20,20,20,.12);color:#141414}
+.main{padding:0 36px;display:flex;flex-direction:column;min-width:0}
+.head{display:grid;grid-template-columns:2fr repeat(4,1fr);border-bottom:1px solid rgba(20,20,20,.22);margin:0 -36px;padding:0 36px}
+.head>div{padding:18px 18px 16px;border-left:1px solid rgba(20,20,20,.22)}.head>div:first-child{border-left:0;padding-left:0}
+.head h1{font:600 22px/1.2 Montserrat,sans-serif;margin-top:6px;white-space:nowrap}.head .d{font-size:30px;display:block;margin-top:6px}
+.cols{display:grid;grid-template-columns:1fr 330px;margin:0 -36px;flex:1}.cols>section:first-child{padding:22px 28px 0 36px;min-width:0}
+.band{margin:0 -28px 0 -36px}.band .ph{padding-top:6px}.band .ph{padding-left:36px;padding-right:28px}.band .wait{padding:4px 28px 0 36px}
+.feat .top{display:grid;grid-template-columns:210px 1fr;gap:22px;align-items:end}
+.feat .big{font-size:76px}
+.two{display:grid;grid-template-columns:1fr 1fr;gap:12px;margin:12px 0 22px}.two .d{font-size:34px}
+.wait{display:grid;grid-template-columns:1fr 1fr;column-gap:28px}.wait li{display:grid;grid-template-columns:28px 1fr;padding:12px 0;border-top:1px solid rgba(20,20,20,.22)}
+.day li{display:grid;grid-template-columns:50px 1fr;padding-bottom:14px}.day small{display:block;color:#5f5c57;font-size:11.5px}
+.wait .s{font-size:12px;color:#5f5c57;margin-top:3px}.wait .ttl{font-size:13.5px}
+.wait .act{margin-top:8px;display:flex;gap:8px}
+
+.scols{display:grid;grid-template-columns:1fr 1fr;margin:0 -36px;flex:1}
+.scols>div:first-child{padding:0 28px 0 36px}.scols>div:last-child{padding:0 36px 0 38px}
+.grp{margin:0 -28px 0 -36px;padding:0 28px 14px 36px}.scols>div:last-child .grp{margin:0 -36px 0 -38px;padding:0 36px 14px 38px}
+.grp:first-child{padding-top:20px}.grp .sh{margin:8px 0 6px}.grp.rt .sh{margin-top:6px}
+.set{display:grid;grid-template-columns:1fr auto;gap:16px;align-items:center;padding:10px 0;border-top:1px solid rgba(20,20,20,.22)}.set:first-of-type{border-top:0}
+.set b{font-weight:600;display:block}.set small{color:#5f5c57;font-size:12px}
+.seg3{display:inline-grid;grid-auto-flow:column;border:1px solid rgba(20,20,20,.22);border-radius:4px}.seg3 span{padding:6px 12px}.seg3 .on{background:rgba(20,20,20,.12);color:#141414}
+.swt{display:flex;gap:8px;align-items:center}.swt i{width:20px;height:20px;border-radius:4px;display:block}.swt i.on{outline:2px solid #141414;outline-offset:2px}
+.fld{border:1px solid rgba(20,20,20,.22);border-radius:4px;padding:6px 10px;font:12px 'DM Mono',monospace;color:#141414;display:inline-block}
+.tg{display:inline-block;width:28px;height:15px;border-radius:99px;border:1px solid #141414;position:relative}.tg::after{content:"";position:absolute;top:2px;right:2px;width:9px;height:9px;border-radius:99px;background:#141414}
+.tg.un{border-color:#5f5c57}.tg.un::after{background:#5f5c57;right:auto;left:2px}
+
+.tabs{display:flex;gap:28px;margin:0 -36px;padding:0 36px;border-bottom:1px solid rgba(20,20,20,.22)}
+.tabs a{padding:14px 0 12px;font-weight:500;color:#5f5c57;border-bottom:2px solid transparent;margin-bottom:-1px}.tabs a.on{color:#141414;font-weight:600;border-bottom-color:#d42a20}
+.tab{padding:8px 0 0}.tab .set{padding:16px 0;grid-template-columns:1fr auto}.tab .set b{font-size:14px}
+.prev{display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-top:22px}
+.prev .lt{background:#0b0b0c;color:#ededf0;border-radius:8px;padding:16px}.prev .lt .dim{color:#9c9ca3}.prev .lt .red{color:#ff4a40}
+.prev .lt .bar{background:rgba(255,255,255,.1)}.prev .lt .k1{background:#ededf0}.prev .lt .k2{background:#e3a548}.prev .lt .k3{background:#6fb1ea}.prev .lt .k4{background:#86cfa4}.prev .lt .k5{background:#77777f}.prev .lt .bar .rs{background:repeating-linear-gradient(135deg,#ededf0 0 1px,transparent 1px 4px)}
+</style>
+</helmet>
+<div class="pg">
+<nav class="rail" aria-label="Erudition">
+<div><a href="#" class="brand"><svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="4" fill="#d42a21"/><rect x="7" y="6" width="13" height="3.4" fill="#fff"/><rect x="7" y="11.3" width="9" height="3.4" fill="#fff"/><rect x="7" y="16.6" width="13" height="3.4" fill="#fff"/></svg><span class="d">Erudition</span><span class="mo dim" style="margin-left:auto">0.17</span></a>
+<p class="find"><span>Search notes, threads</span><kbd>/</kbd></p></div>
+<div><ul class="nav"><li class="">Home</li><li>Memories <span class="mo dim">214</span></li><li>Log <span class="mo dim">12 today</span></li><li>Health <span class="mo red">2 to fix</span></li><li class="on">Settings</li></ul></div>
+<div><p class="mo dim rl"><span>Projects</span><span>Done</span></p>
+<ul class="proj"><li class=""><i class="tile ">B</i><span>Bakery site<small>1 thread working</small></span><span><span class="mo dim">2/5</span><span class="mini"><b style="width:40%"></b></span></span></li><li class=""><i class="tile ">A</i><span>Atlas<small>1 thread working</small></span><span><span class="mo dim">3/8</span><span class="mini"><b style="width:37%"></b></span></span></li><li class=""><i class="tile ">F</i><span>Field notes<small>1 thread idle</small></span><span><span class="mo dim">4/5</span><span class="mini"><b style="width:80%"></b></span></span></li></ul></div>
+<div><p class="mo dim rl"><span>Machines</span><span>Threads</span></p>
+<ul class="mach"><li><span class="dot ok"></span>This Mac<span class="mo dim">2</span></li><li><span class="dot ok"></span>Build server<span class="mo dim">1</span></li><li><span class="dot q"></span>Laptop, offline<span class="mo dim">0</span></li></ul></div>
+<div><p style="font-weight:600">my-notes</p><p class="dim" style="font-size:12px">Work account · reads 5 folders</p><p class="seg mo dim"><span class="on">Day</span><span>Night</span></p></div>
+</nav>
+<main class="main">
+<header class="head"><div><p class="mo dim">← Home</p><h1>Settings</h1></div>
+<div><p class="mo dim">Vault</p><span class="d" style="font-size:22px;margin-top:10px">my-notes</span></div><div><p class="mo dim">Account</p><span class="d" style="font-size:22px;margin-top:10px">Work</span></div><div><p class="mo dim">Version</p><span class="d" style="font-size:22px;margin-top:10px">0.17.1</span></div><div><p class="mo dim">Kept in</p><span class="d" style="font-size:22px;margin-top:10px">this account</span></div></header>
+<nav class="tabs" aria-label="Settings"><a href="#" class="on">Appearance</a><a href="#">Home</a><a href="#">Context window</a><a href="#">Account and access</a><a href="#">Machines</a><a href="#">About</a></nav>
+<section class="tab">
+<div class="set"><div><b>Day or night</b><small>Follow the system, or fix one.</small></div><div><span class="seg3 mo dim"><span class="on">Day</span><span>Night</span><span>System</span></span></div></div>
+<div class="set"><div><b>Accent</b><small>Used for what waits on you, where you are, and the one action on a view.</small></div><div><span class="swt"><i class="on" style="background:#d42a21"></i><i style="background:#b86e00"></i><i style="background:#86cfa4"></i><i style="background:#6fb1ea"></i><i style="background:#7a5cd6"></i><i style="background:#c2416b"></i><span class="fld">#ff4a40</span></span></div></div>
+<div class="set"><div><b>Theme</b><small>Ridge is built in. Any JSON file in the vault’s themes folder is listed here too. A theme changes colours only.</small></div><div><span class="fld">Ridge ▾</span></div></div>
+<div class="set"><div><b>Motion</b><small>Chart and bar transitions. Reduced also follows the system setting.</small></div><div><span class="seg3 mo dim"><span class="on">On</span><span>Reduced</span></span></div></div>
+<p class="mo dim" style="margin-top:22px">Preview</p>
+<div class="prev" style="margin-top:10px"><div class="c"><p class="mo dim">Night</p><div class="r" style="margin:10px 0 8px"><span class="d red" style="font-size:40px">87%</span><span class="mo dim">783k of 900k</span></div><div class="bar" role="img" aria-label="What fills the context window"><i class="k1" style="width:44.1%"></i><i class="k2" style="width:23.8%"></i><i class="k3" style="width:6.1%"></i><i class="k4" style="width:2.4%"></i><i class="k5" style="width:1.9%"></i><i class="rs" style="width:10%"></i></div><p style="margin-top:12px;display:flex;gap:8px;align-items:center"><span class="btn go" style="padding:7px 12px">Answer</span><span class="btn" style="padding:7px 12px">Compact</span><span class="mo red" style="margin-left:auto">2 to fix</span></p></div><div class="lt"><p class="mo dim">Day</p><div class="r" style="margin:10px 0 8px"><span class="d red" style="font-size:40px">87%</span><span class="mo dim">783k of 900k</span></div><div class="bar" role="img" aria-label="What fills the context window"><i class="k1" style="width:44.1%"></i><i class="k2" style="width:23.8%"></i><i class="k3" style="width:6.1%"></i><i class="k4" style="width:2.4%"></i><i class="k5" style="width:1.9%"></i><i class="rs" style="width:10%"></i></div><p style="margin-top:12px;display:flex;gap:8px;align-items:center"><span class="btn go" style="padding:7px 12px">Answer</span><span class="btn" style="padding:7px 12px">Compact</span><span class="mo red" style="margin-left:auto">2 to fix</span></p></div></div>
+</section>
+</main>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1280,"height":900}}'>
+class Component extends DCLogic {
+renderVals() { return {}; }
+}
+</script>
+</body>
+</html>

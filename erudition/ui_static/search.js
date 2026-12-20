@@ -4,7 +4,7 @@
 
 import {S, $, address, draw, drawSoon, say} from "./state.js";
 import {h, title, muted, tag, failed} from "./dom.js";
-import {folderName, plural, shortDay} from "./format.js";
+import {folderName, plain, plural, shortDay} from "./format.js";
 import {call, count} from "./server.js";
 
 const TYPING_MS = 150;
@@ -71,13 +71,21 @@ export function leave() {
 const found = () => Q.results.length ? `${plural(Q.results.length, "result")}${Q.more ? ", and more" : ""}` : "Nothing found";
 
 const KINDS = {note: "Note", memory: "Memory", log: "Log"};
+/* A snippet's text as words: no link brackets, bold marks, backticks or table pipes (F8). */
+const snippetText = text => plain(text).replace(/\*\*|\[\[|\]\]/g, "").replace(/\s*\|\s*/g, " · ").replace(/^ · | · $/g, " ");
+/* A result opens where its line is, the words marked; a Log line opens its
+   day, as a note when the account may read it, else in the whole log. */
+function opening(hit, query) {
+  const line = hit.line.map(([text]) => text).join("");
+  if (hit.kind === "log") return hit.path ? address("note", hit.path, {find: query, line}) : address("log", "", {day: hit.date, find: query});
+  if (hit.kind === "memory" && !/\.md$/i.test(hit.path)) return address("memories", "", {open: hit.path});
+  return hit.path ? address("note", hit.path, {find: query, line}) : null;
+}
 function result(hit) {
-  const isLog = hit.kind === "log", outside = hit.kind === "memory" && !/\.md$/i.test(hit.path);
-  const name = isLog ? shortDay(hit.date) : hit.title;
-  const to = hit.path && (outside ? address("memories", "", {open: hit.path}) : address("note", hit.path));
-  return h("li", {class: "hit"}, h("p", {}, to ? h("a", {href: to, "data-k": `hit ${hit.kind} ${hit.path} ${hit.line[0]?.[0] ?? ""}`}, name) : h("b", {}, name), tag(KINDS[hit.kind] ?? hit.kind),
-    h("span", {class: "small muted"}, " ", isLog ? hit.where : folderName(hit.where))),
-    h("p", {class: "small line"}, hit.line.map(([text, isHit]) => isHit ? h("mark", {}, text) : text.replace(/\[\[|\]\]/g, ""))));
+  const isLog = hit.kind === "log", name = isLog ? shortDay(hit.date) : hit.title, to = opening(hit, S.route.arg.trim());
+  return h("li", {class: "hit"}, h("p", {}, to ? h("a", {href: to, "data-k": `hit ${hit.kind} ${hit.path} ${hit.date ?? ""} ${hit.line[0]?.[0] ?? ""}`}, name) : h("b", {}, name),
+    tag(KINDS[hit.kind] ?? hit.kind), h("span", {class: "small muted"}, " ", isLog ? hit.where : folderName(hit.where))),
+    h("p", {class: "small snippet"}, hit.line.map(([text, isHit]) => isHit ? h("mark", {}, text) : snippetText(text))));
 }
 const links = () => [...document.querySelectorAll(".hit a")];
 /* The arrows walk over the results and back up into the box. */

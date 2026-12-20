@@ -417,8 +417,10 @@ def wheel_command(args: argparse.Namespace) -> int:
             checked([str(python), "-m", "pip", "install", "--quiet", wheels[0]], 600)
             # Imports only: a bare `erudition` starts the MCP server and waits on stdin.
             # erudition.server resolves its vault at import, so it gets an empty one.
-            # static_files reads every file the home screen serves: a wheel built without one fails naming it.
-            code = ("import erudition, erudition.cli, erudition.server, erudition.ui; erudition.ui.static_files(); "
+            # The installed copy prints the page files it serves, then its version; each served kind the source
+            # folder holds must be among them, so a wheel whose package data leaves a file out fails naming it.
+            code = ("import json, erudition, erudition.cli, erudition.server, erudition.ui as u; "
+                    "print(json.dumps({'files': sorted(u.static_files()), 'kinds': sorted(u.STATIC_TYPES)})); "
                     "print(erudition.__version__)")
             # cwd: `-c` puts the working folder first on the path, so from the repo this would import the source tree.
             result = checked([str(python), "-c", code], 120, cwd=tmp, env={**os.environ, "ERUDITION_VAULT_PATH": str(vault)})
@@ -426,6 +428,9 @@ def wheel_command(args: argparse.Namespace) -> int:
             if not printed:
                 raise Failed("the installed wheel's import printed no version")
             wheel_version = printed[-1]
+            lacking = _page_files_lacking(root / "erudition" / "ui_static", printed[:-1])
+            if lacking:
+                raise Failed(f"the installed wheel lacks page files: {', '.join(lacking)}")
     except subprocess.TimeoutExpired as error:
         say(f"`{' '.join(map(str, error.cmd[:4]))}` timed out after {error.timeout}s")
         return 1
@@ -440,6 +445,21 @@ def wheel_command(args: argparse.Namespace) -> int:
         return 1
     say(f"ok (wheel installs and reports {wheel_version})")
     return 0
+
+
+def _page_files_lacking(folder: Path, printed: list[str]) -> list[str]:
+    """The files of a served kind under the source's `folder` (hidden ones
+    left out, as the server leaves them out) that the installed copy didn't
+    list on the line before its version."""
+    try:
+        served = json.loads(printed[-1])
+        files, kinds = set(served["files"]), set(served["kinds"])
+    except (IndexError, ValueError, KeyError, TypeError):
+        raise Failed("the installed wheel didn't list the page files it serves") from None
+    source = (path.relative_to(folder) for path in folder.rglob("*") if path.is_file()) if folder.is_dir() else ()
+    return sorted(rel.as_posix() for rel in source
+                  if not any(part.startswith(".") for part in rel.parts) and rel.suffix.removeprefix(".") in kinds
+                  and rel.as_posix() not in files)
 
 
 def main(argv: list[str] | None = None, opener=urllib.request.urlopen) -> int:

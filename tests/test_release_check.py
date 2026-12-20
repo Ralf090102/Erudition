@@ -796,15 +796,17 @@ def test_decide_command_the_version_change_itself_without_a_release_pr_is_still_
 # --- wheel reports instead of crashing (bug sweep 6) ----------------------------------------------------
 
 
-def fake_wheel(rc, monkeypatch, root: Path, imported: str):
-    """Fake every subprocess `wheel` runs: the build drops one wheel in dist/, the import prints `imported`."""
+def fake_wheel(rc, monkeypatch, root: Path, imported: str, served: str = '{"files": [], "kinds": ["css", "js"]}\n'):
+    """Fake every subprocess `wheel` runs: the build drops one wheel in dist/, the import prints `served`
+    (the page files the installed copy serves) and then `imported`."""
     write_version(root, "0.9.0")
 
     def checked(argv, timeout, **kwargs):
         if argv[1:3] == ["-m", "build"]:
             (root / "dist").mkdir(exist_ok=True)
             (root / "dist" / "erudition_mcp-0.9.0-py3-none-any.whl").write_text("", encoding="utf-8")
-        return subprocess.CompletedProcess(argv, 0, stdout=imported if argv[1:2] == ["-c"] else "", stderr="")
+        printed = (served + imported if imported else "") if argv[1:2] == ["-c"] else ""
+        return subprocess.CompletedProcess(argv, 0, stdout=printed, stderr="")
 
     monkeypatch.setattr(rc, "checked", checked)
 
@@ -833,6 +835,20 @@ def test_wheel_reports_a_dist_it_cannot_clear(rc, tmp_path, monkeypatch, capsys)
     code, lines = run_wheel(rc, tmp_path, capsys)
     assert code == 1
     assert lines[-1].startswith("release-check: cannot clear dist/") and "Permission denied" in lines[-1]
+
+
+def test_wheel_fails_naming_a_page_file_the_installed_copy_lacks(rc, tmp_path, monkeypatch, capsys):
+    """v17/02: the page's files are found by walking the folder, so a wheel
+    whose package data leaves one out must fail here, not on a user's machine."""
+    folder = tmp_path / "erudition" / "ui_static"
+    (folder / "fonts").mkdir(parents=True)
+    for name in ("index.html", "ridge.js", "fonts/anton.woff2", ".DS_Store", "notes.md"):
+        (folder / name).write_text("", encoding="utf-8")
+    served = '{"files": ["index.html"], "kinds": ["html", "js", "woff2"]}\n'
+    fake_wheel(rc, monkeypatch, tmp_path, "0.9.0\n", served)
+    code, lines = run_wheel(rc, tmp_path, capsys)
+    assert code == 1
+    assert lines[-1] == "release-check: the installed wheel lacks page files: fonts/anton.woff2, ridge.js"
 
 
 def test_wheel_reports_an_import_that_prints_nothing(rc, tmp_path, monkeypatch, capsys):

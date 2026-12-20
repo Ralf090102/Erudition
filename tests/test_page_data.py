@@ -1,0 +1,877 @@
+"""What v17's page reads that 0.17 didn't give (erudition/threadpage.py,
+erudition/home.py, erudition/ui.py): active threads and their state, the
+five context groups, the rail, Waiting on you, the settings keys and the
+mark of what is new. The routes' whole answers are in
+tests/fixtures/page/; the account sweep is tests/test_canary_v6.py."""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import http.client
+import json
+import os
+import re
+import sys
+import threading
+import time
+from collections.abc import Callable
+from pathlib import Path
+from typing import TypeVar
+
+import pytest
+
+import page_world
+import ui_world
+from erudition import access, home, sessions, threadpage, ui
+from erudition.access import personal_config_dir
+
+T = TypeVar("T")
+
+
+@pytest.fixture
+def vault(tmp_path, monkeypatch):
+    return page_world.build(tmp_path, monkeypatch)
+
+
+def test_old_settings_without_the_new_keys_load_with_their_defaults(vault):
+    (vault / ".erudition/ui-settings.json").write_text(json.dumps({"personal": {"theme": "ridge", "idle_hours": 25}}),
+                                                       encoding="utf-8")
+    kept = threadpage.settings(vault, "personal")
+    assert {name: kept[name] for name in ("idle_hours", "today_lines", "near_limit", "motion", "breakdown_open")} == {
+        "idle_hours": 2, "today_lines": 12, "near_limit": 80, "motion": "system", "breakdown_open": "largest"}
+    assert "linked_machines" not in kept
+
+
+@pytest.mark.parametrize("name, good, bad", [
+    ("idle_hours", [0, 24], [25, -1, 2.5, True, "2"]),
+    ("today_lines", [5, 50], [4, 51]),
+    ("near_limit", [50, 95], [0, 49, 96]),
+    ("motion", ["system", "on", "reduced"], ["off", ""]),
+    ("breakdown_open", ["largest", "all", "none"], ["some"]),
+])
+def test_each_new_setting_takes_only_its_values(name, good, bad):
+    assert [threadpage.valid_setting(name, value) for value in good] == [True] * len(good)
+    assert [threadpage.valid_setting(name, value) for value in bad] == [False] * len(bad)
+
+
+class Page:
+    """`erudition ui` in this process, `account` logged in. Its doctor is a
+    stand-in that prints nothing; no sync runs."""
+
+    def __init__(self, account: str = "personal", **limits: float):
+        self.server = ui.Server(ui_world.config(), ui.Limits(**limits), (sys.executable, "-c", "print('{}')"))
+        self.server.syncer.ask = lambda *args, **kwargs: None  # type: ignore[method-assign]
+        threading.Thread(target=self.server.serve_forever, args=(0.02,), daemon=True).start()
+        self.key, _ = self.server.session.log_in(self.server.session.new_token(account))
+
+    def ask(self, path: str, body: object = None) -> tuple[int, dict]:
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
+        headers = {"X-Erudition-Key": self.key, "Origin": self.server.origin, "Content-Type": "application/json"}
+        connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
+        answer = connection.getresponse()
+        try:
+            return answer.status, json.loads(answer.read())
+        finally:
+            connection.close()
+
+    def close(self) -> None:
+        self.server.finish()
+
+
+@pytest.fixture
+def page(vault):
+    opened: list[Page] = []
+
+    def _page(account: str = "personal", **limits: float) -> Page:
+        opened.append(Page(account, **limits))
+        return opened[-1]
+
+    yield _page
+    for one in opened:
+        one.close()
+
+
+@pytest.mark.parametrize("body, said", [
+    ({"idle_hours": 25}, "idle_hours is a whole number from 0 to 24."),
+    ({"near_limit": 0}, "near_limit is a whole number from 50 to 95."),
+    ({"theme": "ridge", "linked_machines": True}, "There's no setting linked_machines."),
+])
+def test_settings_refuse_a_wrong_value_and_an_unknown_key_with_the_rule(vault, page, body, said):
+    before = threadpage.settings(vault, "personal")
+    assert page().ask("/api/settings", body) == (400, {"error": said})
+    assert threadpage.settings(vault, "personal") == before
+
+
+def said(status: str = "completed", pending: int = 0, questions: tuple[str, ...] = (), link: str | None = None):
+    """What the background refresh kept of T3 Code's `t3 thread show --json`
+    (01 §1); it stands in for T3 Code, whose real answers are in
+    specs/v17/evidence/facts.md."""
+    return threadpage.T3Said(status=status, pending=pending, questions=questions, link=link, at=time.monotonic())
+
+
+def last_write(vault, thread: str) -> dt.datetime:
+    bound = threadpage.lookup(vault, thread)
+    assert bound is not None
+    stamp = sessions._timestamp(threadpage.Threads(ui_world.config())._record(bound).updated)
+    assert stamp is not None
+    return stamp
+
+
+def active(vault, now: dt.datetime, told: dict | None = None, view=None, **kept) -> list[dict]:
+    """The listing, T3 Code's word on each thread as `told` (a thread left
+    out: T3 Code didn't answer)."""
+    settings = {**threadpage.DEFAULTS, **kept}
+    return threadpage.Threads(ui_world.config()).active(view, settings, now, (told or {}).get)
+
+
+def test_a_session_not_bound_to_a_thread_is_never_listed(vault, tmp_path):
+    loose = page_world.Transcript("33333333-2222-4333-8444-555555555555", tmp_path / "code/Garden")
+    loose.prompt("Not in T3 Code")
+    loose.tool("Read", {"file_path": "README.md"}, "z" * 200, 9_000)
+    loose.save(personal_config_dir())
+    now = last_write(vault, "thread-garden") + dt.timedelta(minutes=1)
+    listed = active(vault, now, {"thread-garden": said("running"), "thread-bakery": said("running")})
+    assert sorted(row["thread"] for row in listed) == ["thread-bakery", "thread-garden"]
+
+
+@pytest.mark.parametrize("idle, hours, listed", [
+    (dt.timedelta(hours=1, minutes=59), 2, True), (dt.timedelta(hours=2, minutes=1), 2, False),
+    (dt.timedelta(minutes=5), 0, False)])
+def test_an_idle_thread_is_listed_for_idle_hours_after_its_last_write(vault, idle, hours, listed):
+    now = last_write(vault, "thread-garden") + idle
+    rows = active(vault, now, {"thread-garden": said("completed")}, idle_hours=hours)
+    assert ("thread-garden" in [row["thread"] for row in rows]) is listed
+    assert [row["state"] for row in rows if row["thread"] == "thread-garden"] in ([], ["idle"])
+
+
+@pytest.mark.parametrize("told, state", [(said("running"), "working"), (said("waiting"), "working"),
+                                         (said("running", pending=1), "waiting"), (said("completed", pending=2), "waiting")])
+def test_working_and_waiting_threads_are_listed_whatever_their_age_and_idle_hours(vault, told, state):
+    now = last_write(vault, "thread-garden") + dt.timedelta(hours=30)
+    rows = active(vault, now, {"thread-garden": told}, idle_hours=0)
+    assert [(row["thread"], row["state"], row["waiting_known"]) for row in rows] == [("thread-garden", state, True)]
+
+
+def test_a_thread_with_an_open_request_and_a_fresh_transcript_is_waiting(vault):
+    now = last_write(vault, "thread-garden") + dt.timedelta(seconds=10)
+    rows = active(vault, now, {"thread-garden": said("running", pending=1)})
+    assert [row["state"] for row in rows if row["thread"] == "thread-garden"] == ["waiting"]
+
+
+@pytest.mark.parametrize("age, state", [(dt.timedelta(seconds=90), "working"), (dt.timedelta(minutes=3), "idle")])
+def test_without_t3_codes_word_the_transcript_decides_and_nothing_is_waiting(vault, age, state):
+    now = last_write(vault, "thread-garden") + age
+    rows = [row for row in active(vault, now, {}) if row["thread"] == "thread-garden"]
+    assert [(row["state"], row["waiting_known"]) for row in rows] == [(state, False)]
+
+
+def test_threads_are_ordered_by_share_full_with_an_unknown_share_last(vault):
+    """Garden compacted by itself at 167k; nothing has told acme's limit yet."""
+    now = last_write(vault, "thread-garden") + dt.timedelta(minutes=1)
+    told = {"thread-garden": said("running"), "thread-bakery": said("running")}
+    garden = ("thread-garden", round(56_500 / 167_000, 4))
+    assert [(row["thread"], row["share"]) for row in active(vault, now, told)] == [garden, ("thread-bakery", None)]
+    cache = vault / ".erudition/sessions"
+    limit = sessions._cache_file(cache, "limit", sessions.PROVIDERS["claude"], f"acme\n{page_world.MODEL}")
+    limit.write_text(json.dumps({"limit": 50_000, "at": "2026-03-10T07:00:00Z"}), encoding="utf-8")
+    assert [(row["thread"], row["share"]) for row in active(vault, now, told)] == [("thread-bakery", 0.97), garden]
+
+
+def append(vault, thread: str, *lines: dict) -> None:
+    bound = threadpage.lookup(vault, thread)
+    assert bound is not None
+    with bound.transcript.open("a", encoding="utf-8", newline="\n") as file:
+        file.write("".join(json.dumps(line) + "\n" for line in lines))
+
+
+def test_a_row_has_its_whole_title_without_skill_words_and_its_project(vault):
+    title = "$assignment $tdd There is a mismatch on the app's order form between the price list and what the oven page says"
+    append(vault, "thread-garden", {"type": "custom-title", "customTitle": title})
+    now = last_write(vault, "thread-garden") + dt.timedelta(minutes=1)
+    rows = {row["thread"]: row for row in active(vault, now)}
+    assert rows["thread-garden"]["title"] == title.removeprefix("$assignment $tdd ")
+    assert rows["thread-bakery"]["project"] == {"letter": "B", "name": "Bakery", "path": "01-Projects/Bakery/Bakery.md"}
+    assert rows["thread-bakery"]["machine"] == "my-laptop"
+
+
+@pytest.mark.parametrize("thread, accepted", [
+    ("thread:delegated-task:command%3Amcp%3A" + "a1b2c3%3A" * 20, True), ("mcp:e0340701-cff5-4791-9d89-4dbe87e69140", True),
+    ("02297d24-7428-4171-99f1-76a83385943f", True), ("thread:../../etc", False), ("thread:a/b", False), ("a\\b", False),
+    ("-flag", False), ("%2e%2e", False)])
+def test_t3_codes_delegated_thread_ids_are_asked_about_and_no_path_is(tmp_path, monkeypatch, thread, accepted):
+    page_world.fake_t3(tmp_path / "bin", monkeypatch)
+    assert (threadpage.t3_thread(thread) is not None) is accepted
+
+
+DEFERRED = page_world.CONTEXT.replace("| MCP tools | 3.3k | 1.6% |", "| MCP tools | 766 | 0.4% |\n| MCP tools (deferred) | 19k | 9.5% |").replace(
+    "| mcp__my__tracker__list_tasks | my__tracker | 1.2k |",
+    "| mcp__my__tracker__list_tasks | my__tracker | 1.2k |\n" + "".join(
+        f"| mcp__big__tool_{n} | big | 1.6k |\n" for n in range(10)).rstrip("\n"))
+"""`/context` with tool search on (v16 A1): the MCP tools row is what the
+tools' names cost, while its table lists each tool's whole schema."""
+
+
+def split_of(vault, thread: str, view=None) -> dict:
+    split = threadpage.Threads(ui_world.config()).split(thread, view)
+    assert split is not None
+    return split
+
+
+def groups_of(vault, thread: str, view=None) -> tuple[dict, int]:
+    document = threadpage.Threads(ui_world.config()).document(thread, view, ui_world.NOW)
+    return document["context"]["groups"], document["context"]["tokens"]
+
+
+@pytest.mark.parametrize("context", [page_world.CONTEXT, DEFERRED], ids=["tables", "deferred tools"])
+@pytest.mark.parametrize("thread, viewer", [("thread-garden", None), ("thread-bakery", "acme")])
+def test_the_five_groups_add_up_to_the_total_the_bar_shows(vault, tmp_path, monkeypatch, context, thread, viewer):
+    page_world.fake_claude(tmp_path / "bin", monkeypatch, vault, tmp_path / "code", context)
+    view = acme_view(vault) if viewer else None
+    assert groups_of(vault, thread, view)[0] is None
+    split = split_of(vault, thread, view)
+    groups, tokens = groups_of(vault, thread, view)
+    assert list(groups) == ["conversation", "tools", "servers", "memory", "system"]
+    assert sum(groups.values()) == tokens and min(groups.values()) >= 0
+    notes = sum(part["tokens"] for part in split["parts"] if part["name"] == "Vault notes")
+    servers = 766 if context == DEFERRED else 3300
+    assert (groups["system"], groups["servers"], groups["memory"]) == (2700, servers, 2200 + notes)
+    assert groups["conversation"] > 0 and groups["tools"] > 0
+
+
+def acme_view(vault):
+    lock = access.load_lock(vault)
+    assert isinstance(lock, access.AccessTable)
+    return access.AccountView("acme", lock, vault)
+
+
+def test_a_parent_is_the_sum_of_its_children_deferred_tools_included(vault, tmp_path, monkeypatch):
+    page_world.fake_claude(tmp_path / "bin", monkeypatch, vault, tmp_path / "code", DEFERRED)
+    parts = {part["name"]: part for part in split_of(vault, "thread-garden")["parts"]}
+    servers = parts["MCP tools"]["items"]
+    assert parts["MCP tools"]["tokens"] == sum(server["tokens"] for server in servers) == 766
+    assert all(server["tokens"] == sum(tool["tokens"] for tool in server["items"]) for server in servers)
+    assert {server["name"]: server["listed"] for server in servers}["big"] == 16_000
+    for part in parts.values():
+        assert sum(item["tokens"] for item in part.get("items", [])) in (0, part["tokens"])
+    assert {name: part["fill_group"] for name, part in parts.items()} == {
+        "System prompt": "system", "MCP tools": "servers", "Memory files": "memory", "Skills": "memory",
+        "Messages": "conversation", "Vault notes": "memory", "Free space": None, "Autocompact buffer": None}
+    assert {item["fill_group"] for item in servers} == {"servers"}
+
+
+@pytest.mark.parametrize("left, frees", [(None, 73_600), (5_000, 75_000), (0, None)],
+                         ids=["never compacted", "compacted", "compacted, what it left not recorded"])
+def test_frees_is_the_talk_less_what_the_last_compaction_left_or_eight_percent_of_it(left, frees):
+    """A compaction whose `postTokens` Claude Code didn't record leaves 0:
+    what it kept isn't known, so neither is what compacting frees."""
+    found = {"conversation": 30_000, "tools": 50_000, "servers": 9_000, "memory": 4_000, "system": 12_000}
+    assert threadpage.frees_about(found, left) == {"tokens": frees, "mark": "≈"}
+
+
+def test_a_compacted_threads_frees_counts_all_its_last_compaction_left_not_only_the_summary(vault):
+    split_of(vault, "thread-garden")
+    now = last_write(vault, "thread-garden") + dt.timedelta(minutes=1)
+    garden = active(vault, now, {"thread-garden": said("running")})[0]
+    talk = garden["groups"]["conversation"] + garden["groups"]["tools"]
+    assert garden["frees"]["tokens"] == talk - 12_000
+
+
+def steps(*tokens: int) -> list[dict]:
+    return [{"at": f"2026-03-10T07:{n:02}:00Z", "tokens": size, "items": []} for n, size in enumerate(tokens)]
+
+
+@pytest.mark.parametrize("record, limit, left", [
+    (sessions.Record("s", tokens=28_000, step_start=10_000, steps=steps(20_000, 21_000, 23_000, 24_000, 27_000, 28_000)),
+     40_000, 8),
+    (sessions.Record("s", tokens=24_000, step_start=10_000, steps=steps(20_000, 21_000, 23_000, 24_000)), 40_000, None),
+    (sessions.Record("s", tokens=28_000, steps=steps(*range(19_000, 28_001, 1_000))), 40_000, 12),
+    (sessions.Record("s", tokens=28_000, steps=steps(*range(19_000, 28_001, 1_000))), None, None),
+    (sessions.Record("s", tokens=28_000, steps=steps(28_000, 28_000, 28_000, 28_000, 28_000, 28_000)), 40_000, None),
+], ids=["from 5 steps", "under 5 steps", "a first step from nothing doesn't count", "no limit", "no growth"])
+def test_turns_left_is_the_room_over_the_median_step_of_the_last_ten(record, limit, left):
+    assert threadpage.turns_left(record, limit) == (None if left is None else {"turns": left, "mark": "≈"})
+
+
+ROW_KEYS = ["thread", "title", "project", "machine", "state", "since", "waiting_known", "tokens", "compacts_at", "share", "near",
+            "groups", "reserve", "frees", "turns_left", "ridge"]
+
+
+def test_a_row_has_the_contracts_keys_and_only_the_fullest_has_its_ridge(vault):
+    split_of(vault, "thread-garden")
+    now = last_write(vault, "thread-garden") + dt.timedelta(minutes=1)
+    rows = active(vault, now, {"thread-garden": said("running", link="https://app.t3.codes/threads/e/thread-garden")})
+    assert [list(row)[:len(ROW_KEYS)] for row in rows] == [ROW_KEYS, ROW_KEYS]
+    garden, bakery = rows
+    assert (garden["thread"], garden["link"], bakery["link"]) == ("thread-garden", "https://app.t3.codes/threads/e/thread-garden", None)
+    assert garden["groups"] and sum(garden["groups"].values()) == garden["tokens"] and bakery["groups"] is None
+    assert garden["reserve"] == bakery["reserve"] == 200_000 - 167_000
+    assert garden["frees"]["mark"] == "≈" and 0 < garden["frees"]["tokens"] < garden["tokens"]
+    assert garden["turns_left"]["turns"] >= 0 and bakery["ridge"] is None
+    marks = garden["ridge"]["marks"]
+    assert [mark["kind"] for mark in marks].count("compaction") == 1 and [mark["kind"] for mark in marks].count("step") == 3
+    assert next(mark for mark in marks if mark["kind"] == "compaction")["tokens"] == 167_000
+    assert all(mark["label"] and mark["at"] for mark in marks)
+    assert garden["ridge"]["points"][0] == [garden["ridge"]["points"][0][0], 20_000]
+
+
+ASKED = {"type": "assistant", "timestamp": "2026-03-10T07:59:00.000Z", "message": {"model": page_world.MODEL, "content": [
+    {"type": "tool_use", "id": "toolu_q1", "name": "AskUserQuestion", "input": {"questions": [
+        {"question": "Which bed gets the tomatoes?", "header": "Bed", "multiSelect": False,
+         "options": [{"label": "North", "description": "North"}, {"label": "South", "description": "South"}]}]}}],
+    "usage": {"input_tokens": 57_000}}}
+REQUEST = "runtime-request:provider:claudeAgent:provider-turn:t1:native-request:toolu_q1:a4100fc3-1111"
+
+
+def thread_page(vault, told, view=None, thread: str = "thread-garden") -> dict:
+    now = last_write(vault, thread) + dt.timedelta(minutes=1)
+    return threadpage.Threads(ui_world.config()).document(thread, view, now, told, threadpage.DEFAULTS)
+
+
+@pytest.mark.parametrize("told, answered, question", [
+    (said("running", 1, (REQUEST,)), False, "Which bed gets the tomatoes?"),
+    (said("running", 1, (REQUEST.replace("toolu_q1", "toolu_q2"),)), False, None),
+    (said("running", 1, ()), False, None),
+    (said("running", 1, (REQUEST,)), True, None)], ids=["its question", "another id", "an approval", "answered"])
+def test_the_question_is_given_only_when_t3_codes_open_request_names_it(vault, told, answered, question):
+    answer = {"type": "user", "timestamp": "2026-03-10T08:00:00.000Z", "message": {"content": [
+        {"type": "tool_result", "tool_use_id": "toolu_q1", "content": "South"}]}}
+    append(vault, "thread-garden", ASKED, *([answer] if answered else []))
+    document = thread_page(vault, told)
+    assert (document["thread_state"], document["waiting"]) == ("waiting", {"question": question})
+    assert document["waiting_known"] is True
+
+
+def test_the_thread_page_gives_state_near_frees_and_turns_left(vault):
+    split_of(vault, "thread-garden")
+    link = "https://app.t3.codes/threads/e/thread-garden"
+    document = thread_page(vault, said("completed", link=link))
+    row = active(vault, last_write(vault, "thread-garden") + dt.timedelta(minutes=1), {"thread-garden": said("completed")})[0]
+    assert {key: document[key] for key in ("thread_state", "waiting_known", "waiting", "link", "near")} == {
+        "thread_state": "idle", "waiting_known": True, "waiting": None, "link": link, "near": False}
+    assert (document["frees"], document["turns_left"], document["context"]["groups"]) == (row["frees"], row["turns_left"], row["groups"])
+    unknown = thread_page(vault, None)
+    assert (unknown["thread_state"], unknown["waiting_known"], unknown["link"]) == ("working", False, None)
+
+
+def plant_threads(vault, tmp_path, count: int) -> list[str]:
+    """`count` more personal threads like Garden's, each its own session."""
+    planted = []
+    for n in range(count):
+        session = f"44444444-2222-4333-8444-{n:012}"
+        log = page_world.garden_session(vault, tmp_path / "code")
+        log.base["sessionId"] = session
+        log.lines = [json.dumps({**json.loads(line), "sessionId": session}) for line in log.lines]
+        threadpage.bind(vault, f"thread-planted-{n}", str(log.save(personal_config_dir())))
+        planted.append(f"thread-planted-{n}")
+    return planted
+
+
+@pytest.fixture
+def clock(vault, monkeypatch):
+    """`datetime.now()` a minute after Garden's last write, running on."""
+    real = dt.datetime
+    late = real.now(dt.timezone.utc) - (last_write(vault, "thread-garden") + dt.timedelta(minutes=1))
+
+    class Shifted(real):
+        @classmethod
+        def now(cls, tz=None):
+            return real.now(tz) - late
+
+    monkeypatch.setattr(dt, "datetime", Shifted)
+
+
+def on_cpu(call: Callable[[], T]) -> tuple[T, float]:
+    """`call`'s answer and the CPU time this process spent on it, in every
+    thread. Unlike the wall clock it doesn't grow while other programs keep
+    the machine busy (a parallel run in another session), and what the spies
+    don't see, work, still shows in it. A wait (a lock, a sleep, a program
+    run) costs no CPU, so the wall clock still has a loose bound."""
+    started, wall = time.process_time(), time.perf_counter()
+    answer = call()
+    took = time.process_time() - started
+    assert time.perf_counter() - wall < WAITED, f"waited {time.perf_counter() - wall:.1f} s"
+    return answer, took
+
+
+WAITED = 3.0
+"""Seconds an answer may take by the wall clock, however busy the machine."""
+
+
+def test_active_answers_fast_and_asks_neither_the_program_nor_t3_code(vault, tmp_path, page, monkeypatch, clock):
+    """Spies on every way out: `summarise.run` (T3 Code and the program's
+    `/context`) and the program's split."""
+    plant_threads(vault, tmp_path, 10)
+    calls: list[str] = []
+    real_run, real_split = summarise_run(), sessions.ClaudeCode.split
+    monkeypatch.setattr("erudition.summarise.run", lambda *a, **k: calls.append(threading.current_thread().name) or real_run(*a, **k))
+    monkeypatch.setattr(sessions.ClaudeCode, "split", lambda *a, **k: calls.append("split") or real_split(*a, **k))
+    server = page(t3_every=3600)
+    server.server.t3.stop()
+    status, first = server.ask("/api/active", {})
+    assert status == 200 and len(first["threads"]) == 12
+    (status, again), took = on_cpu(lambda: server.ask("/api/active", {}))
+    assert status == 200 and took < 0.3, f"{took:.3f} s of CPU"
+    assert calls == []
+    assert {row["waiting_known"] for row in again["threads"]} == {False}
+
+
+def test_active_reads_no_transcript_idle_past_idle_hours_with_sixty_threads_bound(vault, tmp_path, page, monkeypatch, clock):
+    """Bindings are kept 60 days: one whose transcript wasn't written within
+    `idle_hours` is left unread unless T3 Code's kept word says it works or
+    waits, so a poll never rereads old transcripts from their start."""
+    old = plant_threads(vault, tmp_path, 60)
+    long_ago = (last_write(vault, "thread-garden") - dt.timedelta(days=3)).timestamp()
+    for thread in old:
+        bound = threadpage.lookup(vault, thread)
+        assert bound is not None
+        bound.transcript.write_text(bound.transcript.read_text(encoding="utf-8").replace('"2026-03-10T', '"2026-03-07T'),
+                                    encoding="utf-8", newline="\n")
+        os.utime(bound.transcript, (long_ago, long_ago))
+    read: list[str] = []
+    real_read = sessions.ClaudeReader.read
+    monkeypatch.setattr(sessions.ClaudeReader, "read", lambda self: read.append(self.path.name) or real_read(self))
+    server = page(t3_every=3600)
+    server.server.t3.stop()
+    assert sorted(row["thread"] for row in server.ask("/api/active", {})[1]["threads"]) == ["thread-bakery", "thread-garden"]
+    read.clear()
+    (status, again), took = on_cpu(lambda: server.ask("/api/active", {}))
+    assert status == 200 and len(again["threads"]) == 2 and took < 0.3, f"{took:.3f} s of CPU"
+    assert sorted(read) == sorted(f"{session}.jsonl" for session in (page_world.GARDEN, page_world.BAKERY))
+
+
+def summarise_run():
+    from erudition import summarise
+
+    return summarise.run
+
+
+def test_the_background_refresh_gives_t3_codes_word_to_the_route(vault, tmp_path, page, clock):
+    (tmp_path / "bin/t3-status").write_text("running", encoding="utf-8")
+    (tmp_path / "bin/t3-pending").write_text("1", encoding="utf-8")
+    server = page(t3_every=0.2)
+    for _ in range(100):
+        rows = {row["thread"]: row for row in server.ask("/api/active", {})[1]["threads"]}
+        if rows and all(row["waiting_known"] for row in rows.values()):
+            break
+        time.sleep(0.1)
+    assert {thread: (row["state"], row["waiting_known"]) for thread, row in rows.items()} == {
+        "thread-garden": ("waiting", True), "thread-bakery": ("waiting", True)}
+    assert rows["thread-garden"]["link"] == "https://app.t3.codes/threads/env-page/thread-garden"
+    shown = (tmp_path / "bin/t3-shown.txt").read_text(encoding="utf-8").split()
+    assert set(shown) == {"thread-garden", "thread-bakery"}
+
+
+
+def said_long_ago(status: str, pending: int = 0) -> threadpage.T3Said:
+    """A word the background refresh kept a minute ago: stale by now."""
+    return threadpage.T3Said(status=status, pending=pending, questions=(), link=None, at=time.monotonic() - 60)
+
+
+@pytest.mark.parametrize("last, asked", [(said_long_ago("running", pending=1), True), (said_long_ago("running"), True),
+                                         (said_long_ago("completed"), False)], ids=["waiting", "working", "idle"])
+def test_a_thread_whose_last_word_was_waiting_or_working_is_asked_about_however_long_ago_it_wrote(vault, last, asked):
+    """A thread waiting on a question writes nothing while it waits: past
+    `t3_written` it is still asked about, so it stays in Waiting on you.
+    `ask` stands in for T3 Code's `t3 thread show`."""
+    garden = threadpage.lookup(vault, "thread-garden")
+    assert garden is not None
+    hours_ago = time.time() - 30 * 3600
+    os.utime(garden.transcript, (hours_ago, hours_ago))
+    told: list[str] = []
+    watch = ui.T3Watch(threadpage.Threads(ui_world.config()), ui.Limits(),
+                       lambda thread: told.append(thread) or said("running", pending=1))
+    watch.kept["thread-garden"] = last
+    watch.refresh()
+    assert sorted(told) == (["thread-bakery", "thread-garden"] if asked else ["thread-bakery"])
+    assert (watch.said("thread-garden") is not None) is asked
+
+
+def test_the_refresh_asks_forty_slow_threads_at_once_and_a_hanging_one_holds_up_none(vault, tmp_path):
+    """`ask` stands in for `t3 thread show`: 0.2 s each, one that hangs. The
+    open page's account's threads are asked about first."""
+    plant_threads(vault, tmp_path, 40)
+    binding = threadpage._file(vault, "thread-bakery", ".json")
+    binding.write_text(json.dumps({**json.loads(binding.read_text(encoding="utf-8")), "at": "2099-01-01T00:00:00+00:00"}),
+                       encoding="utf-8")
+    hangs, told = threading.Event(), []
+
+    def ask(thread: str) -> threadpage.T3Said | None:
+        told.append(thread)
+        if thread == "thread-planted-7":
+            hangs.wait(60)
+            return None
+        time.sleep(0.2)
+        return said("running")
+
+    watch = ui.T3Watch(threadpage.Threads(ui_world.config()), ui.Limits(), ask)
+    watch.asked("acme")
+    refresh = threading.Thread(target=watch.refresh, daemon=True)
+    started = time.perf_counter()
+    refresh.start()
+    try:
+        while len(watch.kept) < 41 and time.perf_counter() - started < ui.Limits().t3_stale:
+            time.sleep(0.05)
+        took = time.perf_counter() - started
+    finally:
+        hangs.set()
+    refresh.join(5)
+    assert len(watch.kept) == 41 and "thread-planted-7" not in watch.kept and took < 6, f"{took:.1f} s"
+    assert not refresh.is_alive() and "thread-bakery" in told[:ui.T3_ASKS_AT_ONCE]
+
+
+def test_a_refresh_that_fails_leaves_the_watch_running_and_says_so(vault, monkeypatch, capsys):
+    """`ask` stands in for `t3 thread show`; the first look for threads to
+    ask about fails as a vault being rewritten under it would."""
+    looks = []
+    real = threadpage.Threads.to_watch
+
+    def to_watch(self, *args):
+        looks.append(1)
+        if len(looks) == 1:
+            raise OSError("WATCH-broke-5c1e")
+        return real(self, *args)
+
+    monkeypatch.setattr(threadpage.Threads, "to_watch", to_watch)
+    asked = threading.Event()
+    watch = ui.T3Watch(threadpage.Threads(ui_world.config()), ui.Limits(t3_every=0.05),
+                       lambda thread: asked.set() or said("running"))
+    watch.asked()
+    try:
+        assert asked.wait(5) and watch.worker is not None and watch.worker.is_alive()
+    finally:
+        watch.stop()
+    told = capsys.readouterr().err
+    assert "failed (OSError)" in told and "WATCH-broke-5c1e" not in told
+
+
+def home_of(vault, view=None, live: home.Live | None = None) -> dict:
+    seen = home.SeenStore(vault, view.account if view else "personal")
+    return home.build(ui_world.config(), ui_world.NOW, seen, view, live or home.Live())
+
+
+def test_waiting_caps_drafts_at_five_with_their_total(vault):
+    drafts = "".join(f"- [[Garden]] Draft number {n} (auto:session) ^p{n:02}\n" for n in range(46))
+    ui_world.daily(vault, "2026-03-09", "- [[Garden]] Watered (manual)\n", drafts)
+    waiting = home_of(vault)["waiting"]
+    assert [item["kind"] for item in waiting["items"]].count("draft") == 5
+    assert waiting["totals"]["draft"] == 48 and waiting["total"] == sum(waiting["totals"].values())
+
+
+RANK = ["question", "error", "check", "access", "blocked", "machine", "draft"]
+
+
+def test_waiting_is_ordered_by_kind_and_keeps_every_source(vault):
+    row = {"thread": "thread-garden", "title": "Plan the beds", "state": "waiting", "link": "https://app.t3.codes/threads/e/g",
+           "project": {"letter": "G", "name": "Garden", "path": "01-Projects/Garden/Garden.md"}}
+    (vault / "Daily/2026-03-04.md").write_bytes(b"\xff\xfe not text")
+    found = home_of(vault, live=home.Live(rows=[row], questions={"thread-garden": "Which bed?"}))["waiting"]
+    kinds = [item["kind"] for item in found["items"]]
+    assert kinds == sorted(kinds, key=RANK.index) and set(kinds) == set(RANK)
+    assert found["items"][0] == {"kind": "question", "title": "Plan the beds is waiting on your answer", "question": "Which bed?",
+                                 "thread": "thread-garden", "link": "https://app.t3.codes/threads/e/g", "project": "Garden"}
+    assert {item["project"] for item in found["items"] if item["kind"] in ("blocked", "draft")} <= {"Bakery", "Garden"}
+    assert all("project" in item for item in found["items"] if item["kind"] in ("blocked", "draft"))
+
+
+def test_the_rail_of_a_work_account_holds_its_own_projects_and_machines(vault):
+    rows = [{"thread": "thread-bakery", "state": "working", "machine": "my-laptop", "near": True,
+             "project": {"letter": "B", "name": "Bakery", "path": "01-Projects/Bakery/Bakery.md"}}]
+    rail = home_of(vault, acme_view(vault), home.Live(rows=rows, memories=[memory(f"m{n}", ui_world.NOW - dt.timedelta(days=30)) for n in range(3)]))["rail"]
+    assert rail["projects"] == [{"letter": "B", "name": "Bakery", "path": "01-Projects/Bakery/Bakery.md",
+                                 "threads": "1 thread working", "done": 1, "total": 3}]
+    assert [(m["name"], m["this_machine"], m["threads"]) for m in rail["machines"]] == [("my-laptop", True, 1), ("desk-pc", False, None)]
+    assert rail["account"] == {"vault": "my-vault", "name": "acme", "reads": 1}
+    counts = rail["counts"]
+    assert (counts["memories"], counts["near"], counts["log_today"]) == (3, 1, 3)
+    assert counts["waiting"] == home_of(vault, acme_view(vault))["waiting"]["total"]
+    personal = home_of(vault)["rail"]
+    assert [p["name"] for p in personal["projects"]] == ["Bakery", "Garden"] and personal["account"]["reads"] is None
+    assert sorted(m["name"] for m in personal["machines"]) == ["attic", "desk-pc", "my-laptop", "old-pc"]
+
+
+def memory(title: str, modified: dt.datetime, created: str | None = None) -> dict:
+    """A memory as `memories.Memories.listing` gives it."""
+    front = f"name: {title}\n" + (f"created: {created}\n" if created else "")
+    return {"id": f"id-{title}", "title": title, "where": "vault", "account": "personal", "text": f"---\n{front}---\n\nx\n",
+            "modified": modified.astimezone(dt.timezone.utc).isoformat(timespec="seconds")}
+
+
+def new_of(vault, live: home.Live, view=None) -> tuple[int, list[dict]]:
+    document = home_of(vault, view, live)
+    return document["rail"]["counts"]["new"], home.new_since(ui_world.config(), ui_world.NOW, view, live)["items"]
+
+
+def test_without_a_mark_what_came_in_the_last_seven_days_is_new(vault):
+    mems = [memory("Fresh", ui_world.NOW - dt.timedelta(days=6)), memory("Stale", ui_world.NOW - dt.timedelta(days=8)),
+            memory("Backdated", ui_world.NOW, created="2026-02-01")]
+    count, items = new_of(vault, home.Live(memories=mems))
+    assert [(item["kind"], item["title"]) for item in items] == [("decision", "prices in one table."), ("memory", "Fresh")]
+    assert count == 2 and items[0] == {"kind": "decision", "title": "prices in one table.", "path": "01-Projects/Bakery/Bakery.md",
+                                       "project": "Bakery", "at": "2026-03-09", "id": None}
+
+
+def test_a_decision_dated_today_and_one_in_a_spill_note_count_after_the_mark(vault):
+    ui_world.write(vault, "01-Projects/Garden/Garden Decisions.md", "# Garden decisions\n\n- 2026-03-10: raised beds, they drain.\n")
+    marked = ui_world.NOW.replace(hour=0)
+    count, items = new_of(vault, home.Live(marked=marked))
+    assert [(item["title"], item["project"]) for item in items] == [("raised beds, they drain.", "Garden")] and count == 1
+    assert new_of(vault, home.Live(marked=marked), acme_view(vault)) == (0, [])
+
+
+def test_a_decision_shown_when_marked_is_no_longer_new_but_a_memory_saved_after_the_list_is(vault):
+    """A decision has only a day, so the mark keeps the newest decision day
+    the page showed: decisions through that day are seen, memories after
+    the shown memory's time are still new."""
+    ui_world.write(vault, "01-Projects/Garden/Garden Decisions.md", "# Garden decisions\n\n- 2026-03-10: raised beds, they drain.\n")
+    shown = ui_world.NOW - dt.timedelta(hours=2)
+    store = home.MarkStore(vault, "personal")
+    store.mark(shown, ui_world.NOW, decided=dt.date(2026, 3, 10))
+    later = memory("Later", ui_world.NOW - dt.timedelta(hours=1))
+    count, items = new_of(vault, home.Live(memories=[later], marked=store.read(), decided=store.decided()))
+    assert [(item["kind"], item["title"]) for item in items] == [("memory", "Later")] and count == 1
+
+
+def test_the_decided_day_never_moves_backwards_and_a_mark_without_it_keeps_it(vault):
+    store = home.MarkStore(vault, "personal")
+    assert store.decided() is None
+    store.mark(ui_world.NOW, ui_world.NOW, decided=dt.date(2026, 3, 10))
+    store.mark(ui_world.NOW, ui_world.NOW, decided=dt.date(2026, 3, 1))
+    store.mark(ui_world.NOW, ui_world.NOW)
+    assert store.decided() == dt.date(2026, 3, 10)
+
+
+@pytest.mark.parametrize("saved_after", [dt.timedelta(hours=-1), dt.timedelta(days=2)])
+def test_a_memory_created_on_a_day_alone_is_seen_once_marked(vault, saved_after):
+    """`created:` with no time gets a moment (the file's, or the day's end
+    when the file was saved later), so the page sends it as the mark like
+    any memory and the server clears it."""
+    created = (ui_world.NOW - dt.timedelta(days=2) * (saved_after.days > 0)).date().isoformat()
+    dated = memory("Dated", ui_world.NOW + saved_after * (saved_after.days < 0), created=created)
+    item, = [item for item in new_of(vault, home.Live(memories=[dated]))[1] if item["title"] == "Dated"]
+    at = dt.datetime.fromisoformat(item["at"])
+    assert at.tzinfo is not None and at.date().isoformat() == created
+    store = home.MarkStore(vault, "personal")
+    store.mark(at, ui_world.NOW)
+    marked = home.Live(memories=[dated], marked=store.read(), decided=store.decided())
+    assert [item["title"] for item in new_of(vault, marked)[1] if item["kind"] == "memory"] == []
+
+
+def test_a_day_alone_ends_in_the_servers_own_zone(vault):
+    """West of UTC, a memory saved in the evening with `created:` that day,
+    after Mark seen was pressed earlier that evening, is still new: the
+    day ends at the server's local midnight, not UTC's."""
+    west = dt.timezone(dt.timedelta(hours=-8))
+    marked = dt.datetime(2026, 3, 10, 19, 0, tzinfo=west)
+    saved = memory("Evening", dt.datetime(2026, 3, 10, 20, 0, tzinfo=west), created="2026-03-10")
+    item = home._new_memory(saved, west)
+    assert home._after(item["at"], marked), item["at"]
+    assert dt.datetime.fromisoformat(home._new_memory(memory("Later", dt.datetime(2026, 3, 12, 9, 0, tzinfo=west),
+                                                                created="2026-03-10"), west)["at"]) == dt.datetime(2026, 3, 10, 23, 59, 59, tzinfo=west)
+
+
+def test_marking_seen_stores_the_shown_moment_never_later_than_now(vault):
+    store = home.MarkStore(vault, "personal")
+    assert store.read() is None
+    later = ui_world.NOW + dt.timedelta(days=2)
+    assert store.mark(later, ui_world.NOW) == ui_world.NOW == store.read()
+    assert json.loads((vault / ".erudition/ui-marked.json").read_text(encoding="utf-8")) == {"marked_at": ui_world.NOW.isoformat()}
+    earlier = ui_world.NOW - dt.timedelta(hours=1)
+    home.MarkStore(vault, "acme").mark(earlier, ui_world.NOW)
+    assert (store.read(), home.MarkStore(vault, "acme").read()) == (ui_world.NOW, earlier)
+    assert (vault / ".erudition/ui-marked-acme.json").is_file() and not list((vault / ".erudition").glob("ui-seen*.json"))
+
+
+def test_a_mark_never_moves_backwards(vault):
+    store = home.MarkStore(vault, "personal")
+    store.mark(ui_world.NOW, ui_world.NOW)
+    assert store.mark(ui_world.NOW - dt.timedelta(hours=1), ui_world.NOW) == ui_world.NOW == store.read()
+    later = ui_world.NOW + dt.timedelta(minutes=5)
+    assert store.mark(later, later + dt.timedelta(minutes=1)) == later == store.read()
+
+
+def test_two_marks_at_once_never_move_it_backwards(vault, monkeypatch):
+    """Two pages mark at the same moment, as `/api/seen` runs each request on
+    its own thread. The barrier lets both read before either writes, when
+    nothing keeps them apart; the earlier mark's write is made to land last."""
+    store = home.MarkStore(vault, "personal")
+    earlier, later = ui_world.NOW - dt.timedelta(hours=1), ui_world.NOW
+    both_read = threading.Barrier(2, timeout=1)
+    read, write = home.MarkStore.read, home.dailynote.write_atomic
+
+    def read_together(self):
+        found = read(self)
+        with contextlib.suppress(threading.BrokenBarrierError):
+            both_read.wait()
+        return found
+
+    def earlier_lands_last(vault_, path, text):
+        if earlier.isoformat() in text:
+            time.sleep(0.3)
+        return write(vault_, path, text)
+
+    monkeypatch.setattr(home.MarkStore, "read", read_together)
+    monkeypatch.setattr(home.dailynote, "write_atomic", earlier_lands_last)
+    marks = [threading.Thread(target=store.mark, args=(at, ui_world.NOW)) for at in (earlier, later)]
+    for one in marks:
+        one.start()
+    for one in marks:
+        one.join(5)
+    monkeypatch.undo()
+    assert store.read() == later
+
+
+def test_a_crash_between_the_temp_file_and_the_rename_leaves_the_old_mark(vault, monkeypatch):
+    store = home.MarkStore(vault, "personal")
+    store.mark(ui_world.NOW - dt.timedelta(days=1), ui_world.NOW)
+
+    def crash(*args, **kwargs):
+        raise OSError("power cut")
+
+    monkeypatch.setattr("os.replace", crash)
+    with pytest.raises(OSError):
+        store.mark(ui_world.NOW, ui_world.NOW)
+    monkeypatch.undo()
+    assert store.read() == ui_world.NOW - dt.timedelta(days=1)
+
+
+def test_seen_sets_the_mark_and_a_memory_saved_after_it_is_new(vault, page, clock):
+    server = page()
+    count = lambda: server.ask("/api/home")[1]["rail"]["counts"]["new"]  # noqa: E731
+    before = count()
+    assert before > 0
+    assert server.ask("/api/memories", {})[1]["new"]["marked_at"] is None
+    assert server.ask("/api/memories", {})[1]["new"]["days"] == home.NEW_DAYS
+    shown = dt.datetime.now(dt.timezone.utc).isoformat()
+    status, said = server.ask("/api/seen", {"at": shown})
+    assert status == 200
+    assert count() == 0 and server.ask("/api/memories", {})[1]["new"] == {
+        "state": "ok", "message": None, "fix": None, "items": [], "total": 0, "marked_at": said["marked_at"], "days": home.NEW_DAYS}
+    time.sleep(1.1)
+    ui_world.write(vault, "Memory/later.md", "---\nname: Saved later\ndescription: After the mark.\n---\n\nNew.\n")
+    assert count() == 1
+    assert [item["title"] for item in server.ask("/api/memories", {})[1]["new"]["items"]] == ["Saved later"]
+    acme = page("acme")
+    assert [item["title"] for item in acme.ask("/api/memories", {})[1]["new"]["items"]] == ["Deploying the shop", "prices in one table."]
+    assert acme.ask("/api/home")[1]["rail"]["counts"]["new"] == 2
+    assert home.MarkStore(vault, "acme").read() is None
+    for wrong in ({}, {"at": "yesterday"}, {"at": "2026-03-10T09:00:00"}):
+        assert server.ask("/api/seen", wrong)[0] == 400
+
+
+
+def test_the_rails_poll_records_no_visit_and_a_load_does(vault, page):
+    """The rail asks `/api/home?poll=1` every 30 s; only a load of the page
+    is a visit that moves what the Log shows as new."""
+    server, seen = page(), vault / ".erudition/ui-seen.json"
+    status, polled = server.ask("/api/home?poll=1")
+    assert status == 200 and polled["rail"]["state"] == "ok" and not seen.exists()
+    assert server.ask("/api/home")[0] == 200
+    visited = seen.read_bytes()
+    assert server.ask("/api/home?poll=1")[0] == 200 and seen.read_bytes() == visited
+    assert server.ask("/api/home")[0] == 200 and seen.read_bytes() != visited
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_home_tells_a_threads_project_that_couldnt_be_found_as_active_does(vault, page, clock, monkeypatch, account):
+    def lost(*args, **kwargs):
+        raise ValueError("PERSONAL-lost-7f3a")
+
+    monkeypatch.setattr(threadpage, "project_of", lost)
+    server = page(account)
+    rail, active = server.ask("/api/home")[1]["rail"], server.ask("/api/active", {})[1]
+    assert rail["state"] == "ok" and rail["problems"] == active["problems"]
+    said = "PERSONAL-lost-7f3a" if account == "personal" else home.where_the_error_is("acme")
+    assert active["problems"] == [{"part": "project", "message": said}]
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_memories_list_with_no_project_when_a_folders_project_cant_be_found(vault, page, monkeypatch, account):
+    def lost(*args, **kwargs):
+        raise ValueError("PERSONAL-lost-7f3a")
+
+    for folder in (".claude/projects/-code-garden", ".claude-acme/projects/-code-shop"):
+        ui_world.write(personal_config_dir().parent, f"{folder}/s.jsonl", json.dumps({"cwd": str(vault.parent / "code/Garden")}) + "\n")
+    monkeypatch.setattr(threadpage, "project_of", lost)
+    status, answer = page(account).ask("/api/memories", {})
+    assert status == 200 and answer["memories"] and {memory["project"] for memory in answer["memories"]} == {None}
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+@pytest.mark.parametrize("broken", ["manifest", "interface"])
+def test_memories_list_when_what_is_new_cant_be_read_and_say_so_in_its_own_part(vault, page, account, broken):
+    if broken == "manifest":
+        (vault / "System/machines.toml").write_text('[notes]\ninterface = "broken\n', encoding="utf-8")
+    else:
+        (vault / "System/note-interface.toml").write_text("[folders\n", encoding="utf-8")
+    status, answer = page(account).ask("/api/memories", {})
+    assert status == 200 and answer["memories"]
+    assert answer["new"]["state"] == "error" and answer["new"]["items"] == [] and answer["new"]["message"]
+    if account == "acme":
+        assert answer["new"]["message"] == home.where_the_error_is("acme")
+
+
+def test_a_broken_manifest_fails_panels_and_projects_not_the_page(vault, page, clock):
+    (vault / "System/machines.toml").write_text('[notes]\ninterface = "broken\n', encoding="utf-8")
+    server = page("acme")
+    status, document = server.ask("/api/home")
+    assert status == 200 and document["rail"]["state"] == "error" and document["waiting"]["state"] == "error"
+    status, answer = server.ask("/api/active", {})
+    assert status == 200 and [row["project"] for row in answer["threads"]] == [None]
+    assert answer["problems"] == [{"part": "project", "message": home.where_the_error_is("acme")}]
+
+
+SHAPES = Path(__file__).parents[1] / "specs/v17/evidence/page-data.md"
+EXAMPLE = re.compile(r"(<!-- example: (?P<name>[a-z ,']+) -->\n```json\n)(?P<body>(?:(?!```).)*?)(\n?```)", re.DOTALL)
+
+
+def examples() -> dict[str, object]:
+    """Each example of the shapes file, cut from the page fixtures."""
+    visits = {viewer: json.loads((Path(__file__).parent / f"fixtures/page/{viewer}.json").read_text(encoding="utf-8"))
+              for viewer in ("personal", "acme")}
+
+    def answer(viewer: str, route: str, n: int = 0, **request: object) -> dict:
+        found = [step for step in visits[viewer] if step["route"] == route and all(
+            step.get("request", {}).get(key) == value for key, value in request.items())]
+        return found[n]["answer"]
+
+    document = answer("personal", "POST /api/thread", thread="thread-garden")
+    parts = answer("personal", "POST /api/split", thread="thread-garden")["split"]["parts"]
+    last_home = [step["answer"] for step in visits["personal"] if step["route"] == "GET /api/home"][-1]
+    return {
+        "a thread row": answer("personal", "POST /api/active")["threads"][0],
+        "the thread document's new keys": {
+            **{key: document[key] for key in ("thread_state", "waiting_known", "link", "waiting", "near", "frees", "turns_left")},
+            "context": {"groups": document["context"]["groups"]}},
+        "a part of the split": next(part for part in parts if part["name"] == "MCP tools"),
+        "rail": last_home["rail"],
+        "waiting on you": answer("acme", "GET /api/home")["waiting"],
+        "about": last_home["about"],
+        "new since the mark": answer("personal", "POST /api/memories")["new"],
+        "seen": {"request": {"at": "2026-03-10T09:00:00+01:00"}, "answer": answer("personal", "POST /api/seen")},
+    }
+
+
+def test_each_example_in_the_shapes_file_comes_from_the_fixtures():
+    """`PAGE_FIXTURES=write` writes them in, after the fixtures."""
+    text = SHAPES.read_text(encoding="utf-8")
+    made = {name: json.dumps(value, indent=1, ensure_ascii=False) for name, value in examples().items()}
+    if os.environ.get("PAGE_FIXTURES") == "write":
+        SHAPES.write_text(EXAMPLE.sub(lambda m: m[1] + made[m["name"]] + "\n```", text), encoding="utf-8", newline="\n")
+        return
+    assert {m["name"]: m["body"].removesuffix("\n") for m in EXAMPLE.finditer(text)} == made
+
+
+def test_a_project_folders_memories_carry_the_project_its_sessions_work_on(vault, page):
+    """Memories group by project (11's critic): a project folder's memories
+    carry the project its sessions' repo is mapped to, read for the viewer;
+    the vault's and a repo with no project carry none."""
+    folders = vault.parent / "home/.claude-acme/projects"
+    (folders / "-code-shop" / f"{page_world.BAKERY}.jsonl").write_bytes((folders / "-code" / f"{page_world.BAKERY}.jsonl").read_bytes())
+    bakery = {"letter": "B", "name": "Bakery", "path": "01-Projects/Bakery/Bakery.md"}
+    for account in ("personal", "acme"):
+        found = {memory["title"]: memory["project"] for memory in page(account).ask("/api/memories", {})[1]["memories"]}
+        assert found["Deploying the shop"] == bakery, account
+    assert found == {"Deploying the shop": bakery}
+    found = {memory["title"]: memory["project"] for memory in page().ask("/api/memories", {})[1]["memories"]}
+    assert found["Garden tools"] is None and found["Writing style"] is None

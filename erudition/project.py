@@ -1,0 +1,447 @@
+"""One project as the page's project view reads it (v17 D9, T7): its facts,
+its work, its activity and its links, in one document. No HTTP here.
+
+`view` is the account that asks, None for the personal one. A project note
+it may not read is answered as one that doesn't exist (`reader.NoNote`);
+everything inside the document that names a note, a path or a line was
+read through the same view, so a note the account may not read leaves no
+trace in it, not even in a count.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import functools
+import re
+import sqlite3
+from collections.abc import Iterable, Iterator
+from pathlib import Path
+from typing import Any
+
+from erudition import access, git_utils, home, lint, logline, objectives, reader, render, search_index
+from erudition.access import AccountView
+from erudition.config import EruditionConfig
+from erudition.interface import Interface, load_interface
+from erudition.manifest import folded, load_manifest, path_under
+
+DECISIONS_SHOWN = 3
+IN_THREAD_FROM = 12
+ACTIVITY_PAGE = 20
+LINKS_SHOWN = 40
+BLAME_SECONDS = 5.0
+
+_DECISION = re.compile(r"(?P<date>\d{4}-\d\d-\d\d):\s*(?P<rest>.+)")
+_REASON = re.compile(r"\s+Why:\s*")
+_BEAT = re.compile(r"\s+Beat:\s*")
+_DONE = re.compile(r"✅\s*(\d{4}-\d\d-\d\d)")
+_BLAME_LINE = re.compile(r"([0-9a-f]{40}) \d+ \d+(?: \d+)?")
+_UNCOMMITTED = "0" * 40
+_BULLET = re.compile(r"\s*[-*+]\s+(?!\[[ xX]\])(?P<text>.*\S)")
+
+
+class NotAProject(Exception):
+    """A note the viewer may read that the note interface doesn't call a
+    project; the text says why."""
+
+
+def document(config: EruditionConfig, rel: str, view: AccountView | None, now: dt.datetime, live: home.Live,
+             page: int = 0) -> dict[str, Any]:
+    """The project note at `rel` as one document. Raises reader.NoNote for a
+    note that isn't there or that the viewer may not read, NotAProject for
+    one that isn't a project."""
+    return _Project(config, rel, view, now, live).document(page)
+
+
+class _Project:
+    """One request's project: what several parts read is read once."""
+
+    def __init__(self, config: EruditionConfig, rel: str, view: AccountView | None, now: dt.datetime, live: home.Live):
+        self.config, self.view, self.now, self.live = config, view, now, live
+        self.vault = Path(config.vault_path)
+        self.files = _files(self.vault, view)
+        self.rel, path = self.files.locate(rel, (".md",))
+        try:
+            text = reader._read(path)
+        except OSError:
+            raise reader.NoNote from None
+        self.note = lint.parse_note(self.rel, text, len(text))
+        self.interface = load_interface(self.vault, load_manifest(self.vault, config.manifest_path))
+        _refuse_other_types(self.rel, self.note, self.interface)
+        self.name = search_index.stem(self.rel)
+
+    def document(self, page: int) -> dict[str, Any]:
+        decisions, goals, threads = self.decisions, self.objectives, self.threads()
+        waiting, activity = self.waiting(), self.activity(page)
+        newest = self.activity(0)["items"][:1] if page else activity["items"][:1]
+        return {
+            "path": self.rel,
+            "name": self.name,
+            "title": search_index.page_title(self.rel, self.note),
+            "letter": self.name[:1].upper(),
+            "counts": {"objectives_done": goals["done"] if goals else 0, "objectives_total": goals["total"] if goals else 0,
+                       "waiting": waiting["total"], "threads": len(threads),
+                       "last_touched": newest[0]["at"] if newest else None},
+            "why": _paragraph(self.note, "Why"),
+            "state": self.state(),
+            "decisions": None if decisions is None else {
+                "items": decisions[:DECISIONS_SHOWN], "all": decisions, "total": len(decisions)},
+            "waiting": waiting,
+            "objectives": goals,
+            "threads": threads,
+            "activity": activity,
+            "links": self.links(),
+        }
+
+    def links(self) -> dict[str, Any]:
+        """The notes linked from or to the project (`nodes`, the
+        `LINKS_SHOWN` with most links of their own), the links between
+        them (`edges`), and the notes one step further as bare `points`,
+        each tied to the nodes it links with. Only notes the viewer may
+        read, in every part and every count."""
+        with _Links.of(self.vault, self.files) as graph:
+            first = graph.neighbours(self.rel) - {self.rel}
+            around = {rel: graph.neighbours(rel) - {rel} for rel in first}
+            found = graph.titles(first)
+        titles = {rel: found.get(rel) or search_index.stem(rel) for rel in first}
+        ranked = sorted(first, key=lambda rel: (-len(around[rel]), titles[rel].casefold(), rel))
+        shown = ranked[:LINKS_SHOWN]
+        kinds = _Kinds(self.vault, self.interface)
+        further: dict[str, list[str]] = {}
+        for rel in shown:
+            for other in sorted(around[rel] - first - {self.rel}):
+                further.setdefault(other, []).append(rel)
+        return {
+            "nodes": [{"path": rel, "title": titles[rel], "kind": kinds.of(rel),
+                       "links": len(around[rel])} for rel in shown],
+            "edges": [list(edge) for edge in sorted({tuple(sorted((rel, other))) for rel in shown for other in around[rel]
+                                                     if other in shown})],
+            "points": [{"of": sorted(near)} for _, near in sorted(further.items())],
+            "total": len(first),
+            "more": len(first) - len(shown),
+        }
+
+    def activity(self, page: int) -> dict[str, Any]:
+        """The project's Log lines, objective ticks and dated decisions,
+        newest first, `ACTIVITY_PAGE` a `page`, and the total. Within a day
+        the timed lines lead, newest first; then the untimed Log lines as
+        Home lists them, the ticks and the decisions, each in its note's
+        order. A tick is left out on a day a Log line holds its text."""
+        logs = [_log_item(entry) for entry in self.log_entries()]
+        said: dict[str, list[str]] = {}
+        for item in logs:
+            said.setdefault(item["at"][:10], []).append(_plain(item["text"] + " " + (item["outcome"] or "")))
+        goals = self.objectives or {"items": []}
+        ticks = [{"kind": "tick", "at": item["done_on"], "text": item["text"], "outcome": None}
+                 for item in goals["items"] if item["done"] and item["done_on"]
+                 and not (len(_plain(item["text"])) >= IN_THREAD_FROM
+                          and any(_plain(item["text"]) in line for line in said.get(item["done_on"], [])))]
+        decided = [{"kind": "decision", "at": item["date"], "text": item["decision"], "outcome": None}
+                   for item in self.decisions or [] if item["date"]]
+        merged = sorted([*logs, *ticks, *decided], key=_newest, reverse=True)
+        return {"items": merged[page * ACTIVITY_PAGE:(page + 1) * ACTIVITY_PAGE], "total": len(merged), "page": page}
+
+    def log_entries(self) -> list[logline.LogEntry]:
+        if self.interface is None:
+            return []
+        return _log_entries(self.vault, self.interface, self.name, self.view, self.now.date())
+
+    def waiting(self) -> dict[str, Any]:
+        """Waiting on you as Home gives it (`home._Home.waiting`: its order,
+        its caps and the total), from this project's sources only: its
+        threads that wait on an answer, the note's `blocked`, and its drafts
+        with what couldn't be read of them."""
+        page = _waiting_page(self.config, self.now, self.view)
+        own = folded(self.name)
+
+        def blocked() -> Iterator[dict[str, Any]]:
+            reason = render._text(self.note.frontmatter.get("blocked"))
+            if reason:
+                yield home._item("blocked", f"{self.name} is blocked", reason, note=page.note(self.rel), project=self.name)
+
+        def drafts() -> Iterator[dict[str, Any]]:
+            return (item for item in page._drafts() if item["kind"] == "error" or folded(item.get("project") or "") == own)
+
+        page.need_sources = lambda: [("blocked projects", blocked), ("drafts", drafts)]  # type: ignore[method-assign]
+        return page.waiting(home.Live(rows=self.threads(), questions=self.live.questions))
+
+    def in_thread(self, objective: str) -> bool:
+        """Whether a thread of this project works on the objective: its title
+        holds the objective's whole text, case and runs of spaces aside.
+        Shorter objectives match too many titles to tell."""
+        wanted = _plain(objective)
+        return len(wanted) >= IN_THREAD_FROM and any(wanted in _plain(row["title"]) for row in self.threads())
+
+    def threads(self) -> list[dict[str, Any]]:
+        """The listed threads (`/api/active`'s rows) whose project this is."""
+        return [row for row in self.live.rows if (row.get("project") or {}).get("path") == self.rel]
+
+    def state(self) -> dict[str, Any] | None:
+        found = _paragraph(self.note, "State")
+        return None if found is None else {**found, "changed": self.changed("State")}
+
+    def changed(self, title: str) -> str | None:
+        """The day the section's lines last changed, by git, in this page's
+        time zone; a line not yet committed is the file's own time. None
+        without git or a history."""
+        start = next(index for index, level, heading in self.note.headings if level == 2 and heading == title)
+        end = next((index for index, level, _ in self.note.headings if index > start and level <= 2), len(self.note.lines))
+        if end - start < 2:
+            return None
+        newest = _last_change(self.vault, self.rel, start + 2, end)
+        return None if newest is None else dt.datetime.fromtimestamp(newest, self.now.tzinfo).date().isoformat()
+
+    @functools.cached_property
+    def decisions(self) -> list[dict[str, Any]] | None:
+        """The Decisions' lines and those of the notes they spilled to (notes
+        beside this one whose name holds "Decisions", as `home` reads them),
+        newest first: dated ones by date, then the ones without a date in
+        the order the notes have them. None without the section."""
+        if not _has_section(self.note, "Decisions"):
+            return None
+        lines = [self.note.lines[index] for index, _ in self.note.section("Decisions")]
+        for rel in self.spill_notes():
+            try:
+                text = reader._read(self.vault / rel)
+            except OSError:
+                continue
+            lines += text.split("\n")[lint.parse_frontmatter(text)[1]:]
+        found = [_decision(match["text"]) for match in _bullets(lines)]
+        dated = sorted((item for item in found if item["date"]), key=lambda item: item["date"], reverse=True)
+        return dated + [item for item in found if not item["date"]]
+
+    def spill_notes(self) -> list[str]:
+        folder = self.rel.rpartition("/")[0]
+        return sorted(rel for rel in self.files.known if rel.rpartition("/")[0] == folder and rel != self.rel
+                      and rel.lower().endswith(".md") and "decisions" in search_index.stem(rel).casefold()
+                      and not self.files.hidden(rel))
+
+    @functools.cached_property
+    def objectives(self) -> dict[str, Any] | None:
+        """Open ones in the note's order, then done ones newest first; None
+        without the section."""
+        if not _has_section(self.note, objectives.OBJECTIVES):
+            return None
+        listed = objectives.read(self.vault, self.rel, self.view)
+        items = [{"text": item["text"], "line": item["line"], "done": item["done"], "done_on": _done_on(item["line"]),
+                  "section": section["name"], "depth": item["depth"],
+                  "in_thread": not item["done"] and self.in_thread(item["text"])}
+                 for section in listed["sections"] for item in section["items"]]
+        done = sorted((item for item in items if item["done"]), key=lambda item: item["done_on"] or "", reverse=True)
+        return {"items": [item for item in items if not item["done"]] + done, "writable": listed["writable"],
+                "done": len(done), "total": len(items)}
+
+
+def _refuse_other_types(rel: str, note: lint.Note, interface: Interface | None) -> None:
+    declared = note.frontmatter.get("type")
+    kind = declared or (interface.type_for(rel) if interface else None)
+    if kind != "project":
+        said = f"its type is {kind}" if kind else "it has no type"
+        raise NotAProject(f"{rel} isn't a project note: {said}.")
+
+
+def _has_section(note: lint.Note, title: str) -> bool:
+    return any(level == 2 and heading == title for _, level, heading in note.headings)
+
+
+def _paragraph(note: lint.Note, title: str) -> dict[str, Any] | None:
+    """The section's first paragraph as one line, and whether more follows;
+    None without the section. A `###` heading ends a paragraph."""
+    if not _has_section(note, title):
+        return None
+    lines = [line.strip() for _, line in note.section(title)]
+    found: list[str] = []
+    rest = iter(lines)
+    for line in rest:
+        if line and not line.startswith("#"):
+            found.append(line)
+        elif found:
+            break
+    return {"text": " ".join(found), "more": any(line for line in rest)}
+
+
+def _files(vault: Path, view: AccountView | None) -> reader._Files:
+    """The notes as the viewer knows them: the project note, the notes its
+    decisions spilled to, and every note of its links are found here."""
+    return reader._Files(vault, view)
+
+
+def _log_entries(vault: Path, interface: Interface, name: str, view: AccountView | None,
+                 today: dt.date) -> list[logline.LogEntry]:
+    """The project's Log lines of the last `LOG_DAYS` days, newest first:
+    for an account only when it may log to the project, as `recent_log`
+    has it."""
+    if view is not None:
+        found = view.project_named(name, interface.folders.projects)
+        if found is None:
+            return []
+        name = found
+    return logline.read_log_lines(vault, interface, {name}, reader.LOG_DAYS, today=today)
+
+
+def _waiting_page(config: EruditionConfig, now: dt.datetime, view: AccountView | None) -> home._Home:
+    """Home's build for the viewer, whose Waiting on you the project's is."""
+    seen = home.SeenStore(config.vault_path, view.account if view else access.PERSONAL, record=False)
+    return home._page_of(config, now, seen, view)
+
+
+_BLAMED: dict[tuple[object, ...], float | None] = {}
+BLAMES_KEPT = 256
+
+
+def _last_change(vault: Path, rel: str, first: int, last: int) -> float | None:
+    """When lines `first` to `last` (counted from 1) of the note last
+    changed, by `git blame`; a line not yet committed is the file's own
+    time. None without git or a history. Kept while the note and the
+    repo's index stay as they are: a commit or an edit asks git again."""
+    try:
+        status = (vault / rel).stat()
+    except OSError:
+        return None
+    try:
+        index: int | None = (vault / ".git" / "index").stat().st_mtime_ns
+    except OSError:
+        index = None
+    key = (str(vault), rel, first, last, status.st_mtime_ns, status.st_size, index)
+    with contextlib.suppress(KeyError):
+        return _BLAMED[key]
+    found = _blamed(vault, rel, first, last, status.st_mtime)
+    if len(_BLAMED) >= BLAMES_KEPT:
+        _BLAMED.clear()
+    _BLAMED[key] = found
+    return found
+
+
+def _blamed(vault: Path, rel: str, first: int, last: int, written: float) -> float | None:
+    found = git_utils.git_output(vault, "blame", "--porcelain", "-L", f"{first},{last}", "--", rel, timeout=BLAME_SECONDS)
+    if found is None:
+        tracked = git_utils.git_output(vault, "ls-files", "--", rel, timeout=BLAME_SECONDS)
+        return written if tracked == "" else None
+    times: dict[str, float] = {_UNCOMMITTED: written}
+    shas: list[str] = []
+    for line in found.splitlines():
+        if head := _BLAME_LINE.match(line):
+            shas.append(head[1])
+        elif line.startswith("committer-time ") and shas and shas[-1] != _UNCOMMITTED:
+            times[shas[-1]] = float(line.split()[1])
+    return max((times.get(sha, 0.0) for sha in shas), default=None)
+
+
+class _Kinds:
+    """What a linked note is to the graph: a project note, a memory, a Daily
+    note, or a note."""
+
+    def __init__(self, vault: Path, interface: Interface | None):
+        self.interface = interface
+        root = interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
+        self.projects = set(access._project_notes(vault, root))
+
+    def of(self, rel: str) -> str:
+        if rel in self.projects:
+            return "project"
+        if self.interface and path_under(rel, self.interface.folders.memory.strip("/")):
+            return "memory"
+        if self.interface and self.interface.daily_date(rel) is not None:
+            return "daily"
+        return "note"
+
+
+class _Links:
+    """The vault's wikilinks and in-vault markdown links as one viewer may
+    follow them: from the search index brought up to date once, else read
+    from the notes. A note the viewer may not read neither links nor is
+    linked."""
+
+    def __init__(self, files: reader._Files, conn: sqlite3.Connection | None):
+        self.files, self.conn = files, conn
+        self.scanned: list[tuple[search_index.Page, list[search_index.Link]]] = []
+        if conn is None:
+            self.scanned = list(search_index.read_pages(files.vault))
+
+    @classmethod
+    @contextlib.contextmanager
+    def of(cls, vault: Path, files: reader._Files) -> Iterator[_Links]:
+        with contextlib.ExitStack() as stack:
+            try:
+                conn: sqlite3.Connection | None = stack.enter_context(search_index.current_index(vault))
+            except (search_index.SearchIndexUnavailable, sqlite3.Error):
+                conn = None
+            yield cls(files, conn)
+
+    def neighbours(self, rel: str) -> set[str]:
+        """The readable notes `rel` links to or that link to it."""
+        if self.files.hidden(rel):
+            return set()
+        out = {found[0] for target, wiki in self._targets(rel) if (found := self.files.note_for(target, wiki, rel))}
+        into = {link.source for link in self._named(search_index.stem(rel).lower())
+                if link.source != rel and link.source in self.files.known and not self.files.hidden(link.source)
+                and (self.files.note_for(link.target, link.wiki, link.source) or ("",))[0] == rel}
+        return out | into
+
+    def titles(self, notes: Iterable[str]) -> dict[str, str]:
+        wanted = set(notes)
+        if self.conn is None:
+            return {page.path: page.title for page, _ in self.scanned if page.path in wanted}
+        rows = self.conn.execute("SELECT pages.path, pages_fts.title FROM pages JOIN pages_fts ON pages_fts.rowid = pages.id")
+        return {path: title for path, title in rows if path in wanted}
+
+    def _targets(self, rel: str) -> set[tuple[str, bool]]:
+        if self.conn is None:
+            return {(link.target, link.wiki) for page, links in self.scanned if page.path == rel for link in links}
+        rows = self.conn.execute("SELECT page_links.target, page_links.wiki FROM page_links "
+                                 "JOIN pages ON pages.id = page_links.page WHERE pages.path = ?", (rel,))
+        return {(target, bool(wiki)) for target, wiki in rows}
+
+    def _named(self, name: str) -> list[search_index.Link]:
+        if self.conn is None:
+            return [link for _, links in self.scanned for link in links
+                    if name in search_index.link_names(link.target, link.wiki)]
+        return search_index.links_named(self.conn, name)
+
+
+def _newest(item: dict[str, Any]) -> tuple[str, bool, str]:
+    """An activity item's place, for a sort that keeps the order of equals:
+    its day, then a time before none."""
+    timed = len(item["at"]) > 10
+    return item["at"][:10], timed, item["at"] if timed else ""
+
+
+def _log_item(entry: logline.LogEntry) -> dict[str, Any]:
+    """A Log line as Home shows it: its time when it starts with one, taken
+    off its text."""
+    parsed = logline.parse_line(entry.line)
+    at = home._time_in(entry)
+    what = parsed.what if parsed else entry.line.removeprefix("- ")
+    if "T" in at and home._OWN_TIME.match(what):
+        what = home._OWN_TIME.sub("", what, count=1)
+    return {"kind": "log", "at": at, "text": what, "outcome": parsed.outcome if parsed else None}
+
+
+def _plain(text: str) -> str:
+    return " ".join(text.split()).casefold()
+
+
+def _done_on(line: str) -> str | None:
+    found = _DONE.search(line)
+    return found[1] if found else None
+
+
+def _bullets(lines: Iterable[str]) -> Iterator[re.Match[str]]:
+    """The list items of `lines` that aren't checkboxes or nested under
+    another item."""
+    for line in lines:
+        match = _BULLET.fullmatch(line)
+        if match and not line.startswith((" ", "\t")):
+            yield match
+
+
+def _decision(line: str) -> dict[str, Any]:
+    """A line in the note interface's form, `date: decision. Why: reason.
+    Beat: option.`, taken apart; any other line is given whole."""
+    whole = {"date": None, "decision": None, "why": None, "beat": None, "line": line}
+    match = _DECISION.fullmatch(line)
+    if not match:
+        return whole
+    rest, beat = (_BEAT.split(match["rest"], maxsplit=1) + [None])[:2]
+    decision, why = (_REASON.split(rest or "", maxsplit=1) + [None])[:2]
+    return {**whole, "date": match["date"], "decision": decision, "why": why, "beat": beat}

@@ -30,7 +30,10 @@ async function syncNow(version) {
   await call("/api/sync", version ? {push_access: version} : {});
   reload();
 }
+/* While a sync runs, the view that saw it asks again; a view left before
+   then is not the one loaded again. */
 export function watch(sync) {
   clearTimeout(timer);
-  if (sync?.state === "syncing" && !S.gone) timer = setTimeout(reload, AGAIN_MS);
+  const entry = S.entry;
+  if (sync?.state === "syncing" && !S.gone) timer = setTimeout(() => { if (S.entry === entry) reload(); }, AGAIN_MS);
 }

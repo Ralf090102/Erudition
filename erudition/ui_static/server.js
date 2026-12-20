@@ -105,7 +105,8 @@ export async function call(path, body, keepalive) {
   return {error: (said?.error ?? "no answer").replace(/\.$/, ""), status: answer.status};
 }
 export const ping = () => ask("/api/ping", {page: PAGE, thread: S.thread});
-export const bye = () => ask("/api/bye", {page: PAGE, thread: S.thread}, true);
+/* `signOut` ends the key on the server too; a closing or reloading tab keeps it. */
+export const bye = (signOut = false) => ask("/api/bye", {page: PAGE, thread: S.thread, ...(signOut ? {sign_out: true} : {})}, true);
 export const count = what => ask("/api/count", {what}, true);
 export const linkToken = () => new URLSearchParams(location.hash.slice(1)).get("login");
 /* Another account's session can start in this tab's thread at any time, and

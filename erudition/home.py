@@ -50,13 +50,48 @@ class PanelOff(Exception):
     """The vault doesn't set this panel up; the text names the setting."""
 
 
-def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore,
-          view: access.AccountView | None = None) -> dict[str, Any]:
+WAITING_KINDS = ("question", "error", "check", "access", "blocked", "machine", "draft")
+"""Waiting on you's order (the plan's R7)."""
+WAITING_CAPPED = ("blocked", "machine", "draft")
+WAITING_SHOWN = 5
+
+
+@dataclasses.dataclass(frozen=True)
+class Live:
+    """What the page knows beside the vault, for the rail and Waiting on
+    you: the viewer's listed threads (`threadpage.Threads.active`'s rows),
+    the open question's text of each waiting one, the viewer's memories
+    (`memories.Memories.listing`), the viewer's mark of what is new and the
+    newest decision day it saw (`MarkStore`), and what couldn't be found for the rows (`problems`, as `/api/active`
+    gives them)."""
+
+    rows: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+    questions: dict[str, str | None] = dataclasses.field(default_factory=dict)
+    memories: list[dict[str, Any]] = dataclasses.field(default_factory=list)
+    marked: dt.datetime | None = None
+    problems: list[dict[str, str]] = dataclasses.field(default_factory=list)
+    decided: dt.date | None = None
+
+
+def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: access.AccountView | None = None,
+          live: Live | Callable[[], Live] | None = None) -> dict[str, Any]:
     """The page's document: the personal account's, or with `view` that
     account's, which names it as `viewer`. `now` is this machine's local
-    time, with its timezone."""
+    time, with its timezone. `live` may be how to get it: it is then got
+    inside the panels that read it, so its failure is theirs."""
     home = _page_of(config, now, seen, view)
+    kept: list[Live] = []
+
+    def got() -> Live:
+        if not kept:
+            kept.append(live() if callable(live) else live or Live())
+        return kept[0]
+
+    waiting = home.panel(lambda: home.waiting(got()))
     return {
+        "rail": home.panel(lambda: home.rail(got(), waiting)),
+        "waiting": waiting,
+        "about": {"version": erudition.__version__, "vault_pin": home.pin_if_other()},
         **({"viewer": view.account} if view else {}),
         "schema": SCHEMA,
         "generated_at": now.isoformat(timespec="seconds"),
@@ -218,7 +253,8 @@ class _Home:
     def _blocked(self) -> Iterator[dict[str, Any]]:
         for project in self.project_entries():
             if project.blocked:
-                yield _item("blocked", f"{project.name} is blocked", project.blocked, note=self.note(project.rel))
+                yield _item("blocked", f"{project.name} is blocked", project.blocked, note=self.note(project.rel),
+                            project=project.name)
 
     def _quiet_machines(self) -> Iterator[dict[str, Any]]:
         """Never this machine: opening the page checks it."""
@@ -356,6 +392,95 @@ class _Home:
     def _access_diff(self, lock: access.AccessTable) -> list[str]:
         return access_cli.diff_lines(lock, self.manifest.access)
 
+    def waiting(self, live: Live) -> dict[str, Any]:
+        """Waiting on you, in `WAITING_KINDS` order: a thread that waits on
+        an answer first, a source that couldn't be read next. Each of
+        `WAITING_CAPPED` shows its first `WAITING_SHOWN`; `totals` counts
+        every kind whole."""
+        asked = [{"kind": "question", "title": f"{row['title']} is waiting on your answer",
+                  "question": live.questions.get(row["thread"]), "thread": row["thread"], "link": row.get("link"),
+                  "project": row["project"]["name"] if row.get("project") else None}
+                 for row in live.rows if row["state"] == "waiting"]
+        found = sorted([*asked, *self.needs_you()["items"]], key=lambda item: WAITING_KINDS.index(item["kind"]))
+        totals = {kind: sum(item["kind"] == kind for item in found) for kind in WAITING_KINDS}
+        shown = [item for kind in WAITING_KINDS for item in [one for one in found if one["kind"] == kind][
+            :WAITING_SHOWN if kind in WAITING_CAPPED else None]]
+        return {"items": shown, "totals": totals, "total": len(found)}
+
+    def rail(self, live: Live, waiting: dict[str, Any]) -> dict[str, Any]:
+        """The side rail: counts, the viewer's projects with their threads
+        and objectives, its machines, whose page it is, and what couldn't
+        be found for its threads."""
+        return {
+            "counts": {"memories": len(live.memories), "log_today": self._log_today(), "health_to_fix": self._to_fix(),
+                       "new": len(self.new_items(live)), "waiting": waiting.get("total", 0),
+                       "near": sum(1 for row in live.rows if row.get("near"))},
+            "projects": [self._rail_project(entry, live.rows) for entry in self._rail_entries()],
+            "machines": [{"name": machine.host, "this_machine": machine.this_machine, "state": machine.state,
+                          "threads": sum(row["machine"] == machine.host for row in live.rows) if machine.this_machine else None,
+                          "last_seen": max((entry.checked_at for entry in machine.accounts.values()), default=None)}
+                         for machine in self.machines],
+            "account": {"vault": self.vault.name, "name": self.account, "reads": self.reads()},
+            "problems": live.problems,
+        }
+
+    def reads(self) -> int | None:
+        """How many zones the viewer reads; None for the personal account, which reads everything."""
+        return None
+
+    def pin_if_other(self) -> str | None:
+        """The Erudition version the vault expects, when it isn't this one."""
+        try:
+            pin = self.manifest.erudition_version
+        except Exception:  # noqa: BLE001
+            return None
+        return pin if pin and pin != erudition.__version__ else None
+
+    def _to_fix(self) -> int:
+        return sum(len(entry.failed) + len(entry.warned) for machine in self.machines for entry in machine.accounts.values())
+
+    def _log_today(self) -> int | None:
+        """Today's Log lines; None where the vault has no Log to count."""
+        try:
+            return sum(1 for entry in self.log_entries() if entry.date == self.today)
+        except PanelOff:
+            return None
+
+    def _rail_entries(self) -> list[render.Entry]:
+        try:
+            return sorted(self.project_entries(), key=lambda entry: entry.name.casefold())
+        except PanelOff:
+            return []
+
+    def _rail_project(self, entry: render.Entry, rows: list[dict[str, Any]]) -> dict[str, Any]:
+        states = [row["state"] for row in rows if (row.get("project") or {}).get("path") == entry.rel]
+        state = next((one for one in ("waiting", "working", "idle") if one in states), None)
+        count = states.count(state) if state else 0
+        return {"letter": entry.name[:1].upper(), "name": entry.name, "path": entry.rel,
+                "threads": f"{count} thread{'s' if count > 1 else ''} {state}" if state else None,
+                "done": sum(task.done for task in entry.tasks), "total": len(entry.tasks)}
+
+    def new_items(self, live: Live) -> list[dict[str, Any]]:
+        """What came since the viewer's mark, newest first (`new_since`)."""
+        since = live.marked or self.now - dt.timedelta(days=NEW_DAYS)
+        found = [item for item in (_new_memory(memory, self.now.tzinfo) for memory in live.memories) if _after(item["at"], since)]
+        found += [item for item in self._decisions()
+                  if item["at"] >= since.date().isoformat() and (live.decided is None or item["at"] > live.decided.isoformat())]
+        return sorted(found, key=lambda item: (item["at"][:10], item["at"]), reverse=True)
+
+    def _decisions(self) -> Iterator[dict[str, Any]]:
+        """Dated lines of the readable project notes' Decisions, and of their
+        spill notes: notes beside one whose name holds "Decisions"."""
+        for entry in self._rail_entries():
+            note = self.scan.notes.get(entry.rel)
+            lines = [note.lines[i] for i, _ in note.section("Decisions")] if note else []
+            folder = entry.rel.rpartition("/")[0]
+            for rel, spill in self.scan.notes.items():
+                if (rel.rpartition("/")[0] == folder and rel != entry.rel and "decisions" in Path(rel).stem.casefold()
+                        and self.note(rel) is not None):
+                    yield from _dated(spill.lines, rel, entry.name)
+            yield from _dated(lines, entry.rel, entry.name)
+
     def projects(self) -> dict[str, Any]:
         entries = sorted(self.project_entries(), key=lambda entry: _STATUS_ORDER.get(entry.status, 2))
         return {"projects": [{
@@ -441,6 +566,114 @@ class _AccountHome(_Home):
     def access_panel(self) -> dict[str, Any]:
         return {"in_force": [_in_force(self.view.table.accounts[self.view.account])], "pending_lines": []}
 
+    def reads(self) -> int | None:
+        return sum("read" in grant.allow for grant in self.view.table.accounts[self.view.account].grants)
+
+
+NEW_DAYS = 7
+NEW_LISTED = 50
+MARK_STORE = "ui-marked.json"
+_DATED = re.compile(r"\s*[-*] (\d{4}-\d\d-\d\d)\b[:\s]*(.+)")
+
+
+def new_since(config: EruditionConfig, now: dt.datetime, view: access.AccountView | None, live: Live) -> dict[str, Any]:
+    """What is new since the viewer's mark (D17), or in the last `NEW_DAYS`
+    without one: memories it may read whose `created` (else the file's time)
+    is after the mark, and dated Decisions of project notes it may read on or
+    after the mark's day. The newest `NEW_LISTED`, the total, the mark they
+    are new since (None: the last `days`), and `days`, `NEW_DAYS`, with a
+    panel's `state`: what can't be read leaves no items and says why."""
+    seen = SeenStore(config.vault_path, view.account if view else access.PERSONAL)
+    page = _page_of(config, now, seen, view)
+
+    def found() -> dict[str, Any]:
+        items = page.new_items(live)
+        return {"items": items[:NEW_LISTED], "total": len(items)}
+
+    return {"items": [], "total": 0, **page.panel(found), "marked_at": live.marked.isoformat() if live.marked else None,
+            "days": NEW_DAYS}
+
+
+def _new_memory(memory: dict[str, Any], zone: dt.tzinfo | None) -> dict[str, Any]:
+    """A memory's moment is its `created`, else its file's time. A `created`
+    with a day alone takes the earlier of the file's time and the end of
+    that day in `zone`, the server's own (the day its user meant): the page
+    and the mark need a moment, since a bare day is how a decision is told
+    apart."""
+    created = str(lint.parse_frontmatter(str(memory.get("text", "")).removeprefix("\ufeff"))[0].get("created"))
+    at = (min(_day_end(created, zone), memory["modified"], key=dt.datetime.fromisoformat) if _is_day(created)
+          else created if _is_time(created) else memory["modified"])
+    return {"kind": "memory", "title": memory["title"], "path": None, "project": None, "at": at, "id": memory["id"]}
+
+
+def _is_time(text: str) -> bool:
+    try:
+        dt.datetime.fromisoformat(text)
+    except ValueError:
+        return False
+    return True
+
+
+def _is_day(text: str) -> bool:
+    return len(text) == 10 and _is_time(text)
+
+
+def _day_end(day: str, zone: dt.tzinfo | None) -> str:
+    return dt.datetime.combine(dt.date.fromisoformat(day), dt.time(23, 59, 59), zone or dt.timezone.utc).isoformat()
+
+
+def _after(at: str, since: dt.datetime) -> bool:
+    """A time without a zone is UTC."""
+    when = dt.datetime.fromisoformat(at)
+    return (when if when.tzinfo else when.replace(tzinfo=dt.timezone.utc)) > since
+
+
+def _dated(lines: list[str], rel: str, project: str) -> Iterator[dict[str, Any]]:
+    for line in lines:
+        found = _DATED.match(line)
+        if found and _is_time(found[1]):
+            yield {"kind": "decision", "title": found[2].strip(), "path": rel, "project": project, "at": found[1], "id": None}
+
+
+class MarkStore:
+    """The moment this machine's viewer last marked what is new as seen, in
+    `.erudition/ui-marked.json`, or `ui-marked-<account>.json` for an
+    account that isn't personal (as `SeenStore` names its files), and the
+    newest decision day the page showed then: a decision has a day and no
+    time, so decisions through that day are seen. A file that can't be
+    read is no mark."""
+
+    def __init__(self, vault: Path, account: str = access.PERSONAL):
+        self.vault = vault
+        self.path = vault / dailynote.WORKDIR / (MARK_STORE if account == access.PERSONAL else f"ui-marked-{account}.json")
+
+    def read(self) -> dt.datetime | None:
+        try:
+            marked = dt.datetime.fromisoformat(dailynote.read_json(self.path)["marked_at"])
+        except (KeyError, TypeError, ValueError):
+            return None
+        return marked if marked.tzinfo else None
+
+    def decided(self) -> dt.date | None:
+        try:
+            return dt.date.fromisoformat(dailynote.read_json(self.path)["decided"])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def mark(self, at: dt.datetime, now: dt.datetime, decided: dt.date | None = None) -> dt.datetime:
+        """Mark `at`, the newest memory the page showed, never later than
+        `now` and never before the mark already kept, with `decided`, the
+        newest decision day it showed, never before the day kept; written in
+        one rename, one mark at a time."""
+        dailynote.ensure_workdir(self.vault / dailynote.WORKDIR)
+        with logline.file_lock(self.path.with_suffix(".lock")):
+            kept, kept_day = self.read(), self.decided()
+            marked = min(at, now) if kept is None else max(kept, min(at, now))
+            day = max(filter(None, (kept_day, decided)), default=None)
+            record = {"marked_at": marked.isoformat()} | ({"decided": day.isoformat()} if day else {})
+            dailynote.write_atomic(self.vault, self.path, json.dumps(record) + "\n")
+        return marked
+
 
 def scoped_error(vault: Path, account: str, why: Exception | str) -> str:
     """The sentence a page that isn't personal shows for a failure. What
@@ -507,16 +740,19 @@ class SeenStore:
     `.erudition/ui-seen.json`, or `ui-seen-<account>.json` for an account
     that isn't personal. `baseline` holds what earlier visits showed,
     `shown` adds this one's. A store that can't be read or written makes
-    nothing new."""
+    nothing new. One that doesn't `record` answers each visit as the
+    stored one would and writes nothing: the rail's poll is no visit."""
 
-    def __init__(self, vault: Path, account: str = access.PERSONAL):
-        self.vault = vault
+    def __init__(self, vault: Path, account: str = access.PERSONAL, record: bool = True):
+        self.vault, self.record = vault, record
         name = SEEN_STORE if account == access.PERSONAL else f"ui-seen-{account}.json"
         self.path = vault / dailynote.WORKDIR / name
 
     def visit(self, keys: dict[str, str], now: dt.datetime) -> Visit:
         """Record that the page shows `keys` (line key to its day, ISO)."""
         try:
+            if not self.record:
+                return self._visit(keys, now)
             with logline.file_lock(self.path.with_suffix(".lock")):
                 return self._visit(keys, now)
         except (OSError, ValueError):
@@ -533,7 +769,8 @@ class SeenStore:
         store |= {"schema": _SEEN_SCHEMA, "last_build": now.isoformat(),
                   "baseline": {key: day for key, day in store["baseline"].items() if day >= oldest},
                   "shown": {key: day for key, day in (store["shown"] | keys).items() if day >= oldest}}
-        dailynote.write_atomic(self.vault, self.path, json.dumps(store, indent=1, sort_keys=True) + "\n")
+        if self.record:
+            dailynote.write_atomic(self.vault, self.path, json.dumps(store, indent=1, sort_keys=True) + "\n")
         return Visit(new, dt.date.fromisoformat(store["previous_visit"]))
 
     def _read(self) -> dict[str, Any] | None:

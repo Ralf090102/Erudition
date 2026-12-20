@@ -9,6 +9,9 @@ ticket's real check, not these tests."""
 
 from __future__ import annotations
 
+import builtins
+import datetime as dt
+import io
 import json
 import os
 from pathlib import Path
@@ -18,7 +21,7 @@ import pytest
 from conftest import approve
 
 import erudition
-from erudition import bootstrap, contextsettings as cs
+from erudition import bootstrap, contextsettings as cs, threadpage
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 
 MANIFEST = """\
@@ -578,3 +581,101 @@ def test_a_setup_that_cant_be_read_is_refused_without_paths(world):
         cs.account(world["vault"], "tundra")
 
     assert refused.value.reason == "can't read this account's setup"
+
+
+# --- the records as they grow (v17/03 P3) ---------------------------------------------------
+
+
+def _days_ago(days: float) -> str:
+    return (dt.datetime.now(dt.timezone.utc) - dt.timedelta(days=days)).strftime("%Y-%m-%dT%H:%M:%S.%fZ")
+
+
+def test_a_threads_story_opens_only_that_threads_records(world, monkeypatch):
+    """500 changes from 12 threads; one thread's story reads its own."""
+    acct = _account(world)
+    made: dict[str, set[str]] = {}
+    for i in range(500):
+        thread = f"thread-{i % 12}"
+        change = cs.set_skill(acct, f"skill-{i}", "off", thread=thread)
+        made.setdefault(thread, set()).add(change.id)
+    opened: list[Path] = []
+    for module in (io, builtins):
+        real = module.open
+
+        def spy(file, *args, _real=real, **kwargs):
+            if isinstance(file, str | os.PathLike) and Path(file).parent == acct.changes:
+                opened.append(Path(file))
+            return _real(file, *args, **kwargs)
+
+        monkeypatch.setattr(module, "open", spy)
+    bound = threadpage.Bound("thread-5", "claude", "tundra", world["work"], world["work"] / "x.jsonl", "")
+
+    events = threadpage.setting_events(world["vault"], bound)
+
+    assert {path.stem for path in opened} == made["thread-5"] and len(opened) == len(made["thread-5"])
+    assert sorted(event["item"] for event in events) == sorted(f"skill-{i}" for i in range(5, 500, 12))
+
+
+def test_an_undone_change_older_than_30_days_is_dropped_at_the_next_write(world, monkeypatch):
+    acct = _account(world)
+    kept = {}
+    for days in (31, 29):
+        monkeypatch.setattr(cs, "_now", lambda days=days: _days_ago(days))
+        kept[days] = cs.set_skill(acct, f"skill-{days}", "off", thread="thread-1")
+        cs.undo(acct, kept[days].id)
+    monkeypatch.setattr(cs, "_now", lambda: _days_ago(31))
+    still = cs.set_skill(acct, "skill-still", "off", thread="thread-1")
+    monkeypatch.undo()
+    assert {p.stem for p in acct.changes.glob("*.json")} == {kept[31].id, kept[29].id, still.id}
+
+    cs.set_skill(acct, "skill-new", "off", thread="thread-1")
+
+    assert {p.stem for p in acct.changes.glob("*.json")} >= {kept[29].id, still.id}
+    assert kept[31].id not in {p.stem for p in acct.changes.glob("*.json")}
+
+
+def test_a_record_named_before_v17_is_in_its_threads_story_before_and_after_the_next_write(world):
+    """0.17 named a record `<time>-<random>`; the story shows it until the
+    next write renames it, the page may still hold that name, and undo
+    takes it."""
+    acct = _account(world)
+    change = cs.set_skill(acct, "tidy", "off", thread="thread-1")
+    old_id = change.id.split("-", 1)[1]
+    (acct.changes / f"{change.id}.json").rename(acct.changes / f"{old_id}.json")
+    bound = threadpage.Bound("thread-1", "claude", "tundra", world["work"], world["work"] / "x.jsonl", "")
+    other = threadpage.Bound("thread-2", "claude", "tundra", world["work"], world["work"] / "x.jsonl", "")
+    assert [event["item"] for event in threadpage.setting_events(world["vault"], bound)] == ["tidy"]
+    assert threadpage.setting_events(world["vault"], other) == []
+
+    cs.set_skill(acct, "docs", "off", thread="thread-2")
+
+    assert [event["item"] for event in threadpage.setting_events(world["vault"], bound)] == ["tidy"]
+    cs.undo(acct, old_id)
+    assert [event["state"] for event in threadpage.setting_events(world["vault"], bound)] == ["off", "on"]
+
+
+def test_a_record_name_that_holds_no_real_time_is_left_alone(world):
+    acct = _account(world)
+    change = cs.set_skill(acct, "tidy", "off", thread="thread-1")
+    odd = acct.changes / f"{cs.thread_key('thread-1')}-20261399T250000000000Z-0000beef.json"
+    odd.write_bytes((acct.changes / f"{change.id}.json").read_bytes())
+
+    cs.set_skill(acct, "docs", "off", thread="thread-1")
+
+    assert odd.exists()
+
+
+def test_an_old_record_that_cant_be_read_keeps_its_name(world, monkeypatch):
+    """A read that fails (Windows, while another writer renames the file)
+    must not rename the record under the no-thread key: it would leave its
+    thread's story for good."""
+    acct = _account(world)
+    change = cs.set_skill(acct, "tidy", "off", thread="thread-1")
+    old = acct.changes / f"{change.id.split('-', 1)[1]}.json"
+    (acct.changes / f"{change.id}.json").rename(old)
+    reads = cs.dailynote.read_json
+    monkeypatch.setattr(cs.dailynote, "read_json", lambda path: {} if path == old else reads(path))
+
+    cs.set_skill(acct, "docs", "off", thread="thread-2")
+
+    assert old.exists()

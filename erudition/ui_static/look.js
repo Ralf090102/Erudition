@@ -7,9 +7,14 @@ import {call} from "./server.js";
 
 const ROLE_VARS = {
   canvas: "canvas", surface: "surface", text: "text", textMuted: "text-muted", border: "border", input: "input",
-  accent: "accent", accentForeground: "accent-fg", accentSurface: "accent-surface", focus: "focus", error: "error",
+  accent: "accent", accentForeground: "accent-fg", accentSurface: "accent-surface", accentFill: "accent-fill",
+  accentFillForeground: "accent-fill-fg", focus: "focus", error: "error",
   codeBackground: "code-bg", changeBackground: "change-bg", searchMatchBackground: "match-bg",
-  contextSetup: "ctx-setup", contextConversation: "ctx-conversation", contextNotes: "ctx-notes",
+  panel: "panel", panelText: "panel-text", panelMuted: "panel-muted", panelAccent: "panel-accent", rule: "rule", ok: "ok",
+  contextConversation: "ctx-conversation", contextToolResults: "ctx-tools", contextServers: "ctx-servers",
+  contextMemory: "ctx-memory", contextSystem: "ctx-system",
+  panelContextConversation: "panel-ctx-conversation", panelContextToolResults: "panel-ctx-tools",
+  panelContextServers: "panel-ctx-servers", panelContextMemory: "panel-ctx-memory", panelContextSystem: "panel-ctx-system",
 };
 const SAVE_WAIT_MS = 150;
 /* Only colours are kept, and only for this tab's login: another account
@@ -21,19 +26,25 @@ export function apply(answer) {
   if (!answer?.look) return;
   S.look = answer.look;
   S.settings = {...S.settings, ...answer.settings};
-  paint(answer.look.palettes, S.settings.appearance);
-  try { sessionStorage.setItem(kept(), JSON.stringify([answer.look.palettes, S.settings.appearance])); } catch { /* Blocked storage. */ }
+  paint(answer.look.palettes, S.settings.appearance, S.settings.motion);
+  try { sessionStorage.setItem(kept(), JSON.stringify([answer.look.palettes, S.settings.appearance, S.settings.motion])); } catch { /* Blocked storage. */ }
 }
-function paint({light, dark}, appearance) {
+function paint({light, dark}, appearance, motion) {
   const root = document.documentElement;
   for (const [role, name] of Object.entries(ROLE_VARS)) root.style.setProperty(`--${name}`, `light-dark(${light[role]}, ${dark[role]})`);
   root.style.colorScheme = appearance === "light" || appearance === "dark" ? appearance : "light dark";
+  root.dataset.motion = motion ?? "system";
 }
 export const shown = () => { document.documentElement.dataset.ready = ""; };
-/* This tab's last look at once, then the server's. The page shows when the
-   server has answered or can't: a missing answer keeps the last look. */
+/* This tab's last look at once, Motion with the colours, then the server's.
+   The page shows when the server has answered or can't: a missing answer
+   keeps the last look. */
 export async function load() {
-  try { paint(...JSON.parse(sessionStorage.getItem(kept()))); } catch { /* None kept, or blocked. */ }
+  try {
+    const [palettes, appearance, motion] = JSON.parse(sessionStorage.getItem(kept()));
+    paint(palettes, appearance, motion);
+    S.settings = {...S.settings, motion};
+  } catch { /* None kept, or blocked. */ }
   try {
     apply(await call("/api/look", {}));
   } finally {
@@ -55,4 +66,6 @@ export function change(changes, told) {
     });
   }, SAVE_WAIT_MS);
 }
-export const reduced = () => matchMedia("(prefers-reduced-motion: reduce)").matches;
+/* Reduced in Settings, or asked for by the system: "On" never outranks the
+   system, so with reduced motion asked for nothing moves (DIRECTION.md). */
+export const reduced = () => S.settings?.motion === "reduced" || matchMedia("(prefers-reduced-motion: reduce)").matches;

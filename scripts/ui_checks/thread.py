@@ -1,0 +1,1111 @@
+"""The thread page's checks (v17/07): the panel of how full it is, what fills it group by group, the servers' switches, compacting, the states, objectives and the story.
+
+Run by scripts/ui_check.py, which gives every name used here."""
+
+from __future__ import annotations
+
+from ui_check import *  # noqa: F403
+
+
+def numeral(page: Page, share: str) -> Locator:
+    """The panel's large share, once it reads `share`."""
+    return page.locator(".thread-panel .numeral").filter(has_text=re.compile(rf"^{re.escape(share)}$"))
+
+
+def thread_doc(page: Page, thread: str) -> dict:
+    """What the server says of `thread` to this tab now."""
+    return page.evaluate("""thread => fetch('/api/thread', {method: 'POST', body: JSON.stringify({thread}),
+        headers: {'X-Erudition-Key': sessionStorage.getItem('key'), 'Content-Type': 'application/json'}}).then(answer => answer.json())""", thread)
+
+
+def check_the_panel_says_how_full(site: Callable[..., Site]) -> None:
+    """The share in large numerals, the tokens over where it compacts, the
+    five parts of the bar in the panel's colours, then what is free and the
+    hatched reserve, all apart and readable on the panel (D6, R3); axe finds
+    nothing night and day at every width."""
+    s = site(normal, page_world)
+    for scheme in ("light", "dark"):
+        page = s.beside(GARDEN)
+        page.emulate_media(color_scheme=scheme)
+        page.locator(KNOWN).wait_for(timeout=12_000)
+        panel = page.locator(".thread-panel")
+        assert panel.locator(".numeral").inner_text() == "34%" and "accent" not in (panel.locator(".numeral").get_attribute("class") or "")
+        assert squeeze(panel.locator(".of").inner_text()) == "57K OF 167K ABOUT 221 TURNS LEFT COMPACTED ONCE", panel.locator(".of").inner_text()
+        drawn = page.evaluate("""[...document.querySelectorAll('.thread-panel .bar > i')].map(part => [part, part.getBoundingClientRect()])
+            .map(([part, box]) => [part.dataset.part, getComputedStyle(part).backgroundColor, box.left, box.right])""")
+        assert [name for name, *_ in drawn] == ["conversation", "tools", "servers", "memory", "system", "free", "reserve"], drawn
+        assert all(after[2] - before[3] >= 1.9 for before, after in zip(drawn, drawn[1:], strict=False)), drawn
+        used = (drawn[4][3] - drawn[0][2]) / (drawn[-1][3] - drawn[0][2])
+        assert abs(used - 56_500 / 200_000) < 0.02, f"{used:.0%} of the bar is filled"
+        ground = luminance(panel.evaluate("el => getComputedStyle(el).backgroundColor"))
+        lights = [luminance(color) for name, color, *_ in drawn[:5]]
+        assert all(contrast(light, ground) >= 3 for light in lights), lights
+        for width in WIDTHS:
+            page.set_viewport_size({"width": width, "height": 900})
+            page.wait_for_timeout(50)
+            no_findings(page)
+        page.close()
+
+
+def check_fullness_in_words(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    now: dict = {}
+    page = s.beside(SHOP)
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    answers(page, "/api/split", lambda said: said.update(split=None))
+    answers(page, "/api/thread", lambda said: (said["context"].update(now), said.update(near=now.get("share", 0) and now["share"] >= 0.8)))
+    panel = page.locator(".thread-panel")
+    for change, number, words in (
+        ({"tokens": 150_000, "share": 0.8982, "compactions": 2, "split": None, "groups": None}, "90%", "150K OF 167K COMPACTED TWICE"),
+        ({"tokens": 182_000, "share": None, "limit": None, "window": None, "compactions": 0, "split": None, "groups": None}, "182k", "TOKENS IN USE"),
+        ({"tokens": 182_000, "share": 0.4946, "limit": 368_000, "window": 1_000_000, "compactions": 3, "split": None, "groups": None}, "49%", "182K OF 368K COMPACTED 3 TIMES"),
+    ):
+        now.clear()
+        now.update(change)
+        soon(page, lambda number=number: panel.locator(".numeral").inner_text() == number)
+        assert squeeze(panel.locator(".of").inner_text()).startswith(words.split(" COMPACTED")[0]) and squeeze(panel.locator(".of").inner_text()).endswith(words.split(" ")[-1]), panel.locator(".of").inner_text()
+        assert page.locator(".thread-panel .bar > .unknown").count() == 1 and page.locator(".thread-panel .bar > .system").count() == 0
+        assert ("accent" in (panel.locator(".numeral").get_attribute("class") or "")) == (number == "90%"), number
+    assert "Compacts by itself at 368k." in panel.inner_text()
+
+
+def check_the_thread_refreshes_only_on_a_change(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    page.wait_for_timeout(6_000)
+    asked: list[str] = []
+    page.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
+    page.evaluate("window.drawn = 0; new MutationObserver(() => window.drawn++).observe(document.querySelector('#app'), {childList: true})")
+    page.wait_for_timeout(11_000)
+    assert page.evaluate("drawn") == 0 and asked.count("thread") >= 2 and "split" not in asked, (page.evaluate("drawn"), asked)
+    log = talk(s.vault)
+    log.tool("mcp__my-notes__write_note", {"path": "01-Projects/Bakery/Prices.md", "content": "# Prices"}, "Written: 01-Projects/Bakery/Prices.md", 99_000)
+    save(s.vault, log)
+    page.get_by_text("Wrote Prices").wait_for(timeout=8_000)
+    numeral(page, "59%").wait_for()
+    page.wait_for_timeout(500)
+    assert asked.count("split") == 1 and page.locator(KNOWN).count() == 1
+
+
+def check_the_story(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(".change").wait_for()
+    rows = [squeeze(text) for text in page.locator("#story .story > li").all_inner_texts()]
+    for row, words in zip(rows, ("Bakery Logged: Fixed the order form → Live", "Read Bakery", "Changed Oven", "Compacted From 100% to 14%",
+                                 "Read 4 notes", "The thread started"), strict=True):
+        assert row.split(" ", 1)[1].startswith(words), rows
+    change = page.locator(".change")
+    assert change.locator("ins").count() == 1 and "# Oven" not in change.inner_text(), "the lines that stayed the same are shown"
+    change.get_by_role("button", name="Show all 2 changes").click()
+    assert change.locator("ins").count() == 2
+    page.locator("summary", has_text="Read 4 notes").click()
+    assert page.locator("#story details a").all_inner_texts() == ["Beds", "Garden", "Oven", "Bakery"]
+    many = [{"kind": "logged", "at": f"2026-03-{9 - i // 30:02}T10:{59 - i % 30}:00Z", "project": "Bakery", "what": f"Line {i}", "outcome": ""}
+            for i in range(70)]
+    answers(page, "/api/thread", lambda said: said.update(story={"events": many, "more": True}))
+    page.get_by_text("Line 29").wait_for(timeout=8_000)
+    assert page.locator("#story .story > li").count() == 30 and page.locator("#story h3").first.inner_text() == "Yesterday"
+    page.get_by_role("button", name="Show more").click()
+    page.get_by_role("button", name="Show more").click()
+    assert page.locator("#story .story > li").count() == 70 and page.get_by_text("What happened before this isn't listed.").count() == 1
+
+
+def check_a_thread_without_a_story_says_why(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside("thread-nobody")
+    page.get_by_text("Erudition doesn't know what runs in this thread.").wait_for()
+    assert page.locator("#needs").count() == 1, "the drafts are known all the same"
+    threadpage.bind(s.vault, "thread-new", str(s.vault.parent / "home/.claude/projects/-code/44444444-2222-4333-8444-555555555555.jsonl"))
+    new = s.beside("thread-new")
+    new.get_by_text("This thread has just started.").wait_for()
+    go(s.page, "#/thread")
+    s.page.get_by_text("This tab was opened without a thread.").wait_for()
+    answers(page, "/api/thread", lambda said: said.update(problems=[{"part": "story", "message": "disk full"}]))
+    page.get_by_text("The story couldn't be read. disk full").wait_for(timeout=8_000)
+
+
+def check_objectives_tick_and_undo(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(".objective").first.wait_for()
+    assert page.locator(".objective label:visible").all_inner_texts() == ["Holiday menu page", "Ask for prices", "Flour"]
+    objective(page, "Holiday menu").get_by_role("checkbox").check()
+    page.locator(".toast", has_text="Ticked.").wait_for()
+    assert f"- [x] Holiday menu page ✅ {ui_world.NOW.date().isoformat()}" in note_of(s)
+    page.get_by_role("button", name="Undo").click()
+    soon(page, lambda: "- [ ] Holiday menu page\n" in note_of(s) and not objective(page, "Holiday menu").get_by_role("checkbox").is_checked())
+    page.get_by_role("link", name="Open project").click()
+    title(page, "Bakery")
+    assert page.url.endswith(f"#/project/{BAKERY}"), page.url
+    objective(page, "Order form").wait_for()
+    assert page.locator(".objective label").all_inner_texts() == ["Holiday menu page", "Ask for prices", "Flour", "Photos of the cakes", "A second oven", "Order form"]
+    assert page.get_by_role("heading", name="Objectives").count() == 1 and page.get_by_text("Holiday menu page").count() == 1
+    objective(page, "Order form").get_by_role("checkbox").uncheck()
+    page.get_by_text("Unticked.").wait_for()
+    assert "- [ ] Order form\n" in note_of(s)
+
+
+def check_objectives_are_added_reworded_and_moved(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("Ask the baker")
+    page.keyboard.press("Enter")
+    objective(page, "Ask the baker").wait_for()
+    assert note_of(s).index("Ask the baker") < note_of(s).index("### Later")
+    objective(page, "Ask the baker").get_by_role("button", name="Change").click()
+    page.get_by_role("button", name="Reword").click()
+    page.keyboard.press("ControlOrMeta+a")
+    page.keyboard.type("Ask both bakers")
+    page.keyboard.press("Enter")
+    page.get_by_text("Reworded.").wait_for()
+    objective(page, "Ask both bakers").get_by_role("button", name="Change").click()
+    page.get_by_role("button", name="Move to Later").click()
+    page.get_by_text("Moved to Later.").wait_for()
+    assert note_of(s).index("Ask both bakers") > note_of(s).index("### Later")
+    page.locator(".toast", has_text="Moved").get_by_role("button", name="Undo").click()
+    soon(page, lambda: note_of(s).index("Ask both bakers") < note_of(s).index("### Later"))
+
+
+def check_a_changed_objective_is_shown_not_overwritten(site: Callable[..., Site]) -> None:
+    """The polling is held, so the page still shows the old line when the
+    person acts on it."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(".objective").first.wait_for()
+    page.route("**/api/thread", lambda route: None)
+    objective(page, "Holiday menu").get_by_role("button", name="Change").click()
+    page.get_by_role("button", name="Reword").click()
+    page.keyboard.press("End")
+    page.keyboard.type(" soon")
+    write_objectives(s.vault, "Holiday menu page", "Winter menu page")
+    page.keyboard.press("Enter")
+    page.get_by_text("This changed meanwhile.").wait_for()
+    assert objective(page, "Winter menu page").count() == 1 and "soon" not in note_of(s)
+    assert page.get_by_label("Objective", exact=True).input_value() == "Holiday menu page soon", "what was typed is lost"
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(300)
+    assert "soon" not in note_of(s), "a second Enter wrote it over another line"
+    page.get_by_role("button", name="Cancel").or_(page.get_by_role("button", name="Close")).click()
+    write_objectives(s.vault, "Winter menu page", "Summer menu page")
+    objective(page, "Winter menu page").get_by_role("checkbox").click()
+    page.get_by_text("This changed meanwhile.").wait_for()
+    assert not objective(page, "Summer menu page").get_by_role("checkbox").is_checked() and "- [ ] Summer menu page" in note_of(s)
+
+
+def check_a_server_that_stops_mid_edit_loses_no_text(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("Write this down")
+    s.process.kill()
+    s.process.wait(10)
+    page.keyboard.press("Enter")
+    page.get_by_text("Not saved: Erudition has stopped.").wait_for()
+    assert page.get_by_label("New objective").input_value() == "Write this down"
+    assert "Erudition has stopped. Ask the agent in this thread to open Erudition again." in page.locator("#gone").inner_text()
+    s.trouble[:] = [text for text in s.trouble if not re.search("ERR_(CONNECTION|EMPTY)_", text)]
+
+
+def check_a_reword_never_lands_on_another_objective(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    reword(page, "First", "First, in my words")
+    write_objectives(s.vault, "- [ ] First\n", "")
+    for _ in range(2):
+        page.keyboard.press("Enter")
+        page.get_by_text("This changed meanwhile.").wait_for()
+        page.wait_for_timeout(300)
+    assert "- [ ] Second\n- [ ] Third\n" in note_of(s) and "my words" not in note_of(s)
+    assert page.get_by_label("Objective", exact=True).input_value() == "First, in my words"
+    page.get_by_role("button", name="Add as a new objective").click()
+    objective(page, "First, in my words").wait_for()
+    assert "- [ ] Second\n- [ ] Third\n" in note_of(s) and "- [ ] First, in my words\n" in note_of(s) and page.locator(".edit").count() == 0
+
+
+def check_an_open_reword_follows_its_objective(site: Callable[..., Site]) -> None:
+    """A line above it, then a tick of it by the agent."""
+    s, page = working(site)
+    reword(page, "First", "First, in my words")
+    page.get_by_role("button", name="Cancel").focus()
+    drawn_after(page, lambda: write_objectives(s.vault, "- [ ] First\n", "- [ ] Zero\n- [x] First ✅ 2026-03-10\n"))
+    assert objective(page, "Zero").locator("form").count() == 0
+    assert page.locator(".objective", has=page.locator("form")).locator("label").inner_text() == "First"
+    page.get_by_role("button", name="Save").click()
+    page.get_by_text("Reworded.").wait_for()
+    assert "- [ ] Zero\n- [x] First, in my words ✅ 2026-03-10\n- [ ] Second" in note_of(s)
+
+
+def check_typed_text_outlives_its_draft(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    page.locator("#needs").get_by_role("button", name="Edit").nth(1).click()
+    page.keyboard.press("End")
+    page.keyboard.type(", in my words")
+    typed = page.get_by_label("What happened").input_value()
+    day = s.vault / MARCH_10
+    fresh = "".join(f"- [[Bakery]] New draft {i} (auto:session) ^n{i}\n" for i in range(4))
+    page.locator("#needs").get_by_role("button", name="Cancel").focus()
+    drawn_after(page, lambda: day.write_text(day.read_text(encoding="utf-8").replace("## Log (pending)\n", f"## Log (pending)\n{fresh}"), encoding="utf-8"))
+    assert page.locator("#needs .item").count() == 4 and page.get_by_role("button", name="Show all (6)").count() == 1
+    assert page.get_by_label("What happened").input_value() == typed, "cut off by the drafts above it"
+    interface = load_interface(s.vault, load_manifest(s.vault))
+    drawn_after(page, lambda: pending.resolve_pending(s.vault, interface, ["d1", "d2"], today=ui_world.NOW.date()))
+    page.get_by_text("This is gone. Your text is still here to copy.").wait_for()
+    assert page.get_by_label("What happened").input_value() == typed and page.get_by_role("button", name="Save and approve").count() == 0
+    go(page, "#/")
+    assert page.get_by_label("What happened").input_value() == typed
+    page.locator("#needs").get_by_role("button", name="Close").click()
+    assert page.locator(".edit").count() == 0
+
+
+def check_a_save_leaves_newer_text_open(site: Callable[..., Site]) -> None:
+    """Typed while the save was on its way, or in another editor."""
+    s, page = working(site)
+    held: list[Route] = []
+    page.route("**/api/objectives", held.append)
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("One")
+    page.keyboard.press("Enter")
+    page.keyboard.type(" and more")
+    soon(page, lambda: bool(held))
+    held[0].continue_()
+    page.unroute("**/api/objectives")
+    objective(page, "One").wait_for()
+    assert page.get_by_label("New objective").input_value() == "One and more" and "- [ ] One\n" in note_of(s)
+    page.get_by_role("button", name="Cancel").click()
+    objective(page, "Second").get_by_role("checkbox").check()
+    page.locator(".toast", has_text="Ticked.").wait_for()
+    reword(page, "First", "First, in my words")
+    page.locator(".toast", has_text="Ticked.").get_by_role("button", name="Undo").click()
+    soon(page, lambda: "- [ ] Second\n" in note_of(s))
+    page.wait_for_timeout(200)
+    assert page.get_by_label("Objective", exact=True).input_value() == "First, in my words"
+    page.get_by_role("button", name="Cancel").click()
+
+    go(page, "#/memories")
+    memory(page, "Garden tools").locator("summary").click()
+    page.get_by_role("button", name="Edit").click()
+    page.route("**/api/memories/change", held.append)
+    head = "---\nname: Garden tools\ndescription: Where they are.\n---\n\n"
+    page.locator("textarea").fill(f"{head}Saved words\n")
+    page.get_by_role("button", name="Save").click()
+    page.locator("textarea").fill(f"{head}Newer words\n")
+    soon(page, lambda: len(held) == 2)
+    held[1].continue_()
+    page.unroute("**/api/memories/change")
+    page.get_by_text("Saved.").wait_for()
+    assert page.locator("textarea").input_value() == f"{head}Newer words\n"
+    page.get_by_role("button", name="Save").click()
+    page.locator(".edit").wait_for(state="detached")
+    page.locator(".lines", has_text="Newer words").wait_for()
+
+
+def check_several_editors_stay_open_and_escape_asks(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("A new one")
+    reword(page, "First", "First, in my words")
+    assert page.get_by_label("New objective").input_value() == "A new one"
+    page.keyboard.press("Escape")
+    assert page.get_by_text("Drop what you typed?").count() == 1 and focused(page).startswith("keep")
+    page.keyboard.press("Enter")
+    assert page.get_by_label("Objective", exact=True).input_value() == "First, in my words"
+    page.keyboard.press("Escape")
+    page.get_by_role("button", name="Drop it").click()
+    assert page.locator(".edit").count() == 1 and "First\n" in note_of(s)
+    assert focused(page).startswith("menu") and focused(page).endswith("First")
+    page.get_by_role("button", name="Change: First").click()
+    page.get_by_role("button", name="Reword").click()
+    page.keyboard.press("Escape")
+    assert page.locator(".edit").count() == 1, "an untouched text asks nothing"
+    go(page, "#/memories")
+    for at in (0, 1):
+        page.locator(".memory summary").nth(at).click()
+        page.locator(".memory").nth(at).get_by_role("button", name="Edit").click()
+        page.locator("textarea").nth(at).fill(f"Mine {at}")
+    assert [area.input_value() for area in page.locator("textarea").all()] == ["Mine 0", "Mine 1"]
+    assert not s.trouble
+    page.evaluate("setTimeout(() => location.reload())")
+    soon(page, lambda: s.trouble == ["a dialog opened"])
+    assert page.locator("textarea").first.input_value() == "Mine 0"
+    s.trouble.clear()
+
+
+def check_news_waits_for_the_person(site: Callable[..., Site]) -> None:
+    """Selected text, a button held down, a field with its own undo and its
+    caret, and a word an input method composes: all while the agent works."""
+    s, page = working(site)
+    log = agent(s, 89_000)
+    numeral(page, "53%").wait_for()
+    page.evaluate("getSelection().selectAllChildren(document.querySelector('.decided'))")
+    chosen = page.evaluate("String(getSelection())")
+    drawn_after(page, lambda: agent(s, 95_000, log=log))
+    assert chosen and page.evaluate("String(getSelection())") == chosen
+    page.evaluate("getSelection().removeAllRanges()")
+    numeral(page, "57%").wait_for(timeout=1_000)
+
+    closed = page.locator("#fills .groups > li:has(> .line .twisty[aria-expanded=false])").first.get_attribute("data-group")
+    twisty = page.locator(f"#fills .groups > li[data-group={closed}] > .line .twisty")
+    box = twisty.bounding_box()
+    assert box and twisty.get_attribute("aria-expanded") == "false"
+    page.mouse.move(box["x"] + 5, box["y"] + 5)
+    page.mouse.down()
+    drawn_after(page, lambda: agent(s, 100_000, log=log))
+    page.mouse.up()
+    soon(page, lambda: twisty.get_attribute("aria-expanded") == "true")
+    numeral(page, "60%").wait_for(timeout=1_000)
+
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("abc")
+    page.keyboard.press("ControlOrMeta+a")
+    page.keyboard.press("Backspace")
+    drawn_after(page, lambda: agent(s, 107_000, log=log))
+    page.keyboard.press("ControlOrMeta+z")
+    field = page.get_by_label("New objective")
+    assert field.input_value() == "abc", "the redraw took the field's own undo"
+    page.keyboard.press("ControlOrMeta+a")
+    ime = page.context.new_cdp_session(page)
+    ime.send("Input.imeSetComposition", {"selectionStart": 3, "selectionEnd": 3, "text": "かなか"})
+    drawn_after(page, lambda: agent(s, 115_000, log=log))
+    page.evaluate("import('/state.js').then(state => state.draw())")
+    ime.send("Input.insertText", {"text": "仮名か"})
+    assert field.input_value() == "仮名か"
+    page.get_by_role("button", name="Cancel").focus()
+    numeral(page, "69%").wait_for(timeout=1_000)
+
+
+def check_the_keyboard_keeps_its_place(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    page.locator(".objective input").first.focus()
+    page.keyboard.press("Space")
+    page.get_by_text("Ticked.").wait_for()
+    page.wait_for_timeout(200)
+    assert focused(page).startswith("objective") and "First" in focused(page)
+    reword(page, "Second", "Second, better")
+    page.keyboard.press("Enter")
+    page.get_by_text("Reworded.").wait_for()
+    page.wait_for_timeout(200)
+    assert focused(page).startswith("menu") and focused(page).endswith("Second, better")
+    page.keyboard.press("Enter")
+    page.get_by_role("button", name="Move to Later").press("Enter")
+    page.get_by_text("Moved to Later.").wait_for()
+    page.wait_for_timeout(200)
+    assert page.evaluate("document.activeElement.closest('.toast')?.textContent") == "Moved to Later.Undo"
+    page.keyboard.press("Enter")
+    soon(page, lambda: note_of(s).index("Second, better") < note_of(s).index("### Later"))
+    page.wait_for_timeout(300)
+    assert focused(page).startswith("menu") and focused(page).endswith("Second, better")
+
+    many = [{"kind": "changed", "at": f"2026-03-09T10:{59 - i}:00Z", "path": f"N{i}.md", "created": False, "parts": []} for i in range(40)]
+    answers(page, "/api/thread", lambda said: said.update(story={"events": many, "more": False}))
+    more = page.get_by_role("button", name="Show more")
+    page.get_by_text("N29").wait_for(timeout=8_000)
+    more.press("Enter")
+    assert more.count() == 0 and focused(page) == "note N29.md", "the next Tab doesn't lead to what was just shown"
+    page.keyboard.press("Tab")
+    assert focused(page) == "note N30.md"
+
+    go(page, "#/memories")
+    page.locator(".memory summary").first.click()
+    page.get_by_role("button", name="Delete").press("Enter")
+    page.get_by_role("button", name="Delete", exact=True).press("Enter")
+    page.get_by_text("Deleted.").wait_for()
+    page.wait_for_timeout(300)
+    assert page.evaluate("document.activeElement.closest('.toast')?.textContent") == "Deleted.Undo"
+    page.locator(".toast", has_text="Deleted.").wait_for(state="detached", timeout=8_000)
+    assert focused(page) == "title", "the focus went with the message"
+
+
+def check_two_equal_messages_are_two(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    for words in ("First", "Second"):
+        objective(page, words).get_by_role("checkbox").click()
+        soon(page, lambda words=words: f"- [x] {words}" in note_of(s))
+    page.locator(".toast").nth(1).wait_for()
+    page.locator(".toast button").nth(1).focus()
+    page.evaluate("import('/state.js').then(state => state.draw())")
+    page.wait_for_timeout(100)
+    page.keyboard.press("Enter")
+    soon(page, lambda: "- [ ] Second\n" in note_of(s))
+    assert "- [x] First" in note_of(s)
+
+
+def check_open_reads_stay_open_when_one_more_is_read(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    log = agent(s, 90_000, log=agent(s, 89_000, OVEN))
+    page.locator("summary", has_text="Read 2 notes").click(timeout=8_000)
+    agent(s, 91_000, "01-Projects/Garden/Garden.md", log)
+    group = page.locator("summary", has_text="Read 3 notes")
+    group.wait_for(timeout=8_000)
+    assert group.evaluate("el => el.parentElement.open")
+
+
+def check_the_parts_of_a_full_context_add_up(site: Callable[..., Site]) -> None:
+    """Over its limit, the groups take the whole bar and nothing is free;
+    with no limit known there is no Free row."""
+    s, page = working(site)
+    groups = {"conversation": 300_000, "tools": 20_000, "servers": 30_000, "memory": 9_000, "system": 11_000}
+    now = {"tokens": 370_000, "limit": 350_000, "share": 1, "window": 1_000_000, "groups": groups}
+    answers(page, "/api/thread", lambda said: said["context"].update(now))
+    soon(page, lambda: page.locator(".thread-panel .numeral").inner_text() == "100%")
+    shares = [int(text.rstrip("%")) for text in page.locator(".thread-panel .legend-row .share").all_inner_texts()]
+    free = page.locator("#fills .free .line")
+    assert sum(shares) in (99, 100, 101) and free.get_attribute("data-tokens") == "0" and "0%" in free.inner_text(), shares
+    now.update(limit=None, share=None, tokens=370_000)
+    soon(page, lambda: page.locator("#fills .free").count() == 0)
+    assert page.locator(".thread-panel .bar > .free").count() == 0
+
+
+def check_the_legend_and_the_list_give_each_group_one_share(site: Callable[..., Site]) -> None:
+    """F2, R4: a group reads the same share in the legend and in the list,
+    a share of where the thread compacts (167k), and its tokens are the
+    server's for that group; the groups come largest first, then what is
+    free before it compacts, with no colour."""
+    s, page = filled_in(site)
+    doc = thread_doc(page, GARDEN)
+    want = {"conversation": "1%", "tools": "25%", "servers": "2%", "memory": "4%", "system": "2%"}
+    for group, share in want.items():
+        legend = page.locator(f".thread-panel .legend-row li[data-group={group}] .share").inner_text()
+        line = page.locator(f"#fills .groups > li[data-group={group}] > .line")
+        assert legend == line.locator(".share").inner_text() == share, (group, legend, line.inner_text())
+        assert int(line.get_attribute("data-tokens") or -1) == doc["context"]["groups"][group], (group, line.get_attribute("data-tokens"))
+    assert rows(page) == ["Tool results", "Memory and notes", "Connected servers", "System", "Conversation", "Free before it compacts"], rows(page)
+    free = page.locator("#fills .groups > li.free > .line")
+    assert free.get_attribute("data-tokens") == str(167_000 - 56_500) and free.locator(".share").inner_text() == "66%"
+    assert free.locator(".swatch").count() == 0
+    labels = [squeeze(text) for text in page.locator("#fills .groups > li[data-group] > .line .name").all_inner_texts()]
+    assert set(labels) == {"Conversation", "Tool results", "Connected servers", "Memory and notes", "System"}, labels
+
+
+def check_each_parent_is_the_sum_of_what_it_shows(site: Callable[..., Site]) -> None:
+    """F3: with every row open, each parent's tokens are its shown
+    children's plus "N more" plus "the rest", at every level, and each
+    group's are the server's."""
+    def many(said: dict) -> None:
+        tools = [{"name": "Read", "kind": "tool", "tokens": 2_000 - i * 100, "source": "estimate", "times": 1, "fill_group": "tools",
+                  "target": f"src/module_{i}.py", "target_kind": "path"} for i in range(12)]
+        small = [{"name": "Grep", "kind": "tool", "tokens": 100 + i, "source": "estimate", "times": 1, "fill_group": "tools"} for i in range(3)]
+        said["context"]["messages"]["items"] = tools + small + said["context"]["messages"]["items"]
+        if said["context"]["groups"]:
+            said["context"]["groups"]["tools"] += sum(item["tokens"] for item in tools + small)
+
+    s, page = filled_in(site, before=lambda s: answers(s.context, "/api/thread", many))
+    for _ in range(40):
+        closed = page.locator("#fills .twisty[aria-expanded=false]")
+        if not closed.count():
+            break
+        closed.first.click()
+    else:
+        raise AssertionError("the rows never all opened")
+    assert page.get_by_role("button", name="5 more").count() == 1, "no row is folded under N more"
+    wrong = page.evaluate("""[...document.querySelectorAll('#fills li:has(> .tree)')].map(li => {
+        const own = Number(li.querySelector(':scope > .line').dataset.tokens);
+        const kids = [...li.querySelectorAll(':scope > .tree > li > .line')].reduce((sum, line) => sum + Number(line.dataset.tokens || 0), 0);
+        return [li.querySelector(':scope > .line .name')?.textContent, own, kids];
+    }).filter(([, own, kids]) => own !== kids)""")
+    assert not wrong, wrong
+    groups = thread_doc(page, GARDEN)["context"]["groups"]
+    for group, size in groups.items():
+        assert page.locator(f"#fills .groups > li[data-group={group}] > .line").get_attribute("data-tokens") == str(size), group
+
+
+def check_what_fills_it_item_by_item(site: Callable[..., Site], shots: Path) -> None:
+    """The five groups in a person's words, their items under them, each
+    number's mark, and the key under the list (R4)."""
+    for scheme in ("light", "dark"):
+        s, page = filled_in(site, scheme)
+        fills = page.locator("#fills")
+        assert squeeze(fills.locator(".groups > li").first.locator("> .line").inner_text()) == "Tool results 42k 25% \u2248"
+        assert rows(page, "#fills .groups > li[data-group=tools] > .tree") == ["Not in the transcript", "append_log_line"]
+        key = fills.locator(".key")
+        assert key.inner_text() == "No mark: exact. reported: as the program reported it. \u2248: Erudition's estimate.", key.inner_text()
+        opens(page, "Connected servers")
+        assert rows(page, "#fills .groups > li[data-group=servers] > .tree") == ["my-notes", "my__tracker", "weather"]
+        opens(page, "my-notes")
+        assert page.get_by_text("write_note", exact=True).is_visible()
+        opens(page, "my-notes")
+        assert page.get_by_text("write_note", exact=True).count() == 0, "my-notes didn't fold"
+        opens(page, "Memory and notes")
+        assert rows(page, "#fills .groups > li[data-group=memory] > .tree") == ["Vault notes", "Memory files", "Skills"]
+        assert fills.locator("li[data-group=memory] .said").inner_text() == "Beds.md read 9 times, \u22484k"
+        opens(page, "Vault notes")
+        assert fills.get_by_text("01-Projects/Garden/Beds.md", exact=True).is_visible()
+        opens(page, "Conversation")
+        assert rows(page, "#fills .groups > li[data-group=conversation] > .tree") == ["Replies", "Your prompts"]
+        opens(page, "Replies")
+        assert fills.get_by_text("Reply \u00b7 append_log_line", exact=True).is_visible()
+        opens(page, "System")
+        no_findings(page)
+        shots_at(page, shots, f"fills-{scheme}")
+        s.close()
+
+
+def check_a_server_says_how_it_is_used_and_switches_at_the_second_level(site: Callable[..., Site]) -> None:
+    """F3, R5: each server stands right under Connected servers with its
+    switch, the calls of its tools still in the context, or "unused here";
+    one the settings can't turn off alone has no switch."""
+    s, page = opened_setup(site)
+    servers = "#fills .groups > li[data-group=servers] > .tree > li"
+    switches = page.locator("#fills [role=switch]")
+    assert switches.count() == 2, switches.count()
+    for toggle in switches.all():
+        assert toggle.evaluate(f"el => el.closest('li').matches('{servers}')"), toggle.get_attribute("aria-label")
+    said = {squeeze(line.inner_text()) for line in page.locator(f"{servers} > .line").all()}
+    assert said == {"my-notes 9 calls 2k reported", "my__tracker unused here 1k reported", "weather unused here 483 reported"}, said
+    assert switch(page, "my__tracker").count() == 0
+
+
+def check_two_servers_with_a_tool_of_one_name_count_their_own_calls(site: Callable[..., Site]) -> None:
+    """The weather server's tool is renamed `read_note`, as my-notes' is: the
+    calls are told apart by the whole tool name the items carry, so
+    my-notes keeps its 9 calls (07's critic)."""
+    def rename(document: dict) -> None:
+        split = (document.get("context") or {}).get("split") or document.get("split")
+        for part in (split or {}).get("parts", []):
+            for server in part.get("items") or []:
+                if server.get("key") == "weather":
+                    server["items"][0].update(name="read_note", key="mcp__weather__read_note")
+
+    s, page = opened_setup(site, before=lambda s: [answers(s.context, path, rename) for path in ("/api/thread", "/api/split")])
+    servers = "#fills .groups > li[data-group=servers] > .tree > li"
+    said = {squeeze(line.inner_text()) for line in page.locator(f"{servers} > .line").all()}
+    assert "my-notes 9 calls 2k reported" in said, said
+
+
+def check_a_long_list_shows_eight_then_more(site: Callable[..., Site], shots: Path) -> None:
+    """Twelve tool results over 0.5 % of the base and three under it; "N
+    more" says what it holds."""
+    def many(said: dict) -> None:
+        tools = [{"name": "Read", "kind": "tool", "tokens": 5_000 - i * 200, "source": "estimate", "times": 1, "fill_group": "tools",
+                  "target": f"src/a-rather-long-folder-name/module_{i}_with_a_long_name.py", "target_kind": "path"} for i in range(12)]
+        small = [{"name": "Grep", "kind": "tool", "tokens": 100 + i, "source": "estimate", "times": 1, "fill_group": "tools"} for i in range(3)]
+        said["context"]["messages"]["items"] = tools + small + said["context"]["messages"]["items"]
+        if said["context"]["groups"]:
+            said["context"]["groups"]["tools"] += sum(item["tokens"] for item in tools + small)
+
+    s, page = filled_in(site, before=lambda s: answers(s.context, "/api/thread", many))
+    level = "#fills .groups > li[data-group=tools] > .tree"
+    assert len(rows(page, level)) == 9 and rows(page, level)[-1] == "The rest (4)", rows(page, level)
+    more = page.get_by_role("button", name="5 more")
+    assert more.is_visible()
+    assert page.locator(f"{level} > li.more .num").inner_text() == "16k"
+    name = page.locator(f"{level} .name").nth(1)
+    shots_at(page, shots, "fills-many", (400,))
+    assert name.locator(".head").evaluate("el => el.scrollWidth > el.clientWidth"), "a long name isn't cut at 400 px"
+    assert name.evaluate("el => el.querySelector('.tail').clientWidth > 3 * el.querySelector('.head').clientWidth"), "a long name's file name isn't first"
+    assert name.get_attribute("title") == "Read \u00b7 src/a-rather-long-folder-name/module_0_with_a_long_name.py"
+    more.click()
+    assert len(rows(page, level)) == 14 and page.get_by_role("button", name="Fewer").is_visible()
+    opens(page, "The rest (4)")
+    assert page.get_by_text("Grep", exact=True).count() == 3
+    no_findings(page)
+
+
+def check_each_state_of_what_fills_it(site: Callable[..., Site], shots: Path) -> None:
+    # No split yet: the program is still being asked.
+    s, page = filled_in(site, before=lambda s: s.context.route("**/api/split", lambda route: None), wait=".thread-panel .bar > .unknown", settled=False)
+    setup = page.locator("#fills .groups > li", has_text="Servers, memory files and system")
+    assert squeeze(setup.inner_text()) == "Servers, memory files and system asking\u2026", setup.inner_text()
+    assert page.locator(".thread-panel").get_by_text("Asking what fills it\u2026").count() == 1
+    assert rows(page)[0] == "Servers, memory files and system" and {"Conversation", "Tool results"} <= set(rows(page)), rows(page)
+    shots_at(page, shots, "fills-asking", (400,))
+    s.close()
+    # The split failed: the set-up is what the rest leaves.
+    s, page = filled_in(site, before=lambda s: answers(s.context, "/api/split", lambda said: said.update(split=None)), wait=".thread-panel .bar > .unknown", settled=False)
+    page.get_by_text("What fills it isn't known right now.").wait_for()
+    setup = page.locator("#fills .groups > li", has_text="Servers, memory files and system")
+    assert re.fullmatch(r"Servers, memory files and system \d+k? \d+% \u2248", squeeze(setup.inner_text())), setup.inner_text()
+    shots_at(page, shots, "fills-failed", (400,))
+    s.close()
+
+    # A program that names no items: the bar and the legend's names only.
+    def plain(said: dict) -> None:
+        context = said["context"]
+        context.update(messages=None, top=[], groups=None, notes={"items": [], "more": 0}, repeats={"items": [], "more": 0}, never_used={"items": [], "more": 0})
+        if context["split"]:
+            context["split"]["parts"] = [{key: value for key, value in part.items() if key not in ("items", "more")} for part in context["split"]["parts"]]
+
+    def no_items(s: Site) -> None:
+        answers(s.context, "/api/thread", plain)
+        answers(s.context, "/api/split", lambda said: said.update(split=None))
+    s, page = filled_in(site, before=no_items, wait=".thread-panel .bar > .unknown", settled=False)
+    page.locator(".thread-panel").get_by_text("What fills it isn't known right now.").wait_for()
+    assert page.locator("#fills .groups, #fills .key").count() == 0
+    assert page.locator(".thread-panel .legend-row li").count() == 5
+    shots_at(page, shots, "fills-no-items", (400,))
+    s.close()
+
+    # Just compacted: no step since.
+    def compacted(said: dict) -> None:
+        said["context"].update(messages={"items": [], "more": 0, "unplaced": 0, "steps": []}, top=[], notes={"items": [], "more": 0},
+                               repeats={"items": [], "more": 0}, never_used={"items": [], "more": 0})
+    s, page = filled_in(site, before=lambda s: answers(s.context, "/api/thread", compacted))
+    page.get_by_text("Just compacted: the summary, \u2248").wait_for()
+    said = page.locator("#fills").inner_text()
+    assert re.search(r"^Just compacted: the summary, \u2248\d+k?\.$", said, re.M), said
+    shots_at(page, shots, "fills-compacted", (400,))
+    no_findings(page)
+
+
+def check_a_thread_that_stopped_to_ask_shows_the_question_first(site: Callable[..., Site], shots: Path) -> None:
+    """T5: the question card stands above the panel, with the question when
+    the server gives it, else the fallback sentence; its one filled button
+    opens the thread in T3 Code, and without a link there is no button."""
+    asked: dict = {"question": "Which colour for the beds?"}
+    link = "https://app.t3.codes/threads/env-page/thread-garden"
+
+    def waiting(said: dict) -> None:
+        said.update(thread_state="waiting", waiting=dict(asked), link=asked.get("link", link))
+    for scheme in ("light", "dark"):
+        s, page = filled_in(site, scheme, before=lambda s: answers(s.context, "/api/thread", waiting))
+        card = page.locator(".thread > .question")
+        card.wait_for()
+        order = page.evaluate("[...document.querySelector('.thread').children].map(el => el.className)")
+        assert order.index("card question") < order.index("sheet"), order
+        assert card.locator(".asked").inner_text() == "Which colour for the beds?"
+        button = card.get_by_role("link", name="Open in T3 Code")
+        assert button.get_attribute("href") == link
+        fill = themes.palette(themes.BUILT_IN["ridge"], scheme)["accentFill"]  # type: ignore[arg-type]
+        assert button.evaluate("el => getComputedStyle(el).backgroundColor") == rgb(fill)
+        assert squeeze(page.locator(".thread-top .doing").inner_text()) == "WAITING ON YOUR ANSWER"
+        no_findings(page)
+        shots_at(page, shots, f"thread-waiting-{scheme}", (400,))
+        s.close()
+    asked["question"] = None
+    s, page = filled_in(site, before=lambda s: answers(s.context, "/api/thread", waiting))
+    page.locator(".question .asked").get_by_text("Plan the beds is waiting on your answer.").wait_for()
+    asked["link"] = None
+    page.get_by_text("Answer it in T3 Code.").wait_for(timeout=8_000)
+    assert page.locator(".question a").count() == 0
+
+
+def check_a_thread_the_account_may_not_see_shows_nothing_of_it(site: Callable[..., Site]) -> None:
+    s = site(normal, page_world)
+    page = s.beside(GARDEN, "acme")
+    page.get_by_text("Erudition doesn't know what runs in this thread.").wait_for()
+    assert page.locator(".thread-panel, #fills, #story").count() == 0
+    assert "Plan the beds" not in (page.locator("#app").text_content() or "")
+
+
+def check_the_breakdown_opens_as_the_setting_says(site: Callable[..., Site]) -> None:
+    """`breakdown_open`: the largest group (the default), all, or none."""
+    for said, opened in (("largest", ["Tool results"]), ("all", ["Tool results", "Memory and notes", "Connected servers", "System", "Conversation"]), ("none", [])):
+        s = site(lambda vault, said=said: threadpage.save_settings(vault, "personal", {"breakdown_open": said}), page_world)
+        page = s.beside(GARDEN)
+        page.locator(KNOWN).wait_for(timeout=12_000)
+        page.locator("#fills .free").wait_for(timeout=12_000)
+        shown = page.locator("#fills .groups > li > .line .twisty[aria-expanded=true] .name").all_inner_texts()
+        assert shown == opened, (said, shown)
+        if opened:
+            opens(page, opened[0])
+            assert page.locator("#fills .groups > li > .line .twisty[aria-expanded=true]").count() == len(opened) - 1
+        s.close()
+
+
+def check_wide_the_panel_and_the_breakdown_stand_side_by_side(site: Callable[..., Site]) -> None:
+    s, page = filled_in(site)
+    words = {}
+    for width in (400, 560, 1280):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(100)
+        fits(page, f"the thread at {width}")
+        panel, fills = page.locator(".thread-panel").bounding_box(), page.locator("#fills").bounding_box()
+        assert panel and fills
+        beside = fills["x"] >= panel["x"] + panel["width"]
+        assert beside == (width == 1280), (width, panel, fills)
+        words[width] = squeeze(page.locator(".thread").inner_text())
+    assert words[400] == words[1280]
+
+
+def check_the_ridge_on_the_page_is_the_interactive_one(site: Callable[..., Site], shots: Path) -> None:
+    """R6, F12: how it grew is 04's ridge; its marks and its end take the
+    focus by keyboard and show a tip, which goes with Escape and with the
+    focus. The check moves by keyboard only: it doesn't depend on hover."""
+    s, page = filled_in(site)
+    ridge = page.locator(".thread-panel .ridge")
+    assert (ridge.locator("svg").get_attribute("aria-label") or "").startswith("How the context grew: now 57k of 167k")
+    for _ in range(80):
+        page.keyboard.press("Tab")
+        if page.evaluate("!!document.activeElement.closest('.thread-panel .ridge')"):
+            break
+    else:
+        raise AssertionError("no point of the ridge takes the focus")
+    tip = ridge.locator(".tip")
+    assert tip.is_visible() and tip.locator(".head").inner_text(), tip.inner_text()
+    marks = ridge.locator(".at").count()
+    assert marks == 5, marks
+    page.keyboard.press("Escape")
+    assert not tip.is_visible()
+    page.keyboard.press("Tab")
+    assert tip.is_visible() and page.evaluate("!!document.activeElement.closest('.ridge')")
+    page.set_viewport_size({"width": 400, "height": 900})
+    page.screenshot(path=shots / "thread-ridge-tip-400.png", full_page=True)
+    while page.evaluate("!!document.activeElement.closest('.ridge')"):
+        page.keyboard.press("Tab")
+    assert not tip.is_visible()
+
+
+def check_a_server_turns_off_with_undo_and_back_on(site: Callable[..., Site], shots: Path) -> None:
+    for scheme in ("light", "dark"):
+        server_off_and_on(*opened_setup(site, scheme), shots, scheme)
+
+
+def check_a_skill_is_set_to_name_only_and_the_story_says_so(site: Callable[..., Site], shots: Path) -> None:
+    s, page = opened_setup(site)
+    tidy = control(page, "tidy, skill")
+    tidy.get_by_role("button", name="Name only").click()
+    toast(page, f"Name only {LIVE}")
+    assert settings_json(s)["skillOverrides"] == {"tidy": "name-only"} and pressed(tidy) == ["Name only"]
+    page.locator("#story").get_by_text("Set skill tidy to name only").wait_for(timeout=12_000)
+    page.get_by_role("button", name="Turn back on tidy").click()
+    page.locator("#story").get_by_text("Turned back on skill tidy").wait_for(timeout=12_000)
+    assert settings_json(s).get("skillOverrides", {}) == {} and pressed(tidy) == ["On"]
+    page.set_viewport_size({"width": 400, "height": 900})
+    page.locator("#story").scroll_into_view_if_needed()
+    page.screenshot(path=shots / "setting-story-400.png", full_page=True)
+
+
+def calendar(said: dict) -> None:
+    """A second unused server, calendar, in the thread's answer."""
+    context = said["context"]
+    server = {"name": "calendar", "tokens": 800, "source": "reported", "key": "calendar", "fill_group": "servers",
+              "items": [{"name": "events", "tokens": 800, "source": "reported", "key": "mcp__calendar__events", "fill_group": "servers"}], "more": 0}
+    for part in (context.get("split") or {}).get("parts", []):
+        if part["name"] == "MCP tools" and all(item["name"] != "calendar" for item in part["items"]):
+            part["items"].append(server)
+            part["tokens"] += 800
+    if context.get("groups"):
+        context["groups"]["servers"] += 800
+    if all(item["name"] != "calendar" for item in context["never_used"]["items"]):
+        context["never_used"]["items"].append({"name": "calendar", "tokens": 800, "source": "reported", "key": "calendar", "kind": "server"})
+
+
+def with_calendar(s: Site) -> None:
+    answers(s.context, "/api/thread", calendar)
+    answers(s.context, "/api/split", lambda said: calendar({"context": {"split": said["split"], "never_used": {"items": []}}}) if said.get("split") else None)
+
+
+def check_turn_off_the_unused_servers_and_undo(site: Callable[..., Site], shots: Path) -> None:
+    """R5: one button turns off every server loaded and never used since the
+    last compaction that may be turned off (weather and calendar, not
+    my__tracker), says what it frees, and one Undo turns them all back on,
+    in the account's settings file."""
+    s, page = opened_setup(site, before=with_calendar)
+    switch(page, "calendar").wait_for()
+    button = page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k")
+    button.click()
+    said = toast(page, "2 servers off for this account from each thread's next turn.")
+    deny = settings_json(s)["permissions"]["deny"]
+    assert "mcp__weather" in deny and "mcp__calendar" in deny and "mcp__my-notes" not in deny, deny
+    soon(page, lambda: not checked(switch(page, "weather")) and not checked(switch(page, "calendar")))
+    assert button.count() == 0 and checked(switch(page, "my-notes"))
+    page.set_viewport_size({"width": 400, "height": 900})
+    page.screenshot(path=shots / "thread-unused-off-400.png", full_page=True)
+    said.get_by_role("button", name="Undo").click()
+    soon(page, lambda: checked(switch(page, "weather")) and checked(switch(page, "calendar")))
+    assert "mcp__weather" not in json.dumps(settings_json(s)) and "mcp__calendar" not in json.dumps(settings_json(s))
+    page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k").wait_for()
+
+
+def check_turning_off_the_unused_keeps_the_focus_and_stops_at_a_refusal(site: Callable[..., Site]) -> None:
+    """By keyboard: the bulk button keeps the focus while it works. The
+    second change is refused: the first stays off with its own Undo, the
+    refusal is said, and the button, now for the one left, still has the
+    focus (07's critic)."""
+    def refuse_calendar(route: Route) -> None:
+        if json.loads(route.request.post_data or "{}").get("key") == "calendar":
+            route.fulfill(json={"refused": "The settings file changed while it was being written"})
+        else:
+            route.continue_()
+
+    s, page = opened_setup(site, before=with_calendar)
+    page.route("**/api/context-setting", refuse_calendar)
+    button = page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k")
+    button.focus()
+    page.keyboard.press("Enter")
+    assert focused(page) == "turn off unused", focused(page)
+    toast(page, "The settings file changed while it was being written.")
+    toast(page, "1 server off for this account")
+    soon(page, lambda: not checked(switch(page, "weather")))
+    assert checked(switch(page, "calendar"))
+    assert "mcp__weather" in settings_json(s)["permissions"]["deny"] and "mcp__calendar" not in json.dumps(settings_json(s))
+    page.get_by_role("button", name="Turn off the unused one \u00b7 frees 800").wait_for()
+    assert focused(page) == "turn off unused", focused(page)
+
+
+def check_a_server_named_with_a_double_underscore_has_no_control(site: Callable[..., Site]) -> None:
+    """No deny entry names `my__tracker` alone (v16 A1), so the page offers
+    nothing that would be refused, nor counts it among the unused it turns off."""
+    s, page = opened_setup(site)
+    line = page.locator("#fills .line", has=page.locator(".name", has_text=re.compile(r"^my__tracker$"))).first
+    line.wait_for()
+    assert switch(page, "my__tracker").count() == 0 and line.locator("xpath=following-sibling::*[1]").count() == 0
+    page.get_by_role("button", name="Turn off the unused one \u00b7 frees 483").wait_for()
+
+
+def check_what_erudition_needs_has_no_control(site: Callable[..., Site], shots: Path) -> None:
+    def needs(said: dict) -> None:
+        if said.get("settings"):
+            said["settings"]["protected"]["servers"].append("my-notes")
+            said["settings"]["protected"]["skills"].append("tidy")
+    s, page = opened_setup(site, before=lambda s: answers(s.context, "/api/context-settings", needs))
+    for name in ("my-notes", "tidy"):
+        line = page.locator("#fills .line", has=page.locator(".name", has_text=re.compile(rf"^{name}$"))).first
+        setting = line.locator("xpath=following-sibling::*[1]")
+        assert setting.get_attribute("class") == "setting small muted" and setting.inner_text() == "Erudition needs this", setting.inner_text()
+    assert switch(page, "my-notes").count() == control(page, "tidy, skill").count() == 0
+    shots_at(page, shots, "setting-needed", (400,))
+
+
+def check_what_the_setup_sets_says_so_without_a_control(site: Callable[..., Site], shots: Path) -> None:
+    def set_by_setup(said: dict) -> None:
+        if said.get("settings"):
+            said["settings"]["protected"]["set_off"] = {"servers": ["weather"], "skills": ["tidy"]}
+            said["settings"]["servers"]["weather"] = "off"
+            said["settings"]["skills"]["tidy"] = "name-only"
+    s, page = filled_in(site, before=lambda s: answers(s.context, "/api/context-settings", set_by_setup))
+    opens(page, "Connected servers")
+    opens(page, "Memory and notes")
+    opens(page, "Skills")
+    switch(page, "my-notes").wait_for(timeout=8_000)
+    for name, words in (("weather", "Off by your setup"), ("tidy", "Name only by your setup")):
+        line = page.locator("#fills .line", has=page.locator(".name", has_text=re.compile(rf"^{name}$"))).first
+        setting = line.locator("xpath=following-sibling::*[1]")
+        assert setting.inner_text() == words, setting.inner_text()
+    assert switch(page, "weather").count() == control(page, "tidy, skill").count() == 0
+    assert page.get_by_role("button", name=re.compile("^Turn off the")).count() == 0
+    no_findings(page)
+    shots_at(page, shots, "setting-set-by-setup", (400,))
+
+
+def check_a_refused_change_goes_back_and_says_why(site: Callable[..., Site]) -> None:
+    s, page = opened_setup(site)
+    page.route("**/api/context-setting", lambda route: route.fulfill(json={"refused": "changed elsewhere"}))
+    weather = switch(page, "weather")
+    weather.click()
+    toast(page, "Changed elsewhere, try again.")
+    assert checked(weather) and settings_json(s) == {}
+    page.unroute("**/api/context-setting")
+    page.route("**/api/context-setting", lambda route: route.fulfill(json={"refused": "settings.json isn't valid JSON"}))
+    control(page, "tidy, skill").get_by_role("button", name="Off").click()
+    said = toast(page, "Settings.json isn't valid JSON.")
+    assert said.get_by_role("button").count() == 0 and pressed(control(page, "tidy, skill")) == ["On"]
+    no_findings(page)
+
+
+def check_settings_change_by_keyboard_only(site: Callable[..., Site]) -> None:
+    s, page = opened_setup(site)
+    page.locator("[data-k=title]").focus()
+    for _ in range(160):
+        page.keyboard.press("Tab")
+        if focused(page) == "switch server weather":
+            break
+    else:
+        raise AssertionError("the weather server's switch takes no focus")
+    page.keyboard.press("Enter")
+    toast(page, f"Off {LIVE}")
+    soon(page, lambda: not checked(switch(page, "weather")))
+    assert focused(page) == "switch server weather", focused(page)
+    page.keyboard.press("Space")
+    toast(page, f"On {LIVE}")
+    soon(page, lambda: checked(switch(page, "weather")))
+    assert "mcp__weather" not in json.dumps(settings_json(s))
+
+
+def check_a_page_without_settings_shows_no_controls(site: Callable[..., Site]) -> None:
+    s, page = filled_in(site, before=lambda s: answers(s.context, "/api/context-settings", lambda said: said.update(settings=None)))
+    opens(page, "Connected servers")
+    page.wait_for_timeout(600)
+    assert page.locator("#fills .setting, #fills [role=switch], #fills .unused-all, #fills .changed").count() == 0
+
+
+def check_compact_now(site: Callable[..., Site], shots: Path) -> None:
+    s = site(normal, page_world)
+    page = s.beside(GARDEN)
+    form = page.locator("form.compact")
+    form.wait_for()
+    box, button = form.get_by_role("textbox", name="What the compaction should keep, if anything"), form.get_by_role("button", name="Compact", exact=True)
+    assert box.get_attribute("maxlength") == "500"
+    held: list[Route] = []
+    page.route("**/api/compact", lambda route: held.append(route))
+    box.fill("keep the bed sizes")
+    button.click()
+    soon(page, lambda: len(held) == 1)
+    assert button.get_attribute("aria-disabled") == "true" and form.get_by_text("Asking T3 Code\u2026").is_visible()
+    button.click(force=True)
+    box.press("Enter")
+    page.wait_for_timeout(300)
+    assert len(held) == 1, "a second compaction was asked while one was out"
+    held[0].continue_()
+    page.unroute("**/api/compact")
+    form.get_by_text("Compaction asked").wait_for()
+    assert sent(s) == [{"thread": GARDEN, "text": "/compact keep the bed sizes"}], sent(s)
+    assert button.get_attribute("aria-disabled") == "true" and box.input_value() == ""
+    button.click(force=True)
+    page.wait_for_timeout(300)
+    assert len(sent(s)) == 1
+    page.set_viewport_size({"width": 400, "height": 900})
+    fits(page, "compaction asked")
+    page.screenshot(path=shots / "compact-asked-400.png")
+    page.clock.fast_forward("05:01")
+    form.get_by_text("No compaction seen").wait_for()
+    assert button.get_attribute("aria-disabled") is None
+    page.screenshot(path=shots / "compact-none-400.png")
+    s.close()
+
+    s = site(normal, page_world, color_scheme="dark")
+    page = s.beside(GARDEN)
+    form = page.locator("form.compact")
+    form.get_by_role("button", name="Compact", exact=True).click()
+    form.get_by_text("Compaction asked").wait_for()
+    answers(page, "/api/thread", lambda said: said["context"].update(compactions=said["context"]["compactions"] + 1))
+    form.get_by_text("Compacted", exact=True).wait_for(timeout=12_000)
+    assert form.get_by_role("button", name="Compact", exact=True).get_attribute("aria-disabled") is None
+    page.set_viewport_size({"width": 400, "height": 900})
+    no_findings(page)
+    page.screenshot(path=shots / "compact-done-400-dark.png")
+    (s.vault.parent / "bin/t3-pending").write_text("1")
+    form.get_by_role("button", name="Compact", exact=True).click()
+    form.get_by_text("The thread is waiting on a question.", exact=True).wait_for()
+    assert len(sent(s)) == 1 and form.get_by_role("button", name="Compact", exact=True).get_attribute("aria-disabled") is None
+    page.screenshot(path=shots / "compact-refused-400-dark.png")
+
+
+def check_compact_stands_beside_what_it_frees(site: Callable[..., Site]) -> None:
+    """D7: "Compacting now frees about N." stands on the Compact button's
+    row in the panel, at every width, and the button is a plain one."""
+    s, page = filled_in(site)
+    form = page.locator(".thread-panel form.compact")
+    frees = form.locator(".frees-about")
+    assert frees.inner_text() == "Compacting now frees about 32k." and "Compacts by itself at 167k." in form.inner_text()
+    button = form.get_by_role("button", name="Compact", exact=True)
+    assert "main" not in (button.get_attribute("class") or "")
+    for width in WIDTHS:
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(50)
+        said, pressed_at = frees.bounding_box(), button.bounding_box()
+        assert said and pressed_at
+        assert said["y"] < pressed_at["y"] + pressed_at["height"] and pressed_at["y"] < said["y"] + said["height"], (width, said, pressed_at)
+        assert pressed_at["x"] >= said["x"] + said["width"], (width, said, pressed_at)
+
+
+def check_compact_now_that_t3_code_was_slow_to_take_keeps_watching(site: Callable[..., Site], shots: Path) -> None:
+    s = site(normal, page_world)
+    page = s.beside(GARDEN)
+    form = page.locator("form.compact")
+    form.wait_for()
+    asks: list[Route] = []
+
+    def slow(route: Route) -> None:
+        asks.append(route)
+        route.fulfill(json={"asked": True, "unsure": True})
+    page.route("**/api/compact", slow)
+    button = form.get_by_role("button", name="Compact", exact=True)
+    button.click()
+    form.get_by_text("T3 Code took long to answer; the compaction may still come").wait_for()
+    assert button.get_attribute("aria-disabled") == "true"
+    button.click(force=True)
+    page.wait_for_timeout(300)
+    assert len(asks) == 1, "a second compaction was asked while one may still come"
+    page.set_viewport_size({"width": 400, "height": 900})
+    no_findings(page)
+    page.screenshot(path=shots / "compact-unsure-400.png")
+    answers(page, "/api/thread", lambda said: said["context"].update(compactions=said["context"]["compactions"] + 1))
+    form.get_by_text("Compacted", exact=True).wait_for(timeout=12_000)
+    assert button.get_attribute("aria-disabled") is None
+    s.close()
+
+
+def check_compact_now_is_only_on_the_accounts_own_thread(site: Callable[..., Site]) -> None:
+    s = site(normal, page_world)
+    page = s.beside("thread-bakery")
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    assert page.locator("form.compact").count() == 0
+    page = s.beside("thread-bakery", "acme")
+    page.locator("form.compact").wait_for()
+
+
+def check_a_long_path_keeps_its_file_name(site: Callable[..., Site], shots: Path) -> None:
+    s, page = filled_in(site)
+    opens(page, "Memory and notes")
+    opens(page, "Memory files")
+    page.set_viewport_size({"width": 400, "height": 900})
+    page.wait_for_timeout(50)
+    name = page.locator("#fills .name.cut", has=page.locator(".tail", has_text="/CLAUDE.md")).first
+    full = str(s.vault.parent / "code/Shop-Site/CLAUDE.md")
+    assert name.get_attribute("title") == full and name.text_content() == full, name.get_attribute("title")
+    assert name.locator(".head").evaluate("el => el.scrollWidth > el.clientWidth"), "the path isn't cut"
+    assert name.locator(".tail").evaluate("el => el.scrollWidth <= el.clientWidth && el.getBoundingClientRect().width > 0")
+    shots_at(page, shots, "fills-path", (400,))
+
+
+def check_midnight_names_the_day(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    page.wait_for_timeout(6_000)
+    assert page.locator("#story h3").count() == 0
+    page.context.clock.fast_forward(16 * 3_600_000)
+    page.locator("#story h3", has_text="Yesterday").wait_for(timeout=15_000)
+
+
+def check_equal_headings_and_equal_objectives(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    write_objectives(s.vault, "### Later\n", "### Phase\n- [ ] One\n- [ ] Twin\n\n### Phase\n- [ ] Two\n- [ ] Twin\n\n### Later\n")
+    objective(page, "Two").wait_for(timeout=8_000)
+    assert objective(page, "One").count() == objective(page, "Two").count() == 1 and objective(page, "Twin").count() == 2
+    twice = page.get_by_text("This objective is there twice; change one of them in Obsidian.")
+    objective(page, "Twin").nth(1).get_by_role("checkbox").click()
+    twice.wait_for()
+    assert page.get_by_text("This changed meanwhile.").count() == 0 and not objective(page, "Twin").nth(1).get_by_role("checkbox").is_checked()
+    go(page, "#/")
+    go(page, "#/thread")
+    objective(page, "Twin").first.get_by_role("button", name="Change").click()
+    page.get_by_role("button", name="Reword").click()
+    assert twice.count() == 1 and page.locator(".edit").count() == 0
+
+
+def check_another_thread_without_a_server_says_why(site: Callable[..., Site]) -> None:
+    s, page = working(site)
+    page.route("**/api/**", lambda route: route.abort())
+    page.evaluate("location.hash = '#/thread/thread-garden'")
+    page.get_by_text("This thread couldn't be loaded.").wait_for(timeout=3_000)
+    assert "Erudition has stopped." in page.locator("#app").inner_text()
+    page.unroute("**/api/**")
+    page.get_by_role("button", name="Try again").click()
+    title(page, "Plan the beds")
+    s.trouble[:] = [text for text in s.trouble if "ERR_FAILED" not in text]
+
+
+def check_compact_counts_from_when_it_is_pressed(site: Callable[..., Site]) -> None:
+    """The thread compacted on its own while the box held the focus (and the
+    page held its redraws for the typing): the compaction asked for after
+    it isn't taken for done by that one. The answers are changed in the
+    browser, standing in for a thread that compacted and goes on working."""
+    s = site(normal, page_world)
+    page = s.beside(GARDEN)
+    form = page.locator("form.compact")
+    form.wait_for()
+    box = form.get_by_role("textbox", name="What the compaction should keep, if anything")
+    box.click()
+    page.keyboard.type("keep the bed sizes")
+    form.evaluate("el => { el.dataset.held = 'yes'; }")
+    turns = iter(range(1, 1_000))
+
+    def compacted_and_working(said: dict) -> None:
+        context = said["context"]
+        context.update(compactions=context["compactions"] + 1, tokens=context["tokens"] + next(turns))
+    answers(page, "/api/thread", compacted_and_working)
+    with page.expect_response("**/api/thread", timeout=12_000):
+        pass
+    with page.expect_response("**/api/thread", timeout=12_000):
+        pass
+    page.wait_for_timeout(200)
+    assert form.evaluate("el => el.dataset.held") == "yes", "the form was drawn again: its count isn't the old one"
+    box.press("Enter")
+    form.get_by_text("Compaction asked").wait_for()
+    page.keyboard.press("Tab")
+    for _ in range(2):
+        with page.expect_response("**/api/thread", timeout=12_000):
+            pass
+    page.wait_for_timeout(300)
+    assert form.get_by_text("Compacted", exact=True).count() == 0, form.inner_text()

@@ -14,6 +14,219 @@
   "route": "GET /api/home",
   "status": 200,
   "answer": {
+   "rail": {
+    "state": "ok",
+    "message": null,
+    "fix": null,
+    "counts": {
+     "memories": 3,
+     "log_today": 4,
+     "health_to_fix": 9,
+     "new": 4,
+     "waiting": 11,
+     "near": 0
+    },
+    "projects": [
+     {
+      "letter": "B",
+      "name": "Bakery",
+      "path": "01-Projects/Bakery/Bakery.md",
+      "threads": "1 thread idle",
+      "done": 1,
+      "total": 3
+     },
+     {
+      "letter": "G",
+      "name": "Garden",
+      "path": "01-Projects/Garden/Garden.md",
+      "threads": null,
+      "done": 0,
+      "total": 4
+     }
+    ],
+    "machines": [
+     {
+      "name": "my-laptop",
+      "this_machine": true,
+      "state": "failed",
+      "threads": 2,
+      "last_seen": "2026-03-10T06:00:00Z"
+     },
+     {
+      "name": "attic",
+      "this_machine": false,
+      "state": "never",
+      "threads": null,
+      "last_seen": null
+     },
+     {
+      "name": "desk-pc",
+      "this_machine": false,
+      "state": "failed",
+      "threads": null,
+      "last_seen": "2026-03-09T20:00:00Z"
+     },
+     {
+      "name": "old-pc",
+      "this_machine": false,
+      "state": "silent",
+      "threads": null,
+      "last_seen": "2026-03-01T07:00:00Z"
+     }
+    ],
+    "account": {
+     "vault": "my-vault",
+     "name": "personal",
+     "reads": null
+    },
+    "problems": []
+   },
+   "waiting": {
+    "state": "ok",
+    "message": null,
+    "fix": null,
+    "items": [
+     {
+      "kind": "check",
+      "title": "Skills failed on this machine",
+      "detail": "not linked: recipes",
+      "note": null,
+      "command": "erudition bootstrap",
+      "fix": "erudition bootstrap",
+      "host": "my-laptop",
+      "account": "personal",
+      "checked_at": "2026-03-10T06:00:00Z"
+     },
+     {
+      "kind": "check",
+      "title": "Commands failed on this machine",
+      "detail": "git not found",
+      "note": null,
+      "command": null,
+      "fix": "install it: brew install git",
+      "host": "my-laptop",
+      "account": "personal",
+      "checked_at": "2026-03-10T06:00:00Z"
+     },
+     {
+      "kind": "check",
+      "title": "Settings failed on this machine",
+      "detail": "~/.claude-acme/settings.json is stale",
+      "note": null,
+      "command": "erudition bootstrap --scope acme",
+      "fix": "erudition bootstrap --scope acme",
+      "host": "my-laptop",
+      "account": "acme",
+      "checked_at": "2026-03-10T05:00:00Z"
+     },
+     {
+      "kind": "check",
+      "title": "Settings failed on desk-pc",
+      "detail": "This is my-laptop. Run it on desk-pc; the result arrives with the vault's next sync.",
+      "note": null,
+      "command": "erudition doctor",
+      "fix": null,
+      "host": "desk-pc",
+      "account": "personal",
+      "checked_at": "2026-03-09T20:00:00Z"
+     },
+     {
+      "kind": "check",
+      "title": "Skills failed on desk-pc",
+      "detail": "This is my-laptop. Run it on desk-pc; the result arrives with the vault's next sync.",
+      "note": null,
+      "command": "erudition doctor --scope acme",
+      "fix": null,
+      "host": "desk-pc",
+      "account": "acme",
+      "checked_at": "2026-03-09T20:00:00Z"
+     },
+     {
+      "kind": "access",
+      "title": "An access change waits for your approval",
+      "detail": "+ zone shared/recipes\n+ grant acme shared/recipes read",
+      "note": null,
+      "command": "erudition access approve"
+     },
+     {
+      "kind": "blocked",
+      "title": "Bakery is blocked",
+      "detail": "Waiting for the price list",
+      "note": {
+       "path": "01-Projects/Bakery/Bakery.md",
+       "open": "<vault>/01-Projects/Bakery/Bakery.md"
+      },
+      "command": null,
+      "project": "Bakery"
+     },
+     {
+      "kind": "machine",
+      "title": "attic has never reported",
+      "detail": "This is my-laptop. Run it on attic, with Erudition 0.13.0 or newer; the result arrives with the vault's next sync.\nIf attic was renamed or is gone, remove [hosts.attic] from System/machines.toml.",
+      "note": null,
+      "command": "erudition doctor",
+      "host": "attic",
+      "checked_at": null
+     },
+     {
+      "kind": "machine",
+      "title": "old-pc has stopped reporting",
+      "detail": "This is my-laptop. Run it on old-pc, with Erudition 0.13.0 or newer; the result arrives with the vault's next sync.\nIf old-pc was renamed or is gone, remove [hosts.old-pc] from System/machines.toml.",
+      "note": null,
+      "command": "erudition doctor",
+      "host": "old-pc",
+      "checked_at": "2026-03-01T07:00:00Z"
+     },
+     {
+      "kind": "draft",
+      "title": "Planned the holiday menu",
+      "detail": null,
+      "note": {
+       "path": "Daily/2026-03-05.md",
+       "open": "<vault>/Daily/2026-03-05.md"
+      },
+      "command": null,
+      "id": "d1",
+      "date": "2026-03-05",
+      "project": "Bakery",
+      "what": "Planned the holiday menu",
+      "outcome": "",
+      "account": "acme",
+      "line": "- [[Bakery]] Planned the holiday menu (auto:session, acme) ^d1"
+     },
+     {
+      "kind": "draft",
+      "title": "Labelled the photos",
+      "detail": "41 photos",
+      "note": {
+       "path": "Daily/2026-03-10.md",
+       "open": "<vault>/Daily/2026-03-10.md"
+      },
+      "command": null,
+      "id": "d2",
+      "date": "2026-03-10",
+      "project": "Garden",
+      "what": "Labelled the photos",
+      "outcome": "41 photos",
+      "account": "",
+      "line": "- [[Garden]] Labelled the photos → 41 photos (auto:session) ^d2"
+     }
+    ],
+    "totals": {
+     "question": 0,
+     "error": 0,
+     "check": 5,
+     "access": 1,
+     "blocked": 1,
+     "machine": 2,
+     "draft": 2
+    },
+    "total": 11
+   },
+   "about": {
+    "version": "<version>",
+    "vault_pin": "0.13.0"
+   },
    "schema": 2,
    "generated_at": "<time>",
    "host": "my-laptop",
@@ -93,7 +306,8 @@
        "path": "01-Projects/Bakery/Bakery.md",
        "open": "<vault>/01-Projects/Bakery/Bakery.md"
       },
-      "command": null
+      "command": null,
+      "project": "Bakery"
      },
      {
       "kind": "machine",
@@ -426,9 +640,14 @@
    },
    "settings": {
     "open_in_threads": true,
-    "theme": "erudition",
+    "theme": "ridge",
     "appearance": "system",
-    "accent": ""
+    "accent": "",
+    "idle_hours": 2,
+    "today_lines": 12,
+    "near_limit": 80,
+    "motion": "system",
+    "breakdown_open": "largest"
    },
    "counts": {
     "open": 0,
@@ -463,66 +682,82 @@
      {
       "name": "System prompt",
       "group": "setup",
-      "tokens": 2700
+      "tokens": 2700,
+      "fill_group": "system"
      },
      {
       "name": "MCP tools",
       "group": "setup",
-      "tokens": 2100,
+      "tokens": 3300,
       "items": [
        {
         "name": "my-notes",
-        "tokens": 1600,
+        "tokens": 1610,
         "source": "reported",
         "key": "my-notes",
         "items": [
          {
           "name": "read_note",
-          "tokens": 900,
+          "tokens": 906,
           "source": "reported",
-          "key": "mcp__my-notes__read_note"
+          "key": "mcp__my-notes__read_note",
+          "fill_group": "servers",
+          "listed": 900
          },
          {
           "name": "write_note",
-          "tokens": 700,
+          "tokens": 704,
           "source": "reported",
-          "key": "mcp__my-notes__write_note"
+          "key": "mcp__my-notes__write_note",
+          "fill_group": "servers",
+          "listed": 700
          }
         ],
-        "more": 0
+        "more": 0,
+        "fill_group": "servers",
+        "listed": 1600
        },
        {
         "name": "weather",
-        "tokens": 480,
+        "tokens": 483,
         "source": "reported",
         "key": "weather",
         "items": [
          {
           "name": "forecast",
-          "tokens": 480,
+          "tokens": 483,
           "source": "reported",
-          "key": "mcp__weather__forecast"
+          "key": "mcp__weather__forecast",
+          "fill_group": "servers",
+          "listed": 480
          }
         ],
-        "more": 0
+        "more": 0,
+        "fill_group": "servers",
+        "listed": 480
        },
        {
         "name": "my__tracker",
-        "tokens": 1200,
+        "tokens": 1207,
         "source": "reported",
         "key": "my__tracker",
         "items": [
          {
           "name": "list_tasks",
-          "tokens": 1200,
+          "tokens": 1207,
           "source": "reported",
-          "key": "mcp__my__tracker__list_tasks"
+          "key": "mcp__my__tracker__list_tasks",
+          "fill_group": "servers",
+          "listed": 1200
          }
         ],
         "more": 0,
-        "switchable": false
+        "fill_group": "servers",
+        "switchable": false,
+        "listed": 1200
        }
       ],
+      "fill_group": "servers",
       "more": 0
      },
      {
@@ -534,15 +769,18 @@
         "name": "<code>/Shop-Site/CLAUDE.md",
         "tokens": 1200,
         "source": "reported",
-        "kind": "Project"
+        "kind": "Project",
+        "fill_group": "memory"
        },
        {
         "name": "01-Projects/Garden/CLAUDE.md",
         "tokens": 800,
         "source": "reported",
-        "kind": "Project"
+        "kind": "Project",
+        "fill_group": "memory"
        }
       ],
+      "fill_group": "memory",
       "more": 0
      },
      {
@@ -552,40 +790,49 @@
       "items": [
        {
         "name": "plan-trip",
-        "tokens": 120,
+        "tokens": 133,
         "source": "reported",
         "kind": "User",
-        "key": "plan-trip"
+        "key": "plan-trip",
+        "fill_group": "memory",
+        "listed": 120
        },
        {
         "name": "tidy",
-        "tokens": 60,
+        "tokens": 67,
         "source": "reported",
         "kind": "Built-in",
-        "key": "tidy"
+        "key": "tidy",
+        "fill_group": "memory",
+        "listed": 60
        }
       ],
+      "fill_group": "memory",
       "more": 0
      },
      {
       "name": "Messages",
       "group": "conversation",
-      "tokens": 39086
+      "tokens": 37886,
+      "fill_group": "conversation"
      },
      {
       "name": "Vault notes",
       "group": "notes",
-      "tokens": 3914
+      "tokens": 3914,
+      "fill_group": "memory"
      },
      {
       "name": "Free space",
       "group": "free",
-      "tokens": 117000
+      "tokens": 117000,
+      "fill_group": null
      },
      {
       "name": "Autocompact buffer",
       "group": "reserved",
-      "tokens": 33000
+      "tokens": 33000,
+      "fill_group": null
      }
     ]
    }
@@ -600,10 +847,30 @@
   "answer": {
    "thread": "thread-garden",
    "state": "ok",
+   "thread_state": "idle",
+   "waiting_known": true,
+   "link": "https://app.t3.codes/threads/env-page/thread-garden",
+   "waiting": null,
+   "near": false,
+   "frees": {
+    "tokens": 32386,
+    "mark": "≈"
+   },
+   "turns_left": {
+    "turns": 221,
+    "mark": "≈"
+   },
    "account": "personal",
    "provider": "claude",
    "title": "Plan the beds",
    "context": {
+    "groups": {
+     "conversation": 1965,
+     "tools": 42421,
+     "servers": 3300,
+     "memory": 6114,
+     "system": 2700
+    },
     "tokens": 56500,
     "window": 200000,
     "limit": 167000,
@@ -678,66 +945,82 @@
       {
        "name": "System prompt",
        "group": "setup",
-       "tokens": 2700
+       "tokens": 2700,
+       "fill_group": "system"
       },
       {
        "name": "MCP tools",
        "group": "setup",
-       "tokens": 2100,
+       "tokens": 3300,
        "items": [
         {
          "name": "my-notes",
-         "tokens": 1600,
+         "tokens": 1610,
          "source": "reported",
          "key": "my-notes",
          "items": [
           {
            "name": "read_note",
-           "tokens": 900,
+           "tokens": 906,
            "source": "reported",
-           "key": "mcp__my-notes__read_note"
+           "key": "mcp__my-notes__read_note",
+           "fill_group": "servers",
+           "listed": 900
           },
           {
            "name": "write_note",
-           "tokens": 700,
+           "tokens": 704,
            "source": "reported",
-           "key": "mcp__my-notes__write_note"
+           "key": "mcp__my-notes__write_note",
+           "fill_group": "servers",
+           "listed": 700
           }
          ],
-         "more": 0
+         "more": 0,
+         "fill_group": "servers",
+         "listed": 1600
         },
         {
          "name": "weather",
-         "tokens": 480,
+         "tokens": 483,
          "source": "reported",
          "key": "weather",
          "items": [
           {
            "name": "forecast",
-           "tokens": 480,
+           "tokens": 483,
            "source": "reported",
-           "key": "mcp__weather__forecast"
+           "key": "mcp__weather__forecast",
+           "fill_group": "servers",
+           "listed": 480
           }
          ],
-         "more": 0
+         "more": 0,
+         "fill_group": "servers",
+         "listed": 480
         },
         {
          "name": "my__tracker",
-         "tokens": 1200,
+         "tokens": 1207,
          "source": "reported",
          "key": "my__tracker",
          "items": [
           {
            "name": "list_tasks",
-           "tokens": 1200,
+           "tokens": 1207,
            "source": "reported",
-           "key": "mcp__my__tracker__list_tasks"
+           "key": "mcp__my__tracker__list_tasks",
+           "fill_group": "servers",
+           "listed": 1200
           }
          ],
          "more": 0,
-         "switchable": false
+         "fill_group": "servers",
+         "switchable": false,
+         "listed": 1200
         }
        ],
+       "fill_group": "servers",
        "more": 0
       },
       {
@@ -749,15 +1032,18 @@
          "name": "<code>/Shop-Site/CLAUDE.md",
          "tokens": 1200,
          "source": "reported",
-         "kind": "Project"
+         "kind": "Project",
+         "fill_group": "memory"
         },
         {
          "name": "01-Projects/Garden/CLAUDE.md",
          "tokens": 800,
          "source": "reported",
-         "kind": "Project"
+         "kind": "Project",
+         "fill_group": "memory"
         }
        ],
+       "fill_group": "memory",
        "more": 0
       },
       {
@@ -767,40 +1053,49 @@
        "items": [
         {
          "name": "plan-trip",
-         "tokens": 120,
+         "tokens": 133,
          "source": "reported",
          "kind": "User",
-         "key": "plan-trip"
+         "key": "plan-trip",
+         "fill_group": "memory",
+         "listed": 120
         },
         {
          "name": "tidy",
-         "tokens": 60,
+         "tokens": 67,
          "source": "reported",
          "kind": "Built-in",
-         "key": "tidy"
+         "key": "tidy",
+         "fill_group": "memory",
+         "listed": 60
         }
        ],
+       "fill_group": "memory",
        "more": 0
       },
       {
        "name": "Messages",
        "group": "conversation",
-       "tokens": 39086
+       "tokens": 37886,
+       "fill_group": "conversation"
       },
       {
        "name": "Vault notes",
        "group": "notes",
-       "tokens": 3914
+       "tokens": 3914,
+       "fill_group": "memory"
       },
       {
        "name": "Free space",
        "group": "free",
-       "tokens": 117000
+       "tokens": 117000,
+       "fill_group": null
       },
       {
        "name": "Autocompact buffer",
        "group": "reserved",
-       "tokens": 33000
+       "tokens": 33000,
+       "fill_group": null
       }
      ]
     },
@@ -809,9 +1104,10 @@
       {
        "name": "Not in the transcript",
        "kind": "other",
-       "tokens": 43000,
+       "tokens": 41800,
        "source": "estimate",
-       "times": 1
+       "times": 1,
+       "fill_group": "tools"
       },
       {
        "name": "Reply",
@@ -820,14 +1116,17 @@
        "source": "estimate",
        "target": "append_log_line",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "append_log_line",
        "kind": "tool",
        "tokens": 621,
        "source": "estimate",
-       "times": 1
+       "tool": "mcp__my-notes__append_log_line",
+       "times": 1,
+       "fill_group": "tools"
       },
       {
        "name": "Reply",
@@ -836,7 +1135,8 @@
        "source": "estimate",
        "target": "read_note",
        "target_kind": "text",
-       "times": 9
+       "times": 9,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -845,7 +1145,8 @@
        "source": "estimate",
        "target": "And step 1",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -854,7 +1155,8 @@
        "source": "estimate",
        "target": "And step 10",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -863,7 +1165,8 @@
        "source": "estimate",
        "target": "And step 2",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -872,7 +1175,8 @@
        "source": "estimate",
        "target": "And step 3",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -881,7 +1185,8 @@
        "source": "estimate",
        "target": "And step 4",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -890,7 +1195,8 @@
        "source": "estimate",
        "target": "And step 5",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -899,7 +1205,8 @@
        "source": "estimate",
        "target": "And step 6",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -908,7 +1215,8 @@
        "source": "estimate",
        "target": "And step 7",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -917,7 +1225,8 @@
        "source": "estimate",
        "target": "And step 8",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -926,7 +1235,8 @@
        "source": "estimate",
        "target": "And step 9",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       }
      ],
      "more": 0,
@@ -935,13 +1245,13 @@
       {
        "at": "2026-03-10T07:06:00.000Z",
        "tokens": 50000,
-       "growth": 43000,
+       "growth": 41800,
        "unscaled": false,
        "items": [
         {
          "name": "Not in the transcript",
          "kind": "other",
-         "tokens": 43000,
+         "tokens": 41800,
          "source": "estimate"
         }
        ],
@@ -965,7 +1275,8 @@
          "name": "append_log_line",
          "kind": "tool",
          "tokens": 621,
-         "source": "estimate"
+         "source": "estimate",
+         "tool": "mcp__my-notes__append_log_line"
         },
         {
          "name": "Your prompt",
@@ -990,7 +1301,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Garden/Beds.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1023,7 +1335,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Garden/Beds.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1056,7 +1369,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Garden/Beds.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1089,7 +1403,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Garden/Beds.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1122,7 +1437,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Garden/Beds.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1155,7 +1471,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Garden/Beds.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1188,7 +1505,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Garden/Beds.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1221,7 +1539,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Garden/Beds.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1254,7 +1573,8 @@
          "tokens": 434,
          "source": "estimate",
          "target": "01-Projects/Garden/Beds.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -1286,7 +1606,9 @@
        "source": "estimate",
        "target": "01-Projects/Garden/Beds.md",
        "target_kind": "path",
-       "times": 9
+       "tool": "mcp__my-notes__read_note",
+       "times": 9,
+       "fill_group": "memory"
       }
      ],
      "more": 0
@@ -1300,6 +1622,7 @@
        "source": "estimate",
        "target": "01-Projects/Garden/Beds.md",
        "target_kind": "path",
+       "tool": "mcp__my-notes__read_note",
        "times": 9
       }
      ],
@@ -1343,9 +1666,10 @@
      {
       "name": "Not in the transcript",
       "kind": "other",
-      "tokens": 43000,
+      "tokens": 41800,
       "source": "estimate",
       "times": 1,
+      "fill_group": "tools",
       "group": "Messages"
      },
      {
@@ -1355,14 +1679,18 @@
       "source": "estimate",
       "target": "01-Projects/Garden/Beds.md",
       "target_kind": "path",
+      "tool": "mcp__my-notes__read_note",
       "times": 9,
+      "fill_group": "memory",
       "group": "Vault notes"
      },
      {
       "name": "list_tasks",
-      "tokens": 1200,
+      "tokens": 1207,
       "source": "reported",
       "key": "mcp__my__tracker__list_tasks",
+      "fill_group": "servers",
+      "listed": 1200,
       "parent": "my__tracker",
       "group": "MCP tools"
      },
@@ -1371,6 +1699,7 @@
       "tokens": 1200,
       "source": "reported",
       "kind": "Project",
+      "fill_group": "memory",
       "group": "Memory files"
      },
      {
@@ -1381,13 +1710,16 @@
       "target": "append_log_line",
       "target_kind": "text",
       "times": 1,
+      "fill_group": "conversation",
       "group": "Messages"
      },
      {
       "name": "read_note",
-      "tokens": 900,
+      "tokens": 906,
       "source": "reported",
       "key": "mcp__my-notes__read_note",
+      "fill_group": "servers",
+      "listed": 900,
       "parent": "my-notes",
       "group": "MCP tools"
      },
@@ -1396,13 +1728,16 @@
       "tokens": 800,
       "source": "reported",
       "kind": "Project",
+      "fill_group": "memory",
       "group": "Memory files"
      },
      {
       "name": "write_note",
-      "tokens": 700,
+      "tokens": 704,
       "source": "reported",
       "key": "mcp__my-notes__write_note",
+      "fill_group": "servers",
+      "listed": 700,
       "parent": "my-notes",
       "group": "MCP tools"
      },
@@ -1411,7 +1746,9 @@
       "kind": "tool",
       "tokens": 621,
       "source": "estimate",
+      "tool": "mcp__my-notes__append_log_line",
       "times": 1,
+      "fill_group": "tools",
       "group": "Messages"
      },
      {
@@ -1422,6 +1759,7 @@
       "target": "read_note",
       "target_kind": "text",
       "times": 9,
+      "fill_group": "conversation",
       "group": "Messages"
      }
     ],
@@ -1573,10 +1911,21 @@
   "answer": {
    "thread": "thread-bakery",
    "state": "ok",
+   "thread_state": "idle",
+   "waiting_known": true,
+   "link": "https://app.t3.codes/threads/env-page/thread-bakery",
+   "waiting": null,
+   "near": false,
+   "frees": null,
+   "turns_left": {
+    "turns": 237,
+    "mark": "≈"
+   },
    "account": "acme",
    "provider": "claude",
    "title": "Order form",
    "context": {
+    "groups": null,
     "tokens": 48500,
     "window": 200000,
     "limit": 167000,
@@ -1662,14 +2011,17 @@
        "source": "estimate",
        "target": "append_log_line",
        "target_kind": "text",
-       "times": 2
+       "times": 2,
+       "fill_group": "conversation"
       },
       {
        "name": "append_log_line",
        "kind": "tool",
        "tokens": 5002,
        "source": "estimate",
-       "times": 2
+       "tool": "mcp__my-notes__append_log_line",
+       "times": 2,
+       "fill_group": "tools"
       },
       {
        "name": "Reply",
@@ -1678,7 +2030,8 @@
        "source": "estimate",
        "target": "read_note",
        "target_kind": "text",
-       "times": 10
+       "times": 10,
+       "fill_group": "conversation"
       },
       {
        "name": "Reply",
@@ -1687,7 +2040,8 @@
        "source": "estimate",
        "target": "write_note",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Reply",
@@ -1696,7 +2050,8 @@
        "source": "estimate",
        "target": "Grep",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Grep",
@@ -1705,7 +2060,8 @@
        "source": "estimate",
        "target": "Garden plans",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "tools"
       },
       {
        "name": "Read",
@@ -1714,7 +2070,8 @@
        "source": "estimate",
        "target": "<code>/Shop-Site/README.md",
        "target_kind": "path",
-       "times": 1
+       "times": 1,
+       "fill_group": "tools"
       },
       {
        "name": "Reply",
@@ -1723,7 +2080,8 @@
        "source": "estimate",
        "target": "Read",
        "target_kind": "text",
-       "times": 2
+       "times": 2,
+       "fill_group": "conversation"
       },
       {
        "name": "Read",
@@ -1732,7 +2090,8 @@
        "source": "estimate",
        "target": "01-Projects/Garden/Garden.md",
        "target_kind": "path",
-       "times": 1
+       "times": 1,
+       "fill_group": "tools"
       },
       {
        "name": "Your prompt",
@@ -1741,7 +2100,8 @@
        "source": "estimate",
        "target": "And step 1",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -1750,7 +2110,8 @@
        "source": "estimate",
        "target": "And step 10",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -1759,7 +2120,8 @@
        "source": "estimate",
        "target": "And step 2",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -1768,7 +2130,8 @@
        "source": "estimate",
        "target": "And step 3",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -1777,7 +2140,8 @@
        "source": "estimate",
        "target": "And step 4",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -1786,7 +2150,8 @@
        "source": "estimate",
        "target": "And step 5",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -1795,7 +2160,8 @@
        "source": "estimate",
        "target": "And step 6",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -1804,7 +2170,8 @@
        "source": "estimate",
        "target": "And step 7",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -1813,7 +2180,8 @@
        "source": "estimate",
        "target": "And step 8",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       },
       {
        "name": "Your prompt",
@@ -1822,7 +2190,8 @@
        "source": "estimate",
        "target": "And step 9",
        "target_kind": "text",
-       "times": 1
+       "times": 1,
+       "fill_group": "conversation"
       }
      ],
      "more": 0,
@@ -1865,7 +2234,8 @@
          "tokens": 349,
          "source": "estimate",
          "target": "01-Projects/Garden/Garden.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         }
        ],
        "more": 0
@@ -1890,7 +2260,8 @@
          "tokens": 761,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__write_note"
         }
        ],
        "more": 0
@@ -1913,7 +2284,8 @@
          "name": "append_log_line",
          "kind": "tool",
          "tokens": 4847,
-         "source": "estimate"
+         "source": "estimate",
+         "tool": "mcp__my-notes__append_log_line"
         }
        ],
        "more": 0
@@ -1936,7 +2308,8 @@
          "name": "append_log_line",
          "kind": "tool",
          "tokens": 155,
-         "source": "estimate"
+         "source": "estimate",
+         "tool": "mcp__my-notes__append_log_line"
         }
        ],
        "more": 0
@@ -2036,7 +2409,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -2069,7 +2443,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -2102,7 +2477,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -2135,7 +2511,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -2168,7 +2545,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -2201,7 +2579,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -2234,7 +2613,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -2267,7 +2647,8 @@
          "tokens": 435,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -2300,7 +2681,8 @@
          "tokens": 434,
          "source": "estimate",
          "target": "01-Projects/Bakery/Oven.md",
-         "target_kind": "path"
+         "target_kind": "path",
+         "tool": "mcp__my-notes__read_note"
         },
         {
          "name": "Reply",
@@ -2332,7 +2714,9 @@
        "source": "estimate",
        "target": "01-Projects/Bakery/Oven.md",
        "target_kind": "path",
-       "times": 9
+       "tool": "mcp__my-notes__read_note",
+       "times": 9,
+       "fill_group": "memory"
       },
       {
        "name": "write_note",
@@ -2341,7 +2725,9 @@
        "source": "estimate",
        "target": "01-Projects/Bakery/Oven.md",
        "target_kind": "path",
-       "times": 1
+       "tool": "mcp__my-notes__write_note",
+       "times": 1,
+       "fill_group": "memory"
       },
       {
        "name": "read_note",
@@ -2350,7 +2736,9 @@
        "source": "estimate",
        "target": "01-Projects/Garden/Garden.md",
        "target_kind": "path",
-       "times": 1
+       "tool": "mcp__my-notes__read_note",
+       "times": 1,
+       "fill_group": "memory"
       }
      ],
      "more": 0
@@ -2364,6 +2752,7 @@
        "source": "estimate",
        "target": "01-Projects/Bakery/Oven.md",
        "target_kind": "path",
+       "tool": "mcp__my-notes__read_note",
        "times": 9
       }
      ],
@@ -2382,6 +2771,7 @@
       "target": "append_log_line",
       "target_kind": "text",
       "times": 2,
+      "fill_group": "conversation",
       "group": "Messages"
      },
      {
@@ -2389,7 +2779,9 @@
       "kind": "tool",
       "tokens": 5002,
       "source": "estimate",
+      "tool": "mcp__my-notes__append_log_line",
       "times": 2,
+      "fill_group": "tools",
       "group": "Messages"
      },
      {
@@ -2399,7 +2791,9 @@
       "source": "estimate",
       "target": "01-Projects/Bakery/Oven.md",
       "target_kind": "path",
+      "tool": "mcp__my-notes__read_note",
       "times": 9,
+      "fill_group": "memory",
       "group": "Vault notes"
      },
      {
@@ -2410,6 +2804,7 @@
       "target": "read_note",
       "target_kind": "text",
       "times": 10,
+      "fill_group": "conversation",
       "group": "Messages"
      },
      {
@@ -2420,6 +2815,7 @@
       "target": "write_note",
       "target_kind": "text",
       "times": 1,
+      "fill_group": "conversation",
       "group": "Messages"
      },
      {
@@ -2430,6 +2826,7 @@
       "target": "Grep",
       "target_kind": "text",
       "times": 1,
+      "fill_group": "conversation",
       "group": "Messages"
      },
      {
@@ -2440,6 +2837,7 @@
       "target": "Garden plans",
       "target_kind": "text",
       "times": 1,
+      "fill_group": "tools",
       "group": "Messages"
      },
      {
@@ -2449,7 +2847,9 @@
       "source": "estimate",
       "target": "01-Projects/Bakery/Oven.md",
       "target_kind": "path",
+      "tool": "mcp__my-notes__write_note",
       "times": 1,
+      "fill_group": "memory",
       "group": "Vault notes"
      },
      {
@@ -2460,6 +2860,7 @@
       "target": "<code>/Shop-Site/README.md",
       "target_kind": "path",
       "times": 1,
+      "fill_group": "tools",
       "group": "Messages"
      },
      {
@@ -2469,7 +2870,9 @@
       "source": "estimate",
       "target": "01-Projects/Garden/Garden.md",
       "target_kind": "path",
+      "tool": "mcp__my-notes__read_note",
       "times": 1,
+      "fill_group": "memory",
       "group": "Vault notes"
      }
     ],
@@ -2662,6 +3065,13 @@
   "answer": {
    "thread": "thread-nobody",
    "state": "unknown",
+   "thread_state": null,
+   "waiting_known": false,
+   "link": null,
+   "waiting": null,
+   "near": null,
+   "frees": null,
+   "turns_left": null,
    "account": null,
    "provider": null,
    "title": null,
@@ -2728,38 +3138,159 @@
   }
  },
  {
-  "route": "POST /api/threads",
+  "route": "POST /api/active",
   "request": {},
   "status": 200,
   "answer": {
    "threads": [
     {
-     "account": "acme",
-     "session": "22222222-2222-4333-8444-555555555555",
-     "title": "Order form",
-     "cwd": "<code>/Shop-Site",
-     "model": "claude-opus-5-5",
-     "tokens": 48500,
-     "window": 200000,
-     "limit": 167000,
-     "share": 0.2904,
-     "updated": "2026-03-10T07:45:00.000Z",
-     "thread": "thread-bakery"
+     "thread": "thread-garden",
+     "title": "Plan the beds",
+     "project": null,
+     "machine": "my-laptop",
+     "state": "idle",
+     "since": "2026-03-10T07:37:00.000Z",
+     "waiting_known": true,
+     "tokens": 56500,
+     "compacts_at": 167000,
+     "share": 0.3383,
+     "near": false,
+     "groups": {
+      "conversation": 1965,
+      "tools": 42421,
+      "servers": 3300,
+      "memory": 6114,
+      "system": 2700
+     },
+     "reserve": 33000,
+     "frees": {
+      "tokens": 32386,
+      "mark": "≈"
+     },
+     "turns_left": {
+      "turns": 221,
+      "mark": "≈"
+     },
+     "ridge": {
+      "points": [
+       [
+        "2026-03-10T07:01:00.000Z",
+        20000
+       ],
+       [
+        "2026-03-10T07:03:00.000Z",
+        30000
+       ],
+       [
+        "2026-03-10T07:05:00.000Z",
+        167000
+       ],
+       [
+        "2026-03-10T07:05:00.000Z",
+        12000
+       ],
+       [
+        "2026-03-10T07:06:00.000Z",
+        50000
+       ],
+       [
+        "2026-03-10T07:09:00.000Z",
+        52000
+       ],
+       [
+        "2026-03-10T07:12:00.000Z",
+        52500
+       ],
+       [
+        "2026-03-10T07:15:00.000Z",
+        53000
+       ],
+       [
+        "2026-03-10T07:18:00.000Z",
+        53500
+       ],
+       [
+        "2026-03-10T07:21:00.000Z",
+        54000
+       ],
+       [
+        "2026-03-10T07:24:00.000Z",
+        54500
+       ],
+       [
+        "2026-03-10T07:27:00.000Z",
+        55000
+       ],
+       [
+        "2026-03-10T07:30:00.000Z",
+        55500
+       ],
+       [
+        "2026-03-10T07:33:00.000Z",
+        56000
+       ],
+       [
+        "2026-03-10T07:36:00.000Z",
+        56500
+       ]
+      ],
+      "marks": [
+       {
+        "at": "2026-03-10T07:05:00.000Z",
+        "tokens": 167000,
+        "label": "Compacted",
+        "kind": "compaction"
+       },
+       {
+        "at": "2026-03-10T07:06:00.000Z",
+        "tokens": 50000,
+        "label": "Not in the transcript",
+        "kind": "step"
+       },
+       {
+        "at": "2026-03-10T07:09:00.000Z",
+        "tokens": 52000,
+        "label": "append_log_line",
+        "kind": "step"
+       },
+       {
+        "at": "2026-03-10T07:12:00.000Z",
+        "tokens": 52500,
+        "label": "01-Projects/Garden/Beds.md",
+        "kind": "step"
+       }
+      ]
+     },
+     "link": "https://app.t3.codes/threads/env-page/thread-garden"
     },
     {
-     "account": "personal",
-     "session": "11111111-2222-4333-8444-555555555555",
-     "title": "Plan the beds",
-     "cwd": "<code>/Garden",
-     "model": "claude-opus-5-5",
-     "tokens": 56500,
-     "window": 200000,
-     "limit": 167000,
-     "share": 0.3383,
-     "updated": "2026-03-10T07:37:00.000Z",
-     "thread": "thread-garden"
+     "thread": "thread-bakery",
+     "title": "Order form",
+     "project": {
+      "letter": "B",
+      "name": "Bakery",
+      "path": "01-Projects/Bakery/Bakery.md"
+     },
+     "machine": "my-laptop",
+     "state": "idle",
+     "since": "2026-03-10T07:45:00.000Z",
+     "waiting_known": true,
+     "tokens": 48500,
+     "compacts_at": 167000,
+     "share": 0.2904,
+     "near": false,
+     "groups": null,
+     "reserve": 33000,
+     "frees": null,
+     "turns_left": {
+      "turns": 237,
+      "mark": "≈"
+     },
+     "ridge": null,
+     "link": "https://app.t3.codes/threads/env-page/thread-bakery"
     }
-   ]
+   ],
+   "problems": []
   }
  },
  {
@@ -3081,6 +3612,711 @@
   }
  },
  {
+  "route": "POST /api/project",
+  "request": {
+   "path": "01-Projects/Bakery/Bakery.md"
+  },
+  "status": 200,
+  "answer": {
+   "path": "01-Projects/Bakery/Bakery.md",
+   "name": "Bakery",
+   "title": "Bakery",
+   "letter": "B",
+   "counts": {
+    "objectives_done": 1,
+    "objectives_total": 3,
+    "waiting": 2,
+    "threads": 1,
+    "last_touched": "2026-03-10"
+   },
+   "why": {
+    "text": "People order cakes for pickup. Each lost order costs a day.",
+    "more": false
+   },
+   "state": {
+    "text": "The order form is live. Prices come next.",
+    "more": true,
+    "changed": "2026-03-09"
+   },
+   "decisions": {
+    "items": [
+     {
+      "date": "2026-03-09",
+      "decision": "prices in one table.",
+      "why": null,
+      "beat": null,
+      "line": "2026-03-09: prices in one table."
+     },
+     {
+      "date": "2026-03-01",
+      "decision": "one form for all orders, simpler than two.",
+      "why": null,
+      "beat": null,
+      "line": "2026-03-01: one form for all orders, simpler than two."
+     }
+    ],
+    "all": [
+     {
+      "date": "2026-03-09",
+      "decision": "prices in one table.",
+      "why": null,
+      "beat": null,
+      "line": "2026-03-09: prices in one table."
+     },
+     {
+      "date": "2026-03-01",
+      "decision": "one form for all orders, simpler than two.",
+      "why": null,
+      "beat": null,
+      "line": "2026-03-01: one form for all orders, simpler than two."
+     }
+    ],
+    "total": 2
+   },
+   "waiting": {
+    "items": [
+     {
+      "kind": "blocked",
+      "title": "Bakery is blocked",
+      "detail": "Waiting for the price list",
+      "note": {
+       "path": "01-Projects/Bakery/Bakery.md",
+       "open": "<vault>/01-Projects/Bakery/Bakery.md"
+      },
+      "command": null,
+      "project": "Bakery"
+     },
+     {
+      "kind": "draft",
+      "title": "Planned the holiday menu",
+      "detail": null,
+      "note": {
+       "path": "Daily/2026-03-05.md",
+       "open": "<vault>/Daily/2026-03-05.md"
+      },
+      "command": null,
+      "id": "d1",
+      "date": "2026-03-05",
+      "project": "Bakery",
+      "what": "Planned the holiday menu",
+      "outcome": "",
+      "account": "acme",
+      "line": "- [[Bakery]] Planned the holiday menu (auto:session, acme) ^d1"
+     }
+    ],
+    "totals": {
+     "question": 0,
+     "error": 0,
+     "check": 0,
+     "access": 0,
+     "blocked": 1,
+     "machine": 0,
+     "draft": 1
+    },
+    "total": 2
+   },
+   "objectives": {
+    "items": [
+     {
+      "text": "Holiday menu page",
+      "line": "- [ ] Holiday menu page",
+      "done": false,
+      "done_on": null,
+      "section": null,
+      "depth": 0,
+      "in_thread": false
+     },
+     {
+      "text": "Photos of the cakes",
+      "line": "- [ ] Photos of the cakes",
+      "done": false,
+      "done_on": null,
+      "section": "Later",
+      "depth": 0,
+      "in_thread": false
+     },
+     {
+      "text": "Order form",
+      "line": "- [x] Order form ✅ 2026-03-10",
+      "done": true,
+      "done_on": "2026-03-10",
+      "section": null,
+      "depth": 0,
+      "in_thread": false
+     }
+    ],
+    "writable": true,
+    "done": 1,
+    "total": 3
+   },
+   "threads": [
+    {
+     "thread": "thread-bakery",
+     "title": "Order form",
+     "project": {
+      "letter": "B",
+      "name": "Bakery",
+      "path": "01-Projects/Bakery/Bakery.md"
+     },
+     "machine": "my-laptop",
+     "state": "idle",
+     "since": "2026-03-10T07:45:00.000Z",
+     "waiting_known": true,
+     "tokens": 48500,
+     "compacts_at": 167000,
+     "share": 0.2904,
+     "near": false,
+     "groups": null,
+     "reserve": 33000,
+     "frees": null,
+     "turns_left": {
+      "turns": 237,
+      "mark": "≈"
+     },
+     "ridge": null,
+     "link": "https://app.t3.codes/threads/env-page/thread-bakery"
+    }
+   ],
+   "activity": {
+    "items": [
+     {
+      "kind": "log",
+      "at": "2026-03-10",
+      "text": "Fixed the form rejecting long names",
+      "outcome": ""
+     },
+     {
+      "kind": "log",
+      "at": "2026-03-10",
+      "text": "22 commits",
+      "outcome": "latest: tidy the form"
+     },
+     {
+      "kind": "log",
+      "at": "2026-03-10",
+      "text": "Fixed the order form",
+      "outcome": "Live, two orders resent"
+     },
+     {
+      "kind": "tick",
+      "at": "2026-03-10",
+      "text": "Order form",
+      "outcome": null
+     },
+     {
+      "kind": "decision",
+      "at": "2026-03-09",
+      "text": "prices in one table.",
+      "outcome": null
+     },
+     {
+      "kind": "decision",
+      "at": "2026-03-01",
+      "text": "one form for all orders, simpler than two.",
+      "outcome": null
+     }
+    ],
+    "total": 6,
+    "page": 0
+   },
+   "links": {
+    "nodes": [
+     {
+      "path": "01-Projects/Garden/Garden.md",
+      "title": "Garden",
+      "kind": "project",
+      "links": 6
+     },
+     {
+      "path": "Daily/2026-03-05.md",
+      "title": "2026-03-05",
+      "kind": "daily",
+      "links": 2
+     },
+     {
+      "path": "Daily/2026-03-10.md",
+      "title": "2026-03-10",
+      "kind": "daily",
+      "links": 2
+     },
+     {
+      "path": "01-Projects/Bakery/Oven.md",
+      "title": "Oven",
+      "kind": "note",
+      "links": 1
+     }
+    ],
+    "edges": [
+     [
+      "01-Projects/Garden/Garden.md",
+      "Daily/2026-03-05.md"
+     ],
+     [
+      "01-Projects/Garden/Garden.md",
+      "Daily/2026-03-10.md"
+     ]
+    ],
+    "points": [
+     {
+      "of": [
+       "01-Projects/Garden/Garden.md"
+      ]
+     },
+     {
+      "of": [
+       "01-Projects/Garden/Garden.md"
+      ]
+     },
+     {
+      "of": [
+       "01-Projects/Garden/Garden.md"
+      ]
+     }
+    ],
+    "total": 4,
+    "more": 0
+   }
+  }
+ },
+ {
+  "route": "POST /api/project",
+  "request": {
+   "path": "01-Projects/Garden/Garden.md"
+  },
+  "status": 200,
+  "answer": {
+   "path": "01-Projects/Garden/Garden.md",
+   "name": "Garden",
+   "title": "Garden",
+   "letter": "G",
+   "counts": {
+    "objectives_done": 0,
+    "objectives_total": 4,
+    "waiting": 1,
+    "threads": 0,
+    "last_touched": "2026-03-10"
+   },
+   "why": null,
+   "state": null,
+   "decisions": null,
+   "waiting": {
+    "items": [
+     {
+      "kind": "draft",
+      "title": "Labelled the photos",
+      "detail": "41 photos",
+      "note": {
+       "path": "Daily/2026-03-10.md",
+       "open": "<vault>/Daily/2026-03-10.md"
+      },
+      "command": null,
+      "id": "d2",
+      "date": "2026-03-10",
+      "project": "Garden",
+      "what": "Labelled the photos",
+      "outcome": "41 photos",
+      "account": "",
+      "line": "- [[Garden]] Labelled the photos → 41 photos (auto:session) ^d2"
+     }
+    ],
+    "totals": {
+     "question": 0,
+     "error": 0,
+     "check": 0,
+     "access": 0,
+     "blocked": 0,
+     "machine": 0,
+     "draft": 1
+    },
+    "total": 1
+   },
+   "objectives": {
+    "items": [
+     {
+      "text": "Check the two beds",
+      "line": "- [ ] Check the two beds",
+      "done": false,
+      "done_on": null,
+      "section": "Now",
+      "depth": 0,
+      "in_thread": false
+     },
+     {
+      "text": "Order seeds",
+      "line": "- [ ] Order seeds",
+      "done": false,
+      "done_on": null,
+      "section": "Now",
+      "depth": 0,
+      "in_thread": false
+     },
+     {
+      "text": "Compost",
+      "line": "- [ ] Compost",
+      "done": false,
+      "done_on": null,
+      "section": "Later",
+      "depth": 0,
+      "in_thread": false
+     },
+     {
+      "text": "Fence",
+      "line": "- [ ] Fence",
+      "done": false,
+      "done_on": null,
+      "section": "Later",
+      "depth": 0,
+      "in_thread": false
+     }
+    ],
+    "writable": true,
+    "done": 0,
+    "total": 4
+   },
+   "threads": [],
+   "activity": {
+    "items": [
+     {
+      "kind": "log",
+      "at": "2026-03-10",
+      "text": "Checked the frost dates",
+      "outcome": "Last frost around 20 April"
+     },
+     {
+      "kind": "log",
+      "at": "2026-03-08",
+      "text": "1 commit",
+      "outcome": "latest: add the seed list"
+     },
+     {
+      "kind": "log",
+      "at": "2026-03-05",
+      "text": "Moved the seed list",
+      "outcome": "Old list archived → kept a copy"
+     },
+     {
+      "kind": "log",
+      "at": "2026-02-20",
+      "text": "Too old for the page",
+      "outcome": ""
+     }
+    ],
+    "total": 4,
+    "page": 0
+   },
+   "links": {
+    "nodes": [
+     {
+      "path": "01-Projects/Bakery/Bakery.md",
+      "title": "Bakery",
+      "kind": "project",
+      "links": 4
+     },
+     {
+      "path": "Daily/2026-03-05.md",
+      "title": "2026-03-05",
+      "kind": "daily",
+      "links": 2
+     },
+     {
+      "path": "Daily/2026-03-10.md",
+      "title": "2026-03-10",
+      "kind": "daily",
+      "links": 2
+     },
+     {
+      "path": "Daily/2026-02-20.md",
+      "title": "2026-02-20",
+      "kind": "daily",
+      "links": 1
+     },
+     {
+      "path": "Daily/2026-03-08.md",
+      "title": "2026-03-08",
+      "kind": "daily",
+      "links": 1
+     },
+     {
+      "path": "01-Projects/Garden/Beds.md",
+      "title": "Beds",
+      "kind": "note",
+      "links": 1
+     }
+    ],
+    "edges": [
+     [
+      "01-Projects/Bakery/Bakery.md",
+      "Daily/2026-03-05.md"
+     ],
+     [
+      "01-Projects/Bakery/Bakery.md",
+      "Daily/2026-03-10.md"
+     ]
+    ],
+    "points": [
+     {
+      "of": [
+       "01-Projects/Bakery/Bakery.md"
+      ]
+     }
+    ],
+    "total": 6,
+    "more": 0
+   }
+  }
+ },
+ {
+  "route": "POST /api/project",
+  "request": {
+   "path": "01-Projects/Bakery/Oven.md"
+  },
+  "status": 400,
+  "answer": {
+   "error": "01-Projects/Bakery/Oven.md isn't a project note: its type is note."
+  }
+ },
+ {
+  "route": "POST /api/project",
+  "request": {
+   "path": "01-Projects/Nope/Nope.md"
+  },
+  "status": 404,
+  "answer": {
+   "error": "There is nothing here to show: no such file, or no access to it."
+  }
+ },
+ {
+  "route": "POST /api/project",
+  "request": {
+   "path": "01-Projects/Bakery/Bakery.md",
+   "page": 1
+  },
+  "status": 200,
+  "answer": {
+   "path": "01-Projects/Bakery/Bakery.md",
+   "name": "Bakery",
+   "title": "Bakery",
+   "letter": "B",
+   "counts": {
+    "objectives_done": 1,
+    "objectives_total": 3,
+    "waiting": 2,
+    "threads": 1,
+    "last_touched": "2026-03-10"
+   },
+   "why": {
+    "text": "People order cakes for pickup. Each lost order costs a day.",
+    "more": false
+   },
+   "state": {
+    "text": "The order form is live. Prices come next.",
+    "more": true,
+    "changed": "2026-03-09"
+   },
+   "decisions": {
+    "items": [
+     {
+      "date": "2026-03-09",
+      "decision": "prices in one table.",
+      "why": null,
+      "beat": null,
+      "line": "2026-03-09: prices in one table."
+     },
+     {
+      "date": "2026-03-01",
+      "decision": "one form for all orders, simpler than two.",
+      "why": null,
+      "beat": null,
+      "line": "2026-03-01: one form for all orders, simpler than two."
+     }
+    ],
+    "all": [
+     {
+      "date": "2026-03-09",
+      "decision": "prices in one table.",
+      "why": null,
+      "beat": null,
+      "line": "2026-03-09: prices in one table."
+     },
+     {
+      "date": "2026-03-01",
+      "decision": "one form for all orders, simpler than two.",
+      "why": null,
+      "beat": null,
+      "line": "2026-03-01: one form for all orders, simpler than two."
+     }
+    ],
+    "total": 2
+   },
+   "waiting": {
+    "items": [
+     {
+      "kind": "blocked",
+      "title": "Bakery is blocked",
+      "detail": "Waiting for the price list",
+      "note": {
+       "path": "01-Projects/Bakery/Bakery.md",
+       "open": "<vault>/01-Projects/Bakery/Bakery.md"
+      },
+      "command": null,
+      "project": "Bakery"
+     },
+     {
+      "kind": "draft",
+      "title": "Planned the holiday menu",
+      "detail": null,
+      "note": {
+       "path": "Daily/2026-03-05.md",
+       "open": "<vault>/Daily/2026-03-05.md"
+      },
+      "command": null,
+      "id": "d1",
+      "date": "2026-03-05",
+      "project": "Bakery",
+      "what": "Planned the holiday menu",
+      "outcome": "",
+      "account": "acme",
+      "line": "- [[Bakery]] Planned the holiday menu (auto:session, acme) ^d1"
+     }
+    ],
+    "totals": {
+     "question": 0,
+     "error": 0,
+     "check": 0,
+     "access": 0,
+     "blocked": 1,
+     "machine": 0,
+     "draft": 1
+    },
+    "total": 2
+   },
+   "objectives": {
+    "items": [
+     {
+      "text": "Holiday menu page",
+      "line": "- [ ] Holiday menu page",
+      "done": false,
+      "done_on": null,
+      "section": null,
+      "depth": 0,
+      "in_thread": false
+     },
+     {
+      "text": "Photos of the cakes",
+      "line": "- [ ] Photos of the cakes",
+      "done": false,
+      "done_on": null,
+      "section": "Later",
+      "depth": 0,
+      "in_thread": false
+     },
+     {
+      "text": "Order form",
+      "line": "- [x] Order form ✅ 2026-03-10",
+      "done": true,
+      "done_on": "2026-03-10",
+      "section": null,
+      "depth": 0,
+      "in_thread": false
+     }
+    ],
+    "writable": true,
+    "done": 1,
+    "total": 3
+   },
+   "threads": [
+    {
+     "thread": "thread-bakery",
+     "title": "Order form",
+     "project": {
+      "letter": "B",
+      "name": "Bakery",
+      "path": "01-Projects/Bakery/Bakery.md"
+     },
+     "machine": "my-laptop",
+     "state": "idle",
+     "since": "2026-03-10T07:45:00.000Z",
+     "waiting_known": true,
+     "tokens": 48500,
+     "compacts_at": 167000,
+     "share": 0.2904,
+     "near": false,
+     "groups": null,
+     "reserve": 33000,
+     "frees": null,
+     "turns_left": {
+      "turns": 237,
+      "mark": "≈"
+     },
+     "ridge": null,
+     "link": "https://app.t3.codes/threads/env-page/thread-bakery"
+    }
+   ],
+   "activity": {
+    "items": [],
+    "total": 6,
+    "page": 1
+   },
+   "links": {
+    "nodes": [
+     {
+      "path": "01-Projects/Garden/Garden.md",
+      "title": "Garden",
+      "kind": "project",
+      "links": 6
+     },
+     {
+      "path": "Daily/2026-03-05.md",
+      "title": "2026-03-05",
+      "kind": "daily",
+      "links": 2
+     },
+     {
+      "path": "Daily/2026-03-10.md",
+      "title": "2026-03-10",
+      "kind": "daily",
+      "links": 2
+     },
+     {
+      "path": "01-Projects/Bakery/Oven.md",
+      "title": "Oven",
+      "kind": "note",
+      "links": 1
+     }
+    ],
+    "edges": [
+     [
+      "01-Projects/Garden/Garden.md",
+      "Daily/2026-03-05.md"
+     ],
+     [
+      "01-Projects/Garden/Garden.md",
+      "Daily/2026-03-10.md"
+     ]
+    ],
+    "points": [
+     {
+      "of": [
+       "01-Projects/Garden/Garden.md"
+      ]
+     },
+     {
+      "of": [
+       "01-Projects/Garden/Garden.md"
+      ]
+     },
+     {
+      "of": [
+       "01-Projects/Garden/Garden.md"
+      ]
+     }
+    ],
+    "total": 4,
+    "more": 0
+   }
+  }
+ },
+ {
   "route": "POST /api/objectives",
   "request": {
    "path": "01-Projects/Bakery/Bakery.md"
@@ -3247,6 +4483,7 @@
      "id": "3f9847c3a7a411fad32272c018a32910",
      "account": "acme",
      "where": "-code-shop",
+     "project": null,
      "title": "Deploying the shop",
      "description": "How it goes live.",
      "type": "",
@@ -3259,6 +4496,7 @@
      "id": "ac8aadfe64c50bc978fce51dc0f8e770",
      "account": "personal",
      "where": "-code-garden",
+     "project": null,
      "title": "Garden tools",
      "description": "Where they are.",
      "type": "",
@@ -3271,6 +4509,7 @@
      "id": "da250113d445d6c9de24e5b49191b618",
      "account": "personal",
      "where": "vault",
+     "project": null,
      "title": "Writing style",
      "description": "Short sentences.",
      "type": "",
@@ -3280,7 +4519,49 @@
      "version": "047cb8c43396c81ae2f0e9cb90396611a61b0adf788fee429e88ce500ba8a24e"
     }
    ],
-   "trash": []
+   "trash": [],
+   "new": {
+    "items": [
+     {
+      "kind": "memory",
+      "title": "Deploying the shop",
+      "path": null,
+      "project": null,
+      "at": "<time>",
+      "id": "3f9847c3a7a411fad32272c018a32910"
+     },
+     {
+      "kind": "memory",
+      "title": "Garden tools",
+      "path": null,
+      "project": null,
+      "at": "<time>",
+      "id": "ac8aadfe64c50bc978fce51dc0f8e770"
+     },
+     {
+      "kind": "memory",
+      "title": "Writing style",
+      "path": null,
+      "project": null,
+      "at": "<time>",
+      "id": "da250113d445d6c9de24e5b49191b618"
+     },
+     {
+      "kind": "decision",
+      "title": "prices in one table.",
+      "path": "01-Projects/Bakery/Bakery.md",
+      "project": "Bakery",
+      "at": "2026-03-09",
+      "id": null
+     }
+    ],
+    "total": 4,
+    "state": "ok",
+    "message": null,
+    "fix": null,
+    "marked_at": null,
+    "days": 7
+   }
   }
  },
  {
@@ -3332,6 +4613,7 @@
      "id": "ac8aadfe64c50bc978fce51dc0f8e770",
      "account": "personal",
      "where": "-code-garden",
+     "project": null,
      "title": "Garden tools",
      "description": "Where they are.",
      "type": "",
@@ -3344,6 +4626,7 @@
      "id": "da250113d445d6c9de24e5b49191b618",
      "account": "personal",
      "where": "vault",
+     "project": null,
      "title": "Writing style",
      "description": "Short sentences.",
      "type": "",
@@ -3360,7 +4643,41 @@
      "where": "-code-shop",
      "deleted": "<time>"
     }
-   ]
+   ],
+   "new": {
+    "items": [
+     {
+      "kind": "memory",
+      "title": "Garden tools",
+      "path": null,
+      "project": null,
+      "at": "<time>",
+      "id": "ac8aadfe64c50bc978fce51dc0f8e770"
+     },
+     {
+      "kind": "memory",
+      "title": "Writing style",
+      "path": null,
+      "project": null,
+      "at": "<time>",
+      "id": "da250113d445d6c9de24e5b49191b618"
+     },
+     {
+      "kind": "decision",
+      "title": "prices in one table.",
+      "path": "01-Projects/Bakery/Bakery.md",
+      "project": "Bakery",
+      "at": "2026-03-09",
+      "id": null
+     }
+    ],
+    "total": 3,
+    "state": "ok",
+    "message": null,
+    "fix": null,
+    "marked_at": null,
+    "days": 7
+   }
   }
  },
  {
@@ -3393,118 +4710,111 @@
   "answer": {
    "settings": {
     "open_in_threads": false,
-    "theme": "erudition",
+    "theme": "ridge",
     "appearance": "system",
-    "accent": ""
+    "accent": "",
+    "idle_hours": 2,
+    "today_lines": 12,
+    "near_limit": 80,
+    "motion": "system",
+    "breakdown_open": "largest"
    },
    "look": {
-    "theme": "erudition",
+    "theme": "ridge",
     "palettes": {
      "light": {
-      "canvas": "#fafaf9",
-      "surface": "#ffffff",
-      "text": "#181818",
-      "textMuted": "#5b5b5a",
-      "border": "#d2d2d1",
-      "input": "#868685",
-      "accent": "#4f5bd5",
+      "canvas": "#f4f1ec",
+      "surface": "#f9f8f5",
+      "text": "#1a1815",
+      "textMuted": "#5d5a56",
+      "border": "#cdcac5",
+      "input": "#888681",
+      "accent": "#d0251c",
       "accentForeground": "#ffffff",
-      "accentSurface": "#e7ebf7",
-      "focus": "#4f5bd5",
+      "accentSurface": "#f4dfd8",
+      "accentFill": "#d42a20",
+      "accentFillForeground": "#ffffff",
+      "focus": "#d0251c",
       "error": "#b7191c",
-      "codeBackground": "#eeeeed",
-      "changeBackground": "#e1e1e0",
+      "codeBackground": "#e8e5e0",
+      "changeBackground": "#dbd8d3",
       "searchMatchBackground": "#fae8a2",
-      "contextSetup": "#6044b5",
-      "contextConversation": "#1a7acb",
-      "contextNotes": "#c78600"
+      "panel": "#0b0b0c",
+      "panelText": "#ebebec",
+      "panelMuted": "#aaaaac",
+      "panelAccent": "#e23b2e",
+      "rule": "#888681",
+      "ok": "#2f8a57",
+      "contextConversation": "#141414",
+      "contextToolResults": "#b86e00",
+      "contextServers": "#3b569e",
+      "contextMemory": "#4c8141",
+      "contextSystem": "#8d8881",
+      "panelContextConversation": "#ededf0",
+      "panelContextToolResults": "#e3a549",
+      "panelContextServers": "#63afee",
+      "panelContextMemory": "#9bd38e",
+      "panelContextSystem": "#76767e"
      },
      "dark": {
-      "canvas": "#161615",
-      "surface": "#20201f",
-      "text": "#ebebea",
-      "textMuted": "#ababa9",
-      "border": "#353534",
-      "input": "#6c6c6b",
-      "accent": "#6a7bf8",
+      "canvas": "#0b0b0c",
+      "surface": "#151516",
+      "text": "#ebebec",
+      "textMuted": "#aaaaac",
+      "border": "#29292a",
+      "input": "#636364",
+      "accent": "#ea4235",
       "accentForeground": "#111113",
-      "accentSurface": "#1e2130",
-      "focus": "#6a7bf8",
+      "accentSurface": "#271412",
+      "accentFill": "#d42a20",
+      "accentFillForeground": "#ffffff",
+      "focus": "#ea4235",
       "error": "#f97770",
-      "codeBackground": "#2a2a29",
-      "changeBackground": "#383837",
+      "codeBackground": "#1e1e1f",
+      "changeBackground": "#2b2b2c",
       "searchMatchBackground": "#5b4c0d",
-      "contextSetup": "#876fe4",
-      "contextConversation": "#449df0",
-      "contextNotes": "#efa831"
+      "panel": "#f4f1ec",
+      "panelText": "#1a1815",
+      "panelMuted": "#5d5a56",
+      "panelAccent": "#d0251c",
+      "rule": "#808081",
+      "ok": "#87cfa3",
+      "contextConversation": "#ededf0",
+      "contextToolResults": "#e3a549",
+      "contextServers": "#63afee",
+      "contextMemory": "#9bd38e",
+      "contextSystem": "#76767e",
+      "panelContextConversation": "#141414",
+      "panelContextToolResults": "#b86e00",
+      "panelContextServers": "#3b569e",
+      "panelContextMemory": "#4c8141",
+      "panelContextSystem": "#8d8881"
      }
     },
     "notes": [],
+    "missing": null,
     "themes": [
      {
-      "id": "erudition",
-      "name": "Erudition",
+      "id": "ridge",
+      "name": "Ridge",
       "source": "built-in",
       "swatch": [
-       "#fafaf9",
-       "#161615",
-       "#4f5bd5"
-      ]
-     },
-     {
-      "id": "paper",
-      "name": "Paper",
-      "source": "built-in",
-      "swatch": [
-       "#f7f3ec",
-       "#181611",
-       "#b0532c"
-      ]
-     },
-     {
-      "id": "slate",
-      "name": "Slate",
-      "source": "built-in",
-      "swatch": [
-       "#f3f5f8",
-       "#151618",
-       "#2f6fdb"
-      ]
-     },
-     {
-      "id": "moss",
-      "name": "Moss",
-      "source": "built-in",
-      "swatch": [
-       "#f4f6f1",
-       "#151713",
-       "#3d7a4f"
-      ]
-     },
-     {
-      "id": "dusk",
-      "name": "Dusk",
-      "source": "built-in",
-      "swatch": [
-       "#f9faff",
-       "#15161e",
-       "#9d8cf5"
+       "#f4f1ec",
+       "#0b0b0c",
+       "#d42a20"
       ]
      }
     ],
     "refused": [],
     "accents": {
-     "Indigo": "#4f5bd5",
-     "Blue": "#2f6fdb",
-     "Teal": "#13837a",
-     "Green": "#3d7a4f",
+     "Red": "#d42a20",
      "Amber": "#b7791f",
-     "Rust": "#b0532c",
-     "Rose": "#c2416b",
+     "Green": "#3d7a4f",
+     "Blue": "#2f6fdb",
      "Violet": "#8458d8",
-     "Graphite": "#5c6370"
+     "Rose": "#c2416b"
     },
-    "default_accent": "#4f5bd5"
+    "default_accent": "#d42a20"
    }
   }
  },
@@ -3549,9 +4859,232 @@
   }
  },
  {
+  "route": "POST /api/seen",
+  "request": {
+   "at": "2026-03-10T09:00:00+01:00"
+  },
+  "status": 200,
+  "answer": {
+   "marked_at": "2026-03-10T09:00:00+01:00"
+  }
+ },
+ {
   "route": "GET /api/home",
   "status": 200,
   "answer": {
+   "rail": {
+    "state": "ok",
+    "message": null,
+    "fix": null,
+    "counts": {
+     "memories": 3,
+     "log_today": 4,
+     "health_to_fix": 9,
+     "new": 1,
+     "waiting": 11,
+     "near": 0
+    },
+    "projects": [
+     {
+      "letter": "B",
+      "name": "Bakery",
+      "path": "01-Projects/Bakery/Bakery.md",
+      "threads": "1 thread idle",
+      "done": 1,
+      "total": 4
+     },
+     {
+      "letter": "G",
+      "name": "Garden",
+      "path": "01-Projects/Garden/Garden.md",
+      "threads": null,
+      "done": 0,
+      "total": 4
+     }
+    ],
+    "machines": [
+     {
+      "name": "my-laptop",
+      "this_machine": true,
+      "state": "failed",
+      "threads": 2,
+      "last_seen": "2026-03-10T06:00:00Z"
+     },
+     {
+      "name": "attic",
+      "this_machine": false,
+      "state": "never",
+      "threads": null,
+      "last_seen": null
+     },
+     {
+      "name": "desk-pc",
+      "this_machine": false,
+      "state": "failed",
+      "threads": null,
+      "last_seen": "2026-03-09T20:00:00Z"
+     },
+     {
+      "name": "old-pc",
+      "this_machine": false,
+      "state": "silent",
+      "threads": null,
+      "last_seen": "2026-03-01T07:00:00Z"
+     }
+    ],
+    "account": {
+     "vault": "my-vault",
+     "name": "personal",
+     "reads": null
+    },
+    "problems": []
+   },
+   "waiting": {
+    "state": "ok",
+    "message": null,
+    "fix": null,
+    "items": [
+     {
+      "kind": "check",
+      "title": "Skills failed on this machine",
+      "detail": "not linked: recipes",
+      "note": null,
+      "command": "erudition bootstrap",
+      "fix": "erudition bootstrap",
+      "host": "my-laptop",
+      "account": "personal",
+      "checked_at": "2026-03-10T06:00:00Z"
+     },
+     {
+      "kind": "check",
+      "title": "Commands failed on this machine",
+      "detail": "git not found",
+      "note": null,
+      "command": null,
+      "fix": "install it: brew install git",
+      "host": "my-laptop",
+      "account": "personal",
+      "checked_at": "2026-03-10T06:00:00Z"
+     },
+     {
+      "kind": "check",
+      "title": "Settings failed on this machine",
+      "detail": "~/.claude-acme/settings.json is stale",
+      "note": null,
+      "command": "erudition bootstrap --scope acme",
+      "fix": "erudition bootstrap --scope acme",
+      "host": "my-laptop",
+      "account": "acme",
+      "checked_at": "2026-03-10T05:00:00Z"
+     },
+     {
+      "kind": "check",
+      "title": "Settings failed on desk-pc",
+      "detail": "This is my-laptop. Run it on desk-pc; the result arrives with the vault's next sync.",
+      "note": null,
+      "command": "erudition doctor",
+      "fix": null,
+      "host": "desk-pc",
+      "account": "personal",
+      "checked_at": "2026-03-09T20:00:00Z"
+     },
+     {
+      "kind": "check",
+      "title": "Skills failed on desk-pc",
+      "detail": "This is my-laptop. Run it on desk-pc; the result arrives with the vault's next sync.",
+      "note": null,
+      "command": "erudition doctor --scope acme",
+      "fix": null,
+      "host": "desk-pc",
+      "account": "acme",
+      "checked_at": "2026-03-09T20:00:00Z"
+     },
+     {
+      "kind": "access",
+      "title": "An access change waits for your approval",
+      "detail": "+ zone shared/recipes\n+ grant acme shared/recipes read",
+      "note": null,
+      "command": "erudition access approve"
+     },
+     {
+      "kind": "blocked",
+      "title": "Bakery is blocked",
+      "detail": "Waiting for the price list",
+      "note": {
+       "path": "01-Projects/Bakery/Bakery.md",
+       "open": "<vault>/01-Projects/Bakery/Bakery.md"
+      },
+      "command": null,
+      "project": "Bakery"
+     },
+     {
+      "kind": "machine",
+      "title": "attic has never reported",
+      "detail": "This is my-laptop. Run it on attic, with Erudition 0.13.0 or newer; the result arrives with the vault's next sync.\nIf attic was renamed or is gone, remove [hosts.attic] from System/machines.toml.",
+      "note": null,
+      "command": "erudition doctor",
+      "host": "attic",
+      "checked_at": null
+     },
+     {
+      "kind": "machine",
+      "title": "old-pc has stopped reporting",
+      "detail": "This is my-laptop. Run it on old-pc, with Erudition 0.13.0 or newer; the result arrives with the vault's next sync.\nIf old-pc was renamed or is gone, remove [hosts.old-pc] from System/machines.toml.",
+      "note": null,
+      "command": "erudition doctor",
+      "host": "old-pc",
+      "checked_at": "2026-03-01T07:00:00Z"
+     },
+     {
+      "kind": "draft",
+      "title": "Planned the holiday menu",
+      "detail": null,
+      "note": {
+       "path": "Daily/2026-03-05.md",
+       "open": "<vault>/Daily/2026-03-05.md"
+      },
+      "command": null,
+      "id": "d1",
+      "date": "2026-03-05",
+      "project": "Bakery",
+      "what": "Planned the holiday menu",
+      "outcome": "",
+      "account": "acme",
+      "line": "- [[Bakery]] Planned the holiday menu (auto:session, acme) ^d1"
+     },
+     {
+      "kind": "draft",
+      "title": "Labelled the photos",
+      "detail": "41 photos",
+      "note": {
+       "path": "Daily/2026-03-10.md",
+       "open": "<vault>/Daily/2026-03-10.md"
+      },
+      "command": null,
+      "id": "d2",
+      "date": "2026-03-10",
+      "project": "Garden",
+      "what": "Labelled the photos",
+      "outcome": "41 photos",
+      "account": "",
+      "line": "- [[Garden]] Labelled the photos → 41 photos (auto:session) ^d2"
+     }
+    ],
+    "totals": {
+     "question": 0,
+     "error": 0,
+     "check": 5,
+     "access": 1,
+     "blocked": 1,
+     "machine": 2,
+     "draft": 2
+    },
+    "total": 11
+   },
+   "about": {
+    "version": "<version>",
+    "vault_pin": "0.13.0"
+   },
    "schema": 2,
    "generated_at": "<time>",
    "host": "my-laptop",
@@ -3631,7 +5164,8 @@
        "path": "01-Projects/Bakery/Bakery.md",
        "open": "<vault>/01-Projects/Bakery/Bakery.md"
       },
-      "command": null
+      "command": null,
+      "project": "Bakery"
      },
      {
       "kind": "machine",
@@ -3965,9 +5499,14 @@
    },
    "settings": {
     "open_in_threads": false,
-    "theme": "erudition",
+    "theme": "ridge",
     "appearance": "system",
-    "accent": ""
+    "accent": "",
+    "idle_hours": 2,
+    "today_lines": 12,
+    "near_limit": 80,
+    "motion": "system",
+    "breakdown_open": "largest"
    },
    "counts": {
     "open": 0,

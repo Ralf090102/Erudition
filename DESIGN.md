@@ -1,92 +1,198 @@
 ---
 version: alpha
 name: Erudition
-description: The page beside each thread and the home screen. Calm, dense and quick to scan; one accent, everything else quiet.
+description: The page beside each thread and the home screen, drawn as Ridge. A drafting sheet, black and paper, one red, big numbers, measured edges.
 colors:
-  primary: "#4f5bd5"
+  primary: "#d0251c"
   on-primary: "#ffffff"
-  neutral: "#fafaf9"
+  neutral: "#f4f1ec"
   light:
-    canvas: "#fafaf9"
-    surface: "#ffffff"
-    text: "#181818"
-    text-muted: "#5b5b5a"
-    border: "#d2d2d1"
-    input: "#868685"
-    accent: "#4f5bd5"
+    canvas: "#f4f1ec"
+    surface: "#f9f8f5"
+    text: "#1a1815"
+    text-muted: "#5d5a56"
+    border: "#cdcac5"
+    input: "#888681"
+    accent: "#d0251c"
     accent-foreground: "#ffffff"
-    accent-surface: "#e7ebf7"
+    accent-surface: "#f4dfd8"
+    accent-fill: "#d42a20"
+    accent-fill-foreground: "#ffffff"
+    focus: "#d0251c"
     error: "#b7191c"
-    code-background: "#eeeeed"
-    change-background: "#e1e1e0"
-    search-match: "#fae8a2"
-    context-setup: "#6044b5"
-    context-conversation: "#1a7acb"
-    context-notes: "#c78600"
+    code-background: "#e8e5e0"
+    change-background: "#dbd8d3"
+    search-match-background: "#fae8a2"
+    panel: "#0b0b0c"
+    panel-text: "#ebebec"
+    panel-muted: "#aaaaac"
+    panel-accent: "#e23b2e"
+    rule: "#888681"
+    ok: "#2f8a57"
+    context-conversation: "#141414"
+    context-tool-results: "#b86e00"
+    context-servers: "#3b569e"
+    context-memory: "#4c8141"
+    context-system: "#8d8881"
+    panel-context-conversation: "#ededf0"
+    panel-context-tool-results: "#e3a549"
+    panel-context-servers: "#63afee"
+    panel-context-memory: "#9bd38e"
+    panel-context-system: "#76767e"
+    context-setup: "#8d8881"
+    context-notes: "#4c8141"
   dark:
-    canvas: "#161615"
-    surface: "#20201f"
-    text: "#ebebea"
-    text-muted: "#ababa9"
-    border: "#353534"
-    input: "#6c6c6b"
-    accent: "#6a7bf8"
+    canvas: "#0b0b0c"
+    surface: "#151516"
+    text: "#ebebec"
+    text-muted: "#aaaaac"
+    border: "#29292a"
+    input: "#636364"
+    accent: "#ea4235"
     accent-foreground: "#111113"
-    accent-surface: "#1e2130"
+    accent-surface: "#271412"
+    accent-fill: "#d42a20"
+    accent-fill-foreground: "#ffffff"
+    focus: "#ea4235"
     error: "#f97770"
-    code-background: "#2a2a29"
-    change-background: "#383837"
-    search-match: "#5b4c0d"
-    context-setup: "#876fe4"
-    context-conversation: "#449df0"
-    context-notes: "#efa831"
+    code-background: "#1e1e1f"
+    change-background: "#2b2b2c"
+    search-match-background: "#5b4c0d"
+    panel: "#f4f1ec"
+    panel-text: "#1a1815"
+    panel-muted: "#5d5a56"
+    panel-accent: "#d0251c"
+    rule: "#808081"
+    ok: "#87cfa3"
+    context-conversation: "#ededf0"
+    context-tool-results: "#e3a549"
+    context-servers: "#63afee"
+    context-memory: "#9bd38e"
+    context-system: "#76767e"
+    panel-context-conversation: "#141414"
+    panel-context-tool-results: "#b86e00"
+    panel-context-servers: "#3b569e"
+    panel-context-memory: "#4c8141"
+    panel-context-system: "#8d8881"
+    context-setup: "#76767e"
+    context-notes: "#9bd38e"
 typography:
-  title:
-    fontFamily: system-ui
+  section-label:
+    fontFamily: Anton, Impact, sans-serif
+    fontSize: 20px
+    fontWeight: 400
+    lineHeight: 0.95
+    letterSpacing: 0.03em
+  brand:
+    fontFamily: Anton, Impact, sans-serif
+    fontSize: 19px
+    fontWeight: 400
+    lineHeight: 0.95
+    letterSpacing: 0.04em
+  numeral-page:
+    fontFamily: Anton, Impact, sans-serif
+    fontSize: 84px
+    fontWeight: 400
+    lineHeight: 0.95
+    letterSpacing: 0.01em
+  numeral-panel:
+    fontFamily: Anton, Impact, sans-serif
+    fontSize: 76px
+    fontWeight: 400
+    lineHeight: 0.95
+    letterSpacing: 0.01em
+  numeral-setting:
+    fontFamily: Anton, Impact, sans-serif
+    fontSize: 40px
+    fontWeight: 400
+    lineHeight: 0.95
+    letterSpacing: 0.01em
+  numeral-card:
+    fontFamily: Anton, Impact, sans-serif
+    fontSize: 34px
+    fontWeight: 400
+    lineHeight: 0.95
+    letterSpacing: 0.01em
+  numeral-count:
+    fontFamily: Anton, Impact, sans-serif
+    fontSize: 30px
+    fontWeight: 400
+    lineHeight: 0.95
+    letterSpacing: 0.01em
+  tile:
+    fontFamily: Anton, Impact, sans-serif
+    fontSize: 12px
+    fontWeight: 400
+    lineHeight: 1
+  view-title:
+    fontFamily: Montserrat, system-ui, sans-serif
     fontSize: 22px
-    fontWeight: 650
+    fontWeight: 600
+    lineHeight: 1.2
+  card-title:
+    fontFamily: Montserrat, system-ui, sans-serif
+    fontSize: 15px
+    fontWeight: 600
     lineHeight: 1.25
-    letterSpacing: -0.015em
-  heading:
-    fontFamily: system-ui
-    fontSize: 16px
-    fontWeight: 620
-    lineHeight: 1.5
-    letterSpacing: -0.01em
   body:
-    fontFamily: system-ui
-    fontSize: 15px
+    fontFamily: Montserrat, system-ui, sans-serif
+    fontSize: 13px
     fontWeight: 400
-    lineHeight: 1.5
+    lineHeight: 1.45
     fontFeature: '"tnum"'
-  note-body:
-    fontFamily: system-ui
-    fontSize: 15px
-    fontWeight: 400
-    lineHeight: 1.6
   small:
-    fontFamily: system-ui
-    fontSize: 13px
+    fontFamily: Montserrat, system-ui, sans-serif
+    fontSize: 12px
     fontWeight: 400
-    lineHeight: 1.5
-  code:
-    fontFamily: ui-monospace
-    fontSize: 13px
+    lineHeight: 1.45
+  button:
+    fontFamily: Montserrat, system-ui, sans-serif
+    fontSize: 12px
+    fontWeight: 600
+    lineHeight: 1
+  mono-label:
+    fontFamily: DM Mono, ui-monospace, monospace
+    fontSize: 10.5px
     fontWeight: 400
-    lineHeight: 1.5
+    lineHeight: 1.45
+    letterSpacing: 0.12em
 rounded:
-  sm: 5px
-  md: 8px
-  lg: 12px
-  full: 999px
+  card: 8px
+  control: 4px
+  key: 3px
+  bar: 2px
 spacing:
+  hair: 2px
   xs: 4px
   sm: 8px
-  md: 16px
-  lg: 24px
-  page-narrow: 14px
-  page: 20px
-  page-wide: 32px
+  md: 12px
+  lg: 16px
+  xl: 22px
+  gutter: 28px
+  page-narrow: 16px
+  page: 36px
+  grid: 40px
+  ruler:
+    depth: 14px
+    minor-depth: 7px
+    minor: 10px
+    major: 50px
+    edge: 1px
+  hatch:
+    line: 1px
+    period: 4px
+    period-wide: 6px
+  bar:
+    height: 10px
+    gap: 2px
+  timeline:
+    dot: 9px
+    line: 1px
+    time: 50px
+    indent: 22px
+  focus:
+    width: 2px
+    offset: 2px
 motion:
   quick:
     duration: 140ms
@@ -98,175 +204,327 @@ motion:
     duration: 600ms
     timingFunction: cubic-bezier(0.2, 0.7, 0.2, 1)
 components:
-  button-primary:
-    backgroundColor: "{colors.light.accent}"
-    textColor: "{colors.light.accent-foreground}"
-    rounded: "{rounded.md}"
-    padding: 6px 12px
-  button-primary-dark:
-    backgroundColor: "{colors.dark.accent}"
-    textColor: "{colors.dark.accent-foreground}"
-    rounded: "{rounded.md}"
-  button-secondary:
-    backgroundColor: "{colors.light.surface}"
+  sheet:
+    backgroundColor: "{colors.neutral}"
     textColor: "{colors.light.text}"
-    rounded: "{rounded.md}"
-    padding: 6px 12px
-  button-secondary-dark:
-    backgroundColor: "{colors.dark.surface}"
-    textColor: "{colors.dark.text}"
+  page:
+    backgroundColor: "{colors.light.canvas}"
+    textColor: "{colors.light.text}"
+  page-meta:
+    backgroundColor: "{colors.light.canvas}"
+    textColor: "{colors.light.text-muted}"
   card:
     backgroundColor: "{colors.light.surface}"
     textColor: "{colors.light.text}"
-    rounded: "{rounded.lg}"
+    rounded: "{rounded.card}"
     padding: 16px
-  card-dark:
-    backgroundColor: "{colors.dark.surface}"
-    textColor: "{colors.dark.text}"
   card-meta:
     backgroundColor: "{colors.light.surface}"
     textColor: "{colors.light.text-muted}"
-  card-meta-dark:
-    backgroundColor: "{colors.dark.surface}"
-    textColor: "{colors.dark.text-muted}"
-  page:
-    backgroundColor: "{colors.neutral}"
+  panel:
+    backgroundColor: "{colors.light.panel}"
+    textColor: "{colors.light.panel-text}"
+    rounded: "{rounded.card}"
+    padding: 18px
+  panel-meta:
+    backgroundColor: "{colors.light.panel}"
+    textColor: "{colors.light.panel-muted}"
+  panel-number:
+    backgroundColor: "{colors.light.panel}"
+    textColor: "{colors.light.panel-accent}"
+    typography: "{typography.numeral-panel}"
+  section-label:
+    backgroundColor: "{colors.light.canvas}"
     textColor: "{colors.light.text}"
-  page-dark:
-    backgroundColor: "{colors.dark.canvas}"
-    textColor: "{colors.dark.text}"
-  link-accent:
+    typography: "{typography.section-label}"
+  waiting-count:
     backgroundColor: "{colors.light.canvas}"
     textColor: "{colors.light.accent}"
-  link-accent-dark:
-    backgroundColor: "{colors.dark.canvas}"
-    textColor: "{colors.dark.accent}"
+    typography: "{typography.numeral-count}"
+  mono-label:
+    backgroundColor: "{colors.light.canvas}"
+    textColor: "{colors.light.text-muted}"
+    typography: "{typography.mono-label}"
+  button:
+    backgroundColor: "{colors.light.canvas}"
+    textColor: "{colors.light.text}"
+    typography: "{typography.button}"
+    rounded: "{rounded.control}"
+    padding: 8px 12px
+  button-filled:
+    backgroundColor: "{colors.light.accent-fill}"
+    textColor: "{colors.light.accent-fill-foreground}"
+    typography: "{typography.button}"
+    rounded: "{rounded.control}"
+    padding: 8px 12px
+  tile:
+    backgroundColor: "{colors.light.text}"
+    textColor: "{colors.light.canvas}"
+    typography: "{typography.tile}"
+    rounded: "{rounded.control}"
+    size: 20px
   error-line:
     backgroundColor: "{colors.light.surface}"
     textColor: "{colors.light.error}"
-  error-line-dark:
-    backgroundColor: "{colors.dark.surface}"
-    textColor: "{colors.dark.error}"
-  chip-selected:
-    backgroundColor: "{colors.light.accent-surface}"
-    textColor: "{colors.light.text}"
-    rounded: "{rounded.full}"
-  chip-selected-dark:
-    backgroundColor: "{colors.dark.accent-surface}"
-    textColor: "{colors.dark.text}"
-  toast:
-    backgroundColor: "{colors.light.text}"
-    textColor: "{colors.light.canvas}"
-    rounded: 10px
-  toast-dark:
-    backgroundColor: "{colors.dark.text}"
-    textColor: "{colors.dark.canvas}"
   code-block:
     backgroundColor: "{colors.light.code-background}"
     textColor: "{colors.light.text}"
-    typography: "{typography.code}"
-    rounded: "{rounded.md}"
-  code-block-dark:
-    backgroundColor: "{colors.dark.code-background}"
-    textColor: "{colors.dark.text}"
+    rounded: "{rounded.control}"
   search-hit:
-    backgroundColor: "{colors.light.search-match}"
+    backgroundColor: "{colors.light.search-match-background}"
     textColor: "{colors.light.text}"
-  search-hit-dark:
-    backgroundColor: "{colors.dark.search-match}"
-    textColor: "{colors.dark.text}"
-  input-field:
-    backgroundColor: "{colors.light.surface}"
-    textColor: "{colors.light.text}"
-    rounded: "{rounded.md}"
-  input-outline:
-    backgroundColor: "{colors.light.input}"
-    height: 1px
-  input-field-dark:
-    backgroundColor: "{colors.dark.surface}"
-    textColor: "{colors.dark.text}"
-  input-outline-dark:
-    backgroundColor: "{colors.dark.input}"
-    height: 1px
+  ruler:
+    backgroundColor: "{colors.light.rule}"
+    width: "{spacing.ruler.edge}"
+  working-dot:
+    backgroundColor: "{colors.light.ok}"
+    size: 7px
   divider:
     backgroundColor: "{colors.light.border}"
     height: 1px
-  divider-dark:
-    backgroundColor: "{colors.dark.border}"
+  input-outline:
+    backgroundColor: "{colors.light.input}"
     height: 1px
+  focus-ring:
+    backgroundColor: "{colors.light.focus}"
+    width: "{spacing.focus.width}"
+  chosen:
+    backgroundColor: "{colors.light.accent-surface}"
+    textColor: "{colors.light.text}"
+    rounded: "{rounded.control}"
   diff-added:
     backgroundColor: "{colors.light.change-background}"
     textColor: "{colors.light.text}"
-    typography: "{typography.code}"
+  context-setup-alias:
+    backgroundColor: "{colors.light.context-setup}"
+    height: "{spacing.bar.height}"
+  context-notes-alias:
+    backgroundColor: "{colors.light.context-notes}"
+    height: "{spacing.bar.height}"
+  context-bar:
+    height: "{spacing.bar.height}"
+    rounded: "{rounded.bar}"
+  context-conversation:
+    backgroundColor: "{colors.light.context-conversation}"
+    height: "{spacing.bar.height}"
+  context-tool-results:
+    backgroundColor: "{colors.light.context-tool-results}"
+    height: "{spacing.bar.height}"
+  context-servers:
+    backgroundColor: "{colors.light.context-servers}"
+    height: "{spacing.bar.height}"
+  context-memory:
+    backgroundColor: "{colors.light.context-memory}"
+    height: "{spacing.bar.height}"
+  context-system:
+    backgroundColor: "{colors.light.context-system}"
+    height: "{spacing.bar.height}"
+  panel-context-conversation:
+    backgroundColor: "{colors.light.panel-context-conversation}"
+    height: "{spacing.bar.height}"
+  panel-context-tool-results:
+    backgroundColor: "{colors.light.panel-context-tool-results}"
+    height: "{spacing.bar.height}"
+  panel-context-servers:
+    backgroundColor: "{colors.light.panel-context-servers}"
+    height: "{spacing.bar.height}"
+  panel-context-memory:
+    backgroundColor: "{colors.light.panel-context-memory}"
+    height: "{spacing.bar.height}"
+  panel-context-system:
+    backgroundColor: "{colors.light.panel-context-system}"
+    height: "{spacing.bar.height}"
+  page-dark:
+    backgroundColor: "{colors.dark.canvas}"
+    textColor: "{colors.dark.text}"
+  page-meta-dark:
+    backgroundColor: "{colors.dark.canvas}"
+    textColor: "{colors.dark.text-muted}"
+  card-dark:
+    backgroundColor: "{colors.dark.surface}"
+    textColor: "{colors.dark.text}"
+    rounded: "{rounded.card}"
+    padding: 16px
+  card-meta-dark:
+    backgroundColor: "{colors.dark.surface}"
+    textColor: "{colors.dark.text-muted}"
+  panel-dark:
+    backgroundColor: "{colors.dark.panel}"
+    textColor: "{colors.dark.panel-text}"
+    rounded: "{rounded.card}"
+    padding: 18px
+  panel-meta-dark:
+    backgroundColor: "{colors.dark.panel}"
+    textColor: "{colors.dark.panel-muted}"
+  panel-number-dark:
+    backgroundColor: "{colors.dark.panel}"
+    textColor: "{colors.dark.panel-accent}"
+    typography: "{typography.numeral-panel}"
+  section-label-dark:
+    backgroundColor: "{colors.dark.canvas}"
+    textColor: "{colors.dark.text}"
+    typography: "{typography.section-label}"
+  waiting-count-dark:
+    backgroundColor: "{colors.dark.canvas}"
+    textColor: "{colors.dark.accent}"
+    typography: "{typography.numeral-count}"
+  mono-label-dark:
+    backgroundColor: "{colors.dark.canvas}"
+    textColor: "{colors.dark.text-muted}"
+    typography: "{typography.mono-label}"
+  button-dark:
+    backgroundColor: "{colors.dark.canvas}"
+    textColor: "{colors.dark.text}"
+    typography: "{typography.button}"
+    rounded: "{rounded.control}"
+    padding: 8px 12px
+  button-filled-dark:
+    backgroundColor: "{colors.dark.accent-fill}"
+    textColor: "{colors.dark.accent-fill-foreground}"
+    typography: "{typography.button}"
+    rounded: "{rounded.control}"
+    padding: 8px 12px
+  tile-dark:
+    backgroundColor: "{colors.dark.text}"
+    textColor: "{colors.dark.canvas}"
+    typography: "{typography.tile}"
+    rounded: "{rounded.control}"
+    size: 20px
+  error-line-dark:
+    backgroundColor: "{colors.dark.surface}"
+    textColor: "{colors.dark.error}"
+  code-block-dark:
+    backgroundColor: "{colors.dark.code-background}"
+    textColor: "{colors.dark.text}"
+    rounded: "{rounded.control}"
+  search-hit-dark:
+    backgroundColor: "{colors.dark.search-match-background}"
+    textColor: "{colors.dark.text}"
+  ruler-dark:
+    backgroundColor: "{colors.dark.rule}"
+    width: "{spacing.ruler.edge}"
+  working-dot-dark:
+    backgroundColor: "{colors.dark.ok}"
+    size: 7px
+  divider-dark:
+    backgroundColor: "{colors.dark.border}"
+    height: 1px
+  input-outline-dark:
+    backgroundColor: "{colors.dark.input}"
+    height: 1px
+  focus-ring-dark:
+    backgroundColor: "{colors.dark.focus}"
+    width: "{spacing.focus.width}"
+  chosen-dark:
+    backgroundColor: "{colors.dark.accent-surface}"
+    textColor: "{colors.dark.text}"
+    rounded: "{rounded.control}"
   diff-added-dark:
     backgroundColor: "{colors.dark.change-background}"
     textColor: "{colors.dark.text}"
-  context-setup:
-    backgroundColor: "{colors.light.context-setup}"
-    rounded: "{rounded.full}"
-  context-setup-dark:
+  context-setup-alias-dark:
     backgroundColor: "{colors.dark.context-setup}"
-  context-conversation:
-    backgroundColor: "{colors.light.context-conversation}"
-    rounded: "{rounded.full}"
+    height: "{spacing.bar.height}"
+  context-notes-alias-dark:
+    backgroundColor: "{colors.dark.context-notes}"
+    height: "{spacing.bar.height}"
+  context-bar-dark:
+    height: "{spacing.bar.height}"
+    rounded: "{rounded.bar}"
   context-conversation-dark:
     backgroundColor: "{colors.dark.context-conversation}"
-  context-notes:
-    backgroundColor: "{colors.light.context-notes}"
-    rounded: "{rounded.full}"
-  context-notes-dark:
-    backgroundColor: "{colors.dark.context-notes}"
+    height: "{spacing.bar.height}"
+  context-tool-results-dark:
+    backgroundColor: "{colors.dark.context-tool-results}"
+    height: "{spacing.bar.height}"
+  context-servers-dark:
+    backgroundColor: "{colors.dark.context-servers}"
+    height: "{spacing.bar.height}"
+  context-memory-dark:
+    backgroundColor: "{colors.dark.context-memory}"
+    height: "{spacing.bar.height}"
+  context-system-dark:
+    backgroundColor: "{colors.dark.context-system}"
+    height: "{spacing.bar.height}"
+  panel-context-conversation-dark:
+    backgroundColor: "{colors.dark.panel-context-conversation}"
+    height: "{spacing.bar.height}"
+  panel-context-tool-results-dark:
+    backgroundColor: "{colors.dark.panel-context-tool-results}"
+    height: "{spacing.bar.height}"
+  panel-context-servers-dark:
+    backgroundColor: "{colors.dark.panel-context-servers}"
+    height: "{spacing.bar.height}"
+  panel-context-memory-dark:
+    backgroundColor: "{colors.dark.panel-context-memory}"
+    height: "{spacing.bar.height}"
+  panel-context-system-dark:
+    backgroundColor: "{colors.dark.panel-context-system}"
+    height: "{spacing.bar.height}"
 ---
 
 # Erudition
 
-These tokens are the built-in "Erudition" theme. Every other theme, built in or from the vault, gives the same roles: `erudition/themes.py` derives them from a canvas and an accent and keeps each pair the page draws at WCAG AA. The page reads only roles (`erudition/ui_static/style.css`), so a value here changes in `themes.py` first, then here. `DIRECTION.md` holds the reasons and where a change may wander.
+These tokens are the built-in theme, Ridge (`ridge`), as the accepted frames in `specs/v17/design/` draw it. Every theme, built in or from the vault, gives the same roles: `erudition/themes.py` derives them from a canvas and an accent and keeps each pair the page draws at WCAG AA, so a colour here changes in `themes.py` first, then here. The page reads only roles (as custom properties set by `look.js`) and the non-colour tokens in `erudition/ui_static/tokens.css`. `DIRECTION.md` holds the reasons and where a change may wander.
 
 ## Overview
 
-A working page beside a chat, read in glances between messages. It should feel calm and exact: neutral surfaces, one accent that marks what can be done, and colour that carries meaning only where it must (the context bar's parts, errors, search hits). Dense without crowding; nothing decorates.
+A drafting sheet beside a chat: black and paper, one red, big numbers, measured edges. A view has one contrasting panel for the thing that leads it, numbers set large in a condensed face, and areas divided by rulers with ticks. It is read in glances at about 400 px and for longer in a full window, in night and day.
 
 ## Colors
 
-- **Canvas and surface:** the page sits on the canvas; cards are one step up (white in light, a lighter grey in dark).
-- **Text and muted text:** text is near black or near white; muted text carries dates, counts and hints and still reads at 4.5:1 on every background it meets.
-- **Accent (Indigo #4f5bd5):** the one colour that means "you can act": the main button, the chosen chip, links on hover, the focus ring, the story's dots and the growth line. The user can pick any accent; the theme's own is the default.
-- **Context parts:** set-up (violet), conversation (blue) and vault notes (amber) stay the same hues in every theme, so the bar reads the same everywhere. Each is at least 3:1 on the surface.
-- **Error:** red, for what failed. Never for decoration.
+- **Canvas** is near-black at night (`#0b0b0c`) and warm paper by day (`#f4f1ec`), under a hairline grid. **Surface** is one step off the canvas, for cards.
+- **Panel** is the far end from the canvas: paper at night, near-black by day (the two grounds swapped). One panel a view, for what leads it. `panelText`, `panelMuted` and `panelAccent` are drawn on it.
+- **Text and muted text**: muted carries dates, counts and mono labels and still reads at 4.5:1.
+- **Accent (Red #d42a20):** marks three things only: what waits on you, where you are, and the one action of a view. It is also the fullness number of a thread near its limit, the ridge line, the square before a section label and the newest timeline dot. It has a canvas form (`accent`) and a panel form (`panelAccent`), each AA on its ground; the frames' `#d42a20` is 4.49:1 on paper, so the derived red sits a hair darker there.
+- **Rule:** the ruler's edge and ticks, 3:1 on the canvas.
+- **Ok:** the dot of a working thread.
+- **Context groups:** conversation (the text's tone), tool results (amber), connected servers (blue), memory and notes (green), system (grey), in that order on the bar, each with a canvas form and a panel form. They pass 3:1 on their ground, stay apart under protanopia, deuteranopia and tritanopia (`scripts/palette_check.py`), and never carry meaning alone: the legend, the order and the labels say the same. 0.17's `contextSetup` and `contextNotes` are gone; a theme file that sets one sets `contextSystem` or `contextMemory`, with a note.
+- **Error:** what failed. Never for decoration.
+- **Grid line:** the text role mixed into the canvas at 4 % (night) or 6 % (day), every 40 px.
 
 ## Typography
 
-The system font, at 15 px with 1.5 line height; notes read at 1.6. Titles are 22 px and semibold with slight negative tracking. Numbers are tabular so counts and times line up. Code and diffs use the system monospace at 13 px.
+Three faces, bundled with the page (`erudition/ui_static/fonts/`, SIL Open Font License): **Anton** for numbers and short section labels, **Montserrat** for text, **DM Mono** for small spaced labels.
+
+- Section label: Anton 20 px, capitals, 0.03em, after a 7 px accent square.
+- Numerals: Anton at 84 px (the thread page), 76 px (the panel on Home), 40 px (a setting's value), 34 px (a card), 30 px (a count in the header band), line height 0.95.
+- View title 22/600; card title 15/600; body 13 with tabular figures; small 12; button 12/600.
+- Mono label: DM Mono 10.5 px, capitals, 0.12em.
+
+No sentence headline: the top of a view is its name at text size and up to four counts.
 
 ## Layout
 
-One column of at most 800 px beside a thread; Home gets a second, 340 px column from 900 px. The page works from 400 px (the panel beside a thread) to a full window: padding narrows to 14 px below 600 px, the story's time column shrinks, and nothing scrolls sideways except wide tables and code.
+Spacing steps are 2, 4, 8, 12, 16, 22 and 28 px; a page has 36 px sides in a full window and 16 px at 400 px. The ground carries a 40 px grid. Areas are divided by **rulers**: a 1 px edge in the rule role with ticks every 10 px (7 px deep, faint) and every 50 px (14 px deep), the ridge chart's axis reused. Settings uses tabs across the full width and no rulers. The page works from 400 px to a full window with no sideways scrolling.
 
 ## Elevation & Depth
 
-Cards have a hairline border and a soft shadow in light; in dark the shadow is nearly invisible and the surface step does the work. Toasts float with a larger shadow. Nothing else is raised.
+Nothing is raised. Depth comes from value: the canvas, the outlined card one step off it, and the panel at the far end. Hatching (135°, 1 px lines every 4 to 6 px) marks what is held back: the reserve on the context bar and the area under the ridge.
 
 ## Shapes
 
-Controls are 8 px round, cards 12 px, chips, the search box and the context bar fully round. One radius per kind of thing.
+Cards and the panel are 8 px round, controls and tiles 4 px, keys 3 px, the context bar 2 px. No pills, no fully round controls; dots are the only circles.
 
 ## Motion & Micro-interaction
 
-Quick (140 ms) for hover, press and focus; calm (220 ms) for folds, a new view fading in and toasts rising; the context bar fills over 600 ms the first time a view shows it. Presses scale to 0.97. A redraw never replays an animation. With reduced motion asked for, nothing moves at all.
+Quick (140 ms) for hover, press and focus; calm (220 ms) for folds and a new view; the context bar fills over 600 ms the first time a view shows it. A redraw never replays an animation. With reduced motion asked for, nothing moves.
 
 ## Components
 
-- **Buttons:** primary is the accent with its foreground colour; the rest are surface with a border that darkens on hover. Text buttons are underlined words.
-- **Chips:** the Appearance choices. The chosen one has the accent's border and a tinted surface.
-- **Segmented control:** System / Light / Dark; the chosen part is filled with the accent.
-- **Cards:** the waiting list, objectives, what fills the context, a note.
-- **Context bar:** a rounded track with a 2 px gap between parts and a free part that is empty.
-- **Story:** a line with dots; the newest dot is filled with the accent, the rest are rings.
+- **Buttons:** plain is outlined in the text colour, 4 px corners, 8 by 12 px, Montserrat 12/600. One filled accent button a view at most, for the view's one action. Compact is always plain.
+- **Card:** surface, a 1 px border, 8 px corners, 16 px padding.
+- **Panel:** the contrasting region, 18 px padding, one a view.
+- **Context bar:** 10 px high, 2 px gaps between five parts, then the hatched reserve; a legend under it.
+- **Timeline:** a 1 px line with 9 px dots, the time in a 50 px mono column; the newest dot is filled with the accent, the rest are rings.
+- **Project tile:** a 20 px square in the text colour with the project's letter in Anton.
+- **Focus ring:** 2 px in the focus role, 2 px off the element, on every control.
 
 ## Do's and Don'ts
 
-- Do use the accent for what can be done, and nothing else.
-- Do take colours from roles only; a literal colour in the stylesheet is a bug.
-- Don't animate on a redraw: only on a change the person made or a new view.
-- Don't let a theme set CSS: themes set colours, so a theme file can't run or load anything.
-- Do keep every pair at AA in both appearances; `themes.py` checks derived pairs and notes the ones a theme sets itself.
+- Do spend the accent on what waits on you, where you are and the one action; nothing else.
+- Do take colours from roles only; a literal colour in a stylesheet is a bug.
+- Don't add a second panel to a view, a second accent, or a sentence as a headline.
+- Don't let a colour carry meaning alone: the bar has its legend and labels.
+- Don't animate on a redraw, and move nothing under reduced motion.
+- Do keep every pair at AA in both appearances; `themes.py` checks what it derives and notes the pairs a theme sets itself.

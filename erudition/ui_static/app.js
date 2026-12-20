@@ -3,7 +3,7 @@
 
 import {S, $, address, routeOf, onDraw} from "./state.js";
 import {dayOf} from "./format.js";
-import {fit} from "./dom.js";
+import {h, fit} from "./dom.js";
 import {bye, count, linkToken, loggedOut, logIn, parting, ping, recall, sayOnly, startOver} from "./server.js";
 import {toasts} from "./toasts.js";
 import {sendWaiting} from "./drafts.js";
@@ -14,8 +14,41 @@ import note, {headingAt} from "./note.js";
 import search, {listen, leave as leaveSearch} from "./search.js";
 import memories from "./memories.js";
 import * as look from "./look.js";
+import * as rail from "./rail.js";
+import * as log from "./log.js";
+import * as health from "./health.js";
+import * as waiting from "./waiting.js";
+import * as settings from "./settings.js";
+import * as project from "./project.js";
 
-const VIEWS = {home, thread, note, search, memories};
+/* A view of v17 is a module that exports `view(el, route)`, which fills
+   `el`, and may export `load(route, refresh)`, `enter(route)`, `ready(route)`,
+   `title(route)` and `band(route)` (rail.js says what a band holds). One
+   without `view` yet says so. */
+const NAMES = {log: "Log", health: "Health", waiting: "Waiting on you", objectives: "Objectives", settings: "Settings", project: "Project"};
+function mounted(name, module) {
+  return {
+    load: refresh => module.load?.(S.route, refresh),
+    enter: () => (module.enter ?? module.load)?.(S.route),
+    view: () => {
+      const el = document.createElement("div");
+      if (module.view) module.view(el, S.route);
+      else el.append(h("p", {class: "muted"}, "Not built yet."));
+      return [...el.childNodes];
+    },
+    ready: () => module.ready?.(S.route) ?? true,
+    title: () => module.title?.(S.route) ?? NAMES[name],
+    band: () => module.band?.(S.route) ?? {back: [["Home", address("home")]], name: NAMES[name]},
+  };
+}
+const unknown = {
+  load() {}, enter() {}, ready: () => true, title: () => "No such page",
+  band: () => ({back: [["Home", address("home")]], name: "No such page"}),
+  view: () => [h("p", {}, "Nothing is at this address: it may be mistyped, or from another version of Erudition."),
+    h("p", {}, h("a", {href: address("home"), "data-k": "unknown home"}, "Home"))],
+};
+const VIEWS = {home, thread, note, search, memories, unknown, ...Object.fromEntries(
+  Object.entries({log, health, waiting, objectives, settings, project}).map(([name, module]) => [name, mounted(name, module)]))};
 const left = new Map();
 
 /* --- drawing --- */
@@ -40,7 +73,9 @@ function draw() {
   $("page").className = `on-${S.route.name}`;
   $("app").replaceChildren(...[view.view()].flat(Infinity).filter(Boolean));
   $("app").setAttribute("aria-busy", String(!view.ready()));
-  document.title = view.title();
+  document.title = rail.tabTitle(view.title());
+  rail.drawBand(view);
+  rail.drawRail();
   fit();
   toasts();
   if (wanted || had) refocus(wanted, had, order, caret);
@@ -145,11 +180,7 @@ function enter() {
   app.classList.add("entering");
 }
 function header() {
-  const back = S.route.name === "home" && S.thread;
-  $("bar").hidden = false;
-  $("away").hidden = S.route.name === "home" && !S.thread;
-  $("away").textContent = back ? "Back to the thread" : "Home";
-  $("away").href = address(back ? "thread" : "home");
+  rail.arrived();
   if (S.route.name !== "search") $("q").value = "";
 }
 addEventListener("goback", () => {

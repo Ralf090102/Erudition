@@ -20,11 +20,13 @@ import contextlib
 import datetime as dt
 import hashlib
 import heapq
+import itertools
 import json
 import os
 import posixpath
 import re
 import shutil
+import statistics
 import subprocess
 import threading
 import time
@@ -61,13 +63,24 @@ NOT_HERE = "This thread isn't this page's account's."
 NOT_TAKEN = "T3 Code didn't take the message."
 WAITING = "The thread is waiting on a question."
 NOT_SEEN = "T3 Code didn't say whether the thread is waiting on a question."
+ANSWERED = "A question opened just as it was sent and took the text as its answer; nothing was compacted."
 COMPACT_CHARS = 500
 SEND_TIMEOUT = 20.0
-DEFAULTS: dict[str, bool | str] = {"open_in_threads": True, "theme": themes.DEFAULT, "appearance": "system", "accent": ""}
+Setting = bool | str | int
+DEFAULTS: dict[str, Setting] = {
+    "open_in_threads": True, "theme": themes.DEFAULT, "appearance": "system", "accent": "",
+    "idle_hours": 2, "today_lines": 12, "near_limit": 80, "motion": "system", "breakdown_open": "largest",
+}
 SETTING_RULES: dict[str, str] = {
     "open_in_threads": "true or false", "theme": "a theme's id", "appearance": "system, light or dark",
     "accent": "a hex colour, or empty for the theme's own",
+    "idle_hours": "a whole number from 0 to 24", "today_lines": "a whole number from 5 to 50",
+    "near_limit": "a whole number from 50 to 95", "motion": "system, on or reduced",
+    "breakdown_open": "largest, all or none",
 }
+_WHOLE_SETTINGS = {"idle_hours": (0, 24), "today_lines": (5, 50), "near_limit": (50, 95)}
+_CHOICE_SETTINGS = {"appearance": ("system", "light", "dark"), "motion": ("system", "on", "reduced"),
+                    "breakdown_open": ("largest", "all", "none")}
 
 ASK = ("If the user asks you to open Erudition: run `erudition ui --link` and open the link it prints with `preview_open`.")
 OPEN = """\
@@ -259,45 +272,108 @@ def _by_an_agent(thread: str) -> bool:
 
 
 
+T3_THREAD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.%-]{0,1023}")
+"""A thread id T3 Code may give, delegated tasks' included (`%`, over 128
+characters, 01 §1); never a path's separator."""
+T3_WORKING = ("preparing", "queued", "starting", "running", "waiting")
+WORKING_WRITE = dt.timedelta(minutes=2)
+_SKILL_WORDS = re.compile(r"^(?:\$[\w:.-]+\s+)+")
+
+
 def _t3(thread: str) -> str | None:
     """T3 Code's command, when there is one and `thread` can be one of its threads."""
     # platform: T3 Code's sessions get its command's path in T3CODE_CLI_PATH.
     command = shutil.which(os.environ.get("T3CODE_CLI_PATH") or "t3")
-    return command if command and threads._THREAD_ID.fullmatch(thread) else None
+    return command if command and T3_THREAD_ID.fullmatch(thread) else None
 
 
-def _waits_on_answer(command: str, thread: str) -> bool | None:
-    """Whether T3 Code holds a request of `thread` open (a question, an
-    approval); None when it doesn't say."""
+@dataclass(frozen=True)
+class T3Said:
+    """T3 Code's word on a thread: its `status`, how many requests it holds
+    open (`pending`, questions and approvals), the ids of the open questions,
+    its `link`, and when it was asked (`time.monotonic`)."""
+
+    status: str
+    pending: int
+    questions: tuple[str, ...]
+    link: str | None
+    at: float
+
+
+def t3_thread(thread: str) -> T3Said | None:
+    """T3 Code's word on `thread`; None when it doesn't say."""
+    command = _t3(thread)
+    if command is None:
+        return None
     try:
-        # platform: `t3 thread show <id> --json` counts the thread's open requests as `thread.pendingRequestCount`; a message sent then is taken as the answer.
+        # platform: `t3 thread show <id> --json` gives `thread.status`, `thread.pendingRequestCount`, `thread.pendingQuestionRequestIds` and `thread.link` (v17 01 §1, §2).
         done = summarise.run([command, "thread", "show", thread, "--json", "--messages", "0"], "", SEND_TIMEOUT, None, dict(os.environ))
         if done.returncode != 0:
             return None
-        count = json.loads(done.stdout)["thread"]["pendingRequestCount"]
-    except (OSError, ValueError, KeyError, TypeError, RecursionError, subprocess.SubprocessError):
+        found = json.loads(done.stdout)["thread"]
+        count, status = found["pendingRequestCount"], found.get("status", "")
+        asked, link = found.get("pendingQuestionRequestIds") or [], found.get("link")
+    except (OSError, ValueError, KeyError, TypeError, AttributeError, RecursionError, subprocess.SubprocessError):
         return None
-    return count > 0 if type(count) is int else None
+    if type(count) is not int or not isinstance(status, str) or not isinstance(asked, list):
+        return None
+    return T3Said(status, count, tuple(id for id in asked if isinstance(id, str)),
+                  link if isinstance(link, str) and link.startswith("https://") else None, time.monotonic())
 
 
-Sent = Literal["sent", "not sent", "unsure"]
+def busy(said: T3Said | None) -> bool:
+    """T3 Code's word says the thread works or waits on a request."""
+    return said is not None and (said.pending > 0 or said.status in T3_WORKING)
+
+
+def _written_since(transcript: Path, since: dt.datetime) -> bool:
+    """The transcript changed at or after `since`: its last record can be no
+    later. One that can't be looked at wasn't."""
+    try:
+        return dt.datetime.fromtimestamp(transcript.stat().st_mtime, dt.timezone.utc) >= since
+    except (OSError, OverflowError, ValueError):
+        return False
+
+
+def thread_state(said: T3Said | None, last_write: dt.datetime, now: dt.datetime) -> tuple[str, bool]:
+    """`waiting`, `working` or `idle` (the plan's T4 as 01 replaced it), and
+    whether T3 Code's word was had: without it the transcript's last write
+    decides, and no thread waits."""
+    if said is None:
+        return ("working" if now - last_write < WORKING_WRITE else "idle"), False
+    if said.pending > 0:
+        return "waiting", True
+    return ("working" if said.status in T3_WORKING else "idle"), True
+
+
+Sent = Literal["sent", "answered", "not sent", "unsure"]
 
 
 def _send(thread: str, message: str) -> Sent:
     """Give `message` to T3 Code for `thread`, as its next turn. The message
-    goes on stdin, so no shell or `.cmd` reads it. "unsure" when T3 Code
-    took longer than `SEND_TIMEOUT` to answer: it may have queued it."""
+    goes on stdin, so no shell or `.cmd` reads it. "answered" when a
+    question was open and took it as its answer; "unsure" when T3 Code took
+    longer than `SEND_TIMEOUT` to answer, or took it without saying how:
+    it may have queued it."""
     command = _t3(thread)
     if command is None:
         return "not sent"
     try:
-        # platform: `t3 thread send <thread> -` reads the message from stdin.
-        done = summarise.run([command, "thread", "send", thread, "-"], message, SEND_TIMEOUT, None, dict(os.environ))
+        # platform: `t3 thread send --json <thread> -` reads the message from stdin and prints `delivery`: `queued`, `started` or `answered` (v17 03 spike).
+        done = summarise.run([command, "thread", "send", "--json", thread, "-"], message, SEND_TIMEOUT, None, dict(os.environ))
     except subprocess.TimeoutExpired:
         return "unsure"
     except (OSError, subprocess.SubprocessError):
         return "not sent"
-    return "sent" if done.returncode == 0 else "not sent"
+    if done.returncode != 0:
+        return "not sent"
+    try:
+        delivery = json.loads(done.stdout).get("delivery")
+    except (ValueError, AttributeError, RecursionError):
+        return "unsure"
+    if delivery in ("queued", "started"):
+        return "sent"
+    return "answered" if delivery == "answered" else "unsure"
 
 
 class Threads:
@@ -311,9 +387,12 @@ class Threads:
         self._told: set[tuple[str, str]] = set()
         self._lock = threading.Lock()
 
-    def document(self, thread: str, view: AccountView | None, now: dt.datetime) -> dict[str, Any]:
+    def document(self, thread: str, view: AccountView | None, now: dt.datetime, said: T3Said | None = None,
+                 kept: dict[str, Setting] | None = None) -> dict[str, Any]:
         """One thread's page. A part that can't be built is empty and named
-        in `problems`, with a fixed sentence for an account."""
+        in `problems`, with a fixed sentence for an account. `said` is what
+        the background refresh kept of T3 Code's word on the thread, `kept`
+        the viewer's settings."""
         bound = lookup(self.vault, thread, view)
         record = self._record(bound)
         problems: list[dict[str, str]] = []
@@ -329,9 +408,17 @@ class Threads:
                 return empty
 
         shown = record if record is not None and record.started else None
+        last = sessions._timestamp(shown.updated) if shown else None
+        said = said if bound else None
+        state, known = thread_state(said, last, now) if last else (None, False)
+        fills = part("context", lambda: self._fills(bound, shown, Shown(self.vault, view), int((kept or DEFAULTS)["near_limit"])),
+                     None) if bound and shown else None
         return {
             "thread": thread,
             "state": self._state(bound, record),
+            "thread_state": state, "waiting_known": known, "link": said.link if said and bound else None,
+            "waiting": {"question": _question(shown, said)} if state == "waiting" else None,
+            **{key: fills[key] if fills else None for key in ("near", "frees", "turns_left")},
             "account": bound.account if bound else None,
             "provider": bound.provider if bound else None,
             "title": shown.title or None if shown else None,
@@ -342,14 +429,92 @@ class Threads:
             "problems": problems,
         }
 
-    def listing(self, view: AccountView | None) -> list[dict[str, Any]]:
-        """The sessions people started lately, newest first, each with the
-        thread it runs in."""
-        dirs = config_dirs(self.vault, view)
-        rows = [row for provider in sessions.PROVIDERS.values() for row in sessions.recent(provider, dirs, cache_dir=self._cache())]
-        bound = self._bound_threads(view)
-        return [{**{key: value for key, value in row.items() if key != "transcript"},
-                 "thread": bound.get(Path(row["transcript"]).resolve())} for row in rows]
+    def active(self, view: AccountView | None, kept: dict[str, Setting], now: dt.datetime,
+               said: Callable[[str], T3Said | None], problems: list[dict[str, str]] | None = None) -> list[dict[str, Any]]:
+        """The viewer's threads that are working, waiting, or idle for less
+        than `idle_hours`, fullest first and those whose share isn't known
+        last, by last write. Only sessions bound to a T3 Code thread on this
+        machine. `said` is what the background refresh kept of T3 Code's
+        word; nothing here asks T3 Code or the program. A row whose project
+        can't be found has none, and the failure goes to `problems` once,
+        with a fixed sentence for an account."""
+        problems = [] if problems is None else problems
+        idle_for = dt.timedelta(hours=int(kept["idle_hours"]))
+        rows = []
+        for bound in self._bound(view):
+            if not busy(said(bound.thread)) and not _written_since(bound.transcript, now - idle_for):
+                continue
+            record = self._record(bound)
+            last = sessions._timestamp(record.updated) if record else None
+            if record is None or last is None:
+                continue
+            state, known = thread_state(said(bound.thread), last, now)
+            if state == "idle" and now - last >= idle_for:
+                continue
+            rows.append(self._row(bound, record, view, said(bound.thread), state, known, int(kept["near_limit"]), problems))
+        never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
+        rows.sort(key=lambda row: sessions._timestamp(row["since"]) or never, reverse=True)
+        rows.sort(key=lambda row: -1.0 if row["share"] is None else row["share"], reverse=True)
+        return [{**row, "ridge": row["ridge"] if n == 0 else None} for n, row in enumerate(rows)]
+
+    def _row(self, bound: Bound, record: sessions.Record, view: AccountView | None, said: T3Said | None, state: str,
+             known: bool, near_limit: int, problems: list[dict[str, str]]) -> dict[str, Any]:
+        try:
+            note = project_of(self.config, record.cwd, view) if record.cwd else None
+        except Exception as exc:  # noqa: BLE001
+            note = None
+            if not problems:
+                problems.append({"part": "project", "message": self._reason(exc, view)})
+        project = _project_row(note, view)
+        fills = self._fills(bound, record, Shown(self.vault, view), near_limit)
+        return {
+            "thread": bound.thread, "title": _SKILL_WORDS.sub("", record.title), "project": project, "machine": host_key(),
+            "state": state, "since": record.updated, "waiting_known": known, "tokens": record.tokens,
+            "compacts_at": fills.pop("limit"), **fills, "link": said.link if said else None,
+        }
+
+    def _fills(self, bound: Bound, record: sessions.Record, shown: Shown, near_limit: int) -> dict[str, Any]:
+        """How full the thread is and with what, from kept data only: no
+        split is asked for. `ridge` is how it grew since it started, each
+        compaction and the `RIDGE_STEPS` largest steps since the latest
+        marked; the caller keeps it for one thread."""
+        provider, cache = sessions.PROVIDERS[bound.provider], self._cache()
+        limit = sessions.compacts_at(provider, record, bound.account, cache)
+        share = sessions.share_of(record.tokens, limit)
+        split = sessions.kept_split(provider, record, bound.account, cache)
+        scaled = sessions.steps_for(provider, record, split)
+        items = sessions.message_items(record, split, self.vault)["items"] if scaled is not None else []
+        found = groups(record.tokens, split, items) if split and scaled is not None else None
+        window = record.window or sessions.known_window(provider, record.model, cache)
+        largest = sorted(scaled or [], key=lambda step: -step["growth"])[:RIDGE_STEPS]
+        marks = [{"at": event["at"], "tokens": event["before"], "label": "Compacted", "kind": "compaction"}
+                 for event in record.events if event["kind"] == "compacted"]
+        marks += [{"at": step["at"], "tokens": step["tokens"], "label": _label(step, shown), "kind": "step"}
+                  for step in sorted(largest, key=lambda step: step["at"])]
+        return {
+            "limit": limit, "share": share, "near": share is not None and share * 100 >= near_limit, "groups": found,
+            "reserve": window - limit if window and limit and window > limit else None,
+            "frees": frees_about(found, record.step_start if record.compactions else None) if found else None, "turns_left": turns_left(record, limit),
+            "ridge": {"points": [list(point) for point in record.growth], "marks": marks},
+        }
+
+    def question(self, thread: str, view: AccountView | None, said: T3Said | None) -> str | None:
+        """The open question's text of the viewer's thread (`_question`)."""
+        bound = lookup(self.vault, thread, view)
+        return _question(self._record(bound), said) if bound else None
+
+    def to_watch(self, seconds: float, busy: set[str]) -> list[Bound]:
+        """Every bound thread on this machine, of any account, whose
+        transcript was written in the last `seconds` or that is in `busy`."""
+        since = dt.datetime.fromtimestamp(time.time() - seconds, dt.timezone.utc)
+        return [bound for bound in self._bound(None) if bound.thread in busy or _written_since(bound.transcript, since)]
+
+    def _bound(self, view: AccountView | None) -> list[Bound]:
+        """The viewer's bound threads, one a transcript: the latest bound."""
+        folders = _folders(self.vault, view)
+        records = [dailynote.read_json(path) for path in (self.vault / dailynote.WORKDIR / FOLDER).glob("*.json")]
+        found = sorted((bound for record in records if (bound := _bound(record, folders, view))), key=lambda bound: bound.at)
+        return list({bound.transcript: bound for bound in found}.values())
 
     def split(self, thread: str, view: AccountView | None) -> dict[str, Any] | None:
         """What fills the thread's context, asked of its program if it isn't
@@ -359,7 +524,7 @@ class Threads:
         if bound is None or record is None or not record.started:
             return None
         folder = None if access.same_folder(bound.config_dir, access.personal_config_dir()) else bound.config_dir
-        split = sessions.split_for(sessions.PROVIDERS[bound.provider], record, folder, self._cache(), vault=self.vault)
+        split = sessions.split_for(sessions.PROVIDERS[bound.provider], record, bound.account, folder, self._cache(), vault=self.vault)
         return _split_json(split, Shown(self.vault, view)) if split else None
 
     def context_settings(self, thread: str, view: AccountView | None) -> dict[str, Any]:
@@ -402,22 +567,25 @@ class Threads:
         the thread waits on a question, which the text would answer, and
         when T3 Code doesn't say. `t3 thread send` has no way to refuse
         while a question is open, so a question asked between the check and
-        the send still takes the text as its answer. `{"asked": True,
-        "unsure": True}` when T3 Code was too slow to say it took it. The
-        page sees the compaction in the thread's `compactions`."""
+        the send still takes the text; T3 Code then says so, and the answer
+        is `ANSWERED`. A text queued behind a turn stays queued when that
+        turn asks a question (v17 03 spike). `{"asked": True, "unsure":
+        True}` when T3 Code was too slow to say it took it, or didn't say
+        how. The page sees the compaction in the thread's `compactions`."""
         bound = lookup(self.vault, thread, view)
         if bound is None or bound.account != (view.account if view else access.PERSONAL):
             return {"refused": NOT_HERE}
         if len(instructions) > COMPACT_CHARS or not instructions.isprintable():
             return {"refused": f"Instructions are one line of at most {COMPACT_CHARS} characters."}
-        command = _t3(bound.thread)
-        if command is None:
+        if _t3(bound.thread) is None:
             return {"refused": NOT_TAKEN}
-        waits = _waits_on_answer(command, bound.thread)
-        if waits is not False:
-            return {"refused": NOT_SEEN if waits is None else WAITING}
+        found = t3_thread(bound.thread)
+        if found is None or found.pending:
+            return {"refused": NOT_SEEN if found is None else WAITING}
         sent = _send(bound.thread, f"/compact {instructions}".rstrip())
-        return {"asked": True} if sent == "sent" else {"asked": True, "unsure": True} if sent == "unsure" else {"refused": NOT_TAKEN}
+        answers: dict[Sent, dict[str, Any]] = {"sent": {"asked": True}, "unsure": {"asked": True, "unsure": True},
+                                               "answered": {"refused": ANSWERED}, "not sent": {"refused": NOT_TAKEN}}
+        return answers[sent]
 
     def _own_account(self, thread: str, view: AccountView | None) -> contextsettings.Account | None:
         """The account of the thread's session, when it is the viewer's own:
@@ -472,14 +640,15 @@ class Threads:
             return None
         provider, cache = sessions.PROVIDERS[bound.provider], self._cache()
         limit = sessions.compacts_at(provider, record, bound.account, cache)
-        split = sessions.kept_split(provider, record, cache)
+        split = sessions.kept_split(provider, record, bound.account, cache)
         shown = Shown(self.vault, view)
         steps = sessions.steps_for(provider, record, split)
         found = sessions.message_items(record, split, self.vault) if steps is not None else {}
-        messages = [shown.item(item) for item in found.get("items", [])]
-        notes = [shown.item(item) for item in found.get("notes", [])]
+        messages = [{**shown.item(item), "fill_group": item_group(item)} for item in found.get("items", [])]
+        notes = [{**shown.item(item), "fill_group": "memory"} for item in found.get("notes", [])]
         setup = _split_json(split, shown) if split else None
         return {
+            "groups": groups(record.tokens, split, messages) if split and steps is not None else None,
             "tokens": record.tokens, "window": record.window or sessions.known_window(provider, record.model, cache),
             "limit": limit, "share": sessions.share_of(record.tokens, limit), "compactions": record.compactions,
             "growth": [list(point) for point in record.growth], "split": setup,
@@ -520,12 +689,6 @@ class Threads:
             "objectives": objectives.read(self.vault, note.rel, view), "decision": _last_decision(note),
         }
 
-    def _bound_threads(self, view: AccountView | None) -> dict[Path, str]:
-        folders = _folders(self.vault, view)
-        records = [dailynote.read_json(path) for path in (self.vault / dailynote.WORKDIR / FOLDER).glob("*.json")]
-        found = [bound for record in records if (bound := _bound(record, folders, view))]
-        return {bound.transcript: bound.thread for bound in sorted(found, key=lambda bound: bound.at)}
-
     def _reason(self, exc: Exception, view: AccountView | None) -> str:
         """For an account a fixed sentence. The page asks every few seconds,
         so the same failure goes to the refusal log once."""
@@ -538,13 +701,22 @@ class Threads:
         return home.scoped_error(self.vault, view.account, exc)
 
 
+def _question(record: sessions.Record | None, said: T3Said | None) -> str | None:
+    """The open question's text, when T3 Code's open question names the
+    call the transcript holds without an answer (01 §2); else None."""
+    if record is None or said is None:
+        return None
+    named = {part for request in said.questions for part in request.split(":")}
+    return next((text for call, text in reversed(record.asking.items()) if call in named and text), None)
+
+
 def setting_events(vault: Path, bound: Bound) -> list[dict[str, Any]]:
     """Each change made from `bound`'s thread to its account's settings,
-    and each undo, as `contextsettings` recorded them. A record still
-    pending (its settings write may never have landed) isn't told."""
-    folder = vault / contextsettings.CHANGES / bound.account
+    and each undo, as `contextsettings` recorded them; only that thread's
+    records are opened. A record still pending (its settings write may
+    never have landed) isn't told."""
     found = []
-    for path in sorted(folder.glob("*.json")) if folder.is_dir() else []:
+    for path in contextsettings.thread_records(vault, bound.account, bound.thread):
         record = dailynote.read_json(path)
         fields = [record.get(key) for key in ("item", "kind", "before", "after", "at")]
         if record.get("thread") != bound.thread or record.get("pending") or not all(
@@ -640,14 +812,116 @@ def _listed(items: list[dict[str, Any]]) -> dict[str, Any]:
     return {"items": items[:ITEMS_KEPT], "more": max(len(items) - ITEMS_KEPT, 0)}
 
 
+GROUPS = ("conversation", "tools", "servers", "memory", "system")
+"""The five groups of what fills a context (the plan's T3), in the bar's order."""
+_PART_GROUPS = {"MCP tools": "servers", "Memory files": "memory", "Skills": "memory"}
+_TALK_KINDS = ("prompt", "reply", "summary")
+
+
+def fill_group(part: dict[str, Any]) -> str | None:
+    """Which of `GROUPS` a part of a split is in; None for the free space
+    and what the program keeps free. A setup row no table names is System."""
+    if part["group"] in ("free", "reserved"):
+        return None
+    if part["group"] in ("conversation", "notes"):
+        return "conversation" if part["group"] == "conversation" else "memory"
+    return _PART_GROUPS.get(part["name"], "system")
+
+
+def item_group(item: dict[str, Any]) -> str:
+    """Which of `GROUPS` an item of the conversation is in."""
+    if item["kind"] == "note":
+        return "memory"
+    return "conversation" if item["kind"] in _TALK_KINDS else "tools"
+
+
+def groups(tokens: int, split: sessions.Split, items: list[dict[str, Any]]) -> dict[str, int]:
+    """The five groups' tokens, adding up to `tokens` as 0.17's bar did: the
+    setup's parts and the notes as the split gives them, while they fit,
+    and the rest the conversation, shared between Conversation and Tool
+    results as its `items` (`sessions.message_items`) are."""
+    sizes = dict.fromkeys(GROUPS, 0)
+    left = tokens
+    for kind in ("setup", "notes"):
+        for part in split.parts:
+            group = fill_group(part)
+            if part["group"] == kind and group:
+                size = min(part["tokens"], left)
+                sizes[group] += size
+                left -= size
+    talk = [sum(item["tokens"] for item in items if item_group(item) == group) for group in ("conversation", "tools")]
+    sizes["conversation"], sizes["tools"] = sessions._shares(left, talk) if sum(talk) else (left, 0)
+    return sizes
+
+
+NEVER_COMPACTED_SUMMARY = 0.08
+TURNS_FROM = 5
+TURNS_OVER = 10
+RIDGE_STEPS = 3
+
+
+def frees_about(found: dict[str, int], left: int | None) -> dict[str, Any]:
+    """What compacting would free (the plan's T6): Conversation and Tool
+    results less what the last compaction left of the conversation (its
+    summary, the messages it kept and the files it pointed back to), or
+    `NEVER_COMPACTED_SUMMARY` of them for a thread that never compacted
+    (`left` None). `left` 0 is a compaction whose size after wasn't
+    recorded: what it frees isn't known, and `tokens` is None."""
+    if left == 0:
+        return {"tokens": None, "mark": "≈"}
+    talk = found["conversation"] + found["tools"]
+    kept = left if left is not None else round(talk * NEVER_COMPACTED_SUMMARY)
+    return {"tokens": max(talk - kept, 0), "mark": "≈"}
+
+
+def turns_left(record: sessions.Record, limit: int | None) -> dict[str, Any] | None:
+    """About how many more answers fit before the thread compacts: the room
+    left over the median growth of the last `TURNS_OVER` steps since the
+    latest compaction; None before `TURNS_FROM` steps, without a limit, or
+    when the steps didn't grow. A first step from nothing is the setup
+    coming in, not a turn."""
+    sizes = [record.step_start, *(step["tokens"] for step in record.steps)]
+    growth = [after - before for before, after in itertools.pairwise(sizes)][1 if not record.step_start else 0:]
+    if limit is None or len(record.steps) < TURNS_FROM:
+        return None
+    median = statistics.median(growth[-TURNS_OVER:])
+    if median <= 0:
+        return None
+    return {"turns": int(max(limit - record.tokens, 0) // median), "mark": "≈"}
+
+
 def _split_json(split: sessions.Split, shown: Shown) -> dict[str, Any]:
+    """Each part and item with its `fill_group`, and a parent's tokens the
+    sum of its children's: items the program lists past their part (a
+    deferred server's whole schema) are sized as shares of it, and keep
+    what was listed as `listed`."""
     def item(part: dict[str, Any], one: dict[str, Any]) -> dict[str, Any]:
-        found = shown.setup_item(one)
+        found = _grouped(shown.setup_item(one), fill_group(part))
         return _switchable(found) if part["name"] == "MCP tools" else found
 
-    parts = [{**part, **_listed([item(part, one) for one in part["items"]])} if "items" in part else part
+    parts = [{**part, "fill_group": fill_group(part),
+              **(_listed(_fitted([item(part, one) for one in part["items"]], part["tokens"])) if "items" in part else {})}
              for part in split.parts]
     return {**split.as_json(), "parts": parts}
+
+
+def _grouped(item: dict[str, Any], group: str | None) -> dict[str, Any]:
+    found = {**item, "fill_group": group}
+    if "items" in item:
+        found["items"] = [_grouped(one, group) for one in item["items"]]
+    return found
+
+
+def _fitted(items: list[dict[str, Any]], total: int) -> list[dict[str, Any]]:
+    listed = [item["tokens"] for item in items]
+    sizes = listed if sum(listed) in (0, total) else sessions._shares(total, listed)
+    fitted = []
+    for item, size in zip(items, sizes, strict=True):
+        one = {**item, "tokens": size, **({"listed": item["tokens"]} if size != item["tokens"] else {})}
+        if "items" in item:
+            one["items"] = _fitted(item["items"], size)
+        fitted.append(one)
+    return fitted
 
 
 def _switchable(server: dict[str, Any]) -> dict[str, Any]:
@@ -656,6 +930,14 @@ def _switchable(server: dict[str, Any]) -> dict[str, Any]:
     if contextsettings.switchable_server(server.get("key", "")):
         return server
     return {**server, "switchable": False}
+
+
+def _label(step: sessions.Step, shown: Shown) -> str:
+    """A step named by its largest item, as the viewer may see it."""
+    if not step["items"]:
+        return sessions.UNSEEN
+    item = shown.item(max(step["items"], key=lambda item: item["tokens"]))
+    return str(item.get("target") or item["name"])
 
 
 def _steps(steps: list[sessions.Step], shown: Shown) -> list[dict[str, Any]]:
@@ -699,6 +981,14 @@ def project_of(config: EruditionConfig, cwd: str, view: AccountView | None) -> l
     return hooks._project_note(vault, view, root, name) if name else None
 
 
+def _project_row(note: lint.Note | None, view: AccountView | None) -> dict[str, str] | None:
+    """A thread row's project, read for the viewer again: `project_of`
+    found it for that viewer, and this is the second look."""
+    if note is None or (view is not None and not view.may(note.rel, "read")):
+        return None
+    return {"letter": Path(note.rel).stem[:1].upper(), "name": Path(note.rel).stem, "path": note.rel}
+
+
 def _first_paragraph(note: lint.Note) -> str:
     """The first paragraph of the note's `## State`, or `## Status`."""
     lines = [note.lines[i].strip() for title in ("State", "Status") for i, _ in note.section(title)]
@@ -724,20 +1014,23 @@ def valid_setting(name: str, value: object) -> bool:
         return isinstance(value, bool)
     if name == "theme":
         return isinstance(value, str) and 0 < len(value) <= 80 and value.isprintable()
-    if name == "appearance":
-        return value in ("system", "light", "dark")
+    if name in _CHOICE_SETTINGS:
+        return value in _CHOICE_SETTINGS[name]
+    if name in _WHOLE_SETTINGS:
+        low, high = _WHOLE_SETTINGS[name]
+        return type(value) is int and low <= value <= high
     if name == "accent":
         return value == "" or themes.is_hex(value)
     return False
 
 
-def settings(vault: Path, account: str) -> dict[str, bool | str]:
+def settings(vault: Path, account: str) -> dict[str, Setting]:
     kept = dailynote.read_json(vault / dailynote.WORKDIR / SETTINGS).get(account)
     kept = kept if isinstance(kept, dict) else {}
     return {name: kept[name] if name in kept and valid_setting(name, kept[name]) else default for name, default in DEFAULTS.items()}
 
 
-def save_settings(vault: Path, account: str, changed: dict[str, bool | str]) -> dict[str, bool | str]:
+def save_settings(vault: Path, account: str, changed: dict[str, Setting]) -> dict[str, Setting]:
     def change(data: dict[str, Any]) -> dict[str, Any]:
         return {**data, account: {**settings(vault, account), **changed}}
 
@@ -745,8 +1038,9 @@ def save_settings(vault: Path, account: str, changed: dict[str, bool | str]) -> 
     return settings(vault, account)
 
 
-def count(vault: Path, what: str, today: dt.date) -> None:
-    """One more `what` (of `COUNTED`) today. Days over `KEEP_DAYS` go."""
+def count(vault: Path, account: str, what: str, today: dt.date) -> None:
+    """One more `what` (of `COUNTED`) today, the account's own. Days over
+    `KEEP_DAYS` go."""
     oldest = (today - dt.timedelta(days=KEEP_DAYS)).isoformat()
 
     def change(data: dict[str, Any]) -> dict[str, Any]:
@@ -754,14 +1048,20 @@ def count(vault: Path, what: str, today: dt.date) -> None:
         own = days.get(today.isoformat(), {})
         return {**days, today.isoformat(): {**own, what: _number(own.get(what)) + 1}}
 
-    _change(vault, COUNTS, change)
+    _change(vault, _counts_file(account), change)
 
 
-def counts(vault: Path, today: dt.date) -> dict[str, int]:
-    """How often each was counted in the last `COUNT_DAYS` days."""
-    kept = dailynote.read_json(vault / dailynote.WORKDIR / COUNTS)
+def counts(vault: Path, account: str, today: dt.date) -> dict[str, int]:
+    """How often the account counted each in the last `COUNT_DAYS` days."""
+    kept = dailynote.read_json(vault / dailynote.WORKDIR / _counts_file(account))
     days = [kept.get((today - dt.timedelta(days=back)).isoformat()) for back in range(COUNT_DAYS)]
     return {what: sum(_number(day.get(what)) for day in days if isinstance(day, dict)) for what in COUNTED}
+
+
+def _counts_file(account: str) -> str:
+    """The personal account's counts stay where they were before accounts
+    had their own."""
+    return COUNTS if account == access.PERSONAL else f"ui-counts-{account}.json"
 
 
 def _number(value: object) -> int:
