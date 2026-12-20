@@ -128,18 +128,26 @@ def check_ticking_an_objective_moves_it_to_done_and_undo_puts_it_back(site: Call
 
 
 def check_a_note_changed_under_a_tick_says_so_and_reads_the_list_again(site: Callable[..., Site]) -> None:
+    """The list is read again by the tick itself: the rail's answers are held
+    while it ticks, and Home's sync watcher (it reloads the view shown 2 s
+    after Home saw a sync running) has had its turn before."""
     s = site(normal, page_world)
     page = s.page
     go(page, PROJECT)
     objective(page, "Holiday menu page").wait_for()
     page.locator("#rail .projects a").first.wait_for()
-    page.wait_for_timeout(500)
+    page.wait_for_timeout(2_500)
+    held: list[Route] = []
+    page.route(re.compile(r"/api/home(\?.*)?$"), held.append)
     write_objectives(s.vault, "- [ ] Holiday menu page\n", "- [ ] Holiday menu pages\n")
     exactly(page, "Holiday menu page").get_by_role("checkbox").click()
     view_of(page).get_by_role("status").filter(has_text="This changed meanwhile, so it wasn't saved.").wait_for()
     objective(page, "Holiday menu pages").wait_for()
     assert not objective(page, "Holiday menu pages").get_by_role("checkbox").is_checked()
     assert "- [ ] Holiday menu pages\n" in note_of(s) and "✅ 2026-03-10\n- [x] Holiday" not in note_of(s)
+    page.unroute(re.compile(r"/api/home(\?.*)?$"))
+    for route in held:
+        route.continue_()
 
 
 def check_objectives_the_account_may_not_change_cant_be_ticked(site: Callable[..., Site]) -> None:
