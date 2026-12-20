@@ -171,19 +171,25 @@ const SCREENS = 3;
 function contents(path, blocks) {
   const heads = blocks.filter(tree => tree[0] === "h2" || tree[0] === "h3").map(tree => [tree[0], words(tree).trim()]).filter(([, name]) => name);
   if (heads.length < 2) return null;
-  const nav = h("nav", {class: "contents vr", "aria-label": "Contents", hidden: N.long.get(path) !== true},
+  const nav = h("nav", {class: "contents vr", "aria-label": "Contents", "data-path": path, hidden: N.long.get(path) !== true},
     h("p", {class: "mono muted"}, "Contents"),
     h("ul", {class: "bare"}, heads.map(([tag, name]) => h("li", {class: tag}, h("a", {href: address("note", path, {at: name}), "data-k": `contents ${name}`,
       onclick: event => jump(event, name)}, name)))));
-  requestAnimationFrame(() => {
-    const article = document.querySelector(".reading .note");
-    if (!article || !nav.isConnected) return;
-    const isLong = article.offsetHeight > SCREENS * innerHeight;
-    N.long.set(path, isLong);
-    nav.hidden = !isLong;
-  });
+  requestAnimationFrame(() => measure(path, nav));
   return nav;
 }
+function measure(path, nav) {
+  const article = document.querySelector(".reading .note");
+  if (!article || !nav.isConnected) return;
+  const isLong = article.offsetHeight > SCREENS * innerHeight;
+  N.long.set(path, isLong);
+  nav.hidden = !isLong;
+}
+/* A window that grows or shrinks changes what three screens are. */
+addEventListener("resize", () => requestAnimationFrame(() => {
+  const nav = document.querySelector(".reading nav.contents");
+  if (nav) measure(nav.dataset.path, nav);
+}));
 /* A heading of this note is shown where it is; the address stays. */
 function jump(event, name) {
   const heading = headingAt(name);

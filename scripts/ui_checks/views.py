@@ -396,6 +396,20 @@ def reading(vault: Path) -> None:
     page_world.git(vault, "push", "-q")
 
 
+def check_a_notes_contents_follow_a_resize(site: Callable[..., Site]) -> None:
+    """A note is long when it is over three screens tall: the window grows
+    or shrinks without a reload, and the contents list comes and goes with
+    it (10's critic)."""
+    s = site(reading, page_world)
+    page = s.beside(SHOP, at=f"#/note/{READING}")
+    page.locator(".note .text p").first.wait_for()
+    nav = page.locator("nav.contents")
+    tall = page.evaluate("document.querySelector('.reading .note').offsetHeight")
+    for height, shown in ((tall // 3 + 200, False), (tall // 3 - 200, True), (tall // 3 + 200, False)):
+        page.set_viewport_size({"width": 1280, "height": height})
+        soon(page, lambda shown=shown: nav.is_visible() == shown)
+
+
 def check_a_line_of_note_text_is_at_most_75_characters(site: Callable[..., Site]) -> None:
     """F10, R10: the text is set to a measure; at 1280 no line holds more than 75 characters."""
     s = site(reading, page_world)
