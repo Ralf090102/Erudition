@@ -229,7 +229,8 @@ function linkOf(node) {
 }
 
 /* The width a graph was last drawn at, by its key, so a redraw draws at once
-   at the width it will have. */
+   at the width it will have, and the focus a redraw gives back finds its
+   node. */
 const widths = new Map(), current = new Map();
 const watcher = new ResizeObserver(entries => {
   for (const {target, contentRect} of entries) {
@@ -242,18 +243,12 @@ const watcher = new ResizeObserver(entries => {
   }
 });
 
-function guess(key) {
-  if (widths.has(key)) return widths.get(key);
-  const band = document.querySelector("#app .links");
-  if (!band?.clientWidth) return 640;
-  const style = getComputedStyle(band);
-  return band.clientWidth - parseFloat(style.paddingLeft) - parseFloat(style.paddingRight);
-}
-
+/* A graph first drawn under a key is filled once its width is measured,
+   before it is painted, so it never shows at a width it doesn't have. */
 export function graph(links, {title, key}) {
   const el = h("div", {class: "graph"});
   Object.assign(el, {graphKey: key, links, title});
-  fill(el, guess(key));
+  if (widths.has(key)) fill(el, widths.get(key));
   watcher.observe(el);
   return el;
 }
@@ -272,8 +267,7 @@ function fill(el, width) {
     shape("circle", {class: "ring", cx: round(middle.x), cy: round(middle.y), r: RING}),
     shape("circle", {class: "centre", cx: round(middle.x), cy: round(middle.y), r: CENTRE_RADIUS}),
     ...nodes.map(nodeShape),
-    textUnder("label centre-label", middle),
-    ...nodes.filter(node => node.label).map(node => textUnder("label", node)));
+    shape("g", {"aria-hidden": "true"}, textUnder("label centre-label", middle), ...nodes.filter(node => node.label).map(node => textUnder("label", node))));
   const chosen = current.get(key) ?? nodes[0]?.path;
   const tip = h("p", {class: "graph-tip", "aria-hidden": "true", hidden: true});
   const hits = nodes.map((node, i) => {

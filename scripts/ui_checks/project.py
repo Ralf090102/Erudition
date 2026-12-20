@@ -459,13 +459,17 @@ def check_fifty_five_links_draw_forty_nodes_and_fifteen_more_in_the_list(site: C
 
 def check_with_reduced_motion_the_links_graph_never_moves(site: Callable[..., Site]) -> None:
     """From the first look at the graph to 700 ms later, nothing in it moves
-    or fades, and nothing in it has a transition or animation. Sampled from
-    here: the page's own timers and frames run on the stand-in clock."""
+    or fades (measured from the graph's own corner, so a shift of the page
+    around it isn't counted), and nothing in it has a transition or
+    animation. Sampled from here: the page's own timers and frames run on
+    the stand-in clock."""
     s = site(eight, page_world)
     look = """() => { const graph = document.querySelector('#app .links .graph');
-        return graph && graph.querySelector('svg') ? JSON.stringify([...graph.querySelectorAll('*')].map(el => {
+        if (!graph?.querySelector('svg')) return null;
+        const at = graph.getBoundingClientRect();
+        return JSON.stringify([at.width, at.height, ...[...graph.querySelectorAll('*')].map(el => {
           const r = el.getBoundingClientRect(), style = getComputedStyle(el);
-          return [el.tagName, r.left, r.top, r.width, r.height, style.opacity, style.transform]; })) : null; }"""
+          return [el.tagName, r.left - at.left, r.top - at.top, r.width, r.height, style.opacity, style.transform]; })]); }"""
     s.page.evaluate("at => { location.hash = at; }", MILL_PAGE)
     frames: list[str] = []
     started, deadline = None, time.monotonic() + 15
@@ -533,28 +537,37 @@ def check_the_canary_note_stays_out_of_the_work_accounts_graph(site: Callable[..
 
 
 def check_forty_nodes_settle_in_under_fifty_ms(site: Callable[..., Site]) -> None:
-    """Script time of laying out and drawing the 40-node graph (the layout
-    and every element), by the browser's own count: the page's clock is a
-    stand-in, so its own timers can't measure it."""
+    """The 40-node layout, and a whole redraw of the view that holds it,
+    each under 50 ms of script time, the slowest of 10. The page's own
+    clocks (`performance`, `Date`) follow the stand-in, so the time is the
+    browser's profiler's: its samples, idle left out; and the wall time
+    here, which holds the script time, under 50 ms too."""
     s = site(fifty_five, page_world)
     drawn(s.page)
-    s.page.evaluate("path => import('/graph.js').then(graph => { window.graphOf = graph; })", MILL)
+    s.page.evaluate("() => Promise.all([import('/graph.js'), import('/state.js')]).then(([graph, state]) => { window.timed = {graph, state}; })")
     links = mill_links(s.page)
     assert len(links["nodes"]) == 40
     cdp = s.context.new_cdp_session(s.page)
-    cdp.send("Performance.enable")
+    cdp.send("Profiler.enable")
+    cdp.send("Profiler.setSamplingInterval", {"interval": 100})
 
-    def script_time(code: str) -> float:
-        before = {m["name"]: m["value"] for m in cdp.send("Performance.getMetrics")["metrics"]}["ScriptDuration"]
-        s.page.evaluate(code, links)
-        return {m["name"]: m["value"] for m in cdp.send("Performance.getMetrics")["metrics"]}["ScriptDuration"] - before
+    def profiled(code: str) -> tuple[float, float]:
+        cdp.send("Profiler.start")
+        started = time.perf_counter()
+        s.page.evaluate(f"links => {{ {code}; }}", links)
+        wall = time.perf_counter() - started
+        profile = cdp.send("Profiler.stop")["profile"]
+        idle = {node["id"] for node in profile["nodes"] if node["callFrame"]["functionName"] in ("(idle)", "(program)")}
+        busy = sum(delta for sample, delta in zip(profile["samples"], profile["timeDeltas"]) if sample not in idle)
+        return busy / 1000, wall * 1000
 
-    drawing = "links => window.graphOf.graph(links, {title: 'Mill', key: 'timed'}).childElementCount"
-    script_time(drawing)
-    idle = min(script_time("links => links.nodes.length") for _ in range(5))
-    took = max(script_time(drawing) for _ in range(5)) - idle
-    print(f"     40 nodes: {took * 1000:.1f} ms of script time")
-    assert took < 0.05, took
+    for name, code in (("layout", "window.timed.graph.picture(links, 'Mill', 686)"), ("redraw", "window.timed.state.draw()")):
+        profiled(code)
+        runs = [profiled(code) for _ in range(10)]
+        took, wall = max(run[0] for run in runs), max(run[1] for run in runs)
+        print(f"     40 nodes, {name}: slowest {took:.1f} ms of script time, {wall:.1f} ms of wall time")
+        assert 0 < took < 50 and wall < 50, (name, runs)
+    assert nodes_of(s.page).count() == 40
 
 
 def check_the_links_graph_says_its_counts_and_has_the_list_behind_it(site: Callable[..., Site]) -> None:
@@ -570,7 +583,7 @@ def check_the_links_graph_says_its_counts_and_has_the_list_behind_it(site: Calla
     assert image.get_attribute("aria-label") == f"Mill's links: 1 project, 5 notes, 1 memory, 1 daily note, and {dots} notes one step further.", \
         image.get_attribute("aria-label")
     tree = graph_of(page).aria_snapshot()
-    assert tree.index("- img") < tree.index("- list"), tree
+    assert tree.index('img "') < tree.index("- list:"), tree
     band = page.locator("#app .links")
     band.get_by_role("button", name="As a list").click()
     band.locator(".link-groups").wait_for()
