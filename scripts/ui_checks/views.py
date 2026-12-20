@@ -629,7 +629,8 @@ def check_new_items_are_drawn_newest_first(site: Callable[..., Site]) -> None:
 
 def check_memory_names_are_words_and_copies_say_where_else(site: Callable[..., Site]) -> None:
     """R12: a file's name joined by `_` reads as words, one written with
-    hyphens stays as written (10's critic)."""
+    hyphens stays as written; a project's place is named without the leading
+    dash of Claude Code's folder name (10's and 11's critics)."""
     s = site(shop, page_world)
 
     def change(said: dict) -> None:
@@ -646,7 +647,9 @@ def check_memory_names_are_words_and_copies_say_where_else(site: Callable[..., S
     assert memory(page, "follow-up-plan").count() == 1, "a hyphenated name stays as written"
     copies = [squeeze(text) for text in memory(page, copied[0]).locator("summary").all_inner_texts()]
     assert len(copies) == 2 and all("also in" in text for text in copies), copies
-
+    places = [squeeze(text) for text in page.locator("#app section.card > h2").all_inner_texts()]
+    assert "code-garden" in places and not [place for place in places if place.startswith("-")], places
+    assert any("also in code-elsewhere" in text for text in copies), copies
     s.context.unroute_all(behavior="ignoreErrors")
 
 

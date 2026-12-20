@@ -32,7 +32,9 @@ function enter() {
   }
   load();
 }
-export const placeName = where => where === "vault" ? "In your notes" : where;
+/* A project's place is Claude Code's folder name for it; one outside the
+   home folder starts with the path's dash ("-code-garden"), not a word. */
+export const placeName = where => where === "vault" ? "In your notes" : where.replace(/^-+/, "") || where;
 export const newest = count => M.list && [...M.list].sort((a, b) => b.modified.localeCompare(a.modified)).slice(0, count);
 export const total = () => M.list?.length ?? 0;
 export const problem = () => M.error;
