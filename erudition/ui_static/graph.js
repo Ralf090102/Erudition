@@ -321,8 +321,10 @@ function unmark(el, tip) {
   tip.hidden = true;
 }
 
+/* In the frame's order: the circles, then the squares. */
+const LEGEND = ["note", "memory", "daily", "project", "web"];
 export function legend(links) {
-  const kinds = KINDS.filter(([kind]) => links.nodes.some(node => node.kind === kind));
+  const kinds = LEGEND.map(kind => KINDS.find(([one]) => one === kind)).filter(([kind]) => links.nodes.some(node => node.kind === kind));
   return h("ul", {class: "graph-legend mono muted", "aria-label": "What the shapes mean"},
     kinds.map(([kind, , word]) => h("li", {}, h("i", {class: `key of-${kind}`, "aria-hidden": "true"}), word)),
     links.points.length ? h("li", {}, h("i", {class: "key further", "aria-hidden": "true"}), "One step further") : null);
