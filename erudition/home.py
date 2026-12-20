@@ -574,11 +574,12 @@ def new_since(config: EruditionConfig, now: dt.datetime, view: access.AccountVie
     """What is new since the viewer's mark (D17), or in the last `NEW_DAYS`
     without one: memories it may read whose `created` (else the file's time)
     is after the mark, and dated Decisions of project notes it may read on or
-    after the mark's day. The newest `NEW_LISTED`, the total, and the mark
-    they are new since (None: the last `NEW_DAYS`)."""
+    after the mark's day. The newest `NEW_LISTED`, the total, the mark they
+    are new since (None: the last `days`), and `days`, `NEW_DAYS`."""
     seen = SeenStore(config.vault_path, view.account if view else access.PERSONAL)
     found = _page_of(config, now, seen, view).new_items(live)
-    return {"items": found[:NEW_LISTED], "total": len(found), "marked_at": live.marked.isoformat() if live.marked else None}
+    return {"items": found[:NEW_LISTED], "total": len(found), "marked_at": live.marked.isoformat() if live.marked else None,
+            "days": NEW_DAYS}
 
 
 def _new_memory(memory: dict[str, Any]) -> dict[str, Any]:

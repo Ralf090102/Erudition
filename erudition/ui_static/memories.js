@@ -120,7 +120,7 @@ async function markSeen(items) {
   if (said.error) {
     M.unmarked = `Couldn't mark them seen: ${said.error.replace(/\.$/, "")}.`;
   } else {
-    [M.new, M.markedAt, M.text] = [{items: [], total: 0}, said.marked_at, ""];
+    [M.new, M.markedAt, M.text] = [{items: [], total: 0, days: M.new?.days}, said.marked_at, ""];
     S.focus = "title";
     refresh();
   }
@@ -130,7 +130,7 @@ function newSince() {
   const items = newItems();
   if (!items.length) return null;
   const mark = M.new?.marked_at ?? M.markedAt;
-  const since = mark ? `New since ${moment(mark)}` : "New in the last 7 days";
+  const since = mark ? `New since ${moment(mark)}` : `New in the last ${plural(M.new.days, "day")}`;
   const more = (M.new.total ?? items.length) - items.length;
   return h("section", {id: "new", class: "card"}, h("div", {class: "row"}, h("h2", {class: "section-label"}, since),
     btn(M.marking ? "Marking…" : "Mark seen", () => markSeen(items), "mark seen")),

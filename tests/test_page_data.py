@@ -655,10 +655,12 @@ def test_seen_sets_the_mark_and_a_memory_saved_after_it_is_new(vault, page, cloc
     before = count()
     assert before > 0
     assert server.ask("/api/memories", {})[1]["new"]["marked_at"] is None
+    assert server.ask("/api/memories", {})[1]["new"]["days"] == home.NEW_DAYS
     shown = dt.datetime.now(dt.timezone.utc).isoformat()
     status, said = server.ask("/api/seen", {"at": shown})
     assert status == 200
-    assert count() == 0 and server.ask("/api/memories", {})[1]["new"] == {"items": [], "total": 0, "marked_at": said["marked_at"]}
+    assert count() == 0 and server.ask("/api/memories", {})[1]["new"] == {"items": [], "total": 0, "marked_at": said["marked_at"],
+                                                                         "days": home.NEW_DAYS}
     time.sleep(1.1)
     ui_world.write(vault, "Memory/later.md", "---\nname: Saved later\ndescription: After the mark.\n---\n\nNew.\n")
     assert count() == 1

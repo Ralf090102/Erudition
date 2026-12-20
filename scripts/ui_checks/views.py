@@ -581,6 +581,17 @@ def check_health_names_errors_and_gives_every_command_copy(site: Callable[..., S
 LATER = "Memory/later.md"
 
 
+def check_new_without_a_mark_names_the_servers_days(site: Callable[..., Site]) -> None:
+    """With no mark, the heading names the days the server counts back, as
+    `/api/memories` sends them; the page holds no number of its own."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    answers(page, "/api/memories", lambda said: said["new"].update(days=3))
+    go(page, "#/memories")
+    page.locator("#new li").first.wait_for()
+    assert squeeze(page.locator("#new h2").text_content()) == "New in the last 3 days", page.locator("#new h2").text_content()
+
+
 def check_new_since_you_last_looked(site: Callable[..., Site]) -> None:
     """D17: what is new sits at the top of Memories, newest first, under "New
     in the last 7 days" until a mark, then "New since" the mark in any tab;
