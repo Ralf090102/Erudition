@@ -643,11 +643,14 @@ class Server(ThreadingHTTPServer):
             self.remembered[viewer] = (now, kept)
         return kept
 
-    def _memories(self, view: AccountView | None) -> memories.Memories:
-        def project(cwd: str) -> dict[str, str] | None:
-            return threadpage._project_row(threadpage.project_of(self.config, cwd, view), view)
+    def _memories(self, view: AccountView | None, projects: bool = False) -> memories.Memories:
+        """The account's memories; with `projects`, each names the project
+        its folder's sessions work on, as the account may see it."""
+        return memories.Memories(self.config, threadpage.config_dirs(self.config.vault_path, view), view,
+                                 project_of=(lambda cwd: self._memory_project(cwd, view)) if projects else None)
 
-        return memories.Memories(self.config, threadpage.config_dirs(self.config.vault_path, view), view, project_of=project)
+    def _memory_project(self, cwd: str, view: AccountView | None) -> dict[str, str] | None:
+        return threadpage._project_row(threadpage.project_of(self.config, cwd, view), view)
 
     def objectives(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Read, or with a `request` change, the objectives of a project or
@@ -682,7 +685,7 @@ class Server(ThreadingHTTPServer):
 
     def all_memories(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Every memory, the trash, and what is new since the viewer's mark."""
-        found, now = self._memories(view), dt.datetime.now().astimezone()
+        found, now = self._memories(view, projects=True), dt.datetime.now().astimezone()
         listing = found.listing()
         store = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL)
         new = home.new_since(self.config, now, view, home.Live(memories=listing, marked=store.read(), decided=store.decided()))

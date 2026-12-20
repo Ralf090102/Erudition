@@ -36,6 +36,7 @@ from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
 from erudition import memories, objectives, reader, refusals, sessions, syncing, themes, threadpage, ui
+from erudition import memory_sync
 from erudition import project as project_view
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
@@ -363,7 +364,11 @@ def plant_threads(world: World, account: str) -> None:
         if owner != "personal":
             keep_personal_split(world, owner)
     own = world.config(account)
-    threadpage.bind(vault, "t-side", str(page_session(world, own, account, "Personal-Repo", "2")))
+    side = page_session(world, own, account, "Personal-Repo", "2")
+    threadpage.bind(vault, "t-side", str(side))
+    side_folder = own / "projects" / memory_sync.claude_project_slug(world.code / "Personal-Repo")
+    _write(side_folder / side.name, side.read_text(encoding="utf-8"))
+    _write(side_folder / "memory/side.md", f"---\nname: {account.upper()}-side-memory-7f3a\n---\n\nkept beside a personal repo\n")
     threadpage.bind(vault, "t-far", str(page_session(world, world.home / "far-machine/.claude", "personal", "Personal-Repo", "3")))
     threadpage.bind(vault, "t-forged", f"{own}/projects/../../../.claude/projects/-x/{SESSION.format(n=1)}.jsonl")
     syncing._keep(vault, syncing.SyncResult("failed", ["PERSONAL-sync-7f3a ACME-sync-7f3a TUNDRA-sync-7f3a"], ["System/machines.toml"],
@@ -875,6 +880,7 @@ PAGE_FILTERS = {
     "the never-used items": (sessions, "kept_split", 2, access.PERSONAL),
     "the active threads": (threadpage.Threads, "_bound", 1),
     "a row's project": ((threadpage, "project_of", 2), (threadpage, "_project_row", 1)),
+    "a memory's project": (ui.Server, "_memory_project", 2),
     "a project's notes and links": (project_view, "_files", 1),
     "a project's Log lines": (project_view, "_log_entries", 3),
     "a project's waiting": (project_view, "_waiting_page", 2),
@@ -918,8 +924,8 @@ def test_a_work_account_counts_and_lists_only_its_own_new_items(world):
     titles = {account: sorted(item["title"] for item in answers[f"page memories {account}"]["new"]["items"])
               for account in ("personal", "acme")}
     assert {"PERSONAL-memory-7f3a", "PERSONAL-dated-7f3a."} <= set(titles["personal"])
-    assert titles["acme"] == ["ACME-dated-7f3a.", "ACME-memory-7f3a", "writing"]
-    assert answers["page home acme"]["rail"]["counts"]["new"] == answers["page memories acme"]["new"]["total"] == 3
+    assert titles["acme"] == ["ACME-dated-7f3a.", "ACME-memory-7f3a", "ACME-side-memory-7f3a", "writing"]
+    assert answers["page home acme"]["rail"]["counts"]["new"] == answers["page memories acme"]["new"]["total"] == 4
 
 
 def test_a_backslashed_vault_path_taken_for_one_outside_is_caught(world, monkeypatch):
