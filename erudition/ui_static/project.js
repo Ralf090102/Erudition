@@ -14,17 +14,18 @@ import {threadCard} from "./ridge.js";
 import {asked, openInT3} from "./waiting.js";
 import {needItem, draftItem, isHandled, listing} from "./drafts.js";
 import {homeDoc} from "./rail.js";
+import {KINDS as LINK_KINDS, graph, legend, nameOf} from "./graph.js";
 
 const DONE_SHOWN = 3, DECISIONS_SHOWN = 3, PAGE = 20;
 const CHANGED = "This changed meanwhile, so it wasn't saved. The list is read again.";
 const KINDS = {question: "A thread stopped to ask", error: "Couldn't read", check: "Check failed", access: "Access change",
   blocked: "Blocked", machine: "Machine quiet", draft: "Draft Log line"};
-const LINK_KINDS = [["project", "Projects"], ["note", "Notes"], ["memory", "Memories"], ["daily", "Daily notes"], ["web", "On the web"]];
 const WEB = /^https?:\/\//i;
 
 /* `docs` and `failures` by path; `earlier`, the Activity pages after the
-   first that were opened; `ticking`, the ticks sent and not yet read back. */
-const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), told: null};
+   first that were opened; `ticking`, the ticks sent and not yet read back;
+   `linksAs`, "graph" or "list" once a person picked one for the Links. */
+const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), told: null, linksAs: new Map()};
 const pathOf = route => route.arg;
 /* The server's error as the end of a sentence, with one full stop. */
 const sentence = error => `${String(error).replace(/\.$/, "")}.`;
@@ -215,18 +216,27 @@ function activity(doc) {
     kept?.error ? bad(`The earlier lines couldn't be read: ${sentence(kept.error)}`) : null,
     left ? h("p", {class: "earlier"}, btn(kept?.asking ? "Reading\u2026" : `${left} earlier`, () => earlier(doc.path, doc), `earlier ${doc.path}`, "text mono")) : null);
 }
-function linkTo(node) {
-  if (node.kind === "web") return WEB.test(node.path) ? h("a", {href: node.path, target: "_blank", rel: "noreferrer", "data-k": `link ${node.path}`}, `${node.title} \u2197`) : node.title;
-  return h("a", {href: address(node.kind === "project" ? "project" : "note", node.path), "data-k": `link ${node.path}`}, node.title);
+function linkTo(node, nodes) {
+  const name = nameOf(node, nodes);
+  if (node.kind === "web") return WEB.test(node.path) ? h("a", {href: node.path, target: "_blank", rel: "noreferrer", "data-k": `link ${node.path}`}, `${name} \u2197`) : name;
+  return h("a", {href: address(node.kind === "project" ? "project" : "note", node.path), "data-k": `link ${node.path}`}, name);
 }
+/* The graph, and the list by kind behind "As a list"; under 560 px the list
+   first and the graph behind "As a graph" (project.css picks while no one
+   has). Both hold the same nodes. */
 function links(doc) {
-  const given = doc.links;
+  const given = doc.links, path = doc.path;
   if (!given?.total) return null;
+  const as = (mode, word, part) => h("button", {type: "button", class: `head-link mono ${part}`, "data-k": `links as ${mode} ${path}`,
+    onclick: () => { P.linksAs.set(path, mode); S.focus = `links as ${mode === "list" ? "graph" : "list"} ${path}`; draw(); }}, word);
   const groups = LINK_KINDS.map(([kind, name]) => [name, given.nodes.filter(node => node.kind === kind)]).filter(([, nodes]) => nodes.length);
-  return h("section", {class: "links", "aria-label": "Links"}, head("Links", h("span", {class: "mono muted"}, plural(given.total, "note"))),
-    h("div", {class: "link-groups"}, groups.map(([name, nodes]) => h("div", {}, h("h3", {class: "mono muted"}, name),
-      h("ul", {class: "bare"}, nodes.map(node => h("li", {}, linkTo(node))))))),
-    given.more ? muted(`and ${given.more} more`) : null);
+  return h("section", {class: "links", "aria-label": "Links", "data-show": P.linksAs.get(path) ?? "either"},
+    head("Links", h("div", {class: "graph-part"}, legend(given)), h("span", {class: "mono muted"}, plural(given.total, "note")),
+      as("list", "As a list", "graph-part"), as("graph", "As a graph", "list-part")),
+    h("div", {class: "graph-part"}, graph(given, {title: doc.title, key: path}), given.more ? muted(`${given.more} more in the list`) : null),
+    h("div", {class: "list-part"}, h("div", {class: "link-groups"}, groups.map(([name, nodes]) => h("div", {}, h("h3", {class: "mono muted"}, name),
+      h("ul", {class: "bare"}, nodes.map(node => h("li", {}, linkTo(node, given.nodes))))))),
+    given.more ? muted(`and ${given.more} more`) : null));
 }
 
 /* --- the view --- */

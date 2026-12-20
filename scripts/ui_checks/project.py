@@ -287,3 +287,363 @@ def parts_in_tab_order(page: Page) -> list[str]:
             seen.append(part)
         page.keyboard.press("Tab")
     return seen
+
+
+# --- the links graph (v17/12) ----------------------------------------------------
+
+MILL = "01-Projects/Mill/Mill.md"
+MILL_PAGE = f"#/project/{MILL}"
+LONG = "Grinding stones and their upkeep"
+EIGHT = ("Garden", "2026-03-10", "style", "Flour", LONG, "Water wheel", "Sacks", "Sluice gate")
+CANARY = "Planted canary 4417"
+
+
+def note(title: str, body: str = "") -> str:
+    return f"---\ntype: note\n---\n\n# {title}\n\n{body}\n"
+
+
+def mill(names: tuple[str, ...], notes: dict[str, str]) -> Callable[[Path], None]:
+    """A project, Mill, whose Links name `names`, and the notes `notes`
+    (by file name in Mill's folder, or by path)."""
+    def change(vault: Path) -> None:
+        ui_world.write(vault, MILL, "---\ntype: project\n---\n\n# Mill\n\n## Links\n" + "".join(f"- [[{name}]]\n" for name in names))
+        for name, text in notes.items():
+            ui_world.write(vault, name if "/" in name else f"01-Projects/Mill/{name}.md", text)
+    return change
+
+
+eight = mill(EIGHT, {"Flour": note("Flour", "Kept in [[Sacks]], baked in the [[Oven]]."), LONG: note(LONG),
+                     "Water wheel": note("Water wheel", "Turned by the [[Sluice gate]]."), "Sacks": note("Sacks", "Stacked by the [[Beds]]."),
+                     "Sluice gate": note("Sluice gate")})
+"""Eight links of four kinds (a project, a Daily note, a memory, five notes),
+two edges between them, one title over 22 characters, and notes one step
+further (Oven, Beds, Garden's Daily notes)."""
+one = mill(("Flour",), {"Flour": note("Flour")})
+PARTS_55 = tuple(f"Part {i:02d}" for i in range(1, 56))
+fifty_five = mill(PARTS_55, {name: note(name, f"Next: [[Part {i + 2:02d}]]." + (" By the [[Beds]]." if i % 9 == 0 else ""))
+                             for i, name in enumerate(PARTS_55)})
+twins = mill(("Sketch one", "Sketch two"), {"01-Projects/Mill/Plans/Sketch one.md": note("Sketch"),
+                                            "01-Projects/Mill/Yard/Sketch two.md": note("Sketch")})
+"""Two notes with the same title, in two folders."""
+
+
+def graph_of(page: Page) -> Locator:
+    return page.locator("#app .links .graph")
+
+
+def nodes_of(page: Page) -> Locator:
+    return graph_of(page).locator(".node-link")
+
+
+def boxes(locator: Locator) -> list[list[float]]:
+    return locator.evaluate_all("els => els.map(el => { const r = el.getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]; })")
+
+
+def drawn(page: Page, at: str = MILL_PAGE) -> None:
+    go(page, at)
+    graph_of(page).locator("svg").wait_for()
+
+
+def mill_links(page: Page) -> dict:
+    return page.evaluate("""path => fetch('/api/project', {method: 'POST', headers: {'X-Erudition-Key': sessionStorage.getItem('key'),
+        'Content-Type': 'application/json'}, body: JSON.stringify({path})}).then(answer => answer.json()).then(doc => doc.links)""", MILL)
+
+
+def check_the_links_graph_draws_the_same_picture_on_every_load(site: Callable[..., Site]) -> None:
+    """Two loads of one world, and the same world built again, put every
+    node, dot and label on the same pixel."""
+    def picture(page: Page) -> list:
+        return graph_of(page).locator(".node-link, .dot, .label, .node").evaluate_all(
+            "els => els.map(el => { const r = el.getBoundingClientRect(); return [el.getAttribute('class'), r.left, r.top, r.width, r.height]; })")
+
+    s = site(eight, page_world)
+    drawn(s.page)
+    first = picture(s.page)
+    assert len(first) > 20, first
+    s.page.reload()
+    s.page.wait_for_selector("#app[aria-busy=false]")
+    graph_of(s.page).locator("svg").wait_for()
+    assert picture(s.page) == first
+    again = site(eight, page_world)
+    drawn(again.page)
+    assert picture(again.page) == first
+
+
+def check_every_node_of_the_links_graph_stays_inside_the_band(site: Callable[..., Site]) -> None:
+    """At 1280 and 700 px, with 8 nodes and with 40, every node's box, dot
+    and label lies inside the Links band."""
+    for world in (eight, fifty_five):
+        s = site(world, page_world)
+        for width in (1280, 700):
+            s.page.set_viewport_size({"width": width, "height": 900})
+            drawn(s.page)
+            s.page.wait_for_timeout(100)
+            band = boxes(s.page.locator("#app .links"))[0]
+            parts = graph_of(s.page).locator(".node-link, .dot, .label, .node")
+            assert parts.count() > 8
+            outside = [box for box in boxes(parts) if box[0] < band[0] - 0.5 or box[1] < band[1] - 0.5 or box[2] > band[2] + 0.5 or box[3] > band[3] + 0.5]
+            assert not outside, (width, band, outside[:5])
+        s.close()
+
+
+def overlapping(found: list[list[float]]) -> list[tuple[int, int]]:
+    return [(i, j) for i, a in enumerate(found) for j, b in enumerate(found) if i < j and a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]]
+
+
+def check_eight_labels_of_the_links_graph_never_overlap(site: Callable[..., Site]) -> None:
+    """Every node keeps its label (the project's too), cut at 22 characters,
+    and no two labels' boxes meet, wide, at 700 px and at 400 as a graph."""
+    s = site(eight, page_world)
+    for width in (1280, 700, 400):
+        s.page.set_viewport_size({"width": width, "height": 900})
+        drawn(s.page) if width != 400 else go(s.page, MILL_PAGE)
+        if width == 400:
+            s.page.locator("#app .links").get_by_role("button", name="As a graph").click()
+            graph_of(s.page).locator("svg").wait_for()
+        s.page.wait_for_timeout(100)
+        labels = graph_of(s.page).locator("text.label")
+        texts = labels.all_text_contents()
+        assert len(texts) == 9 and "Mill" in texts, (width, texts)
+        assert f"{LONG[:21]}…" in texts and all(len(text) <= 22 for text in texts), texts
+        assert not overlapping(boxes(labels)), (width, overlapping(boxes(labels)), texts)
+    s.close()
+
+
+def check_a_node_of_the_links_graph_opens_its_note(site: Callable[..., Site]) -> None:
+    s = site(eight, page_world)
+    drawn(s.page)
+    graph_of(s.page).get_by_role("link", name="Water wheel", exact=True).click()
+    s.page.locator("#app .note").wait_for()
+    assert s.page.url.endswith("#/note/01-Projects/Mill/Water%20wheel.md"), s.page.url
+    s.page.go_back()
+    graph_of(s.page).get_by_role("link", name="Garden", exact=True).click()
+    view_of(s.page).wait_for()
+    assert s.page.url.endswith(f"#/project/{GARDEN_NOTE}"), s.page.url
+
+
+def check_arrow_keys_visit_every_node_and_focus_marks_its_edges(site: Callable[..., Site]) -> None:
+    """One node takes Tab; the arrow keys go through every node in the
+    list's order and back. A focused node marks its edges and shows its
+    whole title."""
+    s = site(eight, page_world)
+    page = s.page
+    drawn(page)
+    hits = nodes_of(page)
+    assert [hit.get_attribute("tabindex") for hit in hits.all()].count("0") == 1
+    order = hits.evaluate_all("els => els.map(el => el.dataset.k)")
+    hits.first.focus()
+    visited = [focused(page)]
+    for _ in range(len(order) - 1):
+        page.keyboard.press("ArrowRight")
+        visited.append(focused(page))
+    assert visited == order, (visited, order)
+    page.keyboard.press("ArrowRight")
+    assert focused(page) == order[0]
+    page.keyboard.press("ArrowLeft")
+    assert focused(page) == order[-1]
+    long = graph_of(page).get_by_role("link", name=LONG, exact=True)
+    long.focus()
+    tip = graph_of(page).locator(".graph-tip")
+    assert tip.is_visible() and squeeze(tip.inner_text()) == LONG, tip.inner_text()
+    assert graph_of(page).locator("line.on").count() >= 1
+    page.keyboard.press("Tab")
+    assert graph_of(page).locator("line.on").count() == 0 and not tip.is_visible()
+
+
+def check_fifty_five_links_draw_forty_nodes_and_fifteen_more_in_the_list(site: Callable[..., Site]) -> None:
+    s = site(fifty_five, page_world)
+    drawn(s.page)
+    assert nodes_of(s.page).count() == 40 and graph_of(s.page).locator(".node").count() == 40
+    s.page.locator("#app .links").get_by_text("15 more in the list", exact=True).wait_for()
+
+
+def check_with_reduced_motion_the_links_graph_never_moves(site: Callable[..., Site]) -> None:
+    """From the first look at the graph to 700 ms later, nothing in it moves
+    or fades (measured from the graph's own corner, so a shift of the page
+    around it isn't counted), and nothing in it has a transition or
+    animation. Sampled from here: the page's own timers and frames run on
+    the stand-in clock."""
+    s = site(eight, page_world)
+    look = """() => { const graph = document.querySelector('#app .links .graph');
+        if (!graph?.querySelector('svg')) return null;
+        const at = graph.getBoundingClientRect();
+        return JSON.stringify([at.width, at.height, ...[...graph.querySelectorAll('*')].map(el => {
+          const r = el.getBoundingClientRect(), style = getComputedStyle(el);
+          return [el.tagName, r.left - at.left, r.top - at.top, r.width, r.height, style.opacity, style.transform]; })]); }"""
+    s.page.evaluate("at => { location.hash = at; }", MILL_PAGE)
+    frames: list[str] = []
+    started, deadline = None, time.monotonic() + 15
+    while started is None or time.monotonic() - started < 0.7:
+        assert time.monotonic() < deadline, "the graph never showed"
+        frame = s.page.evaluate(look)
+        if frame:
+            started = started or time.monotonic()
+            frames.append(frame)
+    assert len(frames) > 5 and len(set(frames)) == 1, (len(frames), len(set(frames)))
+    first = graph_of(s.page).screenshot()
+    s.page.wait_for_timeout(400)
+    assert graph_of(s.page).screenshot() == first
+    moving = s.page.evaluate(MOVING.replace("document.querySelectorAll('*')", "document.querySelectorAll('#app .links .graph *')"))
+    assert not moving, moving
+
+
+def annex(links: str) -> Callable[[Path], None]:
+    def change(vault: Path) -> None:
+        ui_world.write(vault, "01-Projects/Bakery/Annex.md", f"---\ntype: project\n---\n\n# Annex\n\n## Links\n{links}")
+    return change
+
+
+def check_links_the_account_may_not_read_draw_as_no_links(site: Callable[..., Site]) -> None:
+    """Acme's Annex links only to the personal Garden: its page is the page
+    of an Annex with no links at all, to the byte."""
+    pages = []
+    for world in (annex("- [[Garden]]\n- [[Beds]]\n"), annex("")):
+        s = site(world, page_world)
+        theirs = s.beside("thread-bakery", "acme", at="#/project/01-Projects/Bakery/Annex.md")
+        view_of(theirs).wait_for()
+        theirs.wait_for_timeout(200)
+        pages.append(theirs.evaluate("[document.querySelector('#app').outerHTML, document.querySelector('#bar').outerHTML]"))
+    assert pages[0] == pages[1]
+    assert 'class="links"' not in pages[0][0] and "Garden" not in pages[0][0]
+
+
+def canary(vault: Path) -> None:
+    """A personal note acme may not read, linked from the Bakery and linking
+    to the Bakery's own notes, beside two notes acme may read."""
+    ui_world.write(vault, "01-Projects/Garden/Canary.md", note(CANARY, "See [[Oven]], [[Proofing]] and [[Flour bin]]."))
+    ui_world.write(vault, "01-Projects/Bakery/Proofing.md", note("Proofing", "Next to the [[Oven]], fed from the [[Flour bin]]."))
+    ui_world.write(vault, "01-Projects/Bakery/Flour bin.md", note("Flour bin"))
+    text = (vault / BAKERY).read_text(encoding="utf-8")
+    ui_world.write(vault, BAKERY, text.replace("- [[Oven]]\n", "- [[Oven]]\n- [[Proofing]]\n- [[Canary]]\n"))
+
+
+def check_the_canary_note_stays_out_of_the_work_accounts_graph(site: Callable[..., Site]) -> None:
+    """The personal account sees the planted note; acme's page holds its
+    title nowhere, in the DOM or the accessible names, and draws as many
+    nodes, dots and edges as acme's data has."""
+    s = site(canary, page_world)
+    drawn(s.page, PROJECT)
+    graph_of(s.page).get_by_role("link", name=CANARY).wait_for()
+    theirs = s.beside("thread-bakery", "acme", at=PROJECT)
+    graph_of(theirs).locator("svg").wait_for()
+    seen = theirs.evaluate("document.documentElement.outerHTML") + theirs.locator("body").aria_snapshot()
+    assert CANARY.lower() not in seen.lower() and "Canary" not in seen
+    data = theirs.evaluate("""path => fetch('/api/project', {method: 'POST', headers: {'X-Erudition-Key': sessionStorage.getItem('key'),
+        'Content-Type': 'application/json'}, body: JSON.stringify({path})}).then(answer => answer.json()).then(doc => doc.links)""", BAKERY)
+    graph = graph_of(theirs)
+    assert (len(data["nodes"]), len(data["points"]), len(data["edges"])) == (2, 1, 1), data
+    assert (graph.locator(".node").count(), graph.locator(".dot").count(), graph.locator("line.edge").count()) == (2, 1, 1)
+    assert graph.locator(".node-link").count() == 2 and graph.locator("line.spoke").count() == 2
+
+
+def check_forty_nodes_settle_in_under_fifty_ms(site: Callable[..., Site]) -> None:
+    """The 40-node layout, and a whole redraw of the view that holds it,
+    each under 50 ms of script time, the slowest of 10. The page's own
+    clocks (`performance`, `Date`) follow the stand-in, so the time is the
+    browser's profiler's: its samples, idle left out; and the wall time
+    here, which holds the script time, under 50 ms too."""
+    s = site(fifty_five, page_world)
+    drawn(s.page)
+    s.page.evaluate("() => Promise.all([import('/graph.js'), import('/state.js')]).then(([graph, state]) => { window.timed = {graph, state}; })")
+    links = mill_links(s.page)
+    assert len(links["nodes"]) == 40
+    cdp = s.context.new_cdp_session(s.page)
+    cdp.send("Profiler.enable")
+    cdp.send("Profiler.setSamplingInterval", {"interval": 100})
+
+    def profiled(code: str) -> tuple[float, float]:
+        cdp.send("Profiler.start")
+        started = time.perf_counter()
+        s.page.evaluate(f"links => {{ {code}; }}", links)
+        wall = time.perf_counter() - started
+        profile = cdp.send("Profiler.stop")["profile"]
+        idle = {node["id"] for node in profile["nodes"] if node["callFrame"]["functionName"] in ("(idle)", "(program)")}
+        busy = sum(delta for sample, delta in zip(profile["samples"], profile["timeDeltas"]) if sample not in idle)
+        return busy / 1000, wall * 1000
+
+    for name, code in (("layout", "window.timed.graph.picture(links, 'Mill', 686)"), ("redraw", "window.timed.state.draw()")):
+        profiled(code)
+        runs = [profiled(code) for _ in range(10)]
+        took, wall = max(run[0] for run in runs), max(run[1] for run in runs)
+        print(f"     40 nodes, {name}: slowest {took:.1f} ms of script time, {wall:.1f} ms of wall time")
+        assert 0 < took < 50 and wall < 50, (name, runs)
+    assert nodes_of(s.page).count() == 40
+
+
+def check_the_links_graph_says_its_counts_and_has_the_list_behind_it(site: Callable[..., Site]) -> None:
+    """To a screen reader: one image named with the counts by kind, then
+    the list of nodes. Wide, "As a list" shows the list; under 560 px the
+    list comes first and "As a graph" shows the graph."""
+    s = site(eight, page_world)
+    page = s.page
+    drawn(page)
+    links = mill_links(page)
+    dots = len(links["points"])
+    image = graph_of(page).get_by_role("img")
+    assert image.get_attribute("aria-label") == f"Mill's links: 1 project, 5 notes, 1 memory, 1 daily note, and {dots} notes one step further.", \
+        image.get_attribute("aria-label")
+    tree = graph_of(page).aria_snapshot()
+    assert tree.index('img "') < tree.index("- list:"), tree
+    band = page.locator("#app .links")
+    band.get_by_role("button", name="As a list").click()
+    band.locator(".link-groups").wait_for()
+    assert not graph_of(page).is_visible() and focused(page) == f"links as graph {MILL}"
+    band.get_by_role("button", name="As a graph").click()
+    graph_of(page).locator("svg").wait_for()
+    assert not band.locator(".link-groups").is_visible()
+    narrow = site(eight, page_world, viewport={"width": 400, "height": 900})
+    drawn_list = narrow.page
+    go(drawn_list, MILL_PAGE)
+    band = drawn_list.locator("#app .links")
+    band.locator(".link-groups").wait_for()
+    assert not graph_of(drawn_list).is_visible()
+    band.get_by_role("button", name="As a graph").click()
+    graph_of(drawn_list).locator("svg").wait_for()
+
+
+def check_one_link_draws_the_project_and_its_node_centred(site: Callable[..., Site]) -> None:
+    s = site(one, page_world)
+    drawn(s.page)
+    graph = boxes(graph_of(s.page))[0]
+    parts = boxes(graph_of(s.page).locator(".node, .ring, .label"))
+    left, right = min(box[0] for box in parts), max(box[2] for box in parts)
+    top, bottom = min(box[1] for box in parts), max(box[3] for box in parts)
+    assert abs((left + right) / 2 - (graph[0] + graph[2]) / 2) <= 2 and abs((top + bottom) / 2 - (graph[1] + graph[3]) / 2) <= 2, (graph, parts)
+
+
+def check_two_notes_with_one_title_are_told_apart_by_their_folder(site: Callable[..., Site]) -> None:
+    s = site(twins, page_world)
+    drawn(s.page)
+    names = nodes_of(s.page).evaluate_all("els => els.map(el => el.textContent)")
+    assert sorted(names) == ["Sketch (Projects / Mill / Plans)", "Sketch (Projects / Mill / Yard)"], names
+    band = s.page.locator("#app .links")
+    band.get_by_role("button", name="As a list").click()
+    assert sorted(band.locator(".link-groups a").all_text_contents()) == names and len(set(names)) == 2
+
+
+def check_the_links_graph_reads_well_night_and_day(site: Callable[..., Site], shots: Path) -> None:
+    """Axe finds nothing serious; nothing scrolls sideways. Shots of the 1,
+    8 and 40 node worlds at 1280, 560 and 400 (400 as a graph and as the
+    list it opens on), night and day."""
+    for scheme, name in (("dark", "night"), ("light", "day")):
+        for world, called in ((one, "1"), (eight, "8"), (fifty_five, "40")):
+            s = site(world, page_world, color_scheme=scheme)
+            page = s.page
+            for width in WIDTHS:
+                page.set_viewport_size({"width": width, "height": 900})
+                drawn(page) if width != 400 else go(page, MILL_PAGE)
+                page.wait_for_timeout(100)
+                fits(page, f"links {called} at {width}")
+                no_findings(page)
+                band = page.locator("#app .links")
+                band.screenshot(path=shots / f"links-{name}-{called}-{width}.png")
+                if width == 400:
+                    band.get_by_role("button", name="As a graph").click()
+                    graph_of(page).locator("svg").wait_for()
+                    page.wait_for_timeout(100)
+                    fits(page, f"links {called} as a graph at 400")
+                    no_findings(page)
+                    band.screenshot(path=shots / f"links-{name}-{called}-400-graph.png")
+            page.set_viewport_size({"width": 1280, "height": 900})
+            page.screenshot(path=shots / f"links-{name}-{called}-page-1280.png", full_page=True)
+            s.close()

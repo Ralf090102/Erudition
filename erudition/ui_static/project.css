@@ -52,7 +52,43 @@ button.head-link:hover { background: none; }
 /* Activity: the timeline (home.css draws it), then the way to the rest. */
 .activity .earlier { padding-left: var(--spacing-timeline-indent); }
 
-/* Links: the list by kind, until the graph (v17/12). */
+/* Links: the graph (graph.js), or the list by kind. Until a person picks,
+   the graph shows from 560 px and the list under it. */
+.links[data-show="list"] .graph-part, .links[data-show="graph"] .list-part { display: none; }
+@media (max-width: 559.98px) { .links[data-show="either"] .graph-part { display: none; } }
+@media (min-width: 560px) { .links[data-show="either"] .list-part { display: none; } }
+.graph-legend { list-style: none; margin: 0; padding: 0; display: flex; flex-wrap: wrap; gap: 4px 14px; }
+.graph-legend li { display: inline-flex; align-items: center; gap: 6px; white-space: nowrap; }
+.graph-legend .key { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: var(--text); }
+.graph-legend .key.of-memory { background: var(--ok); }
+.graph-legend .key:is(.of-daily, .of-web) { background: none; border: 1.4px solid var(--text); }
+.graph-legend .key.of-project { border-radius: 2px; }
+.graph-legend .key.of-web { border-radius: 0; }
+.graph-legend .key.further { width: 6px; height: 6px; background: var(--rule); }
+.graph { position: relative; width: 100%; margin: var(--spacing-sm) 0; }
+.graph svg { display: block; }
+.graph line { stroke: var(--tick-minor); stroke-width: 1; }
+.graph line.on { stroke: var(--text); }
+.graph .dot { fill: var(--rule); }
+.graph .node { fill: var(--text); }
+.graph .node.of-memory { fill: var(--ok); }
+.graph .node.hollow { fill: var(--canvas); stroke: var(--text); stroke-width: 1.4; }
+.graph .node.on { stroke: var(--focus); stroke-width: 2; }
+.graph .centre { fill: var(--accent); }
+.graph .ring { fill: none; stroke: var(--accent); stroke-opacity: 0.45; }
+.graph .label { font: 10px var(--mono); letter-spacing: 0.06em; text-transform: uppercase; fill: var(--text-muted);
+  paint-order: stroke; stroke: var(--canvas); stroke-width: 3px; stroke-linejoin: round; }
+.graph .centre-label { fill: var(--text); }
+.graph-nodes { list-style: none; margin: 0; padding: 0; }
+.graph .node-link { position: absolute; display: block; }
+.graph .node-link .name { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.graph-tip { position: absolute; z-index: 1; margin: 0; padding: 4px 8px; transform: translate(-50%, -100%); max-width: 280px; width: max-content;
+  border-radius: var(--rounded-key); background: var(--text); color: var(--canvas); font-size: var(--typography-small-font-size); pointer-events: none; }
+.graph-tip.below { transform: translate(-50%, 0); }
+.graph-tip.start { transform: translate(-12px, -100%); }
+.graph-tip.start.below { transform: translate(-12px, 0); }
+.graph-tip.end { transform: translate(calc(-100% + 12px), -100%); }
+.graph-tip.end.below { transform: translate(calc(-100% + 12px), 0); }
 .link-groups { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: var(--spacing-md) var(--spacing-xl); }
 .link-groups h3 { margin-bottom: 4px; font-weight: 400; }
 .link-groups li { padding: 3px 0; }
