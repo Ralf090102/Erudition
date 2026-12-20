@@ -127,6 +127,33 @@ def check_ticking_an_objective_moves_it_to_done_and_undo_puts_it_back(site: Call
     assert not objective(page, "Holiday menu page").get_by_role("checkbox").is_checked()
 
 
+def busy(vault: Path) -> None:
+    """The Bakery with 25 more Log lines on 8 March, so Activity has pages."""
+    normal(vault)
+    ui_world.daily(vault, "2026-03-08", "".join(f"- [[Bakery]] Older line {i} (manual)\n" for i in range(25)))
+
+
+def check_a_tick_after_opening_earlier_lines_keeps_every_line_once(site: Callable[..., Site]) -> None:
+    """A re-read (a tick, a poll) puts a new line on top: the earlier pages
+    already opened are read again, so no line is lost or shown twice."""
+    s = site(busy, page_world)
+    page = s.page
+    go(page, PROJECT)
+    activity = view_of(page).locator(".activity")
+    activity.locator(".earlier button").click()
+    soon(page, lambda: activity.locator(".timeline li").count() > 20)
+    objective(page, "Holiday menu page").get_by_role("checkbox").check()
+    toast(page, "Ticked.")
+    soon(page, lambda: activity.locator(".timeline li", has_text="Ticked \u201cHoliday menu page\u201d").count() == 1)
+    while activity.locator(".earlier button").count():
+        before = activity.locator(".timeline li").count()
+        activity.locator(".earlier button").click()
+        soon(page, lambda: activity.locator(".timeline li").count() > before)
+    lines = said(activity.locator(".timeline li"))
+    total = int(activity.get_by_text(re.compile(r"^\d+ in all$")).inner_text().split()[0])
+    assert len(lines) == len(set(lines)) == total, (len(lines), len(set(lines)), total)
+
+
 def check_a_note_changed_under_a_tick_says_so_and_reads_the_list_again(site: Callable[..., Site]) -> None:
     """The list is read again by the tick itself: the rail's answers are held
     while it ticks, and Home's sync watcher (it reloads the view shown 2 s

@@ -26,6 +26,8 @@ const WEB = /^https?:\/\//i;
    first that were opened; `ticking`, the ticks sent and not yet read back. */
 const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), told: null};
 const pathOf = route => route.arg;
+/* The server's error as the end of a sentence, with one full stop. */
+const sentence = error => `${String(error).replace(/\.$/, "")}.`;
 const shown = route => P.docs.get(pathOf(route));
 
 /* --- reading --- */
@@ -40,10 +42,33 @@ export async function load(route = S.route) {
     P.failures.set(path, said);
     if (said.status === 404 || said.status === 400) P.docs.delete(path);
   } else {
+    const before = P.docs.get(path);
     P.docs.set(path, said);
     P.failures.delete(path);
     P.ticking.delete(path);
+    if (before && !sameActivity(before.activity, said.activity)) reread(path, said);
   }
+  drawSoon();
+}
+const sameActivity = (one, other) => one.total === other.total && JSON.stringify(one.items) === JSON.stringify(other.items);
+/* A new line on top moves every later line down a page: the earlier pages
+   already open are read again, so none is lost or shown twice. */
+async function reread(path, doc) {
+  const kept = P.earlier.get(path);
+  if (!kept?.page) return;
+  const pages = kept.page, items = [];
+  Object.assign(kept, {asking: true, error: null});
+  for (let page = 1; page <= pages; page++) {
+    const said = await call("/api/project", {path, page});
+    if (P.earlier.get(path) !== kept || doc !== P.docs.get(path)) return;
+    if (said.error) {
+      Object.assign(kept, {items, page: page - 1, asking: false, error: said.error});
+      drawSoon();
+      return;
+    }
+    items.push(...said.activity.items);
+  }
+  Object.assign(kept, {items, page: pages, asking: false});
   drawSoon();
 }
 export function enter(route) {
@@ -58,6 +83,7 @@ async function earlier(path, doc) {
   draw();
   const said = await call("/api/project", {path, page: kept.page + 1});
   kept.asking = false;
+  if (P.earlier.get(path) !== kept) return;
   if (said.error) kept.error = said.error;
   else Object.assign(kept, {items: [...kept.items, ...said.activity.items], page: kept.page + 1});
   if (doc === P.docs.get(path)) drawSoon();
@@ -186,7 +212,7 @@ function activity(doc) {
     all.length ? h("ol", {class: "timeline"}, all.map(item => h("li", {}, h("span", {class: "at mono muted"}, when(item.at)),
       h("div", {}, h("p", {}, (LINE[item.kind] ?? plain)(plain(item.text))), item.outcome ? h("p", {class: "small muted"}, plain(item.outcome)) : null))))
       : h("p", {class: "muted"}, "Nothing has happened here yet."),
-    kept?.error ? bad(`The earlier lines couldn't be read: ${kept.error}.`) : null,
+    kept?.error ? bad(`The earlier lines couldn't be read: ${sentence(kept.error)}`) : null,
     left ? h("p", {class: "earlier"}, btn(kept?.asking ? "Reading\u2026" : `${left} earlier`, () => earlier(doc.path, doc), `earlier ${doc.path}`, "text mono")) : null);
 }
 function linkTo(node) {
@@ -214,11 +240,11 @@ export function view(el, route) {
   $("page").style.setProperty("--project-tile", doc ? JSON.stringify(doc.letter || "?") : "none");
   if (!doc) {
     el.append(...[failure?.status === 404 ? nothingHere()
-      : failure?.status === 400 ? [h("p", {}, `This note isn't a project: ${failure.error}.`), h("p", {}, h("a", {href: address("note", path), "data-k": `open note ${path}`}, "Open it as a note"))]
-        : failure ? failed("This project couldn't be loaded.", `${failure.error}.`, () => load(route)) : muted("Loading")].flat());
+      : failure?.status === 400 ? [h("p", {}, `This note isn't a project: ${sentence(failure.error)}`), h("p", {}, h("a", {href: address("note", path), "data-k": `open note ${path}`}, "Open it as a note"))]
+        : failure ? failed("This project couldn't be loaded.", `${sentence(failure.error)}`, () => load(route)) : muted("Loading")].flat());
     return;
   }
-  el.append(h("div", {class: "project"}, failure ? bad(`Not up to date: ${failure.error}.`) : null,
+  el.append(h("div", {class: "project"}, failure ? bad(`Not up to date: ${sentence(failure.error)}`) : null,
     h("div", {class: "project-grid"}, facts(doc),
       h("div", {class: "work"}, waitingCard(doc), objectives(doc), threads(doc)),
       activity(doc), links(doc))));
