@@ -355,6 +355,8 @@ $ uv run erudition ui --link          # this branch, as the work account
 ⚠️ erudition ui stopped. The full error is in `erudition access show tuncarp`, from the personal account.
 ```
 
+Rechecked on 2026-12-20 from `v17/08-project-data-b`: the same refusal. The real-vault bar stays unmeasured until the smoke run (14), after `erudition doctor` from the personal account.
+
 So, as 01 did for the links, the route was timed on synthetic vaults shaped like the real one, with the page's own server over HTTP (`ui.Server`, logged in as each account, the request the page sends). Each vault: N notes of about 4.8 KB with 15 wikilinks, 3 in-vault markdown links and 2 web links each; 131 notes readable by the account `work` (one zone, as the work account reads 131 today, 01 §3); a project note in that zone with 25 objectives, 60 dated decisions and 60 links; 365 Daily notes with three of its Log lines each; 300 commits of the project note (for `git blame`). Cold is the first request (it builds the search index); warm are the ten after it.
 
 ```
