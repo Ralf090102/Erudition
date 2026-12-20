@@ -37,8 +37,6 @@
   --panel-ctx-servers: light-dark(#63afee, #3b569e);
   --panel-ctx-memory: light-dark(#9bd38e, #4c8141);
   --panel-ctx-system: light-dark(#76767e, #8d8881);
-  --ctx-setup: light-dark(#8d8881, #76767e);
-  --ctx-notes: light-dark(#4c8141, #9bd38e);
 
   --grid-line: light-dark(color-mix(in oklab, var(--text) 6%, transparent), color-mix(in oklab, var(--text) 4%, transparent));
   --ruler: color-mix(in oklab, var(--text) 45%, transparent);

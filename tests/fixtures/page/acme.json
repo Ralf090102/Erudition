@@ -3243,9 +3243,7 @@
       "panelContextToolResults": "#e3a549",
       "panelContextServers": "#63afee",
       "panelContextMemory": "#9bd38e",
-      "panelContextSystem": "#76767e",
-      "contextSetup": "#8d8881",
-      "contextNotes": "#4c8141"
+      "panelContextSystem": "#76767e"
      },
      "dark": {
       "canvas": "#0b0b0c",
@@ -3279,9 +3277,7 @@
       "panelContextToolResults": "#b86e00",
       "panelContextServers": "#3b569e",
       "panelContextMemory": "#4c8141",
-      "panelContextSystem": "#8d8881",
-      "contextSetup": "#76767e",
-      "contextNotes": "#9bd38e"
+      "panelContextSystem": "#8d8881"
      }
     },
     "notes": [],
