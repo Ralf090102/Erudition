@@ -10,8 +10,8 @@ This README covers what Erudition does and how to install it. For the reasoning 
 
 - **An MCP server.** Works with Claude Code, Claude Desktop, or any other MCP-compatible client, exposing fifteen tools (see [Tools](#tools) below).
 - **A markdown vault, not a database.** Every memory is a `.md` file with YAML frontmatter, in a folder you fully control. No proprietary format, no service to run, no account to create. Obsidian is a good viewer/editor for it, but Erudition doesn't require Obsidian. Any plain-text editor works.
-- **One vault, several Claude accounts.** A personal account sees the whole vault; a work or client account sees only the [zones](#access) it is granted: its own notes folders, a few shared files, its own Log lines. Each account keeps the same tools, hooks and skills, and opens its own [home screen](#the-home-screen).
-- **A page for you.** `erudition ui` shows what waits for you, what each agent thread did with your notes, and lets you search and read them. In T3 Code it [opens beside each new thread](#the-page-of-a-thread).
+- **One vault, several Claude accounts.** A personal account sees the whole vault; a work or client account sees only the [zones](#access) it is granted: its own notes folders, a few shared files, its own Log lines. Each account keeps the same tools, hooks and skills, and opens its own [page](#the-page).
+- **A page for you.** `erudition ui` shows the threads working now and how full each one is, what waits for you, each project as a view with its links as a graph, and lets you search and read your notes. In T3 Code it [opens beside each new thread](#the-page-of-a-thread).
 - **A taxonomy, not a junk drawer.** Memories are typed (`user` / `feedback` / `project` / `reference` by default), so an agent (and you) can tell "a fact about how I like to work" apart from "a fact about this specific project" at a glance.
 
 ## What it isn't
@@ -86,6 +86,8 @@ erudition upgrade
 - On success it prints `✅ upgrade: <x> installed`. A refusal is one line, `❌ upgrade: <reason>`, with nothing changed; for example `❌ upgrade: the vault pins no erudition_version; pass --to <version>`.
 - `erudition --version` prints the installed version.
 
+**Coming from 0.17:** nothing to run. The page changed; see [what changed for you](#coming-from-017).
+
 **Coming from 0.14: run `erudition bootstrap` once on each machine after the upgrade.** It adds the two hooks that [sync the vault from other repos](#syncing-from-other-repos) and open the [page](#the-page-of-a-thread) there. Until then `erudition doctor` warns. Other accounts need nothing. A page still open from 0.14 closes at the next session start in T3 Code, or at the next `erudition ui`. 0.15.0 adds one dependency, `markdown-it-py`, which reads notes for the page.
 
 **Coming from 0.3.0 to 0.12.0: upgrade soon if you use the `stop` hook.** In those versions the hook treated Claude Code's memory folder as a plain copy of the vault's. A session in any other repo ended its turn by deleting the memories Claude Code had written there itself, and by replacing its `MEMORY.md`. In 0.2.0 a `sync_memory()` call did the same to the folder it was pointed at. Fixed in 0.13.0: see [what the sync changes and what it leaves alone](#saving-and-syncing-memories). Erudition kept no copy of the deleted files, so only a backup of `~/.claude/projects` can bring them back. Vault memories the old hook copied into other repos' folders stay there and are no longer updated.
@@ -98,7 +100,7 @@ erudition upgrade
 uv tool install --force erudition-mcp==0.9.0
 ```
 
-**Windows.** Windows locks a running `.exe`, and every open Claude Code session runs `erudition`, so no install can replace the tool while a session is open. `erudition upgrade` run inside a Claude session therefore always refuses, because that session's own server holds the files. Close every Claude session and every tab of the [home screen](#the-home-screen) (its server ends [a little later](#opening-and-stopping)), open a plain terminal and run `erudition upgrade` there, or run the raw uv line yourself. When other `erudition` processes are running, the refusal prints that line:
+**Windows.** Windows locks a running `.exe`, and every open Claude Code session runs `erudition`, so no install can replace the tool while a session is open. `erudition upgrade` run inside a Claude session therefore always refuses, because that session's own server holds the files. Close every Claude session and every tab of the [page](#the-page) (its server ends [a little later](#opening-and-stopping)), open a plain terminal and run `erudition upgrade` there, or run the raw uv line yourself. When other `erudition` processes are running, the refusal prints that line:
 
 ```
 ❌ upgrade: <n> erudition processes are running (<pids>); close every Claude session, then run in a plain terminal: uv tool install --force erudition-mcp==<x>
@@ -215,13 +217,13 @@ It stops accidents: personal content reaching a work account through a tool resu
 | Other accounts' saved Claude Code conversations | Yes: the same file tools |
 | T3 Code's database, logs and captured pages | Yes: the same file tools |
 | Threads in T3 Code | Mostly: its own are whole. In a project it may read, another account's thread shows its messages and no tool output. Of any other thread, only the title. On a linked machine it counts every thread as another account's |
-| The home screen | Yes: a login it makes opens its own view |
+| The page (`erudition ui`) | Yes: a login it makes opens its own view |
 | Anything, with a shell command (`cat`, `sqlite3`) | No |
 
 What still gets through:
 
 - a shell command that reads files directly, or someone with admin rights on the machine
-- the personal home screen, when you open it yourself in a work thread's browser (a thread's own page does end when another account's session starts in that thread)
+- the personal page, when you open it yourself in a work thread's browser (a thread's own page does end when another account's session starts in that thread)
 - a thread you switch from one account to another: T3 Code hands its history over itself
 - a reply in a shared project's thread that quotes a personal note
 - thread titles, repo folder names, and the prompts of T3 Code's scheduled tasks
@@ -245,7 +247,7 @@ first approval
 $ erudition bootstrap --scope acme
 ```
 
-`approve` prints what changed and asks first; `--yes` skips the question. `bootstrap --scope` fills the account's config folder: its `CLAUDE.md`, skills, hooks, deny rules, and the MCP server. Then log in once with `CLAUDE_CONFIG_DIR=~/.claude-acme/.claude claude` and `/login`, and point your client at that folder (in T3 Code: a provider with driver Claude and that `CLAUDE_CONFIG_DIR`). Each further company is the same three commands with its own name, and sees nothing of the others. `CLAUDE_CONFIG_DIR=~/.claude-acme/.claude erudition ui` opens [the page](#the-home-screen) as that account.
+`approve` prints what changed and asks first; `--yes` skips the question. `bootstrap --scope` fills the account's config folder: its `CLAUDE.md`, skills, hooks, deny rules, and the MCP server. Then log in once with `CLAUDE_CONFIG_DIR=~/.claude-acme/.claude claude` and `/login`, and point your client at that folder (in T3 Code: a provider with driver Claude and that `CLAUDE_CONFIG_DIR`). Each further company is the same three commands with its own name, and sees nothing of the others. `CLAUDE_CONFIG_DIR=~/.claude-acme/.claude erudition ui` opens [the page](#the-page) as that account.
 
 After the bootstrap, each `approve` re-renders the `CLAUDE.md` of every account with a `claude_md` template whose config folder is on the machine, and the account's next session start does the same on other machines after a pull, so its zone list stays current without another `bootstrap --scope`. The file is rendered, so a hand edit is overwritten.
 
@@ -341,7 +343,7 @@ The agent writes memories of its own into that folder, so the sync tells the two
 
 ## Write safety: a permanent design choice, not a limitation
 
-Erudition's own writers (every MCP write tool, the Log and pending-line writers, the digest, the [page](#the-home-screen)) take one per-vault lock file, `.erudition/log.lock`, from reading a note through writing it, so two Erudition sessions on one machine never lose each other's update. A writer that can't get the lock within 10 seconds writes nothing and says so. Anything else that edits the vault, a human in Obsidian or obsidian-git, doesn't take that lock: if it writes the same note within moments of an Erudition write, the later write silently wins. No merge, no conflict marker, no error.
+Erudition's own writers (every MCP write tool, the Log and pending-line writers, the digest, the [page](#the-page)) take one per-vault lock file, `.erudition/log.lock`, from reading a note through writing it, so two Erudition sessions on one machine never lose each other's update. A writer that can't get the lock within 10 seconds writes nothing and says so. Anything else that edits the vault, a human in Obsidian or obsidian-git, doesn't take that lock: if it writes the same note within moments of an Erudition write, the later write silently wins. No merge, no conflict marker, no error.
 
 This is deliberate, not an oversight. Closing that gap for every editor would mean row-level locking, which means becoming a database. That trades away the one thing that makes a markdown vault worth using over a SQLite-backed alternative: you can open, read, and edit every memory in any plain-text editor, no tooling required. Instead, Erudition offers durability without locking: an optional `auto_commit` setting that git-commits every write with a distinct, identifiable message (`erudition: write <path>`). It doesn't prevent a collision, but it means a collision is always recoverable via `git log` / `git diff` instead of silently gone.
 
@@ -398,7 +400,7 @@ With `[git_sync] enabled = true`, a personal session in any repo pulls the vault
 | A new automated Daily line matches a [redaction rule](#transcript-digest), or the check can't run | still pulls, but commits and pushes nothing |
 | `machines.toml` or `access.lock` differs from the pushed one | still pulls, but pushes nothing until you press "Sync now" on the personal page, which names the files and sends only the version it showed |
 
-A session opened in the vault itself still pushes access files at its `stop`, as before. The [page](#the-home-screen) runs the same sync when it opens and after each change you make in it. Another account's page says only that the vault synced or didn't, never why.
+A session opened in the vault itself still pushes access files at its `stop`, as before. The [page](#the-page) runs the same sync when it opens and after each change you make in it. Another account's page says only that the vault synced or didn't, never why.
 
 `repo_hooks = false` under `[bootstrap]` in the manifest, then `erudition bootstrap`, takes both hooks out. Personal sessions outside the vault then no longer open the page by themselves either.
 
@@ -487,7 +489,7 @@ Every file it replaces is backed up first, and running it again on a set-up mach
 
 Every personal-account run (text or `--json`, without `--home`) also saves this document to `<vault>/.erudition/doctor/<host>/<account>.json`, which git ignores. A session start reads its own account's file and adds one line when doctor last found a problem, a result is missing or over 7 days old: `doctor (today): ❌ skills → run erudition doctor --scope acme from the personal account`. It never runs doctor itself and never shows a check's details.
 
-When the vault's manifest turns on `[git_sync]` and lists this machine, those runs also write a summary to `health/<host>.json` beside the manifest (`System/health/` by default): the Erudition version, and for each account the time of the check and the IDs of the checks that failed or warned. It holds no details and no paths. The vault's own sync carries it, so the [home screen](#the-home-screen) on one machine can say that another one has a problem or has been silent for over 7 days. Each machine writes only its own file, and only when the result changed or the file is a day old.
+When the vault's manifest turns on `[git_sync]` and lists this machine, those runs also write a summary to `health/<host>.json` beside the manifest (`System/health/` by default): the Erudition version, and for each account the time of the check and the IDs of the checks that failed or warned. It holds no details and no paths. The vault's own sync carries it, so the [page](#the-page) on one machine can say that another one has a problem or has been silent for over 7 days. Each machine writes only its own file, and only when the result changed or the file is a day old.
 
 Both refuse a folder that holds neither the manifest (`System/machines.toml`, or the config's `manifest_path`) nor an Obsidian `.obsidian/` folder, so a parent folder typed by mistake never becomes the vault.
 
@@ -652,37 +654,66 @@ erudition digest --stats [--days N]
 - *No recursion:* the default summariser runs in safe mode with no tools (`--safe-mode --tools=`): user, project and plugin customizations (CLAUDE.md, skills, MCP servers, hooks, plugins) don't load, while admin-managed policy settings, the hooks of managed plugins and permissions still apply. Every tool stays disallowed as before, it runs with `ERU_AUTOMATION=1` (the session hooks `session-start`, `stop` and `session-end`, and the digest itself, do nothing under it) and saves no session. The `git-guard` and `ticket-gate` guards are user hooks, so they run only for a custom summarizer without `--safe-mode`; with no tools, nothing they guard can happen. The background digest is handed the vault its hook resolved, and Erudition's per-machine folder `.erudition/` carries its own `.gitignore`, so its state is never committed.
 - *State* (`.erudition/digest-state.json`) is per machine and untracked: which sessions were drafted, approved or discarded, and when the last run was. So are `.erudition/git-counted/<day>.json` (the commits counted each day, kept 45 days; a run never reaches further back) and `.erudition/verdicts.jsonl`.
 
-## The home screen
+## The page
 
-The notes are written for agents first. `erudition ui` is the page for you: what waits for you, what your agents did, and the notes themselves to search and read. It needs no T3 Code.
+The notes are written for agents first. `erudition ui` is the page for you: the threads working now and how full each one is, what waits on you, what happened today, each project as a view of its parts, and the notes to search and read. It runs without T3 Code, but only threads bound to a T3 Code thread are listed (see [Home](#home)).
 
 ```bash
 erudition ui
 ```
 
-![The home screen: what waits for you, what happened lately, projects, health and access](https://raw.githubusercontent.com/Ralf090102/Erudition/main/docs/home-screen.png)
+Every view sits in one frame. The rail on the left holds "Search notes" (press `/`), the places (Home, Memories, Log, Health, Settings) with their counts, each project with its objectives done and what its threads are doing, the machines, and Day or night; under 900 px it folds into a Menu button in the band at the top. The tab's title counts what waits on you, "(3) Erudition", and starts with "Near limit · " while a listed thread is near its limit, so the page is useful as a background tab. Every view works from 400 px wide (beside a chat) to a full window, and by keyboard. When the system or Settings asks for reduced motion, nothing moves.
 
-- **Waiting for you**: failed checks, machines that stopped reporting, access changes to approve, blocked projects, and draft Log lines from the [transcript digest](#transcript-digest). Drafts can be approved, edited or discarded here, one by one or several at once, with a few seconds to undo. Everything else is shown with the command to copy or the note to open; the page never runs it for you. An item about another machine goes away once that machine runs `erudition doctor` on 0.13.0 or newer and the vault syncs; for a machine that was renamed or is gone, remove its `[hosts.<name>]` section from the manifest.
-- **Story**: the last 14 days of `## Log` lines by day and project, with the ones added since your last visit marked.
-- **Projects**, **Recent threads** (the last 12 Claude Code sessions, each with how full it is), **What agents remember**, and the last sync with "Sync now".
-- **Health** and **Access**, folded below: the last `doctor` result of each machine, and what each account may reach.
+### Home
 
-A part your vault isn't set up for says `Off.` and why: Story and Projects need a [note interface](#note-interface), Health needs a [machine manifest](#machine-manifest), and Access needs a second account. Opening the page runs `erudition doctor` in the background when the last result is over a day old.
+![Home: the threads working now, the fullest one with its context bar and how it grew, what waits on you, and today's Log lines](https://raw.githubusercontent.com/Ralf090102/Erudition/main/docs/home.png)
+
+The band at the top names the day and counts the threads working, what waits on you, the objectives open and today's Log lines.
+
+- **Working now**: this machine's threads that are working, waiting or lately idle, fullest first. The fullest one leads as the panel, with its share full, its context bar coloured by what fills it, how it grew, and Compact. The others are cards, each with its bar. A thread opens its own page.
+- **Waiting on you**: a thread that stopped to ask, a source that couldn't be read, failed checks, an access change to approve, blocked projects, machines that stopped reporting, and draft Log lines from the [transcript digest](#transcript-digest), in that order, five of a kind on Home and every one in the Waiting view. A waiting thread has "Open in T3 Code", which opens the thread so you answer it there; Erudition never answers for you. Its question is shown when the thread's transcript holds it, otherwise "<thread> is waiting on your answer". Drafts can be approved, edited or discarded, one by one or several at once, with a few seconds to undo. Everything else is shown with the command to copy or the note to open; the page never runs it for you. An item about another machine goes away once that machine runs `erudition doctor` on 0.13.0 or newer and the vault syncs; for a machine that was renamed or is gone, remove its `[hosts.<name>]` section from the manifest.
+- **Today**: today's `## Log` lines, newest first, with the last few of yesterday's. The Log view holds the last 14 days, with the lines added since your last visit marked.
+
+**Working, waiting and idle.** A thread's state is what T3 Code says of it:
+
+| State | When |
+|---|---|
+| Working | T3 Code says the thread is in a turn (preparing, queued, starting, running, or waiting inside the turn) |
+| Waiting | T3 Code says the thread holds a request open for you: a question or an approval. Waiting outranks working |
+| Idle | neither. An idle thread stays on Home until its last turn is older than Idle threads in Settings (2 hours by default; 0 shows only working and waiting threads) |
+
+When T3 Code doesn't answer, a thread whose transcript was written in the last 2 minutes counts as working, and none counts as waiting. The page asks T3 Code in the background, never while it draws a view.
+
+Only sessions bound to a T3 Code thread on this machine are listed, so every row opens. A session that ran outside T3 Code isn't listed, and neither are threads on other machines: how full they are can't be read from here. There is no thread search and no archive; T3 Code has both.
+
+A part your vault isn't set up for says `Off.` and why: Today and the projects need a [note interface](#note-interface), Health needs a [machine manifest](#machine-manifest), and Access needs a second account. Opening the page runs `erudition doctor` in the background when the last result is over a day old.
 
 ### The page of a thread
 
 In T3 Code, each new thread you start with Claude Code opens its own page in the thread's browser.
 
-![The page of a thread: how full its context is and with what, waiting drafts, the project's objectives, and the story](https://raw.githubusercontent.com/Ralf090102/Erudition/main/docs/thread-page.png)
+![The page of a thread: how full its context is, how it grew, Compact, and what fills it in five groups](https://raw.githubusercontent.com/Ralf090102/Erudition/main/docs/thread.png)
 
 From top to bottom:
 
-- **How full the context is**, measured against the point where the thread compacts by itself, and how often it has. "Show what fills it" names everything in it (see below) and draws how the thread grew.
-- **Drafts** waiting for you.
-- **The project** of the repo: its state, its open objectives, its last decision.
-- **The story**, newest first: notes read, notes changed with what changed in them, Log lines, compactions.
+- **How full it is**: the share of the point where the thread compacts by itself, in red once it passes Near its limit in Settings (80 % by default), with the tokens used, about how many turns are left (from the fifth step on) and how often it has compacted. Under it the context bar and its legend in five groups, and the hatched part that stays free before it compacts.
+- **How it grew**, drawn as a ridge: a drop at each compaction, the largest steps named by what they added, and a dashed line where it compacts. Each point tells the running total; the picture is also said in words to a screen reader.
+- **Compact**, with about how much it would free beside it.
+- **What fills it**: the five groups, largest first, each opening on its items. Settings decides which groups start open.
+- **Story**, newest first: notes read, notes changed with what changed in them, Log lines, compactions.
+- **The project** of the repo, with its objectives, and the drafts waiting.
 
-**What fills it.** Each part opens to its items, largest first: the MCP servers and their tools, the CLAUDE.md files, the skills, and what came in since the last compaction: your prompts, the replies, each tool's results with the file or note they touched, the hooks' text, images, what subagents returned and the compaction summary. A line above the list names the 10 largest items anywhere, and a note read more than once says so ("Beds.md read 3 times, ≈9k"). Each step of the growth chart tells what it added. Numbers carry a mark for how sure they are:
+**What fills it.** The five groups are the same on the bar, the legend and the list, and every share is of one base, the point where the thread compacts:
+
+| Group | What it holds |
+|---|---|
+| Conversation | your prompts, the replies, the compaction summary |
+| Tool results | each tool's results with the file or note they touched, what subagents returned, the hooks' text, images |
+| Connected servers | the MCP servers, each with its tools |
+| Memory and notes | the CLAUDE.md files, memory files, skills, and vault notes read |
+| System | the system prompt and the built-in tools |
+
+"Free before it compacts" is the last row, and a note read more than once says so ("Beds.md read 3 times, ≈9k"). Each step of how it grew tells what it added. Numbers carry a mark for how sure they are:
 
 | Mark | Source |
 |---|---|
@@ -690,39 +721,64 @@ From top to bottom:
 | reported | as Claude Code's `/context` reports it |
 | ≈ | Erudition's estimate: an item's characters, scaled so a step's items add up to that step's exact growth |
 
-**Turning parts of it off.** Servers and skills listed as "loaded, never used since the last compaction" have a "Turn off" button, and every server and skill in the list has a control: a server on or off, a skill on, off or name only. A change applies to every thread of that account from its next turn, and only to that account. It is written to the account's own `settings.json` (a server as a `permissions.deny` entry `mcp__<server>`, a skill under `skillOverrides`), which `erudition bootstrap` leaves in place. A toast offers Undo, "Changed here" lists what the page changed with "Turn back on", and the thread's story notes each change. What Erudition needs for that account has no control, nor has what the vault's setup turns off ("Off by your setup") or a server whose name holds `__`, which no deny entry can name alone. A built-in tool, a CLAUDE.md or a single message can't be removed from the page.
+**Turning parts of it off.** Servers and skills loaded and never used since the last compaction can all be turned off at once ("Turn off the N unused"), and every server and skill in the list has a switch: a server on or off, a skill on, off or name only. A change applies to every thread of that account from its next turn, and only to that account. It is written to the account's own `settings.json` (a server as a `permissions.deny` entry `mcp__<server>`, a skill under `skillOverrides`), which `erudition bootstrap` leaves in place. A toast offers Undo, "Changed here" lists what the page changed with "Turn back on", and the thread's story notes each change. What Erudition needs for that account has no switch, nor has what the vault's setup turns off ("Off by your setup") or a server whose name holds `__`, which no deny entry can name alone. A built-in tool, a CLAUDE.md or a single message can't be removed from the page.
 
-**Compact now** asks the thread to compact, with your instructions if you give any ("keep the file list"). It sends `/compact` to the thread through T3 Code, which runs it after any turn in progress. While the thread is asking you a question it refuses, since the question would take the text as its answer. The check and the send are two calls to T3 Code, which has no way to refuse a message while a question is open, so a question asked in the moment between them still gets the text. T3 Code says when that happened, and the page then tells you nothing was compacted. When T3 Code is slow to say it took the message, the page says the compaction may still come and keeps watching for it.
+**Compact** asks the thread to compact, with your instructions if you give any ("keep the file list"). Beside it is about how much it would free (≈): the Conversation and Tool results groups less what the last compaction kept. It sends `/compact` to the thread through T3 Code, which runs it after any turn in progress. While the thread is asking you a question it refuses, since the question would take the text as its answer. The check and the send are two calls to T3 Code, which has no way to refuse a message while a question is open, so a question asked in the moment between them still gets the text. T3 Code says when that happened, and the page then tells you nothing was compacted. When T3 Code is slow to say it took the message, the page says the compaction may still come and keeps watching for it. Compact is a plain button on purpose: whether compacting now is right is yours to judge.
 
 **How it opens.** The session-start hook gives the agent a login link and asks it to open the link once, before its first answer. An agent told to use no tools or no browser won't. Threads an agent started are skipped when T3 Code says so. A tab you closed stays closed. To get it back, ask the agent to open Erudition.
 
-**Turning it off.** Untick "Open this page in every new thread" at the foot of Home. The setting holds for this account on this machine. Asking for the page still works.
+**Turning it off.** Switch off "Open the page beside every new thread" in Settings, under Home. The setting holds for this account on this machine. Asking for the page still works.
 
-**Without T3 Code**, run `erudition ui`. It has everything but the pages of single threads: Home lists recent sessions, and only those that ran in a T3 Code thread open.
+**Without T3 Code**, run `erudition ui`. It has everything but the threads: Home lists none, and there are no pages of single threads.
 
 **Limits.**
 
 - The context figures and the story exist for Claude Code only.
-- The set-up items come from Claude Code's own `/context`, run on a copy of the session that isn't saved; it asks no model. They are missing when `claude` isn't on the `PATH`; the items since the last compaction come from the transcript and show either way.
+- The items of the set-up groups come from Claude Code's own `/context`, run on a copy of the session that isn't saved; it asks no model. They are missing when `claude` isn't on the `PATH`; the items since the last compaction come from the transcript and show either way.
 - On a work account's page, a note the account may not read is "a vault note", and search patterns, commands' arguments and prompt text aren't shown; only the program a command ran is.
 - Until a thread of that account and model has compacted by itself, the compaction point is the model's window less what Claude Code keeps free.
 - Notes a subagent or a shell command reads or changes don't show in the story.
 
+### A project
+
+A project on the rail, on Home or on a thread's page opens as a view of its parts, in three columns: the facts (Why and State, each its first paragraph with "More", then the newest three Decisions with "All N"), the work (what waits on you for this project, Objectives, its threads with their bars) and Activity at full height (its Log lines, objective ticks and dated decisions, newest first, with earlier lines 20 at a time). The band counts objectives done, what waits on you, threads, and when it was last touched. The whole note is one click away ("Open the note"). Objectives can be ticked here; nothing else in the view writes.
+
+![A project: Why, State and Decisions, Objectives and Threads, Activity, and its Links as a graph](https://raw.githubusercontent.com/Ralf090102/Erudition/main/docs/project.png)
+
+**Links** span the first two columns as a graph: the project in the middle, a node for each note it links to, by kind (note, memory, Daily note, project), and the notes one step further as small dots. A node opens its note; hover or focus marks its edges and shows its whole title. One Tab stop reaches the graph, and the arrow keys move between its nodes. The layout is computed in the page, the same every time for the same links, and nothing in it moves. The graph shows up to 40 nodes, those with the most links first, and says how many more are not shown. "As a list" shows the same links grouped by kind; under 560 px the list comes first. To a screen reader the graph is one image named with its counts, then the list.
+
+When the view is narrower than 980 px, the columns stack in reading order: the facts, the work, Activity, then Links.
+
 ### Search, notes, objectives, memories
 
-**Search** (press `/`) looks through notes, memories and the last year's Log lines as you type, and shows the line that matches. All words must be in the note; each matches from its start, so `organ` finds "organize". You can narrow it to one project. The archive is left out unless you tick "Include archive".
+**Search** (press `/`) looks through notes, memories and the last year's Log lines as you type, and shows the line that matches. All words must be in the note; each matches from its start, so `organ` finds "organize". You can narrow it to one project. The archive is left out unless you tick "Include archive". A result opens the note at the matching line.
 
-**Notes** show text, tables, checkboxes, images, links and the notes that link to them. What only Obsidian can draw, such as a canvas or a Dataview block, shows as its source with "Open in Obsidian". There is no note editor.
+**Notes** show text, tables, checkboxes, images, links and the notes that link to them, with a contents list on a long note. What only Obsidian can draw, such as a canvas or a Dataview block, shows as its source with "Open in Obsidian". There is no note editor.
 
 **Objectives** of a project or area note can be ticked, unticked, added, reworded and moved between Now and Later, but not deleted. If someone changed the line in the meantime, the page shows the new text and writes nothing.
 
-**Memories** lists the vault's and the ones Claude Code keeps per project in its own folder. You can correct or delete one. Deleting asks first, and "Deleted in the last 30 days" brings it back, with its line in `MEMORY.md`.
+**Memories** lists the vault's and the ones Claude Code keeps per project in its own folder, grouped by the project their sessions work on. You can correct or delete one. Deleting asks first, and "Deleted in the last 30 days" brings it back, with its line in `MEMORY.md`. At the top is what is **new since you last looked**: memories saved and decisions recorded since you last pressed "Mark seen" (before the first time, those of the last 7 days), also counted beside Memories in the rail.
 
-### Appearance
+### Settings
 
-At the foot of Home you pick a theme, light, dark or the system's choice, and an accent. A change shows at once and holds for this account on this machine. The page also follows the system when it asks for less motion: nothing slides or fades then.
+![Settings, on its Appearance tab: day or night, the accent, the theme, motion, and a preview](https://raw.githubusercontent.com/Ralf090102/Erudition/main/docs/settings.png)
 
-Five themes are built in. Your own go in the vault, one JSON file each in `System/erudition-themes/`, so every machine has them. A theme names a canvas and an accent, and the page derives the rest:
+Six tabs across the full width. A change shows at once and holds for this account on this machine.
+
+| Tab | What it holds |
+|---|---|
+| Appearance | Day or night (Day, Night or System), the Accent, the Theme, Motion (System, On or Reduced; Reduced also follows the system), and a preview of both appearances |
+| Home | Idle threads (0 to 24 hours, 2 by default), Lines in Today (5 to 50, 12 by default), Open the page beside every new thread. Threads on other machines are not shown |
+| Context window | Near its limit (50 to 95 %, 80 by default), How What fills it opens (Largest, All or None) |
+| Account and access | which account this page is, and what it Reads and Writes. Access is approved from the personal account, never on the page |
+| Machines | each machine, its state (Fine, Failed checks, Silent, Never reported, Report can't be read) and when it last reported |
+| About | the running version and the vault's pin when it differs, Health, the fonts and their licences, and Sign out of this page |
+
+### Themes
+
+The page draws one look, Ridge: a near-black ground at night (`#0b0b0c`), warm paper by day (`#f4f1ec`), one red accent (`#d42a20`), and one contrasting panel a view for the thing that leads it. Ridge is the one theme built in. The accent can be set to any colour in Settings; the page derives the rest from it.
+
+Your own themes go in the vault, one JSON file each in `System/erudition-themes/`, so every machine has them, and are listed under Theme in Settings. A theme names a canvas and an accent, and the page derives every other colour:
 
 ```json
 {"name": "Heather", "canvas": "#f6f4f8", "accent": "#7a4fb0",
@@ -730,13 +786,33 @@ Five themes are built in. Your own go in the vault, one JSON file each in `Syste
  "variants": {"dark": {"canvas": "#141218"}}}
 ```
 
-`colors` sets single roles (`canvas`, `surface`, `text`, `textMuted`, `border`, `input`, `accent`, `accentForeground`, `accentSurface`, `focus`, `error`, `codeBackground`, `changeBackground`, `searchMatchBackground`, `contextSetup`, `contextConversation`, `contextNotes`), and `variants.light` or `variants.dark` sets them for one appearance. The shape is T3 Code's, so a T3 Code theme file mostly works; keys the page doesn't use are left out. Colours are `#rgb` or `#rrggbb`, and a theme holds nothing else: no CSS.
+`colors` sets single roles, and `variants.light` or `variants.dark` sets them for one appearance. The roles a file may set:
 
-Every colour the page derives reads well (WCAG AA) on what it sits on, light and dark, whatever accent you pick. A colour your theme sets itself is used as it is, and if it reads badly, Appearance says which pair. A file that isn't JSON or is over 64 KB is listed with the reason, and the other themes still load. A work account sees a theme only if it may read that file.
+- the ground and text: `canvas`, `surface`, `text`, `textMuted`, `border`, `input`, `rule` (the rulers' line and ticks), `focus`, `error`, `ok` (a working thread's dot);
+- the accent: `accent`, `accentForeground`, `accentSurface`, and `accentFill` with `accentFillForeground` (the one filled button);
+- the panel: `panel`, `panelText`, `panelMuted`, `panelAccent`;
+- the context bar's five groups on the canvas, `contextConversation`, `contextToolResults`, `contextServers`, `contextMemory`, `contextSystem`, and the same five on the panel, `panelContextConversation` to `panelContextSystem`;
+- the notes: `codeBackground`, `changeBackground`, `searchMatchBackground`.
+
+The shape is T3 Code's, so a T3 Code theme file mostly works; keys the page doesn't use are left out. Colours are `#rgb` or `#rrggbb`.
+
+A theme changes colours and nothing else. The fonts (Anton, Montserrat and DM Mono, bundled with the package: the page never fetches anything from another host), the rulers between areas, the hatching, the grid, the corners and the layout are the same in every theme, and a theme file holds no CSS and can't run or load anything.
+
+Every colour the page derives reads well (WCAG AA) on what it sits on, light and dark, whatever accent you pick, and the bar's five colours stay apart for the common kinds of colour blindness; they never carry meaning alone, since the legend and the labels say the same. A colour your theme sets itself is used as it is, and if it reads badly, Settings says which pair. A file that isn't JSON or is over 64 KB is listed with the reason, and the other themes still load. A work account sees a theme only if it may read that file.
+
+### Coming from 0.17
+
+- **Home lists threads, not sessions.** Recent sessions are gone from Home. It lists this machine's threads that are working, waiting or lately idle, and only those bound to a T3 Code thread; without T3 Code it lists none.
+- **One built-in theme.** Ridge replaces the five built-in themes (`erudition`, `paper`, `slate`, `moss`, `dusk`); a page set to one of them shows Ridge. Your own theme files load as before. A file that sets 0.17's `contextSetup` or `contextNotes` sets `contextSystem` or `contextMemory` in their place, and Settings notes it.
+- **Settings moved.** The theme, accent and day or night left the foot of Home for Settings → Appearance; "Open this page in every new thread" is now "Open the page beside every new thread" in Settings → Home.
+- **A project opens as a view** of its parts, with its links as a graph, instead of the whole note.
+- **Compact now** is "Compact", a plain button beside what it would free.
 
 ### Who sees what
 
 The [account](#access) that runs the command, or whose session opened the page, gets its own page. The personal one shows the whole vault and every account's threads and memories on this machine. A work account's, headed with its name, shows its zones' notes, projects, Log lines and drafts, its own threads, checks and access, and says nothing of what it leaves out. It changes objectives where the account may `write`. It shows the vault's memories the account may read, and changes only those in the account's own Claude folder. Both can be open at once on one server.
+
+**The links graph** of a work account's project holds only notes the account may read: a note it may not read is left out of the nodes, the edges, the dots and every count, so nothing says that a hidden note exists.
 
 **Who can open it.** The server listens on `127.0.0.1`, so no other computer reaches it. A link works once, within a minute (15 minutes for a thread's), and logs in that browser tab only: a reload keeps it, and any other tab or browser on the same address is asked to run `erudition ui` again. So another user of the computer who finds the address, a website you have open, or an agent that opens the page in its own tab gets nothing. It doesn't protect against programs running as you. They can read the vault's files without it.
 
@@ -755,7 +831,9 @@ Notes, objectives, Log lines and the vault's memories are markdown in the vault.
 | `search.db`, `lint.json`, `sessions/` | caches, rebuilt when missing: the search index, the last lint, context sizes |
 | `threads/` | which session runs in which T3 Code thread, for 60 days |
 | `memory-trash/` | memories deleted in the page, for 30 days; often the only copy left |
-| `ui-settings.json`, `ui-seen.json` | the page's setting per account, and your last visit |
+| `ui-settings.json` | the page's settings, per account |
+| `ui-seen.json`, `ui-seen-<account>.json` | the Log lines your last visit showed, one file per account |
+| `ui-marked.json`, `ui-marked-<account>.json` | when you last pressed "Mark seen" in Memories, one file per account |
 | `ui-counts.json`, `ui-counts-<account>.json` | how often you opened the page, searched, and went to Obsidian, per day for 60 days, one file per account; sent nowhere |
 | `sync.json`, `doctor/` | the last sync, the last `doctor` results |
 | `digest-state.json`, `git-counted/`, `verdicts.jsonl` | the [digest's](#transcript-digest) state |
@@ -818,7 +896,7 @@ Every Release step is safe to repeat: files already on PyPI are skipped, and an 
 
 ## Status
 
-Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`; 0.9.0 publishes each release from a merged release PR and adds `erudition upgrade`. 0.10.0 counts commits on every local branch and worktree once, and keeps each reviewed digest draft with its verdict. 0.11.0 drafts session lines with a prompt chosen by an eval of the summariser, in safe mode. 0.12.0 is a smaller codebase with the same interface: failures that used to be swallowed now surface, and 0.6.x manifests are no longer migrated. 0.13.0 adds [the home screen](#the-home-screen) and stops the memory sync from touching files it didn't write. 0.14.0 gives every account its own home screen and keeps other accounts' conversations, in Claude Code's files and in T3 Code's threads, [out of a work account](#what-it-protects-against-and-what-it-doesnt). 0.15.0 gives each thread [its own page](#the-page-of-a-thread), adds search, reading, objectives and memories to the home screen, and syncs the vault [from sessions in any repo](#syncing-from-other-repos). Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
+Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`; 0.9.0 publishes each release from a merged release PR and adds `erudition upgrade`. 0.10.0 counts commits on every local branch and worktree once, and keeps each reviewed digest draft with its verdict. 0.11.0 drafts session lines with a prompt chosen by an eval of the summariser, in safe mode. 0.12.0 is a smaller codebase with the same interface: failures that used to be swallowed now surface, and 0.6.x manifests are no longer migrated. 0.13.0 adds [the home screen](#the-page) and stops the memory sync from touching files it didn't write. 0.14.0 gives every account its own home screen and keeps other accounts' conversations, in Claude Code's files and in T3 Code's threads, [out of a work account](#what-it-protects-against-and-what-it-doesnt). 0.15.0 gives each thread [its own page](#the-page-of-a-thread), adds search, reading, objectives and memories to the home screen, and syncs the vault [from sessions in any repo](#syncing-from-other-repos). 0.18.0 redraws [the page](#the-page): Home lists the threads working now with what fills each, a project opens as a view of its parts with its links as a graph, and a Settings view holds the look. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
 
 ## License
 
