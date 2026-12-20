@@ -42,6 +42,7 @@ import page_world  # noqa: E402
 import ui_world  # noqa: E402
 from axe_playwright_python.sync_playwright import Axe  # noqa: E402
 from playwright.sync_api import Browser, Locator, Page, Route, sync_playwright  # noqa: E402
+from playwright.sync_api import Error as PlaywrightError  # noqa: E402
 
 from erudition import logline, pending, themes, threadpage, ui, verdicts  # noqa: E402
 from erudition.interface import load_interface  # noqa: E402
@@ -353,12 +354,22 @@ def go(page: Page, at: str) -> None:
 
 def answers(page: Page, path: str, change: Callable[[dict], object]) -> None:
     """Make `change` to each answer the server gives to `path`, asked with
-    or without a query."""
+    or without a query. An answer still on its way when the check ends
+    meets a closed page, and is dropped."""
     def handle(route: Route) -> None:
-        got = route.fetch()
+        try:
+            got = route.fetch()
+        except PlaywrightError as error:
+            if "disposed" not in str(error) and "closed" not in str(error):
+                raise
+            return
         document = got.json()
         change(document)
-        route.fulfill(response=got, json=document)
+        try:
+            route.fulfill(response=got, json=document)
+        except PlaywrightError as error:
+            if "disposed" not in str(error) and "closed" not in str(error):
+                raise
 
     page.route(re.compile(rf"{re.escape(path)}(\?.*)?$"), handle)
 
