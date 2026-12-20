@@ -211,6 +211,12 @@ Body `{"path": "<vault-relative path of a project note>", "page": 0}`. `page` (a
     "outcome": "Live, two orders resent"
    },
    {
+    "kind": "tick",
+    "at": "2026-03-10",
+    "text": "Order form",
+    "outcome": null
+   },
+   {
     "kind": "decision",
     "at": "2026-03-09",
     "text": "prices in one table.",
@@ -223,7 +229,7 @@ Body `{"path": "<vault-relative path of a project note>", "page": 0}`. `page` (a
     "outcome": null
    }
   ],
-  "total": 5,
+  "total": 6,
   "page": 0
  },
  "links": {
