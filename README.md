@@ -757,7 +757,7 @@ When the view is narrower than 980 px, the columns stack in reading order: the f
 
 **Objectives** of a project or area note can be ticked, unticked, added, reworded and moved between Now and Later, but not deleted. If someone changed the line in the meantime, the page shows the new text and writes nothing.
 
-**Memories** lists the vault's and the ones Claude Code keeps per project in its own folder, grouped by the project their sessions work on. You can correct or delete one. Deleting asks first, and "Deleted in the last 30 days" brings it back, with its line in `MEMORY.md`. At the top is what is **new since you last looked**: memories saved and decisions recorded since you last pressed "Mark seen" (before the first time, those of the last 7 days), also counted beside Memories in the rail.
+**Memories** lists the vault's and the ones Claude Code keeps per project in its own folder, grouped by the project their sessions work on; a folder whose sessions work on no project you can see keeps its folder's name (`code-garden` for `-code-garden`). You can correct or delete one. Deleting asks first, and "Deleted in the last 30 days" brings it back, with its line in `MEMORY.md`. At the top is what is **new since you last looked**: memories saved and decisions recorded since you last pressed "Mark seen" (before the first time, those of the last 7 days), also counted beside Memories in the rail.
 
 ### Settings
 
