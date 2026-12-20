@@ -629,6 +629,16 @@ def check_home_holds_its_layout_at_900_px(site: Callable[..., Site]) -> None:
     assert working and waiting and today
     assert today["x"] >= working["x"] + working["width"] and waiting["y"] > working["y"], "two columns at 1280"
     assert abs(waiting["width"] - working["width"]) < 2, "Waiting runs across the column"
+    beside_from = 820
+    """Home's own width at which Today moves beside the others (06's critic pins it)."""
+    room = page.evaluate("innerWidth - document.querySelector('.home').getBoundingClientRect().width")
+    for home_width, beside in ((beside_from - 1, False), (beside_from, True)):
+        page.set_viewport_size({"width": round(home_width + room), "height": 900})
+        page.wait_for_timeout(50)
+        assert round(page.locator(".home").bounding_box()["width"]) == home_width  # type: ignore[index]
+        working, today = (section(page, name).bounding_box() for name in ("Working now", "Today"))
+        assert working and today
+        assert (today["x"] >= working["x"] + working["width"]) == beside, (home_width, "beside" if beside else "under", working, today)
 
 
 def check_narrow_home_reads_working_waiting_today(site: Callable[..., Site]) -> None:
