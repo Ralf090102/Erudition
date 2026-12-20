@@ -465,7 +465,7 @@ def test_a_running_request_ends_before_the_server(vault, monkeypatch):
 
     monkeypatch.setattr(ui.Server, "document", slow)
     monkeypatch.setattr(ui.Doctor, "start_if_old", lambda self: None)
-    monkeypatch.setattr(ui.Server, "with_doctor", lambda self, document, view: document)
+    monkeypatch.setattr(ui.Server, "with_doctor", lambda self, document, view, ran_at_build: document)
     threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
     key, _ = server.session.log_in(server.session.new_token("personal"))
     connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
@@ -617,3 +617,33 @@ def test_the_real_doctor_clears_a_fixed_check(start, vault):
     time.sleep(1)
     server.ask("POST", "/api/refresh", {})
     assert not host_fails()
+
+
+@pytest.mark.parametrize("method, path", [("GET", "/api/home"), ("POST", "/api/refresh")])
+def test_a_run_that_ends_while_the_document_is_built_keeps_the_page_waiting(vault, monkeypatch, method, path):
+    """The document read the cache before the run wrote its result, so it
+    can't say the run is over: the page would stop polling on the old result.
+    `ended_during` stands in for the doctor thread finishing mid-build, which
+    under load happened in CI (windows, 3.15) and in 7 of 180 local runs."""
+    server = ui.Server(ui_world.config(), ui.Limits(), ("true",))
+    built = ui.Server.document
+
+    def ended_during(self, view, visit=True):
+        document = built(self, view, visit)
+        self.doctor.running = False
+        return document
+
+    monkeypatch.setattr(ui.Server, "document", ended_during)
+    monkeypatch.setattr(ui.Doctor, "start_if_old", lambda self: None)
+    monkeypatch.setattr(ui.Doctor, "start_if_failed", lambda self, document: None)
+    server.doctor.running = True
+    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+    try:
+        key, _ = server.session.log_in(server.session.new_token("personal"))
+        connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
+        headers = {"X-Erudition-Key": key, "Origin": server.origin, "Content-Type": "application/json"}
+        connection.request(method, path, "{}" if method == "POST" else None, headers)
+        assert json.loads(connection.getresponse().read())["doctor_running"] is True
+        connection.close()
+    finally:
+        server.finish()

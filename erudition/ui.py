@@ -566,10 +566,13 @@ class Server(ThreadingHTTPServer):
             document["counts"] = threadpage.counts(self.config.vault_path, access.PERSONAL, now.date())
         return document
 
-    def with_doctor(self, document: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+    def with_doctor(self, document: dict[str, Any], view: AccountView | None, ran_at_build: bool) -> dict[str, Any]:
+        """`ran_at_build`: a run was going when the document's build began.
+        A run that ended during the build may have written a result the
+        document missed, so it still says running and the page asks again."""
         if view:
             return {**document, "doctor_running": False}
-        document["doctor_running"] = self.doctor.running
+        document["doctor_running"] = ran_at_build or self.doctor.running
         if self.doctor.problem and document["health"]["state"] == "ok":
             document["health"]["message"] = self.doctor.problem
         return document
@@ -1029,10 +1032,11 @@ class Handler(BaseHTTPRequestHandler):
         if path != "/api/home":
             raise Refused(404, "Nothing here.")
         self.server.session.seen()
+        ran_at_build = self.server.doctor.running
         document = self.server.document(view, visit=parse_qs(urlsplit(self.path).query).get("poll") != ["1"])
         if view is None:
             self.server.doctor.start_if_old()
-        return self._json(self.server.with_doctor(document, view))
+        return self._json(self.server.with_doctor(document, view, ran_at_build))
 
     def _image(self, view: AccountView | None) -> None:
         path = parse_qs(urlsplit(self.path).query).get("path", [""])[0]
@@ -1088,10 +1092,11 @@ class Handler(BaseHTTPRequestHandler):
         body = self._document()
         if path == "/api/refresh":
             session.seen()
+            ran_at_build = self.server.doctor.running
             document = self.server.document(view)
             if view is None:
                 self.server.doctor.start_if_failed(document)
-            return self._json(self.server.with_doctor(document, view))
+            return self._json(self.server.with_doctor(document, view, ran_at_build))
         if path in _ROUTES:
             try:
                 return self._json(_ROUTES[path](self.server, body, view))
