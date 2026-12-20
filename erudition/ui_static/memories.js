@@ -125,7 +125,8 @@ async function markSeen(items) {
 function newSince() {
   const items = newItems();
   if (!items.length) return null;
-  const since = M.markedAt ? `New since ${moment(M.markedAt)}` : "New since you last looked";
+  const mark = M.new?.marked_at ?? M.markedAt;
+  const since = mark ? `New since ${moment(mark)}` : "New in the last 7 days";
   const more = (M.new.total ?? items.length) - items.length;
   return h("section", {id: "new", class: "card"}, h("div", {class: "row"}, h("h2", {class: "section-label"}, since),
     btn(M.marking ? "Marking…" : "Mark seen", () => markSeen(items), "mark seen")),

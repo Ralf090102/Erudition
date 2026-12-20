@@ -545,16 +545,17 @@ LATER = "Memory/later.md"
 
 
 def check_new_since_you_last_looked(site: Callable[..., Site]) -> None:
-    """D17: what is new sits at the top of Memories, newest first; Mark seen
-    empties it and the rail's count; a memory saved after the list was drawn
-    is still new after it. The decision is the Bakery's dated line of
+    """D17: what is new sits at the top of Memories, newest first, under "New
+    in the last 7 days" until a mark, then "New since" the mark in any tab;
+    Mark seen empties it and the rail's count; a memory saved after the list
+    was drawn is still new after it. The decision is the Bakery's dated line of
     2026-03-09, the memories page_world's, all dated before the server's
     clock (`ui_world.NOW`)."""
     s = site(shop, page_world)
     page = s.beside(SHOP, at="#/memories")
     new = page.locator("#new")
     new.locator("li").first.wait_for()
-    assert squeeze(new.locator("h2").text_content()).startswith("New since"), new.locator("h2").text_content()
+    assert squeeze(new.locator("h2").text_content()) == "New in the last 7 days", new.locator("h2").text_content()
     rows = [squeeze(text).lower() for text in new.locator("li").all_inner_texts()]
     assert len(rows) == 4 and rows[0].startswith("decision") and "prices in one table." in rows[0] and "bakery" in rows[0], rows
     assert new.get_by_role("link", name="prices in one table.").get_attribute("href") == f"#/project/{BAKERY}"
@@ -568,6 +569,10 @@ def check_new_since_you_last_looked(site: Callable[..., Site]) -> None:
     come_back(page)
     page.locator("#new li", has_text="Later").wait_for()
     assert page.locator("#new li").count() == 1
+    other = s.beside(SHOP, at="#/memories")
+    other.locator("#new li", has_text="Later").wait_for()
+    assert squeeze(other.locator("#new h2").text_content()) == "New since 9 Mar, 09:00", other.locator("#new h2").text_content()
+    other.close()
     page.route("**/api/seen", lambda route: route.fulfill(status=500, json={"error": "disk full"}))
     page.locator("#new").get_by_role("button", name="Mark seen").click()
     page.locator("#new").get_by_text("Couldn't mark them seen").wait_for()
