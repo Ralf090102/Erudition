@@ -251,12 +251,12 @@ function aboutTab(doc) {
       btn("Sign out of this page", signOut, "sign out")),
   ];
 }
-/* Says goodbye as a closing tab does, then forgets the tab's key: with no
+/* Says goodbye and ends the key on the server, then forgets it: with no
    key the page asks nothing, and its next load shows the signed-out words
    once (server.js reads `parting`). */
 const SIGNED_OUT = "You signed out of this page. To open it again, run `erudition ui`, or ask the agent in the thread.";
 async function signOut() {
-  await bye();
+  await bye(true);
   try {
     sessionStorage.removeItem("key");
     sessionStorage.setItem("parting", SIGNED_OUT);

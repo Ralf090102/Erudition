@@ -435,11 +435,11 @@ def check_sign_out_leaves_the_signed_out_view(site: Callable[..., Site]) -> None
     """Sign out says goodbye through `/api/bye`, forgets the tab's key and
     shows the signed-out view; from then on the page sends nothing with a
     key, and a call it makes is refused before it leaves the page. The
-    server keeps the key itself until the login runs out: `/api/bye` only
-    closes the page."""
+    server ends the key too, so a copy of it opens nothing (09's report)."""
     s = site(shop, page_world)
     page = s.page
     go(page, "#/settings/about")
+    key = page.evaluate("sessionStorage.getItem('key')")
     keyed: list[str] = []
     page.on("request", lambda request: keyed.append(request.url) if request.headers.get("x-erudition-key") else None)
     with page.expect_request("**/api/bye"):
@@ -455,6 +455,10 @@ def check_sign_out_leaves_the_signed_out_view(site: Callable[..., Site]) -> None
     page.reload()
     page.get_by_text(LOGGED_OUT).wait_for()
     assert not keyed, keyed
+    refused = page.evaluate("""key => fetch('/api/look', {method: 'POST', headers: {'Content-Type': 'application/json', 'X-Erudition-Key': key},
+        body: '{}'}).then(answer => answer.status)""", key)
+    s.trouble[:] = [text for text in s.trouble if "403" not in text]
+    assert refused == 403, refused
 
 
 def with_a_broken_theme(vault: Path) -> None:

@@ -459,6 +459,11 @@ class Session:
                 self.pages[page] = Page(login, now)
             self.deadline = now + self.limits.idle
 
+    def sign_out(self, key: str | None) -> None:
+        """The key opens nothing more; a reload's goodbye keeps it."""
+        with self.lock:
+            self.keys = {known: login for known, login in self.keys.items() if not _same(key, known)}
+
     def closed(self, page: str, login: Login | None = None) -> None:
         with self.lock:
             self.pages.pop(page, None)
@@ -1080,8 +1085,13 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(404, "Nothing here.")
         page = _text(body, "page", 64)
         thread = None if body.get("thread") is None else _text(body, "thread", _THREAD_CHARS)
+        sign_out = body.get("sign_out", False)
+        if path == "/api/bye" and not isinstance(sign_out, bool):
+            raise Refused(400, "sign_out is true or false.")
         assert self.login is not None
         (session.seen if path == "/api/ping" else session.closed)(page, Login(self.login.account, thread))
+        if path == "/api/bye" and sign_out:
+            session.sign_out(self.headers.get(KEY_HEADER))
         return self._json({"ok": True})
 
     def _read_body(self) -> bytes:
