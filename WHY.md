@@ -53,7 +53,7 @@ An account is who is acting (one Claude config folder); a zone is whose data it 
 
 ### One set of rules, wherever the vault shows
 
-The vault is not only read through its tools. The home screen shows it, and so does an app that keeps every account's conversations side by side, because a conversation quotes the notes it was about. Giving each of those places its own idea of who may see what would mean three lists that drift apart, and adding a company would mean three edits. So the approved grants are the only list. The tools, the page, the deny rules and the filter on threads each ask it one question, whether this account may read this zone, and a new company is one entry in the manifest.
+The vault is not only read through its tools. The page shows it, and so does an app that keeps every account's conversations side by side, because a conversation quotes the notes it was about. Giving each of those places its own idea of who may see what would mean three lists that drift apart, and adding a company would mean three edits. So the approved grants are the only list. The tools, the page, the deny rules and the filter on threads each ask it one question, whether this account may read this zone, and a new company is one entry in the manifest.
 
 The filter on threads breaks a rule the other hooks keep. They fail open: a broken hook should never stop your work. This one fails closed, and hides the thread, because Claude Code shows the unfiltered answer when a hook fails, and a thread you have to open by hand is a smaller loss than a personal one in a work session. It also treats everything it doesn't recognise as not allowed, since the app it filters changes often and tells nobody.
 
