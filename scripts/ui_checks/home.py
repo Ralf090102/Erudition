@@ -436,6 +436,20 @@ def check_no_project_says_0_next(site: Callable[..., Site]) -> None:
     assert not re.search(r"\b0 next\b", text), text
 
 
+def check_homes_sync_wait_ends_when_home_is_left(site: Callable[..., Site]) -> None:
+    """Home asks again 2 s after a sync it saw running; left before then, the
+    view it went to isn't loaded again by it (11's critic: `sync.js` `watch`)."""
+    s = stubbed(site, threads(), change=shop, base=page_world, home=lambda home: home.update(sync={**home["sync"], "state": "syncing"}))
+    page = s.page
+    page.get_by_text("Syncing…").first.wait_for()
+    asked: list[str] = []
+    page.on("request", lambda request: asked.append(request.url) if "/api/memories" in request.url else None)
+    go(page, "#/memories")
+    page.locator(".memory").first.wait_for()
+    page.wait_for_timeout(2_500)
+    assert len(asked) == 1, asked
+
+
 def check_a_part_that_failed_says_why_and_the_rest_stands(site: Callable[..., Site]) -> None:
     def broken(home: dict) -> None:
         home["waiting"] = {"state": "error", "message": "Daily notes couldn't be read.", "fix": None}
