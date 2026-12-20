@@ -633,7 +633,7 @@ def sent(s: Site) -> list[dict]:
 
 
 KEPT = {"id", "thread", "path", "kind", "state", "at", "date", "generated_at", "modified", "updated", "checked_at", "deleted", "undo",
-        "version", "line", "key", "group", "session", "host", "status", "type"}
+        "version", "line", "key", "group", "session", "host", "status", "type", "since"}
 """Fields the page works with. Every other text is one a note, a name or a
 program could fill."""
 
