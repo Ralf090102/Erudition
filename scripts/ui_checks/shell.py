@@ -492,6 +492,10 @@ def check_the_rail_draws_its_names_without_its_data(site: Callable[..., Site]) -
     assert projects == ["b bakery 1 thread working 2/5", "g garden 1 thread idle 4/5"], projects
     machines = said(rail.locator(".machines li"))
     assert machines == ["this mac 2", "laptop, silent"], machines
+    railed(page, log_today=0)
+    poll(page)
+    # A day with no Log lines shows no count, as Health with nothing to fix (10's critic).
+    soon(page, lambda: said(rail.locator(".places a"))[2] == "log")
     assert said(rail.locator(".account"))[0].startswith("my-notes work account · reads 5 folders")
     rail.get_by_role("link", name="Bakery").click()
     title(page, "Bakery")

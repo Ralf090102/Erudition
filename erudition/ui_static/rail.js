@@ -99,7 +99,7 @@ function closeOnNarrow(event) {
 function places(given) {
   const said = {
     memories: given.new > 0 ? [`${given.new} new`, true] : isCount(given.memories) ? [String(given.memories), false] : null,
-    log: isCount(given.log_today) ? [`${given.log_today} today`, false] : null,
+    log: given.log_today > 0 ? [`${given.log_today} today`, false] : null,
     health: given.health_to_fix > 0 ? [`${given.health_to_fix} to fix`, true] : null,
   };
   return h("ul", {class: "places"}, PLACES.map(([name, label]) => h("li", {},
