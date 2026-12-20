@@ -635,7 +635,9 @@ def sent(s: Site) -> list[dict]:
 KEPT = {"id", "thread", "path", "kind", "state", "at", "date", "generated_at", "modified", "updated", "checked_at", "deleted", "undo",
         "version", "line", "key", "group", "session", "host", "status", "type", "since"}
 """Fields the page works with. Every other text is one a note, a name or a
-program could fill."""
+program could fill. The times among them (`since` with `at`, `modified` and
+the rest) are times the server parsed: a row's `since` is its transcript's
+last timestamp, taken only when it reads as a time."""
 
 
 # --- the rail's data (v17/05's `rail` key, stubbed until it lands) --------------
