@@ -44,7 +44,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import erudition
 from erudition import access, doctor, home, launch, lint, logline, memories, objectives, pending, reader, refusals, syncing
-from erudition import themes, threadpage
+from erudition import project, themes, threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, load_config
 from erudition.dailynote import WORKDIR, ensure_workdir, read_json
@@ -613,6 +613,21 @@ class Server(ThreadingHTTPServer):
         return reader.search(vault, view, interface, query, project=project or None, archive=archive,
                              extra=self._memories_outside(view))
 
+    def project(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """One project note as the project view reads it, with its listed
+        threads; `page` is which twenty of its activity."""
+        path, page = _text(body, "path"), body.get("page", 0)
+        if not isinstance(page, int) or isinstance(page, bool) or page < 0:
+            raise Refused(400, "page is a whole number from 0.")
+        now = dt.datetime.now().astimezone()
+        rows = self.threads.active(view, self._settings(view), now, self.t3.said)
+        questions = {row["thread"]: self.threads.question(row["thread"], view, self.t3.said(row["thread"]))
+                     for row in rows if row["state"] == "waiting"}
+        try:
+            return project.document(self.config, path, view, now, home.Live(rows, questions), page)
+        except project.NotAProject as exc:
+            raise Refused(400, str(exc)) from None
+
     def _memories_outside(self, view: AccountView | None) -> list[reader.Extra]:
         """The viewer's memories that aren't notes of the vault, kept for a
         moment: a search runs at every key."""
@@ -907,7 +922,7 @@ def _draft_answer(report: pending.ResolveReport, warnings: list[str | None]) -> 
 _Route = Callable[[Server, dict[str, Any], AccountView | None], dict[str, Any]]
 _ROUTES: dict[str, _Route] = {
     "/api/thread": Server.thread, "/api/threads": Server.recent, "/api/active": Server.active, "/api/split": Server.split,
-    "/api/note": Server.note,
+    "/api/note": Server.note, "/api/project": Server.project,
     "/api/search": Server.search, "/api/objectives": Server.objectives, "/api/memories": Server.all_memories,
     "/api/memories/change": Server.change_memory, "/api/memories/delete": Server.delete_memory,
     "/api/memories/undo": Server.undo_memory, "/api/sync": Server.sync, "/api/settings": Server.save_settings,
