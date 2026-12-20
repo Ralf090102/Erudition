@@ -361,6 +361,8 @@ def check_images_arrive_without_redrawing_the_note(site: Callable[..., Site]) ->
 
 READING = "01-Projects/Bakery/Reading.md"
 IDENT = "the-fullest-thread.frees-about-this-much-before-it-compacts-"
+FITS = "frees-about-this-much-before-it-compacts"
+"""A name in inline code narrower than the column at 400 px, where IDENT is wider."""
 assert len(IDENT) == 60
 FAR = "sourdough"
 """A word only the Reading note's last part holds, far below its start."""
@@ -378,7 +380,7 @@ def reading_text() -> str:
         for i in range(3):
             lead = "word " * (i * 3 + section)
             parts.append(f"{WORDY} {lead}Then `{IDENT}`, and {WORDY}\n")
-        parts.append(f"### Notes on part {section + 1}\n\n{WORDY}\n")
+        parts.append(f"### Notes on part {section + 1}\n\n{WORDY} {'word ' * section}Then `{FITS}`, and {WORDY}\n")
     parts.append("## Times\n\n| " + " | ".join(f"Column {i} with a long name" for i in range(8)) + " |\n|"
                  + "--|" * 8 + "\n| " + " | ".join(f"value {i} of the row" for i in range(8)) + " |\n")
     long_line = "Starter " * 30 + f"then the {FAR} goes in with " + "flour " * 40 + "at the very end."
@@ -423,11 +425,12 @@ def check_a_line_of_note_text_is_at_most_75_characters(site: Callable[..., Site]
 
 def check_inline_code_breaks_only_when_wider_than_its_column(site: Callable[..., Site]) -> None:
     """F10: a name in inline code moves to the next line whole; it is cut
-    only when it is wider than the column itself."""
+    only when it is wider than the column itself. At 400 px IDENT is wider
+    than the column, so FITS, which isn't, is held to it there (10's critic)."""
     s = site(reading, page_world)
     page = s.beside(SHOP, at=f"#/note/{READING}")
     page.locator(".note .text code").first.wait_for()
-    for width in WIDTHS:
+    for width, name, count in [*((width, IDENT, 12) for width in WIDTHS), *((width, FITS, 4) for width in WIDTHS)]:
         page.set_viewport_size({"width": width, "height": 900})
         page.wait_for_timeout(50)
         found = page.evaluate("""name => [...document.querySelectorAll('.note .text code')].filter(el => el.textContent === name).map(el => {
@@ -439,13 +442,15 @@ def check_inline_code_breaks_only_when_wider_than_its_column(site: Callable[...,
             const [own, last] = [range.getClientRects()[0], rects.at(-1)], comma = own.top < last.bottom - 2 && own.bottom > last.top + 2;
             const style = getComputedStyle(el), padding = parseFloat(style.paddingLeft) + parseFloat(style.paddingRight);
             return [new Set(rects.map(rect => Math.round(rect.top))).size, rects.reduce((sum, rect) => sum + rect.width, padding), column, comma];
-        })""", IDENT)
-        assert len(found) == 12, found
+        })""", name)
+        assert len(found) == count, found
+        if name == FITS:
+            assert all(wide <= column for _, wide, column, _ in found), f"at {width} px {name} is wider than its column: {found}"
         split = [(lines, round(wide), column) for lines, wide, column, _ in found if lines > 1 and wide <= column]
         assert not split, f"at {width} px a name that fits its column is cut: {split}"
         assert all(comma for *_, comma in found), f"at {width} px a comma stands alone on a line"
-        print(f"  {width} px: the name is {round(found[0][1])} px, the column {found[0][2]} px")
-        if width == 1280:
+        print(f"  {width} px: {name[:12]}… is {round(found[0][1])} px, the column {found[0][2]} px")
+        if width == 1280 and name == IDENT:
             assert found[0][1] <= found[0][2], "the name is wider than the column even at 1280"
 
 
