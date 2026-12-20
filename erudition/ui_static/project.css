@@ -68,7 +68,7 @@ button.head-link:hover { background: none; }
 /* The arrow-key hint shows under the graph while it holds the focus; its
    line is kept free, so it never covers "N more not shown". */
 .graph { position: relative; width: 100%; margin: var(--spacing-sm) 0;
-  margin-bottom: calc(var(--spacing-sm) + var(--typography-mono-label-font-size) * var(--typography-mono-label-line-height) + 2 * var(--spacing-hair)); }
+  margin-bottom: calc(var(--spacing-sm) + var(--spacing-lg) + 2 * var(--spacing-hair)); }
 .graph svg { display: block; }
 .graph line { stroke: var(--tick-minor); stroke-width: 1; }
 .graph line.on { stroke: var(--text); }
@@ -88,7 +88,7 @@ button.head-link:hover { background: none; }
 .graph-tip { position: absolute; z-index: 1; margin: 0; padding: 4px 8px; transform: translate(-50%, -100%); max-width: 280px; width: max-content;
   border-radius: var(--rounded-key); background: var(--text); color: var(--canvas); font-size: var(--typography-small-font-size); pointer-events: none; }
 .graph-tip.below { transform: translate(-50%, 0); }
-.graph-hint { display: none; position: absolute; z-index: 1; top: 100%; left: 0; margin: 0; padding: var(--spacing-hair) 0; background: var(--canvas);
+.graph-hint { display: none; position: absolute; z-index: 1; top: 100%; left: 0; margin: 0; padding: var(--spacing-hair) 0; line-height: var(--spacing-lg); background: var(--canvas);
   color: var(--text-muted); }
 .graph:focus-within .graph-hint { display: block; }
 .graph-tip.start { transform: translate(-12px, -100%); }
