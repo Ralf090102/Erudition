@@ -377,21 +377,22 @@ _failed: dict[tuple[str, str, str], float] = {}
 
 
 def split_for(
-    provider: Provider, record: Record, config_dir: Path | None, cache_dir: Path, timeout: float = 30,
+    provider: Provider, record: Record, account: str, config_dir: Path | None, cache_dir: Path, timeout: float = 30,
     vault: Path | None = None,
 ) -> Split | None:
-    """What fills the session's context, asked of its program at most once
-    until the session has moved by `FRESH_SHARE` of its window or compacted.
+    """What fills the `account`'s session's context, asked of its program at
+    most once until the session has moved by `FRESH_SHARE` of its window or
+    compacted.
     One question runs at a time in this process, and callers who waited for
     it share its answer. None when the program gave none, for the next
     `RETRY_SECONDS` too. `vault` lets notes the program's own file tools
     opened count as notes; without it only Erudition's tools' notes do."""
     key = (provider.name, record.session, str(config_dir or ""))
-    kept = kept_split(provider, record, cache_dir)
+    kept = kept_split(provider, record, account, cache_dir)
     if kept or _failed_lately(key) or not _splitting.acquire(timeout=timeout + 30):
         return kept
     try:
-        kept = kept_split(provider, record, cache_dir)
+        kept = kept_split(provider, record, account, cache_dir)
         if kept or _failed_lately(key):
             return kept
         split = provider.split(record, config_dir, timeout)
@@ -399,7 +400,7 @@ def split_for(
             _failed[key] = time.monotonic() + RETRY_SECONDS
             return None
         split = _with_notes(split, record, vault, steps_for(provider, record, split))
-        _keep(provider, record, split, cache_dir)
+        _keep(provider, record, account, split, cache_dir)
         return split
     finally:
         _splitting.release()
@@ -469,10 +470,11 @@ def _cache_file(cache_dir: Path, what: str, provider: Provider, key: str) -> Pat
     return Path(cache_dir) / f"{what}-{name}.json"
 
 
-def kept_split(provider: Provider, record: Record, cache_dir: Path) -> Split | None:
-    """The last split, while it still fits the session. One kept before
-    parts had items doesn't."""
-    kept = read_json(_cache_file(cache_dir, "split", provider, record.session))
+def kept_split(provider: Provider, record: Record, account: str, cache_dir: Path) -> Split | None:
+    """The last split of the `account`'s session, while it still fits the
+    session. One kept before parts had items doesn't. A session id is the
+    program's: a transcript copied to another account's folder keeps it."""
+    kept = read_json(_cache_file(cache_dir, "split", provider, f"{account}\n{record.session}"))
     try:
         split = Split(_kept_count(kept["tokens"]), _kept_count(kept["window"]), [_kept_part(p) for p in kept["parts"]])
         moved = abs(record.tokens - _kept_count(kept["at"]))
@@ -510,10 +512,10 @@ def _kept_text(value: object) -> str:
     return value
 
 
-def _keep(provider: Provider, record: Record, split: Split, cache_dir: Path) -> None:
+def _keep(provider: Provider, record: Record, account: str, split: Split, cache_dir: Path) -> None:
     moment = {"at": record.tokens, "compactions": record.compactions, "model": record.model}
     parts = [{**part, "items": part.get("items", [])} for part in split.parts]
-    _keep_json(_cache_file(cache_dir, "split", provider, record.session), {**split.as_json(), "parts": parts, **moment})
+    _keep_json(_cache_file(cache_dir, "split", provider, f"{account}\n{record.session}"), {**split.as_json(), "parts": parts, **moment})
     if record.model:
         reserved = sum(part["tokens"] for part in split.parts if part["group"] == "reserved")
         _keep_json(_cache_file(cache_dir, "window", provider, record.model),

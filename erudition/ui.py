@@ -421,7 +421,7 @@ class Server(ThreadingHTTPServer):
         document["sync"] = self.syncer.document(view)
         document["settings"] = threadpage.settings(self.config.vault_path, view.account if view else access.PERSONAL)
         if view is None:
-            document["counts"] = threadpage.counts(self.config.vault_path, now.date())
+            document["counts"] = threadpage.counts(self.config.vault_path, access.PERSONAL, now.date())
         return document
 
     def with_doctor(self, document: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
@@ -598,7 +598,7 @@ class Server(ThreadingHTTPServer):
         what = body.get("what")
         if what not in threadpage.COUNTED:
             raise Refused(400, f"what is one of {', '.join(threadpage.COUNTED)}.")
-        threadpage.count(self.config.vault_path, what, dt.datetime.now().date())
+        threadpage.count(self.config.vault_path, view.account if view else access.PERSONAL, what, dt.datetime.now().date())
         return {"ok": True}
 
     def drafts(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
