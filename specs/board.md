@@ -238,7 +238,7 @@ Before wave 1: 0.17.2 (five fixes, logged under Post-release in `v16/plan.md`) i
 | 08 | [project-data](v17/tickets/08-project-data/prd.md) | done (same tree; real-vault timing moved to 14) · orchestrated · opus-5.5 · 1 critic round, index fallback and two data bugs fixed by coordinator (builder relaunched once after an API timeout) · pass · 0 conflicts | 01, 05 | 4 |
 | 09 | [settings](v17/tickets/09-settings/prd.md) | done (same tree) · orchestrated · opus-5.5 · 1 critic round · pass · 0 conflicts | 04, 05 | 4 |
 | 10 | [other-views](v17/tickets/10-other-views/prd.md) | done (same tree; real-page check as the work account moved to 14) · orchestrated · opus-5.5 · 1 critic round, 1 must-fix fixed by coordinator (builder died on its last step after an API timeout) · pass · 1 conflict (scripts/ui_checks/views.py) | 04, 05 | 4 |
-| 11 | [project](v17/tickets/11-project/prd.md) | ready | 04, 05, 08 | 5 |
+| 11 | [project](v17/tickets/11-project/prd.md) | done (merged wave 5: 3772 passed, 13 skipped; ruff, mypy clean; ui_check 203/203; real-page check moved to 14) · orchestrated · opus-5.5 · 1 critic round, 1 must-fix fixed by coordinator · pass · 0 conflicts | 04, 05, 08 | 5 |
 | 12 | [links-graph](v17/tickets/12-links-graph/prd.md) | ready | 08, 11 | 6 |
 | 13 | [docs-release](v17/tickets/13-docs-release/prd.md) | ready | 01–12 | 7 |
 | 14 | [smoke-run](v17/tickets/14-smoke-run/prd.md) | ready | 13 | 8 |
