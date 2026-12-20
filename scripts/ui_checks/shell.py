@@ -646,6 +646,15 @@ def check_the_ridge_tip_and_its_words(site: Callable[..., Site]) -> None:
     assert still.locator(".at").count() == 0 and still.locator(".tip").count() == 0
 
 
+def check_the_tip_is_styled_by_the_shared_sheet(site: Callable[..., Site]) -> None:
+    """Home's panel draws the ridge too, so its tip's base style lives in
+    style.css, not in a view's sheet (07's critic)."""
+    s = site(normal)
+    sheets = s.page.evaluate("""[...document.styleSheets].flatMap(sheet => [...sheet.cssRules]
+        .filter(rule => rule.selectorText === '.tip').map(() => new URL(sheet.href).pathname))""")
+    assert sheets == ["/style.css"], sheets
+
+
 def check_the_nearest_ridge_mark_wins_the_hover(site: Callable[..., Site]) -> None:
     """Marks two minutes apart on a narrow ridge have overlapping hover
     areas: the pointer on a mark's dot, or nearer it than the next, shows

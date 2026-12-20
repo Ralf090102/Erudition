@@ -311,6 +311,10 @@ h2 + .item { border-top: 0; padding-top: 0; }
 .ridge text.axis { font: 9px var(--mono); letter-spacing: 0.06em; fill: var(--ink-muted); }
 .ridge .at { position: absolute; width: 24px; height: 24px; min-height: 0; padding: 0; border: 0; border-radius: 50%; background: none; transform: translate(-50%, -50%); }
 .ridge .at.hot, .ridge .at:active { background: color-mix(in oklab, var(--ink) 12%, transparent); }
+/* The tip the ridge's points show (ridge.js), on every view that draws one. */
+.tip { position: absolute; bottom: calc(100% + 6px); z-index: 1; width: max-content; max-width: min(300px, 100%); display: grid; gap: 2px;
+  background: var(--text); color: var(--canvas); border-radius: var(--r-control); padding: 6px 10px; font-size: 13px; box-shadow: var(--float); pointer-events: none; }
+.tip .head { font-weight: 600; }
 .ridge .tip { bottom: auto; transform: translate(-12px, calc(-100% - 14px)); background: var(--ink); color: var(--ground); font-size: 12px; }
 .ridge .tip.left { transform: translate(calc(-100% + 12px), calc(-100% - 14px)); }
 
