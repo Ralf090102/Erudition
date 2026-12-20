@@ -700,8 +700,8 @@ def test_seen_sets_the_mark_and_a_memory_saved_after_it_is_new(vault, page, cloc
     shown = dt.datetime.now(dt.timezone.utc).isoformat()
     status, said = server.ask("/api/seen", {"at": shown})
     assert status == 200
-    assert count() == 0 and server.ask("/api/memories", {})[1]["new"] == {"items": [], "total": 0, "marked_at": said["marked_at"],
-                                                                         "days": home.NEW_DAYS}
+    assert count() == 0 and server.ask("/api/memories", {})[1]["new"] == {
+        "state": "ok", "message": None, "fix": None, "items": [], "total": 0, "marked_at": said["marked_at"], "days": home.NEW_DAYS}
     time.sleep(1.1)
     ui_world.write(vault, "Memory/later.md", "---\nname: Saved later\ndescription: After the mark.\n---\n\nNew.\n")
     assert count() == 1
@@ -738,6 +738,32 @@ def test_home_tells_a_threads_project_that_couldnt_be_found_as_active_does(vault
     assert rail["state"] == "ok" and rail["problems"] == active["problems"]
     said = "PERSONAL-lost-7f3a" if account == "personal" else home.where_the_error_is("acme")
     assert active["problems"] == [{"part": "project", "message": said}]
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_memories_list_with_no_project_when_a_folders_project_cant_be_found(vault, page, monkeypatch, account):
+    def lost(*args, **kwargs):
+        raise ValueError("PERSONAL-lost-7f3a")
+
+    for folder in (".claude/projects/-code-garden", ".claude-acme/projects/-code-shop"):
+        ui_world.write(personal_config_dir().parent, f"{folder}/s.jsonl", json.dumps({"cwd": str(vault.parent / "code/Garden")}) + "\n")
+    monkeypatch.setattr(threadpage, "project_of", lost)
+    status, answer = page(account).ask("/api/memories", {})
+    assert status == 200 and answer["memories"] and {memory["project"] for memory in answer["memories"]} == {None}
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+@pytest.mark.parametrize("broken", ["manifest", "interface"])
+def test_memories_list_when_what_is_new_cant_be_read_and_say_so_in_its_own_part(vault, page, account, broken):
+    if broken == "manifest":
+        (vault / "System/machines.toml").write_text('[notes]\ninterface = "broken\n', encoding="utf-8")
+    else:
+        (vault / "System/note-interface.toml").write_text("[folders\n", encoding="utf-8")
+    status, answer = page(account).ask("/api/memories", {})
+    assert status == 200 and answer["memories"]
+    assert answer["new"]["state"] == "error" and answer["new"]["items"] == [] and answer["new"]["message"]
+    if account == "acme":
+        assert answer["new"]["message"] == home.where_the_error_is("acme")
 
 
 def test_a_broken_manifest_fails_panels_and_projects_not_the_page(vault, page, clock):

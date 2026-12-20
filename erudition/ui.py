@@ -657,7 +657,13 @@ class Server(ThreadingHTTPServer):
                                  project_of=(lambda cwd: self._memory_project(cwd, view)) if projects else None)
 
     def _memory_project(self, cwd: str, view: AccountView | None) -> dict[str, str] | None:
-        return threadpage._project_row(threadpage.project_of(self.config, cwd, view), view)
+        """None also when the project can't be found, as a thread's row does:
+        the memory is still listed."""
+        try:
+            note = threadpage.project_of(self.config, cwd, view)
+        except Exception:  # noqa: BLE001
+            return None
+        return threadpage._project_row(note, view)
 
     def objectives(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Read, or with a `request` change, the objectives of a project or

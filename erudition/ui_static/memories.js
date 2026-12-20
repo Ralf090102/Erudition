@@ -3,7 +3,7 @@
    never overwritten unseen. */
 
 import {S, address, draw, drawSoon, edits, open, sending, saved, passFocus, drawAnswer} from "./state.js";
-import {h, btn, title, muted, bad, fold, tag, failed, field, editForm, GONE} from "./dom.js";
+import {h, btn, title, muted, bad, fold, tag, failed, field, editForm, stateText, GONE} from "./dom.js";
 import {dayOf, shortDay, moment, plural} from "./format.js";
 import {call} from "./server.js";
 import {notify} from "./toasts.js";
@@ -131,10 +131,10 @@ async function markSeen(items) {
   draw();
 }
 function newSince() {
-  const items = newItems();
+  const items = newItems(), mark = M.new?.marked_at ?? M.markedAt;
+  const since = mark ? `New since ${moment(mark)}` : `New in the last ${plural(M.new?.days, "day")}`;
+  if (M.new?.state && M.new.state !== "ok") return h("section", {id: "new", class: "card"}, h("h2", {class: "section-label"}, since), stateText(M.new, "new"));
   if (!items.length) return null;
-  const mark = M.new?.marked_at ?? M.markedAt;
-  const since = mark ? `New since ${moment(mark)}` : `New in the last ${plural(M.new.days, "day")}`;
   const more = (M.new.total ?? items.length) - items.length;
   return h("section", {id: "new", class: "card"}, h("div", {class: "row"}, h("h2", {class: "section-label"}, since),
     btn(M.marking ? "Marking…" : "Mark seen", () => markSeen(items), "mark seen")),

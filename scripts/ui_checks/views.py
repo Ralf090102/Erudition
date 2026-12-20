@@ -636,6 +636,42 @@ def check_new_since_you_last_looked(site: Callable[..., Site]) -> None:
     s.trouble[:] = [text for text in s.trouble if "500" not in text]
 
 
+def check_memories_list_when_what_is_new_cant_be_read_and_say_so(site: Callable[..., Site]) -> None:
+    """A note interface that can't be read fails the new part alone: the
+    memories list, and the new part says it couldn't be read, with a word."""
+    def broken(vault: Path) -> None:
+        shop(vault)
+        ui_world.write(vault, "System/note-interface.toml", "[folders\n")
+
+    s = site(broken, page_world)
+    page = s.beside(SHOP, at="#/memories")
+    page.locator(".memory summary").first.wait_for()
+    new = page.locator("#new")
+    new.get_by_text("This part couldn't be read.").wait_for()
+    assert new.get_by_role("button", name="Mark seen").count() == 0, new.inner_text()
+
+
+def check_a_memory_created_on_a_day_alone_is_seen_once_marked(site: Callable[..., Site]) -> None:
+    """`created:` with a day and no time is a memory, not a decision: Mark
+    seen sends its moment and it stays off the list."""
+    def dated(vault: Path) -> None:
+        shop(vault)
+        ui_world.write(vault, LATER, "---\nname: Day only\ncreated: 2026-03-10\n---\n\nSaved today.\n")
+        saved = (ui_world.NOW - dt.timedelta(hours=1)).timestamp()
+        os.utime(vault / LATER, (saved, saved))
+
+    s = site(dated, page_world)
+    page = s.beside(SHOP, at="#/memories")
+    row = page.locator("#new li", has_text="Day only")
+    row.wait_for()
+    assert squeeze(row.locator(".mono").text_content()) == "Memory", row.inner_text()
+    page.locator("#new").get_by_role("button", name="Mark seen").click()
+    page.locator("#new").wait_for(state="detached")
+    come_back(page)
+    page.wait_for_timeout(500)
+    assert page.locator("#new li", has_text="Day only").count() == 0, page.locator("#new").all_inner_texts()
+
+
 def check_a_decision_dated_today_is_seen_once_marked_and_a_later_memory_stays_new(site: Callable[..., Site]) -> None:
     """D17 with a decision dated the server's day: Mark seen takes it off the
     list for good, and a memory saved after the list was drawn stays new."""

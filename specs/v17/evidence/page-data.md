@@ -274,7 +274,7 @@ Every part has `fill_group`; every item under it has its part's. A parent's `tok
 
 A panel (`state`, `message`, `fix`, then its keys), so a failure is the rail's own.
 
-- `counts`: `memories` (the viewer's memories), `log_today` (today's Log lines the viewer may read, folded commit lines included), `health_to_fix` (failed and warned checks over the listed machines), `new` (what is new since the mark), `waiting` (Waiting on you's whole total), `near` (listed threads at or past `near_limit`).
+- `counts`: `memories` (the viewer's memories), `log_today` (today's Log lines the viewer may read, folded commit lines included; `null` when the vault has no note interface), `health_to_fix` (failed and warned checks over the listed machines), `new` (what is new since the mark), `waiting` (Waiting on you's whole total), `near` (listed threads at or past `near_limit`).
 - `projects`: the viewer's readable projects by name, each `letter`, `name`, `path`, `threads` ("1 thread working", "2 threads waiting": the most urgent state among its listed threads; `null` for none), `done` and `total` objectives.
 - `machines`: the machines `health` gives the viewer (a work account: this one and those that reported on it), each `name`, `this_machine`, `state`, `threads` (this machine's listed threads; `null` for another, 01 §8), `last_seen` (its newest doctor result, `null` for never).
 - `account`: `vault` (the vault folder's name), `name` (the viewer), `reads` (how many zones it reads; `null` for the personal account, which reads everything).
@@ -439,7 +439,7 @@ The running version, and the vault's pinned version when it differs (`null` when
 
 ## New since you last looked (D17)
 
-The mark is `.erudition/ui-marked.json` (personal) or `ui-marked-<account>.json`, `{"marked_at": iso}`, written in one rename by `POST /api/seen` only. The mark never moves back: a request for an earlier moment keeps the later mark. With no mark, the last 7 days count. New: the viewer's memories whose frontmatter `created` (else the file's time) is after the mark; dated lines (`- 2026-03-09: …`) in the `## Decisions` of the viewer's readable project notes, and in their spill notes (notes beside the project note whose name holds "Decisions"), dated on or after the mark's day. `/api/memories` gains `new`: the newest 50, the total, and `marked_at`, the mark they are new since (`null` with no mark: the last 7 days); `rail.counts.new` is that total.
+The mark is `.erudition/ui-marked.json` (personal) or `ui-marked-<account>.json`, `{"marked_at": iso}`, written in one rename by `POST /api/seen` only. The mark never moves back: a request for an earlier moment keeps the later mark. With no mark, the last 7 days count. New: the viewer's memories whose frontmatter `created` (else the file's time; a `created` with a day alone is the file's time when it was saved that day, else that day's end in UTC) is after the mark; dated lines (`- 2026-03-09: …`) in the `## Decisions` of the viewer's readable project notes, and in their spill notes (notes beside the project note whose name holds "Decisions"), dated on or after the mark's day. `/api/memories` gains `new`, a panel (`state`, `message`, `fix`; on an error no items and a total of 0, while the memories still list): the newest 50, the total, and `marked_at`, the mark they are new since (`null` with no mark: the last 7 days); `rail.counts.new` is that total.
 
 <!-- example: new since the mark -->
 ```json
@@ -479,6 +479,9 @@ The mark is `.erudition/ui-marked.json` (personal) or `ui-marked-<account>.json`
   }
  ],
  "total": 4,
+ "state": "ok",
+ "message": null,
+ "fix": null,
  "marked_at": null,
  "days": 7
 }

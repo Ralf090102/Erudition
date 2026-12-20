@@ -4556,6 +4556,9 @@
      }
     ],
     "total": 4,
+    "state": "ok",
+    "message": null,
+    "fix": null,
     "marked_at": null,
     "days": 7
    }
@@ -4669,6 +4672,9 @@
      }
     ],
     "total": 3,
+    "state": "ok",
+    "message": null,
+    "fix": null,
     "marked_at": null,
     "days": 7
    }
