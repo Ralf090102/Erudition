@@ -576,6 +576,28 @@ def test_a_decision_dated_today_and_one_in_a_spill_note_count_after_the_mark(vau
     assert new_of(vault, home.Live(marked=marked), acme_view(vault)) == (0, [])
 
 
+def test_a_decision_shown_when_marked_is_no_longer_new_but_a_memory_saved_after_the_list_is(vault):
+    """A decision has only a day, so the mark keeps the newest decision day
+    the page showed: decisions through that day are seen, memories after
+    the shown memory's time are still new."""
+    ui_world.write(vault, "01-Projects/Garden/Garden Decisions.md", "# Garden decisions\n\n- 2026-03-10: raised beds, they drain.\n")
+    shown = ui_world.NOW - dt.timedelta(hours=2)
+    store = home.MarkStore(vault, "personal")
+    store.mark(shown, ui_world.NOW, decided=dt.date(2026, 3, 10))
+    later = memory("Later", ui_world.NOW - dt.timedelta(hours=1))
+    count, items = new_of(vault, home.Live(memories=[later], marked=store.read(), decided=store.decided()))
+    assert [(item["kind"], item["title"]) for item in items] == [("memory", "Later")] and count == 1
+
+
+def test_the_decided_day_never_moves_backwards_and_a_mark_without_it_keeps_it(vault):
+    store = home.MarkStore(vault, "personal")
+    assert store.decided() is None
+    store.mark(ui_world.NOW, ui_world.NOW, decided=dt.date(2026, 3, 10))
+    store.mark(ui_world.NOW, ui_world.NOW, decided=dt.date(2026, 3, 1))
+    store.mark(ui_world.NOW, ui_world.NOW)
+    assert store.decided() == dt.date(2026, 3, 10)
+
+
 def test_marking_seen_stores_the_shown_moment_never_later_than_now(vault):
     store = home.MarkStore(vault, "personal")
     assert store.read() is None

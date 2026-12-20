@@ -577,7 +577,7 @@ def check_new_since_you_last_looked(site: Callable[..., Site]) -> None:
     ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-10T09:01:00+01:00\n---\n\nSaved after the list was drawn.\n")
     with page.expect_request("**/api/seen") as asked:
         new.get_by_role("button", name="Mark seen").click()
-    assert asked.value.post_data_json == {"at": "2026-03-10T00:00:00+01:00"}, asked.value.post_data_json
+    assert asked.value.post_data_json == {"at": "2026-03-09T08:00:00+00:00", "decided": "2026-03-09"}, asked.value.post_data_json
     page.locator("#new").wait_for(state="detached")
     page.locator("#rail .places a", has_text="1 new").wait_for()
     come_back(page)
@@ -596,6 +596,29 @@ def check_new_since_you_last_looked(site: Callable[..., Site]) -> None:
     soon(page, lambda: "new" not in page.locator("#rail .places a", has_text="Memories").inner_text())
     not_found(s)
     s.trouble[:] = [text for text in s.trouble if "500" not in text]
+
+
+def check_a_decision_dated_today_is_seen_once_marked_and_a_later_memory_stays_new(site: Callable[..., Site]) -> None:
+    """D17 with a decision dated the server's day: Mark seen takes it off the
+    list for good, and a memory saved after the list was drawn stays new."""
+    def today(vault: Path) -> None:
+        shop(vault)
+        ui_world.write(vault, "01-Projects/Bakery/Bakery Decisions.md", "# Bakery decisions\n\n- 2026-03-10: ovens on at six.\n")
+
+    s = site(today, page_world)
+    page = s.beside(SHOP, at="#/memories")
+    new = page.locator("#new")
+    new.locator("li").first.wait_for()
+    assert "ovens on at six." in new.locator("li").first.inner_text(), new.inner_text()
+    ui_world.write(s.vault, LATER, "---\nname: Later\ncreated: 2026-03-10T09:01:00+01:00\n---\n\nSaved after the list was drawn.\n")
+    with page.expect_request("**/api/seen") as asked:
+        new.get_by_role("button", name="Mark seen").click()
+    assert asked.value.post_data_json.get("decided") == "2026-03-10", asked.value.post_data_json
+    page.locator("#new").wait_for(state="detached")
+    come_back(page)
+    page.locator("#new li", has_text="Later").wait_for()
+    assert page.locator("#new li").count() == 1, page.locator("#new").inner_text()
+    page.locator("#rail .places a", has_text="1 new").wait_for()
 
 
 def check_new_items_are_drawn_newest_first(site: Callable[..., Site]) -> None:

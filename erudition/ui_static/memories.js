@@ -99,13 +99,19 @@ function withZone(date) {
   return `${dayOf(date)}T${two(date.getHours())}:${two(date.getMinutes())}:${two(date.getSeconds())}${offset < 0 ? "-" : "+"}${two(Math.trunc(offset / 60))}:${two(offset % 60)}`;
 }
 const newItems = () => [...(M.new?.items ?? [])].sort((a, b) => instant(b) - instant(a));
-/* The newest item shown is the mark: whatever was saved after the list was
-   drawn stays new. */
+const isDay = at => /^\d{4}-\d{2}-\d{2}$/.test(at);
+/* The mark is the newest memory shown, so whatever was saved after the list
+   was drawn stays new, and the newest decision day shown, since a decision
+   has no time. With only decisions shown, the memory mark is that day's
+   start. */
 async function markSeen(items) {
-  const newest = items[0], at = /^\d{4}-\d{2}-\d{2}$/.test(newest.at) || !/(Z|[+-]\d{2}:?\d{2})$/.test(newest.at) ? withZone(instant(newest)) : newest.at;
+  if (M.marking) return;
+  const memory = items.find(item => !isDay(item.at)), decision = items.find(item => isDay(item.at));
+  const at = memory ? (/(Z|[+-]\d{2}:?\d{2})$/.test(memory.at) ? memory.at : withZone(instant(memory)))
+    : withZone(new Date(...decision.at.split("-").map((n, i) => Number(n) - (i === 1 ? 1 : 0))));
   [M.marking, M.unmarked] = [true, null];
   draw();
-  const said = await call("/api/seen", {at});
+  const said = await call("/api/seen", decision ? {at, decided: decision.at} : {at});
   M.marking = false;
   if (said.error) {
     M.unmarked = `Couldn't mark them seen: ${said.error.replace(/\.$/, "")}.`;

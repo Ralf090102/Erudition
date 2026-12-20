@@ -539,8 +539,8 @@ class Server(ThreadingHTTPServer):
         rows = self.threads.active(view, self._settings(view), now, self.t3.said, problems)
         questions = {row["thread"]: self.threads.question(row["thread"], view, self.t3.said(row["thread"]))
                      for row in rows if row["state"] == "waiting"}
-        marked = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL).read()
-        return home.Live(rows, questions, self._memories(view).listing(), marked, problems)
+        store = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL)
+        return home.Live(rows, questions, self._memories(view).listing(), store.read(), problems, store.decided())
 
     def document(self, view: AccountView | None, visit: bool = True) -> dict[str, Any]:
         """The home document; a request that isn't a `visit` (the rail's
@@ -679,20 +679,25 @@ class Server(ThreadingHTTPServer):
         """Every memory, the trash, and what is new since the viewer's mark."""
         found, now = self._memories(view), dt.datetime.now().astimezone()
         listing = found.listing()
-        marked = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL).read()
-        new = home.new_since(self.config, now, view, home.Live(memories=listing, marked=marked))
+        store = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL)
+        new = home.new_since(self.config, now, view, home.Live(memories=listing, marked=store.read(), decided=store.decided()))
         return {"memories": listing, "trash": found.trash(), "new": new}
 
     def seen(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
-        """Mark what is new as seen up to `at`, the newest item the page showed."""
+        """Mark what is new as seen up to `at`, the newest memory the page
+        showed, and `decided`, the newest decision day it showed, if any."""
         try:
             at = dt.datetime.fromisoformat(_text(body, "at", 64))
         except ValueError:
             raise Refused(400, "at is a time with its zone.") from None
         if at.tzinfo is None:
             raise Refused(400, "at is a time with its zone.")
+        try:
+            decided = dt.date.fromisoformat(_text(body, "decided", 10)) if body.get("decided") is not None else None
+        except ValueError:
+            raise Refused(400, "decided is a day, as 2026-03-10.") from None
         viewer = view.account if view else access.PERSONAL
-        marked = home.MarkStore(self.config.vault_path, viewer).mark(at, dt.datetime.now().astimezone())
+        marked = home.MarkStore(self.config.vault_path, viewer).mark(at, dt.datetime.now().astimezone(), decided)
         return {"marked_at": marked.isoformat()}
 
     def change_memory(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:

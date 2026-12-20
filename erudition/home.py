@@ -61,8 +61,8 @@ class Live:
     """What the page knows beside the vault, for the rail and Waiting on
     you: the viewer's listed threads (`threadpage.Threads.active`'s rows),
     the open question's text of each waiting one, the viewer's memories
-    (`memories.Memories.listing`), the viewer's mark of what is new, and
-    what couldn't be found for the rows (`problems`, as `/api/active`
+    (`memories.Memories.listing`), the viewer's mark of what is new and the
+    newest decision day it saw (`MarkStore`), and what couldn't be found for the rows (`problems`, as `/api/active`
     gives them)."""
 
     rows: list[dict[str, Any]] = dataclasses.field(default_factory=list)
@@ -70,6 +70,7 @@ class Live:
     memories: list[dict[str, Any]] = dataclasses.field(default_factory=list)
     marked: dt.datetime | None = None
     problems: list[dict[str, str]] = dataclasses.field(default_factory=list)
+    decided: dt.date | None = None
 
 
 def build(config: EruditionConfig, now: dt.datetime, seen: SeenStore, view: access.AccountView | None = None,
@@ -457,7 +458,8 @@ class _Home:
         """What came since the viewer's mark, newest first (`new_since`)."""
         since = live.marked or self.now - dt.timedelta(days=NEW_DAYS)
         found = [item for item in map(_new_memory, live.memories) if _after(item["at"], since)]
-        found += [item for item in self._decisions() if item["at"] >= since.date().isoformat()]
+        found += [item for item in self._decisions()
+                  if item["at"] >= since.date().isoformat() and (live.decided is None or item["at"] > live.decided.isoformat())]
         return sorted(found, key=lambda item: (item["at"][:10], item["at"]), reverse=True)
 
     def _decisions(self) -> Iterator[dict[str, Any]]:
@@ -611,8 +613,10 @@ def _dated(lines: list[str], rel: str, project: str) -> Iterator[dict[str, Any]]
 class MarkStore:
     """The moment this machine's viewer last marked what is new as seen, in
     `.erudition/ui-marked.json`, or `ui-marked-<account>.json` for an
-    account that isn't personal (as `SeenStore` names its files). A file
-    that can't be read is no mark."""
+    account that isn't personal (as `SeenStore` names its files), and the
+    newest decision day the page showed then: a decision has a day and no
+    time, so decisions through that day are seen. A file that can't be
+    read is no mark."""
 
     def __init__(self, vault: Path, account: str = access.PERSONAL):
         self.vault = vault
@@ -625,13 +629,23 @@ class MarkStore:
             return None
         return marked if marked.tzinfo else None
 
-    def mark(self, at: dt.datetime, now: dt.datetime) -> dt.datetime:
-        """Mark `at`, the newest item the page showed, never later than `now`
-        and never before the mark already kept; written in one rename."""
-        kept = self.read()
+    def decided(self) -> dt.date | None:
+        try:
+            return dt.date.fromisoformat(dailynote.read_json(self.path)["decided"])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    def mark(self, at: dt.datetime, now: dt.datetime, decided: dt.date | None = None) -> dt.datetime:
+        """Mark `at`, the newest memory the page showed, never later than
+        `now` and never before the mark already kept, with `decided`, the
+        newest decision day it showed, never before the day kept; written in
+        one rename."""
+        kept, kept_day = self.read(), self.decided()
         marked = min(at, now) if kept is None else max(kept, min(at, now))
+        day = max(filter(None, (kept_day, decided)), default=None)
+        record = {"marked_at": marked.isoformat()} | ({"decided": day.isoformat()} if day else {})
         dailynote.ensure_workdir(self.vault / dailynote.WORKDIR)
-        dailynote.write_atomic(self.vault, self.path, json.dumps({"marked_at": marked.isoformat()}) + "\n")
+        dailynote.write_atomic(self.vault, self.path, json.dumps(record) + "\n")
         return marked
 
 
