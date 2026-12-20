@@ -233,7 +233,7 @@ function links(doc) {
   return h("section", {class: "links", "aria-label": "Links", "data-show": P.linksAs.get(path) ?? "either"},
     head("Links", h("div", {class: "graph-part"}, legend(given)), h("span", {class: "mono muted"}, plural(given.total, "note")),
       as("list", "As a list", "graph-part"), as("graph", "As a graph", "list-part")),
-    h("div", {class: "graph-part"}, graph(given, {title: doc.title, key: path}), given.more ? muted(`${given.more} more in the list`) : null),
+    h("div", {class: "graph-part"}, graph(given, {title: doc.title, key: path}), given.more ? muted(`${given.more} more not shown`) : null),
     h("div", {class: "list-part"}, h("div", {class: "link-groups"}, groups.map(([name, nodes]) => h("div", {}, h("h3", {class: "mono muted"}, name),
       h("ul", {class: "bare"}, nodes.map(node => h("li", {}, linkTo(node, given.nodes))))))),
     given.more ? muted(`and ${given.more} more`) : null));

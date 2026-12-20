@@ -450,11 +450,30 @@ def check_arrow_keys_visit_every_node_and_focus_marks_its_edges(site: Callable[.
     assert graph_of(page).locator("line.on").count() == 0 and not tip.is_visible()
 
 
-def check_fifty_five_links_draw_forty_nodes_and_fifteen_more_in_the_list(site: Callable[..., Site]) -> None:
+def check_the_graph_keeps_a_tab_stop_when_its_focused_node_goes(site: Callable[..., Site]) -> None:
+    """The node last focused is the Tab stop; when the next read no longer
+    has it, the first node takes the stop."""
+    s = site(eight, page_world)
+    page = s.page
+    drawn(page)
+    hits = nodes_of(page)
+    gone = hits.nth(2).get_attribute("data-k").removeprefix("node ")
+    hits.nth(2).focus()
+    answers(s.context, "/api/project", lambda doc: doc["links"].update(nodes=[node for node in doc["links"]["nodes"] if node["path"] != gone]))
+    go(page, "#/")
+    drawn(page)
+    soon(page, lambda: nodes_of(page).count() == 7)
+    assert [hit.get_attribute("tabindex") for hit in nodes_of(page).all()].count("0") == 1
+
+
+def check_fifty_five_links_draw_forty_nodes_and_fifteen_more_not_shown(site: Callable[..., Site]) -> None:
+    """The data gives 40 and a count of the rest; the list holds the same
+    40, so the rest are "not shown", never promised "in the list"."""
     s = site(fifty_five, page_world)
     drawn(s.page)
     assert nodes_of(s.page).count() == 40 and graph_of(s.page).locator(".node").count() == 40
-    s.page.locator("#app .links").get_by_text("15 more in the list", exact=True).wait_for()
+    s.page.locator("#app .links").get_by_text("15 more not shown", exact=True).wait_for()
+    assert "in the list" not in (graph_of(s.page).locator("svg").get_attribute("aria-label") or "")
 
 
 def check_with_reduced_motion_the_links_graph_never_moves(site: Callable[..., Site]) -> None:
@@ -536,6 +555,10 @@ def check_the_canary_note_stays_out_of_the_work_accounts_graph(site: Callable[..
     assert graph.locator(".node-link").count() == 2 and graph.locator("line.spoke").count() == 2
 
 
+WALL_MS = 250
+"""Wall time per call, with Playwright's round trip in it: a loose bound beside the 50 ms of script time the eval measures."""
+
+
 def check_forty_nodes_settle_in_under_fifty_ms(site: Callable[..., Site]) -> None:
     """The 40-node layout, and a whole redraw of the view that holds it,
     each under 50 ms of script time, the slowest of 10. The page's own
@@ -566,7 +589,7 @@ def check_forty_nodes_settle_in_under_fifty_ms(site: Callable[..., Site]) -> Non
         runs = [profiled(code) for _ in range(10)]
         took, wall = max(run[0] for run in runs), max(run[1] for run in runs)
         print(f"     40 nodes, {name}: slowest {took:.1f} ms of script time, {wall:.1f} ms of wall time")
-        assert 0 < took < 50 and wall < 50, (name, runs)
+        assert 0 < took < 50 and wall < WALL_MS, (name, runs)
     assert nodes_of(s.page).count() == 40
 
 

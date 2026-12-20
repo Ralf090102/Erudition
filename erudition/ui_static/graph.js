@@ -50,7 +50,7 @@ function said(links, title) {
   const further = links.points.length ? `${plural(links.points.length, "note")} one step further` : null;
   const parts = [...kinds, further].filter(Boolean);
   const listed = parts.length > 1 ? `${parts.slice(0, -1).join(", ")}, and ${parts.at(-1)}` : parts.join("");
-  return `${title}'s links: ${listed}.${links.more ? ` ${links.more} more in the list.` : ""}`;
+  return `${title}'s links: ${listed}.${links.more ? ` ${links.more} more not shown.` : ""}`;
 }
 
 /* --- the layout --- */
@@ -253,8 +253,19 @@ export function graph(links, {title, key}) {
   return el;
 }
 
+/* The last layout of each graph, kept while its links, title and width are
+   the same: a rail poll reads the project again and would redo it. */
+const layouts = new Map();
+function laidOut(links, title, width) {
+  const same = JSON.stringify([links, title, width]), kept = layouts.get(title);
+  if (kept?.same === same) return kept.drawn;
+  const drawn = picture(links, title, width);
+  layouts.set(title, {same, drawn});
+  return drawn;
+}
+
 function fill(el, width) {
-  const {links, title, graphKey: key} = el, drawn = picture(links, title, width), {nodes, edges, dots, centre: middle} = drawn;
+  const {links, title, graphKey: key} = el, drawn = laidOut(links, title, width), {nodes, edges, dots, centre: middle} = drawn;
   const had = el.contains(document.activeElement) ? document.activeElement.dataset.k : null;
   el.drawnAt = drawn.width;
   el.style.height = `${drawn.height}px`;
@@ -268,7 +279,7 @@ function fill(el, width) {
     shape("circle", {class: "centre", cx: round(middle.x), cy: round(middle.y), r: CENTRE_RADIUS}),
     ...nodes.map(nodeShape),
     shape("g", {"aria-hidden": "true"}, textUnder("label centre-label", middle), ...nodes.filter(node => node.label).map(node => textUnder("label", node))));
-  const chosen = current.get(key) ?? nodes[0]?.path;
+  const kept = current.get(key), chosen = nodes.some(node => node.path === kept) ? kept : nodes[0]?.path;
   const tip = h("p", {class: "graph-tip", "aria-hidden": "true", hidden: true});
   const hits = nodes.map((node, i) => {
     const box = boxOf(node);
