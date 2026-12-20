@@ -298,7 +298,7 @@ addEventListener("home-changed", () => { if (S.route.name === "settings") drawSo
 /* The server pushes nothing, so every tab of the account, in any view,
    reads the look again while it is shown. An answer is dropped when the
    look changed here while it was on its way, or a change here waits. */
-/* A tab takes a change within this and the answer's time; 09's eval allows
+/* A tab takes a change within this and the answer's time; 09's ticket allows
    10 s. Measured at 10_000 a second tab took 9.7 to 9.8 s, too close to hold
    under load, so it stays at 5_000 (4.7 s). */
 const LOOK_MS = 5_000;
