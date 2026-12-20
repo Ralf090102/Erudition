@@ -201,6 +201,26 @@ def check_the_motion_setting_reduced_moves_nothing(site: Callable[..., Site]) ->
     soon(page, lambda: page.evaluate(MOVING) == [])
 
 
+def check_the_motion_setting_holds_before_the_server_answers(site: Callable[..., Site]) -> None:
+    """A reload paints this tab's kept look before `/api/look` answers, the
+    Motion setting with the colours: with the server's answer refused, the
+    account's Reduced still holds."""
+    def reduced(vault: Path) -> None:
+        shop(vault)
+        threadpage.save_settings(vault, "personal", {"motion": "reduced"})
+
+    s = site(reduced, page_world, reduced_motion="no-preference")
+    page = s.beside(SHOP)
+    page.locator(".thread-panel .bar").wait_for()
+    page.route("**/api/look", lambda route: route.fulfill(status=500, json={"error": "gone"}))
+    page.reload()
+    page.locator(".thread-panel .bar").wait_for()
+    assert page.evaluate("document.documentElement.dataset.motion") == "reduced"
+    assert page.evaluate(MOVING) == [], page.evaluate(MOVING)
+    page.unroute("**/api/look")
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+
+
 def check_with_motion_everything_settles(site: Callable[..., Site]) -> None:
     """Motion on: the bar fills to its size, a fold opens to show its notes,
     and a new view is fully there, each within half a second of its end."""

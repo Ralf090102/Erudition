@@ -26,20 +26,25 @@ export function apply(answer) {
   if (!answer?.look) return;
   S.look = answer.look;
   S.settings = {...S.settings, ...answer.settings};
-  paint(answer.look.palettes, S.settings.appearance);
-  document.documentElement.dataset.motion = S.settings.motion ?? "system";
-  try { sessionStorage.setItem(kept(), JSON.stringify([answer.look.palettes, S.settings.appearance])); } catch { /* Blocked storage. */ }
+  paint(answer.look.palettes, S.settings.appearance, S.settings.motion);
+  try { sessionStorage.setItem(kept(), JSON.stringify([answer.look.palettes, S.settings.appearance, S.settings.motion])); } catch { /* Blocked storage. */ }
 }
-function paint({light, dark}, appearance) {
+function paint({light, dark}, appearance, motion) {
   const root = document.documentElement;
   for (const [role, name] of Object.entries(ROLE_VARS)) root.style.setProperty(`--${name}`, `light-dark(${light[role]}, ${dark[role]})`);
   root.style.colorScheme = appearance === "light" || appearance === "dark" ? appearance : "light dark";
+  root.dataset.motion = motion ?? "system";
 }
 export const shown = () => { document.documentElement.dataset.ready = ""; };
-/* This tab's last look at once, then the server's. The page shows when the
-   server has answered or can't: a missing answer keeps the last look. */
+/* This tab's last look at once, Motion with the colours, then the server's.
+   The page shows when the server has answered or can't: a missing answer
+   keeps the last look. */
 export async function load() {
-  try { paint(...JSON.parse(sessionStorage.getItem(kept()))); } catch { /* None kept, or blocked. */ }
+  try {
+    const [palettes, appearance, motion] = JSON.parse(sessionStorage.getItem(kept()));
+    paint(palettes, appearance, motion);
+    S.settings = {...S.settings, motion};
+  } catch { /* None kept, or blocked. */ }
   try {
     apply(await call("/api/look", {}));
   } finally {
