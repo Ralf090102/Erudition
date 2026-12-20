@@ -628,21 +628,25 @@ def check_new_items_are_drawn_newest_first(site: Callable[..., Site]) -> None:
 
 
 def check_memory_names_are_words_and_copies_say_where_else(site: Callable[..., Site]) -> None:
-    """R12."""
+    """R12: a file's name joined by `_` reads as words, one written with
+    hyphens stays as written (10's critic)."""
     s = site(shop, page_world)
 
     def change(said: dict) -> None:
         first = said["memories"][0]
         said["memories"] += [{**first, "id": "x1", "title": "feedback_no_trailers", "where": "vault"},
-                             {**first, "id": "x2", "where": "-code-elsewhere"}]
+                             {**first, "id": "x2", "where": "-code-elsewhere"},
+                             {**first, "id": "x3", "title": "follow-up-plan", "text": "Another text.", "where": "vault"}]
         copied.append(first["title"])
     copied: list[str] = []
     answers(s.context, "/api/memories", change)
     page = s.beside(SHOP, at="#/memories")
     page.locator(".memory").first.wait_for()
     assert memory(page, "Feedback no trailers").count() == 1 and page.get_by_text("feedback_no_trailers").count() == 0
+    assert memory(page, "follow-up-plan").count() == 1, "a hyphenated name stays as written"
     copies = [squeeze(text) for text in memory(page, copied[0]).locator("summary").all_inner_texts()]
     assert len(copies) == 2 and all("also in" in text for text in copies), copies
+
     s.context.unroute_all(behavior="ignoreErrors")
 
 

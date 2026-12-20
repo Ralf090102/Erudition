@@ -75,9 +75,11 @@ const body = text => text.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n+/, "");
 const editOf = memory => edits.get(`memory ${memory.id}`);
 const told = id => M.told?.id === id ? h("p", {class: "bad small", role: "status"}, M.told.text) : null;
 
-/* A name made of a file's words reads as words: "feedback_no_trailers" is "Feedback no trailers" (R12). */
-export const nameOf = title => /^[\p{L}\p{N}]+(?:[_-]+[\p{L}\p{N}]+)+(?:\.md)?$/u.test(title)
-  ? (words => words.charAt(0).toUpperCase() + words.slice(1))(title.replace(/\.md$/i, "").replace(/[_-]+/g, " ")) : title;
+/* A name made of a file's words joined by `_` reads as words:
+   "feedback_no_trailers" is "Feedback no trailers" (R12). A hyphen is
+   written in words too ("follow-up"), so a name with hyphens stays. */
+export const nameOf = title => /^[\p{L}\p{N}]+(?:_+[\p{L}\p{N}]+)+(?:\.md)?$/u.test(title)
+  ? (words => words.charAt(0).toUpperCase() + words.slice(1))(title.replace(/\.md$/i, "").replace(/_+/g, " ")) : title;
 /* The other places that hold the same memory, word for word. */
 const sameText = memory => `${memory.title}\n${body(memory.text).trim()}`;
 const copiesOf = memory => [...new Set(M.list.filter(other => other.id !== memory.id && other.where !== memory.where && sameText(other) === sameText(memory)).map(other => other.where))];
