@@ -156,9 +156,12 @@ function view() {
     S.open.add(propertiesKey);
     properties.open = true;
   }
-  if (find && (inProperties || text.querySelector(".found"))) land();
+  const found = !!find && (inProperties || !!text.querySelector(".found"));
+  if (found) land();
+  const lost = find && !found ? h("p", {class: "small muted", role: "status"},
+    `\u201c${find}\u201d isn't in ${note.cut ? "the part of this note shown here" : "this note now: it changed after the search"}.`) : null;
   const article = h("article", {class: "card note"}, h("div", {class: "row"}, h("div", {}, heading), inObsidian(note.open, "Open in Obsidian", "button")),
-    muted([folderName(note.folder), changed(note)].filter(Boolean).join(" · ")), properties,
+    muted([folderName(note.folder), changed(note)].filter(Boolean).join(" · ")), lost, properties,
     text, note.cut ? muted("This note is long, so only its start is shown.") : null,
     note.linked_from.length ? h("section", {id: "linked"}, h("h2", {}, "Linked from"), h("ul", {class: "bare"}, note.linked_from.map(link => h("li", {}, noteLink(link, link.title))))) : null);
   return h("div", {class: "reading"}, article, contents(note.path, blocks));

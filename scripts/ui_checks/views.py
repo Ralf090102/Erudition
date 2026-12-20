@@ -516,6 +516,24 @@ def check_a_search_result_lands_on_its_line_marked(site: Callable[..., Site]) ->
     assert page.evaluate("scrollY") > 900
 
 
+def check_a_search_line_no_longer_in_the_note_says_so(site: Callable[..., Site]) -> None:
+    """The note changed after the search: the line it found is gone, and the
+    note says so at its top rather than open as if nothing was asked
+    (10's critic)."""
+    s = site(reading, page_world)
+    page = s.beside(SHOP, at=f"#/search/{FAR}")
+    hit = page.locator(".hit a", has_text="Reading")
+    hit.wait_for()
+    ui_world.write(s.vault, READING, reading_text().replace(FAR, "rye"))
+    hit.click()
+    title(page, "Reading")
+    page.locator(".note .text p").first.wait_for()
+    said = page.locator(".note [role=status]")
+    said.wait_for()
+    assert squeeze(said.inner_text()) == f"\u201c{FAR}\u201d isn't in this note now: it changed after the search.", said.inner_text()
+    assert page.locator(".note mark").count() == 0
+
+
 def check_a_log_result_is_a_link_to_its_day(site: Callable[..., Site]) -> None:
     """F8: also for an account that can't open the day's note."""
     s = site(shop, page_world)
