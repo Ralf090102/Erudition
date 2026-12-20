@@ -701,7 +701,8 @@ def check_the_objectives_list_shows_each_projects_open_ones(site: Callable[..., 
 
 def check_the_other_views_look_right(site: Callable[..., Site], shots: Path) -> None:
     """Each of 10's views, night and day, at 400, 560 and 1280: nothing
-    scrolls sideways, axe finds nothing serious, and a screenshot of each."""
+    scrolls sideways, axe finds nothing serious at each width (10's critic),
+    and a screenshot of each."""
     for scheme in ("light", "dark"):
         s = site(reading, page_world, color_scheme=scheme)
         page = s.beside(SHOP)
@@ -716,7 +717,10 @@ def check_the_other_views_look_right(site: Callable[..., Site], shots: Path) -> 
                 page.wait_for_timeout(80)
                 fits(page, name)
                 page.screenshot(path=shots / f"{name}-{scheme}-{width}.png", full_page=True)
-            no_findings(page)
+                try:
+                    no_findings(page)
+                except AssertionError as found:
+                    raise AssertionError(f"{name}, {scheme}, {width} px: {found}") from None
         s.close()
 
 
