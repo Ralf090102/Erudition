@@ -29,7 +29,7 @@ def check_every_theme_reads_well(site: Callable[..., Site], shots: Path) -> None
             for view in ("thread", "home"):
                 if view == "home":
                     go(page, "#/")
-                    title(page, "Today")
+                    title(page, "Tuesday 10 March")
                 for width in (400, 1280):
                     page.set_viewport_size({"width": width, "height": 900})
                     page.wait_for_timeout(50)

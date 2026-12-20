@@ -162,8 +162,11 @@ function foot(home) {
   return h("footer", {class: "home-foot"},
     home ? h("p", {class: "small muted"}, `As of ${time(home.generated_at)} `, btn("Refresh", () => load(true), "refresh", "text")) : null,
     H.error ? h("div", {class: "acts"}, bad(home ? `Not up to date: ${H.error}.` : `Home couldn't be loaded: ${H.error}.`), btn("Try again", () => load(true), "again")) : null,
-    home ? h("section", {id: "sync", "aria-label": "Sync"}, syncLine(home.sync)) : null);
+    home ? h("section", {id: "sync", "aria-label": "Sync"}, syncLine(home.sync)) : null,
+    home?.counts ? h("p", {class: "small muted"}, usage(home.counts)) : null);
 }
+const usage = counts => `Last 7 days: opened ${counts.open === 0 ? "never" : plural(counts.open, "time")}, `
+  + `${plural(counts.search, "search").replace(/searchs$/, "searches")}, ${plural(counts.obsidian, "note")} opened in Obsidian.`;
 
 /* --- the band --- */
 
@@ -183,10 +186,12 @@ function band() {
 function view() {
   const home = S.home, fullest = H.active?.[0];
   const skip = fullest?.state === "waiting" && questionOf(home, fullest.thread) ? fullest.thread : null;
-  return [h("div", {class: "home"}, h("div", {class: "home-grid"}, working(home), waitingPart(home, H.error, skip), today(home))), foot(home)];
+  const loading = !home && !H.error || !H.active && !H.activeError;
+  return [loading ? h("p", {class: "unseen", role: "status"}, "Loading") : null,
+    h("div", {class: "home"}, h("div", {class: "home-grid"}, working(home), waitingPart(home, H.error, skip), today(home))), foot(home)];
 }
 export default {
   load, view, band, enter: () => load(),
-  ready: () => !!(S.home || H.error) && !!(H.active || H.activeError),
+  ready: () => (H.drawn > 0 || !!H.error) && !!(H.active || H.activeError),
   title: () => "",
 };

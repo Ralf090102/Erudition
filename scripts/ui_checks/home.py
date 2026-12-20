@@ -14,6 +14,7 @@ server makes such a row."""
 from __future__ import annotations
 
 import copy
+import sys
 
 from ui_check import *  # noqa: F403
 
@@ -781,10 +782,14 @@ def check_an_empty_text_is_not_saved(site: Callable[..., Site]) -> None:
     assert draft(s, "Labelled the photos").count() == 1 and s.page.locator(".toast").count() == 0
 
 
+# macOS moves to the start of a field with Cmd+Left; its Home key scrolls the page.
+LINE_START = "Meta+ArrowLeft" if sys.platform == "darwin" else "Home"
+
+
 def check_typing_survives_a_refresh(site: Callable[..., Site]) -> None:
     s = reviewing(site)
     draft(s, "Labelled").get_by_role("button", name="Edit").click()
-    s.page.keyboard.press("Home")
+    s.page.keyboard.press(LINE_START)
     s.page.keyboard.type("We ")
     with s.page.expect_response("**/api/home"):
         s.page.evaluate("document.dispatchEvent(new Event('visibilitychange'))")
