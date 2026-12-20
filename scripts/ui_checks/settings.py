@@ -434,6 +434,27 @@ def check_a_work_account_sees_only_its_own_access(site: Callable[..., Site]) -> 
     assert "Hidden-7f3a" in squeeze(tab_text(s.page, "appearance")), "the personal account lists the planted theme"
 
 
+def check_machine_names_stay_out_of_element_ids(site: Callable[..., Site]) -> None:
+    """A machine's name is text a machine chose: with a space, a quote or a
+    name two machines share it never goes raw into an element's id, and
+    every id on the tab is one of a kind (09's critic)."""
+    names = ["Mac mini", "Mac mini", 'desk"pc', "set-appearance"]
+
+    def machines(home: dict) -> None:
+        home["rail"]["machines"] = [{"name": name, "state": "ok", "threads": None, "last_seen": None} for name in names]
+
+    s = site(shop, page_world)
+    answers(s.context, "/api/home", machines)
+    page = s.open(s.new_link())
+    go(page, "#/settings/machines")
+    page.locator(".settings-tab .set").first.wait_for()
+    assert page.locator(".settings-tab .set").count() == len(names)
+    ids = page.evaluate("[...document.querySelectorAll('[id]')].map(el => el.id)")
+    assert len(ids) == len(set(ids)), sorted(ids)
+    assert not [id for id in ids if any(name.lower().replace(" ", "-") in id.lower() or name in id for name in names[:3])], ids
+    no_findings(page)
+
+
 def check_sign_out_leaves_the_signed_out_view(site: Callable[..., Site]) -> None:
     """Sign out says goodbye through `/api/bye`, forgets the tab's key and
     shows the signed-out view; from then on the page sends nothing with a

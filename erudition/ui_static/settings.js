@@ -220,10 +220,12 @@ function machinesTab(doc) {
   const list = doc.rail?.state === "ok" ? doc.rail.machines : null;
   if (!list) return h("p", {class: "bad"}, "The machines couldn't be read.");
   if (!list.length) return muted("No machine has reported yet.");
-  return list.map(machine => {
+  /* A row's key becomes element ids: by place in the list, never by the
+     name a machine chose, which may hold anything and repeat. */
+  return list.map((machine, at) => {
     const seen = machine.last_seen ? `last reported ${moment(machine.last_seen)}` : "no report yet";
     const state = [STATES[machine.state] ?? capital(machine.state), Number.isInteger(machine.threads) ? plural(machine.threads, "thread") : null];
-    return row(`machine-${machine.name}`, machine.name, machine.this_machine ? `This machine · ${seen}` : capital(seen),
+    return row(`machine-${at + 1}`, machine.name, machine.this_machine ? `This machine · ${seen}` : capital(seen),
       h("span", {class: "state"}, h("span", {class: machine.state === "ok" ? "dot ok" : "dot quiet", "aria-hidden": "true"}),
         h("span", {class: "small"}, state.filter(Boolean).join(" · "))));
   });
