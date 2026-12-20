@@ -657,6 +657,19 @@ def test_a_memory_created_on_a_day_alone_is_seen_once_marked(vault, saved_after)
     assert [item["title"] for item in new_of(vault, marked)[1] if item["kind"] == "memory"] == []
 
 
+def test_a_day_alone_ends_in_the_servers_own_zone(vault):
+    """West of UTC, a memory saved in the evening with `created:` that day,
+    after Mark seen was pressed earlier that evening, is still new: the
+    day ends at the server's local midnight, not UTC's."""
+    west = dt.timezone(dt.timedelta(hours=-8))
+    marked = dt.datetime(2026, 3, 10, 19, 0, tzinfo=west)
+    saved = memory("Evening", dt.datetime(2026, 3, 10, 20, 0, tzinfo=west), created="2026-03-10")
+    item = home._new_memory(saved, west)
+    assert home._after(item["at"], marked), item["at"]
+    assert dt.datetime.fromisoformat(home._new_memory(memory("Later", dt.datetime(2026, 3, 12, 9, 0, tzinfo=west),
+                                                                created="2026-03-10"), west)["at"]) == dt.datetime(2026, 3, 10, 23, 59, 59, tzinfo=west)
+
+
 def test_marking_seen_stores_the_shown_moment_never_later_than_now(vault):
     store = home.MarkStore(vault, "personal")
     assert store.read() is None

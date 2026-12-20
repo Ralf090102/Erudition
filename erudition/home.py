@@ -463,7 +463,7 @@ class _Home:
     def new_items(self, live: Live) -> list[dict[str, Any]]:
         """What came since the viewer's mark, newest first (`new_since`)."""
         since = live.marked or self.now - dt.timedelta(days=NEW_DAYS)
-        found = [item for item in map(_new_memory, live.memories) if _after(item["at"], since)]
+        found = [item for item in (_new_memory(memory, self.now.tzinfo) for memory in live.memories) if _after(item["at"], since)]
         found += [item for item in self._decisions()
                   if item["at"] >= since.date().isoformat() and (live.decided is None or item["at"] > live.decided.isoformat())]
         return sorted(found, key=lambda item: (item["at"][:10], item["at"]), reverse=True)
@@ -594,13 +594,14 @@ def new_since(config: EruditionConfig, now: dt.datetime, view: access.AccountVie
             "days": NEW_DAYS}
 
 
-def _new_memory(memory: dict[str, Any]) -> dict[str, Any]:
+def _new_memory(memory: dict[str, Any], zone: dt.tzinfo | None) -> dict[str, Any]:
     """A memory's moment is its `created`, else its file's time. A `created`
-    with a day alone takes the file's time when the file was saved that day,
-    else the day's end in UTC: the page and the mark need a moment, since a
-    bare day is how a decision is told apart."""
+    with a day alone takes the earlier of the file's time and the end of
+    that day in `zone`, the server's own (the day its user meant): the page
+    and the mark need a moment, since a bare day is how a decision is told
+    apart."""
     created = str(lint.parse_frontmatter(str(memory.get("text", "")).removeprefix("\ufeff"))[0].get("created"))
-    at = (min(_day_end(created), memory["modified"], key=dt.datetime.fromisoformat) if _is_day(created)
+    at = (min(_day_end(created, zone), memory["modified"], key=dt.datetime.fromisoformat) if _is_day(created)
           else created if _is_time(created) else memory["modified"])
     return {"kind": "memory", "title": memory["title"], "path": None, "project": None, "at": at, "id": memory["id"]}
 
@@ -617,8 +618,8 @@ def _is_day(text: str) -> bool:
     return len(text) == 10 and _is_time(text)
 
 
-def _day_end(day: str) -> str:
-    return dt.datetime.combine(dt.date.fromisoformat(day), dt.time(23, 59, 59), dt.timezone.utc).isoformat()
+def _day_end(day: str, zone: dt.tzinfo | None) -> str:
+    return dt.datetime.combine(dt.date.fromisoformat(day), dt.time(23, 59, 59), zone or dt.timezone.utc).isoformat()
 
 
 def _after(at: str, since: dt.datetime) -> bool:
