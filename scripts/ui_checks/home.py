@@ -371,6 +371,30 @@ def check_while_it_loads_the_frame_stands(site: Callable[..., Site]) -> None:
     assert abs(before[0]["y"] - after[0]["y"]) < 1
 
 
+def check_home_draws_first_from_its_own_load(site: Callable[..., Site]) -> None:
+    """The rail's poll records no visit, so it never stands in for Home's own
+    `/api/home`: while that is held, Home shows its frame, even after a poll
+    has answered; once Home has drawn, a poll brings it up to date."""
+    s = stubbed(site, threads())
+    page = s.page
+    go(page, "#/memories")
+    page.reload()
+    page.wait_for_selector("#app[aria-busy=false]")
+    held: list[Route] = []
+    page.route(re.compile(r"/api/home$"), held.append)
+    page.evaluate("location.hash = '#/'")
+    page.locator("#app .skeleton").first.wait_for()
+    with page.expect_response(re.compile(r"/api/home\?poll=1$")):
+        come_back(page)
+    page.wait_for_timeout(300)
+    assert page.locator("#today .timeline li p").count() == 0, "Home drew the poll's answer"
+    assert page.locator("#app [aria-busy=true]").count() >= 1
+    page.unroute(re.compile(r"/api/home$"))
+    for route in held:
+        route.fallback()
+    section(page, "Today").locator(".timeline li", has_text="Fixed the form").wait_for()
+
+
 def check_a_part_that_failed_says_why_and_the_rest_stands(site: Callable[..., Site]) -> None:
     def broken(home: dict) -> None:
         home["waiting"] = {"state": "error", "message": "Daily notes couldn't be read.", "fix": None}
