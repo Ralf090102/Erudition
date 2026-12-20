@@ -500,7 +500,7 @@ def check_the_filled_button_goes_to_the_first_question_with_a_link(site: Callabl
     assert s.page.locator("#app .filled, #app button.main").count() == 1
 
 
-BAD_LINKS = ("javascript:alert(1)", "https://app.t3.codes.evil.example/threads/env/x", "http://app.t3.codes/threads/env/x",
+BAD_LINKS = ("javascript:alert(1)", "https://evil@app.t3.codes/threads/env/x", "https://app.t3.codes.evil.example/threads/env/x", "http://app.t3.codes/threads/env/x",
              "https://evil.example/threads/env/x", "t3code://evil/x", "data:text/html,hi")
 
 

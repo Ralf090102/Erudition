@@ -384,10 +384,17 @@ def on_cpu(call: Callable[[], T]) -> tuple[T, float]:
     """`call`'s answer and the CPU time this process spent on it, in every
     thread. Unlike the wall clock it doesn't grow while other programs keep
     the machine busy (a parallel run in another session), and what the spies
-    don't see, work, still shows in it."""
-    started = time.process_time()
+    don't see, work, still shows in it. A wait (a lock, a sleep, a program
+    run) costs no CPU, so the wall clock still has a loose bound."""
+    started, wall = time.process_time(), time.perf_counter()
     answer = call()
-    return answer, time.process_time() - started
+    took = time.process_time() - started
+    assert time.perf_counter() - wall < WAITED, f"waited {time.perf_counter() - wall:.1f} s"
+    return answer, took
+
+
+WAITED = 3.0
+"""Seconds an answer may take by the wall clock, however busy the machine."""
 
 
 def test_active_answers_fast_and_asks_neither_the_program_nor_t3_code(vault, tmp_path, page, monkeypatch, clock):

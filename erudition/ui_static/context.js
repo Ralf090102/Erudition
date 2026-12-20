@@ -154,7 +154,7 @@ function callsOf(context, servers) {
   }
   const calls = new Map();
   for (const item of [...context.messages?.items ?? [], ...context.notes?.items ?? []]) {
-    const owner = item.tool ? whole.get(item.tool) : owners.get(item.name);
+    const owner = (item.tool ? whole.get(item.tool) : null) ?? owners.get(item.name);
     if (owner) calls.set(owner, (calls.get(owner) ?? 0) + (item.times ?? 1));
   }
   return calls;

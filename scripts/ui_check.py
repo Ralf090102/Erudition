@@ -355,12 +355,17 @@ def go(page: Page, at: str) -> None:
 def answers(page: Page, path: str, change: Callable[[dict], object]) -> None:
     """Make `change` to each answer the server gives to `path`, asked with
     or without a query. An answer still on its way when the check ends
-    meets a closed page, and is dropped."""
+    meets a closed page, and is dropped; a failure while it is open (the
+    server gone) is raised."""
+    def gone(error: PlaywrightError) -> bool:
+        closed = page.is_closed() if hasattr(page, "is_closed") else "net::ERR" not in str(error)
+        return closed and ("disposed" in str(error) or "closed" in str(error))
+
     def handle(route: Route) -> None:
         try:
             got = route.fetch()
         except PlaywrightError as error:
-            if "disposed" not in str(error) and "closed" not in str(error):
+            if not gone(error):
                 raise
             return
         document = got.json()
@@ -368,7 +373,7 @@ def answers(page: Page, path: str, change: Callable[[dict], object]) -> None:
         try:
             route.fulfill(response=got, json=document)
         except PlaywrightError as error:
-            if "disposed" not in str(error) and "closed" not in str(error):
+            if not gone(error):
                 raise
 
     page.route(re.compile(rf"{re.escape(path)}(\?.*)?$"), handle)

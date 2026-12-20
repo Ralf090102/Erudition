@@ -41,6 +41,7 @@ export const ago = hours => hours < 1 ? "under an hour ago" : hours < 48 ? `${pl
 export function t3Link(link) {
   try {
     const url = new URL(link);
+    if (url.username || url.password) return null;
     const web = url.protocol === "https:" && url.host === "app.t3.codes" && url.pathname.startsWith("/threads/");
     return web || url.protocol === "t3code:" && url.host === "threads" ? url.href : null;
   } catch {
