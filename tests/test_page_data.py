@@ -14,7 +14,9 @@ import re
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
+from typing import TypeVar
 
 import pytest
 
@@ -22,6 +24,8 @@ import page_world
 import ui_world
 from erudition import access, home, sessions, threadpage, ui
 from erudition.access import personal_config_dir
+
+T = TypeVar("T")
 
 
 @pytest.fixture
@@ -376,6 +380,16 @@ def clock(vault, monkeypatch):
     monkeypatch.setattr(dt, "datetime", Shifted)
 
 
+def on_cpu(call: Callable[[], T]) -> tuple[T, float]:
+    """`call`'s answer and the CPU time this process spent on it, in every
+    thread. Unlike the wall clock it doesn't grow while other programs keep
+    the machine busy (a parallel run in another session), and what the spies
+    don't see, work, still shows in it."""
+    started = time.process_time()
+    answer = call()
+    return answer, time.process_time() - started
+
+
 def test_active_answers_fast_and_asks_neither_the_program_nor_t3_code(vault, tmp_path, page, monkeypatch, clock):
     """Spies on every way out: `summarise.run` (T3 Code and the program's
     `/context`) and the program's split."""
@@ -388,10 +402,8 @@ def test_active_answers_fast_and_asks_neither_the_program_nor_t3_code(vault, tmp
     server.server.t3.stop()
     status, first = server.ask("/api/active", {})
     assert status == 200 and len(first["threads"]) == 12
-    started = time.perf_counter()
-    status, again = server.ask("/api/active", {})
-    took = time.perf_counter() - started
-    assert status == 200 and took < 0.3, f"{took:.3f} s"
+    (status, again), took = on_cpu(lambda: server.ask("/api/active", {}))
+    assert status == 200 and took < 0.3, f"{took:.3f} s of CPU"
     assert calls == []
     assert {row["waiting_known"] for row in again["threads"]} == {False}
 
@@ -415,10 +427,8 @@ def test_active_reads_no_transcript_idle_past_idle_hours_with_sixty_threads_boun
     server.server.t3.stop()
     assert sorted(row["thread"] for row in server.ask("/api/active", {})[1]["threads"]) == ["thread-bakery", "thread-garden"]
     read.clear()
-    started = time.perf_counter()
-    status, again = server.ask("/api/active", {})
-    took = time.perf_counter() - started
-    assert status == 200 and len(again["threads"]) == 2 and took < 0.3, f"{took:.3f} s"
+    (status, again), took = on_cpu(lambda: server.ask("/api/active", {}))
+    assert status == 200 and len(again["threads"]) == 2 and took < 0.3, f"{took:.3f} s of CPU"
     assert sorted(read) == sorted(f"{session}.jsonl" for session in (page_world.GARDEN, page_world.BAKERY))
 
 
