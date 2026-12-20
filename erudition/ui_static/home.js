@@ -51,9 +51,14 @@ async function loadActive() {
   drawSoon();
 }
 /* The rail's poll brings a newer `/api/home`; the threads are asked again
-   with it. A poll records no visit, so Home draws first from its own load. */
+   with it. A poll records no visit, so Home draws first from its own load,
+   and when that load failed, a poll the server answered asks it again. */
 addEventListener("home-changed", () => {
-  if (S.route.name !== "home" || !homeDoc() || !S.home) return;
+  if (S.route.name !== "home" || !homeDoc()) return;
+  if (!S.home) {
+    if (H.error) loadHome();
+    return;
+  }
   S.home = homeDoc();
   if (Date.now() - H.activeAt > ACTIVE_AGAIN_MS) loadActive();
   drawSoon();

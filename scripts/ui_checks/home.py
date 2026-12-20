@@ -395,6 +395,33 @@ def check_home_draws_first_from_its_own_load(site: Callable[..., Site]) -> None:
     section(page, "Today").locator(".timeline li", has_text="Fixed the form").wait_for()
 
 
+def check_home_recovers_from_its_own_first_load_failing(site: Callable[..., Site]) -> None:
+    """Home's own first `/api/home` fails: it says so, and once the rail's
+    next poll is answered, Home loads again by itself, without Try again
+    (06's critic)."""
+    s = stubbed(site, threads())
+    page = s.page
+    go(page, "#/memories")
+    page.reload()
+    page.wait_for_selector("#app[aria-busy=false]")
+    failing = [True]
+
+    def first_fails(route: Route) -> None:
+        if failing[0]:
+            failing[0] = False
+            route.fulfill(status=500, json={"error": "The vault can't be read."})
+        else:
+            route.fallback()
+
+    page.route(re.compile(r"/api/home$"), first_fails)
+    go(page, "#/")
+    page.get_by_text("Home couldn't be loaded: The vault can't be read.").wait_for()
+    poll(page)
+    section(page, "Today").locator(".timeline li", has_text="Fixed the form").wait_for(timeout=8_000)
+    assert "couldn't be loaded" not in page.locator("#app").inner_text()
+    s.trouble[:] = [text for text in s.trouble if "status of 500" not in text]
+
+
 def check_a_part_that_failed_says_why_and_the_rest_stands(site: Callable[..., Site]) -> None:
     def broken(home: dict) -> None:
         home["waiting"] = {"state": "error", "message": "Daily notes couldn't be read.", "fix": None}
