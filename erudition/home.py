@@ -589,8 +589,13 @@ def new_since(config: EruditionConfig, now: dt.datetime, view: access.AccountVie
 
 
 def _new_memory(memory: dict[str, Any]) -> dict[str, Any]:
-    created = lint.parse_frontmatter(str(memory.get("text", "")).removeprefix("\ufeff"))[0].get("created")
-    at = str(created) if _is_time(str(created)) else memory["modified"]
+    """A memory's moment is its `created`, else its file's time. A `created`
+    with a day alone takes the file's time when the file was saved that day,
+    else the day's end in UTC: the page and the mark need a moment, since a
+    bare day is how a decision is told apart."""
+    created = str(lint.parse_frontmatter(str(memory.get("text", "")).removeprefix("\ufeff"))[0].get("created"))
+    at = (min(_day_end(created), memory["modified"], key=dt.datetime.fromisoformat) if _is_day(created)
+          else created if _is_time(created) else memory["modified"])
     return {"kind": "memory", "title": memory["title"], "path": None, "project": None, "at": at, "id": memory["id"]}
 
 
@@ -602,12 +607,17 @@ def _is_time(text: str) -> bool:
     return True
 
 
+def _is_day(text: str) -> bool:
+    return len(text) == 10 and _is_time(text)
+
+
+def _day_end(day: str) -> str:
+    return dt.datetime.combine(dt.date.fromisoformat(day), dt.time(23, 59, 59), dt.timezone.utc).isoformat()
+
+
 def _after(at: str, since: dt.datetime) -> bool:
-    """A day is after the mark when it is the mark's day or later; a time
-    without a zone is UTC."""
+    """A time without a zone is UTC."""
     when = dt.datetime.fromisoformat(at)
-    if len(at) == 10:
-        return when.date() >= since.date()
     return (when if when.tzinfo else when.replace(tzinfo=dt.timezone.utc)) > since
 
 

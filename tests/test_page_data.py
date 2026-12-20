@@ -615,6 +615,22 @@ def test_the_decided_day_never_moves_backwards_and_a_mark_without_it_keeps_it(va
     assert store.decided() == dt.date(2026, 3, 10)
 
 
+@pytest.mark.parametrize("saved_after", [dt.timedelta(hours=-1), dt.timedelta(days=2)])
+def test_a_memory_created_on_a_day_alone_is_seen_once_marked(vault, saved_after):
+    """`created:` with no time gets a moment (the file's, or the day's end
+    when the file was saved later), so the page sends it as the mark like
+    any memory and the server clears it."""
+    created = (ui_world.NOW - dt.timedelta(days=2) * (saved_after.days > 0)).date().isoformat()
+    dated = memory("Dated", ui_world.NOW + saved_after * (saved_after.days < 0), created=created)
+    item, = [item for item in new_of(vault, home.Live(memories=[dated]))[1] if item["title"] == "Dated"]
+    at = dt.datetime.fromisoformat(item["at"])
+    assert at.tzinfo is not None and at.date().isoformat() == created
+    store = home.MarkStore(vault, "personal")
+    store.mark(at, ui_world.NOW)
+    marked = home.Live(memories=[dated], marked=store.read(), decided=store.decided())
+    assert [item["title"] for item in new_of(vault, marked)[1] if item["kind"] == "memory"] == []
+
+
 def test_marking_seen_stores_the_shown_moment_never_later_than_now(vault):
     store = home.MarkStore(vault, "personal")
     assert store.read() is None
