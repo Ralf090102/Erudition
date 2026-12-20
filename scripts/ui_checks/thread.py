@@ -766,28 +766,32 @@ def check_a_skill_is_set_to_name_only_and_the_story_says_so(site: Callable[..., 
     page.screenshot(path=shots / "setting-story-400.png", full_page=True)
 
 
+def calendar(said: dict) -> None:
+    """A second unused server, calendar, in the thread's answer."""
+    context = said["context"]
+    server = {"name": "calendar", "tokens": 800, "source": "reported", "key": "calendar", "fill_group": "servers",
+              "items": [{"name": "events", "tokens": 800, "source": "reported", "key": "mcp__calendar__events", "fill_group": "servers"}], "more": 0}
+    for part in (context.get("split") or {}).get("parts", []):
+        if part["name"] == "MCP tools" and all(item["name"] != "calendar" for item in part["items"]):
+            part["items"].append(server)
+            part["tokens"] += 800
+    if context.get("groups"):
+        context["groups"]["servers"] += 800
+    if all(item["name"] != "calendar" for item in context["never_used"]["items"]):
+        context["never_used"]["items"].append({"name": "calendar", "tokens": 800, "source": "reported", "key": "calendar", "kind": "server"})
+
+
+def with_calendar(s: Site) -> None:
+    answers(s.context, "/api/thread", calendar)
+    answers(s.context, "/api/split", lambda said: calendar({"context": {"split": said["split"], "never_used": {"items": []}}}) if said.get("split") else None)
+
+
 def check_turn_off_the_unused_servers_and_undo(site: Callable[..., Site], shots: Path) -> None:
     """R5: one button turns off every server loaded and never used since the
     last compaction that may be turned off (weather and calendar, not
     my__tracker), says what it frees, and one Undo turns them all back on,
     in the account's settings file."""
-    def calendar(said: dict) -> None:
-        context = said["context"]
-        server = {"name": "calendar", "tokens": 800, "source": "reported", "key": "calendar", "fill_group": "servers",
-                  "items": [{"name": "events", "tokens": 800, "source": "reported", "key": "mcp__calendar__events", "fill_group": "servers"}], "more": 0}
-        for part in (context.get("split") or {}).get("parts", []):
-            if part["name"] == "MCP tools" and all(item["name"] != "calendar" for item in part["items"]):
-                part["items"].append(server)
-                part["tokens"] += 800
-        if context.get("groups"):
-            context["groups"]["servers"] += 800
-        if all(item["name"] != "calendar" for item in context["never_used"]["items"]):
-            context["never_used"]["items"].append({"name": "calendar", "tokens": 800, "source": "reported", "key": "calendar", "kind": "server"})
-
-    def both(s: Site) -> None:
-        answers(s.context, "/api/thread", calendar)
-        answers(s.context, "/api/split", lambda said: calendar({"context": {"split": said["split"], "never_used": {"items": []}}}) if said.get("split") else None)
-    s, page = opened_setup(site, before=both)
+    s, page = opened_setup(site, before=with_calendar)
     switch(page, "calendar").wait_for()
     button = page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k")
     button.click()
@@ -802,6 +806,32 @@ def check_turn_off_the_unused_servers_and_undo(site: Callable[..., Site], shots:
     soon(page, lambda: checked(switch(page, "weather")) and checked(switch(page, "calendar")))
     assert "mcp__weather" not in json.dumps(settings_json(s)) and "mcp__calendar" not in json.dumps(settings_json(s))
     page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k").wait_for()
+
+
+def check_turning_off_the_unused_keeps_the_focus_and_stops_at_a_refusal(site: Callable[..., Site]) -> None:
+    """By keyboard: the bulk button keeps the focus while it works. The
+    second change is refused: the first stays off with its own Undo, the
+    refusal is said, and the button, now for the one left, still has the
+    focus (07's critic)."""
+    def refuse_calendar(route: Route) -> None:
+        if json.loads(route.request.post_data or "{}").get("key") == "calendar":
+            route.fulfill(json={"refused": "The settings file changed while it was being written"})
+        else:
+            route.continue_()
+
+    s, page = opened_setup(site, before=with_calendar)
+    page.route("**/api/context-setting", refuse_calendar)
+    button = page.get_by_role("button", name="Turn off the 2 unused \u00b7 frees 1k")
+    button.focus()
+    page.keyboard.press("Enter")
+    assert focused(page) == "turn off unused", focused(page)
+    toast(page, "The settings file changed while it was being written.")
+    toast(page, "1 server off for this account")
+    soon(page, lambda: not checked(switch(page, "weather")))
+    assert checked(switch(page, "calendar"))
+    assert "mcp__weather" in settings_json(s)["permissions"]["deny"] and "mcp__calendar" not in json.dumps(settings_json(s))
+    page.get_by_role("button", name="Turn off the unused one \u00b7 frees 800").wait_for()
+    assert focused(page) == "turn off unused", focused(page)
 
 
 def check_a_server_named_with_a_double_underscore_has_no_control(site: Callable[..., Site]) -> None:

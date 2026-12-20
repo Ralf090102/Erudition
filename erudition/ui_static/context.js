@@ -337,6 +337,9 @@ function control(name, {kind, key}, live) {
 function allUnused(context, servers, live) {
   const settings = live?.settings;
   if (!settings || !live.offAll) return null;
+  /* While it works the button stays, so the focus stays on it. */
+  if (live.turningOff) return h("p", {class: "unused-all"}, h("button", {type: "button", "aria-disabled": "true", "data-k": "turn off unused"},
+    "Turning off the unused\u2026"));
   const off = servers.filter(node => node.unused && node.setting && !fixed(settings, "server", node.setting.key)
     && settingOf(settings, live.moving, "server", node.setting.key) !== "off");
   if (!off.length) return null;

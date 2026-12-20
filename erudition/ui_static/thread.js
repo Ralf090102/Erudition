@@ -129,8 +129,9 @@ async function undo(thread, t, id) {
 /* Every server in `keys` off, one change after another, and one Undo that
    turns them back on, the last first. */
 async function offAll(thread, t, keys) {
-  if (keys.some(key => t.moving.has(`server ${key}`))) return;
+  if (t.turningOff || keys.some(key => t.moving.has(`server ${key}`))) return;
   for (const key of keys) t.moving.set(`server ${key}`, "off");
+  t.turningOff = true;
   draw();
   const made = [];
   let refused = null;
@@ -142,6 +143,7 @@ async function offAll(thread, t, keys) {
   }
   await askSettings(thread, t);
   for (const key of keys) t.moving.delete(`server ${key}`);
+  t.turningOff = false;
   if (refused) notify(`${reason(refused)}.`);
   if (made.length) {
     notify(`${plural(made.length, "server")} off for this account ${WHEN(t.settings?.live)}.`, "Undo", async () => {
@@ -152,7 +154,7 @@ async function offAll(thread, t, keys) {
 }
 
 function live(thread, t) {
-  return {thread, settings: t.settings, refused: t.refused, moving: t.moving,
+  return {thread, settings: t.settings, refused: t.refused, moving: t.moving, turningOff: !!t.turningOff,
     change: (kind, key, state) => change(thread, t, kind, key, state), offAll: keys => offAll(thread, t, keys)};
 }
 
