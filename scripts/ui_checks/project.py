@@ -332,7 +332,7 @@ def graph_of(page: Page) -> Locator:
 
 
 def nodes_of(page: Page) -> Locator:
-    return graph_of(page).locator(".hit")
+    return graph_of(page).locator(".node-link")
 
 
 def boxes(locator: Locator) -> list[list[float]]:
@@ -353,7 +353,7 @@ def check_the_links_graph_draws_the_same_picture_on_every_load(site: Callable[..
     """Two loads of one world, and the same world built again, put every
     node, dot and label on the same pixel."""
     def picture(page: Page) -> list:
-        return graph_of(page).locator(".hit, .dot, .label, .node").evaluate_all(
+        return graph_of(page).locator(".node-link, .dot, .label, .node").evaluate_all(
             "els => els.map(el => { const r = el.getBoundingClientRect(); return [el.getAttribute('class'), r.left, r.top, r.width, r.height]; })")
 
     s = site(eight, page_world)
@@ -379,7 +379,7 @@ def check_every_node_of_the_links_graph_stays_inside_the_band(site: Callable[...
             drawn(s.page)
             s.page.wait_for_timeout(100)
             band = boxes(s.page.locator("#app .links"))[0]
-            parts = graph_of(s.page).locator(".hit, .dot, .label, .node")
+            parts = graph_of(s.page).locator(".node-link, .dot, .label, .node")
             assert parts.count() > 8
             outside = [box for box in boxes(parts) if box[0] < band[0] - 0.5 or box[1] < band[1] - 0.5 or box[2] > band[2] + 0.5 or box[3] > band[3] + 0.5]
             assert not outside, (width, band, outside[:5])
@@ -396,7 +396,7 @@ def check_eight_labels_of_the_links_graph_never_overlap(site: Callable[..., Site
     s = site(eight, page_world)
     for width in (1280, 700, 400):
         s.page.set_viewport_size({"width": width, "height": 900})
-        drawn(s.page)
+        drawn(s.page) if width != 400 else go(s.page, MILL_PAGE)
         if width == 400:
             s.page.locator("#app .links").get_by_role("button", name="As a graph").click()
             graph_of(s.page).locator("svg").wait_for()
@@ -529,7 +529,7 @@ def check_the_canary_note_stays_out_of_the_work_accounts_graph(site: Callable[..
     graph = graph_of(theirs)
     assert (len(data["nodes"]), len(data["points"]), len(data["edges"])) == (2, 1, 1), data
     assert (graph.locator(".node").count(), graph.locator(".dot").count(), graph.locator("line.edge").count()) == (2, 1, 1)
-    assert graph.locator(".hit").count() == 2 and graph.locator("line.spoke").count() == 2
+    assert graph.locator(".node-link").count() == 2 and graph.locator("line.spoke").count() == 2
 
 
 def check_forty_nodes_settle_in_under_fifty_ms(site: Callable[..., Site]) -> None:
@@ -592,7 +592,7 @@ def check_one_link_draws_the_project_and_its_node_centred(site: Callable[..., Si
     s = site(one, page_world)
     drawn(s.page)
     graph = boxes(graph_of(s.page))[0]
-    parts = boxes(graph_of(s.page).locator(".node, .centre, .label"))
+    parts = boxes(graph_of(s.page).locator(".node, .ring, .label"))
     left, right = min(box[0] for box in parts), max(box[2] for box in parts)
     top, bottom = min(box[1] for box in parts), max(box[3] for box in parts)
     assert abs((left + right) / 2 - (graph[0] + graph[2]) / 2) <= 2 and abs((top + bottom) / 2 - (graph[1] + graph[3]) / 2) <= 2, (graph, parts)
