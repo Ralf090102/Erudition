@@ -519,6 +519,31 @@ def test_the_refresh_asks_forty_slow_threads_at_once_and_a_hanging_one_holds_up_
     assert not refresh.is_alive() and "thread-bakery" in told[:ui.T3_ASKS_AT_ONCE]
 
 
+def test_a_refresh_that_fails_leaves_the_watch_running_and_says_so(vault, monkeypatch, capsys):
+    """`ask` stands in for `t3 thread show`; the first look for threads to
+    ask about fails as a vault being rewritten under it would."""
+    looks = []
+    real = threadpage.Threads.to_watch
+
+    def to_watch(self, *args):
+        looks.append(1)
+        if len(looks) == 1:
+            raise OSError("WATCH-broke-5c1e")
+        return real(self, *args)
+
+    monkeypatch.setattr(threadpage.Threads, "to_watch", to_watch)
+    asked = threading.Event()
+    watch = ui.T3Watch(threadpage.Threads(ui_world.config()), ui.Limits(t3_every=0.05),
+                       lambda thread: asked.set() or said("running"))
+    watch.asked()
+    try:
+        assert asked.wait(5) and watch.worker is not None and watch.worker.is_alive()
+    finally:
+        watch.stop()
+    told = capsys.readouterr().err
+    assert "failed (OSError)" in told and "WATCH-broke-5c1e" not in told
+
+
 def home_of(vault, view=None, live: home.Live | None = None) -> dict:
     seen = home.SeenStore(vault, view.account if view else "personal")
     return home.build(ui_world.config(), ui_world.NOW, seen, view, live or home.Live())

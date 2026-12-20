@@ -254,9 +254,16 @@ class T3Watch:
         self.wake.set()
 
     def _run(self) -> None:
+        """A refresh that fails is said on stderr and the watch goes on. The
+        line names the error's type alone: its text can quote another
+        account's path, and whoever reads this server's output isn't known."""
         while not self.stopped.is_set():
             if time.monotonic() - self.asked_at < self.limits.page_silent:
-                self.refresh()
+                try:
+                    self.refresh()
+                except Exception as exc:  # noqa: BLE001
+                    print(f"erudition ui: asking T3 Code about threads failed ({type(exc).__name__}); "
+                          "asking again in the next round.", file=sys.stderr, flush=True)
             self.wake.wait(self.limits.t3_every)
             self.wake.clear()
 
