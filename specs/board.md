@@ -256,3 +256,17 @@ From the unslop audit of 0.18.1 (option A, user 2026-12-21). Sequential: the tic
 | 05 | [red-rule](v18/tickets/05-red-rule/prd.md) | ready | 01, 02, 03, 04 | 5 |
 | 06 | [release](v18/tickets/06-release/prd.md) | ready | 05 | 6 |
 | 07 | [smoke-run](v18/tickets/07-smoke-run/prd.md) | ready | 06 | 7 |
+
+## v19: Check and nudge from the page (Erudition 0.19.0; planning)
+
+From the 2026-12-21 council's B and the user's two asks of the same day. Planned while v18 builds.
+
+| # | Ticket | Status | Depends on | Wave |
+|---|---|---|---|---|
+| 01 | [capture](v19/tickets/01-capture/prd.md) | ready | — | 1 |
+| 02 | [project-objective](v19/tickets/02-project-objective/prd.md) | ready | 03 | 2 |
+| 03 | [roadmap](v19/tickets/03-roadmap/prd.md) | ready | — | 1 |
+| 04 | [commands](v19/tickets/04-commands/prd.md) | ready | — | 1 |
+| 05 | [peek](v19/tickets/05-peek/prd.md) | ready | 02, 04 | 3 |
+| 06 | [release](v19/tickets/06-release/prd.md) | ready | 01–05, v18 released | 4 |
+| 07 | [smoke-run](v19/tickets/07-smoke-run/prd.md) | ready | 06 | 5 |

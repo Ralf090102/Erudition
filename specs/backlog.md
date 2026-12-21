@@ -259,7 +259,12 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 - **unslop's option B** (sentence-case labels at 12 px, no tracking): not picked; A keeps Ridge's uppercase mono voice. Revisit if the labels read as too small beside a chat.
 - **The council's order after v17** (page writes, memory hygiene, context depth, correction → skill promotion) moves one version on: v19 onward. The early-December transcripts that the last one needs still have to be counted before early January 2027.
 
-## Asked for v19 (user, 2026-12-21, during the v18 build)
+## Asked for v19 (user, 2026-12-21, during the v18 build): taken into v19 (tickets 03, 04, 05)
 
 - **A roadmap on the project page**: the project's `specs/` (through its note's `repo:`) as one timeline, the building version open with its tickets, statuses and amendments, earlier versions one line each and openable; no tab per version. States to settle: a repo not on this machine, what an account may see of a repo. A roadmap across projects comes later, if this one earns it.
 - **Commands and a peek in the thread's Story**: a collapsed Commands filter of the session's shell commands, and a note in any Story line opening read-only in a side panel (Escape closes it, "Open note" goes there). A command's arguments stay personal-only (`Shown`, `_program`): on a work account it reads as the program name. Pairs with B (writes from the page), which can reuse the panel.
+
+## From v19 planning (2026-12-21)
+
+- **Approving and editing access from the page** stays here: the approve, grant and zone commands have to be split into a plan and an apply first; a version of its own.
+- **C, D, G** (memory hygiene, context depth, correction → skill promotion) wait for v20 onward. G's early-December transcripts are counted or exported outside any version before early January 2027.
