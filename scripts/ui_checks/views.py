@@ -343,6 +343,9 @@ def check_a_project_typed_slowly_keeps_every_letter(site: Callable[..., Site]) -
 
 
 def check_images_arrive_without_redrawing_the_note(site: Callable[..., Site]) -> None:
+    """Counted once every listed thread's context is measured, so what the
+    background measuring brings (a bar's colours) isn't counted as a redraw
+    the images caused."""
     def many(vault: Path) -> None:
         shop(vault)
         for i in range(12):
@@ -351,6 +354,9 @@ def check_images_arrive_without_redrawing_the_note(site: Callable[..., Site]) ->
 
     s = site(many, page_world)
     page = s.beside(SHOP)
+    page.wait_for_function("import('/server.js').then(m => m.call('/api/active', {})).then(a => a.threads.every(t => t.groups))",
+                           polling=200)
+    page.wait_for_timeout(500)
     page.evaluate("window.drawn = 0; new MutationObserver(() => window.drawn++).observe(document.querySelector('#app'), {childList: true})")
     go(page, f"#/note/{OVEN}")
     page.locator(".text img").nth(11).wait_for()
@@ -833,3 +839,26 @@ def check_a_match_in_the_frontmatter_opens_the_properties(site: Callable[..., Si
     page.locator(".hit a", has_text="Oven").first.click()
     title(page, "Oven")
     page.locator(".note details[open] mark", has_text="baking").wait_for()
+
+
+def check_leaving_search_takes_its_count_off_the_status_line(site: Callable[..., Site]) -> None:
+    """The status line is read out where it stands: a count left there would
+    be said on Home, and so would a slow answer that comes after leaving."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search/oven")
+    page.locator(".hit").first.wait_for()
+    assert "result" in page.locator("#said").inner_text()
+    go(page, "#/")
+    page.locator("#app").get_by_text("Projects").first.wait_for()
+    assert page.locator("#said").inner_text() == "", page.locator("#said").inner_text()
+
+
+def check_memories_say_when_a_project_couldnt_be_found(site: Callable[..., Site]) -> None:
+    """The memories still list, each without its project, and one line says
+    why, with the route's own words."""
+    s = site(shop, page_world)
+    answers(s.context, "/api/memories", lambda said: said.update(problems=[{"part": "project", "message": "No vault here."}]))
+    page = s.beside(SHOP, at="#/memories")
+    page.locator(".memory summary").first.wait_for()
+    page.locator("#app .bad").get_by_text("Some memories' projects couldn't be found.").wait_for()
+    assert "No vault here." in page.locator("#app .bad").inner_text()

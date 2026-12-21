@@ -195,6 +195,17 @@ def test_a_row_has_its_whole_title_without_skill_words_and_its_project(vault):
     assert rows["thread-bakery"]["machine"] == "my-laptop"
 
 
+@pytest.mark.parametrize("title, shown", [
+    ("Bug reports $assignment 1) Model: N/A", "Bug reports 1) Model: N/A"),
+    ("$tdd Fix $HOME when it costs $5", "Fix $HOME when it costs $5"),
+], ids=["a skill word inside", "a variable and a price stay"])
+def test_skill_words_leave_the_title_wherever_they_are_on_home_and_the_thread_page(vault, title, shown):
+    append(vault, "thread-garden", {"type": "custom-title", "customTitle": title})
+    now = last_write(vault, "thread-garden") + dt.timedelta(minutes=1)
+    assert {row["thread"]: row["title"] for row in active(vault, now)}["thread-garden"] == shown
+    assert thread_page(vault, None)["title"] == shown
+
+
 @pytest.mark.parametrize("thread, accepted", [
     ("thread:delegated-task:command%3Amcp%3A" + "a1b2c3%3A" * 20, True), ("mcp:e0340701-cff5-4791-9d89-4dbe87e69140", True),
     ("02297d24-7428-4171-99f1-76a83385943f", True), ("thread:../../etc", False), ("thread:a/b", False), ("a\\b", False),
@@ -408,6 +419,7 @@ def test_active_answers_fast_and_asks_neither_the_program_nor_t3_code(vault, tmp
     monkeypatch.setattr(sessions.ClaudeCode, "split", lambda *a, **k: calls.append("split") or real_split(*a, **k))
     server = page(t3_every=3600)
     server.server.t3.stop()
+    server.server.warmer.stop()
     status, first = server.ask("/api/active", {})
     assert status == 200 and len(first["threads"]) == 12
     (status, again), took = on_cpu(lambda: server.ask("/api/active", {}))
@@ -433,6 +445,7 @@ def test_active_reads_no_transcript_idle_past_idle_hours_with_sixty_threads_boun
     monkeypatch.setattr(sessions.ClaudeReader, "read", lambda self: read.append(self.path.name) or real_read(self))
     server = page(t3_every=3600)
     server.server.t3.stop()
+    server.server.warmer.stop()
     assert sorted(row["thread"] for row in server.ask("/api/active", {})[1]["threads"]) == ["thread-bakery", "thread-garden"]
     read.clear()
     (status, again), took = on_cpu(lambda: server.ask("/api/active", {}))
@@ -544,6 +557,31 @@ def test_a_refresh_that_fails_leaves_the_watch_running_and_says_so(vault, monkey
     told = capsys.readouterr().err
     assert "failed (OSError)" in told and "WATCH-broke-5c1e" not in told
 
+
+
+def test_a_failure_that_lasts_is_said_once_and_again_after_a_round_that_worked(vault, monkeypatch, capsys):
+    """Rounds 1-4 fail, 5 works, 6-7 fail, then it works: two lines, not six."""
+    looks = []
+    real = threadpage.Threads.to_watch
+
+    def to_watch(self, *args):
+        looks.append(1)
+        if len(looks) in (1, 2, 3, 4, 6, 7):
+            raise OSError("broke")
+        return real(self, *args)
+
+    monkeypatch.setattr(threadpage.Threads, "to_watch", to_watch)
+    watch = ui.T3Watch(threadpage.Threads(ui_world.config()), ui.Limits(t3_every=0.02), lambda thread: said("running"))
+    watch.asked()
+    try:
+        for _ in range(500):
+            if len(looks) >= 9:
+                break
+            time.sleep(0.01)
+    finally:
+        watch.stop()
+    assert len(looks) >= 9
+    assert capsys.readouterr().err.count("failed (OSError)") == 2
 
 def home_of(vault, view=None, live: home.Live | None = None) -> dict:
     seen = home.SeenStore(vault, view.account if view else "personal")
@@ -795,6 +833,8 @@ def test_memories_list_with_no_project_when_a_folders_project_cant_be_found(vaul
     monkeypatch.setattr(threadpage, "project_of", lost)
     status, answer = page(account).ask("/api/memories", {})
     assert status == 200 and answer["memories"] and {memory["project"] for memory in answer["memories"]} == {None}
+    said = "PERSONAL-lost-7f3a" if account == "personal" else home.where_the_error_is("acme")
+    assert answer["problems"] == [{"part": "project", "message": said}]
 
 
 @pytest.mark.parametrize("account", ["personal", "acme"])
@@ -875,3 +915,62 @@ def test_a_project_folders_memories_carry_the_project_its_sessions_work_on(vault
     assert found == {"Deploying the shop": bakery}
     found = {memory["title"]: memory["project"] for memory in page().ask("/api/memories", {})[1]["memories"]}
     assert found["Garden tools"] is None and found["Writing style"] is None
+
+
+def test_a_rows_bar_keeps_its_colours_as_the_thread_grows_until_it_compacts(vault):
+    """The setup a split measures changes only with a compaction or a new
+    model, so Home keeps a split the thread has outgrown; the thread page
+    still asks again (D6)."""
+    split_of(vault, "thread-garden")
+    append(vault, "thread-garden", {**ASKED, "message": {**ASKED["message"], "content": [{"type": "text", "text": "More."}],
+                                                           "usage": {"input_tokens": 190_000}}})
+    now = last_write(vault, "thread-garden") + dt.timedelta(minutes=1)
+    garden = active(vault, now, {"thread-garden": said("running")})[0]
+    assert garden["tokens"] == 190_000
+    assert garden["groups"] and sum(garden["groups"].values()) == garden["tokens"]
+
+
+def test_a_listed_thread_with_no_split_gets_one_in_the_background(vault, page, clock):
+    """D6: every listed thread's bar is coloured, the thread page opened or
+    not. The program's `/context` is the world's stand-in `claude`."""
+    server = page(t3_every=3600)
+    assert {row["thread"]: row["groups"] for row in server.ask("/api/active", {})[1]["threads"]}["thread-bakery"] is None
+    for _ in range(100):
+        rows = server.ask("/api/active", {})[1]["threads"]
+        if all(row["groups"] for row in rows):
+            break
+        time.sleep(0.1)
+    assert all(row["groups"] and sum(row["groups"].values()) == row["tokens"] for row in rows)
+
+
+def test_what_claude_code_attaches_mid_thread_is_grouped_as_the_setup_it_repeats():
+    """T3: a skill list and CLAUDE.md are Memory, server instructions and
+    deferred tools Connected servers, the environment System; only the rest
+    of what is attached is Tool results."""
+    split = sessions.Split(1_000, 10_000, [{"name": "System prompt", "group": "setup", "tokens": 100},
+                                           {"name": "Messages", "group": "conversation", "tokens": 900}])
+    items = [{"kind": kind, "tokens": size} for kind, size in (
+        ("prompt", 100), ("tool", 100), ("skill_text", 200), ("memory_text", 100), ("server_text", 300), ("setup_text", 100))]
+    assert threadpage.groups(1_000, split, items) == {
+        "conversation": 100, "tools": 100, "servers": 300, "memory": 300, "system": 200}
+    assert [threadpage.item_group({"kind": kind}) for kind in ("skill_text", "server_text", "setup_text", "other")] == [
+        "memory", "servers", "system", "tools"]
+
+
+def test_items_an_account_sees_without_their_text_are_one_row(vault):
+    """An account's page drops what a command said; the commands it can't
+    tell apart are summed, not listed as rows of the same name."""
+    calls = [("git status", 47_000), ("git log", 48_000), ("uv run pytest", 49_000)]
+    lines = []
+    for n, (command, tokens) in enumerate(calls):
+        lines += [{"type": "assistant", "timestamp": f"2026-03-10T08:0{n}:00.000Z", "message": {"model": page_world.MODEL, "content": [
+                      {"type": "tool_use", "id": f"toolu_b{n}", "name": "Bash", "input": {"command": command}}],
+                      "usage": {"input_tokens": tokens}}},
+                  {"type": "user", "timestamp": f"2026-03-10T08:0{n}:30.000Z", "message": {"content": [
+                      {"type": "tool_result", "tool_use_id": f"toolu_b{n}", "content": "x" * 400}]}}]
+    lines.append({"type": "assistant", "timestamp": "2026-03-10T08:09:00.000Z", "message": {
+        "model": page_world.MODEL, "content": [{"type": "text", "text": "Done."}], "usage": {"input_tokens": 50_000}}})
+    append(vault, "thread-bakery", *lines)
+    document = threadpage.Threads(ui_world.config()).document("thread-bakery", acme_view(vault), ui_world.NOW)
+    bash = [item for item in document["context"]["messages"]["items"] if item["name"] == "Bash"]
+    assert [(item.get("target"), item["times"]) for item in bash] == [(None, 3)]

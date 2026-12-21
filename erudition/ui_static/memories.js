@@ -9,7 +9,7 @@ import {call} from "./server.js";
 import {notify} from "./toasts.js";
 import {refresh} from "./rail.js";
 
-const M = {asked: 0, text: "", list: null, trash: [], error: null, filter: "", asking: null, told: null, new: null, marking: false, unmarked: null, markedAt: null};
+const M = {asked: 0, text: "", list: null, trash: [], problems: [], error: null, filter: "", asking: null, told: null, new: null, marking: false, unmarked: null, markedAt: null};
 
 /* Whether there is anything new. */
 async function ask() {
@@ -18,7 +18,7 @@ async function ask() {
   const text = JSON.stringify(said), isNew = text !== M.text;
   M.text = text;
   M.error = said.error ?? null;
-  if (!said.error) [M.list, M.trash, M.new] = [said.memories, said.trash, said.new ?? null];
+  if (!said.error) [M.list, M.trash, M.new, M.problems] = [said.memories, said.trash, said.new ?? null, said.problems ?? []];
   return isNew;
 }
 export async function load() {
@@ -179,7 +179,8 @@ function view() {
   const groups = [...named.keys()].sort((a, b) => (a !== "vault") - (b !== "vault") || named.get(a).localeCompare(named.get(b)));
   const box = h("input", {type: "search", "data-k": "filter", placeholder: "Only those with…", "aria-label": "Show only memories with this text", oninput: event => { M.filter = event.target.value; draw(); }});
   box.value = M.filter;
-  return [title("What agents remember"), M.error ? bad(`Not up to date: ${M.error}.`) : null, newSince(), M.list.length ? box : null,
+  return [title("What agents remember"), M.error ? bad(`Not up to date: ${M.error}.`) : null,
+    M.problems.map(problem => bad("Some memories' projects couldn't be found. ", h("span", {class: "muted"}, problem.message))), newSince(), M.list.length ? box : null,
     gone.map(edit => h("section", {class: "card"}, h("h2", {}, edit.title), editForm(edit, {back: "title", told: GONE}, area(edit)))),
     groups.map(group => {
       const own = shown.filter(memory => groupOf(memory) === group), accounts = new Set(own.map(memory => memory.account));

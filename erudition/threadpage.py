@@ -277,7 +277,13 @@ T3_THREAD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.%-]{0,1023}")
 characters, 01 §1); never a path's separator."""
 T3_WORKING = ("preparing", "queued", "starting", "running", "waiting")
 WORKING_WRITE = dt.timedelta(minutes=2)
-_SKILL_WORDS = re.compile(r"^(?:\$[\w:.-]+\s+)+")
+_SKILL_WORDS = re.compile(r"(?<!\S)\$[a-z][a-z0-9:._-]*(?:\s+|$)")
+
+
+def bare_title(title: str) -> str:
+    """The title without the `$skill` words T3 Code's prompts start skills
+    with, wherever they stand; `$HOME` and `$5` stay."""
+    return _SKILL_WORDS.sub("", title).strip()
 
 
 def _t3(thread: str) -> str | None:
@@ -421,7 +427,7 @@ class Threads:
             **{key: fills[key] if fills else None for key in ("near", "frees", "turns_left")},
             "account": bound.account if bound else None,
             "provider": bound.provider if bound else None,
-            "title": shown.title or None if shown else None,
+            "title": bare_title(shown.title) or None if shown else None,
             "context": part("context", lambda: self._context(bound, shown, view), None),
             "project": part("project", lambda: self._project(shown, view), None),
             "drafts": part("drafts", lambda: home.drafts(self.config, now, view), nothing),
@@ -468,20 +474,20 @@ class Threads:
         project = _project_row(note, view)
         fills = self._fills(bound, record, Shown(self.vault, view), near_limit)
         return {
-            "thread": bound.thread, "title": _SKILL_WORDS.sub("", record.title), "project": project, "machine": host_key(),
+            "thread": bound.thread, "title": bare_title(record.title), "project": project, "machine": host_key(),
             "state": state, "since": record.updated, "waiting_known": known, "tokens": record.tokens,
             "compacts_at": fills.pop("limit"), **fills, "link": said.link if said else None,
         }
 
     def _fills(self, bound: Bound, record: sessions.Record, shown: Shown, near_limit: int) -> dict[str, Any]:
         """How full the thread is and with what, from kept data only: no
-        split is asked for. `ridge` is how it grew since it started, each
+        split is asked for, and one the thread has outgrown still serves. `ridge` is how it grew since it started, each
         compaction and the `RIDGE_STEPS` largest steps since the latest
         marked; the caller keeps it for one thread."""
         provider, cache = sessions.PROVIDERS[bound.provider], self._cache()
         limit = sessions.compacts_at(provider, record, bound.account, cache)
         share = sessions.share_of(record.tokens, limit)
-        split = sessions.kept_split(provider, record, bound.account, cache)
+        split = sessions.kept_split(provider, record, bound.account, cache, outgrown=True)
         scaled = sessions.steps_for(provider, record, split)
         items = sessions.message_items(record, split, self.vault)["items"] if scaled is not None else []
         found = groups(record.tokens, split, items) if split and scaled is not None else None
@@ -644,7 +650,7 @@ class Threads:
         shown = Shown(self.vault, view)
         steps = sessions.steps_for(provider, record, split)
         found = sessions.message_items(record, split, self.vault) if steps is not None else {}
-        messages = [{**shown.item(item), "fill_group": item_group(item)} for item in found.get("items", [])]
+        messages = _merged([{**shown.item(item), "fill_group": item_group(item)} for item in found.get("items", [])])
         notes = [{**shown.item(item), "fill_group": "memory"} for item in found.get("notes", [])]
         setup = _split_json(split, shown) if split else None
         return {
@@ -808,6 +814,21 @@ def _folded_parts(path: str) -> list[str]:
     return [folded(part) for part in _parts(Path(path).as_posix())]
 
 
+def _merged(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`items` with those the viewer can't tell apart (the same name, kind
+    and target once `Shown` dropped what it may not see) summed into one,
+    largest first."""
+    kept: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for item in items:
+        key = (item["name"], item["kind"], item.get("target"))
+        if key in kept:
+            one = kept[key]
+            kept[key] = {**one, "tokens": one["tokens"] + item["tokens"], "times": one.get("times", 1) + item.get("times", 1)}
+        else:
+            kept[key] = item
+    return sorted(kept.values(), key=lambda item: -item["tokens"])
+
+
 def _listed(items: list[dict[str, Any]]) -> dict[str, Any]:
     return {"items": items[:ITEMS_KEPT], "more": max(len(items) - ITEMS_KEPT, 0)}
 
@@ -828,18 +849,21 @@ def fill_group(part: dict[str, Any]) -> str | None:
     return _PART_GROUPS.get(part["name"], "system")
 
 
+_ITEM_GROUPS = {"note": "memory", "skill_text": "memory", "memory_text": "memory", "server_text": "servers",
+                "setup_text": "system", **dict.fromkeys(_TALK_KINDS, "conversation")}
+
+
 def item_group(item: dict[str, Any]) -> str:
-    """Which of `GROUPS` an item of the conversation is in."""
-    if item["kind"] == "note":
-        return "memory"
-    return "conversation" if item["kind"] in _TALK_KINDS else "tools"
+    """Which of `GROUPS` an item of the conversation is in: what the program
+    attaches again mid-thread is the group of the setup it repeats (T3)."""
+    return _ITEM_GROUPS.get(item["kind"], "tools")
 
 
 def groups(tokens: int, split: sessions.Split, items: list[dict[str, Any]]) -> dict[str, int]:
     """The five groups' tokens, adding up to `tokens` as 0.17's bar did: the
     setup's parts and the notes as the split gives them, while they fit,
-    and the rest the conversation, shared between Conversation and Tool
-    results as its `items` (`sessions.message_items`) are."""
+    and the rest the conversation, shared between the groups as its `items`
+    (`sessions.message_items`) are, all to Conversation without items."""
     sizes = dict.fromkeys(GROUPS, 0)
     left = tokens
     for kind in ("setup", "notes"):
@@ -849,9 +873,9 @@ def groups(tokens: int, split: sessions.Split, items: list[dict[str, Any]]) -> d
                 size = min(part["tokens"], left)
                 sizes[group] += size
                 left -= size
-    talk = [sum(item["tokens"] for item in items if item_group(item) == group) for group in ("conversation", "tools")]
-    sizes["conversation"], sizes["tools"] = sessions._shares(left, talk) if sum(talk) else (left, 0)
-    return sizes
+    talk = [sum(item["tokens"] for item in items if item_group(item) == group) for group in GROUPS]
+    shares = sessions._shares(left, talk) if sum(talk) else [left, *[0] * (len(GROUPS) - 1)]
+    return {group: sizes[group] + share for group, share in zip(GROUPS, shares, strict=True)}
 
 
 NEVER_COMPACTED_SUMMARY = 0.08

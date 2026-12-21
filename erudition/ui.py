@@ -115,6 +115,8 @@ class Limits:
     t3_every: float = 15
     t3_stale: float = 30
     t3_written: float = 26 * 3600
+    split_after: float = 0
+    split_again: float = 600
     body: int = 64 * 1024
 
 
@@ -254,16 +256,21 @@ class T3Watch:
         self.wake.set()
 
     def _run(self) -> None:
-        """A refresh that fails is said on stderr and the watch goes on. The
-        line names the error's type alone: its text can quote another
-        account's path, and whoever reads this server's output isn't known."""
+        """A refresh that fails is said on stderr and the watch goes on; the
+        rounds after it that fail too say nothing until one works. The line
+        names the error's type alone: its text can quote another account's
+        path, and whoever reads this server's output isn't known."""
+        failing = False
         while not self.stopped.is_set():
             if time.monotonic() - self.asked_at < self.limits.page_silent:
                 try:
                     self.refresh()
+                    failing = False
                 except Exception as exc:  # noqa: BLE001
-                    print(f"erudition ui: asking T3 Code about threads failed ({type(exc).__name__}); "
-                          "asking again in the next round.", file=sys.stderr, flush=True)
+                    if not failing:
+                        print(f"erudition ui: asking T3 Code about threads failed ({type(exc).__name__}); "
+                              "asking again each round.", file=sys.stderr, flush=True)
+                    failing = True
             self.wake.wait(self.limits.t3_every)
             self.wake.clear()
 
@@ -316,6 +323,58 @@ class T3Watch:
                 with self.lock:
                     self.asking.discard(thread)
                 answered.set()
+
+
+class SplitWarmer:
+    """What fills each listed thread's context, asked of its program beside
+    the server, one thread at a time, so Home's bars are coloured before the
+    thread is opened (D6). A thread is asked once it has been listed without
+    groups for `split_after` seconds, and again no sooner than `split_again`
+    seconds later. A failure is said on stderr by its type
+    alone, as `T3Watch` says one."""
+
+    def __init__(self, split: Callable[[str, AccountView | None], dict[str, Any] | None], limits: Limits):
+        self.split, self.limits = split, limits
+        self.asked: dict[str, float] = {}
+        self.listed: dict[str, float] = {}
+        self.lock = threading.Lock()
+        self.queue: queue.SimpleQueue[tuple[str, AccountView | None]] = queue.SimpleQueue()
+        self.worker: threading.Thread | None = None
+        self.stopped = threading.Event()
+
+    def want(self, rows: list[dict[str, Any]], view: AccountView | None) -> None:
+        """Ask about each of `rows` whose groups aren't known."""
+        now = time.monotonic()
+        with self.lock:
+            if self.stopped.is_set():
+                return
+            for row in rows:
+                if row["groups"] is not None:
+                    self.listed.pop(row["thread"], None)
+                    continue
+                listed = self.listed.setdefault(row["thread"], now)
+                if now - listed >= self.limits.split_after and \
+                        now - self.asked.get(row["thread"], float("-inf")) >= self.limits.split_again:
+                    self.asked[row["thread"]] = now
+                    self.queue.put((row["thread"], view))
+            if self.worker is None and not self.queue.empty():
+                self.worker = threading.Thread(target=self._run, name="split", daemon=True)
+                self.worker.start()
+
+    def stop(self) -> None:
+        self.stopped.set()
+        self.queue.put(("", None))
+
+    def _run(self) -> None:
+        while True:
+            thread, view = self.queue.get()
+            if self.stopped.is_set():
+                return
+            try:
+                self.split(thread, view)
+            except Exception as exc:  # noqa: BLE001
+                print(f"erudition ui: asking what fills a thread failed ({type(exc).__name__}); "
+                      "asking again later.", file=sys.stderr, flush=True)
 
 
 class Syncer:
@@ -516,6 +575,7 @@ class Server(ThreadingHTTPServer):
         self.syncer = Syncer(config, limits)
         self.threads = threadpage.Threads(config)
         self.t3 = T3Watch(self.threads, limits)
+        self.warmer = SplitWarmer(self.threads.split, limits)
         self.remembered: dict[str, tuple[float, list[reader.Extra]]] = {}
         self.static = static_files()
         self.busy = 0
@@ -549,6 +609,7 @@ class Server(ThreadingHTTPServer):
         """What the rail and Waiting on you read beside the vault."""
         problems: list[dict[str, str]] = []
         rows = self.threads.active(view, self._settings(view), now, self.t3.said, problems)
+        self.warmer.want(rows, view)
         questions = {row["thread"]: self.threads.question(row["thread"], view, self.t3.said(row["thread"]))
                      for row in rows if row["state"] == "waiting"}
         store = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL)
@@ -588,6 +649,7 @@ class Server(ThreadingHTTPServer):
         data and the background refresh's word: it asks nothing."""
         problems: list[dict[str, str]] = []
         rows = self.threads.active(view, self._settings(view), dt.datetime.now().astimezone(), self.t3.said, problems)
+        self.warmer.want(rows, view)
         return {"threads": rows, "problems": problems}
 
     def _settings(self, view: AccountView | None) -> dict[str, threadpage.Setting]:
@@ -653,18 +715,23 @@ class Server(ThreadingHTTPServer):
             self.remembered[viewer] = (now, kept)
         return kept
 
-    def _memories(self, view: AccountView | None, projects: bool = False) -> memories.Memories:
-        """The account's memories; with `projects`, each names the project
-        its folder's sessions work on, as the account may see it."""
+    def _memories(self, view: AccountView | None,
+                  problems: list[dict[str, str]] | None = None) -> memories.Memories:
+        """The account's memories; with `problems`, each names the project
+        its folder's sessions work on, as the account may see it, and the
+        first project that can't be found goes to `problems`."""
         return memories.Memories(self.config, threadpage.config_dirs(self.config.vault_path, view), view,
-                                 project_of=(lambda cwd: self._memory_project(cwd, view)) if projects else None)
+                                 project_of=(lambda cwd: self._memory_project(cwd, view, problems))
+                                 if problems is not None else None)
 
-    def _memory_project(self, cwd: str, view: AccountView | None) -> dict[str, str] | None:
+    def _memory_project(self, cwd: str, view: AccountView | None, problems: list[dict[str, str]]) -> dict[str, str] | None:
         """None also when the project can't be found, as a thread's row does:
-        the memory is still listed."""
+        the memory is still listed, and the failure is said once."""
         try:
             note = threadpage.project_of(self.config, cwd, view)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            if not problems:
+                problems.append({"part": "project", "message": self.threads._reason(exc, view)})
             return None
         return threadpage._project_row(note, view)
 
@@ -701,11 +768,12 @@ class Server(ThreadingHTTPServer):
 
     def all_memories(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Every memory, the trash, and what is new since the viewer's mark."""
-        found, now = self._memories(view, projects=True), dt.datetime.now().astimezone()
+        problems: list[dict[str, str]] = []
+        found, now = self._memories(view, problems), dt.datetime.now().astimezone()
         listing = found.listing()
         store = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL)
         new = home.new_since(self.config, now, view, home.Live(memories=listing, marked=store.read(), decided=store.decided()))
-        return {"memories": listing, "trash": found.trash(), "new": new}
+        return {"memories": listing, "trash": found.trash(), "new": new, "problems": problems}
 
     def seen(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Mark what is new as seen up to `at`, the newest memory the page
@@ -893,6 +961,7 @@ class Server(ThreadingHTTPServer):
         """Take no new request and let the running ones end. A second Ctrl-C
         stops the waiting."""
         self.t3.stop()
+        self.warmer.stop()
         self.shutdown()
         self.server_close()
         with contextlib.suppress(KeyboardInterrupt), self.idle:

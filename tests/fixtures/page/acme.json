@@ -813,9 +813,9 @@
       {
        "name": "Reply",
        "kind": "reply",
-       "tokens": 21998,
+       "tokens": 26619,
        "source": "estimate",
-       "times": 2,
+       "times": 16,
        "fill_group": "conversation"
       },
       {
@@ -828,35 +828,11 @@
        "fill_group": "tools"
       },
       {
-       "name": "Reply",
-       "kind": "reply",
-       "tokens": 2137,
-       "source": "estimate",
-       "times": 10,
-       "fill_group": "conversation"
-      },
-      {
        "name": "Your prompt",
        "kind": "prompt",
-       "tokens": 1800,
+       "tokens": 1952,
        "source": "estimate",
-       "times": 1,
-       "fill_group": "conversation"
-      },
-      {
-       "name": "Reply",
-       "kind": "reply",
-       "tokens": 1239,
-       "source": "estimate",
-       "times": 1,
-       "fill_group": "conversation"
-      },
-      {
-       "name": "Reply",
-       "kind": "reply",
-       "tokens": 1000,
-       "source": "estimate",
-       "times": 1,
+       "times": 11,
        "fill_group": "conversation"
       },
       {
@@ -878,14 +854,6 @@
        "fill_group": "tools"
       },
       {
-       "name": "Reply",
-       "kind": "reply",
-       "tokens": 245,
-       "source": "estimate",
-       "times": 2,
-       "fill_group": "conversation"
-      },
-      {
        "name": "Read",
        "kind": "tool",
        "tokens": 206,
@@ -894,86 +862,6 @@
        "target_kind": "path",
        "times": 1,
        "fill_group": "tools"
-      },
-      {
-       "name": "Your prompt",
-       "kind": "prompt",
-       "tokens": 52,
-       "source": "estimate",
-       "times": 1,
-       "fill_group": "conversation"
-      },
-      {
-       "name": "Your prompt",
-       "kind": "prompt",
-       "tokens": 12,
-       "source": "estimate",
-       "times": 1,
-       "fill_group": "conversation"
-      },
-      {
-       "name": "Your prompt",
-       "kind": "prompt",
-       "tokens": 11,
-       "source": "estimate",
-       "times": 1,
-       "fill_group": "conversation"
-      },
-      {
-       "name": "Your prompt",
-       "kind": "prompt",
-       "tokens": 11,
-       "source": "estimate",
-       "times": 1,
-       "fill_group": "conversation"
-      },
-      {
-       "name": "Your prompt",
-       "kind": "prompt",
-       "tokens": 11,
-       "source": "estimate",
-       "times": 1,
-       "fill_group": "conversation"
-      },
-      {
-       "name": "Your prompt",
-       "kind": "prompt",
-       "tokens": 11,
-       "source": "estimate",
-       "times": 1,
-       "fill_group": "conversation"
-      },
-      {
-       "name": "Your prompt",
-       "kind": "prompt",
-       "tokens": 11,
-       "source": "estimate",
-       "times": 1,
-       "fill_group": "conversation"
-      },
-      {
-       "name": "Your prompt",
-       "kind": "prompt",
-       "tokens": 11,
-       "source": "estimate",
-       "times": 1,
-       "fill_group": "conversation"
-      },
-      {
-       "name": "Your prompt",
-       "kind": "prompt",
-       "tokens": 11,
-       "source": "estimate",
-       "times": 1,
-       "fill_group": "conversation"
-      },
-      {
-       "name": "Your prompt",
-       "kind": "prompt",
-       "tokens": 11,
-       "source": "estimate",
-       "times": 1,
-       "fill_group": "conversation"
       }
      ],
      "more": 0,
@@ -1522,9 +1410,9 @@
      {
       "name": "Reply",
       "kind": "reply",
-      "tokens": 21998,
+      "tokens": 26619,
       "source": "estimate",
-      "times": 2,
+      "times": 16,
       "fill_group": "conversation",
       "group": "Messages"
      },
@@ -1551,29 +1439,11 @@
       "group": "Vault notes"
      },
      {
-      "name": "Reply",
-      "kind": "reply",
-      "tokens": 2137,
-      "source": "estimate",
-      "times": 10,
-      "fill_group": "conversation",
-      "group": "Messages"
-     },
-     {
       "name": "Your prompt",
       "kind": "prompt",
-      "tokens": 1800,
+      "tokens": 1952,
       "source": "estimate",
-      "times": 1,
-      "fill_group": "conversation",
-      "group": "Messages"
-     },
-     {
-      "name": "Reply",
-      "kind": "reply",
-      "tokens": 1239,
-      "source": "estimate",
-      "times": 1,
+      "times": 11,
       "fill_group": "conversation",
       "group": "Messages"
      },
@@ -1596,15 +1466,6 @@
       "group": "Memory files"
      },
      {
-      "name": "Reply",
-      "kind": "reply",
-      "tokens": 1000,
-      "source": "estimate",
-      "times": 1,
-      "fill_group": "conversation",
-      "group": "Messages"
-     },
-     {
       "name": "Grep",
       "kind": "tool",
       "tokens": 1000,
@@ -1612,6 +1473,36 @@
       "times": 1,
       "fill_group": "tools",
       "group": "Messages"
+     },
+     {
+      "name": "read_note",
+      "tokens": 906,
+      "source": "reported",
+      "key": "mcp__my-notes__read_note",
+      "fill_group": "servers",
+      "listed": 900,
+      "parent": "my-notes",
+      "group": "MCP tools"
+     },
+     {
+      "name": "a vault note",
+      "tokens": 800,
+      "source": "reported",
+      "kind": "Project",
+      "fill_group": "memory",
+      "group": "Memory files"
+     },
+     {
+      "name": "write_note",
+      "kind": "note",
+      "tokens": 761,
+      "source": "estimate",
+      "target": "01-Projects/Bakery/Oven.md",
+      "target_kind": "path",
+      "tool": "mcp__my-notes__write_note",
+      "times": 1,
+      "fill_group": "memory",
+      "group": "Vault notes"
      }
     ],
     "compact": true
@@ -3102,7 +2993,8 @@
     "fix": null,
     "marked_at": null,
     "days": 7
-   }
+   },
+   "problems": []
   }
  },
  {
@@ -3175,7 +3067,8 @@
     "fix": null,
     "marked_at": null,
     "days": 7
-   }
+   },
+   "problems": []
   }
  },
  {

@@ -63,10 +63,13 @@ function enter(_, fresh) {
   if ($("q") !== document.activeElement || $("q").value.trim() !== S.route.arg.trim()) $("q").value = S.route.arg;
   load();
 }
-/* What was typed a moment ago may not bring the search back. */
+/* What was typed a moment ago may not bring the search back, and neither
+   its count nor a late answer may be said on the next view. */
 export function leave() {
   clearTimeout(timer);
   typed = null;
+  Q.asked++;
+  say("");
 }
 const found = () => Q.results.length ? `${plural(Q.results.length, "result")}${Q.more ? ", and more" : ""}` : "Nothing found";
 
