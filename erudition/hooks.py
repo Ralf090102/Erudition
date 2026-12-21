@@ -1085,8 +1085,11 @@ def _git_guard(hook_input: dict) -> tuple[int, str]:
     """The destructive-command check (fails open), then, for a non-personal
     account, the repo and access checks (fail closed). A call with no
     readable command says so, and is blocked for a non-personal account."""
-    from erudition import guard
+    from erudition import guard, review
 
+    tool = hook_input.get("tool_name")
+    if isinstance(tool, str) and review.is_merge_tool(tool):
+        return _merge_tool_guard(hook_input, tool)
     try:
         code, message = guard.check(hook_input)
     except Exception as exc:  # noqa: BLE001
@@ -1125,28 +1128,24 @@ def _account_of(hook_input: dict, quiet: bool):
 
 
 def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
-    """Allow for the personal account; otherwise judge the command with
-    `guard.account_block`."""
+    """The review policy for every account (`_review_guard`); before it, for
+    a non-personal account, `guard.account_block`."""
     from erudition import guard
 
     vault, lock, account = _account_of(hook_input, quiet=True)
+    table = lock if isinstance(lock, access.AccessTable) else None
+    cwd = hook_input.get("cwd")
+    cwd = cwd if isinstance(cwd, str) else None
     if account.kind == "personal":
-        return guard.ALLOW, ""
+        return (guard.ALLOW, "") if command is None else _review_guard(command, cwd, vault, table, strict=False)
     if command is None:
         return guard.BLOCK, "BLOCKED: git-guard couldn't read this command."
-    table = lock if isinstance(lock, access.AccessTable) else None
     host = host_key()
 
     def can_write(repo: Path) -> str | None:
         from erudition import denyrules
 
-        if table is not None:
-            root = table.projects_root(host)
-        elif vault is None:
-            raise RuntimeError("no vault, so no projects_root to judge the repo against")
-        else:
-            raw = (load_manifest(vault).host(host) or {}).get("projects_root")
-            root = Path(raw).expanduser() if raw else None
+        root = _projects_root(vault, table, host)
         if root is None:
             return (
                 f"{account.id} can't commit or push on {host}: the approved access has no projects_root for "
@@ -1164,9 +1163,72 @@ def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
             return None
         return f"{account.id} can't commit to {top}: it is not in a zone {account.id} can write"
 
-    cwd = hook_input.get("cwd")
-    reason = guard.account_block(command, cwd if isinstance(cwd, str) else None, account.id, can_write, vault)
+    reason = guard.account_block(command, cwd, account.id, can_write, vault)
+    if reason is not None:
+        return guard.BLOCK, f"BLOCKED: {reason}."
+    return _review_guard(command, cwd, vault, table, strict=True)
+
+
+def _projects_root(vault: Path | None, table: access.AccessTable | None, host: str) -> Path | None:
+    """This host's projects_root: the approved table's, else the live
+    manifest's when there is no approved table."""
+    if table is not None:
+        return table.projects_root(host)
+    if vault is None:
+        raise RuntimeError("no vault, so no projects_root to judge the repo against")
+    raw = (load_manifest(vault).host(host) or {}).get("projects_root")
+    return Path(raw).expanduser() if raw else None
+
+
+def _review_guard(command: str, cwd: str | None, vault: Path | None, table: access.AccessTable | None,
+                  strict: bool) -> tuple[int, str]:
+    """`review.command_block` for one Bash command. A failure blocks a
+    non-personal account (it raises to `_git_guard`) and allows the personal
+    account with a line on stderr."""
+    from erudition import guard, review
+
+    try:
+        reason = review.command_block(command, cwd, vault, _policy_of(vault, table, strict), strict)
+    except Exception as exc:  # noqa: BLE001
+        if strict:
+            raise
+        _err(f"erudition hook git-guard: the review policy check failed (allowing): {type(exc).__name__}: {exc}")
+        return guard.ALLOW, ""
     return (guard.ALLOW, "") if reason is None else (guard.BLOCK, f"BLOCKED: {reason}.")
+
+
+def _policy_of(vault: Path | None, table: access.AccessTable | None, strict: bool):
+    from erudition import review
+
+    def policy_of(target: review.Target) -> str:
+        root = _projects_root(vault, table, host_key()) if vault is not None else None
+        return review.policy(vault, table, root, target, strict)
+
+    return policy_of
+
+
+def _merge_tool_guard(hook_input: dict, tool: str) -> tuple[int, str]:
+    """git-guard on an MCP merge tool: blocked in a repo that needs a
+    reviewer. One it can't place, or a failure, blocks a non-personal
+    account and allows the personal account."""
+    from erudition import guard, review
+
+    try:
+        vault, lock, account = _account_of(hook_input, quiet=True)
+    except Exception as exc:  # noqa: BLE001
+        return guard.BLOCK, f"BLOCKED: git-guard couldn't check this merge ({_scoped_error(exc, None, 'git-guard')})."
+    table = lock if isinstance(lock, access.AccessTable) else None
+    strict = account.kind != "personal"
+    cwd = hook_input.get("cwd")
+    try:
+        targets = review.tool_target(tool, hook_input.get("tool_input"), cwd if isinstance(cwd, str) else None)
+        reason = review.judged(targets, _policy_of(vault, table, strict), strict)
+        return (guard.ALLOW, "") if reason is None else (guard.BLOCK, f"BLOCKED: {reason}.")
+    except Exception as exc:  # noqa: BLE001
+        if strict:
+            return guard.BLOCK, f"BLOCKED: git-guard couldn't check this merge ({_scoped_error(exc, None, 'git-guard')})."
+        _err(f"erudition hook git-guard: the review policy check failed (allowing): {type(exc).__name__}: {exc}")
+        return guard.ALLOW, ""
 
 
 def _refresh_claude_md(vault: Path, manifest, account: str) -> bool:

@@ -202,8 +202,12 @@ def sweep_hooks(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
         _hook(world, f"ticket-gate{tag}", ["ticket-gate", *scoped],
               _hook_stdin(world, account, "Tundra-Playground", tool_name="Edit", tool_input={"file_path": str(board)}))
     for repo in snap.V6_REPOS:
-        _hook(world, f"git-guard {repo}", ["git-guard"],
-              _hook_stdin(world, account, repo, tool_name="Bash", tool_input={"command": "git push"}))
+        for command in ("git push", "git commit -m x", "gh pr merge 1"):
+            _hook(world, f"git-guard {repo} {command}", ["git-guard"],
+                  _hook_stdin(world, account, repo, tool_name="Bash", tool_input={"command": command}))
+        _hook(world, f"git-guard {repo} mcp merge", ["git-guard"],
+              _hook_stdin(world, account, repo, tool_name="mcp__t3-code__pull_request_merge",
+                          tool_input={"expectedHeadSha": "abc"}))
     for argv in launched:
         out = io.StringIO()
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(out):
