@@ -523,7 +523,7 @@ def with_merge_guard(settings: dict) -> dict:
     another shape."""
     hooks = settings.get("hooks", {})
     groups = hooks.get("PreToolUse", []) if isinstance(hooks, dict) else None
-    if not isinstance(groups, list):
+    if not isinstance(groups, list) or any(not isinstance(value, list) for value in hooks.values()):
         raise SettingsError("the hooks in settings.json aren't in Claude Code's form", "fix them by hand, then run again")
     if any(isinstance(g, dict) and g.get("matcher") == review.MERGE_MATCHER
            and any(_runs(hook, MERGE_GUARD_COMMAND) for hook in _group_hooks(g)) for g in groups):

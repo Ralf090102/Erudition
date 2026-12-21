@@ -583,3 +583,14 @@ def test_a_merge_guard_group_with_a_timeout_counts_as_in_place():
              "hooks": [{"type": "command", "command": "erudition hook git-guard", "timeout": 30}]}
     settings = {"hooks": {"PreToolUse": [group]}}
     assert bootstrap.with_merge_guard(settings) == settings
+
+
+def test_the_first_push_of_a_new_repo_is_allowed(world, capsys):
+    command = "git add . && git commit -m first && git push -u origin HEAD"
+    assert guard(capsys, command, world.code / "Playground", _as(world, "tundra"))[0] == 0
+
+
+def test_a_push_to_main_from_a_branch_is_blocked_when_main_is_not_local(world, capsys):
+    repo = world.code / "Playground"
+    _commit(repo, "feat/x")
+    assert guard(capsys, "git push origin HEAD:main", repo, _as(world, "tundra"))[0] == 2

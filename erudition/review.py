@@ -23,7 +23,8 @@ PUT to the REST merge endpoint and the GraphQL `mergePullRequest` and
 MCP merge tools (MERGE_MATCHER) and a push that reaches the default branch
 (a named branch, `HEAD` or `@` on it, a pattern or matching refspec, every
 branch, or a plain push under `push.default=matching` or a `remote.*.push`
-setting), judged by the remote it goes to. In every repo but the vault, a
+setting), judged by the remote it goes to; a repo's first push, from a
+branch with no commit yet, goes through. In every repo but the vault, a
 commit on the default branch is blocked, except a repo's first commit. The
 default branch is the one `origin/HEAD` names, else `main` and `master`; it
 is read from the files in `.git`, with no git process.
@@ -307,6 +308,9 @@ def _push_check(git: guard.GitCall, checkout: Checkout, branch: str | None, poli
     specs = positional[1:]
     matching = every or any(s.lstrip("+") == ":" or "*" in s for s in specs) or (not specs and _pushes_matching(
         git, checkout, remote))
+    sources = {spec.lstrip("+").partition(":")[0] for spec in specs} or {"HEAD"}
+    if not matching and branch and not checkout.born(branch) and sources <= {"HEAD", "@", branch}:
+        return None
     reached = set(defaults) if matching else _destinations(specs, branch)
     if not reached & defaults:
         return None
