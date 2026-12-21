@@ -903,3 +903,36 @@ def test_a_listed_thread_with_no_split_gets_one_in_the_background(vault, page, c
             break
         time.sleep(0.1)
     assert all(row["groups"] and sum(row["groups"].values()) == row["tokens"] for row in rows)
+
+
+def test_what_claude_code_attaches_mid_thread_is_grouped_as_the_setup_it_repeats():
+    """T3: a skill list and CLAUDE.md are Memory, server instructions and
+    deferred tools Connected servers, the environment System; only the rest
+    of what is attached is Tool results."""
+    split = sessions.Split(1_000, 10_000, [{"name": "System prompt", "group": "setup", "tokens": 100},
+                                           {"name": "Messages", "group": "conversation", "tokens": 900}])
+    items = [{"kind": kind, "tokens": size} for kind, size in (
+        ("prompt", 100), ("tool", 100), ("skill_text", 200), ("memory_text", 100), ("server_text", 300), ("setup_text", 100))]
+    assert threadpage.groups(1_000, split, items) == {
+        "conversation": 100, "tools": 100, "servers": 300, "memory": 300, "system": 200}
+    assert [threadpage.item_group({"kind": kind}) for kind in ("skill_text", "server_text", "setup_text", "other")] == [
+        "memory", "servers", "system", "tools"]
+
+
+def test_items_an_account_sees_without_their_text_are_one_row(vault):
+    """An account's page drops what a command said; the commands it can't
+    tell apart are summed, not listed as rows of the same name."""
+    calls = [("git status", 47_000), ("git log", 48_000), ("uv run pytest", 49_000)]
+    lines = []
+    for n, (command, tokens) in enumerate(calls):
+        lines += [{"type": "assistant", "timestamp": f"2026-03-10T08:0{n}:00.000Z", "message": {"model": page_world.MODEL, "content": [
+                      {"type": "tool_use", "id": f"toolu_b{n}", "name": "Bash", "input": {"command": command}}],
+                      "usage": {"input_tokens": tokens}}},
+                  {"type": "user", "timestamp": f"2026-03-10T08:0{n}:30.000Z", "message": {"content": [
+                      {"type": "tool_result", "tool_use_id": f"toolu_b{n}", "content": "x" * 400}]}}]
+    lines.append({"type": "assistant", "timestamp": "2026-03-10T08:09:00.000Z", "message": {
+        "model": page_world.MODEL, "content": [{"type": "text", "text": "Done."}], "usage": {"input_tokens": 50_000}}})
+    append(vault, "thread-bakery", *lines)
+    document = threadpage.Threads(ui_world.config()).document("thread-bakery", acme_view(vault), ui_world.NOW)
+    bash = [item for item in document["context"]["messages"]["items"] if item["name"] == "Bash"]
+    assert [(item.get("target"), item["times"]) for item in bash] == [(None, 3)]

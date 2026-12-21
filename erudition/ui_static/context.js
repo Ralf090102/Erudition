@@ -103,7 +103,8 @@ const SURE = {exact: 0, reported: 1, estimate: 2};
 const MARKS = ["", "reported", "\u2248"];
 const MARK_SAYS = ["Exact", "Reported by the program", "Erudition's estimate"];
 const KINDS = {prompt: "Your prompts", reply: "Replies", tool: "Tool results", file: "Files", hook: "Hook text", image: "Images",
-  subagent: "Subagents", summary: "Compaction summary", other: "Other"};
+  subagent: "Subagents", summary: "Compaction summary", other: "Other", skill_text: "Skill lists", memory_text: "CLAUDE.md",
+  server_text: "Server instructions and tools", setup_text: "Setup text"};
 const PART_KINDS = {"MCP tools": "server", "Skills": "skill"};
 
 const sureOf = source => SURE[source] ?? 0;

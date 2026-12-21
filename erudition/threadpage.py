@@ -644,7 +644,7 @@ class Threads:
         shown = Shown(self.vault, view)
         steps = sessions.steps_for(provider, record, split)
         found = sessions.message_items(record, split, self.vault) if steps is not None else {}
-        messages = [{**shown.item(item), "fill_group": item_group(item)} for item in found.get("items", [])]
+        messages = _merged([{**shown.item(item), "fill_group": item_group(item)} for item in found.get("items", [])])
         notes = [{**shown.item(item), "fill_group": "memory"} for item in found.get("notes", [])]
         setup = _split_json(split, shown) if split else None
         return {
@@ -808,6 +808,21 @@ def _folded_parts(path: str) -> list[str]:
     return [folded(part) for part in _parts(Path(path).as_posix())]
 
 
+def _merged(items: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """`items` with those the viewer can't tell apart (the same name, kind
+    and target once `Shown` dropped what it may not see) summed into one,
+    largest first."""
+    kept: dict[tuple[Any, ...], dict[str, Any]] = {}
+    for item in items:
+        key = (item["name"], item["kind"], item.get("target"))
+        if key in kept:
+            one = kept[key]
+            kept[key] = {**one, "tokens": one["tokens"] + item["tokens"], "times": one.get("times", 1) + item.get("times", 1)}
+        else:
+            kept[key] = item
+    return sorted(kept.values(), key=lambda item: -item["tokens"])
+
+
 def _listed(items: list[dict[str, Any]]) -> dict[str, Any]:
     return {"items": items[:ITEMS_KEPT], "more": max(len(items) - ITEMS_KEPT, 0)}
 
@@ -828,18 +843,21 @@ def fill_group(part: dict[str, Any]) -> str | None:
     return _PART_GROUPS.get(part["name"], "system")
 
 
+_ITEM_GROUPS = {"note": "memory", "skill_text": "memory", "memory_text": "memory", "server_text": "servers",
+                "setup_text": "system", **dict.fromkeys(_TALK_KINDS, "conversation")}
+
+
 def item_group(item: dict[str, Any]) -> str:
-    """Which of `GROUPS` an item of the conversation is in."""
-    if item["kind"] == "note":
-        return "memory"
-    return "conversation" if item["kind"] in _TALK_KINDS else "tools"
+    """Which of `GROUPS` an item of the conversation is in: what the program
+    attaches again mid-thread is the group of the setup it repeats (T3)."""
+    return _ITEM_GROUPS.get(item["kind"], "tools")
 
 
 def groups(tokens: int, split: sessions.Split, items: list[dict[str, Any]]) -> dict[str, int]:
     """The five groups' tokens, adding up to `tokens` as 0.17's bar did: the
     setup's parts and the notes as the split gives them, while they fit,
-    and the rest the conversation, shared between Conversation and Tool
-    results as its `items` (`sessions.message_items`) are."""
+    and the rest the conversation, shared between the groups as its `items`
+    (`sessions.message_items`) are, all to Conversation without items."""
     sizes = dict.fromkeys(GROUPS, 0)
     left = tokens
     for kind in ("setup", "notes"):
@@ -849,9 +867,9 @@ def groups(tokens: int, split: sessions.Split, items: list[dict[str, Any]]) -> d
                 size = min(part["tokens"], left)
                 sizes[group] += size
                 left -= size
-    talk = [sum(item["tokens"] for item in items if item_group(item) == group) for group in ("conversation", "tools")]
-    sizes["conversation"], sizes["tools"] = sessions._shares(left, talk) if sum(talk) else (left, 0)
-    return sizes
+    talk = [sum(item["tokens"] for item in items if item_group(item) == group) for group in GROUPS]
+    shares = sessions._shares(left, talk) if sum(talk) else [left, *[0] * (len(GROUPS) - 1)]
+    return {group: sizes[group] + share for group, share in zip(GROUPS, shares, strict=True)}
 
 
 NEVER_COMPACTED_SUMMARY = 0.08

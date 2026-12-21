@@ -688,7 +688,18 @@ class _ClaudeLog:
     _SUBAGENT_TOOLS = ("Agent", "Task")
     _HOOK_TEXT = ("hook_additional_context", "hook_system_message")
     _BOOKKEEPING = (
-        "hook_success", "deferred_tools_record", "prompt_snapshot", "command_permissions", "credential_org", "auto_mode")
+        "hook_success", "deferred_tools_record", "prompt_snapshot", "command_permissions", "credential_org", "auto_mode",
+        "thinking_drop")
+    _ATTACHED_AS = {
+        "skill_listing": ("Skill list", "skill_text"), "invoked_skills": ("Skills in use", "skill_text"),
+        "instructions": ("CLAUDE.md", "memory_text"),
+        "mcp_instructions_delta": ("Server instructions", "server_text"), "deferred_tools_delta": ("Deferred tools", "server_text"),
+        "agent_listing_delta": ("Agent list", "setup_text"), "environment": ("Environment", "setup_text"),
+        "model": ("Model", "setup_text"), "session_context": ("Session context", "setup_text"), "date": ("Date", "setup_text"),
+        "silent_turn_reminder": ("Reminder", "setup_text"), "compact_file_reference": ("File reference", "other"),
+    }
+    """Claude Code's attachments that repeat its setup, each with its label
+    and the item kind of the group it repeats."""
     _COMMAND = re.compile(r"<command-name>\s*/?([^<]*?)\s*</command-name>")
     _ASK = "AskUserQuestion"
 
@@ -869,7 +880,7 @@ class _ClaudeLog:
             if body_of is not None:
                 body_of["chars"] += len(text)
             else:
-                self._item("Meta text", "other", len(text), text=_one_line(text, ITEM_NAME_LIMIT))
+                self._item("System text", "setup_text", len(text), text=_one_line(text, ITEM_NAME_LIMIT))
         elif "<local-command-stdout>" in text:
             self._item("Command output", "other", len(text))
         elif not self._by_a_person(entry):
@@ -934,7 +945,8 @@ class _ClaudeLog:
             self._item("Your prompt", "prompt", len(prompt), text=_one_line(prompt, ITEM_NAME_LIMIT))
             self.record.prompts += 1
         else:
-            self._item(kind or "Attachment", "other", _chars(_without(attachment, "type")))
+            name, as_kind = self._ATTACHED_AS.get(kind, (kind or "Attachment", "other"))
+            self._item(name, as_kind, _chars(_without(attachment, "type")))
 
     def _item(self, name: str, kind: str, chars: int, path: str = "", text: str = "") -> dict[str, Any]:
         item = _raw(name, kind, chars, path=path, text=text)

@@ -977,7 +977,7 @@ BEFORE_COMPACTION = [
     step(23, 9_528, 938, estimate("Reply", "reply", 36, text="Delegating."),
          estimate("Agent", "subagent", 64, text="Survey"), estimate("Read", "tool", 27, path="/code/b.py"),
          estimate("Image", "image", 800, text="screenshot"), estimate("Your prompt", "prompt", 6, text="Also the docs"),
-         estimate("date", "other", 5)),
+         estimate("Date", "setup_text", 5)),
     {"at": "2026-12-17T09:00:00.000Z", "tokens": 9_428, "growth": -100, "unscaled": True,
      "items": [estimate("Reply", "reply", 1, text="Done.")]},
 ]
@@ -994,12 +994,12 @@ def test_a_compaction_starts_the_steps_again_from_the_setup(tmp_path):
     record = read(log.data(), tmp_path)
     assert CLAUDE.steps(record, SETUP) == [
         step(32, 8_458, 458, estimate("Compaction summary", "summary", 200), estimate("SessionStart", "hook", 100),
-             estimate("instructions", "other", 58), estimate("Your prompt", "prompt", 100, text="/tidy")),
+             estimate("CLAUDE.md", "memory_text", 58), estimate("Your prompt", "prompt", 100, text="/tidy")),
         step(33, 8_460, 2, estimate("Reply", "reply", 2, text="OK.")),
     ]
     assert CLAUDE.steps(record) == [
         step(32, 8_458, 5_458, estimate("Compaction summary", "summary", 100), estimate("SessionStart", "hook", 50),
-             estimate("instructions", "other", 29), estimate("Your prompt", "prompt", 50, text="/tidy"), unscaled=True),
+             estimate("CLAUDE.md", "memory_text", 29), estimate("Your prompt", "prompt", 50, text="/tidy"), unscaled=True),
         step(33, 8_460, 2, estimate("Reply", "reply", 2, text="OK.")),
     ]
     assert sessions.steps_for(CLAUDE, record, SETUP) == CLAUDE.steps(record, SETUP)
