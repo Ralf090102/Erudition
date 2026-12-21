@@ -58,6 +58,7 @@ Kept on purpose: uppercase mono labels (the drafting-sheet voice, B's change), A
 
 ## Amendments
 
-- 2026-12-21 (user, mid-build): v18 releases as 0.18.3, not 0.18.2; `release/0.18.3` sets `__version__` from 0.18.1 straight to 0.18.3 (0.18.2 is never published).
+- 2026-12-21 (user, mid-build): v18 releases as 0.18.3, not 0.18.2; `release/0.18.3` sets `__version__` from 0.18.2 to 0.18.3 (0.18.2, the review policy, shipped from its own branch first and is merged into `v18/ridge-polish`).
 - 2026-12-21 (01): with the grid gone, axe could measure the page behind the breadcrumbs and failed `link-in-text-block` on their links (colour alone, WCAG 1.4.1) in 15 checks. The crumbs links now carry a muted underline, the same mark as the page's other in-text links.
 - 2026-12-21 (03): the thread page names its steps in `context.js`, not through `_label`, so `ridge.js` exports `stepName` (the same file-name rule) and `context.js` uses it; the ticket's file list had missed it. The v17 shapes file (`specs/v17/evidence/page-data.md`) is rewritten with the fixtures, as its test requires. `check_leaving_search_takes_its_count_off_the_status_line` waited for the word "Projects", which only the old ridge box drew; it now waits for Home's Working now heading.
+- 2026-12-21 (05): the red-rule check found a note's blockquote bar in `--accent-surface` (decoration, outside DIRECTION.md's list); it is `--border` now, in `views.css` (04's file, outside 05's list). The allowlist leaves out what the walk can't see (pseudo-elements and box shadows: the rail's current edge, the section square, the newest timeline dot, the project tile) and says so; the check plants two linked questions on Home so the one-action count can fail.
