@@ -408,6 +408,7 @@ def test_active_answers_fast_and_asks_neither_the_program_nor_t3_code(vault, tmp
     monkeypatch.setattr(sessions.ClaudeCode, "split", lambda *a, **k: calls.append("split") or real_split(*a, **k))
     server = page(t3_every=3600)
     server.server.t3.stop()
+    server.server.warmer.stop()
     status, first = server.ask("/api/active", {})
     assert status == 200 and len(first["threads"]) == 12
     (status, again), took = on_cpu(lambda: server.ask("/api/active", {}))
@@ -433,6 +434,7 @@ def test_active_reads_no_transcript_idle_past_idle_hours_with_sixty_threads_boun
     monkeypatch.setattr(sessions.ClaudeReader, "read", lambda self: read.append(self.path.name) or real_read(self))
     server = page(t3_every=3600)
     server.server.t3.stop()
+    server.server.warmer.stop()
     assert sorted(row["thread"] for row in server.ask("/api/active", {})[1]["threads"]) == ["thread-bakery", "thread-garden"]
     read.clear()
     (status, again), took = on_cpu(lambda: server.ask("/api/active", {}))
@@ -888,3 +890,16 @@ def test_a_rows_bar_keeps_its_colours_as_the_thread_grows_until_it_compacts(vaul
     garden = active(vault, now, {"thread-garden": said("running")})[0]
     assert garden["tokens"] == 190_000
     assert garden["groups"] and sum(garden["groups"].values()) == garden["tokens"]
+
+
+def test_a_listed_thread_with_no_split_gets_one_in_the_background(vault, page, clock):
+    """D6: every listed thread's bar is coloured, the thread page opened or
+    not. The program's `/context` is the world's stand-in `claude`."""
+    server = page(t3_every=3600)
+    assert {row["thread"]: row["groups"] for row in server.ask("/api/active", {})[1]["threads"]}["thread-bakery"] is None
+    for _ in range(100):
+        rows = server.ask("/api/active", {})[1]["threads"]
+        if all(row["groups"] for row in rows):
+            break
+        time.sleep(0.1)
+    assert all(row["groups"] and sum(row["groups"].values()) == row["tokens"] for row in rows)

@@ -115,6 +115,8 @@ class Limits:
     t3_every: float = 15
     t3_stale: float = 30
     t3_written: float = 26 * 3600
+    split_after: float = 0
+    split_again: float = 600
     body: int = 64 * 1024
 
 
@@ -318,6 +320,58 @@ class T3Watch:
                 answered.set()
 
 
+class SplitWarmer:
+    """What fills each listed thread's context, asked of its program beside
+    the server, one thread at a time, so Home's bars are coloured before the
+    thread is opened (D6). A thread is asked once it has been listed without
+    groups for `split_after` seconds, and again no sooner than `split_again`
+    seconds later. A failure is said on stderr by its type
+    alone, as `T3Watch` says one."""
+
+    def __init__(self, split: Callable[[str, AccountView | None], dict[str, Any] | None], limits: Limits):
+        self.split, self.limits = split, limits
+        self.asked: dict[str, float] = {}
+        self.listed: dict[str, float] = {}
+        self.lock = threading.Lock()
+        self.queue: queue.SimpleQueue[tuple[str, AccountView | None]] = queue.SimpleQueue()
+        self.worker: threading.Thread | None = None
+        self.stopped = threading.Event()
+
+    def want(self, rows: list[dict[str, Any]], view: AccountView | None) -> None:
+        """Ask about each of `rows` whose groups aren't known."""
+        now = time.monotonic()
+        with self.lock:
+            if self.stopped.is_set():
+                return
+            for row in rows:
+                if row["groups"] is not None:
+                    self.listed.pop(row["thread"], None)
+                    continue
+                listed = self.listed.setdefault(row["thread"], now)
+                if now - listed >= self.limits.split_after and \
+                        now - self.asked.get(row["thread"], float("-inf")) >= self.limits.split_again:
+                    self.asked[row["thread"]] = now
+                    self.queue.put((row["thread"], view))
+            if self.worker is None and not self.queue.empty():
+                self.worker = threading.Thread(target=self._run, name="split", daemon=True)
+                self.worker.start()
+
+    def stop(self) -> None:
+        self.stopped.set()
+        self.queue.put(("", None))
+
+    def _run(self) -> None:
+        while True:
+            thread, view = self.queue.get()
+            if self.stopped.is_set():
+                return
+            try:
+                self.split(thread, view)
+            except Exception as exc:  # noqa: BLE001
+                print(f"erudition ui: asking what fills a thread failed ({type(exc).__name__}); "
+                      "asking again later.", file=sys.stderr, flush=True)
+
+
 class Syncer:
     """Syncs the vault beside the server, one run at a time. What is asked
     for within `sync_join` seconds, or while a run is going on, is one run. One
@@ -516,6 +570,7 @@ class Server(ThreadingHTTPServer):
         self.syncer = Syncer(config, limits)
         self.threads = threadpage.Threads(config)
         self.t3 = T3Watch(self.threads, limits)
+        self.warmer = SplitWarmer(self.threads.split, limits)
         self.remembered: dict[str, tuple[float, list[reader.Extra]]] = {}
         self.static = static_files()
         self.busy = 0
@@ -549,6 +604,7 @@ class Server(ThreadingHTTPServer):
         """What the rail and Waiting on you read beside the vault."""
         problems: list[dict[str, str]] = []
         rows = self.threads.active(view, self._settings(view), now, self.t3.said, problems)
+        self.warmer.want(rows, view)
         questions = {row["thread"]: self.threads.question(row["thread"], view, self.t3.said(row["thread"]))
                      for row in rows if row["state"] == "waiting"}
         store = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL)
@@ -588,6 +644,7 @@ class Server(ThreadingHTTPServer):
         data and the background refresh's word: it asks nothing."""
         problems: list[dict[str, str]] = []
         rows = self.threads.active(view, self._settings(view), dt.datetime.now().astimezone(), self.t3.said, problems)
+        self.warmer.want(rows, view)
         return {"threads": rows, "problems": problems}
 
     def _settings(self, view: AccountView | None) -> dict[str, threadpage.Setting]:
@@ -893,6 +950,7 @@ class Server(ThreadingHTTPServer):
         """Take no new request and let the running ones end. A second Ctrl-C
         stops the waiting."""
         self.t3.stop()
+        self.warmer.stop()
         self.shutdown()
         self.server_close()
         with contextlib.suppress(KeyboardInterrupt), self.idle:

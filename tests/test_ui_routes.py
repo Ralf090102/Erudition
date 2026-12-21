@@ -120,7 +120,7 @@ def test_every_route_answers_as_written(visit, vault, viewer, thread):
     committed when a shape changes on purpose."""
     target = FIXTURES / f"{viewer}.json"
     steps = json.loads(target.read_text(encoding="utf-8"))
-    server = visit("" if viewer == "personal" else viewer, sync_join=0.1)
+    server = visit("" if viewer == "personal" else viewer, sync_join=0.1, split_after=3600)
     told = []
     for step in steps:
         method, path = step["route"].split(" ")
