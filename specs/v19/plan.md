@@ -45,14 +45,17 @@ What the code already holds (mapped 2026-12-21):
 | # | Decision | Why | Beat |
 |---|---|---|---|
 | D1 | Only B's half that adds an objective (from the project page) and an inbox line | access editing is about a version of work and the riskiest write (user) | all of B |
-| D2 | A capture is one note per capture, frontmatter `type: capture`, `captured`, `touched_by` | concurrent writers each get their own file; no collision with obsidian-git or an open note (user) | lines in one `Inbox.md` |
+| D2 | A capture is one note per capture, named `YYYY-MM-DD HHmm <first words>.md`, frontmatter `type: capture`, `captured`, and `touched_by` only as `notewrite.provenance` gives it | concurrent writers each get their own file; a time-first name can't clash vault-wide (lint L6) without looking at notes the account can't see (user, critic round) | lines in one `Inbox.md`; words-only names |
 | D3 | A capture is held for the undo window before it is written; a page closed while one is held sends it | undo cancels, no delete path (user) | write, then delete on undo |
 | D4 | The capture field is in the rail under search | one place, reachable from every view (user) | Home only; both |
 | D5 | The roadmap reads `board.md` and each `plan.md`, no ticket bodies; one vertical timeline, the building version open, the rest one line each; no tabs | ticket files are repo files needing their own reader and access rule; versions outgrow tabs (user) | tabs per version; latest only |
-| D6 | A work account's command shows the program plus subcommand for the listed programs (`git`, `gh`, `uv`, `npm`, `pnpm`, `yarn`, `cargo`, `docker`, `kubectl`, `erudition`; wrappers `uv run`, `npx`, `pnpm exec` name the program they run), else the program alone; personal sees the full line | a fixed subcommand vocabulary carries no client text; a homemade script's second word might (user left it to Claude's judgement) | program only; full line |
+| D6 | The viewer decides: personal sees the command's first line (redacted, 200 characters); any other account sees a program only if it is on `KNOWN_TOOLS`, else "a script", plus a subcommand from that program's fixed list; wrappers' targets follow the same rule | a program's own name can be client text (`./acme-deploy.sh`, `npx @acme/x`); only fixed vocabularies are safe (user left the subcommand to Claude; known-tools-only by the user in the critic round) | any program by name; program only; full line |
 | D7 | Commands interleave in Story by time behind a collapsed "Show commands" toggle, their own cap of 200 | time order is what makes them readable; they must not push notes out of Story's cap (user) | a separate list |
 | D8 | The peek opens vault notes only, read-only, from Story, the project page's links and search | a repo file can be client code; the page shows vault data (user) | any file |
 | D9 | v19 releases as 0.19.0, after 0.18.3 | new features (user) | 0.18.x |
+| D11 | The roadmap's repo is one folder name under this machine's `projects_root`, contained when resolved; another account sees it only for a repo of a zone it holds. One resolver serves the Dashboard and the page | an account can write its own project note's `repo:`, so a path would read any repo on the host (critic) | `render`'s join as it is |
+| D12 | A capture carries a client id; a repeated id writes nothing and answers the first path | a retried request must not write a second note (critic) | — |
+| D13 | Adding an objective from the project page uses the existing control unchanged: no section choice | moving it is one click after; keeps 02 small and shared (user, critic round) | a Now/Later/Someday choice |
 | D10 | Outside check: the vault's `erudition lint` passes after page writes and obsidian-git commits them as ordinary edits | judged by something other than Claude or the user (user) | — |
 
 ## Amendments
