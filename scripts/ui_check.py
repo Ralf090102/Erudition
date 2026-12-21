@@ -663,6 +663,14 @@ def railed(page: Page | object, rail: dict | None = None, **counts: int) -> dict
     return given
 
 
+def role_color(page: Page, role: str) -> str:
+    """The computed colour a role (`--text-muted`) gives on this page now:
+    `getPropertyValue` gives the unresolved `light-dark(...)`, a probe the
+    colour itself."""
+    return page.evaluate("""role => { const probe = document.createElement("i"); probe.style.color = `var(${role})`;
+      document.body.append(probe); const said = getComputedStyle(probe).color; probe.remove(); return said; }""", role)
+
+
 def poll(page: Page) -> None:
     """The rail's next look at `/api/home`, without waiting for it."""
     page.clock.fast_forward(31_000)

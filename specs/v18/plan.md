@@ -58,4 +58,4 @@ Kept on purpose: uppercase mono labels (the drafting-sheet voice, B's change), A
 
 ## Amendments
 
-(none yet)
+- 2026-12-21 (01): with the grid gone, axe could measure the page behind the breadcrumbs and failed `link-in-text-block` on their links (colour alone, WCAG 1.4.1) in 15 checks. The crumbs links now carry a muted underline, the same mark as the page's other in-text links.

@@ -480,7 +480,8 @@ def check_the_tab_title_counts_what_waits(site: Callable[..., Site]) -> None:
 def check_the_rail_draws_its_names_without_its_data(site: Callable[..., Site]) -> None:
     """Before 05 lands `rail` is absent, and the route may fail: the rail
     still names its places and the view still loads. With the data it
-    draws counts, projects and machines, with `new` in the accent."""
+    draws counts, projects and machines; no count is in the accent, and
+    Health's carries its red dot (v18/01)."""
     s = site(shop, page_world)
     page = s.beside(SHOP, at="#/memories")
     rail = page.locator("#rail")
@@ -512,7 +513,8 @@ def check_the_rail_draws_its_names_without_its_data(site: Callable[..., Site]) -
     rail.locator(".projects a").first.wait_for()
     counts = said(rail.locator(".places a"))
     assert counts == ["home", "memories 3 new", "log 12 today", "health 2 to fix", "settings"], counts
-    assert said(rail.locator(".places .count.accent")) == ["3 new", "2 to fix"]
+    assert rail.locator(".places .count.accent").count() == 0
+    assert rail.locator(".places a", has_text="Health").locator(".count .dot.accent").count() == 1
     projects = said(rail.locator(".projects li"))
     assert projects == ["b bakery 1 thread working 2/5", "g garden 1 thread idle 4/5"], projects
     machines = said(rail.locator(".machines li"))
@@ -828,3 +830,51 @@ def check_the_rail_cuts_long_names_on_its_own_rules(site: Callable[..., Site]) -
         assert name.evaluate("""el => { const style = getComputedStyle(el);
             return style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap' && el.scrollWidth > el.clientWidth; }"""), name.inner_text()
     assert page.evaluate("document.getElementById('rail').scrollWidth <= document.getElementById('rail').clientWidth")
+
+
+# --- v18/01: a quiet ground ---------------------------------------------------
+
+
+def check_no_view_draws_a_grid_behind_it(site: Callable[..., Site]) -> None:
+    """The ruler is the one divider (v18 D3)."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    for appearance in ("light", "dark"):
+        page.emulate_media(color_scheme=appearance)
+        for at in ("#/", "#/thread", f"#/project/{BAKERY}", "#/settings", "#/memories", "#/search/oven", f"#/note/{OVEN}", "#/log", "#/health"):
+            go(page, at)
+            assert page.evaluate("getComputedStyle(document.body).backgroundImage") == "none", (appearance, at)
+
+
+def check_the_rails_counts_are_muted_and_health_carries_a_dot(site: Callable[..., Site]) -> None:
+    """DIRECTION.md: counts and "new" are never red; what waits on you is,
+    as Health's dot."""
+    s = site(shop, page_world)
+    rail = railed(s.context, new=3, health_to_fix=2)
+    page = s.beside(SHOP)
+    for at in ("#/", "#/health"):
+        go(page, at)
+        page.locator("#rail .places .count").first.wait_for()
+        muted = role_color(page, "--text-muted")
+        counts = page.locator("#rail .places .count")
+        for n in range(counts.count()):
+            assert counts.nth(n).evaluate("el => getComputedStyle(el).color") == muted, (at, counts.nth(n).inner_text())
+        health = page.locator("#rail .places a", has_text="Health")
+        assert health.locator(".count .dot.accent[aria-hidden=true]").count() == 1, (at, health.inner_html())
+        assert health.locator(".count .dot.accent").evaluate("el => getComputedStyle(el).backgroundColor") == role_color(page, "--accent")
+    rail["counts"]["health_to_fix"] = 0
+    poll(page)
+    page.locator("#rail .places a", has_text="Health").locator(".count").wait_for(state="detached")
+    assert page.locator("#rail .dot.accent").count() == 0
+
+
+def check_new_in_the_log_is_in_the_text_colour(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    def first_new(said: dict) -> None:
+        said["activity"]["days"][0]["projects"][0]["lines"][0]["new"] = True
+
+    answers(s.context, "/api/home", first_new)  # type: ignore[arg-type]
+    page = s.beside(SHOP, at="#/log")
+    new = page.locator("#app .new").first
+    new.wait_for()
+    assert new.evaluate("el => getComputedStyle(el).color") == role_color(page, "--text")

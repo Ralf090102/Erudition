@@ -96,15 +96,19 @@ function closeOnNarrow(event) {
   if (event?.currentTarget?.getAttribute?.("href") === location.hash) toView();
 }
 
+/* Each place's count, and whether it waits on you: Health's problems do,
+   and say so with a red dot after the words (DIRECTION.md: counts and
+   "new" are never red). */
 function places(given) {
   const said = {
-    memories: given.new > 0 ? [`${given.new} new`, true] : isCount(given.memories) ? [String(given.memories), false] : null,
+    memories: given.new > 0 ? [`${given.new} new`, false] : isCount(given.memories) ? [String(given.memories), false] : null,
     log: given.log_today > 0 ? [`${given.log_today} today`, false] : null,
     health: given.health_to_fix > 0 ? [`${given.health_to_fix} to fix`, true] : null,
   };
   return h("ul", {class: "places"}, PLACES.map(([name, label]) => h("li", {},
     h("a", {href: address(name), "aria-current": current(name), "data-k": `rail ${name}`, onclick: closeOnNarrow},
-      h("span", {class: "name"}, label), said[name] ? h("span", {class: `count mono${said[name][1] ? " accent" : ""}`}, said[name][0]) : null))));
+      h("span", {class: "name"}, label), said[name] ? h("span", {class: "count mono"}, said[name][0],
+        said[name][1] ? h("span", {class: "dot accent", "aria-hidden": "true"}) : null) : null))));
 }
 function label(name, right) {
   return h("div", {class: "rail-label mono muted"}, h("h2", {}, name), h("span", {"aria-hidden": "true"}, right));
