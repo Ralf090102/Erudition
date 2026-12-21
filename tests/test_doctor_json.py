@@ -150,6 +150,7 @@ FROZEN_CHECK_IDS = {
     "scope": "scope",
     "notes": "notes",
     "hooks": "hooks",
+    "merge_guard": "merge guard",
     "deny": "deny",
     "reach": "reach",
     "vault_hooks": "vault hooks",

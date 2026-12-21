@@ -381,12 +381,35 @@ Two problems this solves: remembering to read a "where we left off" note at the 
 - `stop` copies the vault's memories into the `memory` folder next to the session transcript, which is where Claude Code reads memory from. It does so for sessions opened in the vault, and leaves every file it didn't write alone ([the rules](#saving-and-syncing-memories)). With a note interface, it also lints the vault (showing only findings that are new in files that changed) and re-renders `Dashboard.md` when a note changed.
 - `session-end` starts the [transcript digest](#transcript-digest) for the session that just ended, in the background, when the vault turns it on. It belongs in the user-level settings, since work happens in every repo; it reads the vault from the user-level config, not the project folder.
 - `repo-start` and `repo-stop` [sync the vault](#syncing-from-other-repos) from sessions in every other repo. `erudition bootstrap` adds them to the personal account's settings, with timeouts long enough for git.
-- `git-guard` blocks git commands that destroy work: force pushes (`--force`, `-f`, `--force-with-lease`, `+refspec`), remote branch deletes, `--mirror` and `--prune` pushes, hard resets, `clean -f`, forced branch deletes, and `checkout .` / `restore .`. A plain push only fast-forwards, so it goes through. Global options such as `git -C <path>` don't hide a command.
+- `git-guard` blocks git commands that destroy work: force pushes (`--force`, `-f`, `--force-with-lease`, `+refspec`), remote branch deletes, `--mirror` and `--prune` pushes, hard resets, `clean -f`, forced branch deletes, and `checkout .` / `restore .`. A plain push only fast-forwards, so it goes through. Global options such as `git -C <path>` don't hide a command. It also enforces the [review policy](#review-policy) for every account.
 - `ticket-gate` holds code edits in a project until its version plan (`specs/vN/plan.md`) says `status: building`.
 
 Hooks find the vault from the project folder, so a vault opened as a Claude Code project needs no environment variables. When the manifest turns on `[git_sync]`, `session-start` also pulls the vault and `stop` commits and pushes it (both skip while conflict markers exist). Hooks never block a session: a problem goes to stderr and the session carries on. In a T3 Code thread, `session-start` and `repo-start` also open [the thread's page](#the-page-of-a-thread).
 
 A work account's settings get one more, `thread-filter`, from `bootstrap --scope`. It is the exception to that last rule: when it fails, the thread's content is hidden, since Claude Code would otherwise show all of it.
+
+### Review policy
+
+A project says whether its repo needs a human reviewer before a merge, in its note's frontmatter:
+
+```yaml
+---
+type: project
+repo: my-app
+review: required   # or: none
+---
+```
+
+`review: none` lets agents merge their own PRs; any other value counts as `required`. With no `review:` key, a project in a `professional` zone needs a reviewer, and a personal or shared one doesn't. The note is found from the repo the way the session-start brief finds it: `[automation.projects]` by folder name, then the note whose `repo:` names the repo. A repo with no note needs a reviewer when its folder under `projects_root` is in a professional zone.
+
+`git-guard` enforces it, for the personal account and work accounts alike:
+
+- **In a repo that needs a reviewer, merges go through a review gate only.** It blocks `gh pr merge` in any form (`-R`, `--repo`, a PR URL), a `PUT` to the REST merge endpoint (`gh api`, `curl`), the GraphQL `mergePullRequest` and `enablePullRequestAutoMerge` mutations, a push to the default branch, and the MCP merge tools (`mcp__<server>__pull_request_merge` and `mcp__<server>__merge_pull_request`). A gate script that checks the reviewer's signal and then calls `gh` from its own process is not seen by any hook, so it still merges.
+- **No commit on the default branch, in any repo but the vault.** The vault commits to its default branch by design (its hooks and obsidian-git do). A repo's first commit is allowed too, since it is what creates the default branch. The default branch is the one `origin/HEAD` names, else `main` and `master`, read from the files in `.git` without running git. The message says what to do instead: `git switch -c <type>/<slug>`.
+
+A merge or push git-guard can't place (`cd "$X" && gh pr merge`, an MCP call that names no repository) is blocked for a work account and allowed for the personal account. When the policy check itself fails, a work account is blocked and the personal account goes ahead with a line on stderr. The block message names the repo and the rule, never the note.
+
+`erudition bootstrap` registers `git-guard` on the MCP merge tools (`PreToolUse`, matcher `mcp__.*__(pull_request_merge|merge_pull_request)`) for the personal account and in each work account's scoped hooks; `doctor` warns until it is there. Words are read with quotes stripped, as for the destructive patterns, so a commit message that quotes `gh pr merge` counts as one in a repo that needs a reviewer.
 
 ### Syncing from other repos
 
