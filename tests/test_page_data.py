@@ -833,6 +833,8 @@ def test_memories_list_with_no_project_when_a_folders_project_cant_be_found(vaul
     monkeypatch.setattr(threadpage, "project_of", lost)
     status, answer = page(account).ask("/api/memories", {})
     assert status == 200 and answer["memories"] and {memory["project"] for memory in answer["memories"]} == {None}
+    said = "PERSONAL-lost-7f3a" if account == "personal" else home.where_the_error_is("acme")
+    assert answer["problems"] == [{"part": "project", "message": said}]
 
 
 @pytest.mark.parametrize("account", ["personal", "acme"])

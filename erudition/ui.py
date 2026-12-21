@@ -715,18 +715,23 @@ class Server(ThreadingHTTPServer):
             self.remembered[viewer] = (now, kept)
         return kept
 
-    def _memories(self, view: AccountView | None, projects: bool = False) -> memories.Memories:
-        """The account's memories; with `projects`, each names the project
-        its folder's sessions work on, as the account may see it."""
+    def _memories(self, view: AccountView | None,
+                  problems: list[dict[str, str]] | None = None) -> memories.Memories:
+        """The account's memories; with `problems`, each names the project
+        its folder's sessions work on, as the account may see it, and the
+        first project that can't be found goes to `problems`."""
         return memories.Memories(self.config, threadpage.config_dirs(self.config.vault_path, view), view,
-                                 project_of=(lambda cwd: self._memory_project(cwd, view)) if projects else None)
+                                 project_of=(lambda cwd: self._memory_project(cwd, view, problems))
+                                 if problems is not None else None)
 
-    def _memory_project(self, cwd: str, view: AccountView | None) -> dict[str, str] | None:
+    def _memory_project(self, cwd: str, view: AccountView | None, problems: list[dict[str, str]]) -> dict[str, str] | None:
         """None also when the project can't be found, as a thread's row does:
-        the memory is still listed."""
+        the memory is still listed, and the failure is said once."""
         try:
             note = threadpage.project_of(self.config, cwd, view)
-        except Exception:  # noqa: BLE001
+        except Exception as exc:  # noqa: BLE001
+            if not problems:
+                problems.append({"part": "project", "message": self.threads._reason(exc, view)})
             return None
         return threadpage._project_row(note, view)
 
@@ -763,11 +768,12 @@ class Server(ThreadingHTTPServer):
 
     def all_memories(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Every memory, the trash, and what is new since the viewer's mark."""
-        found, now = self._memories(view, projects=True), dt.datetime.now().astimezone()
+        problems: list[dict[str, str]] = []
+        found, now = self._memories(view, problems), dt.datetime.now().astimezone()
         listing = found.listing()
         store = home.MarkStore(self.config.vault_path, view.account if view else access.PERSONAL)
         new = home.new_since(self.config, now, view, home.Live(memories=listing, marked=store.read(), decided=store.decided()))
-        return {"memories": listing, "trash": found.trash(), "new": new}
+        return {"memories": listing, "trash": found.trash(), "new": new, "problems": problems}
 
     def seen(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """Mark what is new as seen up to `at`, the newest memory the page

@@ -851,3 +851,14 @@ def check_leaving_search_takes_its_count_off_the_status_line(site: Callable[...,
     go(page, "#/")
     page.locator("#app").get_by_text("Projects").first.wait_for()
     assert page.locator("#said").inner_text() == "", page.locator("#said").inner_text()
+
+
+def check_memories_say_when_a_project_couldnt_be_found(site: Callable[..., Site]) -> None:
+    """The memories still list, each without its project, and one line says
+    why, with the route's own words."""
+    s = site(shop, page_world)
+    answers(s.context, "/api/memories", lambda said: said.update(problems=[{"part": "project", "message": "No vault here."}]))
+    page = s.beside(SHOP, at="#/memories")
+    page.locator(".memory summary").first.wait_for()
+    page.locator("#app .bad").get_by_text("Some memories' projects couldn't be found.").wait_for()
+    assert "No vault here." in page.locator("#app .bad").inner_text()
