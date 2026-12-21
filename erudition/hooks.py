@@ -1213,17 +1213,17 @@ def _merge_tool_guard(hook_input: dict, tool: str) -> tuple[int, str]:
     account and allows the personal account."""
     from erudition import guard, review
 
-    vault, lock, account = _account_of(hook_input, quiet=True)
+    try:
+        vault, lock, account = _account_of(hook_input, quiet=True)
+    except Exception as exc:  # noqa: BLE001
+        return guard.BLOCK, f"BLOCKED: git-guard couldn't check this merge ({_scoped_error(exc, None, 'git-guard')})."
     table = lock if isinstance(lock, access.AccessTable) else None
     strict = account.kind != "personal"
     cwd = hook_input.get("cwd")
     try:
-        target = review.tool_target(tool, hook_input.get("tool_input"), cwd if isinstance(cwd, str) else None)
-        if target is None:
-            return (guard.BLOCK, f"BLOCKED: {review.UNPLACED}.") if strict else (guard.ALLOW, "")
-        if _policy_of(vault, table, strict)(target) == review.REQUIRED:
-            return guard.BLOCK, f"BLOCKED: {review.merge_reason(target)}."
-        return guard.ALLOW, ""
+        targets = review.tool_target(tool, hook_input.get("tool_input"), cwd if isinstance(cwd, str) else None)
+        reason = review.judged(targets, _policy_of(vault, table, strict), strict)
+        return (guard.ALLOW, "") if reason is None else (guard.BLOCK, f"BLOCKED: {reason}.")
     except Exception as exc:  # noqa: BLE001
         if strict:
             return guard.BLOCK, f"BLOCKED: git-guard couldn't check this merge ({_scoped_error(exc, None, 'git-guard')})."

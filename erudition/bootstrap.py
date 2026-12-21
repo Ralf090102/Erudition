@@ -511,20 +511,22 @@ def step_repo_hooks(run: Run, wanted: bool) -> None:
         run.done("hooks", f"{'added' if wanted else 'removed'} {names}")
 
 
-MERGE_GUARD = {"matcher": review.MERGE_MATCHER, "hooks": [{"type": "command", "command": "erudition hook git-guard"}]}
+MERGE_GUARD_COMMAND = "erudition hook git-guard"
+MERGE_GUARD = {"matcher": review.MERGE_MATCHER, "hooks": [{"type": "command", "command": MERGE_GUARD_COMMAND}]}
 """The personal account's git-guard on the MCP merge tools; its git-guard on
 Bash comes from the vault's settings fragment."""
 
 
 def with_merge_guard(settings: dict) -> dict:
     """`settings` with MERGE_GUARD among its PreToolUse hooks; equal to
-    `settings` when it is there. Raises SettingsError when its hooks have
+    `settings` when a group on its matcher already runs git-guard. Raises SettingsError when its hooks have
     another shape."""
     hooks = settings.get("hooks", {})
     groups = hooks.get("PreToolUse", []) if isinstance(hooks, dict) else None
     if not isinstance(groups, list):
         raise SettingsError("the hooks in settings.json aren't in Claude Code's form", "fix them by hand, then run again")
-    if MERGE_GUARD in groups:
+    if any(isinstance(g, dict) and g.get("matcher") == review.MERGE_MATCHER
+           and any(_runs(hook, MERGE_GUARD_COMMAND) for hook in _group_hooks(g)) for g in groups):
         return settings
     return {**settings, "hooks": {**hooks, "PreToolUse": [*groups, MERGE_GUARD]}}
 

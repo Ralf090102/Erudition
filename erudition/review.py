@@ -3,33 +3,44 @@
 A project note's frontmatter says `review: required` or `review: none`; any
 other value counts as required. With the key unset, a project in a
 `professional` zone needs a reviewer and a personal or shared one doesn't.
-The note is found from the repo the way the session-start brief finds it:
-`[automation.projects]` by folder name, then a note whose `repo:` names the
-repo. A repo with no note needs a reviewer when its folder under
-`projects_root` is in a professional zone.
+The notes that speak for a repo are found the way the session-start brief
+finds one: `[automation.projects]` by folder name, and every note whose
+`repo:` names the repo. The strictest of them wins, and for a repo in a
+professional zone only notes in that same zone count, so a note an account
+can write elsewhere can't speak for it. A repo no note speaks for needs a
+reviewer when it is in a professional zone (by its folder under
+`projects_root`, else by its remote). The notes are read whatever the
+account may see: the block message names the repo and the rule, never a
+note. A non-personal account can't loosen a review through the MCP write
+tools (`loosens`).
 
 In a repo that needs a reviewer, merging goes only through the `assignment`
 skill's `merge_gate.py` (it calls GitHub from its own process, which no hook
 sees), so these are blocked: `gh pr merge` in any form (`-R`, `--repo`, a PR
-URL), a PUT to the REST merge endpoint (`gh api`, `curl`), the GraphQL
-`mergePullRequest` and `enablePullRequestAutoMerge` mutations, the MCP merge
-tools (MERGE_MATCHER) and a push to the default branch. In every repo but the
-vault, a commit on the default branch is blocked, except a repo's first
-commit. The default branch is the one `origin/HEAD` names, else `main` and
-`master`; it is read from the files in `.git`, with no git process.
+URL, `GH_REPO`; with none of them, every remote of the checkout counts), a
+PUT to the REST merge endpoint and the GraphQL `mergePullRequest` and
+`enablePullRequestAutoMerge` mutations (through `gh` or an HTTP client), the
+MCP merge tools (MERGE_MATCHER) and a push that reaches the default branch
+(a named branch, `HEAD` or `@` on it, a pattern or matching refspec, every
+branch, or a plain push under `push.default=matching` or a `remote.*.push`
+setting), judged by the remote it goes to. In every repo but the vault, a
+commit on the default branch is blocked, except a repo's first commit. The
+default branch is the one `origin/HEAD` names, else `main` and `master`; it
+is read from the files in `.git`, with no git process.
 
 A merge or push the guard can't place counts as needing a reviewer for a
-non-personal account, and is allowed for the personal account. Words are
-read with quotes stripped, as the rest of git-guard reads them, so a commit
-message quoting `gh pr merge` is judged as one in a repo that needs a
-reviewer.
+non-personal account, and is allowed for the personal account; a GraphQL
+merge names a pull request, not a repo, so it is placed only when the folder
+it runs in needs a reviewer. Words are read with quotes stripped, as the
+rest of git-guard reads them, so a commit message quoting `gh pr merge` is
+judged as one in a repo that needs a reviewer.
 """
 
 from __future__ import annotations
 
 import os
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -44,11 +55,15 @@ MERGE_MATCHER = r"mcp__.*__(pull_request_merge|merge_pull_request)"
 T3_MERGE = "mcp__t3-code__pull_request_merge"
 UNPLACED = ("git-guard can't tell which repo this merge is in, so it counts as needing a reviewer: "
             "merge through the assignment skill's merge_gate.py")
+LOOSENS = ("only the personal account can loosen a project's review (set `review: none` or drop "
+           "`review: required`)")
 
 _WORTH_A_LOOK = re.compile(r"commit|push|merge|PullRequest", re.IGNORECASE)
 _REST_MERGE = re.compile(r"repos/([^/\s'\"]+)/([^/\s'\"]+)/pulls/[^/\s'\"]+/merge(?![\w-])")
 _PUT = re.compile(r"(?:^|[\s='\"]|-X)PUT\b", re.IGNORECASE)
 _GRAPHQL_MERGE = re.compile(r"\b(?:mergePullRequest|enablePullRequestAutoMerge)\b")
+_HTTP_CLIENTS = {"gh", "curl", "wget", "http", "https", "xh", "invoke-restmethod", "invoke-webrequest", "irm", "iwr"}
+_GH_REPO = re.compile(r"\bGH_REPO=([^\s;&|]+)")
 _PLACEHOLDERS = {"{owner}", ":owner"}
 _PR_URL = re.compile(r"https?://[^/\s]+/[^/\s]+/[^/\s]+/pull/\d+\S*")
 _HOSTED = re.compile(r"(?:(?:https?|ssh)://)?(?:[^@/\s]+@)?([^/:\s]+\.[^/:\s]+)[:/]([^/\s]+)/([^/\s]+?)(?:\.git)?"
@@ -137,8 +152,17 @@ class Checkout:
         name = target.removeprefix("refs/remotes/origin/") if target.startswith("refs/remotes/origin/") else ""
         return {name} if name else set(_DEFAULTS)
 
-    def origin(self) -> str | None:
-        return (git_output(self.top, "remote", "get-url", "origin") or "").strip() or None
+    def config(self, *args: str) -> list[str]:
+        """The values `git config <args>` prints, one a line; empty when unset."""
+        return (git_output(self.top, "config", *args) or "").split()
+
+    def remotes(self) -> dict[str, str]:
+        """Each remote's name and URL."""
+        found: dict[str, str] = {}
+        for line in (git_output(self.top, "config", "--get-regexp", r"^remote\..*\.url$") or "").splitlines():
+            key, _, url = line.partition(" ")
+            found[key[len("remote."):-len(".url")]] = url.strip()
+        return found
 
     def is_vault(self, vault: Path) -> bool:
         return access.same_folder(self.main, vault) or access.same_folder(self.top, vault)
@@ -170,24 +194,30 @@ def target_of(spec: str) -> Target | None:
     return None
 
 
-def _here(folder: Path | None) -> Target | None:
+def _checkout_targets(folder: Path | None) -> list[Target] | None:
+    """The checkout holding `folder` and each of its remotes other than
+    `origin` (gh may merge in any of them), or None outside a checkout."""
     checkout = Checkout.find(folder) if folder is not None else None
-    return Target(checkout.name, None, checkout) if checkout else None
+    if checkout is None:
+        return None
+    others = [target_of(url) for name, url in checkout.remotes().items() if name != "origin"]
+    return [Target(checkout.name, None, checkout), *(t for t in others if t is not None)]
 
 
-def tool_target(tool: str, tool_input: object, cwd: str | None) -> Target | None:
-    """The repo an MCP merge tool call merges in, or None. T3 Code's tool
-    merges the PR of the thread's branch when it names no repository (in
-    this folder unless it names another machine)."""
+def tool_target(tool: str, tool_input: object, cwd: str | None) -> list[Target] | None:
+    """The repos an MCP merge tool call may merge in, or None. T3 Code's
+    tool merges the PR of the thread's branch when it names no repository
+    (in this folder unless it names another machine)."""
     given = tool_input if isinstance(tool_input, dict) else {}
     owner, repo, repository = given.get("owner"), given.get("repo"), given.get("repository")
+    named: Target | None = None
     if isinstance(owner, str) and isinstance(repo, str):
-        return target_of(f"{owner}/{repo}")
-    if isinstance(repository, str) and repository.strip():
-        return target_of(repository)
-    if tool == T3_MERGE and not given.get("environmentId") and cwd:
-        return _here(Path(cwd))
-    return None
+        named = target_of(f"{owner}/{repo}")
+    elif isinstance(repository, str) and repository.strip():
+        named = target_of(repository)
+    elif tool == T3_MERGE and not given.get("environmentId") and cwd:
+        return _checkout_targets(Path(cwd))
+    return [named] if named else None
 
 
 def merge_reason(target: Target) -> str:
@@ -203,17 +233,29 @@ def push_reason(target: Target) -> str:
 Policy = Callable[[Target], str]
 
 
+def judged(targets: list[Target] | None, policy_of: Policy, strict: bool,
+           reason: Callable[[Target], str] = merge_reason) -> str | None:
+    """Why a merge into `targets` is refused, else None. None for `targets`
+    means the guard couldn't place it."""
+    if targets is None:
+        return UNPLACED if strict else None
+    needs = next((t for t in targets if policy_of(t) == REQUIRED), None)
+    return reason(needs) if needs else None
+
+
 def command_block(command: str, cwd: str | None, vault: Path | None, policy_of: Policy, strict: bool) -> str | None:
     """Why the review policy refuses `command`, else None. `policy_of`
     answers REQUIRED or NONE for a repo; `strict` (a non-personal account)
     refuses a merge the guard can't place."""
     if not _WORTH_A_LOOK.search(command):
         return None
+    named = _GH_REPO.search(guard._STRIP.sub(" ", command))
+    gh_repo = named.group(1) if named else os.environ.get("GH_REPO")
     for call in guard.walk(command, cwd):
         if call.program == "git":
-            reason = _git_check(call, vault, policy_of)
+            reason = _git_check(call, vault, policy_of, strict)
         elif call.program == "gh":
-            reason = _gh_check(call, policy_of, strict)
+            reason = _gh_check(call, gh_repo, policy_of, strict)
         else:
             reason = _text_check(call, policy_of, strict)
         if reason:
@@ -221,13 +263,7 @@ def command_block(command: str, cwd: str | None, vault: Path | None, policy_of: 
     return None
 
 
-def _judged(target: Target | None, policy_of: Policy, strict: bool) -> str | None:
-    if target is None:
-        return UNPLACED if strict else None
-    return merge_reason(target) if policy_of(target) == REQUIRED else None
-
-
-def _git_check(call: guard.Call, vault: Path | None, policy_of: Policy) -> str | None:
+def _git_check(call: guard.Call, vault: Path | None, policy_of: Policy, strict: bool) -> str | None:
     git = guard.read_git(call.args, call.here, call.redirected)
     if git.sub not in ("commit", "push") or git.repo is None:
         return None
@@ -242,41 +278,68 @@ def _git_check(call: guard.Call, vault: Path | None, policy_of: Policy) -> str |
             return (f"{branch} is the default branch of {checkout.name}: commit on a branch instead "
                     "(git switch -c <type>/<slug>)")
         return None
-    defaults = checkout.default_branches()
-    if not _push_destinations(git.rest, branch, defaults) & defaults:
-        return None
-    target = Target(checkout.name, None, checkout)
-    return push_reason(target) if policy_of(target) == REQUIRED else None
+    return _push_check(git, checkout, branch, policy_of, strict)
 
 
-def _push_destinations(rest: list[str], branch: str | None, defaults: set[str]) -> set[str]:
-    """The branches a `git push` updates on the remote, as far as its
-    arguments say; a push of every branch updates the defaults."""
+def _push_check(git: guard.GitCall, checkout: Checkout, branch: str | None, policy_of: Policy,
+                strict: bool) -> str | None:
     positional: list[str] = []
+    every = False
     skip = False
-    for arg in rest:
+    for arg in git.rest:
         if skip:
             skip = False
         elif arg in _PUSH_EVERY_BRANCH:
-            return set(defaults)
+            every = True
         elif arg.startswith("-"):
             skip = arg in _PUSH_VALUE_OPTIONS
         else:
             positional.append(arg)
+    remote = positional[0] if positional else "origin"
+    if remote == "origin":
+        targets: list[Target] | None = [Target(checkout.name, None, checkout)]
+        defaults = checkout.default_branches()
+    else:
+        url = remote if ("/" in remote or ":" in remote) else checkout.remotes().get(remote)
+        found = target_of(url) if url else None
+        targets = [found] if found else None
+        defaults = checkout.default_branches() | _DEFAULTS
     specs = positional[1:]
+    matching = every or any(s.lstrip("+") == ":" or "*" in s for s in specs) or (not specs and _pushes_matching(
+        git, checkout, remote))
+    reached = set(defaults) if matching else _destinations(specs, branch)
+    if not reached & defaults:
+        return None
+    return judged(targets, policy_of, strict, push_reason)
+
+
+def _pushes_matching(git: guard.GitCall, checkout: Checkout, remote: str) -> bool:
+    """Whether a push with no refspec pushes every matching branch: by
+    `push.default=matching` or a `remote.<name>.push` setting, in the repo's
+    config or on the command line."""
+    given = [value for option, value in git.options if option == "-c"]
+    set_here = [value.partition("=")[2] for value in given if value.lower().startswith("push.default=")]
+    style = set_here[-1] if set_here else next(iter(checkout.config("--get", "push.default")), "")
+    pushes = any(value.lower().startswith(f"remote.{remote.lower()}.push=") for value in given)
+    return style.lower() == "matching" or pushes or bool(checkout.config("--get-all", f"remote.{remote}.push"))
+
+
+def _destinations(specs: list[str], branch: str | None) -> set[str]:
+    """The branches named refspecs update on the remote; none means the
+    current branch."""
     if not specs:
         return {branch} if branch else set()
     found: set[str] = set()
     for spec in specs:
         source, colon, destination = spec.lstrip("+").partition(":")
         name = destination if colon else source
-        if name == "HEAD":
+        if name in ("HEAD", "@"):
             name = branch or ""
         found.add(name.removeprefix("refs/heads/"))
     return found
 
 
-def _gh_check(call: guard.Call, policy_of: Policy, strict: bool) -> str | None:
+def _gh_check(call: guard.Call, gh_repo: str | None, policy_of: Policy, strict: bool) -> str | None:
     positional: list[str] = []
     spec: str | None = None
     args = call.args
@@ -297,55 +360,99 @@ def _gh_check(call: guard.Call, policy_of: Policy, strict: bool) -> str | None:
     if positional[:2] != ["pr", "merge"]:
         return None
     url = next((p for p in positional[2:] if _PR_URL.fullmatch(p)), None)
-    named = spec or url
-    target = target_of(named) if named else _here(call.here)
-    return _judged(target, policy_of, strict)
+    named = spec or url or gh_repo
+    if named:
+        found = target_of(named)
+        return judged([found] if found else None, policy_of, strict)
+    return judged(_checkout_targets(call.here), policy_of, strict)
 
 
 def _text_check(call: guard.Call, policy_of: Policy, strict: bool) -> str | None:
+    """A REST or GraphQL merge sent by `gh api` or an HTTP client."""
+    if not any(guard._program(word) in _HTTP_CLIENTS for word in call.args):
+        return None
     rest = _REST_MERGE.search(call.raw)
     if rest and _PUT.search(call.raw):
         owner, name = rest.groups()
-        target = _here(call.here) if owner in _PLACEHOLDERS else target_of(f"{owner}/{name}")
-        return _judged(target, policy_of, strict)
+        if owner in _PLACEHOLDERS:
+            return judged(_checkout_targets(call.here), policy_of, strict)
+        found = target_of(f"{owner}/{name}")
+        return judged([found] if found else None, policy_of, strict)
     if _GRAPHQL_MERGE.search(call.raw):
-        return _judged(_here(call.here), policy_of, strict)
+        here = _checkout_targets(call.here)
+        return judged(here, policy_of, False) or (UNPLACED if strict else None)
     return None
+
+
+def review_value(text: str | None) -> str | None:
+    """A note's `review:` as REQUIRED or NONE, or None when unset."""
+    from erudition import lint
+
+    value = lint.parse_frontmatter(text)[0].get("review") if text else None
+    if value is None or not str(value).strip():
+        return None
+    return NONE if str(value).strip().casefold() == NONE else REQUIRED
+
+
+def loosens(old: str | None, new: str) -> bool:
+    """Whether writing `new` over `old` (None: a new note) loosens its
+    review: sets it to none, or drops a `review` that wasn't none."""
+    before, after = review_value(old), review_value(new)
+    return after != before and (after == NONE or (after is None and before == REQUIRED))
 
 
 def policy(vault: Path | None, table: AccessTable | None, root: Path | None, target: Target, strict: bool) -> str:
     """REQUIRED or NONE for `target`. Without the vault, or without an
-    approved table for a repo its note doesn't settle, a non-personal account
-    gets REQUIRED and the personal account NONE."""
-    from erudition import denyrules, hooks
+    approved table, a non-personal account gets REQUIRED; the personal
+    account gets what the notes say, else NONE."""
+    from erudition import denyrules
 
-    unknown = REQUIRED if strict else NONE
     if vault is None:
-        return unknown
+        return REQUIRED if strict else NONE
     hints, notes_root = denyrules.live_hints(vault)
     folder = _folder_under(target, root)
-    names = [Path(rel).stem for rel in access._project_notes(vault, notes_root)]
-    key = same_path_key(folder or target.name)
-    mapped = next((note for name, note in hints.items() if same_path_key(name) == key), None)
-    if mapped not in names:
-        mapped = hooks._project_by_repo(vault, None, notes_root, names, folder or target.name)
-    note = hooks._project_note(vault, None, notes_root, mapped) if mapped else None
-    value = note.frontmatter.get("review") if note else None
-    if value is not None and str(value).strip():
-        return NONE if str(value).strip().casefold() == NONE else REQUIRED
+    notes = list(_notes_for(vault, hints, notes_root, folder or target.name))
     if table is None:
-        return unknown
-    if note is not None:
-        zone: str | None = access.zone_of(table, note.rel)
-    elif folder is not None and root is not None and target.checkout is not None:
+        if strict:
+            return REQUIRED
+        return REQUIRED if any(review_value(text) == REQUIRED for _, text in notes) else NONE
+    if folder is not None and root is not None:
         zone = denyrules.folder_zone(table, root / folder, root, vault)
     else:
         base = root or vault / ".erudition" / "no-projects-root"
-        remote = target.remote or (target.checkout.origin() if target.checkout else None)
-        zone = access.repo_zone(table, base / (folder or target.name), remote, base, automation_projects=hints,
+        remote = target.remote or (target.checkout.remotes().get("origin") if target.checkout else None)
+        zone = access.repo_zone(table, base / target.name, remote, base, automation_projects=hints,
                                 vault=vault, projects_notes=notes_root)
+    professional = _professional(table, zone)
+    if professional:
+        notes = [(rel, text) for rel, text in notes if access.zone_of(table, rel) == zone]
+    if not notes:
+        return REQUIRED if professional else NONE
+    said = [review_value(text) or (REQUIRED if _professional(table, access.zone_of(table, rel)) else NONE)
+            for rel, text in notes]
+    return REQUIRED if REQUIRED in said else NONE
+
+
+def _professional(table: AccessTable, zone: str | None) -> bool:
     spec = table.zones.get(zone) if zone else None
-    return REQUIRED if spec is not None and spec.kind == "professional" else NONE
+    return spec is not None and spec.kind == "professional"
+
+
+def _notes_for(vault: Path, hints, notes_root: str, repo: str) -> Iterable[tuple[str, str]]:
+    """(path, text) of each project note that speaks for `repo`: the one
+    `[automation.projects]` maps its folder to, and every one whose `repo:`
+    names it (its last path part, without `.git`, case-insensitive)."""
+    from erudition import lint
+
+    key = same_path_key(repo)
+    mapped = next((note for name, note in hints.items() if same_path_key(name) == key), None)
+    for rel in access._project_notes(vault, notes_root):
+        text = (vault / rel).read_text(encoding="utf-8", errors="replace").replace("\r\n", "\n")
+        value = lint.parse_frontmatter(text)[0].get("repo")
+        last = (value.strip().replace("\\", "/").rstrip("/").rsplit("/", 1)[-1].removesuffix(".git")
+                if isinstance(value, str) else "")
+        if Path(rel).stem == mapped or (last and last.casefold() == repo.casefold()):
+            yield rel, text
 
 
 def _folder_under(target: Target, root: Path | None) -> str | None:
@@ -353,6 +460,5 @@ def _folder_under(target: Target, root: Path | None) -> str | None:
     linked worktree's main checkout), else None."""
     if target.checkout is None or root is None:
         return None
-    judged = in_projects_root(target.checkout.top / "x", root)[0]
-    top = access._top_folder(judged, root) or access._top_folder(target.checkout.main, root)
-    return top
+    judged_path = in_projects_root(target.checkout.top / "x", root)[0]
+    return access._top_folder(judged_path, root) or access._top_folder(target.checkout.main, root)

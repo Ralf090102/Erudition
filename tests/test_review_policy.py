@@ -468,3 +468,118 @@ def test_doctor_warns_until_the_personal_merge_guard_is_in_place(tmp_path):
     report = doctor.Report(tmp_path, False, echo=False)
     doctor.check_merge_guard(report)
     assert report.records == []
+
+
+# --- found by the pre-PR review -------------------------------------------------
+
+
+def test_a_shared_note_cannot_speak_for_a_professional_repo(world, capsys):
+    world.write_manifest(with_grant("shared/kestrel", '"read", "write", "log"'))
+    world.approve()
+    _note(world, "Kestrel", "repo: playground\nreview: none\n")
+    assert guard(capsys, "gh pr merge 5", world.code / "Playground", _as(world, "tundra"))[0] == 2
+
+
+def test_the_strictest_of_two_notes_for_one_repo_wins(world, capsys):
+    _note(world, "Tundra", "repo: playground\nreview: none\n")
+    other = world.vault / "01-Projects" / "Tundra" / "Other" / "Other.md"
+    other.parent.mkdir(parents=True)
+    other.write_text("---\ntype: project\nrepo: playground\nreview: required\n---\n\n# Other\n", encoding="utf-8")
+    assert guard(capsys, "gh pr merge 5", world.code / "Playground", _as(world, "personal"))[0] == 2
+    other.write_text("---\ntype: project\nrepo: playground\n---\n\n# Other\n", encoding="utf-8")
+    assert guard(capsys, "gh pr merge 5", world.code / "Playground", _as(world, "personal"))[0] == 2
+    other.write_text("---\ntype: project\nrepo: playground\nreview: none\n---\n\n# Other\n", encoding="utf-8")
+    assert guard(capsys, "gh pr merge 5", world.code / "Playground", _as(world, "personal"))[0] == 0
+
+
+@pytest.mark.parametrize("command", [
+    "git push origin 'refs/heads/*:refs/heads/*'",
+    "git push origin :",
+    "git push origin @",
+    "git push origin @:main",
+])
+def test_pattern_matching_and_at_refspecs_reach_the_default_branch(world, capsys, command):
+    repo = world.code / "Playground"
+    _commit(repo, "main")
+    assert guard(capsys, command, repo, _as(world, "tundra"))[0] == 2, command
+
+
+@pytest.mark.parametrize("setting", [("push.default", "matching"), ("remote.origin.push", "refs/heads/*")])
+def test_a_plain_push_that_pushes_matching_branches_counts(world, capsys, setting):
+    repo = world.code / "Playground"
+    _commit(repo, "main")
+    _commit(repo, "feat/x")
+    git(repo, "config", *setting)
+    assert guard(capsys, "git push", repo, _as(world, "tundra"))[0] == 2
+
+
+@pytest.mark.parametrize("command", [
+    "git push https://github.com/Tundra/playground.git HEAD:main",
+    "git push work HEAD:main",
+])
+def test_a_push_is_judged_by_the_remote_it_goes_to(world, capsys, command):
+    repo = world.code / "Kestrel"
+    _commit(repo, "main")
+    _commit(repo, "feat/x")
+    git(repo, "remote", "add", "work", "https://github.com/Tundra/playground.git")
+    code, err = guard(capsys, command, repo, _as(world, "personal"))
+    assert code == 2 and "playground needs a reviewer" in err, err
+
+
+def test_a_graphql_merge_outside_a_required_repo_is_unplaced(world, capsys):
+    command = """gh api graphql -f query='mutation { mergePullRequest(input: {pullRequestId: "x"}) { id } }'"""
+    code, err = guard(capsys, command, world.code / "Kestrel", _as(world, "tundra"))
+    assert code == 2 and "can't tell which repo" in err
+    assert guard(capsys, command, world.code / "Kestrel", _as(world, "personal"))[0] == 0
+
+
+@pytest.mark.parametrize("command", [
+    "GH_REPO=Tundra/playground gh pr merge 7",
+    "export GH_REPO=Tundra/playground && gh pr merge 7",
+    "env GH_REPO=Tundra/playground gh pr merge 7",
+])
+def test_gh_repo_names_the_repo(world, capsys, command):
+    assert guard(capsys, command, world.code / "Kestrel", _as(world, "personal"))[0] == 2
+
+
+def test_gh_repo_from_the_environment_names_the_repo(world, capsys, monkeypatch):
+    monkeypatch.setenv("GH_REPO", "Tundra/playground")
+    assert guard(capsys, "gh pr merge 7", world.code / "Kestrel", _as(world, "personal"))[0] == 2
+
+
+def test_a_checkout_with_a_remote_that_needs_review_counts(world, capsys):
+    git(world.code / "Kestrel", "remote", "add", "upstream", "https://github.com/Tundra/playground.git")
+    assert guard(capsys, "gh pr merge 7", world.code / "Kestrel", _as(world, "personal"))[0] == 2
+
+
+def test_an_account_lookup_failure_blocks_an_mcp_merge(world, capsys, monkeypatch):
+    def boom(*a, **k):
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(hooks, "_account_of", boom)
+    tool_input = {"expectedHeadSha": "abc", "repository": "Ralf090102/Kestrel"}
+    assert _mcp(capsys, "mcp__t3-code__pull_request_merge", tool_input, world.home, _as(world, "tundra"))[0] == 2
+
+
+@pytest.mark.parametrize("command", [
+    "rg -n mergePullRequest src/",
+    "grep -rn 'repos/Tundra/playground/pulls/1/merge' docs && echo PUT",
+    "cat notes.md | grep enablePullRequestAutoMerge",
+])
+def test_reading_text_about_merges_is_not_a_merge(world, capsys, command):
+    assert guard(capsys, command, world.code / "Playground", _as(world, "tundra"))[0] == 0
+    assert guard(capsys, command, world.home, _as(world, "tundra"))[0] == 0
+
+
+def test_the_merge_matcher_names_no_server_to_protect():
+    from erudition import contextsettings
+
+    assert contextsettings._HOOK_SERVER.match(review.MERGE_MATCHER) is None
+    assert contextsettings._HOOK_SERVER.match("mcp__t3-code__(t3_thread_read|x)").group(1) == "t3-code"
+
+
+def test_a_merge_guard_group_with_a_timeout_counts_as_in_place():
+    group = {"matcher": review.MERGE_MATCHER,
+             "hooks": [{"type": "command", "command": "erudition hook git-guard", "timeout": 30}]}
+    settings = {"hooks": {"PreToolUse": [group]}}
+    assert bootstrap.with_merge_guard(settings) == settings

@@ -27,7 +27,7 @@ from pathlib import Path
 
 from mcp.server.fastmcp import FastMCP
 
-from erudition import access, dailynote, logline, memory_sync, notewrite, pending, refusals, search_index
+from erudition import access, dailynote, logline, memory_sync, notewrite, pending, refusals, review, search_index
 from erudition.config import EruditionConfigError, load_config
 from erudition.git_utils import commit_write
 from erudition.interface import Interface, InterfaceError, load_interface
@@ -292,6 +292,9 @@ def _write_vault_file(
             new_content = content(old_content if existed else None) if callable(content) else content
             new_content = _stamp_completed_tasks(old_content, new_content)
             new_content = notewrite.provenance(VAULT_PATH, old_content, new_content, view, normalise(path) or path)
+            if view is not None and review.loosens(old_content if existed else None, new_content):
+                _record(view.account, "write", "loosens a project's review", normalise(path) or path)
+                return f"Refused: {review.LOOSENS}."
 
             if existed and not overwrite:
                 return f"Note already exists: {path}. Pass overwrite=True to replace it."
