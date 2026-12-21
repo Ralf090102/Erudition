@@ -58,6 +58,7 @@ CHECK_IDS: dict[str, str] = {
     "scope": "scope",
     "notes": "notes",
     "hooks": "hooks",
+    "merge_guard": "merge guard",
     "deny": "deny",
     "reach": "reach",
     "vault_hooks": "vault hooks",
@@ -365,6 +366,22 @@ def check_repo_hooks(r: Report, wanted: bool) -> None:
         r.warn("hooks", f"{path} lacks the hooks that sync the vault from other repos ({BOOTSTRAP} adds them)")
     elif not as_wanted:
         r.warn("hooks", f"{path} has the repo hooks, and the manifest turns them off ({BOOTSTRAP} removes them)")
+
+
+def check_merge_guard(r: Report) -> None:
+    """Whether git-guard checks the MCP merge tools for the personal
+    account: a warning when it doesn't, and as it should be no line."""
+    path = r.home / ".claude" / "settings.json"
+    try:
+        settings = bootstrap.current_settings(path)
+        if not isinstance(settings, dict):
+            raise bootstrap.SettingsError(f"{path} isn't a JSON object", "fix it by hand")
+        in_place = bootstrap.with_merge_guard(settings) == settings
+    except bootstrap.SettingsError as exc:
+        r.warn("merge_guard", f"{exc.reason} ({exc.fix})")
+        return
+    if not in_place:
+        r.warn("merge_guard", f"{path} lacks git-guard on the MCP merge tools ({BOOTSTRAP} adds it)")
 
 
 def check_untracked(r: Report, vault: Path, manifest: Manifest) -> None:
@@ -797,6 +814,7 @@ def check_personal(r: Report, vault: Path, manifest: Manifest) -> None:
     check_listed(r, "required_skills", manifest.check_skills, lambda name: (skills_home / name).is_dir(), "")
     _if_set(r, "settings", setup.settings_fragment, check_settings, vault, manifest.current_host()[1] or {})
     check_repo_hooks(r, setup.repo_hooks)
+    check_merge_guard(r)
     check_untracked(r, vault, manifest)
     check_access(r, vault, manifest)
 

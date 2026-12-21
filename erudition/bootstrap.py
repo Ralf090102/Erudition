@@ -23,7 +23,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Sequence
 
-from erudition import access, threads
+from erudition import access, review, threads
 from erudition.dailynote import _retrying, read_json, write_atomic
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, load_manifest, path_under
 
@@ -511,6 +511,46 @@ def step_repo_hooks(run: Run, wanted: bool) -> None:
         run.done("hooks", f"{'added' if wanted else 'removed'} {names}")
 
 
+MERGE_GUARD_COMMAND = "erudition hook git-guard"
+MERGE_GUARD = {"matcher": review.MERGE_MATCHER, "hooks": [{"type": "command", "command": MERGE_GUARD_COMMAND}]}
+"""The personal account's git-guard on the MCP merge tools; its git-guard on
+Bash comes from the vault's settings fragment."""
+
+
+def with_merge_guard(settings: dict) -> dict:
+    """`settings` with MERGE_GUARD among its PreToolUse hooks; equal to
+    `settings` when a group on its matcher already runs git-guard. Raises SettingsError when its hooks have
+    another shape."""
+    hooks = settings.get("hooks", {})
+    groups = hooks.get("PreToolUse", []) if isinstance(hooks, dict) else None
+    if not isinstance(groups, list) or any(not isinstance(value, list) for value in hooks.values()):
+        raise SettingsError("the hooks in settings.json aren't in Claude Code's form", "fix them by hand, then run again")
+    if any(isinstance(g, dict) and g.get("matcher") == review.MERGE_MATCHER
+           and any(_runs(hook, MERGE_GUARD_COMMAND) for hook in _group_hooks(g)) for g in groups):
+        return settings
+    return {**settings, "hooks": {**hooks, "PreToolUse": [*groups, MERGE_GUARD]}}
+
+
+def step_merge_guard(run: Run) -> None:
+    """git-guard on the MCP merge tools in <home>/.claude/settings.json."""
+    path = run.home / ".claude" / "settings.json"
+    try:
+        current = current_settings(path)
+        if not isinstance(current, dict):
+            raise SettingsError(f"{path} isn't a JSON object", "fix it by hand, then run again")
+        new = with_merge_guard(current)
+    except SettingsError as exc:
+        run.fail("merge_guard", exc.reason, exc.fix)
+        return
+    if new == current:
+        run.same("merge_guard", "git-guard already checks the MCP merge tools")
+    elif run.dry_run:
+        run.plan("merge_guard", f"add git-guard on the MCP merge tools in {path}")
+    else:
+        run.write(path, json.dumps(new, indent=2, ensure_ascii=False) + "\n")
+        run.done("merge_guard", "added git-guard on the MCP merge tools")
+
+
 class SettingsError(Exception):
     """The settings fragment or a settings.json can't be used: `reason`, and
     the `fix` to print."""
@@ -697,6 +737,7 @@ SCOPE_HOOKS = (
     ("Stop", None, "stop"),
     ("SessionEnd", None, "session-end"),
     ("PreToolUse", "Bash", "git-guard"),
+    ("PreToolUse", review.MERGE_MATCHER, "git-guard"),
     ("PreToolUse", "Edit|Write|NotebookEdit", "ticket-gate"),
     ("PostToolUse", threads.MATCHER, "thread-filter"),
 )
@@ -1209,6 +1250,7 @@ def run(argv: list[str], ask: Callable[[str], str] = input) -> int:
     _if_set(r, "skills", setup.skills_dir, step_skills, vault)
     _if_set(r, "settings", setup.settings_fragment, step_settings, vault, manifest.current_host()[1] or {})
     step_repo_hooks(r, setup.repo_hooks)
+    step_merge_guard(r)
 
     _summary(r)
     return 1 if r.failed else 0

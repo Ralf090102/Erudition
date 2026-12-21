@@ -61,7 +61,7 @@ _SERVER_KEY = re.compile(r"[A-Za-z0-9_.-]+")
 _STAMP = "%Y%m%dT%H%M%S%fZ"
 _NOW = "%Y-%m-%dT%H:%M:%S.%fZ"
 _RECORD_NAME = re.compile(r"(?:(?P<key>[0-9a-f]{16})-)?(?P<stamp>\d{8}T\d{12}Z)-[0-9a-f]{8}")
-_HOOK_SERVER = re.compile(r"^mcp__(.+?)__")
+_HOOK_SERVER = re.compile(r"^mcp__([\w-]+)__")
 
 
 SETUP_UNREADABLE = "can't read this account's setup"

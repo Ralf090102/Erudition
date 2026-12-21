@@ -67,6 +67,8 @@ FRAGMENT = {
 
 REPO_START = {"hooks": [{"type": "command", "command": "erudition hook repo-start", "timeout": 300}]}
 REPO_STOP = {"hooks": [{"type": "command", "command": "erudition hook repo-stop", "timeout": 900}]}
+MERGE_GUARD = {"matcher": "mcp__.*__(pull_request_merge|merge_pull_request)",
+               "hooks": [{"type": "command", "command": "erudition hook git-guard"}]}
 
 
 @pytest.fixture
@@ -126,7 +128,7 @@ def test_fresh_home_writes_the_user_config(setup, capsys):
     assert exit_code == 0, out
     assert "✅ user config" in out
     assert "erudition doctor" in out
-    assert "\n\nChanged: user config, mcp, CLAUDE.md, skills, settings, hooks.\n" in out
+    assert "\n\nChanged: user config, mcp, CLAUDE.md, skills, settings, hooks, merge_guard.\n" in out
 
 
 def test_fresh_home_registers_the_mcp_server(setup, capsys):
@@ -337,7 +339,8 @@ def test_settings_merge_into_what_is_already_there(setup, capsys):
         {"matcher": "Bash", "hooks": [
             {"type": "command", "command": "rtk hook"},
             {"type": "command", "command": "erudition hook git-guard"},
-        ]}
+        ]},
+        MERGE_GUARD,
     ]
     backups = list((setup["home"] / ".claude").glob("settings.json.bak-*"))
     assert len(backups) == 1
@@ -357,7 +360,8 @@ def test_an_undefined_placeholder_fails_and_leaves_settings_alone(setup, capsys)
     assert exit_code == 1
     assert "❌ host: [hosts.thisbox] lacks eru_files" in out
     assert "❌ settings:" in out and "{eru_files}" in out
-    assert _settings(setup) == {"model": "opus", "hooks": {"SessionStart": [REPO_START], "Stop": [REPO_STOP]}}
+    assert _settings(setup) == {"model": "opus", "hooks": {"SessionStart": [REPO_START], "Stop": [REPO_STOP],
+                                                          "PreToolUse": [MERGE_GUARD]}}
 
 
 # --- host values the fragment needs (0.4.2) -------------------------------------
@@ -549,7 +553,7 @@ def test_second_run_changes_nothing(setup, capsys):
     assert all(line.startswith("↷") for line in _status_lines(out)), out
     assert [line.split(":")[0] for line in _status_lines(out)] == [
         "↷ vault", "↷ prerequisites", "↷ host", "↷ user config", "↷ mcp", "↷ CLAUDE.md", "↷ skills", "↷ settings",
-        "↷ hooks"]
+        "↷ hooks", "↷ merge_guard"]
     assert "↷ skills: 2 already linked" in out
     assert _snapshot(setup["home"], setup["vault"]) == before
     assert len(_claude_calls(setup)) == calls
@@ -567,7 +571,7 @@ def test_dry_run_changes_nothing(setup, capsys):
     assert _snapshot(setup["home"], setup["vault"]) == before
     assert _claude_calls(setup) == []
     planned = [line.split(":")[0] for line in _status_lines(out) if line.startswith("•")]
-    assert planned == ["• user config", "• mcp", "• CLAUDE.md", "• skills", "• settings", "• hooks"]
+    assert planned == ["• user config", "• mcp", "• CLAUDE.md", "• skills", "• settings", "• hooks", "• merge_guard"]
 
 
 def test_missing_prerequisite_shows_its_hint_and_the_run_goes_on(setup, capsys):
@@ -733,7 +737,8 @@ def test_unreadable_settings_or_fragment_fail_and_write_nothing(setup, capsys, b
     if break_it == "settings":
         assert settings.read_text(encoding="utf-8") == "{not json"
     else:
-        assert _settings(setup) == {"hooks": {"SessionStart": [REPO_START], "Stop": [REPO_STOP]}}
+        assert _settings(setup) == {"hooks": {"SessionStart": [REPO_START], "Stop": [REPO_STOP],
+                                              "PreToolUse": [MERGE_GUARD]}}
 
 
 def test_a_hook_already_there_in_another_shape_is_not_added_again(setup, capsys):

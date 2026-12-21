@@ -208,6 +208,7 @@ def test_scope_settings_hooks_deny_and_fragment(setup, capsys):
     assert not re.fullmatch(filters["matcher"], "mcp__t3-code__t3_thread_list")
     assert {g["matcher"]: [h["command"] for h in g["hooks"]] for g in settings["hooks"]["PreToolUse"]} == {
         "Bash": ["erudition hook git-guard --scope tundra"],
+        "mcp__.*__(pull_request_merge|merge_pull_request)": ["erudition hook git-guard --scope tundra"],
         "Edit|Write|NotebookEdit": ["erudition hook ticket-gate --scope tundra"],
     }
 
@@ -263,7 +264,8 @@ def test_unscoped_erudition_hooks_are_dropped_and_doctor_flags_them(setup, capsy
     code, out = _run(setup, capsys, "--scope", "tundra")
     assert code == 0, out
     assert _settings(setup)["hooks"]["Notification"] == "x"
-    assert [g.get("matcher") for g in _settings(setup)["hooks"]["PreToolUse"]] == ["Bash", "Edit|Write|NotebookEdit"]
+    assert [g.get("matcher") for g in _settings(setup)["hooks"]["PreToolUse"]] == [
+        "Bash", "mcp__.*__(pull_request_merge|merge_pull_request)", "Edit|Write|NotebookEdit"]
     commands = [h["command"] for g in _settings(setup)["hooks"]["SessionStart"] for h in g["hooks"]]
     assert "erudition hook session-start" not in commands
     assert "echo hi" in commands and "erudition hook session-start --scope tundra" in commands
