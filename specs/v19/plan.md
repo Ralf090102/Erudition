@@ -1,7 +1,7 @@
 ---
 version: v19
-status: planning
-build:
+status: building
+build: sequential
 ---
 
 # v19: Check and nudge from the page (Erudition 0.19.0)

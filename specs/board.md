@@ -257,7 +257,7 @@ From the unslop audit of 0.18.1 (option A, user 2026-12-21). Sequential: the tic
 | 06 | [release](v18/tickets/06-release/prd.md) | ready | 05 | 6 |
 | 07 | [smoke-run](v18/tickets/07-smoke-run/prd.md) | ready | 06 | 7 |
 
-## v19: Check and nudge from the page (Erudition 0.19.0; planning)
+## v19: Check and nudge from the page (Erudition 0.19.0; signed off 2026-12-21, sequential)
 
 From the 2026-12-21 council's B and the user's two asks of the same day. Planned while v18 builds. One ticket per wave: 01, 03 and 04 each rewrite the page fixtures (`tests/fixtures/page/*.json`) and `page_world.py` or the canary sweep, so they run in turn (spec critic).
 
