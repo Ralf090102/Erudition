@@ -474,10 +474,12 @@ def _cache_file(cache_dir: Path, what: str, provider: Provider, key: str) -> Pat
     return Path(cache_dir) / f"{what}-{name}.json"
 
 
-def kept_split(provider: Provider, record: Record, account: str, cache_dir: Path) -> Split | None:
+def kept_split(provider: Provider, record: Record, account: str, cache_dir: Path, outgrown: bool = False) -> Split | None:
     """The last split of the `account`'s session, while it still fits the
-    session. One kept before parts had items doesn't. A session id is the
-    program's: a transcript copied to another account's folder keeps it."""
+    session: the same model and compactions and, unless `outgrown`, moved
+    less than `FRESH_SHARE` of its window since. One kept before parts had
+    items doesn't. A session id is the program's: a transcript copied to
+    another account's folder keeps it."""
     kept = read_json(_cache_file(cache_dir, "split", provider, f"{account}\n{record.session}"))
     try:
         split = Split(_kept_count(kept["tokens"]), _kept_count(kept["window"]), [_kept_part(p) for p in kept["parts"]])
@@ -485,7 +487,7 @@ def kept_split(provider: Provider, record: Record, account: str, cache_dir: Path
     except (KeyError, TypeError, ValueError):
         return None
     same = (kept.get("model"), kept.get("compactions")) == (record.model, record.compactions)
-    return split if same and moved < FRESH_SHARE * split.window else None
+    return split if same and (outgrown or moved < FRESH_SHARE * split.window) else None
 
 
 def _kept_part(part: dict[str, Any]) -> dict[str, Any]:

@@ -875,3 +875,16 @@ def test_a_project_folders_memories_carry_the_project_its_sessions_work_on(vault
     assert found == {"Deploying the shop": bakery}
     found = {memory["title"]: memory["project"] for memory in page().ask("/api/memories", {})[1]["memories"]}
     assert found["Garden tools"] is None and found["Writing style"] is None
+
+
+def test_a_rows_bar_keeps_its_colours_as_the_thread_grows_until_it_compacts(vault):
+    """The setup a split measures changes only with a compaction or a new
+    model, so Home keeps a split the thread has outgrown; the thread page
+    still asks again (D6)."""
+    split_of(vault, "thread-garden")
+    append(vault, "thread-garden", {**ASKED, "message": {**ASKED["message"], "content": [{"type": "text", "text": "More."}],
+                                                           "usage": {"input_tokens": 190_000}}})
+    now = last_write(vault, "thread-garden") + dt.timedelta(minutes=1)
+    garden = active(vault, now, {"thread-garden": said("running")})[0]
+    assert garden["tokens"] == 190_000
+    assert garden["groups"] and sum(garden["groups"].values()) == garden["tokens"]

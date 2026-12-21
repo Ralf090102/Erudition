@@ -475,13 +475,13 @@ class Threads:
 
     def _fills(self, bound: Bound, record: sessions.Record, shown: Shown, near_limit: int) -> dict[str, Any]:
         """How full the thread is and with what, from kept data only: no
-        split is asked for. `ridge` is how it grew since it started, each
+        split is asked for, and one the thread has outgrown still serves. `ridge` is how it grew since it started, each
         compaction and the `RIDGE_STEPS` largest steps since the latest
         marked; the caller keeps it for one thread."""
         provider, cache = sessions.PROVIDERS[bound.provider], self._cache()
         limit = sessions.compacts_at(provider, record, bound.account, cache)
         share = sessions.share_of(record.tokens, limit)
-        split = sessions.kept_split(provider, record, bound.account, cache)
+        split = sessions.kept_split(provider, record, bound.account, cache, outgrown=True)
         scaled = sessions.steps_for(provider, record, split)
         items = sessions.message_items(record, split, self.vault)["items"] if scaled is not None else []
         found = groups(record.tokens, split, items) if split and scaled is not None else None
