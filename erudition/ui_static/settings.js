@@ -267,14 +267,15 @@ export function enter(route) {
 }
 const BODIES = {appearance, home: homeTab, context: contextTab, access: accessTab, machines: machinesTab, about: aboutTab};
 function body(tab) {
-  if (KEPT.has(tab)) {
-    if (V.error && !V.loaded) return failed("Settings couldn't be loaded.", `${reason(V.error)}.`, () => { V.error = null; draw(); load(); });
-    if (!V.loaded || !S.look) return muted("Loading");
-    return BODIES[tab]();
-  }
+  if (KEPT.has(tab)) return [h("p", {class: "kept muted"}, "Kept for this account, on this machine."), keptBody(tab)];
   const doc = homeDoc();
   if (!doc) return homeFailed() ? failed("This tab couldn't be loaded.", `${reason(homeFailed())}.`, load) : muted("Loading");
   return BODIES[tab](doc);
+}
+function keptBody(tab) {
+  if (V.error && !V.loaded) return failed("Settings couldn't be loaded.", `${reason(V.error)}.`, () => { V.error = null; draw(); load(); });
+  if (!V.loaded || !S.look) return muted("Loading");
+  return BODIES[tab]();
 }
 export function view(el, route) {
   const [tab, name] = tabOf(route);
@@ -288,8 +289,7 @@ export const title = () => "Settings";
 export function band() {
   const doc = homeDoc(), counts = doc ? [doc.rail?.account?.vault ? {label: "Vault", value: doc.rail.account.vault} : null,
     {label: "Account", value: capital(viewer(doc))}, {label: "Version", value: doc.about?.version ?? doc.erudition}] : [];
-  return {back: [["Home", address("home")]], name: "Settings",
-    counts: [...counts.filter(Boolean), {label: "Kept for", value: "This account, on this machine"}]};
+  return {back: [["Home", address("home")]], name: "Settings", counts: counts.filter(Boolean)};
 }
 addEventListener("home-changed", () => { if (S.route.name === "settings") drawSoon(); });
 

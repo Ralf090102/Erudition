@@ -102,7 +102,7 @@ def check_nothing_waiting_starts_the_work_with_objectives(site: Callable[..., Si
     assert s.page.locator("#app .first-wait").count() == 0
     first = s.page.evaluate("document.querySelector('#app .work').firstElementChild.getAttribute('aria-label')")
     assert first == "Objectives", first
-    count = s.page.locator("#bar .counts div", has_text="Waiting on you").locator("dd")
+    count = s.page.locator("#bar .counts div", has=s.page.locator("dt [aria-hidden=true]", has_text=re.compile("^Waiting$", re.IGNORECASE))).locator("dd")
     assert count.text_content() == "0" and "accent" not in (count.get_attribute("class") or "")
 
 

@@ -154,7 +154,9 @@ function account(given, appearance) {
 
 /* What a view gives as `band()`: `back`, the links of the way back (from
    the folder path, R2), `place`, where one is, `name`, the view's name when
-   the view draws no title of its own, and up to four `counts`. */
+   the view draws no title of its own, and up to four `counts`. A count's
+   `said` is its full name: the tile shows the short label, and assistive
+   tech and the hover read the full one. */
 const BACK = {
   home: () => S.thread ? {back: [["Back to the thread", address("thread")]]} : {place: "Home"},
   thread: () => ({back: [["Home", address("home")]], place: "Thread"}),
@@ -176,7 +178,8 @@ export function drawBand(view) {
     given.place ? [given.back?.length ? " / " : null, h("span", {}, given.place)] : null) : null;
   const shown = (given.counts ?? []).slice(0, 4);
   keepFocus($("bar"), () => [h("div", {class: "where"}, menu, h("div", {}, way, given.name ? h("h1", {tabindex: -1, "data-k": "title"}, given.name) : null)),
-    shown.length ? h("dl", {class: "counts"}, shown.map(count => h("div", {}, h("dt", {class: "mono muted"}, count.label),
+    shown.length ? h("dl", {class: "counts"}, shown.map(count => h("div", {title: count.said ?? null},
+      h("dt", {class: "mono muted"}, count.said ? [h("span", {"aria-hidden": "true"}, count.label), h("span", {class: "unseen"}, count.said)] : count.label),
       h("dd", {class: count.accent ? "numeral accent" : "numeral"}, String(count.value))))) : null]);
 }
 

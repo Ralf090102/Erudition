@@ -270,8 +270,8 @@ export function band(route) {
   const {counts} = doc, handled = (doc.waiting?.items ?? []).filter(item => item.kind === "draft" && isHandled(item.id)).length;
   const waiting = Math.max(0, (counts.waiting ?? 0) - handled);
   return {back: home, place: "Project", name: doc.title, counts: [
-    {label: "Objectives done", value: counts.objectives_total ? `${counts.objectives_done} of ${counts.objectives_total}` : "None"},
-    {label: "Waiting on you", value: waiting, accent: waiting > 0},
+    {label: "Done", said: "Objectives done", value: counts.objectives_total ? `${counts.objectives_done} of ${counts.objectives_total}` : "None"},
+    {label: "Waiting", said: "Waiting on you", value: waiting, accent: waiting > 0},
     {label: "Threads", value: counts.threads},
-    {label: "Last touched", value: counts.last_touched ? when(counts.last_touched) : "Never"}]};
+    {label: "Touched", said: "Last touched", value: counts.last_touched ? when(counts.last_touched) : "Never"}]};
 }

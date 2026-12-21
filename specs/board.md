@@ -250,7 +250,7 @@ From the unslop audit of 0.18.1 (option A, user 2026-12-21). Sequential: the tic
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
 | 01 | [quiet-ground](v18/tickets/01-quiet-ground/prd.md) | done: the three new checks failed first (grid at ('light','#/'), '3 NEW' in the accent, `.new` in the accent), then pass; `ui_check.py --shots` 245 checks, 0 failed; `pytest -q -n auto` 3803 passed, 13 skipped; ruff unchanged from main | — | 1 |
-| 02 | [tiles](v18/tickets/02-tiles/prd.md) | ready | 01 | 2 |
+| 02 | [tiles](v18/tickets/02-tiles/prd.md) | done: the one-line check failed first on Home's two-line labels (`['THREADS WORKING', 2], …`), the short-label, kept-line and band checks failed on the old words; then `ui_check.py --shots` 248 checks, 0 failed; `pytest -q -n auto` 3803 passed, 13 skipped; Home, project and Settings shots at 1280/560 looked at | 01 | 2 |
 | 03 | [ridge-labels](v18/tickets/03-ridge-labels/prd.md) | ready | — | 3 |
 | 04 | [quiet-marks](v18/tickets/04-quiet-marks/prd.md) | ready | 01 | 4 |
 | 05 | [red-rule](v18/tickets/05-red-rule/prd.md) | ready | 01, 02, 03, 04 | 5 |

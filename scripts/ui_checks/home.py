@@ -121,7 +121,10 @@ def section(page: Page, name: str) -> Locator:
 
 
 def band_count(page: Page, label: str) -> str:
-    return page.locator("#bar .counts > div", has=page.locator("dt", has_text=re.compile(rf"^{re.escape(label)}$"))).locator("dd").inner_text()
+    """A tile's value, found by the label it shows (v18/02: the full name
+    is hidden for assistive tech beside it)."""
+    shown = page.locator("dt [aria-hidden=true]", has_text=re.compile(rf"^{re.escape(label)}$", re.IGNORECASE))
+    return page.locator("#bar .counts > div", has=shown).locator("dd").inner_text()
 
 
 OVERLAPS = """() => {
@@ -154,12 +157,12 @@ def check_the_band_says_home_the_day_and_four_counts(site: Callable[..., Site]) 
     page = s.page
     title(page, DAY)
     assert page.locator("#bar .crumbs").inner_text().strip().upper() == "HOME"
-    labels = page.locator("#bar .counts dt").all_inner_texts()
-    assert [label.upper() for label in labels] == ["THREADS WORKING", "WAITING ON YOU", "OBJECTIVES OPEN", "LOG LINES TODAY"], labels
+    labels = [dt.text_content() for dt in page.locator("#bar .counts dt [aria-hidden=true]").all()]
+    assert labels == ["Working", "Waiting", "Open", "Logged"], labels
     doc = s.document()
     open_ = sum(project["total"] - project["done"] for project in doc["rail"]["projects"])
-    assert band_count(page, "Threads working") == "2" and band_count(page, "Waiting on you") == "10", page.locator("#bar").inner_text()
-    assert band_count(page, "Objectives open") == str(open_) and band_count(page, "Log lines today") == str(doc["rail"]["counts"]["log_today"])
+    assert band_count(page, "Working") == "2" and band_count(page, "Waiting") == "10", page.locator("#bar").inner_text()
+    assert band_count(page, "Open") == str(open_) and band_count(page, "Logged") == str(doc["rail"]["counts"]["log_today"])
     waiting = page.locator("#bar .counts dd").nth(1)
     assert "accent" in (waiting.get_attribute("class") or "")
     assert "accent" not in (page.locator("#bar .counts dd").first.get_attribute("class") or "")
@@ -260,7 +263,7 @@ def check_only_idle_threads(site: Callable[..., Site]) -> None:
     s = stubbed(site, rows)
     panel = s.page.locator(".feature")
     assert "IDLE SINCE 08:40" in panel.inner_text().upper()
-    assert band_count(s.page, "Threads working") == "0"
+    assert band_count(s.page, "Working") == "0"
 
 
 def check_the_fullest_thread_waits_on_you(site: Callable[..., Site]) -> None:
@@ -274,7 +277,7 @@ def check_the_fullest_thread_waits_on_you(site: Callable[..., Site]) -> None:
     assert "filled" in (opener.get_attribute("class") or "")
     waiting = section(page, "Waiting on you")
     assert "Refund the whole order" not in waiting.inner_text(), "the question is shown once"
-    assert band_count(page, "Waiting on you") == "10"
+    assert band_count(page, "Waiting") == "10"
     assert page.locator("#app .filled, #app button.main").count() == 1
 
 
@@ -333,7 +336,7 @@ def check_threads_that_couldnt_be_read_leave_the_rest(site: Callable[..., Site])
     assert "Threads couldn't be read: the threads couldn't be read." in squeeze(working.inner_text()), working.inner_text()
     assert section(s.page, "Waiting on you").locator(".item").count() == 9
     assert section(s.page, "Today").locator(".timeline li").count() > 0
-    assert band_count(s.page, "Threads working") == "–"
+    assert band_count(s.page, "Working") == "–"
     s.trouble[:] = [text for text in s.trouble if "500" not in text]
 
 
@@ -919,7 +922,7 @@ def check_approve_edit_and_discard(site: Callable[..., Site]) -> None:
     s.page.get_by_label("Outcome").fill("Two questions")
     s.page.get_by_role("button", name="Save and approve").click()
     draft(s, "Labelled the photos").get_by_role("button", name="Discard").click()
-    assert band_count(s.page, "Waiting on you") == "7" and s.page.title() == "(7) Erudition"
+    assert band_count(s.page, "Waiting") == "7" and s.page.title() == "(7) Erudition"
     assert s.page.locator(".toast").all_inner_texts() == ["Approved.\nUndo", "Discarded.\nUndo"]
     assert D1 in waiting_in(s, MARCH_5), "sent before the undo time was over"
     until(lambda: not waiting_in(s, MARCH_5) and not waiting_in(s, MARCH_10) and len(verdicts.read(s.vault)[0]) == 2)
@@ -1061,3 +1064,50 @@ def check_typed_text_comes_back_with_its_draft(site: Callable[..., Site]) -> Non
     s.page.get_by_role("button", name="Save and approve").click()
     answered(s)
     until(lambda: "My words → 41 photos" in log_of(s, MARCH_10))
+
+
+# --- v18/02: every tile's label on one line --------------------------------
+
+
+LABEL_LINES = """() => [...document.querySelectorAll('#bar dl.counts dt')].map(dt => {
+  const shown = dt.querySelector('[aria-hidden=true]') ?? dt, range = document.createRange();
+  range.selectNodeContents(shown);
+  return [shown.innerText, new Set([...range.getClientRects()].map(box => Math.round(box.top))).size];
+})"""
+
+
+def check_every_tiles_label_fits_one_line(site: Callable[..., Site]) -> None:
+    """The plan's S3: a label that wraps reads as two labels."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    views = ["#/", f"#/project/{BAKERY}", "#/memories", *(f"#/settings/{tab}" for tab in ("appearance", "home", "context", "access", "machines", "about"))]
+    for width in (1280, 560):
+        page.set_viewport_size({"width": width, "height": 900})
+        for appearance in ("light", "dark"):
+            page.emulate_media(color_scheme=appearance)
+            for at in views:
+                go(page, at)
+                page.locator("#bar dl.counts dt").first.wait_for()
+                soon(page, lambda: page.locator("#bar dl.counts dt").count() >= 2)
+                lines = page.evaluate(LABEL_LINES)
+                assert all(count == 1 for _, count in lines), (width, appearance, at, lines)
+
+
+def check_a_tile_shows_a_short_label_and_reads_its_full_name(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    go(page, "#/")
+    first = page.locator("#bar .counts > div").first
+    first.locator("dd").wait_for()
+    assert first.locator("dt [aria-hidden=true]").text_content() == "Working"
+    assert first.locator("dt .unseen").text_content() == "Threads working" and first.get_attribute("title") == "Threads working"
+    assert page.locator("#bar").get_by_text("Threads working").count() == 1
+    shown = [dt.text_content() for dt in page.locator("#bar dt [aria-hidden=true]").all()]
+    assert shown == ["Working", "Waiting", "Open", "Logged"], shown
+    go(page, f"#/project/{BAKERY}")
+    soon(page, lambda: page.locator("#bar dt [aria-hidden=true]").count() == 3)
+    shown = page.evaluate("[...document.querySelectorAll('#bar dt')].map(dt => (dt.querySelector('[aria-hidden=true]') ?? dt).textContent)")
+    assert shown == ["Done", "Waiting", "Threads", "Touched"], shown
+    names = [dt.text_content() for dt in page.locator("#bar dt .unseen").all()]
+    assert names == ["Objectives done", "Waiting on you", "Last touched"], names
+    no_findings(page)
