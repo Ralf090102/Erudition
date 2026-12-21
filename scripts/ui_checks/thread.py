@@ -735,6 +735,17 @@ def check_the_ridge_on_the_page_is_the_interactive_one(site: Callable[..., Site]
     assert tip.is_visible() and tip.locator(".head").inner_text(), tip.inner_text()
     marks = ridge.locator(".at").count()
     assert marks == 5, marks
+    kinds = ridge.evaluate("box => [...box.querySelectorAll('g.label')].map(g => g.getAttribute('class'))")
+    assert "label mark" not in kinds and len(kinds) <= 3 and ridge.locator("circle.mark").count() == 4, kinds
+    alt = ridge.locator("svg").get_attribute("aria-label") or ""
+    assert "; the costliest steps: " in alt and "Beds.md" in alt and "/" not in alt.split("the costliest steps: ")[1], alt
+    for spot in range(marks):
+        ridge.locator(".at").nth(spot).focus()
+        if "Beds.md" in tip.inner_text():
+            break
+    else:
+        raise AssertionError("no step's tip names Beds.md")
+    ridge.locator(".at").first.focus()
     page.keyboard.press("Escape")
     assert not tip.is_visible()
     page.keyboard.press("Tab")

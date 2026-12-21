@@ -146,7 +146,7 @@ The route reads kept data only: the transcript (read on from where the last read
    {
     "at": "2026-03-10T07:12:00.000Z",
     "tokens": 52500,
-    "label": "01-Projects/Garden/Beds.md",
+    "label": "Beds.md",
     "kind": "step"
    }
   ]

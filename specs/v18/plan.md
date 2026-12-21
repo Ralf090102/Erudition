@@ -4,7 +4,7 @@ status: building
 build: sequential
 ---
 
-# v18: Ridge, polished (Erudition 0.18.2)
+# v18: Ridge, polished (Erudition 0.18.3)
 
 ## Goal
 
@@ -36,8 +36,8 @@ Kept on purpose: uppercase mono labels (the drafting-sheet voice, B's change), A
 | 03 ridge-labels | S4: boxes only for where it compacts, each compaction and now; steps as dots named by their file or tool |
 | 04 quiet-marks | S5 and S6 |
 | 05 red-rule | A page check that fails when red is used outside DIRECTION.md's list |
-| 06 release | DESIGN.md and DIRECTION.md brought in line, README if it describes any of it, the `release/0.18.2` PR |
-| 07 smoke-run | 0.18.2 on the real setup, with v17's remaining smoke steps (Windows, a real Compact, a server off and on) |
+| 06 release | DESIGN.md and DIRECTION.md brought in line, README if it describes any of it, the `release/0.18.3` PR |
+| 07 smoke-run | 0.18.3 on the real setup, with v17's remaining smoke steps (Windows, a real Compact, a server off and on) |
 
 ## Non-goals
 
@@ -50,7 +50,7 @@ Kept on purpose: uppercase mono labels (the drafting-sheet voice, B's change), A
 
 | # | Decision | Why | Beat |
 |---|---|---|---|
-| D1 | v18 is this polish, released as 0.18.2; v17 closes now with its Mac smoke half done, and its Windows half and step 4 move to v18's smoke run | nothing left half-open; the next smoke run runs them anyway (user, 2026-12-21) | keep v17 open; log A as v17 post-release polish |
+| D1 | v18 is this polish, released as 0.18.3; v17 closes now with its Mac smoke half done, and its Windows half and step 4 move to v18's smoke run | nothing left half-open; the next smoke run runs them anyway (user, 2026-12-21) | keep v17 open; log A as v17 post-release polish |
 | D2 | Tile labels get shorter words, the tiles keep their width | the title area keeps its width at 1280 and 560 (user) | wider tiles |
 | D3 | The background grid goes, with its `--grid-line` variable and DESIGN.md's `spacing.grid` token; DIRECTION.md records the departure from the frames | the ruler is the one divider, as the thesis says (user) | keep the token unused |
 | D4 | The red-rule check, A on the other views, and the casing check are in scope; the casing "bug" was the fixture's own text | user's picks | — |
@@ -58,4 +58,6 @@ Kept on purpose: uppercase mono labels (the drafting-sheet voice, B's change), A
 
 ## Amendments
 
+- 2026-12-21 (user, mid-build): v18 releases as 0.18.3, not 0.18.2; `release/0.18.3` sets `__version__` from 0.18.1 straight to 0.18.3 (0.18.2 is never published).
 - 2026-12-21 (01): with the grid gone, axe could measure the page behind the breadcrumbs and failed `link-in-text-block` on their links (colour alone, WCAG 1.4.1) in 15 checks. The crumbs links now carry a muted underline, the same mark as the page's other in-text links.
+- 2026-12-21 (03): the thread page names its steps in `context.js`, not through `_label`, so `ridge.js` exports `stepName` (the same file-name rule) and `context.js` uses it; the ticket's file list had missed it. The v17 shapes file (`specs/v17/evidence/page-data.md`) is rewritten with the fixtures, as its test requires. `check_leaving_search_takes_its_count_off_the_status_line` waited for the word "Projects", which only the old ridge box drew; it now waits for Home's Working now heading.

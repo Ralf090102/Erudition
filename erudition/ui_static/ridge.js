@@ -99,10 +99,16 @@ function place(labels) {
   return placed;
 }
 
+/* A step's largest item as the ridge names it: a path by its file name,
+   written with either separator, as `threadpage._label` does for Home. */
+export const stepName = item => item.target_kind === "path" ? item.target.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || item.target
+  : item.target || item.name;
+
 /* `points` are `[iso time, tokens]`, oldest first; `marks` are moments worth
    naming (`{at, tokens, label, kind}`); `limit` is where the thread compacts
-   by itself, or null. Interactive, each mark and the end take the focus and
-   show a tip. */
+   by itself, or null. The limit, each compaction and the end are boxed; a
+   step is a dot, named in its tip and the text alternative. Interactive,
+   each mark and the end take the focus and show a tip. */
 export function ridge(points, marks, limit, {ground = "canvas", interactive = false} = {}) {
   const id = `hatch-${++drawings}`, xs = along(points), last = points.at(-1);
   const top = Math.max(count(limit), ...points.map(([, tokens]) => count(tokens)), 1);
@@ -119,10 +125,11 @@ export function ridge(points, marks, limit, {ground = "canvas", interactive = fa
   const labels = place([
     ...(limit ? [{text: `COMPACTS AT ${size(limit).toUpperCase()}`, x: 0, y: 0, fixed: Math.max(y(limit) - LABEL_H - 2, 0), kind: "limit"}] : []),
     ...(last ? [{text: `NOW ${size(last[1]).toUpperCase()}`, x: RIGHT, y: y(last[1]), align: "end", kind: "now"}] : []),
-    ...shown.map(mark => ({text: String(mark.label ?? "").toUpperCase(), x: mark.x, y: mark.y, kind: "mark"})).filter(label => label.text),
+    ...shown.filter(mark => mark.kind === "compaction")
+      .map(mark => ({text: String(mark.label ?? "").toUpperCase(), x: mark.x, y: mark.y, kind: "compaction"})).filter(label => label.text),
   ]);
   const line = xy.map(([x, at]) => `${x.toFixed(2)},${at.toFixed(2)}`).join(" ");
-  const svg = shape("svg", {viewBox: `0 0 ${W} ${H}`, class: "ridge-plot", role: "img", "aria-label": said(points, limit)},
+  const svg = shape("svg", {viewBox: `0 0 ${W} ${H}`, class: "ridge-plot", role: "img", "aria-label": said(points, limit, shown.filter(mark => mark.kind === "step" && mark.label))},
     shape("defs", {}, shape("pattern", {id, width: 5, height: 5, patternUnits: "userSpaceOnUse", patternTransform: "rotate(40)"},
       shape("line", {class: "hatch", x1: 0, y1: 0, x2: 0, y2: 5}))),
     shape("rect", {class: "plot", x: LEFT, y: TOP, width: RIGHT - LEFT, height: BOTTOM - TOP}),
@@ -140,11 +147,12 @@ export function ridge(points, marks, limit, {ground = "canvas", interactive = fa
   if (interactive && points.length) tips(plot, [...shown, {x: xy.at(-1)[0], y: xy.at(-1)[1], at: last[0], tokens: last[1], label: "Now"}]);
   return plot;
 }
-function said(points, limit) {
+function said(points, limit, steps) {
   if (!points.length) return "How the context grew: nothing yet.";
   const now = points.at(-1)[1], falls = drops(points);
   return [`How the context grew: now ${size(now)}${limit ? ` of ${size(limit)}` : ""}`, limit ? `compacts at ${size(limit)}` : null,
-    falls.length ? falls.map(fall => `compacted at ${time(fall.at)} from ${size(fall.from)} to ${size(fall.to)}`).join(", ") : "not compacted yet"]
+    falls.length ? falls.map(fall => `compacted at ${time(fall.at)} from ${size(fall.from)} to ${size(fall.to)}`).join(", ") : "not compacted yet",
+    steps.length ? `the costliest steps: ${steps.map(step => `${time(step.at)} ${step.label}`).join(", ")}` : null]
     .filter(Boolean).join("; ") + ".";
 }
 /* A tip on hover and focus, gone on Escape, on blur and when the pointer

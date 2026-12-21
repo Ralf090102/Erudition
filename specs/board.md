@@ -243,7 +243,7 @@ Before wave 1: 0.17.2 (five fixes, logged under Post-release in `v16/plan.md`) i
 | 13 | [docs-release](v17/tickets/13-docs-release/prd.md) | done for items 1-5 (bug sweep: 8 findings, all confirmed and fixed; merged: 3792 passed, 13 skipped; ruff, mypy clean; ui_check 240/240); items 1-4 merged: 3780 passed, 13 skipped; ruff, mypy clean; ui_check 237/237; README names checked against the page, 76 of 76) · orchestrated · opus-5.5 · 1 critic round, 1 must-fix fixed by coordinator · pass · 0 conflicts; items 5 (bug sweep) and 6 (release) are the coordinator's | 01–12 | 7 |
 | 14 | [smoke-run](v17/tickets/14-smoke-run/prd.md) | done for steps 1-3 on the Mac as the work account (`evidence/smoke.md`, PR #139; six findings fixed in 0.18.1, #140); steps 4 and 5 moved to v18/07 (user, 2026-12-21) | 13 | 8 |
 
-## v18: Ridge, polished (Erudition 0.18.2; signed off 2026-12-21, sequential)
+## v18: Ridge, polished (Erudition 0.18.3; signed off 2026-12-21, sequential)
 
 From the unslop audit of 0.18.1 (option A, user 2026-12-21). Sequential: the tickets share `style.css`, `rail.js` and DIRECTION.md.
 
@@ -251,7 +251,7 @@ From the unslop audit of 0.18.1 (option A, user 2026-12-21). Sequential: the tic
 |---|---|---|---|---|
 | 01 | [quiet-ground](v18/tickets/01-quiet-ground/prd.md) | done: the three new checks failed first (grid at ('light','#/'), '3 NEW' in the accent, `.new` in the accent), then pass; `ui_check.py --shots` 245 checks, 0 failed; `pytest -q -n auto` 3803 passed, 13 skipped; ruff unchanged from main | — | 1 |
 | 02 | [tiles](v18/tickets/02-tiles/prd.md) | done: the one-line check failed first on Home's two-line labels (`['THREADS WORKING', 2], …`), the short-label, kept-line and band checks failed on the old words; then `ui_check.py --shots` 248 checks, 0 failed; `pytest -q -n auto` 3803 passed, 13 skipped; Home, project and Settings shots at 1280/560 looked at | 01 | 2 |
-| 03 | [ridge-labels](v18/tickets/03-ridge-labels/prd.md) | ready | — | 3 |
+| 03 | [ridge-labels](v18/tickets/03-ridge-labels/prd.md) | done: the box check failed first (`['label limit', 'label now', 'label mark' ×5]`), the `_label` test failed on the four path cases (`'01-Projects/Garden/Beds.md' == 'Beds.md'`); route fixtures rewritten, the one change `"label": "Beds.md"`; `ui_check.py --shots` 249 checks, 0 failed; `pytest -q -n auto` 3810 passed, 13 skipped; mypy and ruff clean; thread and Home ridge shots looked at | — | 3 |
 | 04 | [quiet-marks](v18/tickets/04-quiet-marks/prd.md) | ready | 01 | 4 |
 | 05 | [red-rule](v18/tickets/05-red-rule/prd.md) | ready | 01, 02, 03, 04 | 5 |
 | 06 | [release](v18/tickets/06-release/prd.md) | ready | 05 | 6 |

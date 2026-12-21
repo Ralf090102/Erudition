@@ -323,7 +323,29 @@ def test_a_row_has_the_contracts_keys_and_only_the_fullest_has_its_ridge(vault):
     assert [mark["kind"] for mark in marks].count("compaction") == 1 and [mark["kind"] for mark in marks].count("step") == 3
     assert next(mark for mark in marks if mark["kind"] == "compaction")["tokens"] == 167_000
     assert all(mark["label"] and mark["at"] for mark in marks)
+    steps = [mark["label"] for mark in marks if mark["kind"] == "step"]
+    assert "Beds.md" in steps and not [label for label in steps if "/" in label or "\\" in label], steps
     assert garden["ridge"]["points"][0] == [garden["ridge"]["points"][0][0], 20_000]
+
+
+def step_of(name: str, target: str | None = None, kind: str = "path") -> dict:
+    item = {"name": name, "kind": "file", "tokens": 900, **({"target": target, "target_kind": kind} if target else {})}
+    return {"items": [{"name": "Grep", "kind": "tool", "tokens": 10}, item]}
+
+
+@pytest.mark.parametrize("step, viewer, label", [
+    (step_of("Read", "01-Projects/Garden/Beds.md"), None, "Beds.md"),
+    (step_of("Read", "/code/garden/beds.py"), None, "beds.py"),
+    (step_of("Read", "C:\\code\\beds.py"), None, "beds.py"),
+    (step_of("Read", "/code/notes/Read me.v2.md"), None, "Read me.v2.md"),
+    (step_of("MultiEdit"), None, "MultiEdit"),
+    (step_of("Grep", "garden/beds", kind="text"), None, "garden/beds"),
+    (step_of("Read", "05-Self/Journal.md"), "acme", threadpage.HIDDEN_NOTE),
+], ids=["vault note", "posix path", "windows path", "spaces and dots", "tool", "text target", "hidden from acme"])
+def test_a_step_is_named_by_its_file_name_as_the_viewer_may_see_it(vault, step, viewer, label):
+    """v18/03: the ridge's tip has room for a name, not a path."""
+    shown = threadpage.Shown(vault, acme_view(vault) if viewer else None)
+    assert threadpage._label(step, shown) == label
 
 
 ASKED = {"type": "assistant", "timestamp": "2026-03-10T07:59:00.000Z", "message": {"model": page_world.MODEL, "content": [

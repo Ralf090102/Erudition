@@ -849,7 +849,7 @@ def check_leaving_search_takes_its_count_off_the_status_line(site: Callable[...,
     page.locator(".hit").first.wait_for()
     assert "result" in page.locator("#said").inner_text()
     go(page, "#/")
-    page.locator("#app").get_by_text("Projects").first.wait_for()
+    page.locator("#app h2", has_text=re.compile("^Working now$", re.IGNORECASE)).wait_for()
     assert page.locator("#said").inner_text() == "", page.locator("#said").inner_text()
 
 

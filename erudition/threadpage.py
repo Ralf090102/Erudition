@@ -957,10 +957,13 @@ def _switchable(server: dict[str, Any]) -> dict[str, Any]:
 
 
 def _label(step: sessions.Step, shown: Shown) -> str:
-    """A step named by its largest item, as the viewer may see it."""
+    """A step named by its largest item, as the viewer may see it: a path
+    by its file name, written with either separator."""
     if not step["items"]:
         return sessions.UNSEEN
     item = shown.item(max(step["items"], key=lambda item: item["tokens"]))
+    if item.get("target_kind") == "path" and item["target"] != HIDDEN_NOTE:
+        return re.split(r"[\\/]", item["target"].rstrip("\\/"))[-1] or str(item["target"])
     return str(item.get("target") or item["name"])
 
 

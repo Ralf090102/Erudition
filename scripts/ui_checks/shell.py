@@ -645,6 +645,23 @@ def check_no_two_ridge_labels_overlap(site: Callable[..., Site]) -> None:
         assert whole and all(b[0] >= whole["x"] - 0.5 and b[2] <= whole["x"] + whole["width"] + 0.5 for b in boxes), (boxes, whole)
 
 
+def check_the_ridge_boxes_only_the_limit_compactions_and_now(site: Callable[..., Site]) -> None:
+    """v18/03, the plan's S4: a step is a dot, named in its tip and in the
+    text alternative; every mark keeps its dot."""
+    s = site(normal)
+    points = grown(30)
+    for width in (400, 1280):
+        box = draw(s.page, "ridge", [points, MARKS, 120_000, {"ground": "panel", "interactive": True}], width, "panel")
+        kinds = box.evaluate("box => [...box.querySelectorAll('g.label')].map(g => g.getAttribute('class'))")
+        assert sorted(kinds) == ["label compaction", "label limit", "label now"], (width, kinds)
+        assert box.locator("circle.mark").count() == len(MARKS)
+        alt = box.locator("svg").get_attribute("aria-label") or ""
+        steps = ", ".join(f"{local(mark['at'])} {mark['label']}" for mark in MARKS if mark["kind"] == "step")
+        assert alt.endswith(f"; the costliest steps: {steps}."), alt
+        box.locator(".at").first.focus()
+        assert MARKS[0]["label"] in box.locator(".tip").inner_text()
+
+
 def check_the_ridge_tip_and_its_words(site: Callable[..., Site]) -> None:
     """The tip shows on hover and focus and is gone after Escape and after
     the focus leaves; the text alternative names the total, the limit and
