@@ -3,7 +3,8 @@
    and comes back to it. */
 
 import {S, $, address, draw, drawSoon, say} from "./state.js";
-import {h, title, muted, tag, failed} from "./dom.js";
+import {h, title, muted, failed} from "./dom.js";
+import {placeName} from "./memories.js";
 import {folderName, plain, plural, shortDay} from "./format.js";
 import {call, count} from "./server.js";
 
@@ -87,7 +88,8 @@ function opening(hit, query) {
 function result(hit) {
   const isLog = hit.kind === "log", name = isLog ? shortDay(hit.date) : hit.title, to = opening(hit, S.route.arg.trim());
   return h("li", {class: "hit"}, h("p", {}, to ? h("a", {href: to, "data-k": `hit ${hit.kind} ${hit.path} ${hit.date ?? ""} ${hit.line[0]?.[0] ?? ""}`}, name) : h("b", {}, name),
-    tag(KINDS[hit.kind] ?? hit.kind), h("span", {class: "small muted"}, " ", isLog ? hit.where : folderName(hit.where))),
+    " ", h("span", {class: "kind mono small muted"}, KINDS[hit.kind] ?? hit.kind), h("span", {class: "small muted"}, " ",
+      isLog ? hit.where : hit.kind === "memory" ? placeName(hit.where) : folderName(hit.where))),
     h("p", {class: "small snippet"}, hit.line.map(([text, isHit]) => isHit ? h("mark", {}, text) : snippetText(text))));
 }
 const links = () => [...document.querySelectorAll(".hit a")];
