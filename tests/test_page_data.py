@@ -558,6 +558,31 @@ def test_a_refresh_that_fails_leaves_the_watch_running_and_says_so(vault, monkey
     assert "failed (OSError)" in told and "WATCH-broke-5c1e" not in told
 
 
+
+def test_a_failure_that_lasts_is_said_once_and_again_after_a_round_that_worked(vault, monkeypatch, capsys):
+    """Rounds 1-4 fail, 5 works, 6-7 fail, then it works: two lines, not six."""
+    looks = []
+    real = threadpage.Threads.to_watch
+
+    def to_watch(self, *args):
+        looks.append(1)
+        if len(looks) in (1, 2, 3, 4, 6, 7):
+            raise OSError("broke")
+        return real(self, *args)
+
+    monkeypatch.setattr(threadpage.Threads, "to_watch", to_watch)
+    watch = ui.T3Watch(threadpage.Threads(ui_world.config()), ui.Limits(t3_every=0.02), lambda thread: said("running"))
+    watch.asked()
+    try:
+        for _ in range(500):
+            if len(looks) >= 9:
+                break
+            time.sleep(0.01)
+    finally:
+        watch.stop()
+    assert len(looks) >= 9
+    assert capsys.readouterr().err.count("failed (OSError)") == 2
+
 def home_of(vault, view=None, live: home.Live | None = None) -> dict:
     seen = home.SeenStore(vault, view.account if view else "personal")
     return home.build(ui_world.config(), ui_world.NOW, seen, view, live or home.Live())
