@@ -249,7 +249,8 @@ def _paragraph(note: lint.Note, title: str) -> dict[str, Any] | None:
     None without the section. A `###` heading ends a paragraph."""
     if not _has_section(note, title):
         return None
-    lines = [line.strip() for _, line in note.section(title)]
+    written = note.lines
+    lines = [written[index].strip() for index, _ in note.section(title)]
     found: list[str] = []
     rest = iter(lines)
     for line in rest:

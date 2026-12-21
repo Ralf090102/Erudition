@@ -59,7 +59,7 @@ Each lost order costs a day.
 The rest of why.
 
 ## State
-The order form is live.
+The order form is live at `/order` (`erudition-shop` on PyPI).
 
 Prices come next.
 
@@ -85,7 +85,7 @@ def test_the_facts_of_a_project(vault):
     found = doc(vault)
     assert (found["name"], found["title"], found["letter"], found["path"]) == ("Shop", "Shop", "S", SHOP)
     assert found["why"] == {"text": "People order cakes online. Each lost order costs a day.", "more": True}
-    assert found["state"]["text"] == "The order form is live." and found["state"]["more"] is True
+    assert found["state"]["text"] == "The order form is live at `/order` (`erudition-shop` on PyPI)." and found["state"]["more"] is True
     assert found["decisions"]["total"] == 5
     assert found["decisions"]["items"] == [
         {"date": "2026-03-08", "decision": "Email the baker, not the customer.", "why": "the baker knows them.",
