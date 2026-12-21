@@ -1,6 +1,6 @@
 ---
 version: v18
-status: planning
+status: building
 build: sequential
 ---
 

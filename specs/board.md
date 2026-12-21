@@ -243,7 +243,7 @@ Before wave 1: 0.17.2 (five fixes, logged under Post-release in `v16/plan.md`) i
 | 13 | [docs-release](v17/tickets/13-docs-release/prd.md) | done for items 1-5 (bug sweep: 8 findings, all confirmed and fixed; merged: 3792 passed, 13 skipped; ruff, mypy clean; ui_check 240/240); items 1-4 merged: 3780 passed, 13 skipped; ruff, mypy clean; ui_check 237/237; README names checked against the page, 76 of 76) · orchestrated · opus-5.5 · 1 critic round, 1 must-fix fixed by coordinator · pass · 0 conflicts; items 5 (bug sweep) and 6 (release) are the coordinator's | 01–12 | 7 |
 | 14 | [smoke-run](v17/tickets/14-smoke-run/prd.md) | done for steps 1-3 on the Mac as the work account (`evidence/smoke.md`, PR #139; six findings fixed in 0.18.1, #140); steps 4 and 5 moved to v18/07 (user, 2026-12-21) | 13 | 8 |
 
-## v18: Ridge, polished (Erudition 0.18.2; planning)
+## v18: Ridge, polished (Erudition 0.18.2; signed off 2026-12-21, sequential)
 
 From the unslop audit of 0.18.1 (option A, user 2026-12-21). Sequential: the tickets share `style.css`, `rail.js` and DIRECTION.md.
 
