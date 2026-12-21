@@ -195,6 +195,17 @@ def test_a_row_has_its_whole_title_without_skill_words_and_its_project(vault):
     assert rows["thread-bakery"]["machine"] == "my-laptop"
 
 
+@pytest.mark.parametrize("title, shown", [
+    ("Bug reports $assignment 1) Model: N/A", "Bug reports 1) Model: N/A"),
+    ("$tdd Fix $HOME when it costs $5", "Fix $HOME when it costs $5"),
+], ids=["a skill word inside", "a variable and a price stay"])
+def test_skill_words_leave_the_title_wherever_they_are_on_home_and_the_thread_page(vault, title, shown):
+    append(vault, "thread-garden", {"type": "custom-title", "customTitle": title})
+    now = last_write(vault, "thread-garden") + dt.timedelta(minutes=1)
+    assert {row["thread"]: row["title"] for row in active(vault, now)}["thread-garden"] == shown
+    assert thread_page(vault, None)["title"] == shown
+
+
 @pytest.mark.parametrize("thread, accepted", [
     ("thread:delegated-task:command%3Amcp%3A" + "a1b2c3%3A" * 20, True), ("mcp:e0340701-cff5-4791-9d89-4dbe87e69140", True),
     ("02297d24-7428-4171-99f1-76a83385943f", True), ("thread:../../etc", False), ("thread:a/b", False), ("a\\b", False),

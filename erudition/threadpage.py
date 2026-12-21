@@ -277,7 +277,13 @@ T3_THREAD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9:_.%-]{0,1023}")
 characters, 01 §1); never a path's separator."""
 T3_WORKING = ("preparing", "queued", "starting", "running", "waiting")
 WORKING_WRITE = dt.timedelta(minutes=2)
-_SKILL_WORDS = re.compile(r"^(?:\$[\w:.-]+\s+)+")
+_SKILL_WORDS = re.compile(r"(?<!\S)\$[a-z][a-z0-9:._-]*(?:\s+|$)")
+
+
+def bare_title(title: str) -> str:
+    """The title without the `$skill` words T3 Code's prompts start skills
+    with, wherever they stand; `$HOME` and `$5` stay."""
+    return _SKILL_WORDS.sub("", title).strip()
 
 
 def _t3(thread: str) -> str | None:
@@ -421,7 +427,7 @@ class Threads:
             **{key: fills[key] if fills else None for key in ("near", "frees", "turns_left")},
             "account": bound.account if bound else None,
             "provider": bound.provider if bound else None,
-            "title": shown.title or None if shown else None,
+            "title": bare_title(shown.title) or None if shown else None,
             "context": part("context", lambda: self._context(bound, shown, view), None),
             "project": part("project", lambda: self._project(shown, view), None),
             "drafts": part("drafts", lambda: home.drafts(self.config, now, view), nothing),
@@ -468,7 +474,7 @@ class Threads:
         project = _project_row(note, view)
         fills = self._fills(bound, record, Shown(self.vault, view), near_limit)
         return {
-            "thread": bound.thread, "title": _SKILL_WORDS.sub("", record.title), "project": project, "machine": host_key(),
+            "thread": bound.thread, "title": bare_title(record.title), "project": project, "machine": host_key(),
             "state": state, "since": record.updated, "waiting_known": known, "tokens": record.tokens,
             "compacts_at": fills.pop("limit"), **fills, "link": said.link if said else None,
         }
