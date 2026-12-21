@@ -1,0 +1,61 @@
+---
+version: v18
+status: planning
+build: sequential
+---
+
+# v18: Ridge, polished (Erudition 0.18.2)
+
+## Goal
+
+The page keeps Ridge's palette, faces, layout, ridge and ruler, and loses the signs of slop an unslop audit found in it: red only where DIRECTION.md says, one kind of divider, chart labels that are words, and header labels that fit on one line.
+
+## Where it comes from
+
+On 2026-12-21 the user installed unslop (heydamir/unslop, CC BY 4.0) as a user-scope plugin for the work account and ran its audit on 0.18.1. Its verdict was **light slop**: Ridge is a designed screen, so polish mode applies, and nothing is redesigned. The user compared three wireframes (before, A "polish inside Ridge", B "unslop's full rules") and picked **A**. The wireframe was a scratch file of that session; what it shows is written into the tickets below, so nothing depends on the file.
+
+The audit, each finding with where it lives:
+
+| # | Sign | Where |
+|---|---|---|
+| S1 | Three kinds of line compete: the page's hairline grid, the rulers and card borders | `style.css` `body` background |
+| S2 | Counts and "new" in red, which DIRECTION.md says never happens | rail `N new`, `N to fix`; `.new` in Log |
+| S3 | Header tile labels wrap onto two lines | Home `THREADS WORKING`, `WAITING ON YOU`; project `OBJECTIVES DONE`, `LAST TOUCHED`; Settings `KEPT FOR` holds a 4-line sentence |
+| S4 | The ridge chart carries up to six boxed labels; the step labels are raw ids and paths (`01-PROJECTS/BAKERY/BAKERY.MD`, `MULTIEDIT`, `NOT IN THE TRANSCRIPT`) that overlap | `ridge.js` `place`, `threadpage._label` |
+| S5 | Red on decoration: waiting cards' index (`01`), account tags and search's kind chips on the red-tinted surface, ticked checkboxes | `waiting.js`, `.tag`, `search.js`, `style.css` checkbox |
+| S6 | Raw folder names: a memory's place in search reads `-code-shop` | `search.js` |
+
+Kept on purpose: uppercase mono labels (the drafting-sheet voice, B's change), Anton section labels, the ruler, the one filled button. The project view's lowercase decisions ("prices in one table.") are the test vault's own text, not a bug.
+
+## In scope
+
+| Ticket | What |
+|---|---|
+| 01 quiet-ground | S1 and S2: no background grid; rail counts muted, Health's with a red dot; `.new` not red |
+| 02 tiles | S3: one-line tile labels on Home and the project view; Settings' sentence out of its tile |
+| 03 ridge-labels | S4: boxes only for where it compacts, each compaction and now; steps as dots named by their file or tool |
+| 04 quiet-marks | S5 and S6 |
+| 05 red-rule | A page check that fails when red is used outside DIRECTION.md's list |
+| 06 release | DESIGN.md and DIRECTION.md brought in line, README if it describes any of it, the `release/0.18.2` PR |
+| 07 smoke-run | 0.18.2 on the real setup, with v17's remaining smoke steps (Windows, a real Compact, a server off and on) |
+
+## Non-goals
+
+- B: sentence-case labels, 12 px mono, no tracking.
+- Any new colour role, face, weight, divider or panel (DIRECTION.md's ask-first list). This version only removes things.
+- The page writes (the council's B), memory hygiene (C), context depth (D) and correction → skill promotion (G). They move one version on: v19 onward.
+- Copy changes beyond the labels named here.
+
+## Decisions
+
+| # | Decision | Why | Beat |
+|---|---|---|---|
+| D1 | v18 is this polish, released as 0.18.2; v17 closes now with its Mac smoke half done, and its Windows half and step 4 move to v18's smoke run | nothing left half-open; the next smoke run runs them anyway (user, 2026-12-21) | keep v17 open; log A as v17 post-release polish |
+| D2 | Tile labels get shorter words, the tiles keep their width | the title area keeps its width at 1280 and 560 (user) | wider tiles |
+| D3 | The background grid goes, with its `--grid-line` variable and DESIGN.md's `spacing.grid` token; DIRECTION.md records the departure from the frames | the ruler is the one divider, as the thesis says (user) | keep the token unused |
+| D4 | The red-rule check, A on the other views, and the casing check are in scope; the casing "bug" was the fixture's own text | user's picks | — |
+| D5 | Build sequential | 01, 03, 04 and 05 all touch `style.css` or DIRECTION.md, so no wave has two tickets with disjoint files | orchestrated |
+
+## Amendments
+
+(none yet)

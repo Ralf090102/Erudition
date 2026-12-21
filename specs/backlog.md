@@ -253,3 +253,8 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 ## Digest drafts from T3-relayed messages (raised 2026-12-19, user approved for the backlog)
 
 - On 2026-12-19 the digest wrote 13 `auto:session@mac` drafts for the tuncarp account whose text was only T3's relay header ("T3 Code: the agent in T3 thread…", "this message came through T3 Code's tools…"); all 13 were discarded. A session whose user turns are all T3-relayed messages (another thread or a tool, not the user typing) should yield no draft, or a draft summarising the work, never the header. Test: a transcript of relayed turns only produces no pending line.
+
+## From v18 planning (2026-12-21)
+
+- **unslop's option B** (sentence-case labels at 12 px, no tracking): not picked; A keeps Ridge's uppercase mono voice. Revisit if the labels read as too small beside a chat.
+- **The council's order after v17** (page writes, memory hygiene, context depth, correction → skill promotion) moves one version on: v19 onward. The early-December transcripts that the last one needs still have to be counted before early January 2027.
