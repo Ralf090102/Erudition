@@ -341,7 +341,8 @@ def step_of(name: str, target: str | None = None, kind: str = "path") -> dict:
     (step_of("MultiEdit"), None, "MultiEdit"),
     (step_of("Grep", "garden/beds", kind="text"), None, "garden/beds"),
     (step_of("Read", "05-Self/Journal.md"), "acme", threadpage.HIDDEN_NOTE),
-], ids=["vault note", "posix path", "windows path", "spaces and dots", "tool", "text target", "hidden from acme"])
+    ({"items": [{"name": "Read", "kind": "file", "tokens": 900, "target": "", "target_kind": "path"}]}, None, "Read"),
+], ids=["vault note", "posix path", "windows path", "spaces and dots", "tool", "text target", "hidden from acme", "empty path"])
 def test_a_step_is_named_by_its_file_name_as_the_viewer_may_see_it(vault, step, viewer, label):
     """v18/03: the ridge's tip has room for a name, not a path."""
     shown = threadpage.Shown(vault, acme_view(vault) if viewer else None)

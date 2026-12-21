@@ -101,7 +101,7 @@ function place(labels) {
 
 /* A step's largest item as the ridge names it: a path by its file name,
    written with either separator, as `threadpage._label` does for Home. */
-export const stepName = item => item.target_kind === "path" ? item.target.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || item.target
+export const stepName = item => item.target_kind === "path" ? item.target.replace(/[\\/]+$/, "").split(/[\\/]/).pop() || item.target || item.name
   : item.target || item.name;
 
 /* `points` are `[iso time, tokens]`, oldest first; `marks` are moments worth

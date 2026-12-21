@@ -1120,3 +1120,15 @@ def check_compact_counts_from_when_it_is_pressed(site: Callable[..., Site]) -> N
             pass
     page.wait_for_timeout(300)
     assert form.get_by_text("Compacted", exact=True).count() == 0, form.inner_text()
+
+
+def check_a_pressed_setting_is_on_the_neutral_surface(site: Callable[..., Site]) -> None:
+    """v18's bug sweep: a picked state is no accent (DIRECTION.md), so the
+    pressed choice sits on the code surface, as a tag does."""
+    for scheme in ("light", "dark"):
+        s, page = opened_setup(site, scheme)
+        tidy = control(page, "tidy, skill")
+        on = tidy.locator("[aria-pressed=true]")
+        assert on.evaluate("el => getComputedStyle(el).backgroundColor") == role_color(page, "--code-bg"), scheme
+        assert [use for use in red_uses(page) if "segmented" in use["at"]] == [], scheme
+        s.close()

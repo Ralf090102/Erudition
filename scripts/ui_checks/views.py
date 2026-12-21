@@ -877,6 +877,8 @@ def check_search_names_a_hits_kind_in_words_and_a_memorys_place_plainly(site: Ca
     assert kinds and len(kinds) == page.locator(".hit").count() and {colour for _, colour in kinds} == {muted}, kinds
     memory = page.locator(".hit", has_text="Deploying the shop")
     assert "code-shop" in memory.inner_text() and "-code-shop" not in memory.inner_text(), memory.inner_text()
+    in_vault = page.locator(".hit", has=page.locator("a[data-k*=\"Memory/style.md\"]"))
+    assert "In your notes" in in_vault.inner_text(), in_vault.inner_text()
 
 
 def check_a_ticked_box_is_in_the_text_colour(site: Callable[..., Site]) -> None:
