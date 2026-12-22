@@ -498,6 +498,19 @@ def test_the_repo_judged_is_the_only_one_whose_files_are_named(acme):
     assert said == '[[side]] declares for "planning": [[my-app-Gotchas]]. Read what you need.'
 
 
+def test_a_start_that_cannot_judge_the_repo_leaves_no_old_answer(acme):
+    """The judge stands in for git failing at the second start."""
+    acme.declare(MIXED)
+    acme.prompt("planning")
+
+    def fails(*_):
+        raise OSError("no git")
+
+    acme.monkeypatch.setattr(hook_inputs, "_judged_zone", fails)
+    acme.start("compact")
+    assert acme.prompt("planning") == '[[my-app]] declares for "planning": [[my-app-Gotchas]]. Read what you need.'
+
+
 @pytest.mark.parametrize("source", ["startup", "resume", "clear", "compact"])
 def test_every_start_judges_the_repo_again_and_only_a_compaction_forgets(acme, source):
     acme.declare(MIXED)

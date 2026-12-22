@@ -250,6 +250,18 @@ def test_stale_takeover_leaves_the_lock_to_a_takeover_in_progress(tmp_path):
     assert lock.exists() and guard.exists()
 
 
+def test_a_short_wait_ends_though_a_takeover_died_too(tmp_path):
+    lock = tmp_path / "log.lock"
+    ended = subprocess.Popen([sys.executable, "-c", ""])
+    ended.wait()
+    lock.write_text(f"{ended.pid} {machine_name()}", encoding="utf-8")
+    (tmp_path / "log.lock.takeover").write_text("", encoding="utf-8")
+    begun = time.monotonic()
+    with pytest.raises(TimeoutError), logline.file_lock(lock, wait=0.2):
+        pass
+    assert time.monotonic() - begun < 2
+
+
 def test_stale_takeover_clears_a_guard_left_by_a_dead_takeover(tmp_path):
     lock = tmp_path / "log.lock"
     lock.write_text("123", encoding="utf-8")

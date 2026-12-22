@@ -202,19 +202,20 @@ def _drop_old(folder: Path) -> None:
 def at_start(config: EruditionConfig, hook_input: dict, view: AccountView | None = None) -> list[str]:
     """The lines a session start adds: the `always:` inputs. After a
     compaction the session's `when` inputs are news again, and every start
-    judges an account's repo for the prompts to come. Never raises: the
+    judges an account's repo for the prompts to come, forgetting the last
+    answer first: one that fails half-way leaves none. Never raises: the
     start's other lines go out without these. A manifest or interface that
     doesn't parse is left to the lines before these and to `prompt`, which
     says so at every prompt."""
     try:
         state = _state(config.vault_path, hook_input)
         kept = _kept(state) if state else _Kept()
-        if state and hook_input.get("source") == "compact":
-            kept = replace(kept, given=())
-            _keep(config.vault_path, state, kept)
+        unjudged = _Kept(() if hook_input.get("source") == "compact" else kept.given)
+        if state and unjudged != kept:
+            _keep(config.vault_path, state, unjudged)
         here = _Declared(config, hook_input, view, lambda repo: _judged_zone(config, view, repo) if view else None)
         if state:
-            _keep(config.vault_path, state, _Kept(kept.given, here.repo if here.zone else "", here.zone))
+            _keep(config.vault_path, state, replace(unjudged, repo=here.repo if here.zone else "", zone=here.zone))
         return _always(here)
     except (ManifestError, InterfaceError):
         return []
