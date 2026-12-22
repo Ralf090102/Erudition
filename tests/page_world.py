@@ -282,8 +282,8 @@ here = Path(sys.argv[0]).parent
 if sys.argv[1:3] == ["thread", "show"]:
     pending, status, asked = here / "t3-pending", here / "t3-status", here / "t3-questions"
     count = int(pending.read_text()) if pending.exists() else 0
-    with open(here / "t3-shown.txt", "a", encoding="utf-8") as shown:
-        shown.write(sys.argv[3] + "\\n")
+    (here / "t3-shown").mkdir(exist_ok=True)
+    (here / "t3-shown" / sys.argv[3]).touch()
     print(json.dumps({"thread": {
         "threadId": sys.argv[3], "projectId": "p-page", "providerInstanceId": "page", "pendingRequestCount": count,
         "status": status.read_text().strip() if status.exists() else "completed",
@@ -302,7 +302,9 @@ def fake_t3(folder: Path, monkeypatch) -> None:
     """T3 Code's `t3` as the page uses it: `thread show` says how many
     requests wait (`t3-pending` beside it, else none), the thread's status
     (`t3-status`, else completed), the open questions' request ids
-    (`t3-questions`) and its link, and writes the thread to `t3-shown.txt`;
+    (`t3-questions`) and its link, and leaves a file named by the thread in
+    `t3-shown/`, since the page asks about several threads at once and two
+    appends to one file can land on the same spot on Windows;
     `thread send --json` writes the message to `t3-sent.jsonl` beside it
     and says it was queued. The real one's shape is v16's fact 4, v17's 01
     §1 and §2 and 03's spike, and threadpage's `t3_thread` and `_send`."""
