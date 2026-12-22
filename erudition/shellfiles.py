@@ -3,8 +3,10 @@
 `read_by` knows the programs that print, search or filter the files they are
 given, and `git show <rev>:<path>`. Nothing on disk is looked at, so a name
 counts only when the command spells it out and it looks like a file's. Known
-misses: a script's own reads, a `cd` in parentheses (it counts for what
-follows them) and the `cd` of one `$(…)` for a later one of the same command.
+misses: a script's own reads, what is read by a relative name after a `cd`
+to a folder only the run knows (`cd "$(git rev-parse --show-toplevel)"`), a
+`cd` in parentheses (it counts for what follows them) and the `cd` of one
+`$(…)` for a later one of the same command.
 """
 
 from __future__ import annotations
@@ -225,10 +227,10 @@ def _operands(words: list[str], program: _Program) -> tuple[list[str], set[str]]
 def _git(shell: _Shell, words: list[str]) -> None:
     """The files of a `git show <rev>:<path>`, a path git counts from the
     repo's top: `-C`'s folder, else the one the command started in, or the
-    one it moved to when that is outside it. None when that isn't known."""
+    one it moved to when that is outside it. None when either isn't known."""
     folder = shell.folder
-    is_below = folder and shell.start and _inside(folder, shell.start) is not None
-    top = shell.start if is_below else folder
+    is_outside = folder and shell.start and _inside(folder, shell.start) is None
+    top = folder if is_outside or folder is None else shell.start
     while words and words[0].startswith("-"):
         if words[0] == "-C" and len(words) > 1:
             top = folder = shell.place(words[1], folder)

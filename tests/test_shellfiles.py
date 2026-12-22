@@ -159,7 +159,7 @@ def test_a_command_that_cannot_be_read_reads_nothing(command):
 
 def test_without_a_folder_only_a_whole_path_is_told():
     assert read_by("cat a.md /abs/b.md", "") == ["/abs/b.md"]
-    assert read_by("git show HEAD:a.md; cd /abs; git show HEAD:b.md", "") == ["/abs/b.md"]
+    assert read_by("git show HEAD:a.md; cd /abs && cd specs; git show HEAD:specs/b.md", "") == []
 
 
 def test_at_most_so_many_files_are_told():
