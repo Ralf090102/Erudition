@@ -6,8 +6,8 @@ The project's `specs/` as a timeline on the project page (D5, D11, D16). Built l
 
 1. A "Roadmap" section on the project page, after Threads, when the project's note has a `repo:` the resolver accepts (rule 2).
 2. **One resolver**, shared by `render._attach_board` and `roadmap.py` (new), so the Dashboard and the page agree:
-   - `repo:` must be a single folder name (no `/`, `\`, `..`, `~`, drive or URL scheme); it names `projects_root / <name>` on this machine (`manifest.current_host()`), which, resolved, must lie inside `projects_root`. Anything else: no repo (the Dashboard shows the project without a board, as for a URL today). `render` accepts an existing absolute path today, which `erudition lint` already warns about (L1); such a note loses its Dashboard board, and the README says so.
-   - For an account other than personal, the repo's zone (`access.repo_zone(view.table, repo_dir, remote, projects_root, …)`) must be a zone the account holds; else no repo. Personal sees any accepted repo. The Dashboard's boards stay personal-only, as now.
+   - `repo:` must be a single folder name (no `/`, `\`, `.`, `..`, `~`, drive or URL scheme); it names `projects_root / <name>` on this machine (`manifest.current_host()`), which, resolved, must lie inside `projects_root`. Anything else: no repo (the Dashboard shows the project without a board, as for a URL today). `render` accepts an existing absolute path today, which `erudition lint` already warns about (L1); such a note loses its Dashboard board, and the README says so.
+   - For an account other than personal, the repo's zone (`access.repo_zone(view.table, repo_dir, remote, projects_root, …)`) must be a zone the account may read; else no repo. That check comes before the folder is looked for: a missing folder has no origin, so only a zone's `repos` can place it, and otherwise it gives no section either. Else an account could learn which repos are on the machine by writing names into its own note. Personal sees any accepted repo. The Dashboard's boards stay personal-only, as now.
    - A file under `specs/` is read only if it resolves inside the repo.
    - No path from the resolver is sent to the page.
 3. `roadmap.py` reads `specs/board.md`: each heading that starts `## vN` (what follows the number varies), with the first table under it.
@@ -20,12 +20,12 @@ The project's `specs/` as a timeline on the project page (D5, D11, D16). Built l
    - Versions are ordered by number, newest first: v19, v18, …, v10, v9, …, v1. A version in the board with no plan, or a plan with no board table, is drawn with what is known.
 5. The page draws one vertical timeline, as Activity draws its days: each version a dot with its name, title and status. Every version with `status: building` is open (with none building, the newest); open: its goal, its tickets grouped by wave (name, status, evidence muted and cut at 160 characters with "…", the whole in its `title`), its amendments. Every other version is one line and opens on click (a disclosure; several may be open).
 6. A wave with more than 12 tickets shows 12 and "N more", and so do more than 8 amendments after the first 8; "N more" shows the rest.
-7. Its own route, `POST /api/roadmap` `{path}` (D16), behind the same checks as `/api/project`. The page asks it when the project's view is entered or loaded again by hand, not with the home poll or an older Activity page; until it answers, the section says "Loading". Nothing is stored.
+7. Its own route, `POST /api/roadmap` `{path}` (D16), behind the same checks as `/api/project`. The page asks it when the project's view is entered or loaded again by hand, not with the home poll or an older Activity page; until it first answers, nothing is drawn, since only the answer says whether there is a section. Nothing is stored.
 
 ## States
 
 - No `repo:`, or one the resolver refuses: no section.
-- The repo folder missing on this machine: "The repo isn't on this machine."
+- The repo folder missing on this machine: "The repo isn't on this machine." (another account: only as rule 2 says).
 - No `specs/`, or no board and no plans: "No roadmap yet."
 - The route fails: the section says why, with the rest of the page as it is.
 - 400 to 1280 px, night and day.
@@ -36,7 +36,7 @@ Ticket bodies, editing, a roadmap across projects, a time-scaled chart.
 
 ## Files
 
-**May touch:** `erudition/roadmap.py` (new), `erudition/render.py` (the shared resolver), `erudition/ui.py` (the route), `erudition/ui_static/project.js`, `erudition/ui_static/project.css`, `README.md` (the `repo:` sentence), `tests/test_roadmap.py` (new), `tests/test_render_dashboard.py` (new cases only), `tests/test_ui_routes.py`, `tests/test_canary_v6.py` (its own section), `tests/page_world.py` (a `repo:` and `specs/` for the Bakery), `tests/fixtures/page/*.json`, `scripts/ui_checks/project.py`.
+**May touch:** `erudition/roadmap.py` (new), `erudition/render.py` (the shared resolver), `erudition/ui.py` (the route), `erudition/ui_static/project.js`, `erudition/ui_static/project.css`, `README.md` (the `repo:` sentence), `tests/test_roadmap.py` (new), `tests/test_render_dashboard.py` (new cases only), `tests/test_ui_routes.py`, `tests/test_canary_v6.py` (its own section), `tests/page_world.py` (`specs/` in the Bakery's repo), `tests/ui_world.py` (acme's zone gets the `remotes` that place it), `tests/fixtures/page/*.json`, `scripts/ui_checks/project.py`.
 **Must not touch:** `gate.py` (it keeps its own plan reader), `hooks.py`, `access.py`, `project.py`.
 
 ## Depends on
