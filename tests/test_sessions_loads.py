@@ -90,7 +90,7 @@ def whole() -> Log:
 
 
 REPORTED = "<task-notification> <task-id>a1</task-id> </task-notificati…"
-SUMMED_UP = "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary>The tests\npassed</summary>\n</task-notification>"
+SUMMED_UP = "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary>&quot;lint &amp;&amp; test&quot;\npassed</summary>\n</task-notification>"
 RELAYED_AS = '[T3 Code: the agent in T3 thread "Plan the beds" sent this…'
 MODEL, PROGRAM = {"by": "model"}, {"by": "program"}
 
@@ -153,7 +153,7 @@ def test_a_background_tasks_turn_says_what_its_report_sums_up(tmp_path):
     for report in (SUMMED_UP, SUMMED_UP.replace("</summary>", "")):
         attached(log, type="queued_command", prompt=report, commandMode="task-notification", origin=TASK)
     start, whole, cut = told(read(log.data(), tmp_path), "target")
-    assert whole[2] == "The tests passed" and cut[2].startswith("<task-notification> <task-id>")
+    assert whole[2] == '"lint && test" passed' and cut[2].startswith("<task-notification> <task-id>")
     assert whole[3][0][2] == cut[3][0][2] == cut[2], "the item keeps the report's own first words"
 
 

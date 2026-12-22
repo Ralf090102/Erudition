@@ -4,6 +4,7 @@ HTTP here, and nothing is written to disk."""
 from __future__ import annotations
 
 import contextlib
+import os
 import re
 import sys
 import threading
@@ -292,25 +293,26 @@ class Comparison:
                 self.news.notify_all()
 
     def _look(self, look: _Look, turn: int) -> _Kept:
-        """A transcript that can't be read lists no session. The provider
-        reads one it can't open as empty, so what lists none, and one that
-        was listed and now names no folder, may do so the next time."""
+        """A transcript that can't be read lists no session until the next
+        round. The provider reads one it can't open as empty, and the
+        machine's settings say nothing while they are away: a session
+        without a folder, or without the repo's, is one that wasn't read."""
         transcript, stamp = look.transcript, look.transcript.stamp
         try:
             if look.folder is None or look.place is None:
                 glanced = transcript.provider.glance(transcript.listed_as)
                 return _Kept(stamp, turn, glanced.cwd) if glanced else _Kept(None, turn, None)
             record = transcript.provider.open(transcript.listed_as).read()
-            if not record.cwds:
-                return _Kept(None, turn, None)
             roots = sessionrepo.roots(self.config, look.place[0], record.cwds)
+            if not record.cwds or os.path.join(str(Path(look.place[1]).expanduser()), look.place[0]) not in roots:
+                return _Kept(None, turn, None)
             return _Kept(stamp, turn, look.folder, look.place, record.words, [
                 name for path in record.reads if (name := self._name(path, roots))])
         except Exception as exc:  # noqa: BLE001
             with contextlib.suppress(OSError, ValueError):
                 print(f"erudition ui: a session couldn't be read for a project's inputs ({type(exc).__name__}); it isn't counted.",
                       file=sys.stderr, flush=True)
-            return _Kept(stamp, turn, None)
+            return _Kept(None, turn, None)
 
     def _name(self, path: str, roots: tuple[str, ...]) -> Name | None:
         """The file a session named by `path`; None for one in neither the

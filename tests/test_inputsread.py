@@ -132,10 +132,12 @@ class Session(page_world.Transcript):
 
 def answer(comparison: Comparison, view: AccountView | None = None, rel: str = BAKERY) -> dict | None:
     """What the page has once it has asked until the answer is ready."""
-    for _ in range(200):
+    until = time.monotonic() + 60
+    while time.monotonic() < until:
         said = comparison.document(rel, view)
         if said is None or said["state"] == "ready":
             return said
+        time.sleep(0.005)
     raise AssertionError("never ready")
 
 
@@ -499,6 +501,33 @@ def test_a_transcript_that_cant_be_opened_for_now_is_read_the_next_time(world, c
     assert said is not None and (said["of"], reads_of(said)) == (2, [2])
 
 
+@pytest.mark.parametrize("trouble", ["can't be parsed", "is gone", "can't be opened"])
+def test_settings_that_cant_be_read_for_now_cost_no_session_its_reads(world, comparison, monkeypatch, trouble):
+    """The machine's settings say where the repo lies. They are in the middle
+    of a merge while the sessions are read, and whole again afterwards."""
+    declare(world, "always: `specs/board.md`")
+    for days in range(3):
+        read_the_board(world, days_ago=days)
+    settings = world / "my-vault" / DEFAULT_MANIFEST_PATH
+    whole, real = settings.read_bytes(), sessionrepo.roots
+
+    def roots(config, repo: str, folders) -> tuple[str, ...]:
+        if trouble == "can't be opened":
+            raise OSError(24, "Too many open files")
+        settings.write_bytes(b"<<<<<<< ours\n") if trouble == "can't be parsed" else settings.unlink(missing_ok=True)
+        try:
+            return real(config, repo, folders)
+        finally:
+            settings.write_bytes(whole)
+
+    monkeypatch.setattr(sessionrepo, "roots", roots)
+    said = answer(comparison)
+    assert said is not None and (said["of"], reads_of(said)) == (0, [0])
+    monkeypatch.setattr(sessionrepo, "roots", real)
+    said = answer(comparison)
+    assert said is not None and (said["of"], reads_of(said)) == (3, [3])
+
+
 def test_an_error_that_cant_be_said_ends_nothing(world, comparison, monkeypatch):
     """The page's log is on a full disk."""
     declare(world, "always: `specs/board.md`")
@@ -525,10 +554,10 @@ def test_an_error_that_cant_be_said_ends_nothing(world, comparison, monkeypatch)
 def test_who_asks_last_is_read_for_first(world, comparison, provider, monkeypatch):
     """An account doesn't wait for all that the personal page has read. Every
     session is known, and has grown since."""
-    monkeypatch.setattr(inputsread, "WAIT", 0.0)
     declare(world, "always: `specs/board.md`")
     paths = [*(read_the_board(world, days_ago=days) for days in range(4)), read_the_board(world, "acme", days_ago=9)]
     assert reads_of(answer(comparison)) == [5]
+    monkeypatch.setattr(inputsread, "WAIT", 0.0)
     for path in paths:
         status = path.stat()
         grow(path, world, "README.md")
@@ -540,7 +569,8 @@ def test_who_asks_last_is_read_for_first(world, comparison, provider, monkeypatc
     assert provider.begun.wait(20)
     comparison.document(BAKERY, acme(world))
     provider.may_read.set()
-    answer(comparison)
+    with comparison.news:
+        assert comparison.news.wait_for(lambda: not comparison.queue, 60)
     assert provider.opened == [paths[0], paths[4], *paths[1:4]]
 
 
@@ -565,11 +595,14 @@ def test_the_server_ends_while_a_transcript_is_read(world, provider):
     provider.may_read.clear()
     server = ui.Server(ui_world.config(), ui.Limits(), ("true",))
     threading.Thread(target=server.serve_forever, args=(0.02,), daemon=True).start()
-    asked = [server.declared_inputs({"path": BAKERY}, None)["inputs"]["state"] for _ in range(2)]
+    asked = []
+    while not provider.begun.is_set():
+        asked.append(server.declared_inputs({"path": BAKERY}, None)["inputs"]["state"])
+        assert len(asked) < 200, "never read"
     ending = threading.Thread(target=server.finish, daemon=True)
     ending.start()
     ending.join(2)
-    assert not ending.is_alive() and asked == ["reading"] * 2
+    assert not ending.is_alive() and set(asked) == {"reading"}
     provider.may_read.set()
     worker = server.inputs.worker
     assert worker is not None

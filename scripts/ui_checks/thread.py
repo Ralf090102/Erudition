@@ -1562,14 +1562,21 @@ def check_how_it_got_here_is_of_the_thread_that_shows(site: Callable[..., Site])
     held[0].fulfill(json={"tree": late})
     page.wait_for_timeout(500)
     assert page.get_by_text("Of the thread that was left").count() == 0 and page.get_by_text("Reading how it got here\u2026").count() == 1
+    held[1].fulfill(json={"tree": late})
+    page = s.beside("thread-bakery")
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    held.clear()
+    page.route("**/api/load-tree", held.append)
+    page.get_by_role("button", name=HOW).click()
+    soon(page, lambda: len(held) == 1)
     answers(page, "/api/thread", lambda said: said["context"].update(tokens=said["context"]["tokens"] + 1_000))
     with page.expect_response(lambda answer: answer.url.endswith("/api/thread"), timeout=12_000):
         pass
     page.wait_for_timeout(300)
     go(page, "#/memories")
-    held[1].fulfill(json={"tree": late})
+    held[0].fulfill(json={"tree": late})
     page.wait_for_timeout(7_000)
-    assert len(held) == 2, [route.request.post_data_json for route in held]
+    assert len(held) == 1, [route.request.post_data_json for route in held]
 
 
 def check_a_file_of_windows_in_how_it_got_here_is_no_link(site: Callable[..., Site]) -> None:
