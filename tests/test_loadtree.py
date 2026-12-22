@@ -10,6 +10,7 @@ an item's tokens are its characters."""
 
 from __future__ import annotations
 
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -18,7 +19,7 @@ from test_sessions_loads import RELAYED, RELAYED_AS, REPORT, REPORTED, TASK, hoo
 
 import page_world
 import ui_world
-from erudition import access, inputs, loadtree, threadpage
+from erudition import access, inputs, loadtree, roadmap, threadpage
 from erudition.access import AccountView
 
 INPUTS = """
@@ -277,6 +278,19 @@ def test_a_repo_of_a_zone_the_account_may_read_needs_no_project(world, acme):
     log = Log(cwd=str(world / "elsewhere"))
     reads(world, log, "code/Shop-Site/menu.py", "code/Garden/plan.md")
     assert [row["target"] for row in rows(tree(world, log, acme))] == [str(world / "code/Shop-Site/menu.py"), "a file"]
+
+
+def test_whether_a_repo_may_be_read_is_judged_once_an_answer(world, acme, monkeypatch):
+    """Judging one runs git, and the next answer may be another viewer's."""
+    log = Log(cwd=str(world / "elsewhere"))
+    reads(world, log, "code/Shop-Site/menu.py", "code/Shop-Site/specs/board.md", "code/Shop-Site/docs/form.md")
+    judged: list[str] = []
+    real = roadmap._may_read
+    monkeypatch.setattr(roadmap, "_may_read", lambda repo, *more: (judged.append(repo.name), real(repo, *more))[1])
+    assert "a file" not in [row["target"] for row in rows(tree(world, log, acme))]
+    assert judged == ["Shop-Site"]
+    ungranted = replace(acme.table, accounts={**acme.table.accounts, "acme": replace(acme.table.accounts["acme"], grants=())})
+    assert [row["target"] for row in rows(tree(world, log, replace(acme, table=ungranted)))] == ["a file"]
 
 
 def test_a_project_an_account_may_not_read_declares_it_nothing(world, acme):

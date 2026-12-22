@@ -56,7 +56,8 @@ def test_a_version_folder_counts_for_any_where_vn_is_declared():
 def test_a_declared_version_leaves_the_others_undeclared():
     sessions = [reading("", "specs/v18/plan.md", "specs/v19/plan.md")] * 3
     assert inputsread.compare(declared("always: `specs/v18/plan.md`"), sessions).often == [(("repo", "specs/vN/plan.md"), 3)]
-    assert inputsread.compare(declared("always: `specs/v18/plan.md`, `specs/v19/plan.md`"), sessions).often == []
+    for whole in ("always: `specs/v18/plan.md`, `specs/v19/plan.md`", "always: `specs/vN/plan.md`"):
+        assert inputsread.compare(declared(whole), sessions).often == []
 
 
 def test_a_file_is_one_however_its_name_is_spelled():
@@ -338,6 +339,21 @@ def test_a_second_repo_the_account_may_not_read_gives_no_file_names(world, compa
     assert sorted(judged) == ["Garden", "Shop-Site"], "judging one runs git"
 
 
+def test_a_projects_folder_told_from_the_home_folder_counts_its_sessions(world, comparison):
+    (world / "code").rename(world / "home/code")
+    manifest = world / "my-vault" / DEFAULT_MANIFEST_PATH
+    text = manifest.read_text(encoding="utf-8")
+    told = f'projects_root = "{(world / "code").as_posix()}"'
+    assert told in text
+    manifest.write_text(text.replace(told, 'projects_root = "~/code"'), encoding="utf-8")
+    declare(world, "always: `specs/board.md`")
+    session = Session(world, "home/code/Shop-Site")
+    session.reads("specs/board.md")
+    session.ends()
+    said = answer(comparison)
+    assert said is not None and (said["of"], reads_of(said)) == (1, [1])
+
+
 # --- the work -------------------------------------------------------------------------------
 
 
@@ -504,7 +520,9 @@ def test_a_transcript_that_cant_be_opened_for_now_is_read_the_next_time(world, c
 @pytest.mark.parametrize("trouble", ["can't be parsed", "is gone", "can't be opened"])
 def test_settings_that_cant_be_read_for_now_cost_no_session_its_reads(world, comparison, monkeypatch, trouble):
     """The machine's settings say where the repo lies. They are in the middle
-    of a merge while the sessions are read, and whole again afterwards."""
+    of a merge while the sessions are read, and whole again afterwards. One
+    question waits for all of it: another would meet them half-way."""
+    monkeypatch.setattr(inputsread, "WAIT", 60.0)
     declare(world, "always: `specs/board.md`")
     for days in range(3):
         read_the_board(world, days_ago=days)

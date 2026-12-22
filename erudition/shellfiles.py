@@ -225,9 +225,10 @@ def _operands(words: list[str], program: _Program) -> tuple[list[str], set[str]]
 def _git(shell: _Shell, words: list[str]) -> None:
     """The files of a `git show <rev>:<path>`, a path git counts from the
     repo's top: `-C`'s folder, else the one the command started in, or the
-    one it moved to when that is outside it."""
+    one it moved to when that is outside it. None when that isn't known."""
     folder = shell.folder
-    top = folder if folder and shell.start and _inside(folder, shell.start) is None else shell.start
+    is_below = folder and shell.start and _inside(folder, shell.start) is not None
+    top = shell.start if is_below else folder
     while words and words[0].startswith("-"):
         if words[0] == "-C" and len(words) > 1:
             top = folder = shell.place(words[1], folder)
