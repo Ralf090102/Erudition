@@ -94,6 +94,44 @@ def test_an_access_command_reads_the_folders_config(machine, capsys):
     assert ended == 1 and out.startswith(f"Can't read the machine manifest {manifest}: ")
 
 
+def test_the_verdict_counts_are_those_of_the_folders_vault(machine, capsys):
+    _write(machine / "shell/erudition.toml", f"vault_path = '{machine / 'gone'}'\n")
+    ended, out, _ = _said(capsys, "digest", "--stats")
+    assert ended == 1 and out.startswith("⚠️ digest: ") and str(machine / "gone") in out
+
+
+def _knows_acme(root: Path, monkeypatch, vault: str) -> None:
+    """`vault` approves the account `acme`, and the shell runs as it."""
+    (root / "home/.claude-acme").mkdir(parents=True)
+    _write(root / vault / DEFAULT_MANIFEST_PATH, """\
+[access]
+schema = 2
+
+[accounts.acme]
+config_dir = "~/.claude-acme"
+grants = [{ zone = "professional/acme", allow = ["read"] }]
+
+[zones."professional/acme"]
+notes = ["Acme"]
+""")
+    approve(root / vault)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(root / "home/.claude-acme"))
+
+
+def test_a_refused_command_names_the_account_of_the_folders_vault(machine, monkeypatch, capsys):
+    _write(machine / "shell/erudition.toml", f"vault_path = '{machine / 'other'}'\n")
+    _knows_acme(machine, monkeypatch, "other")
+    assert _said(capsys, "bootstrap")[1].strip().endswith("(this is acme).")
+
+
+def test_an_accounts_session_start_reads_the_configs_manifest(machine, monkeypatch, capsys):
+    _knows_acme(machine, monkeypatch, "mine")
+    _user_config(machine, f"manifest_path = '{ELSEWHERE}'\n")
+    _write(machine / "mine" / ELSEWHERE, 'erudition_version = "9.9.9"\n')
+    assert hooks.run_hook_cli(["hook", "session-start", "--scope", "acme"], stdin_text="{}") == 0
+    assert "differs from the pinned 9.9.9." in json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+
+
 @pytest.mark.parametrize("broken", [_the_folders_vault_is_broken, _the_manifest_elsewhere_is_broken])
 def test_the_ticket_gate_allows_and_says_why(machine, capsys, broken):
     manifest = broken(machine)
