@@ -16,6 +16,7 @@ import base64
 import binascii
 import datetime as dt
 import hashlib
+import html
 import json
 import os
 import re
@@ -1192,7 +1193,7 @@ class _ClaudeLog:
         said = _one_line(text, ITEM_NAME_LIMIT)
         if origin == self._TASK:
             summary, closed, _ = text.partition("<summary>")[2].partition("</summary>")
-            self._turn("task", _one_line(summary, ITEM_NAME_LIMIT) if closed else said, at)
+            self._turn("task", _one_line(html.unescape(summary), ITEM_NAME_LIMIT) if closed else said, at)
         return self._item(origin or "Text", "other", len(text), self._cause("task" if origin == self._TASK else "program"),
                           text=said, body=text)
 
