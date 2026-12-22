@@ -241,8 +241,9 @@ def test_a_long_hint_loses_its_why_first_and_then_whole_targets_from_the_end():
 def test_a_hint_is_known_by_its_line():
     for targets, why in ((["`a.md`"], ""), (["[[Traps]]"], "why " * 100), ([f"`{'a' * 100}.md`"] * 3, "why")):
         line = inputs.hint_line("my-app", "planning", targets, why)
-        assert inputs.is_hint(line)
-        assert inputs.is_hint(f"Another hook's line.\n{line}\r\nAnd one more.")
+        said = line.removeprefix('[[my-app]] declares for "planning": ').removesuffix(". Read what you need.")
+        assert inputs.hinted(line) == said != ""
+        assert inputs.hinted(f"Another hook's [[Line]].\n{line}\r\nAnd one more.\n{line}") == f"{said}\n{said}"
     for other in ("", "Scope tundra · repo Shop → [[my-app]]", "Declared in [[my-app]] for every session, read what you need:",
                   f"The note says {line}", line.removesuffix(" Read what you need."), line.replace(". Read", ".\nRead")):
-        assert not inputs.is_hint(other), other
+        assert inputs.hinted(other) == "", other

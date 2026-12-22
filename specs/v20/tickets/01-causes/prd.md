@@ -28,7 +28,7 @@ Facts, checked on this machine on 2026-12-22 (Claude Code 2.1.353): a `UserPromp
    A tool's result has the turn of the answer that called it; one called before the latest compaction has the first turn.
 4. **What named it**: an item that is a note, a file read with the Read tool, or a shell command that read exactly one file gets `named_by` when an earlier item since the latest compaction names that file: `{"name", "kind"}` of that item and its `target`, `target_kind`, `event` if it has them.
    - Names are taken from the text of every item but the model's own words (its replies and what it gave its calls): paths with a `/` or `\`, bare names with an extension, and the target of a `[[wikilink]]`.
-   - A path names the file when the file's path ends with it on whole parts, a wikilink when the note's name or path matches it; a bare name only when no path or wikilink does. A `UserPromptSubmit` hook's mention wins over any other; else the latest mention wins.
+   - A path names the file when the file's path ends with it on whole parts, a wikilink when the note's name or path matches it; a bare name only when no path or wikilink does. A `UserPromptSubmit` hook's mention wins over any other (since the seam: only a hint of Erudition's own); else the latest mention wins.
    - Memory and time stay bounded: at most 2,000 distinct names an item and 20,000 a session, and a transcript is read in time that grows with its size.
 5. **The files on the item**: a shell item has `files`, the paths of rule 1, when there are any.
 6. **The whole session**, never reset by a compaction:
@@ -45,7 +45,7 @@ What a compaction dropped; subagent files; files attached with `@`; variables se
 
 ## Files
 
-**May touch:** `erudition/sessions.py`, `erudition/transcript.py` (the public name), `erudition/shellfiles.py` (new), `erudition/shellread.py` (the one field), `tests/test_shellfiles.py` (new), `tests/test_sessions*.py`, `tests/test_shellread.py` or where its cases are, `tests/fixtures/` (new transcript lines).
+**May touch:** `erudition/sessions.py`, `erudition/transcript.py` (the public name), `erudition/shellfiles.py` (new), `erudition/shellread.py` (the one field, and a run of plain characters read at once), `tests/test_shellfiles.py` (new), `tests/test_sessions*.py`, `tests/test_shellread.py` or where its cases are, `tests/fixtures/` (new transcript lines).
 **Must not touch:** `erudition/guard.py`, `erudition/commands.py`, `erudition/threadpage.py`, `erudition/ui*`, any hook module.
 
 ## Depends on

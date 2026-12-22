@@ -35,7 +35,7 @@ _WORD = re.compile(r"\w+(?:-\w+)*")
 _VERSION = re.compile(r"v[0-9]{1,6}")
 _HEADING = re.compile(r"#{1,6}\s")
 _HEADING_NOISE = re.compile(r"[\s`*#^|:%\[\]]+")
-_HINT = re.compile(r"^\[\[[^\[\]\n]+\]\] declares for \"[^\"\n]+\": .+\. Read what you need\.\r?$", re.MULTILINE)
+_HINT = re.compile(r"^\[\[[^\[\]\n]+\]\] declares for \"[^\"\n]+\": (.+)\. Read what you need\.\r?$", re.MULTILINE)
 
 
 @dataclass(frozen=True)
@@ -252,6 +252,7 @@ def hint_line(project: str, word: str, targets: Sequence[str], why: str) -> str:
     return f"{line} ({why}){end}" if why else line + end
 
 
-def is_hint(text: str) -> bool:
-    """Whether a hook's text holds a line `hint_line` wrote."""
-    return _HINT.search(text) is not None
+def hinted(text: str) -> str:
+    """The targets and whys of the lines `hint_line` wrote in a hook's text,
+    a line each. Empty when it holds none."""
+    return "\n".join(_HINT.findall(text))

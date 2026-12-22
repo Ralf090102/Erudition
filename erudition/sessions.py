@@ -24,16 +24,18 @@ import subprocess
 import threading
 import time
 import uuid
+from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
+from functools import lru_cache
 from pathlib import Path
-from typing import Any, Protocol
+from typing import Any, NamedTuple, Protocol
 
-from erudition import access, commands, summarise
+from erudition import access, commands, inputs, shellfiles, summarise
 from erudition.access import AccountView
 from erudition.commands import SHELL_WRAPPERS, WRAPPER_VALUE_FLAGS
 from erudition.dailynote import _retrying, read_json
 from erudition.state import _parse as _timestamp
-from erudition.transcript import _inside, _prompt_text, _pure, _result_text, find_transcripts, unwrapped
+from erudition.transcript import _inside, _prompt_text, _pure, _result_text, find_transcripts, is_relayed, unwrapped
 
 GROWTH_POINTS = 120
 PART_LIMIT = 2000
@@ -49,9 +51,16 @@ IMAGE_PIXELS_A_TOKEN = 750
 IMAGE_TOKENS = 1600
 NEVER_USED_FROM = 10
 UNSEEN = "Not in the transcript"
+RELAYED = "Message from another thread"
+NAMES_AN_ITEM = 2_000
+NAMES_KEPT = 20_000
+NAME_LIMIT = 400
+PROMPT_HOOK = "UserPromptSubmit"
+CWDS_KEPT = 50
 
 Event = dict[str, Any]
 Step = dict[str, Any]
+Turn = dict[str, Any]
 
 
 @dataclass(frozen=True)
@@ -70,9 +79,30 @@ class Record:
     note entered the context since the last compaction, by path as given.
 
     `steps` are the answers since the latest compaction, each `{"at",
-    "tokens", "items"}`: the context's exact size at that answer and what
-    came in since the one before, each item `{"name", "kind", "chars"}` and
-    maybe a `target` (`scaled_steps`).
+    "tokens", "turn", "items"}`: the context's exact size at that answer, the
+    index of the latest turn, and what came in since the answer before, each
+    item `{"name", "kind", "chars", "cause"}` and maybe a `target`
+    (`scaled_steps`) and `files`, what a shell command read
+    (`shellfiles.read_by`). `waiting` are the items that came in since the
+    last answer. A note, a file read with the Read tool and a shell command
+    that read one file may have `named_by`: the item that named that file
+    before the call, its `name` and `kind`, its `target`, `target_kind` and
+    `event` if it has them, and `hint` when a hint of Erudition's own did
+    (`_Names`); a guess at why it was read.
+    A `cause` is `{"turn": <index>, "by"}`, with `by` one of `program`
+    (Claude Code attached it), `hook` (with its `event`), `person`, `relay`,
+    `task` and `model` (its reply, or the result of a call it made, with the
+    `skill` the answer followed).
+    `turns` are those since the latest compaction, each `{"at", "kind",
+    "text"}`. The first has the kind `start` or `compacted`, any other
+    `prompt` (a person's), `relay` (a message T3 Code relayed) or `task` (a
+    background task's report), with the item's target as `text`.
+    Three are of the whole session, whatever was compacted: `reads`, how
+    many times each file came in, by its path as given (through the read
+    tools, a shell command, a Grep of one file, or as instructions);
+    `words`, those of the prompts, a person's and relayed ones, as
+    `inputs.prompt_words` gives them; and `cwds`, the folders the
+    records name, the first `CWDS_KEPT`.
     `step_start` is the size the latest compaction left (0 without one),
     `prompts` how many prompts by a person came since it, and
     `servers_used` and `skills_used` what the session ever used. `asking`
@@ -99,6 +129,11 @@ class Record:
     servers_used: set[str] = field(default_factory=set)
     skills_used: set[str] = field(default_factory=set)
     asking: dict[str, str] = field(default_factory=dict)
+    turns: list[Turn] = field(default_factory=list)
+    waiting: list[dict[str, Any]] = field(default_factory=list)
+    reads: dict[str, int] = field(default_factory=dict)
+    words: set[str] = field(default_factory=set)
+    cwds: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -180,11 +215,41 @@ def scaled_steps(record: Record, split: Split | None = None) -> list[Step]:
         if scaled and not found:
             found, guesses = [{"name": UNSEEN, "kind": "other"}], [1.0]
         sizes = _shares(growth, guesses) if scaled else [round(guess) for guess in guesses]
-        items = [{"name": item["name"], "kind": item["kind"], "tokens": size, "source": "estimate",
-                  **{key: item[key] for key in ("target", "target_kind", "tool") if key in item}}
-                 for item, size in zip(found, sizes, strict=True)]
+        items = [_estimated(item, size) for item, size in zip(found, sizes, strict=True)]
         told.append({"at": raw["at"], "tokens": raw["tokens"], "growth": growth, "unscaled": not scaled, "items": items})
     return told
+
+
+def _estimated(item: dict[str, Any], tokens: int) -> dict[str, Any]:
+    return {"name": item["name"], "kind": item["kind"], "tokens": tokens, "source": "estimate",
+            **{key: item[key] for key in ("target", "target_kind", "tool") if key in item}}
+
+
+def loads(provider: Provider, record: Record, split: Split | None = None) -> list[Turn] | None:
+    """How the context came to hold what it holds: the record's turns, each
+    with its `items` in the order they came in. An item is that of
+    `scaled_steps` with its `cause`, `named_by` and `files` (`Record`); one
+    named `UNSEEN` has none of them and is in the latest turn before its
+    step. What came in since the last answer is unscaled. None from a
+    provider without steps. Items name paths and text: show them only
+    through an account's view."""
+    steps = steps_for(provider, record, split)
+    if steps is None:
+        return None
+    turns: list[Turn] = [{**turn, "items": []} for turn in record.turns]
+    for raw, step in zip(record.steps, steps, strict=False):
+        if raw["items"]:
+            for item, shown in zip(raw["items"], step["items"], strict=True):
+                turns[item["cause"]["turn"]]["items"].append(_caused(item, shown))
+        else:
+            turns[raw["turn"]]["items"] += step["items"]
+    for item in record.waiting:
+        turns[item["cause"]["turn"]]["items"].append(_caused(item, _estimated(item, round(item["chars"] / CHARS_A_TOKEN))))
+    return turns
+
+
+def _caused(item: dict[str, Any], shown: dict[str, Any]) -> dict[str, Any]:
+    return {**shown, **{key: item[key] for key in ("cause", "named_by", "files") if key in item}}
 
 
 def _setup_total(split: Split | None) -> int | None:
@@ -594,18 +659,21 @@ def _kept_count(value: object) -> int:
 def _chars(value: object) -> int:
     """How many characters the text in `value` holds: its strings', its
     numbers' and, inside lists and objects, their values'."""
-    total, waiting = 0, [value]
+    return sum(len(leaf) for leaf in _leaves(value))
+
+
+def _leaves(value: object) -> Iterator[str]:
+    waiting = [value]
     while waiting:
         found = waiting.pop()
         if isinstance(found, str):
-            total += len(found)
+            yield found
         elif isinstance(found, (int, float)) and not isinstance(found, bool):
-            total += len(str(found))
+            yield str(found)
         elif isinstance(found, dict):
-            waiting.extend(found.values())
+            waiting.extend(reversed(found.values()))
         elif isinstance(found, list):
-            waiting.extend(found)
-    return total
+            waiting.extend(reversed(found))
 
 
 def _raw(name: str, kind: str, chars: int, path: str = "", text: str = "") -> dict[str, Any]:
@@ -668,6 +736,116 @@ def _part(before: object, after: object) -> dict[str, Any]:
     return {**part, "cut": True} if max(len(old), len(new)) > PART_LIMIT else part
 
 
+_NAME_BYTES = bytes(ord("/") if chr(c) == "\\" else ord(chr(c).lower()) if c < 128 else c for c in range(256))
+_PARTED_BYTES = bytes(c if chr(c).isalnum() or chr(c) in "_@+~-./" or c >= 128 else ord(" ") for c in _NAME_BYTES)
+
+
+def _spelled(text: str, parted: bool = False) -> str:
+    """`text` with `/` for every separator and its ASCII letters small, as
+    one character a byte: a spelling only to compare names by, made in a
+    fraction of the time `casefold` takes. `parted` turns whatever no name
+    holds into spaces."""
+    return text.encode("utf-8", "replace").translate(_PARTED_BYTES if parted else _NAME_BYTES).decode("latin-1")
+
+
+class _Mention(NamedTuple):
+    """The item that named a file, and which of the texts since the latest
+    compaction did."""
+
+    text: int
+    item: dict[str, Any]
+
+
+class _Names:
+    """Which item last named a file, from the items' texts since the latest
+    compaction. A name is kept under one key, its case and separators
+    folded: a path without its drive and leading `./`, `../` and `~/`, a wikilink as
+    `[[<note>.md` or as the path it gives, a bare name with an extension as
+    it is. A file's path is then found by its own whole-part endings. At
+    most `NAMES_AN_ITEM` a text and `NAMES_KEPT` in all, the longest unnamed
+    dropped first. `hinted` are those a hint of Erudition's own hook on the
+    prompt named (`inputs.hinted`)."""
+
+    _FROM_A_MARK = re.compile(r"[./][^ ]*")
+    _WIKILINK = re.compile(rf"\[\[([^\[\]|#\n]{{1,{NAME_LIMIT}}})")
+
+    def __init__(self) -> None:
+        self.texts = 0
+        self.kept: dict[str, _Mention] = {}
+        self.hinted: dict[str, _Mention] = {}
+
+    def add(self, item: dict[str, Any], text: str) -> None:
+        self.texts += 1
+        named_here = _Mention(self.texts, item)
+        self.kept.update(dict.fromkeys(self._in(text)[:NAMES_AN_ITEM], named_here))
+        if item["cause"].get("event") == PROMPT_HOOK and (hints := inputs.hinted(text)):
+            self.hinted.update(dict.fromkeys(self._in(hints)[:NAMES_AN_ITEM], named_here))
+        if len(self.kept) > NAMES_KEPT:
+            latest = sorted(self.kept.items(), key=lambda entry: entry[1].text, reverse=True)
+            self.kept = dict(latest[:NAMES_KEPT - NAMES_AN_ITEM])
+            self.hinted = {name: mention for name, mention in self.hinted.items() if name in self.kept}
+
+    def of(self, path: str) -> dict[str, Any] | None:
+        """The item that named the file at `path`: by a path or a wikilink,
+        else by its bare name; among those a hint (`hint` is true), else
+        the latest."""
+        whole = re.sub("^[a-z]:/", "/", _spelled(path))
+        parts = whole.split("/")
+        paths = [whole, *("/".join(parts[n:]) for n in range(1, len(parts) - 1))] if len(parts) > 1 else []
+        for keys in ([*paths, f"[[{parts[-1]}"], parts[-1:]):
+            hints = [self.hinted[key] for key in keys if key in self.hinted]
+            found = hints or [self.kept[key] for key in keys if key in self.kept]
+            if found:
+                item = max(found, key=lambda mention: mention.text).item
+                event = item["cause"].get("event")
+                return {**{key: item[key] for key in ("name", "kind", "target", "target_kind") if key in item},
+                        **({"event": event} if event else {}), **({"hint": True} if hints else {})}
+        return None
+
+    @staticmethod
+    @lru_cache(maxsize=512)
+    def _in(text: str) -> tuple[str, ...]:
+        """The names in `text`, each once. Few words hold a separator or a
+        dot, so they are found from those marks and not word by word. A
+        session is given the same instructions and lists many times over."""
+        found: dict[str, None] = {}
+        if "[[" in text:
+            for link in _Names._WIKILINK.findall(text):
+                note = _spelled(link.strip()).removesuffix(".md") + ".md"
+                found[note if "/" in note else f"[[{note}"] = None
+        if not text.isascii():
+            for mark in "“”‘’«»…—–→·、，。「」":
+                text = text.replace(mark, " ")
+        parted = _spelled(text, parted=True)
+        words = dict.fromkeys([parted[parted.rfind(" ", 0, mark.start()) + 1:mark.end()]
+                               for mark in _Names._FROM_A_MARK.finditer(parted)])
+        for name in words:
+            if name[-1] == ".":
+                name = name.rstrip(".")
+            while name.startswith(("./", "../", "~/")):
+                name = name.partition("/")[2]
+            if len(name) <= NAME_LIMIT and (name[-1:] != "/" if "/" in name else _Names._has_extension(name)):
+                found[name] = None
+        return tuple(found)
+
+    @staticmethod
+    def _has_extension(name: str) -> bool:
+        _, dot, extension = name.rpartition(".")
+        return bool(dot) and extension.isalnum() and not extension.isdecimal()
+
+
+class _Call(NamedTuple):
+    """A tool call that waits for its result: `compactions` is how many the
+    session had when it was made, `named_by` what had named its one file."""
+
+    tool: str
+    given: dict[str, Any]
+    cause: dict[str, Any]
+    files: list[str]
+    named_by: dict[str, Any] | None
+    compactions: int
+
+
 class _ClaudeLog:
     """A Claude Code transcript's lines turned into a Record, fed in order.
 
@@ -705,22 +883,27 @@ class _ClaudeLog:
     """Claude Code's attachments that repeat its setup, each with its label
     and the item kind of the group it repeats."""
     _COMMAND = re.compile(r"<command-name>\s*/?([^<]*?)\s*</command-name>")
+    _READ = (b"user", b"assistant", b"system", b"attachment", b"custom-title", b"ai-title")
+    # platform: Claude Code opens the records of its API requests, a third of a transcript, with their type (2.1.353).
+    _OPENING = re.compile(rb'\{"type":"([\w-]+)"')
+    _TASK = "task-notification"
     _ASK = "AskUserQuestion"
 
     def __init__(self, session: str) -> None:
-        self.record = Record(session)
+        self.record = Record(session, turns=[{"at": "", "kind": "start", "text": ""}])
         self.custom_title = ""
         self.ai_title = ""
         self.first_prompt = ""
         self.points: list[tuple[str, int]] = []
         self.compaction_points: set[int] = set()
         self.calls: dict[str, tuple[str, dict[str, Any]]] = {}
-        self.tools: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.tools: dict[str, _Call] = {}
         self.running: dict[str, int] = {}
         self.answer_id: str | None = None
         self.reply: dict[str, Any] | None = None
         self.pending: list[dict[str, Any]] = []
         self.body_of: dict[str, Any] | None = None
+        self.names = _Names()
 
     @property
     def title(self) -> str:
@@ -738,9 +921,17 @@ class _ClaudeLog:
             servers_used=set(self.record.servers_used),
             skills_used=set(self.record.skills_used),
             asking=dict(self.record.asking),
+            turns=list(self.record.turns),
+            waiting=[dict(item) for item in self.pending if item["chars"] > 0],
+            reads=dict(self.record.reads),
+            words=set(self.record.words),
+            cwds=list(self.record.cwds),
         )
 
     def feed(self, line: bytes) -> None:
+        opening = self._OPENING.match(line)
+        if opening and opening.group(1) not in self._READ:
+            return
         try:
             entry = json.loads(line.decode("utf-8", "replace"))
         except (ValueError, RecursionError):
@@ -750,6 +941,9 @@ class _ClaudeLog:
         if entry.get("isSidechain"):
             self._subagent_used(entry)
             return
+        cwd = _text(entry.get("cwd"))
+        if cwd and cwd not in self.record.cwds and len(self.record.cwds) < CWDS_KEPT:
+            self.record.cwds.append(cwd)
         kind = entry.get("type")
         if kind == "custom-title":
             self.custom_title = _text(entry.get("customTitle")).strip() or self.custom_title
@@ -758,13 +952,13 @@ class _ClaudeLog:
         elif kind in ("user", "assistant", "system"):
             self._dated(entry)
             if kind == "assistant":
-                self._answer(_dict(entry.get("message")))
+                self._answer(entry)
             elif kind == "user":
                 self._user(entry)
             elif entry.get("subtype") == "compact_boundary":
                 self._compacted(_dict(entry.get("compactMetadata")))
         elif kind == "attachment":
-            self._attached(_dict(entry.get("attachment")))
+            self._attached(_dict(entry.get("attachment")), _text(entry.get("timestamp")))
 
     def _subagent_used(self, entry: dict[str, Any]) -> None:
         """A subagent's calls count as uses of their servers; its records
@@ -782,6 +976,7 @@ class _ClaudeLog:
             record.updated = stamp
             if not record.started:
                 record.started = stamp
+                record.turns[0] = {**record.turns[0], "at": stamp}
                 self._event("started")
         record.cwd = record.cwd or _text(entry.get("cwd"))
         record.entrypoint = _text(entry.get("entrypoint")) or record.entrypoint
@@ -789,8 +984,17 @@ class _ClaudeLog:
     def _event(self, kind: str, **fields: Any) -> None:
         self.record.events.append({"kind": kind, "at": self.record.updated, **fields})
 
-    def _answer(self, message: dict[str, Any]) -> None:
-        model = _text(message.get("model"))
+    def _turn(self, kind: str, text: str, at: str) -> None:
+        self.record.turns.append({"at": at, "kind": kind, "text": text})
+
+    def _cause(self, by: str, turn: int | None = None, **more: str) -> dict[str, Any]:
+        """A cause in the latest turn, or in `turn`; `more` without its
+        empty values."""
+        return {"turn": len(self.record.turns) - 1 if turn is None else turn, "by": by, **{k: v for k, v in more.items() if v}}
+
+    def _answer(self, entry: dict[str, Any]) -> None:
+        message = _dict(entry.get("message"))
+        model, skill = _text(message.get("model")), _text(entry.get("attributionSkill"))
         usage = _dict(message.get("usage"))
         tokens = sum(
             _count(usage.get(key)) for key in ("input_tokens", "cache_creation_input_tokens", "cache_read_input_tokens")
@@ -806,13 +1010,15 @@ class _ClaudeLog:
             if not isinstance(answer, str) or answer != self.answer_id:
                 self._step(tokens)
                 self.answer_id = answer if isinstance(answer, str) else None
-                self.reply = {"text": "", "calls": [], "chars": 0}
+                self.reply = {"text": "", "calls": [], "chars": 0, "cause": self._cause("model", skill=skill)}
         self.body_of = None
         reply = self.reply if answered else None
+        cause = self._cause("model", reply["cause"]["turn"] if reply else None, skill=skill)
+        cwd = _text(entry.get("cwd")) or self.record.cwd
         for block in self._blocks(message):
             name, call = _text(block.get("name")), block.get("id")
             if block.get("type") == "tool_use":
-                self._called(name, call, _dict(block.get("input")), reply)
+                self._called(name, call, _dict(block.get("input")), reply, cause, cwd)
             elif block.get("type") == "text" and reply is not None:
                 text = _text(block.get("text"))
                 reply["text"] = reply["text"] or text.strip()
@@ -822,12 +1028,14 @@ class _ClaudeLog:
         reply = self.reply
         if reply is not None:
             said = _one_line(reply["text"], ITEM_NAME_LIMIT) or ", ".join(dict.fromkeys(reply["calls"]))
-            self.pending.insert(0, _raw("Reply", "reply", reply["chars"], text=said))
+            self.pending.insert(0, {**_raw("Reply", "reply", reply["chars"], text=said), "cause": reply["cause"]})
         items = [item for item in self.pending if item["chars"] > 0]
-        self.record.steps.append({"at": self.record.updated, "tokens": tokens, "items": items})
+        self.record.steps.append(
+            {"at": self.record.updated, "tokens": tokens, "turn": len(self.record.turns) - 1, "items": items})
         self.pending = []
 
-    def _called(self, name: str, call: object, given: dict[str, Any], reply: dict[str, Any] | None) -> None:
+    def _called(self, name: str, call: object, given: dict[str, Any], reply: dict[str, Any] | None, cause: dict[str, Any],
+                cwd: str) -> None:
         if reply is not None:
             reply["calls"].append(name.rsplit("__", 1)[-1])
             reply["chars"] += len(name) + _chars(given)
@@ -839,13 +1047,16 @@ class _ClaudeLog:
             questions = given.get("questions")
             asked = [_text(_dict(one).get("question")).strip() for one in questions] if isinstance(questions, list) else []
             self.record.asking[call] = "\n".join(filter(None, asked))
+        files: list[str] = []
         if name in self._SHELLS:
             if isinstance(call, str) and not given.get("run_in_background"):
                 self.running[call] = len(self.record.events)
             command = _text(given.get("command"))
             self._event("command", first_line=commands.first_line(command), named=commands.named(command))
+            files = shellfiles.read_by(command, cwd, powershell=name == "PowerShell")
         if isinstance(call, str):
-            self.tools[call] = (name, given)
+            path = files[0] if len(files) == 1 else "" if files else self._read_path(name, given)
+            self.tools[call] = _Call(name, given, cause, files, self.names.of(path) if path else None, self.record.compactions)
             if self._tool(name):
                 self.calls[call] = (self._tool(name), given)
 
@@ -889,56 +1100,93 @@ class _ClaudeLog:
             return
         text = content if isinstance(content, str) else "\n".join(
             _text(b.get("text")) for b in self._blocks({"content": content}) if b.get("type") == "text")
+        cause = self._cause("program")
         if entry.get("isCompactSummary"):
-            self._item("Compaction summary", "summary", len(text))
+            self._item("Compaction summary", "summary", len(text), cause, body=text)
         elif entry.get("isMeta"):
             if body_of is not None:
                 body_of["chars"] += len(text)
+                self.names.add(body_of, text)
             else:
-                self._item("System text", "setup_text", len(text), text=_one_line(text, ITEM_NAME_LIMIT))
+                self._item("System text", "setup_text", len(text), cause, text=_one_line(text, ITEM_NAME_LIMIT), body=text)
         elif "<local-command-stdout>" in text:
-            self._item("Command output", "other", len(text))
+            self._item("Command output", "other", len(text), cause, body=text)
         elif not self._by_a_person(entry):
             origin = _text(_dict(entry.get("origin")).get("kind"))
-            self._item(origin or "Text", "other", len(text), text=_one_line(text, ITEM_NAME_LIMIT))
+            cause = self._reported(origin, text, self.record.updated)["cause"]
         else:
             command = self._COMMAND.search(text)
             said = f"/{command.group(1)}" if command else _one_line(_prompt_text(text), ITEM_NAME_LIMIT)
-            self.body_of = self._item("Your prompt", "prompt", len(text), text=said)
-            self.record.prompts += 1
+            self.body_of = self._prompted(text, said, self.record.updated)
+            cause = self.body_of["cause"]
             if command:
                 self.record.skills_used.add(command.group(1))
         for block in self._blocks({"content": content}):
             if block.get("type") == "image":
-                self._item("Image", "image", _image_tokens(block) * CHARS_A_TOKEN)
+                self._item("Image", "image", _image_tokens(block) * CHARS_A_TOKEN, cause)
+
+    def _prompted(self, text: str, said: str, at: str) -> dict[str, Any]:
+        """The item of a prompt, a person's or one T3 Code relayed, and its
+        turn."""
+        prompt = _prompt_text(text)
+        self.record.words |= inputs.prompt_words(prompt)
+        relayed = is_relayed(prompt)
+        self._turn("relay" if relayed else "prompt", said, at)
+        self.record.prompts += not relayed
+        return self._item(RELAYED if relayed else "Your prompt", "prompt", len(text),
+                          self._cause("relay" if relayed else "person"), text=said, body=text)
+
+    def _reported(self, origin: str, text: str, at: str) -> dict[str, Any]:
+        """The item of a text that no person wrote. A background task's
+        report starts a turn."""
+        said = _one_line(text, ITEM_NAME_LIMIT)
+        if origin == self._TASK:
+            self._turn("task", said, at)
+        return self._item(origin or "Text", "other", len(text), self._cause("task" if origin == self._TASK else "program"),
+                          text=said, body=text)
 
     def _result(self, block: dict[str, Any]) -> None:
         call = block.get("tool_use_id")
         if isinstance(call, str):
             self.record.asking.pop(call, None)
-        tool, given = self.tools.pop(call, ("", {})) if isinstance(call, str) else ("", {})
-        item = self._named(tool, given)
+        made = self.tools.pop(call, None) if isinstance(call, str) else None
+        tool, given, cause, files, named_by, compactions = made or _Call(
+            "", {}, self._cause("model"), [], None, self.record.compactions)
+        if compactions != self.record.compactions:
+            cause, named_by = {**cause, "turn": 0}, None
+        item = {**self._named(tool, given), "cause": cause, **({"files": files} if files else {})}
         if tool.startswith("mcp__"):
             item["tool"] = tool
         text = unwrapped(_result_text(block.get("content")))
         if item["kind"] in ("file", "note") and (block.get("is_error") or text.startswith("<tool_use_error>")):
             item["kind"] = "tool"
+        if not block.get("is_error"):
+            self._came(*files, *([self._whole(_text(given.get("path")))] if tool == "Grep" else []))
+        if named_by and (item["kind"] in ("file", "note") or files):
+            item["named_by"] = named_by
         item["chars"] = len(text)
         self.pending.append(item)
+        self.names.add(item, text)
         if tool == "Skill":
             self.body_of = item
         content = block.get("content")
         for image in content if isinstance(content, list) else []:
             if isinstance(image, dict) and image.get("type") == "image":
-                self._item("Image", "image", _image_tokens(image) * CHARS_A_TOKEN, text=tool.rsplit("__", 1)[-1])
+                self._item("Image", "image", _image_tokens(image) * CHARS_A_TOKEN, cause, text=tool.rsplit("__", 1)[-1])
+
+    def _read_path(self, tool: str, given: dict[str, Any]) -> str:
+        """The file or note a call of the tool is about; "" for another tool."""
+        if tool == "Read":
+            return self._file(given)
+        return _text(given.get("path")) if tool.startswith("mcp__") and tool.rsplit("__", 1)[-1] in self._NOTE_TOOLS else ""
 
     def _named(self, tool: str, given: dict[str, Any]) -> dict[str, Any]:
         """A tool result's raw item, before its size."""
         bare = tool.rsplit("__", 1)[-1] or "Tool result"
         if tool == "Read":
-            return _raw(bare, "file", 0, path=self._file(given))
+            return _raw(bare, "file", 0, path=self._read_path(tool, given))
         if tool.startswith("mcp__") and bare in self._NOTE_TOOLS:
-            return _raw(bare, "note", 0, path=_text(given.get("path")))
+            return _raw(bare, "note", 0, path=self._read_path(tool, given))
         if tool in self._SUBAGENT_TOOLS:
             return _raw(bare, "subagent", 0, text=_text(given.get("description")))
         if tool in ("Edit", "Write", "MultiEdit"):
@@ -949,23 +1197,40 @@ class _ClaudeLog:
                 "Skill": _text(given.get("skill"))}.get(tool, "")
         return _raw(bare, "tool", 0, text=text)
 
-    def _attached(self, attachment: dict[str, Any]) -> None:
+    def _attached(self, attachment: dict[str, Any], stamp: str) -> None:
+        """What is attached before the first answer is the set-up: it is in
+        the first turn, though the first prompt's record is ahead of it.
+        Only the text of a hook on that prompt is in the prompt's."""
         kind = _text(attachment.get("type"))
+        first = None if self.record.steps else 0
         if kind in self._BOOKKEEPING:
             return
+        cause = self._cause("program", first)
+        if kind.startswith("hook_"):
+            event = _text(attachment.get("hookEvent")) or _text(attachment.get("hookName")).split(":")[0]
+            cause = self._cause("hook", first if event == "SessionStart" else None, event=event)
         if kind in self._HOOK_TEXT:
-            self._item(_text(attachment.get("hookName")) or "Hook", "hook", _chars(attachment.get("content")))
+            said = attachment.get("content")
+            self._item(_text(attachment.get("hookName")) or "Hook", "hook", _chars(said), cause, body="\n".join(_leaves(said)))
         elif kind == "queued_command":
             prompt = _text(attachment.get("prompt"))
-            self._item("Your prompt", "prompt", len(prompt), text=_one_line(prompt, ITEM_NAME_LIMIT))
-            self.record.prompts += 1
+            at = stamp if _timestamp(stamp) else self.record.updated
+            if _dict(attachment.get("origin")).get("kind") == self._TASK:
+                self._reported(self._TASK, prompt, at)
+            else:
+                self._prompted(prompt, _one_line(prompt, ITEM_NAME_LIMIT), at)
         else:
             name, as_kind = self._ATTACHED_AS.get(kind, (kind or "Attachment", "other"))
-            self._item(name, as_kind, _chars(_without(attachment, "type")))
+            said = _without(attachment, "type")
+            listed = attachment.get("files") if kind == "instructions" else None
+            self._came(*(_text(_dict(one).get("path")) for one in listed) if isinstance(listed, list) else ())
+            self._item(name, as_kind, _chars(said), cause, body="\n".join(_leaves(said)))
 
-    def _item(self, name: str, kind: str, chars: int, path: str = "", text: str = "") -> dict[str, Any]:
-        item = _raw(name, kind, chars, path=path, text=text)
+    def _item(self, name: str, kind: str, chars: int, cause: dict[str, Any], text: str = "", body: str = "") -> dict[str, Any]:
+        """A new item; `body` is its whole text, for the names in it."""
+        item = {**_raw(name, kind, chars, text=text), "cause": cause}
         self.pending.append(item)
+        self.names.add(item, body)
         return item
 
     def _by_a_person(self, entry: dict[str, Any]) -> bool:
@@ -1011,14 +1276,21 @@ class _ClaudeLog:
             return bool(given.get("content"))
         return name != "str_replace_in_note" and not given.get("overwrite")
 
+    def _came(self, *paths: str) -> None:
+        for path in filter(shellfiles.names_a_file, paths):
+            self.record.reads[path] = self.record.reads.get(path, 0) + 1
+
     def _file(self, given: dict[str, Any]) -> str:
-        path = _text(given.get("file_path"))
+        return self._whole(_text(given.get("file_path")))
+
+    def _whole(self, path: str) -> str:
         cwd = self.record.cwd
         return str(_pure(cwd) / path) if path and cwd and not _pure(path).is_absolute() else path
 
     def _read(self, path: str, text: str) -> None:
         if path:
             self._event("read", path=path)
+            self.record.reads[path] = self.record.reads.get(path, 0) + 1
             self._noted(path, len(text))
 
     def _changed(self, path: str, given: dict[str, Any], created: bool) -> None:
@@ -1046,6 +1318,9 @@ class _ClaudeLog:
         self.record.tokens = after
         self.record.note_chars.clear()
         self.record.steps, self.record.step_start, self.record.prompts = [], after, 0
+        self.record.turns = []
+        self._turn("compacted", "", self.record.updated)
+        self.names = _Names()
         self.answer_id, self.reply, self.pending, self.body_of = None, None, [], None
 
 
@@ -1090,7 +1365,7 @@ class ClaudeReader:
                 break
             self._log.feed(line)
             self._offset += len(line)
-            self._tail = (self._tail + line)[-self._TAIL:]
+            self._tail = (self._tail + line[-self._TAIL:])[-self._TAIL:]
 
 
 class ClaudeCode(Provider):
