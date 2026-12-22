@@ -58,7 +58,7 @@ import json
 import os
 import sys
 
-from erudition import access, hook_account, hook_digest, hook_guard, hook_repo, hook_start, hook_stop
+from erudition import access, hook_account, hook_guard
 from erudition.hook_account import err, scoped_error
 
 
@@ -130,13 +130,25 @@ def _ticket_gate(hook_input: dict) -> tuple[int, str]:
 
 
 _PRE_TOOL_USE_HOOKS = {"git-guard": hook_guard.git_guard, "ticket-gate": _ticket_gate}
-_SESSION_HOOKS = {
-    "session-start": (hook_start.session_start, hook_start.scope_session_start),
-    "stop": (hook_stop.personal_stop, hook_stop.scope_stop),
-    "session-end": (hook_digest.session_end, hook_digest.scope_session_end),
-    "repo-start": (hook_repo.repo_start, hook_repo.scope_repo_hook),
-    "repo-stop": (hook_repo.repo_stop, hook_repo.scope_repo_hook),
-}
+
+
+def _run_session_hook(subcommand: str | None, account: str | None, hook_input: dict) -> dict | None:
+    """What the session hook answers for the personal account, or as
+    `account`; an unknown hook does nothing. git-guard runs before every
+    shell command and doesn't wait for these modules to load."""
+    from erudition import hook_digest, hook_repo, hook_start, hook_stop
+
+    steps = {
+        "session-start": (hook_start.session_start, hook_start.scope_session_start),
+        "stop": (hook_stop.personal_stop, hook_stop.scope_stop),
+        "session-end": (hook_digest.session_end, hook_digest.scope_session_end),
+        "repo-start": (hook_repo.repo_start, hook_repo.scope_repo_hook),
+        "repo-stop": (hook_repo.repo_stop, hook_repo.scope_repo_hook),
+    }
+    if subcommand not in steps:
+        return None
+    personal, scoped = steps[subcommand]
+    return scoped(account, hook_input) if account else personal(hook_input)
 
 
 def _run_pre_tool_use(subcommand: str, stdin_text: str) -> int:
@@ -191,8 +203,8 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     stdin_text is the hook JSON Claude Code sends (session_id,
     transcript_path, cwd, …); None means read it from stdin.
 
-    A hook run as a scope (`active_scope`) uses the scoped half of
-    `_SESSION_HOOKS`; an unknown scope prints the error to stderr and
+    A hook run as a scope (`active_scope`) runs its scoped half
+    (`_run_session_hook`); an unknown scope prints the error to stderr and
     nothing to stdout, and the ticket gate allows.
 
     Hooks resolve config themselves (with $CLAUDE_PROJECT_DIR) instead of
@@ -231,9 +243,7 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
         return 0 if account else _run_pre_tool_use(subcommand, stdin_text)
     payload: dict | None = None
     try:
-        if subcommand in _SESSION_HOOKS:
-            personal, scoped = _SESSION_HOOKS[subcommand]
-            payload = scoped(account, hook_input) if account else personal(hook_input)
+        payload = _run_session_hook(subcommand, account, hook_input)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
         if account and isinstance(exc, access.ScopeError):
             err(f"erudition hook {subcommand}: {exc}")

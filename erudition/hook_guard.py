@@ -2,7 +2,8 @@
 account may commit to and which repos need a reviewer.
 
 The destructive-command check fails open. The other two refuse a non-personal
-account's command when they can't judge it, and allow the personal account's."""
+account's command when they can't judge it, and allow the personal account's;
+when nothing says which account it is, they refuse every command."""
 
 from __future__ import annotations
 

@@ -10,7 +10,7 @@ from pathlib import Path
 from erudition import access, git_utils, hook_account
 from erudition.config import configured_vault_path, from_project_folder
 from erudition.hook_account import (
-    err, inside, load_scope, one_at_a_time, refresh_deny_rules, scope_sync_status, scoped_error,
+    err, load_scope, one_at_a_time, refresh_deny_rules, scope_sync_status, scoped_error,
 )
 from erudition.manifest import ManifestError, host_key
 from erudition.syncing import _access_hold, _daily_problems
@@ -46,7 +46,7 @@ def _mirrored_vault(config, hook_input: dict) -> Path | None:
     configured = configured_vault_path()
     project = os.environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd")
     own = Path(project).resolve() if project and not not_a_vault(Path(project), config.manifest_path) else None
-    if configured is not None and (config.local_memory_dir or (project and inside(project, configured))):
+    if configured is not None and (config.local_memory_dir or (project and hook_account.inside(project, configured))):
         return configured
     return own or (configured if config.memory_mirror == "everywhere" else None)
 
