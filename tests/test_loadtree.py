@@ -316,11 +316,11 @@ def test_a_note_an_account_may_not_read_isnt_the_declared_one_to_it(world, acme)
 
 def test_half_a_character_in_a_file_name_breaks_no_answer(world, acme):
     log = shop(world)
-    log.tool("Bash", {"command": "cat '/x/cut \ud83d.md' menu.py"}, "x" * 40)
-    log.tool("Read", {"file_path": "/x/cut \ud83d.md"}, "x" * 40)
+    log.tool("Bash", {"command": "cat '/elsewhere/cut \ud83d.md' menu.py"}, "x" * 40)
+    log.tool("Read", {"file_path": "/elsewhere/cut \ud83d.md"}, "x" * 40)
     menu = str(world / "code/Shop-Site/menu.py")
     whole = rows(tree(world, log), "target", "files")
-    assert whole == [{"target": "cat", "files": ["/x/cut \ud83d.md", menu]}, {"target": "/x/cut \ud83d.md"}]
+    assert whole == [{"target": "cat", "files": ["/elsewhere/cut \ud83d.md", menu]}, {"target": "/elsewhere/cut \ud83d.md"}]
     assert rows(tree(world, log, acme), "target", "files") == [{"files": ["a file", menu]}, {"target": "a file"}]
 
 
