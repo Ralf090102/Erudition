@@ -86,7 +86,9 @@ erudition upgrade
 - On success it prints `✅ upgrade: <x> installed`. A refusal is one line, `❌ upgrade: <reason>`, with nothing changed; for example `❌ upgrade: the vault pins no erudition_version; pass --to <version>`.
 - `erudition --version` prints the installed version.
 
-**Coming from 0.17:** nothing to run. The page changed; see [what changed for you](#coming-from-017).
+**Coming from 0.19 or older: run `erudition bootstrap` once on each machine after the upgrade**, and `erudition bootstrap --yes --scope <account>` for each work or client account there. 0.20.0 adds the hook that [names a project's declared inputs](#declared-inputs) at a prompt, and an upgrade changes no settings by itself. Until it is done, `erudition doctor` warns and a work account's sessions say so when they start; everything else works as before.
+
+**Coming from 0.17:** nothing else to run. The page changed; see [what changed for you](#coming-from-017).
 
 **Coming from 0.14: run `erudition bootstrap` once on each machine after the upgrade.** It adds the two hooks that [sync the vault from other repos](#syncing-from-other-repos) and open the [page](#the-page-of-a-thread) there. Until then `erudition doctor` warns. Other accounts need nothing. A page still open from 0.14 closes at the next session start in T3 Code, or at the next `erudition ui`. 0.15.0 adds one dependency, `markdown-it-py`, which reads notes for the page.
 
@@ -381,12 +383,13 @@ Two problems this solves: remembering to read a "where we left off" note at the 
 - `stop` copies the vault's memories into the `memory` folder next to the session transcript, which is where Claude Code reads memory from. It does so for sessions opened in the vault, and leaves every file it didn't write alone ([the rules](#saving-and-syncing-memories)). With a note interface, it also lints the vault (showing only findings that are new in files that changed) and re-renders `Dashboard.md` when a note changed.
 - `session-end` starts the [transcript digest](#transcript-digest) for the session that just ended, in the background, when the vault turns it on. It belongs in the user-level settings, since work happens in every repo; it reads the vault from the user-level config, not the project folder.
 - `repo-start` and `repo-stop` [sync the vault](#syncing-from-other-repos) from sessions in every other repo. `erudition bootstrap` adds them to the personal account's settings, with timeouts long enough for git.
+- `prompt` reads each prompt you send for the trigger words that the project's note declares, and names the files behind them, once a session: see [Declared inputs](#declared-inputs). `erudition bootstrap` adds it as a `UserPromptSubmit` hook. It starts no program and asks no network.
 - `git-guard` blocks git commands that destroy work: force pushes (`--force`, `-f`, `--force-with-lease`, `+refspec`), remote branch deletes, `--mirror` and `--prune` pushes, hard resets, `clean -f`, forced branch deletes, and `checkout .` / `restore .`. A plain push only fast-forwards, so it goes through. Global options such as `git -C <path>` don't hide a command. It also enforces the [review policy](#review-policy) for every account.
 - `ticket-gate` holds code edits in a project until its version plan (`specs/vN/plan.md`) says `status: building`.
 
 Hooks find the vault from the project folder, so a vault opened as a Claude Code project needs no environment variables. When the manifest turns on `[git_sync]`, `session-start` also pulls the vault and `stop` commits and pushes it (both skip while conflict markers exist). Hooks never block a session: a problem goes to stderr and the session carries on. In a T3 Code thread, `session-start` and `repo-start` also open [the thread's page](#the-page-of-a-thread).
 
-A work account's settings get one more, `thread-filter`, from `bootstrap --scope`. It is the exception to that last rule: when it fails, the thread's content is hidden, since Claude Code would otherwise show all of it.
+A work account's settings get one more, `thread-filter`, from `bootstrap --scope`. It is the exception to the rule that hooks never block a session: when it fails, the thread's content is hidden, since Claude Code would otherwise show all of it.
 
 ### Review policy
 
@@ -427,7 +430,7 @@ With `[git_sync] enabled = true`, a personal session in any repo pulls the vault
 
 A session opened in the vault itself still pushes access files at its `stop`, as before. The [page](#the-page) runs the same sync when it opens and after each change you make in it. Another account's page says only that the vault synced or didn't, never why.
 
-`repo_hooks = false` under `[bootstrap]` in the manifest, then `erudition bootstrap`, takes both hooks out. Personal sessions outside the vault then no longer open the page by themselves either.
+`repo_hooks = false` under `[bootstrap]` in the manifest, then `erudition bootstrap`, takes both hooks out, and `prompt` with them. Personal sessions outside the vault then no longer open the page by themselves or hear of declared inputs either.
 
 ## Machine manifest
 
@@ -579,6 +582,37 @@ installed = "System/Installed.md"
 
 A malformed interface never stops a session: the features that need it switch off and say why.
 
+### Declared inputs
+
+A project note can say what a session on it should read, and when. Put the lines in a `### Inputs` block directly under the note's `## Links`:
+
+```markdown
+## Links
+### Inputs
+- always: [[my-app-Gotchas]], the traps
+- when planning, version, backlog: `specs/board.md`, `specs/vN/plan.md`, what is decided and open
+- when release, publish: `README.md#Releasing`
+```
+
+A line is `always:` or `when <words>:`, then its targets, then why they matter:
+
+- **A target** is a wikilink to a note, or a path in backticks from the top of the project's repo. `#Heading` after either names the part that is meant (a heading written with `#`, not underlined). A `vN` in a path stands for the newest `v<number>` that holds the file, so the line stays true from one version to the next.
+- **`always:`** is for what nothing loads already. Claude Code reads a repo's `CLAUDE.md` by itself; naming it again only costs context.
+- **The words after `when`** are single words, separated by commas, and match whole words of a prompt, case aside. `planning` matches "Planning v20", not "planned", and a hyphenated word matches by its parts too. A phrase matches nothing. Choose words that you use for that work and rarely otherwise.
+- **The why** is what follows the last target. A file or link that it names counts as a target too.
+
+A session whose repo is the note's `repo:` is told at its start what to read every time, and at a prompt that holds one of the words what that line names:
+
+```
+Declared in [[my-app]] for every session, read what you need:
+- [[my-app-Gotchas]]: the traps
+```
+```
+[[my-app]] declares for "planning": `specs/board.md`, `specs/v20/plan.md` (what is decided and open). Read what you need.
+```
+
+Only names are given, and the model decides whether to read. Each line comes once a session, again after a compaction or when you change it, and at most three at one prompt. A target that isn't there is left out. A work account hears only of notes it may read, and of files in a repo that its zones let it read. [Lint's L16](#erudition-lint) says what in a block can't work, the page of a thread shows [what a session read because of it](#the-page-of-a-thread), and a project's page [how often it is read at all](#a-project).
+
 ### `erudition lint`
 
 ```bash
@@ -604,6 +638,8 @@ Reports, never fixes. One line per finding, `level path: rule message`; exits 1 
 | L12 | `### Now` with more than 5 open items | warn |
 | L13 | a project folder without `<P>.md` | warn |
 | L14 | a `## Log (pending)` line without a `^id`, which `list_pending` can't see | warn |
+| L15 | a `touched_by` entry or a Log tag that names an account the manifest doesn't declare | error |
+| L16 | [declared inputs](#declared-inputs): a line that isn't `always:` or `when <words>:`, a word that can't match, a path or heading that isn't there, more than 8 lines | warn |
 
 The Stop hook runs the same checks when anything changed, keeps the result in `.erudition/lint.json`, and only speaks up about findings that are new in files that changed.
 
@@ -872,6 +908,7 @@ Notes, objectives, Log lines and the vault's memories are markdown in the vault.
 | `ui-seen.json`, `ui-seen-<account>.json` | the Log lines your last visit showed, one file per account |
 | `ui-marked.json`, `ui-marked-<account>.json` | when you last pressed "Mark seen" in Memories, one file per account |
 | `ui-counts.json`, `ui-counts-<account>.json` | how often you opened the page, searched, and went to Obsidian, per day for 60 days, one file per account; sent nowhere |
+| `hints/` | which [declared inputs](#declared-inputs) each session was told of, without their text, for 60 days |
 | `captures/` | which lines from "Add to inbox" were written and where, the last 200 per account, so that none is written twice |
 | `sync.json`, `doctor/` | the last sync, the last `doctor` results |
 | `digest-state.json`, `git-counted/`, `verdicts.jsonl` | the [digest's](#transcript-digest) state |
