@@ -17,7 +17,7 @@ import pytest
 from conftest import approve
 from test_git_sync import CONFLICTED, SYNC_ON, _commit_all, _log, _push_change_from, _write, git, machines  # noqa: F401
 
-from erudition import bootstrap, dailynote, git_utils, hooks, logline, syncing
+from erudition import bootstrap, dailynote, git_utils, hook_account, hooks, logline, syncing
 from erudition.config import load_config
 
 MANIFEST = "System/machines.toml"
@@ -395,7 +395,7 @@ def test_a_note_written_during_the_merge_keeps_both_changes(world, monkeypatch):
 @pytest.mark.parametrize("subcommand", ["stop", "session-start"])
 def test_the_vaults_own_hooks_wait_for_a_running_sync(world, monkeypatch, capsys, subcommand):
     monkeypatch.setenv("ERUDITION_VAULT_PATH", str(world["a"]))
-    monkeypatch.setattr(hooks, "SYNC_WAIT_SECONDS", 0.2)
+    monkeypatch.setattr(hook_account, "SYNC_WAIT_SECONDS", 0.2)
     _write(world["a"], "Notes/mine.md", "x\n")
     _push_change_from(world["b"], "Notes/theirs.md", "y\n")
     before = _head(world["a"])

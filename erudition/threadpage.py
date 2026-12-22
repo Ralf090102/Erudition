@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
-from erudition import access, contextsettings, dailynote, home, hooks, lint, logline, objectives, projectnote, sessions, summarise, themes, threads
+from erudition import access, contextsettings, dailynote, home, hook_account, lint, logline, objectives, projectnote, sessions, summarise, themes, threads
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
 from erudition.manifest import folded, host_key
@@ -1004,7 +1004,7 @@ def project_of(config: EruditionConfig, cwd: str, view: AccountView | None) -> l
     vault, manifest = config.vault_path, declared.manifest
     repo, _ = projectnote.repo_of(manifest, cwd)
     code = Path((manifest.current_host()[1] or {}).get("projects_root") or "").expanduser()
-    if not repo or hooks._inside(cwd, vault) or hooks._inside(str(vault), code / repo):
+    if not repo or hook_account.inside(cwd, vault) or hook_account.inside(str(vault), code / repo):
         return None
     interface = declared.interface
     root = interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES

@@ -449,12 +449,12 @@ def test_a_crashing_destructive_check_still_judges_the_repo_for_a_work_account(w
 
 def test_a_guard_failure_with_no_vault_says_the_error_was_recorded_nowhere(world, capsys, monkeypatch):
     """v11/03 fix 12: the full error has no refusal log to go to, so stderr names its type."""
-    from erudition import hooks
+    from erudition import hook_account
 
     def no_vault():
         raise LookupError("vault path with a private name")
 
-    monkeypatch.setattr(hooks, "_access_vault", no_vault)
+    monkeypatch.setattr(hook_account, "access_vault", no_vault)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.home / "elsewhere"))
     code, err = guard(capsys, "git commit -m x", world.code / "Kestrel", None)
     assert code == 2

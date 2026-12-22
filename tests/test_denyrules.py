@@ -9,7 +9,7 @@ import json
 import pytest
 from repo_world import HOST, build, clone, git, with_grant
 
-from erudition import access, denyrules, doctor, hooks
+from erudition import access, denyrules, doctor, hook_account, hooks
 from erudition.access import load_lock
 from erudition.bootstrap import vault_rule
 from erudition.manifest import load_manifest
@@ -239,7 +239,7 @@ def test_one_unreadable_settings_file_does_not_stop_the_others(world, capsys, un
     changes = _refresh(world)
     assert {c.account for c in changes} == {"tundra"}
     assert "acme" in capsys.readouterr().err
-    hooks._refresh_deny_rules(world.vault, "acme")
+    hook_account.refresh_deny_rules(world.vault, "acme")
     assert capsys.readouterr().err.splitlines() == [f"deny rules for acme not updated: {access.CONFIG_ERROR}"]
 
 

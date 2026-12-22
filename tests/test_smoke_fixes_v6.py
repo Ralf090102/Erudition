@@ -12,7 +12,7 @@ from __future__ import annotations
 import pytest
 from repo_world import build, guard
 
-from erudition import hooks
+from erudition import hook_account
 
 
 @pytest.fixture
@@ -49,14 +49,14 @@ def test_git_guard_in_a_personal_repo_names_the_work_account(world, in_repo, cap
 
 def test_a_scoped_hook_in_a_repo_runs_as_the_work_account(world, in_repo):
     in_repo("Playground")
-    assert hooks._active_scope("tundra", {"transcript_path": world.work_transcript}, "session-start") == "tundra"
+    assert hook_account.active_scope("tundra", {"transcript_path": world.work_transcript}, "session-start") == "tundra"
 
 
 def test_without_a_configured_vault_the_project_folder_is_still_the_vault(world, monkeypatch, tmp_path):
     (world.home / ".config" / "erudition" / "erudition.toml").unlink()
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(world.vault))
-    assert hooks._active_scope("tundra", {"transcript_path": world.work_transcript}, "session-start") == "tundra"
+    assert hook_account.active_scope("tundra", {"transcript_path": world.work_transcript}, "session-start") == "tundra"
 
 
 def _forge(world, repo) -> None:
@@ -76,7 +76,7 @@ def _forge(world, repo) -> None:
 def test_a_repo_erudition_toml_does_not_choose_the_vault(world, in_repo, capsys):
     repo = in_repo("Playground")
     _forge(world, repo)
-    assert hooks._access_vault() == world.vault.resolve()
+    assert hook_account.access_vault() == world.vault.resolve()
     code, err = guard(capsys, f"git -C {(world.code / 'Kestrel').as_posix()} commit -m x", repo, world.work_transcript)
     assert code == 2 and "tundra can't commit to Kestrel" in err
 
@@ -89,4 +89,4 @@ def test_a_missing_configured_vault_never_falls_back_to_the_repo(world, in_repo,
     code, err = guard(capsys, f"git -C {(world.code / 'Kestrel').as_posix()} commit -m x", repo, world.work_transcript)
     assert code == 2, err
     with pytest.raises(Exception, match="does not exist"):
-        hooks._access_vault()
+        hook_account.access_vault()
