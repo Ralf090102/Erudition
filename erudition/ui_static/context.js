@@ -17,7 +17,7 @@ const LABELS = {conversation: "Conversation", tools: "Tool results", servers: "C
 /* A thread can stand over its limit for a moment; its parts still add up to 100%. */
 const whole = context => Math.max(context.limit, context.tokens);
 /* What every share is of: the compaction point while it is known, else the window. */
-const base = context => context.limit ? whole(context) : context.window ?? whole(context);
+export const base = context => context.limit ? whole(context) : context.window ?? whole(context);
 const share = (size, context) => percent(size / base(context));
 const known = context => !!context.groups;
 
@@ -98,7 +98,8 @@ function compacting(doc, live) {
    least sure part. A parent is the sum of its children: what its items
    don't cover is a row of its own. */
 
-const SHOWN = 8, SMALL = 0.005;
+const SHOWN = 8;
+export const SMALL = 0.005;
 const SURE = {exact: 0, reported: 1, estimate: 2};
 const MARKS = ["", "reported", "\u2248"];
 const MARK_SAYS = ["Exact", "Reported by the program", "Erudition's estimate"];
@@ -110,12 +111,12 @@ const PART_KINDS = {"MCP tools": "server", "Skills": "skill"};
 const sureOf = source => SURE[source] ?? 0;
 const least = list => Math.max(0, ...list.map(one => one.sure));
 const sum = list => list.reduce((all, one) => all + (one.tokens ?? 0), 0);
-const named = item => item.kind === "note" && item.target ? item.target : [item.parent, item.name, item.target].filter(Boolean).join(" \u00b7 ");
+export const named = item => item.kind === "note" && item.target ? item.target : [item.parent, item.name, item.target].filter(Boolean).join(" \u00b7 ");
 const amount = (size, sure) => sure === 2 ? `\u2248${tokens(size)}` : sure === 1 ? `${tokens(size)} reported` : tokens(size);
 /* A name that ends in a path is cut before its last part, so the file's
    name stays in sight; the whole text is there for hover and for screen
    readers. */
-function nameOf(text) {
+export function nameOf(text) {
   const at = Math.max(text.lastIndexOf("/"), text.lastIndexOf("\\"));
   if (at <= 0 || at >= text.length - 1) return h("span", {class: "name", title: text}, text);
   return h("span", {class: "name cut", title: text}, h("span", {class: "head"}, text.slice(0, at)), h("span", {class: "tail"}, text.slice(at)));
@@ -226,14 +227,15 @@ function turn(key, open) {
 
 /* `live` is what the page may change here: the account's settings (null:
    none here; undefined: not known yet), what is being changed, the thread,
-   with the thread view's actions. */
-export function breakdown(context, asking, live) {
+   with the thread view's actions. `swap` is the button to how it got here. */
+export function breakdown(context, asking, live, swap) {
   const rows = groups(context, asking).sort((a, b) => (b.tokens ?? Infinity) - (a.tokens ?? Infinity));
   const compacted = context.messages && !context.messages.steps.length && !context.messages.items.length && context.compactions;
   const summary = known(context) ? context.groups.conversation : null;
   const free = context.limit ? whole(context) - context.tokens : null;
   return h("section", {class: "fills rt", id: "fills", "aria-label": "What fills it"},
-    h("div", {class: "section-head"}, h("h2", {class: "section-label"}, "What fills it"), rows.length ? h("p", {class: "mono muted"}, "Largest first") : null),
+    h("div", {class: "section-head"}, h("h2", {class: "section-label"}, "What fills it"),
+      h("div", {}, swap, rows.length ? h("p", {class: "mono muted"}, "Largest first") : null)),
     rows.length ? h("ul", {class: "tree groups", "aria-label": "Group by group"}, rows.map((group, at) => groupRow(group, at === 0, context, live)),
       free != null ? h("li", {class: "free"}, h("div", {class: "line group", "data-tokens": free}, h("span", {class: "leaf"}, h("span", {class: "name"}, "Free before it compacts")),
         h("span", {class: "num"}, tokens(free)), h("span", {class: "num share"}, share(free, context)), h("span", {class: "mark"}))) : null)
@@ -299,7 +301,7 @@ function said(node) {
   if (node.unplaced) lines.push(`Not placed in a step: \u2248${tokens(node.unplaced)}`);
   return lines.length ? h("ul", {class: "said small muted", "aria-label": "Read more than once"}, lines.map(line => h("li", {}, line))) : null;
 }
-const baseName = path => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+export const baseName = path => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
 
 /* --- turning servers and skills off and on, through the account's settings --- */
 

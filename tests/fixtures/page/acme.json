@@ -3837,5 +3837,513 @@
   "answer": {
    "ok": true
   }
+ },
+ {
+  "route": "POST /api/load-tree",
+  "request": {
+   "thread": "thread-bakery"
+  },
+  "status": 200,
+  "answer": {
+   "tree": {
+    "turns": [
+     {
+      "at": "2026-03-10T07:47:00.000Z",
+      "kind": "prompt",
+      "tokens": 112,
+      "source": "estimate",
+      "count": 2,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 12,
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 100,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:44:00.000Z",
+      "kind": "prompt",
+      "tokens": 499,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 434,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:41:00.000Z",
+      "kind": "prompt",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:38:00.000Z",
+      "kind": "prompt",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:35:00.000Z",
+      "kind": "prompt",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:32:00.000Z",
+      "kind": "prompt",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:29:00.000Z",
+      "kind": "prompt",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:26:00.000Z",
+      "kind": "prompt",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:23:00.000Z",
+      "kind": "prompt",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:20:00.000Z",
+      "kind": "prompt",
+      "tokens": 541,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 52,
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:00:00.000Z",
+      "kind": "prompt",
+      "tokens": 35748,
+      "source": "estimate",
+      "count": 9,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 1800,
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 26035,
+        "times": 9,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 349,
+        "target": "a vault note",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "write_note",
+        "kind": "note",
+        "tokens": 761,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "append_log_line",
+        "kind": "tool",
+        "tokens": 4893,
+        "times": 2,
+        "by": "model"
+       },
+       {
+        "name": "Bash",
+        "kind": "tool",
+        "tokens": 207,
+        "times": 2,
+        "by": "model"
+       },
+       {
+        "name": "Grep",
+        "kind": "tool",
+        "tokens": 1000,
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "Read",
+        "kind": "file",
+        "tokens": 497,
+        "target": "<code>/Shop-Site/README.md",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "Read",
+        "kind": "tool",
+        "tokens": 206,
+        "target": "a vault note",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:00:00.000Z",
+      "kind": "start",
+      "tokens": 0,
+      "source": "estimate",
+      "count": 0,
+      "more": 0,
+      "items": []
+     }
+    ],
+    "earlier": 0,
+    "compactions": 0
+   }
+  }
+ },
+ {
+  "route": "POST /api/load-tree",
+  "request": {
+   "thread": "thread-garden"
+  },
+  "status": 200,
+  "answer": {
+   "tree": null
+  }
+ },
+ {
+  "route": "POST /api/load-tree",
+  "request": {
+   "thread": "nope"
+  },
+  "status": 200,
+  "answer": {
+   "tree": null
+  }
  }
 ]

@@ -8,6 +8,7 @@ import {h, btn, title, card, muted, bad, failed, reason} from "./dom.js";
 import {plain, plural, shortDay, t3Link, when} from "./format.js";
 import {call, ask, keep, kept as stored} from "./server.js";
 import {panel, breakdown} from "./context.js";
+import {howItGotHere, swapTo} from "./loadtree.js";
 import {homeDoc} from "./rail.js";
 import {notify} from "./toasts.js";
 import {storyPart} from "./story.js";
@@ -18,13 +19,14 @@ import {seen} from "./compact.js";
 
 const POLL_MS = 5_000, STEP = 30;
 const kept = new Map();
-let commands = !!stored("commands");
+let commands = !!stored("commands"), how = !!stored("how");
 
 const id = () => S.route.arg || S.thread;
 function current() {
   if (!kept.has(id())) {
     kept.set(id(), {asked: 0, drawn: 0, text: "", doc: null, split: null, asking: false, askedAt: "", error: null, shown: STEP,
-      settings: undefined, refused: null, settingsAsked: 0, settingsDrawn: 0, moving: new Map()});
+      settings: undefined, refused: null, settingsAsked: 0, settingsDrawn: 0, moving: new Map(),
+      tree: {}});
   }
   return kept.get(id());
 }
@@ -60,6 +62,7 @@ async function load() {
   }
   askSplit(thread, t);
   askSettings(thread, t);
+  askTree(thread, t);
 }
 function said(text) {
   try { return JSON.parse(text).error; } catch { return "no answer"; }
@@ -88,6 +91,27 @@ async function askSplit(thread, t) {
   }
   drawSoon();
   if (split && (context.limit == null || !context.groups)) load();
+}
+
+/* How the context came to hold it: asked only while that shows, once for
+   each change of the thread and at most every `POLL_MS`; `again` is a
+   person's second try. */
+async function askTree(thread, t, again = false) {
+  const context = t.doc?.context, tree = t.tree;
+  if (!how || !context?.messages || tree.asking || S.route.name !== "thread" || id() !== thread) return;
+  const at = `${context.tokens} ${context.compactions}`;
+  if (tree.at === at && !again) return;
+  const early = again ? 0 : (tree.askedAt ?? 0) + POLL_MS - Date.now();
+  if (early > 0) {
+    tree.wait ??= setTimeout(() => { tree.wait = null; askTree(thread, t); }, early);
+    return;
+  }
+  Object.assign(tree, {asking: true, at, askedAt: Date.now(), error: null});
+  if (again) draw();
+  const said = await call("/api/load-tree", {thread});
+  Object.assign(tree, {asking: false}, said.error ? {error: said.error} : {tree: said.tree});
+  drawSoon();
+  askTree(thread, t);
 }
 
 /* What the thread's account's settings say. Asked at each poll and after
@@ -210,6 +234,14 @@ function story(doc, t) {
   return part;
 }
 
+/* What fills the context, or, once this tab asks for it, how it got here.
+   A program that keeps no steps can't say that. */
+function filling(context, t, own) {
+  const thread = id(), swap = () => { how = !how; keep("how", how ? "shown" : ""); draw(); askTree(thread, t); };
+  if (how && context.messages) return howItGotHere(context, t.tree, () => askTree(thread, t, true), swapTo("What fills it", swap));
+  return breakdown(context, t.asking, own, context.messages ? swapTo("How it got here", swap) : null);
+}
+
 function view() {
   if (!id()) return [title("No thread"), h("p", {class: "muted"}, "This tab was opened without a thread. Home lists the recent ones.")];
   const t = current(), doc = t.doc;
@@ -219,7 +251,7 @@ function view() {
     t.error ? bad(`Not up to date: ${t.error}.`) : null,
     doc.problems.map(problem => bad(`${PARTS[problem.part] ?? problem.part} couldn't be read. `, h("span", {class: "muted"}, problem.message))),
     isTrouble(doc.sync) ? h("section", {class: "card", "aria-label": "Sync"}, syncLine(doc.sync)) : null,
-    h("div", {class: "sheet"}, context ? panel(doc, t.asking, own) : null, context ? breakdown(context, t.asking, own) : null,
+    h("div", {class: "sheet"}, context ? panel(doc, t.asking, own) : null, context ? filling(context, t, own) : null,
       doc.state === "ok" || doc.story.events.length || doc.story.commands.length ? story(doc, t) : null,
       h("div", {class: "thread-side"}, draftsCard(doc.drafts, doc.project?.name, !doc.problems.some(problem => problem.part === "drafts")),
         doc.project ? projectCard(doc.project) : null)),
