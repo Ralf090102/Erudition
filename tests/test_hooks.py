@@ -5,7 +5,7 @@ and CLI dispatcher.
 import json
 import sys
 
-from erudition import hooks
+from erudition import hook_start, hook_stop, hooks
 
 
 # ---------------------------------------------------------------------------
@@ -17,17 +17,17 @@ def test_session_start_payload_reads_configured_note(tmp_path):
     (tmp_path / "Memory").mkdir()
     (tmp_path / "Memory" / "CURRENT.md").write_text("Where we left off.\n", encoding="utf-8")
 
-    payload = hooks.session_start_payload(tmp_path, "Memory/CURRENT.md")
+    payload = hook_start.session_start_payload(tmp_path, "Memory/CURRENT.md")
 
     assert payload["hookSpecificOutput"]["hookEventName"] == "SessionStart"
     assert payload["hookSpecificOutput"]["additionalContext"] == "Where we left off.\n"
     (tmp_path / "Memory" / "CURRENT.md").write_text("Where we left off.", encoding="utf-8")
-    payload = hooks.session_start_payload(tmp_path, "Memory/CURRENT.md", ["status line"])
+    payload = hook_start.session_start_payload(tmp_path, "Memory/CURRENT.md", ["status line"])
     assert payload["hookSpecificOutput"]["additionalContext"] == "Where we left off.\n\nstatus line\n"
 
 
 def test_session_start_payload_missing_note_returns_empty(tmp_path):
-    payload = hooks.session_start_payload(tmp_path, "Memory/CURRENT.md")
+    payload = hook_start.session_start_payload(tmp_path, "Memory/CURRENT.md")
     assert payload == {}
 
 
@@ -39,7 +39,7 @@ def test_session_start_payload_missing_note_returns_empty(tmp_path):
 def _stop_with_sync(reload_server, monkeypatch, capsys, sync_memory_fn):
     """A personal Stop whose memory sync is `sync_memory_fn` (the seam `stop_payload` took as an argument)."""
     reload_server()
-    monkeypatch.setattr(hooks, "_sync_vault_memory", lambda config, transcript_path: sync_memory_fn())
+    monkeypatch.setattr(hook_stop, "_sync_vault_memory", lambda config, transcript_path: sync_memory_fn())
     assert hooks.run_hook_cli(["hook", "stop"], stdin_text="") == 0
     captured = capsys.readouterr()
     return json.loads(captured.out), captured.err
@@ -179,11 +179,11 @@ def test_the_memory_mirror_refuses_a_v6_accounts_config_folder(tmp_path, monkeyp
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     write_lock(vault, load_manifest(vault).access)
     config = types.SimpleNamespace(vault_path=vault, manifest_path="System/machines.toml")
-    refusal = hooks._mirror_refusal(config, home / ".claude-acme/.claude/projects/x/memory")
+    refusal = hook_stop._mirror_refusal(config, home / ".claude-acme/.claude/projects/x/memory")
     assert refusal and "acme" in refusal
-    assert hooks._mirror_refusal(config, home / ".claude/projects/x/memory") is None
+    assert hook_stop._mirror_refusal(config, home / ".claude/projects/x/memory") is None
     (vault / "System/machines.toml").write_text("[access\n", encoding="utf-8")
-    refusal = hooks._mirror_refusal(config, home / ".claude-acme/.claude/projects/x/memory")
+    refusal = hook_stop._mirror_refusal(config, home / ".claude-acme/.claude/projects/x/memory")
     assert refusal and "account acme" in refusal
     assert capsys.readouterr().err.startswith("scope config folders unknown: ")
 
@@ -198,18 +198,18 @@ def test_session_start_payload_reports_a_note_it_cannot_read(tmp_path):
     note = tmp_path / "Memory" / "CURRENT.md"
     note.mkdir(parents=True)
 
-    payload = hooks.session_start_payload(tmp_path, "Memory/CURRENT.md", ["status line"])
+    payload = hook_start.session_start_payload(tmp_path, "Memory/CURRENT.md", ["status line"])
 
     context = payload["hookSpecificOutput"]["additionalContext"]
     assert context.startswith(f"\nstatus line\n⚠️ {note}: ")
-    alone = hooks.session_start_payload(tmp_path, "Memory/CURRENT.md")["hookSpecificOutput"]["additionalContext"]
+    alone = hook_start.session_start_payload(tmp_path, "Memory/CURRENT.md")["hookSpecificOutput"]["additionalContext"]
     assert alone.startswith(f"\n⚠️ {note}: ")
 
 
 def test_session_start_payload_under_a_file_is_a_missing_note(tmp_path):
     (tmp_path / "Memory").write_text("a file where the folder should be", encoding="utf-8")
 
-    assert hooks.session_start_payload(tmp_path, "Memory/CURRENT.md") == {}
+    assert hook_start.session_start_payload(tmp_path, "Memory/CURRENT.md") == {}
 
 
 def test_the_memory_mirror_is_refused_when_no_account_folder_can_be_read(tmp_path, monkeypatch):
@@ -224,7 +224,7 @@ def test_the_memory_mirror_is_refused_when_no_account_folder_can_be_read(tmp_pat
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     config = types.SimpleNamespace(vault_path=vault, manifest_path="System/machines.toml")
 
-    refusal = hooks._mirror_refusal(config, home / ".claude/projects/x/memory")
+    refusal = hook_stop._mirror_refusal(config, home / ".claude/projects/x/memory")
 
     assert refusal is not None
     assert refusal.startswith("sync refused: can't tell which Claude config folders belong to other accounts (")
@@ -244,4 +244,4 @@ def test_the_memory_mirror_check_does_not_swallow_an_unexpected_error(tmp_path, 
     config = types.SimpleNamespace(vault_path=tmp_path, manifest_path="System/machines.toml")
 
     with pytest.raises(RuntimeError, match="disk on fire"):
-        hooks._mirror_refusal(config, tmp_path / "memory")
+        hook_stop._mirror_refusal(config, tmp_path / "memory")

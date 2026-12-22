@@ -15,7 +15,7 @@ from test_bootstrap_scope import setup as setup  # noqa: F401
 
 from conftest import approve as write_lock_now
 
-from erudition import access, access_cli, bootstrap, hooks, refusals
+from erudition import access, access_cli, bootstrap, hook_start, refusals
 from erudition.manifest import load_manifest
 
 MANIFEST = """\
@@ -277,7 +277,7 @@ def test_a_failing_refresh_fails_open_with_a_fixed_line(acme, monkeypatch, capsy
         raise RuntimeError(secret)
 
     monkeypatch.setattr(bootstrap, "refresh_scope_claude_md", boom)
-    assert hooks._refresh_claude_md(acme["vault"], load_manifest(acme["vault"]), "acme") is False
+    assert hook_start._refresh_claude_md(acme["vault"], load_manifest(acme["vault"]), "acme") is False
     err = capsys.readouterr().err
     assert err.startswith("CLAUDE.md not refreshed: RuntimeError")
     assert secret not in err

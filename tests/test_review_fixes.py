@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from erudition import digest, hooks, launch, logline, pending, state
+from erudition import digest, hook_digest, hooks, launch, logline, pending, state
 from erudition.interface import load_interface
 from erudition.logline import Draft
 from erudition.manifest import AutomationSpec, Manifest
@@ -111,7 +111,7 @@ def test_session_start_keeps_context_with_a_broken_daily(vault, monkeypatch, cap
     (vault / rel).parent.mkdir(parents=True, exist_ok=True)
     (vault / rel).write_bytes(b"## Log (pending)\n- caf\xe9\n")
     monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(vault))
-    monkeypatch.setattr(hooks, "_launch", lambda argv, v: None)
+    monkeypatch.setattr(hook_digest, "_launch", lambda argv, v: None)
     hooks.run_hook_cli(["hook", "session-start"], stdin_text="")
     payload = json.loads(capsys.readouterr().out)
     context = payload["hookSpecificOutput"]["additionalContext"]
@@ -172,7 +172,7 @@ def test_pending_list_bad_days_is_usage(capsys):
     ],
 )
 def test_has_log_lines(tmp_path, body, expected):
-    assert hooks._has_log_lines(write(tmp_path / "d.md", body)) is expected
+    assert hook_digest._has_log_lines(write(tmp_path / "d.md", body)) is expected
 
 
 # --- B9: every session hook is a no-op under ERU_AUTOMATION ------------------------
@@ -505,8 +505,8 @@ def test_unsafe_daily_lines_ignores_lines_already_committed(vault, interface):
 
 def test_has_log_lines_reads_a_missing_daily_as_empty_and_raises_on_an_unreadable_one(tmp_path):
     """v11/03 fix 11: only a Daily that isn't there is an empty Log."""
-    assert hooks._has_log_lines(tmp_path / "absent.md") is False
+    assert hook_digest._has_log_lines(tmp_path / "absent.md") is False
     folder = tmp_path / "d.md"
     folder.mkdir()
     with pytest.raises(OSError):
-        hooks._has_log_lines(folder)
+        hook_digest._has_log_lines(folder)

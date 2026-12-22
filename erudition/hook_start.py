@@ -1,0 +1,209 @@
+"""`session-start`: what a session in the vault, or a work account's session in
+any repo, is told first. The pull comes before anything is read for it."""
+
+from __future__ import annotations
+
+import json
+import os
+from pathlib import Path
+
+import erudition
+from erudition import access, brief, git_utils, hook_account, hook_digest
+from erudition.config import from_project_folder
+from erudition.hook_account import (
+    err, load_scope, one_at_a_time, refresh_deny_rules, scope_sync_status, scoped_error, session_context,
+)
+from erudition.manifest import ManifestError, host_key
+from erudition.vault import Vault
+
+
+def session_start_payload(vault_path: Path, session_start_note: str, lines: list[str] | None = None) -> dict:
+    """Build the SessionStart hook envelope: injects session_start_note's
+    content as additionalContext so an agent doesn't have to manually read
+    it (e.g. CURRENT.md) at the start of every session. Extra lines
+    (status and ⚠️ warnings, one each) are appended after it, so the agent
+    sees them too.
+
+    A missing note returns an empty envelope rather than an error — a
+    session should never fail to start because a checkpoint note doesn't
+    exist yet (e.g. a brand-new vault). Extra lines still go out on their own.
+    A note that is there and can't be read adds a ⚠️ line naming it.
+    """
+    note_path = vault_path / session_start_note
+    lines = list(lines or [])
+    content = ""
+    try:
+        content = note_path.read_text(encoding="utf-8")
+    except (FileNotFoundError, NotADirectoryError):
+        pass
+    except OSError as exc:
+        lines.append(f"⚠️ {note_path}: {exc}")
+    if lines:
+        if content and not content.endswith("\n"):
+            content += "\n"
+        content += "".join(f"\n{line}" for line in lines) + "\n"
+    return session_context(content) if content else {}
+
+
+def _render_session_note(config, lines: list[str]) -> str:
+    """The note SessionStart injects. With a note interface: render
+    CURRENT.md and inject it; if the render fails, the last render with a
+    warning, else the threads file alone. Without one: session_start_note,
+    as before. Warnings are appended to `lines`."""
+    interface = None
+    try:
+        interface = Vault.of(config).interface
+    except Exception as exc:  # noqa: BLE001
+        lines.append(f"⚠️ {exc}")
+    if interface is None:
+        return config.session_start_note
+
+    from erudition import render
+
+    target = interface.render.current
+    try:
+        manifest = Vault.of(config).manifest
+        model = render.build_model(config.vault_path, interface, manifest)
+        render.write_current(config.vault_path, interface, manifest, host_key(), model)
+    except Exception as exc:  # noqa: BLE001
+        if (config.vault_path / target).is_file():
+            lines.append(f"⚠️ {target} render failed ({exc}); this is the last render.")
+            return target
+        lines.append(f"⚠️ {target} render failed ({exc}); showing open threads only.")
+        return interface.folders.threads
+    try:
+        render.write_dashboard(config.vault_path, interface, manifest, host_key(), model)
+    except Exception as exc:  # noqa: BLE001
+        lines.append(f"⚠️ {interface.render.dashboard} render failed ({exc}).")
+    try:
+        from erudition.installed import write_installed
+
+        write_installed(config.vault_path, interface, manifest, host_key())
+    except Exception as exc:  # noqa: BLE001
+        lines.append(f"⚠️ {interface.render.installed} render failed ({exc}).")
+    return target
+
+
+def _status_lines(config, manifest, scoped: bool) -> list[str]:
+    """The git sync result, then the version pin and unknown host warnings.
+    The pull runs first, so the note injected after it is the pulled one.
+    Only a manifest that lists hosts can be missing this one: a vault with
+    no [hosts.*] doesn't nag every session. A scoped session gets the fixed
+    SCOPE_STATUS strings instead of the details."""
+    lines = []
+    if manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path):
+        pulled = one_at_a_time(config.vault_path, git_utils.sync_at_session_start, config.vault_path)
+        lines.extend(scope_sync_status(pulled) if scoped else pulled)
+    installed, pinned = erudition.__version__, manifest.erudition_version
+    if pinned and pinned != installed:
+        from erudition.doctor import upgrade_fix
+
+        lines.append(
+            hook_account.scope_status("version", installed=installed, pin=pinned)
+            if scoped
+            else f"⚠️ Erudition {installed} is installed but this vault pins {pinned}: {upgrade_fix(pinned)}"
+        )
+    key, section = manifest.current_host()
+    if manifest.hosts and section is None:
+        lines.append(
+            hook_account.scope_status("host", host=key)
+            if scoped
+            else f"⚠️ Host {key} is not in {config.manifest_path}: run erudition bootstrap"
+        )
+    return lines
+
+
+def _session_lines(config) -> list[str]:
+    """Lines to append after the session-start note, from the vault's
+    manifest: `_status_lines`, then the doctor line. Never raises: a broken
+    manifest becomes a warning itself.
+    """
+    try:
+        manifest = Vault.of(config).manifest
+    except ManifestError as exc:
+        return [f"⚠️ {exc}"]
+    from erudition import doctor
+
+    lines = _status_lines(config, manifest, scoped=False)
+    line = doctor.doctor_line_for(config.vault_path, None, quiet_when_missing=not manifest.hosts)
+    return lines + [line] if line else lines
+
+
+def session_start(hook_input: dict) -> dict:
+    """The session-start lines come before the note, since they may pull."""
+    config = from_project_folder()
+    lines = _session_lines(config)
+    refresh_deny_rules(config.vault_path)
+    note = _render_session_note(config, lines)
+    hook_digest.automation_at_start(config, lines)
+    page = page_line(config.vault_path, hook_input)
+    return session_start_payload(config.vault_path, note, [*lines, *page])
+
+
+def page_line(vault: Path, hook_input: dict, account: str = access.PERSONAL) -> list[str]:
+    """What a session in a T3 Code thread is told about its page."""
+    from erudition import threadpage
+
+    def report(exc: BaseException) -> None:
+        err(f"page not opened: {exc if account == access.PERSONAL else scoped_error(exc, account, 'session-start', vault)}")
+
+    said = threadpage.at_start(vault, hook_input, account, report)
+    return [said] if said else []
+
+
+def scope_session_start(name: str, hook_input: dict) -> dict:
+    config, manifest, view = load_scope(name, "session-start")
+    lines = _status_lines(config, manifest, scoped=True)
+    refresh_deny_rules(config.vault_path, name)
+    _learn_t3_project(config.vault_path, name, hook_input)
+    if _hooks_out_of_date(view):
+        lines.append(f"Erudition's hooks for this account are out of date: run `erudition bootstrap --yes --scope {name}` "
+                     "from the personal account.")
+    if _refresh_claude_md(config.vault_path, manifest, name):
+        lines.append("CLAUDE.md re-rendered for the approved access")
+    try:
+        interface = Vault.with_manifest(config.vault_path, manifest).interface
+        said = brief.scope_brief(config.vault_path, interface, manifest, view, hook_input.get("cwd") or os.getcwd())
+    except Exception as exc:  # noqa: BLE001
+        err(f"scope brief skipped: {scoped_error(exc, name, 'session-start', config.vault_path)}")
+        said = f"Scope {name}"
+    lines += page_line(config.vault_path, hook_input, name)
+    return session_context(said + "".join(f"\n{line}" for line in lines) + "\n")
+
+
+def _learn_t3_project(vault: Path, name: str, hook_input: dict) -> None:
+    """Fails open: the thread filter then hides this project's other threads."""
+    from erudition import threads
+
+    try:
+        folder = os.environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or os.getcwd()
+        threads.learn_own_thread(vault, Path(folder))
+    except Exception as exc:  # noqa: BLE001
+        err(f"T3 Code project not learned: {scoped_error(exc, name, 'session-start', vault)}")
+
+
+def _hooks_out_of_date(view: access.AccountView) -> bool:
+    """Whether the account's settings lack a hook this version installs.
+    False when they can't be read: doctor says that."""
+    from erudition import bootstrap
+
+    folder = access.account_config_dir(view.table, view.account, host_key())
+    try:
+        settings = json.loads((folder / "settings.json").read_text(encoding="utf-8")) if folder else None
+    except (OSError, ValueError, RecursionError):
+        return False
+    return isinstance(settings, dict) and bool(bootstrap.scope_hooks_missing(settings, view.account))
+
+
+def _refresh_claude_md(vault: Path, manifest, account: str) -> bool:
+    """Re-render `account`'s CLAUDE.md when the render from the approved lock
+    differs from the file; returns whether it wrote. Claude Code has already
+    read the old file for this session, so the caller tells the agent. Fails
+    open: the error goes to the refusal log, a fixed line to stderr."""
+    from erudition import bootstrap
+
+    try:
+        return bootstrap.refresh_scope_claude_md(vault, manifest, account)
+    except Exception as exc:  # noqa: BLE001
+        err(f"CLAUDE.md not refreshed: {scoped_error(exc, account, 'claude-md', vault)}")
+        return False

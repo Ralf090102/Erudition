@@ -1,0 +1,220 @@
+"""`stop`: after each turn, mirror memory, lint, re-render the Dashboard, commit
+and push. A work account's turn mirrors and renders nothing."""
+
+from __future__ import annotations
+
+import dataclasses
+import os
+from pathlib import Path
+
+from erudition import access, git_utils, hook_account
+from erudition.config import configured_vault_path, from_project_folder
+from erudition.hook_account import (
+    err, inside, load_scope, one_at_a_time, refresh_deny_rules, scope_sync_status, scoped_error,
+)
+from erudition.manifest import ManifestError, host_key
+from erudition.syncing import _access_hold, _daily_problems
+from erudition.vault import Vault
+
+
+def _sync_vault_memory(config, hook_input: dict | None) -> tuple[bool, str]:
+    """The Stop hook's memory sync. (False, line) when the user should see
+    the line; (True, line) when there is nothing to tell."""
+    from erudition import memory_sync
+
+    vault = _mirrored_vault(config, hook_input or {})
+    if vault is None:
+        return True, "not a session in the vault"
+    target = memory_sync.destination(config.local_memory_dir, (hook_input or {}).get("transcript_path"), vault)
+    refusal = _mirror_refusal(dataclasses.replace(config, vault_path=vault), target)
+    if refusal:
+        return False, refusal
+    report = memory_sync.mirror(vault / config.memory_folder, target, config.memory_folder, vault)
+    return not report.notice, report.notice or report.message
+
+
+def _mirrored_vault(config, hook_input: dict) -> Path | None:
+    """The vault whose memories this session's Claude folder gets, or None.
+
+    A session gets them when its project folder lies in the configured vault
+    or is a vault itself. Any other repo has memories of its own and gets
+    none, unless `memory_mirror = "everywhere"` or a `local_memory_dir` asks
+    for it. A hook's config takes the project folder for the vault when no
+    env var names one, so the vault is worked out here."""
+    from erudition.bootstrap import not_a_vault
+
+    configured = configured_vault_path()
+    project = os.environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd")
+    own = Path(project).resolve() if project and not not_a_vault(Path(project), config.manifest_path) else None
+    if configured is not None and (config.local_memory_dir or (project and inside(project, configured))):
+        return configured
+    return own or (configured if config.memory_mirror == "everywhere" else None)
+
+
+def _mirror_refusal(config, target: Path) -> str | None:
+    """Why the memory mirror must not write to `target`: it lies inside a
+    non-personal account's Claude config folder (from the live `[accounts]`
+    or the approved lock), or inside a CLAUDE_CONFIG_DIR
+    other than the personal one; or neither the manifest nor the lock can say
+    which folders those are. None when the target is fine."""
+    tables: list[access.AccessTable] = []
+    unknown = None
+    try:
+        tables.append(Vault.of(config).manifest.access)
+    except ManifestError as exc:
+        err(f"scope config folders unknown: {exc}")
+        unknown = exc
+    lock = access.load_lock(config.vault_path)
+    if isinstance(lock, access.AccessTable):
+        tables.append(lock)
+    elif unknown is not None:
+        return f"sync refused: can't tell which Claude config folders belong to other accounts ({unknown})"
+    folders: dict[str, Path] = {}
+    for table in tables:
+        for account_id in table.accounts:
+            folder = access.account_config_dir(table, account_id, host_key())
+            if account_id != access.PERSONAL and folder is not None:
+                folders.setdefault(f"account {account_id}", folder)
+    env_dir = access.env_config_dir()
+    if env_dir is not None and not access.same_folder(env_dir, access.personal_config_dir()):
+        folders["CLAUDE_CONFIG_DIR"] = env_dir
+    for label, folder in folders.items():
+        if access.inside(target, folder):
+            return f"sync refused: {target} is inside {label}'s Claude config folder, not the personal one"
+    return None
+
+
+def _git_sync_at_stop(config, say) -> None:
+    """After the memory sync: commit and push the turn's changes when the
+    vault's manifest turns git sync on. A scan hit, or a scan that can't
+    run, skips the commit. Every warning goes to `say`.
+    """
+    try:
+        manifest = Vault.of(config).manifest
+    except ManifestError as exc:
+        say(f"git sync skipped: {exc}")
+        return
+    if not (manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path)):
+        return
+    for line in one_at_a_time(config.vault_path, _commit_and_push, config, manifest):
+        say(line)
+
+
+def _commit_and_push(config, manifest) -> list[str]:
+    try:
+        problems = _daily_problems(config, manifest)
+    except Exception as exc:  # noqa: BLE001
+        return [f"⚠️ Daily scan could not run ({exc}); not committed. The next Stop retries."]
+    held = [f"⚠️ {problem}; not committed. Fix the line, the next Stop commits it." for problem in problems]
+    return held or git_utils.sync_at_stop(config.vault_path)
+
+
+def _lint_at_stop(config) -> str | None:
+    """Lint the vault when it changed; a message for new findings in changed
+    files, else None."""
+    from erudition import lint
+
+    interface = Vault.of(config).interface
+    return lint.stop_check(config.vault_path, interface) if interface else None
+
+
+def _dashboard_at_stop(config) -> None:
+    """Re-render the Dashboard when a note changed since the last render."""
+    from erudition import render
+
+    interface = Vault.of(config).interface
+    if interface is not None and render.dashboard_is_stale(config.vault_path, interface):
+        render.write_dashboard(config.vault_path, interface, Vault.of(config).manifest, host_key())
+
+
+def personal_stop(hook_input: dict) -> dict:
+    """A personal Stop: mirror memory, lint, re-render the Dashboard, refresh
+    the deny rules, commit and push. Never raises. Every failure is a line
+    on stderr and in `systemMessage`, which is what the user sees: Claude
+    Code hides the stderr of a hook that exits 0."""
+    lines: list[str] = []
+
+    def say(line: str) -> None:
+        err(line)
+        lines.append(line)
+
+    def attempt(label: str, step, *args):
+        try:
+            return step(*args)
+        except Exception as exc:  # noqa: BLE001
+            say(f"{label}: {exc}")
+
+    try:
+        config = from_project_folder()
+        synced = attempt("memory sync failed", _sync_vault_memory, config, hook_input)
+        if synced and not synced[0]:
+            say(synced[1])
+        message = attempt("lint skipped", _lint_at_stop, config)
+        if message:
+            lines.append(message)
+        attempt("dashboard render skipped", _dashboard_at_stop, config)
+        refresh_deny_rules(config.vault_path, say=say)
+        _git_sync_at_stop(config, say)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001
+        say(f"erudition hook stop failed: {exc}")
+    return {"systemMessage": "\n".join(lines)} if lines else {}
+
+
+def scope_skips_mirror(view) -> bool:
+    """A scoped Stop never mirrors the vault's memory folder."""
+    return view is not None
+
+
+def scope_stop(name: str, hook_input: dict) -> dict:
+    """A scoped Stop: lint the scope's notes against their own baseline,
+    then commit and push. No memory mirror, no Dashboard. The commit is
+    held for an unsafe Daily line, a Daily scan that can't run, or access
+    files that may differ from what the personal account pushed."""
+    from erudition import lint
+
+    config, manifest, view = load_scope(name, "stop")
+    refresh_deny_rules(config.vault_path, name)
+    if not scope_skips_mirror(view):
+        _sync_vault_memory(config, hook_input)
+    messages: list[str] = []
+    try:
+        interface = Vault.with_manifest(config.vault_path, manifest).interface
+        message = interface and lint.stop_check(
+            config.vault_path,
+            interface,
+            only=view.zone_notes("write"),
+            state_name=f"lint-{name}",
+            visible=lambda rel: view.may(rel, "read"),
+        )
+        if message:
+            messages.append(message)
+    except Exception as exc:  # noqa: BLE001
+        err(f"lint skipped: {scoped_error(exc, name, 'stop', config.vault_path)}")
+    if manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path):
+        hold: list[str] = []
+        warnings = one_at_a_time(config.vault_path, _scope_commit_and_push, name, config, manifest, hold)
+        messages.extend(hold or scope_sync_status(warnings))
+    return {"systemMessage": "\n".join(messages)} if messages else {}
+
+
+def _scope_commit_and_push(name: str, config, manifest, hold: list[str]) -> list[str]:
+    """The account's git step: its raw warnings, or a status line in `hold`
+    when nothing may be committed, or when the commit to push holds access
+    files that changed after that was checked."""
+    def may_push(tip: git_utils.Tip) -> bool:
+        changed = _access_hold(config, tip)
+        if changed:
+            hold.append(hook_account.scope_status(changed))
+        return changed is None
+
+    held: str | None = "held"
+    try:
+        problems = _daily_problems(config, manifest)
+    except Exception as exc:  # noqa: BLE001
+        err(f"daily scan skipped: {scoped_error(exc, name, 'stop', config.vault_path)}")
+    else:
+        held = "held" if problems else _access_hold(config)
+    if held is None:
+        return git_utils.sync_at_stop(config.vault_path, may_push)
+    hold.append(hook_account.scope_status(held))
+    return []

@@ -15,7 +15,7 @@ import pytest
 from test_git_sync import SYNC_ON, _commit_all, _configure, _push_change_from, _write, git, machines  # noqa: F401
 from test_syncing import MANIFEST, TEN, _config, _head, _merging, _process, _text, session, world  # noqa: F401
 
-from erudition import dailynote, git_utils, hook_account, hooks, logline, syncing
+from erudition import dailynote, git_utils, hook_account, hook_stop, hooks, logline, syncing
 from erudition.vault import Vault
 
 IN_PROGRESS = "is in progress in the vault; finish it there"
@@ -305,7 +305,7 @@ def test_an_accounts_stop_pushes_only_what_it_checked(world, monkeypatch, when):
         monkeypatch.setattr(git_utils, "commit_all", written_first)
     hold: list[str] = []
 
-    assert hooks._scope_commit_and_push("acme", world["A"], Vault.of(world["A"]).manifest, hold) == []
+    assert hook_stop._scope_commit_and_push("acme", world["A"], Vault.of(world["A"]).manifest, hold) == []
 
     assert git(world["remote"], "show", f"main:{MANIFEST}").stdout == SYNC_ON
     assert hold == ([] if when == "before the push" else [hook_account.scope_status("access")])

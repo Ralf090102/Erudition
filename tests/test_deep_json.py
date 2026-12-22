@@ -8,7 +8,7 @@ import json
 import pytest
 
 import page_world
-from erudition import access, bootstrap, hooks, syncing
+from erudition import access, bootstrap, hook_start, hooks, syncing
 from erudition.manifest import BootstrapSpec, Manifest
 
 DEEP = {f"{depth} levels": '{"a": ' * depth + "1" + "}" * depth for depth in (3_000, 200_000)}
@@ -52,4 +52,4 @@ def test_an_accounts_settings_nested_too_deep_cost_no_session_start(tmp_path, mo
     folder = tmp_path / "home/.claude-acme"
     (folder / "settings.json").write_text(deep, encoding="utf-8")
     table = access.load_lock(vault)
-    assert hooks._hooks_out_of_date(access.AccountView("acme", table, vault)) in (True, False)
+    assert hook_start._hooks_out_of_date(access.AccountView("acme", table, vault)) in (True, False)
