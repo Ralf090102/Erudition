@@ -263,13 +263,18 @@ def test_only_a_read_of_one_file_is_named(tmp_path):
 
 def test_what_named_a_file_came_before_the_call_and_after_the_compaction(tmp_path):
     """Two calls of one answer: the first one's result can't have led to the
-    second call. After a compaction only what is in the context again counts."""
+    second call, in whatever order Claude Code writes them. After a
+    compaction only what is in the context again counts."""
     log = Log()
     log.prompt("Go on.")
     said(log, "a1", 8_100, call("t1", "mcp__n__list_notes"), call("t2", "Read", file_path="/code/widget/a.py"))
-    result(log, "t1", note("a.py"))
+    result(log, "t1", note("a.py\nb.py"))
+    said(log, "a1", 8_100, call("t3", "Read", file_path="/code/widget/b.py"))
     result(log, "t2", "x")
-    assert named(read(log.data(), tmp_path)) == [None]
+    result(log, "t3", "x")
+    said(log, "a2", 8_200, call("t4", "Read", file_path="/code/widget/b.py"))
+    result(log, "t4", "x")
+    assert named(read(log.data(), tmp_path)) == [None, None, LISTING]
     log.compaction(8_100, 3_000)
     log.tool("Read", {"file_path": "/code/widget/a.py"}, "x")
     assert named(read(log.data(), tmp_path)) == [None]
@@ -311,13 +316,54 @@ def test_names_are_bounded_an_item_and_a_session(tmp_path):
     assert [found and found["kind"] for found in named(read(log.data(), tmp_path))][3:] == [None, "tool"]
 
 
-@pytest.mark.parametrize("text", ["a/" * 200_000, "a.b " * 100_000, "x" * 400_000, "\\" * 400_000, "[[" * 200_000, "[[a" * 130_000])
+@pytest.mark.parametrize("text", ["a/" * 200_000, "a.b " * 100_000, "x" * 400_000, "\\" * 400_000, "[[" * 200_000, "[[a" * 130_000,
+                                  "../" * 700_000, "~/" * 700_000])
 def test_a_long_text_is_searched_for_names_in_time_that_grows_with_it(tmp_path, text):
     log = Log()
     listing(log, text)
     begun = time.process_time()
     read(log.data(), tmp_path)
     assert time.process_time() - begun < 2
+
+
+def test_a_result_is_in_the_turn_that_called_for_it(tmp_path):
+    log = Log()
+    log.prompt("Go on.")
+    said(log, "a1", 8_100, call("t1", "Bash", command="make"))
+    attached(log, type="queued_command", prompt="And the docs", commandMode="prompt")
+    result(log, "t1", [{"type": "text", "text": "ok"}, {"type": "image", "source": {"data": ""}}])
+    assert told(read(log.data(), tmp_path)) == [
+        (at(0), "start", "", []),
+        (at(0), "prompt", "Go on.", [("Your prompt", {"by": "person"}), ("Bash", MODEL), ("Image", MODEL)]),
+        (at(2), "prompt", "And the docs", [("Your prompt", {"by": "person"})]),
+    ]
+
+
+def test_what_claude_code_adds_by_itself_is_the_programs(tmp_path):
+    log = Log()
+    log.prompt("Go on.")
+    said(log, "a1", 8_100)
+    log.prompt("<local-command-stdout>Set the model.</local-command-stdout>")
+    log.prompt("Mind the time.", isMeta=True)
+    attached(log, type="hook_additional_context", hookName="PostToolUse:Edit", content=["Formatted."])
+    assert told(read(log.data(), tmp_path))[-1] == (at(0), "prompt", "Go on.", [
+        ("Your prompt", {"by": "person"}), ("Command output", PROGRAM), ("System text", PROGRAM),
+        ("PostToolUse:Edit", {"by": "hook", "event": "PostToolUse"})])
+
+
+def test_a_record_that_opens_with_its_type_is_read_like_any_other(tmp_path):
+    """Claude Code writes no spaces, and some records with their type ahead:
+    those are told apart before they are parsed."""
+    log = whole()
+    log.raw(json.dumps({"type": "ai-title", "aiTitle": "Widget plan"}))
+    log.raw(json.dumps({"type": "progress", "data": "x"}))
+    ahead = [json.dumps({"type": record["type"], **record}, separators=(",", ":")) for record in map(json.loads, log.lines)]
+    assert all(line.startswith('{"type":"') for line in ahead)
+    record = read("".join(line + "\n" for line in ahead).encode(), tmp_path)
+    assert record == read(log.data(), tmp_path)
+    assert record.title == "Widget plan"
+    named_by_hand = json.dumps({"type": "custom-title", "customTitle": "Beds"}, separators=(",", ":"))
+    assert read("\n".join([*ahead, named_by_hand, ""]).encode(), tmp_path).title == "Beds"
 
 
 def test_what_the_whole_session_read_is_kept_past_a_compaction(tmp_path):
@@ -333,6 +379,7 @@ def test_what_the_whole_session_read_is_kept_past_a_compaction(tmp_path):
     log.tool("PowerShell", {"command": "gc d.py"}, "x")
     log.tool("Grep", {"pattern": "x", "path": "/code/widget/README.md"}, "x")
     log.tool("Grep", {"pattern": "x", "path": "docs/plan.md"}, "x")
+    log.tool("Grep", {"pattern": "x", "path": "beds.md"}, "x", cwd="/code/widget/sub")
     log.tool("Grep", {"pattern": "x", "path": "/code/widget/src"}, "x")
     log.tool("Edit", {"file_path": "/code/widget/e.py"}, "The file has been updated.")
     log.tool("Read", {"file_path": "/code/widget/side.py"}, "x", isSidechain=True)
@@ -342,7 +389,7 @@ def test_what_the_whole_session_read_is_kept_past_a_compaction(tmp_path):
     log.tool("Read", {"file_path": "/code/widget/a.py"}, "x")
     assert read(log.data(), tmp_path).reads == {
         "/code/widget/a.py": 3, "Notes/A.md": 1, "/code/widget/b.py": 1, "/code/widget/sub/c.py": 1, "/code/widget/d.py": 1,
-        "/code/widget/README.md": 1, "/code/widget/docs/plan.md": 1, "/code/widget/CLAUDE.md": 2}
+        "/code/widget/README.md": 1, "/code/widget/docs/plan.md": 1, "/code/widget/sub/beds.md": 1, "/code/widget/CLAUDE.md": 2}
 
 
 def test_the_words_are_those_of_the_prompts(tmp_path):

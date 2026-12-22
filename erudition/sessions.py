@@ -26,7 +26,6 @@ import time
 import uuid
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
-from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
@@ -764,26 +763,42 @@ class _Names:
     it is. A file's path is then found by its own whole-part endings. At
     most `NAMES_AN_ITEM` a text and `NAMES_KEPT` in all, the longest unnamed
     dropped first. `hinted` are those a hint of Erudition's own hook on the
-    prompt named (`inputs.hinted`)."""
+    prompt named (`inputs.hinted`). The names of a text wait as `unseen`
+    until the next answer begins (`seen`): Claude Code may write a call after
+    the result of another one of the same answer."""
 
     _FROM_A_MARK = re.compile(r"[./][^ ]*")
+    _UPWARDS = re.compile(r"\A(?:\.\.?/|~/)+")
     _WIKILINK = re.compile(rf"\[\[([^\[\]|#\n]{{1,{NAME_LIMIT}}})")
 
     def __init__(self) -> None:
         self.texts = 0
         self.kept: dict[str, _Mention] = {}
         self.hinted: dict[str, _Mention] = {}
+        self.unseen: dict[str, _Mention] = {}
+        self.unseen_hints: dict[str, _Mention] = {}
 
     def add(self, item: dict[str, Any], text: str) -> None:
         self.texts += 1
         named_here = _Mention(self.texts, item)
-        self.kept.update(dict.fromkeys(self._in(text)[:NAMES_AN_ITEM], named_here))
+        self.unseen.update(dict.fromkeys(self._in(text), named_here))
+        if len(self.unseen) > NAMES_KEPT:
+            self.unseen = self._latest(self.unseen)
         if item["cause"].get("event") == PROMPT_HOOK and (hints := inputs.hinted(text)):
-            self.hinted.update(dict.fromkeys(self._in(hints)[:NAMES_AN_ITEM], named_here))
+            self.unseen_hints.update(dict.fromkeys(self._in(hints), named_here))
+
+    def seen(self) -> None:
+        self.kept.update(self.unseen)
+        self.hinted.update(self.unseen_hints)
+        self.unseen, self.unseen_hints = {}, {}
         if len(self.kept) > NAMES_KEPT:
-            latest = sorted(self.kept.items(), key=lambda entry: entry[1].text, reverse=True)
-            self.kept = dict(latest[:NAMES_KEPT - NAMES_AN_ITEM])
+            self.kept = self._latest(self.kept)
             self.hinted = {name: mention for name, mention in self.hinted.items() if name in self.kept}
+
+    @staticmethod
+    def _latest(names: dict[str, _Mention]) -> dict[str, _Mention]:
+        by_age = sorted(names.items(), key=lambda entry: entry[1].text, reverse=True)
+        return dict(by_age[:NAMES_KEPT - NAMES_AN_ITEM])
 
     def of(self, path: str) -> dict[str, Any] | None:
         """The item that named the file at `path`: by a path or a wikilink,
@@ -803,11 +818,10 @@ class _Names:
         return None
 
     @staticmethod
-    @lru_cache(maxsize=512)
-    def _in(text: str) -> tuple[str, ...]:
-        """The names in `text`, each once. Few words hold a separator or a
-        dot, so they are found from those marks and not word by word. A
-        session is given the same instructions and lists many times over."""
+    def _in(text: str) -> list[str]:
+        """The first `NAMES_AN_ITEM` names in `text`, each once. Few words
+        hold a separator or a dot, so they are found from those marks and not
+        word by word."""
         found: dict[str, None] = {}
         if "[[" in text:
             for link in _Names._WIKILINK.findall(text):
@@ -822,11 +836,10 @@ class _Names:
         for name in words:
             if name[-1] == ".":
                 name = name.rstrip(".")
-            while name.startswith(("./", "../", "~/")):
-                name = name.partition("/")[2]
+            name = _Names._UPWARDS.sub("", name)
             if len(name) <= NAME_LIMIT and (name[-1:] != "/" if "/" in name else _Names._has_extension(name)):
                 found[name] = None
-        return tuple(found)
+        return list(found)[:NAMES_AN_ITEM]
 
     @staticmethod
     def _has_extension(name: str) -> bool:
@@ -836,7 +849,8 @@ class _Names:
 
 class _Call(NamedTuple):
     """A tool call that waits for its result: `compactions` is how many the
-    session had when it was made, `named_by` what had named its one file."""
+    session had when it was made, `named_by` what had named its one file and
+    `searched` a Grep's path."""
 
     tool: str
     given: dict[str, Any]
@@ -844,6 +858,7 @@ class _Call(NamedTuple):
     files: list[str]
     named_by: dict[str, Any] | None
     compactions: int
+    searched: str = ""
 
 
 class _ClaudeLog:
@@ -1009,6 +1024,7 @@ class _ClaudeLog:
             answer = message.get("id")
             if not isinstance(answer, str) or answer != self.answer_id:
                 self._step(tokens)
+                self.names.seen()
                 self.answer_id = answer if isinstance(answer, str) else None
                 self.reply = {"text": "", "calls": [], "chars": 0, "cause": self._cause("model", skill=skill)}
         self.body_of = None
@@ -1056,7 +1072,9 @@ class _ClaudeLog:
             files = shellfiles.read_by(command, cwd, powershell=name == "PowerShell")
         if isinstance(call, str):
             path = files[0] if len(files) == 1 else "" if files else self._read_path(name, given)
-            self.tools[call] = _Call(name, given, cause, files, self.names.of(path) if path else None, self.record.compactions)
+            searched = self._whole(_text(given.get("path")), cwd) if name == "Grep" else ""
+            self.tools[call] = _Call(
+                name, given, cause, files, self.names.of(path) if path else None, self.record.compactions, searched)
             if self._tool(name):
                 self.calls[call] = (self._tool(name), given)
 
@@ -1150,7 +1168,7 @@ class _ClaudeLog:
         if isinstance(call, str):
             self.record.asking.pop(call, None)
         made = self.tools.pop(call, None) if isinstance(call, str) else None
-        tool, given, cause, files, named_by, compactions = made or _Call(
+        tool, given, cause, files, named_by, compactions, searched = made or _Call(
             "", {}, self._cause("model"), [], None, self.record.compactions)
         if compactions != self.record.compactions:
             cause, named_by = {**cause, "turn": 0}, None
@@ -1161,7 +1179,7 @@ class _ClaudeLog:
         if item["kind"] in ("file", "note") and (block.get("is_error") or text.startswith("<tool_use_error>")):
             item["kind"] = "tool"
         if not block.get("is_error"):
-            self._came(*files, *([self._whole(_text(given.get("path")))] if tool == "Grep" else []))
+            self._came(*files, searched)
         if named_by and (item["kind"] in ("file", "note") or files):
             item["named_by"] = named_by
         item["chars"] = len(text)
@@ -1281,10 +1299,10 @@ class _ClaudeLog:
             self.record.reads[path] = self.record.reads.get(path, 0) + 1
 
     def _file(self, given: dict[str, Any]) -> str:
-        return self._whole(_text(given.get("file_path")))
+        return self._whole(_text(given.get("file_path")), self.record.cwd)
 
-    def _whole(self, path: str) -> str:
-        cwd = self.record.cwd
+    @staticmethod
+    def _whole(path: str, cwd: str) -> str:
         return str(_pure(cwd) / path) if path and cwd and not _pure(path).is_absolute() else path
 
     def _read(self, path: str, text: str) -> None:

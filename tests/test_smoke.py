@@ -131,7 +131,7 @@ async def _mcp_session(vault: Path, env: dict) -> dict:
 
     params = StdioServerParameters(command=_entry_point(), args=[], env=env)
     out: dict = {}
-    async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+    async with stdio_client(params, errlog=sys.__stderr__) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
 
         async def call(name: str, **arguments) -> str:

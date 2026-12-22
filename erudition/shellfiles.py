@@ -19,6 +19,7 @@ from erudition import commands, shellread
 from erudition.shellread import LIVE, Command, Pipeline
 
 MOST_FILES = 40
+LONGEST_COMMAND = 20_000
 
 _BARE_FILES = frozenset(("Makefile", "Dockerfile", "LICENSE"))
 _DOT_FOLDERS = frozenset(".git .github .claude .venv .config .cache .vscode .idea .obsidian .erudition .ssh .tox".split())
@@ -70,17 +71,6 @@ _READERS = {
 _IN_PLACE = frozenset(("-i", "-I", "--in-place"))
 _GIT = _program("-C -c --git-dir --work-tree --namespace --config-env")
 _GIT_SHOW = _program("-n -S -G -O --format")
-_NOTHING = re.compile(r"""(?=\s)
-    (?: [\w \t=,:+/~-] | \.(?![\w-]) | \$\w+ | [*?][\w.*?/-]*
-      | >&\d | >>?[ \t]*(?: [\w./~-] | \$\w | '[^']{0,200}' | "(?:[^"`\\$]|\$\w){0,200}" )+
-      | <<-?[ \t]*['"]?\w+['"]?
-      | '(?:[^'.]|\.(?![\w-])){0,200}'
-      | "(?:[^".`\\$]|\.(?![\w-])|\\[^".]|\$\w){0,200}"
-    ){0,200}+ (?:$|[|;&\n)])""", re.VERBOSE)
-"""What follows a program's name, up to the end of its command, when no file
-can be named in it: no word holds a dot before a letter, unless a glob is
-ahead of it or a redirect writes to it."""
-
 _PS_READERS = {"get-content": False, "gc": False, "cat": False, "type": False, "select-string": True, "sls": True}
 """PowerShell's reading commands, and whether the first operand is a pattern."""
 _PS_CD = frozenset(("cd", "chdir", "sl", "set-location"))
@@ -112,31 +102,17 @@ def names_a_file(path: str) -> bool:
 def read_by(command: str, cwd: str, powershell: bool = False) -> list[str]:
     """The files the command reads, each once, as absolute paths in the
     order they are named (a `$(…)`'s after those of the command that holds
-    it), at most `MOST_FILES`; [] for a command that can't be read. `cwd` is
-    the folder it starts in; without one only absolute names are told. A
+    it), at most `MOST_FILES`; [] for a command that can't be read or is
+    longer than `LONGEST_COMMAND`. `cwd` is the folder it starts in; without one only absolute names are told. A
     Windows folder gives Windows paths."""
     shell = _Shell(cwd)
+    if len(command) > LONGEST_COMMAND:
+        return []
     if powershell:
         _run_powershell(shell, command)
-    elif _may_name_a_file(command):
+    else:
         _run(shell, shellread.read(command) or [])
     return list(dict.fromkeys(shell.files))[:MOST_FILES]
-
-
-def _may_name_a_file(command: str) -> bool:
-    """False for a command whose programs surely name none: half of them
-    only filter another's output, and reading a command is what costs."""
-    if any(name in command for name in _BARE_FILES):
-        return True
-    for name in (*_READERS, "show"):
-        at = command.find(name)
-        while at >= 0:
-            end = at + len(name)
-            starts = not at or not (command[at - 1].isalnum() or command[at - 1] in "_.-")
-            if starts and re.match(r"[\s'\".]", command[end:end + 1]) and not _NOTHING.match(command, end):
-                return True
-            at = command.find(name, end)
-    return False
 
 
 class _Shell:
