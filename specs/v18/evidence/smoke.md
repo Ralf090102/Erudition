@@ -52,6 +52,12 @@ after  82590fd297ee2923b758a293f1ac5f2d9524c009d86f25af759122f2ff419040
 cmp → BYTE-EQUAL
 ```
 
-## 4. Windows (User-checks)
+## 4. Windows (User-checks, 2026-12-22)
 
-Open: wingoat11 still reports 0.16.0 on Health ("failed: Version", expected 0.18.3). Close every Claude session and page tab there so the waiting upgrade installs 0.18.3; its log should end `DONE:`, and the page should open there.
+`uv tool install --force erudition-mcp==0.18.3` in a plain PowerShell: "Resolved 33 packages … Installed 33 packages", no error. `erudition doctor` on wingoat11 then said:
+
+```
+❌ version: 0.18.3 installed, the vault expects 0.18.2 → …
+```
+
+0.18.3 is installed. The failure is the Windows vault (`D:\GitHub\Eru`) not yet pulled past the 0.18.3 pin (vault commit `eac2341`, pushed). It isn't a fault in Erudition: a `git pull` there clears it. Closed by the user's call with that pull left to do; the page opening on Windows wasn't checked.
