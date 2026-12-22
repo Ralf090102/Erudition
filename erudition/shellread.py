@@ -20,6 +20,8 @@ output."""
 
 _HEREDOC = re.compile(r"<<(-?)[ \t]*")
 _WORD_END = " \t\n;&|<>()"
+_PLAIN = re.compile(r"[\w./=,:+%@~-]+")
+_PLAIN_IN_QUOTES = re.compile(r'[^"\\$`]+')
 
 
 @dataclass
@@ -166,7 +168,11 @@ class _Reader:
         return found
 
     def _piece(self, command: Command) -> str:
-        """The next character, quoted string or expansion of a word."""
+        """The next run of plain characters, quoted string, expansion or other
+        character of a word."""
+        if plain := _PLAIN.match(self.text, self.at):
+            self.at = plain.end()
+            return plain.group()
         char = self._take()
         if char == "\\":
             escaped = self._take()
@@ -193,14 +199,18 @@ class _Reader:
 
     def _double_quoted(self, command: Command) -> str:
         found = ""
-        while (char := self._take()) != '"':
+        while True:
+            if plain := _PLAIN_IN_QUOTES.match(self.text, self.at):
+                self.at = plain.end()
+                found += plain.group()
+            if (char := self._take()) == '"':
+                return found
             following = self._peek()
             if char == "\\" and following and following in '"\\$`\n':
                 self.at += 1
                 found += "" if following == "\n" else following
             else:
                 found += self._expansion(char, command)
-        return found
 
     def _expansion(self, char: str, command: Command) -> str:
         if char == "$" and self._peek() == "(":
