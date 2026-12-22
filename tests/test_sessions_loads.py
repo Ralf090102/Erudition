@@ -129,13 +129,27 @@ def test_what_claude_code_records_itself_is_no_request(tmp_path):
     input's word; a command of a skill does both."""
     log = Log()
     log.prompt("Plan the widget.")
-    for text in ("[Request interrupted by user for tool use]", "<command-name>/context</command-name>", "<command-name>/compact</command-name>",
-                 "<command-name>/tidy</command-name>"):
+    for text in ("[Request interrupted by user for tool use]", "[Request interrupted by user]", "<command-name>/context</command-name>",
+                 "<command-name>/compact</command-name>", "<command-name>/tidy</command-name>"):
         log.prompt(text)
     record = read(log.data(), tmp_path)
     assert [turn["text"] for turn in record.turns[1:]] == ["Plan the widget.", "/tidy"]
     assert record.words == {"plan", "the", "widget", "tidy"}
-    assert [name for name, *_ in told(record)[1][3]] == ["Your prompt"] * 4
+    assert [name for name, *_ in told(record)[1][3]] == ["Your prompt"] * 5
+
+
+@pytest.mark.parametrize("asked", [
+    "[Request interrupted by user] why did you stop? Plan the version",
+    [{"type": "text", "text": "[Request interrupted by user for tool use]"}, {"type": "text", "text": "Plan the version"}],
+    "<command-name>/context-map</command-name>\n<command-args>of the version</command-args>",
+    "<command-name>/compact:notes</command-name>\n<command-args>of the version</command-args>",
+])
+def test_a_request_that_starts_like_such_a_record_is_one(tmp_path, asked):
+    log = Log()
+    log.prompt("Go on.")
+    log.prompt(asked)
+    record = read(log.data(), tmp_path)
+    assert len(record.turns) == 3 and "version" in record.words
 
 
 def test_a_queued_prompt_with_a_picture_has_its_words(tmp_path):

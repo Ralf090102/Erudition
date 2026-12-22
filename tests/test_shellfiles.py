@@ -123,6 +123,8 @@ def test_a_word_that_spells_no_file_out_is_left_out(command, files):
     ("cd /code/other && git show HEAD:README.md", ["/code/other/README.md"]),
     ("cd ../other/specs/.. && git show HEAD:README.md", ["/code/other/README.md"]),
     ('git -C "$X" show main:README.md', []),
+    ('cd "$X" && git show HEAD:README.md', []),
+    ("cd - && git show HEAD:README.md; cd /code/other; git show HEAD:README.md", ["/code/other/README.md"]),
     ("git show HEAD; git show HEAD:specs; git show $R:a.md; git show HEAD -- x:a.md", []),
     ("git diff main:a.md b.md; git log a.md; git add a.md", []),
     ("git show a:x.md b:y.md | head", at("x.md", "y.md")),
@@ -157,6 +159,7 @@ def test_a_command_that_cannot_be_read_reads_nothing(command):
 
 def test_without_a_folder_only_a_whole_path_is_told():
     assert read_by("cat a.md /abs/b.md", "") == ["/abs/b.md"]
+    assert read_by("git show HEAD:a.md; cd /abs && cd specs; git show HEAD:specs/b.md", "") == []
 
 
 def test_at_most_so_many_files_are_told():

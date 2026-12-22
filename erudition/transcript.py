@@ -39,8 +39,8 @@ _DROP_BLOCKS = re.compile(
 )
 # platform: only this first line tells a message T3 Code relayed from a typed one; no field does (checked 2026-12-22).
 _RELAYED = re.compile(r"\[T3 Code: [^\n]*\bnot (?:from )?the user\b[^\n]*\]")
-# platform: Claude Code records an interruption and its own context commands as user turns.
-_NO_REQUEST = re.compile(r"\[Request interrupted by user|/(?:compact|context)(?!\S)")
+# platform: Claude Code records an interruption, alone in its turn, and its own context commands as user turns.
+_NO_REQUEST = re.compile(r"\[Request interrupted by user(?: for [^\]\n]*)?\]\s*\Z|/(?:compact|context)(?!\S)")
 
 
 @dataclass
