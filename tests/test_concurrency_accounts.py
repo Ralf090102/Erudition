@@ -66,7 +66,7 @@ async def _client(world: World, account: str | None, steps, args: list[str] | No
 
     params = StdioServerParameters(command=sys.executable, args=args or ["-m", "erudition"],
                                    env=_env(world, account), cwd=str(world.tmp))
-    async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+    async with stdio_client(params, errlog=sys.__stderr__) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
         return await steps(session)
 
