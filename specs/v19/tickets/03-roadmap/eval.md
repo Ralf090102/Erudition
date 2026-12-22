@@ -9,7 +9,7 @@
    - a `Wave` cell `2 (steps 1–2), 4 (step 3)`;
    - a goal as `## Goal` and as `**Goal:**`; amendments as bullets, as paragraphs, and both with a table between.
 2. **Claude-runs.** The resolver: `Erudition` → the repo; `../Other`, `C:\code\x`, `~/x`, `/abs/x`, `a/b`, `.`, `https://…` → none; a folder name missing on this machine → missing; a repo folder that links outside `projects_root` → none; a `specs/board.md` that links outside the repo isn't read. The existing `tests/test_render_dashboard.py` cases (`test_repo_forms` among them) pass unchanged.
-3. **Claude-runs.** Page check: the building version open with its waves, an earlier one opens on click, "N more" on a wave of 13, an evidence cell cut at 160 with its whole text in `title`, the four states, 400 and 1280 px; `/api/roadmap` is asked once while the home poll runs twice and an older Activity page is opened.
+3. **Claude-runs.** Page check: the building version open with its waves, an earlier one opens on click, "N more" on a wave of 13, an evidence cell cut at 160 with its whole text in `title`, the states, 400 and 1280 px; `/api/roadmap` is asked once while the home poll runs twice and an older Activity page is opened.
 4. **Claude-runs.** The account sweep, as acme on a project it may read: `repo:` set to `../Personal-Repo`, to an absolute path, to a repo of another zone and to a folder that doesn't exist each give the same answer, no roadmap and no repo text; set to a repo of acme's own zone gives the roadmap; a project acme may not read is refused as `/api/project` refuses it.
 5. **Claude-runs.** This repo's own `specs/` read by `roadmap.py`: the version list matches `ls specs/`, no row is skipped, every version has a goal.
 

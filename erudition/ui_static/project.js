@@ -1,13 +1,13 @@
 /* A project's view (D9), its note's path in the address: the facts (Why,
-   State, Decisions), the work (what waits on you, Objectives, Threads),
-   Activity at full height, and Links under the first two. It draws
-   `/api/project` and holds no vault logic; the only things it changes are an
+   State, Decisions), the work (what waits on you, Objectives, Threads, the
+   Roadmap), Activity at full height, and Links under the first two. It draws
+   `/api/project` and `/api/roadmap` and holds no vault logic; the only things it changes are an
    objective's tick and a new objective, through `/api/objectives`, the route
    of every other view. The note itself stays one click away, in the note
    reader. */
 
 import {S, $, address, draw, drawSoon, passFocus} from "./state.js";
-import {h, btn, muted, bad, cut, limited, failed} from "./dom.js";
+import {h, btn, muted, bad, cut, fold, limited, failed} from "./dom.js";
 import {plain, plural, shortDay, stem, dayOf, unique} from "./format.js";
 import {call} from "./server.js";
 import {notify} from "./toasts.js";
@@ -18,7 +18,7 @@ import {homeDoc} from "./rail.js";
 import {adder, feed} from "./objectives.js";
 import {KINDS as LINK_KINDS, graph, legend, nameOf} from "./graph.js";
 
-const DONE_SHOWN = 3, DECISIONS_SHOWN = 3, PAGE = 20;
+const DONE_SHOWN = 3, DECISIONS_SHOWN = 3, PAGE = 20, TICKETS_SHOWN = 12, AMENDMENTS_SHOWN = 8, EVIDENCE_CHARS = 160;
 const CHANGED = "This changed meanwhile, so it wasn't saved. The list is read again.";
 const KINDS = {question: "A thread stopped to ask", error: "Couldn't read", check: "Check failed", access: "Access change",
   blocked: "Blocked", machine: "Machine quiet", draft: "Draft Log line"};
@@ -26,8 +26,9 @@ const WEB = /^https?:\/\//i;
 
 /* `docs` and `failures` by path; `earlier`, the Activity pages after the
    first that were opened; `ticking`, the ticks sent and not yet read back;
+   `roadmaps`, each `{asked, given, error}`, `given` undefined until answered;
    `linksAs`, "graph" or "list" once a person picked one for the Links. */
-const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), told: null, linksAs: new Map()};
+const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), told: null, linksAs: new Map()};
 const pathOf = route => route.arg;
 /* The server's error as the end of a sentence, with one full stop. */
 const sentence = error => `${String(error).replace(/\.$/, "")}.`;
@@ -81,7 +82,24 @@ export function enter(route) {
   P.earlier.delete(pathOf(route));
   P.told = null;
   load(route);
+  readRoadmap(pathOf(route));
 }
+/* Asked when the view is entered, not with the home poll: it is large, and
+   changes with a commit. A version being built starts open, once. */
+async function readRoadmap(path) {
+  const kept = P.roadmaps.get(path) ?? {asked: 0, given: undefined, error: null}, turn = ++kept.asked;
+  P.roadmaps.set(path, kept);
+  const said = await call("/api/roadmap", {path});
+  if (turn !== kept.asked) return;
+  kept.error = said.error ?? null;
+  if (!said.error) {
+    const were = new Set((kept.given?.versions ?? []).filter(version => version.open).map(version => version.name));
+    for (const {name, open} of said.roadmap?.versions ?? []) if (open && !were.has(name)) S.open.add(versionKey(path, name));
+    kept.given = said.roadmap;
+  }
+  drawSoon();
+}
+const versionKey = (path, name) => `roadmap ${path} ${name}`;
 async function earlier(path, doc) {
   const kept = P.earlier.get(path) ?? {items: [], page: 0, asking: false, error: null};
   if (kept.asking) return;
@@ -208,6 +226,44 @@ function threads(doc) {
     rows.length ? h("div", {class: "cards"}, rows.map(row => threadCard(row))) : h("p", {class: "muted"}, "No thread is working on this."));
 }
 
+/* --- the roadmap --- */
+
+/* The first `max` of a list, and the button that shows the rest. */
+function first(key, list, max) {
+  if (S.all.has(key) || list.length <= max) return [list, null];
+  return [list.slice(0, max), h("p", {}, btn(`${list.length - max} more`, () => { S.all.add(key); draw(); }, `all ${key}`, "text mono"))];
+}
+function roadmap(path) {
+  const {given, error} = P.roadmaps.get(path) ?? {};
+  if (!given && !error) return null;
+  const versions = given?.versions ?? [];
+  return h("section", {class: "roadmap", "aria-label": "Roadmap"}, head("Roadmap", versions.length ? h("span", {class: "mono muted"}, plural(versions.length, "version")) : null),
+    error ? [bad(`The roadmap couldn't be read: ${sentence(error)}`), h("p", {}, btn("Try again", () => readRoadmap(path), `roadmap again ${path}`))] : null,
+    given?.board_unread ? h("p", {class: "muted"}, "The board couldn't be read.") : null,
+    versions.length ? h("ol", {class: "timeline untimed"}, versions.map(version => h("li", {class: /^building$/i.test(version.status) ? "now" : null}, aVersion(path, version))))
+      : given && !given.board_unread ? h("p", {class: "muted"}, given.state === "missing" ? "The repo isn't on this machine." : "No roadmap yet.") : null);
+}
+function aVersion(path, version) {
+  const key = versionKey(path, version.name), line = h("span", {class: "version"}, h("b", {}, version.name), " ", h("span", {class: "name"}, plain(version.title ?? "")), " ",
+    version.unread ? h("span", {class: "small muted"}, "Couldn't be read") : h("span", {class: "mono muted"}, version.status));
+  const [changes, more] = first(`amendments ${key}`, version.amendments, AMENDMENTS_SHOWN);
+  const parts = [version.goal ? h("p", {}, plain(version.goal)) : null,
+    version.build ? h("p", {class: "mono muted"}, `${version.build} build`) : null,
+    version.waves.map(wave => tickets(key, wave)),
+    version.skipped ? muted(`${plural(version.skipped, "row")} couldn't be read`) : null,
+    changes.length ? h("div", {class: "amendments"}, h("h3", {class: "mono muted"}, "Amendments"), h("ul", {class: "bare"}, changes.map((change, at) => h("li", {}, cut(`amendment ${key} ${at}`, "small", plain(change))))), more) : null];
+  return parts.flat().some(Boolean) ? fold(key, line, parts) : h("p", {}, line);
+}
+function tickets(key, {wave, tickets: all}) {
+  const [shown, more] = first(`${key} ${wave}`, all, TICKETS_SHOWN);
+  return h("div", {class: "tickets"}, wave == null ? null : h("h3", {class: "mono muted"}, `Wave ${wave}`), h("ul", {class: "bare"}, shown.map(ticket)), more);
+}
+function ticket({number, name, status, evidence, depends}) {
+  const said = [...plain(evidence)], isCut = said.length > EVIDENCE_CHARS, state = /^done\b/i.test(status) || !depends ? status : `${status} \u00b7 after ${depends}`;
+  return h("li", {}, h("p", {}, number ? [h("span", {class: "mono muted"}, number), " "] : null, plain(name), " ", h("span", {class: "mono muted"}, plain(state))),
+    said.length ? h("p", {class: "evidence small muted", title: isCut ? said.join("") : null}, isCut ? `${said.slice(0, EVIDENCE_CHARS).join("").trimEnd()}\u2026` : said.join("")) : null);
+}
+
 /* --- Activity and Links --- */
 
 const LINE = {tick: text => `Ticked \u201c${text}\u201d`, decision: text => `Decided: ${text}`};
@@ -256,12 +312,12 @@ export function view(el, route) {
   if (!doc) {
     el.append(...[failure?.status === 404 ? nothingHere()
       : failure?.status === 400 ? [h("p", {}, `This note isn't a project: ${sentence(failure.error)}`), h("p", {}, h("a", {href: address("note", path), "data-k": `open note ${path}`}, "Open it as a note"))]
-        : failure ? failed("This project couldn't be loaded.", `${sentence(failure.error)}`, () => load(route)) : muted("Loading")].flat());
+        : failure ? failed("This project couldn't be loaded.", `${sentence(failure.error)}`, () => enter(route)) : muted("Loading")].flat());
     return;
   }
   el.append(h("div", {class: "project"}, failure ? bad(`Not up to date: ${sentence(failure.error)}`) : null,
     h("div", {class: "project-grid"}, facts(doc),
-      h("div", {class: "work"}, waitingCard(doc), objectives(doc), threads(doc)),
+      h("div", {class: "work"}, waitingCard(doc), objectives(doc), threads(doc), roadmap(path)),
       activity(doc), links(doc))));
 }
 export const ready = route => P.docs.has(pathOf(route)) || P.failures.has(pathOf(route));

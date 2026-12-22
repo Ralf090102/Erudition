@@ -27,7 +27,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from erudition import lint
+from erudition import lint, roadmap
 from erudition.dailynote import read_json
 from erudition.interface import Interface
 from erudition.lint import Note, VaultScan, parse_frontmatter, scan_vault
@@ -39,7 +39,6 @@ _DUE_RE = re.compile(r"📅\s*\d{4}-(\d{2}-\d{2})")
 _DONE_RE = re.compile(r"✅\s*(\d{4}-\d{2}-\d{2})")
 _BLOCK_ID_RE = re.compile(r"\s+\^[A-Za-z0-9-]+\s*$")
 RECENT_WIDTH = 120
-_URL_RE = re.compile(r"^[a-z][a-z0-9+.-]*://", re.IGNORECASE)
 
 
 @dataclass
@@ -219,22 +218,17 @@ def _tasks(note: Note, section: str) -> list[Task]:
 
 def _attach_board(entry: Entry, projects_root: str | None) -> None:
     """Point a project at its `/ticket` board when `repo:` names a folder
-    under this host's projects_root (or, leniently, an existing absolute
-    path). A URL gives no board; a folder this host lacks shows `–`."""
-    repo = entry.repo
-    if not repo or _URL_RE.match(repo):
+    under this host's projects_root (`roadmap.repo_folder`). Anything else
+    gives no board; a folder this host lacks shows `–`."""
+    folder = roadmap.repo_folder(entry.repo, projects_root)
+    if folder is None:
         return
-    path = Path(repo).expanduser()
-    if not path.is_absolute():
-        if not projects_root:
-            return
-        path = Path(projects_root) / repo
-    if not path.is_dir():
+    if not folder.is_dir():
         entry.repo_missing = True
         return
-    entry.repo_path = path
+    entry.repo_path = folder
     try:
-        entry.board = parse_board((path / "specs" / "board.md").read_text(encoding="utf-8"))
+        entry.board = parse_board(roadmap.spec(folder, "board.md") or "")
     except (OSError, UnicodeDecodeError):
         pass
 

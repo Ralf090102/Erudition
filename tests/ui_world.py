@@ -42,6 +42,7 @@ grants = [{ zone = "professional/acme", allow = ["read", "write", "log"] }]
 
 [zones."professional/acme"]
 notes = ["01-Projects/Bakery"]
+remotes = ["github.com/acme/shop-site"]
 """
 RECIPES = '\n[zones."shared/recipes"]\nnotes = ["01-Projects/Garden"]\n'
 

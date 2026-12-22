@@ -9,6 +9,8 @@ vault in that state."""
 
 from __future__ import annotations
 
+import shutil
+
 from ui_check import *  # noqa: F403
 from ui_checks.shell import from_the_top
 from ui_checks.views import peek_of, peeks, read_on
@@ -345,7 +347,7 @@ def check_activity_reaches_the_bottom_of_the_view_at_1280(site: Callable[..., Si
         view_of(s.page).wait_for()
         bottom, page, window = s.page.evaluate("""[document.querySelector('#app .activity').getBoundingClientRect().bottom + scrollY,
             document.documentElement.scrollHeight, innerHeight]""")
-        assert abs(bottom - page) <= 1 and page >= window, (at, bottom, page, window)
+        assert abs(bottom - page) < 1 and page >= window, (at, bottom, page, window)
 
 
 def check_the_project_view_reads_well_wide_and_narrow(site: Callable[..., Site], shots: Path) -> None:
@@ -903,3 +905,229 @@ def check_only_the_named_links_open_a_peek(site: Callable[..., Site]) -> None:
     goes("#/log", lambda page: page.locator("#log h2 a").first, "#/note/Daily/")
     theirs = s.beside("thread-bakery", "acme")
     goes("#/search/form", lambda page: page.locator(".hit").get_by_role("link", name="10 Mar").first, "#/log?day=2026-03-10", theirs)
+
+
+# --- v19/03: the roadmap --------------------------------------------------------
+
+LONG_EVIDENCE = "Every 🥖 oven kept its heat for two days: " + "an hour of `baking`, then a rest, " * 9 + "and the last loaf was as good as the first"
+BOARD_ROW = "| {n:02d} | [step-{n:02d}](v5/tickets/{n:02d}/prd.md) | {status} | {depends} | {wave} |\n"
+CLEAN_ROWS = "".join(BOARD_ROW.format(n=n, status=f"done: {LONG_EVIDENCE}" if n == 1 else "done: PR 9", depends="—" if n == 1 else "01", wave=1) for n in range(1, 14))
+
+
+def specs(vault: Path, files: dict[str, str]) -> None:
+    for rel, text in files.items():
+        ui_world.write(vault.parent / "code" / "Shop-Site", f"specs/{rel}", text)
+
+
+def planned(vault: Path) -> None:
+    """The Bakery's repo with a long version, a second one being built, one
+    whose plan can't be read, one only the board names, and v10 after v9."""
+    normal(vault)
+    amendments = "".join(f"- 2026-03-{day:02d}: change {day}{', told at length' * (30 if day == 1 else 0)}.\n" for day in range(1, 11))
+    specs(vault, {
+        "board.md": page_world.SPECS["board.md"] + "\n## v5: Ovens, kept warm through a long winter night without anyone who looks after them\n\n"
+                    "| # | Ticket | Status | Depends on | Wave |\n|---|---|---|---|---|\n" + CLEAN_ROWS
+                    + BOARD_ROW.format(n=14, status="ready on `v5/build`", depends="01, `13`", wave=2) + "| 15 | too short |\n\n## v9: Named by the board alone\n",
+        "v4/plan.md": "# v4: A plan without a status\n\n## Goal\n\nNot to be read.\n",
+        "v5/plan.md": f"---\nstatus: building\nbuild: orchestrated\n---\n\n# v5: Ovens, kept warm through a long winter night without anyone who looks after them\n\n"
+                      f"## Goal\n\nThe ovens stay warm.\n\n## Amendments\n\n{amendments}",
+        "v10/plan.md": "---\nstatus: planning\n---\n\n# v10: Tarts\n\n## Goal\n\nTarts, too.\n"})
+
+
+def shouted(vault: Path) -> None:
+    """`Building`, as a person may write it."""
+    normal(vault)
+    specs(vault, {"v2/plan.md": page_world.SPECS["v2/plan.md"].replace("status: building", "status: Building")})
+
+
+def built(vault: Path) -> None:
+    """The Bakery's repo with every version done."""
+    normal(vault)
+    specs(vault, {rel: re.sub(r"(?m)^status: \w+$", "status: done", text) for rel, text in page_world.SPECS.items() if rel.endswith("plan.md")})
+
+
+def roadmap_of(page: Page) -> Locator:
+    return view_of(page).locator(".roadmap")
+
+
+def version_of(page: Page, name: str) -> Locator:
+    return roadmap_of(page).locator(".timeline > li").filter(has=page.locator(".version b", has_text=re.compile(f"^{name}$")))
+
+
+def is_open(version: Locator) -> bool:
+    return version.locator("details").evaluate("el => el.open")
+
+
+def check_the_roadmap_opens_the_version_being_built(site: Callable[..., Site]) -> None:
+    """After Threads, the newest version first, the one being built open with
+    its goal, its waves and what changed; an earlier one opens on a click and
+    both stay as they were left."""
+    s = site(normal, page_world)
+    page = s.page
+    go(page, PROJECT)
+    roadmap_of(page).wait_for()
+    order = page.evaluate("[...document.querySelectorAll('#app .work > section')].map(el => el.getAttribute('aria-label'))")
+    assert order == ["Objectives", "Threads", "Roadmap"], order
+    lines = said(roadmap_of(page).locator(".version"))
+    assert lines == ["v3 Delivery PLANNING", "v2 Holiday menu BUILDING", "v1 Order form DONE"], lines
+    assert [is_open(version_of(page, name)) for name in ("v3", "v2", "v1")] == [False, True, False]
+    building = version_of(page, "v2")
+    text = squeeze(building.locator("details > div").inner_text())
+    assert text == ("The holiday cakes are on the page, with their prices. SEQUENTIAL BUILD WAVE 1 01 prices DONE PR 7, every price comes from one table "
+                    "WAVE 2 02 menu-page BUILDING · AFTER 01 03 photos READY · AFTER 01 "
+                    "AMENDMENTS 2026-03-09: the photos come last, since the baker takes them on Friday."), text
+    first = version_of(page, "v1")
+    first.locator("summary").click()
+    first.get_by_text("A customer orders a cake for pickup.").wait_for()
+    assert said(first.locator(".tickets li")) == ["01 form DONE PR 3", "02 mail DONE PR 4"] and "WAVE" not in first.inner_text().upper()
+    assert is_open(building)
+    building.locator("summary").click()
+    poll(page)
+    page.wait_for_timeout(500)
+    assert is_open(first) and not is_open(building)
+    go(page, "#/memories")
+    go(page, PROJECT)
+    roadmap_of(page).wait_for()
+    page.wait_for_timeout(300)
+    assert is_open(version_of(page, "v1")) and not is_open(version_of(page, "v2"))
+
+
+def check_only_a_version_being_built_has_the_filled_dot(site: Callable[..., Site]) -> None:
+    """With none being built the newest one opens, and nothing says it is
+    being built."""
+    filled = "[...document.querySelectorAll('#app .roadmap .timeline > li.now .version b')].map(el => el.textContent)"
+    for vault, opened, building in ((shouted, "v2", ["v2"]), (built, "v3", [])):
+        page = site(vault, page_world).page
+        go(page, PROJECT)
+        roadmap_of(page).wait_for()
+        assert is_open(version_of(page, opened)) and page.evaluate(filled) == building, (opened, page.evaluate(filled))
+
+
+def check_a_long_roadmap_is_cut_and_shows_the_rest_on_a_click(site: Callable[..., Site]) -> None:
+    s = site(planned, page_world)
+    page = s.page
+    go(page, PROJECT)
+    roadmap_of(page).wait_for()
+    names = [row.split()[0] for row in said(roadmap_of(page).locator(".version"))]
+    assert names == ["v10", "v9", "v5", "v4", "v3", "v2", "v1"], names
+    assert [name for name in ("v10", "v5", "v3", "v2", "v1") if is_open(version_of(page, name))] == ["v5", "v2"]
+    assert said(version_of(page, "v4").locator(".version")) == ["v4 A plan without a status Couldn't be read"]
+    for name in ("v4", "v9"):
+        assert version_of(page, name).locator("details").count() == 0, name
+    assert "Not to be read" not in roadmap_of(page).text_content()
+    long = version_of(page, "v5")
+    rows, changes = long.locator(".tickets").first.locator("li"), long.locator(".amendments li")
+    assert (rows.count(), changes.count()) == (12, 8)
+    evidence, whole = rows.first.locator(".evidence"), LONG_EVIDENCE.replace("`", "")
+    assert evidence.inner_text() == whole[:160].rstrip() + "…" and evidence.get_attribute("title") == whole, evidence.inner_text()
+    assert squeeze(rows.nth(1).inner_text()) == "02 step-02 DONE PR 9" and rows.nth(1).locator(".evidence").get_attribute("title") is None
+    assert [change.get_by_role("button", name="More", exact=True).count() for change in changes.all()] == [1] + [0] * 7
+    long.get_by_role("button", name="1 more").click()
+    assert (rows.count(), changes.count(), long.get_by_role("button", name="1 more").count()) == (13, 8, 0)
+    assert focused(page), "the focus was lost with the button"
+    long.get_by_role("button", name="2 more").click()
+    assert changes.count() == 10
+    long.get_by_text("1 row couldn't be read", exact=True).wait_for()
+    assert squeeze(long.locator(".tickets").nth(1).locator("li").inner_text()) == "14 step-14 READY ON V5/BUILD · AFTER 01, 13"
+
+
+def check_a_project_without_a_roadmap_says_why(site: Callable[..., Site]) -> None:
+    """No `repo:`: no section. A repo that isn't here, one that plans
+    nothing, a board that isn't text and a failure each say so, with the rest
+    of the page as it is; a failure can be asked again."""
+    def without(vault: Path) -> None:
+        shutil.rmtree(vault.parent / "code" / "Shop-Site" / "specs")
+
+    def moved(vault: Path) -> None:
+        ui_world.write(vault, BAKERY, (vault / BAKERY).read_text(encoding="utf-8").replace("repo: Shop-Site", "repo: Shop-Gone"))
+
+    s = site(normal, page_world)
+    with s.page.expect_response("**/api/roadmap") as answered:
+        go(s.page, f"#/project/{GARDEN_NOTE}")
+    assert answered.value.json() == {"roadmap": None}
+    s.page.wait_for_timeout(200)
+    view_of(s.page).get_by_role("heading", name="Threads").wait_for()
+    assert roadmap_of(s.page).count() == 0
+    s.close()
+    for change, words in ((moved, "The repo isn't on this machine."), (without, "No roadmap yet.")):
+        s = site(change, page_world)
+        go(s.page, PROJECT)
+        roadmap_of(s.page).get_by_text(words, exact=True).wait_for()
+        assert roadmap_of(s.page).locator(".timeline").count() == 0
+        s.close()
+    s = site(lambda vault: (vault.parent / "code/Shop-Site/specs/board.md").write_bytes(b"\xff"), page_world)
+    go(s.page, PROJECT)
+    version_of(s.page, "v2").get_by_text("The holiday cakes are on the page").wait_for()
+    roadmap_of(s.page).get_by_text("The board couldn't be read.", exact=True).wait_for()
+    shutil.rmtree(s.vault.parent / "code/Shop-Site/specs/v1")
+    shutil.rmtree(s.vault.parent / "code/Shop-Site/specs/v2")
+    shutil.rmtree(s.vault.parent / "code/Shop-Site/specs/v3")
+    go(s.page, "#/memories")
+    go(s.page, PROJECT)
+    soon(s.page, lambda: roadmap_of(s.page).locator(".timeline").count() == 0)
+    assert squeeze(roadmap_of(s.page).inner_text()).upper() == "ROADMAP THE BOARD COULDN'T BE READ."
+    s.close()
+    s = site(normal, page_world)
+    s.page.route("**/api/roadmap", lambda route: route.fulfill(status=503, json={"error": "The vault is busy."}))
+    go(s.page, PROJECT)
+    roadmap_of(s.page).get_by_text("The roadmap couldn't be read: The vault is busy.", exact=True).wait_for()
+    objective(s.page, "Holiday menu page").wait_for()
+    s.page.unroute("**/api/roadmap")
+    roadmap_of(s.page).get_by_role("button", name="Try again").click()
+    version_of(s.page, "v2").wait_for()
+    assert "couldn't be read" not in roadmap_of(s.page).inner_text()
+    s.trouble[:] = [text for text in s.trouble if "503" not in text]
+
+
+def check_the_roadmap_is_asked_once_a_visit(site: Callable[..., Site]) -> None:
+    """The home poll, a tab shown again and an older Activity page ask for
+    the project and leave the roadmap; until its answer nothing is drawn."""
+    s = site(busy, page_world)
+    page, asked = s.page, []
+    page.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
+    held: list[Route] = []
+    page.route("**/api/roadmap", held.append)
+    go(page, PROJECT)
+    view_of(page).wait_for()
+    soon(page, lambda: len(held) == 1)
+    assert roadmap_of(page).count() == 0 and page.locator("#app").get_attribute("aria-busy") == "false"
+    held[0].continue_()
+    roadmap_of(page).wait_for()
+    for again in (lambda: poll(page), lambda: poll(page), lambda: come_back(page), view_of(page).locator(".earlier button").click):
+        before = asked.count("project")
+        again()
+        soon(page, lambda before=before: asked.count("project") > before)
+        page.wait_for_timeout(100)
+    assert asked.count("roadmap") == 1, asked
+    page.unroute("**/api/roadmap")
+    go(page, "#/memories")
+    go(page, PROJECT)
+    soon(page, lambda: asked.count("roadmap") == 2)
+
+
+def check_a_work_account_sees_the_roadmap_of_its_own_repo(site: Callable[..., Site]) -> None:
+    s = site(normal, page_world)
+    theirs = s.beside("thread-bakery", "acme", at=PROJECT)
+    version_of(theirs, "v2").get_by_text("menu-page").wait_for()
+
+
+def check_the_roadmap_reads_well_wide_and_narrow(site: Callable[..., Site], shots: Path) -> None:
+    """Every version open and nothing cut: axe finds nothing serious, night
+    and day, nothing scrolls sideways, and a closed version is one line."""
+    for scheme, name in (("dark", "night"), ("light", "day")):
+        s = site(planned, page_world, color_scheme=scheme)
+        page = s.page
+        go(page, PROJECT)
+        roadmap_of(page).wait_for()
+        for width in WIDTHS:
+            page.set_viewport_size({"width": width, "height": 900})
+            page.wait_for_timeout(80)
+            closed = version_of(page, "v10").locator(".version").bounding_box()
+            version_of(page, "v5").locator("summary").click()
+            folded = version_of(page, "v5").locator(".version").bounding_box()
+            assert closed and folded and folded["height"] <= closed["height"] + 1, (width, closed, folded)
+            version_of(page, "v5").locator("summary").click()
+            fits(page, f"roadmap at {width}")
+            no_findings(page)
+            roadmap_of(page).screenshot(path=shots / f"roadmap-{name}-{width}.png")
+        s.close()
