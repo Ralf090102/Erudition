@@ -688,7 +688,7 @@ The notes are written for agents first. `erudition ui` is the page for you: the 
 erudition ui
 ```
 
-Every view sits in one frame. The rail on the left holds "Search notes" (press `/`), the places (Home, Memories, Log, Health, Settings) with their counts, each project with its objectives done and what its threads are doing, the machines, and Day or night; under 900 px it folds into a Menu button in the band at the top. The tab's title counts what waits on you, "(3) Erudition", and starts with "Near limit · " while a listed thread is near its limit, so the page is useful as a background tab. Every view works from 400 px wide (beside a chat) to a full window, and by keyboard. When the system or Settings asks for reduced motion, nothing moves.
+Every view sits in one frame. The rail on the left holds "Search notes" (press `/`), ["Add to inbox"](#search-notes-objectives-memories), the places (Home, Memories, Log, Health, Settings) with their counts, each project with its objectives done and what its threads are doing, the machines, and Day or night; under 900 px it folds into a Menu button in the band at the top. The tab's title counts what waits on you, "(3) Erudition", and starts with "Near limit · " while a listed thread is near its limit, so the page is useful as a background tab. Every view works from 400 px wide (beside a chat) to a full window, and by keyboard. When the system or Settings asks for reduced motion, nothing moves.
 
 ### Home
 
@@ -726,7 +726,7 @@ From top to bottom:
 - **How it grew**, drawn as a ridge: a drop at each compaction, the largest steps marked with a dot that names the file in its tip, and a dashed line where it compacts. Each point tells the running total; the picture is also said in words to a screen reader.
 - **Compact**, with about how much it would free beside it.
 - **What fills it**: the five groups, largest first, each opening on its items. Settings decides which groups start open.
-- **Story**, newest first: notes read, notes changed with what changed in them, Log lines, compactions.
+- **Story**, newest first: notes read, notes changed with what changed in them, Log lines, compactions. "Show commands" adds the shell commands the session ran, each where it belongs in time: its first line, with secrets masked, and "failed" when it did. A note's name opens the note [beside the page](#search-notes-objectives-memories).
 - **The project** of the repo, with its objectives, and the drafts waiting.
 
 **What fills it.** The five groups are the same on the bar, the legend and the list, and every share is of one base, the point where the thread compacts:
@@ -761,25 +761,34 @@ From top to bottom:
 
 - The context figures and the story exist for Claude Code only.
 - The items of the set-up groups come from Claude Code's own `/context`, run on a copy of the session that isn't saved; it asks no model. They are missing when `claude` isn't on the `PATH`; the items since the last compaction come from the transcript and show either way.
-- On a work account's page, a note the account may not read is "a vault note", and search patterns, commands' arguments and prompt text aren't shown; only the program a command ran is.
+- On a work account's page, a note the account may not read is "a vault note", and search patterns, commands' arguments and prompt text aren't shown; only the program a command ran is. In Story, a command is a tool from a fixed list with its subcommand (`git commit`, `uv run pytest`), and everything else about it is left out: a program that isn't on the list is "a script", and a line that can't be read "a command".
 - Until a thread of that account and model has compacted by itself, the compaction point is the model's window less what Claude Code keeps free.
-- Notes a subagent or a shell command reads or changes don't show in the story.
+- Notes a subagent or a shell command reads or changes don't show in the story, nor do the commands a subagent runs.
 
 ### A project
 
-A project on the rail, on Home or on a thread's page opens as a view of its parts, in three columns: the facts (Why and State, each its first paragraph with "More", then the newest three Decisions with "All N"), the work (what waits on you for this project, Objectives, its threads with their bars) and Activity at full height (its Log lines, objective ticks and dated decisions, newest first, with earlier lines 20 at a time). The band counts objectives done, what waits on you, threads, and when it was last touched. The whole note is one click away ("Open the note"). Objectives can be ticked here; nothing else in the view writes.
+A project on the rail, on Home or on a thread's page opens as a view of its parts, in three columns: the facts (Why and State, each its first paragraph with "More", then the newest three Decisions with "All N"), the work (what waits on you for this project, Objectives, its threads with their bars, its Roadmap) and Activity at full height (its Log lines, objective ticks and dated decisions, newest first, with earlier lines 20 at a time). The band counts objectives done, what waits on you, threads, and when it was last touched. The whole note is one click away ("Open the note"). Objectives can be ticked and added here; nothing else in the view writes.
 
 ![A project: Why, State and Decisions, Objectives and Threads, Activity, and its Links as a graph](https://raw.githubusercontent.com/Ralf090102/Erudition/main/docs/project.png)
 
-**Links** span the first two columns as a graph: the project in the middle, a node for each note it links to, by kind (note, memory, Daily note, project), and the notes one step further as small dots. A node opens its note; hover or focus marks its edges and shows its whole title. One Tab stop reaches the graph, and the arrow keys move between its nodes. The layout is computed in the page, the same every time for the same links, and nothing in it moves. The graph shows up to 40 nodes, those with the most links first, and says how many more are not shown. "As a list" shows the same links grouped by kind; under 560 px the list comes first. To a screen reader the graph is one image named with its counts, then the list.
+**Roadmap** shows what the project's repo plans, when the note's `repo:` names a [folder under `projects_root`](#rendered-views) that holds a `specs/` folder in the `/ticket` layout. It reads two kinds of file there, each time the view opens, and stores nothing:
+
+- `specs/board.md`: a heading `## vN` for each version, and under it a table with the columns `Ticket` and `Status`; `#`, `Depends on` and `Wave` are used when they are there.
+- `specs/vN/plan.md`: `status` and `build` from the frontmatter, the title, the first paragraph under `## Goal`, and the entries under `## Amendments`.
+
+The versions stand on one line, newest first. Those whose plan says `status: building` start open (the newest, when none does), with their goal, their tickets by wave and what was amended; the others open on a click. A row or a version that couldn't be read says so.
+
+**Links** span the first two columns as a graph: the project in the middle, a node for each note it links to, by kind (note, memory, Daily note, project), and the notes one step further as small dots. A node opens its note beside the page; hover or focus marks its edges and shows its whole title. One Tab stop reaches the graph, and the arrow keys move between its nodes. The layout is computed in the page, the same every time for the same links, and nothing in it moves. The graph shows up to 40 nodes, those with the most links first, and says how many more are not shown. "As a list" shows the same links grouped by kind; under 560 px the list comes first. To a screen reader the graph is one image named with its counts, then the list.
 
 When the view is narrower than 980 px, the columns stack in reading order: the facts, the work, Activity, then Links.
 
 ### Search, notes, objectives, memories
 
-**Search** (press `/`) looks through notes, memories and the last year's Log lines as you type, and shows the line that matches. All words must be in the note; each matches from its start, so `organ` finds "organize". You can narrow it to one project. The archive is left out unless you tick "Include archive". A result opens the note at the matching line.
+**Add to inbox**, under Search in the rail, takes a line of up to 500 characters. Enter adds it as a note of its own in `00-Inbox/`, named by the time and its first words, once the 6 seconds in which the toast offers Undo have passed. It is a plain markdown note (`type: capture`), read and sorted wherever you sort your inbox today; the page has no inbox view.
 
-**Notes** show text, tables, checkboxes, images, links and the notes that link to them, with a contents list on a long note. What only Obsidian can draw, such as a canvas or a Dataview block, shows as its source with "Open in Obsidian". There is no note editor.
+**Search** (press `/`) looks through notes, memories and the last year's Log lines as you type, and shows the line that matches. All words must be in the note; each matches from its start, so `organ` finds "organize". You can narrow it to one project. The archive is left out unless you tick "Include archive". A result opens the note beside the page, at the matching line.
+
+**Notes** show text, tables, checkboxes, images, links and the notes that link to them, with a contents list on a long note. What only Obsidian can draw, such as a canvas or a Dataview block, shows as its source with "Open in Obsidian". There is no note editor. A note named in a thread's Story, a project's Links or a search result opens in a panel beside the view, so you keep your place: Escape closes it, and "Open note" goes to the note's own view.
 
 **Objectives** of a project or area note can be ticked, unticked, added, reworded and moved between Now and Later, but not deleted. If someone changed the line in the meantime, the page shows the new text and writes nothing.
 
@@ -836,9 +845,11 @@ Every colour the page derives reads well (WCAG AA) on what it sits on, light and
 
 ### Who sees what
 
-The [account](#access) that runs the command, or whose session opened the page, gets its own page. The personal one shows the whole vault and every account's threads and memories on this machine. A work account's, headed with its name, shows its zones' notes, projects, Log lines and drafts, its own threads, checks and access, and says nothing of what it leaves out. It changes objectives where the account may `write`. It shows the vault's memories the account may read, and changes only those in the account's own Claude folder. Both can be open at once on one server.
+The [account](#access) that runs the command, or whose session opened the page, gets its own page. The personal one shows the whole vault and every account's threads and memories on this machine. A work account's, headed with its name, shows its zones' notes, projects, Log lines and drafts, its own threads, checks and access, and says nothing of what it leaves out. It changes objectives where the account may `write`, and "Add to inbox" writes to the inbox of the account's own zone (`00-Inbox/<Account>`); an account without one has no such field. It shows the vault's memories the account may read, and changes only those in the account's own Claude folder. Both can be open at once on one server.
 
 **The links graph** of a work account's project holds only notes the account may read: a note it may not read is left out of the nodes, the edges, the dots and every count, so nothing says that a hidden note exists.
+
+**The roadmap** shows on a work account's page only when the repo belongs to a zone that account may read. Any other `repo:` its note names gives no section, whether or not such a folder is there.
 
 **Who can open it.** The server listens on `127.0.0.1`, so no other computer reaches it. A link works once, within a minute (15 minutes for a thread's), and logs in that browser tab only: a reload keeps it, and any other tab or browser on the same address is asked to run `erudition ui` again. So another user of the computer who finds the address, a website you have open, or an agent that opens the page in its own tab gets nothing. It doesn't protect against programs running as you. They can read the vault's files without it.
 
@@ -846,7 +857,7 @@ An agent in a T3 Code thread can read a tab you leave open there, so in a work t
 
 ### Opening and stopping
 
-`erudition ui` stays in the terminal. It ends about 10 seconds after the last page is closed, or after 10 minutes without a sign of one (a crashed or force-quit browser). Ctrl-C ends it at once. A server started for a thread runs in the background and ends the same way, but waits up to 15 minutes for a link nobody has opened yet. An action whose undo time was still running when the browser was killed isn't saved, and the draft is still there next time. Running `erudition ui` again while it runs opens another page on the same server. `--no-open` prints the link instead of opening the browser.
+`erudition ui` stays in the terminal. It ends about 10 seconds after the last page is closed, or after 10 minutes without a sign of one (a crashed or force-quit browser). Ctrl-C ends it at once. A server started for a thread runs in the background and ends the same way, but waits up to 15 minutes for a link nobody has opened yet. An action whose undo time was still running when the browser was killed isn't saved: a draft is still there next time, a line typed for the inbox is lost. Closing the page the usual way sends both. Running `erudition ui` again while it runs opens another page on the same server. `--no-open` prints the link instead of opening the browser.
 
 ### What is stored where
 
@@ -861,6 +872,7 @@ Notes, objectives, Log lines and the vault's memories are markdown in the vault.
 | `ui-seen.json`, `ui-seen-<account>.json` | the Log lines your last visit showed, one file per account |
 | `ui-marked.json`, `ui-marked-<account>.json` | when you last pressed "Mark seen" in Memories, one file per account |
 | `ui-counts.json`, `ui-counts-<account>.json` | how often you opened the page, searched, and went to Obsidian, per day for 60 days, one file per account; sent nowhere |
+| `captures/` | which lines from "Add to inbox" were written and where, the last 200 per account, so that none is written twice |
 | `sync.json`, `doctor/` | the last sync, the last `doctor` results |
 | `digest-state.json`, `git-counted/`, `verdicts.jsonl` | the [digest's](#transcript-digest) state |
 
@@ -922,7 +934,7 @@ Every Release step is safe to repeat: files already on PyPI are skipped, and an 
 
 ## Status
 
-Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`; 0.9.0 publishes each release from a merged release PR and adds `erudition upgrade`. 0.10.0 counts commits on every local branch and worktree once, and keeps each reviewed digest draft with its verdict. 0.11.0 drafts session lines with a prompt chosen by an eval of the summariser, in safe mode. 0.12.0 is a smaller codebase with the same interface: failures that used to be swallowed now surface, and 0.6.x manifests are no longer migrated. 0.13.0 adds [the home screen](#the-page) and stops the memory sync from touching files it didn't write. 0.14.0 gives every account its own home screen and keeps other accounts' conversations, in Claude Code's files and in T3 Code's threads, [out of a work account](#what-it-protects-against-and-what-it-doesnt). 0.15.0 gives each thread [its own page](#the-page-of-a-thread), adds search, reading, objectives and memories to the home screen, and syncs the vault [from sessions in any repo](#syncing-from-other-repos). 0.18.0 redraws [the page](#the-page): Home lists the threads working now with what fills each, a project opens as a view of its parts with its links as a graph, and a Settings view holds the look. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
+Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`; 0.9.0 publishes each release from a merged release PR and adds `erudition upgrade`. 0.10.0 counts commits on every local branch and worktree once, and keeps each reviewed digest draft with its verdict. 0.11.0 drafts session lines with a prompt chosen by an eval of the summariser, in safe mode. 0.12.0 is a smaller codebase with the same interface: failures that used to be swallowed now surface, and 0.6.x manifests are no longer migrated. 0.13.0 adds [the home screen](#the-page) and stops the memory sync from touching files it didn't write. 0.14.0 gives every account its own home screen and keeps other accounts' conversations, in Claude Code's files and in T3 Code's threads, [out of a work account](#what-it-protects-against-and-what-it-doesnt). 0.15.0 gives each thread [its own page](#the-page-of-a-thread), adds search, reading, objectives and memories to the home screen, and syncs the vault [from sessions in any repo](#syncing-from-other-repos). 0.18.0 redraws [the page](#the-page): Home lists the threads working now with what fills each, a project opens as a view of its parts with its links as a graph, and a Settings view holds the look. 0.19.0 lets you act from it: a line for the inbox, an objective on a project's page, the project's roadmap, a thread's commands, and notes read beside the page. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
 
 ## License
 
