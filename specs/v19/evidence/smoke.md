@@ -116,3 +116,71 @@ This run's own thread, opened on the page. Before "Show commands" the Story show
 | Shown whole | 10 |
 | Longer than 200 characters, so cut there with "…" (`LINE_LIMIT`) | 10 |
 | Clipped by the page's layout | 0 |
+
+## Step 2: the work account, on the Mac
+
+Run 2026-12-22 in a work-account thread, on the page of `erudition ui --link` in the preview browser. `erudition --version` says 0.19.0 there too. The account may not run `erudition lint` or read the vault's git history, so those two checks were made from the personal account.
+
+### A real work thread's commands
+
+The page of the thread that built v19. Before "Show commands" its Story shows 0 commands; after it, with every event shown, the newest 200 (`COMMANDS_LIMIT`), 7 of them marked "failed". They are 30 different texts, such as `git commit`, `uv run pytest` and `sed`. Each was checked word by word against the lists in `erudition/commands.py`:
+
+```
+30 distinct; outside the lists: []
+```
+
+No argument, path or package shows in any of them.
+
+### Peeks
+
+| From | Notes opened | Result |
+|---|---|---|
+| Story | 10, each different | each drawn in 107 to 115 ms; no error, no bullet cut to a letter |
+| A project's Links | 1 | drawn; no error |
+
+Every time the view behind stayed where it was, with its address unchanged, and Escape closed the panel. In one of them the focus was checked as well: it went back to the link.
+
+### The roadmap
+
+Erudition's project page as the work account: 19 versions, v19 alone with the filled dot and open, its seven tickets in wave order, nothing that couldn't be read.
+
+### An objective
+
+"Add an objective" on Erudition's project page, which the account may write. The line was added as the last of `### Now`, as `- [ ]` and the text, and the rest of the note was unchanged.
+
+### A capture
+
+Typed into "Add to inbox" and sent with Enter; times are milliseconds since the page loaded:
+
+```
+69847  toast "Added to inbox | Undo", no request yet
+73481  POST /api/capture → 200, the only one
+73570  toast gone, the field empty
+```
+
+(The first line is when the check began to look, a few seconds after Enter.) One note, `2026-12-22 1852 Erudition 0.19.0 smoke test, work account.md`, in the account's own inbox folder, not in `00-Inbox/` itself:
+
+```
+---
+type: capture
+captured: 2026-12-22T18:52:19+08:00
+---
+
+Erudition 0.19.0 smoke test, work account
+```
+
+### In the vault afterwards
+
+| | Commit | What | On the remote | `git status` |
+|---|---|---|---|---|
+| The capture | `7624df4`, "erudition: stop 2026-12-22 18:52:20" | a new file of 6 lines | yes | clean |
+| The objective | `ae3df4d`, "erudition: stop 2026-12-22 18:51:58" | 1 line added | yes | clean |
+
+Both are ordinary commits by Erudition's sync. No conflict copy lies beside the note. `erudition lint` finds nothing new (1 error and 59 warnings, as before step 1); as step 1 says, it skips the inbox, so that says nothing about the capture itself.
+
+## Step 3: the user's checks
+
+Open:
+
+- [ ] an Obsidian window with the inbox folder open shows a new capture without a conflict;
+- [ ] Windows: the vault pulled past the pin, the upgrade log ends `DONE:`, `erudition doctor`, and the page opens there.
