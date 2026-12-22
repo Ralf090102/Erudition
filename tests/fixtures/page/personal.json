@@ -628,7 +628,11 @@
       ],
       "open_count": 2,
       "next_count": 1,
-      "board": null
+      "board": {
+       "version": "v2",
+       "open": 2,
+       "next": "02 menu-page"
+      }
      }
     ]
    },
@@ -4480,6 +4484,130 @@
   }
  },
  {
+  "route": "POST /api/roadmap",
+  "request": {
+   "path": "01-Projects/Bakery/Bakery.md"
+  },
+  "status": 200,
+  "answer": {
+   "roadmap": {
+    "state": "ok",
+    "versions": [
+     {
+      "name": "v3",
+      "open": false,
+      "title": "Delivery",
+      "status": "planning",
+      "build": null,
+      "goal": "a cake can be brought to the customer.",
+      "waves": [],
+      "skipped": 0,
+      "amendments": [],
+      "unread": false
+     },
+     {
+      "name": "v2",
+      "open": true,
+      "title": "Holiday menu",
+      "status": "building",
+      "build": "sequential",
+      "goal": "The holiday cakes are on the page, with their prices.",
+      "waves": [
+       {
+        "wave": 1,
+        "tickets": [
+         {
+          "number": "01",
+          "name": "prices",
+          "status": "done",
+          "evidence": "PR 7, every price comes from one table",
+          "depends": ""
+         }
+        ]
+       },
+       {
+        "wave": 2,
+        "tickets": [
+         {
+          "number": "02",
+          "name": "menu-page",
+          "status": "building",
+          "evidence": "",
+          "depends": "01"
+         },
+         {
+          "number": "03",
+          "name": "photos",
+          "status": "ready",
+          "evidence": "",
+          "depends": "01"
+         }
+        ]
+       }
+      ],
+      "skipped": 0,
+      "amendments": [
+       "2026-03-09: the photos come last, since the baker takes them on Friday."
+      ],
+      "unread": false
+     },
+     {
+      "name": "v1",
+      "open": false,
+      "title": "Order form",
+      "status": "done",
+      "build": "sequential",
+      "goal": "A customer orders a cake for pickup.",
+      "waves": [
+       {
+        "wave": null,
+        "tickets": [
+         {
+          "number": "01",
+          "name": "form",
+          "status": "done",
+          "evidence": "PR 3",
+          "depends": ""
+         },
+         {
+          "number": "02",
+          "name": "mail",
+          "status": "done",
+          "evidence": "PR 4",
+          "depends": ""
+         }
+        ]
+       }
+      ],
+      "skipped": 0,
+      "amendments": [],
+      "unread": false
+     }
+    ]
+   }
+  }
+ },
+ {
+  "route": "POST /api/roadmap",
+  "request": {
+   "path": "01-Projects/Garden/Garden.md"
+  },
+  "status": 200,
+  "answer": {
+   "roadmap": null
+  }
+ },
+ {
+  "route": "POST /api/roadmap",
+  "request": {
+   "path": "01-Projects/Bakery/Oven.md"
+  },
+  "status": 400,
+  "answer": {
+   "error": "01-Projects/Bakery/Oven.md isn't a project note: its type is note."
+  }
+ },
+ {
   "route": "POST /api/objectives",
   "request": {
    "path": "01-Projects/Bakery/Bakery.md"
@@ -5652,7 +5780,11 @@
       ],
       "open_count": 3,
       "next_count": 1,
-      "board": null
+      "board": {
+       "version": "v2",
+       "open": 2,
+       "next": "02 menu-page"
+      }
      }
     ]
    },

@@ -107,6 +107,65 @@ Later text.
     "01-Projects/Garden/Beds.md": "---\ntype: note\n---\n\n# Beds\n\nTwo beds, each 3 m long. See [[Garden]].\n",
     "Memory/style.md": "---\nname: Writing style\ndescription: Short sentences.\n---\n\nWrite short sentences about the oven.\n",
 }
+SPECS = {
+    "board.md": """\
+# Shop Site board
+
+## v1: Order form
+
+| # | Ticket | Status |
+|---|--------|--------|
+| 01 | [form](v1/tickets/01-form/prd.md) | done: PR 3 |
+| 02 | [mail](v1/tickets/02-mail/prd.md) | done: PR 4 |
+
+## v2: Holiday menu
+
+| # | Ticket | Status | Depends on | Wave |
+|---|--------|--------|------------|------|
+| 01 | [prices](v2/tickets/01-prices/prd.md) | done: PR 7, every price comes from one table | — | 1 |
+| 02 | [menu-page](v2/tickets/02-menu-page/prd.md) | building | 01 | 2 |
+| 03 | [photos](v2/tickets/03-photos/prd.md) | ready | 01 | 2 |
+""",
+    "v1/plan.md": """\
+---
+status: done
+build: sequential
+---
+
+# v1: Order form
+
+## Goal
+
+A customer orders a cake for pickup.
+""",
+    "v2/plan.md": """\
+---
+status: building
+build: sequential
+---
+
+# v2: Holiday menu
+
+## Goal
+
+The holiday cakes are on the page, with their prices.
+
+## Amendments
+
+- 2026-03-09: the photos come last, since the baker takes them on Friday.
+""",
+    "v3/plan.md": """\
+---
+status: planning
+---
+
+# v3: Delivery
+
+**Goal:** a cake can be brought to the customer.
+""",
+}
+"""What the Bakery's repo plans: a version that is done, the one being built,
+and one the board doesn't have yet."""
 MEMORIES = {
     ".claude/projects/-code-garden/memory/tools.md": "---\nname: Garden tools\ndescription: Where they are.\n---\n\nIn the shed.\n",
     ".claude-acme/projects/-code-shop/memory/deploy.md":
@@ -281,6 +340,8 @@ def build(tmp: Path, monkeypatch) -> Path:
         (code / repo).mkdir(parents=True)
         git(code / repo, "init", "-q")
         git(code / repo, "remote", "add", "origin", f"https://github.com/acme/{repo}.git")
+    for rel, text in SPECS.items():
+        ui_world.write(code / "Shop-Site", f"specs/{rel}", text)
     for thread, (folder, _) in THREADS.items():
         session = (garden_session if folder == ".claude" else bakery_session)(vault, code)
         threadpage.bind(vault, thread, str(session.save(home / folder)))

@@ -44,7 +44,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import erudition
 from erudition import access, capture, doctor, home, launch, lint, logline, memories, objectives, pending, project
-from erudition import reader, refusals, syncing, themes, threadpage
+from erudition import reader, refusals, roadmap, syncing, themes, threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, load_config
 from erudition.dailynote import WORKDIR, ensure_workdir, read_json
@@ -702,6 +702,14 @@ class Server(ThreadingHTTPServer):
         except project.NotAProject as exc:
             raise Refused(400, str(exc)) from None
 
+    def roadmap(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """What the project's repo plans, `roadmap` null when it has none the
+        viewer may see."""
+        try:
+            return {"roadmap": roadmap.document(self.config, _text(body, "path"), view)}
+        except project.NotAProject as exc:
+            raise Refused(400, str(exc)) from None
+
     def _memories_outside(self, view: AccountView | None) -> list[reader.Extra]:
         """The viewer's memories that aren't notes of the vault, kept for a
         moment: a search runs at every key."""
@@ -1032,7 +1040,7 @@ def _draft_answer(report: pending.ResolveReport, warnings: list[str | None]) -> 
 _Route = Callable[[Server, dict[str, Any], AccountView | None], dict[str, Any]]
 _ROUTES: dict[str, _Route] = {
     "/api/thread": Server.thread, "/api/active": Server.active, "/api/split": Server.split,
-    "/api/note": Server.note, "/api/project": Server.project,
+    "/api/note": Server.note, "/api/project": Server.project, "/api/roadmap": Server.roadmap,
     "/api/search": Server.search, "/api/objectives": Server.objectives, "/api/memories": Server.all_memories,
     "/api/memories/change": Server.change_memory, "/api/memories/delete": Server.delete_memory,
     "/api/memories/undo": Server.undo_memory, "/api/sync": Server.sync, "/api/settings": Server.save_settings,

@@ -35,7 +35,7 @@ import pytest
 from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
-from erudition import memories, objectives, reader, refusals, sessions, syncing, themes, threadpage, ui
+from erudition import memories, objectives, reader, refusals, roadmap, sessions, syncing, themes, threadpage, ui
 from erudition import capture, commands, memory_sync
 from erudition import project as project_view
 from erudition.config import load_config
@@ -422,6 +422,30 @@ def plant_project_links(world: World) -> None:
         "## Log\n", "## Log\n- [[Recipe]] PERSONAL-recipelog-7f3a (manual)\n", 1), encoding="utf-8")
 
 
+ROADMAPS = {"KESTREL": "Kestrel", "PERSONAL": "Personal-Repo", "TUNDRA": "Tundra-Playground", "ACME": "Acme-App"}
+"""The repo of each owner that has a roadmap of its own."""
+
+
+def plant_roadmaps(world: World) -> None:
+    """A roadmap in every repo, marked as its owner's in each place the page
+    draws from. Tundra's and Acme's projects name their own repo, and the
+    shared Recipe, which both may read, the personal one."""
+    for owner, repo in ROADMAPS.items():
+        mark = f"{owner}-roadmap-7f3a"
+        _write(world.code / repo / "specs/board.md", f"## v1: {mark}\n\n| # | Ticket | Status |\n|---|---|---|\n| 01 | [{mark}](x) | ready: {mark} |\n")
+        _write(world.code / repo / "specs/v1/plan.md",
+               f"---\nstatus: building\nbuild: {mark}\n---\n\n# v1: {mark}\n\n## Goal\n\n{mark}\n\n## Amendments\n\n- {mark}\n")
+    for rel, repo in (("01-Projects/Tundra/Tundra.md", "Tundra-Playground"), ("01-Projects/Acme/Acme.md", "Acme-App"), ("Templates/Recipe.md", "Personal-Repo")):
+        name_repo(world, rel, repo)
+
+
+def name_repo(world: World, rel: str, repo: str) -> None:
+    """The project note at `rel` with `repo:` set to this."""
+    note = world.vault / rel
+    text = re.sub(r"^repo: .*\n", "", note.read_text(encoding="utf-8"), flags=re.MULTILINE)
+    note.write_text(text.replace("type: project\n", f"type: project\nrepo: {json.dumps(repo)}\n", 1), encoding="utf-8")
+
+
 def settings_of(world: World, owner: str) -> Path:
     return (world.home / ".claude" if owner == "personal" else world.config(owner)) / "settings.json"
 
@@ -571,6 +595,7 @@ def sweep_page(world: World, account: str) -> None:
     plant_page(world)
     plant_threads(world, account)
     plant_project_links(world)
+    plant_roadmaps(world)
     others = [name for name in SESSIONS if name != account]
     folders = {name: world.home / ".claude" if name == "personal" else world.config(name) for name in SESSIONS}
     strange = [_memory(world, name, folders[name], "note") for name in others]
@@ -629,6 +654,7 @@ def sweep_page(world: World, account: str) -> None:
             ask(f"change {path}, {state}", "/api/objectives", {"path": path or "/", "request": {"do": "tick", "line": "- [ ] no"}})
         for path in (*_paths(), *LINKED.values(), *PROJECT_LINKS, "01-Projects/Nope/Nope.md"):
             ask(f"project {path}, {state}", "/api/project", {"path": path or "/"})
+            ask(f"roadmap {path}, {state}", "/api/roadmap", {"path": path or "/"})
         ask(f"project page 1, {state}", "/api/project", {"path": "01-Projects/Tundra/Tundra.md", "page": 1})
         for name in ("Personal", "Tundra", "Acme", "Nope"):
             ask(f"image {name}, {state}", f"/api/image?path={PICTURE.format(name)}")
@@ -861,6 +887,8 @@ THREAD_SHOWS = {
     "objectives 01-Projects/{Own}/{Own}.md": ["sections"],
     "project 01-Projects/{Own}/{Own}.md": ["{OWN}-notes-7f3a", "{OWN}-state-7f3a", "{OWN}-decision-7f3a", "{OWN}-objective-7f3a",
                                          "{OWN}-log-7f3a", "{OWN}-notesblocked-7f3a", "{OWN}-pending-7f3a", "{OWN}-title-7f3a"],
+    "roadmap 01-Projects/{Own}/{Own}.md": ["{OWN}-roadmap-7f3a"],
+    "roadmap Templates/Recipe.md": ['200 {"roadmap": null}'],
     "project Templates/Recipe.md": ["REFERENCE-recipe-7f3a", '"activity": {"items": [], "total": 0'],
     "search 7f3a None": ["{OWN}-title-7f3a", "{OWN}-log-7f3a", "{OWN}-memory-7f3a", "REFERENCE-shared-7f3a"],
     "memories": ["{OWN}-memory-7f3a", "{OWN}-gone-7f3a", "REFERENCE-shared-7f3a"],
@@ -901,7 +929,7 @@ def test_what_an_account_may_not_see_is_answered_as_what_does_not_exist(world, a
                 surface: answers[f"page {surface.format('t-none')}, {state}"] for surface in asked}
         hidden = [LINKED["PERSONAL"], LINKED[other.upper()], "01-Projects/Personal/Personal.md", f"01-Projects/{other.title()}/{other.title()}.md",
                   "Memory/CURRENT.md", "System/machines.toml"]
-        for route in ("note", "objectives", "change", "project"):
+        for route in ("note", "objectives", "change", "project", "roadmap"):
             nothing = answers[f"page {route} 01-Projects/Nope/Nope.md, {state}"]
             assert nothing.startswith("404 ") and {answers[f"page {route} {path}, {state}"] for path in hidden} == {nothing}
         assert answers[f"page image Personal, {state}"] == answers[f"page image {other.title()}, {state}"] == answers[f"page image Nope, {state}"]
@@ -945,6 +973,7 @@ PAGE_FILTERS = {
     "a project's notes and links": (project_view, "_files", 1),
     "a project's Log lines": (project_view, "_log_entries", 3),
     "a project's waiting": (project_view, "_waiting_page", 2),
+    "a project's roadmap": (roadmap, "_may_read", 3),
     "a capture's inbox": (capture, "add", 3),
 }
 """Each filter a route takes, as `(module, name, at)` or with what stands
@@ -995,6 +1024,30 @@ def test_a_backslashed_vault_path_taken_for_one_outside_is_caught(world, monkeyp
     monkeypatch.setattr(threadpage.Shown, "_relative", lambda self, path: None if "\\" in path else relative(self, path))
     sweep_page(world, "tundra")
     assert any("PERSONAL-backslash-7f3a" in leak for leak in page_leaks(world, "tundra"))
+
+
+def test_an_account_cannot_reach_another_repo_through_its_own_note(world):
+    """v19 D11: acme may write its project's `repo:`. Whatever it names that
+    isn't a repo of acme's zone, there or not, gets the same answer, which
+    holds nothing of that repo; its own repo's roadmap it reads."""
+    plant_project_links(world)
+    plant_roadmaps(world)
+    acme, code = "01-Projects/Acme/Acme.md", world.code
+    others = ["Personal-Repo", "../code/Personal-Repo", str(code / "Personal-Repo"), (code / "Personal-Repo").as_posix(), "Tundra-Playground",
+              "Kestrel", "No-Such-Repo", "../Personal-Repo", ".", "..", "~/Personal-Repo", "https://github.com/canary-me/personal.git", ""]
+    for account in ("acme", "personal"):
+        server, ask = page_server(world, account)
+        try:
+            for repo in (*others, "Acme-App"):
+                name_repo(world, acme, repo)
+                ask(f"{account} {repo}", "/api/roadmap", {"path": acme})
+        finally:
+            server.finish()
+    answers = _answers(world)
+    assert {answers[f"page acme {repo}"] for repo in others} == {'200 {"roadmap": null}'}
+    assert "ACME-roadmap-7f3a" in answers["page acme Acme-App"]
+    assert "PERSONAL-roadmap-7f3a" in answers["page personal Personal-Repo"] and '"missing"' in answers["page personal No-Such-Repo"]
+    assert {answers[f"page personal {repo}"] for repo in others[1:4] + others[7:]} == {'200 {"roadmap": null}'}
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)

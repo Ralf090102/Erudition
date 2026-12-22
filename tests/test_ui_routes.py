@@ -186,6 +186,7 @@ def test_half_a_character_in_a_transcript_breaks_no_answer(visit, vault):
 
 @pytest.mark.parametrize("path, body", [
     ("/api/search", {"query": HALF}), ("/api/search", {"query": "oven", "project": HALF}), ("/api/note", {"path": f"{HALF}.md"}),
+    ("/api/roadmap", {"path": f"{HALF}.md"}),
     ("/api/thread", {"thread": HALF}), ("/api/split", {"thread": HALF}), ("/api/objectives", {"path": f"{HALF}.md"}),
     ("/api/objectives", {"path": BAKERY, "request": {"do": "add", "text": HALF}}),
     ("/api/memories/change", {"id": HALF, "version": HALF, "text": HALF}), ("/api/memories/delete", {"id": HALF, "version": HALF}),
@@ -231,7 +232,8 @@ def test_a_tick_is_stamped_with_the_servers_day(visit):
 
 @pytest.mark.parametrize("path, body", [
     ("/api/thread", {}), ("/api/thread", {"thread": 3}), ("/api/thread", {"thread": "t" * 1025}), ("/api/split", {}),
-    ("/api/note", {"path": ["x"]}), ("/api/search", {}), ("/api/search", {"query": "x", "archive": 1}),
+    ("/api/note", {"path": ["x"]}), ("/api/roadmap", {}), ("/api/roadmap", {"path": 3}), ("/api/roadmap", {"path": "01-Projects/Bakery/Oven.md"}),
+    ("/api/search", {}), ("/api/search", {"query": "x", "archive": 1}),
     ("/api/objectives", {"path": BAKERY, "request": "tick"}), ("/api/memories/change", {"id": "a", "version": "b"}),
     ("/api/memories/undo", {"undo": None}), ("/api/sync", {"push_access": 1}), ("/api/settings", {}),
     ("/api/settings", {"open_in_threads": "no"}), ("/api/settings", {"accent": "blue"}), ("/api/settings", {"appearance": "sepia"}),

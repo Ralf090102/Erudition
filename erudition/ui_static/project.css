@@ -51,6 +51,23 @@ button.head-link:hover { background: none; }
 .goals > .add { margin-top: var(--spacing-sm); }
 .threads .cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: var(--spacing-md); }
 
+/* The roadmap: a dot for each version on Activity's line, the one being
+   built in the accent. A closed version is one line, its title cut. */
+.roadmap { margin-top: var(--spacing-xl); }
+.roadmap .timeline > li:not(.now)::before { background: var(--canvas); box-shadow: inset 0 0 0 1.5px var(--text); }
+.roadmap .timeline > li.now::before { background: var(--accent); box-shadow: inset 0 0 0 1.5px var(--accent); }
+.roadmap .version { display: inline-grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: 0 10px; width: calc(100% - 20px); vertical-align: top; }
+.roadmap .version b { font-weight: 600; }
+.roadmap .version .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.roadmap details[open] .version .name { white-space: normal; }
+.roadmap .timeline > li > p { padding: 2px 0 2px 14px; }
+.roadmap .timeline > li > p .version { width: calc(100% - 6px); }
+.roadmap details > div { display: grid; gap: var(--spacing-md); padding: var(--spacing-sm) 0; }
+.roadmap .tickets li > p:first-child { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 8px; }
+.roadmap h3 { margin-bottom: 4px; font-weight: 400; }
+.roadmap .bare li { padding: 6px 0; border-top: 1px solid var(--hairline); }
+.roadmap .bare li:first-child { border-top: 0; }
+
 /* Activity: the timeline (home.css draws it), then the way to the rest. */
 .activity .earlier { padding-left: var(--spacing-timeline-indent); }
 
