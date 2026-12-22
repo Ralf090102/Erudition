@@ -279,7 +279,7 @@ From the user's decision of 2026-12-21 and the spike of 2026-12-22 (`v19/evidenc
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
 | 01 | [causes](v20/tickets/01-causes/prd.md) | ready | – | 1 |
-| 02 | [declared-inputs](v20/tickets/02-declared-inputs/prd.md) | ready | – | 1 |
+| 02 | [declared-inputs](v20/tickets/02-declared-inputs/prd.md) | done: the module's tests and L16's failed first slice by slice; a fresh critic broke each check and passed it with 4 small findings, all fixed with failing cases (on Python 3.11 a folder that can't be looked into stopped every lint, a heading after a byte order mark or named `C#`, an uncut long text in a finding, an untested refusal), and L16 now names every `when` word that can't match. The canary sweep plants another account's marker in declared notes and repos. The rule adds 5 to 8% to a lint of 1,000 notes with 20 projects of 8 inputs (limit 10%). With 01 on the merged tree `pytest -q -n auto` 4512 passed, 13 skipped; ruff and mypy clean. orchestrated · claude-opus-5-6 · 1 · pass · 0 | – | 1 |
 | 03 | [how-it-got-here](v20/tickets/03-how-it-got-here/prd.md) | ready | 01, 02 | 2 |
 | 04 | [hints](v20/tickets/04-hints/prd.md) | ready | 02 | 2 |
 | 05 | [read-or-not](v20/tickets/05-read-or-not/prd.md) | ready | 01, 02 | 2 |
