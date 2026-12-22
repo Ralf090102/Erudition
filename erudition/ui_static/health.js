@@ -111,7 +111,7 @@ export function band() {
   const panel = homeDoc()?.health;
   if (panel?.state !== "ok") return {back: [["Home", address("home")]], name: "Health"};
   return {back: [["Home", address("home")]], name: "Health", counts: [{label: "Failed", value: checksOf(panel, "failed")}, {label: "Warnings", value: checksOf(panel, "warned")},
-    {label: "Note errors", value: panel.lint?.errors ?? 0}, {label: "Machines", value: panel.machines.length}]};
+    {label: "Notes", said: "Errors in notes", value: panel.lint?.errors ?? 0}, {label: "Machines", value: panel.machines.length}]};
 }
 export const ready = () => !!(homeDoc() || homeFailed());
 export const title = () => "Health";
