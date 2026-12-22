@@ -1,6 +1,6 @@
 ---
 version: v18
-status: building
+status: done
 build: sequential
 ---
 
@@ -65,3 +65,4 @@ Kept on purpose: uppercase mono labels (the drafting-sheet voice, B's change), A
 - 2026-12-21 (06, bug sweep, `code-review` high over `origin/main...v18/ridge-polish`): 6 findings (2 important), all fixed, each with a check that failed first: a memory note in the vault was placed in search by its raw folder (`Memory`), now "In your notes" (`search.js`); a step whose largest item is a path with an empty target lost its name, now the tool's (`threadpage._label`, `ridge.js` `stepName`); the thread page's pressed setting kept the red tint (`--accent-surface`), now the code surface as a tag (`thread.css`); the project card's "01 · Question" had a 10 px gap from the flex row (`project.js`, `project.css`); DESIGN.md's grid bullet and its short list of red uses (now pointing at DIRECTION.md's).
 - 2026-12-22 (CI, PR #146, outside the tickets; the user picked Intel runners over arm64 with automatic reruns and over macOS after merge): release PRs run macOS on `macos-26-intel`, not `macos-latest`. GitHub is short of arm64 Macs and cancels a job no machine picks up in about 15 minutes: 7 of about 40 of our macOS job attempts since 2026-12-18, #145's smoke job three times in a row. The macOS smoke job is now a step of each Python's first shard, so 5 macOS jobs become 4. One unsharded job per Python was the first plan, but Intel took 19 m 57 s of the 20-minute limit (run 50942992595); in 2 shards the slowest took 10 m 45 s and the whole run 11 m 18 s (run 50946395800), 3962 of 3962 tests on each Python both times. The cost: CI no longer tests arm64, and each Intel job compiles `cryptography` (about 1.5 minutes; its newest release has no Intel Mac wheel).
 - 2026-12-22 (07, smoke run): Health's band had a tile label on two lines ("Note errors"), which 02's check missed because it didn't walk Health; now "Notes", read out as "Errors in notes", and the check walks Health and Log. The upgrade's first try failed on uv's stale index (`uv cache clean erudition-mcp` fixed it); left as found, since it's uv's cache.
+- 2026-12-22 (close, user): v18 closes with 07's Mac half done and 0.18.3 installed on Windows; the Windows vault's pull (doctor's stale-pin failure) and the page opening there are left to the user.
