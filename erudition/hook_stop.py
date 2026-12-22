@@ -114,8 +114,9 @@ def _lint_at_stop(config) -> str | None:
     files, else None."""
     from erudition import lint
 
-    interface = Vault.of(config).interface
-    return lint.stop_check(config.vault_path, interface) if interface else None
+    vault = Vault.of(config)
+    interface = vault.interface
+    return lint.stop_check(config.vault_path, interface, reach=lint.Reach.of(vault)) if interface else None
 
 
 def _dashboard_at_stop(config) -> None:
@@ -178,13 +179,15 @@ def scope_stop(name: str, hook_input: dict) -> dict:
         _sync_vault_memory(config, hook_input)
     messages: list[str] = []
     try:
-        interface = Vault.with_manifest(config.vault_path, manifest).interface
+        vault = Vault.with_manifest(config.vault_path, manifest)
+        interface = vault.interface
         message = interface and lint.stop_check(
             config.vault_path,
             interface,
             only=view.zone_notes("write"),
             state_name=f"lint-{name}",
             visible=lambda rel: view.may(rel, "read"),
+            reach=lint.Reach.of(vault, view),
         )
         if message:
             messages.append(message)

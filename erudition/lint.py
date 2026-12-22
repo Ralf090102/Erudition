@@ -23,6 +23,7 @@ image or link a resource).
 | L13 | a project folder without `<P>.md` | warn |
 | L14 | a `## Log (pending)` line without a `^id`, which `list_pending` can't see | warn |
 | L15 | a `touched_by` entry or a Log tag's account the manifest doesn't declare | error |
+| L16 | a project note's `### Inputs` (`inputs`): a line that can't be read, a target that isn't there | warn |
 
 At Stop, `stop_check` lints the vault when any file changed since the last
 run, keeps the result in `.erudition/lint.json`, and returns a message only
@@ -39,16 +40,22 @@ import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field
 from pathlib import Path, PurePosixPath
+from typing import TYPE_CHECKING
 from urllib.parse import unquote
 
-from erudition import pending
+from erudition import inputs, pending
 from erudition.dailynote import read_json, write_atomic
 from erudition.logline import split_source
 from erudition.interface import Interface, InterfaceError, NoteType
 from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, path_under
 
+if TYPE_CHECKING:
+    from erudition.access import AccountView
+    from erudition.vault import Vault
+
 _STATE_VERSION = 1
 _MAX_STOP_LINES = 5
+_MAX_INPUTS = 8
 
 _IMAGE_SUFFIXES = {".png", ".jpg", ".jpeg", ".gif", ".svg", ".webp", ".bmp", ".avif", ".tif", ".tiff"}
 _WIKILINK_RE = re.compile(r"(!?)\[\[([^\[\]\n]+?)\]\]")
@@ -265,12 +272,9 @@ class Resolver:
     def matches(self, target: str) -> list[str]:
         """Every file `target` could mean, sorted: `resolve` picks the first,
         and more than one marks an ambiguous basename."""
-        target = unquote(target.replace("\\", "/")).strip()
-        while target.startswith(("./", "/")):
-            target = target[2:] if target.startswith("./") else target[1:]
-        if not target:
+        lower = self._key(target)
+        if not lower:
             return []
-        lower = target.lower()
         for candidate in (lower, lower + ".md"):
             if "/" in candidate:
                 if candidate in self._paths:
@@ -282,6 +286,19 @@ class Resolver:
             elif candidate in self._names:
                 return list(self._names[candidate])
         return []
+
+    def resolve_among(self, target: str, may_read: Callable[[str], bool]) -> str | None:
+        """What `resolve` finds when the files `may_read` refuses aren't there."""
+        name = self._key(target).rsplit("/", 1)[-1]
+        named = [path for form in (name, name + ".md") for path in self._names.get(form, ())]
+        return Resolver(filter(may_read, named)).resolve(target)
+
+    @staticmethod
+    def _key(target: str) -> str:
+        target = unquote(target.replace("\\", "/")).strip()
+        while target.startswith(("./", "/")):
+            target = target[2:] if target.startswith("./") else target[1:]
+        return target.lower()
 
 
 def _walk(vault: Path) -> Iterator[tuple[str, str, os.stat_result]]:
@@ -353,14 +370,40 @@ def note_type(note: Note, interface: Interface) -> tuple[str | None, str | None]
     return expected, declared if declared in interface.types else None
 
 
-def lint_vault(vault: Path, interface: Interface, scan: VaultScan | None = None) -> list[Finding]:
-    scan = scan or scan_vault(vault)
+@dataclass(frozen=True)
+class Reach:
+    """What a run may look at for L16 beyond the note itself. Without a
+    `projects_root` no repo is looked into. A repo is judged by its path,
+    before it is looked for, and a target the run may not read is not
+    mentioned, whether or not it is there."""
+
+    projects_root: str | None = None
+    may_read_repo: Callable[[Path], bool] = lambda repo: True
+    may_read_note: Callable[[str], bool] = lambda rel: True
+
+    @classmethod
+    def of(cls, vault: Vault, view: AccountView | None = None) -> Reach:
+        """This machine's repos and the vault's notes, as far as the account
+        may read them; None is the personal one."""
+        from erudition import roadmap
+
+        root = (vault.manifest.current_host()[1] or {}).get("projects_root")
+        if view is None:
+            return cls(root)
+        return cls(root, lambda repo: roadmap._may_read(repo, Path(root or ""), vault.path, view),
+                   lambda rel: view.may(rel, "read"))
+
+
+def lint_vault(
+    vault: Path, interface: Interface, scan: VaultScan | None = None, reach: Reach | None = None
+) -> list[Finding]:
+    scan, reach = scan or scan_vault(vault), reach or Reach()
     linked = _linked(scan)
     findings = size_findings(scan, interface)
     for rel, note in scan.notes.items():
         rules = [_memory(note, interface)]
         if is_linted(rel, interface):
-            rules.append(_note_rules(note, interface, scan.resolver, linked))
+            rules += [_note_rules(note, interface, scan.resolver, linked), _inputs(note, scan, reach)]
         findings += [Finding(level, rel, rule, message) for found in rules for level, rule, message in found]
     findings += _duplicate_names(scan, interface)
     findings += _attachments(scan, interface, linked)
@@ -394,6 +437,66 @@ def _note_rules(note: Note, interface: Interface, resolver: Resolver, linked: se
     count = sum(1 for _, line in now if _OPEN_TASK_RE.match(line))
     if count > 5:
         yield "warn", "L12", f"### Now has {count} open items (keep it to about 5)"
+
+
+def _inputs(note: Note, scan: VaultScan, reach: Reach) -> Found:
+    """L16. Whether a repo or a note is there is said only of one the run
+    may read, and only of a repo on this machine."""
+    block = inputs.block(note)
+    if block.is_misplaced:
+        yield "warn", "L16", "`### Inputs` is not directly under `## Links`: not read there"
+    for item in block.items:
+        said, declared = _short(item.said), item.input
+        if declared is None:
+            yield "warn", "L16", f"an input starts with `always:` or `when <words>:`: {said}"
+            continue
+        if not declared.targets:
+            yield "warn", "L16", f"this input names no note or file: {said}"
+        if declared.label != "always" and not declared.words and not item.phrases:
+            yield "warn", "L16", f"`when` without a word matches nothing: {said}"
+        for phrase in item.phrases:
+            yield "warn", "L16", f"`{phrase}` matches nothing: write single words, separated by commas"
+        for path in item.unusable:
+            yield "warn", "L16", f"{path} can't be used: write a path from the repo's top, without spaces"
+    found = [item.input for item in block.items if item.input]
+    if len(found) > _MAX_INPUTS:
+        yield "warn", "L16", f"{len(found)} inputs (keep it to {_MAX_INPUTS})"
+    targets = [target for declared in found for target in declared.targets]
+    for target in targets:
+        if target.kind == "note" and target.heading:
+            linked = scan.notes.get(scan.resolver.resolve_among(target.path, reach.may_read_note) or "")
+            if linked and not inputs.holds_heading(linked.text, target.heading):
+                yield "warn", "L16", f"{target.said}: the note has no such heading"
+    in_repo = [target for target in targets if target.kind == "repo"]
+    repo = _repo_of(note, reach) if in_repo else None
+    if repo is not None:
+        for target in in_repo:
+            yield from _repo_file(target, repo)
+
+
+def _repo_of(note: Note, reach: Reach) -> Path | None:
+    """The folder the note's `repo:` names, when the run may read both and
+    it is on this machine."""
+    from erudition import roadmap
+
+    named = note.frontmatter.get("repo")
+    if not isinstance(named, str) or not reach.may_read_note(note.rel):
+        return None
+    repo = roadmap.repo_folder(named, reach.projects_root)
+    return repo if repo is not None and reach.may_read_repo(repo) and repo.is_dir() else None
+
+
+def _repo_file(target: inputs.Target, repo: Path) -> Found:
+    path = inputs.versioned(target.path, repo)
+    if path is None:
+        yield "warn", "L16", f"{target.said} names no file in the repo"
+    elif target.heading and path.lower().endswith(".md"):
+        try:
+            text = (repo / path).read_text(encoding="utf-8", errors="replace")
+        except OSError:
+            return
+        if not inputs.holds_heading(text, target.heading):
+            yield "warn", "L16", f"{target.said}: the file has no such heading"
 
 
 def _undeclared(interface: Interface, account: str) -> bool:
@@ -611,7 +714,7 @@ def write_state(
 
 def stop_check(
     vault: Path, interface: Interface, only: tuple[str, ...] | None = None, state_name: str | None = None,
-    visible: Callable[[str], bool] | None = None,
+    visible: Callable[[str], bool] | None = None, reach: Reach | None = None,
 ) -> str | None:
     """Lint when something changed since the last run; return a message
     naming findings that are new in changed files, else None. The first run
@@ -621,7 +724,8 @@ def stop_check(
     kept and the state to those folders; `state_name` keeps that state in
     its own `.erudition/<state_name>.json`, apart from the vault's;
     `visible` (a vault-relative path test) drops the rest, such as paths an
-    account is denied inside those folders."""
+    account is denied inside those folders. `reach` is what L16 may look at,
+    without it only the notes that are `visible`."""
 
     def kept(rel: str) -> bool:
         if visible is not None and not visible(rel.rstrip("/")):
@@ -632,7 +736,8 @@ def stop_check(
     if previous is not None and previous.get("mtimes") == {k: v for k, v in file_mtimes(vault).items() if kept(k)}:
         return None
     scan = scan_vault(vault)
-    findings = [f for f in lint_vault(vault, interface, scan) if kept(f.path)]
+    reach = reach or (Reach(may_read_note=visible) if visible else Reach())
+    findings = [f for f in lint_vault(vault, interface, scan, reach) if kept(f.path)]
     mtimes = {rel: mtime for rel, mtime in scan.files.items() if kept(rel)}
     write_state(vault, findings, mtimes, state_name)
     if previous is None:
@@ -682,7 +787,8 @@ def run(argv: list[str]) -> int:
         else:
             config = from_working_folder()
             vault, manifest_path = config.vault_path, config.manifest_path
-        interface = Vault(vault, manifest_path or DEFAULT_MANIFEST_PATH).interface
+        declared = Vault(vault, manifest_path or DEFAULT_MANIFEST_PATH)
+        interface = declared.interface
     except (EruditionConfigError, ManifestError, InterfaceError) as exc:
         print(f"⚠️ {exc}", file=sys.stderr)
         return 2
@@ -690,7 +796,7 @@ def run(argv: list[str]) -> int:
         print("Lint is off: the vault declares no note interface ([notes] interface in its manifest).")
         return 0
 
-    findings = lint_vault(vault, interface)
+    findings = lint_vault(vault, interface, reach=Reach.of(declared))
     wanted = [_vault_relative(vault, p) for p in args.paths]
     if wanted:
         findings = [f for f in findings if any(f.path.rstrip("/") == w or _under(f.path, w) for w in wanted)]
