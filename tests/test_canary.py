@@ -28,7 +28,7 @@ from pathlib import Path
 
 import pytest
 
-from erudition import access_cli, bootstrap, digest, doctor, hooks, logline, pending
+from erudition import access_cli, bootstrap, brief, digest, doctor, hooks, logline, pending
 from conftest import approve
 
 from erudition import access
@@ -518,8 +518,8 @@ BITES = {
     "logline.read_log_lines project filter": lambda mp, server: mp.setattr(
         logline, "read_log_lines", lambda vault, interface, projects, *a, **k: _read_log_lines(vault, interface, None, *a, **k)
     ),
-    "hooks.scope_brief": lambda mp, server: mp.setattr(
-        hooks, "scope_brief", lambda vault, interface, manifest, scope, cwd, _orig=hooks.scope_brief:
+    "brief.scope_brief": lambda mp, server: mp.setattr(
+        brief, "scope_brief", lambda vault, interface, manifest, scope, cwd, _orig=brief.scope_brief:
         _orig(vault, interface, manifest, _all_notes_scope(scope), cwd)
     ),
     "hooks.scope_skips_mirror": lambda mp, server: mp.setattr(hooks, "scope_skips_mirror", lambda scope: False),
@@ -539,7 +539,7 @@ BITE_SURFACE = {
     "server._visible": "search_notes",
     "pending.scope_lines": "list_pending",
     "logline.read_log_lines project filter": "recent_log",
-    "hooks.scope_brief": "session-start",
+    "brief.scope_brief": "session-start",
     "hooks.scope_skips_mirror": "wrote",
     "hooks.scope_status": "stop",
     "digest.scope_session_filter": "vault",

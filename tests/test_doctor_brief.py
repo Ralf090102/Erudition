@@ -11,7 +11,7 @@ import sys
 
 import pytest
 
-from erudition import doctor, hooks
+from erudition import brief as brief_module, doctor, hooks
 from erudition.config import from_project_folder
 from erudition.manifest import host_key
 from test_hooks_scope import AMBER, _brief, _context, _hook, _write, env  # noqa: F401
@@ -136,7 +136,7 @@ def test_line_is_at_most_200_bytes(env, capsys):
 def test_long_account_name_drops_ids_then_shows_more():
     doc = {"checks": [{"id": "skills", "status": "fail"}, {"id": "hooks", "status": "warn"}],
            "generated_at": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")}
-    line = hooks.doctor_line(doc, "a" * 105)
+    line = doctor.doctor_line(doc, "a" * 105)
     assert len(line.encode("utf-8")) <= 200 and " more " in line
 
 
@@ -156,7 +156,7 @@ def test_worst_case_brief_fits_and_keeps_doctor_line_and_gotchas(env, capsys):
     _cache(env, "tundra", [("fail", "vault", None), ("fail", "credential_helper", None),
                             ("fail", "required_skills", None), ("warn", "gh_login", None)], age_days=100)
     brief = _brief(env, capsys)
-    assert len(brief.encode("utf-8")) <= hooks.BRIEF_LIMIT
+    assert len(brief.encode("utf-8")) <= brief_module.BRIEF_LIMIT
     assert "doctor (100d ago, stale): ❌ vault" in brief
     assert "Gotchas:\n- gotcha 0" in brief and "[[Amber#Gotchas]]" in brief
     for part in ("Now:", "Where to look first:", "Next ticket: 02 login-fix", "Recent decisions:", "Recent Log:"):
@@ -236,5 +236,5 @@ def test_every_line_kind_fits_200_bytes_for_a_190_char_account(kind):
     days = {"problems": 0, "stale": 30}
     result = kind if kind in ("missing", "unreadable") else {
         "checks": checks[kind], "generated_at": (now - dt.timedelta(days=days[kind])).strftime(doctor.CACHE_TIME)}
-    line = hooks.doctor_line(result, "a" * 190)
+    line = doctor.doctor_line(result, "a" * 190)
     assert line.startswith("doctor") and len(line.encode("utf-8")) <= 200
