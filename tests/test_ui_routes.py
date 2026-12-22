@@ -9,6 +9,7 @@ import http.client
 import json
 import os
 import re
+import threading
 import time
 from pathlib import Path
 
@@ -17,6 +18,7 @@ import pytest
 import erudition
 import page_world
 from erudition import logline, refusals, syncing, themes, threadpage, ui
+from erudition.access import AccountView, load_lock
 from erudition.config import load_config
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from page_world import git
@@ -360,6 +362,34 @@ def test_a_change_made_as_the_server_ends_still_goes_out(visit, vault):
     post(server, "/api/bye", {"page": "a"})
     assert server.ends() == 0
     assert "Last words" in git(vault, "show", f"origin/main:{BAKERY}")
+
+
+@pytest.mark.parametrize("account", [None, "acme"])
+def test_a_sync_that_ends_while_its_result_is_read_isnt_told_by_the_one_before_it(monkeypatch, vault, account):
+    """The page would show the older result as the latest, and stop asking."""
+    config, may_end, read = load_config(in_cwd=False), threading.Event(), syncing.last
+    syncer = ui.Syncer(config, ui.Limits(sync_join=0.01))
+    view = AccountView(account, load_lock(vault), vault) if account else None
+
+    def ends_with(state):
+        return syncing._keep(vault, syncing.SyncResult(state, [], [], "2026-03-14T09:00:00Z", ""))
+
+    def sync(config, *, push_access=None):
+        assert may_end.wait(20)
+        return ends_with("held")
+
+    def last(vault):
+        found = read(vault)
+        may_end.set()
+        syncer.finish(20)
+        return found
+
+    ends_with("synced")
+    monkeypatch.setattr(syncing, "sync", sync)
+    monkeypatch.setattr(syncing, "last", last)
+    syncer.ask()
+    assert syncer.document(view)["state"] == "syncing"
+    assert syncer.document(view)["state"] == ("failed" if account else "held")
 
 
 def test_a_sync_kept_waiting_by_another_program_is_asked_for_again(monkeypatch, vault):

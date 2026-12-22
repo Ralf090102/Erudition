@@ -416,9 +416,11 @@ class Syncer:
 
     def document(self, view: AccountView | None) -> dict[str, Any] | None:
         """How the last sync ended, or that one runs; None when none did or
-        the vault isn't synced. An account learns that much and no more."""
-        last = syncing.last(self.config.vault_path)
+        the vault isn't synced. An account learns that much and no more. One
+        that ends while this reads is still said to run: the result read may
+        be of the one before it, and the page asks again."""
         running = self.worker is not None
+        last = syncing.last(self.config.vault_path)
         if view is None:
             document = dataclasses.asdict(last) if last else {"at": None, "lines": [], "files": [], "version": ""}
             return {**document, "state": "syncing"} if running else document if last else None
