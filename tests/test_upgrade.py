@@ -1072,6 +1072,7 @@ def test_the_next_check_prints_the_child_result_once(world, capsys):
     _, second = _upgrade(world, capsys, "--check", host=host)
 
     assert re.fullmatch(rf"✅ upgrade: background run at \S+: installed {re.escape(PIN)}", first[0])
+    assert first[1] == upgrade.NEXT and upgrade.NEXT not in second
     assert not any("background run" in line for line in second)
     assert not world["log"].exists()
     assert world["log"].with_name("erudition-mcp-upgrade.log.seen").exists()
@@ -1085,7 +1086,7 @@ def test_a_log_that_cannot_be_marked_seen_is_printed_with_a_warning(world, capsy
     code, out = _upgrade(world, capsys, "--check", host=_host(world, platform="win32"))
 
     assert re.fullmatch(rf"✅ upgrade: background run at \S+: installed {re.escape(PIN)}", out[0])
-    assert out[1].startswith(f"⚠️ upgrade: couldn't rename {world['log']} (")
+    assert out[2].startswith(f"⚠️ upgrade: couldn't rename {world['log']} (")
     assert code == 0 and world["log"].exists()
 
 

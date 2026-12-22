@@ -5,6 +5,7 @@ in order, with the output it shows."""
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import subprocess
@@ -178,3 +179,36 @@ def test_the_manifest_example_loads(tmp_path):
     assert table.accounts["acme"].allows("professional/acme", "write")
     assert not table.accounts["acme"].allows("shared/reference", "write")
     assert table.accounts["acme"].deny == ("01-Projects/Acme/Contracts",)
+
+
+def _declared_inputs() -> str:
+    text = (ROOT / "README.md").read_text(encoding="utf-8")
+    start = text.index("\n### Declared inputs\n")
+    return text[start:text.index("\n### `erudition lint`\n", start)]
+
+
+def test_the_declared_inputs_example_says_what_is_shown(tmp_path):
+    """The block, pasted into a project's note, has no lint finding, and a
+    session in its repo is told the lines shown below it."""
+    [block] = _blocks("markdown", _declared_inputs())
+    at_start, at_prompt = _blocks("text", _declared_inputs())
+    vault, _, env = _world(tmp_path, FRESH, {
+        "01-Projects/my-app/my-app.md": f"---\ntype: project\nstatus: building\nrepo: my-app\n---\n\n# my-app\n\n{block}",
+        "01-Projects/my-app/my-app-Gotchas.md": "# Traps\n",
+    })
+    repo = tmp_path / "Code" / "my-app"
+    repo.mkdir()
+
+    def erudition(*args: str, **given: str) -> str:
+        return subprocess.run([sys.executable, "-m", "erudition", *args], cwd=repo, env=env, capture_output=True, text=True,
+                              encoding="utf-8", timeout=120, input=json.dumps({"session_id": "s1", "cwd": str(repo), **given})).stdout
+
+    assert "L16" in erudition("lint", "--vault", str(vault)), "a repo without the files"
+    for rel in ("specs/board.md", "specs/v9/plan.md", "specs/v20/plan.md"):
+        (repo / rel).parent.mkdir(parents=True, exist_ok=True)
+        (repo / rel).write_text("# It\n", encoding="utf-8")
+    (repo / "README.md").write_text("# my-app\n\n## Releasing\n\nMerge.\n", encoding="utf-8")
+    assert "L16" not in erudition("lint", "--vault", str(vault))
+    assert at_start.strip() in json.loads(erudition("hook", "repo-start", source="startup"))["hookSpecificOutput"]["additionalContext"]
+    told = json.loads(erudition("hook", "prompt", prompt="Let's start planning the next version"))
+    assert told["hookSpecificOutput"]["additionalContext"] == at_prompt.strip()

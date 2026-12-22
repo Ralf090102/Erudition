@@ -516,6 +516,8 @@ Quick (140 ms) for hover, press and focus; calm (220 ms) for folds and a new vie
 - **Context bar:** 10 px high, 2 px gaps between five parts, then the hatched reserve; a legend under it.
 - **Timeline:** a 1 px line with 9 px dots, the time in a 50 px mono column; the newest dot is filled with the accent, the rest are rings.
 - **Roadmap:** the timeline without its time column, a dot for each version; the accent fills those being built. A closed version is one line, its title cut; an open one holds its tickets, hairlines between them.
+- **How it got here:** the list of What fills it, swapped in place by a text button in the section's head. A turn is a row with the page's twisty, its time in mono, what started it in 600, its count and tokens at the right edge; hairlines between turns. An item stands under it with what brought it in as one muted line below its name. A guess carries ≈ and no colour.
+- **Inputs:** a declared input is its label in 600 with the why muted, then a line per target with its size at the right edge and its count in mono below; hairlines between inputs. "never read" is ordinary text: nothing here is red.
 - **Peek:** a note read beside the view that names it: surface, 480 px wide at the right edge with a 1 px border on its left, the whole width under 900 px, over a scrim of the canvas at 60 %. Its two or three plain buttons stay at the top while it scrolls. It lies over the page and under the toasts, and casts no shadow.
 - **Add to inbox:** a second field under Search, on the rail's own ground; over the last 100 of its 500 characters, a muted count at its right end.
 - **Project tile:** a 20 px square in the text colour with the project's letter in Anton.

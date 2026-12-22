@@ -85,8 +85,9 @@ erudition upgrade
 - `erudition upgrade --to <version>` installs that version instead of the pin. It also rolls a machine back; see [Recovery](#recovery).
 - On success it prints `✅ upgrade: <x> installed`. A refusal is one line, `❌ upgrade: <reason>`, with nothing changed; for example `❌ upgrade: the vault pins no erudition_version; pass --to <version>`.
 - `erudition --version` prints the installed version.
+- An upgrade changes no account's settings. A hook that is new in a version reaches them through [`erudition bootstrap`](#bootstrap-and-doctor), once per account; `erudition doctor` says when one is missing.
 
-**Coming from 0.19 or older: run `erudition bootstrap` once on each machine after the upgrade**, and `erudition bootstrap --yes --scope <account>` for each work or client account there. 0.20.0 adds the hook that [names a project's declared inputs](#declared-inputs) at a prompt, and an upgrade changes no settings by itself. Until it is done, `erudition doctor` warns and a work account's sessions say so when they start; everything else works as before.
+**Coming from 0.19 or older: run `erudition bootstrap` once on each machine after the upgrade**, and `erudition bootstrap --yes --scope <account>` for each work or client account there. 0.20.0 adds the hook that [names a project's declared inputs](#declared-inputs) at a prompt. Until it is done, `erudition doctor` warns and a work account's sessions say so when they start; everything else works as before.
 
 **Coming from 0.17:** nothing else to run. The page changed; see [what changed for you](#coming-from-017).
 
@@ -116,7 +117,7 @@ When no other `erudition` runs, `upgrade` hands the install to a background proc
 ↷ upgrade: finishing in the background; start no erudition or Claude session for a minute, then run erudition upgrade --check for the result
 ```
 
-For about a minute, start no `erudition` at all: no Claude session and no `erudition` command, `upgrade --check` included. A process that starts meanwhile makes the background install either give up untouched or fail and restore the old version. After that, `erudition upgrade --check` (or `upgrade`) prints the result, once, as `✅ upgrade: background run at <stamp>: installed <x>` or `❌ upgrade: background run at <stamp>: <reason>`.
+For about a minute, start no `erudition` at all: no Claude session and no `erudition` command, `upgrade --check` included. A process that starts meanwhile makes the background install either give up untouched or fail and restore the old version. After that, `erudition upgrade --check` (or `upgrade`) prints the result, once, as `✅ upgrade: background run at <stamp>: installed <x>` or `❌ upgrade: background run at <stamp>: <reason>`. Run `erudition doctor` then, since none has run by itself.
 
 If an install was interrupted halfway and `erudition` no longer starts although its tool folder is present, install straight into the tool's own environment (Windows):
 
@@ -601,13 +602,16 @@ A line is `always:` or `when <words>:`, then its targets, then why they matter:
 - **The words after `when`** are single words, separated by commas, and match whole words of a prompt, case aside. `planning` matches "Planning v20", not "planned", and a hyphenated word matches by its parts too. A phrase matches nothing. Choose words that you use for that work and rarely otherwise.
 - **The why** is what follows the last target. A file or link that it names counts as a target too.
 
-A session whose repo is the note's `repo:` is told at its start what to read every time, and at a prompt that holds one of the words what that line names:
+A session whose repo is the note's `repo:` is told at its start what holds for every session:
 
-```
+```text
 Declared in [[my-app]] for every session, read what you need:
 - [[my-app-Gotchas]]: the traps
 ```
-```
+
+And at a prompt that holds one of the words, what that line names:
+
+```text
 [[my-app]] declares for "planning": `specs/board.md`, `specs/v20/plan.md` (what is decided and open). Read what you need.
 ```
 
@@ -761,7 +765,7 @@ From top to bottom:
 - **How full it is**: the share of the point where the thread compacts by itself, in red once it passes Near its limit in Settings (80 % by default), with the tokens used, about how many turns are left (from the fifth step on) and how often it has compacted. Under it the context bar and its legend in five groups, and the hatched part that stays free before it compacts.
 - **How it grew**, drawn as a ridge: a drop at each compaction, the largest steps marked with a dot that names the file in its tip, and a dashed line where it compacts. Each point tells the running total; the picture is also said in words to a screen reader.
 - **Compact**, with about how much it would free beside it.
-- **What fills it**: the five groups, largest first, each opening on its items. Settings decides which groups start open.
+- **What fills it**: the five groups, largest first, each opening on its items. Settings decides which groups start open. "How it got here" in its head swaps the groups for the thread's turns.
 - **Story**, newest first: notes read, notes changed with what changed in them, Log lines, compactions. "Show commands" adds the shell commands the session ran, each where it belongs in time: its first line, with secrets masked, and "failed" when it did. A note's name opens the note [beside the page](#search-notes-objectives-memories).
 - **The project** of the repo, with its objectives, and the drafts waiting.
 
@@ -783,6 +787,19 @@ From top to bottom:
 | reported | as Claude Code's `/context` reports it |
 | ≈ | Erudition's estimate: an item's characters, scaled so a step's items add up to that step's exact growth |
 
+**How it got here.** The same context by turn, the newest first and open. A turn is what started it (your prompt, another thread's message, a background task's report, the thread's start, a compaction), how many items came in and their tokens (≈); it opens on the items in the order they came in. Under each item stands what brought it in:
+
+| It says | It came in because |
+|---|---|
+| you, another thread, a background task | it is that message |
+| Claude Code, hook: SessionStart | the program or a hook put it there |
+| the model; the model, following tidy | the model asked for it, by itself or with that skill loaded |
+| ≈ likely from … | the item named was the last one to mention that file before the model opened it |
+| hinted by Erudition | Erudition's own [hint](#declared-inputs) had named the file |
+| declared: always, declared: when planning, … | the project's note [declares](#declared-inputs) that file or note |
+
+"≈ likely from" is a guess, since a transcript never says why a model opened a file. A shell command that read files lists them. The newest 40 turns show, with at most the 60 largest rows of each. The view is worked out from the transcript each time and stored nowhere.
+
 **Turning parts of it off.** Servers and skills loaded and never used since the last compaction can all be turned off at once ("Turn off the N unused"), and every server and skill in the list has a switch: a server on or off, a skill on, off or name only. A change applies to every thread of that account from its next turn, and only to that account. It is written to the account's own `settings.json` (a server as a `permissions.deny` entry `mcp__<server>`, a skill under `skillOverrides`), which `erudition bootstrap` leaves in place. A toast offers Undo, "Changed here" lists what the page changed with "Turn back on", and the thread's story notes each change. What Erudition needs for that account has no switch, nor has what the vault's setup turns off ("Off by your setup") or a server whose name holds `__`, which no deny entry can name alone. A built-in tool, a CLAUDE.md or a single message can't be removed from the page.
 
 **Compact** asks the thread to compact, with your instructions if you give any ("keep the file list"). Beside it is about how much it would free (≈): the Conversation and Tool results groups less what the last compaction kept. It sends `/compact` to the thread through T3 Code, which runs it after any turn in progress. While the thread is asking you a question it refuses, since the question would take the text as its answer. The check and the send are two calls to T3 Code, which has no way to refuse a message while a question is open, so a question asked in the moment between them still gets the text. T3 Code says when that happened, and the page then tells you nothing was compacted. When T3 Code is slow to say it took the message, the page says the compaction may still come and keeps watching for it. Compact is a plain button on purpose: whether compacting now is right is yours to judge.
@@ -797,7 +814,8 @@ From top to bottom:
 
 - The context figures and the story exist for Claude Code only.
 - The items of the set-up groups come from Claude Code's own `/context`, run on a copy of the session that isn't saved; it asks no model. They are missing when `claude` isn't on the `PATH`; the items since the last compaction come from the transcript and show either way.
-- On a work account's page, a note the account may not read is "a vault note", and search patterns, commands' arguments and prompt text aren't shown; only the program a command ran is. In Story, a command is a tool from a fixed list with its subcommand (`git commit`, `uv run pytest`), and everything else about it is left out: a program that isn't on the list is "a script", and a line that can't be read "a command".
+- How it got here starts at the last compaction, whose summary is its first turn. What a subagent read is in the subagent's own context and isn't listed.
+- On a work account's page, a note the account may not read is "a vault note", a file outside its own repos and its Claude folder is "a file", and search patterns, commands' arguments and prompt text aren't shown; only the program a command ran is. In Story, a command is a tool from a fixed list with its subcommand (`git commit`, `uv run pytest`), and everything else about it is left out: a program that isn't on the list is "a script", and a line that can't be read "a command".
 - Until a thread of that account and model has compacted by itself, the compaction point is the model's window less what Claude Code keeps free.
 - Notes a subagent or a shell command reads or changes don't show in the story, nor do the commands a subagent runs.
 
@@ -813,6 +831,8 @@ A project on the rail, on Home or on a thread's page opens as a view of its part
 - `specs/vN/plan.md`: `status` and `build` from the frontmatter, the title, the first paragraph under `## Goal`, and the entries under `## Amendments`.
 
 The versions stand on one line, newest first. Those whose plan says `status: building` start open (the newest, when none does), with their goal, their tickets by wave and what was amended; the others open on a click. A row or a version that couldn't be read says so.
+
+**Inputs** holds the note's [declared inputs](#declared-inputs) against what the project's sessions of the last 30 days read (the newest 200 at most). Each target says in how many of the sessions that called for it it was read: every session for `always:`, and for `when` those with a prompt that held one of the words. "Never read" stands there once three sessions called for it and none opened it. Below, "Read often, not declared" lists the notes and Markdown files that three sessions or more read without being told to. Both are hints for you to edit the note by; nothing is changed for you. A `vN` counts any version's file, a search in a file counts as reading it, and what a subagent read isn't counted. The first look reads the transcripts, which can take some seconds; after that only those that changed are read again, and nothing is written to disk.
 
 **Links** span the first two columns as a graph: the project in the middle, a node for each note it links to, by kind (note, memory, Daily note, project), and the notes one step further as small dots. A node opens its note beside the page; hover or focus marks its edges and shows its whole title. One Tab stop reaches the graph, and the arrow keys move between its nodes. The layout is computed in the page, the same every time for the same links, and nothing in it moves. The graph shows up to 40 nodes, those with the most links first, and says how many more are not shown. "As a list" shows the same links grouped by kind; under 560 px the list comes first. To a screen reader the graph is one image named with its counts, then the list.
 
@@ -886,6 +906,8 @@ The [account](#access) that runs the command, or whose session opened the page, 
 **The links graph** of a work account's project holds only notes the account may read: a note it may not read is left out of the nodes, the edges, the dots and every count, so nothing says that a hidden note exists.
 
 **The roadmap** shows on a work account's page only when the repo belongs to a zone that account may read. Any other `repo:` its note names gives no section, whether or not such a folder is there.
+
+**Inputs and How it got here** follow the same rules on a work account's page. Only the account's own sessions are counted, a note it may not read isn't listed or counted, and of a repo its zones don't let it read the page says nothing but what the note itself declares. In How it got here it reads who or what started a turn, not the text of a prompt.
 
 **Who can open it.** The server listens on `127.0.0.1`, so no other computer reaches it. A link works once, within a minute (15 minutes for a thread's), and logs in that browser tab only: a reload keeps it, and any other tab or browser on the same address is asked to run `erudition ui` again. So another user of the computer who finds the address, a website you have open, or an agent that opens the page in its own tab gets nothing. It doesn't protect against programs running as you. They can read the vault's files without it.
 
