@@ -12,6 +12,7 @@ const KEPT = 20, SAME_WRITE_MS = 120_000;
 const WITH_OBJECTIVES = ["project", "area"];
 const N = {asked: 0, notes: new Map(), error: null, images: new Map(), long: new Map(), landed: null, landing: false};
 const shown = () => N.notes.get(S.route.arg);
+const typeOf = note => note.properties.find(([name]) => name === "type")?.[1];
 
 async function load() {
   const path = S.route.arg, turn = ++N.asked, from = mark(), before = shown(), wasError = N.error, list = listed(path);
@@ -24,8 +25,7 @@ async function load() {
     return drawSoon();
   }
   note.text = JSON.stringify(note);
-  const type = note.properties.find(([name]) => name === "type")?.[1];
-  if (WITH_OBJECTIVES.includes(type)) {
+  if (WITH_OBJECTIVES.includes(typeOf(note))) {
     const read = await call("/api/objectives", {path: note.path});
     if (turn !== N.asked) return;
     note.objectives = !read.error && (feed(note.path, read, from) || !!block(note.path));
@@ -38,11 +38,12 @@ async function load() {
 function enter(from, fresh) {
   N.error = null;
   remember(fresh);
-  if (from !== S.route.arg) {
-    N.images.forEach(image => image.url && URL.revokeObjectURL(image.url));
-    N.images.clear();
-  }
+  if (from !== S.route.arg) dropImages();
   load();
+}
+export function dropImages() {
+  N.images.forEach(image => image.url && URL.revokeObjectURL(image.url));
+  N.images.clear();
 }
 
 /* --- the tree --- */
@@ -128,13 +129,28 @@ function headed(note) {
    that stands there besides the list stays. */
 function withObjectives(note, blocks) {
   if (!note.objectives) return all(blocks, note.open);
-  const isEnd = tree => ["h1", "h2"].includes(tree[0]);
-  const start = blocks.findIndex(tree => tree[0] === "h2" && words(tree).trim() === "Objectives");
-  const live = [h("h2", {}, "Objectives"), block(note.path)];
+  const live = [h("h2", {}, "Objectives"), block(note.path)], [start, end] = objectivesAt(blocks);
   if (start < 0) return [live, all(blocks, note.open)];
-  const length = blocks.slice(start + 1).findIndex(isEnd), end = length < 0 ? blocks.length : start + 1 + length;
   const rest = blocks.slice(start + 1, end).filter(tree => tree[0] !== "h3" && !onlyTasks(tree));
   return [all(blocks.slice(0, start), note.open), live, all(rest, note.open), all(blocks.slice(end), note.open)];
+}
+function objectivesAt(blocks) {
+  const start = blocks.findIndex(tree => tree[0] === "h2" && words(tree).trim() === "Objectives");
+  const length = blocks.slice(start + 1).findIndex(tree => ["h1", "h2"].includes(tree[0]));
+  return [start, length < 0 ? blocks.length : start + 1 + length];
+}
+/* The peek's: the note's own list under "Objectives" without its boxes,
+   what is done struck through as in the list to tick. */
+function toRead(note, blocks) {
+  const [start, end] = WITH_OBJECTIVES.includes(typeOf(note)) ? objectivesAt(blocks) : [-1, -1];
+  return glued(blocks.map((tree, at) => start >= 0 && at > start && at < end ? unboxed(tree, note.open) : node(tree, note.open)));
+}
+const isList = tree => ["ul", "ol"].includes(tree[0]);
+const unboxed = (tree, open) => isList(tree) ? h(tree[0], {}, tree[2].map(item => unboxedItem(item[2], open))) : node(tree, open);
+function unboxedItem(kids, open) {
+  const flat = kids[0]?.[0] === "p" ? [...kids[0][2], ...kids.slice(1)] : kids, box = flat[0]?.[0] === "check" ? flat[0] : null;
+  const own = flat.filter(kid => kid !== box && !isList(kid)), done = box?.[1].done === true;
+  return h("li", {class: done ? "done" : null}, h("div", {}, done ? h("span", {class: "unseen"}, "Done: ") : null, all(own, open)), flat.filter(isList).map(list => unboxed(list, open)));
 }
 const onlyTasks = ([tag, , kids]) => ["ul", "ol"].includes(tag) && kids.every(item => isTask(item[2]) && item[2].every(kid => !["ul", "ol"].includes(kid[0]) || onlyTasks(kid)));
 
@@ -145,10 +161,21 @@ function changed(note) {
 }
 function view() {
   const note = shown();
-  if (!note) return N.error ? [title(stem(S.route.arg)), N.error.status === 404 ? h("p", {class: "muted", role: "alert"}, `${N.error.error}.`)
-    : failed("This note couldn't be loaded.", `${N.error.error}.`, load), unsaved(S.route.arg)] : [title(stem(S.route.arg)), muted("Loading")];
-  const [heading, blocks] = headed(note), text = h("div", {class: "text"}, withObjectives(note, blocks));
-  const propertiesKey = `properties ${note.path}`, find = S.route.params.get("find"), line = S.route.params.get("line") ?? "";
+  if (!note) return [title(stem(S.route.arg)), N.error ? [refusal(N.error, load), unsaved(S.route.arg)] : muted("Loading")];
+  const {heading, blocks, text, properties, lost, isFound, cut} = drawn(note, S.route.params, withObjectives);
+  if (isFound) land();
+  const article = h("article", {class: "card note"}, h("div", {class: "row"}, h("div", {}, heading), inObsidian(note.open, "Open in Obsidian", "button")),
+    muted([folderName(note.folder), changed(note)].filter(Boolean).join(" · ")), lost, properties, text, cut,
+    note.linked_from.length ? h("section", {id: "linked"}, h("h2", {}, "Linked from"), h("ul", {class: "bare"}, note.linked_from.map(link => h("li", {}, noteLink(link, link.title))))) : null);
+  return h("div", {class: "reading"}, article, contents(note.path, blocks));
+}
+/* Why there is no note to show. */
+export const refusal = ({error, status}, again) => status === 404 ? h("p", {class: "muted", role: "alert"}, `${error}.`) : failed("This note couldn't be loaded.", `${error}.`, again);
+/* The parts of a note, for its view and for the peek. `params` is what a
+   search asks to show: `find` its words, `line` the line that held them. */
+export function drawn(note, params, body = toRead) {
+  const [heading, blocks] = headed(note), text = h("div", {class: "text"}, body(note, blocks));
+  const propertiesKey = `properties ${note.path}`, find = params.get("find"), line = params.get("line") ?? "";
   const properties = note.properties.length ? fold(propertiesKey, `Properties, ${note.properties.length}`, table(note.properties.map(([name, value]) => [name, value])), {class: "small"}) : null;
   /* A match in the frontmatter is among the properties, which open to show it. */
   const inProperties = find && !marked(text, find, line) && properties && marked(properties, find, line);
@@ -156,15 +183,10 @@ function view() {
     S.open.add(propertiesKey);
     properties.open = true;
   }
-  const found = !!find && (inProperties || !!text.querySelector(".found"));
-  if (found) land();
-  const lost = find && !found ? h("p", {class: "small muted", role: "status"},
+  const isFound = !!find && (!!inProperties || !!text.querySelector(".found"));
+  const lost = find && !isFound ? h("p", {class: "small muted", role: "status"},
     `\u201c${find}\u201d isn't in ${note.cut ? "the part of this note shown here" : "this note now: it changed after the search"}.`) : null;
-  const article = h("article", {class: "card note"}, h("div", {class: "row"}, h("div", {}, heading), inObsidian(note.open, "Open in Obsidian", "button")),
-    muted([folderName(note.folder), changed(note)].filter(Boolean).join(" · ")), lost, properties,
-    text, note.cut ? muted("This note is long, so only its start is shown.") : null,
-    note.linked_from.length ? h("section", {id: "linked"}, h("h2", {}, "Linked from"), h("ul", {class: "bare"}, note.linked_from.map(link => h("li", {}, noteLink(link, link.title))))) : null);
-  return h("div", {class: "reading"}, article, contents(note.path, blocks));
+  return {heading, blocks, text, properties, inProperties: !!inProperties, lost, isFound, cut: note.cut ? muted("This note is long, so only its start is shown.") : null};
 }
 
 /* --- a long note's contents: its h2 and h3, shown once the note is over
@@ -208,7 +230,7 @@ function jump(event, name) {
 
 const folded = text => text.normalize("NFD").replace(/\p{M}/gu, "");
 const plainWords = text => folded(text).toLowerCase().match(/[\p{L}\p{N}]+/gu) ?? [];
-const BLOCKS = "p, li, td, th, h2, h3, h4, h5, h6, pre";
+const BLOCKS = "p, li, td, th, h2, h3, h4, h5, h6, pre, .objective > label";
 const escaped = word => word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
 /* Of the blocks that hold every word asked, the narrowest that holds the
    line's words (less its ends, which a cut may have left short), else the
@@ -239,20 +261,23 @@ function marked(text, query, line) {
   return chosen;
 }
 /* The note's own text in `el`: an image's name, shown until the image
-   comes, isn't. */
+   comes, isn't, and neither is what only assistive tech reads. */
 function ownText(el) {
   const walker = document.createTreeWalker(el, NodeFilter.SHOW_TEXT), nodes = [];
-  for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement.closest("[data-image]")) nodes.push(node);
+  for (let node = walker.nextNode(); node; node = walker.nextNode()) if (!node.parentElement.closest("[data-image], .unseen")) nodes.push(node);
   return nodes;
 }
 /* Until the reader moves, an image that arrives above the line doesn't move it away. */
 function land() {
   if (N.landed === S.entry?.id) return;
   N.landed = S.entry?.id;
+  toLine();
+}
+export function toLine() {
   N.landing = true;
   setTimeout(toFound);
 }
-const toFound = () => document.querySelector(".reading .found")?.scrollIntoView({block: "center"});
+const toFound = () => document.querySelector(".found")?.scrollIntoView({block: "center"});
 addEventListener("grown", () => { if (N.landing) toFound(); });
 for (const moved of ["wheel", "pointerdown", "keydown", "touchstart"]) addEventListener(moved, () => { N.landing = false; }, {passive: true, capture: true});
 

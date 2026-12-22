@@ -209,9 +209,9 @@ export function sheet(open, back = "menu") {
   if (R.open) $("q").focus();
   else if (was && back === "menu") button?.focus();
 }
-const TABBABLE = "a[href], button:not([disabled]), input:not([disabled]), select, textarea, [tabindex]:not([tabindex='-1'])";
-function goRound(event) {
-  const stops = [...$("rail").querySelectorAll(TABBABLE)].filter(el => el.offsetParent);
+const TABBABLE = "a[href], button:not([disabled]), input:not([disabled]), select, textarea, summary, [tabindex]:not([tabindex='-1'])";
+export function goRound(panel, event) {
+  const stops = [...panel.querySelectorAll(TABBABLE)].filter(el => el.offsetParent);
   if (!stops.length) return;
   const at = stops.indexOf(document.activeElement), last = stops.length - 1;
   const to = at < 0 ? (event.shiftKey ? last : 0) : event.shiftKey ? (at === 0 ? last : null) : at === last ? 0 : null;
@@ -221,14 +221,14 @@ function goRound(event) {
 }
 /* Wide, the rail is always shown; narrow, a sheet opened before the change
    arrived stays open. */
-narrow.addEventListener("change", () => { if (!narrow.matches) sheet(false, null); });
+narrow.addEventListener("change", () => { if (!narrow.matches && R.open) sheet(false, null); });
 $("scrim").addEventListener("click", () => sheet(false));
 $("find").addEventListener("submit", closeOnNarrow);
 addEventListener("keydown", event => {
   if (event.key === "Escape" && R.open) sheet(false);
-  if (event.key === "Tab" && R.open) goRound(event);
+  if (event.key === "Tab" && R.open) goRound($("rail"), event);
   /* search.js puts the focus in the field; the field has to be shown first. */
-  if (event.key === "/" && narrow.matches && !R.open && R.shown && !S.out && !event.ctrlKey && !event.metaKey && !event.altKey
+  if (event.key === "/" && narrow.matches && !R.open && R.shown && !S.out && $("peek").hidden && !event.ctrlKey && !event.metaKey && !event.altKey
     && !event.target.closest?.("input:not([type=checkbox]), textarea, select")) sheet(true);
 }, true);
 /* The skip link, and a place chosen that is already shown: the view's

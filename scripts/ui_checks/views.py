@@ -144,6 +144,7 @@ def check_search_as_you_type(site: Callable[..., Site]) -> None:
     page.keyboard.press("ArrowUp")
     assert page.evaluate("document.activeElement.id") == "q"
     page.keyboard.press("Enter")
+    read_on(page)
     title(page, "Oven")
     page.locator("#bar").get_by_role("link", name="Search").click()
     page.get_by_role("link", name="Deploying the shop").click()
@@ -151,6 +152,7 @@ def check_search_as_you_type(site: Callable[..., Site]) -> None:
     page.get_by_text("Push to main, then wait for the oven page.").wait_for()
     go(page, "#/search/frost")
     page.get_by_role("link", name="10 Mar").click()
+    read_on(page)
     title(page, "2026-03-10")
     theirs = s.beside("thread-bakery", "acme", at="#/search/form")
     theirs.locator(".hit", has_text="10 Mar").first.wait_for()
@@ -513,6 +515,7 @@ def check_a_search_result_lands_on_its_line_marked(site: Callable[..., Site]) ->
     s = site(reading, page_world)
     page = s.beside(SHOP, at=f"#/search/{FAR}")
     page.locator(".hit a", has_text="Reading").click()
+    read_on(page)
     title(page, "Reading")
     marked = page.locator(".note .text mark", has_text=FAR).first
     marked.wait_for()
@@ -532,6 +535,7 @@ def check_a_search_line_no_longer_in_the_note_says_so(site: Callable[..., Site])
     hit.wait_for()
     ui_world.write(s.vault, READING, reading_text().replace(FAR, "rye"))
     hit.click()
+    read_on(page)
     title(page, "Reading")
     page.locator(".note .text p").first.wait_for()
     said = page.locator(".note [role=status]")
@@ -837,6 +841,7 @@ def check_a_match_in_the_frontmatter_opens_the_properties(site: Callable[..., Si
     s = site(shop, page_world)
     page = s.beside(SHOP, at="#/search/baking")
     page.locator(".hit a", has_text="Oven").first.click()
+    read_on(page)
     title(page, "Oven")
     page.locator(".note details[open] mark", has_text="baking").wait_for()
 
@@ -900,3 +905,306 @@ def check_the_projects_first_waiting_item_has_a_muted_index(site: Callable[..., 
     n = page.locator(".first-wait .kind .n")
     n.wait_for()
     assert n.text_content() == "01" and n.evaluate("el => getComputedStyle(el).color") == role_color(page, "--text-muted")
+
+
+# --- v19/05: the peek ---------------------------------------------------------
+
+
+def peek_of(page: Page) -> Locator:
+    """The panel a note opens in beside the view."""
+    return page.get_by_role("dialog")
+
+
+def read_on(page: Page) -> None:
+    """From the peek a click opened to its note's own view."""
+    peek_of(page).get_by_role("link", name="Open note").click()
+
+
+def peeks(page: Page, link: Locator, name: str, words: str) -> None:
+    """A click on `link` shows the note `name` with `words` in it, over a view
+    that stays where it is; Escape gives the focus back to the link."""
+    before, key = page.url, link.get_attribute("data-k")
+    link.click()
+    peek = page.get_by_role("dialog", name=name, exact=True)
+    peek.get_by_text(words).first.wait_for()
+    assert peek.get_by_role("heading", name=name, exact=True).count() == 1, peek.inner_text()
+    assert (peek.get_by_role("link", name="Open in Obsidian").first.get_attribute("href") or "").startswith("obsidian://open?path=")
+    assert page.url == before, page.url
+    page.keyboard.press("Escape")
+    assert peek_of(page).count() == 0 and page.locator("#peek").text_content() == "", "Escape left it open, or its words in the page"
+    assert page.url == before and focused(page) == key, (page.url, focused(page))
+
+
+def check_a_search_result_opens_a_peek(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search/oven")
+    page.locator(".hit").first.wait_for()
+    peeks(page, page.locator(".hit a", has_text="Oven").first, "Oven", "It stays hot for an hour.")
+
+
+def is_marked_in_view(page: Page, words: str) -> None:
+    """The peek shows `words` marked, inside the part of it one sees."""
+    peek_of(page).locator("mark", has_text=words).first.wait_for()
+    page.wait_for_timeout(300)
+    top, bottom = peek_of(page).evaluate("el => [el.querySelector('.peek-head').getBoundingClientRect().bottom, innerHeight]")
+    at = peek_of(page).locator("mark", has_text=words).first.bounding_box()
+    assert at and top <= at["y"] <= bottom - 20, (at, top, bottom)
+
+
+def check_a_search_results_peek_shows_its_line_marked(site: Callable[..., Site]) -> None:
+    """Far down a long note, in its properties, and gone since the search
+    (v19/05, eval 4)."""
+    s = site(reading, page_world)
+    page = s.beside(SHOP, at=f"#/search/{FAR}")
+    hit = page.locator(".hit a", has_text="Reading")
+    hit.click()
+    is_marked_in_view(page, FAR)
+    assert peek_of(page).evaluate("el => el.scrollTop") > 900 and page.evaluate("scrollY") == 0
+    assert peek_of(page).locator("details").count() == 0, "its properties are drawn without a match in them"
+    page.keyboard.press("Escape")
+    go(page, "#/search/baking")
+    page.locator(".hit a", has_text="Oven").first.click()
+    is_marked_in_view(page, "baking")
+    assert peek_of(page).locator("details[open] mark").count() == 1
+    page.keyboard.press("Escape")
+    go(page, "#/search/writing style")
+    page.locator(".hit a[href^='#/note/Memory/style.md']").click()
+    is_marked_in_view(page, "Writing")
+    for _ in range(4):
+        page.keyboard.press("Tab")
+    assert focused(page).startswith("fold properties "), f"Tab passed over the properties' own line: {focused(page)}"
+    page.keyboard.press("Escape")
+    go(page, f"#/search/{FAR}")
+    hit.wait_for()
+    ui_world.write(s.vault, READING, reading_text().replace(FAR, "rye"))
+    hit.click()
+    said = peek_of(page).locator(".note [role=status]")
+    said.wait_for()
+    assert squeeze(said.inner_text()) == f"\u201c{FAR}\u201d isn't in this note now: it changed after the search.", said.inner_text()
+    assert peek_of(page).locator("mark").count() == 0
+
+
+def check_enter_in_the_search_box_opens_a_peek_and_comes_back_to_it(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    for width in (1280, 400):
+        page.set_viewport_size({"width": width, "height": 900})
+        go(page, "#/thread")
+        page.keyboard.press("/")
+        page.keyboard.type("oven")
+        page.locator(".hit a").first.wait_for()
+        page.keyboard.press("Enter")
+        peek_of(page).get_by_role("heading", name="Oven").wait_for()
+        page.keyboard.press("Escape")
+        assert peek_of(page).count() == 0
+        if width == 1280:
+            assert page.evaluate("document.activeElement.id") == "q"
+        else:
+            assert focused(page).startswith("hit note "), "the box is in the closed sheet, so its first result has the focus"
+
+
+def check_the_peek_is_modal(site: Callable[..., Site]) -> None:
+    """Over the view until it is closed (v19/05, eval 3)."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    go(page, "#/search/oven")
+    hit = page.locator(".hit a", has_text="Oven").first
+    behind = "['skip', 'rail', 'bar', 'app'].map(id => document.getElementById(id).inert)"
+    in_peek = "document.getElementById('peek').contains(document.activeElement)"
+    for how in ({"modifiers": ["ControlOrMeta"]}, {"modifiers": ["Shift"]}, {"button": "middle"}):
+        with page.context.expect_page() as opened:
+            hit.click(**how)
+        opened.value.wait_for_url("**/#/note/**")
+        assert peek_of(page).count() == 0, how
+        opened.value.close()
+    hit.click()
+    peek_of(page).get_by_text("Clean the filter").wait_for()
+    assert page.evaluate(behind) == [True] * 4 and page.evaluate(in_peek), focused(page)
+    page.evaluate("import('/toasts.js').then(toasts => { toasts.notify('Ticked.', 'Undo', () => { window.undone = true; }); })")
+    page.locator(".toast").wait_for()
+    reached = []
+    for _ in range(12):
+        page.keyboard.press("Tab")
+        assert page.evaluate(in_peek), (reached, focused(page))
+        reached.append(focused(page))
+    assert reached[0] == "close peek" and "open peek" in reached and reached.count("close peek") > 1, reached
+    page.get_by_role("button", name="Close").focus()
+    page.keyboard.press("Shift+Tab")
+    assert page.evaluate(in_peek) and focused(page) != "close peek", focused(page)
+    page.locator(".toast").get_by_role("button", name="Undo").click()
+    assert page.evaluate("window.undone") is True and peek_of(page).count() == 1, "the toast can't be clicked"
+    page.keyboard.press("Tab")
+    assert page.evaluate(in_peek), focused(page)
+    for width in (400, 1280):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(100)
+        page.keyboard.press("/")
+        page.wait_for_timeout(100)
+        assert page.evaluate(in_peek) and page.locator("#rail.open").count() == 0, (width, focused(page))
+        assert page.evaluate(behind) == [True] * 4, width
+    page.mouse.click(300, 500)
+    assert peek_of(page).count() == 0 and page.evaluate(behind) == [False] * 4
+    hit.click()
+    page.get_by_role("button", name="Close").click()
+    assert peek_of(page).count() == 0 and page.evaluate(behind) == [False] * 4
+    hit.dblclick()
+    peek_of(page).get_by_role("heading", name="Oven").wait_for()
+    page.wait_for_timeout(100)
+    assert peek_of(page).count() == 1, "the second click of a double click closed it"
+    page.go_back()
+    page.locator(".thread-panel").wait_for()
+    assert peek_of(page).count() == 0 and page.evaluate(behind) == [False] * 4
+
+
+def check_a_peeks_links_go_to_the_note_view(site: Callable[..., Site]) -> None:
+    """"Open note" and a link in the text; the way back gives the focus to
+    the link the peek was opened by."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search/oven")
+    hit = page.locator(".hit a", has_text="Oven").first
+    for name, lands in (("Open note", "Oven"), ("the decisions", "Bakery")):
+        hit.click()
+        peek_of(page).get_by_role("link", name=name).click()
+        page.locator("#app .note").wait_for()
+        title(page, lands)
+        assert peek_of(page).count() == 0 and "#/note/" in page.url, page.url
+        page.go_back()
+        hit.wait_for()
+        soon(page, lambda: focused(page) == hit.get_attribute("data-k"))
+
+
+def check_a_project_notes_objectives_are_read_in_a_peek(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator("#story li", has_text="Read Bakery").first.get_by_role("link", name="Bakery").first.click()
+    peek = peek_of(page)
+    peek.get_by_text("Holiday menu page").wait_for()
+    assert peek.locator("input").count() == 0 and peek.get_by_role("button").all_inner_texts() == ["\u2715"], peek.inner_html()
+    struck = peek.locator("li div").evaluate_all("all => all.map(el => [el.textContent, getComputedStyle(el).textDecorationLine])")
+    assert [squeeze(words) for words, line in struck if line == "line-through"] == ["Done: Order form \u2705 2026-03-10"], struck
+    assert "Flour" in [squeeze(words) for words, _ in struck]
+    page.keyboard.press("Escape")
+    page.locator("#story li", has_text="Changed Oven").get_by_role("link").click()
+    peek.get_by_text("Clean the filter").wait_for()
+    boxes = peek.locator("input").evaluate_all("all => all.map(el => [el.disabled, el.checked])")
+    assert boxes == [[True, True], [True, False]], boxes
+
+
+def check_a_peek_shows_nothing_the_account_may_not_read(site: Callable[..., Site]) -> None:
+    """No view links such a note, unless the grant was narrowed after the
+    page was drawn. The changed search answer stands in for that page; the
+    refusal is the server's own (v19/05, eval 7)."""
+    beds = "01-Projects/Garden/Beds.md"
+    s = site(shop, page_world)
+    theirs = s.beside("thread-bakery", "acme")
+    answers(theirs, "/api/search", lambda said: [hit.update(path=beds) for hit in said["results"] if hit["path"] == OVEN])
+    go(theirs, "#/search/oven")
+    theirs.locator(".hit a", has_text="Oven").first.click()
+    alert = peek_of(theirs).get_by_role("alert")
+    alert.wait_for()
+    said = squeeze(alert.inner_text())
+    assert "3 m long" not in theirs.evaluate(HELD) and peek_of(theirs).get_by_role("link", name="Open in Obsidian").count() == 0
+    peek_of(theirs).get_by_role("link", name="Open note").click()
+    alert = theirs.locator("#app").get_by_role("alert")
+    alert.wait_for()
+    assert squeeze(alert.inner_text()) == said, (said, alert.inner_text())
+    s.trouble[:] = [text for text in s.trouble if "404" not in text]
+
+
+def check_a_login_that_ends_empties_the_peek(site: Callable[..., Site]) -> None:
+    """At once, before the reload that follows, and after it."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search/oven")
+    page.locator(".hit a", has_text="Oven").first.click()
+    peek_of(page).get_by_text("It stays hot for an hour.").wait_for()
+    page.evaluate("""() => addEventListener('pagehide', () => {
+        const peek = document.getElementById('peek'), scrim = document.getElementById('peek-scrim');
+        localStorage.setItem('left', JSON.stringify([peek.hidden, scrim.hidden, peek.textContent])); })""")
+    bound_by(s, "acme", SHOP)
+    page.get_by_text(ENDED).wait_for(timeout=7_000)
+    assert json.loads(page.evaluate("localStorage.getItem('left')")) == [True, True, ""]
+    assert peek_of(page).count() == 0 and "hot for an hour" not in page.evaluate(HELD)
+    s.trouble[:] = [text for text in s.trouble if "403" not in text]
+
+
+def check_the_peek_reads_well_night_and_day(site: Callable[..., Site], shots: Path) -> None:
+    """480 px at the right; under 900 px the whole screen (v19/05, eval 6)."""
+    for scheme, name in (("dark", "night"), ("light", "day")):
+        s = site(shop, page_world, color_scheme=scheme)
+        page = s.beside(SHOP)
+        for note, row, words in (("oven", "Changed Oven", "Clean the filter"), ("bakery", "Read Bakery", "Holiday menu page")):
+            page.locator("#story li", has_text=row).first.get_by_role("link").first.click()
+            peek_of(page).get_by_text(words).wait_for()
+            for width in (1280, 900, 560, 400):
+                page.set_viewport_size({"width": width, "height": 900})
+                page.wait_for_timeout(80)
+                box, wide = peek_of(page).bounding_box(), 480 if width >= 900 else width
+                assert box == {"x": width - wide, "y": 0, "width": wide, "height": 900}, (width, box)
+                assert peek_of(page).evaluate("el => el.scrollWidth <= el.clientWidth"), f"{note} at {width} px scrolls sideways"
+                fits(page, f"the peek at {width}")
+                no_findings(page)
+                page.screenshot(path=shots / f"peek-{note}-{name}-{width}.png")
+            page.set_viewport_size({"width": 1280, "height": 900})
+            page.keyboard.press("Escape")
+        s.close()
+
+
+def check_a_search_hit_in_the_objectives_is_marked(site: Callable[..., Site]) -> None:
+    """In the peek, whose list is the note's own, and in the note view,
+    whose list is the one to tick."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search/holiday menu")
+    page.locator(".hit a", has_text="Bakery").first.click()
+    is_marked_in_view(page, "Holiday")
+    read_on(page)
+    page.locator(".note .objective").first.wait_for()
+    assert page.locator(".note [role=status]").count() == 0, page.locator(".note [role=status]").inner_text()
+    page.locator(".note .objective mark", has_text="Holiday").wait_for()
+    go(page, "#/search/order form")
+    hit = page.locator(".hit a", has_text="Bakery").first
+    hit.evaluate("el => el.setAttribute('href', el.getAttribute('href').replace(/find=[^&]*/, 'find=done'))")
+    hit.click()
+    peek_of(page).get_by_role("status").wait_for()
+    assert peek_of(page).locator("mark").count() == 0, "the word only a screen reader hears is marked"
+
+
+def check_a_peek_while_and_after_its_note_loads(site: Callable[..., Site]) -> None:
+    """Loading, a note that couldn't be read and is tried again, an answer
+    that comes after the next peek was opened, and an empty note."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search/oven")
+    peek, asked = peek_of(page), []
+    page.route("**/api/note", asked.append)
+    page.locator(".hit a", has_text="Oven").first.click()
+    peek.get_by_text("Loading").wait_for()
+    assert page.get_by_role("dialog", name="Oven").count() == 1 and peek.get_by_role("link").all_inner_texts() == ["Open note"]
+    asked.pop().fulfill(status=500, json={"error": "The disk is full."})
+    peek.get_by_text("This note couldn't be loaded.").wait_for()
+    again = peek.get_by_role("button", name="Try again")
+    again.click()
+    again.click()
+    soon(page, lambda: len(asked) == 2)
+    for route in (asked.pop(), asked.pop()):
+        route.continue_()
+    peek.get_by_text("It stays hot for an hour.").wait_for()
+    page.wait_for_timeout(200)
+    assert peek.locator(".peek-head").get_by_role("link").all_inner_texts() == ["Open note", "Open in Obsidian"]
+    assert page.evaluate("document.activeElement.id") == "peek", "the focus went with the button"
+    page.keyboard.press("Escape")
+    page.locator(".hit a", has_text="Oven").first.click()
+    soon(page, lambda: len(asked) == 1)
+    page.keyboard.press("Escape")
+    page.locator(".hit a[href*='style.md']").click()
+    soon(page, lambda: len(asked) == 2)
+    asked.pop().continue_()
+    peek.get_by_text("Write short sentences").wait_for()
+    asked.pop().continue_()
+    page.wait_for_timeout(300)
+    assert "hot for an hour" not in peek.inner_text() and "Write short sentences" in peek.inner_text(), peek.inner_text()
+    page.keyboard.press("Escape")
+    page.unroute("**/api/note")
+    answers(page, "/api/note", lambda said: said.update(blocks=[]))
+    page.locator(".hit a[href*='Oven.md']").first.click()
+    peek.get_by_role("link", name="Open in Obsidian").wait_for()
+    assert squeeze(peek.locator(".note > h1").inner_text()) == "Oven" and squeeze(peek.locator(".note .text").inner_text()) == "", peek.inner_text()
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]

@@ -7,6 +7,7 @@ from __future__ import annotations
 from zoneinfo import ZoneInfo
 
 from ui_check import *  # noqa: F403
+from ui_checks.views import read_on
 
 
 def check_a_stopped_server_is_said(site: Callable[..., Site]) -> None:
@@ -163,6 +164,7 @@ def check_a_tab_keeps_its_thread_and_back_works(site: Callable[..., Site]) -> No
     title(page, "Order form and prices")
     page.locator(".change").wait_for()
     page.get_by_role("link", name="Oven").first.click()
+    read_on(page)
     title(page, "Oven")
     page.locator("#bar").get_by_role("link", name="Thread").click()
     title(page, "Order form and prices")

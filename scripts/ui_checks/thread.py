@@ -5,6 +5,7 @@ Run by scripts/ui_check.py, which gives every name used here."""
 from __future__ import annotations
 
 from ui_check import *  # noqa: F403
+from ui_checks.views import peek_of, peeks
 
 
 def numeral(page: Page, share: str) -> Locator:
@@ -1212,3 +1213,77 @@ def check_a_pressed_setting_is_on_the_neutral_surface(site: Callable[..., Site])
         assert on.evaluate("el => getComputedStyle(el).backgroundColor") == role_color(page, "--code-bg"), scheme
         assert [use for use in red_uses(page) if "segmented" in use["at"]] == [], scheme
         s.close()
+
+
+# --- v19/05: the peek ---------------------------------------------------------
+
+
+def check_a_note_in_the_story_opens_a_peek(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(".change").wait_for()
+    peeks(page, page.locator("#story li", has_text="Changed Oven").get_by_role("link"), "Oven", "It stays hot for an hour.")
+    page.locator("summary", has_text="Read 4 notes").click()
+    peeks(page, page.locator("#story details").get_by_role("link", name="Beds"), "Beds", "Two beds, each 3 m long.")
+
+
+def check_a_peek_gives_the_focus_back_to_its_own_event(site: Callable[..., Site]) -> None:
+    """The Story names one note in several events, and grows while the peek
+    is open (v19/05, eval 5)."""
+    logs: list[page_world.Transcript] = []
+
+    def start(vault: Path) -> None:
+        shop(vault)
+        logs.append(talk(vault))
+        for rel, tokens in ((OVEN, 89_000), ("01-Projects/Garden/Beds.md", 90_000)):
+            logs[0].tool("mcp__my-notes__read_note", {"path": rel}, "x" * 400, tokens)
+        save(vault, logs[0])
+
+    s = site(start, page_world)
+    page = s.beside(SHOP)
+    runs = "[...document.querySelectorAll('#story summary')].map(el => el.textContent)"
+    own_run = "document.activeElement.closest('details')?.querySelector('summary').textContent"
+
+    def grows(rel: str, tokens: int, now: list[str]) -> None:
+        logs[0].tool("mcp__my-notes__read_note", {"path": rel}, "x" * 400, tokens)
+        save(s.vault, logs[0])
+        page.wait_for_function(f"now => JSON.stringify({runs}) === now", arg=json.dumps(now, separators=(",", ":")), timeout=10_000)
+
+    page.locator("summary", has_text="Read 4 notes").click()
+    page.locator("summary", has_text="Read 2 notes").click()
+    page.locator("#story details", has_text="Read 4 notes").get_by_role("link", name="Oven").click()
+    peek_of(page).get_by_text("Clean the filter").wait_for()
+    grows("01-Projects/Garden/Garden.md", 91_000, ["Read 3 notes", "Read 4 notes"])
+    page.keyboard.press("Escape")
+    assert focused(page).endswith(OVEN) and page.evaluate(own_run) == "Read 4 notes", (focused(page), page.evaluate(own_run))
+    page.locator("#story details", has_text="Read 3 notes").get_by_role("link", name="Oven").click()
+    peek_of(page).get_by_text("Clean the filter").wait_for()
+    grows(TILES, 92_000, ["Read 4 notes", "Read 4 notes"])
+    page.keyboard.press("Escape")
+    assert focused(page).endswith(OVEN), focused(page)
+    assert page.evaluate("document.activeElement.closest('details') === document.querySelector('#story details')"), "its twin in the older run has it"
+    page.locator("#story li", has_text="Changed Oven").get_by_role("link").click()
+    answers(page, "/api/thread", lambda said: said["story"].update(events=[one for one in said["story"]["events"] if one["kind"] == "started"]))
+    page.locator("#story li", has_text="Changed Oven").wait_for(state="detached", timeout=10_000)
+    page.keyboard.press("Escape")
+    assert focused(page) == "title", focused(page)
+
+
+TILES = "01-Projects/Bakery/Tiles.md"
+"""A note no other event of the Story names."""
+
+
+def check_a_lone_read_that_became_a_run_gives_its_fold_the_focus(site: Callable[..., Site]) -> None:
+    """The peek's link is then behind the closed fold's line."""
+    s = site(shop, page_world)
+    log = talk(s.vault)
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 400, 89_000)
+    save(s.vault, log)
+    page = s.beside(SHOP)
+    page.locator("#story li", has_text="Read Oven").first.get_by_role("link").click()
+    peek_of(page).get_by_text("Clean the filter").wait_for()
+    log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Garden/Beds.md"}, "x" * 400, 90_000)
+    save(s.vault, log)
+    page.locator("#story summary", has_text="Read 2 notes").wait_for(timeout=10_000)
+    page.keyboard.press("Escape")
+    assert page.evaluate("document.activeElement.textContent") == "Read 2 notes", focused(page)

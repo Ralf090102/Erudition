@@ -21,6 +21,7 @@ import * as health from "./health.js";
 import * as waiting from "./waiting.js";
 import * as settings from "./settings.js";
 import * as project from "./project.js";
+import "./peek.js";
 
 /* A view of v17 is a module that exports `view(el, route)`, which fills
    `el`, and may export `load(route, refresh)`, `enter(route)`, `ready(route)`,
