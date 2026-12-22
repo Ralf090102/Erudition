@@ -1103,6 +1103,30 @@ def check_a_project_notes_objectives_are_read_in_a_peek(site: Callable[..., Site
     assert boxes == [[True, True], [True, False]], boxes
 
 
+def listed(vault: Path) -> None:
+    """The Bakery's note with bullets that have no box and a list that starts
+    at 3, under Objectives and under Decisions."""
+    shop(vault)
+    note = vault / BAKERY
+    text, lists = note.read_text(encoding="utf-8"), "- plan the menu\n- pi\n- p **and** q\n\nThen:\n\n3. Ship the menu\n4. Print it\n\n"
+    note.write_text(text.replace("## Decisions\n", f"{lists}## Decisions\n{lists}"), encoding="utf-8")
+
+
+def check_a_short_bullet_and_a_later_number_are_drawn_whole(site: Callable[..., Site]) -> None:
+    """In the peek and in the note's own view."""
+    s = site(listed, page_world)
+    page = s.beside(SHOP)
+    page.locator("#story li", has_text="Read Bakery").first.get_by_role("link", name="Bakery").first.click()
+    for text in (peek_of(page), page.locator("#app .note")):
+        text.get_by_text("Print it").first.wait_for()
+        drawn = [squeeze(item) for item in text.locator("li").all_inner_texts()]
+        for item in ("plan the menu", "pi", "p and q", "Ship the menu", "Print it"):
+            assert drawn.count(item) == 2, (item, drawn)
+        assert text.locator("ol").evaluate_all("all => all.map(el => el.start)") == [3, 3], text.inner_html()
+        if text.page.locator("#app .note").count() == 0:
+            read_on(page)
+
+
 def check_a_peek_shows_nothing_the_account_may_not_read(site: Callable[..., Site]) -> None:
     """No view links such a note, unless the grant was narrowed after the
     page was drawn. The changed search answer stands in for that page; the
