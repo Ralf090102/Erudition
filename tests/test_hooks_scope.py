@@ -12,7 +12,7 @@ import pytest
 
 from conftest import approve
 
-from erudition import access, brief as brief_module, digest, hooks, state
+from erudition import access, brief as brief_module, digest, hook_account, hooks, state
 from erudition.summarise import Summary
 
 TODAY = dt.date.today()
@@ -818,7 +818,7 @@ def test_without_a_vault_no_lock_from_cwd_is_trusted(env, capsys, monkeypatch):
     forged.parent.mkdir()
     lock = (env["vault"] / "System/access.lock").read_text(encoding="utf-8")
     forged.write_text(lock, encoding="utf-8")
-    monkeypatch.setattr(hooks, "_access_vault", lambda: (_ for _ in ()).throw(RuntimeError("no vault")))
+    monkeypatch.setattr(hook_account, "access_vault", lambda: (_ for _ in ()).throw(RuntimeError("no vault")))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env["config"]))
     _, out, err = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["tmp"])})
     assert json.loads(out) == {} and "access not approved" in err
@@ -908,7 +908,7 @@ def test_a_refused_hook_is_logged(env, capsys):
     entry = refusals.read(env["vault"])[-1]
     assert (entry["account"], entry["rule"], entry["surface"]) == ("tundra", "lock: missing", "session-start")
     # The lock is read again when the scope loads: one that went away after the account was judged still refuses.
-    env["mp"].setattr(hooks, "_active_scope", lambda requested, hook_input, surface: "tundra")
+    env["mp"].setattr(hook_account, "active_scope", lambda requested, hook_input, surface: "tundra")
     assert _hook(capsys, "stop", "--scope", "tundra") == (
         0, "", f"erudition hook stop: {access.NOT_APPROVED} (tundra: missing)\n")
     entry = refusals.read(env["vault"])[-1]

@@ -50,30 +50,20 @@ ready-to-copy settings.json snippet.
 
 from __future__ import annotations
 
-import contextlib
 import dataclasses
 import datetime
-import io
 import json
 import os
 import sys
 from pathlib import Path
 
 import erudition
-from erudition import access, brief, git_utils, syncing
+from erudition import access, brief, git_utils, hook_account, hook_guard, syncing
 from erudition.config import configured_vault_path, from_machine, from_project_folder, from_working_folder
-from erudition.interface import InterfaceError
+from erudition.hook_account import ( err, inside, load_scope, one_at_a_time, refresh_deny_rules, scope_sync_status, scoped_error, session_context, )
 from erudition.manifest import ManifestError, host_key
 from erudition.syncing import _access_hold, _daily_problems
 from erudition.vault import Vault
-
-
-def _err(line: object) -> None:
-    print(line, file=sys.stderr)
-
-
-def _session_context(content: str) -> dict:
-    return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": content}}
 
 
 def session_start_payload(vault_path: Path, session_start_note: str, lines: list[str] | None = None) -> dict:
@@ -101,7 +91,7 @@ def session_start_payload(vault_path: Path, session_start_note: str, lines: list
         if content and not content.endswith("\n"):
             content += "\n"
         content += "".join(f"\n{line}" for line in lines) + "\n"
-    return _session_context(content) if content else {}
+    return session_context(content) if content else {}
 
 
 def _read_stdin() -> str:
@@ -122,20 +112,6 @@ def _parse_hook_input(stdin_text: str) -> dict:
     except (ValueError, RecursionError):
         return {}
     return data if isinstance(data, dict) else {}
-
-
-def _access_vault() -> Path:
-    """The vault whose approved lock decides which account a hook runs as.
-
-    The configured vault (config.configured_vault_path), the one the scoped
-    hooks and the MCP server then run on; $CLAUDE_PROJECT_DIR only when no
-    vault is configured at all. A work account's hooks are user-level and
-    fire in every repo, where the project folder is the repo, which a session
-    can write. So a personal session in a second vault is judged by the
-    configured vault's lock too. Raises when the configured vault is missing.
-    """
-    vault = configured_vault_path()
-    return vault if vault is not None else from_project_folder().vault_path
 
 
 def _sync_vault_memory(config, hook_input: dict | None) -> tuple[bool, str]:
@@ -167,7 +143,7 @@ def _mirrored_vault(config, hook_input: dict) -> Path | None:
     configured = configured_vault_path()
     project = os.environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd")
     own = Path(project).resolve() if project and not not_a_vault(Path(project), config.manifest_path) else None
-    if configured is not None and (config.local_memory_dir or (project and _inside(project, configured))):
+    if configured is not None and (config.local_memory_dir or (project and inside(project, configured))):
         return configured
     return own or (configured if config.memory_mirror == "everywhere" else None)
 
@@ -183,7 +159,7 @@ def _mirror_refusal(config, target: Path) -> str | None:
     try:
         tables.append(Vault.of(config).manifest.access)
     except ManifestError as exc:
-        _err(f"scope config folders unknown: {exc}")
+        err(f"scope config folders unknown: {exc}")
         unknown = exc
     lock = access.load_lock(config.vault_path)
     if isinstance(lock, access.AccessTable):
@@ -205,18 +181,6 @@ def _mirror_refusal(config, target: Path) -> str | None:
     return None
 
 
-SYNC_WAIT_SECONDS = 30
-
-
-def _one_at_a_time(vault: Path, step, *args) -> list[str]:
-    """`step(*args)`'s lines, run while no other sync touches the vault."""
-    try:
-        with syncing.lock(vault, SYNC_WAIT_SECONDS):
-            return step(*args)
-    except OSError as exc:
-        return [f"⚠️ git sync skipped: {exc}"]
-
-
 def _git_sync_at_stop(config, say) -> None:
     """After the memory sync: commit and push the turn's changes when the
     vault's manifest turns git sync on. A scan hit, or a scan that can't
@@ -229,7 +193,7 @@ def _git_sync_at_stop(config, say) -> None:
         return
     if not (manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path)):
         return
-    for line in _one_at_a_time(config.vault_path, _commit_and_push, config, manifest):
+    for line in one_at_a_time(config.vault_path, _commit_and_push, config, manifest):
         say(line)
 
 
@@ -268,7 +232,7 @@ def _personal_stop(hook_input: dict) -> dict:
     lines: list[str] = []
 
     def say(line: str) -> None:
-        _err(line)
+        err(line)
         lines.append(line)
 
     def attempt(label: str, step, *args):
@@ -286,7 +250,7 @@ def _personal_stop(hook_input: dict) -> dict:
         if message:
             lines.append(message)
         attempt("dashboard render skipped", _dashboard_at_stop, config)
-        _refresh_deny_rules(config.vault_path, say=say)
+        refresh_deny_rules(config.vault_path, say=say)
         _git_sync_at_stop(config, say)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
         say(f"erudition hook stop failed: {exc}")
@@ -340,21 +304,21 @@ def _status_lines(config, manifest, scoped: bool) -> list[str]:
     SCOPE_STATUS strings instead of the details."""
     lines = []
     if manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path):
-        pulled = _one_at_a_time(config.vault_path, git_utils.sync_at_session_start, config.vault_path)
-        lines.extend(_scope_sync_status(pulled) if scoped else pulled)
+        pulled = one_at_a_time(config.vault_path, git_utils.sync_at_session_start, config.vault_path)
+        lines.extend(scope_sync_status(pulled) if scoped else pulled)
     installed, pinned = erudition.__version__, manifest.erudition_version
     if pinned and pinned != installed:
         from erudition.doctor import upgrade_fix
 
         lines.append(
-            scope_status("version", installed=installed, pin=pinned)
+            hook_account.scope_status("version", installed=installed, pin=pinned)
             if scoped
             else f"⚠️ Erudition {installed} is installed but this vault pins {pinned}: {upgrade_fix(pinned)}"
         )
     key, section = manifest.current_host()
     if manifest.hosts and section is None:
         lines.append(
-            scope_status("host", host=key)
+            hook_account.scope_status("host", host=key)
             if scoped
             else f"⚠️ Host {key} is not in {config.manifest_path}: run erudition bootstrap"
         )
@@ -377,13 +341,6 @@ def _session_lines(config) -> list[str]:
     return lines + [line] if line else lines
 
 
-def _inside(child: str, parent: Path) -> bool:
-    try:
-        return Path(child).resolve().is_relative_to(Path(parent).resolve())
-    except (OSError, ValueError):
-        return False
-
-
 def _launch(argv: list[str], vault: Path, env: dict[str, str] | None = None) -> None:
     """Start a detached digest. A module attribute so tests can swap it."""
     from erudition.launch import launch_detached
@@ -399,11 +356,11 @@ def _digest_session(hook_input: dict, config, manifest, account: str | None = No
     if not manifest.automation.enabled:
         return
     cwd = hook_input.get("cwd") or ""
-    if cwd and _inside(cwd, config.vault_path):
+    if cwd and inside(cwd, config.vault_path):
         return
     session_id = hook_input.get("session_id")
     if not session_id:
-        _err("erudition hook session-end: no session_id in the hook input; nothing digested")
+        err("erudition hook session-end: no session_id in the hook input; nothing digested")
         return
     from erudition.launch import digest_command
 
@@ -421,7 +378,7 @@ def _session_end(hook_input: dict) -> None:
     $CLAUDE_PROJECT_DIR (this fires in every repo)."""
     config = from_working_folder()
     _digest_session(hook_input, config, Vault.of(config).manifest)
-    _refresh_deny_rules(config.vault_path)
+    refresh_deny_rules(config.vault_path)
 
 
 def _in_the_vault(hook_input: dict, vault: Path) -> bool:
@@ -429,7 +386,7 @@ def _in_the_vault(hook_input: dict, vault: Path) -> bool:
     it. The project folder decides, not where the session has since gone:
     Claude Code loads a project's hooks once."""
     project = os.environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or os.getcwd()
-    return _inside(project, vault)
+    return inside(project, vault)
 
 
 REPO_SYNC_WAIT_SECONDS = 5
@@ -444,7 +401,7 @@ def _repo_start(hook_input: dict) -> dict:
     warning = syncing.pull(config, wait=REPO_SYNC_WAIT_SECONDS, back_off=True)
     lines = [f"⚠️ Vault not pulled: {' '.join(warning.split())}"] if warning else []
     lines += _page_line(config.vault_path, hook_input)
-    return _session_context("\n".join(lines) + "\n") if lines else {}
+    return session_context("\n".join(lines) + "\n") if lines else {}
 
 
 def _repo_stop(hook_input: dict) -> dict:
@@ -483,7 +440,7 @@ def _session_start(hook_input: dict) -> dict:
     """The session-start lines come before the note, since they may pull."""
     config = from_project_folder()
     lines = _session_lines(config)
-    _refresh_deny_rules(config.vault_path)
+    refresh_deny_rules(config.vault_path)
     note = _render_session_note(config, lines)
     _automation_at_start(config, lines)
     page = _page_line(config.vault_path, hook_input)
@@ -495,7 +452,7 @@ def _page_line(vault: Path, hook_input: dict, account: str = access.PERSONAL) ->
     from erudition import threadpage
 
     def report(exc: BaseException) -> None:
-        _err(f"page not opened: {exc if account == access.PERSONAL else _scoped_error(exc, account, 'session-start', vault)}")
+        err(f"page not opened: {exc if account == access.PERSONAL else scoped_error(exc, account, 'session-start', vault)}")
 
     said = threadpage.at_start(vault, hook_input, account, report)
     return [said] if said else []
@@ -569,22 +526,6 @@ def _has_log_lines(path: Path) -> bool:
     )
 
 
-SCOPE_STATUS = {
-    "sync": "Vault sync failed; open a personal session to fix it.",
-    "conflict": "Vault has unresolved conflicts; open a personal session.",
-    "version": "Erudition {installed} differs from the pinned {pin}.",
-    "host": "Unknown host {host} in the manifest.",
-    "held": "Vault commit held: a Daily line needs fixing; open a personal session.",
-    "access": "stop: access files changed outside the personal account; not committed",
-    "upstream": "Vault commit held: the branch has no upstream; open a personal session.",
-}
-
-
-def scope_status(kind: str, **values: str) -> str:
-    """One of the fixed scope-mode status lines."""
-    return SCOPE_STATUS[kind].format(**values)
-
-
 def scope_skips_mirror(view) -> bool:
     """A scoped Stop never mirrors the vault's memory folder."""
     return view is not None
@@ -605,41 +546,10 @@ def _scope_from_argv(argv: list[str]) -> tuple[list[str], str | None]:
     return rest, (name or os.environ.get("ERUDITION_SCOPE") or "").strip() or None
 
 
-def _load_scope(name: str, surface: str):
-    """(config, manifest, AccountView) for hook `surface` run as account
-    `name`. The vault comes from ERUDITION_VAULT_PATH or the user config,
-    never the project folder; the account's table comes from the approved
-    lock. Raises ScopeError, logged as a refusal, when the lock doesn't
-    approve the account."""
-    from erudition import refusals
-
-    config = from_machine()
-    lock = access.load_lock(config.vault_path)
-    if not isinstance(lock, access.AccessTable) or name not in lock.accounts:
-        problem = lock.kind if isinstance(lock, access.LockProblem) else "not in access.lock"
-        refusals.record(
-            config.vault_path, account=name, action="use", path="", zone=None, rule=f"lock: {problem}", surface=surface
-        )
-        raise access.ScopeError(f"{access.NOT_APPROVED} ({name}: {problem})")
-    return config, Vault.of(config).manifest, access.AccountView(name, lock, config.vault_path)
-
-
-def _scope_sync_status(warnings: list[str]) -> list[str]:
-    """Git sync warnings as fixed strings. The raw text, which can list any
-    zone's note paths, is not shown to the account."""
-    out = []
-    for warning in warnings:
-        if warning.startswith("⚠️"):
-            status = scope_status("conflict" if "onflict" in warning else "sync")
-            if status not in out:
-                out.append(status)
-    return out
-
-
 def _scope_session_start(name: str, hook_input: dict) -> dict:
-    config, manifest, view = _load_scope(name, "session-start")
+    config, manifest, view = load_scope(name, "session-start")
     lines = _status_lines(config, manifest, scoped=True)
-    _refresh_deny_rules(config.vault_path, name)
+    refresh_deny_rules(config.vault_path, name)
     _learn_t3_project(config.vault_path, name, hook_input)
     if _hooks_out_of_date(view):
         lines.append(f"Erudition's hooks for this account are out of date: run `erudition bootstrap --yes --scope {name}` "
@@ -650,10 +560,10 @@ def _scope_session_start(name: str, hook_input: dict) -> dict:
         interface = Vault.with_manifest(config.vault_path, manifest).interface
         said = brief.scope_brief(config.vault_path, interface, manifest, view, hook_input.get("cwd") or os.getcwd())
     except Exception as exc:  # noqa: BLE001
-        _err(f"scope brief skipped: {_scoped_error(exc, name, 'session-start', config.vault_path)}")
+        err(f"scope brief skipped: {scoped_error(exc, name, 'session-start', config.vault_path)}")
         said = f"Scope {name}"
     lines += _page_line(config.vault_path, hook_input, name)
-    return _session_context(said + "".join(f"\n{line}" for line in lines) + "\n")
+    return session_context(said + "".join(f"\n{line}" for line in lines) + "\n")
 
 
 def _learn_t3_project(vault: Path, name: str, hook_input: dict) -> None:
@@ -664,7 +574,7 @@ def _learn_t3_project(vault: Path, name: str, hook_input: dict) -> None:
         folder = os.environ.get("CLAUDE_PROJECT_DIR") or hook_input.get("cwd") or os.getcwd()
         threads.learn_own_thread(vault, Path(folder))
     except Exception as exc:  # noqa: BLE001
-        _err(f"T3 Code project not learned: {_scoped_error(exc, name, 'session-start', vault)}")
+        err(f"T3 Code project not learned: {scoped_error(exc, name, 'session-start', vault)}")
 
 
 def _hooks_out_of_date(view: access.AccountView) -> bool:
@@ -689,17 +599,17 @@ def _run_thread_filter(requested: str | None, stdin_text: str) -> int:
     hook_input = _parse_hook_input(stdin_text)
     account, vault = None, None
     try:
-        account = _active_scope(requested, hook_input, "thread-filter")
+        account = hook_account.active_scope(requested, hook_input, "thread-filter")
         if account is None:
             print(json.dumps({}))
             return 0
-        vault = _access_vault()
+        vault = hook_account.access_vault()
         lock = access.load_lock(vault)
         if not isinstance(lock, access.AccessTable):
             raise access.ScopeError(access.NOT_APPROVED)
         answer = threads.filter_answer(access.AccountView(account, lock, vault), hook_input)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
-        _err(f"erudition hook thread-filter: {_scoped_error(exc, account or requested, 'thread-filter', vault)}")
+        err(f"erudition hook thread-filter: {scoped_error(exc, account or requested, 'thread-filter', vault)}")
         answer = threads.in_form_of(hook_input.get("tool_response"), threads.HIDDEN)
     output = {"hookEventName": "PostToolUse", "updatedMCPToolOutput": answer}
     print(json.dumps({} if answer is None else {"hookSpecificOutput": output}))
@@ -713,8 +623,8 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
     files that may differ from what the personal account pushed."""
     from erudition import lint
 
-    config, manifest, view = _load_scope(name, "stop")
-    _refresh_deny_rules(config.vault_path, name)
+    config, manifest, view = load_scope(name, "stop")
+    refresh_deny_rules(config.vault_path, name)
     if not scope_skips_mirror(view):
         _sync_vault_memory(config, hook_input)
     messages: list[str] = []
@@ -730,11 +640,11 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
         if message:
             messages.append(message)
     except Exception as exc:  # noqa: BLE001
-        _err(f"lint skipped: {_scoped_error(exc, name, 'stop', config.vault_path)}")
+        err(f"lint skipped: {scoped_error(exc, name, 'stop', config.vault_path)}")
     if manifest.git_sync_enabled and git_utils.is_git_repo(config.vault_path):
         hold: list[str] = []
-        warnings = _one_at_a_time(config.vault_path, _scope_commit_and_push, name, config, manifest, hold)
-        messages.extend(hold or _scope_sync_status(warnings))
+        warnings = one_at_a_time(config.vault_path, _scope_commit_and_push, name, config, manifest, hold)
+        messages.extend(hold or scope_sync_status(warnings))
     return {"systemMessage": "\n".join(messages)} if messages else {}
 
 
@@ -745,209 +655,28 @@ def _scope_commit_and_push(name: str, config, manifest, hold: list[str]) -> list
     def may_push(tip: git_utils.Tip) -> bool:
         changed = _access_hold(config, tip)
         if changed:
-            hold.append(scope_status(changed))
+            hold.append(hook_account.scope_status(changed))
         return changed is None
 
     held: str | None = "held"
     try:
         problems = _daily_problems(config, manifest)
     except Exception as exc:  # noqa: BLE001
-        _err(f"daily scan skipped: {_scoped_error(exc, name, 'stop', config.vault_path)}")
+        err(f"daily scan skipped: {scoped_error(exc, name, 'stop', config.vault_path)}")
     else:
         held = "held" if problems else _access_hold(config)
     if held is None:
         return git_utils.sync_at_stop(config.vault_path, may_push)
-    hold.append(scope_status(held))
+    hold.append(hook_account.scope_status(held))
     return []
 
 
 def _scope_session_end(name: str, hook_input: dict) -> None:
     """A scoped SessionEnd: digest this session from the scope's own
     transcripts folder, then backfill it."""
-    config, manifest, _ = _load_scope(name, "session-end")
-    _refresh_deny_rules(config.vault_path, name)
+    config, manifest, _ = load_scope(name, "session-end")
+    refresh_deny_rules(config.vault_path, name)
     _digest_session(hook_input, config, manifest, name)
-
-
-def _scoped_error(
-    exc: BaseException, account: str | None = None, surface: str = "hook", vault: Path | None = None
-) -> str:
-    """What a hook's failure shows a non-personal session: never the error
-    text, which can quote the live manifest, a note or another account. The
-    full error goes to the vault's refusal log (when the vault is known),
-    which `erudition access show <account>` shows the personal account.
-    With no vault to record it in, stderr gets the two error types."""
-    from erudition import refusals
-
-    where = vault
-    if where is None:
-        try:
-            where = _access_vault()
-        except Exception as lookup:  # noqa: BLE001
-            _err(f"erudition hook: {type(exc).__name__}; no vault to record it in ({type(lookup).__name__})")
-    if where is not None:
-        refusals.record(
-            where,
-            account=account or "unknown",
-            action="hook",
-            path="",
-            zone=None,
-            rule=f"{type(exc).__name__}: {exc}",
-            surface=f"hook {surface}",
-        )
-    if isinstance(exc, (ManifestError, InterfaceError)):
-        return access.CONFIG_ERROR
-    return f"{type(exc).__name__} (the full error is in `erudition access show`, from the personal account)"
-
-
-def _git_guard(hook_input: dict) -> tuple[int, str]:
-    """The destructive-command check (fails open), then, for a non-personal
-    account, the repo and access checks (fail closed). A call with no
-    readable command says so, and is blocked for a non-personal account."""
-    from erudition import guard, review
-
-    tool = hook_input.get("tool_name")
-    if isinstance(tool, str) and review.is_merge_tool(tool):
-        return _merge_tool_guard(hook_input, tool)
-    try:
-        code, message = guard.check(hook_input)
-    except Exception as exc:  # noqa: BLE001
-        _err(f"erudition hook git-guard failed (allowing): {exc}")
-        code, message = guard.ALLOW, ""
-    if code != guard.ALLOW:
-        return code, message
-    tool_input = hook_input.get("tool_input")
-    command = tool_input.get("command") if isinstance(tool_input, dict) else None
-    if command == "":
-        return guard.ALLOW, ""
-    if not isinstance(command, str):
-        _err("erudition hook git-guard: no readable command in the hook input")
-        command = None
-    try:
-        return _account_guard(hook_input, command)
-    except Exception as exc:  # noqa: BLE001
-        return guard.BLOCK, f"BLOCKED: git-guard couldn't check this command ({_scoped_error(exc, None, 'git-guard')})."
-
-
-def _account_of(hook_input: dict, quiet: bool):
-    """(the vault or None, its lock or the problem with it, the account this
-    process runs under). The account comes from `transcript_path`, which a
-    shell can't unset; a hook never uses the live manifest's access table."""
-    vault: Path | None = None
-    try:
-        vault = _access_vault()
-        lock = access.load_lock(vault)
-    except (Exception, SystemExit) as exc:  # noqa: BLE001
-        if not quiet:
-            _err(f"account check without a vault: {exc}")
-        lock = access.LockProblem("unreadable", f"no vault: {exc}")
-    transcript = hook_input.get("transcript_path")
-    account = access.current_account(vault or Path("."), transcript if isinstance(transcript, str) else None, lock=lock)
-    return vault, lock, account
-
-
-def _account_guard(hook_input: dict, command: str | None) -> tuple[int, str]:
-    """The review policy for every account (`_review_guard`); before it, for
-    a non-personal account, `guard.account_block`."""
-    from erudition import guard
-
-    vault, lock, account = _account_of(hook_input, quiet=True)
-    table = lock if isinstance(lock, access.AccessTable) else None
-    cwd = hook_input.get("cwd")
-    cwd = cwd if isinstance(cwd, str) else None
-    if account.kind == "personal":
-        return (guard.ALLOW, "") if command is None else _review_guard(command, cwd, vault, table, strict=False)
-    if command is None:
-        return guard.BLOCK, "BLOCKED: git-guard couldn't read this command."
-    host = host_key()
-
-    def can_write(repo: Path) -> str | None:
-        from erudition import denyrules
-
-        root = _projects_root(vault, table, host)
-        if root is None:
-            return (
-                f"{account.id} can't commit or push on {host}: the approved access has no projects_root for "
-                f"{host}, so no repo can be judged (ask the user to add [hosts.{host}] and approve)"
-            )
-        repo = git_utils.in_projects_root(repo, root)[0]
-        top = access._top_folder(repo, root)
-        if top is None:
-            return None
-        if table is None:
-            return f"{access.NOT_APPROVED} ({account.id}: access.lock {lock.kind}); no commit or push under {root}"
-        zone = denyrules.folder_zone(table, root / top, root, vault)
-        spec = table.accounts.get(account.id)
-        if zone is None or (zone != access.PERSONAL and spec is not None and spec.allows(zone, "write")):
-            return None
-        return f"{account.id} can't commit to {top}: it is not in a zone {account.id} can write"
-
-    reason = guard.account_block(command, cwd, account.id, can_write, vault)
-    if reason is not None:
-        return guard.BLOCK, f"BLOCKED: {reason}."
-    return _review_guard(command, cwd, vault, table, strict=True)
-
-
-def _projects_root(vault: Path | None, table: access.AccessTable | None, host: str) -> Path | None:
-    """This host's projects_root: the approved table's, else the live
-    manifest's when there is no approved table."""
-    if table is not None:
-        return table.projects_root(host)
-    if vault is None:
-        raise RuntimeError("no vault, so no projects_root to judge the repo against")
-    raw = (Vault(vault).manifest.host(host) or {}).get("projects_root")
-    return Path(raw).expanduser() if raw else None
-
-
-def _review_guard(command: str, cwd: str | None, vault: Path | None, table: access.AccessTable | None,
-                  strict: bool) -> tuple[int, str]:
-    """`review.command_block` for one Bash command. A failure blocks a
-    non-personal account (it raises to `_git_guard`) and allows the personal
-    account with a line on stderr."""
-    from erudition import guard, review
-
-    try:
-        reason = review.command_block(command, cwd, vault, _policy_of(vault, table, strict), strict)
-    except Exception as exc:  # noqa: BLE001
-        if strict:
-            raise
-        _err(f"erudition hook git-guard: the review policy check failed (allowing): {type(exc).__name__}: {exc}")
-        return guard.ALLOW, ""
-    return (guard.ALLOW, "") if reason is None else (guard.BLOCK, f"BLOCKED: {reason}.")
-
-
-def _policy_of(vault: Path | None, table: access.AccessTable | None, strict: bool):
-    from erudition import review
-
-    def policy_of(target: review.Target) -> str:
-        root = _projects_root(vault, table, host_key()) if vault is not None else None
-        return review.policy(vault, table, root, target, strict)
-
-    return policy_of
-
-
-def _merge_tool_guard(hook_input: dict, tool: str) -> tuple[int, str]:
-    """git-guard on an MCP merge tool: blocked in a repo that needs a
-    reviewer. One it can't place, or a failure, blocks a non-personal
-    account and allows the personal account."""
-    from erudition import guard, review
-
-    try:
-        vault, lock, account = _account_of(hook_input, quiet=True)
-    except Exception as exc:  # noqa: BLE001
-        return guard.BLOCK, f"BLOCKED: git-guard couldn't check this merge ({_scoped_error(exc, None, 'git-guard')})."
-    table = lock if isinstance(lock, access.AccessTable) else None
-    strict = account.kind != "personal"
-    cwd = hook_input.get("cwd")
-    try:
-        targets = review.tool_target(tool, hook_input.get("tool_input"), cwd if isinstance(cwd, str) else None)
-        reason = review.judged(targets, _policy_of(vault, table, strict), strict)
-        return (guard.ALLOW, "") if reason is None else (guard.BLOCK, f"BLOCKED: {reason}.")
-    except Exception as exc:  # noqa: BLE001
-        if strict:
-            return guard.BLOCK, f"BLOCKED: git-guard couldn't check this merge ({_scoped_error(exc, None, 'git-guard')})."
-        _err(f"erudition hook git-guard: the review policy check failed (allowing): {type(exc).__name__}: {exc}")
-        return guard.ALLOW, ""
 
 
 def _refresh_claude_md(vault: Path, manifest, account: str) -> bool:
@@ -960,34 +689,8 @@ def _refresh_claude_md(vault: Path, manifest, account: str) -> bool:
     try:
         return bootstrap.refresh_scope_claude_md(vault, manifest, account)
     except Exception as exc:  # noqa: BLE001
-        _err(f"CLAUDE.md not refreshed: {_scoped_error(exc, account, 'claude-md', vault)}")
+        err(f"CLAUDE.md not refreshed: {scoped_error(exc, account, 'claude-md', vault)}")
         return False
-
-
-def _refresh_deny_rules(vault: Path, account: str | None = None, say=_err) -> None:
-    """Rewrite the work accounts' deny rules from the approved lock; a
-    no-op when the lock and the repos under projects_root haven't changed.
-    Run by `account`'s scoped hook, it reports only how many of that
-    account's rules changed: the rules name other accounts and their repos.
-    A failure goes to `say`."""
-    from erudition import denyrules
-
-    quiet = io.StringIO()
-    try:
-        with contextlib.redirect_stderr(quiet) if account else contextlib.nullcontext():
-            changes = denyrules.refresh(vault)
-    except Exception as exc:  # noqa: BLE001
-        say(f"deny rules not refreshed: {_scoped_error(exc, account, 'deny rules', vault) if account else exc}")
-        return
-    if account:
-        mine = [c for c in changes if c.account == account]
-        if mine:
-            _err(f"deny rules: {len(mine)} change(s) for {account}")
-        if f"deny rules for {account} not updated" in quiet.getvalue():
-            _err(f"deny rules for {account} not updated: {access.CONFIG_ERROR}")
-        return
-    for change in changes:
-        _err(f"deny rule {'added' if change.added else 'removed'} for {change.account}: {change.rule}")
 
 
 def _ticket_gate(hook_input: dict) -> tuple[int, str]:
@@ -996,7 +699,7 @@ def _ticket_gate(hook_input: dict) -> tuple[int, str]:
     return gate.check(hook_input)
 
 
-_PRE_TOOL_USE_HOOKS = {"git-guard": _git_guard, "ticket-gate": _ticket_gate}
+_PRE_TOOL_USE_HOOKS = {"git-guard": hook_guard.git_guard, "ticket-gate": _ticket_gate}
 _SESSION_HOOKS = {
     "session-start": (_session_start, _scope_session_start),
     "stop": (_personal_stop, _scope_stop),
@@ -1014,30 +717,11 @@ def _run_pre_tool_use(subcommand: str, stdin_text: str) -> int:
     try:
         exit_code, message = _PRE_TOOL_USE_HOOKS[subcommand](_parse_hook_input(stdin_text))
     except (Exception, SystemExit) as exc:  # noqa: BLE001
-        _err(f"erudition hook {subcommand} failed (allowing): {exc}")
+        err(f"erudition hook {subcommand} failed (allowing): {exc}")
         return 0
     if message:
-        _err(message)
+        err(message)
     return exit_code
-
-
-def _active_scope(requested: str | None, hook_input: dict, surface: str) -> str | None:
-    """The scope hook `surface` runs as (None: personal), decided by the
-    account it runs under (access.current_account) and narrowed by
-    `--scope`. Raises AccessRefused, logged as a refusal when the vault is
-    known, when the hook must do nothing."""
-    from erudition import refusals
-
-    vault, lock, account = _account_of(hook_input, quiet=False)
-    try:
-        return access.run_as(account, requested, lock, hook=True)
-    except access.AccessRefused as exc:
-        if vault is not None:
-            rule = f"lock: {lock.kind}" if isinstance(lock, access.LockProblem) else exc.detail
-            refusals.record(
-                vault, account=requested or account.id, action="use", path="", zone=None, rule=rule, surface=surface
-            )
-        raise
 
 
 def _tell_page(requested: str | None, hook_input: dict) -> None:
@@ -1051,13 +735,13 @@ def _tell_page(requested: str | None, hook_input: dict) -> None:
         from erudition import threadpage, ui
 
         thread = threadpage.own_thread()
-        vault, _, account = _account_of(hook_input, quiet=True)
+        vault, _, account = hook_account.account_of(hook_input, quiet=True)
         if thread is None or vault is None:
             return
         names = {"personal": requested or access.PERSONAL, "account": account.id}
         ui.tell_bound(vault, names.get(account.kind, NOBODY), thread)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
-        _err(f"the thread's page was not told ({type(exc).__name__})")
+        err(f"the thread's page was not told ({type(exc).__name__})")
 
 
 NOBODY = "(not approved)"
@@ -1077,7 +761,7 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     stdin_text is the hook JSON Claude Code sends (session_id,
     transcript_path, cwd, …); None means read it from stdin.
 
-    A hook run as a scope (`_active_scope`) uses the scoped half of
+    A hook run as a scope (`active_scope`) uses the scoped half of
     `_SESSION_HOOKS`; an unknown scope prints the error to stderr and
     nothing to stdout, and the ticket gate allows.
 
@@ -1088,7 +772,7 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     modes this function already knows about by name. The failure is printed
     to stderr rather than silently vanishing: a silent memory-sync failure
     once ran unnoticed for weeks. A scoped hook's failure shows only what
-    `_scoped_error` allows.
+    `scoped_error` allows.
     """
     argv, requested = _scope_from_argv(argv)
     subcommand = argv[1] if len(argv) > 1 else None
@@ -1105,12 +789,12 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
     if subcommand in ("session-start", "repo-start"):
         _tell_page(requested, hook_input)
     try:
-        account = _active_scope(requested, hook_input, subcommand or "<none>")
+        account = hook_account.active_scope(requested, hook_input, subcommand or "<none>")
     except access.AccessRefused as exc:
         if subcommand in _PRE_TOOL_USE_HOOKS:
             return 0
         why = f" ({exc.detail})" if exc.detail != str(exc) else ""
-        _err(f"erudition hook {subcommand}: {exc}{why}")
+        err(f"erudition hook {subcommand}: {exc}{why}")
         print(json.dumps({}))
         return 0
     if subcommand in _PRE_TOOL_USE_HOOKS:
@@ -1122,9 +806,9 @@ def run_hook_cli(argv: list[str], stdin_text: str | None = None) -> int:
             payload = scoped(account, hook_input) if account else personal(hook_input)
     except (Exception, SystemExit) as exc:  # noqa: BLE001
         if account and isinstance(exc, access.ScopeError):
-            _err(f"erudition hook {subcommand}: {exc}")
+            err(f"erudition hook {subcommand}: {exc}")
             return 0
-        shown = _scoped_error(exc, account, subcommand or "hook") if account else exc
-        _err(f"erudition hook {subcommand or '<none>'} failed: {shown}")
+        shown = scoped_error(exc, account, subcommand or "hook") if account else exc
+        err(f"erudition hook {subcommand or '<none>'} failed: {shown}")
     print(json.dumps(payload or {}))
     return 0

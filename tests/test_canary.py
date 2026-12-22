@@ -31,7 +31,7 @@ import pytest
 from erudition import access_cli, bootstrap, brief, digest, doctor, hooks, logline, pending
 from conftest import approve
 
-from erudition import access
+from erudition import access, hook_account
 from erudition.access import AccountView
 from erudition.summarise import Summary
 
@@ -504,7 +504,7 @@ def _all_notes_scope(view: AccountView) -> AccountView:
 def _raw_status(kind: str, **values: str) -> str:
     caller = sys._getframe(1).f_locals
     detail = caller.get("warning") or caller.get("problems")
-    return str(detail) if detail else hooks.SCOPE_STATUS[kind].format(**values)
+    return str(detail) if detail else hook_account.SCOPE_STATUS[kind].format(**values)
 
 
 _read_log_lines = logline.read_log_lines
@@ -523,7 +523,7 @@ BITES = {
         _orig(vault, interface, manifest, _all_notes_scope(scope), cwd)
     ),
     "hooks.scope_skips_mirror": lambda mp, server: mp.setattr(hooks, "scope_skips_mirror", lambda scope: False),
-    "hooks.scope_status": lambda mp, server: mp.setattr(hooks, "scope_status", _raw_status),
+    "hook_account.scope_status": lambda mp, server: mp.setattr(hook_account, "scope_status", _raw_status),
     "digest.scope_session_filter": lambda mp, server: mp.setattr(digest, "scope_session_filter", lambda project, scope, *a: True),
     "access_cli.export_log_lines": lambda mp, server: mp.setattr(
         access_cli, "export_log_lines", lambda vault, interface, zone: _read_log_lines(vault, interface, None, None, "oldest")
@@ -541,7 +541,7 @@ BITE_SURFACE = {
     "logline.read_log_lines project filter": "recent_log",
     "brief.scope_brief": "session-start",
     "hooks.scope_skips_mirror": "wrote",
-    "hooks.scope_status": "stop",
+    "hook_account.scope_status": "stop",
     "digest.scope_session_filter": "vault",
     "access_cli.export_log_lines": "wrote",
     "access.current_account": "mix",

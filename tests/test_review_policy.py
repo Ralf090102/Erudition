@@ -15,7 +15,7 @@ from pathlib import Path
 import pytest
 from repo_world import build, git, guard, with_grant
 
-from erudition import bootstrap, doctor, hooks, review
+from erudition import bootstrap, doctor, hook_account, hooks, review
 
 WHO = ["tundra", "personal"]
 
@@ -556,7 +556,7 @@ def test_an_account_lookup_failure_blocks_an_mcp_merge(world, capsys, monkeypatc
     def boom(*a, **k):
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(hooks, "_account_of", boom)
+    monkeypatch.setattr(hook_account, "account_of", boom)
     tool_input = {"expectedHeadSha": "abc", "repository": "Ralf090102/Kestrel"}
     assert _mcp(capsys, "mcp__t3-code__pull_request_merge", tool_input, world.home, _as(world, "tundra"))[0] == 2
 
