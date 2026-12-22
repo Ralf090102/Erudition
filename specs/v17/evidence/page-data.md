@@ -39,15 +39,15 @@ The route reads kept data only: the transcript (read on from where the last read
  "project": null,
  "machine": "my-laptop",
  "state": "idle",
- "since": "2026-03-10T07:37:00.000Z",
+ "since": "2026-03-10T07:39:00.000Z",
  "waiting_known": true,
  "tokens": 56500,
  "compacts_at": 167000,
  "share": 0.3383,
  "near": false,
  "groups": {
-  "conversation": 1965,
-  "tools": 42421,
+  "conversation": 1919,
+  "tools": 42467,
   "servers": 3300,
   "memory": 6114,
   "system": 2700
@@ -84,43 +84,47 @@ The route reads kept data only: the transcript (read on from where the last read
     50000
    ],
    [
-    "2026-03-10T07:09:00.000Z",
+    "2026-03-10T07:08:00.000Z",
+    51900
+   ],
+   [
+    "2026-03-10T07:11:00.000Z",
     52000
    ],
    [
-    "2026-03-10T07:12:00.000Z",
+    "2026-03-10T07:14:00.000Z",
     52500
    ],
    [
-    "2026-03-10T07:15:00.000Z",
+    "2026-03-10T07:17:00.000Z",
     53000
    ],
    [
-    "2026-03-10T07:18:00.000Z",
+    "2026-03-10T07:20:00.000Z",
     53500
    ],
    [
-    "2026-03-10T07:21:00.000Z",
+    "2026-03-10T07:23:00.000Z",
     54000
    ],
    [
-    "2026-03-10T07:24:00.000Z",
+    "2026-03-10T07:26:00.000Z",
     54500
    ],
    [
-    "2026-03-10T07:27:00.000Z",
+    "2026-03-10T07:29:00.000Z",
     55000
    ],
    [
-    "2026-03-10T07:30:00.000Z",
+    "2026-03-10T07:32:00.000Z",
     55500
    ],
    [
-    "2026-03-10T07:33:00.000Z",
+    "2026-03-10T07:35:00.000Z",
     56000
    ],
    [
-    "2026-03-10T07:36:00.000Z",
+    "2026-03-10T07:38:00.000Z",
     56500
    ]
   ],
@@ -138,13 +142,13 @@ The route reads kept data only: the transcript (read on from where the last read
     "kind": "step"
    },
    {
-    "at": "2026-03-10T07:09:00.000Z",
-    "tokens": 52000,
+    "at": "2026-03-10T07:08:00.000Z",
+    "tokens": 51900,
     "label": "append_log_line",
     "kind": "step"
    },
    {
-    "at": "2026-03-10T07:12:00.000Z",
+    "at": "2026-03-10T07:14:00.000Z",
     "tokens": 52500,
     "label": "Beds.md",
     "kind": "step"
@@ -158,6 +162,8 @@ The route reads kept data only: the transcript (read on from where the last read
 ## The thread document: `POST /api/thread`
 
 New keys beside 0.17's: `thread_state`, `waiting_known`, `link`, `near`, `frees`, `turns_left` as in a row; `context.groups` as a row's `groups`; and `waiting`: `null` unless `thread_state` is `waiting`, then `{"question": text or null}`. The text is given only when T3 Code's open question's request id names the `AskUserQuestion` call that the transcript holds without an answer (01 §2); an approval, another id, or an answered call give `null`, and the card reads "<title> is waiting on your answer".
+
+New in 0.19 (v19/04): `story.commands`, the newest 200 shell commands, newest first, each `{"kind": "command", "at", "said"}` and `"failed"` once its result is known, and `story.commands_more`, how many older ones there are. `said` is the first line for the personal account and known words only for any other (`erudition/commands.py`). `story.events` holds none of them.
 
 <!-- example: the thread document's new keys -->
 ```json
@@ -177,8 +183,8 @@ New keys beside 0.17's: `thread_state`, `waiting_known`, `link`, `near`, `frees`
  },
  "context": {
   "groups": {
-   "conversation": 1965,
-   "tools": 42421,
+   "conversation": 1919,
+   "tools": 42467,
    "servers": 3300,
    "memory": 6114,
    "system": 2700

@@ -28,8 +28,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, Protocol
 
-from erudition import access, summarise
+from erudition import access, commands, summarise
 from erudition.access import AccountView
+from erudition.commands import SHELL_WRAPPERS, WRAPPER_VALUE_FLAGS
 from erudition.dailynote import _retrying, read_json
 from erudition.state import _parse as _timestamp
 from erudition.transcript import _inside, _prompt_text, _pure, _result_text, find_transcripts, unwrapped
@@ -48,8 +49,6 @@ IMAGE_PIXELS_A_TOKEN = 750
 IMAGE_TOKENS = 1600
 NEVER_USED_FROM = 10
 UNSEEN = "Not in the transcript"
-SHELL_WRAPPERS = ("env", "sudo", "timeout", "nice", "exec", "command")
-WRAPPER_VALUE_FLAGS = ("-u", "-g", "-C", "-n", "-s", "-k")
 
 Event = dict[str, Any]
 Step = dict[str, Any]
@@ -301,7 +300,8 @@ def story(
 ) -> list[Event]:
     """The record's events on this vault, oldest first. With a view, a note
     it may not read is absent, and so is a Log line on a project it may not
-    log to (`projects_root` is the vault's projects folder)."""
+    log to (`projects_root` is the vault's projects folder); a command is
+    said by its known words only, see `commands`."""
     place = _Vault(vault)
     projects = {p.casefold() for p in view.projects(projects_root)} if view else set()
     told = []
@@ -310,6 +310,9 @@ def story(
             rel = place.relative(event["path"])
             if rel and (view is None or view.may(rel, "read")):
                 told.append({**event, "path": rel})
+        elif event["kind"] == "command":
+            said = {"kind": "command", "at": event["at"], "said": event["first_line" if view is None else "named"]}
+            told.append({**said, "failed": event["failed"]} if "failed" in event else said)
         elif event["kind"] != "logged" or view is None or event["project"].casefold() in projects:
             told.append(event)
     return told
@@ -686,6 +689,7 @@ class _ClaudeLog:
     _READ_FAILED = re.compile(r"(Note not found: |Not a markdown file: |Refused: )[^\n]*|Error: result \([\s\S]*")
     _NOTE_TOOLS = ("read_note", "write_note", "append_to_note", "str_replace_in_note")
     _SUBAGENT_TOOLS = ("Agent", "Task")
+    _SHELLS = ("Bash", "PowerShell")
     _HOOK_TEXT = ("hook_additional_context", "hook_system_message")
     _BOOKKEEPING = (
         "hook_success", "deferred_tools_record", "prompt_snapshot", "command_permissions", "credential_org", "auto_mode",
@@ -712,6 +716,7 @@ class _ClaudeLog:
         self.compaction_points: set[int] = set()
         self.calls: dict[str, tuple[str, dict[str, Any]]] = {}
         self.tools: dict[str, tuple[str, dict[str, Any]]] = {}
+        self.running: dict[str, int] = {}
         self.answer_id: str | None = None
         self.reply: dict[str, Any] | None = None
         self.pending: list[dict[str, Any]] = []
@@ -834,6 +839,11 @@ class _ClaudeLog:
             questions = given.get("questions")
             asked = [_text(_dict(one).get("question")).strip() for one in questions] if isinstance(questions, list) else []
             self.record.asking[call] = "\n".join(filter(None, asked))
+        if name in self._SHELLS:
+            if isinstance(call, str) and not given.get("run_in_background"):
+                self.running[call] = len(self.record.events)
+            command = _text(given.get("command"))
+            self._event("command", first_line=commands.first_line(command), named=commands.named(command))
         if isinstance(call, str):
             self.tools[call] = (name, given)
             if self._tool(name):
@@ -857,7 +867,12 @@ class _ClaudeLog:
         self._came_in(entry, message.get("content"))
         for block in self._blocks(message):
             call = block.get("tool_use_id")
-            if block.get("type") == "tool_result" and isinstance(call, str) and call in self.calls:
+            if block.get("type") != "tool_result" or not isinstance(call, str):
+                continue
+            if call in self.running:
+                at = self.running.pop(call)
+                self.record.events[at] = {**self.record.events[at], "failed": bool(block.get("is_error"))}
+            if call in self.calls:
                 name, given = self.calls.pop(call)
                 text = _result_text(block.get("content"))
                 if not block.get("is_error") and not text.startswith("<tool_use_error>"):

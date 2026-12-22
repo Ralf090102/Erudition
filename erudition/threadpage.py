@@ -50,6 +50,8 @@ COUNTED = ("open", "search", "obsidian")
 KEEP_DAYS = 60
 COUNT_DAYS = 7
 STORY_LIMIT = 300
+COMMANDS_LIMIT = 200
+NO_STORY: dict[str, Any] = {"events": [], "more": False, "commands": [], "commands_more": 0}
 READERS_KEPT = 24
 JUST_STARTED = dt.timedelta(minutes=10)
 ITEMS_KEPT = 500
@@ -431,7 +433,7 @@ class Threads:
             "context": part("context", lambda: self._context(bound, shown, view), None),
             "project": part("project", lambda: self._project(shown, view), None),
             "drafts": part("drafts", lambda: home.drafts(self.config, now, view), nothing),
-            "story": part("story", lambda: self._story(bound, shown, view), {"events": [], "more": False}),
+            "story": part("story", lambda: self._story(bound, shown, view), NO_STORY),
             "problems": problems,
         }
 
@@ -670,17 +672,20 @@ class Threads:
 
     def _story(self, bound: Bound | None, record: sessions.Record | None, view: AccountView | None) -> dict[str, Any]:
         """The session's events and the setting changes made from this
-        thread's page, newest first."""
+        thread's page, newest first, and apart from them its commands."""
         if bound is None or record is None:
-            return {"events": [], "more": False}
+            return NO_STORY
         never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
 
         def when(event: dict[str, Any]) -> dt.datetime:
             return sessions._timestamp(event["at"]) or never
 
         changes = sorted(setting_events(self.vault, bound), key=when)
-        told = list(heapq.merge(sessions.story(record, self.vault, view, self._projects_root()), changes, key=when))
-        return {"events": told[::-1][:STORY_LIMIT], "more": len(told) > STORY_LIMIT}
+        of_session = sessions.story(record, self.vault, view, self._projects_root())
+        commands = [event for event in of_session if event["kind"] == "command"]
+        told = list(heapq.merge((event for event in of_session if event["kind"] != "command"), changes, key=when))
+        return {"events": told[::-1][:STORY_LIMIT], "more": len(told) > STORY_LIMIT,
+                "commands": commands[::-1][:COMMANDS_LIMIT], "commands_more": max(0, len(commands) - COMMANDS_LIMIT)}
 
     def _projects_root(self) -> str:
         interface = load_interface(self.vault, load_manifest(self.vault, self.config.manifest_path))

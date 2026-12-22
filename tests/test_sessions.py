@@ -271,6 +271,51 @@ def test_an_account_sees_only_notes_and_projects_it_may_read(tmp_path):
                           "Memory/writing.md", "kestrel", "Orion"]
 
 
+def commands_told(record: Record, vault: Path, view: AccountView | None = None) -> list[dict]:
+    return [event for event in story(record, vault, view) if event["kind"] == "command"]
+
+
+def test_a_command_tells_when_it_was_called_and_whether_it_failed(tmp_path):
+    log = Log()
+    log.tool("Bash", {"command": "make build"}, "built")                                                 # 10:00, 01
+    log.tool("PowerShell", {"command": "git status"}, "fatal: not a repository", error=True)             # 10:02, 03
+    log.tool("Bash", {"command": "sleep 9", "run_in_background": True}, "Command running in background") # 10:04, 05
+    log.tool("Bash", {"command": "make subagent"}, "built", isSidechain=True)
+    log.tool("Bash", {"command": ["not", "text"]}, "?")                                                  # 10:08, 09
+    log.answer(1000, {"type": "tool_use", "id": "toolu_open", "name": "Bash", "input": {"command": "pytest -q"}})
+    assert commands_told(read(log.data(), tmp_path), tmp_path) == [
+        {"kind": "command", "at": at(0), "said": "make build", "failed": False},
+        {"kind": "command", "at": at(2), "said": "git status", "failed": True},
+        {"kind": "command", "at": at(4), "said": "sleep 9"},
+        {"kind": "command", "at": at(8), "said": "a command", "failed": False},
+        {"kind": "command", "at": at(10), "said": "pytest -q"},
+    ]
+
+
+def test_an_account_reads_a_command_by_its_known_words(tmp_path):
+    world = access_world.build(tmp_path)
+    approve(world.vault)
+    log = Log()
+    log.tool("Bash", {"command": "git commit -m client-x"}, "1 file changed")
+    record = read(log.data(), tmp_path)
+    assert commands_told(record, world.vault, AccountView("tundra", load_lock(world.vault), world.vault)) == [
+        {"kind": "command", "at": at(0), "said": "git commit", "failed": False}]
+    assert [event["said"] for event in commands_told(record, world.vault)] == ["git commit -m client-x"]
+
+
+def test_a_commands_result_leaves_a_record_read_before_it_as_it_was(tmp_path):
+    log = Log()
+    log.answer(1000, {"type": "tool_use", "id": "toolu_1", "name": "Bash", "input": {"command": "pytest -q"}})
+    path = tmp_path / f"{SESSION}.jsonl"
+    path.write_bytes(log.data())
+    reader = CLAUDE.open(path)
+    before = reader.read()
+    log.add("user", message={"content": [{"type": "tool_result", "tool_use_id": "toolu_1", "content": "1 failed", "is_error": True}]})
+    path.write_bytes(log.data())
+    assert [event.get("failed") for event in commands_told(reader.read(), tmp_path)] == [True]
+    assert [event.get("failed") for event in commands_told(before, tmp_path)] == [None]
+
+
 def test_a_vault_reached_through_a_link_is_the_same_vault(tmp_path):
     vault, link = tmp_path / "my-vault", tmp_path / "link"
     vault.mkdir()

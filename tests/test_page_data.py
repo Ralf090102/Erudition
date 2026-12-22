@@ -982,7 +982,8 @@ def test_what_claude_code_attaches_mid_thread_is_grouped_as_the_setup_it_repeats
 
 def test_items_an_account_sees_without_their_text_are_one_row(vault):
     """An account's page drops what a command said; the commands it can't
-    tell apart are summed, not listed as rows of the same name."""
+    tell apart, the world's two and these three, are summed, not listed as
+    rows of the same name."""
     calls = [("git status", 47_000), ("git log", 48_000), ("uv run pytest", 49_000)]
     lines = []
     for n, (command, tokens) in enumerate(calls):
@@ -996,4 +997,4 @@ def test_items_an_account_sees_without_their_text_are_one_row(vault):
     append(vault, "thread-bakery", *lines)
     document = threadpage.Threads(ui_world.config()).document("thread-bakery", acme_view(vault), ui_world.NOW)
     bash = [item for item in document["context"]["messages"]["items"] if item["name"] == "Bash"]
-    assert [(item.get("target"), item["times"]) for item in bash] == [(None, 3)]
+    assert [(item.get("target"), item["times"]) for item in bash] == [(None, 5)]

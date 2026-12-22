@@ -137,12 +137,13 @@ class Transcript:
     def prompt(self, text: str) -> None:
         self.add("user", promptSource="sdk", message={"role": "user", "content": text})
 
-    def tool(self, name: str, given: dict, result: str, tokens: int) -> None:
+    def tool(self, name: str, given: dict, result: str, tokens: int, error: bool = False) -> None:
         self.calls += 1
         call = {"type": "tool_use", "id": f"toolu_{self.calls}", "name": name, "input": given}
         self.add("assistant", message={"model": MODEL, "content": [call], "usage": {"input_tokens": tokens}})
         text = json.dumps({"result": result}) if name.startswith("mcp__") else result
-        self.add("user", message={"content": [{"type": "tool_result", "tool_use_id": call["id"], "content": text}]})
+        block = {"type": "tool_result", "tool_use_id": call["id"], "content": text}
+        self.add("user", message={"content": [{**block, "is_error": True} if error else block]})
 
     def compaction(self, before: int, after: int) -> None:
         self.add("system", subtype="compact_boundary", compactMetadata={"trigger": "auto", "preTokens": before, "postTokens": after})
@@ -165,6 +166,7 @@ def garden_session(vault: Path, code: Path) -> Transcript:
     log.compaction(167_000, 12_000)
     log.tool("mcp__my-notes__append_log_line", {"project": "Garden", "what": "Measured the beds", "outcome": "3 m each"},
              "Logged to Daily/2026-03-10.md: …", 50_000)
+    log.tool("Bash", {"command": "python beds.py --length 3"}, "2 beds", 51_900)
     busy(log, "01-Projects/Garden/Beds.md", 52_000)
     return log
 
@@ -181,6 +183,8 @@ def bakery_session(vault: Path, code: Path) -> Transcript:
     log.tool("mcp__my-notes__append_log_line", {"project": "Garden", "what": "Not for acme", "outcome": ""}, "Logged to …", 14_000)
     log.tool("mcp__my-notes__append_log_line", {"project": "Bakery", "what": "Fixed the order form", "outcome": "Live"},
              "Logged to …", 40_000)
+    log.tool("Bash", {"command": "cd shop\nnpm run build-bakery"}, "built", 40_300)
+    log.tool("Bash", {"command": "./open-the-bakery.sh"}, "permission denied", 40_600, error=True)
     log.tool("Grep", {"pattern": "Garden plans"}, "No matches found", 41_000)
     log.tool("Read", {"file_path": "README.md"}, "z" * 2000, 43_000)
     log.tool("Read", {"file_path": f"../../{vault.name}/01-Projects/Garden/Garden.md"}, "<tool_use_error>Refused</tool_use_error>", 43_500)
