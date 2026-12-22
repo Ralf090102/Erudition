@@ -55,22 +55,23 @@ function send(line, leaving = false) {
   clearTimeout(line.timer);
   held = null;
   withdraw(line.toast);
-  const arrived = failure(line, leaving).then(why => {
+  sending.set(line, answered(line, leaving).then(said => {
     sending.delete(line);
-    if (!why) return true;
-    if (!S.out) {
+    if (S.out) return false;
+    if (said.error) {
       putBack(line);
-      notify(`Not added to the inbox: ${reason(why)}.`);
+      notify(`Not added to the inbox: ${reason(said.error)}.`);
+    } else {
+      said.warnings.forEach(text => notify(text));
     }
-    return false;
-  });
-  sending.set(line, arrived);
+    return !said.error;
+  }));
 }
 /* Without an answer the line may have been written, so it is asked for once
    more before that counts as a failure. */
-async function failure(line, leaving) {
+async function answered(line, leaving) {
   const said = await ask(line, leaving);
-  return (said.error && !(said.status >= 400) ? await ask(line, leaving) : said).error;
+  return said.error && !(said.status >= 400) ? ask(line, leaving) : said;
 }
 const ask = ({id, text}, leaving) => call("/api/capture", {id, text}, leaving);
 

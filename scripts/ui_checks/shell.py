@@ -1145,6 +1145,15 @@ def check_a_capture_whose_answer_is_lost_is_asked_once_more(site: Callable[..., 
     expected_trouble(s, "ERR_FAILED")
 
 
+def check_a_step_that_failed_after_a_capture_is_said(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    answers(s.page, "/api/capture", lambda said: said.update(warnings=["auto-commit skipped: git command timed out"]))
+    add_line(s.page, "Seeds")
+    s.page.clock.fast_forward(UNDO_MS + 100)
+    toast(s.page, "auto-commit skipped: git command timed out").wait_for()
+    assert capture_field(s.page).input_value() == "" and inbox(s) == ["Seeds"]
+
+
 def check_an_ended_login_takes_the_typed_line_along(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.beside(SHOP)
