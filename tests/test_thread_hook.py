@@ -13,6 +13,7 @@ import subprocess
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -105,27 +106,28 @@ class Thread:
         path = self.vault / ".erudition/ui.json"
         return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
 
+    def stop(self) -> None:
+        if state := self.state():
+            ui._ask(state, "stop", 5, {})
+            for _ in range(200):
+                if not (self.vault / ".erudition/ui.json").exists():
+                    break
+                time.sleep(0.05)
+
 
 @pytest.fixture
 def thread(tmp_path, monkeypatch):
     vault = page_world.build(tmp_path, monkeypatch)
     made = Thread(tmp_path, vault)
     yield made
-    if state := made.state():
-        ui._ask(state, "stop", 5, {})
-        for _ in range(200):
-            if not (vault / ".erudition/ui.json").exists():
-                break
-            time.sleep(0.05)
+    made.stop()
 
 
 @pytest.mark.parametrize("who, account, shown", [
     ("acme", "acme", "Order form"), ("personal", "personal", "Plan the beds"), ("repo", "personal", "Plan the beds")])
 def test_a_thread_a_person_starts_opens_its_page(thread, who, account, shown):
     """No server runs yet. The link works once, for this account and thread."""
-    begun = time.monotonic()
     text = thread.start(who)
-    assert time.monotonic() - begun < WITHIN
     assert OPEN in text and ASK in text
     page = thread.opened(text)
     assert page.thread == "t-1" and page.use_link()[0] == 403
@@ -300,6 +302,26 @@ def test_a_server_that_hangs_hears_of_a_work_session_when_it_wakes(thread):
             break
         time.sleep(0.05)
     assert status == 403
+
+
+def test_the_server_is_up_in_a_few_times_what_importing_it_takes(thread, record_property):
+    """A session's start waits `OPEN_SECONDS` for it, and most tests here
+    allow it more. Against the import, since seconds are the machine's."""
+    def seconds(work: Callable[[], object]) -> float:
+        begun = time.monotonic()
+        work()
+        return time.monotonic() - begun
+
+    def imports() -> None:
+        subprocess.run([sys.executable, "-P", "-c", "import erudition.cli, erudition.ui"], check=True, timeout=60, cwd=thread.tmp)
+
+    imported, up = [], []
+    for _ in range(3):
+        imported.append(seconds(imports))
+        up.append(seconds(lambda: thread.run("ui", "--link")))
+        thread.stop()
+    record_property("server over import", round(min(up) / min(imported), 2))
+    assert min(up) < 8 * min(imported), (imported, up)
 
 
 def test_the_slack_is_below_the_next_wait_the_page_step_has():
