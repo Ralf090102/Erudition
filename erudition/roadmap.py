@@ -14,7 +14,9 @@ the same answer.
 from __future__ import annotations
 
 import re
+from bisect import bisect_left, bisect_right
 from collections.abc import Iterator
+from itertools import pairwise
 from pathlib import Path
 from typing import Any
 
@@ -25,12 +27,14 @@ from erudition.interface import load_interface
 from erudition.manifest import load_manifest
 
 _FOLDER_NAME = re.compile(r"(?!~)[^/\\:\0]+")
-_VERSION = re.compile(r"v(\d+)(?![\w-]|\.\d)")
+_VERSION = re.compile(r"v(\d{1,6})(?![\w-]|\.\d)")
+_WAVE = re.compile(r"(?<!\d)\d{1,6}(?!\d)")
 _TITLE = re.compile(r"v\d+\s*:\s*(?P<title>.+)")
 _CELL_END = re.compile(r"(?<!\\)\|")
-_LINK = re.compile(r"\[([^\]]*)\]\([^)]*\)")
+_LINK = re.compile(r"\[([^\[\]]*)\]\([^()]*\)")
 _STATUS_END = re.compile(r"[:.,;(]")
 _ITEM = re.compile(r"(?:[-*+]|\d+[.)])\s+")
+_RULE = re.compile(r"([-*_])(?:\s*\1){2,}")
 _GOAL = re.compile(r"\*\*Goal:\*\*\s*")
 STATUS_WORDS = 4
 
@@ -52,11 +56,13 @@ def repo_folder(name: str, projects_root: str | Path | None) -> Path | None:
 def spec(repo: Path, name: str) -> str | None:
     """The text of `specs/<name>`, None when there is none. A file that lies
     outside the repo once links are followed counts as not there; one that
-    can't be read raises OSError or UnicodeDecodeError."""
-    path = repo / "specs" / name
-    if not path.is_file() or not access.inside(path, repo):
+    can't be read raises OSError or UnicodeDecodeError. `repo` is a path with
+    its links followed and isn't followed again: a repo that became a link
+    since it was judged holds nothing."""
+    path = (repo / "specs" / name).resolve()
+    if not path.is_relative_to(repo) or not path.is_file():
         return None
-    return path.read_text(encoding="utf-8")
+    return path.read_text(encoding="utf-8-sig")
 
 
 def document(config: EruditionConfig, rel: str, view: AccountView | None) -> dict[str, Any] | None:
@@ -79,9 +85,8 @@ def document(config: EruditionConfig, rel: str, view: AccountView | None) -> dic
     if repo is None or root is None or not _may_read(repo, Path(root), vault, view):
         return None
     if not repo.is_dir():
-        return {"state": "missing", "versions": []}
-    found = versions(repo)
-    return {"state": "ok" if found else "empty", "versions": found}
+        return {"state": "missing", "versions": [], "board_unread": False}
+    return read(repo)
 
 
 def _may_read(repo: Path, root: Path, vault: Path, view: AccountView | None) -> bool:
@@ -93,15 +98,20 @@ def _may_read(repo: Path, root: Path, vault: Path, view: AccountView | None) -> 
     return zone is not None and view.table.accounts[view.account].allows(zone, "read")
 
 
-def versions(repo: Path) -> list[dict[str, Any]]:
-    """Every version the board or a plan names, the newest first. `open` marks
+def read(repo: Path) -> dict[str, Any]:
+    """The roadmap of the repo at `repo`, a path with its links followed:
+    every version the board or a plan names, the newest first. `open` marks
     those being built, or the newest when none is."""
-    board, plans = _board(repo), _plans(repo)
+    plans = _plans(repo)
+    try:
+        board, board_unread = _board(spec(repo, "board.md") or ""), False
+    except (OSError, UnicodeDecodeError):
+        board, board_unread = {}, True
     found = [_version(number, board.get(number, {}), plans.get(number, {})) for number in sorted({*board, *plans}, reverse=True)]
     building = [version for version in found if (version["status"] or "").casefold() == "building"]
     for version in building or found[:1]:
         version["open"] = True
-    return found
+    return {"state": "ok" if found else "empty", "versions": found, "board_unread": board_unread}
 
 
 def _version(number: int, board: dict[str, Any], plan: dict[str, Any]) -> dict[str, Any]:
@@ -114,7 +124,10 @@ def _version(number: int, board: dict[str, Any], plan: dict[str, Any]) -> dict[s
 def _title(line: str) -> str:
     """A heading line's words after `vN: `, else all of them, as written:
     `Note.headings` has them without their code."""
-    heading = line.strip().strip("#").strip()
+    heading = line.strip().lstrip("#").strip()
+    unclosed = heading.rstrip("#")
+    if unclosed[-1:].isspace():
+        heading = unclosed.rstrip()
     said = _TITLE.fullmatch(heading)
     return said["title"] if said else heading
 
@@ -168,43 +181,39 @@ def _entries(note: lint.Note, title: str) -> list[str]:
     """Each top-level list item or paragraph under a heading as one line, what
     is nested in an item after it. Headings, tables and code are left out."""
     lines, found = note.lines, list[list[str]]()
-    last, in_item, is_going = -1, False, False
+    last, in_item, is_going, set_in = -1, False, False, 0
     for index, _ in note.section(title):
-        line = lines[index]
-        said, is_nested = line.strip(), line[:1] in (" ", "\t")
-        was_going, is_going = is_going and index == last + 1, bool(said) and not said.startswith(("#", "|"))
+        line = lines[index].expandtabs(4)
+        said, start = line.strip(), len(line) - len(line.lstrip())
+        was_going, is_going = is_going and index == last + 1, bool(said) and not said.startswith(("#", "|")) and not _RULE.fullmatch(said)
         last = index
         if not is_going:
             in_item = in_item and not said
             continue
         item = _ITEM.match(said)
-        if is_nested and in_item:
+        if in_item and start >= set_in + 2:
             found[-1].append(f"· {said[item.end():]}" if item else said)
         elif item or not was_going:
             found.append([said[item.end():] if item else said])
-            in_item = item is not None
+            in_item, set_in = item is not None, start
         else:
             found[-1].append(said)
     return [" ".join(entry) for entry in found]
 
 
-def _board(repo: Path) -> dict[int, dict[str, Any]]:
+def _board(text: str) -> dict[int, dict[str, Any]]:
     """Each `## vN` of the board with the tickets of the first table under it
     that has them."""
-    try:
-        text = spec(repo, "board.md")
-    except (OSError, UnicodeDecodeError):
-        return {}
-    if text is None:
-        return {}
-    note, found = lint.parse_note("", text, len(text)), dict[int, dict[str, Any]]()
-    for at, (start, level, heading) in enumerate(note.headings):
-        number = _VERSION.match(heading) if level == 2 else None
+    note = lint.parse_note("", text, len(text))
+    lines, prose = note.lines, [index for index, _ in note.prose]
+    tops = [(start, heading if level == 2 else "") for start, level, heading in note.headings if level <= 2]
+    found = dict[int, dict[str, Any]]()
+    for (start, heading), (end, _) in pairwise([*tops, (len(lines), "")]):
+        number = _VERSION.match(heading)
         if number is None:
             continue
-        end = next((index for index, other, _ in note.headings[at + 1:] if other <= 2), len(note.lines))
-        rows = [(index, note.lines[index].strip()) for index, _ in note.prose if start < index < end]
-        known = found.setdefault(int(number[1]), {"title": _title(note.lines[start]), "waves": [], "skipped": 0})
+        rows = [(index, lines[index].strip()) for index in prose[bisect_right(prose, start):bisect_left(prose, end)]]
+        known = found.setdefault(int(number[1]), {"title": _title(lines[start]), "waves": [], "skipped": 0})
         if not known["waves"]:
             tickets, known["skipped"] = next((read for table in _tables(rows) if (read := _tickets(table)) is not None), ([], 0))
             known["waves"] = _waves(tickets)
@@ -247,7 +256,7 @@ def _tickets(table: list[list[str]]) -> tuple[list[dict[str, Any]], int] | None:
         cells = [*cells[:status_at], " | ".join(cells[status_at:status_at + over + 1]), *cells[status_at + over + 1:]]
         row = dict(zip(header, cells, strict=True))
         status, evidence = split_status(row["status"])
-        wave = re.search(r"\d+", row.get("wave", ""))
+        wave = _WAVE.search(row.get("wave", ""))
         depends = row.get("depends on", "")
         link = _LINK.search(row["ticket"])
         tickets.append({"number": row.get("#", ""), "name": link[1] if link else row["ticket"], "status": status, "evidence": evidence,
@@ -270,6 +279,7 @@ def split_status(cell: str) -> tuple[str, str]:
 
 
 def _waves(tickets: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    numbers = sorted({ticket["wave"] for ticket in tickets}, key=lambda wave: (wave is None, wave or 0))
-    return [{"wave": number, "tickets": [{key: value for key, value in ticket.items() if key != "wave"} for ticket in tickets if ticket["wave"] == number]}
-            for number in numbers]
+    waves: dict[int | None, list[dict[str, Any]]] = {}
+    for ticket in tickets:
+        waves.setdefault(ticket.pop("wave"), []).append(ticket)
+    return [{"wave": wave, "tickets": waves[wave]} for wave in sorted(waves, key=lambda wave: (wave is None, wave or 0))]

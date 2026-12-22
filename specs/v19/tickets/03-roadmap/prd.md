@@ -6,7 +6,7 @@ The project's `specs/` as a timeline on the project page (D5, D11, D16). Built l
 
 1. A "Roadmap" section on the project page, after Threads, when the project's note has a `repo:` the resolver accepts (rule 2).
 2. **One resolver**, shared by `render._attach_board` and `roadmap.py` (new), so the Dashboard and the page agree:
-   - `repo:` must be a single folder name (no `/`, `\`, `.`, `..`, `~`, drive or URL scheme); it names `projects_root / <name>` on this machine (`manifest.current_host()`), which, resolved, must lie inside `projects_root`. Anything else: no repo (the Dashboard shows the project without a board, as for a URL today). `render` accepts an existing absolute path today, which `erudition lint` already warns about (L1); such a note loses its Dashboard board, and the README says so.
+   - `repo:` must be a single folder name (no `/`, `\`, `.`, `..`, `~`, drive or URL scheme); it names `projects_root / <name>` on this machine (`manifest.current_host()`), which, resolved, must lie inside `projects_root`. Anything else: no repo (the Dashboard shows the project without a board, as for a URL today). `render` accepts an existing absolute path today, which `erudition lint` already warns about (L1); such a note loses its Dashboard board and its most-changed files, and the README says so.
    - For an account other than personal, the repo's zone (`access.repo_zone(view.table, repo_dir, remote, projects_root, …)`) must be a zone the account may read; else no repo. That check comes before the folder is looked for: a missing folder has no origin, so only a zone's `repos` can place it, and otherwise it gives no section either. Else an account could learn which repos are on the machine by writing names into its own note. Personal sees any accepted repo. The Dashboard's boards stay personal-only, as now.
    - A file under `specs/` is read only if it resolves inside the repo.
    - No path from the resolver is sent to the page.
@@ -27,6 +27,7 @@ The project's `specs/` as a timeline on the project page (D5, D11, D16). Built l
 - No `repo:`, or one the resolver refuses: no section.
 - The repo folder missing on this machine: "The repo isn't on this machine." (another account: only as rule 2 says).
 - No `specs/`, or no board and no plans: "No roadmap yet."
+- A board that isn't text: "The board couldn't be read.", over the versions their plans give.
 - The route fails: the section says why, with the rest of the page as it is.
 - 400 to 1280 px, night and day.
 

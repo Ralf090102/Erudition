@@ -239,8 +239,9 @@ function roadmap(path) {
   const versions = given?.versions ?? [];
   return h("section", {class: "roadmap", "aria-label": "Roadmap"}, head("Roadmap", versions.length ? h("span", {class: "mono muted"}, plural(versions.length, "version")) : null),
     error ? [bad(`The roadmap couldn't be read: ${sentence(error)}`), h("p", {}, btn("Try again", () => readRoadmap(path), `roadmap again ${path}`))] : null,
+    given?.board_unread ? h("p", {class: "muted"}, "The board couldn't be read.") : null,
     versions.length ? h("ol", {class: "timeline untimed"}, versions.map(version => h("li", {class: version.open ? "now" : null}, aVersion(path, version))))
-      : given ? h("p", {class: "muted"}, given.state === "missing" ? "The repo isn't on this machine." : "No roadmap yet.") : null);
+      : given && !given.board_unread ? h("p", {class: "muted"}, given.state === "missing" ? "The repo isn't on this machine." : "No roadmap yet.") : null);
 }
 function aVersion(path, version) {
   const key = versionKey(path, version.name), line = h("span", {class: "version"}, h("b", {}, version.name), " ", h("span", {class: "name"}, plain(version.title ?? "")), " ",
@@ -259,7 +260,7 @@ function tickets(key, {wave, tickets: all}) {
 }
 function ticket({number, name, status, evidence, depends}) {
   const said = [...plain(evidence)], isCut = said.length > EVIDENCE_CHARS, state = /^done\b/i.test(status) || !depends ? status : `${status} \u00b7 after ${depends}`;
-  return h("li", {}, h("p", {}, number ? [h("span", {class: "mono muted"}, number), " "] : null, plain(name), " ", h("span", {class: "mono muted"}, state)),
+  return h("li", {}, h("p", {}, number ? [h("span", {class: "mono muted"}, number), " "] : null, plain(name), " ", h("span", {class: "mono muted"}, plain(state))),
     said.length ? h("p", {class: "evidence small muted", title: isCut ? said.join("") : null}, isCut ? `${said.slice(0, EVIDENCE_CHARS).join("").trimEnd()}\u2026` : said.join("")) : null);
 }
 

@@ -927,7 +927,7 @@ def planned(vault: Path) -> None:
     specs(vault, {
         "board.md": page_world.SPECS["board.md"] + "\n## v5: Ovens, kept warm through a long winter night without anyone who looks after them\n\n"
                     "| # | Ticket | Status | Depends on | Wave |\n|---|---|---|---|---|\n" + CLEAN_ROWS
-                    + BOARD_ROW.format(n=14, status="ready", depends="01, 13", wave=2) + "| 15 | too short |\n\n## v9: Named by the board alone\n",
+                    + BOARD_ROW.format(n=14, status="ready on `v5/build`", depends="01, `13`", wave=2) + "| 15 | too short |\n\n## v9: Named by the board alone\n",
         "v4/plan.md": "# v4: A plan without a status\n\n## Goal\n\nNot to be read.\n",
         "v5/plan.md": f"---\nstatus: building\nbuild: orchestrated\n---\n\n# v5: Ovens, kept warm through a long winter night without anyone who looks after them\n\n"
                       f"## Goal\n\nThe ovens stay warm.\n\n## Amendments\n\n{amendments}",
@@ -1005,12 +1005,13 @@ def check_a_long_roadmap_is_cut_and_shows_the_rest_on_a_click(site: Callable[...
     long.get_by_role("button", name="2 more").click()
     assert changes.count() == 10
     long.get_by_text("1 row couldn't be read", exact=True).wait_for()
+    assert squeeze(long.locator(".tickets").nth(1).locator("li").inner_text()) == "14 step-14 READY ON V5/BUILD · AFTER 01, 13"
 
 
 def check_a_project_without_a_roadmap_says_why(site: Callable[..., Site]) -> None:
     """No `repo:`: no section. A repo that isn't here, one that plans
-    nothing and a failure each say so, with the rest of the page as it is;
-    a failure can be asked again."""
+    nothing, a board that isn't text and a failure each say so, with the rest
+    of the page as it is; a failure can be asked again."""
     def without(vault: Path) -> None:
         shutil.rmtree(vault.parent / "code" / "Shop-Site" / "specs")
 
@@ -1031,6 +1032,18 @@ def check_a_project_without_a_roadmap_says_why(site: Callable[..., Site]) -> Non
         roadmap_of(s.page).get_by_text(words, exact=True).wait_for()
         assert roadmap_of(s.page).locator(".timeline").count() == 0
         s.close()
+    s = site(lambda vault: (vault.parent / "code/Shop-Site/specs/board.md").write_bytes(b"\xff"), page_world)
+    go(s.page, PROJECT)
+    version_of(s.page, "v2").get_by_text("The holiday cakes are on the page").wait_for()
+    roadmap_of(s.page).get_by_text("The board couldn't be read.", exact=True).wait_for()
+    shutil.rmtree(s.vault.parent / "code/Shop-Site/specs/v1")
+    shutil.rmtree(s.vault.parent / "code/Shop-Site/specs/v2")
+    shutil.rmtree(s.vault.parent / "code/Shop-Site/specs/v3")
+    go(s.page, "#/memories")
+    go(s.page, PROJECT)
+    soon(s.page, lambda: roadmap_of(s.page).locator(".timeline").count() == 0)
+    assert squeeze(roadmap_of(s.page).inner_text()).upper() == "ROADMAP THE BOARD COULDN'T BE READ."
+    s.close()
     s = site(normal, page_world)
     s.page.route("**/api/roadmap", lambda route: route.fulfill(status=503, json={"error": "The vault is busy."}))
     go(s.page, PROJECT)
