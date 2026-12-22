@@ -268,8 +268,9 @@ def test_a_target_is_named_as_it_can_be_read(world, target, named):
 
 
 def test_an_input_without_a_target_left_is_given_once_its_file_is_there(world):
-    world.declare("- when planning: `specs/soon.md`, [[Soon]], why\n- when planning: nothing named\n")
+    world.declare("- when planning: `specs/soon.md`, [[Soon]], why\n- when planning: nothing named\n- when menu: `README.md`\n")
     assert world.prompt("planning") == ""
+    assert world.prompt("planning the menu") == '[[my-app]] declares for "menu": `README.md`. Read what you need.'
     write(world.repo / "specs/soon.md", "# Soon\n")
     assert world.prompt("planning") == '[[my-app]] declares for "planning": `specs/soon.md` (why). Read what you need.'
     assert world.prompt("planning") == ""
