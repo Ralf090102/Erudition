@@ -85,8 +85,11 @@ erudition upgrade
 - `erudition upgrade --to <version>` installs that version instead of the pin. It also rolls a machine back; see [Recovery](#recovery).
 - On success it prints `✅ upgrade: <x> installed`. A refusal is one line, `❌ upgrade: <reason>`, with nothing changed; for example `❌ upgrade: the vault pins no erudition_version; pass --to <version>`.
 - `erudition --version` prints the installed version.
+- An upgrade changes no account's settings. A hook that is new in a version reaches them through [`erudition bootstrap`](#bootstrap-and-doctor), once per account; `erudition doctor` says when one is missing.
 
-**Coming from 0.17:** nothing to run. The page changed; see [what changed for you](#coming-from-017).
+**Coming from 0.19 or older: run `erudition bootstrap` once on each machine after the upgrade**, and `erudition bootstrap --yes --scope <account>` for each work or client account there. 0.20.0 adds the hook that [names a project's declared inputs](#declared-inputs) at a prompt. Until it is done, `erudition doctor` warns and a work account's sessions say so when they start; everything else works as before.
+
+**Coming from 0.17:** nothing else to run. The page changed; see [what changed for you](#coming-from-017).
 
 **Coming from 0.14: run `erudition bootstrap` once on each machine after the upgrade.** It adds the two hooks that [sync the vault from other repos](#syncing-from-other-repos) and open the [page](#the-page-of-a-thread) there. Until then `erudition doctor` warns. Other accounts need nothing. A page still open from 0.14 closes at the next session start in T3 Code, or at the next `erudition ui`. 0.15.0 adds one dependency, `markdown-it-py`, which reads notes for the page.
 
@@ -114,7 +117,7 @@ When no other `erudition` runs, `upgrade` hands the install to a background proc
 ↷ upgrade: finishing in the background; start no erudition or Claude session for a minute, then run erudition upgrade --check for the result
 ```
 
-For about a minute, start no `erudition` at all: no Claude session and no `erudition` command, `upgrade --check` included. A process that starts meanwhile makes the background install either give up untouched or fail and restore the old version. After that, `erudition upgrade --check` (or `upgrade`) prints the result, once, as `✅ upgrade: background run at <stamp>: installed <x>` or `❌ upgrade: background run at <stamp>: <reason>`.
+For about a minute, start no `erudition` at all: no Claude session and no `erudition` command, `upgrade --check` included. A process that starts meanwhile makes the background install either give up untouched or fail and restore the old version. After that, `erudition upgrade --check` (or `upgrade`) prints the result, once, as `✅ upgrade: background run at <stamp>: installed <x>` or `❌ upgrade: background run at <stamp>: <reason>`. Run `erudition doctor` then, since none has run by itself.
 
 If an install was interrupted halfway and `erudition` no longer starts although its tool folder is present, install straight into the tool's own environment (Windows):
 
@@ -381,12 +384,13 @@ Two problems this solves: remembering to read a "where we left off" note at the 
 - `stop` copies the vault's memories into the `memory` folder next to the session transcript, which is where Claude Code reads memory from. It does so for sessions opened in the vault, and leaves every file it didn't write alone ([the rules](#saving-and-syncing-memories)). With a note interface, it also lints the vault (showing only findings that are new in files that changed) and re-renders `Dashboard.md` when a note changed.
 - `session-end` starts the [transcript digest](#transcript-digest) for the session that just ended, in the background, when the vault turns it on. It belongs in the user-level settings, since work happens in every repo; it reads the vault from the user-level config, not the project folder.
 - `repo-start` and `repo-stop` [sync the vault](#syncing-from-other-repos) from sessions in every other repo. `erudition bootstrap` adds them to the personal account's settings, with timeouts long enough for git.
+- `prompt` reads each prompt you send for the trigger words that the project's note declares, and names the files behind them, once a session: see [Declared inputs](#declared-inputs). `erudition bootstrap` adds it as a `UserPromptSubmit` hook. It starts no program and asks no network.
 - `git-guard` blocks git commands that destroy work: force pushes (`--force`, `-f`, `--force-with-lease`, `+refspec`), remote branch deletes, `--mirror` and `--prune` pushes, hard resets, `clean -f`, forced branch deletes, and `checkout .` / `restore .`. A plain push only fast-forwards, so it goes through. Global options such as `git -C <path>` don't hide a command. It also enforces the [review policy](#review-policy) for every account.
 - `ticket-gate` holds code edits in a project until its version plan (`specs/vN/plan.md`) says `status: building`.
 
 Hooks find the vault from the project folder, so a vault opened as a Claude Code project needs no environment variables. When the manifest turns on `[git_sync]`, `session-start` also pulls the vault and `stop` commits and pushes it (both skip while conflict markers exist). Hooks never block a session: a problem goes to stderr and the session carries on. In a T3 Code thread, `session-start` and `repo-start` also open [the thread's page](#the-page-of-a-thread).
 
-A work account's settings get one more, `thread-filter`, from `bootstrap --scope`. It is the exception to that last rule: when it fails, the thread's content is hidden, since Claude Code would otherwise show all of it.
+A work account's settings get one more, `thread-filter`, from `bootstrap --scope`. It is the exception to the rule that hooks never block a session: when it fails, the thread's content is hidden, since Claude Code would otherwise show all of it.
 
 ### Review policy
 
@@ -427,7 +431,7 @@ With `[git_sync] enabled = true`, a personal session in any repo pulls the vault
 
 A session opened in the vault itself still pushes access files at its `stop`, as before. The [page](#the-page) runs the same sync when it opens and after each change you make in it. Another account's page says only that the vault synced or didn't, never why.
 
-`repo_hooks = false` under `[bootstrap]` in the manifest, then `erudition bootstrap`, takes both hooks out. Personal sessions outside the vault then no longer open the page by themselves either.
+`repo_hooks = false` under `[bootstrap]` in the manifest, then `erudition bootstrap`, takes both hooks out, and `prompt` with them. Personal sessions outside the vault then no longer open the page by themselves or hear of declared inputs either.
 
 ## Machine manifest
 
@@ -579,6 +583,40 @@ installed = "System/Installed.md"
 
 A malformed interface never stops a session: the features that need it switch off and say why.
 
+### Declared inputs
+
+A project note can say what a session on it should read, and when. Put the lines in a `### Inputs` block directly under the note's `## Links`:
+
+```markdown
+## Links
+### Inputs
+- always: [[my-app-Gotchas]], the traps
+- when planning, version, backlog: `specs/board.md`, `specs/vN/plan.md`, what is decided and open
+- when release, publish: `README.md#Releasing`
+```
+
+A line is `always:` or `when <words>:`, then its targets, then why they matter:
+
+- **A target** is a wikilink to a note, or a path in backticks from the top of the project's repo. `#Heading` after either names the part that is meant (a heading written with `#`, not underlined). A `vN` in a path stands for the newest `v<number>` that holds the file, so the line stays true from one version to the next.
+- **`always:`** is for what nothing loads already. Claude Code reads a repo's `CLAUDE.md` by itself; naming it again only costs context.
+- **The words after `when`** are single words, separated by commas, and match whole words of a prompt, case aside. `planning` matches "Planning v20", not "planned", and a hyphenated word matches by its parts too. A phrase matches nothing. Choose words that you use for that work and rarely otherwise.
+- **The why** is what follows the last target. A file or link that it names counts as a target too.
+
+A session whose repo is the note's `repo:` is told at its start what holds for every session:
+
+```text
+Declared in [[my-app]] for every session, read what you need:
+- [[my-app-Gotchas]]: the traps
+```
+
+And at a prompt that holds one of the words, what that line names:
+
+```text
+[[my-app]] declares for "planning": `specs/board.md`, `specs/v20/plan.md` (what is decided and open). Read what you need.
+```
+
+Only names are given, and the model decides whether to read. Each line comes once a session, again after a compaction or when you change it, and at most three at one prompt. A line at a prompt has at most 300 characters: the why is shortened first, then the last targets are left out. At a session's start there is room for 5 lines or 600 bytes, and a last one says how many more the note has. A target that isn't there is left out. A work account hears only of notes it may read, and of files in a repo that its zones let it read. [Lint's L16](#erudition-lint) says what in a block can't work, the page of a thread shows [what a session read because of it](#the-page-of-a-thread), and a project's page [how often it is read at all](#a-project).
+
 ### `erudition lint`
 
 ```bash
@@ -604,6 +642,8 @@ Reports, never fixes. One line per finding, `level path: rule message`; exits 1 
 | L12 | `### Now` with more than 5 open items | warn |
 | L13 | a project folder without `<P>.md` | warn |
 | L14 | a `## Log (pending)` line without a `^id`, which `list_pending` can't see | warn |
+| L15 | a `touched_by` entry or a Log tag that names an account the manifest doesn't declare | error |
+| L16 | [declared inputs](#declared-inputs): a line that isn't `always:` or `when <words>:`, a word that can't match, a path or heading that isn't there, more than 8 lines | warn |
 
 The Stop hook runs the same checks when anything changed, keeps the result in `.erudition/lint.json`, and only speaks up about findings that are new in files that changed.
 
@@ -725,7 +765,7 @@ From top to bottom:
 - **How full it is**: the share of the point where the thread compacts by itself, in red once it passes Near its limit in Settings (80 % by default), with the tokens used, about how many turns are left (from the fifth step on) and how often it has compacted. Under it the context bar and its legend in five groups, and the hatched part that stays free before it compacts.
 - **How it grew**, drawn as a ridge: a drop at each compaction, the largest steps marked with a dot that names the file in its tip, and a dashed line where it compacts. Each point tells the running total; the picture is also said in words to a screen reader.
 - **Compact**, with about how much it would free beside it.
-- **What fills it**: the five groups, largest first, each opening on its items. Settings decides which groups start open.
+- **What fills it**: the five groups, largest first, each opening on its items. Settings decides which groups start open. "How it got here" in its head swaps the groups for the thread's turns.
 - **Story**, newest first: notes read, notes changed with what changed in them, Log lines, compactions. "Show commands" adds the shell commands the session ran, each where it belongs in time: its first line, with secrets masked, and "failed" when it did. A note's name opens the note [beside the page](#search-notes-objectives-memories).
 - **The project** of the repo, with its objectives, and the drafts waiting.
 
@@ -747,6 +787,19 @@ From top to bottom:
 | reported | as Claude Code's `/context` reports it |
 | ≈ | Erudition's estimate: an item's characters, scaled so a step's items add up to that step's exact growth |
 
+**How it got here.** The same context by turn, the newest first and open. A turn is what started it (your prompt, another thread's message, a background task's report, the thread's start, a compaction), how many items came in and their tokens (≈); it opens on the items in the order they came in. Under each item stands what brought it in:
+
+| It says | It came in because |
+|---|---|
+| you, another thread, a background task | it is that message |
+| Claude Code, hook: SessionStart | the program or a hook put it there |
+| the model; the model, following tidy | the model asked for it, by itself or with that skill loaded |
+| ≈ likely from … | the item named was the last one to mention that file before the model opened it |
+| hinted by Erudition | Erudition's own [hint](#declared-inputs) had named the file |
+| declared: always, declared: when planning, … | the project's note [declares](#declared-inputs) that file or note |
+
+"≈ likely from" is a guess, since a transcript never says why a model opened a file. A shell command that read files lists them. The newest 40 turns show, with at most the 60 largest rows of each. The view is worked out from the transcript each time and stored nowhere.
+
 **Turning parts of it off.** Servers and skills loaded and never used since the last compaction can all be turned off at once ("Turn off the N unused"), and every server and skill in the list has a switch: a server on or off, a skill on, off or name only. A change applies to every thread of that account from its next turn, and only to that account. It is written to the account's own `settings.json` (a server as a `permissions.deny` entry `mcp__<server>`, a skill under `skillOverrides`), which `erudition bootstrap` leaves in place. A toast offers Undo, "Changed here" lists what the page changed with "Turn back on", and the thread's story notes each change. What Erudition needs for that account has no switch, nor has what the vault's setup turns off ("Off by your setup") or a server whose name holds `__`, which no deny entry can name alone. A built-in tool, a CLAUDE.md or a single message can't be removed from the page.
 
 **Compact** asks the thread to compact, with your instructions if you give any ("keep the file list"). Beside it is about how much it would free (≈): the Conversation and Tool results groups less what the last compaction kept. It sends `/compact` to the thread through T3 Code, which runs it after any turn in progress. While the thread is asking you a question it refuses, since the question would take the text as its answer. The check and the send are two calls to T3 Code, which has no way to refuse a message while a question is open, so a question asked in the moment between them still gets the text. T3 Code says when that happened, and the page then tells you nothing was compacted. When T3 Code is slow to say it took the message, the page says the compaction may still come and keeps watching for it. Compact is a plain button on purpose: whether compacting now is right is yours to judge.
@@ -761,7 +814,8 @@ From top to bottom:
 
 - The context figures and the story exist for Claude Code only.
 - The items of the set-up groups come from Claude Code's own `/context`, run on a copy of the session that isn't saved; it asks no model. They are missing when `claude` isn't on the `PATH`; the items since the last compaction come from the transcript and show either way.
-- On a work account's page, a note the account may not read is "a vault note", and search patterns, commands' arguments and prompt text aren't shown; only the program a command ran is. In Story, a command is a tool from a fixed list with its subcommand (`git commit`, `uv run pytest`), and everything else about it is left out: a program that isn't on the list is "a script", and a line that can't be read "a command".
+- How it got here starts at the last compaction, whose summary is its first turn. What a subagent read is in the subagent's own context and isn't listed.
+- On a work account's page, a note the account may not read is "a vault note", a file outside its own repos and its Claude folder is "a file", and search patterns, commands' arguments and prompt text aren't shown; only the program a command ran is. In Story, a command is a tool from a fixed list with its subcommand (`git commit`, `uv run pytest`), and everything else about it is left out: a program that isn't on the list is "a script", and a line that can't be read "a command".
 - Until a thread of that account and model has compacted by itself, the compaction point is the model's window less what Claude Code keeps free.
 - Notes a subagent or a shell command reads or changes don't show in the story, nor do the commands a subagent runs.
 
@@ -777,6 +831,8 @@ A project on the rail, on Home or on a thread's page opens as a view of its part
 - `specs/vN/plan.md`: `status` and `build` from the frontmatter, the title, the first paragraph under `## Goal`, and the entries under `## Amendments`.
 
 The versions stand on one line, newest first. Those whose plan says `status: building` start open (the newest, when none does), with their goal, their tickets by wave and what was amended; the others open on a click. A row or a version that couldn't be read says so.
+
+**Inputs** holds the note's [declared inputs](#declared-inputs) against what the project's sessions of the last 30 days read (the newest 200 at most). Each target says in how many of the sessions that called for it it was read: every session for `always:`, and for `when` those with a prompt that held one of the words. "Never read" stands there once three sessions called for it and none opened it. Below, "Read often, not declared" lists the notes and Markdown files that three sessions or more read without being told to. Both are hints for you to edit the note by; nothing is changed for you. A `vN` counts any version's file and a spelled-out `v3` only its own. A search in a file counts as reading it; what a subagent or a failed shell command read isn't counted. The first look reads the transcripts, which can take some seconds; after that only those that changed are read again, and nothing is written to disk.
 
 **Links** span the first two columns as a graph: the project in the middle, a node for each note it links to, by kind (note, memory, Daily note, project), and the notes one step further as small dots. A node opens its note beside the page; hover or focus marks its edges and shows its whole title. One Tab stop reaches the graph, and the arrow keys move between its nodes. The layout is computed in the page, the same every time for the same links, and nothing in it moves. The graph shows up to 40 nodes, those with the most links first, and says how many more are not shown. "As a list" shows the same links grouped by kind; under 560 px the list comes first. To a screen reader the graph is one image named with its counts, then the list.
 
@@ -851,6 +907,8 @@ The [account](#access) that runs the command, or whose session opened the page, 
 
 **The roadmap** shows on a work account's page only when the repo belongs to a zone that account may read. Any other `repo:` its note names gives no section, whether or not such a folder is there.
 
+**Inputs and How it got here** follow the same rules on a work account's page. Only the account's own sessions are counted, a note it may not read isn't listed or counted, and of a repo its zones don't let it read, Inputs says only what the note itself declares and how many of the account's own sessions read it. How it got here names a file there only in a thread whose own project has that repo, and it reads who or what started a turn, not the text of a prompt.
+
 **Who can open it.** The server listens on `127.0.0.1`, so no other computer reaches it. A link works once, within a minute (15 minutes for a thread's), and logs in that browser tab only: a reload keeps it, and any other tab or browser on the same address is asked to run `erudition ui` again. So another user of the computer who finds the address, a website you have open, or an agent that opens the page in its own tab gets nothing. It doesn't protect against programs running as you. They can read the vault's files without it.
 
 An agent in a T3 Code thread can read a tab you leave open there, so in a work thread open the work account's page, never the personal one. A terminal you open yourself counts as personal unless it sets `CLAUDE_CONFIG_DIR`.
@@ -872,6 +930,7 @@ Notes, objectives, Log lines and the vault's memories are markdown in the vault.
 | `ui-seen.json`, `ui-seen-<account>.json` | the Log lines your last visit showed, one file per account |
 | `ui-marked.json`, `ui-marked-<account>.json` | when you last pressed "Mark seen" in Memories, one file per account |
 | `ui-counts.json`, `ui-counts-<account>.json` | how often you opened the page, searched, and went to Obsidian, per day for 60 days, one file per account; sent nowhere |
+| `hints/` | which [declared inputs](#declared-inputs) each session was told of, without their text, for 60 days |
 | `captures/` | which lines from "Add to inbox" were written and where, the last 200 per account, so that none is written twice |
 | `sync.json`, `doctor/` | the last sync, the last `doctor` results |
 | `digest-state.json`, `git-counted/`, `verdicts.jsonl` | the [digest's](#transcript-digest) state |
@@ -934,7 +993,7 @@ Every Release step is safe to repeat: files already on PyPI are skipped, and an 
 
 ## Status
 
-Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`; 0.9.0 publishes each release from a merged release PR and adds `erudition upgrade`. 0.10.0 counts commits on every local branch and worktree once, and keeps each reviewed digest draft with its verdict. 0.11.0 drafts session lines with a prompt chosen by an eval of the summariser, in safe mode. 0.12.0 is a smaller codebase with the same interface: failures that used to be swallowed now surface, and 0.6.x manifests are no longer migrated. 0.13.0 adds [the home screen](#the-page) and stops the memory sync from touching files it didn't write. 0.14.0 gives every account its own home screen and keeps other accounts' conversations, in Claude Code's files and in T3 Code's threads, [out of a work account](#what-it-protects-against-and-what-it-doesnt). 0.15.0 gives each thread [its own page](#the-page-of-a-thread), adds search, reading, objectives and memories to the home screen, and syncs the vault [from sessions in any repo](#syncing-from-other-repos). 0.18.0 redraws [the page](#the-page): Home lists the threads working now with what fills each, a project opens as a view of its parts with its links as a graph, and a Settings view holds the look. 0.19.0 lets you act from it: a line for the inbox, an objective on a project's page, the project's roadmap, a thread's commands, and notes read beside the page. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
+Early stage. Config-driven vault path, generalized taxonomy, the write-safety toggle (including dry-run previews), the taxonomy-aware memory tools (`save_memory`, `sync_memory`, `list_memory_types`, `append_to_note`, `str_replace_in_note`), a rebuildable FTS5 search index, and a real, repo-tracked test suite are all done. Since 0.3.0, a vault's machine manifest drives portable hooks, `erudition bootstrap`, and `erudition doctor` on Windows, macOS, and Linux; 0.4.0 added the note interface, lint and rendered views; 0.5.0 added the optional transcript digest; 0.6.0 added scopes, so one vault serves a personal account and work or client accounts; 0.7.0 turns them into [accounts, zones and grants](#access), approved into a lock; 0.8.0 adds grant suggestions for linked notes and `doctor --json`; 0.9.0 publishes each release from a merged release PR and adds `erudition upgrade`. 0.10.0 counts commits on every local branch and worktree once, and keeps each reviewed digest draft with its verdict. 0.11.0 drafts session lines with a prompt chosen by an eval of the summariser, in safe mode. 0.12.0 is a smaller codebase with the same interface: failures that used to be swallowed now surface, and 0.6.x manifests are no longer migrated. 0.13.0 adds [the home screen](#the-page) and stops the memory sync from touching files it didn't write. 0.14.0 gives every account its own home screen and keeps other accounts' conversations, in Claude Code's files and in T3 Code's threads, [out of a work account](#what-it-protects-against-and-what-it-doesnt). 0.15.0 gives each thread [its own page](#the-page-of-a-thread), adds search, reading, objectives and memories to the home screen, and syncs the vault [from sessions in any repo](#syncing-from-other-repos). 0.18.0 redraws [the page](#the-page): Home lists the threads working now with what fills each, a project opens as a view of its parts with its links as a graph, and a Settings view holds the look. 0.19.0 lets you act from it: a line for the inbox, an objective on a project's page, the project's roadmap, a thread's commands, and notes read beside the page. 0.20.0 lets a project's note [declare what a session on it should read](#declared-inputs), names it to the session when a prompt calls for it, and shows whether it was read and how a thread's context came to hold what it holds. Live on PyPI as `erudition-mcp` since 2026-08-10. Expect breaking changes before a 1.0 release.
 
 ## License
 

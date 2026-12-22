@@ -223,6 +223,12 @@ def check_an_objective_is_added_from_the_project(site: Callable[..., Site]) -> N
         s.close()
 
 
+def changes_to(held: list[Route]) -> Callable[[Route], object]:
+    """Holds back each change to the objectives; the view's own reading of
+    them goes on."""
+    return lambda route: held.append(route) if "request" in route.request.post_data_json else route.continue_()
+
+
 def check_an_answer_after_leaving_asks_for_no_project(site: Callable[..., Site]) -> None:
     """A tick or an add answered once another view is open: the project is
     read again when it is next opened, and nothing is asked for that view."""
@@ -232,7 +238,7 @@ def check_an_answer_after_leaving_asks_for_no_project(site: Callable[..., Site])
         go(page, PROJECT)
         adder_of(page).wait_for()
         held: list[Route] = []
-        page.route("**/api/objectives", held.append)
+        page.route("**/api/objectives", changes_to(held))
         if act == "tick":
             objective(page, "Holiday menu page").get_by_role("checkbox").check()
         else:
@@ -1130,4 +1136,211 @@ def check_the_roadmap_reads_well_wide_and_narrow(site: Callable[..., Site], shot
             fits(page, f"roadmap at {width}")
             no_findings(page)
             roadmap_of(page).screenshot(path=shots / f"roadmap-{name}-{width}.png")
+        s.close()
+
+
+# --- v20/05: the inputs ----------------------------------------------------------
+
+CLOSING = "Reads by subagents aren't counted. A search in a file counts as reading it."
+
+
+def declaring(vault: Path) -> None:
+    """`page_world.declare_inputs` beside a long Oven note, which `talk` and
+    acme's session read."""
+    shop(vault)
+    page_world.declare_inputs(vault)
+
+
+def target(said: str, kind: str = "repo", read: int = 0, **more: object) -> dict:
+    return {"said": said, "kind": kind, "read": read, **more}
+
+
+def told(state: str = "ready", **more: object) -> dict:
+    """An answer with every kind of row in it."""
+    return {
+        "state": state, "done": 109, "of": 109, "days": 30, "sessions": 109, "repo": "here", "more": 2, "inputs": [
+            {"label": "always", "why": "what holds in **every** session", "matched": 109, "targets": [
+                target("`README.md`", read=30, tokens=22_852), target("[[Oven|the oven]]", "note", 1, path=OVEN, tokens=110)]},
+            {"label": "when planning, version, backlog", "why": "", "matched": 60, "targets": [
+                target("`specs/vN/plan.md`", read=38, tokens=6_100), target("`WHY.md`", tokens=6_000),
+                target("`a/path/no-one/ever/shortened/because-it-names/what-is-in-it/and-goes-on/for-longer-than-a-phone-is-wide.md`", missing=True),
+                target("[[Nowhere]]", "note", missing=True)]},
+            {"label": "when frost", "why": "", "matched": 2, "targets": [target("`docs/frost.md`", tokens=900)]},
+            {"label": "when moon", "why": "", "matched": 0, "targets": [target("`docs/moon.md`", tokens=900)]},
+            {"label": "when form", "why": "just words", "matched": 1, "targets": []}],
+        "undeclared": [{"name": "Oven", "path": OVEN, "sessions": 16, "tokens": 110},
+                       *({"name": f"docs/page-{n}.md", "sessions": 10 - n, "tokens": 1500} for n in range(7))], **more}
+
+
+def inputs_of(page: Page) -> Locator:
+    return view_of(page).locator(".inputs")
+
+
+def tells(page: Page, *answers: dict | None) -> list[str]:
+    """The server's answers to `/api/inputs`, the last one again and again.
+    They stand in for what a vault with many sessions says. Gives the
+    requests so far."""
+    asked: list[str] = []
+
+    def handle(route: Route) -> None:
+        asked.append(route.request.post_data or "")
+        route.fulfill(json={"inputs": answers[min(len(asked), len(answers)) - 1]})
+
+    page.route("**/api/inputs", handle)
+    return asked
+
+
+def check_the_inputs_show_what_the_sessions_read(site: Callable[..., Site]) -> None:
+    """From the note and the transcripts themselves. A note opens the peek,
+    a repo's file is text."""
+    s = site(declaring, page_world)
+    page = s.page
+    go(page, PROJECT)
+    inputs_of(page).get_by_text("in 4 sessions").wait_for()
+    order = page.evaluate("[...document.querySelectorAll('#app .work > section')].map(el => el.getAttribute('aria-label'))")
+    assert order == ["Objectives", "Threads", "Roadmap", "Inputs"], order
+    assert squeeze(inputs_of(page).locator(".head").inner_text()).upper() == "INPUTS LAST 30 DAYS, 6 SESSIONS"
+    rows = [row.lower() for row in said(inputs_of(page).locator(".declared > li"))]
+    assert rows == [
+        "always how it bakes the oven read in 2 of 6 matching sessions ≈561 tokens",
+        "when planning, version specs/vn/plan.md read in 2 of 3 matching sessions ≈23 tokens specs/board.md never read ≈137 tokens "
+        "why.md never read ≈6k tokens nowhere no such note",
+        "when frost no session matched readme.md not in the repo"], rows
+    assert [row.lower() for row in said(inputs_of(page).locator(".undeclared li"))] == ["docs/ovens.md in 4 sessions ≈2k tokens"]
+    inputs_of(page).get_by_text(CLOSING, exact=True).wait_for()
+    links = inputs_of(page).get_by_role("link")
+    assert links.all_inner_texts() == ["the oven"]
+    peeks(page, links.first, "Oven", "how the oven behaves in winter")
+
+
+def check_inputs_say_never_read_only_once_every_session_was(site: Callable[..., Site]) -> None:
+    """Until then the page asks every two seconds, and no longer once it is
+    ready or the view is left."""
+    s = site(shop, page_world)
+    page = s.page
+    asked = tells(page, told("reading", done=40), told("reading", done=80), told())
+    go(page, PROJECT)
+    inputs_of(page).get_by_text("Reading sessions: 40 of 109", exact=True).wait_for()
+    text = squeeze(inputs_of(page).inner_text()).lower()
+    for words in ("specs/vn/plan.md", "≈6k tokens", "no such note", "not in the repo", "just words"):
+        assert words in text, (words, text)
+    for words in ("read in", "never read", "matched", "session yet", "read often", "in 16 sessions", "last 30 days"):
+        assert words not in text, (words, text)
+    inputs_of(page).get_by_text("Reading sessions: 80 of 109", exact=True).wait_for()
+    inputs_of(page).get_by_text("never read").wait_for()
+    assert "reading sessions" not in inputs_of(page).inner_text().lower() and len(asked) == 3, asked
+    page.clock.fast_forward(5_000)
+    page.wait_for_timeout(200)
+    assert len(asked) == 3, asked
+    page.unroute("**/api/inputs")
+    asked = tells(page, told("reading", done=40))
+    go(page, "#/memories")
+    go(page, PROJECT)
+    inputs_of(page).get_by_text("Reading sessions: 40 of 109", exact=True).wait_for()
+    go(page, "#/memories")
+    before = len(asked)
+    page.clock.fast_forward(5_000)
+    page.wait_for_timeout(200)
+    assert len(asked) == before, asked
+
+
+def check_each_state_of_the_inputs_says_what_it_is(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.page
+
+    def shows(given: dict) -> tuple[list[str], str]:
+        page.unroute("**/api/inputs")
+        tells(page, given)
+        go(page, "#/memories")
+        with page.expect_response("**/api/inputs"):
+            go(page, PROJECT)
+        page.wait_for_timeout(200)
+        return [row.lower() for row in said(inputs_of(page).locator(".declared > li"))], squeeze(inputs_of(page).inner_text()).lower()
+
+    rows, text = shows(told())
+    assert rows[0] == "always what holds in every session readme.md read in 30 of 109 matching sessions ≈23k tokens the oven read in 1 of 109 matching sessions ≈110 tokens"
+    assert "specs/vn/plan.md read in 38 of 60 matching sessions ≈6k tokens why.md never read ≈6k tokens" in rows[1], rows[1]
+    assert rows[1].endswith("wide.md not in the repo nowhere no such note"), rows[1]
+    assert rows[2:] == ["when frost docs/frost.md read in 0 of 2 matching sessions ≈900 tokens",
+                        "when moon no session matched docs/moon.md ≈900 tokens", "when form just words"], rows[2:]
+    assert "last 30 days, 109 sessions" in text and "read often, not declared oven in 16 sessions ≈110 tokens" in text, text
+    assert text.endswith(f"docs/page-6.md in 4 sessions ≈2k tokens 2 more {CLOSING.lower()}"), text
+    rows, text = shows(told(inputs=[]))
+    assert rows == [] and "this note declares no inputs. read often, not declared oven" in text, text
+    rows, text = shows(told(sessions=0, done=0, of=0, undeclared=[], more=0, inputs=[{**one, "matched": 0} for one in told()["inputs"]]))
+    assert [row.count("no session yet") for row in rows] == [1] * 5 and "matched" not in text and "read often" not in text, text
+    away = [{"label": "always", "why": "", "matched": 109, "targets": [target("`README.md`", read=30)]}]
+    rows, text = shows(told(repo="away", inputs=away))
+    assert rows == ["always readme.md read in 30 of 109 matching sessions"] and "the repo isn't on this machine." in text, text
+    assert "isn't on this machine" not in shows(told())[1]
+    page.unroute("**/api/inputs")
+    tells(page, None)
+    go(page, "#/memories")
+    with page.expect_response("**/api/inputs"):
+        go(page, PROJECT)
+    page.wait_for_timeout(200)
+    assert inputs_of(page).count() == 0
+    page.unroute("**/api/inputs")
+    page.route("**/api/inputs", lambda route: route.fulfill(status=503, json={"error": "The vault is busy."}))
+    go(page, "#/memories")
+    go(page, PROJECT)
+    inputs_of(page).get_by_text("The inputs couldn't be read: The vault is busy.", exact=True).wait_for()
+    objective(page, "Holiday menu page").wait_for()
+    roadmap_of(page).wait_for()
+    page.unroute("**/api/inputs")
+    tells(page, told())
+    inputs_of(page).get_by_role("button", name="Try again").click()
+    inputs_of(page).get_by_text("never read").wait_for()
+    assert "couldn't be read" not in inputs_of(page).inner_text()
+    s.trouble[:] = [text for text in s.trouble if "503" not in text]
+
+
+def check_the_inputs_are_asked_once_a_visit(site: Callable[..., Site]) -> None:
+    """The home poll asks for the project and leaves the inputs; until their
+    answer nothing is drawn."""
+    s = site(declaring, page_world)
+    page, asked = s.page, []
+    page.on("request", lambda request: asked.append(request.url.rpartition("/")[2]))
+    held: list[Route] = []
+    page.route("**/api/inputs", held.append)
+    go(page, PROJECT)
+    roadmap_of(page).wait_for()
+    soon(page, lambda: len(held) == 1)
+    assert inputs_of(page).count() == 0 and page.locator("#app").get_attribute("aria-busy") == "false"
+    held[0].fulfill(json={"inputs": told()})
+    inputs_of(page).wait_for()
+    for _ in range(2):
+        before = asked.count("project")
+        poll(page)
+        soon(page, lambda before=before: asked.count("project") > before)
+        page.wait_for_timeout(100)
+    assert asked.count("inputs") == 1, asked
+    page.unroute("**/api/inputs")
+    go(page, "#/memories")
+    go(page, PROJECT)
+    soon(page, lambda: asked.count("inputs") == 2)
+
+
+def check_the_inputs_read_well_wide_and_narrow(site: Callable[..., Site], shots: Path) -> None:
+    """Night and day axe finds nothing serious, nothing scrolls sideways,
+    and nothing in the section is red but the mark every section's name has."""
+    for scheme, name in (("dark", "night"), ("light", "day")):
+        s = site(shop, page_world, color_scheme=scheme)
+        page = s.page
+        for state, given in (("", told()), ("-reading", told("reading", done=40)), ("-none", told(inputs=[]))):
+            page.unroute("**/api/inputs")
+            tells(page, given)
+            go(page, "#/memories")
+            with page.expect_response("**/api/inputs"):
+                go(page, PROJECT)
+            inputs_of(page).wait_for()
+            for width in WIDTHS:
+                page.set_viewport_size({"width": width, "height": 900})
+                page.wait_for_timeout(80)
+                fits(page, f"inputs{state} at {width}")
+                no_findings(page)
+                inside = "el => el.scrollWidth <= el.clientWidth"
+                assert all(row.evaluate(inside) for row in inputs_of(page).locator("li").all()), width
+                assert [use for use in red_uses(page) if re.search(r"\.(inputs|declared|undeclared|file)\b", use["at"])] == []
+                inputs_of(page).screenshot(path=shots / f"inputs{state}-{name}-{width}.png")
         s.close()

@@ -1527,3 +1527,208 @@ def test_the_sweep_with_hints_shows_no_marker(world, monkeypatch, account):
     assert sweep(world, monkeypatch, account) == []
     told = [text for surface, text, _ in world.outputs if surface.startswith("prompt Tundra-Playground") and "declares for" in text]
     assert len(told) == (account == "tundra")
+
+
+# --- how a context came to hold it (v20/03) -------------------------------------------------
+
+
+LOAD_STATES = ("whole", "the interface", "the manifest")
+"""The vault as it is, and with each file of it broken that a load tree reads."""
+
+
+def load_session(world: World, account: str) -> list[str]:
+    """`t-load`, a session of the account's own that met another owner's
+    marker in every place an item, or what brought it in, can name one.
+    Returns those markers."""
+    folder, repo = world.config(account), SESSIONS[account]
+    other = "ACME" if account == "tundra" else "TUNDRA"
+    hidden = [LINKED["PERSONAL"], LINKED[other]]
+    outside = [world.home / ".claude/PERSONAL-config-7f3a.md", world.code / "Personal-Repo/PERSONAL-repofile-7f3a.md",
+               world.code / SESSIONS[other.lower()] / f"{other}-repofile-7f3a.md", world.tmp / "elsewhere/PERSONAL-elsewhere-7f3a.md",
+               folder / "../../.claude/PERSONAL-climbed-7f3a.md"]
+    log = page_world.Transcript(SESSION.format(n=7), world.code / repo)
+    log.add("attachment", attachment={"type": "hook_additional_context", "hookName": "SessionStart", "hookEvent": "SessionStart",
+                                      "content": [f"PERSONAL-hooktext-7f3a names {hidden[0]} and own.py"]})
+    log.prompt("PERSONAL-prompttext-7f3a")
+    log.add("attachment", attachment={"type": "queued_command", "prompt": "PERSONAL-tasktext-7f3a", "commandMode": "task-notification",
+                                      "origin": {"kind": "task-notification"}})
+    log.prompt('[T3 Code: the agent in T3 thread "PERSONAL-relayed-7f3a" sent this message, not the user.]\n\nGo.')
+    own = str(world.code / repo / f"{account.upper()}-own-7f3a.py")
+    for rel in hidden:
+        log.tool("mcp__n__read_note", {"path": rel}, f"See {own}", 1000)
+        log.tool("Read", {"file_path": own}, "text", 1000)
+        log.tool("Read", {"file_path": str(world.vault / rel)}, "text", 1000)
+    for path in outside:
+        log.tool("Read", {"file_path": str(path)}, f"See {own}", 1000)
+        log.tool("Read", {"file_path": own}, "text", 1000)
+    log.tool("Bash", {"command": f"cat '{outside[1].as_posix()}' '{(world.vault / hidden[1]).as_posix()}'"}, "text", 1000)
+    log.tool("Bash", {"command": "./PERSONAL-program-7f3a.sh"}, "text", 1000)
+    log.tool("Grep", {"pattern": "PERSONAL-pattern-7f3a"}, f"See {own}", 1000)
+    log.tool("Read", {"file_path": own}, "text", 1000)
+    log.tool("Skill", {"skill": "PERSONAL-skillname-7f3a"}, "Launching", 1000)
+    log.add("assistant", attributionSkill="PERSONAL-skillname-7f3a", message={
+        "model": page_world.MODEL, "content": [{"type": "text", "text": "PERSONAL-replied-7f3a"}], "usage": {"input_tokens": 1000}})
+    log.prompt("Go on.")
+    log.add("assistant", message={"model": page_world.MODEL, "content": [], "usage": {"input_tokens": 1001}})
+    threadpage.bind(world.vault, "t-load", str(log.save(folder)))
+    return ["PERSONAL-prompttext-7f3a", "PERSONAL-tasktext-7f3a", "PERSONAL-relayed-7f3a", "PERSONAL-program-7f3a", "PERSONAL-pattern-7f3a",
+            "PERSONAL-skillname-7f3a", "PERSONAL-replied-7f3a", *(m.group(0) for path in (*hidden, *map(str, outside)) for m in MARKER.finditer(path))]
+
+
+def sweep_load_tree(world: World, account: str, viewer: str) -> list[str]:
+    """What `/api/load-tree` tells the viewer of every thread in each of
+    `LOAD_STATES`; the markers planted in the account's own session."""
+    world.transcript(account, "Personal-Repo").unlink(missing_ok=True)
+    plant_threads(world, account)
+    planted = load_session(world, account)
+    server, ask = page_server(world, viewer)
+    try:
+        for state in LOAD_STATES:
+            rel, broken = PAGE_BREAKS.get(state, ("", ""))
+            unbroken = (world.vault / rel).read_bytes() if rel else b""
+            if rel:
+                _write(world.vault / rel, str(broken))
+            for thread in (*THREADS, "t-load"):
+                ask(f"load {thread}, {state}", "/api/load-tree", {"thread": thread})
+            if rel:
+                (world.vault / rel).write_bytes(unbroken)
+    finally:
+        server.finish()
+    return planted
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_how_a_context_came_to_be_shows_an_account_its_own_and_nothing_else(world, account):
+    """And another's thread, one bound through the account's own folder too,
+    is answered as one that doesn't exist."""
+    sweep_load_tree(world, account, account)
+    assert page_leaks(world, account) == []
+    answers = _answers(world)
+    assert f"{account.upper()}-own-7f3a.py" in answers["page load t-load, whole"]
+    for state in LOAD_STATES:
+        shown = {thread for thread in THREADS if answers[f"page load {thread}, {state}"] != answers[f"page load t-none, {state}"]}
+        assert shown == {f"t-{account}", "t-side"}
+
+
+def test_the_personal_page_names_all_that_a_load_tree_hides(world):
+    planted = sweep_load_tree(world, "tundra", "personal")
+    seen = _answers(world)["page load t-load, whole"]
+    assert [marker for marker in planted if marker not in seen] == [] and "PERSONAL-hooktext-7f3a" not in seen
+
+
+LOAD_FILTERS = {
+    "whose view it is": (ui.loadtree, "_Shown", 2), "a path outside the vault": (ui.loadtree._Shown, "path", threadpage.Shown.path),
+    "files and what named them": (ui.loadtree._Shown, "item", threadpage.Shown.item),
+    "a repo of another zone": (roadmap, "_may_read", lambda *args: True),
+}
+
+
+@pytest.mark.parametrize("part", list(LOAD_FILTERS))
+def test_a_load_tree_without_a_filter_is_caught(world, monkeypatch, part):
+    module, name, put = LOAD_FILTERS[part]
+    monkeypatch.setattr(module, name, _personal_view(module, name, put) if isinstance(put, int) else put)
+    sweep_load_tree(world, "tundra", "tundra")
+    assert page_leaks(world, "tundra") != []
+
+
+# --- declared inputs against what was read (v20/05) -----------------------------------------
+
+
+READ_FILES = {owner: f"docs/{owner}-read-7f3a.md" for owner in LINKED}
+
+
+def plant_reads(world: World) -> None:
+    """Each project note names its own repo and declares every owner's note
+    and file, by path and by name. Three sessions of each account in each
+    repo read every owner's note, and there the file with their own
+    account's marker."""
+    links = [f"[[{form}]]" for rel in LINKED.values() for form in (rel, Path(rel).stem)]
+    items = ", ".join(["`docs/plan.md`", *links])
+    for owner, repo in SESSIONS.items():
+        note = world.vault / f"01-Projects/{owner.title()}/{owner.title()}.md"
+        note.write_text(note.read_text(encoding="utf-8").partition("\n## Links\n")[0] + f"\n## Links\n### Inputs\n- always: {items}\n", encoding="utf-8")
+        name_repo(world, f"01-Projects/{owner.title()}/{owner.title()}.md", repo)
+        _write(world.vault / LINKED[owner.upper()], f"# {owner}\n")
+        for n, reader_of in enumerate(tuple(SESSIONS) * 3):
+            log = page_world.Transcript(f"{n}{SESSION_OF[owner]}777777-2222-4333-8444-555555555555", world.code / repo)
+            log.prompt("Go on")
+            for rel in LINKED.values():
+                log.tool("mcp__my-notes__read_note", {"path": rel}, "text", 1000)
+            log.tool("Read", {"file_path": str(world.code / repo / READ_FILES[reader_of.upper()])}, "text", 1000)
+            log.save(world.home / ".claude" if reader_of == "personal" else world.config(reader_of))
+
+
+def ask_inputs(world: World, account: str, paths: tuple[str, ...]) -> dict[str, str]:
+    """`/api/inputs`' answer for each path once it is ready; every answer
+    before it is in `world.outputs` too."""
+    server, ask = page_server(world, account)
+    try:
+        for path in paths:
+            for _ in range(200):
+                ask(f"inputs {path}", "/api/inputs", {"path": path or "/"})
+                if '"reading"' not in world.outputs[-1][1]:
+                    break
+            else:
+                raise AssertionError("never ready")
+    finally:
+        server.finish()
+    return {path: _answers(world)[f"page inputs {path}"] for path in paths}
+
+
+def every_path() -> tuple[str, ...]:
+    return (*_paths(), *LINKED.values(), "01-Projects/Nope/Nope.md")
+
+
+def unreadable_repo_inputs(world: World) -> set[str]:
+    """What tundra is told of its project while the note names a repo it may
+    not read: there with the file it declares, there without it, and not."""
+    tundra, said = "01-Projects/Tundra/Tundra.md", set()
+    name_repo(world, tundra, "Personal-Repo")
+    _write(world.code / "Personal-Repo/docs/plan.md", "The plan.\n")
+    for change in (lambda: None, (world.code / "Personal-Repo/docs/plan.md").unlink,
+                   lambda: (world.code / "Personal-Repo").rename(world.tmp / "away")):
+        change()
+        said.add(ask_inputs(world, "tundra", (tundra,))[tundra])
+    return said
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_no_account_gets_a_trace_of_what_it_may_not_see_from_the_inputs(world, account):
+    plant_reads(world)
+    answers = ask_inputs(world, account, every_path())
+    assert page_leaks(world, account) == []
+    nope = answers["01-Projects/Nope/Nope.md"]
+    for name in SESSIONS:
+        path, own = f"01-Projects/{name.title()}/{name.title()}.md", name == account
+        assert (answers[path] != nope) is own, path
+        for marker in (Path(LINKED[name.upper()]).stem, READ_FILES[name.upper()]):
+            assert (marker in answers[f"01-Projects/{account.title()}/{account.title()}.md"]) is own, marker
+
+
+def test_the_personal_account_gets_every_sessions_reads(world):
+    """What the sweep hides was there to be found."""
+    plant_reads(world)
+    said = ask_inputs(world, "personal", every_path())["01-Projects/Tundra/Tundra.md"]
+    assert [marker for marker in (*(Path(rel).stem for rel in LINKED.values()), *READ_FILES.values()) if marker not in said] == []
+
+
+def test_an_unreadable_repo_gives_one_answer_whatever_is_there(world):
+    plant_reads(world)
+    [said] = unreadable_repo_inputs(world)
+    assert '"said": "`docs/plan.md`"' in said and page_leaks(world, "tundra") == []
+
+
+INPUT_FILTERS = {"whose sessions": (threadpage, "config_dirs", 1), "which notes": (project_view, "_files", 1), "which repo": (roadmap, "_may_read", 3)}
+
+
+@pytest.mark.parametrize("part", list(INPUT_FILTERS))
+def test_the_inputs_without_a_filter_are_caught(world, monkeypatch, part):
+    """Each, given the personal account's view."""
+    module, name, at = INPUT_FILTERS[part]
+    monkeypatch.setattr(module, name, _personal_view(module, name, at))
+    plant_reads(world)
+    if part == "which repo":
+        assert len(unreadable_repo_inputs(world)) == 3
+    else:
+        ask_inputs(world, "tundra", every_path())
+        assert page_leaks(world, "tundra") != []

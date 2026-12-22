@@ -5825,5 +5825,1048 @@
   "answer": {
    "ok": true
   }
+ },
+ {
+  "route": "POST /api/load-tree",
+  "request": {
+   "thread": "thread-garden"
+  },
+  "status": 200,
+  "answer": {
+   "tree": {
+    "turns": [
+     {
+      "at": "2026-03-10T07:37:00.000Z",
+      "kind": "prompt",
+      "text": "And step 10",
+      "tokens": 112,
+      "source": "estimate",
+      "count": 2,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 12,
+        "target": "And step 10",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 100,
+        "target": "01-Projects/Garden/Beds.md",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:34:00.000Z",
+      "kind": "prompt",
+      "text": "And step 9",
+      "tokens": 499,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "target": "And step 9",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 434,
+        "target": "01-Projects/Garden/Beds.md",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:31:00.000Z",
+      "kind": "prompt",
+      "text": "And step 8",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "target": "And step 8",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Garden/Beds.md",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:28:00.000Z",
+      "kind": "prompt",
+      "text": "And step 7",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "target": "And step 7",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Garden/Beds.md",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:25:00.000Z",
+      "kind": "prompt",
+      "text": "And step 6",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "target": "And step 6",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Garden/Beds.md",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:22:00.000Z",
+      "kind": "prompt",
+      "text": "And step 5",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "target": "And step 5",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Garden/Beds.md",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:19:00.000Z",
+      "kind": "prompt",
+      "text": "And step 4",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "target": "And step 4",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Garden/Beds.md",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:16:00.000Z",
+      "kind": "prompt",
+      "text": "And step 3",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "target": "And step 3",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Garden/Beds.md",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:13:00.000Z",
+      "kind": "prompt",
+      "text": "And step 2",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "target": "And step 2",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Garden/Beds.md",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:10:00.000Z",
+      "kind": "prompt",
+      "text": "And step 1",
+      "tokens": 511,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 22,
+        "target": "And step 1",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Garden/Beds.md",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:05:00.000Z",
+      "kind": "compacted",
+      "tokens": 43778,
+      "source": "estimate",
+      "count": 5,
+      "more": 0,
+      "items": [
+       {
+        "name": "Not in the transcript",
+        "kind": "other",
+        "tokens": 41800,
+        "times": 1
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 1246,
+        "target": "append_log_line",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "append_log_line",
+        "kind": "tool",
+        "tokens": 654,
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 65,
+        "target": "Bash",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "Bash",
+        "kind": "tool",
+        "tokens": 13,
+        "target": "python",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     }
+    ],
+    "earlier": 0,
+    "compactions": 1
+   }
+  }
+ },
+ {
+  "route": "POST /api/load-tree",
+  "request": {
+   "thread": "thread-bakery"
+  },
+  "status": 200,
+  "answer": {
+   "tree": {
+    "turns": [
+     {
+      "at": "2026-03-10T07:47:00.000Z",
+      "kind": "prompt",
+      "text": "And step 10",
+      "tokens": 112,
+      "source": "estimate",
+      "count": 2,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 12,
+        "target": "And step 10",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 100,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:44:00.000Z",
+      "kind": "prompt",
+      "text": "And step 9",
+      "tokens": 499,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "target": "And step 9",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 434,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:41:00.000Z",
+      "kind": "prompt",
+      "text": "And step 8",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "target": "And step 8",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:38:00.000Z",
+      "kind": "prompt",
+      "text": "And step 7",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "target": "And step 7",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:35:00.000Z",
+      "kind": "prompt",
+      "text": "And step 6",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "target": "And step 6",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:32:00.000Z",
+      "kind": "prompt",
+      "text": "And step 5",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "target": "And step 5",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:29:00.000Z",
+      "kind": "prompt",
+      "text": "And step 4",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "target": "And step 4",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:26:00.000Z",
+      "kind": "prompt",
+      "text": "And step 3",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "target": "And step 3",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:23:00.000Z",
+      "kind": "prompt",
+      "text": "And step 2",
+      "tokens": 500,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 11,
+        "target": "And step 2",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:20:00.000Z",
+      "kind": "prompt",
+      "text": "And step 1",
+      "tokens": 541,
+      "source": "estimate",
+      "count": 3,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 52,
+        "target": "And step 1",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 54,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 435,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "named_by": {
+         "name": "write_note",
+         "kind": "note",
+         "target": "01-Projects/Bakery/Oven.md",
+         "target_kind": "path"
+        },
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:00:00.000Z",
+      "kind": "prompt",
+      "text": "Fix the order form",
+      "tokens": 33952,
+      "source": "estimate",
+      "count": 15,
+      "more": 0,
+      "items": [
+       {
+        "name": "Your prompt",
+        "kind": "prompt",
+        "tokens": 4,
+        "target": "Fix the order form",
+        "target_kind": "text",
+        "times": 1,
+        "by": "person"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 1651,
+        "target": "read_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "read_note",
+        "kind": "note",
+        "tokens": 349,
+        "target": "01-Projects/Garden/Garden.md",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 1239,
+        "target": "write_note",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "write_note",
+        "kind": "note",
+        "tokens": 761,
+        "target": "01-Projects/Bakery/Oven.md",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 21407,
+        "target": "append_log_line",
+        "target_kind": "text",
+        "times": 2,
+        "by": "model"
+       },
+       {
+        "name": "append_log_line",
+        "kind": "tool",
+        "tokens": 4893,
+        "times": 2,
+        "by": "model"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 493,
+        "target": "Bash",
+        "target_kind": "text",
+        "times": 2,
+        "by": "model"
+       },
+       {
+        "name": "Bash",
+        "kind": "tool",
+        "tokens": 41,
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "Bash",
+        "kind": "tool",
+        "tokens": 166,
+        "target": "open-the-bakery.sh",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 1000,
+        "target": "Grep",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "Grep",
+        "kind": "tool",
+        "tokens": 1000,
+        "target": "Garden plans",
+        "target_kind": "text",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "Reply",
+        "kind": "reply",
+        "tokens": 245,
+        "target": "Read",
+        "target_kind": "text",
+        "times": 2,
+        "by": "model"
+       },
+       {
+        "name": "Read",
+        "kind": "file",
+        "tokens": 497,
+        "target": "<code>/Shop-Site/README.md",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       },
+       {
+        "name": "Read",
+        "kind": "tool",
+        "tokens": 206,
+        "target": "01-Projects/Garden/Garden.md",
+        "target_kind": "path",
+        "times": 1,
+        "by": "model"
+       }
+      ]
+     },
+     {
+      "at": "2026-03-10T07:00:00.000Z",
+      "kind": "start",
+      "tokens": 0,
+      "source": "estimate",
+      "count": 0,
+      "more": 0,
+      "items": []
+     }
+    ],
+    "earlier": 0,
+    "compactions": 0
+   }
+  }
+ },
+ {
+  "route": "POST /api/load-tree",
+  "request": {
+   "thread": "nope"
+  },
+  "status": 200,
+  "answer": {
+   "tree": null
+  }
  }
 ]

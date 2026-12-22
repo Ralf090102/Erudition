@@ -361,3 +361,30 @@ def build(tmp: Path, monkeypatch) -> Path:
     git(vault, "remote", "add", "origin", str(tmp / "remote.git"))
     git(vault, "push", "-q", "-u", "origin", "main")
     return vault
+
+
+# --- declared inputs (v20/05) ---------------------------------------------------------------
+
+INPUTS_BLOCK = """
+### Inputs
+- always: [[Oven|the oven]], how it bakes
+- when planning, version: `specs/vN/plan.md`, `specs/board.md`, `WHY.md`, [[Nowhere]]
+- when frost: `README.md`
+"""
+
+
+def declare_inputs(vault: Path) -> None:
+    """The Bakery's note declares `INPUTS_BLOCK`. Four of the personal
+    account's sessions read `docs/ovens.md`; three of them were asked for a
+    version, and two of those read a plan."""
+    note, code = vault / "01-Projects/Bakery/Bakery.md", vault.parent / "code/Shop-Site"
+    links = "- [[Garden]]\n- [[Oven]]\n"
+    note.write_text(note.read_text(encoding="utf-8").replace(links, links + INPUTS_BLOCK), encoding="utf-8", newline="\n")
+    ui_world.write(code, "docs/ovens.md", "x" * 6000)
+    ui_world.write(code, "WHY.md", "x" * 24_000)
+    for n in range(4):
+        log = Transcript(f"{n}4444444-2222-4333-8444-555555555555", code)
+        log.prompt("Which version is next?" if n else "Mend the form")
+        for rel in ("docs/ovens.md", *(["specs/v2/plan.md"] if n > 1 else [])):
+            log.tool("Read", {"file_path": str(code / rel)}, "text", 1000)
+        log.save(vault.parent / "home/.claude")

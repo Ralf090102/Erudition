@@ -68,6 +68,24 @@ button.head-link:hover { background: none; }
 .roadmap .bare li { padding: 6px 0; border-top: 1px solid var(--hairline); }
 .roadmap .bare li:first-child { border-top: 0; }
 
+/* The inputs: each file with its size at the right edge; one an input names
+   lies indented under it, what was read of it on a line of its own. */
+.inputs { margin-top: var(--spacing-xl); display: grid; gap: var(--spacing-md); }
+.inputs > .head { margin-bottom: 0; }
+.inputs > * { min-width: 0; }
+.inputs .bare > li { padding: 8px 0; border-top: 1px solid var(--hairline); }
+.inputs .bare > li:first-child { border-top: 0; padding-top: 0; }
+.inputs .file { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.inputs .file > * { min-width: 0; overflow-wrap: anywhere; }
+.inputs .file b { font-weight: 600; }
+.inputs .size { margin-left: auto; white-space: nowrap; }
+.inputs .target { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 0 10px; padding: 4px 0 0 14px; }
+.inputs .target > :first-child { grid-row: 1; }
+.inputs .target > * { grid-column: 1 / -1; }
+.inputs .target > :first-child:not(:last-child) { grid-column: 1; }
+.inputs .target > .size { grid-column: 2; grid-row: 1; }
+.inputs h3 { margin-bottom: 6px; font-weight: 400; }
+
 /* Activity: the timeline (home.css draws it), then the way to the rest. */
 .activity .earlier { padding-left: var(--spacing-timeline-indent); }
 

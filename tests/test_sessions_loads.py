@@ -90,6 +90,7 @@ def whole() -> Log:
 
 
 REPORTED = "<task-notification> <task-id>a1</task-id> </task-notificati…"
+SUMMED_UP = "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary>&quot;lint &amp;&amp; test&quot;\npassed</summary>\n</task-notification>"
 RELAYED_AS = '[T3 Code: the agent in T3 thread "Plan the beds" sent this…'
 MODEL, PROGRAM = {"by": "model"}, {"by": "program"}
 
@@ -121,6 +122,53 @@ def test_each_turn_holds_what_came_in_with_what_brought_it_in(tmp_path):
         ]),
         (at(19), "relay", RELAYED_AS, [(MESSAGE, {"by": "relay"}, None)]),
     ]
+
+
+def test_what_claude_code_records_itself_is_no_request(tmp_path):
+    """An interruption and its context commands start no turn and match no
+    input's word; a command of a skill does both."""
+    log = Log()
+    log.prompt("Plan the widget.")
+    for text in ("[Request interrupted by user for tool use]", "[Request interrupted by user]", "<command-name>/context</command-name>",
+                 "<command-name>/compact</command-name>", "<command-name>/tidy</command-name>"):
+        log.prompt(text)
+    record = read(log.data(), tmp_path)
+    assert [turn["text"] for turn in record.turns[1:]] == ["Plan the widget.", "/tidy"]
+    assert record.words == {"plan", "the", "widget", "tidy"}
+    assert [name for name, *_ in told(record)[1][3]] == ["Your prompt"] * 5
+
+
+@pytest.mark.parametrize("asked", [
+    "[Request interrupted by user] why did you stop? Plan the version",
+    [{"type": "text", "text": "[Request interrupted by user for tool use]"}, {"type": "text", "text": "Plan the version"}],
+    "<command-name>/context-map</command-name>\n<command-args>of the version</command-args>",
+    "<command-name>/compact:notes</command-name>\n<command-args>of the version</command-args>",
+])
+def test_a_request_that_starts_like_such_a_record_is_one(tmp_path, asked):
+    log = Log()
+    log.prompt("Go on.")
+    log.prompt(asked)
+    record = read(log.data(), tmp_path)
+    assert len(record.turns) == 3 and "version" in record.words
+
+
+def test_a_queued_prompt_with_a_picture_has_its_words(tmp_path):
+    log = Log()
+    attached(log, type="queued_command", commandMode="prompt",
+             prompt=[{"type": "text", "text": "Plan the widget"}, {"type": "image", "source": {"data": ""}}])
+    record = read(log.data(), tmp_path)
+    _, turn = told(record)
+    assert turn[2] == "Plan the widget" and [name for name, *_ in turn[3]] == ["Your prompt", "Image"]
+    assert record.words == {"plan", "the", "widget"}
+
+
+def test_a_background_tasks_turn_says_what_its_report_sums_up(tmp_path):
+    log = Log()
+    for report in (SUMMED_UP, SUMMED_UP.replace("</summary>", "")):
+        attached(log, type="queued_command", prompt=report, commandMode="task-notification", origin=TASK)
+    start, whole, cut = told(read(log.data(), tmp_path), "target")
+    assert whole[2] == '"lint && test" passed' and cut[2].startswith("<task-notification> <task-id>")
+    assert whole[3][0][2] == cut[3][0][2] == cut[2], "the item keeps the report's own first words"
 
 
 def test_a_compaction_starts_the_turns_again_and_what_waits_is_in_them(tmp_path):

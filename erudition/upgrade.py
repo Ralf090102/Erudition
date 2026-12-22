@@ -22,7 +22,10 @@ chain to exit, installs, and writes its result to
 once. Everything the child calls therefore uses the standard library only;
 erudition's own modules are imported inside the parent's functions.
 
-Never writes the pin, the manifest or the lock.
+Never writes the pin, the manifest, the lock or an account's settings: a
+hook that is new in the version reaches those through `erudition bootstrap`.
+Both doctors say so where they run; the background result says it (`NEXT`),
+since none runs there.
 """
 
 from __future__ import annotations
@@ -48,6 +51,7 @@ DIST = "erudition_mcp"
 INSTALL_TIMEOUT = 600
 DOCTOR_TIMEOUT = 120
 WAIT_SECONDS = 60
+NEXT = "↷ upgrade: now run erudition doctor; a hook that is new in this version needs erudition bootstrap, once per account"
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
 
 
@@ -523,6 +527,8 @@ def _report_background_run(paths: ToolPaths) -> None:
         stamp, _, rest = last.partition(" ")
         status, _, text = rest.partition(" ")
         print(f"{'✅' if status == 'ok' else '❌'} upgrade: background run at {stamp}: {text}")
+        if status == "ok":
+            print(NEXT)
     try:
         os.replace(paths.log, paths.seen)
     except OSError as exc:
