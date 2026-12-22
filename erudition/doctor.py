@@ -953,3 +953,57 @@ def run(argv: list[str]) -> int:
             print(f"erudition doctor: couldn't cache the result in {cache_path(vault, account)} ({exc})", file=sys.stderr)
         _publish(vault, bootstrap.configured_manifest_path(home))
     return 1 if r.failed else 0
+
+
+def doctor_line(result, account: str | None, now: dt.datetime | None = None) -> str | None:
+    """The one session-start line about doctor's cached `result` (what
+    `read_cached` returned), at most 200 bytes. Only IDs that
+    `read_cached` checked against `CHECK_IDS` and the two marks are
+    printed, never a record's detail or fix. None when nothing is wrong
+    and the result is fresh."""
+    named = f"erudition doctor --scope {account} from the personal account" if account else "erudition doctor"
+    short = "erudition doctor --scope <this scope> from the personal account" if account else "erudition doctor"
+    shown: list[str] = []
+    if isinstance(result, dict):
+        made = dt.datetime.strptime(result["generated_at"], CACHE_TIME).replace(
+            tzinfo=dt.timezone.utc
+        )
+        days = max(((now or dt.datetime.now(dt.timezone.utc)) - made).days, 0)
+        stale = days > 7
+        age = ("today" if days == 0 else f"{days}d ago") + (", stale" if stale else "")
+        shown = list(
+            dict.fromkeys(
+                f"{mark} {record['id']}"
+                for status, mark in (("fail", "❌"), ("warn", "⚠️"))
+                for record in result["checks"]
+                if record["status"] == status
+            )
+        )
+        if not shown and not stale:
+            return None
+
+    def build(run: str, count: int) -> str:
+        if result == "missing":
+            return f"doctor: no result on this host yet → run {run}"
+        if result == "unreadable":
+            return f"doctor: last result unreadable → rerun {run}"
+        if not shown:
+            return f"doctor ({age}): no problems then → rerun {run}"
+        rest = len(shown) - count
+        items = shown[:count] + ([f"+{rest} more"] if rest else [])
+        return f"doctor ({age}): {', '.join(items)} → run {run}"
+
+    lines = (build(run, count) for run in (named, short) for count in range(min(len(shown), 3), -1, -1))
+    return next(line for line in lines if len(line.encode("utf-8")) <= 200)
+
+
+def doctor_line_for(vault: Path, account: str | None, quiet_when_missing: bool = False) -> str | None:
+    """`doctor_line` for `account`'s cache on this host (None is the
+    personal account); no line for a missing file when `quiet_when_missing`.
+    Fails open: no line and one fixed stderr string."""
+    try:
+        result = read_cached(vault, host_key(), account or "personal")
+        return None if result == "missing" and quiet_when_missing else doctor_line(result, account)
+    except Exception:  # noqa: BLE001
+        print("doctor line skipped", file=sys.stderr)
+        return None

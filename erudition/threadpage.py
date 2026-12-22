@@ -35,7 +35,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Literal, TypeVar
 
-from erudition import access, contextsettings, dailynote, home, hooks, lint, logline, objectives, sessions, summarise, themes, threads
+from erudition import access, contextsettings, dailynote, home, hooks, lint, logline, objectives, projectnote, sessions, summarise, themes, threads
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
 from erudition.manifest import folded, host_key
@@ -1002,7 +1002,7 @@ def project_of(config: EruditionConfig, cwd: str, view: AccountView | None) -> l
     the vault, outside the projects folder, and for a repo without one."""
     declared = Vault.of(config)
     vault, manifest = config.vault_path, declared.manifest
-    repo, _ = hooks._repo_of(manifest, cwd)
+    repo, _ = projectnote.repo_of(manifest, cwd)
     code = Path((manifest.current_host()[1] or {}).get("projects_root") or "").expanduser()
     if not repo or hooks._inside(cwd, vault) or hooks._inside(str(vault), code / repo):
         return None
@@ -1010,8 +1010,8 @@ def project_of(config: EruditionConfig, cwd: str, view: AccountView | None) -> l
     root = interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
     names = view.projects(root) if view else [Path(rel).stem for rel in access._project_notes(vault, root)]
     mapped = manifest.automation.project_for(repo)
-    name = mapped if mapped in names else hooks._project_by_repo(vault, view, root, names, repo)
-    return hooks._project_note(vault, view, root, name) if name else None
+    name = mapped if mapped in names else projectnote.project_by_repo(vault, view, root, names, repo)
+    return projectnote.project_note(vault, view, root, name) if name else None
 
 
 def _project_row(note: lint.Note | None, view: AccountView | None) -> dict[str, str] | None:

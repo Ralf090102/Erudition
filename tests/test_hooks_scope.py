@@ -12,7 +12,7 @@ import pytest
 
 from conftest import approve
 
-from erudition import access, digest, hooks, state
+from erudition import access, brief as brief_module, digest, hooks, state
 from erudition.summarise import Summary
 
 TODAY = dt.date.today()
@@ -190,7 +190,7 @@ def test_session_start_brief_for_a_mapped_repo(env, capsys):
     assert "kickoff call" in brief and "fixed deploy" in brief
     for text in PERSONAL:
         assert text not in brief
-    assert len(brief.encode("utf-8")) <= hooks.BRIEF_LIMIT
+    assert len(brief.encode("utf-8")) <= brief_module.BRIEF_LIMIT
 
 
 def test_unmapped_repo_gets_the_index_note_brief(env, capsys):
@@ -237,11 +237,11 @@ def test_oversize_brief_is_capped_and_keeps_the_header(env, capsys):
                      encoding="utf-8")
     _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     brief = _context(out)
-    assert len(brief.encode("utf-8")) <= hooks.BRIEF_LIMIT + 1
+    assert len(brief.encode("utf-8")) <= brief_module.BRIEF_LIMIT + 1
     assert "Next ticket" not in brief and "Recent Log" not in brief
     assert brief.endswith("- 2026-12-04 Deploy on Fly.\n")
     assert brief.startswith("Scope tundra · repo Tundra-Playground → [[Amber]]")
-    assert "Now:" in brief and "x" * (hooks._BRIEF_ITEM_CHARS + 1) not in brief
+    assert "Now:" in brief and "x" * (brief_module._BRIEF_ITEM_CHARS + 1) not in brief
     assert "- (14 more, and full text in [[Amber#State]])" in brief
     assert "full text in [[Amber#Gotchas]])" in brief
 
@@ -332,11 +332,11 @@ def test_gotchas_are_capped_with_a_pointer_to_the_note(env, capsys):
     brief = _brief(env, capsys)
     block = brief.split("Gotchas:\n", 1)[1].split("\n\n", 1)[0].splitlines()
     *items, pointer = block
-    assert len("\n".join(items).encode("utf-8")) <= hooks._BRIEF_GOTCHAS_BYTES
-    assert all(len(item) <= hooks._BRIEF_GOTCHA_CHARS and item.endswith("…") for item in items)
+    assert len("\n".join(items).encode("utf-8")) <= brief_module._BRIEF_GOTCHAS_BYTES
+    assert all(len(item) <= brief_module._BRIEF_GOTCHA_CHARS and item.endswith("…") for item in items)
     assert items[0].startswith("- **Gotcha 0.**")
     assert pointer == f"- ({30 - len(items)} more, and full text in [[Amber#Gotchas]])"
-    assert "Recent decisions:" in brief and len(brief.encode("utf-8")) <= hooks.BRIEF_LIMIT
+    assert "Recent decisions:" in brief and len(brief.encode("utf-8")) <= brief_module.BRIEF_LIMIT
 
 
 def test_one_clipped_gotcha_still_points_to_the_note(env, capsys):
@@ -1000,8 +1000,8 @@ def test_long_where_list_points_to_the_state_section(env, capsys):
     items = "".join(f"- look {i}\n" for i in range(9))
     _amber(env, state=f"\n## State\n**Where to look first:**\n{items}")
     block = _brief(env, capsys).split("Where to look first:\n", 1)[1].split("\n\n", 1)[0].splitlines()
-    assert block == [f"- look {i}" for i in range(hooks._BRIEF_WHERE_ITEMS)] + [
-        f"- ({9 - hooks._BRIEF_WHERE_ITEMS} more, and full text in [[Amber#State]])"]
+    assert block == [f"- look {i}" for i in range(brief_module._BRIEF_WHERE_ITEMS)] + [
+        f"- ({9 - brief_module._BRIEF_WHERE_ITEMS} more, and full text in [[Amber#State]])"]
 
 
 def test_gotcha_with_inner_double_space_is_not_reported_clipped(env, capsys):
