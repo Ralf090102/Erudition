@@ -30,12 +30,12 @@ Between waves 1 and 2 the coordinator commits the seam below. Wave 2's tickets t
 
 ## The seam (coordinator, after wave 1)
 
-- `ui.py`: `POST /api/load-tree` `{thread}` → `{"tree": self.threads.load_tree(thread, view)}`, and `POST /api/inputs` `{path}` → `{"inputs": self.inputs.document(path, view)}`, refusals as `/api/roadmap`'s.
-- `threadpage.py`: `Threads.load_tree(thread, view)` finds the bound session and its record as `_context` does, with the split already kept (`sessions.kept_split`; it never asks the program), and calls `loadtree.document(config, provider, record, split, view)`; `loadtree.py` returns None until 03.
+- `ui.py`: `POST /api/load-tree` `{thread}` → `{"tree": …}` from `loadtree.document(config, session, view)`, and `POST /api/inputs` `{path}` → `{"inputs": self.inputs.document(path, view)}`, refusals as `/api/roadmap`'s.
+- `threadpage.py`: `Threads.session(thread, view) -> KeptSession | None` finds the bound session and its record as `_context` does, with the split already kept (`sessions.kept_split`; it never asks the program). `loadtree.py` imports `threadpage` (it needs `Shown`), never the other way round; its `document` returns None until 03.
 - `inputsread.py`: `class Comparison(config)` with `document(path, view)` and `stop()`; both do nothing until 05. The server keeps one and stops it beside `warmer`.
-- `projectnote.py`, with their tests, the two rules 03 and 05 share:
-  - `session_project(config, folder, view)`: `threadpage.project_of`, and for a folder that is gone (a deleted worktree) the project whose repo's folder name is a part of its path below the home folder, case aside;
-  - `session_roots(manifest, repo, folders) -> list[Path]`: where the repo's files lie for a session that was in `folders`: the checkout of each folder that `repo_of` gives this repo, the outermost of the folders that are gone and that the rule above gives this repo, and the repo's folder under `projects_root`. A folder of another repo, the home folder or a folder above the repo is never one. `repo_path(path, roots) -> str | None` compares as `transcript._inside` does (letter case, separators, `/c/…` for `C:/…`).
+- `sessionrepo.py`, with its tests: the two rules 03 and 05 share, in a module of their own.
+  - `of(config, folder, view) -> SessionRepo(note, repo) | None`: `threadpage.project_of`, and for a folder that is gone (a deleted worktree) the project whose repo's folder name is a part of its path below the home folder, case aside;
+  - `roots(config, repo, folders)`: where the repo's files lie for a session that was in `folders`: the checkout of each folder that `repo_of` gives this repo, the worktree a folder that is gone was in (else the outermost of the gone folders the rule above gives this repo), and the repo's folder under `projects_root`. A folder of another repo, the home folder or a folder above the repo is never one. `repo_path(path, roots) -> str | None` compares as `transcript._inside` does (letter case, separators).
 - `sessions.py`: `named_by` of a hook's text gets `hint: true` when the text holds a line `inputs.is_hint` knows, and only then does a hook's mention win over a later one; `Record.words` uses `inputs.prompt_words`.
 - `peek.js`: a note's link inside `.how` and inside `.inputs` opens the peek, as one in Story does.
 - `CLAUDE.md`: the two modules in the page's layers.

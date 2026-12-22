@@ -112,6 +112,17 @@ class Bound:
     at: str
 
 
+@dataclass(frozen=True)
+class KeptSession:
+    """A thread's session as this machine already knows it: `split` is the
+    last one asked for, None when it no longer fits."""
+
+    bound: Bound
+    provider: sessions.Provider
+    record: sessions.Record
+    split: sessions.Split | None
+
+
 
 
 def _file(vault: Path, thread: str, suffix: str) -> Path:
@@ -533,6 +544,16 @@ class Threads:
         folder = None if access.same_folder(bound.config_dir, access.personal_config_dir()) else bound.config_dir
         split = sessions.split_for(sessions.PROVIDERS[bound.provider], record, bound.account, folder, self._cache(), vault=self.vault)
         return _split_json(split, Shown(self.vault, view)) if split else None
+
+    def session(self, thread: str, view: AccountView | None) -> KeptSession | None:
+        """The thread's session as its transcript has it, with the split
+        already kept: it asks no program."""
+        bound = lookup(self.vault, thread, view)
+        record = self._record(bound)
+        if bound is None or record is None or not record.started:
+            return None
+        provider = sessions.PROVIDERS[bound.provider]
+        return KeptSession(bound, provider, record, sessions.kept_split(provider, record, bound.account, self._cache()))
 
     def context_settings(self, thread: str, view: AccountView | None) -> dict[str, Any]:
         """`settings`: what the thread's account's `settings.json` says
