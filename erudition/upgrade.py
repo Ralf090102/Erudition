@@ -445,12 +445,13 @@ class Host:
 def _pin(vault: Path | None, strict: bool) -> str | None:
     """The vault's `erudition_version`, or None. An unreadable manifest
     refuses when `strict`, and reads as no pin otherwise (`--to` needs none)."""
-    from erudition.manifest import ManifestError, load_manifest
+    from erudition.manifest import ManifestError
+    from erudition.vault import Vault
 
     if vault is None:
         return None
     try:
-        pin = load_manifest(vault).erudition_version
+        pin = Vault(vault).manifest.erudition_version
     except ManifestError as exc:
         if strict:
             raise Refusal(str(exc)) from exc

@@ -46,8 +46,8 @@ from pathlib import Path
 from erudition import access, config, dailynote, logline
 from erudition.access import PERSONAL, AccessTable
 from erudition.git_utils import git_output, in_projects_root, linked_worktree
-from erudition.interface import load_interface
-from erudition.manifest import host_key, load_manifest, same_path_key
+from erudition.manifest import host_key, same_path_key
+from erudition.vault import Vault
 
 RULES_VERSION = 3
 """1: 0.7.0–0.7.1. 2: read-only repos keep their `Edit` rule (0.7.2).
@@ -108,12 +108,13 @@ def survey(root: Path | None) -> Survey:
 def live_hints(vault: Path) -> Hints:
     """The live manifest's `[automation.projects]` and the note interface's
     projects folder; empty defaults when either can't be read."""
+    declared = Vault(vault)
     try:
-        manifest = load_manifest(vault)
+        manifest = declared.manifest
     except Exception:  # noqa: BLE001
         return {}, access.DEFAULT_PROJECTS_NOTES
     try:
-        interface = load_interface(vault, manifest)
+        interface = declared.interface
     except Exception:  # noqa: BLE001
         interface = None
     notes = interface.folders.projects.strip("/") if interface else access.DEFAULT_PROJECTS_NOTES
@@ -173,7 +174,7 @@ def _personal_memory_dir(vault: Path) -> Path | None:
     if not personal and os.environ.get("ERUDITION_LOCAL_MEMORY_DIR"):
         return None
     try:
-        return config.load_config(vault, in_cwd=False).local_memory_dir
+        return config.from_machine(vault).local_memory_dir
     except (config.EruditionConfigError, OSError, ValueError):
         return None
 

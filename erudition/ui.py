@@ -46,11 +46,11 @@ import erudition
 from erudition import access, capture, doctor, home, launch, lint, logline, memories, objectives, pending, project
 from erudition import reader, refusals, roadmap, syncing, themes, threadpage
 from erudition.access import AccountView
-from erudition.config import EruditionConfig, load_config
+from erudition.config import EruditionConfig, from_machine
 from erudition.dailynote import WORKDIR, ensure_workdir, read_json
 from erudition.git_utils import commit_write
-from erudition.interface import load_interface
-from erudition.manifest import host_key, load_manifest
+from erudition.manifest import host_key
+from erudition.vault import Vault
 
 LOOPBACK = "127.0.0.1"
 STATE = "ui.json"
@@ -683,7 +683,7 @@ class Server(ThreadingHTTPServer):
         if not isinstance(query, str) or not isinstance(project, str | None) or not isinstance(archive, bool):
             raise Refused(400, "query is a text, project one or null, archive true or false.")
         vault = self.config.vault_path
-        interface = load_interface(vault, load_manifest(vault, self.config.manifest_path))
+        interface = Vault.of(self.config).interface
         return reader.search(vault, view, interface, query, project=project or None, archive=archive,
                              extra=self._memories_outside(view))
 
@@ -908,7 +908,7 @@ class Server(ThreadingHTTPServer):
             return self._resolve_for(view, _DraftRequest.read(body))
         request = _DraftRequest.read(body)
         vault, ids = self.config.vault_path, [*request.approve, *request.discard]
-        interface = load_interface(vault, load_manifest(vault, self.config.manifest_path))
+        interface = Vault.of(self.config).interface
         if interface is None:
             raise Refused(400, "The vault declares no note interface.")
         today = dt.datetime.now().date()
@@ -931,7 +931,7 @@ class Server(ThreadingHTTPServer):
         touch is answered as one that doesn't exist, and every reason is a
         fixed sentence."""
         vault, today = self.config.vault_path, dt.datetime.now().date()
-        interface = load_interface(vault, load_manifest(vault, self.config.manifest_path))
+        interface = Vault.of(self.config).interface
         if interface is None:
             raise Refused(400, "The vault declares no note interface.")
         share = pending.scope_review(vault, interface, view, request.approve, request.discard, request.edits,
@@ -1395,7 +1395,7 @@ def run(argv: list[str], limits: Limits | None = None, doctor_command: tuple[str
     args = parser.parse_args(argv)
     account = None
     try:
-        config = load_config(in_cwd=False)
+        config = from_machine()
         account = access.current_account(config.vault_path)
         if account.kind == "foreign":
             print(f"Refused: {access.NOT_APPROVED}.")

@@ -22,8 +22,9 @@ from typing import Any
 from erudition import access, git_utils, home, lint, logline, objectives, reader, render, search_index
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
-from erudition.interface import Interface, load_interface
-from erudition.manifest import folded, load_manifest, path_under
+from erudition.interface import Interface
+from erudition.manifest import folded, path_under
+from erudition.vault import Vault
 
 DECISIONS_SHOWN = 3
 IN_THREAD_FROM = 12
@@ -66,7 +67,7 @@ class _Project:
         except OSError:
             raise reader.NoNote from None
         self.note = lint.parse_note(self.rel, text, len(text))
-        self.interface = load_interface(self.vault, load_manifest(self.vault, config.manifest_path))
+        self.interface = Vault.of(config).interface
         _refuse_other_types(self.rel, self.note, self.interface)
         self.name = search_index.stem(self.rel)
 

@@ -240,7 +240,7 @@ def test_the_memory_mirror_check_does_not_swallow_an_unexpected_error(tmp_path, 
     def boom(*args, **kwargs):
         raise RuntimeError("disk on fire")
 
-    monkeypatch.setattr(hooks, "load_manifest", boom)
+    monkeypatch.setattr("erudition.vault.load_manifest", boom)
     config = types.SimpleNamespace(vault_path=tmp_path, manifest_path="System/machines.toml")
 
     with pytest.raises(RuntimeError, match="disk on fire"):

@@ -32,7 +32,8 @@ import erudition
 from erudition import access, bootstrap, refusals, summarise
 from erudition.dailynote import WORKDIR, read_json, write_atomic
 from erudition.git_utils import git_output, run_git
-from erudition.manifest import ( DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, ManifestError, host_key, load_manifest, )
+from erudition.manifest import ( DEFAULT_MANIFEST_PATH, DEFAULT_SUMMARIZER, Manifest, ManifestError, host_key, )
+from erudition.vault import Vault
 
 BOOTSTRAP = "erudition bootstrap"
 
@@ -925,7 +926,7 @@ def _publish(vault: Path, manifest_path: str) -> None:
     from erudition import health
 
     try:
-        health.publish(vault, load_manifest(vault, manifest_path), manifest_path, dt.datetime.now(dt.timezone.utc))
+        health.publish(vault, Vault(vault, manifest_path).manifest, manifest_path, dt.datetime.now(dt.timezone.utc))
     except (OSError, ManifestError) as exc:
         print(f"erudition doctor: couldn't publish this machine's health ({exc})", file=sys.stderr)
 

@@ -137,15 +137,33 @@ def configured_vault_path() -> Path | None:
     return _vault_dir(raw) if raw else None
 
 
+def from_working_folder() -> EruditionConfig:
+    """The config for what a person or their MCP client starts in a folder: an
+    `erudition.toml` there, which a session can write, counts before the user-level file."""
+    return load_config()
+
+
+def from_project_folder() -> EruditionConfig:
+    """The config for a vault's own session hooks: Claude Code's $CLAUDE_PROJECT_DIR is
+    the vault unless ERUDITION_VAULT_PATH says otherwise, so the vault's settings.json
+    needs no env block."""
+    return load_config(project_dir=os.environ.get("CLAUDE_PROJECT_DIR") or None)
+
+
+def from_machine(vault: Path | None = None) -> EruditionConfig:
+    """The config this machine is set up with, never the working folder's, which a
+    session can write. A caller that already has its `vault` passes it, and then a
+    machine with no vault configured is no error."""
+    return load_config(vault, in_cwd=False)
+
+
 def load_config(project_dir: str | Path | None = None, in_cwd: bool = True) -> EruditionConfig:
-    """Resolve Erudition's configuration. Raises EruditionConfigError with a clear
+    """Resolve Erudition's configuration. A caller picks one of the three sources above
+    instead (R6). Raises EruditionConfigError with a clear
     message if no vault path is configured or the configured path doesn't exist.
 
-    project_dir is for hooks: they pass Claude Code's $CLAUDE_PROJECT_DIR so a
-    vault's own hooks bind to that vault with no env block in settings. It ranks
-    below ERUDITION_VAULT_PATH and above every config file. The MCP server never
-    passes it. `in_cwd=False` skips `erudition.toml` in the working folder,
-    which a scoped session can write.
+    project_dir ranks below ERUDITION_VAULT_PATH and above every config file.
+    `in_cwd=False` skips `erudition.toml` in the working folder.
     """
     file_data = _file_data(in_cwd)
 

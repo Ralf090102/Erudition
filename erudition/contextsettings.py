@@ -47,7 +47,8 @@ from pathlib import Path
 from typing import Literal
 
 from erudition import access, bootstrap, dailynote, denyrules
-from erudition.manifest import ManifestError, host_key, load_manifest
+from erudition.manifest import ManifestError, host_key
+from erudition.vault import Vault
 
 SERVER_STATES = ("on", "off")
 SKILL_STATES = ("on", "off", "name-only")
@@ -144,7 +145,7 @@ def account(vault: Path, name: str) -> Account:
     if folder is None or not folder.is_dir():
         raise Refused("this account has no config folder on this machine", str(folder))
     try:
-        manifest = load_manifest(vault)
+        manifest = Vault(vault).manifest
     except ManifestError as exc:
         raise Refused(SETUP_UNREADABLE, str(exc)) from exc
     return Account(vault, name, folder, _protected(vault, manifest, name))

@@ -33,8 +33,8 @@ import sys
 from pathlib import Path
 
 from erudition import access, logline
-from erudition.interface import load_interface
-from erudition.manifest import host_key, load_manifest
+from erudition.manifest import host_key
+from erudition.vault import Vault
 
 FIXED = ("job search", "side hustle", "side-hustle", "Garmin")
 SKIP_RECORDS = {"last-prompt", "queue-operation", "custom-title", "api-request", "api-request-blob",
@@ -45,14 +45,14 @@ SKIP_ATTACHMENTS = {"prompt_snapshot", "queued_command"}
 def _vault(arg: str | None) -> Path:
     if arg:
         return Path(arg).expanduser().resolve()
-    from erudition.config import load_config
+    from erudition.config import from_working_folder
 
-    return load_config().vault_path
+    return from_working_folder().vault_path
 
 
 def _table(vault: Path, account_id: str) -> access.AccessTable:
     lock = access.load_lock(vault)
-    table = lock if isinstance(lock, access.AccessTable) else load_manifest(vault).access
+    table = lock if isinstance(lock, access.AccessTable) else Vault(vault).manifest.access
     if account_id not in table.accounts or account_id == access.PERSONAL:
         known = ", ".join(sorted(a for a in table.accounts if a != access.PERSONAL)) or "none"
         raise SystemExit(f"no account {account_id!r} in the vault's access table (known: {known})")
@@ -79,7 +79,7 @@ def _visible_text(vault: Path, interface, table: access.AccessTable, account_id:
 
 def terms(vault: Path, account_id: str) -> list[str]:
     table = _table(vault, account_id)
-    interface = load_interface(vault, load_manifest(vault))
+    interface = Vault(vault).interface
     root = interface.folders.projects.strip("/") if interface else access.DEFAULT_PROJECTS_NOTES
 
     def can_read(note: Path) -> bool:

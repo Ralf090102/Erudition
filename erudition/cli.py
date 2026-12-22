@@ -32,9 +32,9 @@ def account_refusal(what: str, rest: list[str]) -> str | None:
         vault = Path(rest[rest.index("--vault") + 1]).expanduser()
     else:
         try:
-            from erudition.config import load_config
+            from erudition.config import from_working_folder
 
-            vault = load_config().vault_path
+            vault = from_working_folder().vault_path
         except Exception:  # noqa: BLE001
             vault = Path(".")
     account = access.current_account(vault)

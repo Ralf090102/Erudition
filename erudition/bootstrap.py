@@ -25,7 +25,8 @@ from typing import Callable, Sequence
 
 from erudition import access, review, threads
 from erudition.dailynote import _retrying, read_json, write_atomic
-from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, load_manifest, path_under
+from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, ManifestError, host_key, path_under
+from erudition.vault import Vault
 
 
 class Run:
@@ -189,7 +190,7 @@ def step_host(run: Run, vault: Path, manifest: Manifest) -> Manifest:
         new = inserted
     write_atomic(vault, path, new, newline="\n")
     run.done("host", action.replace("add", "added", 1))
-    return load_manifest(vault)
+    return Vault(vault).manifest
 
 
 def _ask_field(run: Run, manifest: Manifest, key: str, field: str, required: bool) -> str | None:
@@ -987,13 +988,13 @@ def _render_scope_claude_md(vault: Path, manifest: Manifest, scope: Scope) -> st
     {projects} and {vault} filled; other braces stay. The scope's projects
     are looked up in the note interface's projects folder, else 01-Projects,
     as the MCP server does."""
-    from erudition.interface import InterfaceError, load_interface
+    from erudition.interface import InterfaceError
 
     template = _read(vault / scope.claude_md) if scope.claude_md else None
     if template is None:
         return None
     try:
-        interface = load_interface(vault, manifest)
+        interface = Vault.with_manifest(vault, manifest).interface
     except InterfaceError:
         interface = None
     projects_root = interface.folders.projects.strip("/") if interface else "01-Projects"
@@ -1202,7 +1203,7 @@ def vault_manifest(fail: Callable[[str, str, str], object], vault: Path | None, 
         fail("vault", why, bad)
         return None
     try:
-        return load_manifest(vault)
+        return Vault(vault).manifest
     except ManifestError as exc:
         fail("vault", str(exc), f"fix {DEFAULT_MANIFEST_PATH}")
         return None
