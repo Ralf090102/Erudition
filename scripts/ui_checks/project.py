@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from ui_check import *  # noqa: F403
 from ui_checks.shell import from_the_top
+from ui_checks.views import peek_of, peeks, read_on
 
 PROJECT = f"#/project/{BAKERY}"
 GARDEN_NOTE, KILN = "01-Projects/Garden/Garden.md", "01-Projects/Kiln/Kiln.md"
@@ -589,6 +590,7 @@ def check_a_node_of_the_links_graph_opens_its_note(site: Callable[..., Site]) ->
     s = site(eight, page_world)
     drawn(s.page)
     graph_of(s.page).get_by_role("link", name="Water wheel", exact=True).click()
+    read_on(s.page)
     s.page.locator("#app .note").wait_for()
     assert s.page.url.endswith("#/note/01-Projects/Mill/Water%20wheel.md"), s.page.url
     s.page.go_back()
@@ -863,3 +865,41 @@ def check_the_links_graph_reads_well_night_and_day(site: Callable[..., Site], sh
             page.set_viewport_size({"width": 1280, "height": 900})
             page.screenshot(path=shots / f"links-{name}-{called}-page-1280.png", full_page=True)
             s.close()
+
+
+# --- v19/05: the peek ---------------------------------------------------------
+
+
+def check_a_note_in_the_projects_links_opens_a_peek(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at=PROJECT)
+    peeks(page, graph_of(page).get_by_role("link", name="Oven", exact=True), "Oven", "It stays hot for an hour.")
+    page.locator("#app .links").get_by_role("button", name="As a list").click()
+    peeks(page, page.locator("#app .link-groups").get_by_role("link", name="Oven", exact=True), "Oven", "It stays hot for an hour.")
+
+
+def check_only_the_named_links_open_a_peek(site: Callable[..., Site]) -> None:
+    """The rest go where they went (v19/05, eval 2): out of a project's
+    facts, a project in its Links, a day of the Log, a draft's note, a search
+    result that opens the Log."""
+    def wordy(vault: Path) -> None:
+        shop(vault)
+        note = (vault / BAKERY).read_text(encoding="utf-8")
+        ui_world.write(vault, BAKERY, note.replace("Each lost order costs a day.\n", "Each lost order costs a day.\n\nMore of the why.\n"))
+
+    s = site(wordy, page_world)
+    page = s.beside(SHOP)
+
+    def goes(at: str, link: Callable[[Page], Locator], to: str, page: Page = page) -> None:
+        go(page, at)
+        link(page).click()
+        page.wait_for_function("to => decodeURIComponent(location.hash).startsWith(to)", arg=to)
+        assert peek_of(page).count() == 0, at
+
+    goes(PROJECT, lambda page: page.get_by_role("link", name="Open the note"), f"#/note/{BAKERY}")
+    goes(PROJECT, lambda page: page.get_by_role("link", name=re.compile(r"^The rest of \w+ in the note$")).first, f"#/note/{BAKERY}?at=")
+    goes(PROJECT, lambda page: graph_of(page).get_by_role("link", name="Garden", exact=True), f"#/project/{GARDEN_NOTE}")
+    goes("#/waiting", lambda page: page.locator("#app .item a[href^='#/note/']").first, "#/note/")
+    goes("#/log", lambda page: page.locator("#log h2 a").first, "#/note/Daily/")
+    theirs = s.beside("thread-bakery", "acme")
+    goes("#/search/form", lambda page: page.locator(".hit").get_by_role("link", name="10 Mar").first, "#/log?day=2026-03-10", theirs)

@@ -50,8 +50,8 @@ export function startOver() {
   S.out = true;
   S.entry = null;
   edits.clear();
-  for (const id of ["app", "toasts", "said", "gone"]) $(id).replaceChildren();
-  $("bar").hidden = $("gone").hidden = true;
+  for (const id of ["app", "peek", "toasts", "said", "gone"]) $(id).replaceChildren();
+  $("bar").hidden = $("gone").hidden = $("peek").hidden = $("peek-scrim").hidden = true;
   $("q").value = $("capture-text").value = "";
   document.title = "Erudition";
   location.reload();

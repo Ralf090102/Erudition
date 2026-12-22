@@ -1,7 +1,7 @@
 /* What happened, newest first: one row per event, days between them. */
 
-import {S} from "./state.js";
-import {h, btn, muted, noteLink, fold, flip} from "./dom.js";
+import {S, address} from "./state.js";
+import {h, btn, muted, fold, flip} from "./dom.js";
 import {plain, plural, stem, time, dayOf, dayName, percent, tokens} from "./format.js";
 
 export const event = (at, ...kids) => h("li", {}, h("span", {class: "small muted at"}, at), h("div", {}, kids));
@@ -54,11 +54,13 @@ export function storyPart(story, context, shown, more, commands) {
     whole && commands && story.commands_more ? muted(plural(story.commands_more, "earlier command")) : null);
 }
 
-const link = path => noteLink(path, stem(path));
+/* One note can stand in several events: the event is in its link's key, so
+   the focus goes back to the one it left. */
+const link = (path, {kind, at}) => h("a", {href: address("note", path), "data-k": `story ${kind} ${at} ${path}`}, stem(path));
 const KINDS = {
-  read: ({paths, first}) => paths.size === 1 ? h("p", {}, "Read ", link([...paths][0]))
-    : fold(`read ${first}`, `Read ${plural(paths.size, "note")}`, h("ul", {class: "bare"}, [...paths].map(path => h("li", {}, link(path))))),
-  changed: one => [h("p", {}, one.created ? "Wrote " : "Changed ", link(one.path)), change(one)],
+  read: ({kind, paths, first: at}) => paths.size === 1 ? h("p", {}, "Read ", link([...paths][0], {kind, at}))
+    : fold(`read ${at}`, `Read ${plural(paths.size, "note")}`, h("ul", {class: "bare"}, [...paths].map(path => h("li", {}, link(path, {kind, at}))))),
+  changed: one => [h("p", {}, one.created ? "Wrote " : "Changed ", link(one.path, one)), change(one)],
   logged: one => [one.project ? muted(one.project) : null, h("p", {}, "Logged: ", plain(one.what), one.outcome ? h("span", {class: "muted"}, ` → ${plain(one.outcome)}`) : null)],
   compacted: (one, context) => [h("p", {}, h("b", {}, "Compacted")), one.before ? muted(context?.limit
     ? `From ${percent(Math.min(one.before / context.limit, 1))} to ${percent(one.after / context.limit)}` : `From ${tokens(one.before)} to ${tokens(one.after)} tokens`) : null],
