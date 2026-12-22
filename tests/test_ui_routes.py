@@ -16,7 +16,7 @@ import pytest
 
 import erudition
 import page_world
-from erudition import refusals, syncing, themes, threadpage, ui
+from erudition import logline, refusals, syncing, themes, threadpage, ui
 from erudition.config import load_config
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from page_world import git
@@ -190,7 +190,8 @@ def test_half_a_character_in_a_transcript_breaks_no_answer(visit, vault):
     ("/api/objectives", {"path": BAKERY, "request": {"do": "add", "text": HALF}}),
     ("/api/memories/change", {"id": HALF, "version": HALF, "text": HALF}), ("/api/memories/delete", {"id": HALF, "version": HALF}),
     ("/api/memories/undo", {"undo": HALF}), ("/api/ping", {"page": HALF, "thread": HALF}), ("/api/sync", {"push_access": HALF}),
-    ("/api/drafts", {"approve": [HALF], "expected": {HALF: HALF}})])
+    ("/api/drafts", {"approve": [HALF], "expected": {HALF: HALF}}),
+    ("/api/capture", {"id": HALF, "text": "Order seeds"}), ("/api/capture", {"id": "a", "text": HALF})])
 @pytest.mark.parametrize("account", ["", "acme"])
 def test_half_a_character_in_a_request_breaks_no_answer(visit, account, path, body):
     assert post(visit(account), path, body)[0] != 500
@@ -235,6 +236,8 @@ def test_a_tick_is_stamped_with_the_servers_day(visit):
     ("/api/memories/undo", {"undo": None}), ("/api/sync", {"push_access": 1}), ("/api/settings", {}),
     ("/api/settings", {"open_in_threads": "no"}), ("/api/settings", {"accent": "blue"}), ("/api/settings", {"appearance": "sepia"}),
     ("/api/settings", {"theme": ""}), ("/api/settings", {"theme": "x", "accent": "#zzzzzz"}), ("/api/count", {"what": "steps"}), ("/api/ping", {"page": "a", "thread": 3}),
+    ("/api/capture", {"id": "a"}), ("/api/capture", {"text": "x"}), ("/api/capture", {"id": "a", "text": " \n"}),
+    ("/api/capture", {"id": "a", "text": "x" * 501}), ("/api/capture", {"id": "a" * 129, "text": "x"}),
 ])
 def test_a_body_of_another_shape_is_refused(visit, path, body):
     status, answer = post(visit(), path, body)
@@ -267,12 +270,44 @@ def test_a_step_that_fails_after_the_write_is_a_fixed_sentence_for_an_account(vi
 
 
 def test_a_vault_another_program_writes_to_is_busy_and_answered(visit, vault):
-    from erudition import logline
-
     server = visit()
     with logline.vault_lock(vault):
         status, answer = post(server, "/api/objectives", {"path": BAKERY, "request": {"do": "add", "text": "Late"}})
     assert (status, answer["state"]) == (200, "busy")
+
+
+def test_a_capture_is_written_and_synced_once(visit, vault):
+    server = visit(sync_join=0.1)
+    synced(server)
+    before, body = commits(vault), {"id": "a", "text": "Ask about\nthe seeds"}
+    assert server.home()["rail"]["capture"] is True
+    status, answer = post(server, "/api/capture", body)
+    assert (status, answer["state"], answer["warnings"]) == (200, "done", [])
+    assert re.fullmatch(r"00-Inbox/2026-03-10 \d{4} Ask about the seeds\.md", answer["path"])
+    assert (vault / answer["path"]).read_text(encoding="utf-8").endswith("\n\nAsk about the seeds\n")
+    assert synced(server)["sync"]["state"] == "synced" and commits(vault) == before + 1
+    last = synced(server)["sync"]
+    assert post(server, "/api/capture", body)[1] == {"state": "kept", "path": answer["path"], "warnings": []}
+    time.sleep(0.5)
+    assert synced(server)["sync"] == last
+
+
+def test_an_account_with_no_inbox_is_refused_and_logged(visit, vault):
+    acme = visit("acme")
+    assert acme.home()["rail"]["capture"] is False
+    status, answer = post(acme, "/api/capture", {"id": "a", "text": "Order seeds"})
+    assert (status, answer) == (403, {"error": "This account has no inbox to add to."})
+    [told] = [entry for entry in refusals.read(vault) if entry["action"] == "write"]
+    assert (told["account"], told["surface"], told["path"]) == ("acme", "ui", "00-Inbox")
+    assert not (vault / "00-Inbox").exists() and "Order seeds" not in json.dumps(told)
+
+
+def test_a_capture_waits_for_no_vault_another_program_writes_to(visit, vault):
+    server = visit()
+    with logline.vault_lock(vault):
+        assert post(server, "/api/capture", {"id": "a", "text": "Late"}) == \
+            (503, {"error": "Another program is writing to the vault. Try again."})
+    assert post(server, "/api/capture", {"id": "a", "text": "Late"})[1]["state"] == "done"
 
 
 # --- sync --------------------------------------------------------------------------------

@@ -23,7 +23,7 @@ from pathlib import Path
 from typing import Any
 
 import erudition
-from erudition import access, access_cli, dailynote, doctor, health, lint, logline, pending, refusals, render
+from erudition import access, access_cli, capture, dailynote, doctor, health, lint, logline, pending, refusals, render
 from erudition.config import EruditionConfig
 from erudition.interface import Interface, load_interface
 from erudition.manifest import Manifest, host_key, load_manifest
@@ -421,8 +421,13 @@ class _Home:
                           "last_seen": max((entry.checked_at for entry in machine.accounts.values()), default=None)}
                          for machine in self.machines],
             "account": {"vault": self.vault.name, "name": self.account, "reads": self.reads()},
+            "capture": self.may_capture(),
             "problems": live.problems,
         }
+
+    def may_capture(self) -> bool:
+        """Does the viewer have an inbox the page may add to?"""
+        return capture.has_inbox(self.vault, None)
 
     def reads(self) -> int | None:
         """How many zones the viewer reads; None for the personal account, which reads everything."""
@@ -499,6 +504,9 @@ class _AccountHome(_Home):
         self.view, self.account = view, view.account
         self.lint_state = f"lint-{view.account}"
         self.advice = f"Run `{_doctor_command(view.account)}` from the personal account."
+
+    def may_capture(self) -> bool:
+        return capture.has_inbox(self.vault, self.view)
 
     def off(self, exc: PanelOff) -> str:
         return "This vault doesn't set this part up."
