@@ -14,6 +14,7 @@ import os
 import sys
 import threading
 import time
+from collections.abc import Callable
 from pathlib import Path
 
 import pytest
@@ -1152,19 +1153,34 @@ def big_transcript(path: Path, size: int) -> None:
 
 
 @pytest.mark.stress
-def test_a_50_mb_transcript_reads_in_under_two_seconds_and_again_in_fifty_milliseconds(tmp_path):
+def test_a_50_mb_transcript_reads_in_four_times_what_its_json_takes_and_again_at_once(tmp_path, record_property):
+    """Against plain parsing of the same lines, since seconds are the
+    machine's: the same code took from 0.7 to 3.2 on CI's. The read took 2.4
+    times as long on an idle machine and 2.9 on a busy one (2026-12-23)."""
     path = tmp_path / f"{SESSION}.jsonl"
     big_transcript(path, 50_000_000)
-    reader = CLAUDE.open(path)
-    # Time this process's own CPU, so other test workers busy on the same machine don't count.
-    begun = time.process_time()
+
+    def parse() -> None:
+        with path.open("rb") as lines:
+            for line in lines:
+                json.loads(line)
+
+    def seconds(work: Callable[[], object]) -> float:
+        begun = time.process_time()
+        work()
+        return time.process_time() - begun
+
+    parsed, first, second = [], [], []
+    for _ in range(3):
+        reader = CLAUDE.open(path)
+        parsed.append(seconds(parse))
+        first.append(seconds(reader.read))
+        second.append(seconds(reader.read))
     record = reader.read()
-    first = time.process_time() - begun
-    begun = time.process_time()
-    again = reader.read()
-    second = time.process_time() - begun
-    assert len(record.steps) > 7_000 and again == record
-    assert (first < 2, second < 0.05) == (True, True), (first, second)
+    assert len(record.steps) > 7_000 and record == CLAUDE.open(path).read()
+    times, again = min(first) / min(parsed), min(second) / min(first)
+    record_property("read over json", round(times, 2))
+    assert (times < 4, again < 1 / 40) == (True, True), (parsed, first, second)
 
 
 def test_text_not_by_a_person_is_named_by_where_it_came_from(tmp_path):
