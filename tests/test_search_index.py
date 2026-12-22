@@ -5,12 +5,14 @@ server/config involved.
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import time
 from contextlib import closing
 from pathlib import Path
 
 import pytest
 
+import pace
 from erudition import search_index
 
 
@@ -351,10 +353,12 @@ def test_the_links_of_ordinary_lines(text, targets):
 
 @pytest.mark.parametrize("piece", ["](", "](<", '](a "', "](" + " " * 900, "](a" + " " * 900 + '"', "[[", "[[a|", "`", "![](", "# "])
 def test_a_megabyte_of_unclosed_links_costs_little(tmp_path, piece):
-    """In this process' own time, so a busy machine changes little. The first
-    pattern took 12 s; about 1 s is usual on a slow runner."""
-    line = (piece * 10_000)[:9_990]
-    (tmp_path / "a.md").write_text((line + "\n") * 105, encoding="utf-8")
-    start = time.process_time()
-    search_index.search(tmp_path, "widgets")
-    assert time.process_time() - start < 5
+    """The first pattern took from 1 to 44 s on a machine where this takes 0.1."""
+    note = ((piece * 10_000)[:9_990] + "\n") * 105
+
+    def index() -> None:
+        vault = Path(tempfile.mkdtemp(dir=tmp_path))
+        (vault / "a.md").write_text(note, encoding="utf-8")
+        search_index.search(vault, "widgets")
+
+    assert pace.passes(index) < pace.SLOW
