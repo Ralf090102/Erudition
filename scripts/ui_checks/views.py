@@ -928,7 +928,7 @@ def peeks(page: Page, link: Locator, name: str, words: str) -> None:
     peek = page.get_by_role("dialog", name=name, exact=True)
     peek.get_by_text(words).first.wait_for()
     assert peek.get_by_role("heading", name=name, exact=True).count() == 1, peek.inner_text()
-    assert (peek.get_by_role("link", name="Open in Obsidian").first.get_attribute("href") or "").startswith("obsidian://open?path=")
+    assert (peek.locator(".peek-head").get_by_role("link", name="Open in Obsidian").get_attribute("href") or "").startswith("obsidian://open?path=")
     assert page.url == before, page.url
     page.keyboard.press("Escape")
     assert peek_of(page).count() == 0 and page.locator("#peek").text_content() == "", "Escape left it open, or its words in the page"
@@ -1031,8 +1031,9 @@ def check_the_peek_is_modal(site: Callable[..., Site]) -> None:
     page.get_by_role("button", name="Close").focus()
     page.keyboard.press("Shift+Tab")
     assert page.evaluate(in_peek) and focused(page) != "close peek", focused(page)
+    page.set_viewport_size({"width": 400, "height": 900})
     page.locator(".toast").get_by_role("button", name="Undo").click()
-    assert page.evaluate("window.undone") is True and peek_of(page).count() == 1, "the toast can't be clicked"
+    assert page.evaluate("window.undone") is True and peek_of(page).count() == 1, "the toast can't be clicked where the panel is under it"
     page.keyboard.press("Tab")
     assert page.evaluate(in_peek), focused(page)
     for width in (400, 1280):
