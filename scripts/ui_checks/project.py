@@ -11,7 +11,7 @@ from __future__ import annotations
 
 from ui_check import *  # noqa: F403
 from ui_checks.shell import from_the_top
-from ui_checks.views import peek_of, peeks
+from ui_checks.views import peek_of, peeks, read_on
 
 PROJECT = f"#/project/{BAKERY}"
 GARDEN_NOTE, KILN = "01-Projects/Garden/Garden.md", "01-Projects/Kiln/Kiln.md"
@@ -590,6 +590,7 @@ def check_a_node_of_the_links_graph_opens_its_note(site: Callable[..., Site]) ->
     s = site(eight, page_world)
     drawn(s.page)
     graph_of(s.page).get_by_role("link", name="Water wheel", exact=True).click()
+    read_on(s.page)
     s.page.locator("#app .note").wait_for()
     assert s.page.url.endswith("#/note/01-Projects/Mill/Water%20wheel.md"), s.page.url
     s.page.go_back()

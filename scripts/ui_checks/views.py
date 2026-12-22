@@ -302,13 +302,24 @@ def check_an_unchanged_answer_draws_nothing(site: Callable[..., Site]) -> None:
 
 
 def check_a_result_stays_open_after_typing(site: Callable[..., Site]) -> None:
+    """What a typed letter asks for comes after the click: neither the peek
+    nor the note opened from it gives way to that search."""
     s, page = working(site, at="#/search/oven")
-    page.evaluate("""() => {
+    click = """isRead => {
         const box = document.querySelector("[data-k='only project']"), hit = document.querySelector(".hit a");
         box.value = "Bak";
         box.dispatchEvent(new Event("input"));
         hit.click();
-    }""")
+        if (isRead) document.querySelector("#peek [data-k='open peek']").click();
+    }"""
+    page.evaluate(click, False)
+    soon(page, lambda: "project=Bak" in page.url)
+    page.wait_for_timeout(300)
+    peek_of(page).get_by_role("heading", name="Oven").first.wait_for()
+    page.keyboard.press("Escape")
+    go(page, "#/search/oven")
+    page.locator(".hit").first.wait_for()
+    page.evaluate(click, True)
     page.wait_for_timeout(700)
     assert "#/note/" in page.url, page.url
 
@@ -788,6 +799,7 @@ def check_a_note_has_one_way_back(site: Callable[..., Site]) -> None:
     go(page, "#/thread")
     page.locator(".change").wait_for()
     page.get_by_role("link", name="Oven").first.click()
+    read_on(page)
     title(page, "Oven")
     band.get_by_role("link", name="Thread").click()
     title(page, "Order form and prices")

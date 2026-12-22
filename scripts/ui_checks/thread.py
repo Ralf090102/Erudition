@@ -483,9 +483,9 @@ def check_the_keyboard_keeps_its_place(site: Callable[..., Site]) -> None:
     more = page.get_by_role("button", name="Show more")
     page.get_by_text("N29").wait_for(timeout=8_000)
     more.press("Enter")
-    assert more.count() == 0 and focused(page) == "note N29.md", "the next Tab doesn't lead to what was just shown"
+    assert more.count() == 0 and focused(page) == "story changed 2026-03-09T10:30:00Z N29.md", "the next Tab doesn't lead to what was just shown"
     page.keyboard.press("Tab")
-    assert focused(page) == "note N30.md"
+    assert focused(page) == "story changed 2026-03-09T10:29:00Z N30.md"
 
     go(page, "#/memories")
     page.locator(".memory summary").first.click()
