@@ -36,6 +36,10 @@ if made is None:
     sys.exit("Thread not found.")
 print(json.dumps({"thread": {"threadId": sys.argv[3], "projectId": "p", "providerInstanceId": "i", **made}}))
 """
+PATIENT = "from erudition import threadpage\nthreadpage.at_start.__defaults__ = (40.0,)\n"
+"""For a test of what a hook says: on a machine busy with other tests, the
+page's server can take longer to start than `OPEN_SECONDS`. The tests of that
+limit run without this."""
 NO_SERVER = "from erudition import launch\nlaunch.launch_server = lambda vault: None\n"
 SLACK = 10.0
 """What a loaded machine may add to a hook's run beyond the step under test:
@@ -71,7 +75,7 @@ class Thread:
         self.errors += done.stderr
         return done.stdout
 
-    def start(self, who: str = "acme", source: str = "startup", session: str = "", before: str = "", **env: str | None) -> str:
+    def start(self, who: str = "acme", source: str = "startup", session: str = "", before: str = PATIENT, **env: str | None) -> str:
         folder = ".claude-acme" if who == "acme" else ".claude"
         session = session or (BAKERY if who == "acme" else GARDEN)
         cwd = self.vault if who == "personal" else self.tmp / "code/Shop-Site"
@@ -285,7 +289,7 @@ def test_a_server_that_hangs_hears_of_a_work_session_when_it_wakes(thread):
     os.kill(pid, signal.SIGSTOP)
     try:
         begun = time.monotonic()
-        thread.start("acme", source="clear")
+        thread.start("acme", source="clear", before="")
         assert time.monotonic() - begun < WITHIN
     finally:
         os.kill(pid, signal.SIGCONT)
@@ -319,7 +323,7 @@ def test_a_step_that_hangs_costs_no_more_than_that(thread):
 def test_a_t3_that_hangs_is_one_that_says_nothing(thread):
     """The page's server runs already, so that only `t3` takes the hook's time."""
     thread.run("ui", "--link")
-    assert OPEN in thread.start("repo", TOY_T3='"slow"')
+    assert OPEN in thread.start("repo", TOY_T3='"slow"', before="")
 
 
 @pytest.mark.parametrize("who", list(HOOKS))
