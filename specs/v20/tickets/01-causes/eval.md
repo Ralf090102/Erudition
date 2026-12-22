@@ -1,0 +1,14 @@
+# 01 causes: eval
+
+## Checks
+
+1. **Claude-runs.** `tests/test_shellfiles.py`, a table of commands and the files they read, each rule of behaviour 1 with a case that fails without it. Among them: `cat a.md b.md`; `sed -n '1,40p' erudition/access.py`; `sed -i s/a/b/ x.md` → none; `grep -rn "x" erudition/` → none; `grep -n x README.md`; `rg -e x WHY.md`; `head -n 20 CLAUDE.md`; `cd specs && cat board.md`; `cd "$X" && cat board.md /abs/y.md` → only `/abs/y.md`; `git show HEAD~2:specs/v19/plan.md`; `git -C ../other show main:README.md`; `cd specs && git show HEAD:specs/board.md` → `specs/board.md`; `X=$(cd /tmp && pwd); cat a.md` → `a.md` of the starting folder; `cat /c/code/x.md` with the folder `C:\code`; `cat > new.md <<'EOF'…` → none; `cat a.md 2>/dev/null | head -5`; `cat $S/x.md` → none; a command `shellread` can't read → none; `Get-Content .\specs\board.md | Select-Object -First 5`; `gc -Path "C:\code\my repo\README.md"`.
+2. **Claude-runs.** `guard`'s own tests pass unchanged, and `shellread`'s `words` are the same before and after for every command in its tests.
+3. **Claude-runs.** A fixture transcript with a session start hook, a prompt, set-up attachments, a `UserPromptSubmit` hook text, a Read, a `cat` of one file, a `grep` over two, a Skill call and its body, an answer with `attributionSkill`, a queued background report, a relayed message, a compaction, a call from before it answered after it, and a prompt with no answer yet: `loads` gives the turns, `by`, `event`, `skill` and `files` written out by hand in the test. Broken variants that must fail it: turns not reset at a compaction; the hook's text put in the turn before; the report counted as a prompt.
+4. **Claude-runs.** `named_by`: a note named by a wikilink in a hook's text and later by a listing (the latest wins); by a `UserPromptSubmit` hook and later by a listing (the hook wins); only by a bare name; by `access.py` when `other/access.py` was named by path (the path must match on whole parts); named only by the model's own reply (none).
+5. **Claude-runs.** The same transcripts through the code before and after: `/api/thread`'s document is equal for a session without a queued report or a relayed message, and differs only as behaviour 7 says for one with it.
+6. **Claude-runs, on the real transcripts of this account (read-only, counts only, nothing printed but numbers):** over this repo's sessions since 2026-12-07, `read_by` names at least one file in 40% to 70% of all shell calls (the spike's looser match: 61%), or the builder explains the gap; the builder reads 30 of the calls that run a program of behaviour 1, picked at random, and finds no wrong file and at most 3 missed (the report gives counts, never a command); reading every transcript of the repo takes at most 1.5 times what it took before.
+
+## Done when
+
+1 to 6 pass, with 1, 3 and 4 shown failing first.

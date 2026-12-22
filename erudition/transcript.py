@@ -134,7 +134,14 @@ def _take(session: Session, record: dict) -> None:
 
 
 def _asked_by_the_user(prompt: str) -> bool:
-    return bool(prompt) and not _RELAYED.match(prompt) and not _NO_REQUEST.match(prompt)
+    return bool(prompt) and not is_relayed(prompt) and not _NO_REQUEST.match(prompt)
+
+
+def is_relayed(prompt: str) -> bool:
+    """Whether T3 Code relayed the prompt (its text without tags, as
+    `_prompt_text` gives it) from another thread or a tool, so no person
+    typed it."""
+    return bool(_RELAYED.match(prompt))
 
 
 def _prompt_text(content) -> str:

@@ -567,7 +567,7 @@ async def _stdio_outputs(world: World) -> list[str]:
     env.update(ERUDITION_SCOPE="tundra", PYTHONIOENCODING="utf-8")
     params = StdioServerParameters(command=sys.executable, args=["-m", "erudition"], env=env)
     outputs: list[str] = []
-    async with stdio_client(params) as (read, write), ClientSession(read, write) as session:
+    async with stdio_client(params, errlog=sys.__stderr__) as (read, write), ClientSession(read, write) as session:
         await session.initialize()
         for tool in (await session.list_tools()).tools:
             for path in ("", "02-Areas/Fitness/Fitness.md"):

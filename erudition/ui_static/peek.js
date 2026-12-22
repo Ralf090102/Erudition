@@ -1,7 +1,8 @@
 /* The peek: a note read in a panel beside the view that names it (D8). It is
    read-only and modal, and the view behind it stays where it is. It opens
-   for a plain click on a note in a thread's Story, a project's Links or a
-   search's results; a link anywhere else goes to the note view. */
+   for a plain click on a note in a thread's Story or its "How it got here", a
+   project's Links or Inputs, or a search's results; a link anywhere else goes
+   to the note view. */
 
 import {S, $, routeOf} from "./state.js";
 import {h, title, muted, inObsidian} from "./dom.js";
@@ -10,7 +11,7 @@ import {call} from "./server.js";
 import {drawn, refusal, toLine, dropImages} from "./note.js";
 import {goRound} from "./rail.js";
 
-const FROM = {thread: "#story", project: ".links", search: ".hit"};
+const FROM = {thread: "#story, .how", project: ".links, .inputs", search: ".hit"};
 const BEHIND = ["rail", "bar", "app", "skip"];
 /* `key` names the link it was opened by, which a redraw replaces; `inBox` is
    Enter in the search box, which opens the first result. */

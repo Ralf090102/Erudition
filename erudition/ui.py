@@ -43,8 +43,8 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import erudition
-from erudition import access, capture, doctor, home, launch, lint, logline, memories, objectives, pending, project
-from erudition import reader, refusals, roadmap, syncing, themes, threadpage
+from erudition import access, capture, doctor, home, inputsread, launch, lint, loadtree
+from erudition import logline, memories, objectives, pending, project, reader, refusals, roadmap, syncing, themes, threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
 from erudition.dailynote import WORKDIR, ensure_workdir, read_json
@@ -576,6 +576,7 @@ class Server(ThreadingHTTPServer):
         self.threads = threadpage.Threads(config)
         self.t3 = T3Watch(self.threads, limits)
         self.warmer = SplitWarmer(self.threads.split, limits)
+        self.inputs = inputsread.Comparison(config)
         self.remembered: dict[str, tuple[float, list[reader.Extra]]] = {}
         self.static = static_files()
         self.busy = 0
@@ -658,6 +659,12 @@ class Server(ThreadingHTTPServer):
     def split(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         return {"split": self.threads.split(_text(body, "thread", _THREAD_CHARS), view)}
 
+    def load_tree(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """How the thread's context came to hold what it holds, `tree` null
+        for a thread without one."""
+        session = self.threads.session(_text(body, "thread", _THREAD_CHARS), view)
+        return {"tree": loadtree.document(self.config, session, view) if session else None}
+
     def context_settings(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         return self.threads.context_settings(_text(body, "thread", _THREAD_CHARS), view)
 
@@ -707,6 +714,14 @@ class Server(ThreadingHTTPServer):
         viewer may see."""
         try:
             return {"roadmap": roadmap.document(self.config, _text(body, "path"), view)}
+        except project.NotAProject as exc:
+            raise Refused(400, str(exc)) from None
+
+    def declared_inputs(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """What the project's note declares as inputs and how often each was
+        read, `inputs` null when it declares none."""
+        try:
+            return {"inputs": self.inputs.document(_text(body, "path"), view)}
         except project.NotAProject as exc:
             raise Refused(400, str(exc)) from None
 
@@ -982,6 +997,7 @@ class Server(ThreadingHTTPServer):
         stops the waiting."""
         self.t3.stop()
         self.warmer.stop()
+        self.inputs.stop()
         self.shutdown()
         self.server_close()
         with contextlib.suppress(KeyboardInterrupt), self.idle:
@@ -1040,6 +1056,7 @@ def _draft_answer(report: pending.ResolveReport, warnings: list[str | None]) -> 
 _Route = Callable[[Server, dict[str, Any], AccountView | None], dict[str, Any]]
 _ROUTES: dict[str, _Route] = {
     "/api/thread": Server.thread, "/api/active": Server.active, "/api/split": Server.split,
+    "/api/load-tree": Server.load_tree, "/api/inputs": Server.declared_inputs,
     "/api/note": Server.note, "/api/project": Server.project, "/api/roadmap": Server.roadmap,
     "/api/search": Server.search, "/api/objectives": Server.objectives, "/api/memories": Server.all_memories,
     "/api/memories/change": Server.change_memory, "/api/memories/delete": Server.delete_memory,
