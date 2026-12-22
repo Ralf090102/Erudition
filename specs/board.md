@@ -263,7 +263,7 @@ From the 2026-12-21 council's B and the user's two asks of the same day. Planned
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [capture](v19/tickets/01-capture/prd.md) | ready | — | 1 |
+| 01 | [capture](v19/tickets/01-capture/prd.md) | done: the module's tests failed first slice by slice (`no attribute 'has_inbox'`, 10 id and crash cases, 8 route cases), the 10 page checks on the missing field; 17 deliberate breaks of `capture.py` each caught; the canary sweep types a line as each account in 5 states of the vault (tundra's lands in its own inbox, acme's is refused) and catches a capture given the personal view; a fresh review's 7 findings fixed, each with a failing case (a link to the shared inbox, a stranger's note at the promised path, signing out with lines on their way). `ui_check.py` 269 checks, 0 failed; `pytest -q -n auto` 4011 passed, 13 skipped. Two page checks that lost a race on `main` too are fixed with it | — | 1 |
 | 04 | [commands](v19/tickets/04-commands/prd.md) | ready | 01 | 2 |
 | 02 | [project-objective](v19/tickets/02-project-objective/prd.md) | ready | — | 3 |
 | 05 | [peek](v19/tickets/05-peek/prd.md) | ready | 01, 02, 04 | 4 |
