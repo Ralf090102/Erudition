@@ -1,14 +1,15 @@
 /* A project's view (D9), its note's path in the address: the facts (Why,
    State, Decisions), the work (what waits on you, Objectives, Threads, the
-   Roadmap), Activity at full height, and Links under the first two. It draws
-   `/api/project` and `/api/roadmap` and holds no vault logic; the only things it changes are an
+   Roadmap, Inputs), Activity at full height, and Links under the first two.
+   It draws `/api/project`, `/api/roadmap` and `/api/inputs` and holds no
+   vault logic; the only things it changes are an
    objective's tick and a new objective, through `/api/objectives`, the route
    of every other view. The note itself stays one click away, in the note
    reader. */
 
 import {S, $, address, draw, drawSoon, passFocus} from "./state.js";
 import {h, btn, muted, bad, cut, fold, limited, failed} from "./dom.js";
-import {plain, plural, shortDay, stem, dayOf, unique} from "./format.js";
+import {plain, plural, shortDay, stem, dayOf, tokens, unique} from "./format.js";
 import {call} from "./server.js";
 import {notify} from "./toasts.js";
 import {threadCard} from "./ridge.js";
@@ -18,7 +19,7 @@ import {homeDoc} from "./rail.js";
 import {adder, feed} from "./objectives.js";
 import {KINDS as LINK_KINDS, graph, legend, nameOf} from "./graph.js";
 
-const DONE_SHOWN = 3, DECISIONS_SHOWN = 3, PAGE = 20, TICKETS_SHOWN = 12, AMENDMENTS_SHOWN = 8, EVIDENCE_CHARS = 160;
+const DONE_SHOWN = 3, DECISIONS_SHOWN = 3, PAGE = 20, TICKETS_SHOWN = 12, AMENDMENTS_SHOWN = 8, EVIDENCE_CHARS = 160, READING_MS = 2_000, FEW = 3;
 const CHANGED = "This changed meanwhile, so it wasn't saved. The list is read again.";
 const KINDS = {question: "A thread stopped to ask", error: "Couldn't read", check: "Check failed", access: "Access change",
   blocked: "Blocked", machine: "Machine quiet", draft: "Draft Log line"};
@@ -26,9 +27,10 @@ const WEB = /^https?:\/\//i;
 
 /* `docs` and `failures` by path; `earlier`, the Activity pages after the
    first that were opened; `ticking`, the ticks sent and not yet read back;
-   `roadmaps`, each `{asked, given, error}`, `given` undefined until answered;
+   `roadmaps` and `inputs`, each `{asked, given, error}`, `given` undefined
+   until answered;
    `linksAs`, "graph" or "list" once a person picked one for the Links. */
-const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), told: null, linksAs: new Map()};
+const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), told: null, linksAs: new Map()};
 const pathOf = route => route.arg;
 /* The server's error as the end of a sentence, with one full stop. */
 const sentence = error => `${String(error).replace(/\.$/, "")}.`;
@@ -83,6 +85,7 @@ export function enter(route) {
   P.told = null;
   load(route);
   readRoadmap(pathOf(route));
+  readInputs(pathOf(route));
 }
 /* Asked when the view is entered, not with the home poll: it is large, and
    changes with a commit. A version being built starts open, once. */
@@ -96,6 +99,19 @@ async function readRoadmap(path) {
     const were = new Set((kept.given?.versions ?? []).filter(version => version.open).map(version => version.name));
     for (const {name, open} of said.roadmap?.versions ?? []) if (open && !were.has(name)) S.open.add(versionKey(path, name));
     kept.given = said.roadmap;
+  }
+  drawSoon();
+}
+/* Asked when the view is entered too, and again while the server still reads
+   the project's sessions and the view is open. */
+async function readInputs(path) {
+  const kept = P.inputs.get(path) ?? {asked: 0, given: undefined, error: null}, turn = ++kept.asked;
+  P.inputs.set(path, kept);
+  const said = await call("/api/inputs", {path});
+  if (turn !== kept.asked) return;
+  Object.assign(kept, {given: said.error ? null : said.inputs, error: said.error ?? null});
+  if (kept.given?.state === "reading") {
+    setTimeout(() => { if (turn === kept.asked && !S.out && S.route.name === "project" && pathOf(S.route) === path) readInputs(path); }, READING_MS);
   }
   drawSoon();
 }
@@ -264,6 +280,35 @@ function ticket({number, name, status, evidence, depends}) {
     said.length ? h("p", {class: "evidence small muted", title: isCut ? said.join("") : null}, isCut ? `${said.slice(0, EVIDENCE_CHARS).join("").trimEnd()}\u2026` : said.join("")) : null);
 }
 
+/* --- the inputs --- */
+
+/* Nothing is counted until every session was read: "never read" could still
+   turn out wrong. A note that declares none has nothing to show by then. */
+function inputs(path) {
+  const {given, error} = P.inputs.get(path) ?? {}, isReady = given?.state === "ready";
+  if (!error && (!given || !isReady && !given.inputs.length)) return null;
+  const aside = given && (isReady ? `Last ${given.days} days, ${plural(given.sessions, "session")}` : `Reading sessions: ${given.done} of ${given.of}`);
+  return h("section", {class: "inputs", "aria-label": "Inputs"}, head("Inputs", aside ? h("span", {class: "mono muted"}, aside) : null),
+    error ? [bad(`The inputs couldn't be read: ${sentence(error)}`), h("p", {}, btn("Try again", () => readInputs(path), `inputs again ${path}`))] : null,
+    given ? [given.repo === "away" ? h("p", {class: "muted"}, "The repo isn't on this machine.") : null,
+      given.inputs.length ? h("ul", {class: "bare declared"}, given.inputs.map((one, at) => anInput(one, given, `${path} ${at}`))) : h("p", {class: "muted"}, "This note declares no inputs."),
+      isReady && given.undeclared.length ? h("div", {}, h("h3", {class: "mono muted"}, "Read often, not declared"),
+        h("ul", {class: "bare undeclared"}, given.undeclared.map(one => h("li", {class: "file"}, named(one.path, one.name, `undeclared ${path}`), figure(`in ${plural(one.sessions, "session")}`), size(one)))),
+        given.more ? h("p", {class: "mono muted"}, `${given.more} more`) : null) : null,
+      muted("Reads by subagents aren't counted. A search in a file counts as reading it.")] : null);
+}
+function anInput(one, {state, sessions}, key) {
+  const isReady = state === "ready", none = !isReady || one.matched ? null : sessions ? "no session matched" : "no session yet";
+  return h("li", {}, h("p", {class: "file"}, h("b", {}, one.label), one.why ? h("span", {class: "small muted"}, plain(one.why)) : null, none ? figure(none) : null),
+    one.targets.map((target, at) => h("p", {class: "file target"}, named(target.path, plain(target.said), `input ${key} ${at}`),
+      target.missing ? figure(target.kind === "note" ? "no such note" : "not in the repo")
+        : !isReady || !one.matched ? null
+          : target.read || one.matched < FEW ? figure(`read in ${target.read} of ${plural(one.matched, "matching session")}`) : h("span", {}, "never read"), size(target))));
+}
+const named = (path, name, key) => path ? h("a", {href: noteAt(path), "data-k": `${key} ${path}`}, name) : h("span", {}, name);
+const figure = words => h("span", {class: "mono muted"}, words);
+const size = one => one.tokens == null ? null : h("span", {class: "size mono muted"}, `\u2248${tokens(one.tokens)} tokens`);
+
 /* --- Activity and Links --- */
 
 const LINE = {tick: text => `Ticked \u201c${text}\u201d`, decision: text => `Decided: ${text}`};
@@ -317,7 +362,7 @@ export function view(el, route) {
   }
   el.append(h("div", {class: "project"}, failure ? bad(`Not up to date: ${sentence(failure.error)}`) : null,
     h("div", {class: "project-grid"}, facts(doc),
-      h("div", {class: "work"}, waitingCard(doc), objectives(doc), threads(doc), roadmap(path)),
+      h("div", {class: "work"}, waitingCard(doc), objectives(doc), threads(doc), roadmap(path), inputs(path)),
       activity(doc), links(doc))));
 }
 export const ready = route => P.docs.has(pathOf(route)) || P.failures.has(pathOf(route));
