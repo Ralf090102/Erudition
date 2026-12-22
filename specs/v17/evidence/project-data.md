@@ -173,7 +173,7 @@ Body `{"path": "<vault-relative path of a project note>", "page": 0}`. `page` (a
    },
    "machine": "my-laptop",
    "state": "idle",
-   "since": "2026-03-10T07:45:00.000Z",
+   "since": "2026-03-10T07:49:00.000Z",
    "waiting_known": true,
    "tokens": 48500,
    "compacts_at": 167000,

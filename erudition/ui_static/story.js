@@ -6,8 +6,8 @@ import {plain, plural, stem, time, dayOf, dayName, percent, tokens} from "./form
 
 export const event = (at, ...kids) => h("li", {}, h("span", {class: "small muted at"}, at), h("div", {}, kids));
 
-/* Reads in a row are one entry with all their notes. `first` is the oldest
-   of them, which stays when more are read. */
+/* Reads in a row are one entry with all their notes, `of` how many events it
+   is. `first` is the oldest of them, which stays when more are read. */
 function folded(events) {
   const out = [];
   for (const one of events) {
@@ -16,14 +16,29 @@ function folded(events) {
     else if (last?.kind === "read" && same) {
       last.paths.add(one.path);
       last.first = one.at;
-    } else out.push({...one, first: one.at, paths: new Set([one.path])});
+      last.of++;
+    } else out.push({...one, first: one.at, paths: new Set([one.path]), of: 1});
   }
   return out;
 }
-export function storyPart(story, context, shown, more) {
-  const all = folded(story.events), rows = [];
+/* The commands in their place between the events of `rows`, both newest
+   first; a run of reads with a command in it folds apart. While older events
+   are left out, so are the commands older than the last event shown. */
+function withCommands(rows, story, whole) {
+  const at = one => Date.parse(one.at), events = story.events.slice(0, rows.reduce((sum, row) => sum + (row.of ?? 1), 0));
+  const commands = whole ? [...story.commands] : story.commands.filter(one => at(one) > at(events.at(-1)));
+  const out = [];
+  for (const one of events) {
+    while (commands.length && at(commands[0]) > at(one)) out.push(commands.shift());
+    out.push(one);
+  }
+  return folded([...out, ...commands]);
+}
+export function storyPart(story, context, shown, more, commands) {
+  const all = folded(story.events), whole = all.length <= shown, rows = [];
+  const cut = all.slice(0, shown);
   let day = dayOf(new Date()), list = [];
-  for (const one of all.slice(0, shown)) {
+  for (const one of commands ? withCommands(cut, story, whole) : cut) {
     const own = dayOf(new Date(one.at));
     if (own !== day) {
       if (list.length) rows.push(h("ol", {class: "story"}, list));
@@ -34,7 +49,9 @@ export function storyPart(story, context, shown, more) {
   }
   if (list.length) rows.push(h("ol", {class: "story"}, list));
   return h("section", {id: "story"}, h("h2", {}, "Story"), rows.length ? rows : h("p", {class: "muted"}, "Nothing yet. Notes this thread reads or changes show here."),
-    all.length > shown ? btn("Show more", more, "more story", "text") : story.more && all.length ? muted("What happened before this isn't listed.") : null);
+    whole ? null : btn("Show more", more, "more story", "text"),
+    whole && story.more && all.length ? muted("What happened before this isn't listed.") : null,
+    whole && commands && story.commands_more ? muted(plural(story.commands_more, "earlier command")) : null);
 }
 
 const link = path => noteLink(path, stem(path));
@@ -46,6 +63,7 @@ const KINDS = {
   compacted: (one, context) => [h("p", {}, h("b", {}, "Compacted")), one.before ? muted(context?.limit
     ? `From ${percent(Math.min(one.before / context.limit, 1))} to ${percent(one.after / context.limit)}` : `From ${tokens(one.before)} to ${tokens(one.after)} tokens`) : null],
   started: () => h("p", {}, "The thread started"),
+  command: one => h("p", {}, h("code", {}, one.said), one.failed ? [" ", h("span", {class: "small muted"}, "failed")] : null),
   setting: one => h("p", {}, one.state === "off" ? `Turned off ${one.item_kind} ${one.item}`
     : one.state === "name-only" ? `Set ${one.item_kind} ${one.item} to name only` : `Turned back on ${one.item_kind} ${one.item}`),
 };

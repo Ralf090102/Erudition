@@ -36,7 +36,7 @@ from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
 from erudition import memories, objectives, reader, refusals, sessions, syncing, themes, threadpage, ui
-from erudition import capture, memory_sync
+from erudition import capture, commands, memory_sync
 from erudition import project as project_view
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
@@ -489,9 +489,26 @@ def _memory(world: World, owner: str, folder: Path, name: str) -> tuple[str, str
                 if memory["title"] == title)
 
 
+COMMANDS = {
+    "git push origin {}-command-7f3a": "git push",
+    "./{}-command-7f3a.sh": "a script",
+    "npx {}-command-7f3a": "npx a script",
+    "uv run {}-command-7f3a.py": "uv run a script",
+    "gh --repo {}-command-7f3a pr list": "gh pr",
+    '"/Clients/{}-command-7f3a/run" now': "a script",
+    "TOKEN={}-command-7f3a make": "make",
+    "# {}-command-7f3a\npytest -q": "pytest",
+    "cat <<'EOF' > notes.txt\n{}-command-7f3a\nEOF": "cat",
+    "git -C /code/{}-command-7f3a status": "git status",
+}
+"""Another account's marker in each place a command can hold one, and what
+an account reads of it (v19/04)."""
+
+
 def page_session(world: World, folder: Path, owner: str, repo: str, n: str) -> Path:
     """A session that read, changed and logged everything there is, tried
-    to read a personal note and searched for a personal note's title."""
+    to read a personal note, searched for a personal note's title and ran
+    commands that name another account."""
     log = page_world.Transcript(SESSION.format(n=n), world.code / repo)
     for _ in range(sessions.NEVER_USED_FROM):
         log.prompt(f"{owner.upper()}-session-7f3a")
@@ -504,6 +521,8 @@ def page_session(world: World, folder: Path, owner: str, repo: str, n: str) -> P
     for name in ("Personal", "Tundra", "Acme", "Kestrel", "Fitness", "Nope"):
         marked = {"Fitness": "PERSONAL", "Nope": "PERSONAL"}.get(name, name.upper())
         log.tool("mcp__n__append_log_line", {"project": name, "what": f"{marked}-told-7f3a", "outcome": ""}, "Logged to x", 1000)
+    for command in COMMANDS:
+        log.tool("Bash", {"command": command.format("ACME" if owner == "tundra" else "TUNDRA")}, "ok", 1000)
     log.lines = [re.sub(r"T07:(\d+):00", lambda m: f"T{7 + int(m[1]) // 60:02}:{int(m[1]) % 60:02}:00", line) for line in log.lines]
     return log.save(folder)
 
@@ -978,11 +997,26 @@ def test_a_backslashed_vault_path_taken_for_one_outside_is_caught(world, monkeyp
     assert any("PERSONAL-backslash-7f3a" in leak for leak in page_leaks(world, "tundra"))
 
 
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_an_account_reads_the_known_words_of_every_command(world, account):
+    """That no marker is among them is the sweep's to say."""
+    sweep_page(world, account)
+    for thread in (f"t-{account}", "t-side"):
+        told = json.loads(_answers(world)[f"page thread {thread}, whole"].split(" ", 1)[1])["story"]["commands"]
+        assert [command["said"] for command in reversed(told)] == list(COMMANDS.values())
+
+
+def test_commands_told_in_full_are_caught(world, monkeypatch):
+    monkeypatch.setattr(commands, "named", commands.first_line)
+    sweep_page(world, "tundra")
+    assert any("ACME-command-7f3a" in leak for leak in page_leaks(world, "tundra"))
+
+
 PLANTED = {
     "split t-tundra": ["PERSONAL-claudemd-7f3a", "PERSONAL-backslash-7f3a", "TUNDRA-skill-7f3a"],
     "split t-personal": ["PERSONAL-claudemd-7f3a", "PERSONAL-backslash-7f3a", "PERSONAL-skill-7f3a"],
     "thread t-tundra": ["PERSONAL-claudemd-7f3a", "PERSONAL-backslash-7f3a", "PERSONAL-title-7f3a", "PERSONAL-path-7f3a",
-                        "ACME-path-7f3a"],
+                        "ACME-path-7f3a", "ACME-command-7f3a"],
 }
 
 

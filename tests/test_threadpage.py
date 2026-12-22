@@ -152,6 +152,40 @@ def test_the_story_is_the_newest_300(vault, tmp_path):
     assert (story["events"][0]["path"], story["events"][-1]["path"]) == ("300.md", "1.md")
 
 
+def test_commands_are_told_apart_from_the_story(vault, tmp_path):
+    """250 commands take no place of an event, and the newest 200 are kept."""
+    log = page_world.garden_session(vault, tmp_path / "code")
+    log.save(tmp_path / "home/.claude")
+    before = page(vault, "thread-garden")["story"]
+    for n in range(250):
+        call = {"type": "tool_use", "id": f"c{n}", "name": "Bash", "input": {"command": f"make planted-{n}"}}
+        log.lines.append(json.dumps({**log.base, "type": "assistant", "timestamp": f"2026-03-10T08:{n // 60:02}:{n % 60:02}Z", "message": {"content": [call]}}))
+    log.save(tmp_path / "home/.claude")
+    story = page(vault, "thread-garden")["story"]
+    assert (story["events"], story["more"]) == (before["events"], before["more"])
+    assert (len(story["commands"]), story["commands_more"]) == (200, len(before["commands"]) + 50)
+    assert story["commands"][0] == {"kind": "command", "at": "2026-03-10T08:04:09Z", "said": "make planted-249"}
+    assert story["commands"][-1]["said"] == "make planted-50"
+    kept = [path for path in (vault / ".erudition").rglob("*") if path.is_file()]
+    assert kept and not [path for path in kept if b"planted-" in path.read_bytes()]
+
+
+def test_the_story_goes_by_time_and_leaves_out_what_has_none(vault, tmp_path):
+    """Claude Code doesn't always write its lines in the order of their times."""
+    log = page_world.Transcript(GARDEN, tmp_path / "code/Garden")
+    for n, minute in enumerate((None, 5, 3, 4)):
+        stamp = {} if minute is None else {"timestamp": f"2026-03-10T08:0{minute}:00Z"}
+        calls = [{"type": "tool_use", "id": f"c{n}", "name": "Bash", "input": {"command": f"make {n}"}},
+                 {"type": "tool_use", "id": f"r{n}", "name": "Read", "input": {"file_path": str(vault / f"{n}.md")}}]
+        done = {"type": "tool_result", "tool_use_id": f"r{n}", "content": "ok"}
+        log.lines += [json.dumps({**log.base, "type": "assistant", **stamp, "message": {"content": calls}}),
+                      json.dumps({**log.base, "type": "user", **stamp, "message": {"content": [done]}})]
+    log.save(tmp_path / "home/.claude")
+    story = page(vault, "thread-garden")["story"]
+    assert [command["said"] for command in story["commands"]] == ["make 1", "make 3", "make 2"]
+    assert [event["path"] for event in story["events"] if event["kind"] == "read"] == ["1.md", "3.md", "2.md"]
+
+
 def test_a_part_that_fails_is_named_and_the_rest_is_shown(vault, acme, monkeypatch):
     def fail(*args, **kwargs):
         raise ValueError("private words")
