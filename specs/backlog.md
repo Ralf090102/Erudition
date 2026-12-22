@@ -257,7 +257,7 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 ## From v18 planning (2026-12-21)
 
 - **unslop's option B** (sentence-case labels at 12 px, no tracking): not picked; A keeps Ridge's uppercase mono voice. Revisit if the labels read as too small beside a chat.
-- **The council's order after v17** (page writes, memory hygiene, context depth, correction → skill promotion) moves one version on: v19 onward. The early-December transcripts that the last one needs still have to be counted before early January 2027.
+- **The council's order after v17** (page writes, memory hygiene, context depth, correction → skill promotion) moves one version on: v19 onward. The early-December transcripts that the last one needs still have to be counted before early January 2027 (the work account keeps its own for 365 days, seen 2026-12-22; the personal account's setting isn't checked).
 
 ## Asked for v19 (user, 2026-12-21, during the v18 build): taken into v19 (tickets 03, 04, 05)
 
@@ -267,7 +267,7 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 ## From v19 planning (2026-12-21)
 
 - **Approving and editing access from the page** stays here: the approve, grant and zone commands have to be split into a plan and an apply first; a version of its own.
-- **D, context depth, is v20**, planned as the context load tree after a read-only spike on real transcripts (user, 2026-12-22). C and G (memory hygiene, correction → skill promotion) wait behind it.
+- **D, context depth, is v20**, planned as the context load tree after a read-only spike on real transcripts (user, 2026-12-22). The spike ran the same day: `specs/v19/evidence/load-tree.md`. C and G (memory hygiene, correction → skill promotion) wait behind it.
 
 ## From the v19 review (2026-12-22)
 
