@@ -196,6 +196,7 @@ def sweep_hooks(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
         for repo in snap.V6_REPOS:
             stdin = _hook_stdin(world, account, repo)
             _hook(world, f"session-start {repo}{tag}", ["session-start", *scoped], stdin)
+            _hook(world, f"prompt {repo}{tag}", ["prompt", *scoped], {**stdin, "prompt": "planning"})
             _hook(world, f"stop {repo}{tag}", ["stop", *scoped], stdin)
             _hook(world, f"session-end {repo}{tag}", ["session-end", *scoped], stdin)
         board = world.code / "Tundra-Playground/a.py"
@@ -1473,3 +1474,56 @@ def test_the_sweep_with_declared_inputs_shows_no_marker(world, monkeypatch, acco
     plant_inputs(world, "Personal-Repo")
     world.before = _outside_files(world)  # type: ignore[arg-type]
     assert sweep(world, monkeypatch, account) == []
+
+
+# --- what a session is told of the declared inputs (v20/04) ---------------------------------
+
+
+HINTED = """\
+- always: [[Kept-Hidden]], the hidden one's {why}
+- always: `plans/next.md`, the plan
+- when planning: [[Kept-Hidden#{part}]], [[05-Self/Kept-Hidden]], the hidden one's {why}
+- when planning: [[Kept-Hidden]], `plans/next.md#Nope`, the plan
+"""
+"""Tundra's note declares a personal note alone, and beside a file of the
+repo. `part` and `why` are markers where only the hooks run: the note itself
+is the account's to read."""
+
+
+def plant_hints(world: World, part: str = "PERSONAL-hidden-7f3a", why: str = "PERSONAL-why-7f3a") -> None:
+    plant_inputs(world, "Tundra-Playground")
+    note = world.vault / "01-Projects/Tundra/Tundra.md"
+    note.write_text(note.read_text(encoding="utf-8").replace(DECLARED_INPUTS, HINTED.format(part=part, why=why)), encoding="utf-8")
+
+
+def hinted(world: World) -> str:
+    """What Tundra's session in its repo is told at its start and at a prompt."""
+    out = _scoped_hook_output(world, "session-start")
+    _hook(world, "prompt", ["prompt", "--scope", "tundra"],
+          _hook_stdin(world, "tundra", "Tundra-Playground", prompt="planning"))
+    return out + world.outputs[-1][1]
+
+
+def test_a_session_is_told_nothing_of_a_hidden_input(world, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
+    plant_hints(world)
+    out = hinted(world)
+    assert _forbidden("tundra", out) == [] and "Hidden" not in out and "hidden" not in out, out
+    assert "- `plans/next.md`: the plan" in out and "`plans/next.md` (the plan). Read what you need." in out
+
+
+def test_hints_without_the_note_filter_are_caught(world, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
+    plant_hints(world)
+    may = access.AccountView.may
+    monkeypatch.setattr(access.AccountView, "may", lambda view, rel, action: "Kept-Hidden" in str(rel) or may(view, rel, action))
+    assert set(_forbidden("tundra", hinted(world))) == {"PERSONAL-why-7f3a", "PERSONAL-hidden-7f3a"}
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_the_sweep_with_hints_shows_no_marker(world, monkeypatch, account):
+    plant_hints(world, "Nope", "why")
+    world.before = _outside_files(world)  # type: ignore[arg-type]
+    assert sweep(world, monkeypatch, account) == []
+    told = [text for surface, text, _ in world.outputs if surface.startswith("prompt Tundra-Playground") and "declares for" in text]
+    assert len(told) == (account == "tundra")

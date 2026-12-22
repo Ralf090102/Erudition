@@ -198,9 +198,9 @@ def test_scope_settings_hooks_deny_and_fragment(setup, capsys):
         for group in groups
         for hook in group["hooks"]
     ]
-    for name in ("session-start", "stop", "session-end", "git-guard", "ticket-gate"):
+    for name in ("session-start", "stop", "session-end", "git-guard", "ticket-gate", "prompt"):
         assert f"erudition hook {name} --scope tundra" in commands
-    assert set(settings["hooks"]) == {"SessionStart", "Stop", "SessionEnd", "PreToolUse", "PostToolUse"}
+    assert set(settings["hooks"]) == {"SessionStart", "Stop", "SessionEnd", "PreToolUse", "PostToolUse", "UserPromptSubmit"}
     filters, = settings["hooks"]["PostToolUse"]
     assert [h["command"] for h in filters["hooks"]] == ["erudition hook thread-filter --scope tundra"]
     read = ("thread_read", "thread_search", "thread_wait", "queue", "pending_request", "project_read")

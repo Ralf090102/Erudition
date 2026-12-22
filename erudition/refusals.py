@@ -28,8 +28,11 @@ DAYS = 7
 
 
 def record(
-    vault: Path, *, account: str, action: str, path: str, zone: str | None, rule: str, surface: str
+    vault: Path, *, account: str, action: str, path: str, zone: str | None, rule: str, surface: str,
+    wait: float | None = None,
 ) -> None:
+    """Append one entry. `wait`: how many seconds at most for the vault's
+    lock, its own time when None."""
     entry = {
         "ts": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "account": account,
@@ -41,7 +44,7 @@ def record(
     }
     try:
         target = Path(vault) / LOG_PATH
-        with vault_lock(Path(vault)):
+        with vault_lock(Path(vault), wait):
             with target.open("a+b") as f:
                 torn = f.tell() > 0 and (f.seek(-1, 2), f.read(1))[1] != b"\n"
                 f.write(("\n" if torn else "").encode() + json.dumps(entry).encode("ascii") + b"\n")

@@ -35,7 +35,8 @@ class ManifestError(RuntimeError):
 @dataclass(frozen=True)
 class BootstrapSpec:
     """What `erudition bootstrap` sets up. Paths are vault-relative.
-    `repo_hooks`: personal sessions in any repo sync the vault."""
+    `repo_hooks`: personal sessions in any repo sync the vault and are told
+    which inputs their project's note declares."""
 
     mcp: bool = False
     mcp_name: str = "erudition"
