@@ -124,6 +124,30 @@ def test_each_turn_holds_what_came_in_with_what_brought_it_in(tmp_path):
     ]
 
 
+def test_what_claude_code_records_itself_is_no_request(tmp_path):
+    """An interruption and its context commands start no turn and match no
+    input's word; a command of a skill does both."""
+    log = Log()
+    log.prompt("Plan the widget.")
+    for text in ("[Request interrupted by user for tool use]", "<command-name>/context</command-name>", "<command-name>/compact</command-name>",
+                 "<command-name>/tidy</command-name>"):
+        log.prompt(text)
+    record = read(log.data(), tmp_path)
+    assert [turn["text"] for turn in record.turns[1:]] == ["Plan the widget.", "/tidy"]
+    assert record.words == {"plan", "the", "widget", "tidy"}
+    assert [name for name, *_ in told(record)[1][3]] == ["Your prompt"] * 4
+
+
+def test_a_queued_prompt_with_a_picture_has_its_words(tmp_path):
+    log = Log()
+    attached(log, type="queued_command", commandMode="prompt",
+             prompt=[{"type": "text", "text": "Plan the widget"}, {"type": "image", "source": {"data": ""}}])
+    record = read(log.data(), tmp_path)
+    _, turn = told(record)
+    assert turn[2] == "Plan the widget" and [name for name, *_ in turn[3]] == ["Your prompt", "Image"]
+    assert record.words == {"plan", "the", "widget"}
+
+
 def test_a_background_tasks_turn_says_what_its_report_sums_up(tmp_path):
     log = Log()
     for report in (SUMMED_UP, SUMMED_UP.replace("</summary>", "")):

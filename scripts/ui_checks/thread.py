@@ -1480,6 +1480,17 @@ def check_how_it_got_here_is_asked_once_a_change(site: Callable[..., Site]) -> N
     assert len(asked) == count + 2 and asked[-1] - asked[-2] >= 4.9, ("a poll soon after the swap", asked)
 
 
+def check_how_it_got_here_is_asked_again_when_the_agent_starts(site: Callable[..., Site]) -> None:
+    """A prompt just sent is in it before its first answer changes the
+    context's size."""
+    s, page = how_open(site)
+    log = led(s.vault)
+    log.prompt("Now the invoices")
+    save(s.vault, log)
+    answers(page, "/api/thread", lambda said: said.update(thread_state="working"))
+    page.locator(".how .turn", has_text="You: Now the invoices").wait_for(timeout=12_000)
+
+
 def check_the_states_of_how_it_got_here(site: Callable[..., Site]) -> None:
     s = site(led_world, page_world)
     page = s.beside(SHOP)

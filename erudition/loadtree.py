@@ -50,6 +50,7 @@ class _Shown(threadpage.Shown):
         self.declared, self.own_roots = Vault.of(config), roots
         self.config_dir = str(session.bound.config_dir)
         self.may_read: dict[str, bool] = {}
+        self.may_read_repo: dict[str, bool] = {}
 
     def item(self, item: dict[str, Any]) -> dict[str, Any]:
         shown = super().item(item)
@@ -87,8 +88,10 @@ class _Shown(threadpage.Shown):
         repo, _ = projectnote.repo_of(manifest, folder)
         if repo is None:
             return False
-        root = Path((manifest.current_host()[1] or {})["projects_root"]).expanduser()
-        return roadmap._may_read(root / repo, root, self.declared.path, view)
+        if repo not in self.may_read_repo:
+            root = Path((manifest.current_host()[1] or {})["projects_root"]).expanduser()
+            self.may_read_repo[repo] = roadmap._may_read(root / repo, root, self.declared.path, view)
+        return self.may_read_repo[repo]
 
 
 @dataclass(frozen=True)

@@ -65,12 +65,13 @@ def compare(declared: Sequence[inputs.Input], sessions: Iterable[Reading]) -> Co
     listed: dict[Name, Name] = {}
     undeclared = Counter[Name]()
     for session in sessions:
-        held = {_key(name): _general(name) for name in session.files}
+        held = {key for name in session.files for key in (_key(name), _key(_general(name)))}
         for at, one in enumerate(declared):
             if one.label == "always" or inputs.matched(one, session.words):
                 matched[at] += 1
                 read[at] = [count + (key in held) for count, key in zip(read[at], wanted[at], strict=True)]
-        others = {key: name for key, name in held.items() if key not in named and _is_a_text(name)}
+        others = {_key(_general(name)): _general(name) for name in session.files
+                  if _is_a_text(name) and _key(name) not in named and _key(_general(name)) not in named}
         undeclared.update(others.keys())
         for key, name in others.items():
             listed.setdefault(key, name)
@@ -91,8 +92,8 @@ def _general(name: Name) -> Name:
 
 
 def _key(name: Name) -> Name:
-    """What two spellings of one file, and a file's versions, share."""
-    kind, path = _general(name)
+    """What two spellings of one file share."""
+    kind, path = name
     return kind, folded(path)
 
 
@@ -347,6 +348,7 @@ class _Question:
         self.placed = _Placed(None, {})
         self.notes: dict[str, str | None] = {}
         self.sizes: dict[Name, dict[str, int]] = {}
+        self.may_name: dict[str, bool] = {}
 
     def _told_repo(self, name: str) -> Path | None:
         """The folder of a repo of which the viewer may be told anything;
@@ -416,7 +418,9 @@ class _Question:
     def _may_name(self, repo: str) -> bool:
         """Whether the viewer may be told which files of `repo` its sessions
         read, when the machine's settings give the project a second one."""
-        return self.view is None or folded(repo) == folded(self.named) or self._told_repo(repo) is not None
+        if repo not in self.may_name:
+            self.may_name[repo] = self.view is None or folded(repo) == folded(self.named) or self._told_repo(repo) is not None
+        return self.may_name[repo]
 
     def _note(self, rel: str) -> str | None:
         """The note a session's vault path means, None for one that isn't

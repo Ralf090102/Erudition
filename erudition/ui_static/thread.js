@@ -94,12 +94,12 @@ async function askSplit(thread, t) {
 }
 
 /* How the context came to hold it: asked only while that shows, once for
-   each change of the thread and at most every `POLL_MS`; `again` is a
-   person's second try. */
+   each change of the thread (its size, a compaction, the agent starting or
+   ending) and at most every `POLL_MS`; `again` is a person's second try. */
 async function askTree(thread, t, again = false) {
   const context = t.doc?.context, tree = t.tree;
   if (!how || !context?.messages || tree.asking || S.route.name !== "thread" || id() !== thread) return;
-  const at = `${context.tokens} ${context.compactions}`;
+  const at = `${context.tokens} ${context.compactions} ${t.doc.thread_state}`;
   if (tree.at === at && !again) return;
   const early = again ? 0 : (tree.askedAt ?? 0) + POLL_MS - Date.now();
   if (early > 0) {

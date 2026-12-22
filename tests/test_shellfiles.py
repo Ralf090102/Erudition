@@ -120,6 +120,8 @@ def test_a_word_that_spells_no_file_out_is_left_out(command, files):
     ("cd specs && git show HEAD:specs/board.md", at("specs/board.md")),
     ("cd specs && git show HEAD:./board.md", at("specs/board.md")),
     ("cd /code/other && git -C sub show HEAD:./a.md", ["/code/other/sub/a.md"]),
+    ("cd /code/other && git show HEAD:README.md", ["/code/other/README.md"]),
+    ("cd ../other/specs/.. && git show HEAD:README.md", ["/code/other/README.md"]),
     ('git -C "$X" show main:README.md', []),
     ("git show HEAD; git show HEAD:specs; git show $R:a.md; git show HEAD -- x:a.md", []),
     ("git diff main:a.md b.md; git log a.md; git add a.md", []),

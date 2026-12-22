@@ -134,7 +134,7 @@ def _take(session: Session, record: dict) -> None:
 
 
 def _asked_by_the_user(prompt: str) -> bool:
-    return bool(prompt) and not is_relayed(prompt) and not _NO_REQUEST.match(prompt)
+    return bool(prompt) and not is_relayed(prompt) and not is_no_request(prompt)
 
 
 def is_relayed(prompt: str) -> bool:
@@ -142,6 +142,12 @@ def is_relayed(prompt: str) -> bool:
     `_prompt_text` gives it) from another thread or a tool, so no person
     typed it."""
     return bool(_RELAYED.match(prompt))
+
+
+def is_no_request(prompt: str) -> bool:
+    """Whether the prompt is Claude Code's own record of an interruption or
+    of a context command, so it asks for nothing."""
+    return bool(_NO_REQUEST.match(prompt))
 
 
 def _prompt_text(content) -> str:

@@ -16,7 +16,7 @@ import pytest
 
 import page_world
 import ui_world
-from erudition import access, inputs, inputsread, lint, project, reader, sessionrepo, sessions, ui
+from erudition import access, inputs, inputsread, lint, project, reader, roadmap, sessionrepo, sessions, ui
 from erudition.access import AccountView
 from erudition.inputsread import Comparison, Reading
 from erudition.manifest import DEFAULT_MANIFEST_PATH
@@ -47,10 +47,16 @@ def test_an_input_is_counted_over_the_sessions_that_called_for_it():
     assert counts.inputs == [(2, [1, 0]), (3, [1]), (0, [0])]
 
 
-def test_a_version_folder_counts_for_any_other_on_both_sides():
+def test_a_version_folder_counts_for_any_where_vn_is_declared():
     sessions = [reading("", "specs/v18/plan.md", "specs/v19/plan.md"), reading("", "specs/v7/tickets/01-form/prd.md"), reading("", "notes/v18.md")]
-    counts = inputsread.compare(declared("always: `specs/vN/plan.md`, `specs/v3/plan.md`, `notes/v7.md`"), sessions)
-    assert counts.inputs == [(3, [1, 1, 0])]
+    counts = inputsread.compare(declared("always: `specs/vN/plan.md`, `specs/v3/plan.md`, `specs/V19/plan.md`, `notes/v7.md`"), sessions)
+    assert counts.inputs == [(3, [1, 0, 1, 0])]
+
+
+def test_a_declared_version_leaves_the_others_undeclared():
+    sessions = [reading("", "specs/v18/plan.md", "specs/v19/plan.md")] * 3
+    assert inputsread.compare(declared("always: `specs/v18/plan.md`"), sessions).often == [(("repo", "specs/vN/plan.md"), 3)]
+    assert inputsread.compare(declared("always: `specs/v18/plan.md`, `specs/v19/plan.md`"), sessions).often == []
 
 
 def test_a_file_is_one_however_its_name_is_spelled():
@@ -310,7 +316,7 @@ def test_an_account_learns_nothing_of_a_repo_it_may_not_read(world):
         "undeclared": [], "more": 0}] * 3
 
 
-def test_a_second_repo_the_account_may_not_read_gives_no_file_names(world, comparison):
+def test_a_second_repo_the_account_may_not_read_gives_no_file_names(world, comparison, monkeypatch):
     """The machine's settings map Garden to the Bakery too."""
     manifest = world / "my-vault" / DEFAULT_MANIFEST_PATH
     manifest.write_text(manifest.read_text(encoding="utf-8") + '\n[automation.projects]\nGarden = "Bakery"\nShop-Site = "Bakery"\n', encoding="utf-8")
@@ -323,6 +329,11 @@ def test_a_second_repo_the_account_may_not_read_gives_no_file_names(world, compa
     assert [one["name"] for one in said["undeclared"]] == ["Shop-Site.md"]
     whole = answer(comparison)
     assert whole is not None and [one["name"] for one in whole["undeclared"]] == ["Garden.md", "Shop-Site.md"]
+    judged: list[str] = []
+    real = roadmap._may_read
+    monkeypatch.setattr(roadmap, "_may_read", lambda repo, *more: (judged.append(repo.name), real(repo, *more))[1])
+    comparison.document(BAKERY, acme(world))
+    assert sorted(judged) == ["Garden", "Shop-Site"], "judging one runs git"
 
 
 # --- the work -------------------------------------------------------------------------------
