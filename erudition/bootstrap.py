@@ -438,16 +438,17 @@ def step_settings(run: Run, vault: Path, host: dict[str, str], rel: str) -> None
 REPO_HOOKS = (
     ("SessionStart", "erudition hook repo-start", 300),
     ("Stop", "erudition hook repo-stop", 900),
+    ("UserPromptSubmit", "erudition hook prompt", 10),
 )
 """(event, command, timeout in seconds) of the personal account's hooks in
-every repo. Each timeout is more than the waits and git limits of one run add
-up to (erudition/syncing.py), so Claude Code never kills git half-way through
-a merge."""
+every repo. The first two's timeouts are more than the waits and git limits of
+one run add up to (erudition/syncing.py), so Claude Code never kills git
+half-way through a merge; the prompt's hook runs no git."""
 
 
 def with_repo_hooks(settings: dict, wanted: bool) -> dict:
     """`settings` with REPO_HOOKS as bootstrap writes them, each there once,
-    or with neither; every other hook stays. Equal to `settings` when they
+    or with none; every other hook stays. Equal to `settings` when they
     already are. Raises SettingsError when its hooks have another shape."""
     hooks = settings.get("hooks", {})
     if not isinstance(hooks, dict) or any(not isinstance(hooks.get(event, []), list) for event, _, _ in REPO_HOOKS):
@@ -490,9 +491,10 @@ def _group_without(group: object, command: str) -> object | None:
 
 
 def step_repo_hooks(run: Run, wanted: bool) -> None:
-    """The two hooks that sync the vault from a personal session in any repo,
-    in <home>/.claude/settings.json; taken out when the manifest says
-    `repo_hooks = false`."""
+    """The three hooks of a personal session in any repo, in
+    <home>/.claude/settings.json: two sync the vault, and the first and the
+    prompt's name what the project's note declares. Taken out when the
+    manifest says `repo_hooks = false`."""
     path = run.home / ".claude" / "settings.json"
     try:
         current = current_settings(path)
@@ -502,7 +504,8 @@ def step_repo_hooks(run: Run, wanted: bool) -> None:
     except SettingsError as exc:
         run.fail("hooks", exc.reason, exc.fix)
         return
-    names = " and ".join(command.rsplit(" ", 1)[-1] for _, command, _ in REPO_HOOKS)
+    *others, last = (command.rsplit(" ", 1)[-1] for _, command, _ in REPO_HOOKS)
+    names = f"{', '.join(others)} and {last}"
     if new == current:
         run.same("hooks", f"{names} already in place" if wanted else "repo_hooks is off in the manifest")
     elif run.dry_run:
@@ -741,6 +744,7 @@ SCOPE_HOOKS = (
     ("PreToolUse", review.MERGE_MATCHER, "git-guard"),
     ("PreToolUse", "Edit|Write|NotebookEdit", "ticket-gate"),
     ("PostToolUse", threads.MATCHER, "thread-filter"),
+    ("UserPromptSubmit", None, "prompt"),
 )
 
 

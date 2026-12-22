@@ -588,7 +588,7 @@ def test_the_hook_timeouts_hold_every_git_limit_of_a_run(world, session, monkeyp
 
     monkeypatch.setattr(git_utils, "run_git", counted)
     waits = hook_repo.REPO_SYNC_WAIT_SECONDS + 2 * logline._LOCK_TIMEOUT_SECONDS
-    for (_, command, timeout), change in zip(bootstrap.REPO_HOOKS, ("start", "stop"), strict=True):
+    for (_, command, timeout), change in zip(bootstrap.REPO_HOOKS[:2], ("start", "stop"), strict=True):
         note = f"Notes/{change}.md"
         _push_change_from(world["b"], note, "from b\n")
         if merges == "with a conflict":

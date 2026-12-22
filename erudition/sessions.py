@@ -767,7 +767,6 @@ class _Names:
     until the next answer begins (`seen`): Claude Code may write a call after
     the result of another one of the same answer."""
 
-    _FROM_A_MARK = re.compile(r"[./][^ ]*")
     _UPWARDS = re.compile(r"\A(?:\.\.?/|~/)+")
     _WIKILINK = re.compile(rf"\[\[([^\[\]|#\n]{{1,{NAME_LIMIT}}})")
 
@@ -835,16 +834,28 @@ class _Names:
         if not text.isascii():
             for mark in "“”‘’«»…—–→·、，。「」":
                 text = text.replace(mark, " ")
-        parted = _spelled(text, parted=True)
-        words = dict.fromkeys([parted[parted.rfind(" ", 0, mark.start()) + 1:mark.end()]
-                               for mark in _Names._FROM_A_MARK.finditer(parted)])
-        for name in words:
+        for name in _Names._marked_words(_spelled(text, parted=True)):
             if name[-1] == ".":
                 name = name.rstrip(".")
             name = _Names._UPWARDS.sub("", name)
             if len(name) <= NAME_LIMIT and (name[-1:] != "/" if "/" in name else _Names._has_extension(name)):
                 found[name] = None
         return list(found)[:NAMES_AN_ITEM]
+
+    @staticmethod
+    def _marked_words(parted: str) -> dict[str, None]:
+        """The words with a `.` or a `/`, each once. `str.find` for one
+        character passes over the text between them many times faster than a
+        pattern does."""
+        marks = parted.replace(".", "/")
+        words: dict[str, None] = {}
+        at = marks.find("/")
+        while at >= 0:
+            end = parted.find(" ", at)
+            end = len(parted) if end < 0 else end
+            words[parted[parted.rfind(" ", 0, at) + 1:end]] = None
+            at = marks.find("/", end)
+        return words
 
     @staticmethod
     def _has_extension(name: str) -> bool:
@@ -1308,7 +1319,9 @@ class _ClaudeLog:
 
     @staticmethod
     def _whole(path: str, cwd: str) -> str:
-        return str(_pure(cwd) / path) if path and cwd and not _pure(path).is_absolute() else path
+        if not path or not cwd or path.startswith("/") or _pure(path).is_absolute():
+            return path
+        return str(_pure(cwd) / path)
 
     def _read(self, path: str, text: str) -> None:
         if path:

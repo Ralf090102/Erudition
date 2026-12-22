@@ -431,10 +431,10 @@ def _take_over(path: Path, stale_seconds: float | None = None) -> None:
         guard.unlink(missing_ok=True)
 
 
-def vault_lock(vault: Path):
+def vault_lock(vault: Path, wait: float | None = None):
     """The one lock every Erudition writer to a vault note holds from its
     read through its write: `.erudition/log.lock`."""
-    return file_lock(Path(vault) / ".erudition" / LOCK_NAME)
+    return file_lock(Path(vault) / ".erudition" / LOCK_NAME, wait)
 
 
 def _refresh_while_held(path: Path, released: threading.Event) -> None:
@@ -466,27 +466,30 @@ def _remove_lock(path: Path) -> None:
 
 
 @contextmanager
-def file_lock(path: Path) -> Iterator[None]:
+def file_lock(path: Path, wait: float | None = None) -> Iterator[None]:
     """An exclusive lock file holding `<pid> <host>`: created with O_EXCL,
-    retried until free, taken over when stale or when its holder died. Re-entrant within one thread, so a writer that
-    already holds it can call another writer (upsert → append)."""
+    retried until free or for `wait` seconds (`_LOCK_TIMEOUT_SECONDS` when
+    None), taken over when stale or when its holder died. Re-entrant within
+    one thread, so a writer that already holds it can call another writer
+    (upsert → append)."""
     held = vars(_held).setdefault("paths", set())
     key = str(path)
     if key in held:
         yield
         return
     dailynote.ensure_workdir(path.parent)
-    deadline = time.monotonic() + _LOCK_TIMEOUT_SECONDS
+    wait = _LOCK_TIMEOUT_SECONDS if wait is None else wait
+    deadline = time.monotonic() + wait
     while True:
         try:
             fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
             break
         except FileExistsError:
+            if time.monotonic() > deadline:
+                raise TimeoutError(f"Log lock {path} held for over {wait:.0f}s") from None
             if _abandoned(path):
                 _take_over(path)
                 continue
-            if time.monotonic() > deadline:
-                raise TimeoutError(f"Log lock {path} held for over {_LOCK_TIMEOUT_SECONDS:.0f}s") from None
             time.sleep(0.01)
         except PermissionError:
             # platform: Windows refuses O_EXCL create while the previous holder's delete is pending.

@@ -12,7 +12,7 @@ import pytest
 
 from conftest import approve
 
-from erudition import access, brief as brief_module, digest, hook_account, hook_digest, hook_stop, hooks, state, syncing
+from erudition import access, bootstrap, brief as brief_module, digest, hook_account, hook_digest, hook_stop, hooks, state, syncing
 from erudition.summarise import Summary
 
 TODAY = dt.date.today()
@@ -1138,3 +1138,12 @@ def test_a_scoped_hook_never_takes_its_vault_from_the_working_folder(env, capsys
     _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     assert "- fix the login flow" in _context(out)
     assert sorted(p.relative_to(decoy) for p in decoy.rglob("*")) == before
+
+
+def test_settings_without_the_prompt_hook_are_out_of_date(env, capsys):
+    hooks_there = bootstrap.scope_hooks("tundra")
+    for expected in (False, True):
+        _write(env["config"] / "settings.json", json.dumps({"hooks": hooks_there}))
+        _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
+        assert ("hooks for this account are out of date" in _context(out)) is expected
+        hooks_there.pop("UserPromptSubmit", None)

@@ -352,8 +352,9 @@ def check_settings(r: Report, vault: Path, host: dict[str, str], rel: str) -> No
 
 
 def check_repo_hooks(r: Report, wanted: bool) -> None:
-    """Whether personal sessions in any repo sync the vault, as the manifest
-    says: a difference is a warning, and as it should be no line."""
+    """Whether personal sessions in any repo sync the vault and hear of their
+    project's inputs, as the manifest says: a difference is a warning, and as
+    it should be no line."""
     path = r.home / ".claude" / "settings.json"
     try:
         settings = bootstrap.current_settings(path)
@@ -364,7 +365,7 @@ def check_repo_hooks(r: Report, wanted: bool) -> None:
         r.warn("hooks", f"{exc.reason} ({exc.fix})")
         return
     if not as_wanted and wanted:
-        r.warn("hooks", f"{path} lacks the hooks that sync the vault from other repos ({BOOTSTRAP} adds them)")
+        r.warn("hooks", f"{path} lacks the hooks that sync the vault from other repos and name a project's inputs ({BOOTSTRAP} adds them)")
     elif not as_wanted:
         r.warn("hooks", f"{path} has the repo hooks, and the manifest turns them off ({BOOTSTRAP} removes them)")
 
