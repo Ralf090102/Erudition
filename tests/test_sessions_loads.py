@@ -16,7 +16,7 @@ from hypothesis import given, settings
 from hypothesis import strategies as st
 from test_sessions import CLAUDE, SESSION, SETUP, Log, StepsToy, Toy, at, attached, call, read, result, said
 
-from erudition import sessions
+from erudition import inputs, sessions
 from erudition.sessions import loads, message_items
 
 RELAYED = '[T3 Code: the agent in T3 thread "Plan the beds" sent this message, not the user.]\n\nBuild the second part.'
@@ -147,7 +147,8 @@ def named(record: sessions.Record) -> list[dict | None]:
 PROMPT = {"name": "Your prompt", "kind": "prompt", "target_kind": "text"}
 LISTING = {"name": "list_notes", "kind": "tool"}
 START = {"name": "SessionStart", "kind": "hook", "event": "SessionStart"}
-HINT = {"name": "UserPromptSubmit", "kind": "hook", "event": "UserPromptSubmit"}
+ON_PROMPT = {"name": "UserPromptSubmit", "kind": "hook", "event": "UserPromptSubmit"}
+HINT = {**ON_PROMPT, "hint": True}
 
 
 def listing(log: Log, text: str) -> None:
@@ -171,13 +172,29 @@ def test_the_latest_item_to_name_a_note_named_it(tmp_path):
         START, LISTING, {"name": "Grep", "kind": "tool", "target": "x", "target_kind": "text"}]
 
 
-def test_a_hook_on_the_prompt_wins_over_a_later_item(tmp_path):
+def test_erudition_s_hint_wins_over_a_later_item(tmp_path):
+    """Only for what its line hints at: not for the project's note it is
+    from, nor for what another line of the hook's text names."""
+    log = Log()
+    log.prompt("Go on.")
+    line = inputs.hint_line("Shop", "beds", ["`specs/beds.md`", "[[Widget]]"], "the sizes")
+    hook(log, "UserPromptSubmit", f"See 01-Projects/Oven.md.\n{line}")
+    for path in ("01-Projects/Widget.md", "01-Projects/Oven.md", "01-Projects/Shop.md"):
+        reads_note(log, path)
+        listing(log, f"- {path}")
+        reads_note(log, path)
+    log.tool("Bash", {"command": "cat specs/beds.md"}, "1 m")
+    assert named(read(log.data(), tmp_path)) == [HINT, HINT, ON_PROMPT, LISTING, ON_PROMPT, LISTING, HINT]
+
+
+def test_another_hook_on_the_prompt_is_an_item_like_any_other(tmp_path):
     log = Log()
     log.prompt("Go on.")
     hook(log, "UserPromptSubmit", "For this: 01-Projects/Widget.md")
+    reads_note(log, "01-Projects/Widget.md")
     listing(log, "- 01-Projects/Widget.md")
     reads_note(log, "01-Projects/Widget.md")
-    assert named(read(log.data(), tmp_path)) == [HINT]
+    assert named(read(log.data(), tmp_path)) == [ON_PROMPT, LISTING]
 
 
 @pytest.mark.parametrize("text, path, does", [

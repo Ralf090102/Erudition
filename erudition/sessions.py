@@ -30,7 +30,7 @@ from functools import lru_cache
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
 
-from erudition import access, commands, shellfiles, summarise
+from erudition import access, commands, inputs, shellfiles, summarise
 from erudition.access import AccountView
 from erudition.commands import SHELL_WRAPPERS, WRAPPER_VALUE_FLAGS
 from erudition.dailynote import _retrying, read_json
@@ -86,8 +86,9 @@ class Record:
     (`shellfiles.read_by`). `waiting` are the items that came in since the
     last answer. A note, a file read with the Read tool and a shell command
     that read one file may have `named_by`: the item that named that file
-    before the call, its `name` and `kind`, and its `target`, `target_kind`
-    and `event` if it has them (`_Names`); a guess at why it was read.
+    before the call, its `name` and `kind`, its `target`, `target_kind` and
+    `event` if it has them, and `hint` when a hint of Erudition's own did
+    (`_Names`); a guess at why it was read.
     A `cause` is `{"turn": <index>, "by"}`, with `by` one of `program`
     (Claude Code attached it), `hook` (with its `event`), `person`, `relay`,
     `task` and `model` (its reply, or the result of a call it made, with the
@@ -99,8 +100,8 @@ class Record:
     Three are of the whole session, whatever was compacted: `reads`, how
     many times each file came in, by its path as given (through the read
     tools, a shell command, a Grep of one file, or as instructions);
-    `words`, those of the prompts, a person's and relayed ones, casefolded,
-    `pre-release` as itself and its parts; and `cwds`, the folders the
+    `words`, those of the prompts, a person's and relayed ones, as
+    `inputs.prompt_words` gives them; and `cwds`, the folders the
     records name, the first `CWDS_KEPT`.
     `step_start` is the size the latest compaction left (0 without one),
     `prompts` how many prompts by a person came since it, and
@@ -762,7 +763,8 @@ class _Names:
     `[[<note>.md` or as the path it gives, a bare name with an extension as
     it is. A file's path is then found by its own whole-part endings. At
     most `NAMES_AN_ITEM` a text and `NAMES_KEPT` in all, the longest unnamed
-    dropped first. `hinted` are those a hook on the prompt named."""
+    dropped first. `hinted` are those a hint of Erudition's own hook on the
+    prompt named (`inputs.hinted`)."""
 
     _FROM_A_MARK = re.compile(r"[./][^ ]*")
     _WIKILINK = re.compile(rf"\[\[([^\[\]|#\n]{{1,{NAME_LIMIT}}})")
@@ -774,10 +776,10 @@ class _Names:
 
     def add(self, item: dict[str, Any], text: str) -> None:
         self.texts += 1
-        named = dict.fromkeys(self._in(text)[:NAMES_AN_ITEM], _Mention(self.texts, item))
-        self.kept.update(named)
-        if item["cause"].get("event") == PROMPT_HOOK:
-            self.hinted.update(named)
+        named_here = _Mention(self.texts, item)
+        self.kept.update(dict.fromkeys(self._in(text)[:NAMES_AN_ITEM], named_here))
+        if item["cause"].get("event") == PROMPT_HOOK and (hints := inputs.hinted(text)):
+            self.hinted.update(dict.fromkeys(self._in(hints)[:NAMES_AN_ITEM], named_here))
         if len(self.kept) > NAMES_KEPT:
             latest = sorted(self.kept.items(), key=lambda entry: entry[1].text, reverse=True)
             self.kept = dict(latest[:NAMES_KEPT - NAMES_AN_ITEM])
@@ -785,19 +787,19 @@ class _Names:
 
     def of(self, path: str) -> dict[str, Any] | None:
         """The item that named the file at `path`: by a path or a wikilink,
-        else by its bare name; among those a hook on the prompt, else the
-        latest."""
+        else by its bare name; among those a hint (`hint` is true), else
+        the latest."""
         whole = re.sub("^[a-z]:/", "/", _spelled(path))
         parts = whole.split("/")
         paths = [whole, *("/".join(parts[n:]) for n in range(1, len(parts) - 1))] if len(parts) > 1 else []
         for keys in ([*paths, f"[[{parts[-1]}"], parts[-1:]):
-            found = [self.hinted[key] for key in keys if key in self.hinted] or [
-                self.kept[key] for key in keys if key in self.kept]
+            hints = [self.hinted[key] for key in keys if key in self.hinted]
+            found = hints or [self.kept[key] for key in keys if key in self.kept]
             if found:
                 item = max(found, key=lambda mention: mention.text).item
                 event = item["cause"].get("event")
                 return {**{key: item[key] for key in ("name", "kind", "target", "target_kind") if key in item},
-                        **({"event": event} if event else {})}
+                        **({"event": event} if event else {}), **({"hint": True} if hints else {})}
         return None
 
     @staticmethod
@@ -885,7 +887,6 @@ class _ClaudeLog:
     # platform: Claude Code opens the records of its API requests, a third of a transcript, with their type (2.1.353).
     _OPENING = re.compile(rb'\{"type":"([\w-]+)"')
     _TASK = "task-notification"
-    _WORD = re.compile(r"\w+(?:-\w+)*")
     _ASK = "AskUserQuestion"
 
     def __init__(self, session: str) -> None:
@@ -1128,8 +1129,7 @@ class _ClaudeLog:
         """The item of a prompt, a person's or one T3 Code relayed, and its
         turn."""
         prompt = _prompt_text(text)
-        for word in self._WORD.findall(prompt.casefold()):
-            self.record.words.update((word, *word.split("-")))
+        self.record.words |= inputs.prompt_words(prompt)
         relayed = is_relayed(prompt)
         self._turn("relay" if relayed else "prompt", said, at)
         self.record.prompts += not relayed
