@@ -19,12 +19,13 @@ concurrency:
 #   ordinary PR    Windows 3.11 in 10 shards; Ubuntu 3.11 and 3.15 in 3 shards each.
 #   push to main   Windows and Ubuntu, both Pythons; Windows in 6 shards. No macOS: the PR already
 #                  ran, and macOS runs before every release on its release PR.
-#   release PR     push to main's cells plus macOS, one unsharded job per Python with the smoke
-#                  test inside it.
+#   release PR     push to main's cells plus macOS, both Pythons in 2 shards each, with the
+#                  smoke test in each Python's first shard.
 # macOS runs on Intel: GitHub is short of arm64 Macs and cancels a job no machine picks up in ~15
-# minutes (12-2026: 7 of 40 of ours; github.com/orgs/community/discussions/211885). Each macOS job
-# is one more wait for a machine, so there are two and no more. If one still ends `cancelled` with 0 steps, it
-# ran no test, so rerunning it isn't rerunning a flake. GitHub drops its Intel images in late 2027.
+# minutes (12-2026: 7 of 40 of ours; github.com/orgs/community/discussions/211885). Intel runs the
+# suite at half the speed: unsharded it took 19m57s of the 20-minute limit. If a macOS job still ends
+# `cancelled` with 0 steps, it ran no test, so rerunning it isn't rerunning a flake. GitHub drops its
+# Intel images in late 2027.
 # Sizing: the longest test takes ~100 s on Windows, so a Windows shard can't finish much faster than
 # 10 shards gives; the account runs at most 20 jobs at once, which caps the other counts.
 # Refresh `.test_durations` from a main run's shard logs when shards drift apart; a stale file
@@ -33,7 +34,7 @@ concurrency:
 env:
   WINDOWS_SHARDS: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'ci/')) && 10 || 6 }}
   LINUX_SHARDS: 3
-  MACOS_SHARDS: 1
+  MACOS_SHARDS: 2
 
 jobs:
   release-check:
@@ -77,7 +78,6 @@ jobs:
           - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'ci/')) && 'none' || 'windows-latest' }}", shard: 8}
           - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'ci/')) && 'none' || 'windows-latest' }}", shard: 9}
           - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'ci/')) && 'none' || 'windows-latest' }}", shard: 10}
-          - {os: macos-26-intel, shard: 2}
           - {os: macos-26-intel, shard: 3}
           - {os: macos-26-intel, shard: 4}
           - {os: macos-26-intel, shard: 5}
@@ -94,7 +94,7 @@ jobs:
           - {os: ubuntu-latest, shard: 9}
           - {os: ubuntu-latest, shard: 10}
     env:
-      SHARDS: ${{ matrix.os == 'windows-latest' && (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'ci/') && 10 || 6) || matrix.os == 'ubuntu-latest' && 3 || 1 }}
+      SHARDS: ${{ matrix.os == 'windows-latest' && (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'ci/') && 10 || 6) || matrix.os == 'ubuntu-latest' && 3 || 2 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -127,7 +127,7 @@ jobs:
           --splits=${{ env.SHARDS }} --group=${{ matrix.shard }} --splitting-algorithm=least_duration
           --report-log=shard.jsonl
       - name: Smoke (macOS; the other systems have their own smoke job)
-        if: runner.os == 'macOS'
+        if: runner.os == 'macOS' && matrix.shard == 1
         run: pytest -m smoke --timeout=300
       - uses: actions/upload-artifact@v4
         with:
