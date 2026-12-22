@@ -11,8 +11,8 @@ from collections.abc import Callable
 
 MEGABYTE = "a/b.c [d] `e` " * 75_000
 SLOW = 40
-"""Passes that no hostile text may take. The readers took at most 4 on
-2026-12-23, and from 62 upwards once broken."""
+"""Passes that no hostile text may take. On 2026-12-23 the readers took at most
+4 here, and each one broken on purpose took from 62 to 458 for some text."""
 
 
 def seconds(work: Callable[[], object]) -> float:
