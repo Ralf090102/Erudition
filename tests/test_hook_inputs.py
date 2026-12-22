@@ -16,7 +16,8 @@ from pathlib import Path
 import pytest
 
 from conftest import approve
-from erudition import access, dailynote, hook_inputs, hook_start, hooks, inputs
+from erudition import access, dailynote, hook_account, hook_inputs, hook_start, hooks, inputs, logline
+from erudition.manifest import machine_name
 
 MANIFEST = """\
 [notes]
@@ -41,6 +42,7 @@ DECLARED = """\
 - always: [[my-app-Gotchas]], the traps
 - when planning, version: `specs/board.md`, `specs/vN/plan.md`, what is decided and open
 """
+MIXED = "- when planning: `README.md`, [[my-app-Gotchas]]\n- when menu: `README.md`, [[my-app-Gotchas]]\n"
 ALWAYS = "Declared in [[my-app]] for every session, read what you need:\n- [[my-app-Gotchas]]: the traps"
 PLANNING = ('[[my-app]] declares for "planning": `specs/board.md`, `specs/v20/plan.md` (what is decided and open). '
             "Read what you need.")
@@ -66,6 +68,7 @@ class World:
     capsys: pytest.CaptureFixture[str]
     viewer: str = "personal"
     err: str = field(default="", init=False)
+    started: set[object] = field(default_factory=set, init=False)
 
     @property
     def vault(self) -> Path:
@@ -82,6 +85,11 @@ class World:
     @property
     def states(self) -> list[Path]:
         return sorted((self.vault / ".erudition/hints").glob("*"))
+
+    @property
+    def given(self) -> list[str]:
+        """What every session's state says it was given."""
+        return [key for state in self.states for key in json.loads(state.read_text(encoding="utf-8"))["given"]]
 
     def declare(self, block: str) -> None:
         write(self.note, f"---\ntype: project\nrepo: App\n---\n\n# my-app\n\n## Links\n- [[Else]]\n### Inputs\n{block}")
@@ -107,15 +115,30 @@ class World:
         return json.loads(said.out)
 
     def prompt(self, text: object, **given: object) -> str:
-        """What the hook adds to a prompt, "" for nothing."""
+        """What the hook adds to a prompt, "" for nothing. A session is
+        started before its first prompt, as Claude Code does."""
+        if given.get("session_id", SESSION) not in self.started:
+            self.start(**given)
         answer = self.run("prompt", prompt=text, **given)
         if answer == {}:
             return ""
         assert list(answer) == ["hookSpecificOutput"] and answer["hookSpecificOutput"]["hookEventName"] == "UserPromptSubmit"
         return answer["hookSpecificOutput"]["additionalContext"]
 
+    def process(self, hook: str, within: float = 30, **given: object) -> str:
+        """What the hook adds as a process of its own, which must end
+        `within` that many seconds."""
+        scope = [] if self.viewer == "personal" else ["--scope", self.viewer]
+        done = subprocess.run([sys.executable, "-m", "erudition", "hook", hook, *scope], input=json.dumps(self.stdin(**given)),
+                              capture_output=True, text=True, encoding="utf-8", timeout=within)
+        self.err = done.stderr
+        assert done.returncode == 0 and "Traceback" not in done.stderr
+        answer = json.loads(done.stdout)
+        return answer["hookSpecificOutput"]["additionalContext"] if answer else ""
+
     def start(self, source: str = "startup", **given: object) -> str:
         """What the start hook this viewer has in a repo says."""
+        self.started.add(given.get("session_id", SESSION))
         answer = self.run("repo-start" if self.viewer == "personal" else "session-start", source=source, **given)
         return answer["hookSpecificOutput"]["additionalContext"] if answer else ""
 
@@ -168,7 +191,16 @@ def test_a_prompt_with_an_inputs_word_names_its_targets(world):
 
 def test_a_prompt_without_one_says_nothing(world):
     assert world.prompt("Fix the replanning of plans") == ""
-    assert (world.err, world.states) == ("", [])
+    assert (world.err, world.given) == ("", [])
+
+
+def test_the_config_is_the_machines_and_not_the_working_folders(world):
+    """A session can write an `erudition.toml` in the repo it works in."""
+    world.monkeypatch.delenv("ERUDITION_VAULT_PATH")
+    write(world.tmp / "home/.config/erudition/erudition.toml", f"vault_path = '{world.vault.as_posix()}'\n")
+    write(world.repo / "erudition.toml", f"vault_path = '{(world.tmp / 'elsewhere').as_posix()}'\n")
+    world.monkeypatch.chdir(world.repo)
+    assert world.prompt("planning") == PLANNING
 
 
 # --- once per session ------------------------------------------------------------
@@ -221,6 +253,47 @@ def test_a_line_with_other_words_or_targets_is_news(world, old, new, again):
     assert bool(world.prompt("planning")) is again
 
 
+@pytest.mark.parametrize("held", [
+    "", "{", "[]", '"planning"', "7", "null", "[" * 200_000, '{"given": "planning"}', '{"given": {"a": 1}}', '{"given": [1, null, ["x"]]}',
+    '{"given": null, "repo": ["App"], "zone": "professional/acme"}', '{"given": [], "repo": "App", "zone": ["professional/acme"]}'],
+    ids=["empty", "torn", "a list", "a text", "a number", "null", "too deep", "given is a text", "given is an object",
+         "given holds others", "the repo is a list", "the zone is a list"])
+def test_a_state_of_another_shape_is_none_and_the_next_start_writes_a_good_one(world, held):
+    world.declare(MIXED)
+    world.prompt("planning")
+    state, = world.states
+    write(state, held)
+    files = "`README.md`, " if world.viewer == "personal" else ""
+    assert world.prompt("planning") == f'[[my-app]] declares for "planning": {files}[[my-app-Gotchas]]. Read what you need.'
+    assert world.err == "" and len(world.given) == 1
+    write(state, held)
+    world.start("resume")
+    assert world.prompt("menu") == '[[my-app]] declares for "menu": `README.md`, [[my-app-Gotchas]]. Read what you need.'
+
+
+def test_keys_that_arent_text_are_dropped_and_the_others_kept(world):
+    world.prompt("planning")
+    state, = world.states
+    held = json.loads(state.read_text(encoding="utf-8"))
+    write(state, json.dumps({**held, "given": [None, *held["given"], 5]}))
+    assert (world.prompt("planning"), world.err) == ("", "")
+
+
+def test_the_state_is_replaced_in_one_step(world):
+    """A second name for the old file still holds the old text: whoever is
+    killed while writing leaves that one whole."""
+    world.declare(MIXED)
+    world.prompt("planning")
+    state, = world.states
+    for step in (lambda: world.prompt("menu"), lambda: world.start("compact")):
+        was, before = state.with_name("was"), state.read_text(encoding="utf-8")
+        was.unlink(missing_ok=True)
+        os.link(state, was)
+        step()
+        assert was.read_text(encoding="utf-8") == before
+        assert not state.exists() or state.read_text(encoding="utf-8") != before
+
+
 def test_the_state_holds_no_text_and_an_old_one_goes(world):
     for session in ("old", "young"):
         world.prompt("planning", session_id=session)
@@ -231,6 +304,15 @@ def test_the_state_holds_no_text_and_an_old_one_goes(world):
     assert old not in world.states and young in world.states and len(world.states) == 2
     kept = "".join(path.name + path.read_text(encoding="utf-8") for path in world.states)
     assert not any(word in kept for word in ("planning", "specs", SESSION))
+
+
+def test_a_resumed_sessions_old_state_stays(world):
+    world.prompt("planning")
+    state, = world.states
+    os.utime(state, (state.stat().st_atime, state.stat().st_mtime - 61 * 86400))
+    world.start("resume")
+    world.prompt("planning", session_id="another")
+    assert world.prompt("planning") == "" and state in world.states
 
 
 # --- which project, which files ----------------------------------------------------
@@ -354,6 +436,83 @@ def test_an_account_is_told_only_of_files_in_a_repo_it_may_read(acme, origin, na
     assert ("README.md" in said, "the why" in said) == (named, named)
 
 
+REWRITE = '[url "https://github.com/{to}/"]\n\tinsteadOf = {written}\n'
+REMOTE = '[remote "origin"]\n\turl = https://github.com/{owner}/App.git\n'
+
+
+@pytest.mark.parametrize("persons, repos, named", [
+    (REWRITE.format(to="me", written="https://github.com/acme/"), REMOTE.format(owner="acme"), False),
+    (REWRITE.format(to="acme", written="work:"), '[remote "origin"]\n\turl = work:App.git\n', True),
+    (REMOTE.format(owner="me"), REMOTE.format(owner="acme"), False),
+    ("", "[include]\n\tpath = more\n", True),
+    ("", REMOTE.format(owner="acme").replace("[remote", "[Remote"), True)],
+    ids=["rewritten away", "rewritten to it", "another in the person's config", "included", "an odd header"])
+def test_a_repo_is_placed_by_what_git_says_of_its_origin(acme, persons, repos, named):
+    git(acme.repo, "remote", "remove", "origin")
+    write(acme.tmp / "home/.gitconfig", persons)
+    write(acme.repo / ".git/more", REMOTE.format(owner="acme"))
+    with (acme.repo / ".git/config").open("a", encoding="utf-8") as config:
+        config.write(repos)
+    assert acme.prompt("planning") == (PLANNING if named else "")
+
+
+def in_a_zone_of_its_own(world: World, *allow: str) -> None:
+    """The repo's zone holds no note, and `allow` is what the account may do
+    there: what it is told of the note says nothing of the repo."""
+    grant = f'{{ zone = "professional/code", allow = {json.dumps(allow)} }}' if allow else ""
+    text = MANIFEST.format(code=(world.tmp / "code").as_posix())
+    text = text.replace('"log"] }]', f'"log"] }}, {grant}]')
+    text = text.replace("remotes =", '\n[zones."professional/code"]\nremotes =')
+    write(world.vault / "System/machines.toml", text)
+    world.monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
+    approve(world.vault)
+
+
+def test_a_repo_the_account_may_only_read_is_enough(acme):
+    in_a_zone_of_its_own(acme, "read")
+    acme.declare("- always: `README.md`, the readme\n" + DECLARED)
+    assert "- `README.md`: the readme" in acme.start()
+    assert acme.prompt("planning") == PLANNING
+
+
+def test_a_grant_that_is_gone_counts_at_the_next_prompt(acme):
+    in_a_zone_of_its_own(acme, "read")
+    acme.declare(MIXED)
+    assert "`README.md`, [[my-app-Gotchas]]" in acme.prompt("planning")
+    in_a_zone_of_its_own(acme)
+    assert acme.prompt("menu") == '[[my-app]] declares for "menu": [[my-app-Gotchas]]. Read what you need.'
+
+
+def test_without_a_start_an_account_is_told_only_of_notes(acme):
+    acme.declare(MIXED)
+    acme.started.add(SESSION)
+    assert acme.prompt("planning") == '[[my-app]] declares for "planning": [[my-app-Gotchas]]. Read what you need.'
+
+
+def test_the_repo_judged_is_the_only_one_whose_files_are_named(acme):
+    """The session's folder is another repo at the prompt than at the start."""
+    write(acme.vault / "01-Projects/my-app/side/side.md",
+          "---\ntype: project\nrepo: Other-Repo\n---\n\n## Links\n### Inputs\n" + MIXED)
+    acme.start()
+    said = acme.prompt("planning", cwd=str(acme.tmp / "code/Other-Repo"))
+    assert said == '[[side]] declares for "planning": [[my-app-Gotchas]]. Read what you need.'
+
+
+@pytest.mark.parametrize("source", ["startup", "resume", "clear", "compact"])
+def test_every_start_judges_the_repo_again_and_only_a_compaction_forgets(acme, source):
+    acme.declare(MIXED)
+    acme.prompt("planning")
+    git(acme.repo, "remote", "set-url", "origin", "https://github.com/me/App.git")
+    acme.start(source)
+    assert "acme" not in "".join(state.read_text(encoding="utf-8") for state in acme.states)
+    assert acme.prompt("menu") == '[[my-app]] declares for "menu": [[my-app-Gotchas]]. Read what you need.'
+    git(acme.repo, "remote", "set-url", "origin", "https://github.com/acme/App.git")
+    assert bool(acme.prompt("planning")) is (source == "compact")
+    acme.start("compact")
+    acme.start(source)
+    assert "`README.md`" in acme.prompt("menu")
+
+
 def test_an_account_nobody_approved_gets_nothing(acme):
     (acme.vault / access.LOCK_PATH).unlink()
     assert acme.prompt("planning") == ""
@@ -368,12 +527,17 @@ def test_a_session_start_names_the_always_inputs(world):
     assert said.endswith(f"{ALWAYS}\n") and (world.viewer == "acme" or said == f"{ALWAYS}\n")
     assert "planning" not in said
     assert world.start("resume").endswith(f"{ALWAYS}\n") and world.start("compact").endswith(f"{ALWAYS}\n")
-    assert world.states == []
+    assert world.given == []
 
 
 def always(world) -> list[str]:
     said = world.start()
     return said[said.index("Declared in"):].splitlines()
+
+
+def test_the_always_inputs_come_after_the_pages_line(world):
+    world.monkeypatch.setattr(hook_start, "page_line", lambda *args: ["the page's line"])
+    assert world.start().endswith(f"the page's line\n{ALWAYS}\n")
 
 
 def test_five_inputs_at_most_and_the_rest_is_counted(world):
@@ -414,9 +578,11 @@ def test_the_scoped_brief_keeps_its_4000_bytes(acme):
 
 def test_a_background_tasks_report_is_no_prompt_and_a_relayed_message_is(world):
     assert world.prompt("<task-notification>\n<summary>planning is done</summary>\n</task-notification>") == ""
-    assert world.states == []
+    assert world.given == []
     relayed = '[T3 Code: the agent in T3 thread "a" sent this message, not the user.]\n\nGo on with planning'
     assert world.prompt(relayed) == PLANNING
+    quoted = "Why did it say <task-notification> while planning?\n<task-notification>\n</task-notification>"
+    assert world.prompt(quoted, session_id="another") == PLANNING
 
 
 def test_an_automated_run_gets_nothing(world):
@@ -443,18 +609,19 @@ def test_a_prompt_of_a_megabyte_and_one_with_half_a_character(world):
 def unreadable(world: World, note: Path) -> None:
     """Stands in for a file the system won't open, which a test can't make
     the same way on every system."""
-    read = Path.read_text
+    opened = Path.open
 
     def refusing(self, *args, **more):
         if self == note:
             raise PermissionError(13, "Permission denied", str(self))
-        return read(self, *args, **more)
+        return opened(self, *args, **more)
 
-    world.monkeypatch.setattr(Path, "read_text", refusing)
+    world.monkeypatch.setattr(Path, "open", refusing)
 
 
 def test_an_unreadable_note(world):
     world.declare("- when planning: [[my-app-Gotchas#Hooks]]\n")
+    world.start()
     unreadable(world, world.vault / "01-Projects/my-app/my-app-Gotchas.md")
     assert world.prompt("planning") == '[[my-app]] declares for "planning": [[my-app-Gotchas]]. Read what you need.'
     unreadable(world, world.note)
@@ -464,6 +631,7 @@ def test_an_unreadable_note(world):
 @pytest.mark.parametrize("broken", ["the manifest", "the interface", "the state"])
 def test_a_failure_costs_the_hint_and_no_more(world, broken):
     if broken == "the state":
+        world.declare("- when planning: [[my-app-Gotchas]]\n")
         world.prompt("planning")
         state, = world.states
         state.unlink()
@@ -478,6 +646,84 @@ def test_a_failure_costs_the_hint_and_no_more(world, broken):
         assert "projects-of-mine" not in world.err and str(world.vault) not in world.err
 
 
+def hold_the_vaults_lock(world: World) -> None:
+    """As another process would: this one's id stands in for that one's. Who
+    asks for it waits 3 seconds by default."""
+    world.monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 3.0)
+    write(world.vault / ".erudition" / logline.LOCK_NAME, f"{os.getpid()} {machine_name()}")
+
+
+@pytest.mark.parametrize("hook, waited", [("prompt", "1s"), ("session-start", "3s"), ("session-end", "3s")])
+@pytest.mark.parametrize("wrong", ["the manifest", "no approved lock"])
+def test_only_at_a_prompt_a_failure_waits_a_second_for_the_vaults_lock(acme, hook, waited, wrong):
+    hold_the_vaults_lock(acme)
+    if wrong == "the manifest":
+        write(acme.vault / "System/machines.toml", "[projects-of-mine\n")
+    else:
+        (acme.vault / access.LOCK_PATH).unlink()
+    assert acme.run(hook, prompt="planning") == {}
+    line, = [line for line in acme.err.splitlines() if line.startswith("refusal not logged: ")]
+    assert line.endswith(f"held for over {waited}")
+
+
+@pytest.mark.parametrize("surface, waited", [("prompt", "1s"), ("session-start", "3s")])
+def test_an_approval_that_goes_while_the_hook_runs_waits_no_longer(acme, surface, waited):
+    """Between the look at whose session it is and the look at what it may
+    read, which only `load_scope` itself can be asked about."""
+    hold_the_vaults_lock(acme)
+    (acme.vault / access.LOCK_PATH).unlink()
+    with pytest.raises(access.ScopeError):
+        hook_account.load_scope("acme", surface)
+    assert acme.capsys.readouterr().err.endswith(f"held for over {waited}\n")
+
+
+def pipe(path: Path) -> Path:
+    """A file that whoever opens it to read waits at, until somebody writes."""
+    if not hasattr(os, "mkfifo"):
+        pytest.skip("no named pipes here")
+    path.unlink(missing_ok=True)
+    os.mkfifo(path)
+    return path
+
+
+def test_a_pipe_for_a_target_is_not_opened(world):
+    pipe(world.vault / "01-Projects/my-app/my-app-Gotchas.md")
+    pipe(world.repo / "README.md")
+    world.declare("- always: [[my-app-Gotchas#Hooks]], `README.md#Now`\n- when planning: [[my-app-Gotchas#Hooks]], `README.md#Now`\n")
+    assert world.process("repo-start" if world.viewer == "personal" else "session-start").endswith("- [[my-app-Gotchas]]\n")
+    assert world.process("prompt", prompt="planning") == '[[my-app]] declares for "planning": [[my-app-Gotchas]]. Read what you need.'
+
+
+def test_a_pipe_for_the_state_is_not_opened_and_gives_way(world):
+    world.declare("- when planning: [[my-app-Gotchas]]\n")
+    world.prompt("planning")
+    state, = world.states
+    pipe(state)
+    assert world.process("prompt", prompt="planning") == '[[my-app]] declares for "planning": [[my-app-Gotchas]]. Read what you need.'
+    assert state.is_file() and world.prompt("planning") == ""
+    pipe(state)
+    world.process("repo-start" if world.viewer == "personal" else "session-start", source="resume")
+
+
+HUGE = 3_000_000
+
+
+def test_only_the_start_of_a_huge_file_is_read(world):
+    write(world.vault / "01-Projects/my-app/my-app-Gotchas.md", "# Traps\n" + "x\n" * (HUGE // 2) + "## Hooks\n")
+    world.declare("- when planning: [[my-app-Gotchas#Traps]], [[my-app-Gotchas#Hooks]]\n")
+    assert world.prompt("planning") == ('[[my-app]] declares for "planning": [[my-app-Gotchas#Traps]], [[my-app-Gotchas]]. '
+                                        "Read what you need.")
+
+
+def test_a_huge_state_is_none(world):
+    world.declare("- when planning: [[my-app-Gotchas]]\n")
+    said = world.prompt("planning")
+    state, = world.states
+    write(state, json.dumps({"given": world.given + ["x" * HUGE]}))
+    assert world.prompt("planning") == said and world.prompt("planning") == ""
+    assert state.stat().st_size < 1000
+
+
 def test_a_session_start_without_the_inputs_says_the_rest(world):
     world.prompt("planning")
     state, = world.states
@@ -487,6 +733,17 @@ def test_a_session_start_without_the_inputs_says_the_rest(world):
     assert world.start("compact").endswith("the page's line\n")
     line, = [line for line in world.err.splitlines() if line.startswith("declared inputs not named: ")]
     assert world.viewer == "personal" or str(world.vault) not in line
+
+
+@pytest.mark.parametrize("error", [SystemExit, RuntimeError])
+def test_whatever_ends_the_inputs_leaves_the_starts_other_lines(world, error):
+    def ended(note):
+        raise error("the inputs' end")
+
+    world.monkeypatch.setattr(inputs, "declared", ended)
+    world.monkeypatch.setattr(hook_start, "page_line", lambda *args: ["the page's line"])
+    assert world.start().endswith("the page's line\n")
+    assert "declared inputs not named: " in world.err
 
 
 def test_a_session_start_leaves_a_broken_interface_to_the_prompt(world):
@@ -503,6 +760,7 @@ def test_killed_before_the_answer_one_hint_is_lost_and_the_next_is_given(world):
         raise KeyboardInterrupt
 
     with world.monkeypatch.context() as patch:
+        world.start()
         patch.setattr(hook_inputs, "prompt_context", killed)
         with pytest.raises(KeyboardInterrupt):
             world.prompt("planning")
@@ -512,7 +770,7 @@ def test_killed_before_the_answer_one_hint_is_lost_and_the_next_is_given(world):
 
 def test_four_at_once_leave_a_state_that_can_be_read(world):
     """As processes, the way Claude Code runs the hook."""
-    world.run("prompt", prompt="")
+    world.start()
     given = json.dumps(world.stdin(prompt="planning"))
     scope = [] if world.viewer == "personal" else ["--scope", world.viewer]
     children = [subprocess.Popen([sys.executable, "-m", "erudition", "hook", "prompt", *scope], stdin=subprocess.PIPE,
@@ -532,6 +790,11 @@ def test_four_at_once_leave_a_state_that_can_be_read(world):
 
 
 def test_the_prompt_hook_starts_no_program(world):
+    """Nor to place a repo whose host is an ssh alias, which `ssh -G` would
+    look up."""
+    world.start()
+    git(world.repo, "remote", "set-url", "origin", "git@github-work:acme/App.git")
+
     def refused(*args, **more):
         raise AssertionError(f"started {args}")
 

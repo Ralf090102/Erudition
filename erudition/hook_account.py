@@ -76,6 +76,15 @@ def scope_status(kind: str, **values: str) -> str:
     return SCOPE_STATUS[kind].format(**values)
 
 
+PROMPT_RECORD_WAIT_SECONDS = 1.0
+
+
+def _record_wait(surface: str) -> float | None:
+    """How long hook `surface` may wait for the vault's lock to record a
+    refusal: at a prompt a person waits with it."""
+    return PROMPT_RECORD_WAIT_SECONDS if surface == "prompt" else None
+
+
 def load_scope(name: str, surface: str):
     """(config, manifest, AccountView) for hook `surface` run as account
     `name`. The vault comes from ERUDITION_VAULT_PATH or the user config,
@@ -89,7 +98,8 @@ def load_scope(name: str, surface: str):
     if not isinstance(lock, access.AccessTable) or name not in lock.accounts:
         problem = lock.kind if isinstance(lock, access.LockProblem) else "not in access.lock"
         refusals.record(
-            config.vault_path, account=name, action="use", path="", zone=None, rule=f"lock: {problem}", surface=surface
+            config.vault_path, account=name, action="use", path="", zone=None, rule=f"lock: {problem}", surface=surface,
+            wait=_record_wait(surface),
         )
         raise access.ScopeError(f"{access.NOT_APPROVED} ({name}: {problem})")
     return config, Vault.of(config).manifest, access.AccountView(name, lock, config.vault_path)
@@ -132,6 +142,7 @@ def scoped_error(
             zone=None,
             rule=f"{type(exc).__name__}: {exc}",
             surface=f"hook {surface}",
+            wait=_record_wait(surface),
         )
     if isinstance(exc, (ManifestError, InterfaceError)):
         return access.CONFIG_ERROR
@@ -195,6 +206,7 @@ def active_scope(requested: str | None, hook_input: dict, surface: str) -> str |
         if vault is not None:
             rule = f"lock: {lock.kind}" if isinstance(lock, access.LockProblem) else exc.detail
             refusals.record(
-                vault, account=requested or account.id, action="use", path="", zone=None, rule=rule, surface=surface
+                vault, account=requested or account.id, action="use", path="", zone=None, rule=rule, surface=surface,
+                wait=_record_wait(surface),
             )
         raise
