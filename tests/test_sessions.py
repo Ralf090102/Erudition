@@ -11,6 +11,7 @@ import base64
 import datetime as dt
 import json
 import os
+import subprocess
 import sys
 import threading
 import time
@@ -1152,11 +1153,22 @@ def big_transcript(path: Path, size: int) -> None:
             turn += 1
 
 
+FIRST_READ = """\
+import sys, time
+from pathlib import Path
+from erudition import sessions
+begun = time.process_time()
+sessions.PROVIDERS["claude"].open(Path(sys.argv[1])).read()
+print(time.process_time() - begun)
+"""
+
+
 @pytest.mark.stress
-def test_a_50_mb_transcript_reads_in_four_times_what_its_json_takes_and_again_at_once(tmp_path, record_property):
+def test_a_50_mb_transcript_reads_in_a_few_times_what_its_json_takes_and_again_at_once(tmp_path, record_property):
     """Against plain parsing of the same lines, since seconds are the
-    machine's: the same code took from 0.7 to 3.2 on CI's. The read took 2.4
-    times as long on an idle machine and 2.9 on a busy one (2026-12-23)."""
+    machine's: the same code took from 0.7 to 3.2 on CI's. There the read
+    took from 2.0 to 3.6 times as long (28 runs, 2026-12-23). A hook reads in
+    a process of its own, so the first read of a new one has a limit too."""
     path = tmp_path / f"{SESSION}.jsonl"
     big_transcript(path, 50_000_000)
 
@@ -1178,9 +1190,10 @@ def test_a_50_mb_transcript_reads_in_four_times_what_its_json_takes_and_again_at
         second.append(seconds(reader.read))
     record = reader.read()
     assert len(record.steps) > 7_000 and record == CLAUDE.open(path).read()
-    times, again = min(first) / min(parsed), min(second) / min(first)
+    alone = subprocess.run([sys.executable, "-c", FIRST_READ, str(path)], capture_output=True, text=True, timeout=120, check=True)
+    cold, times, again = float(alone.stdout) / min(parsed), min(first) / min(parsed), min(second) / min(first)
     record_property("read over json", round(times, 2))
-    assert (times < 4, again < 1 / 40) == (True, True), (parsed, first, second)
+    assert (cold < 10, times < 5, again < 1 / 40) == (True, True, True), (parsed, first, second, alone.stdout)
 
 
 def test_text_not_by_a_person_is_named_by_where_it_came_from(tmp_path):

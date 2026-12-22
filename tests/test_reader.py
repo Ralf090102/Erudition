@@ -308,9 +308,11 @@ def paragraphs(piece: str) -> str:
     "|a|b|\n|-|-|\n" + "|\n" * 100_000,
 ], ids=lambda source: source[:6].strip())
 def test_a_hostile_note_neither_hangs_nor_crashes(vault, source):
-    start = time.perf_counter()
+    """In processor time: the reading waits for nothing, and other tests take
+    the machine's."""
+    start = time.process_time()
     check_tree(blocks(vault, source))
-    assert time.perf_counter() - start < 60
+    assert time.process_time() - start < 60
 
 
 # What an account may not learn
