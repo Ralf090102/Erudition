@@ -232,7 +232,7 @@ def check_an_answer_after_leaving_asks_for_no_project(site: Callable[..., Site])
         go(page, PROJECT)
         adder_of(page).wait_for()
         held: list[Route] = []
-        page.route("**/api/objectives", held.append)
+        page.route("**/api/objectives", lambda route, held=held: held.append(route) if "request" in route.request.post_data_json else route.continue_())
         if act == "tick":
             objective(page, "Holiday menu page").get_by_role("checkbox").check()
         else:

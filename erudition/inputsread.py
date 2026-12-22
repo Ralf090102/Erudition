@@ -3,6 +3,7 @@ HTTP here, and nothing is written to disk."""
 
 from __future__ import annotations
 
+import contextlib
 import re
 import sys
 import threading
@@ -109,10 +110,11 @@ class _Transcript:
 class _Kept:
     """What a transcript held at `stamp`, looked at in round `turn`:
     `folder` is the one its session started in, None when it lists none.
+    Without a `stamp` it is looked at again in the next round.
     `read` is what it read under `place`, None until it was read whole: the
     paths in the vault, whether or not a note is there, and in the repo."""
 
-    stamp: tuple[int, int]
+    stamp: tuple[int, int] | None
     turn: int
     folder: str | None
     place: Place | None = None
@@ -254,12 +256,14 @@ class Comparison:
         return read, total, missing
 
     def _want(self, looks: list[_Look]) -> bool:
-        """Have the thread look; False once the server is ending."""
+        """Have the thread look at these first, so that nobody waits for all
+        that another viewer's question has it read; False once the server is
+        ending."""
         with self.news:
             if self.stopped:
                 return False
-            for look in looks:
-                self.queue.setdefault(look.transcript.path, look)
+            asked = {look.transcript.path: self.queue.get(look.transcript.path, look) for look in looks}
+            self.queue = {**asked, **{path: look for path, look in self.queue.items() if path not in asked}}
             if self.worker is None:
                 self.worker = threading.Thread(target=self._run, name="inputs", daemon=True)
                 self.worker.start()
@@ -287,19 +291,24 @@ class Comparison:
                 self.news.notify_all()
 
     def _look(self, look: _Look, turn: int) -> _Kept:
-        """A transcript that can't be read lists no session."""
+        """A transcript that can't be read lists no session. The provider
+        reads one it can't open as empty, so what lists none, and one that
+        was listed and now names no folder, may do so the next time."""
         transcript, stamp = look.transcript, look.transcript.stamp
         try:
             if look.folder is None or look.place is None:
-                record = transcript.provider.glance(transcript.listed_as)
-                return _Kept(stamp, turn, record.cwd if record else None)
+                glanced = transcript.provider.glance(transcript.listed_as)
+                return _Kept(stamp, turn, glanced.cwd) if glanced else _Kept(None, turn, None)
             record = transcript.provider.open(transcript.listed_as).read()
+            if not record.cwds:
+                return _Kept(None, turn, None)
             roots = sessionrepo.roots(self.config, look.place[0], record.cwds)
             return _Kept(stamp, turn, look.folder, look.place, record.words, [
                 name for path in record.reads if (name := self._name(path, roots))])
         except Exception as exc:  # noqa: BLE001
-            print(f"erudition ui: a session couldn't be read for a project's inputs ({type(exc).__name__}); it isn't counted.",
-                  file=sys.stderr, flush=True)
+            with contextlib.suppress(OSError, ValueError):
+                print(f"erudition ui: a session couldn't be read for a project's inputs ({type(exc).__name__}); it isn't counted.",
+                      file=sys.stderr, flush=True)
             return _Kept(stamp, turn, None)
 
     def _name(self, path: str, roots: tuple[str, ...]) -> Name | None:
@@ -337,6 +346,7 @@ class _Question:
         self.viewer = view.account if view else access.PERSONAL
         self.placed = _Placed(None, {})
         self.notes: dict[str, str | None] = {}
+        self.sizes: dict[Name, dict[str, int]] = {}
 
     def _told_repo(self, name: str) -> Path | None:
         """The folder of a repo of which the viewer may be told anything;
@@ -452,8 +462,10 @@ class _Question:
 
     def _size(self, name: Name) -> dict[str, int]:
         """`tokens`, as the file is now; nothing for one that can't be read."""
-        file = self._file(name)
-        try:
-            return {"tokens": round(len(reader._read(file)) / sessions.CHARS_A_TOKEN)} if file else {}
-        except OSError:
-            return {}
+        if name not in self.sizes:
+            file = self._file(name)
+            try:
+                self.sizes[name] = {"tokens": round(len(reader._read(file)) / sessions.CHARS_A_TOKEN)} if file else {}
+            except OSError:
+                self.sizes[name] = {}
+        return self.sizes[name]
