@@ -106,6 +106,16 @@ def test_session_start_pulls_when_behind(machines, capsys):
     assert "Pulled 1 commit" in _context(payload)
 
 
+def test_a_session_start_goes_by_the_manifest_its_own_pull_brought(machines, capsys):
+    _, b, _ = machines
+    _write(b, "System/note-interface.toml", '[render]\ncurrent = "Memory/CURRENT.md"\n')
+    _push_change_from(b, "System/machines.toml", SYNC_ON + '[notes]\ninterface = "System/note-interface.toml"\n')
+
+    _, payload, _ = _run(capsys, "session-start")
+
+    assert _context(payload).startswith("# Current (rendered ")
+
+
 def test_nothing_happens_when_sync_is_off(machines, capsys):
     a, b, _ = machines
     _write(a, "System/machines.toml", "[git_sync]\nenabled = false\n")

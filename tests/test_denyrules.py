@@ -479,6 +479,9 @@ def test_the_personal_copy_of_the_memories_is_denied(world, monkeypatch, tmp_pat
     copy = tmp_path / "memory-copy"
     config.write_text(f"local_memory_dir = '{copy}'\n", encoding="utf-8")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.work_config))
+    in_the_working_folder = tmp_path / "erudition.toml"
+    in_the_working_folder.write_text(f"local_memory_dir = '{tmp_path / 'not-this-one'}'\n", encoding="utf-8")
+    monkeypatch.chdir(tmp_path)
     _refresh(world)
     assert _deny(world)[-2:] == _rules(copy)
 

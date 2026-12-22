@@ -425,10 +425,12 @@ def test_the_vaults_own_hooks_wait_for_a_running_sync(world, monkeypatch, capsys
 @pytest.fixture
 def session(world, tmp_path, monkeypatch, capsys):
     """`run(hook, cwd)`: the hook as Claude Code runs it in a code repo, on
-    clone `a`; returns what it printed."""
+    clone `a`, which only the user-level config file names; returns what it
+    printed."""
     repo = tmp_path / "code" / "some-repo"
     _write(repo, "erudition.toml", f"vault_path = '{tmp_path / 'not-this-one'}'\n")
-    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(world["a"]))
+    _write(Path.home(), ".config/erudition/erudition.toml", f"vault_path = '{world['a']}'\n")
+    monkeypatch.delenv("ERUDITION_VAULT_PATH")
 
     def run(subcommand, cwd=repo, *extra):
         monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(cwd))
