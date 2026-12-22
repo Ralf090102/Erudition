@@ -31,7 +31,7 @@ concurrency:
 # costs balance, never coverage.
 # platform: a matrix can't read `env`, so the event conditions are repeated where they're needed.
 env:
-  WINDOWS_SHARDS: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 10 || 6 }}
+  WINDOWS_SHARDS: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'ci/')) && 10 || 6 }}
   LINUX_SHARDS: 3
   MACOS_SHARDS: 1
 
@@ -66,17 +66,17 @@ jobs:
       # proves each cell's shards ran every test it collected, once.
       matrix:
         # macOS jobs wait longest for a runner, so macOS runs on release PRs only.
-        os: ${{ fromJSON(startsWith(github.head_ref, 'release/') && '["windows-latest", "macos-26-intel", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
+        os: ${{ fromJSON(startsWith(github.head_ref, 'ci/') && '["windows-latest", "macos-26-intel", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
         python-version: ["3.11", "3.15"]
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
         exclude:
           # An ordinary PR runs Windows on the oldest Python only, in 10 shards; elsewhere Windows takes 6.
-          - os: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'windows-latest' || 'none' }}
+          - os: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'ci/')) && 'windows-latest' || 'none' }}
             python-version: "3.15"
-          - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 7}
-          - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 8}
-          - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 9}
-          - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 10}
+          - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'ci/')) && 'none' || 'windows-latest' }}", shard: 7}
+          - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'ci/')) && 'none' || 'windows-latest' }}", shard: 8}
+          - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'ci/')) && 'none' || 'windows-latest' }}", shard: 9}
+          - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'ci/')) && 'none' || 'windows-latest' }}", shard: 10}
           - {os: macos-26-intel, shard: 2}
           - {os: macos-26-intel, shard: 3}
           - {os: macos-26-intel, shard: 4}
@@ -94,7 +94,7 @@ jobs:
           - {os: ubuntu-latest, shard: 9}
           - {os: ubuntu-latest, shard: 10}
     env:
-      SHARDS: ${{ matrix.os == 'windows-latest' && (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && 10 || 6) || matrix.os == 'ubuntu-latest' && 3 || 1 }}
+      SHARDS: ${{ matrix.os == 'windows-latest' && (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'ci/') && 10 || 6) || matrix.os == 'ubuntu-latest' && 3 || 1 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -148,9 +148,9 @@ jobs:
     env:
       # The cells this event runs, as `<runner.os>-<python>`; must match the test matrix above.
       CELLS: >-
-        ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'Windows-3.11' || 'Windows-3.11 Windows-3.15' }}
+        ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'ci/')) && 'Windows-3.11' || 'Windows-3.11 Windows-3.15' }}
         Linux-3.11 Linux-3.15
-        ${{ startsWith(github.head_ref, 'release/') && 'macOS-3.11 macOS-3.15' || '' }}
+        ${{ startsWith(github.head_ref, 'ci/') && 'macOS-3.11 macOS-3.15' || '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Every test and smoke job passed
