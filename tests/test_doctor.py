@@ -105,10 +105,11 @@ def _line(out, check):
     return lines[0]
 
 
-def test_the_repo_hooks_warn_until_bootstrap_put_them_right(healthy, capsys):
+@pytest.mark.parametrize("event", ["SessionStart", "UserPromptSubmit"])
+def test_the_repo_hooks_warn_until_bootstrap_put_them_right(healthy, capsys, event):
     settings = healthy["home"] / ".claude" / "settings.json"
     data = json.loads(settings.read_text(encoding="utf-8"))
-    del data["hooks"]["SessionStart"]
+    del data["hooks"][event]
     settings.write_text(json.dumps(data), encoding="utf-8")
 
     code, out = _doctor(healthy, capsys)

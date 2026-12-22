@@ -18,7 +18,11 @@ itself. This module is Erudition's equivalent, dispatched by
   memory mirror because it fires after every turn.
 - `repo-start`, `repo-stop` (user level, personal account, every repo but the
   vault): pull the vault when a session starts, sync it after each turn
-  (erudition/syncing.py).
+  (erudition/syncing.py). `repo-start` and the scoped `session-start` also
+  name the inputs the project's note declares for every session.
+- `prompt` (UserPromptSubmit, user level, every repo but the vault): name the
+  inputs the project's note declares for a word of the prompt, each once a
+  session (erudition/hook_inputs.py).
 - `session-end` (user level, every repo): launch the digest for the session
   that just ended.
 - `thread-filter` (PostToolUse, scoped only): cut what an account that isn't
@@ -43,8 +47,8 @@ Claude Code also runs a repo's project hooks (the vault's own, unscoped)
 in a work session opened in the vault.
 
 This module dispatches; each hook's steps are in `hook_start`, `hook_stop`,
-`hook_digest`, `hook_repo` and `hook_guard`, and what they share in
-`hook_account`.
+`hook_digest`, `hook_repo`, `hook_inputs` and `hook_guard`, and what they
+share in `hook_account`.
 
 This is deliberately Claude-Code-specific and optional, layered on top of
 the core MCP server, not a change to the client-agnostic MCP surface. See
@@ -136,7 +140,7 @@ def _run_session_hook(subcommand: str | None, account: str | None, hook_input: d
     """What the session hook answers for the personal account, or as
     `account`; an unknown hook does nothing. git-guard runs before every
     shell command and doesn't wait for these modules to load."""
-    from erudition import hook_digest, hook_repo, hook_start, hook_stop
+    from erudition import hook_digest, hook_inputs, hook_repo, hook_start, hook_stop
 
     steps = {
         "session-start": (hook_start.session_start, hook_start.scope_session_start),
@@ -144,6 +148,7 @@ def _run_session_hook(subcommand: str | None, account: str | None, hook_input: d
         "session-end": (hook_digest.session_end, hook_digest.scope_session_end),
         "repo-start": (hook_repo.repo_start, hook_repo.scope_repo_hook),
         "repo-stop": (hook_repo.repo_stop, hook_repo.scope_repo_hook),
+        "prompt": (hook_inputs.prompt, hook_inputs.scope_prompt),
     }
     if subcommand not in steps:
         return None

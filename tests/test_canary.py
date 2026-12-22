@@ -322,6 +322,7 @@ def sweep_hooks(world: World, mp: pytest.MonkeyPatch) -> None:
     _write(daily, held)
 
     _hook(world, "stop", "stop", stdin={"cwd": str(repo)})
+    _hook(world, "prompt", "prompt", stdin={"cwd": str(repo), "session_id": PERSONAL_SESSION, "prompt": "planning"})
     _hook(world, "ticket-gate", "ticket-gate", stdin={"tool_name": "Edit", "tool_input": {"file_path": str(repo / "a.py")}})
 
     launched: list[tuple[list[str], dict | None]] = []
@@ -341,6 +342,7 @@ REAL_MIX = (
     ("session-start", ["session-start", "--scope", "tundra"], "user"),
     ("stop", ["stop"], "project"),
     ("stop", ["stop", "--scope", "tundra"], "user"),
+    ("prompt", ["prompt", "--scope", "tundra"], "user"),
     ("ticket-gate", ["ticket-gate"], "project"),
     ("session-end", ["session-end", "--scope", "tundra"], "user"),
 )
@@ -359,7 +361,7 @@ def _mix_env(world: World, mp: pytest.MonkeyPatch) -> dict:
     transcript = world.config / "projects" / re.sub(r"[^A-Za-z0-9]", "-", str(world.vault)) / f"{PERSONAL_SESSION}.jsonl"
     _write(transcript, "{}\n")
     return {"session_id": PERSONAL_SESSION, "transcript_path": str(transcript), "cwd": str(world.vault),
-            "tool_name": "Edit", "tool_input": {"file_path": str(world.vault / "x.md")}}
+            "prompt": "planning", "tool_name": "Edit", "tool_input": {"file_path": str(world.vault / "x.md")}}
 
 
 def sweep_real_mix(world: World, mp: pytest.MonkeyPatch) -> None:
@@ -458,7 +460,7 @@ def test_scope_mode_never_outputs_a_canary(world, monkeypatch):
     assert leaks == []
     surfaces = {surface.split(" ")[0] for surface, _ in world.outputs}
     assert {"read_note", "list_notes", "search_notes", "recent_log", "list_pending", "resolve_pending",
-            "session-start", "stop", "session-end", "digest", "ticket-gate",
+            "session-start", "stop", "prompt", "session-end", "digest", "ticket-gate",
             "scope", "bootstrap", "doctor", "mix"} <= surfaces
     out = dict(world.outputs)
     assert "Scope tundra · repo Tundra-Playground → [[Amber]]" in json.loads(

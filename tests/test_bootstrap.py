@@ -67,6 +67,7 @@ FRAGMENT = {
 
 REPO_START = {"hooks": [{"type": "command", "command": "erudition hook repo-start", "timeout": 300}]}
 REPO_STOP = {"hooks": [{"type": "command", "command": "erudition hook repo-stop", "timeout": 900}]}
+PROMPT = {"hooks": [{"type": "command", "command": "erudition hook prompt", "timeout": 10}]}
 MERGE_GUARD = {"matcher": "mcp__.*__(pull_request_merge|merge_pull_request)",
                "hooks": [{"type": "command", "command": "erudition hook git-guard"}]}
 
@@ -361,7 +362,7 @@ def test_an_undefined_placeholder_fails_and_leaves_settings_alone(setup, capsys)
     assert "❌ host: [hosts.thisbox] lacks eru_files" in out
     assert "❌ settings:" in out and "{eru_files}" in out
     assert _settings(setup) == {"model": "opus", "hooks": {"SessionStart": [REPO_START], "Stop": [REPO_STOP],
-                                                          "PreToolUse": [MERGE_GUARD]}}
+                                                          "UserPromptSubmit": [PROMPT], "PreToolUse": [MERGE_GUARD]}}
 
 
 # --- host values the fragment needs (0.4.2) -------------------------------------
@@ -752,7 +753,7 @@ def test_unreadable_settings_or_fragment_fail_and_write_nothing(setup, capsys, b
         assert settings.read_text(encoding="utf-8") == "{not json"
     else:
         assert _settings(setup) == {"hooks": {"SessionStart": [REPO_START], "Stop": [REPO_STOP],
-                                              "PreToolUse": [MERGE_GUARD]}}
+                                              "UserPromptSubmit": [PROMPT], "PreToolUse": [MERGE_GUARD]}}
 
 
 def test_a_hook_already_there_in_another_shape_is_not_added_again(setup, capsys):
@@ -777,20 +778,24 @@ def _turn_repo_hooks_off(setup):
 def test_repo_hooks_are_added_once_and_taken_out_alone(setup, capsys):
     """A user's own hook shares the group and the event with ours."""
     mine = {"type": "command", "command": "my-hook"}
-    _write_settings(setup, {"hooks": {"Stop": [{"hooks": [mine, *REPO_STOP["hooks"]]}], "Notification": [{"hooks": [mine]}]}})
+    _write_settings(setup, {"hooks": {"Stop": [{"hooks": [mine, *REPO_STOP["hooks"]]}], "Notification": [{"hooks": [mine]}],
+                                      "UserPromptSubmit": [{"hooks": [mine]}]}})
     _run(setup, capsys)
-    _run(setup, capsys)
+    once = _settings(setup)
+    assert "↷ hooks: repo-start, repo-stop and prompt already in place" in _run(setup, capsys)[1]
+    assert _settings(setup) == once
 
     hooks = _settings(setup)["hooks"]
     assert json.dumps(hooks).count("repo-stop") == json.dumps(hooks).count("repo-start") == 1
     assert hooks["SessionStart"] == [REPO_START]
+    assert hooks["UserPromptSubmit"] == [{"hooks": [mine]}, PROMPT]
 
     _turn_repo_hooks_off(setup)
     exit_code, out = _run(setup, capsys)
     hooks = _settings(setup)["hooks"]
-    assert exit_code == 0 and "✅ hooks: removed repo-start and repo-stop" in out
+    assert exit_code == 0 and "✅ hooks: removed repo-start, repo-stop and prompt" in out
     assert hooks["Stop"] == [{"hooks": [mine, {"type": "command", "command": "erudition hook stop"}]}]
-    assert hooks["Notification"] == [{"hooks": [mine]}] and "SessionStart" not in hooks
+    assert hooks["Notification"] == hooks["UserPromptSubmit"] == [{"hooks": [mine]}] and "SessionStart" not in hooks
     _, out = _run(setup, capsys)
     assert "↷ hooks: repo_hooks is off in the manifest" in out
 

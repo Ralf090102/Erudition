@@ -23,6 +23,10 @@ def session_context(content: str) -> dict:
     return {"hookSpecificOutput": {"hookEventName": "SessionStart", "additionalContext": content}}
 
 
+def prompt_context(content: str) -> dict:
+    return {"hookSpecificOutput": {"hookEventName": "UserPromptSubmit", "additionalContext": content}}
+
+
 def access_vault() -> Path:
     """The vault whose approved lock decides which account a hook runs as.
 

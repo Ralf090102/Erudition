@@ -9,7 +9,7 @@ import os
 from pathlib import Path
 
 import erudition
-from erudition import access, brief, git_utils, hook_account, hook_digest
+from erudition import access, brief, git_utils, hook_account, hook_digest, hook_inputs
 from erudition.config import from_project_folder
 from erudition.hook_account import (
     err, load_scope, one_at_a_time, refresh_deny_rules, scope_sync_status, scoped_error, session_context,
@@ -169,6 +169,7 @@ def scope_session_start(name: str, hook_input: dict) -> dict:
         err(f"scope brief skipped: {scoped_error(exc, name, 'session-start', config.vault_path)}")
         said = f"Scope {name}"
     lines += page_line(config.vault_path, hook_input, name)
+    lines += hook_inputs.at_start(config, hook_input, view)
     return session_context(said + "".join(f"\n{line}" for line in lines) + "\n")
 
 

@@ -6,7 +6,7 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from erudition import hook_start, syncing
+from erudition import hook_inputs, hook_start, syncing
 from erudition.config import from_machine
 from erudition.hook_account import inside, session_context
 
@@ -24,13 +24,15 @@ REPO_SYNC_WAIT_SECONDS = 5
 
 def repo_start(hook_input: dict) -> dict:
     """A personal session starts in a repo: pull the vault. Says something
-    only when the user has to act, or about the thread's page."""
+    only when the user has to act, about the thread's page, or what the
+    project's note, as pulled, declares for every session."""
     config = from_machine()
     if _in_the_vault(hook_input, config.vault_path):
         return {}
     warning = syncing.pull(config, wait=REPO_SYNC_WAIT_SECONDS, back_off=True)
     lines = [f"⚠️ Vault not pulled: {' '.join(warning.split())}"] if warning else []
     lines += hook_start.page_line(config.vault_path, hook_input)
+    lines += hook_inputs.at_start(config, hook_input)
     return session_context("\n".join(lines) + "\n") if lines else {}
 
 
