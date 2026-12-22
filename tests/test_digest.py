@@ -206,6 +206,17 @@ def test_refused_summary_is_not_written(world, tmp_path):
     assert state.load(world.vault)["sessions"]["111111112222"]["status"] == "refused"
 
 
+def test_a_session_of_relayed_messages_only_gets_no_draft(world):
+    """Another thread's agent wrote every turn, so its own session reports
+    the work; the commits still get their git line."""
+    relayed = '[T3 Code: the agent in T3 thread "Plan the widget" sent this message, not the user.]\n\nBuild PR 2.'
+    transcript(world.tdir, WIDGET_SID, str(world.repo), "2026-12-05T03:00:00Z", prompts=(relayed, relayed), title="")
+    report = run_digest(world.ctx(), backfill=True)
+    assert report.pending == [] and report.skipped["no prompts"] == 1
+    assert report.git_written == 1
+    assert "Log (pending)" not in daily_text(world)
+
+
 def test_a_draft_the_interface_refuses_is_an_error_and_retried(world):
     write(world.vault / "System/closed.toml", INTERFACE.replace('"auto:session@*", ', ""))
     ctx = world.ctx()
