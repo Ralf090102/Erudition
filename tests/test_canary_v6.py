@@ -1473,3 +1473,106 @@ def test_the_sweep_with_declared_inputs_shows_no_marker(world, monkeypatch, acco
     plant_inputs(world, "Personal-Repo")
     world.before = _outside_files(world)  # type: ignore[arg-type]
     assert sweep(world, monkeypatch, account) == []
+
+
+# --- declared inputs against what was read (v20/05) -----------------------------------------
+
+
+READ_FILES = {owner: f"docs/{owner}-read-7f3a.md" for owner in LINKED}
+
+
+def plant_reads(world: World) -> None:
+    """Each project note names its own repo and declares every owner's note
+    and file, by path and by name. Three sessions of each account in each
+    repo read every owner's note, and there the file with their own
+    account's marker."""
+    links = [f"[[{form}]]" for rel in LINKED.values() for form in (rel, Path(rel).stem)]
+    items = ", ".join(["`docs/plan.md`", *links])
+    for owner, repo in SESSIONS.items():
+        note = world.vault / f"01-Projects/{owner.title()}/{owner.title()}.md"
+        note.write_text(note.read_text(encoding="utf-8").partition("\n## Links\n")[0] + f"\n## Links\n### Inputs\n- always: {items}\n", encoding="utf-8")
+        name_repo(world, f"01-Projects/{owner.title()}/{owner.title()}.md", repo)
+        _write(world.vault / LINKED[owner.upper()], f"# {owner}\n")
+        for n, reader_of in enumerate(tuple(SESSIONS) * 3):
+            log = page_world.Transcript(f"{n}{SESSION_OF[owner]}777777-2222-4333-8444-555555555555", world.code / repo)
+            log.prompt("Go on")
+            for rel in LINKED.values():
+                log.tool("mcp__my-notes__read_note", {"path": rel}, "text", 1000)
+            log.tool("Read", {"file_path": str(world.code / repo / READ_FILES[reader_of.upper()])}, "text", 1000)
+            log.save(world.home / ".claude" if reader_of == "personal" else world.config(reader_of))
+
+
+def ask_inputs(world: World, account: str, paths: tuple[str, ...]) -> dict[str, str]:
+    """`/api/inputs`' answer for each path once it is ready; every answer
+    before it is in `world.outputs` too."""
+    server, ask = page_server(world, account)
+    try:
+        for path in paths:
+            for _ in range(200):
+                ask(f"inputs {path}", "/api/inputs", {"path": path or "/"})
+                if '"reading"' not in world.outputs[-1][1]:
+                    break
+            else:
+                raise AssertionError("never ready")
+    finally:
+        server.finish()
+    return {path: _answers(world)[f"page inputs {path}"] for path in paths}
+
+
+def every_path() -> tuple[str, ...]:
+    return (*_paths(), *LINKED.values(), "01-Projects/Nope/Nope.md")
+
+
+def unreadable_repo_inputs(world: World) -> set[str]:
+    """What tundra is told of its project while the note names a repo it may
+    not read: there with the file it declares, there without it, and not."""
+    tundra, said = "01-Projects/Tundra/Tundra.md", set()
+    name_repo(world, tundra, "Personal-Repo")
+    _write(world.code / "Personal-Repo/docs/plan.md", "The plan.\n")
+    for change in (lambda: None, (world.code / "Personal-Repo/docs/plan.md").unlink,
+                   lambda: (world.code / "Personal-Repo").rename(world.tmp / "away")):
+        change()
+        said.add(ask_inputs(world, "tundra", (tundra,))[tundra])
+    return said
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_no_account_gets_a_trace_of_what_it_may_not_see_from_the_inputs(world, account):
+    plant_reads(world)
+    answers = ask_inputs(world, account, every_path())
+    assert page_leaks(world, account) == []
+    nope = answers["01-Projects/Nope/Nope.md"]
+    for name in SESSIONS:
+        path, own = f"01-Projects/{name.title()}/{name.title()}.md", name == account
+        assert (answers[path] != nope) is own, path
+        for marker in (Path(LINKED[name.upper()]).stem, READ_FILES[name.upper()]):
+            assert (marker in answers[f"01-Projects/{account.title()}/{account.title()}.md"]) is own, marker
+
+
+def test_the_personal_account_gets_every_sessions_reads(world):
+    """What the sweep hides was there to be found."""
+    plant_reads(world)
+    said = ask_inputs(world, "personal", every_path())["01-Projects/Tundra/Tundra.md"]
+    assert [marker for marker in (*(Path(rel).stem for rel in LINKED.values()), *READ_FILES.values()) if marker not in said] == []
+
+
+def test_an_unreadable_repo_gives_one_answer_whatever_is_there(world):
+    plant_reads(world)
+    [said] = unreadable_repo_inputs(world)
+    assert '"said": "`docs/plan.md`"' in said and page_leaks(world, "tundra") == []
+
+
+INPUT_FILTERS = {"whose sessions": (threadpage, "config_dirs", 1), "which notes": (project_view, "_files", 1), "which repo": (roadmap, "_may_read", 3)}
+
+
+@pytest.mark.parametrize("part", list(INPUT_FILTERS))
+def test_the_inputs_without_a_filter_are_caught(world, monkeypatch, part):
+    """Each, given the personal account's view."""
+    module, name, at = INPUT_FILTERS[part]
+    monkeypatch.setattr(module, name, _personal_view(module, name, at))
+    plant_reads(world)
+    if part == "which repo":
+        assert len(unreadable_repo_inputs(world)) == 3
+    else:
+        ask_inputs(world, "tundra", every_path())
+        assert page_leaks(world, "tundra") != []

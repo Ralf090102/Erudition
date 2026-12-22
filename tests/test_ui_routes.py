@@ -488,3 +488,42 @@ def test_an_account_never_gets_a_theme_it_may_not_read(visit, vault):
     assert "Mine" not in json.dumps(answer) and "System/" not in json.dumps(answer)
     (vault / themes.FOLDER / "Mine.json").unlink()
     assert post(acme, "/api/look", {}) == (status, answer)
+
+
+# --- declared inputs (v20/05) ----------------------------------------------------------
+
+
+def inputs_read(server: Ui) -> dict:
+    """What `/api/inputs` says of the Bakery once every session was read."""
+    for _ in range(200):
+        status, answer = post(server, "/api/inputs", {"path": BAKERY})
+        assert status == 200, answer
+        if answer["inputs"]["state"] == "ready":
+            return answer["inputs"]
+    raise AssertionError("never ready")
+
+
+def test_the_inputs_are_what_each_viewer_may_see(visit, vault):
+    """acme has one session of its own there, and reads the same repo."""
+    page_world.declare_inputs(vault)
+
+    def told(sessions: int, version: int, oven: int, plan: int) -> list[dict]:
+        def target(said: str, kind: str, read: int, **more: object) -> dict:
+            return {"said": said, "kind": kind, "read": read, **more}
+
+        return [
+            {"label": "always", "why": "how it bakes", "matched": sessions, "targets": [
+                target("[[Oven|the oven]]", "note", oven, path="01-Projects/Bakery/Oven.md", tokens=22)]},
+            {"label": "when planning, version", "why": "", "matched": version, "targets": [
+                target("`specs/vN/plan.md`", "repo", plan, tokens=23), target("`specs/board.md`", "repo", 0, tokens=137),
+                target("`WHY.md`", "repo", 0, tokens=6000), *([target("[[Nowhere]]", "note", 0, missing=True)] if sessions > 1 else [])]},
+            {"label": "when frost", "why": "", "matched": 0, "targets": [target("`README.md`", "repo", 0, missing=True)]}]
+
+    mine, theirs = visit(), visit("acme")
+    frame = {"state": "ready", "days": 30, "repo": "here", "more": 0}
+    assert inputs_read(mine) == {**frame, "done": 5, "of": 5, "sessions": 5, "inputs": told(5, 3, 1, 2),
+                                 "undeclared": [{"name": "docs/ovens.md", "sessions": 4, "tokens": 1500}]}
+    assert inputs_read(theirs) == {**frame, "done": 1, "of": 1, "sessions": 1, "inputs": told(1, 0, 1, 0), "undeclared": []}
+    assert post(theirs, "/api/inputs", {"path": GARDEN}) == post(theirs, "/api/inputs", {"path": "01-Projects/Nope/Nope.md"})
+    assert post(theirs, "/api/inputs", {"path": GARDEN})[0] == 404 and post(mine, "/api/inputs", {"path": GARDEN}) == (200, {"inputs": None})
+    assert post(theirs, "/api/inputs", {"path": "01-Projects/Bakery/Oven.md"})[0] == 400
