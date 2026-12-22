@@ -494,7 +494,8 @@ def test_the_background_refresh_gives_t3_codes_word_to_the_route(vault, tmp_path
     assert {thread: (row["state"], row["waiting_known"]) for thread, row in rows.items()} == {
         "thread-garden": ("waiting", True), "thread-bakery": ("waiting", True)}
     assert rows["thread-garden"]["link"] == "https://app.t3.codes/threads/env-page/thread-garden"
-    assert {asked.name for asked in (tmp_path / "bin/t3-shown").iterdir()} == {"thread-garden", "thread-bakery"}
+    shown = [asked.read_text(encoding="utf-8") for asked in (tmp_path / "bin/t3-shown").iterdir()]
+    assert set(filter(None, shown)) == {"thread-garden", "thread-bakery"}, "a file still empty is of an ask that has only begun"
 
 
 
