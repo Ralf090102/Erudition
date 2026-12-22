@@ -1080,7 +1080,8 @@ def check_every_tiles_label_fits_one_line(site: Callable[..., Site]) -> None:
     """The plan's S3: a label that wraps reads as two labels."""
     s = site(shop, page_world)
     page = s.beside(SHOP)
-    views = ["#/", f"#/project/{BAKERY}", "#/memories", *(f"#/settings/{tab}" for tab in ("appearance", "home", "context", "access", "machines", "about"))]
+    views = ["#/", f"#/project/{BAKERY}", "#/memories", "#/health", "#/log",
+             *(f"#/settings/{tab}" for tab in ("appearance", "home", "context", "access", "machines", "about"))]
     for width in (1280, 560):
         page.set_viewport_size({"width": width, "height": 900})
         for appearance in ("light", "dark"):
