@@ -25,6 +25,12 @@ def test_the_words_a_redirect_writes_to_are_marked(command, words, written):
     assert [first.words[at] for at in first.written] == written
 
 
+def test_what_a_quoted_word_runs_is_read():
+    outer, first, second = shellread.read('echo "a `git push` b.md $(rm x) \\`c\\`"')
+    assert outer.commands[0].words == ["echo", f"a {shellread.LIVE} b.md {shellread.LIVE} `c`"]
+    assert [first.commands[0].words, second.commands[0].words] == [["git", "push"], ["rm", "x"]]
+
+
 def test_the_mark_is_on_the_redirects_word_and_not_on_an_equal_one():
     (pipeline,) = shellread.read("grep x a.md > x")
     assert pipeline.commands[0].written == [3]

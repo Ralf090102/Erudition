@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from erudition.shellfiles import MOST_FILES, names_a_file, read_by
+from erudition.shellfiles import LONGEST_COMMAND, MOST_FILES, names_a_file, read_by
 
 HERE = "/code/widget"
 
@@ -206,6 +206,21 @@ def test_a_name_with_an_extension_or_a_known_one_is_a_files(path, is_file):
     assert names_a_file(path) is is_file
 
 
+def test_a_redirect_needs_no_space():
+    assert read_by("cat<a.md; cat>b.md c.md; cat &>log.txt d.md; cat\\\n e.md", HERE) == at("a.md", "c.md", "d.md", "e.md")
+
+
+@pytest.mark.parametrize("piece, powershell", [
+    ("@'\n", True), ("> a ", False), ("then ", False), ("A=1 ", False), ("git -C a ", False), ("$(", False), ("`", False)])
+def test_a_command_past_the_limit_is_not_read(piece, powershell):
+    import time
+
+    begun = time.process_time()
+    assert read_by("cat a.md; " + piece * (LONGEST_COMMAND // len(piece)), HERE, powershell) == []
+    read_by("cat a.md; " + piece * ((LONGEST_COMMAND - 10) // len(piece)), HERE, powershell)
+    assert time.process_time() - begun < 2
+
+
 def test_a_long_command_is_read_in_time_that_grows_with_it():
     """Ten times the command may take at most forty times as long: a
     quadratic reading would take a hundred times."""
@@ -217,5 +232,5 @@ def test_a_long_command_is_read_in_time_that_grows_with_it():
         assert len(read_by(command, HERE)) == 1
         return time.process_time() - begun
 
-    seconds(100)
-    assert seconds(10_000) < 40 * max(seconds(1_000), 0.005)
+    seconds(10)
+    assert seconds(1_000) < 40 * max(seconds(100), 0.005)
