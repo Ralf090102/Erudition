@@ -1,9 +1,10 @@
 /* A project's view (D9), its note's path in the address: the facts (Why,
    State, Decisions), the work (what waits on you, Objectives, Threads),
    Activity at full height, and Links under the first two. It draws
-   `/api/project` and holds no vault logic; the only thing it changes is an
-   objective's tick, through `/api/objectives`, the route every other view
-   ticks with. The note itself stays one click away, in the note reader. */
+   `/api/project` and holds no vault logic; the only things it changes are an
+   objective's tick and a new objective, through `/api/objectives`, the route
+   of every other view. The note itself stays one click away, in the note
+   reader. */
 
 import {S, $, address, draw, drawSoon, passFocus} from "./state.js";
 import {h, btn, muted, bad, cut, limited, failed} from "./dom.js";
@@ -14,6 +15,7 @@ import {threadCard} from "./ridge.js";
 import {asked, openInT3} from "./waiting.js";
 import {needItem, draftItem, isHandled, listing} from "./drafts.js";
 import {homeDoc} from "./rail.js";
+import {adder, feed} from "./objectives.js";
 import {KINDS as LINK_KINDS, graph, legend, nameOf} from "./graph.js";
 
 const DONE_SHOWN = 3, DECISIONS_SHOWN = 3, PAGE = 20;
@@ -36,8 +38,10 @@ const shown = route => P.docs.get(pathOf(route));
 /* A list read while a tick was on its way is older than the tick: it is
    dropped, and the tick reads the list again when it is answered. */
 export async function load(route = S.route) {
+  if (route.name !== "project") return;
   const path = pathOf(route), turn = ++P.asked, from = S.changes;
   const said = await call("/api/project", {path});
+  const goals = said.objectives ? await call("/api/objectives", {path}) : null;
   if (turn !== P.asked || from !== S.changes) return;
   if (said.error) {
     P.failures.set(path, said);
@@ -45,6 +49,7 @@ export async function load(route = S.route) {
   } else {
     const before = P.docs.get(path);
     P.docs.set(path, said);
+    if (goals && !goals.error) feed(path, goals, from);
     P.failures.delete(path);
     P.ticking.delete(path);
     if (before && !sameActivity(before.activity, said.activity)) reread(path, said);
@@ -169,10 +174,10 @@ function waitingCard(doc) {
     more ? h("p", {class: "small"}, h("a", {href: address("waiting", "", {project: doc.name}), "data-k": `waiting ${doc.path}`}, `and ${more} more`)) : null);
 }
 function objectives(doc) {
-  const list = doc.objectives, path = doc.path;
+  const list = doc.objectives, path = doc.path, control = list ? adder(path, load) : null;
   if (!list || !list.items.length) {
     return h("section", {class: "goals", "aria-label": "Objectives"}, head("Objectives"), h("p", {class: "muted"}, "No objectives yet."),
-      muted("Add one to the note as a line such as \u201c- [ ] Write the menu\u201d under ", h("code", {}, "## Objectives"), ". ", openNote(path)));
+      control ?? muted("Add one to the note as a line such as \u201c- [ ] Write the menu\u201d under ", h("code", {}, "## Objectives"), ". ", openNote(path)));
   }
   const ticks = P.ticking.get(path) ?? new Map(), keys = unique(list.items.map(item => item.text));
   const items = list.items.map((item, at) => ({...item, key: `${path} ${keys[at]}`, done: ticks.get(item.line) ?? item.done}));
@@ -184,7 +189,7 @@ function objectives(doc) {
   bar.firstChild.style.width = `${share}%`;
   return h("section", {class: "goals", "aria-label": "Objectives"}, head("Objectives", h("span", {class: "mono muted"}, `${list.done} of ${list.total}`)), bar,
     list.writable ? null : muted("This account may read this note but not change it, so its objectives can't be ticked here."),
-    h("ul", {class: "goal-list"}, [...open, ...doneShown].map(item => goal(path, item, list.writable, item === next))), more,
+    h("ul", {class: "goal-list"}, [...open, ...doneShown].map(item => goal(path, item, list.writable, item === next))), more, control && h("div", {class: "add"}, control),
     P.told?.path === path ? h("p", {class: "bad small", role: "status"}, P.told.text) : null);
 }
 function goal(path, item, writable, isNext) {

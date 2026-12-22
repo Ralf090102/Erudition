@@ -104,8 +104,11 @@ function reword(path, item, edit) {
     notify("Reworded.", ...undo(path, {do: "reword", line, text: item.text}, "menu"));
   });
 }
-function add(path, edit, control) {
-  change(path, {do: "add", text: edit.now.text, section: addsTo(path)}, {edit}, line => passFocus(control ?? `menu ${idOf(path, line)}`, edit.key));
+function add(path, edit, control, added) {
+  change(path, {do: "add", text: edit.now.text, section: addsTo(path)}, {edit}, line => {
+    passFocus(control ?? `menu ${idOf(path, line)}`, edit.key);
+    added?.();
+  });
 }
 const addsTo = path => O.lists.get(path).sections.map(section => section.name).find(name => NOW.test(name ?? "")) ?? null;
 
@@ -138,7 +141,7 @@ export function block(path, openOnly = false) {
   return h("div", {class: "objectives"}, parts, all.length ? null : h("p", {class: "muted"}, "No objectives yet."),
     loose.map(edit => editForm(edit, {back: `add ${path}`, told: edit.told ?? (isTwice(edit.line, all) ? TWICE : CHANGED)}, field(edit, "text", "Objective"),
       list.writable ? h("div", {}, btn("Add as a new objective", () => add(path, edit), `new ${edit.key}`)) : null)),
-    list.writable || edits.has(`add ${path}`) ? adding(path) : null,
+    adder(path),
     O.told?.path === path && !shown.some(item => item.id === O.told.id) ? told() : null);
 }
 const told = () => h("p", {class: "bad small", role: "status"}, O.told.text);
@@ -174,11 +177,14 @@ function menu(path, item, list) {
   return h("div", {class: "acts", onkeydown: event => { if (event.key === "Escape") close(); }},
     btn("Reword", edit, `do reword ${id}`), btn(`Move to ${word}`, () => move(path, item, target, word), `do move ${id}`));
 }
-function adding(path) {
+/* "Add an objective" for a note that was fed and may be written; a text being
+   typed stays. A view with its own list hears of an add through `added`. */
+export function adder(path, added) {
   const key = `add ${path}`, edit = edits.get(key);
+  if (!edit && !O.lists.get(path)?.writable) return null;
   if (!edit) return btn("Add an objective", () => open(key, {text: ""}, {kind: "add", path}), key, "text");
   const save = () => {
-    if (edit.now.text.trim()) return add(path, edit, key);
+    if (edit.now.text.trim()) return add(path, edit, key, added);
     edits.delete(key);
     S.focus = key;
     draw();
