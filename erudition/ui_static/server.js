@@ -52,7 +52,7 @@ export function startOver() {
   edits.clear();
   for (const id of ["app", "toasts", "said", "gone"]) $(id).replaceChildren();
   $("bar").hidden = $("gone").hidden = true;
-  $("q").value = "";
+  $("q").value = $("capture-text").value = "";
   document.title = "Erudition";
   location.reload();
 }

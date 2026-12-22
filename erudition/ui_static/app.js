@@ -7,6 +7,7 @@ import {h, fit} from "./dom.js";
 import {bye, count, linkToken, loggedOut, logIn, parting, ping, recall, sayOnly, startOver} from "./server.js";
 import {toasts} from "./toasts.js";
 import {sendWaiting} from "./drafts.js";
+import {sendLeaving} from "./capture.js";
 import * as objectives from "./objectives.js";
 import home from "./home.js";
 import thread from "./thread.js";
@@ -190,6 +191,7 @@ addEventListener("goback", () => {
 addEventListener("hashchange", () => {
   if (linkToken()) {
     sendWaiting();
+    sendLeaving();
     bye();
     startOver();
   } else if (S.key && !S.out) {
@@ -230,6 +232,7 @@ addEventListener("pageshow", event => { if (event.persisted) { ping(); load(); }
 addEventListener("pagehide", () => {
   if (S.entry) history.replaceState({...S.entry, top: scrollY}, "");
   sendWaiting();
+  sendLeaving();
   bye();
 });
 addEventListener("resize", fit);

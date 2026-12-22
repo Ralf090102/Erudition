@@ -167,7 +167,7 @@ def _free(vault: Path, folder: str, name: str, promised: list[str]) -> str:
     except FileNotFoundError:
         pass
     number, file = 1, f"{name}.md"
-    while access.folded(file) in taken:
+    while access.folded(file) in taken or (vault / folder / file).exists():
         number += 1
         file = f"{name} {number}.md"
     return f"{folder}/{file}"

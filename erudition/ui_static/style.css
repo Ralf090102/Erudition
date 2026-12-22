@@ -161,6 +161,10 @@ td:first-child { min-width: 88px; }
 #find input { padding-right: 32px; background: none; }
 #find input::-webkit-search-cancel-button { display: none; }
 #find kbd { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); pointer-events: none; }
+#capture { position: relative; margin-top: 8px; }
+#capture input { background: none; }
+#capture:has(#capture-left:not([hidden])) input { padding-right: 88px; }
+#capture-left { position: absolute; right: 9px; top: 50%; transform: translateY(-50%); pointer-events: none; }
 #rail section ul { list-style: none; margin: 0; padding: 0; }
 .places a, .projects a { display: grid; align-items: center; min-height: 30px; padding: 6px 10px; margin: 0 -10px; border-radius: var(--rounded-control);
   font-weight: 500; text-decoration: none; }
