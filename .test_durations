@@ -2691,7 +2691,7 @@
     "tests/test_server_scope.py::test_writes_outside_notes_refuse[Daily/x.md]": 0.0365,
     "tests/test_server_scope.py::test_writes_outside_notes_refuse[Memory/writing.md]": 0.0454,
     "tests/test_server_scope.py::test_writes_outside_notes_refuse[Templates/x.md]": 0.0485,
-    "tests/test_sessions.py::test_a_50_mb_transcript_reads_in_under_two_seconds_and_again_in_fifty_milliseconds": 1.3584,
+    "tests/test_sessions.py::test_a_50_mb_transcript_reads_in_a_few_times_what_its_json_takes_and_again_at_once": 5.0,
     "tests/test_sessions.py::test_a_compaction_starts_the_steps_again_from_the_setup": 0.0053,
     "tests/test_sessions.py::test_a_context_is_full_where_the_accounts_last_automatic_compaction_started": 0.0065,
     "tests/test_sessions.py::test_a_file_tools_error_counts_without_its_flag": 0.0037,

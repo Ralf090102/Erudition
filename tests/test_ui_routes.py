@@ -356,7 +356,7 @@ def test_changed_access_files_wait_for_the_personal_page(visit, vault):
 
 
 def test_a_change_made_as_the_server_ends_still_goes_out(visit, vault):
-    server = visit(sync_join=30, idle=1, bye=0.2)
+    server = visit(sync_join=30, bye=0.2)
     post(server, "/api/ping", {"page": "a"})
     post(server, "/api/objectives", {"path": BAKERY, "request": {"do": "add", "text": "Last words"}})
     post(server, "/api/bye", {"page": "a"})
@@ -390,6 +390,32 @@ def test_a_sync_that_ends_while_its_result_is_read_isnt_told_by_the_one_before_i
     syncer.ask()
     assert syncer.document(view)["state"] == "syncing"
     assert syncer.document(view)["state"] == ("failed" if account else "held")
+
+
+@pytest.mark.parametrize("account", [None, "acme"])
+def test_a_sync_that_starts_while_the_last_result_is_read_is_told(monkeypatch, vault, account):
+    """Another tab's change starts it. The page asks again soon only while
+    it is told that a sync runs."""
+    may_end, read = threading.Event(), syncing.last
+    syncer = ui.Syncer(load_config(in_cwd=False), ui.Limits(sync_join=0.01))
+    view = AccountView(account, load_lock(vault), vault) if account else None
+
+    def sync(config, *, push_access=None):
+        assert may_end.wait(20)
+        return syncing.SyncResult("synced", [], [], "2026-03-14T09:00:00Z", "")
+
+    def last(vault):
+        found = read(vault)
+        syncer.ask()
+        return found
+
+    syncing._keep(vault, syncing.SyncResult("synced", [], [], "2026-03-14T08:00:00Z", ""))
+    monkeypatch.setattr(syncing, "sync", sync)
+    monkeypatch.setattr(syncing, "last", last)
+    said = syncer.document(view)
+    may_end.set()
+    syncer.finish(20)
+    assert said["state"] == "syncing"
 
 
 def test_a_sync_kept_waiting_by_another_program_is_asked_for_again(monkeypatch, vault):
@@ -428,33 +454,45 @@ def test_a_work_session_in_a_thread_ends_the_personal_tab_there(visit, vault):
         server.home()
 
 
-def test_a_threads_link_outlives_the_wait_for_a_page_and_a_closed_tab(visit, vault):
-    server = visit(no_page=0.5, bye=0.2, idle=0.5, thread_login=4)
-    link = control(vault, "login-link", account="personal", thread="thread-garden")["link"]
-    post(server, "/api/ping", {"page": "a"})
-    post(server, "/api/bye", {"page": "a"})
-    time.sleep(1.5)
-    status, text, _ = server.ask("POST", "/api/login", {"token": link.split("#login=")[1]}, X_Erudition_Key=None)
-    assert status == 200 and json.loads(text)["thread"] == "thread-garden"
-    assert server.ends() == 0
+@pytest.mark.parametrize("closes_a_tab", [False, True])
+def test_a_threads_link_outlives_the_wait_for_a_page_and_a_closed_tab(closes_a_tab):
+    """The server's process ends when `wait` does. The link is good for the
+    900 s it has by default, the rest for a tenth of a second."""
+    session = ui.Session(ui.Limits(no_page=0.1, bye=0.1, idle=0.1, tick=0.02))
+    token = session.new_token("personal", "thread-garden")
+    if closes_a_tab:
+        session.seen("a", ui.Login("personal"))
+        session.closed("a")
+    ending = threading.Thread(target=session.wait, daemon=True)
+    ending.start()
+    ending.join(0.5)
+    assert ending.is_alive()
+    _, login = session.log_in(token)
+    assert login == ui.Login("personal", "thread-garden")
+    ending.join(20)
+    assert not ending.is_alive()
 
 
-def test_a_threads_link_runs_out_and_the_server_with_it(visit, vault):
-    server = visit(no_page=0.2, bye=0.2, idle=0.2, thread_login=1)
-    control(vault, "login-link", account="personal", thread="thread-garden")
+def test_a_threads_link_runs_out_and_the_server_with_it():
     begun = time.monotonic()
-    assert server.ends() == 0 and time.monotonic() - begun > 0.7
+    session = ui.Session(ui.Limits(no_page=0.1, thread_login=0.6, tick=0.02))
+    token = session.new_token("personal", "thread-garden")
+    ending = threading.Thread(target=session.wait, daemon=True)
+    ending.start()
+    ending.join(20)
+    assert not ending.is_alive() and time.monotonic() - begun > 0.6
+    assert session.log_in(token) is None
 
 
 def test_a_page_is_open_for_its_thread_until_it_closes_or_falls_silent(visit, vault):
     def is_open(account: str = "acme", thread: str = "thread-bakery") -> bool:
         return control(vault, "thread-open", account=account, thread=thread)["open"]
 
-    server = visit("acme", page_silent=1)
+    server = visit("acme", page_silent=3)
     assert not is_open()
     post(server, "/api/ping", {"page": "a", "thread": "thread-bakery"})
     assert is_open() and not is_open("personal") and not is_open(thread="thread-garden")
-    time.sleep(1.3)
+    time.sleep(3.2)
     assert not is_open()
     post(server, "/api/ping", {"page": "a", "thread": "thread-bakery"})
     post(server, "/api/bye", {"page": "a", "thread": "thread-bakery"})
