@@ -54,6 +54,18 @@ NAMED = {
     "git -C '' status": "git status",
     "uvx --from acme-tools ruff check": "uvx ruff",
     "uv run " * 400 + "pytest": "uv run uv run uv run",
+    "uv --project /code/acme run --directory acme --group acme --extra acme pytest": "uv run pytest",
+    "docker -H acme --context acme ps": "docker ps",
+    "git --git-dir acme/.git --work-tree acme diff": "git diff",
+    "pnpm exec acme && ls": "pnpm exec a script",
+    "pnpm dlx vitest": "pnpm dlx a script",
+    "npm exec -- tar acme": "npm exec tar",
+    "python3 -m pip install acme": "python3 -m pip",
+    "! grep -q acme x": "grep",
+    "{ git log; }": "git log",
+    "nohup make acme &": "make",
+    "cd acme || exit 1; make": "make",
+    "while :; do git fetch acme; done": "git fetch",
 }
 
 
@@ -81,6 +93,13 @@ def test_the_personal_page_reads_the_first_line():
     assert commands.first_line("x" * 200) == "x" * 200
     assert commands.first_line("x" * 300) == "x" * 200 + "…"
     assert commands.first_line(" \n") == "a command"
+
+
+def test_a_word_too_long_to_read_is_left_out():
+    """`redact` takes 20 seconds for a file of 60,000 hex digits on a line."""
+    assert commands.first_line(f"echo {'1a' * 30_000} | xxd -r -p > logo.png") == "echo…"
+    assert commands.first_line(f"curl -H 'Authorization: Bearer {'1a' * 600}' x") == "curl -H 'Authorization: Bearer…"
+    assert commands.first_line("1a" * 30_000) == "a command"
 
 
 @pytest.mark.parametrize("before", [0, 170, 186])

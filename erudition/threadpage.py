@@ -19,7 +19,6 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import hashlib
-import heapq
 import itertools
 import json
 import os
@@ -672,7 +671,8 @@ class Threads:
 
     def _story(self, bound: Bound | None, record: sessions.Record | None, view: AccountView | None) -> dict[str, Any]:
         """The session's events and the setting changes made from this
-        thread's page, newest first, and apart from them its commands."""
+        thread's page, newest first, and apart from them its commands. What
+        has no time is left out."""
         if bound is None or record is None:
             return NO_STORY
         never = dt.datetime.min.replace(tzinfo=dt.timezone.utc)
@@ -680,10 +680,10 @@ class Threads:
         def when(event: dict[str, Any]) -> dt.datetime:
             return sessions._timestamp(event["at"]) or never
 
-        changes = sorted(setting_events(self.vault, bound), key=when)
-        of_session = sessions.story(record, self.vault, view, self._projects_root())
-        commands = [event for event in of_session if event["kind"] == "command"]
-        told = list(heapq.merge((event for event in of_session if event["kind"] != "command"), changes, key=when))
+        found = [*sessions.story(record, self.vault, view, self._projects_root()), *setting_events(self.vault, bound)]
+        dated = sorted((event for event in found if when(event) > never), key=when)
+        commands = [event for event in dated if event["kind"] == "command"]
+        told = [event for event in dated if event["kind"] != "command"]
         return {"events": told[::-1][:STORY_LIMIT], "more": len(told) > STORY_LIMIT,
                 "commands": commands[::-1][:COMMANDS_LIMIT], "commands_more": max(0, len(commands) - COMMANDS_LIMIT)}
 

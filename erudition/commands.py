@@ -16,6 +16,9 @@ from collections.abc import Iterator
 from erudition.redact import redact
 
 LINE_LIMIT = 200
+READ_LIMIT = 1000
+"""How much of a line is read for its secrets: `redact` takes quadratic time
+over a long unbroken word, such as a file in base64."""
 RUNS_NAMED = 3
 """How many programs that run one another are named, as in `uv run python -m pytest`."""
 SCRIPT, UNNAMED = "a script", "a command"
@@ -43,26 +46,29 @@ _RUNNERS = {("uvx", ""), ("npx", ""), ("uv", "run"), ("pnpm", "exec"), ("pnpm", 
 
 SHELL_WRAPPERS = ("env", "sudo", "timeout", "nice", "exec", "command")
 WRAPPER_VALUE_FLAGS = ("-u", "-g", "-C", "-n", "-s", "-k")
-_RUNNER_VALUE_FLAGS = ("--with", "--from", "--python", "-p", "--package")
+_RUNNER_VALUE_FLAGS = ("--with", "--from", "--python", "-p", "--package", "--group", "--extra", "--project", "--directory")
 _VALUE_FLAGS = {
     "git": ("-C", "-c", "--git-dir", "--work-tree"), "gh": ("-R", "--repo"), "kubectl": ("-n", "--namespace", "--context"),
     "docker": ("-H", "--context"), "uv": ("--project", "--directory"),
 }
 _SHELL_WORDS = frozenset("if then else elif while until do ! { time nohup".split())
 _RUNS_NOTHING = frozenset(
-    "cd export set unset source . read wait trap true false test [ [[ fi done } esac case in for select function return".split())
+    "cd export set unset source . read wait trap true false : test [ [[ fi done } esac case in for select function return exit".split())
 _ASSIGNMENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*=.*", re.DOTALL)
 
 
 def first_line(command: str) -> str:
     """The first line that isn't blank, its secrets masked before it is cut
-    at `LINE_LIMIT`, so one at the cut is still recognised. "…" stands for
-    the rest of it and for further lines."""
+    at `LINE_LIMIT`, so one at the cut is still recognised. A word that
+    reaches past `READ_LIMIT` is left out whole. "…" stands for the rest of
+    the line and for further lines."""
     lines = [line.strip() for line in command.split("\n") if line.strip()]
-    if not lines:
+    line = lines[0] if lines else ""
+    read = line if len(line) <= READ_LIMIT else line[:READ_LIMIT].rpartition(" ")[0].rstrip()
+    said = redact(read).text
+    if not said:
         return UNNAMED
-    said = redact(lines[0]).text
-    return said[:LINE_LIMIT] + "…" if len(said) > LINE_LIMIT or len(lines) > 1 else said
+    return said[:LINE_LIMIT] + "…" if len(said) > LINE_LIMIT or read != line or len(lines) > 1 else said
 
 
 def named(command: str) -> str:

@@ -478,7 +478,7 @@ def check_the_keyboard_keeps_its_place(site: Callable[..., Site]) -> None:
     assert focused(page).startswith("menu") and focused(page).endswith("Second, better")
 
     many = [{"kind": "changed", "at": f"2026-03-09T10:{59 - i}:00Z", "path": f"N{i}.md", "created": False, "parts": []} for i in range(40)]
-    answers(page, "/api/thread", lambda said: said.update(story={"events": many, "more": False}))
+    answers(page, "/api/thread", lambda said: said.update(story={"events": many, "more": False, "commands": [], "commands_more": 0}))
     more = page.get_by_role("button", name="Show more")
     page.get_by_text("N29").wait_for(timeout=8_000)
     more.press("Enter")
@@ -597,7 +597,7 @@ def check_what_fills_it_item_by_item(site: Callable[..., Site], shots: Path) -> 
         s, page = filled_in(site, scheme)
         fills = page.locator("#fills")
         assert squeeze(fills.locator(".groups > li").first.locator("> .line").inner_text()) == "Tool results 42k 25% \u2248"
-        assert rows(page, "#fills .groups > li[data-group=tools] > .tree") == ["Not in the transcript", "append_log_line"]
+        assert rows(page, "#fills .groups > li[data-group=tools] > .tree") == ["Not in the transcript", "The rest (2)"]
         key = fills.locator(".key")
         assert key.inner_text() == "No mark: exact. reported: as the program reported it. \u2248: Erudition's estimate.", key.inner_text()
         opens(page, "Connected servers")
@@ -666,7 +666,7 @@ def check_a_long_list_shows_eight_then_more(site: Callable[..., Site], shots: Pa
 
     s, page = filled_in(site, before=lambda s: answers(s.context, "/api/thread", many))
     level = "#fills .groups > li[data-group=tools] > .tree"
-    assert len(rows(page, level)) == 9 and rows(page, level)[-1] == "The rest (4)", rows(page, level)
+    assert len(rows(page, level)) == 9 and rows(page, level)[-1] == "The rest (5)", rows(page, level)
     more = page.get_by_role("button", name="5 more")
     assert more.is_visible()
     assert page.locator(f"{level} > li.more .num").inner_text() == "16k"
@@ -677,7 +677,7 @@ def check_a_long_list_shows_eight_then_more(site: Callable[..., Site], shots: Pa
     assert name.get_attribute("title") == "Read \u00b7 src/a-rather-long-folder-name/module_0_with_a_long_name.py"
     more.click()
     assert len(rows(page, level)) == 14 and page.get_by_role("button", name="Fewer").is_visible()
-    opens(page, "The rest (4)")
+    opens(page, "The rest (5)")
     assert page.get_by_text("Grep", exact=True).count() == 3
     no_findings(page)
 
