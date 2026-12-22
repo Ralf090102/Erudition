@@ -169,6 +169,19 @@ def test_an_inbox_that_leads_out_of_the_vault_is_refused(tmp_path, folder):
     assert not capture.has_inbox(vault, view) and list(outside.iterdir()) == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a symlink needs a right the CI account hasn't got")
+@pytest.mark.parametrize("target", ["02-Areas", "00-Inbox/Shared"])
+def test_an_accounts_inbox_that_leads_to_another_zone_is_refused(tmp_path, target):
+    """A personal folder, and the shared inbox the account may write to."""
+    view = acme(tmp_path)
+    (tmp_path / target).mkdir(parents=True)
+    (tmp_path / "00-Inbox").mkdir(exist_ok=True)
+    (tmp_path / "00-Inbox/Acme").symlink_to(tmp_path / target, target_is_directory=True)
+    with pytest.raises(capture.NoInbox):
+        add(tmp_path, "Order seeds", view=view)
+    assert not capture.has_inbox(tmp_path, view) and list((tmp_path / target).iterdir()) == []
+
+
 def test_the_personal_page_has_an_inbox_before_its_folder_exists(tmp_path):
     assert capture.has_inbox(tmp_path, None) and not (tmp_path / "00-Inbox").exists()
 
@@ -226,6 +239,15 @@ def test_a_capture_that_crashed_after_its_note_is_not_written_again(tmp_path, mo
     assert written(tmp_path) == [rel] and (tmp_path / rel).read_bytes() == before
     (tmp_path / rel).unlink()
     assert again(tmp_path, "Order seeds", "one")["state"] == "kept" and written(tmp_path) == []
+
+
+def test_a_capture_that_crashed_is_not_taken_for_a_note_that_came_since(tmp_path, monkeypatch):
+    """A note of the name it was promised, from another machine, say."""
+    crashing(monkeypatch, tmp_path, "note")
+    theirs = put(tmp_path, f"00-Inbox/{AT} Order seeds.md", "---\ntype: capture\n---\n\nOrder seeds, theirs\n")
+    answer = again(tmp_path, "Order seeds", "one")
+    assert (answer["state"], answer["path"]) == ("done", "00-Inbox/2026-12-22 1509 Order seeds.md")
+    assert theirs.read_text(encoding="utf-8").endswith("theirs\n") and len(written(tmp_path)) == 2
 
 
 def test_the_newest_ids_are_kept_and_each_account_has_its_own(tmp_path):

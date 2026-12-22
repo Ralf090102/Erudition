@@ -1101,6 +1101,45 @@ def check_signing_out_waits_for_the_captures(site: Callable[..., Site]) -> None:
     expected_trouble(s, "503")
 
 
+def check_signing_out_stops_for_a_line_that_failed_meanwhile(site: Callable[..., Site]) -> None:
+    """Three lines on their way as the sign-out waits: the first slow, the
+    second refused before it answers. Then a line entered as the page says
+    goodbye stays in the field."""
+    s = site(normal)
+    page, slow, goodbyes = s.page, [], []
+    sign_out = page.get_by_role("button", name="Sign out of this page")
+    go(page, "#/settings/about")
+
+    def answer(route: Route) -> None:
+        text = route.request.post_data_json["text"]
+        slow.append(route) if text == "First" else route.fulfill(**ANSWER_503) if text == "Second" else route.continue_()
+
+    page.route("**/api/capture", answer)
+    add_line(page, "First")
+    page.clock.fast_forward(UNDO_MS + 100)
+    soon(page, lambda: len(slow) == 1)
+    sign_out.click()
+    page.wait_for_timeout(200)
+    assert page.evaluate("sessionStorage.getItem('key')"), "it didn't wait for the answer"
+    add_line(page, "Second")
+    add_line(page, "Third")
+    toast(page, "Not added to the inbox").wait_for()
+    slow[0].continue_()
+    soon(page, lambda: inbox(s) == ["First", "Third"])
+    page.wait_for_timeout(300)
+    assert capture_field(page).input_value() == "Second" and sign_out.is_visible()
+
+    page.unroute("**/api/capture")
+    page.route("**/api/bye", goodbyes.append)
+    sign_out.click()
+    soon(page, lambda: len(goodbyes) == 1)
+    capture_field(page).press("Enter")
+    assert capture_field(page).input_value() == "Second"
+    goodbyes[0].continue_()
+    page.get_by_text("You signed out of this page.", exact=False).wait_for()
+    expected_trouble(s, "503")
+
+
 def check_a_refused_capture_comes_back(site: Callable[..., Site]) -> None:
     """Sent again as it was it keeps its id; changed, it is another line."""
     s = site(normal)
@@ -1121,6 +1160,12 @@ def check_a_refused_capture_comes_back(site: Callable[..., Site]) -> None:
     soon(page, lambda: field.input_value() == "Seeds, soon typed since")
     page.keyboard.type("!")
     assert field.input_value() == "Seeds, soon typed! since" and inbox(s) == []
+    for text in ("Pots", "", "Pots"):
+        field.fill(text)
+        field.press("Enter")
+        page.clock.fast_forward(UNDO_MS + 100)
+        page.wait_for_timeout(200)
+    assert [body["text"] for body in bodies[-2:]] == ["Pots", "Pots"] and bodies[-1]["id"] != bodies[-2]["id"]
     expected_trouble(s, "503")
 
 

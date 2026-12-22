@@ -12,21 +12,24 @@ import {sheet} from "./rail.js";
 const LONGEST = 500, COUNTED_FROM = 400;
 const field = $("capture-text"), left = $("capture-left");
 const sending = new Map();
-let held = null, returned = null;
+let held = null, returned = null, failures = 0, closed = false;
 
 function count() {
   const room = LONGEST - field.value.length;
   left.hidden = field.value.length <= COUNTED_FROM;
   left.textContent = left.hidden ? "" : room < 0 ? `${-room} too many` : `${room} left`;
 }
-field.addEventListener("input", count);
+field.addEventListener("input", () => {
+  if (field.value.trim() !== returned?.text) returned = null;
+  count();
+});
 
 $("capture").addEventListener("submit", event => {
   event.preventDefault();
   const text = field.value.trim();
-  if (S.out || !text || field.value.length > LONGEST) return;
+  if (closed || S.out || !text || field.value.length > LONGEST) return;
   if (held) send(held);
-  const line = held = {id: returned?.text === text ? returned.id : crypto.randomUUID(), text};
+  const line = held = {id: returned?.id ?? crypto.randomUUID(), text};
   returned = null;
   line.toast = notify("Added to inbox", "Undo", () => undo(line));
   line.timer = setTimeout(() => send(line), UNDO_MS);
@@ -46,25 +49,24 @@ function undo(line) {
 function putBack(line) {
   const typed = field.value.trimStart();
   field.setRangeText(typed ? `${line.text} ` : line.text, 0, field.value.length - typed.length, "preserve");
-  returned = line;
+  returned = typed ? null : line;
   count();
 }
 
-/* The promise is whether the line arrived. */
 function send(line, leaving = false) {
   clearTimeout(line.timer);
   held = null;
   withdraw(line.toast);
   sending.set(line, answered(line, leaving).then(said => {
     sending.delete(line);
-    if (S.out) return false;
+    if (S.out) return;
     if (said.error) {
+      failures++;
       putBack(line);
       notify(`Not added to the inbox: ${reason(said.error)}.`);
     } else {
       said.warnings.forEach(text => notify(text));
     }
-    return !said.error;
   }));
 }
 /* Without an answer the line may have been written, so it is asked for once
@@ -81,10 +83,15 @@ export function sendLeaving() {
   for (const line of sending.keys()) ask(line, true);
   if (held) send(held, true);
 }
+/* For signing out: sends what is held and waits for every answer, those of
+   lines entered meanwhile too. When all arrived the field takes no more, as
+   the key they would go out with is about to end. */
 export async function allArrived() {
+  const before = failures;
   while (held || sending.size) {
     if (held) send(held);
-    if ((await Promise.all(sending.values())).includes(false)) return false;
+    await Promise.all(sending.values());
   }
-  return true;
+  closed = failures === before && !S.out;
+  return closed;
 }

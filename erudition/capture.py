@@ -70,7 +70,7 @@ def add(config: EruditionConfig, id: str, text: str, view: AccountView | None, n
         known = ids.kept.get(id)
         if known and known.written:
             return {"state": "kept", "path": known.path, "warnings": []}
-        if known and posixpath.dirname(known.path) == folder:
+        if known and posixpath.dirname(known.path) == folder and _free_or_holds(vault / known.path, line):
             rel = known.path
         else:
             rel = _free(vault, folder, name, ids.promised())
@@ -80,6 +80,17 @@ def add(config: EruditionConfig, id: str, text: str, view: AccountView | None, n
             dailynote.write_atomic(vault, vault / rel, notewrite.provenance(vault, "", note, view, rel), newline="")
         ids.keep(id, _Kept(rel, written=True))
     return {"state": "done", "path": rel, "warnings": _recorded(config, rel)}
+
+
+def _free_or_holds(path: Path, line: str) -> bool:
+    """Is there no note at `path`, or the one this capture wrote? A note of
+    that name can arrive from another machine after a crash."""
+    try:
+        return path.read_text(encoding="utf-8").endswith(f"---\n\n{line}\n")
+    except FileNotFoundError:
+        return True
+    except (OSError, ValueError):
+        return False
 
 
 class _Kept(NamedTuple):
@@ -119,9 +130,11 @@ def _inbox(vault: Path, view: AccountView | None, file: str) -> str:
     if view is not None and not (decision := view.decision(f"{folder}/{file}", "write")).allowed:
         raise NoInbox(folder, decision.zone, decision.rule)
     try:
-        (vault / folder).resolve().relative_to(vault.resolve())
+        resolved = (vault / folder).resolve().relative_to(vault.resolve()).as_posix()
     except (OSError, RuntimeError, ValueError):
         raise NoInbox(folder, None, "inbox leads outside the vault") from None
+    if view is not None and (zone := access.zone_of(view.table, resolved)) != f"professional/{view.account}":
+        raise NoInbox(folder, zone, "inbox leads to another zone")
     return folder
 
 
