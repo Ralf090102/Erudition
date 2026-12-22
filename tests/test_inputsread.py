@@ -453,6 +453,9 @@ def test_every_session_is_placed_before_any_is_read_whole(world, comparison, pro
     assert is_at_second.wait(60)
     comparison.document(BAKERY, None)
     may_go_on.set()
+    with comparison.news:
+        assert comparison.news.wait_for(lambda: not comparison.queue, 60)
+    monkeypatch.setattr(inputsread, "WAIT", 60.0)
     assert reads_of(answer(comparison)) == [3]
     assert read_before == [[], [], []] and provider.opened == paths
 

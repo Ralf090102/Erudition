@@ -322,6 +322,7 @@ def test_two_starts_at_once_leave_one_server(start):
     until = time.monotonic() + 20
     while all(server.process.poll() is None for server in both) and time.monotonic() < until:
         time.sleep(0.05)
+    time.sleep(0.5)
     assert sorted(server.process.poll() is None for server in both) == [False, True]
 
 
@@ -425,7 +426,7 @@ def test_a_page_without_a_login_keeps_nothing_running(start):
     for path in ("/", "/app.js"):
         server.ask("GET", path)
     assert server.ask("POST", "/api/ping", {"page": "b"}, X_Erudition_Key=None)[0] == 403
-    assert server.ends(5) == 0
+    assert server.ends() == 0
 
 
 @pytest.mark.parametrize("limits, opens", [({"no_page": 0.5}, False), ({"idle": 0.5}, True)])

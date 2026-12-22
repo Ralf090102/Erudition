@@ -477,8 +477,11 @@ def test_a_threads_link_runs_out_and_the_server_with_it():
     begun = time.monotonic()
     session = ui.Session(ui.Limits(no_page=0.1, thread_login=0.6, tick=0.02))
     token = session.new_token("personal", "thread-garden")
-    session.wait()
-    assert time.monotonic() - begun > 0.6 and session.log_in(token) is None
+    ending = threading.Thread(target=session.wait, daemon=True)
+    ending.start()
+    ending.join(20)
+    assert not ending.is_alive() and time.monotonic() - begun > 0.6
+    assert session.log_in(token) is None
 
 
 def test_a_page_is_open_for_its_thread_until_it_closes_or_falls_silent(visit, vault):
