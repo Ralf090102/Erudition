@@ -1287,3 +1287,287 @@ def check_a_lone_read_that_became_a_run_gives_its_fold_the_focus(site: Callable[
     page.locator("#story summary", has_text="Read 2 notes").wait_for(timeout=10_000)
     page.keyboard.press("Escape")
     assert page.evaluate("document.activeElement.textContent") == "Read 2 notes", focused(page)
+
+
+# --- v20/03: how it got here ----------------------------------------------------
+
+INPUTS = "\n### Inputs\n- always: [[Oven]], the heat\n- when planning, version: `specs/board.md`, `specs/vN/plan.md`\n"
+HINTED = '[[Bakery]] declares for "planning": `specs/board.md`. Read what you need.'
+BEDS = "01-Projects/Garden/Beds.md"
+HOW, WHAT = "How it got here", "What fills it"
+
+
+def attach(log: page_world.Transcript, **attachment: object) -> None:
+    log.add("attachment", attachment=attachment)
+
+
+def hook_said(log: page_world.Transcript, event: str, text: str) -> None:
+    attach(log, type="hook_additional_context", hookName=event, hookEvent=event, content=[text])
+
+
+def led(vault: Path) -> page_world.Transcript:
+    """A session on the Bakery with one item of each cause: what a hook, a
+    hint of Erudition's and nothing named, and a skill followed."""
+    log = page_world.Transcript(TALK, vault.parent / "code" / "Shop-Site")
+    hook_said(log, "SessionStart", "Start with [[Oven]].")
+    log.prompt("Plan the holiday menu and its prices")
+    log.title("Order form and prices")
+    hook_said(log, "UserPromptSubmit", HINTED)
+    hook_said(log, "UserPromptSubmit", f"For this: {BEDS}")
+    log.tool("Bash", {"command": "cat specs/board.md"}, "x" * 4_000, 20_000)
+    log.tool("mcp__my-notes__read_note", {"path": BEDS}, "x" * 8_000, 23_000)
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 8_000, 28_000)
+    log.tool("Bash", {"command": "grep -n cake menu.py form.py cakes.py"}, "x" * 8_000, 33_000)
+    log.tool("Skill", {"skill": "tidy"}, "Launching skill: tidy", 38_000)
+    log.add("assistant", attributionSkill="tidy", message={"model": page_world.MODEL, "usage": {"input_tokens": 38_100},
+            "content": [{"type": "tool_use", "id": "toolu_make", "name": "Bash", "input": {"command": "make"}}]})
+    log.add("user", message={"content": [{"type": "tool_result", "tool_use_id": "toolu_make", "content": "x" * 8_000}]})
+    log.prompt("And the photos")
+    log.tool("Read", {"file_path": "specs/v2/plan.md"}, "x" * 8_000, 41_000)
+    log.tool("Read", {"file_path": "specs/v2/plan.md"}, "x" * 8_000, 45_000)
+    for n in range(3):
+        log.tool("Read", {"file_path": f"photo-{n}.txt"}, "x" * 40, 49_000 + 60 * n)
+    log.tool("Edit", {"file_path": str(vault / BAKERY), "old_string": "a", "new_string": "b"}, "x" * 8_000, 49_180)
+    log.add("assistant", message={"model": page_world.MODEL, "content": [{"type": "text", "text": "The photos are in."}], "usage": {"input_tokens": 53_000}})
+    return log
+
+
+def led_world(vault: Path) -> None:
+    shop(vault)
+    write_objectives(vault, "- [[Oven]]\n", f"- [[Oven]]\n{INPUTS}")
+    save(vault, led(vault))
+
+
+def how_open(site: Callable[..., Site], scheme: str = "light", world: Callable[[Path], None] = led_world) -> tuple[Site, Page]:
+    s = site(world, page_world, color_scheme=scheme)
+    page = s.beside(SHOP)
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    page.get_by_role("button", name=HOW).click()
+    page.locator(".how .turn").first.wait_for()
+    return s, page
+
+
+def told_rows(page: Page, turn: int = 0) -> list[tuple[str, str]]:
+    """Each item of a turn as its name, a path in one piece, with how often it
+    came in, and what stands under it."""
+    named = """line => [line.querySelector('.name').title || line.querySelector('.name').textContent, line.querySelector('.times')?.textContent]
+        .filter(Boolean).join(' ')"""
+    return [(item.locator(":scope > .line").evaluate(named), squeeze(" ".join(item.locator(":scope > .why").all_inner_texts())))
+            for item in page.locator(".how .turn").nth(turn).locator(":scope > .tree > li").all()]
+
+
+def turn_heads(page: Page) -> list[str]:
+    return [squeeze(text) for text in page.locator(".how .turn > .line").all_inner_texts()]
+
+
+def opened(page: Page, name: str) -> None:
+    page.locator(".how .turn").filter(has=page.locator(".group .name", has_text=name)).locator(":scope > .line .twisty").click()
+
+
+NEWEST = [("Read \u00b7 {code}/Shop-Site/specs/v2/plan.md \u00d72", "the model \u00b7 declared: when planning, version"),
+          ("Edit \u00b7 01-Projects/Bakery/Bakery.md", "the model"), ("The rest (6)", "")]
+FIRST = [("Your prompt \u00b7 Plan the holiday menu and its prices", "you"), ("UserPromptSubmit \u00d72", "hook: UserPromptSubmit"),
+         ("cat \u00b7 board.md", "the model \u00b7 hinted by Erudition \u00b7 declared: when planning, version"),
+         ("01-Projects/Garden/Beds.md", "the model \u00b7 \u2248 likely from hook: UserPromptSubmit"),
+         ("01-Projects/Bakery/Oven.md", "the model \u00b7 \u2248 likely from hook: SessionStart \u00b7 declared: always"),
+         ("grep \u00b7 3 files", "the model"), ("Bash \u00b7 make", "the model, following tidy"), ("The rest (5)", "")]
+"""What stands in the two prompts' turns of `led`, small items folded."""
+
+
+def check_how_it_got_here(site: Callable[..., Site]) -> None:
+    """The turns, the newest first and open; each item with what brought it
+    in, a guess marked as one and a hint of Erudition's said without the
+    mark. A turn's tokens are those of its items."""
+    s, page = how_open(site)
+    assert page.locator("#fills h2").inner_text().upper() == HOW.upper() and page.get_by_role("button", name=HOW).count() == 0
+    assert [head.split(" ", 1)[1].split(" item")[0] for head in turn_heads(page)] == [
+        "You: And the photos 8", "You: Plan the holiday menu and its prices 12", "The thread started 1"], turn_heads(page)
+    toggles = page.locator(".how .turn > .line .twisty")
+    assert [toggle.get_attribute("aria-expanded") for toggle in toggles.all()] == ["true", "false", "false"]
+
+    def told(turn: int) -> list[tuple[str, str]]:
+        code = str(s.vault.parent / "code").replace("\\", "/")
+        return [(line.replace(code, "{code}"), under) for line, under in told_rows(page, turn)]
+
+    assert told(0) == NEWEST, told(0)
+    opened(page, "Plan the holiday")
+    assert told(1) == FIRST, told(1)
+    for turn in page.locator(".how .turn").all()[:2]:
+        parts = turn.locator(":scope > .tree > li > .line").evaluate_all("lines => lines.map(line => Number(line.dataset.tokens))")
+        assert sum(parts) == int(turn.locator(":scope > .line").get_attribute("data-tokens") or 0) > 0, parts
+    page.locator(".how .twisty", has_text="grep").click()
+    files = page.locator(".how li", has=page.locator(".twisty", has_text="grep")).last.locator(":scope > .tree .name")
+    assert [Path(name).name for name in files.all_inner_texts()] == ["menu.py", "form.py", "cakes.py"], files.all_inner_texts()
+    opened(page, "And the photos")
+    assert told(0) == [] and told(1) == FIRST, "a turn a person folded stays folded"
+    said = squeeze(page.locator(".how .key").inner_text())
+    assert said == ("\u2248 is Erudition's guess: a file named earlier is likely what led there. A subagent's own reading isn't here."), said
+
+
+def check_a_note_in_how_it_got_here_opens_a_peek(site: Callable[..., Site]) -> None:
+    s, page = how_open(site)
+    opened(page, "Plan the holiday")
+    peeks(page, page.locator(".how .turn").nth(1).get_by_role("link", name=OVEN), "Oven", "It stays hot for an hour.")
+    assert page.locator(".how a", has_text="plan.md").count() == 0, "a repo file is a link"
+
+
+def check_swapping_what_fills_it_keeps_the_page_where_it_is(site: Callable[..., Site]) -> None:
+    """There and back by keyboard: the panel is the same, the page doesn't
+    scroll and the button keeps the focus. The choice outlives a reload."""
+    s = site(led_world, page_world)
+    for width in (1280, 400):
+        page = s.beside(SHOP)
+        page.set_viewport_size({"width": width, "height": 600})
+        page.locator(KNOWN).wait_for(timeout=12_000)
+        page.wait_for_timeout(300)
+        panel = page.locator(".thread-panel").inner_text()
+        page.get_by_role("button", name=HOW).focus()
+        page.evaluate("scrollTo(0, document.querySelector('#fills').getBoundingClientRect().top + scrollY - 40)")
+        before = page.evaluate("[scrollY, document.querySelector('#fills').getBoundingClientRect().top]")
+        for name, other in ((HOW, WHAT), (WHAT, HOW), (HOW, WHAT)):
+            assert focused(page) == "how"
+            page.keyboard.press("Enter")
+            page.get_by_role("button", name=other, exact=True).wait_for()
+            page.locator(".how .turn" if name == HOW else "#fills .free").first.wait_for()
+            now = page.evaluate("[scrollY, document.querySelector('#fills').getBoundingClientRect().top]")
+            assert now == before and page.locator(".thread-panel").inner_text() == panel, (width, name, before, now)
+        toggle = page.locator(".how .twisty", has_text="Plan the holiday")
+        toggle.focus()
+        page.keyboard.press("Enter")
+        assert page.locator(".how .twisty", has_text="Plan the holiday").get_attribute("aria-expanded") == "true" and focused(page).startswith("how prompt")
+        page.reload()
+        page.locator(".how .turn").first.wait_for(timeout=12_000)
+        page.close()
+
+
+def check_how_it_got_here_is_asked_once_a_change(site: Callable[..., Site]) -> None:
+    """Never while "What fills it" shows, then once when it is swapped in and
+    once for each change of the thread, at least five seconds apart."""
+    s = site(led_world, page_world)
+    page = s.beside(SHOP)
+    asked: list[float] = []
+    page.on("request", lambda request: asked.append(time.monotonic()) if request.url.endswith("/api/load-tree") else None)
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    log = led(s.vault)
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 400, 54_000)
+    save(s.vault, log)
+    page.wait_for_timeout(6_000)
+    assert asked == [], "asked while it doesn't show"
+    page.get_by_role("button", name=HOW).click()
+    page.locator(".how .turn").first.wait_for()
+    page.wait_for_timeout(11_000)
+    assert len(asked) == 1, asked
+    for n in range(4):
+        log.tool("mcp__my-notes__read_note", {"path": BEDS}, "x" * 4_000, 56_000 + 2_000 * n)
+        save(s.vault, log)
+        page.wait_for_timeout(1_500)
+    page.wait_for_timeout(11_000)
+    assert 2 <= len(asked) <= 4 and all(after - first >= 4.9 for first, after in zip(asked, asked[1:], strict=False)), asked
+    assert page.locator(".how .turn").first.locator("a", has_text="Beds").count() == 1
+    page.get_by_role("button", name=WHAT).click()
+    count = len(asked)
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 400, 70_000)
+    save(s.vault, log)
+    page.wait_for_timeout(6_500)
+    assert len(asked) == count, "asked after it was swapped out"
+
+
+def check_the_states_of_how_it_got_here(site: Callable[..., Site]) -> None:
+    s = site(led_world, page_world)
+    page = s.beside(SHOP)
+    held: list[Route] = []
+    page.route("**/api/load-tree", held.append)
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    page.get_by_role("button", name=HOW).click()
+    page.get_by_text("Reading how it got here\u2026").wait_for()
+    soon(page, lambda: len(held) == 1)
+    held.pop().fulfill(status=500, json={"error": "The transcript can't be read"})
+    page.get_by_text("How it got here couldn't be read.").wait_for()
+    assert page.get_by_text("The transcript can't be read.").count() == 1
+    page.get_by_role("button", name=WHAT).click()
+    page.locator("#fills .free").wait_for()
+    page.get_by_role("button", name=HOW).click()
+    page.get_by_role("button", name="Try again").click()
+    page.get_by_text("Reading how it got here\u2026").wait_for()
+    soon(page, lambda: len(held) == 1)
+    held.pop().continue_()
+    page.locator(".how .turn").first.wait_for()
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
+    answers(page, "/api/thread", lambda said: said["context"].update(messages=None))
+    page.locator(".how").wait_for(state="detached", timeout=8_000)
+    assert page.locator("#fills h2").inner_text().upper() == WHAT.upper() and page.get_by_role("button", name=HOW).count() == 0
+
+
+def check_how_it_got_here_after_a_compaction_and_before_an_answer(site: Callable[..., Site]) -> None:
+    """Just compacted: one turn with the summary and what came back. Then a
+    picture sent without a word stands alone in its turn, and the turn
+    before it stays the open one."""
+    def compacted(vault: Path) -> page_world.Transcript:
+        log = led(vault)
+        log.compaction(167_000, 12_000)
+        log.add("user", isCompactSummary=True, message={"role": "user", "content": "The menu so far. " * 200})
+        attach(log, type="date", date="2026-03-10")
+        return log
+
+    s, page = how_open(site, world=lambda vault: (led_world(vault), save(vault, compacted(vault)))[0])
+    assert [head.split(" ", 1)[1].split(" \u2248")[0] for head in turn_heads(page)] == ["After the compaction 2 items 852"], turn_heads(page)
+    assert told_rows(page)[0][0].startswith("Compaction summary") and told_rows(page)[0][1] == "Claude Code", told_rows(page)
+    log = compacted(s.vault)
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 4_000, 20_000)
+    log.add("assistant", message={"model": page_world.MODEL, "content": [], "usage": {"input_tokens": 22_000}})
+    log.add("user", promptSource="sdk", message={"role": "user", "content": [{"type": "image", "source": {"data": ""}}]})
+    save(s.vault, log)
+    page.locator(".how .turn", has_text="You: an image").wait_for(timeout=12_000)
+    assert [toggle.get_attribute("aria-expanded") for toggle in page.locator(".how .turn > .line .twisty").all()] == ["false", "true"]
+    opened(page, "You: an image")
+    assert told_rows(page) == [("Image", "you")], told_rows(page)
+
+
+def check_an_account_reads_no_text_in_how_it_got_here(site: Callable[..., Site]) -> None:
+    """acme's own thread, which read a note of the Garden's: "You" without
+    the prompt, and "a vault note" that is no link."""
+    s = site(normal, page_world)
+    page = s.beside("thread-bakery", "acme")
+    page.get_by_role("button", name=HOW).click()
+    page.locator(".how .turn").first.wait_for()
+    assert {re.sub(r"^\d\d:\d\d (.*?) \d+ items?.*$", r"\1", head) for head in turn_heads(page)} == {"You", "The thread started"}, turn_heads(page)
+    for toggle in page.locator(".how .turn > .line .twisty[aria-expanded=false]").all()[::-1]:
+        toggle.click()
+    for rest in page.locator(".how .rest .twisty").all():
+        rest.click()
+    text = page.locator(".how").inner_text()
+    assert "a vault note" in text and not [words for words in ("order form", "Garden", "And step") if words in text], text
+    assert {link.get_attribute("href") for link in page.locator(".how a").all()} == {f"#/note/{OVEN}"}
+
+
+def check_the_head_of_what_fills_it_keeps_each_part_on_one_line(site: Callable[..., Site], shots: Path) -> None:
+    s = site(led_world, page_world)
+    page = s.beside(SHOP)
+    head = page.locator(".fills .section-head")
+    head.get_by_role("button", name=HOW).wait_for(timeout=12_000)
+    parts = head.locator("h2, p, button")
+    for width in (360, 400, 421, 480, 560, 760, 800, 960, 1280):
+        page.set_viewport_size({"width": width, "height": 900})
+        page.wait_for_timeout(50)
+        lines = parts.evaluate_all("""els => Object.fromEntries(els.map(el => { const text = document.createRange(); text.selectNodeContents(el);
+            return [el.textContent, new Set([...text.getClientRects()].map(box => Math.round(box.top))).size]; }))""")
+        assert lines == {"What fills it": 1, "Largest first": 1, "How it got here": 1}, (width, lines)
+        label, button = head.locator("h2").bounding_box(), head.get_by_role("button", name=HOW).bounding_box()
+        assert label and button and button["y"] < label["y"] + label["height"], (width, "the button left the label's line")
+        fits(page, "What fills it")
+    s.close()
+
+
+def check_how_it_got_here_at_every_width(site: Callable[..., Site], shots: Path) -> None:
+    for scheme in ("light", "dark"):
+        s, page = how_open(site, scheme)
+        opened(page, "Plan the holiday")
+        page.locator(".how .twisty", has_text="grep").click()
+        page.locator(".how .rest .twisty").first.click()
+        for width in WIDTHS:
+            page.set_viewport_size({"width": width, "height": 900})
+            page.wait_for_timeout(50)
+            no_findings(page)
+            assert [use for use in red_uses(page) if ".how" in use["at"]] == [], (scheme, width)
+        shots_at(page, shots, f"how-it-got-here-{scheme}")
+        s.close()
