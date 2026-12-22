@@ -33,11 +33,11 @@ ALLOW = 0
 
 def _settings() -> tuple[str | None, set[str], str]:
     """(projects_root, exempt names lowercased, where the exempt list lives)."""
-    from erudition.config import load_config
-    from erudition.manifest import load_manifest
+    from erudition.config import from_working_folder
+    from erudition.vault import Vault
 
-    config = load_config()
-    manifest = load_manifest(config.vault_path, config.manifest_path)
+    config = from_working_folder()
+    manifest = Vault.of(config).manifest
     _, section = manifest.current_host()
     root = (section or {}).get("projects_root")
     exempt = {name.lower() for name in manifest.ticket_gate_exempt}

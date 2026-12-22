@@ -25,8 +25,9 @@ from typing import Any
 import erudition
 from erudition import access, access_cli, capture, dailynote, doctor, health, lint, logline, pending, refusals, render
 from erudition.config import EruditionConfig
-from erudition.interface import Interface, load_interface
-from erudition.manifest import Manifest, host_key, load_manifest
+from erudition.interface import Interface
+from erudition.manifest import Manifest, host_key
+from erudition.vault import Vault
 
 SCHEMA = 2
 _SEEN_SCHEMA = 1
@@ -133,6 +134,7 @@ class _Home:
 
     def __init__(self, config: EruditionConfig, now: dt.datetime, seen: SeenStore):
         self.vault, self.manifest_path = config.vault_path, config.manifest_path
+        self.declared = Vault.of(config)
         self.now, self.today, self.seen = now, now.date(), seen
 
     def panel(self, build_panel: Callable[[], dict[str, Any]]) -> dict[str, Any]:
@@ -149,13 +151,13 @@ class _Home:
     def reason(self, exc: Exception) -> str:
         return str(exc) or exc.__class__.__name__
 
-    @cached_property
+    @property
     def manifest(self) -> Manifest:
-        return load_manifest(self.vault, self.manifest_path)
+        return self.declared.manifest
 
     @cached_property
     def interface(self) -> Interface:
-        interface = load_interface(self.vault, self.manifest)
+        interface = self.declared.interface
         if interface is None:
             raise PanelOff(f"the vault declares no note interface ([notes] interface in {self.manifest_path})")
         return interface

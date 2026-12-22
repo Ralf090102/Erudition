@@ -23,8 +23,7 @@ from typing import Any
 from erudition import access, lint
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
-from erudition.interface import load_interface
-from erudition.manifest import load_manifest
+from erudition.vault import Vault
 
 _FOLDER_NAME = re.compile(r"(?!~)[^/\\:\0]+")
 _VERSION = re.compile(r"v(\d{1,6})(?![\w-]|\.\d)")
@@ -81,9 +80,9 @@ def document(config: EruditionConfig, rel: str, view: AccountView | None) -> dic
     except OSError:
         raise reader.NoNote from None
     note = lint.parse_note(clean, text, len(text))
-    manifest = load_manifest(vault, config.manifest_path)
-    project._refuse_other_types(clean, note, load_interface(vault, manifest))
-    root = (manifest.current_host()[1] or {}).get("projects_root")
+    declared = Vault.of(config)
+    project._refuse_other_types(clean, note, declared.interface)
+    root = (declared.manifest.current_host()[1] or {}).get("projects_root")
     named = note.frontmatter.get("repo")
     repo = repo_folder(named, root) if isinstance(named, str) else None
     if repo is None or root is None or not _may_read(repo, Path(root), vault, view):

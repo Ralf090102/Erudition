@@ -6,7 +6,10 @@ hid a failed git step; R3 git calls scattered over modules each grew their own
 encoding and timeout bugs; R4 `text=True` without `encoding=` decoded git's
 UTF-8 as cp1252 on Windows and let the redaction scan fail open. R5 keeps
 comments to what external behavior forces: anything else about our own code
-belongs in a name, a type, a test or a docstring.
+belongs in a name, a type, a test or a docstring. R6 keeps the loading of the
+config, the manifest and the note interface in one place: 19 modules each called
+the loaders, and which ones follow `manifest_path` or skip a config file a
+session can write was held by no test (v19/08).
 
 A failure names the rule, file:line and the fix.
 """
@@ -192,6 +195,26 @@ def r5_comments(sources: list[tuple[str, str]]) -> list[str]:
     return problems
 
 
+LOADER_HOMES = {"load_config": "config.py", "load_manifest": "vault.py", "load_interface": "vault.py"}
+
+
+def r6_one_loader(modules: list[tuple[str, ast.Module]]) -> list[str]:
+    problems = []
+    for name, tree in modules:
+        for node in ast.walk(tree):
+            used = {ast.Name: "id", ast.Attribute: "attr", ast.alias: "name"}.get(type(node))
+            loader = getattr(node, used) if used else None
+            if loader in LOADER_HOMES and name != LOADER_HOMES[loader]:
+                problems.append(
+                    f"R6 {name}:{node.lineno}: {loader} outside {LOADER_HOMES[loader]}; a config comes from "
+                    "config.from_working_folder, from_project_folder or from_machine, the rest from vault.Vault"
+                )
+            match node:
+                case ast.Call(func=ast.Name("Vault") | ast.Attribute(attr="Vault"), args=[ast.Attribute(attr="vault_path")], keywords=[]):
+                    problems.append(f"R6 {name}:{node.lineno}: Vault(….vault_path) drops the config's manifest_path; use Vault.of(config)")
+    return problems
+
+
 def _sources(package: Path = PACKAGE) -> list[tuple[str, str]]:
     return [(p.name, p.read_text(encoding="utf-8")) for p in sorted(package.glob("*.py"))]
 
@@ -222,6 +245,11 @@ def test_r4_text_mode_names_its_encoding():
 
 def test_r5_comments_name_an_external_cause():
     problems = r5_comments(_sources())
+    assert not problems, _report(problems)
+
+
+def test_r6_the_vaults_files_are_loaded_in_one_place():
+    problems = r6_one_loader(_modules())
     assert not problems, _report(problems)
 
 
@@ -294,3 +322,18 @@ def test_r5_flags_a_plain_comment_and_passes_the_allowed_prefixes():
     ])
     problems = r5_comments([("render.py", source)])
     assert [p.split(": a surprise")[0] for p in problems] == ["R5 render.py:1"]
+
+
+def test_r6_flags_a_loader_however_it_is_reached():
+    for source in (
+        "from erudition.manifest import load_manifest\n",
+        "from erudition import interface\nx = interface.load_interface(vault, manifest)\n",
+        "x = load_config(in_cwd=False)\n",
+        "x = Vault(config.vault_path).manifest\n",
+        "x = vault.Vault(self.config.vault_path)\n",
+    ):
+        assert len(r6_one_loader(_parsed(source))) == 1, source
+    assert r6_one_loader(_parsed("from erudition.vault import Vault\nx = Vault(vault).manifest\n")) == []
+    assert r6_one_loader(_parsed("x = Vault(config.vault_path, config.manifest_path)\ny = Vault.of(config)\n")) == []
+    assert r6_one_loader(_parsed("x = load_manifest(path)\n", "vault.py")) == []
+    assert len(r6_one_loader(_parsed("x = load_manifest(path)\n", "config.py"))) == 1

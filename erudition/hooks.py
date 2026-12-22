@@ -62,10 +62,11 @@ from pathlib import Path
 
 import erudition
 from erudition import access, git_utils, syncing
-from erudition.config import configured_vault_path, load_config
-from erudition.interface import InterfaceError, load_interface
-from erudition.manifest import ManifestError, host_key, load_manifest
+from erudition.config import configured_vault_path, from_machine, from_project_folder, from_working_folder
+from erudition.interface import InterfaceError
+from erudition.manifest import ManifestError, host_key
 from erudition.syncing import _access_hold, _daily_problems
+from erudition.vault import Vault
 
 
 def _err(line: object) -> None:
@@ -124,14 +125,6 @@ def _parse_hook_input(stdin_text: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _hook_config():
-    """Config as a hook sees it: Claude Code's $CLAUDE_PROJECT_DIR is the
-    vault unless ERUDITION_VAULT_PATH says otherwise, so a vault's own
-    settings.json needs no env block.
-    """
-    return load_config(project_dir=os.environ.get("CLAUDE_PROJECT_DIR") or None)
-
-
 def _access_vault() -> Path:
     """The vault whose approved lock decides which account a hook runs as.
 
@@ -143,17 +136,7 @@ def _access_vault() -> Path:
     configured vault's lock too. Raises when the configured vault is missing.
     """
     vault = configured_vault_path()
-    return vault if vault is not None else _hook_config().vault_path
-
-
-def _manifest(config):
-    return load_manifest(config.vault_path, config.manifest_path)
-
-
-def _load_interface(config):
-    """The vault's note interface, or None when it declares none. Raises
-    ManifestError / InterfaceError for the caller to report."""
-    return load_interface(config.vault_path, _manifest(config))
+    return vault if vault is not None else from_project_folder().vault_path
 
 
 def _sync_vault_memory(config, hook_input: dict | None) -> tuple[bool, str]:
@@ -199,7 +182,7 @@ def _mirror_refusal(config, target: Path) -> str | None:
     tables: list[access.AccessTable] = []
     unknown = None
     try:
-        tables.append(_manifest(config).access)
+        tables.append(Vault.of(config).manifest.access)
     except ManifestError as exc:
         _err(f"scope config folders unknown: {exc}")
         unknown = exc
@@ -241,7 +224,7 @@ def _git_sync_at_stop(config, say) -> None:
     run, skips the commit. Every warning goes to `say`.
     """
     try:
-        manifest = _manifest(config)
+        manifest = Vault.of(config).manifest
     except ManifestError as exc:
         say(f"git sync skipped: {exc}")
         return
@@ -265,7 +248,7 @@ def _lint_at_stop(config) -> str | None:
     files, else None."""
     from erudition import lint
 
-    interface = _load_interface(config)
+    interface = Vault.of(config).interface
     return lint.stop_check(config.vault_path, interface) if interface else None
 
 
@@ -273,9 +256,9 @@ def _dashboard_at_stop(config) -> None:
     """Re-render the Dashboard when a note changed since the last render."""
     from erudition import render
 
-    interface = _load_interface(config)
+    interface = Vault.of(config).interface
     if interface is not None and render.dashboard_is_stale(config.vault_path, interface):
-        render.write_dashboard(config.vault_path, interface, _manifest(config), host_key())
+        render.write_dashboard(config.vault_path, interface, Vault.of(config).manifest, host_key())
 
 
 def _personal_stop(hook_input: dict) -> dict:
@@ -296,7 +279,7 @@ def _personal_stop(hook_input: dict) -> dict:
             say(f"{label}: {exc}")
 
     try:
-        config = _hook_config()
+        config = from_project_folder()
         synced = attempt("memory sync failed", _sync_vault_memory, config, hook_input)
         if synced and not synced[0]:
             say(synced[1])
@@ -318,7 +301,7 @@ def _render_session_note(config, lines: list[str]) -> str:
     as before. Warnings are appended to `lines`."""
     interface = None
     try:
-        interface = _load_interface(config)
+        interface = Vault.of(config).interface
     except Exception as exc:  # noqa: BLE001
         lines.append(f"⚠️ {exc}")
     if interface is None:
@@ -328,7 +311,7 @@ def _render_session_note(config, lines: list[str]) -> str:
 
     target = interface.render.current
     try:
-        manifest = _manifest(config)
+        manifest = Vault.of(config).manifest
         model = render.build_model(config.vault_path, interface, manifest)
         render.write_current(config.vault_path, interface, manifest, host_key(), model)
     except Exception as exc:  # noqa: BLE001
@@ -385,7 +368,7 @@ def _session_lines(config) -> list[str]:
     manifest becomes a warning itself.
     """
     try:
-        manifest = _manifest(config)
+        manifest = Vault.of(config).manifest
     except ManifestError as exc:
         return [f"⚠️ {exc}"]
     lines = _status_lines(config, manifest, scoped=False)
@@ -435,8 +418,8 @@ def _digest_session(hook_input: dict, config, manifest, account: str | None = No
 def _session_end(hook_input: dict) -> None:
     """Global SessionEnd. Config from the user-level file, never
     $CLAUDE_PROJECT_DIR (this fires in every repo)."""
-    config = load_config()
-    _digest_session(hook_input, config, _manifest(config))
+    config = from_working_folder()
+    _digest_session(hook_input, config, Vault.of(config).manifest)
     _refresh_deny_rules(config.vault_path)
 
 
@@ -454,7 +437,7 @@ REPO_SYNC_WAIT_SECONDS = 5
 def _repo_start(hook_input: dict) -> dict:
     """A personal session starts in a repo: pull the vault. Says something
     only when the user has to act, or about the thread's page."""
-    config = load_config(in_cwd=False)
+    config = from_machine()
     if _in_the_vault(hook_input, config.vault_path):
         return {}
     warning = syncing.pull(config, wait=REPO_SYNC_WAIT_SECONDS, back_off=True)
@@ -468,7 +451,7 @@ def _repo_stop(hook_input: dict) -> dict:
     something to send. A problem is one line, said when it is new: not while
     the previous sync already ended with it. A sync that is already running
     carries this change, or the next turn does."""
-    config = load_config(in_cwd=False)
+    config = from_machine()
     vault = config.vault_path
     if _in_the_vault(hook_input, vault) or syncing.nothing_to_send(vault):
         return {}
@@ -497,7 +480,7 @@ def _scope_repo_hook(name: str, hook_input: dict) -> dict:
 
 def _session_start(hook_input: dict) -> dict:
     """The session-start lines come before the note, since they may pull."""
-    config = _hook_config()
+    config = from_project_folder()
     lines = _session_lines(config)
     _refresh_deny_rules(config.vault_path)
     note = _render_session_note(config, lines)
@@ -520,11 +503,11 @@ def _page_line(vault: Path, hook_input: dict, account: str = access.PERSONAL) ->
 def _automation_at_start(config, lines: list[str], today=None) -> None:
     """Vault SessionStart with the digest on: launch the backfill and add
     nudge lines for pending drafts and an empty Log yesterday."""
+    declared = Vault.of(config)
     try:
-        manifest = _manifest(config)
-        if not manifest.automation.enabled:
+        if not declared.manifest.automation.enabled:
             return
-        interface = load_interface(config.vault_path, manifest)
+        interface = declared.interface
     except Exception as exc:  # noqa: BLE001
         lines.append(f"⚠️ digest skipped: {exc}")
         return
@@ -635,7 +618,7 @@ def _load_scope(name: str, surface: str):
     approve the account."""
     from erudition import refusals
 
-    config = load_config(in_cwd=False)
+    config = from_machine()
     lock = access.load_lock(config.vault_path)
     if not isinstance(lock, access.AccessTable) or name not in lock.accounts:
         problem = lock.kind if isinstance(lock, access.LockProblem) else "not in access.lock"
@@ -643,7 +626,7 @@ def _load_scope(name: str, surface: str):
             config.vault_path, account=name, action="use", path="", zone=None, rule=f"lock: {problem}", surface=surface
         )
         raise access.ScopeError(f"{access.NOT_APPROVED} ({name}: {problem})")
-    return config, _manifest(config), access.AccountView(name, lock, config.vault_path)
+    return config, Vault.of(config).manifest, access.AccountView(name, lock, config.vault_path)
 
 
 def _scope_sync_status(warnings: list[str]) -> list[str]:
@@ -727,7 +710,7 @@ def _scope_session_start(name: str, hook_input: dict) -> dict:
     if _refresh_claude_md(config.vault_path, manifest, name):
         lines.append("CLAUDE.md re-rendered for the approved access")
     try:
-        interface = load_interface(config.vault_path, manifest)
+        interface = Vault.with_manifest(config.vault_path, manifest).interface
         brief = scope_brief(config.vault_path, interface, manifest, view, hook_input.get("cwd") or os.getcwd())
     except Exception as exc:  # noqa: BLE001
         _err(f"scope brief skipped: {_scoped_error(exc, name, 'session-start', config.vault_path)}")
@@ -1000,7 +983,7 @@ def _scope_stop(name: str, hook_input: dict) -> dict:
         _sync_vault_memory(config, hook_input)
     messages: list[str] = []
     try:
-        interface = load_interface(config.vault_path, manifest)
+        interface = Vault.with_manifest(config.vault_path, manifest).interface
         message = interface and lint.stop_check(
             config.vault_path,
             interface,
@@ -1176,7 +1159,7 @@ def _projects_root(vault: Path | None, table: access.AccessTable | None, host: s
         return table.projects_root(host)
     if vault is None:
         raise RuntimeError("no vault, so no projects_root to judge the repo against")
-    raw = (load_manifest(vault).host(host) or {}).get("projects_root")
+    raw = (Vault(vault).manifest.host(host) or {}).get("projects_root")
     return Path(raw).expanduser() if raw else None
 
 

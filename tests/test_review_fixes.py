@@ -181,7 +181,7 @@ def test_has_log_lines(tmp_path, body, expected):
 @pytest.mark.parametrize("sub", ["session-start", "stop", "session-end"])
 def test_session_hooks_do_nothing_in_automation(monkeypatch, capsys, sub):
     monkeypatch.setenv("ERU_AUTOMATION", "1")
-    monkeypatch.setattr(hooks, "_hook_config", lambda: (_ for _ in ()).throw(AssertionError("config loaded")))
+    monkeypatch.setattr("erudition.config.load_config", lambda *args, **kwargs: (_ for _ in ()).throw(AssertionError("config loaded")))
     assert hooks.run_hook_cli(["hook", sub], stdin_text="{}") == 0
     out = capsys.readouterr()
     assert json.loads(out.out) == {} and out.err == ""

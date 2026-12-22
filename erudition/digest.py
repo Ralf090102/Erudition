@@ -33,13 +33,15 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Iterator
 
 from erudition import gitsource, logline, pending, state
-from erudition.interface import Interface, InterfaceError, load_interface
+from erudition.config import from_working_folder
+from erudition.interface import Interface, InterfaceError
 from erudition.logline import Draft
-from erudition.manifest import AutomationSpec, ManifestError, load_manifest, machine_name, path_under
+from erudition.manifest import AutomationSpec, ManifestError, machine_name, path_under
 from erudition.redact import redact
 from erudition.summarise import Summary, summarise
 from erudition.transcript import find_transcripts, logged_itself, parse, project_for, record_for_llm
 from erudition.dailynote import ensure_workdir
+from erudition.vault import Vault
 
 if TYPE_CHECKING:
     from erudition.access import AccountView
@@ -377,14 +379,13 @@ def load_context(
     one this process runs under), narrowed by `scope_name`; for a
     non-personal account the transcripts are its config folder's and only
     its projects are digested."""
-    from erudition.config import load_config
-
-    config = load_config()
-    manifest = load_manifest(config.vault_path, config.manifest_path)
+    config = from_working_folder()
+    declared = Vault.of(config)
+    manifest = declared.manifest
     spec = manifest.automation
     if not spec.enabled:
         return None, "automation is off ([automation] enabled = true in the manifest turns it on)"
-    interface = load_interface(config.vault_path, manifest)
+    interface = declared.interface
     if interface is None:
         return None, "the vault declares no note interface ([notes] interface in its manifest)"
     key, host = manifest.current_host()
@@ -419,14 +420,14 @@ def _print_stats(days: int, args: list[str]) -> int:
     personal account reads them."""
     from erudition import verdicts
     from erudition.cli import account_refusal
-    from erudition.config import EruditionConfigError, load_config
+    from erudition.config import EruditionConfigError
 
     refusal = account_refusal("erudition digest --stats", args)
     if refusal:
         print(refusal)
         return 1
     try:
-        vault = load_config().vault_path
+        vault = from_working_folder().vault_path
     except EruditionConfigError as exc:
         print(f"⚠️ digest: {exc}")
         return 1

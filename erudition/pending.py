@@ -20,7 +20,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from erudition import dailynote, logline, state, verdicts
-from erudition.interface import Interface, InterfaceError, load_interface
+from erudition.interface import Interface, InterfaceError
 from erudition.logline import Draft, LogResult
 
 if TYPE_CHECKING:
@@ -349,8 +349,9 @@ _USAGE = "usage: erudition pending [list [DAYS] | approve (--all | ID...) | disc
 
 
 def run(args: list[str]) -> int:
-    from erudition.config import EruditionConfigError, load_config
-    from erudition.manifest import ManifestError, load_manifest
+    from erudition.config import EruditionConfigError, from_working_folder
+    from erudition.manifest import ManifestError
+    from erudition.vault import Vault
 
     action = args[0] if args else "list"
     rest = args[1:]
@@ -362,9 +363,8 @@ def run(args: list[str]) -> int:
         print(_USAGE)
         return 2
     try:
-        config = load_config()
-        manifest = load_manifest(config.vault_path, config.manifest_path)
-        interface = load_interface(config.vault_path, manifest)
+        config = from_working_folder()
+        interface = Vault.of(config).interface
     except (EruditionConfigError, ManifestError, InterfaceError) as exc:
         print(f"⚠️ {exc}")
         return 1

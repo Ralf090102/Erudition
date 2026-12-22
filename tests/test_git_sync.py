@@ -2,6 +2,7 @@
 bare "remote" and two clones standing in for two machines.
 """
 
+import datetime as dt
 import json
 import subprocess
 import threading
@@ -165,6 +166,32 @@ def test_the_pin_and_the_host_are_judged_by_the_manifest_before_the_pull(machine
 
     assert ["9.9.9" in text for text in said] == [False, True], said
     assert [f"host {host_key()}" in text for text in said] == [False, True], said
+
+
+def test_an_accounts_brief_goes_by_the_manifest_before_the_pull(machines, capsys, monkeypatch):
+    """The pull brings the vault's first note interface, and with it the Log
+    the brief quotes: from the next session on."""
+    a, b, _ = machines
+    today = dt.date.today()
+    shared = SYNC_ON + ACCOUNT.replace('"Acme"', '"01-Projects/Acme"').replace('"read"', '"read", "log"')
+    _write(a, "System/machines.toml", shared)
+    _write(a, "01-Projects/Acme/Acme.md", "---\ntype: project\n---\n")
+    approve(a)
+    _commit_all(a, "an account")
+    git(a, "push", "-q")
+    git(b, "pull", "-q")
+    _write(b, "System/note-interface.toml", '[folders]\ndaily = "Daily/{yyyy}-{mm}-{dd}.md"\n')
+    _write(b, f"Daily/{today}.md", "## Log\n- [[Acme]] Opened the shop (manual)\n")
+    _push_change_from(b, "System/machines.toml", shared + '\n[notes]\ninterface = "System/note-interface.toml"\n')
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(a))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(a.parent / "home/.claude-acme"))
+
+    said = []
+    for _ in range(2):
+        assert hooks.run_hook_cli(["hook", "session-start", "--scope", "acme"], stdin_text="{}") == 0
+        said.append(_context(json.loads(capsys.readouterr().out)))
+
+    assert ["Opened the shop" in text for text in said] == [False, True], said
 
 
 def test_nothing_happens_when_sync_is_off(machines, capsys):

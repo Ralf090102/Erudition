@@ -47,9 +47,10 @@ from pathlib import Path
 from erudition import access, bootstrap, config, dailynote, denyrules, logline, refusals, suggest
 from erudition.access import ACTIONS, PERSONAL, AccessTable
 from erudition.git_utils import git_output
-from erudition.interface import Interface, InterfaceError, load_interface
+from erudition.interface import Interface, InterfaceError
 from erudition.lint import parse_frontmatter
-from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, host_key, load_manifest, path_under
+from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, host_key, path_under
+from erudition.vault import Vault
 
 Ask = Callable[[str], str]
 
@@ -100,7 +101,7 @@ def _offered(question: str, yes: bool, ask: Ask) -> bool | None:
 
 def _interface(vault: Path) -> Interface | None:
     try:
-        return load_interface(vault, load_manifest(vault))
+        return Vault(vault).interface
     except (InterfaceError, ManifestError):
         return None
 
@@ -198,7 +199,7 @@ def _live(vault: Path) -> tuple[str, dict]:
 
 
 def table_of(text: str) -> AccessTable:
-    """The access table `text` declares, validated as `load_manifest` would."""
+    """The access table `text` declares, validated as reading the manifest would."""
     data = tomllib.loads(text)
     hosts = data.get("hosts", {})
     return access.load_access(data, hosts if isinstance(hosts, dict) else {})
@@ -214,14 +215,14 @@ def _checked_table(text: str) -> AccessTable:
 def _write_manifest(vault: Path, text: str) -> None:
     """Write `text` (`\n` newlines) over the manifest in the file's own
     line ending, by a temp file in `.erudition/` and a rename; restore the
-    old file if `load_manifest` then refuses it."""
+    old file if it can't be read back."""
     _checked_table(text)
     path = vault / DEFAULT_MANIFEST_PATH
     original = dailynote.read(path) if path.is_file() else None
     newline = original[1] if original else "\n"
     dailynote.write_atomic(vault, path, text.replace("\n", newline), newline="")
     try:
-        load_manifest(vault)
+        _ = Vault(vault).manifest
     except ManifestError as exc:
         if original is not None:
             dailynote.write_atomic(vault, path, original[0].replace("\n", original[1]), newline="")
@@ -234,7 +235,7 @@ def _list(values: Sequence[str]) -> str:
 
 def show(vault: Path, account: str, path: str | None = None) -> str:
     _require_personal(vault, "see access")
-    manifest = load_manifest(vault)
+    manifest = Vault(vault).manifest
     table = manifest.access
     spec = table.accounts.get(account)
     if spec is None:
@@ -332,7 +333,7 @@ def diff_lines(old: AccessTable, new: AccessTable) -> list[str]:
 def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
     _require_personal(vault, "approve access")
     try:
-        table = load_manifest(vault).access
+        table = Vault(vault).manifest.access
     except ManifestError as exc:
         raise AccessCliError(f"Nothing approved: {exc}") from exc
     lock = access.load_lock(vault)
@@ -352,7 +353,7 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
     text, accepted, _ = _suggestions(vault, text, found, yes, ask)
     if accepted:
         _write_manifest(vault, text)
-        table = load_manifest(vault).access
+        table = Vault(vault).manifest.access
         _say("Diff with the accepted suggestions:", *(diff_lines(old, table) if old else lines))
     unwritten = (f"Manifest updated with {accepted} suggestion(s); the lock was not written. "
                  "Run `erudition access approve` again to apply it.")
@@ -383,7 +384,7 @@ def _refresh_claude_mds(vault: Path, table: AccessTable) -> list[str]:
     file written, template missing or write failed (the lock is already
     written, so a failure is reported, not raised), nothing for an unchanged
     account."""
-    manifest = load_manifest(vault)
+    manifest = Vault(vault).manifest
     out = []
     for account_id in sorted(table.accounts):
         if account_id == access.PERSONAL or bootstrap.scope_claude_md_path(vault, account_id) is None:
@@ -501,7 +502,7 @@ def _write_shared(vault: Path, text: str, zone_id: str, yes: bool, ask: Ask) -> 
     zone it is scanned first, and hits need a yes."""
     table = _checked_table(text)
     if table.zones[zone_id].kind == "shared":
-        hits = prescan(vault, table, zone_id, load_manifest(vault).automation.deny_terms)
+        hits = prescan(vault, table, zone_id, Vault(vault).manifest.automation.deny_terms)
         if hits:
             _say(*hits)
             if not _confirm(f"{len(hits)} hit(s) in what {zone_id} would share. Share anyway?", yes, ask):
@@ -516,7 +517,7 @@ def _target_hits(vault: Path, table: AccessTable, zone_id: str, target: str) -> 
     zone = table.zones[zone_id]
     widened = dataclasses.replace(zone, notes=(*zone.notes, target), repos=())
     probe = dataclasses.replace(table, zones={**table.zones, zone_id: widened})
-    hits = prescan(vault, probe, zone_id, load_manifest(vault).automation.deny_terms)
+    hits = prescan(vault, probe, zone_id, Vault(vault).manifest.automation.deny_terms)
     return [hit for hit in hits if hit.startswith(f"{target}:")]
 
 
@@ -837,7 +838,7 @@ def export(vault: Path, zone: str, out: Path) -> str:
     granted on the zone touched, copied to `out` outside the vault. A note
     another non-personal zone claims is never copied."""
     _require_personal(vault, "export access")
-    table = load_manifest(vault).access
+    table = Vault(vault).manifest.access
     if zone not in table.zones:
         raise AccessCliError(f"Unknown zone {zone!r}. Known zones: {_list(sorted(table.zones))}")
     spec = table.zones[zone]
@@ -925,7 +926,7 @@ def purge(vault: Path, account: str, apply: bool = False, yes: bool = False, ask
     _require_personal(vault, "purge access")
     if account == PERSONAL:
         raise AccessCliError("The personal account's lines and notes are the vault itself; nothing to purge.")
-    table = load_manifest(vault).access
+    table = Vault(vault).manifest.access
     interface = _need_interface(vault)
     first = _first_approval(vault)
     spec = table.accounts.get(account)
@@ -1063,7 +1064,7 @@ def run_scope(argv: list[str]) -> int:
 
 def _run(dispatch: Callable[[Path], str], vault_arg: str | None) -> int:
     try:
-        print(dispatch(Path(vault_arg).expanduser().resolve() if vault_arg else config.load_config().vault_path))
+        print(dispatch(Path(vault_arg).expanduser().resolve() if vault_arg else config.from_working_folder().vault_path))
     except (AccessCliError, ManifestError, InterfaceError, config.EruditionConfigError) as exc:
         print(exc)
         return exc.code if isinstance(exc, AccessCliError) else 1

@@ -25,8 +25,9 @@ from erudition import access, dailynote, lint, logline, notewrite
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
 from erudition.git_utils import commit_write
-from erudition.interface import InterfaceError, load_interface
-from erudition.manifest import ManifestError, load_manifest
+from erudition.interface import InterfaceError
+from erudition.manifest import ManifestError
+from erudition.vault import Vault
 
 OBJECTIVES = "Objectives"
 State = Literal["done", "changed", "refused", "busy"]
@@ -467,7 +468,7 @@ def _later_sections(config: EruditionConfig, rel: str, page: _Page) -> set[str]:
     """The sections the vault's interface lists after Objectives for a note
     of this type; none when it has no interface or says nothing about it."""
     try:
-        interface = load_interface(config.vault_path, load_manifest(config.vault_path, config.manifest_path))
+        interface = Vault.of(config).interface
     except (ManifestError, InterfaceError):
         return set()
     if interface is None:

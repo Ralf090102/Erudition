@@ -36,8 +36,8 @@ from typing import Literal, get_args
 from erudition import access, git_utils, logline
 from erudition.config import EruditionConfig
 from erudition.dailynote import WORKDIR, read_json, read_text, write_atomic
-from erudition.interface import load_interface
-from erudition.manifest import Manifest, load_manifest
+from erudition.manifest import Manifest
+from erudition.vault import Vault
 
 State = Literal["synced", "failed", "conflict", "held", "off"]
 BUSY = "another sync is running"
@@ -104,7 +104,7 @@ def sync(
     remote again."""
     vault = config.vault_path
     try:
-        manifest = load_manifest(vault, config.manifest_path)
+        manifest = Vault.of(config).manifest
         if not (manifest.git_sync_enabled and git_utils.is_top_folder(vault)):
             return _keep(vault, _result("off"))
         with lock(vault, wait):
@@ -125,7 +125,7 @@ def pull(config: EruditionConfig, *, wait: float = 5, back_off: bool = False) ->
     first, then merges, and reports what still fails."""
     vault = config.vault_path
     try:
-        manifest = load_manifest(vault, config.manifest_path)
+        manifest = Vault.of(config).manifest
         if not (manifest.git_sync_enabled and git_utils.is_top_folder(vault)):
             return None
         with lock(vault, wait):
@@ -346,7 +346,7 @@ def _daily_problems(config: EruditionConfig, manifest: Manifest) -> list[str]:
     interface doesn't load, git fails): the caller then holds the commit."""
     if not manifest.automation.enabled:
         return []
-    interface = load_interface(config.vault_path, manifest)
+    interface = Vault.with_manifest(config.vault_path, manifest).interface
     if interface is None:
         return []
     return git_utils.unsafe_daily_lines(config.vault_path, interface, manifest.automation.deny_terms)

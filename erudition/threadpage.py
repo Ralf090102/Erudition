@@ -38,8 +38,8 @@ from typing import Any, Literal, TypeVar
 from erudition import access, contextsettings, dailynote, home, hooks, lint, logline, objectives, sessions, summarise, themes, threads
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
-from erudition.interface import load_interface
-from erudition.manifest import folded, host_key, load_manifest
+from erudition.manifest import folded, host_key
+from erudition.vault import Vault
 
 FOLDER = "threads"
 SESSION_CACHE = "sessions"
@@ -688,7 +688,7 @@ class Threads:
                 "commands": commands[::-1][:COMMANDS_LIMIT], "commands_more": max(0, len(commands) - COMMANDS_LIMIT)}
 
     def _projects_root(self) -> str:
-        interface = load_interface(self.vault, load_manifest(self.vault, self.config.manifest_path))
+        interface = Vault.of(self.config).interface
         return interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
 
     def _project(self, record: sessions.Record | None, view: AccountView | None) -> dict[str, Any] | None:
@@ -1000,12 +1000,13 @@ def project_of(config: EruditionConfig, cwd: str, view: AccountView | None) -> l
     """The note of the project a session in `cwd` works on: the one the
     repo's folder is mapped to, else the one whose `repo:` names it. None in
     the vault, outside the projects folder, and for a repo without one."""
-    vault, manifest = config.vault_path, load_manifest(config.vault_path, config.manifest_path)
+    declared = Vault.of(config)
+    vault, manifest = config.vault_path, declared.manifest
     repo, _ = hooks._repo_of(manifest, cwd)
     code = Path((manifest.current_host()[1] or {}).get("projects_root") or "").expanduser()
     if not repo or hooks._inside(cwd, vault) or hooks._inside(str(vault), code / repo):
         return None
-    interface = load_interface(vault, manifest)
+    interface = declared.interface
     root = interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
     names = view.projects(root) if view else [Path(rel).stem for rel in access._project_notes(vault, root)]
     mapped = manifest.automation.project_for(repo)

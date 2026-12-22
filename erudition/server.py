@@ -28,16 +28,17 @@ from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 
 from erudition import access, dailynote, logline, memory_sync, notewrite, pending, refusals, review, search_index
-from erudition.config import EruditionConfigError, load_config
+from erudition.config import EruditionConfigError, from_working_folder
 from erudition.git_utils import commit_write
-from erudition.interface import Interface, InterfaceError, load_interface
+from erudition.interface import Interface, InterfaceError
 from erudition.lint import _PROVENANCE_RE as PROVENANCE_RE
-from erudition.manifest import ManifestError, load_manifest
+from erudition.manifest import ManifestError
 from erudition.access import AccountView, normalise
 from erudition.search_index import SearchIndexUnavailable
+from erudition.vault import Vault
 
 try:
-    _config = load_config()
+    _config = from_working_folder()
 except EruditionConfigError as exc:
     raise SystemExit(f"Erudition failed to start: {exc}") from exc
 
@@ -164,7 +165,7 @@ def _vault_interface(view: AccountView | None) -> tuple[Interface | None, str | 
     live manifest. (None, None): the vault declares none.
     """
     try:
-        return load_interface(VAULT_PATH, load_manifest(VAULT_PATH, _config.manifest_path)), None
+        return Vault.of(_config).interface, None
     except (ManifestError, InterfaceError) as exc:
         return None, f"⚠️ {access.CONFIG_ERROR if view else exc}"
 
