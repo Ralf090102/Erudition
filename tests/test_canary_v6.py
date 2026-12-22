@@ -1473,3 +1473,105 @@ def test_the_sweep_with_declared_inputs_shows_no_marker(world, monkeypatch, acco
     plant_inputs(world, "Personal-Repo")
     world.before = _outside_files(world)  # type: ignore[arg-type]
     assert sweep(world, monkeypatch, account) == []
+
+
+# --- how a context came to hold it (v20/03) -------------------------------------------------
+
+
+LOAD_STATES = ("whole", "the interface", "the manifest")
+"""The vault as it is, and with each file of it broken that a load tree reads."""
+
+
+def load_session(world: World, account: str) -> list[str]:
+    """`t-load`, a session of the account's own that met another owner's
+    marker in every place an item, or what brought it in, can name one.
+    Returns those markers."""
+    folder, repo = world.config(account), SESSIONS[account]
+    other = "ACME" if account == "tundra" else "TUNDRA"
+    hidden = [LINKED["PERSONAL"], LINKED[other]]
+    outside = [world.home / ".claude/PERSONAL-config-7f3a.md", world.code / "Personal-Repo/PERSONAL-repofile-7f3a.md",
+               world.code / SESSIONS[other.lower()] / f"{other}-repofile-7f3a.md", world.tmp / "elsewhere/PERSONAL-elsewhere-7f3a.md",
+               folder / "../../.claude/PERSONAL-climbed-7f3a.md"]
+    log = page_world.Transcript(SESSION.format(n=7), world.code / repo)
+    log.add("attachment", attachment={"type": "hook_additional_context", "hookName": "SessionStart", "hookEvent": "SessionStart",
+                                      "content": [f"PERSONAL-hooktext-7f3a names {hidden[0]} and own.py"]})
+    log.prompt("PERSONAL-prompttext-7f3a")
+    log.add("attachment", attachment={"type": "queued_command", "prompt": "PERSONAL-tasktext-7f3a", "commandMode": "task-notification",
+                                      "origin": {"kind": "task-notification"}})
+    log.prompt('[T3 Code: the agent in T3 thread "PERSONAL-relayed-7f3a" sent this message, not the user.]\n\nGo.')
+    own = str(world.code / repo / f"{account.upper()}-own-7f3a.py")
+    for rel in hidden:
+        log.tool("mcp__n__read_note", {"path": rel}, f"See {own}", 1000)
+        log.tool("Read", {"file_path": own}, "text", 1000)
+        log.tool("Read", {"file_path": str(world.vault / rel)}, "text", 1000)
+    for path in outside:
+        log.tool("Read", {"file_path": str(path)}, f"See {own}", 1000)
+        log.tool("Read", {"file_path": own}, "text", 1000)
+    log.tool("Bash", {"command": f"cat '{outside[1].as_posix()}' '{(world.vault / hidden[1]).as_posix()}'"}, "text", 1000)
+    log.tool("Bash", {"command": "./PERSONAL-program-7f3a.sh"}, "text", 1000)
+    log.tool("Grep", {"pattern": "PERSONAL-pattern-7f3a"}, f"See {own}", 1000)
+    log.tool("Read", {"file_path": own}, "text", 1000)
+    log.tool("Skill", {"skill": "PERSONAL-skillname-7f3a"}, "Launching", 1000)
+    log.add("assistant", attributionSkill="PERSONAL-skillname-7f3a", message={
+        "model": page_world.MODEL, "content": [{"type": "text", "text": "PERSONAL-replied-7f3a"}], "usage": {"input_tokens": 1000}})
+    log.prompt("Go on.")
+    log.add("assistant", message={"model": page_world.MODEL, "content": [], "usage": {"input_tokens": 1001}})
+    threadpage.bind(world.vault, "t-load", str(log.save(folder)))
+    return ["PERSONAL-prompttext-7f3a", "PERSONAL-tasktext-7f3a", "PERSONAL-relayed-7f3a", "PERSONAL-program-7f3a", "PERSONAL-pattern-7f3a",
+            "PERSONAL-skillname-7f3a", "PERSONAL-replied-7f3a", *(m.group(0) for path in (*hidden, *map(str, outside)) for m in MARKER.finditer(path))]
+
+
+def sweep_load_tree(world: World, account: str, viewer: str) -> list[str]:
+    """What `/api/load-tree` tells the viewer of every thread in each of
+    `LOAD_STATES`; the markers planted in the account's own session."""
+    world.transcript(account, "Personal-Repo").unlink(missing_ok=True)
+    plant_threads(world, account)
+    planted = load_session(world, account)
+    server, ask = page_server(world, viewer)
+    try:
+        for state in LOAD_STATES:
+            rel, broken = PAGE_BREAKS.get(state, ("", ""))
+            unbroken = (world.vault / rel).read_bytes() if rel else b""
+            if rel:
+                _write(world.vault / rel, str(broken))
+            for thread in (*THREADS, "t-load"):
+                ask(f"load {thread}, {state}", "/api/load-tree", {"thread": thread})
+            if rel:
+                (world.vault / rel).write_bytes(unbroken)
+    finally:
+        server.finish()
+    return planted
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_how_a_context_came_to_be_shows_an_account_its_own_and_nothing_else(world, account):
+    """And another's thread, one bound through the account's own folder too,
+    is answered as one that doesn't exist."""
+    sweep_load_tree(world, account, account)
+    assert page_leaks(world, account) == []
+    answers = _answers(world)
+    assert f"{account.upper()}-own-7f3a.py" in answers["page load t-load, whole"]
+    for state in LOAD_STATES:
+        shown = {thread for thread in THREADS if answers[f"page load {thread}, {state}"] != answers[f"page load t-none, {state}"]}
+        assert shown == {f"t-{account}", "t-side"}
+
+
+def test_the_personal_page_names_all_that_a_load_tree_hides(world):
+    planted = sweep_load_tree(world, "tundra", "personal")
+    seen = _answers(world)["page load t-load, whole"]
+    assert [marker for marker in planted if marker not in seen] == [] and "PERSONAL-hooktext-7f3a" not in seen
+
+
+LOAD_FILTERS = {
+    "whose view it is": (ui.loadtree, "_Shown", 2), "a path outside the vault": (ui.loadtree._Shown, "path", threadpage.Shown.path),
+    "files and what named them": (ui.loadtree._Shown, "item", threadpage.Shown.item),
+    "a repo of another zone": (roadmap, "_may_read", lambda *args: True),
+}
+
+
+@pytest.mark.parametrize("part", list(LOAD_FILTERS))
+def test_a_load_tree_without_a_filter_is_caught(world, monkeypatch, part):
+    module, name, put = LOAD_FILTERS[part]
+    monkeypatch.setattr(module, name, _personal_view(module, name, put) if isinstance(put, int) else put)
+    sweep_load_tree(world, "tundra", "tundra")
+    assert page_leaks(world, "tundra") != []
