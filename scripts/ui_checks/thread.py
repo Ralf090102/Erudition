@@ -1496,7 +1496,7 @@ def check_the_states_of_how_it_got_here(site: Callable[..., Site]) -> None:
     page.locator("#fills .free").wait_for()
     page.get_by_role("button", name=HOW).click()
     page.get_by_role("button", name="Try again").click()
-    page.get_by_text("Reading how it got here\u2026").wait_for()
+    page.get_by_text("Reading how it got here\u2026").wait_for(timeout=1_000)
     soon(page, lambda: len(held) == 1)
     held.pop().continue_()
     page.locator(".how .turn").first.wait_for()
@@ -1504,6 +1504,79 @@ def check_the_states_of_how_it_got_here(site: Callable[..., Site]) -> None:
     answers(page, "/api/thread", lambda said: said["context"].update(messages=None))
     page.locator(".how").wait_for(state="detached", timeout=8_000)
     assert page.locator("#fills h2").inner_text().upper() == WHAT.upper() and page.get_by_role("button", name=HOW).count() == 0
+
+
+def check_how_it_got_here_says_what_started_a_turn_and_what_it_leaves_out(site: Callable[..., Site]) -> None:
+    """42 turns, the newest three a relayed message with 70 files read, a
+    background task's report and one with no words of its own."""
+    def long(vault: Path) -> page_world.Transcript:
+        log = led(vault)
+        for n in range(37):
+            log.prompt(f"Step {n}")
+        attach(log, type="queued_command", prompt="<task-notification>\n<task-id>a1</task-id>\n</task-notification>",
+               commandMode="task-notification", origin={"kind": "task-notification"})
+        attach(log, type="queued_command", prompt="<task-notification>\n<summary>The oven is hot</summary>\n</task-notification>",
+               commandMode="task-notification", origin={"kind": "task-notification"})
+        log.prompt('[T3 Code: the agent in T3 thread "Photos" sent this message, not the user.]\n\nRead them all.')
+        for n in range(70):
+            log.tool("Read", {"file_path": f"photo-{n}.txt"}, "x" * 4_000, 54_000 + 1_000 * n)
+        return log
+
+    s, page = how_open(site, world=lambda vault: (led_world(vault), save(vault, long(vault)))[0])
+    heads = [head.split(" ", 1)[1].split(" item")[0].rsplit(" ", 1)[0] for head in turn_heads(page)]
+    assert heads[:4] == ["Another thread: Photos", "Background task: The oven is hot", "Background task", "You: Step 36"], heads[:4]
+    assert len(heads) == 40, len(heads)
+    assert page.locator(".how .turn").first.get_by_text("12 more not listed", exact=True).count() == 1, page.locator(".how .turn").first.inner_text()[-200:]
+    assert page.locator(".how").get_by_text("3 earlier turns not listed", exact=True).count() == 1
+
+
+def check_how_it_got_here_is_of_the_thread_that_shows(site: Callable[..., Site]) -> None:
+    """An answer that comes once another thread shows is not drawn there,
+    and nothing more is asked for a thread that was left, though it changed
+    while its answer was on the way."""
+    s = site(normal, page_world)
+    page = s.page
+    held: list[Route] = []
+    go(page, "#/thread/thread-bakery")
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    page.route("**/api/load-tree", held.append)
+    page.get_by_role("button", name=HOW).click()
+    soon(page, lambda: len(held) == 1)
+    go(page, "#/thread/thread-garden")
+    soon(page, lambda: len(held) == 2)
+    of = [route.request.post_data_json["thread"] for route in held]
+    assert of == ["thread-bakery", "thread-garden"], of
+    late = {"turns": [{"at": "", "kind": "prompt", "text": "Of the thread that was left", "tokens": 5, "source": "estimate", "count": 1, "more": 0,
+                       "items": [{"name": "Your prompt", "kind": "prompt", "tokens": 5, "times": 1, "by": "person"}]}], "earlier": 0, "compactions": 0}
+    held[0].fulfill(json={"tree": late})
+    page.wait_for_timeout(500)
+    assert page.get_by_text("Of the thread that was left").count() == 0 and page.get_by_text("Reading how it got here\u2026").count() == 1
+    answers(page, "/api/thread", lambda said: said["context"].update(tokens=said["context"]["tokens"] + 1_000))
+    with page.expect_response(lambda answer: answer.url.endswith("/api/thread"), timeout=12_000):
+        pass
+    page.wait_for_timeout(300)
+    go(page, "#/memories")
+    held[1].fulfill(json={"tree": late})
+    page.wait_for_timeout(7_000)
+    assert len(held) == 2, [route.request.post_data_json for route in held]
+
+
+def check_a_file_of_windows_in_how_it_got_here_is_no_link(site: Callable[..., Site]) -> None:
+    s = site(led_world, page_world)
+    page = s.beside(SHOP)
+    page.locator(KNOWN).wait_for(timeout=12_000)
+    windows = ["C:\\code\\plan.md", "D:/code/plan.md", "\\\\nas\\code\\plan.md"]
+
+    def of_windows(said: dict) -> None:
+        said["tree"]["turns"] = said["tree"]["turns"][:1]
+        said["tree"]["turns"][0]["items"] = [{"name": "Read", "kind": "file", "tokens": 4_000, "times": 1, "by": "model", "target": path, "target_kind": "path"}
+                                             for path in [*windows, BEDS]]
+
+    answers(page, "/api/load-tree", of_windows)
+    page.get_by_role("button", name=HOW).click()
+    page.locator(".how .turn").first.wait_for()
+    assert [link.get_attribute("href") for link in page.locator(".how a").all()] == [f"#/note/{BEDS}"]
+    assert page.locator(".how .turn .tree > li").count() == 4
 
 
 def check_how_it_got_here_after_a_compaction_and_before_an_answer(site: Callable[..., Site]) -> None:

@@ -90,6 +90,7 @@ def whole() -> Log:
 
 
 REPORTED = "<task-notification> <task-id>a1</task-id> </task-notificati…"
+SUMMED_UP = "<task-notification>\n<task-id>a1</task-id>\n<status>completed</status>\n<summary>The tests\npassed</summary>\n</task-notification>"
 RELAYED_AS = '[T3 Code: the agent in T3 thread "Plan the beds" sent this…'
 MODEL, PROGRAM = {"by": "model"}, {"by": "program"}
 
@@ -121,6 +122,15 @@ def test_each_turn_holds_what_came_in_with_what_brought_it_in(tmp_path):
         ]),
         (at(19), "relay", RELAYED_AS, [(MESSAGE, {"by": "relay"}, None)]),
     ]
+
+
+def test_a_background_tasks_turn_says_what_its_report_sums_up(tmp_path):
+    log = Log()
+    for report in (SUMMED_UP, SUMMED_UP.replace("</summary>", "")):
+        attached(log, type="queued_command", prompt=report, commandMode="task-notification", origin=TASK)
+    start, whole, cut = told(read(log.data(), tmp_path), "target")
+    assert whole[2] == "The tests passed" and cut[2].startswith("<task-notification> <task-id>")
+    assert whole[3][0][2] == cut[3][0][2] == cut[2], "the item keeps the report's own first words"
 
 
 def test_a_compaction_starts_the_turns_again_and_what_waits_is_in_them(tmp_path):

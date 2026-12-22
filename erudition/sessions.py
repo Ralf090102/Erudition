@@ -382,6 +382,15 @@ def story(
     return told
 
 
+def followed(path: str) -> str:
+    """`path` with its links followed; as it is when it holds half a
+    character, which names no file."""
+    try:
+        return os.path.realpath(path)
+    except UnicodeEncodeError:
+        return path
+
+
 class _Vault:
     """Turns a path a session used into a vault-relative one."""
 
@@ -406,7 +415,7 @@ class _Vault:
         below = _inside(path, self.vault)
         rel = access.normalise("/".join(below)) if below else None
         if rel is None and os.path.isabs(path):
-            below = _inside(os.path.realpath(path), self.real)
+            below = _inside(followed(path), self.real)
             rel = access.normalise("/".join(below)) if below else None
         return rel
 
@@ -1172,10 +1181,11 @@ class _ClaudeLog:
 
     def _reported(self, origin: str, text: str, at: str) -> dict[str, Any]:
         """The item of a text that no person wrote. A background task's
-        report starts a turn."""
+        report starts a turn, which says the report's summary."""
         said = _one_line(text, ITEM_NAME_LIMIT)
         if origin == self._TASK:
-            self._turn("task", said, at)
+            summary, closed, _ = text.partition("<summary>")[2].partition("</summary>")
+            self._turn("task", _one_line(summary, ITEM_NAME_LIMIT) if closed else said, at)
         return self._item(origin or "Text", "other", len(text), self._cause("task" if origin == self._TASK else "program"),
                           text=said, body=text)
 
