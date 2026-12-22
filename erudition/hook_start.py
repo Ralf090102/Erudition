@@ -1,5 +1,6 @@
 """`session-start`: what a session in the vault, or a work account's session in
-any repo, is told first. The pull comes before anything is read for it."""
+any repo, is told first. The pull comes before the note is rendered; the
+manifest read before it says whether to pull, and judges the pin and the host."""
 
 from __future__ import annotations
 
@@ -122,9 +123,9 @@ def _session_lines(config) -> list[str]:
         manifest = Vault.of(config).manifest
     except ManifestError as exc:
         return [f"⚠️ {exc}"]
+    lines = _status_lines(config, manifest, scoped=False)
     from erudition import doctor
 
-    lines = _status_lines(config, manifest, scoped=False)
     line = doctor.doctor_line_for(config.vault_path, None, quiet_when_missing=not manifest.hosts)
     return lines + [line] if line else lines
 

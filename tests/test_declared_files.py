@@ -16,13 +16,25 @@ import pytest
 
 import ui_world
 from conftest import approve
-from erudition import cli, home, hooks, objectives, project, roadmap, syncing, threadpage, ui
+from erudition import cli, contextsettings, denyrules, home, hooks, objectives, project, roadmap, syncing, threadpage, ui
 from erudition.access import AccessTable, AccountView, load_lock
 from erudition.config import load_config
-from erudition.manifest import DEFAULT_MANIFEST_PATH
+from erudition.manifest import DEFAULT_MANIFEST_PATH, host_key
+from repo_world import git, guard
 
 BROKEN = "not = [toml\n"
 ELSEWHERE = "System/this-vault.toml"
+ACME = """\
+[access]
+schema = 2
+
+[accounts.acme]
+config_dir = "~/.claude-acme"
+grants = [{ zone = "professional/acme", allow = ["read"] }]
+
+[zones."professional/acme"]
+notes = ["Acme"]
+"""
 
 
 def _write(path: Path, text: str) -> Path:
@@ -94,6 +106,34 @@ def test_an_access_command_reads_the_folders_config(machine, capsys):
     assert ended == 1 and out.startswith(f"Can't read the machine manifest {manifest}: ")
 
 
+def test_the_verdict_counts_are_those_of_the_folders_vault(machine, capsys):
+    _write(machine / "shell/erudition.toml", f"vault_path = '{machine / 'gone'}'\n")
+    ended, out, _ = _said(capsys, "digest", "--stats")
+    assert ended == 1 and out.startswith("⚠️ digest: ") and str(machine / "gone") in out
+
+
+def _knows_acme(root: Path, monkeypatch, vault: str) -> None:
+    """`vault` approves the account `acme`, and the shell runs as it."""
+    (root / "home/.claude-acme").mkdir(parents=True)
+    _write(root / vault / DEFAULT_MANIFEST_PATH, ACME)
+    approve(root / vault)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(root / "home/.claude-acme"))
+
+
+def test_a_refused_command_names_the_account_of_the_folders_vault(machine, monkeypatch, capsys):
+    _write(machine / "shell/erudition.toml", f"vault_path = '{machine / 'other'}'\n")
+    _knows_acme(machine, monkeypatch, "other")
+    assert _said(capsys, "bootstrap")[1].strip().endswith("(this is acme).")
+
+
+def test_an_accounts_session_start_reads_the_configs_manifest(machine, monkeypatch, capsys):
+    _knows_acme(machine, monkeypatch, "mine")
+    _user_config(machine, f"manifest_path = '{ELSEWHERE}'\n")
+    _write(machine / "mine" / ELSEWHERE, 'erudition_version = "9.9.9"\n')
+    assert hooks.run_hook_cli(["hook", "session-start", "--scope", "acme"], stdin_text="{}") == 0
+    assert "differs from the pinned 9.9.9." in json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"]
+
+
 @pytest.mark.parametrize("broken", [_the_folders_vault_is_broken, _the_manifest_elsewhere_is_broken])
 def test_the_ticket_gate_allows_and_says_why(machine, capsys, broken):
     manifest = broken(machine)
@@ -158,6 +198,99 @@ def test_a_sync_and_a_pull_fail_by_the_configs_manifest(machine):
     assert result.state == "failed"
     for said in (result.lines[0], syncing.pull(config)):
         assert said is not None and said.startswith(f"Can't read the machine manifest {manifest}: ")
+
+
+# --- what reads the manifest at the default place, whatever the config says -------------
+
+
+@pytest.fixture
+def two_manifests(machine):
+    """A vault with a good manifest at the default place, of one work account
+    and a repo that needs a reviewer, and a broken one where the config says."""
+    _the_manifest_elsewhere_is_broken(machine)
+    (machine / "home/.claude-acme").mkdir()
+    _write(machine / "mine" / DEFAULT_MANIFEST_PATH, f"""\
+[hosts.{host_key()}]
+projects_root = '{machine / "code"}'
+
+{ACME}""")
+    _write(machine / "mine/01-Projects/Bakery/Bakery.md", "---\ntype: project\nrepo: Shop-Site\nreview: required\n---\n")
+    return machine
+
+
+@pytest.mark.parametrize("argv", [
+    ("access", "show", "personal"), ("bootstrap", "--dry-run", "--vault", "mine"), ("upgrade", "--check", "--vault", "mine"),
+    ("lint", "--vault", "mine")])
+def test_a_command_given_a_vault_reads_the_default_place(two_manifests, monkeypatch, capsys, argv):
+    monkeypatch.chdir(two_manifests)
+    _, out, err = _said(capsys, *argv)
+    assert out + err and "Can't read the machine manifest" not in out + err
+
+
+def test_the_context_settings_and_the_deny_rules_read_the_default_place(two_manifests):
+    vault = two_manifests / "mine"
+    manifest = vault / DEFAULT_MANIFEST_PATH
+    (two_manifests / "home/.claude").mkdir()
+    _write(manifest, manifest.read_text(encoding="utf-8")
+           + '\n[bootstrap]\nmcp_name = "notes"\n\n[automation.projects]\nShop-Site = "Bakery"\n')
+    assert "notes" in contextsettings.account(vault, "personal").protected.servers
+    assert denyrules.live_hints(vault)[0] == {"Shop-Site": "Bakery"}
+
+
+def test_git_guard_finds_the_repos_by_the_default_place(two_manifests, capsys):
+    """Before a table is approved, the live manifest says where the repos are."""
+    repo = two_manifests / "code/Shop-Site"
+    repo.mkdir(parents=True)
+    git(repo, "init", "-q", "-b", "main")
+    code, err = guard(capsys, "gh pr merge 5", repo, str(two_manifests / "home/.claude/projects/x/t.jsonl"))
+    assert code == 2 and "Shop-Site needs a reviewer" in err
+
+
+# --- which vault a hook means -----------------------------------------------------------
+
+
+def test_the_vaults_own_hooks_take_the_other_keys_from_the_working_folder(machine, monkeypatch, capsys):
+    """`$CLAUDE_PROJECT_DIR` names the vault; `./erudition.toml` still says the rest."""
+    _at_home_in_the_vault(machine, monkeypatch)
+    _write(machine / "mine/Memory/HELLO.md", "Hello.\n")
+    _write(machine / "shell/erudition.toml", f"vault_path = '{machine / 'other'}'\nsession_start_note = 'Memory/HELLO.md'\n")
+    assert hooks.run_hook_cli(["hook", "session-start"], stdin_text="") == 0
+    assert json.loads(capsys.readouterr().out)["hookSpecificOutput"]["additionalContext"].startswith("Hello.")
+
+
+def test_the_memory_mirror_copies_the_configured_vault_never_the_folders(machine, capsys):
+    _user_config(machine, 'memory_mirror = "everywhere"\n')
+    _write(machine / "shell/erudition.toml", f"vault_path = '{machine / 'other'}'\nmemory_mirror = 'everywhere'\n")
+    for name in ("mine", "other"):
+        _write(machine / name / f"Memory/of-{name}.md", f"---\nname: of-{name}\ndescription: x\n---\n")
+    kept = machine / "home/.claude/projects/shell"
+    kept.mkdir(parents=True)
+    event = {"cwd": str(machine / "shell"), "transcript_path": str(kept / "t.jsonl")}
+    assert hooks.run_hook_cli(["hook", "stop"], stdin_text=json.dumps(event)) == 0
+    assert [path.name for path in (kept / "memory").glob("of-*")] == ["of-mine.md"], capsys.readouterr()
+
+
+# --- read for each call ------------------------------------------------------------------
+
+
+def test_the_server_and_the_page_read_the_interface_for_each_call(machine):
+    from erudition import server
+
+    importlib.reload(server)
+    threads = threadpage.Threads(load_config(in_cwd=False))
+    assert "declares no note interface" in server.append_log_line("Garden", "watered the beds")
+    before = threads._projects_root()
+    page = ui.Server(load_config(in_cwd=False), ui.Limits(), ("true",))
+    _write(machine / "mine/Work/Garden/Garden.md", "---\ntype: project\n---\n\nBeds.\n")
+    asked = {"query": "beds"}
+    found = [page.search(asked, None)["projects"]]
+    _write(machine / "mine" / DEFAULT_MANIFEST_PATH, '[notes]\ninterface = "System/notes.toml"\n')
+    _write(machine / "mine/System/notes.toml", ui_world.INTERFACE.replace("[folders]\n", '[folders]\nprojects = "Work"\n'))
+    assert "is off" not in server.append_log_line("Garden", "watered the beds")
+    assert (before, threads._projects_root()) == ("01-Projects", "Work")
+    found.append(page.search(asked, None)["projects"])
+    page.server_close()
+    assert found == [[], ["Garden"]]
 
 
 # --- the page ------------------------------------------------------------------------------
@@ -237,3 +370,25 @@ def test_the_page_follows_the_configs_manifest(shop, tmp_path):
     assert "## Objectives\n- [ ] Sweep it\n\n## Links\n" in str(usual["a new section"])
     for part, answer in usual.items():
         assert json.dumps(moved[part]).replace(ELSEWHERE, DEFAULT_MANIFEST_PATH) == json.dumps(answer), part
+
+
+BOARD = """\
+## v1: the order form
+
+| Ticket | Status |
+|---|---|
+| 01 basket | done |
+| 02 pay-by-card | ready |
+"""
+
+
+@pytest.mark.parametrize("hook", ["session-start", "stop"])
+def test_a_hook_in_the_vault_renders_the_dashboard_by_the_configs_manifest(shop, tmp_path, monkeypatch, capsys, hook):
+    """The manifest tells where the repos are, and with them each board."""
+    _write(tmp_path / "code/Shop-Site/specs/board.md", BOARD)
+    (shop / DEFAULT_MANIFEST_PATH).rename(shop / ELSEWHERE)
+    _write(tmp_path / "home/.config/erudition/erudition.toml", f"vault_path = '{shop}'\nmanifest_path = '{ELSEWHERE}'\n")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(shop))
+    assert hooks.run_hook_cli(["hook", hook], stdin_text="{}") == 0
+    dashboard = (shop / "Dashboard.md").read_text(encoding="utf-8")
+    assert "02 pay-by-card" in dashboard, (dashboard, capsys.readouterr())
