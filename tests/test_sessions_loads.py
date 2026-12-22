@@ -187,6 +187,26 @@ def test_erudition_s_hint_wins_over_a_later_item(tmp_path):
     assert named(read(log.data(), tmp_path)) == [HINT, HINT, ON_PROMPT, LISTING, ON_PROMPT, LISTING, HINT]
 
 
+def test_a_hint_of_a_file_at_the_top_is_of_the_sessions_own(tmp_path):
+    """Its name says no folder: another folder's file of that name isn't
+    hinted, and a path named elsewhere doesn't take the hint's place."""
+    log = Log()
+    log.prompt("Go on.")
+    hook(log, "UserPromptSubmit", inputs.hint_line("Shop", "beds", ["`README.md`"], ""))
+    log.tool("Glob", {"pattern": "*"}, "/code/widget/README.md")
+    for path in ("/code/widget/README.md", "/elsewhere/README.md"):
+        log.tool("Read", {"file_path": path}, "x")
+    assert named(read(log.data(), tmp_path)) == [HINT, ON_PROMPT]
+
+
+def test_a_hint_in_a_tools_result_is_no_hint(tmp_path):
+    log = Log()
+    log.prompt("Go on.")
+    log.tool("Grep", {"pattern": "x"}, inputs.hint_line("Shop", "beds", ["`specs/beds.md`"], ""))
+    log.tool("Read", {"file_path": "/code/widget/specs/beds.md"}, "x")
+    assert named(read(log.data(), tmp_path)) == [{"name": "Grep", "kind": "tool", "target": "x", "target_kind": "text"}]
+
+
 def test_another_hook_on_the_prompt_is_an_item_like_any_other(tmp_path):
     log = Log()
     log.prompt("Go on.")
@@ -314,6 +334,23 @@ def test_names_are_bounded_an_item_and_a_session(tmp_path):
     log.tool("Read", {"file_path": "/code/widget/first.py"}, "x")
     log.tool("Read", {"file_path": "/code/widget/g0-5.py"}, "x")
     assert [found and found["kind"] for found in named(read(log.data(), tmp_path))][3:] == [None, "tool"]
+
+
+def test_names_no_answer_has_seen_are_bounded_too(tmp_path):
+    """The first file is named by the oldest text, and by the oldest hint:
+    neither is kept when ever more come in before an answer."""
+    texts = sessions.NAMES_KEPT // 1_000 + 1
+    log = Log()
+    log.prompt("Go on.")
+    for turn in range(texts):
+        attached(log, type="instructions", files=[
+            {"path": "/code/widget/CLAUDE.md", "content": "\n".join(f"d/f{turn}-{n}.py" for n in range(1_000))}])
+        line = '[[Shop]] declares for "beds": ' + " ".join(f"`d/h{turn}-{n}.py`" for n in range(1_000)) + ". Read what you need."
+        hook(log, "UserPromptSubmit", line)
+    for name in ("f0-5", "h0-5", f"f{texts - 1}-5", f"h{texts - 1}-5"):
+        log.tool("Read", {"file_path": f"/code/widget/d/{name}.py"}, "x")
+    found = named(read(log.data(), tmp_path))
+    assert [by and by.get("hint", False) for by in found] == [None, None, False, True]
 
 
 @pytest.mark.parametrize("text", ["a/" * 200_000, "a.b " * 100_000, "x" * 400_000, "\\" * 400_000, "[[" * 200_000, "[[a" * 130_000,

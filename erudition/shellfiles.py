@@ -103,8 +103,8 @@ def read_by(command: str, cwd: str, powershell: bool = False) -> list[str]:
     """The files the command reads, each once, as absolute paths in the
     order they are named (a `$(…)`'s after those of the command that holds
     it), at most `MOST_FILES`; [] for a command that can't be read or is
-    longer than `LONGEST_COMMAND`. `cwd` is the folder it starts in; without one only absolute names are told. A
-    Windows folder gives Windows paths."""
+    longer than `LONGEST_COMMAND`. `cwd` is the folder it starts in; without
+    one only absolute names are told. A Windows folder gives Windows paths."""
     shell = _Shell(cwd)
     if len(command) > LONGEST_COMMAND:
         return []

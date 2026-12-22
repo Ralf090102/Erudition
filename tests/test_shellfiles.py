@@ -5,6 +5,7 @@ what a program really opens."""
 
 from __future__ import annotations
 
+import time
 from pathlib import Path
 
 import pytest
@@ -213,8 +214,6 @@ def test_a_redirect_needs_no_space():
 @pytest.mark.parametrize("piece, powershell", [
     ("@'\n", True), ("> a ", False), ("then ", False), ("A=1 ", False), ("git -C a ", False), ("$(", False), ("`", False)])
 def test_a_command_past_the_limit_is_not_read(piece, powershell):
-    import time
-
     begun = time.process_time()
     assert read_by("cat a.md; " + piece * (LONGEST_COMMAND // len(piece)), HERE, powershell) == []
     read_by("cat a.md; " + piece * ((LONGEST_COMMAND - 10) // len(piece)), HERE, powershell)
@@ -224,8 +223,6 @@ def test_a_command_past_the_limit_is_not_read(piece, powershell):
 def test_a_long_command_is_read_in_time_that_grows_with_it():
     """Ten times the command may take at most forty times as long: a
     quadratic reading would take a hundred times."""
-    import time
-
     def seconds(size: int) -> float:
         command = "python3 - <<EOF\n" + "x = '$y' + \"it\"\n" * size + "EOF\ncat " + "a/" * size + "b.md"
         begun = time.process_time()

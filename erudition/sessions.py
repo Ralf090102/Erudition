@@ -778,33 +778,38 @@ class _Names:
         self.unseen: dict[str, _Mention] = {}
         self.unseen_hints: dict[str, _Mention] = {}
 
-    def add(self, item: dict[str, Any], text: str) -> None:
+    def add(self, item: dict[str, Any], text: str, folder: str) -> None:
+        """`folder` is the session's: a hint's bare name is of the file in
+        it, and of no other folder's."""
         self.texts += 1
         named_here = _Mention(self.texts, item)
-        self.unseen.update(dict.fromkeys(self._in(text), named_here))
-        if len(self.unseen) > NAMES_KEPT:
-            self.unseen = self._latest(self.unseen)
+        self.unseen = self._bounded(self.unseen, dict.fromkeys(self._in(text), named_here))
         if item["cause"].get("event") == PROMPT_HOOK and (hints := inputs.hinted(text)):
-            self.unseen_hints.update(dict.fromkeys(self._in(hints), named_here))
+            names = [name if "/" in name or name.startswith("[[") else self._whole(f"{folder}/{name}") for name in self._in(hints)]
+            self.unseen_hints = self._bounded(self.unseen_hints, dict.fromkeys(names, named_here))
 
     def seen(self) -> None:
-        self.kept.update(self.unseen)
-        self.hinted.update(self.unseen_hints)
+        self.kept = self._bounded(self.kept, self.unseen)
+        self.hinted = self._bounded(self.hinted, self.unseen_hints)
         self.unseen, self.unseen_hints = {}, {}
-        if len(self.kept) > NAMES_KEPT:
-            self.kept = self._latest(self.kept)
-            self.hinted = {name: mention for name, mention in self.hinted.items() if name in self.kept}
 
     @staticmethod
-    def _latest(names: dict[str, _Mention]) -> dict[str, _Mention]:
+    def _bounded(names: dict[str, _Mention], more: dict[str, _Mention]) -> dict[str, _Mention]:
+        names.update(more)
+        if len(names) <= NAMES_KEPT:
+            return names
         by_age = sorted(names.items(), key=lambda entry: entry[1].text, reverse=True)
         return dict(by_age[:NAMES_KEPT - NAMES_AN_ITEM])
+
+    @staticmethod
+    def _whole(path: str) -> str:
+        return re.sub("^[a-z]:/", "/", _spelled(path))
 
     def of(self, path: str) -> dict[str, Any] | None:
         """The item that named the file at `path`: by a path or a wikilink,
         else by its bare name; among those a hint (`hint` is true), else
         the latest."""
-        whole = re.sub("^[a-z]:/", "/", _spelled(path))
+        whole = self._whole(path)
         parts = whole.split("/")
         paths = [whole, *("/".join(parts[n:]) for n in range(1, len(parts) - 1))] if len(parts) > 1 else []
         for keys in ([*paths, f"[[{parts[-1]}"], parts[-1:]):
@@ -1124,7 +1129,7 @@ class _ClaudeLog:
         elif entry.get("isMeta"):
             if body_of is not None:
                 body_of["chars"] += len(text)
-                self.names.add(body_of, text)
+                self.names.add(body_of, text, self.record.cwd)
             else:
                 self._item("System text", "setup_text", len(text), cause, text=_one_line(text, ITEM_NAME_LIMIT), body=text)
         elif "<local-command-stdout>" in text:
@@ -1184,7 +1189,7 @@ class _ClaudeLog:
             item["named_by"] = named_by
         item["chars"] = len(text)
         self.pending.append(item)
-        self.names.add(item, text)
+        self.names.add(item, text, self.record.cwd)
         if tool == "Skill":
             self.body_of = item
         content = block.get("content")
@@ -1248,7 +1253,7 @@ class _ClaudeLog:
         """A new item; `body` is its whole text, for the names in it."""
         item = {**_raw(name, kind, chars, text=text), "cause": cause}
         self.pending.append(item)
-        self.names.add(item, body)
+        self.names.add(item, body, self.record.cwd)
         return item
 
     def _by_a_person(self, entry: dict[str, Any]) -> bool:
