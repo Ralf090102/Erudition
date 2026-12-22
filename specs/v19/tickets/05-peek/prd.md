@@ -30,7 +30,7 @@ Editing, files outside the vault, a peek from Home or the rail.
 
 ## Files
 
-**May touch:** `erudition/ui_static/peek.js` (new), `erudition/ui_static/style.css`, `erudition/ui_static/note.js` (share the drawing and the marking), `erudition/ui_static/story.js` (the links' keys), `erudition/ui_static/app.js` (load the module), `erudition/ui_static/server.js` (`startOver`), `erudition/ui_static/rail.js` (the `/` shortcut; the sheet's Tab going round, shared), `erudition/ui_static/index.html` (the scrim and panel elements), `scripts/ui_checks/views.py`, `scripts/ui_checks/thread.py`, `scripts/ui_checks/project.py`, `scripts/ui_checks/shell.py` (its way back from a note starts with a click in Story, which now opens the peek).
+**May touch:** `erudition/ui_static/peek.js` (new), `erudition/ui_static/style.css`, `erudition/ui_static/note.js` (share the drawing and the marking), `erudition/ui_static/story.js` (the links' keys), `erudition/ui_static/app.js` (load the module), `erudition/ui_static/server.js` (`startOver`), `erudition/ui_static/rail.js` (the `/` shortcut; the sheet's Tab going round, shared), `erudition/ui_static/index.html` (the scrim and panel elements), `scripts/ui_checks/views.py`, `scripts/ui_checks/thread.py`, `scripts/ui_checks/project.py`, `scripts/ui_checks/shell.py` (its way back from a note starts with a click in Story, which now opens the peek), `tests/test_ui_static.py` (the served-files rule reads an import that names nothing).
 **Must not touch:** `reader.py`, `ui.py`, `dom.js`, `graph.js`.
 
 ## Depends on

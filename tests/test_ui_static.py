@@ -101,7 +101,7 @@ def test_the_page_has_nothing_inline_for_the_csp_to_block():
 def test_a_script_sets_no_style_attribute_and_imports_only_served_files(name):
     script = (FOLDER / name).read_text(encoding="utf-8")
     assert not re.search(r"\bstyle:|setAttribute\(\"style\"", script)
-    imported = re.findall(r'^import .*?from "([^"]+)";$', script, re.MULTILINE)
+    imported = re.findall(r'^import (?:.*? from )?"([^"]+)";$', script, re.MULTILINE)
     assert len(imported) == len(re.findall(r"^import\b|\bimport\(", script, re.MULTILINE))
     assert {path.removeprefix("./") for path in imported} <= set(SCRIPTS)
     assert all(path.startswith("./") for path in imported)
