@@ -10,7 +10,7 @@ import sys
 
 import pytest
 
-from erudition import hooks, pending, state
+from erudition import hook_digest, hooks, pending, state
 from erudition.interface import load_interface
 from erudition.logline import Draft
 from erudition.manifest import Manifest
@@ -67,7 +67,7 @@ def manifest(vault, enabled=True, sync=False, deny=()):
 @pytest.fixture
 def launches(monkeypatch):
     calls = []
-    monkeypatch.setattr(hooks, "_launch", lambda argv, vault: calls.append((argv, vault)))
+    monkeypatch.setattr(hook_digest, "_launch", lambda argv, vault: calls.append((argv, vault)))
     return calls
 
 
@@ -126,7 +126,7 @@ def test_session_end_fails_open(vault, capsys, monkeypatch):
     def boom(argv, vault):
         raise OSError("no spawn")
 
-    monkeypatch.setattr(hooks, "_launch", boom)
+    monkeypatch.setattr(hook_digest, "_launch", boom)
     code, payload, err = run(capsys, "session-end", END)
     assert code == 0 and payload == {} and "no spawn" in err
 
@@ -163,7 +163,7 @@ def test_yesterday_empty_nudge(vault, launches):
     with state.editing(vault) as data:
         data["sessions"]["x"] = {"status": "pending", "last_seen": sunday_noon.isoformat()}
     lines: list[str] = []
-    hooks._automation_at_start(config, lines, today=monday)
+    hook_digest.automation_at_start(config, lines, today=monday)
     assert not any("Yesterday" in l for l in lines)
 
     # Active on Friday, Friday's Log empty: the Saturday session nudges (yesterday was a weekday).
@@ -171,13 +171,13 @@ def test_yesterday_empty_nudge(vault, launches):
     with state.editing(vault) as data:
         data["sessions"]["y"] = {"status": "pending", "last_seen": friday_noon.isoformat()}
     lines = []
-    hooks._automation_at_start(config, lines, today=saturday)
+    hook_digest.automation_at_start(config, lines, today=saturday)
     assert "📝 Yesterday's Log is empty." in lines
 
     # Friday's Log has a line: no nudge.
     write(vault / "Daily/2026-12/2026-12-04.md", "## Log\n- [[Widget]] did (manual)\n")
     lines = []
-    hooks._automation_at_start(config, lines, today=saturday)
+    hook_digest.automation_at_start(config, lines, today=saturday)
     assert not any("Yesterday" in l for l in lines)
 
 
@@ -203,7 +203,7 @@ def test_session_start_keeps_its_context_when_the_backfill_and_the_nudges_fail(v
     def boom(*args, **kwargs):
         raise OSError("no spawn")
 
-    monkeypatch.setattr(hooks, "_launch", boom)
+    monkeypatch.setattr(hook_digest, "_launch", boom)
     monkeypatch.setattr(pending, "list_pending", lambda *a, **k: 1 / 0)
     code, payload, _ = run(capsys, "session-start")
     context = payload["hookSpecificOutput"]["additionalContext"]

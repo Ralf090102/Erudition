@@ -37,7 +37,7 @@ from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
 from erudition import memories, objectives, reader, refusals, roadmap, sessions, syncing, themes, threadpage, ui
 from erudition import capture, commands, memory_sync
-from erudition import project as project_view
+from erudition import hook_digest, project as project_view
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
 from erudition.manifest import load_manifest
@@ -190,7 +190,7 @@ def _hook(world: World, surface: str, argv: list[str], stdin: dict) -> int:
 
 def sweep_hooks(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
     launched: list[list[str]] = []
-    mp.setattr(hooks, "_launch", lambda argv, vault, env=None: launched.append(argv))
+    mp.setattr(hook_digest, "_launch", lambda argv, vault, env=None: launched.append(argv))
     for scoped in ([], ["--scope", account]):
         tag = " scoped" if scoped else ""
         for repo in snap.V6_REPOS:
@@ -1177,7 +1177,7 @@ def test_a_session_start_in_a_thread_says_nothing_of_another_account(world, monk
         return "http://127.0.0.1:1/#login=x"
 
     monkeypatch.setattr(ui, "link_for", link_for)
-    monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: None)
+    monkeypatch.setattr(hook_digest, "_launch", lambda argv, vault, env=None: None)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
     monkeypatch.setenv("T3CODE_THREAD_ID", "t-new")
     monkeypatch.setenv("T3CODE_CLI_PATH", str(world.tmp / "no-t3"))
@@ -1273,7 +1273,7 @@ def test_a_stale_deny_list_after_a_revoke_is_fixed_at_session_start(world, monke
         '  { zone = "shared/kestrel", allow = ["read", "write", "log"] },\n', ""), encoding="utf-8")
     write_lock(world.vault, load_manifest(world.vault).access)
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
-    monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: None)
+    monkeypatch.setattr(hook_digest, "_launch", lambda argv, vault, env=None: None)
     _hook(world, "session-start", ["session-start", "--scope", "tundra"], _hook_stdin(world, "tundra", "Kestrel"))
     assert set(kestrel) <= set(json.loads(settings.read_text(encoding="utf-8"))["permissions"]["deny"])
 
@@ -1369,7 +1369,7 @@ def _scoped_hook_output(world: World, event: str, repo: str = "Tundra-Playground
 
 def test_scoped_hooks_show_no_other_accounts_deny_rules(world, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
-    monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: None)
+    monkeypatch.setattr(hook_digest, "_launch", lambda argv, vault, env=None: None)
     out = _scoped_hook_output(world, "session-start")
     assert "acme" not in out.lower() and "Acme-App" not in out, out
     assert "deny rules:" in out and "change(s) for tundra" in out
@@ -1379,7 +1379,7 @@ def test_scoped_hooks_show_no_conflicted_note_path(world, monkeypatch):
     note = world.vault / "01-Projects/Acme/Acme.md"
     note.write_text("<<<<<<< HEAD\nACME-conflict-7f3a\n=======\nb\n>>>>>>> theirs\n", encoding="utf-8")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
-    monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: None)
+    monkeypatch.setattr(hook_digest, "_launch", lambda argv, vault, env=None: None)
     for event in ("session-start", "stop"):
         out = _scoped_hook_output(world, event)
         assert "Acme" not in out and "ACME" not in out, out
@@ -1389,7 +1389,7 @@ def test_a_broken_interface_shows_the_scoped_hook_no_detail(world, monkeypatch):
     (world.vault / "System/note-interface.toml").write_text('[folders]\nprojects = "01-Projects/Acme/x\n',
                                                             encoding="utf-8")
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
-    monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: None)
+    monkeypatch.setattr(hook_digest, "_launch", lambda argv, vault, env=None: None)
     for event in ("session-start", "stop"):
         out = _scoped_hook_output(world, event)
         assert "Acme" not in out and "note-interface" not in out, out

@@ -31,7 +31,7 @@ import pytest
 from erudition import access_cli, bootstrap, brief, digest, doctor, hooks, logline, pending
 from conftest import approve
 
-from erudition import access, hook_account
+from erudition import access, hook_account, hook_digest, hook_stop
 from erudition.access import AccountView
 from erudition.summarise import Summary
 
@@ -325,7 +325,7 @@ def sweep_hooks(world: World, mp: pytest.MonkeyPatch) -> None:
     _hook(world, "ticket-gate", "ticket-gate", stdin={"tool_name": "Edit", "tool_input": {"file_path": str(repo / "a.py")}})
 
     launched: list[tuple[list[str], dict | None]] = []
-    mp.setattr(hooks, "_launch", lambda argv, vault, env=None: launched.append((argv, env)))
+    mp.setattr(hook_digest, "_launch", lambda argv, vault, env=None: launched.append((argv, env)))
     _hook(world, "session-end", "session-end", stdin={"session_id": PERSONAL_SESSION, "cwd": str(world.code / "Personal-Repo")})
     for argv, env in launched:
         world.add("session-end launch", json.dumps({"argv": argv, "env": env}))
@@ -368,7 +368,7 @@ def sweep_real_mix(world: World, mp: pytest.MonkeyPatch) -> None:
     with mp.context() as local:
         stdin = _mix_env(world, local)
         local.chdir(world.vault)
-        local.setattr(hooks, "_launch", lambda argv, vault, env=None: None)
+        local.setattr(hook_digest, "_launch", lambda argv, vault, env=None: None)
         for event, argv, where in REAL_MIX:
             out, err = io.StringIO(), io.StringIO()
             with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
@@ -522,7 +522,7 @@ BITES = {
         brief, "scope_brief", lambda vault, interface, manifest, scope, cwd, _orig=brief.scope_brief:
         _orig(vault, interface, manifest, _all_notes_scope(scope), cwd)
     ),
-    "hooks.scope_skips_mirror": lambda mp, server: mp.setattr(hooks, "scope_skips_mirror", lambda scope: False),
+    "hook_stop.scope_skips_mirror": lambda mp, server: mp.setattr(hook_stop, "scope_skips_mirror", lambda scope: False),
     "hook_account.scope_status": lambda mp, server: mp.setattr(hook_account, "scope_status", _raw_status),
     "digest.scope_session_filter": lambda mp, server: mp.setattr(digest, "scope_session_filter", lambda project, scope, *a: True),
     "access_cli.export_log_lines": lambda mp, server: mp.setattr(
@@ -540,7 +540,7 @@ BITE_SURFACE = {
     "pending.scope_lines": "list_pending",
     "logline.read_log_lines project filter": "recent_log",
     "brief.scope_brief": "session-start",
-    "hooks.scope_skips_mirror": "wrote",
+    "hook_stop.scope_skips_mirror": "wrote",
     "hook_account.scope_status": "stop",
     "digest.scope_session_filter": "vault",
     "access_cli.export_log_lines": "wrote",

@@ -17,7 +17,7 @@ import pytest
 from conftest import approve
 from test_git_sync import CONFLICTED, SYNC_ON, _commit_all, _log, _push_change_from, _write, git, machines  # noqa: F401
 
-from erudition import bootstrap, dailynote, git_utils, hook_account, hooks, logline, syncing
+from erudition import bootstrap, dailynote, git_utils, hook_account, hook_repo, hooks, logline, syncing
 from erudition.config import load_config
 
 MANIFEST = "System/machines.toml"
@@ -544,7 +544,7 @@ def test_a_conflict_at_the_start_is_said_and_undone(world, session):
 
 
 def test_a_running_sync_is_no_news(world, session, monkeypatch):
-    monkeypatch.setattr(hooks, "REPO_SYNC_WAIT_SECONDS", 0.2)
+    monkeypatch.setattr(hook_repo, "REPO_SYNC_WAIT_SECONDS", 0.2)
     _write(world["a"], "Notes/mine.md", "x\n")
     entered, release = threading.Event(), threading.Event()
 
@@ -587,7 +587,7 @@ def test_the_hook_timeouts_hold_every_git_limit_of_a_run(world, session, monkeyp
         return real(repo, *args, timeout=timeout, grace=grace, **more)
 
     monkeypatch.setattr(git_utils, "run_git", counted)
-    waits = hooks.REPO_SYNC_WAIT_SECONDS + 2 * logline._LOCK_TIMEOUT_SECONDS
+    waits = hook_repo.REPO_SYNC_WAIT_SECONDS + 2 * logline._LOCK_TIMEOUT_SECONDS
     for (_, command, timeout), change in zip(bootstrap.REPO_HOOKS, ("start", "stop"), strict=True):
         note = f"Notes/{change}.md"
         _push_change_from(world["b"], note, "from b\n")

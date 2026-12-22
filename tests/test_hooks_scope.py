@@ -12,7 +12,7 @@ import pytest
 
 from conftest import approve
 
-from erudition import access, brief as brief_module, digest, hook_account, hooks, state
+from erudition import access, brief as brief_module, digest, hook_account, hook_digest, hook_stop, hooks, state, syncing
 from erudition.summarise import Summary
 
 TODAY = dt.date.today()
@@ -494,7 +494,7 @@ def test_version_and_host_status(env, capsys):
 
 def test_scoped_session_end_launches_the_scope_digest_without_config_dir(env, capsys, monkeypatch):
     calls = []
-    monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: calls.append((argv, vault, env)))
+    monkeypatch.setattr(hook_digest, "_launch", lambda argv, vault, env=None: calls.append((argv, vault, env)))
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(env["config"]))
     env["config"].mkdir()
     _hook(capsys, "session-end", "--scope", "tundra",
@@ -795,7 +795,7 @@ def test_mirror_guard_refuses_a_non_personal_config_dir(env, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(other))
     target = other / "projects" / "-vault" / "memory"
     monkeypatch.setenv("ERUDITION_LOCAL_MEMORY_DIR", str(target))
-    ok, message = hooks._sync_vault_memory(load_config(), None)
+    ok, message = hook_stop._sync_vault_memory(load_config(), None)
     assert not ok and "refused" in message
     assert not target.exists()
 
@@ -875,9 +875,9 @@ def test_a_manifest_outside_the_vault_never_holds_the_stop(env, synced, tmp_path
     outside = tmp_path / "elsewhere/machines.toml"
     _write(outside, "x\n")
     config = SimpleNamespace(vault_path=env["vault"], manifest_path=outside)
-    assert hooks._access_hold(config) is None
+    assert syncing._access_hold(config) is None
     (tmp_path / "plain").mkdir()
-    assert hooks._access_hold(SimpleNamespace(vault_path=tmp_path / "plain", manifest_path=outside)) == "access"
+    assert syncing._access_hold(SimpleNamespace(vault_path=tmp_path / "plain", manifest_path=outside)) == "access"
     assert capsys.readouterr().err.startswith("access file check failed: ")
 
 
@@ -1120,7 +1120,7 @@ def test_a_scoped_brief_that_cannot_be_built_is_the_header_alone(env, capsys):
 def test_scoped_session_end_without_a_session_id_says_so(env, capsys, monkeypatch):
     """Fix 13."""
     calls = []
-    monkeypatch.setattr(hooks, "_launch", lambda argv, vault, env=None: calls.append(argv))
+    monkeypatch.setattr(hook_digest, "_launch", lambda argv, vault, env=None: calls.append(argv))
     code, out, err = _hook(capsys, "session-end", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     assert code == 0 and json.loads(out) == {} and calls == []
     assert "erudition hook session-end: no session_id in the hook input; nothing digested" in err.splitlines()
