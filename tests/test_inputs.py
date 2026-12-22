@@ -183,7 +183,7 @@ def test_vn_is_the_highest_version_that_holds_the_file(tmp_path):
 
 
 def test_a_file_that_leaves_the_repo_is_not_there(tmp_path):
-    away = _files(tmp_path / "away", "plan.md")
+    away = _files(tmp_path / "repo-away", "plan.md")
     repo = _files(tmp_path / "repo", "specs/v1/plan.md")
     try:
         (repo / "specs/v2").symlink_to(away, target_is_directory=True)
@@ -193,7 +193,7 @@ def test_a_file_that_leaves_the_repo_is_not_there(tmp_path):
     except OSError:
         pytest.skip("this machine makes no symlinks")
     assert inputs.versioned("out.md", repo) is None
-    assert inputs.versioned("../away/plan.md", repo) is None
+    assert inputs.versioned("../repo-away/plan.md", repo) is None
     assert inputs.versioned(str(away / "plan.md"), repo) is None
     assert inputs.versioned("specs/vN/plan.md", repo) == "specs/v1/plan.md"
     assert inputs.versioned("in.md", repo) == "in.md"

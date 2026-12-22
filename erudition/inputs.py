@@ -115,7 +115,7 @@ def _item(index: int, said: str) -> Item:
         return Item(said, None)
     written = (head["words"] or "").strip()
     entries = [entry for part in written.split(",") if (entry := part.strip())]
-    phrases = tuple(entry for entry in entries if _has_space(entry))
+    phrases = tuple(entry for entry in entries if not _is_word(entry))
     label = "always" if head["words"] is None else f"when {written}".rstrip()
     targets: list[Target] = []
     unusable: list[str] = []
@@ -125,7 +125,7 @@ def _item(index: int, said: str) -> Item:
         if target:
             targets.append(target)
             end = span.end()
-    words = tuple(unicodedata.normalize("NFC", entry).casefold() for entry in entries if not _has_space(entry))
+    words = tuple(unicodedata.normalize("NFC", entry).casefold() for entry in entries if _is_word(entry))
     return Item(said, Input(index, words, tuple(targets), said[end:].lstrip(" \t,:"), label), phrases, tuple(unusable))
 
 
@@ -145,7 +145,13 @@ def _repo_target(code: str, unusable: list[str]) -> Target | None:
     if not parts or ".." in parts or _OUTSIDE.match(path) or _has_space(path):
         unusable.append(said)
         return None
-    return Target("repo", "/".join(parts), _last_part(heading), said)
+    return Target("repo", "/".join(parts), heading.strip(), said)
+
+
+def _is_word(entry: str) -> bool:
+    """Whether a prompt can hold it: `prompt_words` finds no phrase, and no
+    word with other punctuation than a hyphen."""
+    return _WORD.fullmatch(unicodedata.normalize("NFC", entry)) is not None
 
 
 def _has_space(text: str) -> bool:
@@ -153,7 +159,8 @@ def _has_space(text: str) -> bool:
 
 
 def _last_part(heading: str) -> str:
-    """The heading of `Part#Smaller part`, nothing for a block's `^id`."""
+    """The heading a note's link means by `Part#Smaller part`, nothing for a
+    block's `^id`."""
     last = heading.rsplit("#", 1)[-1].strip()
     return "" if last.startswith("^") else last
 
@@ -213,7 +220,7 @@ def holds_heading(text: str, heading: str) -> bool:
     fences, letter case, spaces, markup and what Obsidian drops from a
     heading's link aside."""
     wanted, fence = _heading_key(heading), ""
-    for line in text.split("\n") if wanted else ():
+    for line in text.removeprefix("\ufeff").split("\n") if wanted else ():
         if line.startswith("#"):
             if not fence and _HEADING.match(line) and _heading_key(line) == wanted:
                 return True

@@ -385,13 +385,16 @@ class Reach:
     def of(cls, vault: Vault, view: AccountView | None = None) -> Reach:
         """This machine's repos and the vault's notes, as far as the account
         may read them; None is the personal one."""
-        from erudition import roadmap
-
         root = (vault.manifest.current_host()[1] or {}).get("projects_root")
         if view is None:
             return cls(root)
-        return cls(root, lambda repo: roadmap._may_read(repo, Path(root or ""), vault.path, view),
-                   lambda rel: view.may(rel, "read"))
+
+        def may_read_repo(repo: Path) -> bool:
+            from erudition import roadmap
+
+            return roadmap._may_read(repo, Path(root or ""), vault.path, view)
+
+        return cls(root, may_read_repo, lambda rel: view.may(rel, "read"))
 
 
 def lint_vault(
@@ -455,9 +458,9 @@ def _inputs(note: Note, scan: VaultScan, reach: Reach) -> Found:
         if declared.label != "always" and not declared.words and not item.phrases:
             yield "warn", "L16", f"`when` without a word matches nothing: {said}"
         for phrase in item.phrases:
-            yield "warn", "L16", f"`{phrase}` matches nothing: write single words, separated by commas"
+            yield "warn", "L16", f"`{_short(phrase)}` matches nothing: write single words, separated by commas"
         for path in item.unusable:
-            yield "warn", "L16", f"{path} can't be used: write a path from the repo's top, without spaces"
+            yield "warn", "L16", f"{_short(path)} can't be used: write a path from the repo's top, without spaces"
     found = [item.input for item in block.items if item.input]
     if len(found) > _MAX_INPUTS:
         yield "warn", "L16", f"{len(found)} inputs (keep it to {_MAX_INPUTS})"
@@ -466,7 +469,7 @@ def _inputs(note: Note, scan: VaultScan, reach: Reach) -> Found:
         if target.kind == "note" and target.heading:
             linked = scan.notes.get(scan.resolver.resolve_among(target.path, reach.may_read_note) or "")
             if linked and not inputs.holds_heading(linked.text, target.heading):
-                yield "warn", "L16", f"{target.said}: the note has no such heading"
+                yield "warn", "L16", f"{_short(target.said)}: the note has no such heading"
     in_repo = [target for target in targets if target.kind == "repo"]
     repo = _repo_of(note, reach) if in_repo else None
     if repo is not None:
@@ -476,27 +479,30 @@ def _inputs(note: Note, scan: VaultScan, reach: Reach) -> Found:
 
 def _repo_of(note: Note, reach: Reach) -> Path | None:
     """The folder the note's `repo:` names, when the run may read both and
-    it is on this machine."""
+    it is on this machine. One that can't be looked at is not there."""
     from erudition import roadmap
 
     named = note.frontmatter.get("repo")
     if not isinstance(named, str) or not reach.may_read_note(note.rel):
         return None
     repo = roadmap.repo_folder(named, reach.projects_root)
-    return repo if repo is not None and reach.may_read_repo(repo) and repo.is_dir() else None
+    try:
+        return repo if repo is not None and reach.may_read_repo(repo) and repo.is_dir() else None
+    except OSError:
+        return None
 
 
 def _repo_file(target: inputs.Target, repo: Path) -> Found:
     path = inputs.versioned(target.path, repo)
     if path is None:
-        yield "warn", "L16", f"{target.said} names no file in the repo"
+        yield "warn", "L16", f"{_short(target.said)} names no file in the repo"
     elif target.heading and path.lower().endswith(".md"):
         try:
             text = (repo / path).read_text(encoding="utf-8", errors="replace")
         except OSError:
             return
         if not inputs.holds_heading(text, target.heading):
-            yield "warn", "L16", f"{target.said}: the file has no such heading"
+            yield "warn", "L16", f"{_short(target.said)}: the file has no such heading"
 
 
 def _undeclared(interface: Interface, account: str) -> bool:

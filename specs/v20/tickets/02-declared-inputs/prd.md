@@ -17,11 +17,11 @@ The `### Inputs` block of a project note, read once for lint, the hints (04), th
 ## Behaviour
 
 1. `inputs.declared(note) -> list[Input]` (new module `inputs.py`): the inputs of a parsed note, in order; `[]` for a note whose `type` isn't `project`, or without the block. Frozen dataclasses:
-   - `Input(line: int, words: tuple[str, ...], targets: tuple[Target, ...], why: str)`, `line` the note's line index, `words` casefolded and empty for `always:`; its property `label` is `always` or `when planning, version, backlog` as written.
+   - `Input(line: int, words: tuple[str, ...], targets: tuple[Target, ...], why: str)`, `line` the note's line index, `words` casefolded and empty for `always:`; a fifth field, `label`, is `always` or `when planning, version, backlog` as written.
    - `Target(kind: "note" | "repo", path: str, heading: str, said: str)`: `path` the link's note as written or the repo path with `/`, `heading` without `#`, `said` the target as the note spells it (`[[…]]` or `` `…` ``).
 2. The block is the `### Inputs` directly under `## Links`, up to the next heading of level 3 or less. Its lines are the top-level list items, outside code fences.
 3. A line is `always:` or `when <words>:`, case aside, then its targets: every wikilink and every backticked path after that first `:`. What stands after the last target, without its leading comma or colon, is `why`. Words between targets are nothing (`the current` before a path). So a path or a link named in the why is a target too.
-4. `words`: split at commas, trimmed. An entry is a word when it has no space inside; others match nothing.
+4. `words`: split at commas, trimmed. An entry is a word when a prompt can hold it (rule 7): letters, digits and `_`, with hyphens between. `planning a version`, `ui.py` and `c++` match nothing.
 5. A backticked text is a target when, before its `#`, it looks like a path: it holds a `/` or `\`, or its name has an extension or is `Makefile`, `Dockerfile` or `LICENSE`. `\` is read as `/`. One with a space, an absolute one (`/x`, `C:\x`, `~/x`) or one with a `..` part is a path that can't be used: no target, and L16 says so. Any other text in backticks (`` `release` ``) is just words.
 6. `inputs.matched(input, words: set[str]) -> str | None`: the first of its words that is in `words`; None for `always:`.
 7. `inputs.prompt_words(text) -> set[str]`: the words of a prompt, by the rule of 01's `Record.words` (one function, here; 01 gets its own copy only until the merge: the coordinator makes `sessions` use this one).
@@ -29,7 +29,7 @@ The `### Inputs` block of a project note, read once for lint, the hints (04), th
 9. `inputs.versioned(path, folder) -> str | None`: `path` as it is when `folder/path` is a file inside `folder` once links are followed; with a part that is exactly `vN`, the same path with the highest `v<number>` for which that file is there; None when there is none.
 10. **Lint L16** (warn), on project notes:
    - a list item in the block that is neither `always:` nor `when …:`, or that has no target;
-   - `when` without a word, and each entry with a space: "`planning a version` matches nothing: write single words, separated by commas";
+   - `when` without a word, and each entry that matches nothing (rule 4): "`planning a version` matches nothing: write single words, separated by commas";
    - a path that can't be used (rule 5);
    - `[[Note#Heading]]` whose note is there and holds no such heading; `` `file.md#Heading` `` likewise, when the repo can be read (next rule). A link to no note stays L7's;
    - a repo path that names no file, only when the note's `repo:` names a folder that is on this machine (`roadmap.repo_folder`) and is there. Otherwise nothing is said about repo paths. `vN` as rule 9;

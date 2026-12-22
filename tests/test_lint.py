@@ -757,6 +757,8 @@ def code(vault, tmp_path):
         _write(root / "Alpha", rel, "# Board\n")
     _write(root / "Alpha", "README.md", "# Alpha\n\n## Releasing\n")
     _write(root / "Alpha", "Makefile", "all:\n")
+    _write(root / "Alpha", "sharp.md", "# Sharp\n\n## C# notes\n")
+    _write(root / "Alpha", "marked.md", "\ufeff# Top\n")
     _write(root, "outside.md", "# Outside\n")
     return root
 
@@ -780,6 +782,8 @@ def test_l16_the_documented_block_and_a_note_without_one_are_clean(vault, code):
     ("- when ,: `Makefile`", "`when` without a word matches nothing: when ,: `Makefile`"),
     ("- when release, planning a version: `Makefile`",
      "`planning a version` matches nothing: write single words, separated by commas"),
+    ("- when release, ui.py: `Makefile`", "`ui.py` matches nothing: write single words, separated by commas"),
+    ("- when c++, release: `Makefile`", "`c++` matches nothing: write single words, separated by commas"),
     ("- always: `Makefile`, `a b.md`", "`a b.md` can't be used: write a path from the repo's top, without spaces"),
     ("- always: `Makefile`, `/etc/x`", "`/etc/x` can't be used: write a path from the repo's top, without spaces"),
     ("- always: `Makefile`, `../outside.md`",
@@ -797,10 +801,18 @@ def test_l16_says_what_an_input_line_cannot_mean(vault, code, line, message):
 
 @pytest.mark.parametrize("line", [
     "- always: [[Alpha-Gotchas#On Windows]]", "- always: `Makefile#not a heading`", "- always: `specs/vN/plan.md#Board`",
-    "\n".join(["- always: `Makefile`"] * 8),
+    "\n".join(["- always: `Makefile`"] * 8), "- always: `sharp.md#C# notes`", "- always: `marked.md#Top`",
+    "- when pre-release, Café, cafe\u0301s, 2026: `Makefile`",
 ])
 def test_l16_leaves_a_good_line_alone(vault, code, line):
     assert _l16(vault, f"### Inputs\n{line}\n", lint.Reach(str(code))) == []
+
+
+@pytest.mark.parametrize("line", [
+    "- when {}: `Makefile`", "- always: `/{}`", "- always: `{}`", "- always: `README.md#{}`", "- always: [[Alpha#{}]]"])
+def test_l16_quotes_only_the_start_of_a_long_text(vault, code, line):
+    messages = _l16(vault, f"### Inputs\n{line.format('a.b' * 3000)}\n", lint.Reach(str(code)))
+    assert messages and all(len(said) < 200 for said in messages)
 
 
 def test_l16_leaves_a_link_to_no_note_to_l7(vault, code):
@@ -825,7 +837,7 @@ def test_l16_says_nothing_about_a_repo_it_cannot_look_into(vault, code):
     assert len(_l16(vault, block, lint.Reach(root))) == 2
     for reach in (None, lint.Reach(None), lint.Reach(str(code / "none")), lint.Reach(root, lambda repo: False)):
         assert _l16(vault, block, reach) == []
-    for repo in ("Missing", "../code/Alpha", "https://example.com/me/Alpha", ""):
+    for repo in ("Missing", "../code/Alpha", "https://example.com/me/Alpha", "", "a" * 300):
         assert _l16(vault, block, lint.Reach(root), _project(repo=repo)) == [], repo
 
 
@@ -840,6 +852,13 @@ def test_l16_judges_a_repo_before_it_looks_for_it(vault, code, monkeypatch):
     assert [f for f in findings if f.rule == "L16"] == []
     with pytest.raises(AssertionError, match="looked for"):
         lint_vault(vault, interface, reach=lint.Reach(str(code)))
+
+
+def test_l16_says_nothing_about_a_repo_that_cannot_be_judged(vault, code):
+    def locked(repo):
+        raise PermissionError(13, "Permission denied", str(repo))
+
+    assert _l16(vault, "### Inputs\n- always: `specs/none.md`\n", lint.Reach(str(code), locked)) == []
 
 
 def test_l16_says_nothing_of_a_note_the_account_may_not_read(vault, code):
