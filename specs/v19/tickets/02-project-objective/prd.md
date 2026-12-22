@@ -8,6 +8,7 @@ The note view's "Add an objective" control on the project page.
 2. The project page feeds the control the way the note view does: it asks `/api/objectives` for the project note (`feed`/`take`, so `O.lists` holds it) and, after an add, asks `/api/project` again as its tick does, so the list and the band's Done tile follow.
 3. The control is drawn when `/api/objectives` says `writable`. A `## Objectives` with no items yet gets "No objectives yet." and the control in place of the hint. A note with no `## Objectives` heading, or one `/api/objectives` answers with an error, has no control and keeps what it shows today.
 4. The control is shared, not copied: `objectives.js` exports what both views use.
+5. Added while building: a tick or an add answered after the person has left the page no longer asks `/api/project` for the view that is open instead (ticking did so before this ticket).
 
 ## Non-goals
 

@@ -185,6 +185,107 @@ def check_objectives_the_account_may_not_change_cant_be_ticked(site: Callable[..
     view_of(s.page).get_by_text("This account may read this note but not change it, so its objectives can't be ticked here.").wait_for()
 
 
+def adder_of(page: Page) -> Locator:
+    return view_of(page).locator(".goals").get_by_role("button", name="Add an objective")
+
+
+def done_of(page: Page) -> str:
+    """What the band says of the objectives done, such as "1 of 3"."""
+    return squeeze(page.locator("#bar .counts div", has=page.locator("dt [aria-hidden=true]", has_text=re.compile("^Done$", re.IGNORECASE))).locator("dd").text_content())
+
+
+def check_an_objective_is_added_from_the_project(site: Callable[..., Site]) -> None:
+    """With the note view's own control (v19/02): under `### Now` where the
+    note has it, else under `## Objectives` itself. The list and the band
+    follow without a reload, and the control has the focus again."""
+    for world, before, after, above, below in ((shop, "1 of 6", "1 of 7", "### Now", "### Later"), (normal, "1 of 3", "1 of 4", "## Objectives", "### Later")):
+        s = site(world, page_world)
+        page = s.page
+        go(page, PROJECT)
+        adder_of(page).wait_for()
+        assert done_of(page) == before, done_of(page)
+        rows = view_of(page).locator(".goal-list .objective").count()
+        adder_of(page).click()
+        page.keyboard.type("Ask the baker")
+        page.keyboard.press("Enter")
+        exactly(page, "Ask the baker").wait_for()
+        text = note_of(s)
+        assert text.index(above) < text.index("- [ ] Ask the baker\n") < text.index(below), text
+        assert view_of(page).locator(".goal-list .objective").count() == rows + 1 and done_of(page) == after, done_of(page)
+        soon(page, lambda page=page: focused(page) == f"add {BAKERY}")
+        no_findings(page)
+        page.keyboard.press("Enter")
+        page.keyboard.press("Escape")
+        assert view_of(page).locator(".goals form").count() == 0 and adder_of(page).count() == 1
+        s.close()
+
+
+def check_an_answer_after_leaving_asks_for_no_project(site: Callable[..., Site]) -> None:
+    """A tick or an add answered once another view is open: the project is
+    read again when it is next opened, and nothing is asked for that view."""
+    s = site(normal, page_world)
+    page = s.page
+    for act in ("tick", "add"):
+        go(page, PROJECT)
+        adder_of(page).wait_for()
+        held: list[Route] = []
+        page.route("**/api/objectives", held.append)
+        if act == "tick":
+            objective(page, "Holiday menu page").get_by_role("checkbox").check()
+        else:
+            adder_of(page).click()
+            page.keyboard.type("Ask the baker")
+            page.keyboard.press("Enter")
+        soon(page, lambda held=held: len(held) == 1)
+        go(page, "#/memories")
+        page.locator(".memory").first.wait_for()
+        asked: list[str] = []
+        page.on("request", lambda request, asked=asked: asked.append(request.url.rpartition("/")[2]))
+        held[0].continue_()
+        page.unroute("**/api/objectives")
+        soon(page, lambda act=act: ("- [x] Holiday menu page" if act == "tick" else "- [ ] Ask the baker\n") in note_of(s))
+        page.wait_for_timeout(500)
+        assert "project" not in asked, (act, asked)
+    go(page, PROJECT)
+    exactly(page, "Ask the baker").wait_for()
+    assert objective(page, "Holiday menu page").get_by_role("checkbox").is_checked()
+
+
+def check_an_objective_is_added_only_where_it_can_be(site: Callable[..., Site]) -> None:
+    """`writable` false in both answers stands in for an account that may
+    only read the note, a 503 for a vault that can't be read just then."""
+    s = site(normal, page_world)
+    read_only = [lambda said: said["objectives"].update(writable=False), lambda said: said.update(writable=False)]
+    for path, change in zip(("/api/project", "/api/objectives"), read_only, strict=True):
+        answers(s.page, path, change)
+    go(s.page, PROJECT)
+    view_of(s.page).get_by_text("This account may read this note but not change it").wait_for()
+    s.page.wait_for_timeout(300)
+    assert adder_of(s.page).count() == 0
+    s.close()
+
+    s = site(normal, page_world)
+    s.page.route("**/api/objectives", lambda route: route.fulfill(status=503, json={"error": "The vault is busy."}))
+    go(s.page, PROJECT)
+    objective(s.page, "Holiday menu page").wait_for()
+    s.page.wait_for_timeout(300)
+    assert adder_of(s.page).count() == 0
+    s.trouble[:] = [text for text in s.trouble if "503" not in text]
+    s.close()
+
+    s = site(lambda vault: ui_world.write(vault, KILN, "---\ntype: project\n---\n\n# Kiln\n\n## Objectives\n\n## State\nCold.\n"), page_world)
+    go(s.page, f"#/project/{KILN}")
+    adder_of(s.page).wait_for()
+    goals = view_of(s.page).locator(".goals")
+    assert goals.get_by_text("No objectives yet.").count() == 1 and "under ## Objectives" not in squeeze(goals.text_content())
+    adder_of(s.page).click()
+    s.page.keyboard.type("Fire it")
+    s.page.keyboard.press("Enter")
+    exactly(s.page, "Fire it").wait_for()
+    text = (s.vault / KILN).read_text(encoding="utf-8")
+    assert text.index("## Objectives") < text.index("- [ ] Fire it\n") < text.index("## State") and done_of(s.page) == "0 of 1", text
+
+
 def check_an_empty_project_says_what_is_missing(site: Callable[..., Site]) -> None:
     """No objectives, no threads, no Why, State or Decisions, no links,
     nothing waiting: each part says so or is absent, and the rest moves up."""
@@ -193,6 +294,7 @@ def check_an_empty_project_says_what_is_missing(site: Callable[..., Site]) -> No
     view = view_of(s.page)
     view.get_by_text("No objectives yet.").wait_for()
     assert "under ## Objectives" in squeeze(view.locator(".goals").text_content())
+    assert adder_of(s.page).count() == 0
     view.get_by_text("No thread is working on this.").wait_for()
     for gone in ("Why", "State", "Decisions", "Links"):
         assert view.get_by_role("heading", name=gone, exact=True).count() == 0, gone
