@@ -10,6 +10,7 @@ from pathlib import Path
 
 import pytest
 
+import pace
 from erudition.shellfiles import LONGEST_COMMAND, MOST_FILES, names_a_file, read_by
 
 HERE = "/code/widget"
@@ -219,10 +220,11 @@ def test_a_redirect_needs_no_space():
 @pytest.mark.parametrize("piece, powershell", [
     ("@'\n", True), ("> a ", False), ("then ", False), ("A=1 ", False), ("git -C a ", False), ("$(", False), ("`", False)])
 def test_a_command_past_the_limit_is_not_read(piece, powershell):
-    begun = time.process_time()
-    assert read_by("cat a.md; " + piece * (LONGEST_COMMAND // len(piece)), HERE, powershell) == []
-    read_by("cat a.md; " + piece * ((LONGEST_COMMAND - 10) // len(piece)), HERE, powershell)
-    assert time.process_time() - begun < 2
+    def both() -> None:
+        assert read_by("cat a.md; " + piece * (LONGEST_COMMAND // len(piece)), HERE, powershell) == []
+        read_by("cat a.md; " + piece * ((LONGEST_COMMAND - 10) // len(piece)), HERE, powershell)
+
+    assert pace.passes(both) < pace.SLOW
 
 
 def test_a_long_command_is_read_in_time_that_grows_with_it():

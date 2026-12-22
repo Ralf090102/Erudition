@@ -16,6 +16,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+import pace
 from erudition import reader, search_index
 from erudition.access import AccountView
 from erudition.interface import load_interface
@@ -308,11 +309,11 @@ def paragraphs(piece: str) -> str:
     "|a|b|\n|-|-|\n" + "|\n" * 100_000,
 ], ids=lambda source: source[:6].strip())
 def test_a_hostile_note_neither_hangs_nor_crashes(vault, source):
-    """In processor time: the reading waits for nothing, and other tests take
-    the machine's."""
+    """The slowest takes 35 passes over a megabyte of text (`pace`); without
+    `MAX_SCAN` four of them take 210 or more."""
     start = time.process_time()
     check_tree(blocks(vault, source))
-    assert time.process_time() - start < 60
+    assert time.process_time() - start < 150 * pace.a_pass()
 
 
 # What an account may not learn
