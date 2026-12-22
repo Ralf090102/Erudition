@@ -180,7 +180,17 @@ Both are ordinary commits by Erudition's sync. No conflict copy lies beside the 
 
 ## Step 3: the user's checks
 
-Open:
+**Windows**, from a plain PowerShell on the personal account, as the user pasted it:
 
-- [ ] an Obsidian window with the inbox folder open shows a new capture without a conflict;
-- [ ] Windows: the vault pulled past the pin, the upgrade log ends `DONE:`, `erudition doctor`, and the page opens there.
+```
+> erudition upgrade
+✅ upgrade: background run at 2026-12-22T19:18:55+08:00: installed 0.19.0
+✅ upgrade: 0.19.0 installed (pypi), matches the pin
+```
+
+The first line is the last one of the upgrade's own log, with its status `ok` shown as ✅ (`_report_background_run`): the background install worked. A log that ends `DONE:`, which the ticket asks for, isn't something 0.19.0 writes. The second line says the vault there is pulled past the pin.
+
+Closed by the user on 2026-12-22. Two checks weren't reported and are left to them:
+
+- [ ] an Obsidian window with the inbox folder open shows a new capture without a conflict (in the vault, neither of the two captures has a conflict copy beside it);
+- [ ] on Windows, `erudition doctor` and the page opening there.
