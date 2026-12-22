@@ -347,7 +347,7 @@ def check_activity_reaches_the_bottom_of_the_view_at_1280(site: Callable[..., Si
         view_of(s.page).wait_for()
         bottom, page, window = s.page.evaluate("""[document.querySelector('#app .activity').getBoundingClientRect().bottom + scrollY,
             document.documentElement.scrollHeight, innerHeight]""")
-        assert abs(bottom - page) <= 1 and page >= window, (at, bottom, page, window)
+        assert abs(bottom - page) < 1 and page >= window, (at, bottom, page, window)
 
 
 def check_the_project_view_reads_well_wide_and_narrow(site: Callable[..., Site], shots: Path) -> None:

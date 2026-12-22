@@ -589,7 +589,7 @@ def sweep_page(world: World, account: str) -> None:
     is and with each thing it reads broken. What was planted outside
     `.erudition/` is put back. No sync runs: its last result is planted."""
     vault = world.vault
-    before = {path: path.read_bytes() for root in (vault, world.home) for path in root.rglob("*")
+    before = {path: path.read_bytes() for root in (vault, world.home, world.code) for path in root.rglob("*")
               if path.is_file() and not {".git", ".erudition"} & set(path.relative_to(root).parts)}
     world.transcript(account, "Personal-Repo").unlink()
     plant_page(world)
@@ -691,7 +691,7 @@ def sweep_page(world: World, account: str) -> None:
                 os.environ.pop(name, None)
             else:
                 os.environ[name] = value
-        for root in (vault, world.home):
+        for root in (vault, world.home, world.code):
             for path in root.rglob("*"):
                 if path.is_file() and path not in before and not {".git", ".erudition"} & set(path.relative_to(root).parts):
                     path.unlink()
