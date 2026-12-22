@@ -275,3 +275,25 @@ def test_the_page_follows_the_configs_manifest(shop, tmp_path):
     assert "## Objectives\n- [ ] Sweep it\n\n## Links\n" in str(usual["a new section"])
     for part, answer in usual.items():
         assert json.dumps(moved[part]).replace(ELSEWHERE, DEFAULT_MANIFEST_PATH) == json.dumps(answer), part
+
+
+BOARD = """\
+## v1: the order form
+
+| Ticket | Status |
+|---|---|
+| 01 basket | done |
+| 02 pay-by-card | ready |
+"""
+
+
+@pytest.mark.parametrize("hook", ["session-start", "stop"])
+def test_a_hook_in_the_vault_renders_the_dashboard_by_the_configs_manifest(shop, tmp_path, monkeypatch, capsys, hook):
+    """The manifest tells where the repos are, and with them each board."""
+    _write(tmp_path / "code/Shop-Site/specs/board.md", BOARD)
+    (shop / DEFAULT_MANIFEST_PATH).rename(shop / ELSEWHERE)
+    _write(tmp_path / "home/.config/erudition/erudition.toml", f"vault_path = '{shop}'\nmanifest_path = '{ELSEWHERE}'\n")
+    monkeypatch.setenv("CLAUDE_PROJECT_DIR", str(shop))
+    assert hooks.run_hook_cli(["hook", hook], stdin_text="{}") == 0
+    dashboard = (shop / "Dashboard.md").read_text(encoding="utf-8")
+    assert "02 pay-by-card" in dashboard, (dashboard, capsys.readouterr())
