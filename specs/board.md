@@ -271,3 +271,17 @@ From the 2026-12-21 council's B and the user's two asks of the same day. Planned
 | 06 | [release](v19/tickets/06-release/prd.md) | done: 0.19.0 on PyPI and tagged from the release merge 82526a1, whose Release run says "releasing 0.19.0" (PR 158). `DESIGN.md` has the peek, "Add to inbox" and the Roadmap (`designmd lint` 0 errors), `DIRECTION.md` where the accent may stand in a Roadmap, `README.md` the page's new parts and what a work account sees of them (PR 157). Bug sweep (`code-review` high): 6 findings (3 important), all fixed, each shown failing first (plan, Amendments). On the merged tree `ui_check.py` 299 checks, 0 failed; `pytest -q -n auto` 4155 passed, 13 skipped; ruff and mypy clean. The release PR's first run lost one Windows test to a race in the test's own stand-in for `t3`; fixed in PR 159, not rerun | 01, 02, 04, 05; 03 unless it moves to a later version (D14) | 6 |
 | 07 | [smoke-run](v19/tickets/07-smoke-run/prd.md) | done: the Mac in full, as the personal account (PR 161) and as a work account (PR 162), no bug found; Windows upgraded to 0.19.0 and level with the pin; closed by the user 2026-12-22 without a word on two of their checks, an open Obsidian window and the page on Windows: [evidence/smoke.md](v19/evidence/smoke.md) | 06 | 7 |
 | 08 | [one-loader](v19/tickets/08-one-loader/prd.md) | ready (a cleanup after the release, in five PRs) | 07 | 8 |
+
+## v20: The context load tree (Erudition 0.20.0; signed off 2026-12-22, orchestrated)
+
+From the user's decision of 2026-12-21 and the spike of 2026-12-22 (`v19/evidence/load-tree.md`). The coordinator commits a seam between waves 1 and 2 (plan).
+
+| # | Ticket | Status | Depends on | Wave |
+|---|---|---|---|---|
+| 01 | [causes](v20/tickets/01-causes/prd.md) | ready | – | 1 |
+| 02 | [declared-inputs](v20/tickets/02-declared-inputs/prd.md) | ready | – | 1 |
+| 03 | [how-it-got-here](v20/tickets/03-how-it-got-here/prd.md) | ready | 01, 02 | 2 |
+| 04 | [hints](v20/tickets/04-hints/prd.md) | ready | 02 | 2 |
+| 05 | [read-or-not](v20/tickets/05-read-or-not/prd.md) | ready | 01, 02 | 2 |
+| 06 | [release](v20/tickets/06-release/prd.md) | ready | 03, 04, 05 | 3 |
+| 07 | [smoke-run](v20/tickets/07-smoke-run/prd.md) | ready | 06 | 4 |
