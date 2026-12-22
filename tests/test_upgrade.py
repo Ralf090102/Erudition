@@ -1078,6 +1078,15 @@ def test_the_next_check_prints_the_child_result_once(world, capsys):
     assert world["log"].with_name("erudition-mcp-upgrade.log.seen").exists()
 
 
+def test_a_child_that_failed_is_told_without_a_next_step(world, capsys):
+    world["log"].write_text(f"2026-12-22T10:00:00 failed couldn't install {PIN}\n", encoding="utf-8")
+
+    _, out = _upgrade(world, capsys, "--check", host=_host(world, platform="win32"))
+
+    assert out[0] == f"❌ upgrade: background run at 2026-12-22T10:00:00: couldn't install {PIN}"
+    assert upgrade.NEXT not in out
+
+
 def test_a_log_that_cannot_be_marked_seen_is_printed_with_a_warning(world, capsys):
     upgrade.finish_in_background(_child_paths(world), PIN, INSTALLED, _uv(), [], alive=lambda pid: False)
     seen = world["log"].with_name("erudition-mcp-upgrade.log.seen")

@@ -615,7 +615,7 @@ And at a prompt that holds one of the words, what that line names:
 [[my-app]] declares for "planning": `specs/board.md`, `specs/v20/plan.md` (what is decided and open). Read what you need.
 ```
 
-Only names are given, and the model decides whether to read. Each line comes once a session, again after a compaction or when you change it, and at most three at one prompt. A target that isn't there is left out. A work account hears only of notes it may read, and of files in a repo that its zones let it read. [Lint's L16](#erudition-lint) says what in a block can't work, the page of a thread shows [what a session read because of it](#the-page-of-a-thread), and a project's page [how often it is read at all](#a-project).
+Only names are given, and the model decides whether to read. Each line comes once a session, again after a compaction or when you change it, and at most three at one prompt. A line at a prompt has at most 300 characters: the why is shortened first, then the last targets are left out. At a session's start there is room for 5 lines or 600 bytes, and a last one says how many more the note has. A target that isn't there is left out. A work account hears only of notes it may read, and of files in a repo that its zones let it read. [Lint's L16](#erudition-lint) says what in a block can't work, the page of a thread shows [what a session read because of it](#the-page-of-a-thread), and a project's page [how often it is read at all](#a-project).
 
 ### `erudition lint`
 
@@ -907,7 +907,7 @@ The [account](#access) that runs the command, or whose session opened the page, 
 
 **The roadmap** shows on a work account's page only when the repo belongs to a zone that account may read. Any other `repo:` its note names gives no section, whether or not such a folder is there.
 
-**Inputs and How it got here** follow the same rules on a work account's page. Only the account's own sessions are counted, a note it may not read isn't listed or counted, and of a repo its zones don't let it read the page says nothing but what the note itself declares. In How it got here it reads who or what started a turn, not the text of a prompt.
+**Inputs and How it got here** follow the same rules on a work account's page. Only the account's own sessions are counted, a note it may not read isn't listed or counted, and of a repo its zones don't let it read, Inputs says only what the note itself declares and how many of the account's own sessions read it. How it got here names a file there only in a thread whose own project has that repo, and it reads who or what started a turn, not the text of a prompt.
 
 **Who can open it.** The server listens on `127.0.0.1`, so no other computer reaches it. A link works once, within a minute (15 minutes for a thread's), and logs in that browser tab only: a reload keeps it, and any other tab or browser on the same address is asked to run `erudition ui` again. So another user of the computer who finds the address, a website you have open, or an agent that opens the page in its own tab gets nothing. It doesn't protect against programs running as you. They can read the vault's files without it.
 
