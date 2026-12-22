@@ -20,14 +20,18 @@ output."""
 
 _HEREDOC = re.compile(r"<<(-?)[ \t]*")
 _WORD_END = " \t\n;&|<>()"
+_PLAIN = re.compile(r"[\w./=,:+%@~-]+")
+_PLAIN_IN_QUOTES = re.compile(r'[^"\\$`]+')
 
 
 @dataclass
 class Command:
-    """One simple command: its words (redirect targets too), the text fed to
-    it by heredocs and here-strings, and the pipelines its words run."""
+    """One simple command: its words (redirect targets too), which of them,
+    by position, an output redirect writes to, the text fed to it by heredocs
+    and here-strings, and the pipelines its words run."""
 
     words: list[str] = field(default_factory=list)
+    written: list[int] = field(default_factory=list)
     texts: list[str] = field(default_factory=list)
     inner: list[Pipeline] = field(default_factory=list)
 
@@ -93,13 +97,16 @@ class _Reader:
         done = [Pipeline()]
         word: str | None = None
         groups = 0
+        writes = False
 
         while True:
             here = self._peek()
             current = done[-1].commands[-1]
             if word is not None and (not here or here in _WORD_END) and self._peek(2) not in ("<(", ">("):
+                if writes:
+                    current.written.append(len(current.words))
                 current.words.append(word)
-                word = None
+                word, writes = None, False
             if not here:
                 if closing or groups or self.heredocs:
                     raise _UnreadableError
@@ -126,6 +133,7 @@ class _Reader:
             elif self._peek(2) == "<<":
                 self._heredoc(current)
             elif here in "<>":
+                writes = here == ">"
                 self.at += 1
                 if self._peek() in ("&", "|", ">"):
                     self.at += 1
@@ -160,7 +168,11 @@ class _Reader:
         return found
 
     def _piece(self, command: Command) -> str:
-        """The next character, quoted string or expansion of a word."""
+        """The next run of plain characters, quoted string, expansion or other
+        character of a word."""
+        if plain := _PLAIN.match(self.text, self.at):
+            self.at = plain.end()
+            return plain.group()
         char = self._take()
         if char == "\\":
             escaped = self._take()
@@ -187,14 +199,18 @@ class _Reader:
 
     def _double_quoted(self, command: Command) -> str:
         found = ""
-        while (char := self._take()) != '"':
+        while True:
+            if plain := _PLAIN_IN_QUOTES.match(self.text, self.at):
+                self.at = plain.end()
+                found += plain.group()
+            if (char := self._take()) == '"':
+                return found
             following = self._peek()
             if char == "\\" and following and following in '"\\$`\n':
                 self.at += 1
                 found += "" if following == "\n" else following
             else:
                 found += self._expansion(char, command)
-        return found
 
     def _expansion(self, char: str, command: Command) -> str:
         if char == "$" and self._peek() == "(":
