@@ -180,6 +180,7 @@ def check_the_setting_is_kept(site: Callable[..., Site]) -> None:
 
 TABS = {"appearance": "Appearance", "home": "Home", "context": "Context window", "access": "Account and access",
         "machines": "Machines", "about": "About"}
+KEPT_LINE = "Kept for this account, on this machine."
 
 
 def settings_tabs(page: Page) -> Locator:
@@ -341,6 +342,7 @@ def check_settings_that_cant_be_loaded_say_why(site: Callable[..., Site]) -> Non
         page.locator("#app").get_by_text("Settings couldn't be loaded.").wait_for()
         page.locator("#app").get_by_text("The vault can't be read.").wait_for()
         assert page.locator("#app").locator("input, select").count() == 0, tab
+        assert page.locator(".settings-tab > :not(h2)").first.text_content() == KEPT_LINE, tab
     page.unroute("**/api/look")
     page.get_by_role("button", name="Try again").click()
     page.get_by_label("Near its limit").wait_for()
@@ -380,15 +382,15 @@ def tab_text(page: Page, tab: str) -> str:
 
 
 def check_the_read_only_tabs_show_what_the_server_gives(site: Callable[..., Site]) -> None:
-    """The header band names the vault, the account, the version and whom
-    the settings are kept for; Account and access, Machines and About show
-    the server's answer in words."""
+    """The header band names the vault, the account and the version (whom
+    the settings are kept for is said on the tabs they live on, v18/02);
+    Account and access, Machines and About show the server's answer in
+    words."""
     s = site(shop, page_world)
     page = s.page
     go(page, "#/settings")
-    soon(page, lambda: len(band(page)) == 4)
-    assert band(page) == [("Vault", s.vault.name), ("Account", "Personal"), ("Version", erudition.__version__),
-                          ("Kept for", "This account, on this machine")], band(page)
+    soon(page, lambda: len(band(page)) == 3)
+    assert band(page) == [("Vault", s.vault.name), ("Account", "Personal"), ("Version", erudition.__version__)], band(page)
     access = tab_text(page, "access")
     for said in ("Account Personal", "Reads Everything in the vault", "Writes Everything in the vault"):
         assert said in access, (said, access)
@@ -430,7 +432,8 @@ def check_a_work_account_sees_only_its_own_access(site: Callable[..., Site]) -> 
     for said in ("Account Acme", "Reads professional/acme", "Writes professional/acme",
                  "Access is set in the vault's machine manifest and approved from the personal account. It can't be changed from this page."):
         assert said in texts["access"], (said, texts["access"])
-    assert ("Account", "Acme") in band(theirs)
+    assert ("Account", "Acme") in band(theirs) and 2 <= len(band(theirs)) <= 3, band(theirs)
+    assert "Kept for" not in [label for label, _ in band(theirs)]
     assert "Hidden-7f3a" in squeeze(tab_text(s.page, "appearance")), "the personal account lists the planted theme"
 
 
@@ -553,3 +556,25 @@ def check_every_settings_control_works_by_keyboard(site: Callable[..., Site]) ->
     soon(page, lambda: threadpage.settings(s.vault, "personal")["open_in_threads"] is False)
     go(page, "#/settings/about")
     assert stops(page)[6:] == ["about health", "licence anton", "licence montserrat", "licence dm-mono", "sign out"]
+
+
+# --- v18/02: where the settings are kept ----------------------------------
+
+
+def check_the_kept_tabs_say_where_their_settings_live(site: Callable[..., Site]) -> None:
+    """The line the band's fourth tile used to hold opens the tabs whose
+    settings it is about, also while they load and when they failed."""
+    s = site(shop, page_world)
+    page = s.page
+    for tab, kept in (("appearance", True), ("home", True), ("context", True), ("access", False), ("machines", False), ("about", False)):
+        go(page, f"#/settings/{tab}")
+        page.locator("#app").get_by_role("heading", name=TABS[tab], exact=True).wait_for()
+        soon(page, lambda: "Loading" not in page.locator(".settings-tab").inner_text())
+        first = page.locator(".settings-tab > :not(h2)").first.text_content()
+        assert (first == KEPT_LINE) == kept, (tab, first)
+        assert page.locator(".settings-tab").get_by_text(KEPT_LINE).count() == int(kept), tab
+    version = page.locator("#bar .counts > div").last
+    assert version.locator("dt").text_content() == "Version"
+    face = version.locator("dd").evaluate("el => getComputedStyle(el).fontFamily")
+    assert face == page.locator("#bar .counts dd").first.evaluate("el => getComputedStyle(el).fontFamily"), face
+

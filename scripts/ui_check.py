@@ -663,6 +663,55 @@ def railed(page: Page | object, rail: dict | None = None, **counts: int) -> dict
     return given
 
 
+def role_color(page: Page, role: str) -> str:
+    """The computed colour a role (`--text-muted`) gives on this page now:
+    `getPropertyValue` gives the unresolved `light-dark(...)`, a probe the
+    colour itself."""
+    return page.evaluate("""role => { const probe = document.createElement("i"); probe.style.color = `var(${role})`;
+      document.body.append(probe); const said = getComputedStyle(probe).color; probe.remove(); return said; }""", role)
+
+
+RED_ROLES = ("--accent", "--accent-fill", "--accent-surface", "--panel-accent", "--error")
+"""The colour roles that are red, whatever the theme makes them."""
+
+
+def red_uses(page: Page, allowed: dict[str, str] | None = None) -> list[dict]:
+    """Every rendered element whose resting colour, background, border,
+    outline, `accent-color` or SVG fill or stroke is one of `RED_ROLES`, each
+    `{"at": a short selector path, "red": the property, "allowed": the reason
+    from `allowed` (selector to reason) whose selector it matches, or None}`.
+    The focused element is blurred first; hover, focus, selection and
+    pseudo-elements are not walked. `color` counts where the element holds
+    text of its own; a border or outline only where it is drawn."""
+    return page.evaluate("""([roles, allowed]) => {
+      document.activeElement?.blur?.();
+      const reds = new Set(roles.map(role => { const probe = document.createElement("i"); probe.style.color = `var(${role})`;
+        document.body.append(probe); const said = getComputedStyle(probe).color; probe.remove(); return said; }));
+      const path = el => { const parts = []; for (let at = el; at && at !== document.body && parts.length < 4; at = at.parentElement) {
+          parts.unshift(at.tagName.toLowerCase() + (at.id ? `#${at.id}` : "") + [...at.classList].map(c => `.${c}`).join("")); }
+        return parts.join(" > "); };
+      const ownText = el => [...el.childNodes].some(node => node.nodeType === 3 && node.textContent.trim());
+      const uses = [];
+      for (const el of document.body.querySelectorAll("*")) {
+        if (!el.getClientRects().length) continue;
+        const style = getComputedStyle(el);
+        if (style.visibility !== "visible" || Number(style.opacity) === 0) continue;
+        const red = [];
+        if (ownText(el) && reds.has(style.color)) red.push("color");
+        if (reds.has(style.backgroundColor)) red.push("background-color");
+        for (const side of ["top", "right", "bottom", "left"])
+          if (style[`border-${side}-style`] !== "none" && parseFloat(style[`border-${side}-width`]) > 0 && reds.has(style[`border-${side}-color`])) red.push(`border-${side}-color`);
+        if (style.outlineStyle !== "none" && parseFloat(style.outlineWidth) > 0 && reds.has(style.outlineColor)) red.push("outline-color");
+        if (el.matches("input[type=checkbox], input[type=radio], input[type=range], progress") && reds.has(style.accentColor)) red.push("accent-color");
+        if (el instanceof SVGElement) for (const paint of ["fill", "stroke"]) if (style[paint] !== "none" && reds.has(style[paint])) red.push(paint);
+        if (!red.length) continue;
+        const reason = Object.entries(allowed).find(([selector]) => el.matches(selector));
+        for (const property of red) uses.push({at: path(el), red: property, allowed: reason ? reason[1] : null});
+      }
+      return uses;
+    }""", [list(RED_ROLES), allowed or {}])
+
+
 def poll(page: Page) -> None:
     """The rail's next look at `/api/home`, without waiting for it."""
     page.clock.fast_forward(31_000)

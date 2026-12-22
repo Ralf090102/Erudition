@@ -38,7 +38,6 @@
   --panel-ctx-memory: light-dark(#9bd38e, #4c8141);
   --panel-ctx-system: light-dark(#76767e, #8d8881);
 
-  --grid-line: light-dark(color-mix(in oklab, var(--text) 6%, transparent), color-mix(in oklab, var(--text) 4%, transparent));
   --ruler: color-mix(in oklab, var(--text) 45%, transparent);
   --tick: color-mix(in oklab, var(--text) 60%, transparent);
   --tick-minor: color-mix(in oklab, var(--text) 30%, transparent);
@@ -60,8 +59,7 @@
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; min-height: 100vh; color: var(--text); font: var(--typography-body-font-size)/var(--typography-body-line-height) var(--typography-body-font-family);
   font-feature-settings: var(--typography-body-font-feature); font-variant-numeric: tabular-nums; -webkit-font-smoothing: antialiased;
-  background-color: var(--canvas); background-image: linear-gradient(var(--grid-line) 1px, transparent 1px), linear-gradient(90deg, var(--grid-line) 1px, transparent 1px);
-  background-size: var(--spacing-grid) var(--spacing-grid); }
+  background-color: var(--canvas); }
 ::selection { background: color-mix(in oklab, var(--accent) 28%, transparent); }
 button, input, textarea, select { font: inherit; color: inherit; }
 
@@ -79,7 +77,7 @@ button.text:hover { text-decoration-color: var(--accent); color: var(--accent); 
 input:not([type="checkbox"], [type="radio"], [type="color"]), textarea { width: 100%; min-height: 30px; background: var(--surface); border: 1px solid var(--border);
   border-radius: var(--rounded-control); padding: 6px 9px; }
 input:not([type="checkbox"], [type="radio"], [type="color"]):focus, textarea:focus { border-color: var(--focus); }
-input[type="checkbox"], input[type="radio"] { width: 16px; height: 16px; margin: 3px 0 0; flex: none; accent-color: var(--accent); }
+input[type="checkbox"], input[type="radio"] { width: 16px; height: 16px; margin: 3px 0 0; flex: none; accent-color: var(--text); }
 ::placeholder { color: var(--text-muted); opacity: 1; }
 textarea { font: 12px/1.5 var(--mono); resize: vertical; }
 :focus-visible { outline: var(--spacing-focus-width) solid var(--focus); outline-offset: var(--spacing-focus-offset); }
@@ -107,9 +105,9 @@ td:first-child { min-width: 88px; }
 .small { font-size: var(--typography-small-font-size); }
 .bad { color: var(--error); font-weight: 600; }
 .bad .muted { font-weight: 400; }
-.new { color: var(--accent); font-weight: 600; font-size: 12px; }
+.new { color: var(--text); font-weight: 600; font-size: 12px; }
 .accent { color: var(--accent); }
-.tag { overflow-wrap: anywhere; background: var(--accent-surface); color: var(--text); border-radius: var(--rounded-key); padding: 0 6px;
+.tag { overflow-wrap: anywhere; background: var(--code-bg); color: var(--text); border-radius: var(--rounded-key); padding: 0 6px;
   font-size: 11px; font-weight: 500; }
 .lines { white-space: pre-line; }
 .bare { list-style: none; margin: 0; padding: 0; }
@@ -172,10 +170,7 @@ td:first-child { min-width: 88px; }
 #rail a[aria-current="page"] { background: var(--hover); font-weight: 600; box-shadow: inset 2px 0 0 var(--accent); }
 #rail .name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; }
 .places .count { color: var(--text-muted); }
-.places .count.accent { color: var(--accent); }
-/* Accent on the current place's tint is under 4.5:1; there the place is
-   already marked, and its count reads in the text colour. */
-#rail a[aria-current="page"] .count.accent { color: var(--text); }
+.places .count .dot { margin: 0 0 0 6px; vertical-align: 0.05em; }
 .rail-label { display: flex; justify-content: space-between; align-items: baseline; margin-bottom: 8px; }
 .rail-label h2 { font: inherit; letter-spacing: inherit; }
 .projects .what { display: grid; min-width: 0; }
@@ -195,7 +190,8 @@ td:first-child { min-width: 88px; }
 #bar .where { flex: 2 1 260px; display: flex; align-items: center; gap: 12px; padding: 18px 18px 16px 0; min-width: 0; }
 #bar .where > div { display: grid; gap: 6px; min-width: 0; }
 #bar .crumbs { overflow-wrap: anywhere; }
-#bar .crumbs a { color: var(--text); }
+/* The way back is a link inside a line of text: an underline says so, not its colour alone (WCAG 1.4.1). */
+#bar .crumbs a { color: var(--text); text-decoration: underline; text-decoration-color: var(--text-muted); text-underline-offset: 3px; }
 .counts { flex: 4 1 0; display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); margin: 0; min-width: 0; }
 .counts > div { padding: 18px 18px 16px; border-left: 1px solid var(--border); min-width: 0; }
 .counts dd { margin: 6px 0 0; }

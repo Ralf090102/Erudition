@@ -96,15 +96,19 @@ function closeOnNarrow(event) {
   if (event?.currentTarget?.getAttribute?.("href") === location.hash) toView();
 }
 
+/* Each place's count, and whether it waits on you: Health's problems do,
+   and say so with a red dot after the words (DIRECTION.md: counts and
+   "new" are never red). */
 function places(given) {
   const said = {
-    memories: given.new > 0 ? [`${given.new} new`, true] : isCount(given.memories) ? [String(given.memories), false] : null,
+    memories: given.new > 0 ? [`${given.new} new`, false] : isCount(given.memories) ? [String(given.memories), false] : null,
     log: given.log_today > 0 ? [`${given.log_today} today`, false] : null,
     health: given.health_to_fix > 0 ? [`${given.health_to_fix} to fix`, true] : null,
   };
   return h("ul", {class: "places"}, PLACES.map(([name, label]) => h("li", {},
     h("a", {href: address(name), "aria-current": current(name), "data-k": `rail ${name}`, onclick: closeOnNarrow},
-      h("span", {class: "name"}, label), said[name] ? h("span", {class: `count mono${said[name][1] ? " accent" : ""}`}, said[name][0]) : null))));
+      h("span", {class: "name"}, label), said[name] ? h("span", {class: "count mono"}, said[name][0],
+        said[name][1] ? h("span", {class: "dot accent", "aria-hidden": "true"}) : null) : null))));
 }
 function label(name, right) {
   return h("div", {class: "rail-label mono muted"}, h("h2", {}, name), h("span", {"aria-hidden": "true"}, right));
@@ -150,7 +154,9 @@ function account(given, appearance) {
 
 /* What a view gives as `band()`: `back`, the links of the way back (from
    the folder path, R2), `place`, where one is, `name`, the view's name when
-   the view draws no title of its own, and up to four `counts`. */
+   the view draws no title of its own, and up to four `counts`. A count's
+   `said` is its full name: the tile shows the short label, and assistive
+   tech and the hover read the full one. */
 const BACK = {
   home: () => S.thread ? {back: [["Back to the thread", address("thread")]]} : {place: "Home"},
   thread: () => ({back: [["Home", address("home")]], place: "Thread"}),
@@ -172,7 +178,8 @@ export function drawBand(view) {
     given.place ? [given.back?.length ? " / " : null, h("span", {}, given.place)] : null) : null;
   const shown = (given.counts ?? []).slice(0, 4);
   keepFocus($("bar"), () => [h("div", {class: "where"}, menu, h("div", {}, way, given.name ? h("h1", {tabindex: -1, "data-k": "title"}, given.name) : null)),
-    shown.length ? h("dl", {class: "counts"}, shown.map(count => h("div", {}, h("dt", {class: "mono muted"}, count.label),
+    shown.length ? h("dl", {class: "counts"}, shown.map(count => h("div", {title: count.said ?? null},
+      h("dt", {class: "mono muted"}, count.said ? [h("span", {"aria-hidden": "true"}, count.label), h("span", {class: "unseen"}, count.said)] : count.label),
       h("dd", {class: count.accent ? "numeral accent" : "numeral"}, String(count.value))))) : null]);
 }
 

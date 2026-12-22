@@ -171,7 +171,6 @@ spacing:
   gutter: 28px
   page-narrow: 16px
   page: 36px
-  grid: 40px
   ruler:
     depth: 14px
     minor-depth: 7px
@@ -473,15 +472,14 @@ A drafting sheet beside a chat: black and paper, one red, big numbers, measured 
 
 ## Colors
 
-- **Canvas** is near-black at night (`#0b0b0c`) and warm paper by day (`#f4f1ec`), under a hairline grid. **Surface** is one step off the canvas, for cards.
+- **Canvas** is near-black at night (`#0b0b0c`) and warm paper by day (`#f4f1ec`), plain: nothing is drawn behind the page. **Surface** is one step off the canvas, for cards.
 - **Panel** is the far end from the canvas: paper at night, near-black by day (the two grounds swapped). One panel a view, for what leads it. `panelText`, `panelMuted` and `panelAccent` are drawn on it.
 - **Text and muted text**: muted carries dates, counts and mono labels and still reads at 4.5:1.
-- **Accent (Red #d42a20):** marks three things only: what waits on you, where you are, and the one action of a view. It is also the fullness number of a thread near its limit, the ridge line, the square before a section label and the newest timeline dot. It has a canvas form (`accent`) and a panel form (`panelAccent`), each AA on its ground; the frames' `#d42a20` is 4.49:1 on paper, so the derived red sits a hair darker there.
+- **Accent (Red #d42a20):** marks three things only: what waits on you, where you are, and the one action of a view. It is also the fullness number of a thread near its limit, the ridge line, the square before a section label and the newest timeline dot; DIRECTION.md's "What the accent may mark" lists every use. It has a canvas form (`accent`) and a panel form (`panelAccent`), each AA on its ground; the frames' `#d42a20` is 4.49:1 on paper, so the derived red sits a hair darker there.
 - **Rule:** the ruler's edge and ticks, 3:1 on the canvas.
 - **Ok:** the dot of a working thread.
 - **Context groups:** conversation (the text's tone), tool results (amber), connected servers (blue), memory and notes (green), system (grey), in that order on the bar, each with a canvas form and a panel form. They pass 3:1 on their ground, stay apart under protanopia, deuteranopia and tritanopia (`scripts/palette_check.py`), and never carry meaning alone: the legend, the order and the labels say the same. 0.17's `contextSetup` and `contextNotes` are gone; a theme file that sets one sets `contextSystem` or `contextMemory`, with a note.
 - **Error:** what failed. Never for decoration.
-- **Grid line:** the text role mixed into the canvas at 4 % (night) or 6 % (day), every 40 px.
 
 ## Typography
 
@@ -496,7 +494,7 @@ No sentence headline: the top of a view is its name at text size and up to four 
 
 ## Layout
 
-Spacing steps are 2, 4, 8, 12, 16, 22 and 28 px; a page has 36 px sides in a full window and 16 px at 400 px. The ground carries a 40 px grid. Areas are divided by **rulers**: a 1 px edge in the rule role with ticks every 10 px (7 px deep, faint) and every 50 px (14 px deep), the ridge chart's axis reused. Settings uses tabs across the full width and no rulers. The page works from 400 px to a full window with no sideways scrolling.
+Spacing steps are 2, 4, 8, 12, 16, 22 and 28 px; a page has 36 px sides in a full window and 16 px at 400 px. The ground is plain, and the **ruler** is the one divider between areas: a 1 px edge in the rule role with ticks every 10 px (7 px deep, faint) and every 50 px (14 px deep), the ridge chart's axis reused. Settings uses tabs across the full width and no rulers. The page works from 400 px to a full window with no sideways scrolling.
 
 ## Elevation & Depth
 

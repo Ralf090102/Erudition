@@ -93,7 +93,7 @@
 .thread .setting { margin: 0 0 6px 14px; }
 .thread .segmented { display: inline-flex; gap: 0; border: 1px solid var(--border); border-radius: var(--rounded-control); padding: 2px; background: none; width: max-content; max-width: 100%; }
 .thread .segmented .choice { border: 0; padding: 3px 10px; min-height: 0; border-radius: var(--rounded-key); font-weight: 400; }
-.thread .segmented .choice[aria-pressed="true"] { background: var(--accent-surface); color: var(--text); font-weight: 600; }
+.thread .segmented .choice[aria-pressed="true"] { background: var(--code-bg); color: var(--text); font-weight: 600; }
 .thread .unused-all { padding: 6px 0 8px 14px; }
 .thread .unused-all button { padding: 6px 10px; white-space: normal; text-align: left; }
 .thread .changed { display: grid; gap: 4px; margin-top: var(--spacing-md); }

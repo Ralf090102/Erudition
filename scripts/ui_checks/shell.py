@@ -480,7 +480,8 @@ def check_the_tab_title_counts_what_waits(site: Callable[..., Site]) -> None:
 def check_the_rail_draws_its_names_without_its_data(site: Callable[..., Site]) -> None:
     """Before 05 lands `rail` is absent, and the route may fail: the rail
     still names its places and the view still loads. With the data it
-    draws counts, projects and machines, with `new` in the accent."""
+    draws counts, projects and machines; no count is in the accent, and
+    Health's carries its red dot (v18/01)."""
     s = site(shop, page_world)
     page = s.beside(SHOP, at="#/memories")
     rail = page.locator("#rail")
@@ -512,7 +513,8 @@ def check_the_rail_draws_its_names_without_its_data(site: Callable[..., Site]) -
     rail.locator(".projects a").first.wait_for()
     counts = said(rail.locator(".places a"))
     assert counts == ["home", "memories 3 new", "log 12 today", "health 2 to fix", "settings"], counts
-    assert said(rail.locator(".places .count.accent")) == ["3 new", "2 to fix"]
+    assert rail.locator(".places .count.accent").count() == 0
+    assert rail.locator(".places a", has_text="Health").locator(".count .dot.accent").count() == 1
     projects = said(rail.locator(".projects li"))
     assert projects == ["b bakery 1 thread working 2/5", "g garden 1 thread idle 4/5"], projects
     machines = said(rail.locator(".machines li"))
@@ -641,6 +643,23 @@ def check_no_two_ridge_labels_overlap(site: Callable[..., Site]) -> None:
         assert not clash, (width, clash)
         whole = box.locator("svg").bounding_box()
         assert whole and all(b[0] >= whole["x"] - 0.5 and b[2] <= whole["x"] + whole["width"] + 0.5 for b in boxes), (boxes, whole)
+
+
+def check_the_ridge_boxes_only_the_limit_compactions_and_now(site: Callable[..., Site]) -> None:
+    """v18/03, the plan's S4: a step is a dot, named in its tip and in the
+    text alternative; every mark keeps its dot."""
+    s = site(normal)
+    points = grown(30)
+    for width in (400, 1280):
+        box = draw(s.page, "ridge", [points, MARKS, 120_000, {"ground": "panel", "interactive": True}], width, "panel")
+        kinds = box.evaluate("box => [...box.querySelectorAll('g.label')].map(g => g.getAttribute('class'))")
+        assert sorted(kinds) == ["label compaction", "label limit", "label now"], (width, kinds)
+        assert box.locator("circle.mark").count() == len(MARKS)
+        alt = box.locator("svg").get_attribute("aria-label") or ""
+        steps = ", ".join(f"{local(mark['at'])} {mark['label']}" for mark in MARKS if mark["kind"] == "step")
+        assert alt.endswith(f"; the costliest steps: {steps}."), alt
+        box.locator(".at").first.focus()
+        assert MARKS[0]["label"] in box.locator(".tip").inner_text()
 
 
 def check_the_ridge_tip_and_its_words(site: Callable[..., Site]) -> None:
@@ -828,3 +847,118 @@ def check_the_rail_cuts_long_names_on_its_own_rules(site: Callable[..., Site]) -
         assert name.evaluate("""el => { const style = getComputedStyle(el);
             return style.textOverflow === 'ellipsis' && style.whiteSpace === 'nowrap' && el.scrollWidth > el.clientWidth; }"""), name.inner_text()
     assert page.evaluate("document.getElementById('rail').scrollWidth <= document.getElementById('rail').clientWidth")
+
+
+# --- v18/01: a quiet ground ---------------------------------------------------
+
+
+def check_no_view_draws_a_grid_behind_it(site: Callable[..., Site]) -> None:
+    """The ruler is the one divider (v18 D3)."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    for appearance in ("light", "dark"):
+        page.emulate_media(color_scheme=appearance)
+        for at in ("#/", "#/thread", f"#/project/{BAKERY}", "#/settings", "#/memories", "#/search/oven", f"#/note/{OVEN}", "#/log", "#/health"):
+            go(page, at)
+            assert page.evaluate("getComputedStyle(document.body).backgroundImage") == "none", (appearance, at)
+
+
+def check_the_rails_counts_are_muted_and_health_carries_a_dot(site: Callable[..., Site]) -> None:
+    """DIRECTION.md: counts and "new" are never red; what waits on you is,
+    as Health's dot."""
+    s = site(shop, page_world)
+    rail = railed(s.context, new=3, health_to_fix=2)
+    page = s.beside(SHOP)
+    for at in ("#/", "#/health"):
+        go(page, at)
+        page.locator("#rail .places .count").first.wait_for()
+        muted = role_color(page, "--text-muted")
+        counts = page.locator("#rail .places .count")
+        for n in range(counts.count()):
+            assert counts.nth(n).evaluate("el => getComputedStyle(el).color") == muted, (at, counts.nth(n).inner_text())
+        health = page.locator("#rail .places a", has_text="Health")
+        assert health.locator(".count .dot.accent[aria-hidden=true]").count() == 1, (at, health.inner_html())
+        assert health.locator(".count .dot.accent").evaluate("el => getComputedStyle(el).backgroundColor") == role_color(page, "--accent")
+    rail["counts"]["health_to_fix"] = 0
+    poll(page)
+    page.locator("#rail .places a", has_text="Health").locator(".count").wait_for(state="detached")
+    assert page.locator("#rail .dot.accent").count() == 0
+
+
+def check_new_in_the_log_is_in_the_text_colour(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    def first_new(said: dict) -> None:
+        said["activity"]["days"][0]["projects"][0]["lines"][0]["new"] = True
+
+    answers(s.context, "/api/home", first_new)  # type: ignore[arg-type]
+    page = s.beside(SHOP, at="#/log")
+    new = page.locator("#app .new").first
+    new.wait_for()
+    assert new.evaluate("el => getComputedStyle(el).color") == role_color(page, "--text")
+
+
+# --- v18/05: red only where DIRECTION.md lets it be ---------------------------
+
+WAITS, HERE, ACTION, PREVIEW, NEAR, RIDGE = ("what waits on you", "where you are", "the one action of a view", "a preview of the theme",
+                                             "the fullness number of a thread near its limit", "the ridge line")
+RED_ALLOWED: dict[str, str] = {
+    "#bar dd.numeral.accent": f"{WAITS}: the Waiting tile's value",
+    ".kind.accent, .item.question .kind": f"{WAITS}: a question's kind word",
+    ".item.failed .kind": f"{WAITS}: a failure's kind word",
+    ".bad, .bad *": f"{WAITS}: a failure's error text",
+    "#rail .count .dot.accent": f"{WAITS}: Health's rail dot",
+    ".state .dot.accent": f"{WAITS}: Home's \"Waiting on your answer\"",
+    ".question": f"{WAITS}: the thread page's question border",
+    ".first-wait": f"{WAITS}: the project view's first waiting item",
+    ".settings-tabs a[aria-current=page]": f"{HERE}: Settings' current tab",
+    ".graph .centre, .graph .ring": f"{HERE}: the links graph's current note",
+    "button.main, a.main, a.button.filled": ACTION,
+    ".tile.on": f"{ACTION}: the picked tile",
+    ".swatches i, .sample, .sample *": f"{PREVIEW}: Settings' Appearance swatches and sample",
+    ".numeral.big.accent": NEAR,
+    ".ridge-plot .line, .ridge-plot line.limit, .ridge-plot circle.end": RIDGE,
+    ".ridge-plot .label.limit *, .ridge-plot .label.now *": f"{RIDGE}: its COMPACTS AT and NOW labels",
+    ".brand .mark rect": "the brand mark",
+}
+"""Each red DIRECTION.md's "What the accent may mark" permits: a selector the
+red element matches, and the reason. Drawn by pseudo-elements or box
+shadows, and so not walked: the rail's current-page edge (where you are), the
+square before a section label, the newest timeline dot, the project's tile."""
+
+ONE_ACTION = "#app button.main, #app a.main, #app a.button.filled"
+RED_VIEWS = ("#/", "#/thread", f"#/project/{BAKERY}", *(f"#/settings/{tab}" for tab in ("appearance", "home", "context", "access", "machines", "about")),
+             "#/memories", "#/search/oven", f"#/note/{OVEN}", "#/log", "#/health")
+
+
+def check_red_marks_only_what_direction_lets_it(site: Callable[..., Site]) -> None:
+    """Every red on every view, night and day at 1280 px, is one
+    DIRECTION.md names; a view holds at most one filled action."""
+    s = site(shop, page_world)
+    rail = json.loads(json.dumps(RAIL))
+    rail["counts"].update(waiting=2, health_to_fix=2, near=1)
+    asked = [{"kind": "question", "title": f"{title} is waiting on your answer", "question": words, "thread": thread, "project": "Bakery",
+              "link": f"https://app.t3.codes/threads/env-page/{thread}", "detail": None, "note": None, "command": None}
+             for thread, title, words in (("thread-z", "Plan the beds", "Water at dawn or at dusk?"), ("thread-y", "Price list", None))]
+
+    def waiting_and_railed(home: dict) -> None:
+        home["rail"] = rail
+        if "items" not in home.get("waiting", {}):
+            return
+        home["waiting"]["items"][:0] = json.loads(json.dumps(asked))
+        home["waiting"]["totals"]["question"] = home["waiting"]["totals"].get("question", 0) + len(asked)
+        home["waiting"]["total"] += len(asked)
+
+    answers(s.context, "/api/home", waiting_and_railed)  # type: ignore[arg-type]
+    page = s.beside(SHOP, at="#/")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.get_by_role("link", name="Open in T3 Code").first.wait_for()
+    stray: list[str] = []
+    for appearance in ("dark", "light"):
+        page.emulate_media(color_scheme=appearance)
+        for at in RED_VIEWS:
+            go(page, at)
+            page.wait_for_timeout(150)
+            stray += [f"{appearance} {at}: {use['at']} ({use['red']})" for use in red_uses(page, RED_ALLOWED) if not use["allowed"]]
+            actions = page.locator(ONE_ACTION).count()
+            assert actions <= 1, f"{appearance} {at}: {actions} filled actions"
+    assert not stray, "red outside DIRECTION.md's list:\n" + "\n".join(dict.fromkeys(stray))

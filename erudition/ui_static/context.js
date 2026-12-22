@@ -7,7 +7,7 @@
 import {S, draw} from "./state.js";
 import {h, btn, flip} from "./dom.js";
 import {tokens, percent, times, plural, unique} from "./format.js";
-import {bar, legend as names, ridge, GROUPS} from "./ridge.js";
+import {bar, legend as names, ridge, stepName, GROUPS} from "./ridge.js";
 import {compactControl} from "./compact.js";
 import {reduced} from "./look.js";
 
@@ -31,7 +31,7 @@ function marks(context) {
   const falls = points.flatMap(([at, size], i) => i && size < points[i - 1][1] / 2 ? [{at, tokens: points[i - 1][1], label: "Compacted", kind: "compaction"}] : []);
   const steps = [...context.messages?.steps ?? []].sort((a, b) => b.growth - a.growth).slice(0, STEP_MARKS).filter(step => step.growth > 0);
   const largest = step => step.items.reduce((best, item) => !best || item.tokens > best.tokens ? item : best, null);
-  return [...falls, ...steps.map(step => ({at: step.at, tokens: step.tokens, label: largest(step) ? largest(step).target || largest(step).name : "", kind: "step"}))];
+  return [...falls, ...steps.map(step => ({at: step.at, tokens: step.tokens, label: largest(step) ? stepName(largest(step)) : "", kind: "step"}))];
 }
 
 /* What the legend says: each group's share of the base, or, while what

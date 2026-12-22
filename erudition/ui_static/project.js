@@ -161,7 +161,7 @@ function waitingCard(doc) {
   const items = doc.waiting?.items?.filter(item => item.kind !== "draft" || !isHandled(item.id)) ?? [];
   if (!items.length) return null;
   const [first] = items, more = items.length - 1 + Math.max(0, (doc.waiting.total ?? 0) - doc.waiting.items.length);
-  const label = h("p", {class: first.kind === "question" ? "kind mono accent" : "kind mono muted"}, `01 \u00b7 ${KINDS[first.kind] ?? first.kind}`);
+  const label = h("p", {class: first.kind === "question" ? "kind mono accent" : "kind mono muted"}, h("span", {class: "n muted"}, "01"), `\u00a0\u00b7 ${KINDS[first.kind] ?? first.kind}`);
   if (first.kind === "draft") listing([first]);
   const body = first.kind === "question" ? h("div", {class: "item question"}, label, h("p", {class: "card-title"}, asked(first)), openInT3(first, true))
     : first.kind === "draft" ? draftItem(first, false, label) : needItem(first, homeDoc() ?? {}, label);
@@ -270,8 +270,8 @@ export function band(route) {
   const {counts} = doc, handled = (doc.waiting?.items ?? []).filter(item => item.kind === "draft" && isHandled(item.id)).length;
   const waiting = Math.max(0, (counts.waiting ?? 0) - handled);
   return {back: home, place: "Project", name: doc.title, counts: [
-    {label: "Objectives done", value: counts.objectives_total ? `${counts.objectives_done} of ${counts.objectives_total}` : "None"},
-    {label: "Waiting on you", value: waiting, accent: waiting > 0},
+    {label: "Done", said: "Objectives done", value: counts.objectives_total ? `${counts.objectives_done} of ${counts.objectives_total}` : "None"},
+    {label: "Waiting", said: "Waiting on you", value: waiting, accent: waiting > 0},
     {label: "Threads", value: counts.threads},
-    {label: "Last touched", value: counts.last_touched ? when(counts.last_touched) : "Never"}]};
+    {label: "Touched", said: "Last touched", value: counts.last_touched ? when(counts.last_touched) : "Never"}]};
 }

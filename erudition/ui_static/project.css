@@ -37,7 +37,8 @@ button.head-link:hover { background: none; }
 .first-wait { border: 1px solid var(--accent); border-radius: var(--rounded-card); background: var(--surface); padding: var(--spacing-lg);
   margin-bottom: var(--spacing-xl); display: grid; gap: var(--spacing-sm); }
 .first-wait .item { border-top: 0; padding-top: 0; }
-.first-wait .kind { margin: 0; }
+.first-wait .kind { margin: 0; gap: 0; }
+.first-wait .kind .n { min-width: 0; }
 .goals { margin-bottom: var(--spacing-xl); }
 .progress { height: 6px; border-radius: var(--rounded-bar); overflow: hidden; background: color-mix(in oklab, var(--text) 12%, transparent); margin: 0 0 6px; }
 .progress b { display: block; height: 100%; background: var(--text); }

@@ -722,7 +722,7 @@ In T3 Code, each new thread you start with Claude Code opens its own page in the
 From top to bottom:
 
 - **How full it is**: the share of the point where the thread compacts by itself, in red once it passes Near its limit in Settings (80 % by default), with the tokens used, about how many turns are left (from the fifth step on) and how often it has compacted. Under it the context bar and its legend in five groups, and the hatched part that stays free before it compacts.
-- **How it grew**, drawn as a ridge: a drop at each compaction, the largest steps named by what they added, and a dashed line where it compacts. Each point tells the running total; the picture is also said in words to a screen reader.
+- **How it grew**, drawn as a ridge: a drop at each compaction, the largest steps marked with a dot that names the file in its tip, and a dashed line where it compacts. Each point tells the running total; the picture is also said in words to a screen reader.
 - **Compact**, with about how much it would free beside it.
 - **What fills it**: the five groups, largest first, each opening on its items. Settings decides which groups start open.
 - **Story**, newest first: notes read, notes changed with what changed in them, Log lines, compactions.
@@ -821,7 +821,7 @@ Your own themes go in the vault, one JSON file each in `System/erudition-themes/
 
 The shape is T3 Code's, so a T3 Code theme file mostly works; keys the page doesn't use are left out. Colours are `#rgb` or `#rrggbb`.
 
-A theme changes colours and nothing else. The fonts (Anton, Montserrat and DM Mono, bundled with the package: the page never fetches anything from another host), the rulers between areas, the hatching, the grid, the corners and the layout are the same in every theme, and a theme file holds no CSS and can't run or load anything.
+A theme changes colours and nothing else. The fonts (Anton, Montserrat and DM Mono, bundled with the package: the page never fetches anything from another host), the rulers between areas, the hatching, the corners and the layout are the same in every theme, and a theme file holds no CSS and can't run or load anything.
 
 Every colour the page derives reads well (WCAG AA) on what it sits on, light and dark, whatever accent you pick, and the bar's five colours stay apart for the common kinds of colour blindness; they never carry meaning alone, since the legend and the labels say the same. A colour your theme sets itself is used as it is, and if it reads badly, Settings says which pair. A file that isn't JSON or is over 64 KB is listed with the reason, and the other themes still load. A work account sees a theme only if it may read that file.
 

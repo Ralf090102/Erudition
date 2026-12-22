@@ -735,6 +735,17 @@ def check_the_ridge_on_the_page_is_the_interactive_one(site: Callable[..., Site]
     assert tip.is_visible() and tip.locator(".head").inner_text(), tip.inner_text()
     marks = ridge.locator(".at").count()
     assert marks == 5, marks
+    kinds = ridge.evaluate("box => [...box.querySelectorAll('g.label')].map(g => g.getAttribute('class'))")
+    assert "label mark" not in kinds and len(kinds) <= 3 and ridge.locator("circle.mark").count() == 4, kinds
+    alt = ridge.locator("svg").get_attribute("aria-label") or ""
+    assert "; the costliest steps: " in alt and "Beds.md" in alt and "/" not in alt.split("the costliest steps: ")[1], alt
+    for spot in range(marks):
+        ridge.locator(".at").nth(spot).focus()
+        if "Beds.md" in tip.inner_text():
+            break
+    else:
+        raise AssertionError("no step's tip names Beds.md")
+    ridge.locator(".at").first.focus()
     page.keyboard.press("Escape")
     assert not tip.is_visible()
     page.keyboard.press("Tab")
@@ -1109,3 +1120,15 @@ def check_compact_counts_from_when_it_is_pressed(site: Callable[..., Site]) -> N
             pass
     page.wait_for_timeout(300)
     assert form.get_by_text("Compacted", exact=True).count() == 0, form.inner_text()
+
+
+def check_a_pressed_setting_is_on_the_neutral_surface(site: Callable[..., Site]) -> None:
+    """v18's bug sweep: a picked state is no accent (DIRECTION.md), so the
+    pressed choice sits on the code surface, as a tag does."""
+    for scheme in ("light", "dark"):
+        s, page = opened_setup(site, scheme)
+        tidy = control(page, "tidy, skill")
+        on = tidy.locator("[aria-pressed=true]")
+        assert on.evaluate("el => getComputedStyle(el).backgroundColor") == role_color(page, "--code-bg"), scheme
+        assert [use for use in red_uses(page) if "segmented" in use["at"]] == [], scheme
+        s.close()

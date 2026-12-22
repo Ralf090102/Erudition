@@ -182,10 +182,10 @@ function band() {
   const waiting = total(home);
   const open = Array.isArray(rail?.projects) ? rail.projects.reduce((sum, project) => sum + Math.max(0, (project.total ?? 0) - (project.done ?? 0)), 0) : null;
   return {place: "Home", name: longDay(home ? home.generated_at.slice(0, 10) : dayOf(new Date())), counts: [
-    {label: "Threads working", value: known(H.active ? H.active.filter(row => row.state === "working").length : null)},
-    {label: "Waiting on you", value: known(waiting), accent: waiting > 0},
-    {label: "Objectives open", value: known(open)},
-    {label: "Log lines today", value: known(rail?.counts?.log_today)},
+    {label: "Working", said: "Threads working", value: known(H.active ? H.active.filter(row => row.state === "working").length : null)},
+    {label: "Waiting", said: "Waiting on you", value: known(waiting), accent: waiting > 0},
+    {label: "Open", said: "Objectives open", value: known(open)},
+    {label: "Logged", said: "Log lines today", value: known(rail?.counts?.log_today)},
   ]};
 }
 
