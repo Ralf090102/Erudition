@@ -259,12 +259,14 @@ class Comparison:
 
     def _want(self, looks: list[_Look]) -> bool:
         """Have the thread look at these first, so that nobody waits for all
-        that another viewer's question has it read; False once the server is
-        ending."""
+        that another viewer's question has it read, and place each session
+        before any is read whole, so that the answer soon counts them all;
+        False once the server is ending."""
         with self.news:
             if self.stopped:
                 return False
-            asked = {look.transcript.path: self.queue.get(look.transcript.path, look) for look in looks}
+            asked = {look.transcript.path: self.queue.get(look.transcript.path, look)
+                     for look in sorted(looks, key=lambda look: look.folder is not None)}
             self.queue = {**asked, **{path: look for path, look in self.queue.items() if path not in asked}}
             if self.worker is None:
                 self.worker = threading.Thread(target=self._run, name="inputs", daemon=True)

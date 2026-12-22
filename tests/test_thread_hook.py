@@ -317,6 +317,8 @@ def test_a_step_that_hangs_costs_no_more_than_that(thread):
 
 
 def test_a_t3_that_hangs_is_one_that_says_nothing(thread):
+    """The page's server runs already, so that only `t3` takes the hook's time."""
+    thread.run("ui", "--link")
     assert OPEN in thread.start("repo", TOY_T3='"slow"')
 
 

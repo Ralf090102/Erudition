@@ -319,7 +319,9 @@ def test_two_starts_at_once_leave_one_server(start):
     for thread in threads:
         thread.join(30)
     assert both[0].port == both[1].port != 0
-    time.sleep(0.5)
+    until = time.monotonic() + 20
+    while all(server.process.poll() is None for server in both) and time.monotonic() < until:
+        time.sleep(0.05)
     assert sorted(server.process.poll() is None for server in both) == [False, True]
 
 
@@ -384,11 +386,11 @@ def test_bye_from_the_last_page_stops_it(start, vault):
 
 
 def test_a_reload_keeps_it(start):
-    server = start(bye=0.6).login()
+    server = start(bye=2).login()
     server.ask("POST", "/api/ping", {"page": "a"})
     server.ask("POST", "/api/bye", {"page": "a"})
     server.ask("POST", "/api/ping", {"page": "b"})
-    time.sleep(1.2)
+    time.sleep(2.5)
     server.home()
 
 
@@ -417,7 +419,7 @@ def test_signing_out_of_one_tab_leaves_another_tabs_key(start):
 
 
 def test_a_page_without_a_login_keeps_nothing_running(start):
-    server = start(bye=0.6).login()
+    server = start(bye=2).login()
     server.ask("POST", "/api/ping", {"page": "a"})
     server.ask("POST", "/api/bye", {"page": "a"})
     for path in ("/", "/app.js"):

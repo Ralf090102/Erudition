@@ -433,6 +433,30 @@ def test_while_it_reads_it_says_how_far_it_is(world, comparison, provider, monke
     assert said is not None and (said["done"], said["of"]) == (2, 2)
 
 
+def test_every_session_is_placed_before_any_is_read_whole(world, comparison, provider, monkeypatch):
+    """The page asks again between two quick looks. Were the first session
+    read whole then, the page would count too few until that ends."""
+    monkeypatch.setattr(inputsread, "WAIT", 0.0)
+    declare(world, "always: `specs/board.md`")
+    paths = [read_the_board(world, days_ago=days) for days in range(3)]
+    is_at_second, may_go_on, read_before, glance = threading.Event(), threading.Event(), [], provider.glance
+
+    def held(path):
+        read_before.append(list(provider.opened))
+        if path == paths[1]:
+            is_at_second.set()
+            assert may_go_on.wait(60)
+        return glance(path)
+
+    monkeypatch.setattr(provider, "glance", held)
+    comparison.document(BAKERY, None)
+    assert is_at_second.wait(60)
+    comparison.document(BAKERY, None)
+    may_go_on.set()
+    assert reads_of(answer(comparison)) == [3]
+    assert read_before == [[], [], []] and provider.opened == paths
+
+
 def test_a_note_that_declares_nothing_is_still_read_for(world, comparison, provider):
     """Without an answer the page would never ask again."""
     read_the_board(world)
