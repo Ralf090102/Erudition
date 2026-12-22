@@ -7,21 +7,23 @@ A cleanup after the release, with no new behaviour: one place that loads the con
 `load_config`, `load_manifest` and `load_interface` are called apart in 19 modules. The calls differ in three ways:
 
 1. **The working folder.** `load_config()` reads `./erudition.toml` before the user-level file, and a session can write that file. The hooks of a work account, the repo hooks, the page and the deny rules skip it (`in_cwd=False`). The vault's own session hooks take `$CLAUDE_PROJECT_DIR` for the vault.
-2. **The manifest's place.** Callers that hold a config follow its `manifest_path`. `access`, `bootstrap`, `upgrade`, the context settings and the deny rules hold only a vault and read `System/machines.toml`, where the first two also write.
-3. **The moment.** The personal session-start pulls the vault and then reads the manifest and the interface again, so the pulled ones count in the same session. The server and the page read them for each call.
+2. **The manifest's place.** Callers that hold a config follow its `manifest_path`. `access`, `bootstrap`, `upgrade`, `lint --vault`, the context settings, the deny rules and git-guard's `projects_root` hold only a vault and read `System/machines.toml`, where the first two also write. `doctor` checks that file too, but publishes a machine's health by the config's `manifest_path`, which it is given without a config.
+3. **The moment.** The personal session-start pulls the vault and then reads the manifest and the interface again for the note, the Dashboard and the digest, so the pulled ones count there. The version pin and the host are judged by the manifest from before the pull, for every account. The server and the page read them for each call.
 
 ## The loader
 
 - `config.py` gets three named sources, and its callers must pick one: `from_working_folder()`, `from_project_folder()`, `from_machine()`. Each keeps today's resolution for its callers (table below).
-- `vault.py` (new) holds `Vault`: one reading of what a vault declares. `Vault.of(config)` takes the manifest from where the config says; `Vault(path)` from `System/machines.toml`. `.manifest` and `.interface` are read on first use and kept; an error is raised at that moment as `ManifestError` or `InterfaceError` and is not kept.
-- Each hook step and each request makes its own `Vault`, so files are read at the moments they are read today. A longer-lived holder keeps the config, not a `Vault`.
+- `vault.py` (new) holds `Vault`: one reading of what a vault declares. `Vault.of(config)` takes the manifest from where the config says; `Vault(path)` from `System/machines.toml`, or from the place it is given (`doctor`'s publishing, `lint`). `.manifest` and `.interface` are read on first use and kept; an error is raised at that moment as `ManifestError` or `InterfaceError` and is not kept.
+- Each hook step and each request makes its own `Vault`, so files are read at the moments they are read today. The two steps that read the manifest twice (the session note, and the Dashboard at a Stop) make two. A longer-lived holder keeps the config, not a `Vault`.
 - A new code rule (R6 in `tests/test_code_rules.py`) refuses a call of the three loaders anywhere else in `erudition/`.
 
 | Source | Callers |
 |---|---|
 | `from_working_folder` | the MCP server, `lint`, `digest`, `pending`, `access`/`zone`/`scope`, the account check of the CLI, the ticket gate, the personal session-end |
-| `from_project_folder` | the vault's own session-start and stop |
-| `from_machine` | repo-start, repo-stop, every hook run as a work account, the page, the deny rules |
+| `from_project_folder` | the vault's own session-start and stop; which vault's lock names a hook's account, when no vault is configured |
+| `from_machine` | repo-start, repo-stop, every hook run as a work account, the page |
+| `from_machine(vault)`: this vault unless `ERUDITION_VAULT_PATH` names another, the other keys from the machine's config | the deny rules |
+| `configured_vault_path`, unchanged | which vault's lock names a hook's account; which vault the memory mirror copies |
 
 ## The split
 
