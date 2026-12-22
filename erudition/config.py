@@ -146,14 +146,14 @@ def from_working_folder() -> EruditionConfig:
 def from_project_folder() -> EruditionConfig:
     """The config for a vault's own session hooks: Claude Code's $CLAUDE_PROJECT_DIR is
     the vault unless ERUDITION_VAULT_PATH says otherwise, so the vault's settings.json
-    needs no env block."""
+    needs no env block. An `erudition.toml` in the working folder counts here too."""
     return load_config(project_dir=os.environ.get("CLAUDE_PROJECT_DIR") or None)
 
 
 def from_machine(vault: Path | None = None) -> EruditionConfig:
     """The config this machine is set up with, never the working folder's, which a
     session can write. A caller that already has its `vault` passes it, and then a
-    machine with no vault configured is no error."""
+    machine with no vault configured is no error; ERUDITION_VAULT_PATH still outranks it."""
     return load_config(vault, in_cwd=False)
 
 

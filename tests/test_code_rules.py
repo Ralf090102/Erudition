@@ -209,6 +209,9 @@ def r6_one_loader(modules: list[tuple[str, ast.Module]]) -> list[str]:
                     f"R6 {name}:{node.lineno}: {loader} outside {LOADER_HOMES[loader]}; a config comes from "
                     "config.from_working_folder, from_project_folder or from_machine, the rest from vault.Vault"
                 )
+            match node:
+                case ast.Call(func=ast.Name("Vault") | ast.Attribute(attr="Vault"), args=[ast.Attribute(attr="vault_path")], keywords=[]):
+                    problems.append(f"R6 {name}:{node.lineno}: Vault(….vault_path) drops the config's manifest_path; use Vault.of(config)")
     return problems
 
 
@@ -326,8 +329,11 @@ def test_r6_flags_a_loader_however_it_is_reached():
         "from erudition.manifest import load_manifest\n",
         "from erudition import interface\nx = interface.load_interface(vault, manifest)\n",
         "x = load_config(in_cwd=False)\n",
+        "x = Vault(config.vault_path).manifest\n",
+        "x = vault.Vault(self.config.vault_path)\n",
     ):
         assert len(r6_one_loader(_parsed(source))) == 1, source
     assert r6_one_loader(_parsed("from erudition.vault import Vault\nx = Vault(vault).manifest\n")) == []
+    assert r6_one_loader(_parsed("x = Vault(config.vault_path, config.manifest_path)\ny = Vault.of(config)\n")) == []
     assert r6_one_loader(_parsed("x = load_manifest(path)\n", "vault.py")) == []
     assert len(r6_one_loader(_parsed("x = load_manifest(path)\n", "config.py"))) == 1
