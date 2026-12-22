@@ -60,7 +60,8 @@ function show(isShown) {
   $("peek").hidden = $("peek-scrim").hidden = !isShown;
   for (const id of BEHIND) $(id).inert = isShown;
 }
-function close() {
+export function close() {
+  if (!isOpen()) return;
   show(false);
   $("peek").replaceChildren();
   dropImages();
@@ -85,4 +86,4 @@ addEventListener("keydown", event => {
   if (event.key === "Tab") goRound($("peek"), event);
 }, true);
 /* Before app.js notes where the focus was, for the way back. */
-addEventListener("hashchange", () => { if (isOpen()) close(); }, true);
+addEventListener("hashchange", close, true);

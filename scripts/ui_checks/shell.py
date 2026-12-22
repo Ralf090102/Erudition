@@ -1028,6 +1028,27 @@ def check_a_capture_waits_out_its_undo(site: Callable[..., Site]) -> None:
     assert page.locator(".toast").count() == 0 and field.input_value() == ""
 
 
+def check_undoing_a_capture_closes_the_peek_over_it(site: Callable[..., Site]) -> None:
+    """The peek keeps the rail from the reader, and the line goes back there."""
+    s = site(normal, page_world)
+    page, field = s.page, capture_field(s.page)
+    for width in (1280, 400):
+        page.set_viewport_size({"width": width, "height": 900})
+        go(page, "#/search/oven")
+        hit = page.locator(".hit a", has_text="Oven").first
+        hit.wait_for()
+        if width == 400:
+            page.get_by_role("button", name="Menu", exact=True).click()
+        add_line(page, "Ask about the seeds")
+        hit.click()
+        page.get_by_role("dialog", name="Oven").wait_for()
+        toast(page, "Added to inbox").get_by_role("button", name="Undo").click()
+        assert page.locator("#peek").is_hidden() and page.evaluate("document.activeElement.id") == "capture-text", (width, focused(page))
+        assert field.is_visible() and field.input_value() == "Ask about the seeds" and not page.evaluate("document.getElementById('rail').inert"), width
+        page.keyboard.press("Escape")
+        assert page.evaluate("document.getElementById('main').inert") is False, width
+
+
 def check_a_second_capture_sends_the_first_at_once(site: Callable[..., Site]) -> None:
     s = site(normal)
     add_line(s.page, "First")

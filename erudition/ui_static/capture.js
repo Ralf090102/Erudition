@@ -8,6 +8,7 @@ import {call} from "./server.js";
 import {reason} from "./dom.js";
 import {notify, withdraw} from "./toasts.js";
 import {sheet} from "./rail.js";
+import {close as closePeek} from "./peek.js";
 
 const LONGEST = 500, COUNTED_FROM = 400;
 const field = $("capture-text"), left = $("capture-left");
@@ -42,6 +43,7 @@ function undo(line) {
   clearTimeout(line.timer);
   held = null;
   putBack(line);
+  closePeek();
   sheet(true);
   field.focus();
 }

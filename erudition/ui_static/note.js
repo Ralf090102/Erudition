@@ -69,13 +69,16 @@ function glued(nodes) {
   }
   return out;
 }
-const isTask = kids => kids[0]?.[0] === "check" || (kids[0]?.[0] === "p" && kids[0][2][0]?.[0] === "check");
+/* A kid is a tag's node or a bare string, whose first letter is no tag. */
+const isTag = (kid, tag) => Array.isArray(kid) && kid[0] === tag;
+const isTask = kids => isTag(kids[0], "check") || (isTag(kids[0], "p") && isTag(kids[0][2][0], "check"));
+const startOf = attrs => Number.isInteger(attrs.start) ? attrs.start : null;
 const words = tree => typeof tree === "string" ? tree : tree[2].map(words).join("");
 
 function element([tag, attrs, kids], open) {
   if (PLAIN.has(tag)) return h(tag, {}, all(kids, open));
   switch (tag) {
-    case "ol": return h("ol", {start: Number.isInteger(attrs.start) ? attrs.start : null}, all(kids, open));
+    case "ol": return h("ol", {start: startOf(attrs)}, all(kids, open));
     case "li": return h("li", {class: isTask(kids) ? "task" : null}, all(kids, open));
     case "td": case "th": return h(tag, {class: ALIGNED.has(attrs.align) ? attrs.align : null}, all(kids, open));
     case "table": return h("div", {class: "wide", tabindex: 0, role: "region", "aria-label": "Table"}, h("table", {}, all(kids, open)));
@@ -146,9 +149,9 @@ function toRead(note, blocks) {
   return glued(blocks.map((tree, at) => start >= 0 && at > start && at < end ? unboxed(tree, note.open) : node(tree, note.open)));
 }
 const isList = tree => ["ul", "ol"].includes(tree[0]);
-const unboxed = (tree, open) => isList(tree) ? h(tree[0], {}, tree[2].map(item => unboxedItem(item[2], open))) : node(tree, open);
+const unboxed = (tree, open) => isList(tree) ? h(tree[0], {start: startOf(tree[1])}, tree[2].map(item => unboxedItem(item[2], open))) : node(tree, open);
 function unboxedItem(kids, open) {
-  const flat = kids[0]?.[0] === "p" ? [...kids[0][2], ...kids.slice(1)] : kids, box = flat[0]?.[0] === "check" ? flat[0] : null;
+  const flat = isTag(kids[0], "p") ? [...kids[0][2], ...kids.slice(1)] : kids, box = isTag(flat[0], "check") ? flat[0] : null;
   const own = flat.filter(kid => kid !== box && !isList(kid)), done = box?.[1].done === true;
   return h("li", {class: done ? "done" : null}, h("div", {}, done ? h("span", {class: "unseen"}, "Done: ") : null, all(own, open)), flat.filter(isList).map(list => unboxed(list, open)));
 }
