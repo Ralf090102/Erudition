@@ -4,12 +4,13 @@ Claude Code writes one JSONL file per session under
 `~/.claude/projects/<slug>/<session-id>.jsonl`. The format is not a public
 contract and gains record types between versions, so this module reads only
 fields verified against real transcripts (2026-12-05, Claude Code 2.1):
-`type`, `isMeta`, `isSidechain`, `message.content`, `cwd`, `timestamp`,
-`aiTitle`, `sessionId`. Everything else is ignored, and a line that doesn't
-parse is skipped.
+`type`, `isMeta`, `isSidechain`, `isCompactSummary`, `message.content`,
+`cwd`, `timestamp`, `aiTitle`, `sessionId`. Everything else is ignored, and a
+line that doesn't parse is skipped.
 
 Only what the user and the main agent did counts: subagent (sidechain)
-records, thinking and attachments never reach a Session. A tool result is
+records, thinking, attachments and turns the user didn't write (a compaction's
+summary, a message T3 Code relayed) never reach a Session. A tool result is
 read only to learn whether an `append_log_line` call wrote its line
 (`tool_use_id`, `is_error`, `content`, checked 2026-12-09 on Claude Code
 2.1.339). Erudition's tool reports a failure as ordinary text, so only a
@@ -36,6 +37,10 @@ _DROP_BLOCKS = re.compile(
     r"task-notification|bash-stdout|bash-stderr|bash-input|pasted_content|command-message)\b[^>]*>"
     r"[\s\S]*?</\1>",
 )
+# platform: only this first line tells a message T3 Code relayed from a typed one; no field does (checked 2026-12-22).
+_RELAYED = re.compile(r"\[T3 Code: [^\n]*\bnot (?:from )?the user\b[^\n]*\]")
+# platform: Claude Code records an interruption and its own context commands as user turns.
+_NO_REQUEST = re.compile(r"\[Request interrupted by user|/(?:compact|context)(?!\S)")
 
 
 @dataclass
@@ -109,11 +114,11 @@ def _take(session: Session, record: dict) -> None:
         return
     content = message.get("content")
     if kind == "user":
-        if record.get("isMeta"):
+        if record.get("isMeta") or record.get("isCompactSummary"):
             return
         _log_results(session, content)
         prompt = _prompt_text(content)
-        if prompt:
+        if _asked_by_the_user(prompt):
             session.prompts.append(prompt)
             session.worked()
         return
@@ -126,6 +131,10 @@ def _take(session: Session, record: dict) -> None:
             session.final = block["text"].strip()
         elif block.get("type") == "tool_use":
             _tool_use(session, block.get("name"), block.get("input") or {}, block.get("id"))
+
+
+def _asked_by_the_user(prompt: str) -> bool:
+    return bool(prompt) and not _RELAYED.match(prompt) and not _NO_REQUEST.match(prompt)
 
 
 def _prompt_text(content) -> str:

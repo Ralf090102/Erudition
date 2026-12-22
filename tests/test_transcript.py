@@ -95,6 +95,37 @@ def test_promptless_file_is_none(tmp_path):
     assert parse(tmp_path / "missing.jsonl") is None
 
 
+AGENT_SENT = '[T3 Code: the agent in T3 thread "Plan the \\"beds\\" [v2]" sent this message, not the user.]\n\nBuild PR 2.'
+TOOL_SENT = "[T3 Code: this message came through T3 Code's tools, not from the user typing in this chat.]\n\nA check failed."
+COMPACT = "<command-name>/compact</command-name>\n<command-args>keep the login plan</command-args>"
+
+
+def test_a_turn_the_user_did_not_type_is_no_prompt(tmp_path):
+    """T3 Code's relayed messages carry only their first line to tell them
+    from typed ones (shapes checked on real transcripts, 2026-12-22)."""
+    not_typed = [
+        user(AGENT_SENT),
+        user([{"type": "text", "text": TOOL_SENT}]),
+        user(COMPACT),
+        user("This session is being continued from a previous conversation.", isCompactSummary=True),
+        user("[Request interrupted by user for tool use]"),
+        user("<command-name>/context</command-name>"),
+    ]
+    assert parse(write_jsonl(tmp_path / "p" / "relayed.jsonl", not_typed)) is None
+
+    quoting = "what does this mean?\n" + TOOL_SENT
+    log = {"type": "tool_use", "id": "log1", "name": "mcp__eru__append_log_line", "input": {"project": "Widget"}}
+    s = parse(write_jsonl(tmp_path / "p" / "mixed.jsonl", [
+        *not_typed,
+        user(quoting),
+        assistant([log]),
+        user([{"type": "tool_result", "tool_use_id": "log1", "content": "Logged to Daily/x.md: - [[Widget]] Fixed it"}]),
+        *not_typed,
+    ]))
+    assert s.prompts == [quoting]
+    assert not s.worked_after_log
+
+
 def test_parse_tolerates_odd_records(tmp_path):
     """Shapes the format doesn't promise are skipped, a bad line after a
     prompt doesn't repeat it, a tool turn's text is no prompt, a user prompt
