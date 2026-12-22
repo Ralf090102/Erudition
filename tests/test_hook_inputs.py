@@ -163,7 +163,7 @@ def world(request, personal) -> World:
 
 def test_a_prompt_with_an_inputs_word_names_its_targets(world):
     assert world.prompt("Are we still PLANNING this?") == PLANNING
-    assert inputs.is_hint(PLANNING)
+    assert inputs.hinted(PLANNING) == "`specs/board.md`, `specs/v20/plan.md` (what is decided and open)"
 
 
 def test_a_prompt_without_one_says_nothing(world):
