@@ -320,6 +320,7 @@ def test_the_server_is_up_in_a_few_times_what_importing_it_takes(thread, record_
         imported.append(seconds(imports))
         up.append(seconds(lambda: thread.run("ui", "--link")))
         thread.stop()
+        assert thread.state() == {}, "the next round would find this one's server"
     record_property("server over import", round(min(up) / min(imported), 2))
     assert min(up) < 8 * min(imported), (imported, up)
 
