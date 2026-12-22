@@ -1470,6 +1470,14 @@ def check_how_it_got_here_is_asked_once_a_change(site: Callable[..., Site]) -> N
     save(s.vault, log)
     page.wait_for_timeout(6_500)
     assert len(asked) == count, "asked after it was swapped out"
+    with page.expect_response(lambda answer: answer.url.endswith("/api/thread")):
+        pass
+    page.wait_for_timeout(3_000)
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 400, 72_000)
+    save(s.vault, log)
+    page.get_by_role("button", name=HOW).click()
+    page.wait_for_timeout(9_000)
+    assert len(asked) == count + 2 and asked[-1] - asked[-2] >= 4.9, ("a poll soon after the swap", asked)
 
 
 def check_the_states_of_how_it_got_here(site: Callable[..., Site]) -> None:

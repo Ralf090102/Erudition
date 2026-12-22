@@ -89,7 +89,7 @@
 /* The head of what fills it: the button stays on the label's line, and in a
    narrow column "Largest first" goes under it. */
 .fills .section-head > :first-child { flex: none; }
-.fills .section-head > div { flex-flow: row-reverse wrap; align-items: baseline; white-space: nowrap; gap: 0 var(--spacing-md); }
+.fills .section-head > div { flex-flow: row-reverse wrap; align-items: baseline; gap: 0 var(--spacing-md); }
 
 /* How it got here: a turn's line has how many items it holds, an item's has
    what brought it in under it. */
