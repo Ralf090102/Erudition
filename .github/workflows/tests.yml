@@ -23,9 +23,10 @@ concurrency:
 #                  smoke test in each Python's first shard.
 # macOS runs on Intel: GitHub is short of arm64 Macs and cancels a job no machine picks up in ~15
 # minutes (12-2026: 7 of 40 of ours; github.com/orgs/community/discussions/211885). Intel runs the
-# suite at half the speed: unsharded it took 19m57s of the 20-minute limit. If a macOS job still ends
-# `cancelled` with 0 steps, it ran no test, so rerunning it isn't rerunning a flake. GitHub drops its
-# Intel images in late 2027.
+# suite at half the speed or less: a shard took 12 to 19 minutes on 2026-12-22, and one on a slower
+# machine was cancelled at 20 with every test so far passed, so macOS gets 30. A hanging test still ends
+# after 5 (--timeout). If a macOS job ends `cancelled` with 0 steps, it ran no test, so rerunning it
+# isn't rerunning a flake. GitHub drops its Intel images in late 2027.
 # Sizing: the longest test takes ~100 s on Windows, so a Windows shard can't finish much faster than
 # 10 shards gives; the account runs at most 20 jobs at once, which caps the other counts.
 # Refresh `.test_durations` from a main run's shard logs when shards drift apart; a stale file
@@ -59,7 +60,7 @@ jobs:
 
   test:
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 20
+    timeout-minutes: ${{ matrix.os == 'macos-26-intel' && 30 || 20 }}
     strategy:
       fail-fast: false
       # Every cell runs in shards (pytest-split, least_duration on .test_durations: medians from
