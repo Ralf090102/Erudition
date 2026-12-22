@@ -19,17 +19,21 @@ concurrency:
 #   ordinary PR    Windows 3.11 in 10 shards; Ubuntu 3.11 and 3.15 in 3 shards each.
 #   push to main   Windows and Ubuntu, both Pythons; Windows in 6 shards. No macOS: the PR already
 #                  ran, and macOS runs before every release on its release PR.
-#   release PR     push to main's cells plus macOS, both Pythons in 2 shards each (5 macOS jobs
-#                  with its smoke: the cap).
+#   release PR     push to main's cells plus macOS, one unsharded job per Python with the smoke
+#                  test inside it.
+# macOS runs on Intel: GitHub is short of arm64 Macs and cancels a job no machine picks up in ~15
+# minutes (12-2026: 7 of 40 of ours; github.com/orgs/community/discussions/211885). Each macOS job
+# is one more wait for a machine, so there are two and no more. If one still ends `cancelled` with 0 steps, it
+# ran no test, so rerunning it isn't rerunning a flake. GitHub drops its Intel images in late 2027.
 # Sizing: the longest test takes ~100 s on Windows, so a Windows shard can't finish much faster than
-# 10 shards gives; the account runs at most 20 jobs at once (5 on macOS), which caps the other counts.
+# 10 shards gives; the account runs at most 20 jobs at once, which caps the other counts.
 # Refresh `.test_durations` from a main run's shard logs when shards drift apart; a stale file
 # costs balance, never coverage.
 # platform: a matrix can't read `env`, so the event conditions are repeated where they're needed.
 env:
   WINDOWS_SHARDS: ${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 10 || 6 }}
   LINUX_SHARDS: 3
-  MACOS_SHARDS: 2
+  MACOS_SHARDS: 1
 
 jobs:
   release-check:
@@ -61,8 +65,8 @@ jobs:
       # Windows runners); Windows in WINDOWS_SHARDS, Ubuntu in LINUX_SHARDS, macOS in MACOS_SHARDS. `Tests summary`
       # proves each cell's shards ran every test it collected, once.
       matrix:
-        # GitHub leaves macOS jobs waiting 5 to 15 minutes for a runner, so macOS runs on release PRs only.
-        os: ${{ fromJSON(startsWith(github.head_ref, 'release/') && '["windows-latest", "macos-latest", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
+        # macOS jobs wait longest for a runner, so macOS runs on release PRs only.
+        os: ${{ fromJSON(startsWith(github.head_ref, 'release/') && '["windows-latest", "macos-26-intel", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
         python-version: ["3.11", "3.15"]
         shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
         exclude:
@@ -73,14 +77,15 @@ jobs:
           - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 8}
           - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 9}
           - {os: "${{ (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/')) && 'none' || 'windows-latest' }}", shard: 10}
-          - {os: macos-latest, shard: 3}
-          - {os: macos-latest, shard: 4}
-          - {os: macos-latest, shard: 5}
-          - {os: macos-latest, shard: 6}
-          - {os: macos-latest, shard: 7}
-          - {os: macos-latest, shard: 8}
-          - {os: macos-latest, shard: 9}
-          - {os: macos-latest, shard: 10}
+          - {os: macos-26-intel, shard: 2}
+          - {os: macos-26-intel, shard: 3}
+          - {os: macos-26-intel, shard: 4}
+          - {os: macos-26-intel, shard: 5}
+          - {os: macos-26-intel, shard: 6}
+          - {os: macos-26-intel, shard: 7}
+          - {os: macos-26-intel, shard: 8}
+          - {os: macos-26-intel, shard: 9}
+          - {os: macos-26-intel, shard: 10}
           - {os: ubuntu-latest, shard: 4}
           - {os: ubuntu-latest, shard: 5}
           - {os: ubuntu-latest, shard: 6}
@@ -89,7 +94,7 @@ jobs:
           - {os: ubuntu-latest, shard: 9}
           - {os: ubuntu-latest, shard: 10}
     env:
-      SHARDS: ${{ matrix.os == 'windows-latest' && (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && 10 || 6) || matrix.os == 'ubuntu-latest' && 3 || 2 }}
+      SHARDS: ${{ matrix.os == 'windows-latest' && (github.event_name == 'pull_request' && !startsWith(github.head_ref, 'release/') && 10 || 6) || matrix.os == 'ubuntu-latest' && 3 || 1 }}
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
@@ -121,6 +126,9 @@ jobs:
           pytest --numprocesses=auto --dist=loadgroup --max-worker-restart=0 --timeout=300 --durations=25
           --splits=${{ env.SHARDS }} --group=${{ matrix.shard }} --splitting-algorithm=least_duration
           --report-log=shard.jsonl
+      - name: Smoke (macOS; the other systems have their own smoke job)
+        if: runner.os == 'macOS'
+        run: pytest -m smoke --timeout=300
       - uses: actions/upload-artifact@v4
         with:
           name: shard-${{ runner.os }}-${{ matrix.python-version }}-${{ matrix.shard }}
@@ -175,13 +183,13 @@ jobs:
 
   smoke:
     # The installed `erudition` end to end (tests/test_smoke.py): MCP over
-    # stdio, lint, the Stop hook's commit + push, doctor.
+    # stdio, lint, the Stop hook's commit + push, doctor. On macOS it is a step of the test job.
     runs-on: ${{ matrix.os }}
     timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
-        os: ${{ fromJSON(startsWith(github.head_ref, 'release/') && '["windows-latest", "macos-latest", "ubuntu-latest"]' || '["windows-latest", "ubuntu-latest"]') }}
+        os: [windows-latest, ubuntu-latest]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
