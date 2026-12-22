@@ -963,7 +963,7 @@ def _label(step: sessions.Step, shown: Shown) -> str:
         return sessions.UNSEEN
     item = shown.item(max(step["items"], key=lambda item: item["tokens"]))
     if item.get("target_kind") == "path" and item["target"] != HIDDEN_NOTE:
-        return re.split(r"[\\/]", item["target"].rstrip("\\/"))[-1] or str(item["target"])
+        return re.split(r"[\\/]", item["target"].rstrip("\\/"))[-1] or str(item["target"] or item["name"])
     return str(item.get("target") or item["name"])
 
 

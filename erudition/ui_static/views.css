@@ -21,10 +21,10 @@
 .text li.task { list-style: none; margin-left: -22px; padding-left: 26px; position: relative; }
 .text li.task > input, .text li.task > p:first-child > input { position: absolute; left: 0; top: 3px; }
 .text input:disabled { appearance: none; width: 15px; height: 15px; border: 1px solid var(--input); border-radius: 4px; background: var(--surface); }
-.text input:disabled:checked { background: var(--accent); border-color: var(--accent); }
-.text input:disabled:checked::after { content: ""; display: block; width: 4px; height: 8px; margin: 1px auto 0; border: solid var(--accent-fg); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.text input:disabled:checked { background: var(--text); border-color: var(--text); }
+.text input:disabled:checked::after { content: ""; display: block; width: 4px; height: 8px; margin: 1px auto 0; border: solid var(--canvas); border-width: 0 2px 2px 0; transform: rotate(45deg); }
 .text li.task:has(> input:checked, > p:first-child > input:checked) { color: var(--text-muted); }
-.text blockquote, .quote { margin: 0; padding: 2px 0 2px 14px; border-left: 3px solid var(--accent-surface); display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
+.text blockquote, .quote { margin: 0; padding: 2px 0 2px 14px; border-left: 3px solid var(--border); display: grid; grid-template-columns: minmax(0, 1fr); gap: 6px; }
 .text pre { margin: 0; padding: 12px 14px; background: var(--code-bg); border-radius: var(--r-control); overflow-x: auto; max-width: 100%; }
 .text pre code { overflow-wrap: normal; }
 /* A name in code moves to the next line whole; only one wider than the

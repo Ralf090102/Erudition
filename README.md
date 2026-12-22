@@ -381,12 +381,37 @@ Two problems this solves: remembering to read a "where we left off" note at the 
 - `stop` copies the vault's memories into the `memory` folder next to the session transcript, which is where Claude Code reads memory from. It does so for sessions opened in the vault, and leaves every file it didn't write alone ([the rules](#saving-and-syncing-memories)). With a note interface, it also lints the vault (showing only findings that are new in files that changed) and re-renders `Dashboard.md` when a note changed.
 - `session-end` starts the [transcript digest](#transcript-digest) for the session that just ended, in the background, when the vault turns it on. It belongs in the user-level settings, since work happens in every repo; it reads the vault from the user-level config, not the project folder.
 - `repo-start` and `repo-stop` [sync the vault](#syncing-from-other-repos) from sessions in every other repo. `erudition bootstrap` adds them to the personal account's settings, with timeouts long enough for git.
-- `git-guard` blocks git commands that destroy work: force pushes (`--force`, `-f`, `--force-with-lease`, `+refspec`), remote branch deletes, `--mirror` and `--prune` pushes, hard resets, `clean -f`, forced branch deletes, and `checkout .` / `restore .`. A plain push only fast-forwards, so it goes through. Global options such as `git -C <path>` don't hide a command.
+- `git-guard` blocks git commands that destroy work: force pushes (`--force`, `-f`, `--force-with-lease`, `+refspec`), remote branch deletes, `--mirror` and `--prune` pushes, hard resets, `clean -f`, forced branch deletes, and `checkout .` / `restore .`. A plain push only fast-forwards, so it goes through. Global options such as `git -C <path>` don't hide a command. It also enforces the [review policy](#review-policy) for every account.
 - `ticket-gate` holds code edits in a project until its version plan (`specs/vN/plan.md`) says `status: building`.
 
 Hooks find the vault from the project folder, so a vault opened as a Claude Code project needs no environment variables. When the manifest turns on `[git_sync]`, `session-start` also pulls the vault and `stop` commits and pushes it (both skip while conflict markers exist). Hooks never block a session: a problem goes to stderr and the session carries on. In a T3 Code thread, `session-start` and `repo-start` also open [the thread's page](#the-page-of-a-thread).
 
 A work account's settings get one more, `thread-filter`, from `bootstrap --scope`. It is the exception to that last rule: when it fails, the thread's content is hidden, since Claude Code would otherwise show all of it.
+
+### Review policy
+
+A project says whether its repo needs a human reviewer before a merge, in its note's frontmatter:
+
+```yaml
+---
+type: project
+repo: my-app
+review: required   # or: none
+---
+```
+
+`review: none` lets agents merge their own PRs; any other value counts as `required`. With no `review:` key, a project in a `professional` zone needs a reviewer, and a personal or shared one doesn't. The notes that speak for a repo are the one `[automation.projects]` maps its folder to and every note whose `repo:` names it. The strictest of them wins. For a repo in a professional zone, only notes in that same zone count, so a note in a shared zone can't speak for a client's repo. A repo no note speaks for needs a reviewer when it is in a professional zone (by its folder under `projects_root`, else by its remote).
+
+Only the personal account loosens a review. Through the MCP write tools, a work account can set `review: required` but can't set `review: none` or drop a `review: required`; that write is refused and logged.
+
+`git-guard` enforces it, for the personal account and work accounts alike:
+
+- **In a repo that needs a reviewer, merges go through a review gate only.** It blocks `gh pr merge` in any form (`-R`, `--repo`, a PR URL, `GH_REPO`; with none of them, every remote of the checkout counts), a `PUT` to the REST merge endpoint and the GraphQL `mergePullRequest` and `enablePullRequestAutoMerge` mutations (through `gh` or an HTTP client such as `curl`), a push that reaches the default branch (by name, `HEAD` or `@` on it, a pattern or matching refspec, `--all`, or a plain push under `push.default=matching`), judged by the remote it goes to, and the MCP merge tools (`mcp__<server>__pull_request_merge` and `mcp__<server>__merge_pull_request`). A gate script that checks the reviewer's signal and then calls `gh` from its own process is not seen by any hook, so it still merges.
+- **No commit on the default branch, in any repo but the vault.** The vault commits to its default branch by design (its hooks and obsidian-git do). A repo's first commit is allowed too, since it is what creates the default branch, and so is its first push, made from a branch with no commit yet when the command is judged. The default branch is the one `origin/HEAD` names, else `main` and `master`, read from the files in `.git` without running git. The message says what to do instead: `git switch -c <type>/<slug>`.
+
+A merge or push git-guard can't place (`cd "$X" && gh pr merge`, an MCP call that names no repository) is blocked for a work account and allowed for the personal account. A GraphQL merge names a pull request, not a repo, so it counts as placed only when the folder it runs in needs a reviewer. When the policy check itself fails, a work account is blocked and the personal account goes ahead with a line on stderr. The block message names the repo and the rule, never the note. The notes are read whatever the account may see, since the policy has to hold for a repo whose note the account can't open; what the account learns is one bit about a repo it is already working in.
+
+`erudition bootstrap` registers `git-guard` on the MCP merge tools (`PreToolUse`, matcher `mcp__.*__(pull_request_merge|merge_pull_request)`) for the personal account and in each work account's scoped hooks; `doctor` warns until it is there. Words are read with quotes stripped, as for the destructive patterns, so a commit message that quotes `gh pr merge` counts as one in a repo that needs a reviewer.
 
 ### Syncing from other repos
 
@@ -697,7 +722,7 @@ In T3 Code, each new thread you start with Claude Code opens its own page in the
 From top to bottom:
 
 - **How full it is**: the share of the point where the thread compacts by itself, in red once it passes Near its limit in Settings (80 % by default), with the tokens used, about how many turns are left (from the fifth step on) and how often it has compacted. Under it the context bar and its legend in five groups, and the hatched part that stays free before it compacts.
-- **How it grew**, drawn as a ridge: a drop at each compaction, the largest steps named by what they added, and a dashed line where it compacts. Each point tells the running total; the picture is also said in words to a screen reader.
+- **How it grew**, drawn as a ridge: a drop at each compaction, the largest steps marked with a dot that names the file in its tip, and a dashed line where it compacts. Each point tells the running total; the picture is also said in words to a screen reader.
 - **Compact**, with about how much it would free beside it.
 - **What fills it**: the five groups, largest first, each opening on its items. Settings decides which groups start open.
 - **Story**, newest first: notes read, notes changed with what changed in them, Log lines, compactions.
@@ -796,7 +821,7 @@ Your own themes go in the vault, one JSON file each in `System/erudition-themes/
 
 The shape is T3 Code's, so a T3 Code theme file mostly works; keys the page doesn't use are left out. Colours are `#rgb` or `#rrggbb`.
 
-A theme changes colours and nothing else. The fonts (Anton, Montserrat and DM Mono, bundled with the package: the page never fetches anything from another host), the rulers between areas, the hatching, the grid, the corners and the layout are the same in every theme, and a theme file holds no CSS and can't run or load anything.
+A theme changes colours and nothing else. The fonts (Anton, Montserrat and DM Mono, bundled with the package: the page never fetches anything from another host), the rulers between areas, the hatching, the corners and the layout are the same in every theme, and a theme file holds no CSS and can't run or load anything.
 
 Every colour the page derives reads well (WCAG AA) on what it sits on, light and dark, whatever accent you pick, and the bar's five colours stay apart for the common kinds of colour blindness; they never carry meaning alone, since the legend and the labels say the same. A colour your theme sets itself is used as it is, and if it reads badly, Settings says which pair. A file that isn't JSON or is over 64 KB is listed with the reason, and the other themes still load. A work account sees a theme only if it may read that file.
 

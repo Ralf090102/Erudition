@@ -252,21 +252,21 @@ From the unslop audit of 0.18.1 (option A, user 2026-12-21). Sequential: the tic
 | 01 | [quiet-ground](v18/tickets/01-quiet-ground/prd.md) | done: the three new checks failed first (grid at ('light','#/'), '3 NEW' in the accent, `.new` in the accent), then pass; `ui_check.py --shots` 245 checks, 0 failed; `pytest -q -n auto` 3803 passed, 13 skipped; ruff unchanged from main | — | 1 |
 | 02 | [tiles](v18/tickets/02-tiles/prd.md) | done: the one-line check failed first on Home's two-line labels (`['THREADS WORKING', 2], …`), the short-label, kept-line and band checks failed on the old words; then `ui_check.py --shots` 248 checks, 0 failed; `pytest -q -n auto` 3803 passed, 13 skipped; Home, project and Settings shots at 1280/560 looked at | 01 | 2 |
 | 03 | [ridge-labels](v18/tickets/03-ridge-labels/prd.md) | done: the box check failed first (`['label limit', 'label now', 'label mark' ×5]`), the `_label` test failed on the four path cases (`'01-Projects/Garden/Beds.md' == 'Beds.md'`); route fixtures rewritten, the one change `"label": "Beds.md"`; `ui_check.py --shots` 249 checks, 0 failed; `pytest -q -n auto` 3810 passed, 13 skipped; mypy and ruff clean; thread and Home ridge shots looked at | — | 3 |
-| 04 | [quiet-marks](v18/tickets/04-quiet-marks/prd.md) | ready | 01 | 4 |
-| 05 | [red-rule](v18/tickets/05-red-rule/prd.md) | ready | 01, 02, 03, 04 | 5 |
-| 06 | [release](v18/tickets/06-release/prd.md) | ready | 05 | 6 |
-| 07 | [smoke-run](v18/tickets/07-smoke-run/prd.md) | ready | 06 | 7 |
+| 04 | [quiet-marks](v18/tickets/04-quiet-marks/prd.md) | done: the five new checks failed first (index colours `rgb(208, 37, 28)` among the muted, tags on `rgb(244, 223, 216)`, a `.tag` in search, the checkbox accent, no muted index on the project's first item), then pass; `ui_check.py --shots` 254 checks, 0 failed; no Python changed (pytest from 03 stands); Home, Search and note shots looked at | 01 | 4 |
+| 05 | [red-rule](v18/tickets/05-red-rule/prd.md) | done: `ui_check.py --only red_marks_only` → `ok red marks only what direction lets it (7 s)` (13 views night and day, two linked questions planted so the one-action count bites). It found one red the audit missed: a note's blockquote bar in `--accent-surface` (`div.text > blockquote (border-left-color)`, night and day), now `--border` in `views.css`. Broken variants: the Memories count given `accent` → `FAIL … dark #/: ul.places > li > a > span.count.mono.accent (color)` on every view; every "Open in T3 Code" filled → `AssertionError: dark #/: 2 filled actions`. On 0.18.1's `ui_static`: fails with the rail counts (14 views), the account tags (`span.tag (background-color)` ×9), the waiting index (`span.n (color)`), the ticked boxes (`accent-color`, 7) and the blockquote | 01, 02, 03, 04 | 5 |
+| 06 | [release](v18/tickets/06-release/prd.md) | done: `DESIGN.md` without `spacing.grid` (`designmd lint` → `"errors": 0`), `tokens.css` re-exported (`designmd export --format css-vars`; the one change is `--spacing-grid` gone); DIRECTION.md's References, accent list and Credits (unslop, CC BY 4.0); README's theme and ridge sentences. Bug sweep (`code-review` high): 6 findings (2 important), all fixed red-first (plan, Amendments). Full UI check `{"checks": 256, "failed": 0}`; pytest 3948 passed, 13 skipped (before the sweep's one-line `_label` fix; `test_page_data`, `test_ui_routes`, `test_code_rules`, `test_ui_static`, `test_themes` 327 passed after); ruff and mypy clean. `release/0.18.3` opened after the version PR | 05 | 6 |
+| 07 | [smoke-run](v18/tickets/07-smoke-run/prd.md) | done: Mac in full; Windows has 0.18.3 installed (doctor's only failure is the vault not yet pulled past the pin; the page there unchecked), closed by the user 2026-12-22: [evidence/smoke.md](v18/evidence/smoke.md). 0.18.3 pinned, upgraded, both doctors exit 0; the walk (60 view×width×appearance) passes but Health's "Note errors" tile, fixed red-first on `fix/v18-smoke`; a real Compact seen in 14 s; a server off and on with `settings.json` byte-equal. Windows pull left to the user | 06 | 7 |
 
 ## v19: Check and nudge from the page (Erudition 0.19.0; signed off 2026-12-21, sequential)
 
-From the 2026-12-21 council's B and the user's two asks of the same day. Planned while v18 builds. One ticket per wave: 01, 03 and 04 each rewrite the page fixtures (`tests/fixtures/page/*.json`) and `page_world.py` or the canary sweep, so they run in turn (spec critic).
+From the 2026-12-21 council's B and the user's two asks of the same day. Planned while v18 built; reviewed against `main` and reordered 2026-12-22 (plan, D14 and Amendments). One ticket per wave, each merged to `main` when it is done: 01, 04 and 03 rewrite the page fixtures (`tests/fixtures/page/*.json`) and add to the canary sweep, and 02, 05 and 03 share the project page, so they run in turn.
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
 | 01 | [capture](v19/tickets/01-capture/prd.md) | ready | — | 1 |
-| 02 | [project-objective](v19/tickets/02-project-objective/prd.md) | ready | 03 | 4 |
-| 03 | [roadmap](v19/tickets/03-roadmap/prd.md) | ready | 01 | 2 |
-| 04 | [commands](v19/tickets/04-commands/prd.md) | ready | 03 | 3 |
-| 05 | [peek](v19/tickets/05-peek/prd.md) | ready | 01, 02, 04 | 5 |
-| 06 | [release](v19/tickets/06-release/prd.md) | ready | 01–05, v18 released | 6 |
+| 04 | [commands](v19/tickets/04-commands/prd.md) | ready | 01 | 2 |
+| 02 | [project-objective](v19/tickets/02-project-objective/prd.md) | ready | — | 3 |
+| 05 | [peek](v19/tickets/05-peek/prd.md) | ready | 01, 02, 04 | 4 |
+| 03 | [roadmap](v19/tickets/03-roadmap/prd.md) | ready | 02, 04, 05 | 5 |
+| 06 | [release](v19/tickets/06-release/prd.md) | ready | 01, 02, 04, 05; 03 unless it moves to a later version (D14) | 6 |
 | 07 | [smoke-run](v19/tickets/07-smoke-run/prd.md) | ready | 06 | 7 |

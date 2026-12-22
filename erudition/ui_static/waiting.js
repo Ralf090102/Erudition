@@ -33,7 +33,7 @@ const ok = panel => !!panel && panel.state !== "error" && panel.state !== "off" 
 const visible = panel => panel.items.filter(item => item.kind !== "draft" || !isHandled(item.id));
 export const total = home => ok(home?.waiting) && Number.isInteger(home.waiting.total) ? Math.max(0, home.waiting.total - held()) : null;
 const kindLabel = (kind, number) => h("p", {class: kind === "question" ? "kind mono accent" : "kind mono muted"},
-  h("span", {class: "n", "aria-hidden": "true"}, String(number).padStart(2, "0")), KINDS[kind]?.[0] ?? kind);
+  h("span", {class: "n muted", "aria-hidden": "true"}, String(number).padStart(2, "0")), KINDS[kind]?.[0] ?? kind);
 
 /* The waiting thread's question in its words, or the sentence that stands
    for it when T3 Code doesn't give them. */

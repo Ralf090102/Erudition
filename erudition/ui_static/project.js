@@ -161,7 +161,7 @@ function waitingCard(doc) {
   const items = doc.waiting?.items?.filter(item => item.kind !== "draft" || !isHandled(item.id)) ?? [];
   if (!items.length) return null;
   const [first] = items, more = items.length - 1 + Math.max(0, (doc.waiting.total ?? 0) - doc.waiting.items.length);
-  const label = h("p", {class: first.kind === "question" ? "kind mono accent" : "kind mono muted"}, `01 \u00b7 ${KINDS[first.kind] ?? first.kind}`);
+  const label = h("p", {class: first.kind === "question" ? "kind mono accent" : "kind mono muted"}, h("span", {class: "n muted"}, "01"), `\u00a0\u00b7 ${KINDS[first.kind] ?? first.kind}`);
   if (first.kind === "draft") listing([first]);
   const body = first.kind === "question" ? h("div", {class: "item question"}, label, h("p", {class: "card-title"}, asked(first)), openInT3(first, true))
     : first.kind === "draft" ? draftItem(first, false, label) : needItem(first, homeDoc() ?? {}, label);

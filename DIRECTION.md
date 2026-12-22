@@ -16,17 +16,17 @@ Modes: Home and the thread page are Operate; the note reader and the project vie
 ## References
 
 - **The Ridge frames** (`specs/v17/design/ridge-*.html` and `.png`, night and day: home, project, thread, settings), accepted 2026-12-19 after sixteen rounds (the Design record in `specs/v17/plan.md`). They are the reference for layout, spacing and wording; `DESIGN.md` is the reference for tokens.
-- **The AdVantage Marketing site** (Framer's gallery), for the ground and the type: near-black with a hairline grid, one warm paper region, one red, Anton, Montserrat, DM Mono. Taken from it is the contrast of regions and the focal point, not its length, its pictures or its selling voice.
+- **The AdVantage Marketing site** (Framer's gallery), for the ground and the type: near-black, one warm paper region, one red, Anton, Montserrat, DM Mono. Taken from it is the contrast of regions and the focal point, not its length, its pictures or its selling voice. Its hairline grid was taken in 0.18.0 and dropped in 0.18.3 on the unslop audit (user, 2026-12-21): the ruler is the one divider.
 - **T3 Code's themes**, for the format: a canvas and an accent derive a palette, `colors` overrides a role, `variants` holds one appearance.
 
 ## Signature
 
-- **The ridge:** how a thread's context grew, drawn as a hatched mountain with a red line, a drop at each compaction, red dots with mono labels at the costliest moments and a dashed line where it compacts. It is the one picture on the page.
+- **The ridge:** how a thread's context grew, drawn as a hatched mountain with a red line, a drop at each compaction, dots at the costliest moments, each named by its file in the tip and the text alternative, boxed mono labels only for where it compacts, its compactions and now, and a dashed line where it compacts. It is the one picture on the page.
 - **The ruler:** every divider between areas is a measuring edge with ticks, the ridge chart's axis reused. Settings is the exception: tabs across the full width, no rulers.
 
 ## What the accent may mark
 
-Red marks three things: what waits on you, where you are, and the one action of a view (at most one filled button a view). It may also be the fullness number of a thread near its limit, the ridge line, the square before a section label and the newest timeline dot. Nothing else is red: not counts, not "new", not chips, not decoration. Compact is always a plain button.
+Red marks three things: what waits on you (the Waiting tile's value, a question's or a failure's kind word, a failure's text, Health's dot in the rail, a thread waiting on your answer, the first waiting item's border), where you are (the rail's current edge, Settings' current tab, the links graph's current note) and the one action of a view (at most one filled button a view). It may also be the fullness number of a thread near its limit, the ridge line and its COMPACTS AT and NOW labels, the square before a section label, the newest timeline dot, the brand mark and Settings' preview of a theme. Hover, the focus ring and selection may use it too. Nothing else is red: not counts, not "new", not chips or tags, not indexes, not ticked boxes, not decoration. Compact is always a plain button. The UI check `red_marks_only_what_direction_lets_it` (`scripts/ui_checks/shell.py`) holds this list and fails any other red.
 
 ## Hard constraints
 
@@ -34,7 +34,7 @@ Red marks three things: what waits on you, where you are, and the one action of 
 - Every derived pair passes WCAG AA in both appearances, whatever accent is picked. Tests check it.
 - The context bar's five colours stay apart for protanopia, deuteranopia and tritanopia (`scripts/palette_check.py`), and never carry meaning alone.
 - The three faces are bundled with the page; it never asks another host for anything.
-- Themes set colours only, never CSS, fonts, shapes, rulers, hatching or the grid. A theme file can't run or load anything.
+- Themes set colours only, never CSS, fonts, shapes, rulers or hatching. A theme file can't run or load anything.
 - An account sees a vault theme only if it may read that file.
 - With reduced motion, nothing moves. A redraw never replays an animation.
 - The page works from 400 px (beside a thread) to a full window with no sideways scrolling, by keyboard, with a visible focus ring; the ridge and the links graph each have a text alternative.
@@ -64,3 +64,7 @@ Ask first:
 ## Open questions
 
 - Should the page follow T3 Code's own theme when there is one? Offered and not picked (2026-12-18); the vault folder was picked instead.
+
+## Credits
+
+The 0.18.3 polish (a plain ground, muted counts and marks, red only where this file lists it) follows an audit with [unslop](https://github.com/heydamir/unslop) by Damir Sokolovsky, licensed [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); its order of fixes was adapted to Ridge's tokens.

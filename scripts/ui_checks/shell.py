@@ -895,3 +895,70 @@ def check_new_in_the_log_is_in_the_text_colour(site: Callable[..., Site]) -> Non
     new = page.locator("#app .new").first
     new.wait_for()
     assert new.evaluate("el => getComputedStyle(el).color") == role_color(page, "--text")
+
+
+# --- v18/05: red only where DIRECTION.md lets it be ---------------------------
+
+WAITS, HERE, ACTION, PREVIEW, NEAR, RIDGE = ("what waits on you", "where you are", "the one action of a view", "a preview of the theme",
+                                             "the fullness number of a thread near its limit", "the ridge line")
+RED_ALLOWED: dict[str, str] = {
+    "#bar dd.numeral.accent": f"{WAITS}: the Waiting tile's value",
+    ".kind.accent, .item.question .kind": f"{WAITS}: a question's kind word",
+    ".item.failed .kind": f"{WAITS}: a failure's kind word",
+    ".bad, .bad *": f"{WAITS}: a failure's error text",
+    "#rail .count .dot.accent": f"{WAITS}: Health's rail dot",
+    ".state .dot.accent": f"{WAITS}: Home's \"Waiting on your answer\"",
+    ".question": f"{WAITS}: the thread page's question border",
+    ".first-wait": f"{WAITS}: the project view's first waiting item",
+    ".settings-tabs a[aria-current=page]": f"{HERE}: Settings' current tab",
+    ".graph .centre, .graph .ring": f"{HERE}: the links graph's current note",
+    "button.main, a.main, a.button.filled": ACTION,
+    ".tile.on": f"{ACTION}: the picked tile",
+    ".swatches i, .sample, .sample *": f"{PREVIEW}: Settings' Appearance swatches and sample",
+    ".numeral.big.accent": NEAR,
+    ".ridge-plot .line, .ridge-plot line.limit, .ridge-plot circle.end": RIDGE,
+    ".ridge-plot .label.limit *, .ridge-plot .label.now *": f"{RIDGE}: its COMPACTS AT and NOW labels",
+    ".brand .mark rect": "the brand mark",
+}
+"""Each red DIRECTION.md's "What the accent may mark" permits: a selector the
+red element matches, and the reason. Drawn by pseudo-elements or box
+shadows, and so not walked: the rail's current-page edge (where you are), the
+square before a section label, the newest timeline dot, the project's tile."""
+
+ONE_ACTION = "#app button.main, #app a.main, #app a.button.filled"
+RED_VIEWS = ("#/", "#/thread", f"#/project/{BAKERY}", *(f"#/settings/{tab}" for tab in ("appearance", "home", "context", "access", "machines", "about")),
+             "#/memories", "#/search/oven", f"#/note/{OVEN}", "#/log", "#/health")
+
+
+def check_red_marks_only_what_direction_lets_it(site: Callable[..., Site]) -> None:
+    """Every red on every view, night and day at 1280 px, is one
+    DIRECTION.md names; a view holds at most one filled action."""
+    s = site(shop, page_world)
+    rail = json.loads(json.dumps(RAIL))
+    rail["counts"].update(waiting=2, health_to_fix=2, near=1)
+    asked = [{"kind": "question", "title": f"{title} is waiting on your answer", "question": words, "thread": thread, "project": "Bakery",
+              "link": f"https://app.t3.codes/threads/env-page/{thread}", "detail": None, "note": None, "command": None}
+             for thread, title, words in (("thread-z", "Plan the beds", "Water at dawn or at dusk?"), ("thread-y", "Price list", None))]
+
+    def waiting_and_railed(home: dict) -> None:
+        home["rail"] = rail
+        if "items" not in home.get("waiting", {}):
+            return
+        home["waiting"]["items"][:0] = json.loads(json.dumps(asked))
+        home["waiting"]["totals"]["question"] = home["waiting"]["totals"].get("question", 0) + len(asked)
+        home["waiting"]["total"] += len(asked)
+
+    answers(s.context, "/api/home", waiting_and_railed)  # type: ignore[arg-type]
+    page = s.beside(SHOP, at="#/")
+    page.set_viewport_size({"width": 1280, "height": 900})
+    page.get_by_role("link", name="Open in T3 Code").first.wait_for()
+    stray: list[str] = []
+    for appearance in ("dark", "light"):
+        page.emulate_media(color_scheme=appearance)
+        for at in RED_VIEWS:
+            go(page, at)
+            page.wait_for_timeout(150)
+            stray += [f"{appearance} {at}: {use['at']} ({use['red']})" for use in red_uses(page, RED_ALLOWED) if not use["allowed"]]
+            actions = page.locator(ONE_ACTION).count()
+            assert actions <= 1, f"{appearance} {at}: {actions} filled actions"
+    assert not stray, "red outside DIRECTION.md's list:\n" + "\n".join(dict.fromkeys(stray))

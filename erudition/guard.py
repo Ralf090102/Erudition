@@ -45,7 +45,7 @@ from __future__ import annotations
 import os
 import re
 import sys
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass
 from itertools import accumulate, zip_longest
 from pathlib import Path, PureWindowsPath
@@ -390,6 +390,33 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
     code = _ADMIN_CODE.search(command) if _PYTHON.search(command) else None
     if code:
         return f"{account} can't call erudition's {code.group(1)} from Python: only the personal account changes access"
+    for call in walk(command, cwd):
+        if call.program == "git":
+            reason = _git_block(call.args, call.here, account, can_write, call.redirected)
+            if reason:
+                return reason
+    return None
+
+
+@dataclass(frozen=True)
+class Call:
+    """One `git` or `gh` word of a command (`program` "git" or "gh") with the
+    words after it, or a whole segment (`program` ""). `here` is the folder
+    it runs in as far as the guard can follow, else None; a segment's is None
+    once a `cd` word or `env -C` appears in it. `redirected`: a `GIT_*`
+    variable moves the git dir or work tree."""
+
+    program: str
+    args: list[str]
+    here: Path | None
+    redirected: bool
+    raw: str = ""
+
+
+def walk(command: str, cwd: str | None) -> Iterator[Call]:
+    """Every segment of `command` and every `git` and `gh` word in it, with
+    the folder each runs in. The working repo follows a plain `cd` or
+    `pushd` that starts a segment and carries only across `&&`."""
     redirected = bool(_GIT_ENV.search(command))
     here: Path | None = None if redirected else (Path(cwd) if cwd else None)
     changed_folder = False
@@ -402,18 +429,56 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
         elif words:
             if _ENV_CHDIR.search(raw):
                 here = None
+            moves = any(word in _CD_WORDS for word in words)
+            yield Call("", words, None if moves else here, redirected, raw)
             after_git = False
             for i, word in enumerate(words):
-                if _is_git(word.strip("`$")):
-                    reason = _git_block(words[i + 1 :], here, account, can_write, redirected)
-                    if reason:
-                        return reason
-                    after_git = True
+                name = _program(word.strip("`$"))
+                if name in ("git", "gh"):
+                    yield Call(name, words[i + 1 :], here, redirected, raw)
+                    after_git = after_git or name == "git"
                 elif word in _CD_WORDS and not after_git:
                     here = None
         if changed_folder and joiner.strip() != "&&":
             here = None
-    return None
+
+
+@dataclass(frozen=True)
+class GitCall:
+    """A git invocation read: its global options as (option, value), the
+    subcommand and its arguments, and the folder it runs in, or None when
+    the guard can't place it."""
+
+    options: list[tuple[str, str]]
+    sub: str | None
+    rest: list[str]
+    repo: Path | None
+
+
+def read_git(args: list[str], here: Path | None, redirected: bool = False) -> GitCall:
+    """`args` after a `git` word. Once the git dir or work tree is redirected
+    (`--git-dir`, `--work-tree`, a `GIT_*` variable), no `-C` places the repo
+    again: git honours the redirect after `-C`."""
+    repo, placed = here, here is not None
+    options: list[tuple[str, str]] = []
+    i = 0
+    while i < len(args) and args[i].startswith("-"):
+        option, _, inline = args[i].partition("=")
+        takes_value = option in _GLOBAL_OPTIONS_TAKING_A_VALUE and not inline
+        value = inline or (args[i + 1] if takes_value and i + 1 < len(args) else "")
+        options.append((option, value))
+        if option in _UNPLACEABLE:
+            redirected = True
+        elif option == "-C":
+            absolute = _place(None, value)
+            moved = absolute if absolute is not None else _place(repo, value)
+            if moved is None:
+                placed = False
+            else:
+                repo, placed = moved, placed or absolute is not None
+        i += 2 if takes_value else 1
+    sub, rest = (args[i], args[i + 1 :]) if i < len(args) else (None, [])
+    return GitCall(options, sub, rest, None if redirected or not placed else repo)
 
 
 def _plain_cd(raw: str, words: list[str]) -> bool:
@@ -425,39 +490,21 @@ def _plain_cd(raw: str, words: list[str]) -> bool:
 
 def _git_block(args: list[str], here: Path | None, account: str, can_write: RepoCheck,
                redirected: bool = False) -> str | None:
-    """Why this git invocation is refused, else None. Once the git dir or
-    work tree is redirected (`--git-dir`, `--work-tree`, a `GIT_*` variable),
-    no `-C` places the repo again: git honours the redirect after `-C`."""
-    repo, placed = here, here is not None
-    i = 0
-    while i < len(args) and args[i].startswith("-"):
-        option, _, inline = args[i].partition("=")
-        takes_value = option in _GLOBAL_OPTIONS_TAKING_A_VALUE and not inline
-        value = inline or (args[i + 1] if takes_value and i + 1 < len(args) else "")
-        if option in _UNPLACEABLE:
-            redirected = True
-        elif option in _CONFIG_OPTIONS and value.lower().startswith(_REDIRECT_KEYS):
+    """Why this git invocation is refused, else None."""
+    call = read_git(args, here, redirected)
+    for option, value in call.options:
+        if option in _CONFIG_OPTIONS and value.lower().startswith(_REDIRECT_KEYS):
             return f"{account} can't change a repo's remotes (git {option} {value.split('=', 1)[0]})"
-        elif option == "-C":
-            absolute = _place(None, value)
-            moved = absolute if absolute is not None else _place(repo, value)
-            if moved is None:
-                placed = False
-            else:
-                repo, placed = moved, placed or absolute is not None
-        i += 2 if takes_value else 1
-    if i >= len(args):
-        return None
-    sub, rest = args[i], args[i + 1 :]
+    sub, rest = call.sub, call.rest
     if sub == "remote" and rest and rest[0] in _REMOTE_CHANGES:
         return f"{account} can't change a repo's remotes (git remote {rest[0]})"
     if sub == "config" and _config_writes_remote(rest):
         return f"{account} can't change a repo's remotes (git config)"
     if sub not in ("commit", "push"):
         return None
-    if redirected or not placed or repo is None:
+    if call.repo is None:
         return f"{account} can't {sub} here: can't tell which repo"
-    return can_write(repo)
+    return can_write(call.repo)
 
 
 def _config_writes_remote(rest: list[str]) -> bool:

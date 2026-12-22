@@ -862,3 +862,41 @@ def check_memories_say_when_a_project_couldnt_be_found(site: Callable[..., Site]
     page.locator(".memory summary").first.wait_for()
     page.locator("#app .bad").get_by_text("Some memories' projects couldn't be found.").wait_for()
     assert "No vault here." in page.locator("#app .bad").inner_text()
+
+
+# --- v18/04: red off decoration --------------------------------------------
+
+
+def check_search_names_a_hits_kind_in_words_and_a_memorys_place_plainly(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/search/oven")
+    page.locator(".hit").first.wait_for()
+    assert page.locator(".hit .tag").count() == 0
+    muted = role_color(page, "--text-muted")
+    kinds = page.locator(".hit .kind").evaluate_all("all => all.map(kind => [kind.textContent, getComputedStyle(kind).color])")
+    assert kinds and len(kinds) == page.locator(".hit").count() and {colour for _, colour in kinds} == {muted}, kinds
+    memory = page.locator(".hit", has_text="Deploying the shop")
+    assert "code-shop" in memory.inner_text() and "-code-shop" not in memory.inner_text(), memory.inner_text()
+    in_vault = page.locator(".hit", has=page.locator("a[data-k*=\"Memory/style.md\"]"))
+    assert "In your notes" in in_vault.inner_text(), in_vault.inner_text()
+
+
+def check_a_ticked_box_is_in_the_text_colour(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at=f"#/note/{BAKERY}")
+    page.locator("#app input[type=checkbox]").first.wait_for()
+    text = role_color(page, "--text")
+    assert page.locator("#app input[type=checkbox]").first.evaluate("el => getComputedStyle(el).accentColor") == text
+    drawn = page.evaluate("""() => { const at = document.querySelector('#app .text') ?? document.querySelector('#app');
+      const box = Object.assign(document.createElement('input'), {type: 'checkbox', disabled: true, checked: true});
+      const holder = document.createElement('div'); holder.className = 'text'; holder.append(box); at.append(holder);
+      const said = getComputedStyle(box).backgroundColor; holder.remove(); return said; }""")
+    assert drawn == text, (drawn, text)
+
+
+def check_the_projects_first_waiting_item_has_a_muted_index(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at=f"#/project/{BAKERY}")
+    n = page.locator(".first-wait .kind .n")
+    n.wait_for()
+    assert n.text_content() == "01" and n.evaluate("el => getComputedStyle(el).color") == role_color(page, "--text-muted")

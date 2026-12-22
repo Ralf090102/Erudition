@@ -544,3 +544,50 @@ def test_v6_a_log_line_in_any_case_is_visible_to_its_writer(v6_server, vault_pat
 def test_v6_an_unknown_pending_id_is_logged(v6_server, vault_path):
     assert v6_server.resolve_pending("deadbeef", "approve").startswith("Refused:")
     assert _refusals(vault_path)[-1]["surface"] == "resolve_pending"
+
+
+# --- review policy (0.18.2) ------------------------------------------------
+
+AMBER = "01-Projects/Tundra/Amber/Amber.md"
+
+
+def _front(vault, extra: str) -> str:
+    path = vault / AMBER
+    path.write_text(path.read_text(encoding="utf-8").replace("status: building\n", f"status: building\n{extra}"),
+                    encoding="utf-8")
+    return path.read_text(encoding="utf-8")
+
+
+@pytest.mark.parametrize(("start", "old", "new"), [
+    ("", "status: building\n", "status: building\nreview: none\n"),
+    ("review: required\n", "review: required\n", "review: none\n"),
+    ("review: required\n", "review: required\n", "review: NONE\n"),
+    ("review: required\n", "review: required\n", ""),
+    ("review: required\n", "review: required\n", "review:\n"),
+])
+def test_a_work_account_cannot_loosen_a_projects_review(scoped_server, vault, start, old, new):
+    before = _front(vault, start)
+    result = scoped_server.str_replace_in_note(AMBER, old, new)
+    assert result.startswith("Refused:") and "review" in result, result
+    assert (vault / AMBER).read_text(encoding="utf-8") == before
+    loosened = before.replace(old, new, 1)
+    assert scoped_server.write_note(AMBER, loosened, overwrite=True).startswith("Refused:")
+    assert (vault / AMBER).read_text(encoding="utf-8") == before
+
+
+def test_a_work_account_cannot_create_a_project_that_needs_no_review(scoped_server, vault):
+    text = "---\ntype: project\nreview: none\n---\n\n## Why\nx\n"
+    assert scoped_server.write_note("01-Projects/Tundra/New/New.md", text).startswith("Refused:")
+    assert not (vault / "01-Projects/Tundra/New/New.md").exists()
+
+
+def test_a_work_account_may_require_review_and_edit_around_it(scoped_server, vault):
+    _front(vault, "review: none\n")
+    assert scoped_server.str_replace_in_note(AMBER, "review: none\n", "review: required\n").startswith("Written:")
+    assert scoped_server.str_replace_in_note(AMBER, "Client app.", "Client app, v2.").startswith("Written:")
+    assert "review: required" in (vault / AMBER).read_text(encoding="utf-8")
+
+
+def test_the_personal_account_may_set_review_none(personal, vault):
+    _front(vault, "review: required\n")
+    assert personal.str_replace_in_note(AMBER, "review: required\n", "review: none\n").startswith("Written:")

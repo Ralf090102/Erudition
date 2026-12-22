@@ -1080,7 +1080,8 @@ def check_every_tiles_label_fits_one_line(site: Callable[..., Site]) -> None:
     """The plan's S3: a label that wraps reads as two labels."""
     s = site(shop, page_world)
     page = s.beside(SHOP)
-    views = ["#/", f"#/project/{BAKERY}", "#/memories", *(f"#/settings/{tab}" for tab in ("appearance", "home", "context", "access", "machines", "about"))]
+    views = ["#/", f"#/project/{BAKERY}", "#/memories", "#/health", "#/log",
+             *(f"#/settings/{tab}" for tab in ("appearance", "home", "context", "access", "machines", "about"))]
     for width in (1280, 560):
         page.set_viewport_size({"width": width, "height": 900})
         for appearance in ("light", "dark"):
@@ -1111,3 +1112,30 @@ def check_a_tile_shows_a_short_label_and_reads_its_full_name(site: Callable[...,
     names = [dt.text_content() for dt in page.locator("#bar dt .unseen").all()]
     assert names == ["Objectives done", "Waiting on you", "Last touched"], names
     no_findings(page)
+
+
+# --- v18/04: red off decoration --------------------------------------------
+
+
+def check_a_waiting_cards_index_is_muted_and_its_kind_keeps_its_colour(site: Callable[..., Site]) -> None:
+    """DIRECTION.md: red marks what waits on you, not its number."""
+    s = stubbed(site, threads(), home=asking(question("thread-x", "Plan the beds", None)))
+    page = s.page
+    page.locator(".item.question .kind .n").first.wait_for()
+    muted, accent = role_color(page, "--text-muted"), role_color(page, "--accent")
+    numbers = page.locator(".item .kind .n").evaluate_all("all => all.map(n => getComputedStyle(n).color)")
+    assert numbers and set(numbers) == {muted}, (numbers, muted)
+    assert page.locator(".item.question .kind").first.evaluate("el => getComputedStyle(el).color") == accent
+
+
+def check_an_account_tag_sits_on_the_neutral_surface(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    for appearance in ("light", "dark"):
+        page.emulate_media(color_scheme=appearance)
+        go(page, "#/")
+        page.locator("#app .tag").first.wait_for()
+        probe = page.evaluate("""() => { const i = document.createElement('i'); i.style.background = 'var(--code-bg)'; document.body.append(i);
+          const said = getComputedStyle(i).backgroundColor; i.remove(); return said; }""")
+        grounds = page.locator("#app .tag").evaluate_all("all => all.map(tag => getComputedStyle(tag).backgroundColor)")
+        assert set(grounds) == {probe}, (appearance, grounds, probe)
