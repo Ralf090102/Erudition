@@ -240,7 +240,7 @@ function roadmap(path) {
   return h("section", {class: "roadmap", "aria-label": "Roadmap"}, head("Roadmap", versions.length ? h("span", {class: "mono muted"}, plural(versions.length, "version")) : null),
     error ? [bad(`The roadmap couldn't be read: ${sentence(error)}`), h("p", {}, btn("Try again", () => readRoadmap(path), `roadmap again ${path}`))] : null,
     given?.board_unread ? h("p", {class: "muted"}, "The board couldn't be read.") : null,
-    versions.length ? h("ol", {class: "timeline untimed"}, versions.map(version => h("li", {class: version.open ? "now" : null}, aVersion(path, version))))
+    versions.length ? h("ol", {class: "timeline untimed"}, versions.map(version => h("li", {class: /^building$/i.test(version.status) ? "now" : null}, aVersion(path, version))))
       : given && !given.board_unread ? h("p", {class: "muted"}, given.state === "missing" ? "The repo isn't on this machine." : "No roadmap yet.") : null);
 }
 function aVersion(path, version) {

@@ -934,6 +934,18 @@ def planned(vault: Path) -> None:
         "v10/plan.md": "---\nstatus: planning\n---\n\n# v10: Tarts\n\n## Goal\n\nTarts, too.\n"})
 
 
+def shouted(vault: Path) -> None:
+    """`Building`, as a person may write it."""
+    normal(vault)
+    specs(vault, {"v2/plan.md": page_world.SPECS["v2/plan.md"].replace("status: building", "status: Building")})
+
+
+def built(vault: Path) -> None:
+    """The Bakery's repo with every version done."""
+    normal(vault)
+    specs(vault, {rel: re.sub(r"(?m)^status: \w+$", "status: done", text) for rel, text in page_world.SPECS.items() if rel.endswith("plan.md")})
+
+
 def roadmap_of(page: Page) -> Locator:
     return view_of(page).locator(".roadmap")
 
@@ -978,6 +990,17 @@ def check_the_roadmap_opens_the_version_being_built(site: Callable[..., Site]) -
     roadmap_of(page).wait_for()
     page.wait_for_timeout(300)
     assert is_open(version_of(page, "v1")) and not is_open(version_of(page, "v2"))
+
+
+def check_only_a_version_being_built_has_the_filled_dot(site: Callable[..., Site]) -> None:
+    """With none being built the newest one opens, and nothing says it is
+    being built."""
+    filled = "[...document.querySelectorAll('#app .roadmap .timeline > li.now .version b')].map(el => el.textContent)"
+    for vault, opened, building in ((shouted, "v2", ["v2"]), (built, "v3", [])):
+        page = site(vault, page_world).page
+        go(page, PROJECT)
+        roadmap_of(page).wait_for()
+        assert is_open(version_of(page, opened)) and page.evaluate(filled) == building, (opened, page.evaluate(filled))
 
 
 def check_a_long_roadmap_is_cut_and_shows_the_rest_on_a_click(site: Callable[..., Site]) -> None:

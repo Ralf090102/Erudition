@@ -356,6 +356,18 @@ def test_a_file_that_links_out_of_the_repo_isnt_read(repo, tmp_path):
     assert "v12" not in by_name(repo)
 
 
+def test_a_link_that_leads_to_itself_is_no_file(repo, tmp_path):
+    """Following one raises RuntimeError before Python 3.13."""
+    for path in (repo / "specs/board.md", repo / "specs/v9/plan.md"):
+        path.unlink(missing_ok=True)
+        path.parent.mkdir(exist_ok=True)
+        link(path, path, folder=False)
+    assert sorted(by_name(repo)) == ["v1", "v11", "v2"] and roadmap.read(repo)["board_unread"] is False
+    shop = render.Entry("Shop", "p.md", repo=repo.name)
+    render._attach_board(shop, str(repo.parent))
+    assert shop.repo_path and shop.board is None
+
+
 def test_a_repo_swapped_for_a_link_once_it_is_judged_isnt_read(repo, tmp_path):
     """The folder is judged, then read; who owns it may change it between."""
     other = tmp_path / "Other"

@@ -55,11 +55,15 @@ def repo_folder(name: str, projects_root: str | Path | None) -> Path | None:
 
 def spec(repo: Path, name: str) -> str | None:
     """The text of `specs/<name>`, None when there is none. A file that lies
-    outside the repo once links are followed counts as not there; one that
-    can't be read raises OSError or UnicodeDecodeError. `repo` is a path with
-    its links followed and isn't followed again: a repo that became a link
-    since it was judged holds nothing."""
-    path = (repo / "specs" / name).resolve()
+    outside the repo once links are followed, or a link that leads to itself,
+    counts as not there; one that can't be read raises OSError or
+    UnicodeDecodeError. `repo` is a path with its links followed and isn't
+    followed again: a repo that became a link since it was judged holds
+    nothing."""
+    try:
+        path = (repo / "specs" / name).resolve()
+    except RuntimeError:
+        return None
     if not path.is_relative_to(repo) or not path.is_file():
         return None
     return path.read_text(encoding="utf-8-sig")
