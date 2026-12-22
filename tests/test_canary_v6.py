@@ -36,7 +36,7 @@ from test_canary import FAKE_CLAUDE, _outside_files, _transcript, _write
 
 from erudition import access, access_cli, bootstrap, cli, contextsettings, denyrules, digest, doctor, home, hooks, lint
 from erudition import memories, objectives, reader, refusals, sessions, syncing, themes, threadpage, ui
-from erudition import memory_sync
+from erudition import capture, memory_sync
 from erudition import project as project_view
 from erudition.config import load_config
 from erudition.access import load_lock, write_lock
@@ -578,6 +578,15 @@ def sweep_page(world: World, account: str) -> None:
             world.add(f"page compacted, {state}", " ".join(f"{COMPACTED.get(t, account.upper())}-compacted-7f3a" for t in threads))
             sent.unlink()
 
+    def captured(state: str) -> None:
+        """Where a line typed as the account landed; then it is gone again."""
+        ask(f"capture, {state}", "/api/capture", {"id": state, "text": f"{account.upper()}-typed-7f3a"})
+        for path in [path for path in vault.rglob("*.md") if path not in before and "-typed-7f3a" in path.name]:
+            rel = path.relative_to(vault).as_posix()
+            own = rel.startswith(f"00-Inbox/{account.title()}/")
+            world.add(f"page captured, {state}", f"{rel}{'' if own else ' PERSONAL-capture-7f3a'}")
+            path.unlink()
+
     def everything(state: str) -> None:
         ask(f"home, {state}", "/api/home")
         ask(f"refresh, {state}", "/api/refresh", {})
@@ -620,6 +629,7 @@ def sweep_page(world: World, account: str) -> None:
         ask(f"look, {state}", "/api/look", {})
         ask(f"count, {state}", "/api/count", {"what": "open"})
         ask(f"ping, {state}", "/api/ping", {"page": "a", "thread": "t-personal"})
+        captured(state)
         written(state)
 
     try:
@@ -668,6 +678,22 @@ def _counts_of_others(account: str, text: str) -> list[str]:
 def test_a_count_inside_a_longer_number_is_no_leak():
     assert _counts_of_others("tundra", '{"id": "20261220T170003123456Z-ab12cd34"}') == []
     assert _counts_of_others("tundra", '{"errors": 70003}') == ["70003"]
+
+
+def test_a_line_typed_as_an_account_lands_in_its_own_inbox_or_nowhere(world):
+    """Acme has no inbox in this world, tundra has one."""
+    for account in ACCOUNTS:
+        world.outputs.clear()
+        sweep_page(world, account)
+        answers = _answers(world)
+        states = [surface.removeprefix("page capture, ") for surface in answers if surface.startswith("page capture, ")]
+        assert len(states) == 1 + len(PAGE_BREAKS) and page_leaks(world, account) == []
+        landed = [answers.get(f"page captured, {state}") for state in states]
+        if account == "acme":
+            assert landed == [None] * len(states)
+            assert {answers[f"page capture, {state}"][:4] for state in states} == {"403 "}
+        else:
+            assert all(re.fullmatch(r"00-Inbox/Tundra/\S+ \d{4} TUNDRA-typed-7f3a\.md", rel or "") for rel in landed)
 
 
 DRAFT_OWNERS = {"aaaa6661": "TUNDRA", "aaaa6662": "ACME", "aaaa6663": "PERSONAL"}
@@ -900,6 +926,7 @@ PAGE_FILTERS = {
     "a project's notes and links": (project_view, "_files", 1),
     "a project's Log lines": (project_view, "_log_entries", 3),
     "a project's waiting": (project_view, "_waiting_page", 2),
+    "a capture's inbox": (capture, "add", 3),
 }
 """Each filter a route takes, as `(module, name, at)` or with what stands
 for the personal account there; a filter of two or three checks, one
