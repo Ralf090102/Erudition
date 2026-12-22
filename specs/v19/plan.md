@@ -1,6 +1,6 @@
 ---
 version: v19
-status: building
+status: done
 build: sequential
 ---
 
@@ -72,3 +72,4 @@ What the code already holds (mapped 2026-12-21):
   - A fresh critic then read every ticket against the code: 21 findings and 13 small ones, all taken. The largest: a capture asks for a sync, and its Undo goes when it is sent; the rail hears `/` before the peek can; a missing repo tells a work account nothing.
   - **06, 07:** no reviewer is needed in this repo since 0.18.2, so the agent merges on green; the pin's lessons from v18's smoke run.
 - 2026-12-22, the sweep of the whole version (06), six findings, all fixed: a link that leads to itself in a repo's `specs/` ended the whole Dashboard on Python 3.11 and 3.12; Undo on "Added to inbox" under an open peek put the line where nobody could reach it (the peek closes first); a bullet starting with "p" broke in the peek, a short one in the note view too (before v19); a list that starts at 3 was numbered from 1 in the peek; a finished version had the dot of one being built.
+- 2026-12-22 (07, smoke run, and the close by the user): 0.19.0 runs on both machines, and the walk on the Mac found no bug. The vault's interface leaves `00-Inbox/` out of lint, so D10's rule for a capture runs only once the note is moved. Not reported: a capture seen in an open Obsidian window, and the page on Windows.
