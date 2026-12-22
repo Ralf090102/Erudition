@@ -104,12 +104,92 @@ def check_the_story(site: Callable[..., Site]) -> None:
     assert page.locator("#story details a").all_inner_texts() == ["Beds", "Garden", "Oven", "Bakery"]
     many = [{"kind": "logged", "at": f"2026-03-{9 - i // 30:02}T10:{59 - i % 30}:00Z", "project": "Bakery", "what": f"Line {i}", "outcome": ""}
             for i in range(70)]
-    answers(page, "/api/thread", lambda said: said.update(story={"events": many, "more": True}))
+    answers(page, "/api/thread", lambda said: said.update(story={"events": many, "more": True, "commands": [], "commands_more": 0}))
     page.get_by_text("Line 29").wait_for(timeout=8_000)
     assert page.locator("#story .story > li").count() == 30 and page.locator("#story h3").first.inner_text() == "Yesterday"
     page.get_by_role("button", name="Show more").click()
     page.get_by_role("button", name="Show more").click()
     assert page.locator("#story .story > li").count() == 70 and page.get_by_text("What happened before this isn't listed.").count() == 1
+
+
+def check_the_storys_commands(site: Callable[..., Site], shots: Path) -> None:
+    """Behind "Show commands", in their place by time: a command ends the
+    run of reads around it (v19/04). The choice outlives a reload."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(".change").wait_for()
+    toggle = page.locator("#story .section-head").get_by_role("button", name=re.compile("commands"))
+    assert toggle.count() == 0, "a toggle with no command to show"
+    log = talk(s.vault)
+    log.tool("mcp__my-notes__read_note", {"path": BAKERY}, "x", 89_000)
+    log.tool("Bash", {"command": "make build\nmake test"}, "built", 89_100)
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x", 89_200)
+    log.tool("Bash", {"command": "./open.sh --now"}, "no such oven", 89_300, error=True)
+    save(s.vault, log)
+    rows = page.locator("#story .story > li")
+
+    def told() -> list[str]:
+        return [squeeze(text).split(" ", 1)[1] for text in rows.all_inner_texts()]
+
+    toggle.wait_for(timeout=8_000)
+    closed = told()
+    assert closed[0].startswith("Read 2 notes") and not [row for row in closed if "make" in row or "open.sh" in row], closed
+    toggle.click()
+    assert told() == ["./open.sh --now failed", "Read Oven", "make build…", "Read Bakery", *closed[1:]], told()
+    times = page.locator("#story .story > li > .at").all_inner_texts()
+    assert times == sorted(times, reverse=True), times
+    assert rows.locator("code").all_inner_texts() == ["./open.sh --now", "make build…"]
+    colour = "el => getComputedStyle(el).color"
+    assert rows.get_by_text("failed", exact=True).evaluate(colour) == rows.locator(".at").first.evaluate(colour)
+    for scheme in ("light", "dark"):
+        page.emulate_media(color_scheme=scheme)
+        for width in WIDTHS:
+            page.set_viewport_size({"width": width, "height": 900})
+            page.wait_for_timeout(50)
+            no_findings(page)
+            fits(page, f"the commands at {width}")
+            page.locator("#story").screenshot(path=shots / f"commands-{scheme}-{width}.png")
+    page.reload()
+    page.get_by_role("button", name="Hide commands").wait_for()
+    assert rows.locator("code").count() == 2
+    page.get_by_role("button", name="Hide commands").click()
+    assert told() == closed and toggle.text_content() == "Show commands"
+    page.reload()
+    page.locator(".change").wait_for()
+    assert told() == closed
+
+
+def check_commands_hide_no_event(site: Callable[..., Site]) -> None:
+    """The events cut to 30 are the same with the commands shown; a command
+    older than the oldest of them waits for "Show more"."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    page.locator(".change").wait_for()
+    events = [{"kind": "logged", "at": f"2026-03-{9 - i // 30:02}T10:{59 - i % 30}:00Z", "project": "Bakery", "what": f"Line {i}", "outcome": ""}
+              for i in range(70)]
+    ran = [{"kind": "command", "at": at, "said": said, "failed": False} for at, said in (
+        ("2026-03-09T10:59:30Z", "make newest"), ("2026-03-09T10:45:30Z", "make near"), ("2026-03-09T05:00:00Z", "make older"),
+        ("2026-03-01T05:00:00Z", "make oldest"))]
+    story = {"events": events, "more": False, "commands": ran, "commands_more": 50}
+    answers(page, "/api/thread", lambda said: said.update(story=story))
+    page.get_by_text("Line 29").wait_for(timeout=8_000)
+    rows, codes = page.locator("#story .story > li"), page.locator("#story code")
+    shown = rows.all_inner_texts()
+    page.get_by_role("button", name="Show commands").click()
+    assert [row for row in rows.all_inner_texts() if "make" not in row] == shown and len(shown) == 30
+    assert codes.all_inner_texts() == ["make newest", "make near"] and page.get_by_text("earlier commands").count() == 0
+    page.get_by_role("button", name="Show more").click()
+    assert codes.all_inner_texts() == ["make newest", "make near", "make older"]
+    page.get_by_role("button", name="Show more").click()
+    assert codes.all_inner_texts() == [one["said"] for one in ran] and rows.count() == 74
+    assert page.locator("#story > *").last.inner_text() == "50 earlier commands"
+    page.get_by_role("button", name="Hide commands").click()
+    assert page.get_by_text("earlier commands").count() == 0 and rows.count() == 70
+    page.get_by_role("button", name="Show commands").click()
+    story.update(events=[], commands=ran[:1], commands_more=0)
+    soon(page, lambda: codes.all_inner_texts() == ["make newest"] and rows.count() == 1)
+    page.get_by_role("button", name="Hide commands").click()
+    assert rows.count() == 0 and page.get_by_text("Nothing yet. Notes this thread reads or changes show here.").count() == 1
 
 
 def check_a_thread_without_a_story_says_why(site: Callable[..., Site]) -> None:

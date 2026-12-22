@@ -51,7 +51,7 @@ NAMED = {
     "": "a command",
     "\n \n": "a command",
     "/opt/acme/bin/git status": "git status",
-    "'' acme": "a script",
+    "git -C '' status": "git status",
     "uvx --from acme-tools ruff check": "uvx ruff",
     "uv run " * 400 + "pytest": "uv run uv run uv run",
 }
@@ -83,7 +83,7 @@ def test_the_personal_page_reads_the_first_line():
     assert commands.first_line(" \n") == "a command"
 
 
-@pytest.mark.parametrize("before", [0, 170, 195])
+@pytest.mark.parametrize("before", [0, 170, 186])
 def test_a_secret_is_masked_also_where_the_line_is_cut(before):
     secret = secrets.token_hex(24)
     said = commands.first_line(f"{'x' * before} API_KEY={secret} make")

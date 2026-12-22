@@ -6,6 +6,7 @@
 .thread-top { display: grid; gap: 6px; }
 .thread-top .doing { display: flex; align-items: center; }
 .thread .section-head { display: flex; justify-content: space-between; align-items: baseline; gap: var(--spacing-md); padding: 6px 0 10px; }
+.thread .section-head > div { display: flex; gap: var(--spacing-md); }
 .thread .section-head button.text { text-decoration: none; color: var(--text-muted); }
 .thread .section-head button.text:hover { color: var(--accent); }
 

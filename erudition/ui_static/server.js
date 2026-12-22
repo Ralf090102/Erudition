@@ -7,13 +7,13 @@ import {time} from "./format.js";
 const BEAT_MS = 5_000, QUIET_BEATS = 6;
 const PAGE = crypto.randomUUID();
 
-function kept(name) {
+export function kept(name) {
   try { return sessionStorage.getItem(name); } catch { return null; }
 }
-function keep(name, value) {
+export function keep(name, value) {
   try {
     value ? sessionStorage.setItem(name, value) : sessionStorage.removeItem(name);
-  } catch { /* Blocked storage: the login lasts until a reload. */ }
+  } catch { /* Blocked storage: it lasts until a reload. */ }
 }
 export function recall() {
   S.key ??= kept("key");

@@ -6,7 +6,7 @@
 import {S, address, draw, drawSoon, say} from "./state.js";
 import {h, btn, title, card, muted, bad, failed, reason} from "./dom.js";
 import {plain, plural, shortDay, t3Link, when} from "./format.js";
-import {call, ask} from "./server.js";
+import {call, ask, keep, kept as stored} from "./server.js";
 import {panel, breakdown} from "./context.js";
 import {homeDoc} from "./rail.js";
 import {notify} from "./toasts.js";
@@ -18,6 +18,7 @@ import {seen} from "./compact.js";
 
 const POLL_MS = 5_000, STEP = 30;
 const kept = new Map();
+let commands = !!stored("commands");
 
 const id = () => S.route.arg || S.thread;
 function current() {
@@ -198,12 +199,14 @@ function question(doc) {
     t3Link(doc.link) ? h("a", {class: "button main", href: t3Link(doc.link), "data-k": "open in t3"}, "Open in T3 Code") : muted("Answer it in T3 Code."));
 }
 /* The story behind a ruler, its newest first, with "All N" while some are
-   folded away. */
+   folded away. Its commands are out of it until this tab asks for them. */
 function story(doc, t) {
-  const total = doc.story.events.length, part = storyPart(doc.story, doc.context, t.shown, () => { t.shown += STEP; draw(); });
+  const total = doc.story.events.length, part = storyPart(doc.story, doc.context, t.shown, () => { t.shown += STEP; draw(); }, commands);
+  const swap = () => { commands = !commands; keep("commands", commands ? "shown" : ""); draw(); };
   part.classList.add("rt");
   part.querySelector(":scope > h2").replaceWith(h("div", {class: "section-head"}, h("h2", {class: "section-label"}, "Story"),
-    total > t.shown ? btn(`All ${total}`, () => { t.shown = Infinity; draw(); }, "all story", "text mono") : null));
+    h("div", {}, doc.story.commands.length ? btn(commands ? "Hide commands" : "Show commands", swap, "commands", "text mono") : null,
+      total > t.shown ? btn(`All ${total}`, () => { t.shown = Infinity; draw(); }, "all story", "text mono") : null)));
   return part;
 }
 
@@ -217,7 +220,7 @@ function view() {
     doc.problems.map(problem => bad(`${PARTS[problem.part] ?? problem.part} couldn't be read. `, h("span", {class: "muted"}, problem.message))),
     isTrouble(doc.sync) ? h("section", {class: "card", "aria-label": "Sync"}, syncLine(doc.sync)) : null,
     h("div", {class: "sheet"}, context ? panel(doc, t.asking, own) : null, context ? breakdown(context, t.asking, own) : null,
-      doc.state === "ok" || doc.story.events.length ? story(doc, t) : null,
+      doc.state === "ok" || doc.story.events.length || doc.story.commands.length ? story(doc, t) : null,
       h("div", {class: "thread-side"}, draftsCard(doc.drafts, doc.project?.name, !doc.problems.some(problem => problem.part === "drafts")),
         doc.project ? projectCard(doc.project) : null)),
     isTrouble(doc.sync) ? null : h("footer", {}, syncLine(doc.sync)));
