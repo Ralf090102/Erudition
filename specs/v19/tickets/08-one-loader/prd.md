@@ -4,7 +4,7 @@ A cleanup after the release, with no new behaviour: one place that loads the con
 
 ## What differs today, and stays
 
-`load_config`, `load_manifest` and `load_interface` are called apart in 19 modules. The calls differ in three ways:
+`load_config`, `load_manifest` and `load_interface` are called apart in 20 modules. The calls differ in three ways:
 
 1. **The working folder.** `load_config()` reads `./erudition.toml` before the user-level file, and a session can write that file. The hooks of a work account, the repo hooks, the page and the deny rules skip it (`in_cwd=False`). The vault's own session hooks take `$CLAUDE_PROJECT_DIR` for the vault.
 2. **The manifest's place.** Callers that hold a config follow its `manifest_path`. `access`, `bootstrap`, `upgrade`, `lint --vault`, the context settings, the deny rules and git-guard's `projects_root` hold only a vault and read `System/machines.toml`, where the first two also write. `doctor` checks that file too, but publishes a machine's health by the config's `manifest_path`, which it is given without a config.

@@ -280,10 +280,17 @@ def test_the_server_and_the_page_read_the_interface_for_each_call(machine):
     threads = threadpage.Threads(load_config(in_cwd=False))
     assert "declares no note interface" in server.append_log_line("Garden", "watered the beds")
     before = threads._projects_root()
+    page = ui.Server(load_config(in_cwd=False), ui.Limits(), ("true",))
+    _write(machine / "mine/Work/Garden/Garden.md", "---\ntype: project\n---\n\nBeds.\n")
+    asked = {"query": "beds"}
+    found = [page.search(asked, None)["projects"]]
     _write(machine / "mine" / DEFAULT_MANIFEST_PATH, '[notes]\ninterface = "System/notes.toml"\n')
     _write(machine / "mine/System/notes.toml", ui_world.INTERFACE.replace("[folders]\n", '[folders]\nprojects = "Work"\n'))
     assert "is off" not in server.append_log_line("Garden", "watered the beds")
     assert (before, threads._projects_root()) == ("01-Projects", "Work")
+    found.append(page.search(asked, None)["projects"])
+    page.server_close()
+    assert found == [[], ["Garden"]]
 
 
 # --- the page ------------------------------------------------------------------------------

@@ -491,6 +491,20 @@ def test_unknown_host_is_asked_for_and_appended(setup, capsys, monkeypatch):
     assert "✅ host" in out
 
 
+def test_an_added_host_is_read_back_from_where_it_was_written(setup, capsys, monkeypatch):
+    """The config may name a manifest elsewhere; bootstrap goes by the default place."""
+    monkeypatch.setenv("ERUDITION_HOST", "newbox")
+    config = setup["home"] / ".config/erudition/erudition.toml"
+    config.parent.mkdir(parents=True)
+    config.write_text(f"vault_path = '{setup['vault']}'\nmanifest_path = 'System/this-vault.toml'\n", encoding="utf-8")
+    (setup["vault"] / "System/this-vault.toml").write_text("not = [toml\n", encoding="utf-8")
+
+    exit_code, out = _run(setup, capsys, ask=lambda question: "E:/Code" if "projects_root" in question else "E:/Files")
+
+    assert exit_code == 0, out
+    assert _settings(setup)["env"]["PROJECTS"] == "E:/Code"
+
+
 def test_unknown_host_under_yes_fails_and_appends_nothing(setup, capsys, monkeypatch):
     monkeypatch.setenv("ERUDITION_HOST", "newbox")
     before = (setup["vault"] / "System" / "machines.toml").read_bytes()
