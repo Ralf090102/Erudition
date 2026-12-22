@@ -119,6 +119,19 @@ def test_no_summary_without_git_sync_or_for_an_unlisted_machine(scoped, capsys, 
     assert not (scoped["vault"] / "System" / "health").exists()
 
 
+def test_doctor_publishes_beside_the_manifest_the_config_names(scoped, capsys):  # noqa: F811
+    vault, elsewhere = scoped["vault"], "Setup/this-vault.toml"
+    config = Path.home() / ".config/erudition/erudition.toml"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    kept = config.read_text(encoding="utf-8") if config.exists() else f"vault_path = '{vault}'\n"
+    config.write_text(kept + f"manifest_path = '{elsewhere}'\n", encoding="utf-8")
+    (vault / "Setup").mkdir()
+    (vault / elsewhere).write_text((vault / DEFAULT_MANIFEST_PATH).read_text(encoding="utf-8")
+                                   + "\n[git_sync]\nenabled = true\n", encoding="utf-8")
+    run_doctor(vault)
+    assert not summary(vault).exists() and (vault / "Setup/health/thisbox.json").is_file(), capsys.readouterr()
+
+
 def test_a_failed_publish_is_one_stderr_line(synced, capsys):
     vault = synced["vault"]
     expected = run_doctor(vault, "--json")
