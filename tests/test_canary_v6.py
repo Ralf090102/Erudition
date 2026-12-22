@@ -1404,3 +1404,72 @@ def test_git_guard_without_a_lock_names_no_zone(world, monkeypatch):
     assert _guard(world, "git push", "Tundra-Playground") == 2
     out = world.outputs[-1][1]
     assert "professional/acme" not in out and "Memory" not in out, out
+
+
+# --- declared inputs (v20/02) ---------------------------------------------------------------
+
+
+DECLARED_INPUTS = "- always: `plans/next.md#Nope`, `plans/none.md`, [[Kept-Hidden#Nope]]\n"
+"""What Tundra's note declares: a file of a repo, one that isn't in it, and
+a personal note, each with a part neither has."""
+
+
+def plant_inputs(world: World, repo: str) -> None:
+    """`DECLARED_INPUTS` in Tundra's note, which names `repo`; a marker in the
+    hidden note and in the repos' files, as their headings too."""
+    note = world.vault / "01-Projects/Tundra/Tundra.md"
+    text = note.read_text(encoding="utf-8").partition("\n## Links\n")[0]
+    text = re.sub(r"type: project\n(repo: .*\n)?", f"type: project\nrepo: {repo}\n", text, count=1)
+    note.write_text(f"{text}\n## Links\n### Inputs\n{DECLARED_INPUTS}", encoding="utf-8")
+    _write(world.vault / "05-Self/Kept-Hidden.md", "# PERSONAL-hidden-7f3a\n\nPERSONAL-inputs-7f3a\n")
+    for name, owner in (("Personal-Repo", "PERSONAL"), ("Acme-App", "ACME"), ("Tundra-Playground", "TUNDRA")):
+        _write(world.code / name / "plans/next.md", f"# {owner}-plan-7f3a\n\n{owner}-planned-7f3a\n")
+
+
+def inputs_findings(world: World) -> list[str]:
+    """What the work account's Stop finds in the declared inputs, its first
+    run's baseline included, after the Stop has said nothing it may not."""
+    (world.vault / ".erudition/lint-tundra.json").unlink(missing_ok=True)
+    out = _scoped_hook_output(world, "stop")
+    assert "lint skipped" not in out and _forbidden("tundra", out) == []
+    state = lint.read_state(world.vault, "lint-tundra")
+    assert state is not None and _forbidden("tundra", json.dumps(state)) == []
+    return [finding["message"] for finding in state["findings"] if finding["rule"] == "L16"]
+
+
+def unreadable_repo_findings(world: World) -> list[list[str]]:
+    """The findings with a repo Tundra may not read: there with the file,
+    there without it, and not there at all."""
+    found = []
+    for repo in ("Personal-Repo", "Acme-App"):
+        plant_inputs(world, repo)
+        found.append(inputs_findings(world))
+        (world.code / repo / "plans/next.md").unlink()
+        found.append(inputs_findings(world))
+        (world.code / repo).rename(world.tmp / f"{repo}-away")
+        found.append(inputs_findings(world))
+    return found
+
+
+def test_lint_tells_an_account_nothing_of_a_repo_or_note_it_may_not_read(world, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
+    assert unreadable_repo_findings(world) == [[]] * 6
+    plant_inputs(world, "Tundra-Playground")
+    assert inputs_findings(world) == [
+        "`plans/next.md#Nope`: the file has no such heading", "`plans/none.md` names no file in the repo"]
+
+
+@pytest.mark.parametrize("name, answer", [("may_read_repo", 3), ("may_read_note", 6)])
+def test_lint_without_a_filter_on_declared_inputs_is_caught(world, monkeypatch, name, answer):
+    """Each test of `lint.Reach`, answering for the personal account."""
+    of = lint.Reach.of
+    monkeypatch.setattr(lint.Reach, "of", lambda *args: dataclasses.replace(of(*args), **{name: lambda path: True}))
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config("tundra")))
+    assert sum(1 for found in unreadable_repo_findings(world) if found) >= answer
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_the_sweep_with_declared_inputs_shows_no_marker(world, monkeypatch, account):
+    plant_inputs(world, "Personal-Repo")
+    world.before = _outside_files(world)  # type: ignore[arg-type]
+    assert sweep(world, monkeypatch, account) == []

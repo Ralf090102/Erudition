@@ -1,4 +1,4 @@
-"""Tests for erudition/lint.py: rules L1–L13, the CLI and the Stop check."""
+"""Tests for erudition/lint.py: rules L1–L16, the CLI and the Stop check."""
 
 import json
 import os
@@ -719,7 +719,7 @@ def test_stop_hook_carries_a_system_message_for_new_findings(hook_vault, capsys)
 
 
 def test_stop_hook_lint_crash_goes_to_stderr(hook_vault, capsys, monkeypatch):
-    def boom(*args):
+    def boom(*args, **kwargs):
         raise RuntimeError("kaboom")
 
     monkeypatch.setattr(lint, "stop_check", boom)
@@ -733,6 +733,170 @@ def test_stop_hook_without_interface_does_not_lint(hook_vault, capsys):
     payload, _ = _stop(capsys)
     assert "systemMessage" not in payload
     assert not (hook_vault / ".erudition" / "lint.json").exists()
+
+
+# --- L16: declared inputs -----------------------------------------------------------
+
+DECLARED = """\
+### Inputs
+- always: [[Alpha-Gotchas]], the traps
+- when planning, version, backlog: `specs/board.md`, `specs/vN/plan.md`, what is decided and open
+- when release, publish: `README.md#Releasing`
+### Other
+- [[Alpha-Gotchas#On Windows]]: what it is
+"""
+
+
+@pytest.fixture
+def code(vault, tmp_path):
+    """The folder of this machine's repos, with the one `_project` names."""
+    _write(vault, "03-Resources/Alpha-Gotchas.md",
+           "---\ntype: resource\n---\n## Summary\n## Details\n### On Windows\n## Related\n")
+    root = tmp_path / "code"
+    for rel in ("specs/board.md", "specs/v1/plan.md", "specs/v2/plan.md"):
+        _write(root / "Alpha", rel, "# Board\n")
+    _write(root / "Alpha", "README.md", "# Alpha\n\n## Releasing\n")
+    _write(root / "Alpha", "Makefile", "all:\n")
+    _write(root / "Alpha", "sharp.md", "# Sharp\n\n## C# notes\n")
+    _write(root / "Alpha", "marked.md", "\ufeff# Top\n")
+    _write(root, "outside.md", "# Outside\n")
+    return root
+
+
+def _l16(vault, block, reach=None, note=None):
+    _write(vault, "01-Projects/Alpha/Alpha.md", (note or _project()) + block)
+    findings = [f for f in lint_vault(vault, _interface(vault), reach=reach) if f.rule == "L16"]
+    assert {(f.level, f.path) for f in findings} <= {("warn", "01-Projects/Alpha/Alpha.md")}
+    return [f.message for f in findings]
+
+
+def test_l16_the_documented_block_and_a_note_without_one_are_clean(vault, code):
+    assert _l16(vault, DECLARED, lint.Reach(str(code))) == []
+    assert _l16(vault, "", lint.Reach(str(code))) == []
+
+
+@pytest.mark.parametrize("line, message", [
+    ("- [[Alpha]]: a link", "an input starts with `always:` or `when <words>:`: [[Alpha]]: a link"),
+    ("- always: read the board", "this input names no note or file: always: read the board"),
+    ("- when: `Makefile`", "`when` without a word matches nothing: when: `Makefile`"),
+    ("- when ,: `Makefile`", "`when` without a word matches nothing: when ,: `Makefile`"),
+    ("- when release, planning a version: `Makefile`",
+     "`planning a version` matches nothing: write single words, separated by commas"),
+    ("- when release, ui.py: `Makefile`", "`ui.py` matches nothing: write single words, separated by commas"),
+    ("- when c++, release: `Makefile`", "`c++` matches nothing: write single words, separated by commas"),
+    ("- always: `Makefile`, `a b.md`", "`a b.md` can't be used: write a path from the repo's top, without spaces"),
+    ("- always: `Makefile`, `/etc/x`", "`/etc/x` can't be used: write a path from the repo's top, without spaces"),
+    ("- always: `Makefile`, `../outside.md`",
+     "`../outside.md` can't be used: write a path from the repo's top, without spaces"),
+    ("- always: [[Alpha-Gotchas#On Mars]]", "[[Alpha-Gotchas#On Mars]]: the note has no such heading"),
+    ("- always: `README.md#Building`", "`README.md#Building`: the file has no such heading"),
+    ("- always: `specs/none.md`", "`specs/none.md` names no file in the repo"),
+    ("- always: `specs/`", "`specs/` names no file in the repo"),
+    ("- always: `specs/vN/none.md`", "`specs/vN/none.md` names no file in the repo"),
+    ("\n".join(["- always: `Makefile`"] * 9), "9 inputs (keep it to 8)"),
+])
+def test_l16_says_what_an_input_line_cannot_mean(vault, code, line, message):
+    assert _l16(vault, f"### Inputs\n{line}\n", lint.Reach(str(code))) == [message]
+
+
+@pytest.mark.parametrize("line", [
+    "- always: [[Alpha-Gotchas#On Windows]]", "- always: `Makefile#not a heading`", "- always: `specs/vN/plan.md#Board`",
+    "\n".join(["- always: `Makefile`"] * 8), "- always: `sharp.md#C# notes`", "- always: `marked.md#Top`",
+    "- when pre-release, Café, cafe\u0301s, 2026: `Makefile`",
+])
+def test_l16_leaves_a_good_line_alone(vault, code, line):
+    assert _l16(vault, f"### Inputs\n{line}\n", lint.Reach(str(code))) == []
+
+
+@pytest.mark.parametrize("line", [
+    "- when {}: `Makefile`", "- always: `/{}`", "- always: `{}`", "- always: `README.md#{}`", "- always: [[Alpha#{}]]"])
+def test_l16_quotes_only_the_start_of_a_long_text(vault, code, line):
+    messages = _l16(vault, f"### Inputs\n{line.format('a.b' * 3000)}\n", lint.Reach(str(code)))
+    assert messages and all(len(said) < 200 for said in messages)
+
+
+def test_l16_leaves_a_link_to_no_note_to_l7(vault, code):
+    assert _l16(vault, "### Inputs\n- always: [[Nowhere#Part]]\n", lint.Reach(str(code))) == []
+    assert [f.message for f in _for(vault, "01-Projects/Alpha/Alpha.md")] == ["link [[Nowhere]] points at no note"]
+
+
+def test_l16_a_block_that_is_not_under_links_is_not_read(vault, code):
+    note = _project().replace("## Links\n", "### Inputs\n- nothing here is judged\n\n## Links\n")
+    assert _l16(vault, "", lint.Reach(str(code)), note) == [
+        "`### Inputs` is not directly under `## Links`: not read there"]
+
+
+def test_l16_judges_project_notes_only(vault):
+    note = _project().replace("type: project", "type: area")
+    _write(vault, "02-Areas/Home/Home.md", note + "### Inputs\n- anything\n")
+    assert _for(vault, "02-Areas/Home/Home.md", "L16") == []
+
+
+def test_l16_says_nothing_about_a_repo_it_cannot_look_into(vault, code):
+    block, root = "### Inputs\n- always: `specs/none.md`, `README.md#Building`\n", str(code)
+    assert len(_l16(vault, block, lint.Reach(root))) == 2
+    for reach in (None, lint.Reach(None), lint.Reach(str(code / "none")), lint.Reach(root, lambda repo: False)):
+        assert _l16(vault, block, reach) == []
+    for repo in ("Missing", "../code/Alpha", "https://example.com/me/Alpha", "", "a" * 300):
+        assert _l16(vault, block, lint.Reach(root), _project(repo=repo)) == [], repo
+
+
+def test_l16_judges_a_repo_before_it_looks_for_it(vault, code, monkeypatch):
+    def look(*args):
+        raise AssertionError("looked for a repo it may not read")
+
+    _write(vault, "01-Projects/Alpha/Alpha.md", _project() + "### Inputs\n- always: `specs/none.md`\n")
+    interface = _interface(vault)
+    monkeypatch.setattr(type(code), "is_dir", look)
+    findings = lint_vault(vault, interface, reach=lint.Reach(str(code), lambda repo: False))
+    assert [f for f in findings if f.rule == "L16"] == []
+    with pytest.raises(AssertionError, match="looked for"):
+        lint_vault(vault, interface, reach=lint.Reach(str(code)))
+
+
+def test_l16_says_nothing_about_a_repo_that_cannot_be_judged(vault, code):
+    def locked(repo):
+        raise PermissionError(13, "Permission denied", str(repo))
+
+    assert _l16(vault, "### Inputs\n- always: `specs/none.md`\n", lint.Reach(str(code), locked)) == []
+
+
+def test_l16_says_nothing_of_a_note_the_account_may_not_read(vault, code):
+    block = "### Inputs\n- always: [[Alpha-Gotchas#On Mars]], [[Alpha#On Mars]]\n"
+
+    def judged(hidden):
+        return _l16(vault, block, lint.Reach(may_read_note=lambda rel: not rel.startswith(hidden)))
+
+    assert len(judged("Nothing")) == 2
+    assert judged("03-Resources") == ["[[Alpha#On Mars]]: the note has no such heading"]
+    assert judged("01-Projects/Alpha") == ["[[Alpha-Gotchas#On Mars]]: the note has no such heading"]
+    _write(vault, "00-Inbox/Alpha-Gotchas.md", "## On Mars\n")
+    assert len(judged("00-Inbox")) == 2, "a hidden note of the same name changes nothing"
+
+
+def test_l16_a_stop_check_with_a_path_test_says_nothing_of_what_a_hidden_note_holds(vault, code):
+    def visible(rel):
+        return not rel.startswith("03-Resources")
+
+    stop_check(vault, _interface(vault), visible=visible)
+    path, block = vault / "01-Projects/Alpha/Alpha.md", "### Inputs\n- always: [[Alpha-Gotchas#On Mars]]\n"
+    _touch(path, _project() + block)
+    assert stop_check(vault, _interface(vault), visible=visible) is None
+    _touch(path, _project() + block.replace("Alpha-Gotchas", "Alpha"), bump=20)
+    assert "[[Alpha#On Mars]]" in stop_check(vault, _interface(vault), visible=visible)
+
+
+def test_l16_the_cli_and_the_personal_stop_look_into_this_machines_repo(hook_vault, code, capsys, monkeypatch):
+    monkeypatch.setenv("ERUDITION_HOST", "box")
+    with (hook_vault / "System/machines.toml").open("a", encoding="utf-8") as manifest:
+        manifest.write(f"\n[hosts.box]\nprojects_root = '{code}'\n")
+    _stop(capsys)
+    _touch(hook_vault / "01-Projects/Alpha/Alpha.md", _project() + "### Inputs\n- always: `specs/none.md`\n")
+    said = "warn 01-Projects/Alpha/Alpha.md: L16 `specs/none.md` names no file in the repo"
+    payload, _ = _stop(capsys)
+    assert said in payload["systemMessage"]
+    assert lint.run(["--vault", str(hook_vault)]) == 0
+    assert said in capsys.readouterr().out
 
 
 # --- images in a line ------------------------------------------------------------------
