@@ -34,7 +34,7 @@ from erudition.access import AccountView
 from erudition.commands import SHELL_WRAPPERS, WRAPPER_VALUE_FLAGS
 from erudition.dailynote import _retrying, read_json
 from erudition.state import _parse as _timestamp
-from erudition.transcript import _inside, _prompt_text, _pure, _result_text, find_transcripts, is_relayed, unwrapped
+from erudition.transcript import _inside, _prompt_text, _pure, _result_text, find_transcripts, is_no_request, is_relayed, unwrapped
 
 GROWTH_POINTS = 120
 PART_LIMIT = 2000
@@ -382,6 +382,15 @@ def story(
     return told
 
 
+def followed(path: str) -> str:
+    """`path` with its links followed; as it is when it holds half a
+    character, which names no file."""
+    try:
+        return os.path.realpath(path)
+    except UnicodeEncodeError:
+        return path
+
+
 class _Vault:
     """Turns a path a session used into a vault-relative one."""
 
@@ -406,7 +415,7 @@ class _Vault:
         below = _inside(path, self.vault)
         rel = access.normalise("/".join(below)) if below else None
         if rel is None and os.path.isabs(path):
-            below = _inside(os.path.realpath(path), self.real)
+            below = _inside(followed(path), self.real)
             rel = access.normalise("/".join(below)) if below else None
         return rel
 
@@ -1132,8 +1141,7 @@ class _ClaudeLog:
             for block in results:
                 self._result(block)
             return
-        text = content if isinstance(content, str) else "\n".join(
-            _text(b.get("text")) for b in self._blocks({"content": content}) if b.get("type") == "text")
+        text = self._words_of(content)
         cause = self._cause("program")
         if entry.get("isCompactSummary"):
             self._item("Compaction summary", "summary", len(text), cause, body=text)
@@ -1155,27 +1163,36 @@ class _ClaudeLog:
             cause = self.body_of["cause"]
             if command:
                 self.record.skills_used.add(command.group(1))
+        self._pictures(content, cause)
+
+    def _words_of(self, content: object) -> str:
+        return content if isinstance(content, str) else "\n".join(
+            _text(b.get("text")) for b in self._blocks({"content": content}) if b.get("type") == "text")
+
+    def _pictures(self, content: object, cause: dict[str, Any]) -> None:
         for block in self._blocks({"content": content}):
             if block.get("type") == "image":
                 self._item("Image", "image", _image_tokens(block) * CHARS_A_TOKEN, cause)
 
     def _prompted(self, text: str, said: str, at: str) -> dict[str, Any]:
         """The item of a prompt, a person's or one T3 Code relayed, and its
-        turn."""
+        turn when it asks for something."""
         prompt = _prompt_text(text)
-        self.record.words |= inputs.prompt_words(prompt)
         relayed = is_relayed(prompt)
-        self._turn("relay" if relayed else "prompt", said, at)
+        if not is_no_request(prompt):
+            self.record.words |= inputs.prompt_words(prompt)
+            self._turn("relay" if relayed else "prompt", said, at)
         self.record.prompts += not relayed
         return self._item(RELAYED if relayed else "Your prompt", "prompt", len(text),
                           self._cause("relay" if relayed else "person"), text=said, body=text)
 
     def _reported(self, origin: str, text: str, at: str) -> dict[str, Any]:
         """The item of a text that no person wrote. A background task's
-        report starts a turn."""
+        report starts a turn, which says the report's summary."""
         said = _one_line(text, ITEM_NAME_LIMIT)
         if origin == self._TASK:
-            self._turn("task", said, at)
+            summary, closed, _ = text.partition("<summary>")[2].partition("</summary>")
+            self._turn("task", _one_line(summary, ITEM_NAME_LIMIT) if closed else said, at)
         return self._item(origin or "Text", "other", len(text), self._cause("task" if origin == self._TASK else "program"),
                           text=said, body=text)
 
@@ -1247,12 +1264,13 @@ class _ClaudeLog:
             said = attachment.get("content")
             self._item(_text(attachment.get("hookName")) or "Hook", "hook", _chars(said), cause, body="\n".join(_leaves(said)))
         elif kind == "queued_command":
-            prompt = _text(attachment.get("prompt"))
+            prompt = self._words_of(attachment.get("prompt"))
             at = stamp if _timestamp(stamp) else self.record.updated
             if _dict(attachment.get("origin")).get("kind") == self._TASK:
                 self._reported(self._TASK, prompt, at)
             else:
-                self._prompted(prompt, _one_line(prompt, ITEM_NAME_LIMIT), at)
+                item = self._prompted(prompt, _one_line(prompt, ITEM_NAME_LIMIT), at)
+                self._pictures(attachment.get("prompt"), item["cause"])
         else:
             name, as_kind = self._ATTACHED_AS.get(kind, (kind or "Attachment", "other"))
             said = _without(attachment, "type")

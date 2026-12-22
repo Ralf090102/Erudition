@@ -809,7 +809,7 @@ class Shown:
         slashed = _unprefixed(path.replace("\\", "/"))
         if not _is_absolute(slashed):
             return access.normalise(slashed) or ""
-        for spelling in (slashed, Path(os.path.realpath(slashed)).as_posix()):
+        for spelling in (slashed, Path(sessions.followed(slashed)).as_posix()):
             parts = _parts(spelling)
             for root in self.roots:
                 if [folded(part) for part in parts[: len(root)]] == root:

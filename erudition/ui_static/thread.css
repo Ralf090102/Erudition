@@ -99,6 +99,7 @@
 .fills.how .at { flex: none; font-weight: 400; }
 .fills.how .why { padding: 0 0 5px 14px; }
 .fills.how .leaf > a { line-height: 24px; }
+.fills.how .turn > p { padding-left: 14px; }
 
 /* A server's switch, a skill's three states, and turning the unused off. */
 .toggle { flex: none; position: relative; width: 26px; height: 15px; min-height: 0; padding: 0; border: 1px solid var(--text); border-radius: var(--rounded-control); background: none; }

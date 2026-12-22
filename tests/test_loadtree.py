@@ -279,6 +279,37 @@ def test_a_repo_of_a_zone_the_account_may_read_needs_no_project(world, acme):
     assert [row["target"] for row in rows(tree(world, log, acme))] == [str(world / "code/Shop-Site/menu.py"), "a file"]
 
 
+def test_a_project_an_account_may_not_read_declares_it_nothing(world, acme):
+    """acme worked in the repo of the Garden, whose note it may not read."""
+    note = world / "my-vault" / GARDEN
+    note.write_text("---\ntype: project\nrepo: Garden\n---\n\n# Garden\n\n## Links\n### Inputs\n- when secretword: `specs/board.md`\n", encoding="utf-8")
+    log = Log(cwd=str(world / "code/Garden"))
+    reads(world, log, "code/Garden/specs/board.md", "code/Garden/plan.md")
+    assert [row.get("input") for row in rows(tree(world, log))] == ["when secretword", None]
+    assert rows(tree(world, log, acme)) == [{"name": "Read", "kind": "file", "times": 2, "target": "a file", "by": "model"}]
+
+
+def test_a_note_an_account_may_not_read_isnt_the_declared_one_to_it(world, acme):
+    """The label would tell which of the hidden notes was read."""
+    with (world / "my-vault/01-Projects/Bakery/Bakery.md").open("a", encoding="utf-8", newline="\n") as note:
+        note.write("- when gardening: [[Garden/Beds]]\n")
+    log = shop(world)
+    for name in ("01-Projects/Garden/Beds.md", GARDEN):
+        log.tool("mcp__n__read_note", {"path": name}, "x" * 40)
+    assert [row.get("input") for row in rows(tree(world, log))] == ["when gardening", None]
+    assert rows(tree(world, log, acme)) == [{"name": "read_note", "kind": "note", "times": 2, "target": "a vault note", "by": "model"}]
+
+
+def test_half_a_character_in_a_file_name_breaks_no_answer(world, acme):
+    log = shop(world)
+    log.tool("Bash", {"command": "cat '/x/cut \ud83d.md' menu.py"}, "x" * 40)
+    log.tool("Read", {"file_path": "/x/cut \ud83d.md"}, "x" * 40)
+    menu = str(world / "code/Shop-Site/menu.py")
+    whole = rows(tree(world, log), "target", "files")
+    assert whole == [{"target": "cat", "files": ["/x/cut \ud83d.md", menu]}, {"target": "/x/cut \ud83d.md"}]
+    assert rows(tree(world, log, acme), "target", "files") == [{"files": ["a file", menu]}, {"target": "a file"}]
+
+
 def test_what_a_hidden_file_named_isnt_said(world, acme):
     log = shop(world)
     log.tool("Read", {"file_path": str(world / "elsewhere/notes.txt")}, "See menu.py")

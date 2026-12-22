@@ -17,6 +17,7 @@ from pathlib import Path
 
 from erudition import commands, shellread
 from erudition.shellread import LIVE, Command, Pipeline
+from erudition.transcript import _inside
 
 MOST_FILES = 40
 LONGEST_COMMAND = 20_000
@@ -223,8 +224,10 @@ def _operands(words: list[str], program: _Program) -> tuple[list[str], set[str]]
 
 def _git(shell: _Shell, words: list[str]) -> None:
     """The files of a `git show <rev>:<path>`, a path git counts from the
-    repo's top, taken to be the folder the command started in or `-C`'s."""
-    top, folder = shell.start, shell.folder
+    repo's top: `-C`'s folder, else the one the command started in, or the
+    one it moved to when that is outside it."""
+    folder = shell.folder
+    top = folder if folder and shell.start and _inside(folder, shell.start) is None else shell.start
     while words and words[0].startswith("-"):
         if words[0] == "-C" and len(words) > 1:
             top = folder = shell.place(words[1], folder)

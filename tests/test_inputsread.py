@@ -16,7 +16,7 @@ import pytest
 
 import page_world
 import ui_world
-from erudition import access, inputs, inputsread, lint, project, reader, sessionrepo, sessions, ui
+from erudition import access, inputs, inputsread, lint, project, reader, roadmap, sessionrepo, sessions, ui
 from erudition.access import AccountView
 from erudition.inputsread import Comparison, Reading
 from erudition.manifest import DEFAULT_MANIFEST_PATH
@@ -47,10 +47,23 @@ def test_an_input_is_counted_over_the_sessions_that_called_for_it():
     assert counts.inputs == [(2, [1, 0]), (3, [1]), (0, [0])]
 
 
-def test_a_version_folder_counts_for_any_other_on_both_sides():
+def test_a_version_folder_counts_for_any_where_vn_is_declared():
     sessions = [reading("", "specs/v18/plan.md", "specs/v19/plan.md"), reading("", "specs/v7/tickets/01-form/prd.md"), reading("", "notes/v18.md")]
-    counts = inputsread.compare(declared("always: `specs/vN/plan.md`, `specs/v3/plan.md`, `notes/v7.md`"), sessions)
-    assert counts.inputs == [(3, [1, 1, 0])]
+    counts = inputsread.compare(declared("always: `specs/vN/plan.md`, `specs/v3/plan.md`, `specs/V19/plan.md`, `notes/v7.md`"), sessions)
+    assert counts.inputs == [(3, [1, 0, 1, 0])]
+
+
+def test_a_declared_version_leaves_the_others_undeclared():
+    sessions = [reading("", "specs/v18/plan.md", "specs/v19/plan.md")] * 3
+    assert inputsread.compare(declared("always: `specs/v18/plan.md`"), sessions).often == [(("repo", "specs/vN/plan.md"), 3)]
+    assert inputsread.compare(declared("always: `specs/v18/plan.md`, `specs/v19/plan.md`"), sessions).often == []
+
+
+def test_a_file_is_one_however_its_name_is_spelled():
+    """Case, and an accent in one character or two."""
+    sessions = [reading("", "Specs/Board.md", "docs/Caf\u00e9.md"), reading("", "specs/board.md", "docs/Cafe\u0301.md")]
+    counts = inputsread.compare(declared("always: `specs/BOARD.md`, `docs/caf\u00e9.md`"), sessions)
+    assert counts.inputs == [(2, [2, 2])]
 
 
 def test_what_three_sessions_read_undeclared_is_listed_the_most_read_first():
@@ -71,7 +84,7 @@ def world(tmp_path, monkeypatch) -> Path:
     for transcript in (tmp_path / "home").rglob("*.jsonl"):
         transcript.unlink()
     for rel, chars in {"README.md": 2000, "specs/v18/plan.md": 800, "specs/v19/plan.md": 1200, "specs/board.md": 400}.items():
-        ui_world.write(tmp_path / "code/Shop-Site", rel, "x" * chars)
+        ui_world.write(tmp_path / "code/Shop-Site", rel, "é" * chars)
     (tmp_path / "code/Other").mkdir()
     ui_world.write(tmp_path / "my-vault", "01-Projects/Bakery/Oven.md", "x" * 440)
     return tmp_path
@@ -140,7 +153,7 @@ def eight_sessions(world: Path) -> None:
     moved.goes_to("home/old/Shop-Site/menu")
     moved.runs("cat README.md")
     moved.ends("acme")
-    searching = Session(world, "code/Shop-Site", "Fix the form")
+    searching = Session(world, "code/Shop-Site", "Fix the form as planned")
     searching.runs("grep -n price README.md")
     searching.ends(days_ago=29)
     elsewhere = Session(world, "code/Shop-Site", "Fix the prices")
@@ -259,6 +272,19 @@ def test_an_account_gets_its_own_sessions_and_no_trace_of_a_note_it_may_not_read
     assert [one["name"] for one in whole["undeclared"]] == ["style", "specs/board.md"]
 
 
+def test_a_link_in_an_accounts_folder_shows_it_no_other_accounts_session(world, comparison):
+    declare(world, "always: `specs/board.md`")
+    path = read_the_board(world)
+    link = world / "home/.claude-acme/projects/-code/11111111-2222-4333-8444-555555555555.jsonl"
+    link.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        link.symlink_to(path)
+    except OSError as exc:
+        pytest.skip(f"can't create a link here: {exc}")
+    said, whole = answer(comparison, acme(world)), answer(comparison)
+    assert said is not None and whole is not None and (said["of"], whole["of"]) == (0, 1)
+
+
 def test_an_account_may_not_ask_about_a_project_it_cant_read(world, comparison):
     for rel in ("01-Projects/Garden/Garden.md", "01-Projects/Nope/Nope.md"):
         with pytest.raises(reader.NoNote):
@@ -290,7 +316,7 @@ def test_an_account_learns_nothing_of_a_repo_it_may_not_read(world):
         "undeclared": [], "more": 0}] * 3
 
 
-def test_a_second_repo_the_account_may_not_read_gives_no_file_names(world, comparison):
+def test_a_second_repo_the_account_may_not_read_gives_no_file_names(world, comparison, monkeypatch):
     """The machine's settings map Garden to the Bakery too."""
     manifest = world / "my-vault" / DEFAULT_MANIFEST_PATH
     manifest.write_text(manifest.read_text(encoding="utf-8") + '\n[automation.projects]\nGarden = "Bakery"\nShop-Site = "Bakery"\n', encoding="utf-8")
@@ -303,23 +329,30 @@ def test_a_second_repo_the_account_may_not_read_gives_no_file_names(world, compa
     assert [one["name"] for one in said["undeclared"]] == ["Shop-Site.md"]
     whole = answer(comparison)
     assert whole is not None and [one["name"] for one in whole["undeclared"]] == ["Garden.md", "Shop-Site.md"]
+    judged: list[str] = []
+    real = roadmap._may_read
+    monkeypatch.setattr(roadmap, "_may_read", lambda repo, *more: (judged.append(repo.name), real(repo, *more))[1])
+    comparison.document(BAKERY, acme(world))
+    assert sorted(judged) == ["Garden", "Shop-Site"], "judging one runs git"
 
 
 # --- the work -------------------------------------------------------------------------------
 
 
 class Watched(sessions.ClaudeCode):
-    """Claude Code's provider that keeps which transcripts were read whole,
-    and holds the first of them back until `may_read` is set."""
+    """Claude Code's provider that keeps which transcripts were read whole
+    (`begun` once one is), and holds each back until `may_read` is set."""
 
     def __init__(self) -> None:
         super().__init__()
         self.opened: list[Path] = []
+        self.begun = threading.Event()
         self.may_read = threading.Event()
         self.may_read.set()
 
     def open(self, transcript: Path) -> sessions.ClaudeReader:
         self.opened.append(transcript)
+        self.begun.set()
         assert self.may_read.wait(60)
         return super().open(transcript)
 
@@ -359,6 +392,10 @@ def test_a_transcript_is_read_whole_once_and_again_when_it_grew(world, compariso
     assert reads_of(answer(comparison)) == [0] and provider.opened == paths, "a changed note is only counted again"
     grow(paths[1], world, "README.md")
     assert reads_of(answer(comparison)) == [1] and provider.opened == [*paths, paths[1]]
+    was = paths[2].stat()
+    grow(paths[2], world, "README.md")
+    os.utime(paths[2], ns=(was.st_atime_ns, was.st_mtime_ns))
+    assert reads_of(answer(comparison)) == [2], "its time is the one it had"
 
 
 def test_while_it_reads_it_says_how_far_it_is(world, comparison, provider, monkeypatch):
@@ -438,15 +475,86 @@ def test_a_transcript_that_cant_be_read_is_left_out(world, comparison, monkeypat
     assert "(KeyError)" in told and "secret" not in told
 
 
-def test_the_newest_two_hundred_of_the_project_count(world, comparison, monkeypatch):
-    monkeypatch.setattr(inputsread, "MOST", 2)
+@pytest.mark.parametrize("opens", [0, 1], ids=["not even its start", "not whole"])
+def test_a_transcript_that_cant_be_opened_for_now_is_read_the_next_time(world, comparison, monkeypatch, opens):
+    """And until then isn't counted as a session that read nothing. The
+    refusal stands in for a file Windows holds, or too many open ones."""
     declare(world, "always: `specs/board.md`")
-    read_the_board(world, days_ago=3)
-    Session(world, "code/Shop-Site").ends(days_ago=2)
+    path = read_the_board(world)
+    read_the_board(world, days_ago=1)
+    real, left = Path.open, [opens]
+
+    def refuses(self, *args, **kwargs):
+        if self == path:
+            left[0] -= 1
+            if left[0] < 0:
+                raise PermissionError(13, "Permission denied")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", refuses)
+    said = answer(comparison)
+    assert said is not None and (said["of"], reads_of(said), left[0] < 0) == (1, [1], True)
+    monkeypatch.setattr(Path, "open", real)
+    said = answer(comparison)
+    assert said is not None and (said["of"], reads_of(said)) == (2, [2])
+
+
+def test_an_error_that_cant_be_said_ends_nothing(world, comparison, monkeypatch):
+    """The page's log is on a full disk."""
+    declare(world, "always: `specs/board.md`")
+    broken = read_the_board(world)
+    read_the_board(world, days_ago=1)
+    real = sessions.ClaudeCode.open
+
+    def fails(self, transcript: Path) -> sessions.ClaudeReader:
+        if transcript == broken:
+            raise KeyError
+        return real(self, transcript)
+
+    class Full:
+        def write(self, text: str) -> int:
+            raise OSError(28, "No space left on device")
+
+        flush = write
+
+    monkeypatch.setattr(sessions.ClaudeCode, "open", fails)
+    monkeypatch.setattr(inputsread.sys, "stderr", Full())
+    assert reads_of(answer(comparison)) == [1]
+
+
+def test_who_asks_last_is_read_for_first(world, comparison, provider, monkeypatch):
+    """An account doesn't wait for all that the personal page has read. Every
+    session is known, and has grown since."""
+    monkeypatch.setattr(inputsread, "WAIT", 0.0)
+    declare(world, "always: `specs/board.md`")
+    paths = [*(read_the_board(world, days_ago=days) for days in range(4)), read_the_board(world, "acme", days_ago=9)]
+    assert reads_of(answer(comparison)) == [5]
+    for path in paths:
+        status = path.stat()
+        grow(path, world, "README.md")
+        os.utime(path, ns=(status.st_atime_ns, status.st_mtime_ns))
+    provider.opened.clear()
+    provider.begun.clear()
+    provider.may_read.clear()
+    comparison.document(BAKERY, None)
+    assert provider.begun.wait(20)
+    comparison.document(BAKERY, acme(world))
+    provider.may_read.set()
+    answer(comparison)
+    assert provider.opened == [paths[0], paths[4], *paths[1:4]]
+
+
+def test_the_newest_two_hundred_of_the_project_count(world, comparison):
+    declare(world, "always: `specs/board.md`")
+    for n in range(200):
+        Session(world, "code/Shop-Site").ends(days_ago=n / 100)
     Session(world, "code/Other").ends(days_ago=1)
+    read_the_board(world, days_ago=3)
+    said = answer(comparison)
+    assert said is not None and (said["of"], reads_of(said)) == (200, [0])
     read_the_board(world)
     said = answer(comparison)
-    assert said is not None and (said["of"], reads_of(said)) == (2, [1])
+    assert said is not None and (said["of"], reads_of(said)) == (200, [1])
 
 
 def test_the_server_ends_while_a_transcript_is_read(world, provider):
@@ -460,7 +568,7 @@ def test_the_server_ends_while_a_transcript_is_read(world, provider):
     asked = [server.declared_inputs({"path": BAKERY}, None)["inputs"]["state"] for _ in range(2)]
     ending = threading.Thread(target=server.finish, daemon=True)
     ending.start()
-    ending.join(20)
+    ending.join(2)
     assert not ending.is_alive() and asked == ["reading"] * 2
     provider.may_read.set()
     worker = server.inputs.worker
