@@ -79,6 +79,7 @@
      "name": "personal",
      "reads": null
     },
+    "capture": true,
     "problems": []
    },
    "waiting": {
@@ -4939,6 +4940,7 @@
      "name": "personal",
      "reads": null
     },
+    "capture": true,
     "problems": []
    },
    "waiting": {

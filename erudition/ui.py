@@ -43,8 +43,8 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import erudition
-from erudition import access, doctor, home, launch, lint, logline, memories, objectives, pending, reader, refusals, syncing
-from erudition import project, themes, threadpage
+from erudition import access, capture, doctor, home, launch, lint, logline, memories, objectives, pending, project
+from erudition import reader, refusals, syncing, themes, threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, load_config
 from erudition.dailynote import WORKDIR, ensure_workdir, read_json
@@ -750,6 +750,18 @@ class Server(ThreadingHTTPServer):
             return objectives.read(self.config.vault_path, rel, view)
         return self._changed(objectives.change(self.config, rel, request, view, dt.datetime.now().date()), view)
 
+    def capture(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """Add `text` to the viewer's inbox, once for each `id`."""
+        id, text = _text(body, "id", _ID_CHARS), _text(body, "text", empty=True)
+        try:
+            return self._changed(capture.add(self.config, id, text, view, dt.datetime.now().astimezone()), view)
+        except capture.BadText as exc:
+            raise Refused(400, str(exc)) from None
+        except capture.NoInbox as exc:
+            refusals.record(self.config.vault_path, account=view.account if view else access.PERSONAL, action="write",
+                            path=exc.path, zone=exc.zone, rule=exc.rule, surface="ui")
+            raise Refused(403, "This account has no inbox to add to.") from None
+
     def _log_refusal(self, view: AccountView, path: str) -> None:
         """A change the account has no right to make, logged as over MCP."""
         decision = view.decision(path, "write")
@@ -1027,7 +1039,7 @@ _ROUTES: dict[str, _Route] = {
     "/api/look": Server.look, "/api/seen": Server.seen,
     "/api/count": Server.count, "/api/drafts": Server.drafts,
     "/api/context-setting": Server.change_setting, "/api/context-setting/undo": Server.undo_setting,
-    "/api/compact": Server.compact,
+    "/api/compact": Server.compact, "/api/capture": Server.capture,
 }
 """Every question about the vault: the body and the viewer, None for personal."""
 

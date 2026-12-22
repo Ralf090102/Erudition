@@ -962,3 +962,321 @@ def check_red_marks_only_what_direction_lets_it(site: Callable[..., Site]) -> No
             actions = page.locator(ONE_ACTION).count()
             assert actions <= 1, f"{appearance} {at}: {actions} filled actions"
     assert not stray, "red outside DIRECTION.md's list:\n" + "\n".join(dict.fromkeys(stray))
+
+
+# --- add to inbox (v19/01) ------------------------------------------------------
+
+UNDO_MS = 6_000
+ANSWER_503 = {"status": 503, "content_type": "application/json",
+              "body": '{"error": "Another program is writing to the vault. Try again."}'}
+
+
+def capture_field(page: Page) -> Locator:
+    return page.get_by_label("Add to inbox", exact=True)
+
+
+def add_line(page: Page, text: str) -> None:
+    capture_field(page).fill(text)
+    capture_field(page).press("Enter")
+
+
+def inbox(s: Site) -> list[str]:
+    """The line each captured note holds, in name order."""
+    folder = s.vault / "00-Inbox"
+    return [path.read_text(encoding="utf-8").split("---\n\n", 1)[1].rstrip("\n") for path in sorted(folder.glob("*.md"))]
+
+
+def asked_captures(page: Page) -> list[dict]:
+    """The body of each capture `page` sends from now on."""
+    bodies: list[dict] = []
+    page.on("request", lambda request: bodies.append(request.post_data_json) if request.url.endswith("/api/capture") else None)
+    return bodies
+
+
+def expected_trouble(s: Site, *words: str) -> None:
+    """The browser logs each answer the check broke on purpose."""
+    s.trouble[:] = [text for text in s.trouble if not any(word in text for word in words)]
+
+
+def check_a_capture_waits_out_its_undo(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    page, field = s.page, capture_field(s.page)
+    add_line(page, "  ")
+    add_line(page, "")
+    page.wait_for_timeout(200)
+    assert page.locator(".toast").count() == 0 and inbox(s) == []
+
+    add_line(page, "Ask about the seeds")
+    toast(page, "Added to inbox").wait_for()
+    assert field.input_value() == "" and page.evaluate("document.activeElement.id") == "capture-text"
+    toast(page, "Added to inbox").get_by_role("button", name="Undo").click()
+    assert field.input_value() == "Ask about the seeds" and page.evaluate("document.activeElement.id") == "capture-text"
+    page.clock.fast_forward(UNDO_MS + 1_000)
+    page.wait_for_timeout(500)
+    assert inbox(s) == [] and page.locator(".toast").count() == 0
+
+    field.press("Enter")
+    page.keyboard.type("and the pots")
+    page.get_by_role("button", name="Undo").click()
+    assert field.input_value() == "Ask about the seeds and the pots"
+    field.press("Enter")
+    page.clock.fast_forward(UNDO_MS + 100)
+    soon(page, lambda: inbox(s) == ["Ask about the seeds and the pots"])
+    page.wait_for_timeout(300)
+    assert page.locator(".toast").count() == 0 and field.input_value() == ""
+
+
+def check_a_second_capture_sends_the_first_at_once(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    add_line(s.page, "First")
+    add_line(s.page, "Second")
+    soon(s.page, lambda: inbox(s) == ["First"])
+    assert s.page.locator(".toast").count() == 1
+    s.page.get_by_role("button", name="Undo").click()
+    assert capture_field(s.page).input_value() == "Second"
+    s.page.clock.fast_forward(UNDO_MS + 1_000)
+    s.page.wait_for_timeout(300)
+    assert inbox(s) == ["First"]
+
+
+def check_a_slow_answer_leaves_what_is_typed(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    page, held = s.page, []
+    page.route("**/api/capture", held.append)
+    add_line(page, "First")
+    page.clock.fast_forward(UNDO_MS + 100)
+    soon(page, lambda: len(held) == 1)
+    page.keyboard.type("Sec")
+    held[0].continue_()
+    soon(page, lambda: inbox(s) == ["First"])
+    page.wait_for_timeout(300)
+    page.keyboard.type("ond")
+    assert capture_field(page).input_value() == "Second" and page.evaluate("document.activeElement.id") == "capture-text"
+
+
+def check_a_capture_outlives_its_page(site: Callable[..., Site]) -> None:
+    """Closed, reloaded or logged in anew before the undo time is over, or
+    while the answer is on its way: the note is written, once."""
+    s = site(normal)
+    s.open(s.new_link()).wait_for_timeout(100)
+    second = s.open(s.new_link())
+    add_line(second, "Closed")
+    second.close()
+    until(lambda: inbox(s) == ["Closed"])
+    add_line(s.page, "Reloaded")
+    s.page.reload()
+    until(lambda: inbox(s) == ["Closed", "Reloaded"])
+    s.page.wait_for_selector("#app[aria-busy=false]")
+    assert capture_field(s.page).input_value() == ""
+
+    held: list[Route] = []
+    s.page.route("**/api/capture", lambda route: route.continue_() if held else held.append(route))
+    bodies = asked_captures(s.page)
+    add_line(s.page, "Slow")
+    s.page.clock.fast_forward(UNDO_MS + 100)
+    soon(s.page, lambda: len(held) == 1)
+    capture_field(s.page).fill("words of the login before")
+    s.page.evaluate("link => { location.href = link; }", s.new_link())
+    soon(s.page, lambda: inbox(s) == ["Closed", "Reloaded", "Slow"])
+    assert len(bodies) == 2 and bodies[0] == bodies[1]
+    s.page.wait_for_function("() => document.querySelector('#app')?.getAttribute('aria-busy') === 'false'")
+    assert "words of the login before" not in s.page.evaluate(HELD)
+
+
+def check_signing_out_waits_for_the_captures(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    page, sign_out = s.page, s.page.get_by_role("button", name="Sign out of this page")
+    go(page, "#/settings/about")
+    page.route("**/api/capture", lambda route: route.fulfill(**ANSWER_503))
+    add_line(page, "Held")
+    sign_out.click()
+    toast(page, "Not added to the inbox: Another program is writing to the vault. Try again.").wait_for()
+    assert capture_field(page).input_value() == "Held" and page.evaluate("sessionStorage.getItem('key')")
+    assert sign_out.is_visible() and inbox(s) == []
+    page.unroute("**/api/capture")
+    capture_field(page).press("Enter")
+    sign_out.click()
+    page.get_by_text("You signed out of this page.", exact=False).wait_for()
+    assert inbox(s) == ["Held"] and page.evaluate("sessionStorage.getItem('key')") is None
+    expected_trouble(s, "503")
+
+
+def check_signing_out_stops_for_a_line_that_failed_meanwhile(site: Callable[..., Site]) -> None:
+    """Three lines on their way as the sign-out waits: the first slow, the
+    second refused before it answers. Then a line entered as the page says
+    goodbye stays in the field."""
+    s = site(normal)
+    page, slow, goodbyes = s.page, [], []
+    sign_out = page.get_by_role("button", name="Sign out of this page")
+    go(page, "#/settings/about")
+
+    def answer(route: Route) -> None:
+        text = route.request.post_data_json["text"]
+        slow.append(route) if text == "First" else route.fulfill(**ANSWER_503) if text == "Second" else route.continue_()
+
+    page.route("**/api/capture", answer)
+    add_line(page, "First")
+    page.clock.fast_forward(UNDO_MS + 100)
+    soon(page, lambda: len(slow) == 1)
+    sign_out.click()
+    page.wait_for_timeout(200)
+    assert page.evaluate("sessionStorage.getItem('key')"), "it didn't wait for the answer"
+    add_line(page, "Second")
+    add_line(page, "Third")
+    toast(page, "Not added to the inbox").wait_for()
+    slow[0].continue_()
+    soon(page, lambda: inbox(s) == ["First", "Third"])
+    page.wait_for_timeout(300)
+    assert capture_field(page).input_value() == "Second" and sign_out.is_visible()
+
+    page.unroute("**/api/capture")
+    page.route("**/api/bye", goodbyes.append)
+    sign_out.click()
+    soon(page, lambda: len(goodbyes) == 1)
+    capture_field(page).press("Enter")
+    assert capture_field(page).input_value() == "Second"
+    goodbyes[0].continue_()
+    page.get_by_text("You signed out of this page.", exact=False).wait_for()
+    expected_trouble(s, "503")
+
+
+def check_a_refused_capture_comes_back(site: Callable[..., Site]) -> None:
+    """Sent again as it was it keeps its id; changed, it is another line."""
+    s = site(normal)
+    page, field, bodies = s.page, capture_field(s.page), asked_captures(s.page)
+    page.route("**/api/capture", lambda route: route.fulfill(**ANSWER_503))
+    for n, text in enumerate(("Seeds", "Seeds", "Seeds, soon"), 1):
+        field.fill(text)
+        field.press("Enter")
+        page.clock.fast_forward(UNDO_MS + 100)
+        soon(page, lambda n=n, text=text: len(bodies) == n and field.input_value() == text)
+        toast(page, "Not added to the inbox").first.wait_for()
+    assert [body["text"] for body in bodies] == ["Seeds", "Seeds", "Seeds, soon"]
+    assert bodies[0]["id"] == bodies[1]["id"] != bodies[2]["id"]
+    field.press("Enter")
+    page.keyboard.type("typed since")
+    page.evaluate("document.activeElement.setSelectionRange(5, 5)")
+    page.clock.fast_forward(UNDO_MS + 100)
+    soon(page, lambda: field.input_value() == "Seeds, soon typed since")
+    page.keyboard.type("!")
+    assert field.input_value() == "Seeds, soon typed! since" and inbox(s) == []
+    for text in ("Pots", "", "Pots"):
+        field.fill(text)
+        field.press("Enter")
+        page.clock.fast_forward(UNDO_MS + 100)
+        page.wait_for_timeout(200)
+    assert [body["text"] for body in bodies[-2:]] == ["Pots", "Pots"] and bodies[-1]["id"] != bodies[-2]["id"]
+    expected_trouble(s, "503")
+
+
+def check_a_capture_whose_answer_is_lost_is_asked_once_more(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    page, lost = s.page, []
+
+    def lose_the_first(route: Route) -> None:
+        if lost:
+            return route.continue_()
+        lost.append(route.fetch().status)
+        route.abort()
+
+    page.route("**/api/capture", lose_the_first)
+    bodies = asked_captures(page)
+    add_line(page, "Seeds")
+    page.clock.fast_forward(UNDO_MS + 100)
+    soon(page, lambda: len(bodies) == 2)
+    page.wait_for_timeout(300)
+    assert lost == [200] and bodies[0] == bodies[1] and inbox(s) == ["Seeds"]
+    assert capture_field(page).input_value() == "" and page.locator(".toast").count() == 0 and page.locator("#gone").is_hidden()
+    expected_trouble(s, "ERR_FAILED")
+
+
+def check_a_step_that_failed_after_a_capture_is_said(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    answers(s.page, "/api/capture", lambda said: said.update(warnings=["auto-commit skipped: git command timed out"]))
+    add_line(s.page, "Seeds")
+    s.page.clock.fast_forward(UNDO_MS + 100)
+    toast(s.page, "auto-commit skipped: git command timed out").wait_for()
+    assert capture_field(s.page).input_value() == "" and inbox(s) == ["Seeds"]
+
+
+def check_an_ended_login_takes_the_typed_line_along(site: Callable[..., Site]) -> None:
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    add_line(page, "my own words")
+    capture_field(page).fill("my own next words")
+    bound_by(s, "acme", SHOP)
+    come_back(page)
+    page.get_by_text(ENDED).wait_for(timeout=7_000)
+    assert "my own" not in page.evaluate(HELD)
+    page.clock.fast_forward(UNDO_MS + 100)
+    page.wait_for_timeout(300)
+    assert inbox(s) == []
+    s.trouble[:] = [text for text in s.trouble if "403" not in text]
+
+
+def check_a_capture_is_one_line_of_500_characters(site: Callable[..., Site]) -> None:
+    s = site(normal)
+    page, field, left = s.page, capture_field(s.page), s.page.locator("#capture-left")
+    field.fill("x" * 400)
+    assert left.is_hidden()
+    field.press("End")
+    page.keyboard.type("y")
+    assert left.is_visible() and left.text_content() == "99 left"
+    field.fill("x" * 499)
+    field.press("End")
+    page.keyboard.type("yz")
+    assert len(field.input_value()) == 500 and left.text_content() == "0 left"
+    field.press("Enter")
+    assert left.is_hidden()
+    page.keyboard.type("z" * 100)
+    page.get_by_role("button", name="Undo").click()
+    assert len(field.input_value()) == 601 and left.text_content() == "101 too many"
+    field.press("Enter")
+    assert len(field.input_value()) == 601 and page.locator(".toast").count() == 0
+    page.context.grant_permissions(["clipboard-read", "clipboard-write"])
+    page.evaluate("navigator.clipboard.writeText('one\\ntwo\\r\\nthree')")
+    field.fill("")
+    field.press("ControlOrMeta+v")
+    assert field.input_value() == "one two three"
+
+
+def check_the_field_is_there_for_who_has_an_inbox(site: Callable[..., Site]) -> None:
+    """Acme's own zone lists none. While Home's answer is an error the field
+    stays as it was."""
+    s = site(ui_world.with_acme)
+    theirs = s.open(s.new_link("acme"))
+    theirs.locator("#rail-body .account").wait_for()
+    assert theirs.locator("#capture").is_hidden() and capture_field(s.page).is_visible()
+    capture_field(s.page).fill("Half a line")
+    s.page.route(re.compile(r"/api/home"), lambda route: route.fulfill(status=500, content_type="application/json", body='{"error": "no"}'))
+    poll(s.page)
+    s.page.wait_for_timeout(300)
+    assert capture_field(s.page).is_visible() and capture_field(s.page).input_value() == "Half a line"
+    expected_trouble(s, "500")
+
+
+def check_a_capture_from_the_sheet_at_400_px(site: Callable[..., Site], shots: Path) -> None:
+    """Enter closes the sheet, so its message can be reached; Undo opens it
+    again at the field."""
+    for scheme in ("light", "dark"):
+        s = site(normal, color_scheme=scheme, viewport={"width": 1280, "height": 900})
+        page, field = s.page, capture_field(s.page)
+        field.fill("x" * 440)
+        no_findings(page)
+        page.screenshot(path=shots / f"capture-{scheme}-1280.png")
+        page.set_viewport_size({"width": 400, "height": 900})
+        page.get_by_role("button", name="Menu", exact=True).click()
+        field.fill("Ask about the seeds")
+        page.screenshot(path=shots / f"capture-{scheme}-400-sheet.png")
+        no_findings(page)
+        field.press("Enter")
+        page.locator("#rail").wait_for(state="hidden")
+        toast(page, "Added to inbox").wait_for()
+        assert page.evaluate("document.activeElement.classList.contains('menu')")
+        fits(page, "home with the toast")
+        no_findings(page)
+        page.screenshot(path=shots / f"capture-{scheme}-400-toast.png")
+        page.get_by_role("button", name="Undo").click()
+        page.locator("#rail").wait_for()
+        assert field.input_value() == "Ask about the seeds" and page.evaluate("document.activeElement.id") == "capture-text"
+        s.close()

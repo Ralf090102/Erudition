@@ -145,13 +145,10 @@ def check_a_tick_after_opening_earlier_lines_keeps_every_line_once(site: Callabl
     objective(page, "Holiday menu page").get_by_role("checkbox").check()
     toast(page, "Ticked.")
     soon(page, lambda: activity.locator(".timeline li", has_text="Ticked \u201cHoliday menu page\u201d").count() == 1)
-    while activity.locator(".earlier button").count():
-        before = activity.locator(".timeline li").count()
-        activity.locator(".earlier button").click()
-        soon(page, lambda: activity.locator(".timeline li").count() > before)
-    lines = said(activity.locator(".timeline li"))
     total = int(activity.get_by_text(re.compile(r"^\d+ in all$")).inner_text().split()[0])
-    assert len(lines) == len(set(lines)) == total, (len(lines), len(set(lines)), total)
+    soon(page, lambda: activity.locator(".timeline li").count() == total)
+    lines = said(activity.locator(".timeline li"))
+    assert len(lines) == len(set(lines)) == total <= 40, (len(lines), len(set(lines)), total)
 
 
 def check_a_note_changed_under_a_tick_says_so_and_reads_the_list_again(site: Callable[..., Site]) -> None:

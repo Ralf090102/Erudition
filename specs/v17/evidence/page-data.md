@@ -349,6 +349,7 @@ A panel (`state`, `message`, `fix`, then its keys), so a failure is the rail's o
   "name": "personal",
   "reads": null
  },
+ "capture": true,
  "problems": []
 }
 ```

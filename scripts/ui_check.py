@@ -49,11 +49,12 @@ from erudition.interface import load_interface  # noqa: E402
 from erudition.manifest import load_manifest  # noqa: E402
 
 CHILD = """\
+import os
 import sys
 import ui_world
 ui_world.shift_clock()
 from erudition import ui
-sys.exit(ui.run(sys.argv[1:] or ["--no-open"], ui.Limits(), (sys.executable, "-c", "print('{}')")))
+sys.exit(ui.run(sys.argv[1:] or ["--no-open"], ui.Limits(split_after=float(os.environ["UI_CHECK_SPLIT_AFTER"])), (sys.executable, "-c", "print('{}')")))
 """
 EVIL = "<img src=x onerror=alert(1)>"
 WIDTHS = (1280, 560, 400)
@@ -70,12 +71,14 @@ class Env:
 
 
 class Site:
-    """One server on one vault, and the pages open on it."""
+    """One server on one vault, and the pages open on it. The server asks
+    on its own what fills a thread once the thread was listed for
+    `split_after` seconds."""
 
-    def __init__(self, browser: Browser, vault: Path, **context):
+    def __init__(self, browser: Browser, vault: Path, split_after: float = 0, **context):
         self.vault = vault
         self.trouble: list[str] = []
-        self.env = {**os.environ, "PYTHONPATH": f"{REPO}{os.pathsep}{REPO / 'tests'}"}
+        self.env = {**os.environ, "PYTHONPATH": f"{REPO}{os.pathsep}{REPO / 'tests'}", "UI_CHECK_SPLIT_AFTER": str(split_after)}
         self.process = subprocess.Popen(
             [sys.executable, "-c", CHILD], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=self.env)
         said = []
@@ -528,8 +531,10 @@ def filled_in(site: Callable[..., Site], scheme: str = "light", before: Callable
     """The garden thread's tab (ten prompts, a repeat, servers and skills it
     never used). `before` runs before the tab opens, to change what the
     server answers. Settled, the thread was asked again once the split was
-    known, as the page does, and the account's settings are drawn."""
-    s = site(normal, page_world, color_scheme=scheme)
+    known, as the page does, and the account's settings are drawn. Not
+    settled, only the page asks for the split: the server's own asking would
+    make it known before the tab opens, now and then."""
+    s = site(normal, page_world, color_scheme=scheme, split_after=0 if settled else 3600)
     before(s)
     page = s.beside(GARDEN)
     page.locator(wait).wait_for(timeout=12_000)

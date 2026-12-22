@@ -13,6 +13,7 @@ import {h, btn, muted, failed, reason} from "./dom.js";
 import {plural, moment} from "./format.js";
 import {call, bye, startOver} from "./server.js";
 import * as look from "./look.js";
+import {allArrived} from "./capture.js";
 import {homeDoc, homeFailed, refresh, drawRail} from "./rail.js";
 import {bar} from "./ridge.js";
 
@@ -243,11 +244,13 @@ function aboutTab(doc) {
       btn("Sign out of this page", signOut, "sign out")),
   ];
 }
-/* Says goodbye and ends the key on the server, then forgets it: with no
-   key the page asks nothing, and its next load shows the signed-out words
-   once (server.js reads `parting`). */
+/* Waits for the lines on their way to the inbox, and stays when one didn't
+   arrive. Then it says goodbye and ends the key on the server, and forgets
+   it: with no key the page asks nothing, and its next load shows the
+   signed-out words once (server.js reads `parting`). */
 const SIGNED_OUT = "You signed out of this page. To open it again, run `erudition ui`, or ask the agent in the thread.";
 async function signOut() {
+  if (!await allArrived()) return;
   await bye(true);
   try {
     sessionStorage.removeItem("key");

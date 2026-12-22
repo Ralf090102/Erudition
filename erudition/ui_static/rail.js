@@ -77,6 +77,7 @@ export function drawRail() {
   const key = JSON.stringify([data, R.doc?.erudition, currentPlace(), appearance]);
   if (key === R.railKey) return;
   R.railKey = key;
+  if (typeof data?.capture === "boolean") $("capture").hidden = !data.capture;
   const version = VERSION.exec(R.doc?.erudition ?? "");
   $("version").textContent = version ? `${version[1]}.${version[2]}` : "";
   keepFocus($("rail-body"), () => [places(data?.counts ?? {}), data?.projects?.length ? projects(data.projects) : null,
@@ -196,7 +197,7 @@ export function arrived() {
 /* Open, the sheet is modal: the page behind it is inert and Tab goes round
    inside it. Closed by Escape or the scrim, the focus goes back to the menu
    button; `back` null leaves it to whoever closed it. */
-function sheet(open, back = "menu") {
+export function sheet(open, back = "menu") {
   const was = R.open;
   R.open = open && narrow.matches;
   $("rail").classList.toggle("open", R.open);

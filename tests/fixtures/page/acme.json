@@ -57,6 +57,7 @@
      "name": "acme",
      "reads": 1
     },
+    "capture": false,
     "problems": []
    },
    "waiting": {
@@ -3297,6 +3298,7 @@
      "name": "acme",
      "reads": 1
     },
+    "capture": false,
     "problems": []
    },
    "waiting": {

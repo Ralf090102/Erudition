@@ -11,13 +11,17 @@ export const alsoShow = list => { waiting = list; };
 
 /* The key its button gets the focus by. */
 export function notify(text, label, run) {
-  const toast = {text, label, key: `toast ${++count}`};
-  const remove = () => { if (shown.includes(toast)) shown.splice(shown.indexOf(toast), 1); };
-  toast.run = run && (() => { remove(); toasts(); run(); });
-  shown.push(toast);
-  setTimeout(() => { remove(); toasts(); }, UNDO_MS);
+  const key = `toast ${++count}`;
+  shown.push({text, label, key, run: run && (() => { withdraw(key); run(); })});
+  setTimeout(() => withdraw(key), UNDO_MS);
   toasts();
-  return toast.key;
+  return key;
+}
+/* Takes a toast away before its time: what it offers can't be done any more. */
+export function withdraw(key) {
+  const at = shown.findIndex(toast => toast.key === key);
+  if (at >= 0) shown.splice(at, 1);
+  toasts();
 }
 export function toasts() {
   if (S.out) return;
