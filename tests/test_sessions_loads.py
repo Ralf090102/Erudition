@@ -9,11 +9,11 @@ shown here. The expected turns are written out by hand."""
 from __future__ import annotations
 
 import json
-import time
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
+import pace
 from test_sessions import CLAUDE, SESSION, SETUP, Log, StepsToy, Toy, at, attached, call, read, result, said
 
 from erudition import inputs, sessions
@@ -406,9 +406,7 @@ def test_names_no_answer_has_seen_are_bounded_too(tmp_path):
 def test_a_long_text_is_searched_for_names_in_time_that_grows_with_it(tmp_path, text):
     log = Log()
     listing(log, text)
-    begun = time.process_time()
-    read(log.data(), tmp_path)
-    assert time.process_time() - begun < 2
+    assert pace.passes(lambda: read(log.data(), tmp_path)) < pace.SLOW
 
 
 def test_a_result_is_in_the_turn_that_called_for_it(tmp_path):

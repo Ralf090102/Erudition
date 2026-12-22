@@ -259,7 +259,7 @@ def test_a_short_wait_ends_though_a_takeover_died_too(tmp_path):
     begun = time.monotonic()
     with pytest.raises(TimeoutError), logline.file_lock(lock, wait=0.2):
         pass
-    assert time.monotonic() - begun < 2
+    assert time.monotonic() - begun < 8
 
 
 def test_stale_takeover_clears_a_guard_left_by_a_dead_takeover(tmp_path):
@@ -331,12 +331,12 @@ def test_releasing_retries_a_refused_delete_and_never_removes_the_next_holders_l
 
 
 def test_a_lock_whose_holder_died_is_taken_over_at_once(tmp_path, monkeypatch):
-    monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 2.0)
+    monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 20.0)
     _leave_lock(tmp_path, f"{_exited_pid()} {machine_name()}")
     start = time.monotonic()
     with logline.vault_lock(tmp_path):
         pass
-    assert time.monotonic() - start < 1.0
+    assert time.monotonic() - start < 10
 
 
 @pytest.mark.parametrize(

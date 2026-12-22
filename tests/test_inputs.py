@@ -1,10 +1,9 @@
 """Tests for erudition/inputs.py: the `### Inputs` block of a project note
 (v20/02). Its lint rule, L16, is tested in test_lint.py."""
 
-import time
-
 import pytest
 
+import pace
 from erudition import inputs, lint
 from erudition.inputs import Input, Target
 
@@ -126,9 +125,7 @@ def test_a_hostile_note_is_read_in_time_that_grows_with_its_length():
     lines = ["- always: " + part * (size // len(part)) for part in ("`", "[[", "[[a", "`a``", "` a", "``` ")]
     lines += ["- when" + " " * size, "- when " + "a b," * (size // 4) + ":", "- always: `x." + "a" * size + "-`"]
     note = _note("## Links\n### Inputs\n" + "\n".join(lines) + "\n### Inputs" * (size // 10))
-    start = time.perf_counter()
-    inputs.declared(note)
-    assert time.perf_counter() - start < 2
+    assert pace.passes(lambda: inputs.declared(note)) < pace.SLOW
 
 
 # --- the words ----------------------------------------------------------------------------

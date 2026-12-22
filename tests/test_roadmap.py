@@ -9,11 +9,11 @@ import dataclasses
 import json
 import os
 import shutil
-import time
 from pathlib import Path
 
 import pytest
 
+import pace
 import ui_world
 from page_world import git
 from erudition import access, project, reader, render, roadmap
@@ -295,12 +295,9 @@ def test_a_number_no_version_has_breaks_nothing(repo):
 ], ids=["brackets", "links", "versions", "waves", "spaces"])
 def test_a_board_of_a_few_hundred_kilobytes_never_holds_the_page_server(repo, text):
     """An account writes its own repo's board, and one server answers every
-    account: each of these took from seconds to minutes. The bound is far
-    from both, for a slow machine."""
+    account: each of these took from seconds to minutes."""
     write(repo, "board.md", text)
-    start = time.perf_counter()
-    assert versions(repo)
-    assert time.perf_counter() - start < 5
+    assert pace.passes(lambda: versions(repo)) < pace.SLOW
 
 
 def test_a_windows_line_end_is_read_the_same(repo, tmp_path):

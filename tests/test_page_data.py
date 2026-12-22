@@ -21,6 +21,7 @@ from typing import TypeVar
 
 import pytest
 
+import pace
 import page_world
 import ui_world
 from erudition import access, home, sessions, threadpage, ui
@@ -446,7 +447,7 @@ def test_active_answers_fast_and_asks_neither_the_program_nor_t3_code(vault, tmp
     status, first = server.ask("/api/active", {})
     assert status == 200 and len(first["threads"]) == 12
     (status, again), took = on_cpu(lambda: server.ask("/api/active", {}))
-    assert status == 200 and took < 0.3, f"{took:.3f} s of CPU"
+    assert status == 200 and took < 8 * pace.a_pass(), f"{took:.3f} s of CPU"
     assert calls == []
     assert {row["waiting_known"] for row in again["threads"]} == {False}
 
@@ -472,7 +473,7 @@ def test_active_reads_no_transcript_idle_past_idle_hours_with_sixty_threads_boun
     assert sorted(row["thread"] for row in server.ask("/api/active", {})[1]["threads"]) == ["thread-bakery", "thread-garden"]
     read.clear()
     (status, again), took = on_cpu(lambda: server.ask("/api/active", {}))
-    assert status == 200 and len(again["threads"]) == 2 and took < 0.3, f"{took:.3f} s of CPU"
+    assert status == 200 and len(again["threads"]) == 2 and took < 8 * pace.a_pass(), f"{took:.3f} s of CPU"
     assert sorted(read) == sorted(f"{session}.jsonl" for session in (page_world.GARDEN, page_world.BAKERY))
 
 
