@@ -24,10 +24,12 @@ _WORD_END = " \t\n;&|<>()"
 
 @dataclass
 class Command:
-    """One simple command: its words (redirect targets too), the text fed to
-    it by heredocs and here-strings, and the pipelines its words run."""
+    """One simple command: its words (redirect targets too), which of them,
+    by position, an output redirect writes to, the text fed to it by heredocs
+    and here-strings, and the pipelines its words run."""
 
     words: list[str] = field(default_factory=list)
+    written: list[int] = field(default_factory=list)
     texts: list[str] = field(default_factory=list)
     inner: list[Pipeline] = field(default_factory=list)
 
@@ -93,13 +95,16 @@ class _Reader:
         done = [Pipeline()]
         word: str | None = None
         groups = 0
+        writes = False
 
         while True:
             here = self._peek()
             current = done[-1].commands[-1]
             if word is not None and (not here or here in _WORD_END) and self._peek(2) not in ("<(", ">("):
+                if writes:
+                    current.written.append(len(current.words))
                 current.words.append(word)
-                word = None
+                word, writes = None, False
             if not here:
                 if closing or groups or self.heredocs:
                     raise _UnreadableError
@@ -126,6 +131,7 @@ class _Reader:
             elif self._peek(2) == "<<":
                 self._heredoc(current)
             elif here in "<>":
+                writes = here == ">"
                 self.at += 1
                 if self._peek() in ("&", "|", ">"):
                     self.at += 1
