@@ -12,7 +12,7 @@ The page becomes the place you check and nudge a project without opening Obsidia
 
 ## Where it comes from
 
-The 2026-12-21 council's B (writes from the page), its smaller half (`backlog.md`, "Adding an objective or an inbox line from the page"), and two features the user asked for on 2026-12-21 during the v18 build: a roadmap of what was built, and a thread's commands with a quick look at a note it touched. Planned while v18 builds (user); released after 0.18.3.
+The 2026-12-21 council's B (writes from the page), its smaller half (`backlog.md`, "Adding an objective or an inbox line from the page"), and two features the user asked for on 2026-12-21 during the v18 build: a roadmap of what was built, and a thread's commands with a quick look at a note it touched. Planned while v18 built (user); 0.18.3 is out since 2026-12-22.
 
 What the code already holds (mapped 2026-12-21):
 
@@ -24,13 +24,13 @@ What the code already holds (mapped 2026-12-21):
 
 ## In scope
 
-| Ticket | What |
+| Ticket | What, in build order (D14) |
 |---|---|
 | 01 capture | A rail field that adds a note to the account's inbox, held behind Undo |
-| 02 project-objective | The note view's "Add an objective" control on the project page |
-| 03 roadmap | The project's `specs/` as a timeline on the project page |
 | 04 commands | Shell commands in the thread's Story, behind a toggle; a work account sees program and listed subcommand only |
-| 05 peek | A read-only side panel for a vault note, from Story, the project page's links and search |
+| 02 project-objective | The note view's "Add an objective" control on the project page |
+| 05 peek | A read-only side panel for a vault note, from Story, the project page's Links and search |
+| 03 roadmap | The project's `specs/` as a timeline on the project page |
 | 06 release | Docs, bug sweep, `release/0.19.0` |
 | 07 smoke-run | 0.19.0 on the real setup |
 
@@ -55,9 +55,18 @@ What the code already holds (mapped 2026-12-21):
 | D9 | v19 releases as 0.19.0, after 0.18.3 | new features (user) | 0.18.x |
 | D11 | The roadmap's repo is one folder name under this machine's `projects_root`, contained when resolved; another account sees it only for a repo of a zone it holds. One resolver serves the Dashboard and the page | an account can write its own project note's `repo:`, so a path would read any repo on the host (critic) | `render`'s join as it is |
 | D12 | A capture carries a client id; a repeated id writes nothing and answers the first path | a retried request must not write a second note (critic) | — |
-| D13 | Adding an objective from the project page uses the existing control unchanged: no section choice | moving it is one click after; keeps 02 small and shared (user, critic round) | a Now/Later/Someday choice |
+| D13 | Adding an objective from the project page uses the existing control unchanged: no section choice | moving it is one click in the note view (the project page has only the tick boxes); keeps 02 small and shared (user, critic round) | a Now/Later/Someday choice |
+| D14 | Built in the order 01, 04, 02, 05, 03, each merged to `main` when done. 03 is last, and may move to a later version without holding 0.19.0 | 01 and 04 carry the risk (a new write, and what a work account sees of a command), so they get the most time on `main`; 03 is the largest and nothing needs it (user, 2026-12-22) | 01, 03, 04, 02, 05 |
+| D15 | A work account's inbox is the `00-Inbox/` folder of its own `professional/<account>` zone; a shared zone's inbox never counts | an account can hold a shared inbox too, and "the one inbox it may write" then names two (review) | the only `00-Inbox/` entry among all its zones |
+| D16 | The roadmap has its own route, asked when the view opens, not in `/api/project` | this repo's is about 180 KB, and the project page asks `/api/project` again every 30 s and for every older Activity page (review) | a `roadmap` key in `/api/project` |
 | D10 | Outside check: the vault's `erudition lint` passes after page writes and obsidian-git commits them as ordinary edits | judged by something other than Claude or the user (user) | — |
 
 ## Amendments
 
-(none yet)
+- 2026-12-22, review against `main` at 0.18.3 (user agreed to the fixes and the order the same day). Order (D14), the inbox (D15) and the roadmap's route (D16) are decided above; the rest:
+  - **01:** the field stays usable while a capture is sent; the id is recorded before the note is written; a login that ends blanks the field; signing out waits for held captures.
+  - **02:** the section is `### Now`, else directly under `## Objectives`; a note whose `## Objectives` is empty gets the control.
+  - **03:** read by the shapes the real boards and plans have (run on this repo's and one other's, 2026-12-22): columns by name, statuses that aren't one word, `**Goal:**`, amendments in paragraphs.
+  - **04:** the rule for a work account reads a command line by line and skips shell words. Run over 10,234 commands of a work account it names 96.5% (the first wording about 84%) and prints no word outside the ticket's lists. What the time, `failed` and subagents mean is written down, and commands older than the events shown wait for "Show more".
+  - **05:** only links that name a note open the peek; "Open the note" and "The rest of …" still go there. A search result keeps its marked line.
+  - **06, 07:** no reviewer is needed in this repo since 0.18.2, so the agent merges on green; the pin's lessons from v18's smoke run.

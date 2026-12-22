@@ -223,7 +223,7 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 - **Removing one message or tool result:** no documented way; `/rewind` is terminal only.
 - **Changing user-level context settings from the page:** `bootstrap` renders them from the vault and would fight the page (D11).
 
-- **The split cache is keyed by provider and session id only** (`sessions._cache_file`, found in v16/04). A work account that wrote a transcript in its own folder under a personal session's id would be served that session's split (skills, servers, memory paths outside the vault). It needs the personal session's UUID, which a work account can't list. Fix: key the split by the transcript's account as well, keeping the shared per-model window.
+- **Fixed in 0.17.2.** **The split cache is keyed by provider and session id only** (`sessions._cache_file`, found in v16/04). A work account that wrote a transcript in its own folder under a personal session's id would be served that session's split (skills, servers, memory paths outside the vault). It needs the personal session's UUID, which a work account can't list. Fix: key the split by the transcript's account as well, keeping the shared per-model window.
 - **Context-setting change records are never pruned** (v16/07): each thread page poll reads every record of the account. Prune undone records older than 30 days, or index by thread.
 
 ## From the v15 smoke run sweeps (2026-12-19)
@@ -267,4 +267,9 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 ## From v19 planning (2026-12-21)
 
 - **Approving and editing access from the page** stays here: the approve, grant and zone commands have to be split into a plan and an apply first; a version of its own.
-- **C, D, G** (memory hygiene, context depth, correction → skill promotion) wait for v20 onward. G's early-December transcripts are counted or exported outside any version before early January 2027.
+- **D, context depth, is v20**, planned as the context load tree after a read-only spike on real transcripts (user, 2026-12-22). C and G (memory hygiene, correction → skill promotion) wait behind it.
+
+## From the v19 review (2026-12-22)
+
+- **Between v19 and v20, a cleanup with no new behaviour** (user, 2026-12-22): one place that loads the config, manifest and interface (`load_manifest(` is called 34 times in 19 modules), and `hooks.py` split into its steps. The architecture review (last run 2026-12-05) runs again then, on those two areas: the load tree changes both.
+- **A relayed message reads as the owner's on the thread page.** `sessions._by_a_person` takes a message T3 Code relayed from another thread or a tool for a typed one, so it counts as "Your prompt" and can become the page's title ("[T3 Code: the agent in T3 thread…"). `transcript.py` tells them apart since the digest's fix of 2026-12-22; use the same rule.
