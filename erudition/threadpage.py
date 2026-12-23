@@ -58,6 +58,7 @@ KEEP_DAYS = 60
 COUNT_DAYS = 7
 STORY_LIMIT = 300
 COMMANDS_LIMIT = 200
+UNNAMED_LIMIT = 40
 NO_STORY: dict[str, Any] = {"events": [], "more": False, "commands": [], "commands_more": 0, "routine": 0}
 READERS_KEPT = 24
 JUST_STARTED = dt.timedelta(minutes=10)
@@ -834,6 +835,23 @@ class Threads:
         record = self._record(lookup(self.vault, thread, view))
         _, _, routine = _by_time(sessions.story(record, self.vault, view) if record else [])
         return {"commands": routine[:COMMANDS_LIMIT], "more": max(0, len(routine) - COMMANDS_LIMIT)}
+
+    def unnamed(self, thread: str, at: str, view: AccountView | None) -> dict[str, Any]:
+        """What was in the thread's context at the compaction of the moment
+        `at` and its summary doesn't name (`sessions.unnamed`), the largest
+        first, and in `more` how many were cut beyond `UNNAMED_LIMIT`. A file
+        in the vault that is no note has its `folder` too: the page opens
+        only what has none."""
+        from erudition import filesight
+
+        bound = lookup(self.vault, thread, view)
+        record = self._record(bound)
+        if bound is None or record is None:
+            return {"items": [], "more": 0}
+        found = sessions.unnamed(record, self.vault, at, view, self._outside(bound, record, view, Sources()))
+        return {"items": [one if "folder" in one or sessions._is_md(one["path"])
+                          else {**one, "folder": filesight._short(posixpath.dirname(one["path"]) or self.vault.name)} for one in found[:UNNAMED_LIMIT]],
+                "more": max(0, len(found) - UNNAMED_LIMIT)}
 
     def _shown(self, bound: Bound, record: sessions.Record, view: AccountView | None, sources: Sources | None = None) -> Shown:
         """How the thread's items are said to the viewer. The caller names

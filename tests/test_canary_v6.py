@@ -1966,3 +1966,86 @@ def test_inputs_kept_without_their_viewer_are_caught(world, monkeypatch):
     monkeypatch.setattr(changes.Documents, "ask", lambda self, viewer, topic, table, build, look=None: real(
         self, "", topic, None, build, look))
     assert all(leaks for leaks, _ in inputs_kept_for_one_shown_to_another(world).values())
+
+
+# --- what a compaction's summary doesn't name (v21/13) ----------------------------------------
+
+
+def sweep_unnamed(world: World, account: str, viewer: str) -> None:
+    """What the page tells the viewer of every thread, each of which read
+    every owner's notes and files before a summary that names none of them,
+    and the personal ones again after it: the list, and for the account's own
+    thread the count in its story, in each of `LOAD_STATES`."""
+    world.transcript(account, "Personal-Repo").unlink(missing_ok=True)
+    plant_threads(world, account)
+    log = page_world.Transcript(SESSION.format(n=8), world.code / SESSIONS[account])
+    log.add("system", subtype="compact_boundary", compactMetadata={"trigger": "auto", "preTokens": 150_000, "postTokens": 9_000})
+    log.add("user", isCompactSummary=True, message={"role": "user", "content": "The plan and the state are good."})
+    for path in outside_notes(world, "personal"):
+        log.tool("Read", {"file_path": str(path)}, "text", 1000)
+    bound = [threadpage.lookup(world.vault, thread) for thread in THREADS]
+    for transcript in {one.transcript for one in bound if one}:
+        with transcript.open("a", encoding="utf-8", newline="\n") as file:
+            file.write("".join(line.replace("T07:", "T23:") + "\n" for line in log.lines))
+    server, ask = page_server(world, viewer)
+    try:
+        for state in LOAD_STATES:
+            rel, broken = PAGE_BREAKS.get(state, ("", ""))
+            unbroken = (world.vault / rel).read_bytes() if rel else b""
+            if rel:
+                _write(world.vault / rel, str(broken))
+            ask(f"story, {state}", "/api/thread", {"thread": f"t-{account}"})
+            for thread in THREADS:
+                ask(f"unnamed {thread}, {state}", "/api/unnamed", {"thread": thread, "at": "2026-03-10T23:00:00.000Z"})
+            if rel:
+                (world.vault / rel).write_bytes(unbroken)
+    finally:
+        server.finish()
+
+
+def unnamed_of(world: World, account: str) -> list[str]:
+    """The paths of the list, as many as the story counts."""
+    answer, story = _answer(world, f"unnamed t-{account}, whole"), _answer(world, "story, whole")["story"]
+    [counted] = [event["unnamed"] for event in story["events"] if event["kind"] == "compacted"]
+    assert counted == len(answer["items"]) + answer["more"]
+    return [Path(one["path"]).as_posix() for one in answer["items"]]
+
+
+MAY_BE_TOLD = {
+    "tundra": ["00-Inbox/Tundra/brief.md", "01-Projects/Kestrel/Kestrel.md", "01-Projects/Kestrel/Twin/Twin.md", LINKED["TUNDRA"],
+               "01-Projects/Tundra/Tundra.md", "Memory/writing.md"],
+    "acme": [LINKED["ACME"], "01-Projects/Acme/Acme.md", "Memory/writing.md"]}
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_what_a_summary_does_not_name_shows_an_account_its_own_and_nothing_else(world, account):
+    """What it holds is counted, and another's thread is answered as one that
+    doesn't exist."""
+    sweep_unnamed(world, account, account)
+    assert page_leaks(world, account) == []
+    assert sorted(unnamed_of(world, account)) == sorted([*MAY_BE_TOLD[account], *(path.as_posix() for path in outside_notes(world, account))])
+    answers = _answers(world)
+    for state in LOAD_STATES:
+        shown = {thread for thread in THREADS if answers[f"page unnamed {thread}, {state}"] != '200 {"items": [], "more": 0}'}
+        assert shown == {f"t-{account}", "t-side"}, state
+
+
+def test_the_personal_page_names_all_that_a_summary_does_not(world):
+    sweep_unnamed(world, "tundra", "personal")
+    told = set(unnamed_of(world, "tundra"))
+    assert {path.as_posix() for owner in SESSIONS for path in outside_notes(world, owner)} | set(LINKED.values()) <= told
+    assert {"05-Self/x.md", "01-Projects/Tundra/Secret/plan.md", "Memory/user_profile.md"} <= told
+
+
+UNNAMED_FILTERS = {
+    "whose thread it is": (threadpage, "lookup", 2), "whose view it is": (sessions, "_not_named", 2),
+    "a path outside the vault": (filesight.FileSight, "may_see", lambda *args: True), "a repo of another zone": (roadmap, "_may_read", lambda *args: True),
+}
+
+
+@pytest.mark.parametrize("part", list(UNNAMED_FILTERS))
+def test_an_unnamed_list_without_a_filter_is_caught(world, monkeypatch, part):
+    module, name, put = UNNAMED_FILTERS[part]
+    monkeypatch.setattr(module, name, _personal_view(module, name, put) if isinstance(put, int) else put)
+    sweep_unnamed(world, "tundra", "tundra")
+    assert page_leaks(world, "tundra") != []

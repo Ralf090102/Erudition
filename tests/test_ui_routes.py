@@ -190,6 +190,7 @@ def test_half_a_character_in_a_transcript_breaks_no_answer(visit, vault):
     ("/api/search", {"query": HALF}), ("/api/search", {"query": "oven", "project": HALF}), ("/api/note", {"path": f"{HALF}.md"}),
     ("/api/decisions", {"path": f"{HALF}.md"}),
     ("/api/roadmap", {"path": f"{HALF}.md"}), ("/api/inputs", {"path": f"{HALF}.md"}), ("/api/load-tree", {"thread": HALF}),
+    ("/api/unnamed", {"thread": HALF, "at": HALF}),
     ("/api/thread", {"thread": HALF}), ("/api/split", {"thread": HALF}), ("/api/objectives", {"path": f"{HALF}.md"}),
     ("/api/objectives", {"path": BAKERY, "request": {"do": "add", "text": HALF}}),
     ("/api/memories/change", {"id": HALF, "version": HALF, "text": HALF}), ("/api/memories/delete", {"id": HALF, "version": HALF}),
@@ -235,6 +236,8 @@ def test_a_tick_is_stamped_with_the_servers_day(visit):
 
 @pytest.mark.parametrize("path, body", [
     ("/api/thread", {}), ("/api/thread", {"thread": 3}), ("/api/thread", {"thread": "t" * 1025}), ("/api/split", {}),
+    ("/api/unnamed", {"at": "2026-03-10T07:05:00Z"}), ("/api/unnamed", {"thread": "x"}), ("/api/unnamed", {"thread": "x", "at": 3}),
+    ("/api/unnamed", {"thread": "x", "at": "2" * 65}),
     ("/api/load-tree", {}), ("/api/load-tree", {"thread": 3}), ("/api/inputs", {}), ("/api/inputs", {"path": 3}),
     ("/api/note", {"path": ["x"]}), ("/api/roadmap", {}), ("/api/roadmap", {"path": 3}), ("/api/roadmap", {"path": "01-Projects/Bakery/Oven.md"}),
     ("/api/decisions", {}), ("/api/decisions", {"path": 3}), ("/api/decisions", {"path": "01-Projects/Bakery/Oven.md"}),
@@ -597,3 +600,26 @@ def test_the_inputs_are_what_each_viewer_may_see(visit, vault):
     assert post(theirs, "/api/inputs", {"path": GARDEN}) == post(theirs, "/api/inputs", {"path": "01-Projects/Nope/Nope.md"})
     assert post(theirs, "/api/inputs", {"path": GARDEN})[0] == 404 and post(mine, "/api/inputs", {"path": GARDEN}) == (200, {"inputs": None})
     assert post(theirs, "/api/inputs", {"path": "01-Projects/Bakery/Oven.md"})[0] == 400
+
+
+# --- what a summary doesn't name (v21/13) --------------------------------------------------
+
+
+def test_the_route_answers_what_a_compactions_summary_does_not_name(visit, vault):
+    bound = threadpage.lookup(vault, "thread-garden")
+    assert bound
+    log = page_world.Transcript(page_world.GARDEN, vault.parent / "code/Garden")
+    log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Garden/Beds.md"}, "x" * 400, 20_000)
+    log.tool("Read", {"file_path": str(vault.parent / "code/Garden/beds.py")}, "x" * 40, 30_000)
+    log.compaction(167_000, 12_000)
+    log.add("user", isCompactSummary=True, message={"role": "user", "content": "Nothing is named."})
+    log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Garden/Beds.md"}, "x", 40_000)
+    log.save(bound.config_dir)
+    server = visit(thread="thread-garden")
+    _, document = post(server, "/api/thread", {"thread": "thread-garden"})
+    [compacted] = [event for event in document["story"]["events"] if event["kind"] == "compacted"]
+    assert compacted["unnamed"] == 2
+    assert post(server, "/api/unnamed", {"thread": "thread-garden", "at": compacted["at"]}) == (200, {"items": [
+        {"path": "01-Projects/Garden/Beds.md", "tokens": 100, "times": 1, "again": True},
+        {"path": str(vault.parent / "code/Garden/beds.py"), "folder": "Garden", "tokens": 10, "times": 1, "again": False}], "more": 0})
+    assert post(visit("acme"), "/api/unnamed", {"thread": "thread-garden", "at": compacted["at"]}) == (200, {"items": [], "more": 0})

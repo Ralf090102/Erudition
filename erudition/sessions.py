@@ -520,7 +520,7 @@ def unnamed(
     if here is None:
         return []
     since = {_same_file(path, place) for event in record.events[here + 1:] for path in _brought_by(event)}
-    return [{"path": one.path, **({} if one.folder is None else {"folder": one.folder}), "tokens": round(one.chars / CHARS_A_TOKEN),
+    return [{"path": one.path, **({} if one.folder is None else {"folder": one.folder}), "tokens": max(1, round(one.chars / CHARS_A_TOKEN)),
              "times": one.times, "again": key in since}
             for key, one in _not_named(record.events[here].get("held", ()), place, view, outside)]
 

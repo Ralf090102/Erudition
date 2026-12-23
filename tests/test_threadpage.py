@@ -170,12 +170,12 @@ def test_commands_are_told_apart_from_the_story(vault, tmp_path):
     assert kept and not [path for path in kept if b"planted-" in path.read_bytes()]
 
 
-def ran(log: page_world.Transcript, n: int, command: str, folder: str | None = None, name: str = "Bash", key: str = "command") -> None:
-    """A command that returned well, the `n`th second after nine, or what
+def ran(log: page_world.Transcript, n: int, command: str, folder: str | None = None, name: str = "Bash", key: str = "command", text: str = "ok") -> None:
+    """A command that returned `text`, the `n`th second after nine, or what
     another tool was given."""
     base = {**log.base, **({"cwd": folder} if folder else {}), "timestamp": f"2026-03-10T09:{n // 60:02}:{n % 60:02}Z"}
     call = {"type": "tool_use", "id": f"ran{n}", "name": name, "input": {key: command}}
-    done = {"type": "tool_result", "tool_use_id": f"ran{n}", "content": "ok"}
+    done = {"type": "tool_result", "tool_use_id": f"ran{n}", "content": text}
     log.lines += [json.dumps({**base, "type": "assistant", "message": {"content": [call]}}),
                   json.dumps({**base, "type": "user", "message": {"content": [done]}})]
 
@@ -232,6 +232,85 @@ def test_an_account_is_told_of_the_notes_it_may_know_of_and_of_no_other(vault, a
         (others[4], str(vault.parent / "elsewhere") if len(str(vault.parent / "elsewhere")) <= 40 else f"…/{vault.parent.name}/elsewhere", False),
         ("01-Projects/Garden/Beds.md", None, False), (others[2], "~/.claude", False), (others[1], "~", False),
         (others[0], "docs", False), *notes_read(alone["story"])]
+
+
+COMPACTED = "2026-03-10T09:59:00Z"
+
+
+def compacts(log: page_world.Transcript, summary: str) -> None:
+    """A compaction at `COMPACTED`, a second before its summary."""
+    log.lines += [json.dumps({**log.base, "type": "system", "subtype": "compact_boundary", "timestamp": COMPACTED, "compactMetadata": {
+        "trigger": "auto", "preTokens": 150_000, "postTokens": 9_000}}),
+                  json.dumps({**log.base, "type": "user", "isCompactSummary": True, "timestamp": "2026-03-10T09:59:01Z", "message": {"content": summary}})]
+
+
+def unnamed_count(story: dict) -> int | None:
+    return next(event.get("unnamed") for event in story["events"] if event["kind"] == "compacted")
+
+
+@pytest.mark.parametrize("tool", ["Bash", "Read"])
+def test_an_account_is_told_what_a_summary_does_not_name_of_what_it_may_know_of(vault, acme, tmp_path, tool):
+    """The rest is in neither the list nor the count, also where it shares
+    its name with one of the account's: its page is the one of a session that
+    never read it. The personal page has all of them."""
+    code, home = tmp_path / "code", tmp_path / "home"
+    mine = [str(code / "Shop-Site/specs/v2/plan.md"), str(code / "Shop-Site/menu.py"), str(home / ".claude-acme/notes.md"), str(vault / "01-Projects/Bakery/Oven.md")]
+    others = [str(code / "Garden/docs/beds.md"), str(code / "Garden/spade.py"), str(home / "diary.md"), str(home / ".claude/notes.md"),
+              str(vault / "01-Projects/Garden/Beds.md"), str(vault.parent / "elsewhere/plan.md")]
+    others += [str(code / "Shop-Site/../Garden/up.md")] if tool == "Read" else []
+
+    def session(*notes: str) -> None:
+        log = page_world.Transcript(BAKERY, code / "Shop-Site")
+        said = ("Bash", "command", "cat '{}'") if tool == "Bash" else ("Read", "file_path", "{}")
+        for n, note in enumerate([*mine, *notes]):
+            ran(log, n, said[2].format(note), name=said[0], key=said[1])
+        compacts(log, "The plan.md stands.")
+        log.save(home / ".claude-acme")
+
+    def asked(view: AccountView | None) -> tuple[int | None, list[tuple]]:
+        answer = threadpage.Threads(ui_world.config()).unnamed("thread-bakery", COMPACTED, view)
+        assert answer["more"] == 0 and all((one["tokens"], one["times"], one["again"]) == (1, 1, False) for one in answer["items"])
+        return unnamed_count(page(vault, "thread-bakery", view)["story"]), [(one["path"], one.get("folder")) for one in answer["items"]]
+
+    session(*others)
+    seen, whole = asked(acme), asked(None)
+    session()
+    assert seen == asked(acme) == (3, sorted([(mine[1], "Shop-Site"), (mine[2], "~/.claude-acme"), ("01-Projects/Bakery/Oven.md", None)]))
+    assert whole[0] == len(whole[1]) == len(mine) + len(others)
+    assert {path for path, _ in whole[1]} == {*mine[:3], "01-Projects/Bakery/Oven.md", "01-Projects/Garden/Beds.md", *(path for path in others if "Beds.md" not in path)}
+
+
+def test_the_largest_40_that_a_summary_does_not_name_are_listed(vault, acme, tmp_path):
+    """And how many more there are. A thread that isn't the viewer's, a
+    moment without a compaction and a summary that hasn't come give none."""
+    log = page_world.Transcript(BAKERY, tmp_path / "code/Shop-Site")
+    for n in range(50):
+        ran(log, n, str(tmp_path / f"code/Shop-Site/page-{n}.py"), name="Read", key="file_path", text="x" * 4 * (n + 1))
+    compacts(log, "Nothing is named.")
+    log.save(tmp_path / "home/.claude-acme")
+    threads = threadpage.Threads(ui_world.config())
+    answer = threads.unnamed("thread-bakery", COMPACTED, acme)
+    assert ([one["tokens"] for one in answer["items"]], answer["more"]) == (list(range(50, 10, -1)), 10)
+    assert answer["items"][0] == {"path": str(tmp_path / "code/Shop-Site/page-49.py"), "folder": "Shop-Site", "tokens": 50, "times": 1, "again": False}
+    assert unnamed_count(page(vault, "thread-bakery", acme)["story"]) == 50
+    for thread, at, view in (("thread-garden", COMPACTED, acme), ("thread-none", COMPACTED, None), ("thread-bakery", "2026-03-10T08:00:00Z", acme), ("thread-bakery", "", None)):
+        assert threads.unnamed(thread, at, view) == {"items": [], "more": 0}
+    log.lines.pop()
+    log.save(tmp_path / "home/.claude-acme")
+    assert threads.unnamed("thread-bakery", COMPACTED, acme) == {"items": [], "more": 0}
+    assert unnamed_count(page(vault, "thread-bakery", acme)["story"]) is None
+
+
+def test_a_file_of_the_vault_that_is_no_note_has_a_folder(vault, tmp_path):
+    """The page opens notes only, and links what has none."""
+    log = page_world.Transcript(GARDEN, tmp_path / "code/Garden")
+    for n, name in enumerate(("Oven.md", "oven.png.txt", "../../top.json")):
+        ran(log, n, str(vault / "01-Projects/Bakery" / name), name="Read", key="file_path")
+    compacts(log, "Nothing is named.")
+    log.save(tmp_path / "home/.claude")
+    items = threadpage.Threads(ui_world.config()).unnamed("thread-garden", COMPACTED, None)["items"]
+    assert [(one["path"], one.get("folder")) for one in items] == [
+        ("01-Projects/Bakery/Oven.md", None), ("01-Projects/Bakery/oven.png.txt", "01-Projects/Bakery"), ("top.json", vault.name)]
 
 
 @pytest.mark.parametrize("tool, given, read", [
