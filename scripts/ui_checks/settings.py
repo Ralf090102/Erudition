@@ -6,6 +6,7 @@ from __future__ import annotations
 
 from playwright.sync_api import Error as PlaywrightError
 from ui_check import *  # noqa: F403
+from ui_checks.shell import ANSWER_503, add_line, expected_trouble
 
 import erudition
 
@@ -578,3 +579,95 @@ def check_the_kept_tabs_say_where_their_settings_live(site: Callable[..., Site])
     face = version.locator("dd").evaluate("el => getComputedStyle(el).fontFamily")
     assert face == page.locator("#bar .counts dd").first.evaluate("el => getComputedStyle(el).fontFamily"), face
 
+
+
+# --- v21/05: signing out with an approval that is still held -----------------
+
+
+NO_ANSWER_MS = 5_000
+
+
+def approved_then_about(site: Callable[..., Site]) -> tuple[Site, Page, Locator]:
+    """One draft approved on Home, its undo time still running, and the tab
+    moved on to where Sign out is."""
+    s = reviewing(site)
+    draft(s, "Labelled").get_by_role("button", name="Approve").click()
+    go(s.page, "#/settings/about")
+    return s, s.page, s.page.get_by_role("button", name="Sign out of this page")
+
+
+def has_key(page: Page) -> bool:
+    return bool(page.evaluate("sessionStorage.getItem('key')"))
+
+
+def check_signing_out_sends_a_held_approval(site: Callable[..., Site]) -> None:
+    """The key ends only once the approval's slow answer is there."""
+    s, page, sign_out = approved_then_about(site)
+    slow: list[Route] = []
+    page.route("**/api/drafts", slow.append)
+    sign_out.click()
+    soon(page, lambda: len(slow) == 1)
+    page.wait_for_timeout(300)
+    assert has_key(page) and sign_out.is_visible(), "it didn't wait for the answer"
+    slow[0].continue_()
+    page.get_by_text("You signed out of this page.", exact=False).wait_for()
+    assert not has_key(page)
+    assert D2 in log_of(s, MARCH_10) and D2 not in waiting_in(s, MARCH_10)
+
+
+def check_signing_out_without_an_answer_is_asked_twice(site: Callable[..., Site]) -> None:
+    """No answer within 5 s: the page says so and stays; asked again it goes."""
+    s, page, sign_out = approved_then_about(site)
+    slow: list[Route] = []
+    page.route("**/api/drafts", slow.append)
+    sign_out.click()
+    soon(page, lambda: len(slow) == 1)
+    page.clock.fast_forward(NO_ANSWER_MS - 1_000)
+    page.wait_for_timeout(100)
+    told = page.locator("#set-sign_out").get_by_text("A draft wasn't sent", exact=False)
+    assert told.count() == 0
+    page.clock.fast_forward(1_500)
+    told.wait_for()
+    assert has_key(page) and sign_out.is_visible()
+    sign_out.click()
+    page.get_by_text("You signed out of this page.", exact=False).wait_for()
+    assert not has_key(page) and len(slow) == 1
+
+
+def check_signing_out_stops_for_an_approval_that_came_back(site: Callable[..., Site]) -> None:
+    """A refused approval is back on Home, the inbox field still takes a line,
+    and the next sign-out goes through."""
+    s, page, sign_out = approved_then_about(site)
+    page.route("**/api/drafts", lambda route: route.fulfill(**ANSWER_503))
+    sign_out.click()
+    page.locator("#set-sign_out").get_by_text("A draft wasn't saved", exact=False).wait_for()
+    assert has_key(page)
+    go(page, "#/")
+    assert "Not saved: Another program is writing to the vault" in draft(s, "Labelled").inner_text()
+    assert D2 in waiting_in(s, MARCH_10)
+    go(page, "#/settings/about")
+    sign_out.click()
+    page.get_by_text("You signed out of this page.", exact=False).wait_for()
+    expected_trouble(s, "503")
+
+
+def check_signing_out_takes_no_approval_it_cant_send(site: Callable[..., Site]) -> None:
+    """While a line for the inbox is on its way nothing more is approved, and
+    when that line is refused approving works again."""
+    s = reviewing(site)
+    page, slow = s.page, []
+    go(page, "#/settings/about")
+    page.route("**/api/capture", slow.append)
+    add_line(page, "A line")
+    page.get_by_role("button", name="Sign out of this page").click()
+    soon(page, lambda: len(slow) == 1)
+    go(page, "#/")
+    draft(s, "Labelled").get_by_role("button", name="Approve").click()
+    toast(page, "Signing out").wait_for()
+    assert draft(s, "Labelled").count() == 1
+    slow[0].fulfill(**ANSWER_503)
+    toast(page, "Not added to the inbox").wait_for()
+    draft(s, "Labelled").get_by_role("button", name="Approve").click()
+    toast(page, "Approved.").wait_for()
+    assert draft(s, "Labelled").count() == 0
+    expected_trouble(s, "503")

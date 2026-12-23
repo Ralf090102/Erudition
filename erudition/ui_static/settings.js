@@ -14,6 +14,7 @@ import {plural, moment} from "./format.js";
 import {call, bye, startOver} from "./server.js";
 import * as look from "./look.js";
 import {allArrived} from "./capture.js";
+import * as drafts from "./drafts.js";
 import {homeDoc, homeFailed, refresh, drawRail} from "./rail.js";
 import {bar} from "./ridge.js";
 
@@ -244,13 +245,21 @@ function aboutTab(doc) {
       btn("Sign out of this page", signOut, "sign out")),
   ];
 }
-/* Waits for the lines on their way to the inbox, and stays when one didn't
-   arrive. Then it says goodbye and ends the key on the server, and forgets
-   it: with no key the page asks nothing, and its next load shows the
-   signed-out words once (server.js reads `parting`). */
+/* Waits for the drafts that are held and the lines on their way to the
+   inbox, and stays when one didn't arrive. Then it says goodbye and ends the
+   key on the server, and forgets it: with no key the page asks nothing, and
+   its next load shows the signed-out words once (server.js reads `parting`). */
 const SIGNED_OUT = "You signed out of this page. To open it again, run `erudition ui`, or ask the agent in the thread.";
 async function signOut() {
-  if (!await allArrived()) return;
+  delete V.said.sign_out;
+  draw();
+  const kept = await drafts.allArrived();
+  if (kept) {
+    V.said.sign_out = {text: `${kept} Sign out again to leave anyway.`, bad: true};
+    say(V.said.sign_out.text);
+    return draw();
+  }
+  if (!await allArrived()) return drafts.reopen();
   await bye(true);
   try {
     sessionStorage.removeItem("key");

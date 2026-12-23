@@ -10,8 +10,8 @@ import {plain, unlinked, shortDay, moment} from "./format.js";
 import {call} from "./server.js";
 import {notify, toasts, alsoShow} from "./toasts.js";
 
-const MAX_BESIDE = 3;
-const D = {waiting: [], done: new Set(), ticked: new Set(), told: new Map(), listed: []};
+const MAX_BESIDE = 3, ANSWER_MS = 5_000;
+const D = {waiting: [], done: new Set(), ticked: new Set(), told: new Map(), listed: [], closed: false};
 
 const hidden = id => D.done.has(id) || D.waiting.some(action => action.items.some(item => item.id === id));
 const editOf = id => edits.get(`draft ${id}`);
@@ -85,6 +85,7 @@ export function bulkBar(drafts) {
 /* What is typed goes out with an approval, for the draft as it was when the
    typing began or as it was shown since. The edit comes back with the draft. */
 function act(verb, items) {
+  if (D.closed) return notify("Signing out: this draft waits here.");
   const ids = items.map(item => item.id), next = D.listed[D.listed.findIndex(item => item.id === ids.at(-1)) + 1];
   const texts = verb === "approve" ? items.map(item => editOf(item.id)).filter(Boolean) : [], empty = texts.find(edit => !edit.now.what.trim());
   if (empty) {
@@ -113,9 +114,13 @@ function undo(action) {
   S.focus = editOf(id) ? `what draft ${id}` : `${action.verb} ${id}`;
   draw();
 }
-async function send(action, leaving = false) {
+function send(action, leaving = false) {
   clearTimeout(action.timer);
   action.sent = true;
+  action.arrived = deliver(action, leaving);
+}
+/* Whether every draft of the action is handled now, here or elsewhere. */
+async function deliver(action, leaving) {
   toasts();
   const ids = action.items.map(item => item.id);
   const said = await call("/api/drafts", {approve: action.verb === "approve" ? ids : [], discard: action.verb === "discard" ? ids : [],
@@ -137,10 +142,38 @@ async function send(action, leaving = false) {
   }
   drawSoon();
   if (!S.gone) reload();
+  return !said.error && !said.changed.length && !said.failed.length;
 }
 /* Drafts approved or discarded here that the server hasn't counted yet:
    the tab's title leaves them out, as Waiting on you does. */
 export const held = () => D.waiting.reduce((sum, action) => sum + action.items.length, 0);
+/* For signing out: sends what is held and waits for the answers. "" once
+   everything arrived, and then nothing more is approved or discarded, as the
+   key it would go out with is about to end (`reopen` when it isn't). Else
+   why the page should stay; a draft said to be without an answer isn't
+   waited for again. */
+export async function allArrived() {
+  let arrived = true;
+  for (let on; (on = D.waiting.filter(action => !action.givenUp)).length;) {
+    on.filter(action => !action.sent).forEach(action => send(action));
+    const late = new Promise(done => setTimeout(done, ANSWER_MS, null));
+    const answers = await Promise.race([Promise.all(on.map(action => action.arrived)), late]);
+    if (!answers) {
+      const silent = on.filter(action => D.waiting.includes(action));
+      silent.forEach(action => { action.givenUp = true; });
+      return `${drafts(silent)} sent: no answer within ${ANSWER_MS / 1000} seconds.`;
+    }
+    arrived &&= answers.every(Boolean);
+  }
+  if (!arrived) return "A draft wasn't saved. It is back on Home, with the reason.";
+  D.closed = true;
+  return "";
+}
+const drafts = actions => {
+  const count = actions.reduce((sum, action) => sum + action.items.length, 0);
+  return count > 1 ? `${count} drafts weren't` : "A draft wasn't";
+};
+export const reopen = () => { D.closed = false; };
 export const sendWaiting = () => D.waiting.filter(action => !action.sent).forEach(action => send(action, true));
 
 alsoShow(() => D.waiting.map(action => {
