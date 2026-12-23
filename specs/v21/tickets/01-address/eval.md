@@ -20,8 +20,8 @@
    - A program that accepts nothing and whose queue is full holds the kept port → the server takes the next one (macOS and Linux; on Windows a silent port counts as free).
    - A server that ends, asked over a connection that was open before → it gives no link and no login, ends none, and writes nothing to the logins file.
    - Another version runs and the click that meets it brings an Undo → the reload waits until the Undo is over.
-   - Another version runs while a field that holds text only has the focus → the page reloads.
-   - A tab closes at "Saving…", with its approval still behind the question whose server it is → the draft arrives, once.
+   - Another version runs while a field that holds text only has the focus → the page reloads. While somebody types in one, also in a field that is drawn anew at each letter (the filter on Memories) → it waits.
+   - A tab closes at "Saving…", with its approval still behind the question whose server it is → the draft arrives, once, and the second request counts as no refusal.
 9. **Claude-runs.** While a tab is logged in, no name or value in the browser's storage but the entry `key` holds the key, and a new login in the tab finds no look of the login before.
 
 ## Done when

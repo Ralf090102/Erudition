@@ -29,7 +29,7 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 
 **README**
 
-- Signing out first sends the drafts still held. If one gets no answer within 5 seconds or is refused, the page stays and says so; signing out again leaves anyway. The message goes if the late answer did save the draft.
+- Signing out first sends the drafts still held. If one gets no answer within 5 seconds or is refused, the page stays and says so; signing out again leaves anyway. The message goes if the late answer did save the draft. The same when the server doesn't take the sign-out itself: the login then ends by itself within 7 days.
 - `[checks] shared_identity = ["acme"]` declares that an account shares the personal git email; `doctor` then reports it as ok.
 - The share prescan names every file and folder it couldn't read (over 1 MB, not text, unreadable), the projects folder included, and asks before going on.
 - A setting's change record is kept for 90 days after a newer one replaced it. Undo never claims a setting made by hand.
