@@ -2085,21 +2085,6 @@ def check_a_selection_dragged_while_news_comes_is_kept(site: Callable[..., Site]
         activity.get_by_text(line).wait_for(timeout=WITHIN)
 
 
-def check_an_older_selection_holds_no_answer_back(site: Callable[..., Site]) -> None:
-    """A click on a button leaves what is selected elsewhere selected: the
-    answer to that click still shows."""
-    s = site(shop, page_world)
-    page = s.beside(SHOP)
-    settled(page)
-    page.evaluate("getSelection().selectAllChildren(document.querySelector('h1'))")
-    menu = page.get_by_role("button", name="Change: Holiday menu page")
-    menu.click()
-    page.evaluate("getSelection().selectAllChildren(document.querySelector('h1'))")
-    page.get_by_role("button", name="Move to Later").click()
-    toast(page, "Moved to Later.")
-    page.locator("#project summary", has_text="Later, 2").wait_for(timeout=WITHIN)
-
-
 def check_a_control_with_the_focus_holds_nothing_back(site: Callable[..., Site]) -> None:
     """Only a field a person types text in does. Each kind of control the
     page uses, as a click leaves it: a radio button and a switch of Settings, a

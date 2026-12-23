@@ -139,8 +139,8 @@ export function redraw(el, nodes) {
    as they have to be and stand in the same elements. */
 function stay({twins, whole}, [old, el], [twin, next]) {
   if (!twin) return;
-  const leads = old.matches(LEADS) && !old.closest(".graph");
-  if (!leads) [old, twin] = [old.closest(WHOLE) ?? old, old.closest(WHOLE) ? twin.closest(WHOLE) : twin];
+  const leads = old.matches(LEADS) && !old.closest(".graph"), part = leads ? null : old.closest(WHOLE);
+  if (part) [old, twin] = [part, twin.closest(WHOLE)];
   if (!twin || !(leads ? isSameLead(old, twin) : isSame(old, twin))) return;
   const mine = [...around(old, el), old], theirs = [...around(twin, next), twin];
   const fits = (one, i) => theirs[i].tagName === one.tagName && theirs[i].id === one.id && foldOf(theirs[i]) === foldOf(one)

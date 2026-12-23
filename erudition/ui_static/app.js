@@ -71,17 +71,17 @@ const keys = () => new Map([...document.querySelectorAll("[data-k]")].reverse().
    or the space bar) and a word an input method is composing are lost with
    their element, so every drawing waits for their end. A selection and a
    list that is down are lost too: only what the person does just now is drawn
-   over them, and the answer to a click over a selection older than the
-   click. News waits for typing as well. */
+   over them, and the answer to a press over a selection older than the
+   press. News waits for typing as well. */
 const holding = new Set();
-let waits = null, looking = 0, chosenAt = 0, actedAt = 0, isDrawing = false;
+let waits = null, looking = 0, chosenAt = 0, pressedAt = 0, isDrawing = false;
 const isActing = () => !!window.event?.isTrusted;
 const isReady = () => $("app").getAttribute("aria-busy") === "false";
 function isChoosing() {
   const chosen = getSelection();
   return !chosen.isCollapsed && ["app", "bar", "rail-body"].some(id => $(id).contains(chosen.anchorNode));
 }
-const isTaken = () => isReady() && (isChoosing() && chosenAt > actedAt || TELLS && isDown());
+const isTaken = () => isReady() && (isChoosing() && chosenAt > pressedAt || TELLS && isDown());
 const isReading = () => isReady() && ($("app").contains(document.activeElement) && document.activeElement.matches(TEXT) || isDown() || isChoosing());
 
 function draw() {
@@ -146,11 +146,18 @@ function hold(what, isHeld) {
   isHeld ? holding.add(what) : holding.delete(what);
   if (!isHeld) drawWaiting();
 }
-addEventListener("pointerdown", event => { if (event.button === 0 && !event.ctrlKey) hold("pointer", true); }, true);
+function press(what) {
+  pressedAt = performance.now();
+  if (what) hold(what, true);
+}
+addEventListener("pointerdown", event => { if (event.button === 0 && !event.ctrlKey) press("pointer"); }, true);
 for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => hold("pointer", false), true);
 addEventListener("pointermove", event => { if (holding.has("pointer") && !event.buttons) hold("pointer", false); }, true);
 /* Beside another key the system may take the bar's release. */
-addEventListener("keydown", event => { if (event.key === " " && !event.metaKey && !event.ctrlKey && !event.altKey) hold("space", true); }, true);
+addEventListener("keydown", event => {
+  if (event.key === "Enter") press();
+  if (event.key === " " && !event.repeat && !event.metaKey && !event.ctrlKey && !event.altKey) press("space");
+}, true);
 addEventListener("keyup", event => { if (event.key === " " || event.key === "Meta") hold("space", false); }, true);
 addEventListener("blur", event => { if (event.target === window) for (const what of ["pointer", "space"]) hold(what, false); });
 addEventListener("compositionstart", () => hold("word", true), true);
@@ -160,7 +167,7 @@ document.addEventListener("selectionchange", () => {
   chosenAt = performance.now();
   drawWaiting();
 });
-addEventListener("click", event => { if (event.target.closest?.("a, button, summary, label, input")) actedAt = performance.now(); }, true);
+
 /* The rail's news waits as the view's does. */
 addEventListener("home-changed", () => {
   if (holding.size || isReading()) wait("soon");

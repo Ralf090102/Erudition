@@ -1816,3 +1816,33 @@ def check_what_is_typed_stays_when_its_thread_is_gone(site: Callable[..., Site])
     bare.update(on=False, lost=False)
     page.locator("#project").wait_for(timeout=3 * WITHIN)
     assert shown() == list(typed) and page.get_by_text(gone).count() == 0, shown()
+
+
+def check_an_older_selection_holds_no_answer_back(site: Callable[..., Site]) -> None:
+    """A press leaves what is selected elsewhere selected. Here nothing is
+    drawn before the answer is there: it shows all the same, over the
+    selection. One made after the press is kept until it is let go."""
+    s, page = opened_setup(site)
+    weather, pick = switch(page, "weather"), "getSelection().selectAllChildren(document.querySelector('h1'))"
+    held: list[Route] = []
+    for later in (False, True):
+        settled(page)
+        weather.click()
+        undo = toast(page, "Off for this account").get_by_role("button", name="Undo")
+        soon(page, lambda: not checked(weather))
+        page.wait_for_timeout(500)
+        page.route("**/api/context-setting/undo", held.append, times=1)
+        if not later:
+            page.evaluate(pick)
+            page.wait_for_timeout(100)
+        undo.click()
+        soon(page, lambda: len(held) == 1)
+        if later:
+            page.wait_for_timeout(100)
+            page.evaluate(pick)
+        held.pop().continue_()
+        if later:
+            page.wait_for_timeout(1_500)
+            assert not checked(weather) and page.evaluate("String(getSelection())"), "it was drawn over what was selected since"
+            page.evaluate("getSelection().removeAllRanges()")
+        soon(page, lambda: checked(weather))
