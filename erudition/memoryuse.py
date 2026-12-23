@@ -121,7 +121,7 @@ def repeating(held: Sequence[memories.Held]) -> list[list[str]]:
     for at, one in enumerate(held):
         together.join(at, titled.setdefault(_same_title(one.title), at))
     _alike([_runs(one.text) for one in held], together)
-    return sorted([held[at].id for at in group] for group in together.groups())
+    return [[held[at].id for at in group] for group in together.groups()]
 
 
 def _turns_old(one: memories.Held) -> dt.datetime:

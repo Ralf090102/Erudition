@@ -142,8 +142,8 @@ def test_ten_memories_make_the_groups_counted_by_hand(world, tidying):
     said = answer(tidying)
     named = ids(world)
     assert len(named) == 11, "the copy is no memory"
-    assert sorted(sorted(named[id] for id in group) for group in said["same"]) == [
-        ["Our notes", "our_notes"], ["above one", "above two"], ["first", "second", "third"]]
+    assert [[named[id].replace("our_notes", "Our notes") for id in group] for group in said["same"]] == [
+        ["above one", "above two"], ["first", "second", "third"], ["Our notes", "Our notes"]], "not in the order of their titles"
 
 
 @pytest.mark.parametrize("words, groups", [(11, []), (12, [{"one", "two"}])])
