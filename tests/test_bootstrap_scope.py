@@ -18,6 +18,7 @@ import pytest
 from conftest import approve
 
 from erudition import bootstrap, doctor
+from erudition.manifest import DEFAULT_MANIFEST_PATH
 
 FAKE_CLAUDE = textwrap.dedent(
     """
@@ -551,6 +552,27 @@ def test_doctor_scope_prints_the_identity_lines(setup, capsys, monkeypatch):
     assert "gh login: someone" in out
     assert "identity: git email same@example.com is the personal one" in out
     assert "identity: gh login someone is the personal one" in out
+
+
+def test_a_declared_shared_identity_is_ok(setup, capsys, monkeypatch):
+    """v21/05: one person may push with one email and login from both accounts
+    on purpose. Another account's entry says nothing about this one."""
+    monkeypatch.setattr(doctor, "_git_value", lambda folder, *args, env=None: "same@example.com" if args[-1] == "user.email" else None)
+    monkeypatch.setattr(doctor, "_gh_login", lambda env: "someone")
+    _run(setup, capsys, "--scope", "tundra")
+    path = setup["vault"] / DEFAULT_MANIFEST_PATH
+    declared = path.read_text(encoding="utf-8")
+    path.write_text(f'{declared}\n[checks]\nshared_identity = ["tundra"]\n', encoding="utf-8")
+
+    _, out = _doctor(setup, capsys, "--scope", "tundra")
+
+    assert "✅ identity: git email same@example.com is shared with the personal account, as declared" in out
+    assert "✅ identity: gh login someone is shared with the personal account, as declared" in out
+    assert "is the personal one" not in out
+
+    path.write_text(f'{declared}\n[accounts.other]\n\n[checks]\nshared_identity = ["other"]\n', encoding="utf-8")
+    _, out = _doctor(setup, capsys, "--scope", "tundra")
+    assert "⚠️ identity: git email same@example.com is the personal one" in out
 
 
 GH_TWO_ACCOUNTS = """\

@@ -487,7 +487,7 @@ def run_scope(r: Report, vault: Path, manifest: Manifest, name: str) -> None:
     check_scope_access(r, vault, manifest, name)
     r.info("login", _login(config_dir))
     personal_env = {k: v for k, v in os.environ.items() if k != "CLAUDE_CONFIG_DIR"}
-    check_identity(r, account_identity(vault, name, config_dir), _identity(personal_env))
+    check_identity(r, account_identity(vault, name, config_dir), _identity(personal_env), name in manifest.shared_identity)
 
 
 @dataclasses.dataclass(frozen=True)
@@ -563,17 +563,24 @@ def _identity(env: dict[str, str], repo: Path | None = None) -> Identity:
     return Identity(email, helper, _gh_login(env), repo.name if repo else None)
 
 
-def check_identity(r: Report, work: Identity, personal: Identity) -> None:
-    """Show the account's git identity; warn when it is the personal one.
+def check_identity(r: Report, work: Identity, personal: Identity, shared: bool = False) -> None:
+    """Show the account's git identity; warn when it is the personal one, but
+    for an account whose manifest says so (`[checks] shared_identity`).
     Changes nothing."""
+    def same(what: str, subject: str) -> None:
+        if shared:
+            r.ok("identity", f"{what} is shared with the personal account, as declared", subject=subject)
+        else:
+            r.warn("identity", f"{what} is the personal one", subject=subject)
+
     where = f"in {work.repo}" if work.repo else "global; no granted repo here"
     r.info("git_email", f"{work.email or 'not set'} ({where})")
     r.info("credential_helper", work.helper or "not set")
     r.info("gh_login", work.gh_login or "not logged in (or gh not found)")
     if work.email and personal.email and work.email.casefold() == personal.email.casefold():
-        r.warn("identity", f"git email {work.email} is the personal one", subject="email")
+        same(f"git email {work.email}", "email")
     if work.gh_login and personal.gh_login and work.gh_login.casefold() == personal.gh_login.casefold():
-        r.warn("identity", f"gh login {work.gh_login} is the personal one", subject="gh")
+        same(f"gh login {work.gh_login}", "gh")
 
 
 def check_scope_claude_md(r: Report, vault: Path, manifest: Manifest, scope: bootstrap.Scope, config_dir: Path, fix: str) -> None:

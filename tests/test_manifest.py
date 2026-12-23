@@ -1,12 +1,13 @@
 """Unit tests for erudition/manifest.py: the per-vault machine manifest and host keys."""
 
+import re
 import subprocess
 import sys
 
 import pytest
 
 from erudition import manifest as manifest_module
-from erudition.manifest import ManifestError, host_key, load_manifest
+from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, host_key, load_manifest
 
 
 @pytest.fixture(autouse=True)
@@ -337,3 +338,29 @@ def test_a_0_6_x_manifest_is_refused_naming_the_file(tmp_path, text, message):
     with pytest.raises(ManifestError) as excinfo:
         load_manifest(tmp_path)
     assert str(excinfo.value) == f"{path}: {message}"
+
+
+ONE_ACCOUNT = '[access]\nschema = 2\n[accounts.tundra]\nconfig_dir = "~/.claude-work/.claude"\n'
+
+
+@pytest.mark.parametrize(("body", "message"), [
+    ('shared_identity = ["tundra", "tundar"]', "'tundar' isn't an account of this manifest"),
+    ('shared_identity = ["personal"]', "'personal' isn't an account of this manifest"),
+    ('shared_identity = "tundra"', "must be a list of account names"),
+    ("shared_identity = [1]", "must be a list of account names"),
+])
+def test_a_shared_identity_names_declared_accounts(tmp_path, body, message):
+    with pytest.raises(ManifestError, match=r"checks\.shared_identity.*" + re.escape(message)):
+        load_manifest(_vault_with(tmp_path, f"{ONE_ACCOUNT}[checks]\n{body}\n"))
+
+
+def test_a_shared_identity_is_read(tmp_path):
+    assert load_manifest(_vault_with(tmp_path, f'{ONE_ACCOUNT}[checks]\nshared_identity = ["tundra"]\n')).shared_identity == ("tundra",)
+    assert load_manifest(tmp_path / "none").shared_identity == ()
+
+
+def _vault_with(tmp_path, body: str):
+    path = tmp_path / DEFAULT_MANIFEST_PATH
+    path.parent.mkdir()
+    path.write_text(body, encoding="utf-8")
+    return tmp_path
