@@ -23,7 +23,7 @@ place (`cd "$X" && git push`); a command that opens or changes the vault's
 fine); `erudition access approve|migrate|purge`, `erudition zone …`
 and `erudition scope add` under any module or script name, and a Python
 command that calls the access-changing code (`write_lock`, `access_cli`,
-`scope_cli`, `cli.main`); and changes to where a repo pushes (`git remote
+`access_plan`, `accesspage`, `scope_cli`, `cli.main`); and changes to where a repo pushes (`git remote
 add|set-url|rename|remove`, `git config` writes to `remote.*`, `url.*` or
 `include*`, and the same keys through `git -c` or `--config-env`). The
 working repo follows a plain `cd <path>` or `pushd <path>` that starts a
@@ -150,7 +150,7 @@ _ADMIN = re.compile(
     r"\berudition[\w.-]*\s+(access\s+(?:approve|migrate|purge|suggest|show|export)|zone|scope\s+(?:add|show|export))\b", re.IGNORECASE
 )
 _PYTHON = re.compile(r"\bpython[\d.]*(?:\.exe)?\b", re.IGNORECASE)
-_ADMIN_CODE = re.compile(r"\b(write_lock|access_cli|scope_cli|cli\.main)\b")
+_ADMIN_CODE = re.compile(r"\b(write_lock|access_cli|access_plan|accesspage|scope_cli|cli\.main)\b")
 _REMOTE_CHANGES = {"add", "set-url", "rename", "remove", "rm"}
 _CONFIG_WRITE_FLAGS = {"--add", "--replace-all", "--unset", "--unset-all", "--rename-section", "--remove-section"}
 _CONFIG_WRITE_VERBS = {"set", "unset", "rename-section", "remove-section"}
