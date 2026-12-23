@@ -4,19 +4,20 @@ A work account can lint the notes it may read (D18).
 
 ## Behaviour
 
-1. `erudition lint` run by a work account, or with `--scope <account>` by the personal one, lints as that account: the notes its zones let it read, or the given paths among them. A path it may not read, and one that isn't there, get the same line: "not a note this account can lint".
+1. `erudition lint` run by a work account, or with `--scope <account>` by the personal one, lints as that account: the notes its zones let it read, or the given paths among them. A path it may not read, and one that isn't there, get the same line: "not a note this account can lint". Its vault and manifest come from `config.from_machine`, never from an `erudition.toml` in the working folder (05, rule 11).
 2. **What it may learn.** Every rule sees only the notes and files the account may read:
-   - a link to a note it can't see, hidden or missing: "can't be checked from this account" (L7, info, not counted in the exit code);
-   - two notes with one name (L6), an unlinked resource (L8), an unused image (L9) count only what it sees, and L8 and L9 are left out, since a note it can't see may use the file;
-   - inputs (L16) as the Stop hook's `Reach` has it; L15, L17 and L18 by the words of the note itself, never the terms.
-3. Exit code, form and `--json` as for the personal account. A summary line says "as <account>: N notes".
+   - a link to a note it can't see, hidden or missing: "can't be checked from this account" (L7, at the new level `info`, which `counts` keeps apart: it is neither an error nor a warning and doesn't change the exit code);
+   - two notes with one name (L6) counts only what it sees;
+   - an unlinked resource (L8) and an unused image (L9) are left out, since a note it can't see may use the file;
+   - inputs (L16) as the Stop hook's `Reach` has it; L15 by the words of the note itself.
+3. Exit code and form as for the personal account. A summary line says "as <account>: N notes".
 4. The lint at a work session's Stop gives the same findings as the command for the same files (one function).
-5. `PERSONAL_ONLY` loses `lint`; an account the lock doesn't hold is refused as everywhere. The guard's lists stay.
+5. `lint` leaves the list in `cli.py` that only the personal account may run; an account the lock doesn't hold is refused as everywhere. The guard's lists stay.
 6. The closing skill's hand-over line ("lint these from the personal account") goes, for versions that have this; the vault's skill is edited at 23.
 
 ## Non-goals
 
-Fixing; the whole vault's rules for an account; the size report of folders it can't read.
+Fixing; the whole vault's rules for an account; `--json`; L17 and L18 (21); the size report of folders it can't read.
 
 ## Files
 

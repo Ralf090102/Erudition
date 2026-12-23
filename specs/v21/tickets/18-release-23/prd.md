@@ -13,4 +13,4 @@ As 06.
 
 ## Depends on
 
-13, 14, 15; 17 when it is built.
+13, 14, 15; 17 when it is built. After 12, or before it when 12 waits for the user: this release is 0.22.0 then, and the other 0.23.0.

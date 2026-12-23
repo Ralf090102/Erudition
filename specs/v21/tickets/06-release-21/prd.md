@@ -6,7 +6,7 @@
 2. `bug-sweep` over the version's diff so far; confirmed findings fixed, each with a test.
 3. The page checks whole, with shots, on the merged tree; `scripts/page_speed.py` on the real vault.
 4. `release/0.21.0` sets `__version__` and nothing else; merged on green; the Release run for that merge SHA says "releasing 0.21.0" and is green.
-5. The Mac takes it with `erudition upgrade --to 0.21.0`. The pin stays: until 0.22.0 only the personal account can change it, so doctor's version line fails there and nothing else may. Windows waits for 0.22.0.
+5. **In a personal-account thread** (`upgrade` and `doctor` refuse a work account): the manifest's pin set to 0.21.0, approved and pushed, then `erudition upgrade` on the Mac. Windows takes it the old way if nothing runs there, else at 12; until then its session starts say that 0.21.0 waits.
 6. **A first look at D19:** the next three threads that start on the Mac are looked for in a tab that was open before, and the result is written into the evidence.
 
 ## Files
@@ -15,4 +15,4 @@
 
 ## Depends on
 
-03, 04, 05.
+03, 04, 05, 25.

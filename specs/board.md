@@ -294,25 +294,28 @@ Four releases in one plan; no ticket starts after 2027-01-03, and what hasn't st
 |---|---|---|---|---|
 | 01 | [address](v21/tickets/01-address/prd.md) | ready | – | 1 |
 | 02 | [changes](v21/tickets/02-changes/prd.md) | ready | 01 | 2 |
-| 03 | [page-speed](v21/tickets/03-page-speed/prd.md) | ready | 02 | 3 |
-| 04 | [story-reads](v21/tickets/04-story-reads/prd.md) | ready | 02 | 3 |
-| 05 | [small-fixes](v21/tickets/05-small-fixes/prd.md) | ready | 02 | 3 |
-| 06 | [release-21](v21/tickets/06-release-21/prd.md) | ready | 03, 04, 05 | 4 |
+| 25 | [live-page](v21/tickets/25-live-page/prd.md) | ready | 02 | 3 |
+| 03 | [page-speed](v21/tickets/03-page-speed/prd.md) | ready | 25 | 4 |
+| 04 | [story-reads](v21/tickets/04-story-reads/prd.md) | ready | 25 | 4 |
+| 05 | [small-fixes](v21/tickets/05-small-fixes/prd.md) | ready | – | 1 |
+| 06 | [release-21](v21/tickets/06-release-21/prd.md) | ready | 03, 04, 05, 25 | 5 |
 | 07 | [install-facts](v21/tickets/07-install-facts/prd.md) | ready | – | 1 |
-| 08 | [pins](v21/tickets/08-pins/prd.md) | ready | 06 | 5 |
-| 09 | [versions](v21/tickets/09-versions/prd.md) | ready | 07, 08 | 6 |
-| 10 | [update-button](v21/tickets/10-update-button/prd.md) | ready | 09, 15 | 7 |
-| 11 | [dependencies](v21/tickets/11-dependencies/prd.md) | ready | 06 | 5 |
-| 12 | [release-22](v21/tickets/12-release-22/prd.md) | ready | 08, 09, 10, 11 | 8 |
-| 13 | [compaction](v21/tickets/13-compaction/prd.md) | ready | 06 | 5 |
-| 14 | [subagents](v21/tickets/14-subagents/prd.md) | ready | 13 | 6 |
-| 15 | [memory-hygiene](v21/tickets/15-memory-hygiene/prd.md) | ready | 06 | 6 |
+| 08 | [pins](v21/tickets/08-pins/prd.md) | ready | 06 | 6 |
+| 09 | [versions](v21/tickets/09-versions/prd.md) | ready | 07, 08 | 7 |
+| 26 | [move-and-back](v21/tickets/26-move-and-back/prd.md) | ready | 09 | 8 |
+| 10 | [update-button](v21/tickets/10-update-button/prd.md) | ready | 09, 15, 26 | 9 |
+| 11 | [dependencies](v21/tickets/11-dependencies/prd.md) | ready | 06 | 6 |
+| 12 | [release-22](v21/tickets/12-release-22/prd.md) | ready | 08, 09, 10, 11, 26 | 10 |
+| 13 | [compaction](v21/tickets/13-compaction/prd.md) | ready | 06 | 6 |
+| 14 | [subagents](v21/tickets/14-subagents/prd.md) | ready | 13 | 7 |
+| 15 | [memory-hygiene](v21/tickets/15-memory-hygiene/prd.md) | ready | 06 | 7 |
 | 16 | [correction-count](v21/tickets/16-correction-count/prd.md) | ready | – | 1 |
-| 17 | [promotion](v21/tickets/17-promotion/prd.md) | draft (only if 16 passes its bar) | 16 | 7 |
-| 18 | [release-23](v21/tickets/18-release-23/prd.md) | ready | 13, 14, 15 | 9 |
-| 19 | [access-plan](v21/tickets/19-access-plan/prd.md) | ready | 18 | 10 |
-| 20 | [access-page](v21/tickets/20-access-page/prd.md) | ready (the user sees it before its merge) | 19 | 11 |
-| 21 | [rule-checks](v21/tickets/21-rule-checks/prd.md) | ready | 19, 22 | 11 |
-| 22 | [scoped-lint](v21/tickets/22-scoped-lint/prd.md) | ready | 18 | 10 |
-| 23 | [release-24](v21/tickets/23-release-24/prd.md) | ready | 19, 20, 21, 22 | 12 |
-| 24 | [smoke-run](v21/tickets/24-smoke-run/prd.md) | ready | 23 | 13 |
+| 17 | [promotion](v21/tickets/17-promotion/prd.md) | draft (only if 16 passes its bar) | 16 | 8 |
+| 18 | [release-23](v21/tickets/18-release-23/prd.md) | ready | 13, 14, 15; 12 unless it waits for the user | 11 |
+| 19 | [access-plan](v21/tickets/19-access-plan/prd.md) | ready | 18 | 12 |
+| 22 | [scoped-lint](v21/tickets/22-scoped-lint/prd.md) | ready | 18 | 12 |
+| 20 | [access-page](v21/tickets/20-access-page/prd.md) | ready (the user sees it before its merge) | 19 | 13 |
+| 21 | [rule-checks](v21/tickets/21-rule-checks/prd.md) | ready | 22 | 13 |
+| 27 | [guard-checks](v21/tickets/27-guard-checks/prd.md) | ready | 19 | 13 |
+| 23 | [release-24](v21/tickets/23-release-24/prd.md) | ready | 19, 21, 22, 27; 20 on the user's word | 14 |
+| 24 | [smoke-run](v21/tickets/24-smoke-run/prd.md) | ready | the last release that was made | 15 |

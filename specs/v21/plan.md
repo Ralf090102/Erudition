@@ -27,14 +27,16 @@ Facts measured that day, on this repo's work account and the running page:
 | Ticket | What | Release |
 |---|---|---|
 | 01 address | One address, tabs that reconnect and stay logged in | 0.21.0 |
-| 02 changes | "Anything new?" each second; the vault is read once for every tab | 0.21.0 |
+| 02 changes | "Has anything changed?" for a few milliseconds; the vault is read once for every tab | 0.21.0 |
+| 25 live-page | Every open tab follows within 2 seconds | 0.21.0 |
 | 03 page-speed | The project page and Inputs, and a check of the speed targets | 0.21.0 |
 | 04 story-reads | Story shows what the shell read, and hides routine commands | 0.21.0 |
 | 05 small-fixes | Known small bugs with a known fix | 0.21.0 |
 | 06 release-21 | Docs, sweep, 0.21.0 | 0.21.0 |
 | 07 install-facts | Spike: how versions can sit side by side on Windows and macOS | 0.22.0 |
 | 08 pins | A pins file, `erudition pin`, who published a version | 0.22.0 |
-| 09 versions | Each version in its own folder, a launcher, a way back | 0.22.0 |
+| 09 versions | Each version in its own folder, a launcher, a check | 0.22.0 |
+| 26 move-and-back | The move from today's install, and a way back | 0.22.0 |
 | 10 update-button | The page says a version is ready and installs it at a click | 0.22.0 |
 | 11 dependencies | Small dependency updates merge on green | 0.22.0 |
 | 12 release-22 | Docs, sweep, 0.22.0 | 0.22.0 |
@@ -47,6 +49,7 @@ Facts measured that day, on this repo's work account and the running page:
 | 19 access-plan | Approve, grant and revoke split into a plan and an apply | 0.24.0 |
 | 20 access-page | The same three from Settings | 0.24.0 |
 | 21 rule-checks | Unenforced rules get a check or the words "prose only" | 0.24.0 |
+| 27 guard-checks | No commit with a token in it; no refusal of a harmless read | 0.24.0 |
 | 22 scoped-lint | A work account lints its own notes | 0.24.0 |
 | 23 release-24 | Docs, sweep, 0.24.0 | 0.24.0 |
 | 24 smoke-run | Both machines, both accounts, and the two outside checks | last |
@@ -55,8 +58,9 @@ Facts measured that day, on this repo's work account and the running page:
 
 - Releases in this order. A release takes what is merged on `main`; only a ticket that is done and reviewed is merged, so a release may carry a finished ticket of the next one.
 - **No ticket starts after 2027-01-03** (Q3). What hasn't started then goes to `specs/backlog.md`, the last release first. 24 runs whatever was built.
-- If the personal account's session for 08 can't happen early, 0.23.0 goes before 0.22.0 (Q5).
-- 07 and 16 change no product code and run beside the first wave. 16 is done before 2027-01-04: transcripts of early December may expire then on an account that keeps them 30 days.
+- If the personal account's part of 12 can't happen early, 18 goes before 12 (Q5). Versions are numbered in the order they go out, since a release can't be lower than the one before.
+- 25, 26 and 27 were split from 02, 09 and 21 after the spec critic; their numbers say nothing of the order.
+- 05, 07 and 16 run beside 01; 07 and 16 change no product code. 16 is done before 2027-01-04: transcripts of early December may expire then on an account that keeps them 30 days.
 
 ## Decisions
 
@@ -81,6 +85,7 @@ Facts measured that day, on this repo's work account and the running page:
 | D17 | Every "No" row of the rule audit gets a check or is marked prose only; new must/never lines without either are linted. The guard stops refusing harmless reads. No guard on `rm -r` and the like until there is a real near-miss (Q20) | prose failed each time it mattered | guarding everything |
 | D18 | A work account's lint says "can't be checked" of a link it can't follow, whether the note is hidden or missing (Q21) | the answer must not tell that a personal note exists | "points at no note" |
 | D19 | Outside checks (Q6): a thread that starts appears in a tab that was open before it, without a reload, ten times out of ten; and a release after 0.22.0 reaches both machines with no pin edited by hand and no script written for Windows | judged by what happens, not by Claude | the test suite |
+| D20 | The words L17 looks for are in a file in each account's config folder, not in the vault | the vault must not hold what the rule forbids; versions before 0.24.0 fail on an unknown key of a zone; an account can't test for another's words | `client_terms` in the machine manifest |
 
 ## Non-goals
 
@@ -94,7 +99,7 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 
 ## Needed from the user
 
-- **Personal account, once, before 12:** the commands of 08, rule 8. A personal-account thread can run them on the user's word.
+- **Personal account:** `upgrade`, `doctor`, the manifest and the approve refuse a work account, so each of these is done in a personal-account thread, on the user's word given once at sign-off: 06 rule 5; 12 rule 4 (the exact commands are shown first); 16 rule 3; 18 and 23 where the button can't do it; 24 rule 2. In no other case does a ticket use that account.
 - **Windows:** reachable from T3 Code on 2026-12-23. 07 and 24 need no Claude session open there but their own.
 - **20:** a look at the built page before it is merged.
 

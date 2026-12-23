@@ -8,7 +8,7 @@ The project page and Inputs meet their targets, and a script says so on the real
 2. **Inputs asked again.** An answer is kept by viewer and note with the stamps of the note, the manifest, the lock and the listed transcripts; when they are unchanged it is given again. When some transcripts changed, only those are read. What takes the 650 ms today is measured first and written into the ticket's evidence.
 3. **`scripts/page_speed.py`**: gets a link from `erudition ui --link`, logs in, measures, signs out, prints one line a target with its number, and exits 1 when one is missed:
    - 20 s of questions with nothing changed: 0 vault files read, 0 documents sent (`erudition ui --stats`). A run in which something did change says so and starts again, at most 5 times;
-   - Home, asked as a poll after one note's change: median of 10 under 50 ms (it writes nothing: it waits for a change, or takes `--touch <file>` for a built vault);
+   - Home after one note's change (02's target, again) on a built vault only, with `--built`, since the script writes nothing to a real one; on a real one it prints the median of ten polls without a limit;
    - the project page, the largest of the viewer's projects: under 45 KB;
    - Inputs of the project with most sessions, second question: under 200 ms.
    It prints no note, thread or project name.
@@ -25,4 +25,4 @@ Compression; caching on disk; splitting the thread's document; the roadmap's 229
 
 ## Depends on
 
-02.
+25.
