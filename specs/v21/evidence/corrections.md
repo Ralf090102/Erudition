@@ -15,6 +15,7 @@ Counted on 2026-12-23 with `scripts/corrections.py`. Causes in general words, da
 | Corrections | 72, on 15 days | _to fill in_ |
 | Missed by the word list | 3 of 100 random others | _to fill in_ |
 
+- **One machine:** each machine keeps its own transcripts, and only one was read. Sessions of the work account on another machine are not in these numbers.
 - **The deadline of early January** doesn't touch the work account: its oldest transcript would expire in December 2027.
 - **A correction** is a prompt that says or shows that something the agent did, said, proposed or left out was not as wanted or as settled, and that it could have done otherwise. Answers, go-aheads, new wishes and facts only the person had are none.
 - **Prompts typed while the agent worked** (21 of the 429) are recorded apart, and `transcript.py` doesn't see them. The script counts them.
