@@ -10,6 +10,7 @@
 6. **Claude-runs.** 1: a page check with a held approval and a slow answer, and with none.
 
 7. **Claude-runs.** 14: every refused form of the guard's tests, split after each of its words, is still refused, and the passing ones still pass; the same for a Windows line end.
+   - 16: every refused commit and push of the guard's tests is still refused with a quoted `-c` value before it (one word, several words, single and double quotes, quotes round the whole pair) and with a quoted `-C` path that holds a blank.
 8. **Claude-runs.** 15: 64 folder changes with 3,000 names of the page's files (48 KB), and 60 KB of one long word, each judged within the pace-scaled second.
 9. **Claude-runs.** What the first review broke: a secret with a key's shape inside a longer value is masked to its end; a quoted name (`{"password": "…"}`); a link before a glob; an override made by hand, turned off here and undone, isn't listed as changed here.
 

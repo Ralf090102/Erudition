@@ -19,6 +19,7 @@ Known faults with a known fix, one commit each.
 13. **`redact` knows keys that begin with `sk_` or `rk_`**, judged by the shape of what follows, so that a snake_case name stays readable. It comes after every older rule: what was masked before is masked the same way, whole.
 14. **A command split over lines is judged as the one command it is.** The guard joins a backslash and its line break before any rule looks, for both accounts and every rule: today the break gets a refused command through (found by 05's first review, in the released guard too).
 15. **The guard judges any command it can be sent in under a second.** One that takes longer than the hook's time limit would run unjudged.
+16. **A quoted value hides no git command.** `git -c user.name="T" commit` and `git -C "/some where/repo" push` are read as the shell reads them: today the quotes become blanks, the value is taken for the subcommand, and no rule on commits or pushes looks (found while building 05, in the released guard too).
 
 ## Non-goals
 
