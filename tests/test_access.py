@@ -11,7 +11,7 @@ import pytest
 from conftest import approve
 from test_scope import READABLE_WRITABLE_CASES
 
-from erudition import access, manifest, reader
+from erudition import access, lint, manifest, reader
 from erudition.access import (
     AccessTable,
     AccountView,
@@ -405,6 +405,7 @@ def test_decide_log_waits_out_a_project_note_mid_replace(table, tmp_path, monkey
 
     monkeypatch.setattr(Path, "read_text", read_text)
     monkeypatch.setattr(access.sys, "platform", "win32")
+    monkeypatch.setattr(lint, "is_junction", lambda path: False)
     assert decide_log(table, "tundra", "Kestrel", tmp_path).allowed
     assert len(refusals) == 2
 
