@@ -19,7 +19,7 @@ export function keep(name, value) {
   } catch { /* Blocked storage: it lasts until a reload. */ }
 }
 /* Out of the storage with the key, and with the look that look.js keeps for its login. */
-function dropKey() {
+export function dropKey() {
   keep("key", null);
   keep("look", null);
 }

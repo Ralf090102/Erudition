@@ -474,7 +474,7 @@ def check_sign_out_leaves_the_signed_out_view(site: Callable[..., Site]) -> None
         page.get_by_role("button", name="Sign out of this page").click()
     page.get_by_text("You signed out of this page.", exact=False).wait_for()
     assert page.locator("#rail").is_hidden() and page.locator("#bar").is_hidden()
-    assert page.evaluate("sessionStorage.getItem('key')") is None
+    assert page.evaluate("Object.keys(sessionStorage).filter(name => ['key', 'look'].includes(name))") == []
     keyed.clear()
     page.clock.fast_forward(61_000)
     page.wait_for_timeout(300)
@@ -726,6 +726,29 @@ def check_signing_out_stops_for_an_approval_that_came_back(site: Callable[..., S
     go(page, "#/settings/about")
     sign_out.click()
     page.get_by_text("You signed out of this page.", exact=False).wait_for()
+    expected_trouble(s, "503")
+
+
+def check_a_sign_out_that_the_server_didnt_take_is_said(site: Callable[..., Site]) -> None:
+    """The login is still good then. The page stays and works on; asked again
+    it goes, and says what became of the login."""
+    s = reviewing(site)
+    page = s.page
+    page.route("**/api/bye", lambda route: route.fulfill(**ANSWER_503))
+    go(page, "#/settings/about")
+    sign_out, told = page.get_by_role("button", name="Sign out of this page"), page.locator("#set-sign_out .bad")
+    sign_out.click()
+    told.get_by_text("this login hasn't ended", exact=False).wait_for()
+    assert has_key(page)
+    add_line(page, "Buy string")
+    toast(page, "Added to inbox")
+    go(page, "#/")
+    draft(s, "Labelled").get_by_role("button", name="Approve").click()
+    toast(page, "Approved.")
+    go(page, "#/settings/about")
+    sign_out.click()
+    page.get_by_text("its login ends by itself within 7 days", exact=False).wait_for()
+    assert not has_key(page) and D2 in log_of(s, MARCH_10)
     expected_trouble(s, "503")
 
 

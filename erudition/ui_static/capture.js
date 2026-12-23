@@ -97,3 +97,4 @@ export async function allArrived() {
   closed = failures === before && !S.out;
   return closed;
 }
+export const reopen = () => { closed = false; };

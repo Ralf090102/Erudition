@@ -11,9 +11,9 @@
 import {S, address, draw, drawSoon, say} from "./state.js";
 import {h, btn, muted, failed, reason} from "./dom.js";
 import {plural, moment} from "./format.js";
-import {call, bye, startOver} from "./server.js";
+import {call, bye, dropKey, keep, startOver} from "./server.js";
 import * as look from "./look.js";
-import {allArrived} from "./capture.js";
+import * as captures from "./capture.js";
 import * as drafts from "./drafts.js";
 import {homeDoc, homeFailed, refresh, drawRail} from "./rail.js";
 import {bar} from "./ridge.js";
@@ -251,6 +251,7 @@ function aboutTab(doc) {
    key on the server, and forgets it: with no key the page asks nothing, and
    its next load shows the signed-out words once (server.js reads `parting`). */
 const SIGNED_OUT = "You signed out of this page. To open it again, run `erudition ui`, or ask the agent in the thread.";
+const LEFT = "You left this page, but Erudition didn't answer: its login ends by itself within 7 days.";
 let signingOut = false;
 async function signOut() {
   if (signingOut) return;
@@ -262,6 +263,7 @@ async function signOut() {
   }
 }
 async function sendAndLeave() {
+  const anyway = !!V.said.sign_out;
   delete V.said.sign_out;
   draw();
   const {kept, late} = await drafts.allArrived();
@@ -275,12 +277,17 @@ async function sendAndLeave() {
     });
     return draw();
   }
-  if (!await allArrived()) return drafts.reopen();
-  await bye(true);
-  try {
-    sessionStorage.removeItem("key");
-    sessionStorage.setItem("parting", SIGNED_OUT);
-  } catch { /* Blocked storage: the key goes with this page. */ }
+  if (!await captures.allArrived()) return drafts.reopen();
+  const ended = !!(await bye(true))?.ok;
+  if (S.out) return;
+  if (!ended && !anyway) {
+    staying("Erudition didn't answer, so this login hasn't ended.");
+    captures.reopen();
+    drafts.reopen();
+    return draw();
+  }
+  dropKey();
+  keep("parting", ended ? SIGNED_OUT : LEFT);
   S.key = null;
   startOver();
 }
