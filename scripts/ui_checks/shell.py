@@ -2174,6 +2174,21 @@ def check_nothing_is_read_out_twice_on_a_project(site: Callable[..., Site]) -> N
     assert page.get_by_text("This changed meanwhile, so it wasn't saved.").is_visible()
 
 
+def check_a_number_left_with_the_back_button_is_saved_and_the_view_before_it_shows(site: Callable[..., Site]) -> None:
+    """The field goes in the middle of the redraw that shows the other view,
+    says then that it changed, and saving it asks for a redraw of its own."""
+    s = site(normal)
+    page = s.page
+    go(page, "#/settings/home")
+    page.get_by_label("Idle threads").press("ControlOrMeta+a")
+    page.keyboard.type("5")
+    page.go_back()
+    page.locator("#needs").wait_for(timeout=2_000)
+    settled(page)
+    assert page.locator("#needs").count() == 1 and page.get_by_label("Idle threads").count() == 0
+    soon(page, lambda: threadpage.settings(s.vault, "personal")["idle_hours"] == 5)
+
+
 def check_a_control_that_keeps_the_focus_acts_on_what_it_shows(site: Callable[..., Site]) -> None:
     """The page was drawn around it: its press is for the note, the thread
     and the lines as they are now."""
