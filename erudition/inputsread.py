@@ -21,7 +21,7 @@ import threading
 import time
 from collections import Counter
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from functools import lru_cache, partial
 from pathlib import Path
 from stat import S_ISREG
@@ -44,7 +44,7 @@ from erudition.access import AccountView
 from erudition.config import EruditionConfig
 from erudition.manifest import folded, path_under
 from erudition.vault import Vault
-from erudition.vaultscan import Scan, Stamp
+from erudition.vaultscan import Derived, Scan, Stamp
 
 Name = tuple[str, str]
 
@@ -435,13 +435,29 @@ def _tokens(file: Path) -> dict[str, int]:
         return {}
 
 
+@dataclass(frozen=True)
+class _Viewer(AccountView):
+    """An account whose rights are asked for again at each look. A right is
+    judged by where a path leads, and is refused when the disk can't say."""
+
+    ask: sessionrepo.Ask = field(kw_only=True, compare=False, repr=False)
+
+    def decision(self, rel: str | Path, action: access.Action) -> access.Decision:
+        found: access.Decision = self.ask(("may", str(rel), action), partial(
+            access.decide, self.table, self.account, rel, action, self.vault_path))
+        return found
+
+
 class _Question:
     """One question about a project's inputs: the note, the vault and the
     repo as its viewer may see them now. `asker` is the viewer without the
-    scan: what `sources` asks again later outlives this state of the vault."""
+    scan: what `sources` asks again later outlives this state of the vault.
+    `made` is what was made of that state for the viewer: for an account in
+    this question alone, since what it may isn't the state's."""
 
     def __init__(self, config: EruditionConfig, path: str, view: AccountView | None, sources: changes.Sources, scan: Scan):
-        self.asker, self.view = view and replace(view, scan=None), view and replace(view, scan=scan)
+        self.asker = view and replace(view, scan=None)
+        self.view = view and _Viewer(view.account, view.table, view.vault_path, scan, ask=sources.value)
         self.vault, self.sources, self.scan = Path(config.vault_path), sources, scan
         self.files = project._files(self.vault, self.view, scan)
         self.rel, _ = self.files.locate(path, (".md",))
@@ -459,7 +475,8 @@ class _Question:
         self.repo = self._told_repo(self.named)
         self.is_here = self.repo is not None and sources.value(("is a folder", self.repo), self.repo.is_dir)
         self.viewer = view.account if view else access.PERSONAL
-        self.projects = sessionrepo.Projects.in_scan(scan, self.view)
+        self.made = Derived() if view else scan.derived
+        self.projects = self.made.once("the projects that sessions work on", None, partial(sessionrepo.Projects, scan, self.view))
         self.places: dict[str, tuple[str, str] | None] = {}
         self.sizes: dict[Name, dict[str, int]] = {}
         self.may_name: dict[str, bool] = {}
@@ -540,8 +557,7 @@ class _Question:
     def _note(self, rel: str) -> str | None:
         """The note a session's vault path means, None for one that isn't
         there or that the viewer may not read."""
-        of_viewer = self.scan.derived_for(self.view) if self.view else self.scan.derived
-        return of_viewer.once(("note a session named", rel), None, partial(self._located, rel))
+        return self.made.once(("note a session named", rel), None, partial(self._located, rel))
 
     def _located(self, rel: str) -> str | None:
         try:

@@ -115,7 +115,7 @@ def test_many_sessions_are_placed_as_one_is(world):
     names = set()
     for view in (None, AccountView("acme", lock, vault)):
         scan = vaultscan.Kept(vault).scan()
-        projects = sessionrepo.Projects.in_scan(scan, view and dataclasses.replace(view, scan=scan))
+        projects = sessionrepo.Projects(scan, view and dataclasses.replace(view, scan=scan))
         for folder in folders:
             one = sessionrepo.of(ui_world.config(), folder, view)
             assert projects.of(folder, lambda name, see: see()) == (one and (one.repo, one.note.rel)), (folder, view and view.account)

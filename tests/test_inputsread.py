@@ -982,6 +982,38 @@ def test_no_trouble_while_a_session_is_placed_outlives_it(world, monkeypatch, re
     assert not wrong
 
 
+@pytest.mark.parametrize("name", ["Bakery", "Oven", "Prices"])
+def test_an_accounts_right_that_couldnt_be_judged_for_a_moment_is_judged_again(world, monkeypatch, name):
+    """The project's note, a declared one, and one that is read often. A right
+    is judged by where the note's path leads, and is refused when that can't
+    be told. The refusal stands in for a folder that can't be entered: Python
+    3.12 and older raise for it. It comes at each of the judgements in turn."""
+    oven_readers(world)
+    written_a_while_ago(world)
+    view, note, real = acme(world), (world / f"my-vault/01-Projects/Bakery/{name}.md").resolve(), Path.is_symlink
+    right, wrong, was_reached, turn = told_anew(world, view), [], True, 0
+    assert isinstance(right, dict) and right["of"] and "Oven" in str(right["inputs"]) and "Prices" in str(right["undeclared"])
+    while was_reached:
+        left, asked = [turn], Comparison(ui_world.config())
+
+        def refuses(self, left=left):
+            if self == note:
+                left[0] -= 1
+                if left[0] == -1:
+                    raise PermissionError(13, "Permission denied")
+            return real(self)
+
+        with monkeypatch.context() as meanwhile:
+            meanwhile.setattr(Path, "is_symlink", refuses)
+            told(asked, view)
+        was_reached = left[0] < 0
+        if (said := told(asked, view)) != right:
+            wrong.append((turn, said))
+        asked.stop()
+        turn += 1
+    assert turn > 1 and not wrong
+
+
 def test_a_folder_that_becomes_a_worktree_of_the_repo_is_placed_again(world, comparison):
     """No file of the vault changes."""
     declare(world, "always: `specs/board.md`")

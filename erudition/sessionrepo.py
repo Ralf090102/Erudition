@@ -85,23 +85,19 @@ def _looked_for(manifest: Manifest, folder: str, found: Lies) -> list[tuple[str,
 class Projects:
     """The projects of one state of the vault that a viewer may log to: `of`
     and `roots` for many sessions, with nothing read from the vault again.
-    What it says follows from the notes and the settings of that state and
-    from what `ask` gives, and it keeps nothing of the latter."""
+    What it says follows from the notes and the settings of that state, from
+    an account's rights as they were judged when it was made, and from what
+    `ask` gives, of which it keeps nothing."""
 
     def __init__(self, scan: Scan, view: AccountView | None):
-        """`view` has the same `scan`."""
+        """`view` has the same `scan`. It judges its rights here, whatever
+        was found of them for this scan before."""
         declared = scan.setup.declared
         self.vault, self.manifest = scan.vault, declared.manifest
         folder = declared.interface.folders.projects if declared.interface else access.DEFAULT_PROJECTS_NOTES
-        names = view.projects(folder) if view else [Path(rel).stem for rel in access._project_notes(scan.vault, folder, scan)]
+        names = view._projects(folder) if view else [Path(rel).stem for rel in access._project_notes(scan.vault, folder, scan)]
         self._notes = {name: _note_in(scan, view, folder, name) for name in names}
         self._by_repo: dict[str, str | None] = {}
-
-    @classmethod
-    def in_scan(cls, scan: Scan, view: AccountView | None) -> Projects:
-        """Made once for a state of the vault and an account."""
-        derived = scan.derived_for(view) if view else scan.derived
-        return derived.once("the projects that sessions work on", None, partial(cls, scan, view))
 
     def of(self, folder: str, ask: Ask) -> tuple[str, str] | None:
         """The repo's name and the path of the project's note, as `of` above
