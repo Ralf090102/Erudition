@@ -69,6 +69,24 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 - `live.js` is the one place where the page asks whether anything changed; no view gets a refresh timer. A view that stays current names its documents in `follows(route)` (`name`, `held`, `load`, `lost`) and loads them through `loading(name, read(…))`. `read` is for a document that is only looked at; `call` is for what a person did, and holds back the reload for another version until it is answered.
 - A page check that changes an answer on an open page calls `poll(page)` after it.
 
+## 03 page-speed
+
+**README**, the project page
+
+- "All N" loads the older decisions when you press it.
+
+**README**, Inputs, in place of its last sentence
+
+- The first look reads the transcripts, which can take some seconds. After that the eight sessions written last are read on from where they ended, another one that changed is read again, and while nothing changed the same answer is given. Nothing is written to disk.
+
+**DESIGN**
+
+- A button that loads what it opens reads "Loading" until it is there. A failure is said under the list, which stays.
+
+**CLAUDE.md**
+
+- `scripts/page_speed.py` measures the page's four speed targets; `tests/test_page_speed.py` holds them on a built vault. What `inputsread.py` keeps goes through `changes.Documents`, by viewer.
+
 ## 28 guard-reader (only when it ships in this release)
 
 **README**, work accounts, after the access files
