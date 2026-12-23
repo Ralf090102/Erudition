@@ -20,7 +20,11 @@ writes (v6/06): a `commit` or `push` in a repo under `projects_root` that is
 personal or in a zone the account can't write, or in a repo the guard can't
 place (`cd "$X" && git push`); a command that opens or changes the vault's
 `machines.toml` or `access.lock` (see `_vaults_access_file`: naming them is
-fine); `erudition access approve|migrate|purge`, `erudition zone …`
+fine); `erudition ui` with CLAUDE_CONFIG_DIR unset or changed, which opens
+another account's page (`_starts_anothers_page`), and a command that opens
+the vault's `ui.json` or `ui-logins.json` (`_PageFiles`), both against
+accidents: what a script hides from the command line gets through (v21/05);
+`erudition access approve|migrate|purge`, `erudition zone …`
 and `erudition scope add` under any module or script name, and a Python
 command that calls the access-changing code (`write_lock`, `access_cli`,
 `scope_cli`, `cli.main`); and changes to where a repo pushes (`git remote
@@ -42,17 +46,18 @@ or a `..` above a drive root (`/c/../d`) leaves the repo unknown.
 
 from __future__ import annotations
 
+import fnmatch
 import os
 import re
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from itertools import accumulate, zip_longest
+from itertools import accumulate, dropwhile, zip_longest
 from pathlib import Path, PureWindowsPath
 
 from erudition import access, shellread
 from erudition.manifest import folded
-from erudition.shellread import LIVE, Pipeline
+from erudition.shellread import LIVE, Command, Pipeline
 
 BLOCK = 2
 ALLOW = 0
@@ -263,17 +268,23 @@ def _place_quietly(base: Path | None, path: str) -> Path | None:
         return None
 
 
-def _folders(pipelines: list[Pipeline], cwd: str | None) -> _Folders:
-    folders = _Folders(frozenset([Path(cwd)]) if cwd else frozenset(), not cwd)
+def _folder_targets(pipelines: list[Pipeline]) -> Iterator[str]:
+    """What each `cd` and each folder option of the command is given."""
     for command in (c for p in pipelines for c in p.commands):
         for word, following in zip_longest(command.words, command.words[1:]):
             if word in ("cd", "pushd", "chdir"):
                 targets = [w for w in command.words[command.words.index(word) + 1 :] if w == "-" or w[:1] != "-"]
-                folders = folders.after(targets[0] if targets else "~")
+                yield targets[0] if targets else "~"
             elif word in _FOLDER_OPTIONS:
-                folders = folders.after(following or "")
+                yield following or ""
             elif word.startswith(_FOLDER_OPTIONS):
-                folders = folders.after(word.partition("=")[2] if "=" in word else word[2:])
+                yield word.partition("=")[2] if "=" in word else word[2:]
+
+
+def _folders(pipelines: list[Pipeline], cwd: str | None) -> _Folders:
+    folders = _Folders(frozenset([Path(cwd)]) if cwd else frozenset(), not cwd)
+    for target in _folder_targets(pipelines):
+        folders = folders.after(target)
     return folders
 
 
@@ -350,6 +361,34 @@ def _covers_the_vault(part: str, folders: _Folders, vault: Path) -> bool:
 def _in_code(pipelines: list[Pipeline]) -> bool:
     """True when code given to an interpreter names an access file: in a
     heredoc, here-string or pipe into it, or beside its inline-code option."""
+    for run in _interpreters(pipelines):
+        if any(_access_file(text) for c in run.given for text in c.texts):
+            return True
+        inline = _program(run.words[run.at]) == "eval" or any(_INLINE_CODE.fullmatch(word) for word in run.words[run.at + 1 :])
+        everyone = [c for p in pipelines for c in p.commands] if run.piped else run.given
+        named = [w for c in everyone for w in c.words if _access_file(w)]
+        if any(inline or not _PLAIN_WORD.fullmatch(w) for w in named):
+            return True
+    return False
+
+
+@dataclass(frozen=True)
+class _Interpreter:
+    """A command that runs an interpreter: its words, which of them names
+    it, whether a pipe feeds it, and every command whose words or heredocs
+    may be its code."""
+
+    words: list[str]
+    at: int
+    piped: bool
+    given: list[Command]
+
+    def code(self) -> list[str]:
+        """What it may run: each text fed to it, each word that is more than a name or a path."""
+        return [text for c in self.given for text in (*c.texts, *(w for w in c.words if not _PLAIN_WORD.fullmatch(w)))]
+
+
+def _interpreters(pipelines: list[Pipeline]) -> Iterator[_Interpreter]:
     for pipeline in pipelines:
         for i, command in enumerate(pipeline.commands):
             at = next((n for n, word in enumerate(command.words)
@@ -358,19 +397,262 @@ def _in_code(pipelines: list[Pipeline]) -> bool:
                 continue
             given = [c for feeding in pipeline.commands[: i + 1] for c in (feeding, *(
                 inner for p in feeding.inner for q in p.walk() for inner in q.commands))]
-            if any(_access_file(text) for c in given for text in c.texts):
-                return True
-            inline = _program(command.words[at]) == "eval" or any(
-                _INLINE_CODE.fullmatch(word) for word in command.words[at + 1 :])
-            everyone = [c for p in pipelines for c in p.commands] if i else given
-            named = [w for c in everyone for w in c.words if _access_file(w)]
-            if any(inline or not _PLAIN_WORD.fullmatch(w) for w in named):
-                return True
-    return False
+            yield _Interpreter(command.words, at, i > 0, given)
 
 
 def _program(word: str) -> str:
     return word.replace("\\", "/").rpartition("/")[2].lower().removesuffix(".exe")
+
+
+_ACCOUNT_FOLDER = "CLAUDE_CONFIG_DIR"
+_PAGE_PROGRAM = re.compile(r"(?:-[a-z]*m)?erudition[\w.@=<>~-]*")
+_PAGE_IN_CODE = re.compile(
+    r"\berudition[\w.@=-]{0,40}(?:/__main__\.py)?[\"'\s,()\[\]\\]{1,20}ui(?![\w./-])", re.IGNORECASE)
+_OTHER_USER = ("sudo", "doas", "su")
+_NO_ENVIRONMENT = re.compile(r"-|--i[\w-]*|-[0v]*i\w*")
+_NO_ENVIRONMENT_IN_CODE = re.compile(r"\benv\s+(?:-\s|--i|-[0v]{0,4}i)")
+_SHELL_SETTERS = ("unset", "export", "declare", "typeset", "local", "readonly", "read", "set", "eval")
+_SHELL_LEADS = ("{", "!", "if", "then", "elif", "else", "while", "until", "do", "time", "command", "builtin")
+_ASSIGNMENT = re.compile(r"[A-Za-z_]\w*\+?=")
+
+
+def _starts_anothers_page(command: str, pipelines: list[Pipeline] | None) -> bool:
+    """True when `command` runs `erudition ui` with CLAUDE_CONFIG_DIR unset
+    or changed, where it opens the page of whichever account that names:
+    for that one program (`env -u`, an assignment before it), for the shell
+    it runs in (`unset`, `export`), or in code given to an interpreter. A
+    variable counts as `ui`, `erudition` or the name when the command spells
+    that somewhere else."""
+    unquoted = _QUOTING.sub("", command)
+    named = _ACCOUNT_FOLDER in unquoted
+    if pipelines is None:
+        return bool(_PAGE_IN_CODE.search(unquoted)) and _code_leaves_the_account(unquoted)
+    commands = [c for p in pipelines for c in p.commands]
+    shell_left = any(_shell_leaves_the_account(c.words, named) for c in commands)
+    spelled = {part.lower() for c in commands for w in c.words if len(w) <= 200 for part in _FRAGMENT.split(w)}
+    if any(_is_the_page(program, what, spelled) and (shell_left or _runs_as_another(c.words[:at], named))
+           for c in commands for at, (program, what) in enumerate(zip(c.words, c.words[1:], strict=False))):
+        return True
+    return any(_PAGE_IN_CODE.search(text)
+               and (shell_left or _runs_as_another(run.words[: run.at], named) or _code_leaves_the_account(text))
+               for run in _interpreters(pipelines) for text in run.code())
+
+
+def _is_the_page(program: str, what: str, spelled: set[str]) -> bool:
+    """Whether two words in a row are `erudition ui`, however it is started."""
+    name = _program(program.removesuffix("/__main__.py").rstrip("/"))
+    if LIVE in name:
+        return what == "ui" and "erudition" in spelled
+    return _PAGE_PROGRAM.fullmatch(name) is not None and (what == "ui" or (LIVE in what and "ui" in spelled))
+
+
+def _runs_as_another(before: list[str], named: bool) -> bool:
+    """Whether the words before a program take the account's
+    CLAUDE_CONFIG_DIR from it, or give it another."""
+    for at, word in enumerate(before):
+        if _names_another(word) or _program(word) in _OTHER_USER:
+            return True
+        if _program(word) != "env":
+            continue
+        for option, given in zip(before[at:], before[at + 1 :], strict=False):
+            name = given if given.startswith("-") else _set_name(given)
+            if (_ACCOUNT_FOLDER in name or _NO_ENVIRONMENT.fullmatch(given)
+                    or (LIVE in name and (named or option in ("-u", "--unset")))):
+                return True
+    return False
+
+
+def _shell_leaves_the_account(words: list[str], named: bool) -> bool:
+    """Whether a command changes CLAUDE_CONFIG_DIR for what its shell runs next."""
+    for at, word in enumerate(words):
+        if word in _SHELL_SETTERS:
+            options = any(w[:1] in ("-", "+") for w in words[at + 1 :])
+            names = [w.partition("=")[0] if options else _set_name(w) for w in words[at + 1 :]]
+            return any(_ACCOUNT_FOLDER in name or (LIVE in name and (named or word == "unset")) for name in names)
+    alone = list(dropwhile(lambda word: word in _SHELL_LEADS, words))
+    return all(_ASSIGNMENT.match(word) for word in alone) and any(_names_another(word) for word in alone)
+
+
+def _names_another(word: str) -> bool:
+    """Whether `word` sets CLAUDE_CONFIG_DIR to a folder other than the one this session has."""
+    name, _, folder = word.partition("=")
+    if "=" not in word or name.rstrip("+") != _ACCOUNT_FOLDER:
+        return False
+    own = access.env_config_dir()
+    given = None if LIVE in folder or name != _ACCOUNT_FOLDER else _place_quietly(None, _slashed(folder))
+    return own is None or given is None or not access.same_folder(given, own)
+
+
+def _set_name(word: str) -> str:
+    """What `word` sets, "" when that changes nothing."""
+    return "" if word.startswith(f"{_ACCOUNT_FOLDER}=") and not _names_another(word) else word.partition("=")[0]
+
+
+def _code_leaves_the_account(code: str) -> bool:
+    return _ACCOUNT_FOLDER in code or _NO_ENVIRONMENT_IN_CODE.search(code) is not None
+
+
+_PAGE_FOLDER = ".erudition"
+_PAGE_FILES = ("ui.json", "ui-logins.json")
+_BRACES = re.compile(r"\{([^{}]*,[^{}]*)\}")
+_MOST_SPELLINGS = 64
+_LONGEST_PATH = 4096
+_UNKNOWN_FROM = re.compile(rf"[{LIVE}*?\[{{]")
+_FILLED_IN = re.compile(r"[$`{%]")
+
+
+@dataclass(frozen=True)
+class _PageFiles:
+    """Finds the word of a command that opens the vault's `ui.json` or
+    `ui-logins.json`, which hold the page's logins. Such a name is common in
+    other folders, so a path is refused only when it is the vault's own as
+    far as the guard can place it, globs, braces and links followed; when it
+    can't be placed and ends in `.erudition/` and the name; or when a path
+    into the vault stands beside the bare name (`find <vault> -name ui.json`)."""
+
+    folders: _Folders
+    vault: Path | None
+    targets: list[str]
+
+    def opened_by(self, pipelines: list[Pipeline]) -> bool:
+        words = [spelling for p in pipelines for c in p.commands for w in dict.fromkeys(c.words) for spelling in _spellings(w)]
+        code = [text for run in _interpreters(pipelines) for text in run.code()]
+        paths = list(dict.fromkeys(part for w in words if not _SPACE.search(w) for part in (w, *_FRAGMENT.split(w))))
+        texts = [w for w in words if _SPACE.search(w)]
+        mentioned = dict.fromkeys(part for w in texts for part in _FRAGMENT.split(w))
+        coded = _parts_of_code(code)
+        return (any(self._is_one(part) or self._ends_like_one(part) for part in paths)
+                or any(self._is_one(w) or (LIVE in w and self._ends_like_one(w)) for w in texts)
+                or any(self._is_one(part) for part in mentioned)
+                or any(self._is_one(part) or self._ends_like_one(part, in_code=True) for part in coded)
+                or self._stands_beside_the_vault(paths, coded))
+
+    def in_unread(self, command: str) -> bool:
+        """The same for a command that can't be read into words."""
+        parts = _parts_of_code([command, _QUOTING.sub("", command)])
+        return (any(self._is_one(part) or self._ends_like_one(part, in_code=True) for part in parts)
+                or self._stands_beside_the_vault([], parts))
+
+    def _is_one(self, path: str) -> bool:
+        """Whether a place `path` may point to is one of the vault's two."""
+        if self.vault is None or not _may_name_one(path):
+            return False
+        placed = self.folders.place(path) or [p for f in self.folders.known if (p := _place_quietly(f, _slashed(path)))]
+        folder = self.vault / _PAGE_FOLDER
+        files = [Path(os.path.realpath(start), *rest, name) for start, rest in ((self.vault, [_PAGE_FOLDER]), (folder, []))
+                 for name in _PAGE_FILES]
+        return any(access.inside(place, folder) or (_names_one(place.name) and access.inside(place.parent, folder))
+                   or any(_glob_opens(place, file) for file in files) for place in placed)
+
+    def _ends_like_one(self, path: str, in_code: bool = False) -> bool:
+        """Whether a `path` that can't be placed ends in `.erudition/` and
+        the name. In code a path may be joined to one the guard doesn't see:
+        there one that starts at `/.erudition`, holds a gap to fill in, or
+        ends like the vault's own path can't be placed either."""
+        if not _may_name_one(path):
+            return False
+        *above, folder, _ = ["", *folded(_slashed(path)).split("/")]
+        if not _fits(_PAGE_FOLDER, folder):
+            return folder in ("", ".") and any(
+                LIVE in target and folded(_slashed(target)).rstrip("/").endswith(f"/{_PAGE_FOLDER}") for target in self.targets)
+        from_nowhere = above == ["", ""]
+        if not in_code:
+            return self.folders.place(path) is None and not from_nowhere
+        own = [folded(part) for part in self.vault.parts[1:]] if self.vault else []
+        return (self.folders.place(path) is None or from_nowhere or _FILLED_IN.search(path) is not None
+                or (len(above) > 1 and not path.startswith("/") and own[-len(above[1:]) :] == above[1:]))
+
+    def _stands_beside_the_vault(self, paths: list[str], coded: list[str]) -> bool:
+        """Whether one of the two names stands alone in a command that also
+        has a path into the vault, or whose folder only the shell knows
+        (`"$D/.erudition/$f"`). `ui-logins.json` and `.erudition/ui.json`
+        are nobody else's names, so with those a folder above the vault
+        counts too (`find ~ -name ui-logins.json`)."""
+        named = [folded(_slashed(part)) for part in paths if _names_one(part)]
+        if not named and not any(_names_one(part) for part in coded):
+            return False
+        telling = any(name.endswith((_PAGE_FILES[1], f"{_PAGE_FOLDER}/{_PAGE_FILES[0]}")) for name in named)
+        if any(LIVE in part and _PAGE_FOLDER in folded(_slashed(part)).split("/") for part in paths):
+            return True
+        return self.vault is not None and (
+            any(self._leads_into(part, self.vault) for part in (*paths, *coded))
+            or (telling and any(self._leads_above(part, self.vault) for part in paths)))
+
+    def _known_places(self, path: str) -> list[Path]:
+        known = _UNKNOWN_FROM.split(path, maxsplit=1)[0]
+        return self.folders.place(known) or [] if known and len(known) <= _LONGEST_PATH else []
+
+    def _leads_into(self, path: str, vault: Path) -> bool:
+        return any(access.inside(place, vault) for place in self._known_places(path))
+
+    def _leads_above(self, path: str, vault: Path) -> bool:
+        return any(access.inside(vault, place) for place in self._known_places(path))
+
+
+def _parts_of_code(texts: list[str]) -> list[str]:
+    """What may be a path in `texts`, brace lists written out."""
+    pieces = dict.fromkeys(piece for text in texts for piece in text.split())
+    return list(dict.fromkeys(part for piece in pieces for spelling in _spellings(piece) for part in _FRAGMENT.split(spelling)))
+
+
+def _names_one(path: str) -> bool:
+    return folded(_slashed(path)).rpartition("/")[2] in _PAGE_FILES
+
+
+def _may_name_one(path: str) -> bool:
+    """Whether the last part of `path` is one of the two names, or a glob that may match one."""
+    if len(path) > _LONGEST_PATH:
+        return False
+    last = folded(_slashed(path)).rpartition("/")[2]
+    return any(_fits(name, last) for name in _PAGE_FILES)
+
+
+def _fits(name: str, pattern: str) -> bool:
+    """Whether bash's glob `pattern` matches `name`, whose leading dot has to be written."""
+    return name == pattern or (_GLOB.search(pattern) is not None and (name[:1] != "." or pattern[:1] == ".")
+                               and fnmatch.fnmatchcase(name, pattern.replace("[^", "[!")))
+
+
+def _glob_opens(pattern: Path, file: Path) -> bool:
+    """Whether the path `pattern`, a plain one included, may open `file`. The
+    folders before its first glob are read with their links followed."""
+    plain = next((n for n, part in enumerate(pattern.parts) if _GLOB.search(part)), len(pattern.parts))
+    start = Path(os.path.realpath(Path(*pattern.parts[:plain])))
+    names = [folded(part) for part in file.parts]
+    reached = {0}
+    for wanted in (folded(part) for part in (*start.parts, *pattern.parts[plain:])):
+        if wanted == "**":
+            reached = {n for at in reached for n in range(at, len(names) + 1) if not any(x[:1] == "." for x in names[at:n])}
+        else:
+            reached = {at + 1 for at in reached if at < len(names) and _fits(names[at], wanted)}
+    return len(names) in reached
+
+
+def _spellings(word: str) -> list[str]:
+    """`word` with its brace lists written out (`{a,b}/c`), as far as they stay few."""
+    found = [word]
+    while len(word) <= _LONGEST_PATH and (first := _BRACES.search(found[0])):
+        if len(found) * (first.group(1).count(",") + 1) > _MOST_SPELLINGS:
+            break
+        found = [w[: braces.start()] + choice + w[braces.end() :] for w in found if (braces := _BRACES.search(w))
+                 for choice in braces.group(1).split(",")]
+    return found
+
+
+def _page_refusal(command: str, cwd: str | None, account: str, vault: Path | None) -> str | None:
+    """Why `command` is refused for another account's page, else None."""
+    pipelines = shellread.read(command)
+    if _starts_anothers_page(command, pipelines):
+        return (f"{account} can't start the page as another account: run `erudition ui --link` with {_ACCOUNT_FOLDER} "
+                "as it is. To write text about it, use a file tool")
+    if pipelines is None:
+        opened = _PageFiles(_Folders(frozenset(), True), vault, []).in_unread(command)
+    else:
+        opened = _PageFiles(_folders(pipelines, cwd), vault, list(_folder_targets(pipelines))).opened_by(pipelines)
+    if opened:
+        return (f"{account} can't open the vault's {_PAGE_FILES[0]} or {_PAGE_FILES[1]}: they hold the page's logins. "
+                "`erudition ui --link` opens this account's own page; to write text about them, use a file tool")
+    return None
 
 
 def account_block(command: str, cwd: str | None, account: str, can_write: RepoCheck,
@@ -383,6 +665,9 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
     if found:
         return (f"{account} can't touch {found}: the access files are the personal account's. To name one, give its "
                 "full path outside the vault; to write text about it, use a file tool")
+    page = _page_refusal(command, cwd, account, vault)
+    if page:
+        return page
     admin = _ADMIN.search(_STRIP.sub(" ", command))
     if admin:
         what = " ".join(admin.group(1).split())
