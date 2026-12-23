@@ -839,6 +839,7 @@ class Server(ThreadingHTTPServer):
         super().__init__((LOOPBACK, 0), Handler, bind_and_activate=False)
         self._listen(ports)
         self.config, self.limits = config, limits
+        self.locks = access.LockCache(config.vault_path)
         self.session = Session(limits, LoginFile(config.vault_path / WORKDIR / LOGINS), background, self.server_port)
         self.session.restore(self._ended_meanwhile)
         self.revoked: dict[str, str] = {}
@@ -851,7 +852,6 @@ class Server(ThreadingHTTPServer):
         self.warmer = SplitWarmer(self.threads.split, limits)
         self.inputs = inputsread.Comparison(config)
         self.documents = changes.Documents(config.vault_path, config.manifest_path)
-        self.locks = access.LockCache(config.vault_path)
         self.counted = Counter({"documents sent": 0, "bytes sent": 0, "questions": 0})
         self.counting = threading.Lock()
         self.remembered: dict[str, tuple[float, list[reader.Extra]]] = {}
