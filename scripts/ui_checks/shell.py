@@ -12,8 +12,11 @@ import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from zoneinfo import ZoneInfo
 
+import pace
 from ui_check import *  # noqa: F403
 from ui_checks.views import read_on
+
+from erudition import lint
 
 
 def check_a_stopped_server_is_said(site: Callable[..., Site], shots: Path) -> None:
@@ -2228,3 +2231,54 @@ def check_another_version_reloads_a_tab_that_asks_every_second(site: Callable[..
     page.wait_for_selector("#app[aria-busy=false]")
     without_a_server(s)
 
+
+
+def a_thousand_notes(vault: Path) -> None:
+    """Forty projects among them, and links between all."""
+    shop(vault)
+    for n in range(960):
+        links = " ".join(f"[[Note {(n * k + 7) % 960}]]" for k in range(1, 6))
+        ui_world.write(vault, f"{f'01-Projects/P{n % 40}' if n % 5 == 0 else f'02-Areas/A{n % 60}'}/Note {n}.md",
+                       f"---\ntype: note\n---\n\n# Note {n}\n\n{links}\n" + "Some text of the note, a line.\n" * 40)
+    for n in range(40):
+        ui_world.write(vault, f"01-Projects/P{n}/P{n}.md", ui_world.project("building", "", "### Now\n- [ ] One\n- [ ] Two\n"))
+
+
+def check_five_open_tabs_cost_next_to_nothing(site: Callable[..., Site]) -> None:
+    """Five tabs of one login on a vault of 1,000 notes, each asking for
+    itself over 20 s in which nothing changes. The limit is D6's 3% of a
+    core on a Mac whose walk of the vault takes 6 ms and whose pass 90. Both
+    are taken here once a second beside the server: what a machine does now
+    and then takes it up to twice as long as the same work back to back."""
+    s = site(a_thousand_notes, page_world)
+    tabs = [s.page, s.beside(SHOP), s.beside(GARDEN), s.beside(SHOP, at=f"#/project/{BAKERY}"), s.beside(GARDEN, at="#/memories")]
+    tabs[1].locator(KNOWN).wait_for(timeout=12_000)
+    for page in tabs:
+        settled(page)
+
+    def spent() -> float:
+        """The server's processor time so far, in seconds."""
+        said = subprocess.run(["ps", "-o", "cputime=", "-p", str(s.process.pid)], capture_output=True, text=True, check=True).stdout
+        return sum(float(part) * 60 ** n for n, part in enumerate(reversed(said.strip().split(":"))))
+
+    walks: list[float] = []
+    passes: list[float] = []
+
+    def paced(_: int) -> None:
+        for took, work in ((walks, lambda: lint.file_mtimes(s.vault)), (passes, lambda: re.findall(r"\w+|\W", pace.MEGABYTE))):
+            began = time.process_time()
+            work()
+            took.append(time.process_time() - began)
+
+    asked = [requests_of(page) for page in tabs]
+    began, before = time.monotonic(), spent()
+    all_the_while(s.page, 20, paced)
+    seconds = time.monotonic() - began
+    share = (spent() - before) / seconds
+    questions = [[path for _, path in one].count("/api/changes") for one in asked]
+    walk, a_pass = (sum(took) / len(took) for took in (walks, passes))
+    limit = 2 * walk + a_pass / 5
+    print(f"  the server took {share:.1%} of a core for five tabs' {sum(questions)} questions in {seconds:.0f} s; the limit is {limit:.1%}, "
+          f"for a walk of {1000 * walk:.0f} ms and a pass of {1000 * a_pass:.0f}")
+    assert all(0.7 * seconds <= many <= seconds + 1 for many in questions), questions
+    assert share < limit
