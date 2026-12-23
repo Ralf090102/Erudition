@@ -397,11 +397,11 @@ def answers(page: Page, path: str, change: Callable[[dict], object]) -> None:
     def handle(route: Route) -> None:
         try:
             got = route.fetch()
+            document = got.json()
         except PlaywrightError as error:
             if not gone(error):
                 raise
             return
-        document = got.json()
         change(document)
         try:
             route.fulfill(response=got, json=document)

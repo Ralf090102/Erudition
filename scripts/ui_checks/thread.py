@@ -286,7 +286,7 @@ def check_a_server_that_stops_mid_edit_loses_no_text(site: Callable[..., Site]) 
     page.keyboard.press("Enter")
     page.get_by_text("Not saved: Erudition has stopped.").wait_for()
     assert page.get_by_label("New objective").input_value() == "Write this down"
-    assert "Erudition has stopped. Ask the agent in this thread to open Erudition again." in page.locator("#gone").inner_text()
+    assert "comes back by itself." in page.locator("#gone").inner_text()
     s.trouble[:] = [text for text in s.trouble if not re.search("ERR_(CONNECTION|EMPTY)_", text)]
 
 

@@ -198,7 +198,7 @@ def check_another_program_at_the_address_never_gets_the_key(site: Callable[..., 
         page = s.beside(SHOP)
         mark(stays)
         own = page.evaluate("sessionStorage.getItem('key')")
-        assert own and "key" in stored(stays, held)
+        assert own and stored(stays, held) == ["key"] and stored(page, own) == ["key"]
         s.kill()
         theirs = StandIn(port, knows=own if knows else "")
         for tab, key in ((page, own), (stays, held)):
@@ -725,10 +725,14 @@ def check_a_logged_out_tab_keeps_nothing_running(site: Callable[..., Site]) -> N
 def check_a_new_link_in_a_logged_in_tab_replaces_its_login(site: Callable[..., Site]) -> None:
     s = site(normal)
     before = s.page.evaluate("sessionStorage.getItem('key')")
+    s.page.wait_for_function("sessionStorage.getItem('look')")
+    s.page.route("**/api/look", lambda route: route.fulfill(status=500, json={"error": "gone"}))
     s.page.goto(s.new_link())
     s.page.wait_for_function("before => ![null, before].includes(sessionStorage.getItem('key'))", arg=before)
     s.page.wait_for_selector("#needs .item")
-    assert s.page.url == f"{s.origin}/"
+    assert s.page.url == f"{s.origin}/" and s.page.evaluate("sessionStorage.getItem('look')") is None, "the look of the login before"
+    s.page.unroute("**/api/look")
+    s.trouble[:] = [text for text in s.trouble if "500" not in text]
 
 
 def check_blocked_storage_keeps_the_login_until_a_reload(site: Callable[..., Site]) -> None:

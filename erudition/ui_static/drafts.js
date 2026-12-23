@@ -119,12 +119,15 @@ function send(action, leaving = false) {
   action.sent = true;
   action.arrived = deliver(action, leaving);
 }
+function asked({verb, items, edits, expected}, leaving) {
+  const ids = items.map(item => item.id);
+  return call("/api/drafts", {approve: verb === "approve" ? ids : [], discard: verb === "discard" ? ids : [], edits, expected}, leaving);
+}
 /* Whether every draft of the action is handled now, here or elsewhere. */
 async function deliver(action, leaving) {
   toasts();
   const ids = action.items.map(item => item.id);
-  const said = await call("/api/drafts", {approve: action.verb === "approve" ? ids : [], discard: action.verb === "discard" ? ids : [],
-    edits: action.edits, expected: action.expected}, leaving);
+  const said = await asked(action, leaving);
   D.waiting = D.waiting.filter(other => other !== action);
   if (said.error) {
     putBack(action, ids);
@@ -189,7 +192,10 @@ const drafts = actions => {
   return count > 1 ? `${count} drafts weren't` : "A draft wasn't";
 };
 export const reopen = stay;
-export const sendWaiting = () => D.waiting.filter(action => !action.sent).forEach(action => send(action, true));
+/* The page is closing or its login is replaced. What was sent and has no
+   answer goes out once more, in a request that outlives the page: the first
+   may never have left, and a draft that was handled stays as it is. */
+export const sendWaiting = () => D.waiting.forEach(action => action.sent ? asked(action, true) : send(action, true));
 
 alsoShow(() => D.waiting.map(action => {
   const word = action.verb === "approve" ? "Approved" : "Discarded", count = action.items.length;

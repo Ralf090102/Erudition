@@ -18,13 +18,10 @@ export function keep(name, value) {
     value ? sessionStorage.setItem(name, value) : sessionStorage.removeItem(name);
   } catch { /* Blocked storage: it lasts until a reload. */ }
 }
-/* Out of the storage with the key, and with what is named by it: look.js
-   keeps a login's look so. */
+/* Out of the storage with the key, and with the look that look.js keeps for its login. */
 function dropKey() {
-  try {
-    for (const name of Array.from(sessionStorage, (_, at) => sessionStorage.key(at)))
-      if (name === "key" || name.includes(S.key)) sessionStorage.removeItem(name);
-  } catch { /* Blocked storage holds nothing. */ }
+  keep("key", null);
+  keep("look", null);
 }
 export function recall() {
   S.key ??= kept("key");
@@ -34,6 +31,7 @@ export function recall() {
 export async function logIn(token) {
   const answer = await ask("/api/login", {token});
   if (!answer?.ok) return !!answer;
+  dropKey();
   ({key: S.key, thread: S.thread} = await answer.json());
   keep("key", S.key);
   keep("thread", S.thread);
