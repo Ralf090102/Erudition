@@ -1,0 +1,294 @@
+"""What a compaction's summary no longer names (v21 ticket 13): the notes and
+files that were in the context, less those the summary names and those that
+stayed.
+
+The transcripts are made up in the record shapes counted in real ones on
+2026-12-24 (Claude Code 2.1.353): the boundary, some attachments, then the
+summary as a user record. That Claude Code still writes them so is not shown
+here. Every expected list is written out by hand."""
+
+from __future__ import annotations
+
+import json
+import os
+import posixpath
+import sys
+from pathlib import Path
+
+import pytest
+
+from test_sessions import CLAUDE, SESSION, Log, attached, call, png, read, result, said
+
+from erudition import sessions
+from erudition.sessions import story
+
+CODE = "C:/code/widget" if os.name == "nt" else "/code/widget"
+READ_NOTE = "mcp__my-notes__read_note"
+
+
+class Session(Log):
+    """A session that reads, each result in a record of its own id."""
+
+    def __init__(self) -> None:
+        super().__init__(cwd=CODE)
+        self.prompt("Plan the widget")
+
+    def reads(self, path: str, chars: int, uuid: str = "") -> None:
+        """A note by its vault path, any other file by its whole one."""
+        tool, given = ("Read", {"file_path": path}) if os.path.isabs(path) else (READ_NOTE, {"path": path})
+        self.returns(tool, given, "x" * chars, uuid)
+
+    def runs(self, command: str, text: str, uuid: str = "", error: bool = False, **more) -> None:
+        self.returns("Bash", {"command": command, **more}, text, uuid, error)
+
+    def returns(self, tool: str, given: dict, text: str, uuid: str = "", error: bool = False) -> None:
+        self.calls += 1
+        said(self, f"a{self.calls}", 9_000 + self.calls, call(f"t{self.calls}", tool, **given))
+        content = json.dumps({"result": text}) if tool.startswith("mcp__") else text
+        result(self, f"t{self.calls}", content, error, uuid=uuid or f"r{self.calls}")
+
+    def compacts(self, *kept: str) -> None:
+        meta = {"trigger": "auto", "preTokens": 150_000, "postTokens": 9_000}
+        if kept:
+            meta["preservedMessages"] = {"anchorUuid": "a", "uuids": list(kept[:1]), "allUuids": list(kept)}
+        self.add("system", subtype="compact_boundary", compactMetadata=meta)
+        attached(self, type="compact_file_reference", filename=f"{CODE}/app.py", displayPath="app.py", pathOnly=True)
+        attached(self, type="instructions", files=[{"path": f"{CODE}/CLAUDE.md", "type": "Project", "content": "Be brief."}])
+
+    def sums_up(self, text: str) -> None:
+        self.prompt(text, isCompactSummary=True)
+
+
+def counts(record: sessions.Record, vault: Path) -> list[int | None]:
+    """What each compaction's event says; None when it says nothing."""
+    return [event.get("unnamed") for event in story(record, vault, outside=posixpath.dirname) if event["kind"] == "compacted"]
+
+
+def lists(record: sessions.Record, vault: Path) -> list[list[tuple]]:
+    """Each compaction's list, an item as its path, its folder, its tokens,
+    how often it came and whether it came again."""
+    times = [event["at"] for event in record.events if event["kind"] == "compacted"]
+    return [[(one["path"], one.get("folder"), one["tokens"], one["times"], one["again"])
+             for one in sessions.unnamed(record, vault, at, outside=posixpath.dirname)] for at in times]
+
+
+def two_compactions(vault: Path) -> Session:
+    log = Session()
+    log.reads("Memory/Style.md", 4_000)
+    log.reads("Recipes/Bread.md", 4_000)
+    log.reads("Recipes/Soup.md", 4_000)
+    log.reads("Ideas/order-form.md", 4_000)
+    log.reads("Ideas/v21.md", 4_000)
+    log.reads("Ideas/Cake.md", 1_200)
+    log.reads("Memory/State.md", 400)
+    log.reads(f"{CODE}/specs/v1/plan.md", 800)
+    log.reads(f"{CODE}/specs/v2/plan.md", 8_000)
+    log.reads(f"{CODE}/app.py", 2_000, uuid="kept-2")
+    log.reads(f"{CODE}/CLAUDE.md", 900)
+    log.runs("cat menu.py", "m" * 1_600)
+    log.reads(f"{CODE}/menu.py", 1_600)
+    log.compacts("kept-1", "kept-2")
+    log.sums_up("The state is good. See memory/STYLE.md, [[Bread|the loaf]], `soup`, the order-form note and v21.\n"
+                "Pancake.md, cake.md.bak and cake-tin.md are other files. In specs/v2/plan.md the plan stands.")
+    log.reads(f"{CODE}/menu.py", 40)
+    log.reads("Ideas/Plan.md", 6_000)
+    log.reads("Ideas/Cake.md", 1_000)
+    log.compacts()
+    log.sums_up("The plan is to bake the cake.")
+    return log
+
+
+def test_a_compaction_lists_what_its_summary_does_not_name(tmp_path):
+    """The words "the state" and "the plan" name no note. What stayed in a
+    kept message, or is loaded by the program itself, isn't gone; the first
+    is, once the next compaction drops it."""
+    vault = tmp_path / "my-notes"
+    record = read(two_compactions(vault).data(), tmp_path)
+    assert lists(record, vault) == [
+        [(f"{CODE}/menu.py", CODE, 800, 2, True), ("Ideas/Cake.md", None, 300, 1, True), (f"{CODE}/specs/v1/plan.md", f"{CODE}/specs/v1", 200, 1, False),
+         ("Memory/State.md", None, 100, 1, False)],
+        [("Ideas/Plan.md", None, 1_500, 1, False), (f"{CODE}/app.py", CODE, 500, 1, False), ("Ideas/Cake.md", None, 250, 1, False),
+         (f"{CODE}/menu.py", CODE, 10, 1, False)],
+    ]
+    assert counts(record, vault) == [4, 4]
+
+
+def test_nothing_is_said_until_the_summary_has_come(tmp_path):
+    vault, log = tmp_path / "my-notes", two_compactions(tmp_path / "my-notes")
+    whole = read(log.data(), tmp_path)
+    log.lines.pop()
+    record = read(log.data(), tmp_path)
+    assert counts(record, vault) == [4, None] and lists(record, vault)[1] == []
+    assert "held" not in record.events[-1] and record.events[:-1] == whole.events[:-1]
+
+
+def test_a_session_read_as_it_is_written_is_read_as_in_one_go(tmp_path):
+    """After every record, so also with the boundary there and its summary
+    not yet; and what was read before doesn't change."""
+    vault = tmp_path / "my-notes"
+    lines = two_compactions(vault).data().splitlines(keepends=True)
+    (tmp_path / "whole").mkdir()
+    path = tmp_path / f"{SESSION}.jsonl"
+    path.write_bytes(b"")
+    reader, before = CLAUDE.open(path), []
+    for n, line in enumerate(lines, 1):
+        with path.open("ab") as file:
+            file.write(line[:-9])
+            file.flush()
+            reader.read()
+            file.write(line[-9:])
+        record, whole = reader.read(), read(b"".join(lines[:n]), tmp_path / "whole")
+        assert record == whole and lists(record, vault) == lists(whole, vault)
+        before.append((record, counts(record, vault)))
+    assert [counts(record, vault) for record, _ in before] == [said for _, said in before]
+    assert {tuple(said) for _, said in before} == {(), (None,), (4,), (4, None), (4, 4)}
+
+
+NAMES = {
+    "plan.md": {
+        "I read plan.md first": True, "(PLAN.MD)": True, "in specs/v2/plan.md:12 it says": True, "the end of plan.md.": True, "a plan.md-only rule": True,
+        "see [[plan]]": True, "see [[Plan#Goal|the goal]]": True, "[the goal](plan)": True, "[plan](x.html)": True, "edit `plan`": True, "`specs/v2/plan` too": True,
+        "C:\\code\\plan.md is there": True, "the plan": False, "plan": False, "masterplan.md": False, "my-plan.md": False, "old_plan.md": False, "old.plan.md": False,
+        "plan.mdx": False, "plan.md.bak": False, "`the-plan`": False, "`plans`": False, "[[masterplan]]": False, "`a\nplan\nb`": False, "": False},
+    "order-form.md": {"the order-form note": True, "the order form": False, "order-forms": False, "order-form-2": False, "pre-order-form": False, "order-form.md": True},
+    "v21.md": {"in v21, all": True, "v21/plan": True, "v210": False, "v21.md": True},
+    "menu.py": {"menu.py is short": True, "the menu": False, "`menu`": False, "menu.pyc": False},
+    "Makefile": {"the makefile": True, "makefiles": False},
+    "Working style.md": {"see [[Working style]]": True, "working style": False, "Memory/Working style.md": True},
+    "Cafe\u0301.md": {"caf\u00e9.md": True, "[[CAF\u00c9]]": True, "cafe.md": False},
+    "Cafe.md": {"`caf\u00e9`": False, "`cafe\u0301`": False, "`cafe`": True},
+    "Stra\u00dfe.md": {"STRASSE.md": True},
+}
+
+
+@pytest.mark.parametrize("name, said, is_named", [(name, said, named) for name, table in NAMES.items() for said, named in table.items()])
+def test_what_names_a_file(tmp_path, name, said, is_named):
+    log = Session()
+    log.reads(f"Notes/{name}" if name.endswith(".md") else f"{CODE}/{name}", 40)
+    log.compacts()
+    log.sums_up(said)
+    assert counts(read(log.data(), tmp_path), tmp_path / "my-notes") == [0 if is_named else 1]
+
+
+@pytest.mark.parametrize("said, unnamed", [
+    ("plan.md", ["Beds/plan.md", "Oven/Plan.md"]), ("oven/plan.md", ["Beds/plan.md"]), ("[[Beds/plan]] and `oven/plan`", []),
+    ("the plan of beds and the plan.md of the oven", ["Beds/plan.md", "Oven/Plan.md"]), ("hotbeds/plan.md", ["Beds/plan.md", "Oven/Plan.md"])])
+def test_two_files_of_one_name_are_told_apart_by_their_folder(tmp_path, said, unnamed):
+    log = Session()
+    log.reads("Beds/plan.md", 40)
+    log.reads("Oven/Plan.md", 40)
+    log.compacts()
+    log.sums_up(said)
+    assert [path for path, *_ in lists(read(log.data(), tmp_path), tmp_path / "my-notes")[0]] == unnamed
+
+
+def test_only_what_was_surely_read_from_a_known_place_counts(tmp_path):
+    """Each of these names a file that no text came from, or one that nobody
+    can tell the place of."""
+    log, vault = Session(), tmp_path / "my-notes"
+    log.returns("Read", {"file_path": f"{CODE}/gone.py"}, "<tool_use_error>File does not exist.</tool_use_error>", error=True)
+    log.returns("Read", {"file_path": f"{CODE}/refused.py"}, "Refused by a hook", error=True)
+    log.returns("Read", {"file_path": f"{CODE}/empty.py"}, "")
+    for place in ("notes/near.md", "./near.md", "~/home.md", "~", "", "//server/share/far.md", f"{CODE}/late.md "):
+        log.returns("Read", {"file_path": place}, "text")
+    for place in (("/code/no-drive.md", "\\code\\no-drive.md", "C:near.md", f"{CODE}/x.md:stream", "\\\\?\\C:\\x.md") if os.name == "nt" else ("C:/code/x.md", "C:\\x.md")):
+        log.returns("Read", {"file_path": place}, "text")
+    log.returns(READ_NOTE, {"path": "Gone.md"}, "Note not found: Gone.md")
+    log.returns(READ_NOTE, {"path": "../Outside.md"}, "text")
+    log.returns("mcp__my-notes__write_note", {"path": "Made.md", "content": "# Made"}, "Written: Made.md")
+    log.returns("Edit", {"file_path": f"{CODE}/changed.py", "old_string": "a", "new_string": "b"}, "Done")
+    log.returns("Grep", {"pattern": "x", "path": f"{CODE}/searched.md"}, "3:x")
+    log.runs("grep x searched.py", "3:x")
+    log.runs("cat missing.py; ls", "cat: missing.py: No such file or directory")
+    log.runs("cat failed.py", "Exit code 1", error=True)
+    log.runs("cat later.py", "text", run_in_background=True)
+    log.runs('cd "$SOMEWHERE" && cat lost.py', "text")
+    log.runs("cat extra-*.py", "text")
+    said(log, "image", 9_900, call("image", "Read", file_path=f"{CODE}/photo.png"))
+    result(log, "image", [{"type": "image", "source": {"type": "base64", "media_type": "image/png", "data": png(75, 40)}}])
+    log.reads(f"{CODE}/read.py", 40)
+    log.compacts()
+    log.sums_up("Nothing is named.")
+    assert lists(read(log.data(), tmp_path), vault) == [[(f"{CODE}/read.py", CODE, 10, 1, False)]]
+
+
+def test_a_command_shares_its_result_between_the_files_it_read(tmp_path):
+    log, vault = Session(), tmp_path / "my-notes"
+    log.runs("cat a.py b.py", "x" * 800)
+    log.runs(f"cd docs && cat ../a.py '{(vault / 'Beds.md').as_posix()}'", "y" * 80)
+    log.compacts()
+    log.sums_up("Nothing is named.")
+    log.runs("head -3 b.py", "x")
+    assert lists(read(log.data(), tmp_path), vault) == [
+        [(f"{CODE}/a.py", CODE, 110, 2, False), (f"{CODE}/b.py", CODE, 100, 1, True), ("Beds.md", None, 10, 1, False)]]
+
+
+def test_a_note_is_one_file_by_whatever_path_it_came(tmp_path):
+    """So one spelling that stayed, or that is read again, says it of the
+    other, and it shares its name with no other file."""
+    vault, log = tmp_path / "my-notes", Session()
+    for rel in ("Beds.md", "Oven.md", "Soup.md"):
+        log.reads(rel, 400)
+        log.reads(str(vault / rel), 40, uuid=f"whole {rel}")
+    log.compacts("whole Oven.md")
+    log.sums_up("In soup.md.")
+    log.reads(str(vault / "Beds.md"), 40)
+    assert lists(read(log.data(), tmp_path), vault) == [[("Beds.md", None, 110, 2, True)]]
+    if sys.platform != "linux":
+        log.reads("beds.MD", 40)
+        log.compacts()
+        log.sums_up("Nothing is named.")
+        assert lists(read(log.data(), tmp_path), vault)[1] == [
+            ("Beds.md", None, 20, 2, False), ("Oven.md", None, 10, 1, False)]
+
+
+def test_the_largest_200_of_a_compaction_are_kept(tmp_path):
+    """And among them those that stayed, however small, so that the same note
+    by another path isn't taken for gone."""
+    log, vault = Session(), tmp_path / "my-notes"
+    log.reads(str(vault / "Kept.md"), 1, uuid="kept")
+    log.reads("Kept.md", 9_000)
+    for n in range(300):
+        log.reads(f"Notes/Note {n}.md", 4 * (n + 1))
+    log.compacts("kept")
+    log.sums_up("Nothing is named.")
+    record = read(log.data(), tmp_path)
+    assert [path for path, *_ in lists(record, vault)[0]] == [f"Notes/Note {n}.md" for n in range(299, 101, -1)]
+    assert counts(record, vault) == [198]
+    assert [len(event["held"]) for event in record.events if event["kind"] == "compacted"] == [200]
+
+
+def test_only_a_boundary_is_a_compaction(tmp_path):
+    """`/clear` starts another transcript, and one that goes on from another
+    session may begin with that one's summary."""
+    log, vault = Session(), tmp_path / "my-notes"
+    log.sums_up("Of the session before.")
+    log.reads("Beds.md", 400)
+    log.prompt("<command-name>/clear</command-name>")
+    attached(log, type="hook_success", hookName="SessionStart:clear", stdout="")
+    log.sums_up("Nothing is named.")
+    record = read(log.data(), tmp_path)
+    assert counts(record, vault) == [] and sessions.unnamed(record, vault, record.updated) == []
+
+
+def test_a_compaction_that_never_gets_its_summary_says_nothing_of_the_next_one(tmp_path):
+    log, vault = Session(), tmp_path / "my-notes"
+    log.reads("Beds.md", 400)
+    log.compacts()
+    log.reads("Oven.md", 400)
+    log.compacts()
+    log.sums_up("Nothing is named.")
+    log.sums_up("Beds.md and Oven.md, said too late.")
+    record = read(log.data(), tmp_path)
+    assert counts(record, vault) == [None, 1]
+    assert lists(record, vault) == [[], [("Oven.md", None, 100, 1, False)]]
+
+
+@pytest.mark.parametrize("preserved", [None, "kept", ["kept"], {"uuids": "kept"}, {"uuids": [["kept"], None, 3, ""]}, {"allUuids": {"kept": 1}}])
+def test_kept_messages_of_another_shape_keep_nothing(tmp_path, preserved):
+    log, vault = Session(), tmp_path / "my-notes"
+    log.reads("Beds.md", 400, uuid="kept")
+    result(log, "t0", "no record id")
+    log.add("system", subtype="compact_boundary", compactMetadata={"preservedMessages": preserved})
+    log.sums_up("Nothing is named.")
+    assert lists(read(log.data(), tmp_path), vault) == [[("Beds.md", None, 100, 1, False)]]
