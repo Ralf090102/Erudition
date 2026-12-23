@@ -530,12 +530,20 @@ class Login:
 
 @dataclass(frozen=True)
 class KeptLogin:
-    """What a key opens and until when, in the wall clock's seconds.
-    `restored`: an earlier server gave the key."""
+    """What a key opens and until when, in the wall clock's seconds, at the
+    `port` it was given at. `restored`: an earlier server gave the key."""
 
     login: Login
     until: float
+    port: int
     restored: bool = False
+
+    def lives(self, now: float, port: int, limits: Limits) -> bool:
+        """Whether the key opens something `now` at `port`. No tab can use it
+        at another port, but a program that had the old one may hold it. One
+        that would outlast a login made now is from before the clock was set
+        back."""
+        return self.port == port and now < self.until <= now + limits.kept_login
 
 
 def _hash(key: str) -> str:
@@ -571,16 +579,16 @@ class LoginFile:
 
     @staticmethod
     def _entry(entry: dict[str, Any]) -> tuple[str, KeptLogin]:
-        hash, account, thread, until = (entry[name] for name in ("hash", "account", "thread", "until"))
+        hash, account, thread, until, port = (entry[name] for name in ("hash", "account", "thread", "until", "port"))
         if not isinstance(hash, str) or not re.fullmatch(r"[0-9a-f]{64}", hash) or not isinstance(account, str) or not account \
-                or not isinstance(thread, str | None) or type(until) not in (int, float):
+                or not isinstance(thread, str | None) or type(until) not in (int, float) or type(port) is not int:
             raise ValueError("not a login")
-        return hash, KeptLogin(Login(account, thread), until, restored=True)
+        return hash, KeptLogin(Login(account, thread), until, port, restored=True)
 
     def write(self, logins: dict[str, KeptLogin]) -> None:
         """A file that can't be replaced is removed: a login that just ended
         must not come back with the next server, and tabs can log in again."""
-        text = json.dumps([{"hash": hash, "account": kept.login.account, "thread": kept.login.thread, "until": kept.until}
+        text = json.dumps([{"hash": hash, "account": kept.login.account, "thread": kept.login.thread, "until": kept.until, "port": kept.port}
                            for hash, kept in logins.items()])
         try:
             _write_private(self.path, text)
@@ -600,14 +608,15 @@ class Page:
 
 @dataclass
 class Session:
-    """Who may use the server, which pages are open, and when to stop. With
-    a `file`, the logins are kept there too. A server in the `background` ends
+    """Who may use the server at `port`, which pages are open, and when to
+    stop. With a `file`, the logins are kept there too. A server in the `background` ends
     `unused` seconds after its last use, whatever page closed; one that was
     started in a terminal ends soon after its last page, and gives it back."""
 
     limits: Limits
     file: LoginFile | None = None
     background: bool = False
+    port: int = 0
     clock: Callable[[], float] = lambda: time.time()
     control: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     tokens: dict[str, tuple[float, Login]] = field(default_factory=dict)
@@ -646,21 +655,18 @@ class Session:
             if until <= time.monotonic():
                 return None
             key = secrets.token_urlsafe(32)
-            self.logins[_hash(key)] = KeptLogin(login, self.clock() + self.limits.kept_login)
+            self.logins[_hash(key)] = KeptLogin(login, self.clock() + self.limits.kept_login, self.port)
             self._write()
             return key, login
 
     def restore(self, is_over: Callable[[Login], bool]) -> None:
-        """Take over the logins an earlier server left, but for those that
-        ran out and those `is_over` says ended while none ran. One that ends
-        later than any login made now was not made as they are."""
+        """Take over the living logins an earlier server left, but for those
+        `is_over` says ended while none ran."""
         if self.file is None:
             return
         found = self.file.read()
         with self.lock:
-            now = self.clock()
-            self.logins = {hash: kept for hash, kept in found.items()
-                           if now < kept.until <= now + self.limits.kept_login and not is_over(kept.login)}
+            self.logins = {hash: kept for hash, kept in found.items() if self._lives(kept) and not is_over(kept.login)}
             if len(self.logins) != len(found):
                 self._write()
 
@@ -676,9 +682,11 @@ class Session:
             self.logins = staying
             self._write()
 
+    def _lives(self, kept: KeptLogin) -> bool:
+        return kept.lives(self.clock(), self.port, self.limits)
+
     def _end_old_ones(self) -> None:
-        now = self.clock()
-        self._keep(lambda hash, kept: now < kept.until)
+        self._keep(lambda hash, kept: self._lives(kept))
 
     def kept(self, hash: str | None) -> KeptLogin | None:
         """None for the hash of a key that no server of this vault gave, or whose login ended."""
@@ -794,7 +802,7 @@ class Server(ThreadingHTTPServer):
         super().__init__((LOOPBACK, 0), Handler, bind_and_activate=False)
         self._listen(ports)
         self.config, self.limits = config, limits
-        self.session = Session(limits, LoginFile(config.vault_path / WORKDIR / LOGINS), background)
+        self.session = Session(limits, LoginFile(config.vault_path / WORKDIR / LOGINS), background, self.server_port)
         self.session.restore(self._ended_meanwhile)
         self.doctor = Doctor(config, limits, doctor_command)
         self.syncer = Syncer(config, limits)
@@ -1677,7 +1685,8 @@ def tell_bound(vault: Path, account: str, thread: str) -> None:
 
 def thread_is_open(vault: Path, account: str, thread: str) -> bool:
     """Whether the thread's tab needs no new link. When no server answers and
-    the account's login there lives, one is started: the tab finds it."""
+    the account's login there lives at the address the vault keeps, one is
+    started: the tab finds it."""
     limits, path = Limits(), vault / WORKDIR / STATE
 
     def said() -> dict[str, Any] | None:
@@ -1686,8 +1695,8 @@ def thread_is_open(vault: Path, account: str, thread: str) -> bool:
 
     answer = said()
     if answer is None:
-        kept = LoginFile(path.with_name(LOGINS)).read().values()
-        if not any(one.login == Login(account, thread) and time.time() < one.until for one in kept):
+        kept, port = LoginFile(path.with_name(LOGINS)).read().values(), next(Address(vault).ports())
+        if not any(one.login == Login(account, thread) and one.lives(time.time(), port, limits) for one in kept):
             return False
         launch.launch_server(vault)
         until = time.monotonic() + limits.link_wait

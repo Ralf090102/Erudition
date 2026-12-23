@@ -404,15 +404,18 @@ def quits(server: Ui, vault: Path) -> None:
 
 
 class Taken:
-    """Other programs that listen on `ports`."""
+    """Other programs that listen on `ports` of `host`."""
 
-    def __init__(self, *ports: int):
-        self.sockets = [socket.socket() for _ in ports]
+    def __init__(self, *ports: int, host: str = "127.0.0.1"):
+        self.sockets = [socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) for _ in ports]
         for listener, port in zip(self.sockets, ports, strict=True):
             if sys.platform != "win32":
                 # platform: only Windows lets SO_REUSEADDR take a port somebody listens on
                 listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
-            listener.bind(("127.0.0.1", port))
+            if listener.family == socket.AF_INET6:
+                # platform: a listener on :: takes IPv4 connections too unless told not to, which is Windows' default
+                listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+            listener.bind((host, port))
             listener.listen()
 
     def __enter__(self) -> Taken:
@@ -700,16 +703,22 @@ def test_a_server_that_does_not_end_is_waited_for_only_so_long(start, vault):
     assert 0.5 <= time.monotonic() - begun < 5
 
 
-@pytest.mark.parametrize("account, thread, until", [("personal", "t-1", 60), ("acme", "t-2", 60), ("acme", "t-1", -1), (None, None, 0)])
-def test_a_session_start_starts_no_server_without_a_live_login_of_its_own(vault, monkeypatch, account, thread, until):
+@pytest.mark.parametrize("account, thread, until, port", [
+    ("personal", "t-1", 60, 21650), ("acme", "t-2", 60, 21650), ("acme", "t-1", -1, 21650), ("acme", "t-1", 8 * 24 * 3600, 21650),
+    ("acme", "t-1", 60, 21651), (None, None, 0, 0)])
+def test_a_session_start_starts_no_server_without_a_live_login_of_its_own(vault, monkeypatch, account, thread, until, port):
     """No server runs. Another account's login in the thread, one in another
-    thread, one that ran out, and none at all are no reason to start one."""
-    kept = {"a" * 64: ui.KeptLogin(ui.Login(account, thread), time.time() + until)} if account else {}
+    thread, one that ran out or never would have been made, one of an address
+    the vault has left, and none at all are no reason to start one."""
+    ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": 21650}))
+    kept = {"a" * 64: ui.KeptLogin(ui.Login(account, thread), time.time() + until, port)} if account else {}
     ui.LoginFile(vault / ".erudition/ui-logins.json").write(kept)
     started: list[Path] = []
     monkeypatch.setattr(ui.launch, "launch_server", started.append)
     monkeypatch.setattr(ui.Limits, "link_wait", 0.1)
     assert ui.thread_is_open(vault, "acme", "t-1") is False and started == []
+    ui.LoginFile(vault / ".erudition/ui-logins.json").write({"a" * 64: ui.KeptLogin(ui.Login("acme", "t-1"), time.time() + 60, 21650)})
+    assert ui.thread_is_open(vault, "acme", "t-1") is False and started == [vault], "for a live one it does"
 
 
 def test_the_running_servers_file_names_the_account_it_runs_for(start, vault):

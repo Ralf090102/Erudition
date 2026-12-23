@@ -4,6 +4,7 @@ Run by scripts/ui_check.py, which gives every name used here."""
 
 from __future__ import annotations
 
+import contextlib
 import http.client
 import threading
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -118,10 +119,11 @@ def check_a_hidden_tab_asks_for_its_server_less_often(site: Callable[..., Site])
 class StandIn:
     """Another program at the address the server had. It answers by itself,
     or, with the server `behind` it at another port, passes on what it is
-    asked with the Host and Origin that one wants."""
+    asked with the Host and Origin that one wants, or `hangs_up` on every
+    question and only serves its page."""
 
-    def __init__(self, port: int, behind: int | None = None):
-        self.behind = behind
+    def __init__(self, port: int, behind: int | None = None, hangs_up: bool = False):
+        self.behind, self.hangs_up = behind, hangs_up
         self.asked: list[tuple[str, bool]] = []
         self.goodbyes: list[tuple[str, str]] = []
         self.passed_on: list[dict] = []
@@ -143,6 +145,9 @@ class StandIn:
         self.asked.append((handler.path, "X-Erudition-Key" in handler.headers))
         if "X-Erudition-Leaving" in handler.headers:
             self.goodbyes.append((handler.path, handler.headers["X-Erudition-Leaving"]))
+        if self.hangs_up and handler.path.startswith("/api/"):
+            handler.close_connection = True
+            return
         kind, said = "text/html", b"<!doctype html><title>Theirs</title><p id=theirs>Another program"
         if handler.path.startswith("/api/"):
             kind, said = "application/json", json.dumps({"version": ui.erudition.__version__, "proof": "0" * 64}).encode()
@@ -257,6 +262,39 @@ def check_a_tab_that_closes_before_its_bar_shows_sends_no_key(site: Callable[...
         s.start()
         if not page.is_closed():
             page.close()
+    without_a_server(s)
+
+
+def check_a_program_that_hangs_up_finds_a_key_that_opens_nothing(site: Callable[..., Site]) -> None:
+    """It can't be told from a stopped server, whose tab keeps its login
+    through a reload. So the key stays where that program's page reads it,
+    and is worth nothing at the server's new address, nor back at the old."""
+    s = site(shop, page_world)
+    port = int(s.origin.rsplit(":", 1)[1])
+    page = s.beside(SHOP)
+    s.page.close()
+    s.kill()
+    with contextlib.suppress(PlaywrightError):
+        page.reload()
+    s.start()
+    page.goto(s.origin)
+    page.wait_for_selector("#app[aria-busy=false]")
+    key = page.evaluate("sessionStorage.getItem('key')")
+    assert answer_at(s.origin, "GET", "/api/home", X_Erudition_Key=key) == 200
+    s.kill()
+    theirs = StandIn(port, hangs_up=True)
+    s.start()
+    bar(page, "Erudition has stopped.").wait_for(timeout=7_000)
+    page.reload()
+    page.locator("#theirs").wait_for()
+    assert page.evaluate("sessionStorage.getItem('key')") == key and not theirs.got_a_key()
+    elsewhere = s.link.partition("/#")[0]
+    assert elsewhere != s.origin and answer_at(elsewhere, "GET", "/api/home", X_Erudition_Key=key) == 403
+    s.kill()
+    theirs.close()
+    (s.vault / ".erudition/ui-address.json").write_text(json.dumps({"port": port}), encoding="utf-8")
+    s.start()
+    assert s.link.startswith(f"{s.origin}/") and answer_at(s.origin, "GET", "/api/home", X_Erudition_Key=key) == 403
     without_a_server(s)
 
 

@@ -25,7 +25,7 @@ import ui_world
 from erudition import access, doctor, refusals, threadpage, ui
 from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
 from test_ui_drafts import answer, left_behind
-from test_ui_server import Ui, quits, result_from, start, state, vault  # noqa: F401  (fixtures)
+from test_ui_server import Taken, Ui, quits, result_from, start, state, vault  # noqa: F401  (fixtures)
 
 DRAFTS = {"b1": "- [[Bakery]] Planned the menu (auto:session, acme) ^b1", "g1x": "- [[Garden]] Pruned (auto:session) ^g1x"}
 
@@ -271,7 +271,8 @@ def test_the_disk_holds_no_key_and_only_its_owner_reads_the_logins(start_as, vau
     tabs = [server, tab(server, vault, "acme"), tab(server, vault, "acme", "t-1")]
     entries = {entry["hash"]: entry for entry in kept(vault)}
     assert set(entries) == {hashlib.sha256(page.key.encode()).hexdigest() for page in tabs}
-    assert all(set(entry) == {"hash", "account", "thread", "until"} for entry in entries.values())
+    assert all(set(entry) == {"hash", "account", "thread", "until", "port"} for entry in entries.values())
+    assert {entry["port"] for entry in entries.values()} == {server.port}
     assert whose(vault) == [("acme", "t-1"), ("acme", None), ("personal", None)]
     assert all(abs(entry["until"] - time.time() - 7 * DAY) < 60 for entry in entries.values())
     if sys.platform != "win32":
@@ -318,6 +319,47 @@ def test_a_login_is_good_for_seven_days_and_no_longer(tmp_path):
     assert not later.is_open(login) and json.loads(file.path.read_text(encoding="utf-8")) == []
 
 
+def test_a_login_made_before_the_clock_was_set_back_ends(tmp_path):
+    """In the server that made it too: it would last longer than any login
+    made now. The clock is a number here."""
+    now = [1_000_000.0]
+    file = ui.LoginFile(tmp_path / "ui-logins.json")
+    session = ui.Session(ui.Limits(), file=file, clock=lambda: now[0])
+    key, login = session.log_in(session.new_token("acme", "t-1"))
+    assert session.login_of(key) == login
+    now[0] -= DAY
+    later, _ = session.log_in(session.new_token("personal"))
+    assert session.login_of(key) is None and session.proof(id_of(key), NONCE, "here") is None and not session.is_open(login)
+    assert [entry["account"] for entry in json.loads(file.path.read_text(encoding="utf-8"))] == ["personal"]
+    now[0] += DAY
+    assert session.login_of(key) is None and session.login_of(later) == ui.Login("personal")
+
+
+def test_a_login_counts_only_at_the_port_it_was_made_at(start_as, vault):
+    """Another program had the address, and with it perhaps what the tab's
+    storage holds. The key opens nothing at the new address, nor at the old
+    one when a server is there again."""
+    server = start_as("").login()
+    beside, theirs = tab(server, vault, "acme", "t-1"), f"{id_of(server.key)} {proof_for(server.key, f'http://127.0.0.1:{server.port}', 'leaving')}"
+    old = server.port
+    quits(server, vault)
+    with Taken(old):
+        moved = start_as("").ready()
+        assert moved.port != old
+        for page in (server, beside):
+            page.port = moved.port
+            assert answers(page) == (403, "login") and hello(page, id_of(page.key))[1]["proof"] is None
+        assert leaves(moved, server.key, "/api/capture", CAPTURED, theirs)[0] == 403
+        assert control(vault, "thread-open", account="acme", thread="t-1") == {"open": False}
+        assert kept(vault) == []
+        assert answers(tab(moved, vault, "personal")) == (200, None)
+        quits(moved, vault)
+    ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": old}))
+    assert start_as("").ready().port == old
+    server.port = beside.port = old
+    assert answers(server) == answers(beside) == (403, "login")
+
+
 def test_a_login_that_runs_out_leaves_the_file_with_nobody_asking(start, vault):
     server = start(kept_login=1).login()
     assert len(kept(vault)) == 1
@@ -333,7 +375,7 @@ def test_a_login_without_a_believable_end_is_none(tmp_path, until):
     file = tmp_path / "ui-logins.json"
     key = "k" * 43
     file.write_text(json.dumps([{"hash": hashlib.sha256(key.encode()).hexdigest(), "account": "personal", "thread": None,
-                                 "until": until}]), encoding="utf-8")
+                                 "until": until, "port": 0}]), encoding="utf-8")
     session = ui.Session(ui.Limits(), file=ui.LoginFile(file))
     session.restore(lambda login: False)
     assert session.login_of(key) is None
@@ -402,8 +444,10 @@ def test_a_lock_that_cannot_be_read_ends_no_login_and_lets_none_pass(start_as, v
 
 
 @pytest.mark.parametrize("text", [
-    "", "[{", "{}", "[1]", '[{"hash": "x", "account": "personal", "thread": null, "until": 9e9}]', '[{"account": "personal"}]',
-    "[" * 100_000, "\udcff"], ids=["empty", "cut", "object", "number", "hash", "bare", "deep", "bytes"])
+    "", "[{", "{}", "[1]", '[{"hash": "x", "account": "personal", "thread": null, "until": 9e9, "port": 1}]', '[{"account": "personal"}]',
+    f'[{{"hash": "{"a" * 64}", "account": "personal", "thread": null, "until": 9e9}}]',
+    f'[{{"hash": "{"a" * 64}", "account": "personal", "thread": null, "until": 9e9, "port": true}}]',
+    "[" * 100_000, "\udcff"], ids=["empty", "cut", "object", "number", "hash", "bare", "no port", "odd port", "deep", "bytes"])
 def test_a_logins_file_that_cannot_be_read_is_no_logins(start_as, vault, text):
     server = start_as("").login()
     quits(server, vault)
