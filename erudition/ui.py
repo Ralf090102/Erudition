@@ -857,8 +857,8 @@ class Server(ThreadingHTTPServer):
         self.threads = threadpage.Threads(config)
         self.t3 = T3Watch(self.threads, limits)
         self.warmer = SplitWarmer(self.threads.split, limits)
-        self.inputs = inputsread.Comparison(config)
         self.documents = changes.Documents(config.vault_path, config.manifest_path)
+        self.inputs = inputsread.Comparison(config, self.documents)
         self.counted = Counter({"documents sent": 0, "bytes sent": 0, "questions": 0})
         self.counting = threading.Lock()
         self.remembered: dict[str, tuple[float, list[reader.Extra]]] = {}

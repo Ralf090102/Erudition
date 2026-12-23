@@ -1867,3 +1867,41 @@ def test_the_question_tells_an_account_nothing_of_what_it_may_not_see(world, acc
                 path.unlink()
             else:
                 path.write_bytes(unbroken)
+
+
+# --- the inputs, asked again (v21/03) ---------------------------------------------------------
+
+
+def inputs_kept_for_one_shown_to_another(world: World) -> dict[str, tuple[list[str], bool]]:
+    """Every account has the inputs of every project kept, and each asks
+    again: what that showed each work account that it may not see, and whether
+    it was shown what its own sessions read."""
+    plant_reads(world)
+    with one_server_for_all(world) as (_, ask):
+        def ask_all(viewer: str) -> None:
+            for path in every_path():
+                for _ in range(200):
+                    if '"reading"' not in ask(viewer, "/api/inputs", {"path": path or "/"})[2]:
+                        break
+                else:
+                    raise AssertionError("never ready")
+
+        for viewer in VIEWERS:
+            ask_all(viewer)
+        found = {}
+        for viewer in ACCOUNTS:
+            world.outputs.clear()
+            ask_all(viewer)
+            found[viewer] = page_leaks(world, viewer), any(READ_FILES[viewer.upper()] in text for _, text, _ in world.outputs)
+        return found
+
+
+def test_inputs_kept_for_one_account_are_shown_to_no_other(world):
+    assert inputs_kept_for_one_shown_to_another(world) == {"tundra": ([], True), "acme": ([], True)}
+
+
+def test_inputs_kept_without_their_viewer_are_caught(world, monkeypatch):
+    real = changes.Documents.ask
+    monkeypatch.setattr(changes.Documents, "ask", lambda self, viewer, topic, table, build, look=None: real(
+        self, "", topic, None, build, look))
+    assert all(leaks for leaks, _ in inputs_kept_for_one_shown_to_another(world).values())

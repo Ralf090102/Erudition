@@ -5,21 +5,23 @@ tests/test_sessions_loads.py holds against real ones."""
 
 from __future__ import annotations
 
+import datetime as dt
 import os
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
 
 import page_world
 import ui_world
-from erudition import access, inputs, inputsread, lint, project, reader, roadmap, sessionrepo, sessions, ui
+from erudition import access, changes, inputs, inputsread, lint, project, reader, roadmap, sessionrepo, sessions, ui
 from erudition.access import AccountView
 from erudition.inputsread import Comparison, Reading
 from erudition.manifest import DEFAULT_MANIFEST_PATH
+from test_changes import GRANT, approved, opened, replaced
 
 BAKERY = "01-Projects/Bakery/Bakery.md"
 
@@ -78,6 +80,14 @@ def test_what_three_sessions_read_undeclared_is_listed_the_most_read_first():
 # --- the whole answer -----------------------------------------------------------------------
 
 
+def written_a_while_ago(world: Path) -> None:
+    """A look takes nothing here for a file that is still being written."""
+    at = time.time() - 60
+    for path in [*(world / "my-vault").rglob("*"), *(world / "code").rglob("*")]:
+        if path.is_file() and ".git" not in path.parts:
+            os.utime(path, (at, at))
+
+
 @pytest.fixture
 def world(tmp_path, monkeypatch) -> Path:
     """`page_world` without its two sessions, the repo's files of a known size."""
@@ -88,6 +98,7 @@ def world(tmp_path, monkeypatch) -> Path:
         ui_world.write(tmp_path / "code/Shop-Site", rel, "é" * chars)
     (tmp_path / "code/Other").mkdir()
     ui_world.write(tmp_path / "my-vault", "01-Projects/Bakery/Oven.md", "x" * 440)
+    written_a_while_ago(tmp_path)
     return tmp_path
 
 
@@ -125,8 +136,10 @@ class Session(page_world.Transcript):
             self.tool("mcp__my-notes__read_note", {"path": rel}, "text", 1000)
 
     def ends(self, account: str = "", days_ago: float = 0) -> Path:
+        """A second ago at the latest: a look takes a file written right
+        before it for one that could be written once more unseen."""
         path = self.save(self.world / f"home/.claude{f'-{account}' if account else ''}")
-        at = time.time() - days_ago * 86400
+        at = time.time() - 1 - days_ago * 86400
         os.utime(path, (at, at))
         return path
 
@@ -358,21 +371,31 @@ def test_a_projects_folder_told_from_the_home_folder_counts_its_sessions(world, 
 
 
 class Watched(sessions.ClaudeCode):
-    """Claude Code's provider that keeps which transcripts were read whole
-    (`begun` once one is), and holds each back until `may_read` is set."""
+    """Claude Code's provider that keeps which transcripts were read, whole or
+    on from where the last reading ended (`begun` once one is), and which of
+    them from their start. It holds each back until `may_read` is set."""
 
     def __init__(self) -> None:
         super().__init__()
-        self.opened: list[Path] = []
+        self.read: list[Path] = []
+        self.from_the_start: list[Path] = []
         self.begun = threading.Event()
         self.may_read = threading.Event()
         self.may_read.set()
 
     def open(self, transcript: Path) -> sessions.ClaudeReader:
-        self.opened.append(transcript)
-        self.begun.set()
-        assert self.may_read.wait(60)
-        return super().open(transcript)
+        self.from_the_start.append(transcript)
+        reader = super().open(transcript)
+        real = reader.read
+
+        def read() -> sessions.Record:
+            self.read.append(transcript)
+            self.begun.set()
+            assert self.may_read.wait(60)
+            return real()
+
+        reader.read = read  # type: ignore[method-assign]
+        return reader
 
 
 @pytest.fixture
@@ -404,12 +427,13 @@ def reads_of(said: dict | None) -> list[int]:
 def test_a_transcript_is_read_whole_once_and_again_when_it_grew(world, comparison, provider):
     declare(world, "always: `specs/board.md`, `README.md`")
     paths = [read_the_board(world, days_ago=days) for days in range(3)]
-    assert reads_of(answer(comparison)) == [3, 0] and provider.opened == paths, "not the newest first, each once"
-    assert reads_of(answer(comparison)) == [3, 0] and provider.opened == paths
+    assert reads_of(answer(comparison)) == [3, 0] and provider.read == paths, "not the newest first, each once"
+    assert reads_of(answer(comparison)) == [3, 0] and provider.read == paths
     declare(world, "always: `README.md`")
-    assert reads_of(answer(comparison)) == [0] and provider.opened == paths, "a changed note is only counted again"
+    assert reads_of(answer(comparison)) == [0] and provider.read == paths, "a changed note is only counted again"
     grow(paths[1], world, "README.md")
-    assert reads_of(answer(comparison)) == [1] and provider.opened == [*paths, paths[1]]
+    assert reads_of(answer(comparison)) == [1] and provider.read == [*paths, paths[1]]
+    assert provider.from_the_start == paths, "a session that goes on is read on from where it was"
     was = paths[2].stat()
     grow(paths[2], world, "README.md")
     os.utime(paths[2], ns=(was.st_atime_ns, was.st_mtime_ns))
@@ -425,7 +449,7 @@ def test_while_it_reads_it_says_how_far_it_is(world, comparison, provider, monke
     for _ in range(6000):
         said = comparison.document(BAKERY, None)
         assert said is not None and (said["state"], said["done"], said["sessions"]) == ("reading", 0, 0)
-        if said["of"] == 2 and provider.opened:
+        if said["of"] == 2 and provider.read:
             break
     assert [target["said"] for target in said["inputs"][0]["targets"]] == ["`specs/board.md`"]
     provider.may_read.set()
@@ -442,7 +466,7 @@ def test_every_session_is_placed_before_any_is_read_whole(world, comparison, pro
     is_at_second, may_go_on, read_before, glance = threading.Event(), threading.Event(), [], provider.glance
 
     def held(path):
-        read_before.append(list(provider.opened))
+        read_before.append(list(provider.read))
         if path == paths[1]:
             is_at_second.set()
             assert may_go_on.wait(60)
@@ -457,7 +481,7 @@ def test_every_session_is_placed_before_any_is_read_whole(world, comparison, pro
         assert comparison.news.wait_for(lambda: not comparison.queue, 60)
     monkeypatch.setattr(inputsread, "WAIT", 60.0)
     assert reads_of(answer(comparison)) == [3]
-    assert read_before == [[], [], []] and provider.opened == paths
+    assert read_before == [[], [], []] and provider.read == paths
 
 
 def test_a_note_that_declares_nothing_is_still_read_for(world, comparison, provider):
@@ -469,7 +493,8 @@ def test_a_note_that_declares_nothing_is_still_read_for(world, comparison, provi
 
 
 def test_a_session_that_goes_on_doesnt_keep_the_answer_from_being_ready(world, comparison, provider, monkeypatch):
-    """It grows between any two of the page's questions."""
+    """It grows between any two of the page's questions, and not after the
+    last."""
     monkeypatch.setattr(inputsread, "WAIT", 0.0)
     declare(world, "always: `specs/board.md`")
     path, asked = read_the_board(world), 0
@@ -481,10 +506,11 @@ def test_a_session_that_goes_on_doesnt_keep_the_answer_from_being_ready(world, c
             break
         grow(path, world, "README.md")
         asked += 1
+        os.utime(path, (time.time() - 9000 + asked, time.time() - 9000 + asked))
         time.sleep(0.01)
         assert asked < 6000, "never ready"
-    before = provider.opened.count(path)
-    assert reads_of(answer(comparison)) == [2] and provider.opened.count(path) == before + 1, "the next question reads it again"
+    before = provider.read.count(path)
+    assert reads_of(answer(comparison)) == [2] and provider.read.count(path) == before + 1, "the next question reads it again"
 
 
 def test_a_question_left_unanswered_long_ago_is_a_new_one(world, comparison, provider, monkeypatch):
@@ -498,7 +524,7 @@ def test_a_question_left_unanswered_long_ago_is_a_new_one(world, comparison, pro
         assert comparison.news.wait_for(lambda: not comparison.queue, 60)
     grow(path, world, "README.md")
     monkeypatch.setattr(inputsread, "ROUND", -1.0)
-    assert reads_of(answer(comparison)) == [1] and provider.opened.count(path) == 2 and provider.opened.count(other) == 1
+    assert reads_of(answer(comparison)) == [1] and provider.read.count(path) == 2 and provider.read.count(other) == 1
 
 
 def test_a_transcript_that_cant_be_read_is_left_out(world, comparison, monkeypatch, capsys):
@@ -607,7 +633,7 @@ def test_who_asks_last_is_read_for_first(world, comparison, provider, monkeypatc
         status = path.stat()
         grow(path, world, "README.md")
         os.utime(path, ns=(status.st_atime_ns, status.st_mtime_ns))
-    provider.opened.clear()
+    provider.read.clear()
     provider.begun.clear()
     provider.may_read.clear()
     comparison.document(BAKERY, None)
@@ -616,7 +642,7 @@ def test_who_asks_last_is_read_for_first(world, comparison, provider, monkeypatc
     provider.may_read.set()
     with comparison.news:
         assert comparison.news.wait_for(lambda: not comparison.queue, 60)
-    assert provider.opened == [paths[0], paths[4], *paths[1:4]]
+    assert provider.read == [paths[0], paths[4], *paths[1:4]]
 
 
 def test_the_newest_two_hundred_of_the_project_count(world, comparison):
@@ -652,12 +678,12 @@ def test_the_server_ends_while_a_transcript_is_read(world, provider):
     worker = server.inputs.worker
     assert worker is not None
     worker.join(20)
-    assert not worker.is_alive() and len(provider.opened) == 1
-    assert server.declared_inputs({"path": BAKERY}, None)["inputs"]["state"] == "reading" and len(provider.opened) == 1
+    assert not worker.is_alive() and len(provider.read) == 1
+    assert server.declared_inputs({"path": BAKERY}, None)["inputs"]["state"] == "reading" and len(provider.read) == 1
 
 
-def test_a_folder_is_placed_once_until_the_vault_changes(world, comparison, monkeypatch):
-    """Placing one walks the vault for an account."""
+def test_a_folder_is_placed_once_until_a_project_changes_its_repo(world, comparison, monkeypatch):
+    """Placing one reads the projects' notes."""
     declare(world, "always: `specs/board.md`")
     for folder in ("code/Shop-Site", "code/Shop-Site", "code/Other", "home/old/Shop-Site/menu"):
         Session(world, folder).ends("acme")
@@ -676,7 +702,271 @@ def test_a_folder_is_placed_once_until_the_vault_changes(world, comparison, monk
             assert said is not None and said["of"] == 3
         assert sorted(asked) == [(name, folder) for folder in folders]
         asked.clear()
+    ui_world.write(world / "my-vault", "01-Projects/Bakery/Oven.md", "Changed.\n")
+    declare(world, "always: `README.md`")
+    assert reads_of(answer(comparison)) == [0] and asked == [], "no project's repo changed"
     note = world / "my-vault" / BAKERY
     note.write_text(note.read_text(encoding="utf-8").replace("repo: Shop-Site", "repo: Other"), encoding="utf-8")
     said = answer(comparison)
     assert said is not None and said["of"] == 1 and len(asked) == 3
+
+
+# --- asked again (v21/03) ---------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_asked_again_with_nothing_changed_it_reads_nothing(world, comparison, provider, account):
+    """But what says whether an account may be told of the repo: that is
+    judged at every question."""
+    declare(world, "always: `specs/board.md`, [[Oven]]")
+    for owner in ("", "acme"):
+        read_the_board(world, owner, days_ago=1)
+    written_a_while_ago(world)
+    view = acme(world) if account == "acme" else None
+    first, again = answer(comparison, view), []
+    read = [*provider.read]
+    files = opened(lambda: again.append(comparison.document(BAKERY, view)), world)
+    judged_by = {settings(world), world / "my-vault/System/note-interface.toml"} if view else set()
+    assert {path for how, path in files if how == "read" and ".git" not in path.parts} == judged_by
+    assert (again, provider.read) == ([first], read) and reads_of(first) == [2 if account == "personal" else 1, 0]
+    assert (comparison.documents.built, comparison.documents.vault.files_read) == (1, len(list((world / "my-vault").rglob("*.md"))))
+
+
+def settings(world: Path) -> Path:
+    return world / "my-vault" / DEFAULT_MANIFEST_PATH
+
+
+def add(path: Path, text: str) -> None:
+    path.write_text(path.read_text(encoding="utf-8") + text, encoding="utf-8", newline="\n")
+
+
+ANOTHER_ANSWER: dict[str, tuple[str, Callable[[Path], object]]] = {
+    "a line of the note": ("both", lambda w: replaced(w / "my-vault" / BAKERY, "how it bakes", "how it is baked")),
+    "the note's repo": ("both", lambda w: replaced(w / "my-vault" / BAKERY, "repo: Shop-Site", "repo: Other")),
+    "the manifest, by the projects folder": ("both", lambda w: replaced(settings(w), (w / "code").as_posix(), (w / "home/old").as_posix())),
+    "the manifest, by the project of a repo": ("personal", lambda w: add(settings(w), '\n[automation.projects]\nShop-Site = "Garden"\n')),
+    "the note interface": ("both", lambda w: replaced(w / "my-vault/System/note-interface.toml", "[folders]\n",
+                                                      '[folders]\narchive = "01-Projects/Bakery"\n')),
+    "a declared note": ("both", lambda w: add(w / "my-vault/01-Projects/Bakery/Oven.md", "x" * 400)),
+    "a declared note that is gone": ("both", lambda w: (w / "my-vault/01-Projects/Bakery/Oven.md").unlink()),
+    "a file of the repo": ("both", lambda w: add(w / "code/Shop-Site/README.md", "x" * 400)),
+    "a file of the repo that is gone": ("both", lambda w: (w / "code/Shop-Site/README.md").unlink()),
+    "a newer version in the repo": ("both", lambda w: ui_world.write(w / "code/Shop-Site", "specs/v20/plan.md", "x" * 40)),
+    "a repo that is gone": ("both", lambda w: (w / "code/Shop-Site").rename(w / "away")),
+    "a new session": ("both", lambda w: [read_the_board(w, account) for account in ("", "acme")]),
+    "a session that is gone": ("both", lambda w: [path.unlink() for path in newest(w).values()]),
+    "a session that went on": ("both", lambda w: [grow(path, w, "README.md") for path in newest(w).values()]),
+}
+
+
+def newest(world: Path) -> dict[str, Path]:
+    return {folder: max((world / "home" / folder).rglob("*.jsonl"), key=lambda path: path.stat().st_mtime) for folder in (".claude", ".claude-acme")}
+
+
+def told(comparison: Comparison, view: AccountView | None) -> object:
+    try:
+        return answer(comparison, view)
+    except reader.NoNote:
+        return "no note"
+
+
+def told_anew(world: Path, view: AccountView | None) -> object:
+    """What a server that was just started says."""
+    made = Comparison(ui_world.config())
+    try:
+        return told(made, view)
+    finally:
+        made.stop()
+
+
+def oven_readers(world: Path) -> None:
+    declare(world, "always: `README.md`, `specs/vN/plan.md`, [[Oven]], how it bakes")
+    add(world / "my-vault" / BAKERY, "\n[[Beds]]\n")
+    ui_world.write(world / "my-vault", "01-Projects/Bakery/Prices.md", "Prices.\n")
+    for account in ("", "acme"):
+        for days in range(1, 4):
+            session = Session(world, "code/Shop-Site")
+            session.reads("specs/v19/plan.md")
+            session.reads_notes("01-Projects/Bakery/Oven.md", "01-Projects/Bakery/Prices.md")
+            session.ends(account, days)
+    written_a_while_ago(world)
+
+
+@pytest.mark.parametrize("change", list(ANOTHER_ANSWER))
+def test_what_changed_changes_the_kept_answer(world, comparison, change):
+    """Each thing an answer is made of, for who is told of it: the answer is
+    then the one a new server gives."""
+    oven_readers(world)
+    who, happens = ANOTHER_ANSWER[change]
+    views: dict[str, Callable[[], AccountView | None]] = {"personal": lambda: None, "acme": lambda: acme(world)}
+    before = {name: told(comparison, view()) for name, view in views.items()}
+    happens(world)
+    after = {name: told(comparison, view()) for name, view in views.items()}
+    assert after == {name: told_anew(world, view()) for name, view in views.items()}
+    assert [name for name in views if before[name] != after[name]] == (list(views) if who == "both" else [who])
+
+
+@pytest.mark.parametrize("was, is_now, who", [
+    (f'[accounts.acme]\nconfig_dir = "~/.claude-acme"\n{GRANT}\n', "", ["personal", "acme"]),
+    (GRANT, 'grants = [{ zone = "shared/recipes", allow = ["read"] }]', ["acme"])], ids=["an account", "a grant"])
+def test_what_the_lock_takes_away_is_gone_from_the_kept_answer(world, comparison, was, is_now, who):
+    """The change waits in the manifest until it is approved, and then the
+    lock alone changes. Without the account acme's sessions are nobody's."""
+    oven_readers(world)
+    replaced(settings(world), was, is_now)
+    written_a_while_ago(world)
+    before = {"personal": told(comparison, None), "acme": told(comparison, acme(world))}
+    approved(world / "my-vault")
+    after = {"personal": told(comparison, None), "acme": told(comparison, acme(world))}
+    assert after == {"personal": told_anew(world, None), "acme": told_anew(world, acme(world))}
+    assert [name for name in before if before[name] != after[name]] == who
+
+
+def test_a_repo_whose_folder_leads_elsewhere_is_another(world, comparison):
+    """Nothing under either folder changes."""
+    declare(world, "always: `README.md`")
+    site = world / "code/Shop-Site"
+    site.rename(world / "code/first")
+    ui_world.write(world / "code/second", "README.md", "x" * 40)
+    ui_world.link(site, world / "code/first")
+    written_a_while_ago(world)
+
+    def size() -> int:
+        said = answer(comparison)
+        assert said is not None
+        return said["inputs"][0]["targets"][0].get("tokens", 0)
+
+    assert size() == 500
+    unlink(site)
+    ui_world.link(site, world / "code/second")
+    assert size() == 10
+
+
+def unlink(path: Path) -> None:
+    os.rmdir(path) if os.name == "nt" else path.unlink()
+
+
+def test_an_account_whose_folder_leads_to_the_personal_one_loses_its_sessions(world, comparison):
+    declare(world, "always: `specs/board.md`")
+    for account in ("", "acme"):
+        read_the_board(world, account, days_ago=1)
+    said = answer(comparison, acme(world))
+    assert said is not None and said["of"] == 1
+    (world / "home/.claude-acme").rename(world / "away")
+    ui_world.link(world / "home/.claude-acme", world / "home/.claude")
+    said = answer(comparison, acme(world))
+    assert said is not None and said["of"] == 0
+
+
+def refusing(monkeypatch, path: Path) -> None:
+    """The refusal stands in for a file Windows holds, or too many open ones."""
+    real = Path.open
+
+    def opens(self, *args, **kwargs):
+        if self == path:
+            raise PermissionError(13, "Permission denied")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", opens)
+
+
+def test_a_session_that_went_on_and_cant_be_opened_for_now_is_read_the_next_time(world, comparison, monkeypatch):
+    declare(world, "always: `README.md`")
+    path = read_the_board(world, days_ago=1)
+    assert reads_of(answer(comparison)) == [0]
+    grow(path, world, "README.md")
+    os.utime(path, (time.time() - 60, time.time() - 60))
+    with monkeypatch.context() as while_held:
+        refusing(while_held, path)
+        assert answer(comparison)["of"] == 0  # type: ignore[index]
+    assert reads_of(answer(comparison)) == [1]
+
+
+def test_a_file_of_the_repo_that_cant_be_opened_for_now_has_its_size_the_next_time(world, comparison, monkeypatch):
+    declare(world, "always: `README.md`")
+    written_a_while_ago(world)
+    with monkeypatch.context() as while_held:
+        refusing(while_held, world / "code/Shop-Site/README.md")
+        said = answer(comparison)
+        assert said is not None and said["inputs"][0]["targets"] == [{"said": "`README.md`", "kind": "repo", "read": 0}]
+    said = answer(comparison)
+    assert said is not None and said["inputs"][0]["targets"][0]["tokens"] == 500
+
+
+def test_a_project_note_that_is_written_anew_while_its_sessions_are_placed_keeps_them(world, comparison, monkeypatch):
+    """A pull takes a file away and puts it back."""
+    declare(world, "always: `specs/board.md`")
+    read_the_board(world, days_ago=1)
+    note, real = world / "my-vault" / BAKERY, sessionrepo.of
+
+    def of(*asked) -> sessionrepo.SessionRepo | None:
+        text = note.read_bytes()
+        note.unlink()
+        try:
+            return real(*asked)
+        finally:
+            note.write_bytes(text)
+
+    with monkeypatch.context() as during_the_pull:
+        during_the_pull.setattr(sessionrepo, "of", of)
+        said = answer(comparison)
+        assert said is not None and said["of"] == 0
+    assert reads_of(answer(comparison)) == [1]
+
+
+def test_a_folder_that_becomes_a_worktree_of_the_repo_is_placed_again(world, comparison):
+    """No file of the vault changes."""
+    declare(world, "always: `specs/board.md`")
+    session = Session(world, "home/trees/menu")
+    session.reads("specs/board.md")
+    session.ends(days_ago=1)
+    said = answer(comparison)
+    assert said is not None and said["of"] == 0
+    page_world.git(world / "code/Shop-Site", "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+                   "commit", "-q", "--allow-empty", "-m", "first")
+    page_world.git(world / "code/Shop-Site", "worktree", "add", "-q", str(world / "home/trees/menu"))
+    said = answer(comparison)
+    assert said is not None and said["of"] == 1
+
+
+def test_a_session_leaves_the_count_when_it_is_thirty_days_old(world, comparison, monkeypatch):
+    """By the clock alone, in the course of one day."""
+    now = dt.datetime.now().astimezone().replace(hour=12, minute=0)
+    monkeypatch.setattr(changes, "_now", lambda: now)
+    declare(world, "always: `specs/board.md`")
+    for hours in (0, 24):
+        path = read_the_board(world)
+        at = (now - dt.timedelta(days=30, hours=-2 - hours)).timestamp()
+        os.utime(path, (at, at))
+    counts = []
+    for later in (0, 1, 3):
+        monkeypatch.setattr(changes, "_now", lambda later=later: now + dt.timedelta(hours=later))
+        said = answer(comparison)
+        assert said is not None
+        counts.append(said["of"])
+    assert counts == [2, 2, 1]
+
+
+def test_only_the_last_written_are_read_on(world, comparison, provider, monkeypatch):
+    """What a reader holds of a long session is not small."""
+    monkeypatch.setattr(inputsread, "READ_ON", 1)
+    declare(world, "always: `README.md`")
+    paths = [read_the_board(world, days_ago=days) for days in range(3)]
+    assert reads_of(answer(comparison)) == [0] and provider.from_the_start == paths
+    for path, seconds_ago, from_the_start in ((paths[0], 4, paths), (paths[1], 2, [*paths, paths[1]])):
+        grow(path, world, "README.md")
+        os.utime(path, (time.time() - seconds_ago, time.time() - seconds_ago))
+        said = answer(comparison)
+        assert reads_of(said) == [1 + (path == paths[1])] and provider.from_the_start == from_the_start
+
+
+def test_a_session_written_anew_is_read_from_its_start(world, comparison):
+    """Its reader was at a place the new file doesn't have, or has as another."""
+    declare(world, "always: `README.md`, `specs/board.md`")
+    path = read_the_board(world, days_ago=1)
+    assert reads_of(answer(comparison)) == [0, 1]
+    other = Session(world, "code/Shop-Site", "Mend the form, all of it, and then the prices of the holiday menu")
+    other.reads("README.md")
+    written = other.ends()
+    os.replace(written, path)
+    assert reads_of(answer(comparison)) == [1, 0]
