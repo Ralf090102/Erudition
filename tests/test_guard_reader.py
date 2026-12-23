@@ -137,6 +137,23 @@ def test_a_destructive_command_is_refused_for_the_personal_account_too(world, ca
     assert _judged(world, capsys, command, world.personal_transcript)[0] == 2
 
 
+STILL_REFUSED = [
+    "ssh host 'git push --force origin x'",
+    "python3 -c \"import os; os.system('git reset --hard')\"",
+    "echo 'git clean -fd' > x.sh",
+    "git commit -m 'why git branch -D is blocked'",
+    "ssh host 'cd x; git push'",
+    "echo \"git remote add x y\" > x.sh",
+    "echo 'erudition access approve' > x.sh",
+]
+
+
+@pytest.mark.parametrize("command", STILL_REFUSED)
+def test_what_only_the_raw_text_shows_is_refused_as_before(world, capsys, command):
+    """No shell the reader knows runs these, so only the checks on the raw text see them."""
+    assert _judged(world, capsys, command)[0] == 2
+
+
 # --- code for a shell that the guard can't read -----------------------------------------------
 
 UNREAD = [
@@ -208,6 +225,8 @@ PARTS_OF_IT = [
     "cd <vault> && erudition lint",
     "cd <vault> && rg x 01-Projects && grep -rn x 01-Projects/Tundra && find 01-Projects -name '*.md'",
     "cd <vault> && cat 01-Projects/Tundra/Tundra.md | grep x",
+    "grep -rn '<vault>/.erudition/ui.json' . && rg -n '<vault>' src",
+    "cd <vault> && grep -rn '.erudition/ui.json' 01-Projects && rg '.erudition' 01-Projects",
     "cd <vault> && wc -l *.md && diff -r -x '*.log' 01-Projects 00-Inbox",
     "cat x | rg y; cd <code>/Playground && rg x && grep -r y && tree && ls -R",
     "ls <vault>/01-Projects && wc -l <vault>/01-Projects/Tundra/*.md",
@@ -326,7 +345,7 @@ def test_a_long_command_is_judged_or_refused_within_a_second(world, capsys, comm
 def test_what_takes_too_long_is_refused_for_work_and_runs_with_a_line_for_the_personal_account(world, capsys, monkeypatch):
     monkeypatch.setattr(shellread, "SECONDS", 0.0)
     code, err = _judged(world, capsys, "git commit -m x")
-    assert code == 2 and "too much to judge at once" in err and "separate commands" in err, err
+    assert code == 2 and "BLOCKED: this command is too much to judge at once: split it into separate commands." in err, err
     code, err = _judged(world, capsys, "git commit -m x", world.personal_transcript)
     assert code == 0 and "too much to judge at once" in err and len(err.splitlines()) >= 1, err
 

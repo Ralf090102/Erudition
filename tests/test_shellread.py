@@ -105,7 +105,7 @@ def test_commands_are_told_apart(command, words):
     "env -S 'a \"b c\"'", "env -S'a \"b c\"'", "env -u X --split-string='a \"b c\"'", "env -S a 'b c'",
     "tmux new -d 'a \"b c\"'", "screen -dm bash -c 'a \"b c\"'", "xargs sh -c 'a \"b c\"'", "echo 'a \"b c\"' | xargs -I{} sh -c {}",
     "bash -c 'bash -c \"a '\\''b c'\\''\"'", "x=\"$(bash -c 'a \"b c\"')\"", "bash -c 'a \\\n \"b c\"'",
-    "bash <<'E'\n# x \\\na \"b c\"\nE", "bash -c '# x \\\na \"b c\"'",
+    "bash <<-'E'\n\tx <<F\n\ty\n\tF\n\ta \"b c\"\n\tE", "bash <<'E'\n# x \\\na \"b c\"\nE", "bash -c '# x \\\na \"b c\"'",
 ])
 def test_code_for_a_shell_is_read_as_commands(command):
     assert ["a", "b c"] in [words[words[0] == "env" :] for words in _said(command)]
