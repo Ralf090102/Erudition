@@ -366,7 +366,7 @@ def files(names: str) -> set[str]:
 
 @pytest.mark.parametrize("told", [*TOLD, *POWERSHELL], ids=lambda told: told.command[:40])
 def test_a_command_reads_and_searches_these_files(told):
-    found = shellfiles.reads(told.command, "/code/widget", powershell=told in POWERSHELL)
+    found = shellfiles.reading(told.command, "/code/widget", powershell=told in POWERSHELL).told()
     assert {one.path for one in found if not one.searched} == files(told.read)
     assert {one.path for one in found if one.searched} == files(told.searched)
 

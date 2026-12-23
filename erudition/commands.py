@@ -22,8 +22,9 @@ from erudition.shellread import LIVE, Command, Pipeline
 
 _MARK = "\ue001"
 """Opens the words that `_spelled` writes for what `shellread.read` leaves out."""
-AND, OR, BEHIND, OPEN, CLOSE, FUNCTION, CASE, PATTERN, ESAC = (
-    f"{_MARK}{name}" for name in ("and", "or", "behind", "open", "close", "function", "case", "pattern", "esac"))
+AND, OR, BEHIND, OPEN, CLOSE, WITHIN, FUNCTION, CASE, PATTERN, ESAC = (
+    f"{_MARK}{name}" for name in ("and", "or", "behind", "open", "close", "within", "function", "case", "pattern", "esac"))
+"""How two commands are joined, where a group begins and ends, where each `$(…)` begins, and a function's or a `case`'s parts."""
 DESCRIPTOR = f"{_MARK}fd"
 """Opens the number a redirect such as `2>&1` or `3>&-` leads to."""
 BRACE = "\ue002"
@@ -319,6 +320,7 @@ class _Spelling:
             self.out.append("$n")
         elif said in ("$(", "<(", ">(", "=("):
             self.out.append("<(" if said == "=(" else said)
+            self._mark(WITHIN)
             self.code(")")
         elif said.endswith('"') and where == "code":
             self.out.append(said)
@@ -328,7 +330,7 @@ class _Spelling:
             inside = self.text[self.at : end]
             if end < 0 or "\\" in inside and _NEEDS_SPELLING.search(inside):
                 raise _UnreadableError
-            self.out.append(f"`{_spell(inside)}`")
+            self.out.append(f"` ;{WITHIN}; {_spell(inside)}`")
             self.at = end + 1
         elif said == "\\" or said == "'":
             raise _UnreadableError
@@ -375,10 +377,15 @@ class _Spelling:
             self.out.append(self.text[begun : self.at])
 
 
+def needs_spelling(command: str) -> bool:
+    """Whether `shellread.read` would drop something that `pipelines` tells."""
+    return _NEEDS_SPELLING.search(command) is not None
+
+
 def _spelled(command: str) -> str | None:
     """`command` for `shellread.read`; None for one that can't be read."""
     command = re.sub(f"[{_MARK}{BRACE}]", "?", command.replace("\r\n", "\n"))
-    if not _NEEDS_SPELLING.search(command):
+    if not needs_spelling(command):
         return command
     try:
         return _spell(command)

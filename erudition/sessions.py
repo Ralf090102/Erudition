@@ -86,7 +86,8 @@ class Record:
     index of the latest turn, and what came in since the answer before, each
     item `{"name", "kind", "chars", "cause"}` and maybe a `target`
     (`scaled_steps`) and `files`, what a shell command read
-    (`shellfiles.read_by`). `waiting` are the items that came in since the
+    (`shellfiles.read_by`), with `misplaced`, those of them that may lie
+    elsewhere (`shellfiles.Reading`). `waiting` are the items that came in since the
     last answer. A note, a file read with the Read tool and a shell command
     that read one file may have `named_by`: the item that named that file
     before the call, its `name` and `kind`, its `target`, `target_kind` and
@@ -231,7 +232,8 @@ def _estimated(item: dict[str, Any], tokens: int) -> dict[str, Any]:
 def loads(provider: Provider, record: Record, split: Split | None = None) -> list[Turn] | None:
     """How the context came to hold what it holds: the record's turns, each
     with its `items` in the order they came in. An item is that of
-    `scaled_steps` with its `cause`, `named_by` and `files` (`Record`); one
+    `scaled_steps` with its `cause`, `named_by`, `files` and `misplaced`
+    (`Record`); one
     named `UNSEEN` has none of them and is in the latest turn before its
     step. What came in since the last answer is unscaled. None from a
     provider without steps. Items name paths and text: show them only
@@ -252,7 +254,7 @@ def loads(provider: Provider, record: Record, split: Split | None = None) -> lis
 
 
 def _caused(item: dict[str, Any], shown: dict[str, Any]) -> dict[str, Any]:
-    return {**shown, **{key: item[key] for key in ("cause", "named_by", "files") if key in item}}
+    return {**shown, **{key: item[key] for key in ("cause", "named_by", "files", "misplaced") if key in item}}
 
 
 def _setup_total(split: Split | None) -> int | None:
@@ -374,13 +376,15 @@ def story(
 
     A `.md` file read outside the vault keeps its path and gets the `folder`
     that `outside` gives for it; it is absent when that is None, as it is
-    for one the viewer may not know of. Any other file outside is absent."""
+    for one the viewer may not know of. Any other file outside is absent,
+    and so is a file whose way there leads to another one."""
     place = _Vault(vault)
     projects = {p.casefold() for p in view.projects(projects_root)} if view else set()
     told = []
     for event in record.events:
-        if "unanswered" in event:
+        if "unanswered" in event or "reached" in event and not leads_to(event["reached"], event["path"]):
             continue
+        event = _without(event, "reached")
         if "path" in event:
             rel = place.relative(event["path"])
             if rel and (view is None or view.may(rel, "read")):
@@ -408,6 +412,18 @@ def followed(path: str) -> str:
         return os.path.realpath(path)
     except UnicodeEncodeError:
         return path
+
+
+def leads_to(way: str, path: str) -> bool:
+    """Whether `way`, with `..` in it, is the file `path`: a link in it is
+    followed before the `..` after it takes a part back."""
+    here = _pure(way)
+    if not os.path.isabs(way):
+        return True
+    reached = type(here)(here.anchor)
+    for part in here.parts[1:]:
+        reached = type(here)(followed(str(reached))).parent if part == ".." else reached / part
+    return followed(str(reached)) == followed(path)
 
 
 class _Vault:
@@ -893,8 +909,8 @@ class _Names:
 
 class _Call(NamedTuple):
     """A tool call that waits for its result: `compactions` is how many the
-    session had when it was made, `named_by` what had named its one file and
-    `searched` a Grep's path."""
+    session had when it was made, `named_by` what had named its one file,
+    `searched` a Grep's path and `reading` a shell command's."""
 
     tool: str
     given: dict[str, Any]
@@ -903,16 +919,20 @@ class _Call(NamedTuple):
     named_by: dict[str, Any] | None
     compactions: int
     searched: str = ""
+    reading: shellfiles.Reading | None = None
 
 
 class _Running(NamedTuple):
     """The events of a call without a result: its `command`'s, if it is a
-    shell's, and those of the notes it reads, from `start` up to `stop`.
-    `answers_by_failing`: a routine command's exit code 1 is an answer."""
+    shell's, and those of the notes it may read, from `start` up to `stop`:
+    `reading` says which it read. `answers_by_failing`: a routine command's
+    exit code 1 is an answer."""
 
     command: int | None
     start: int
     stop: int
+    reading: shellfiles.Reading
+    text: str = ""
     answers_by_failing: bool = False
 
 
@@ -1131,51 +1151,57 @@ class _ClaudeLog:
             asked = [_text(_dict(one).get("question")).strip() for one in questions] if isinstance(questions, list) else []
             self.record.asking[call] = "\n".join(filter(None, asked))
         files: list[str] = []
+        reading: shellfiles.Reading | None = None
         searched = self._whole(_text(given.get("path")), cwd) if name == "Grep" else ""
         if name in self._SHELLS:
-            files = self._shell_called(call, given, cwd, is_bash=name == "Bash")
+            files, reading = self._shell_called(call, given, cwd, is_bash=name == "Bash")
         elif searched and isinstance(call, str):
-            self.running[call] = self._reads_to_come([shellfiles.Read(searched, True)])
+            self.running[call] = self._reads_to_come(shellfiles.search_of(searched))
         if isinstance(call, str):
             path = files[0] if len(files) == 1 else "" if files else self._read_path(name, given)
             self.tools[call] = _Call(
-                name, given, cause, files, self.names.of(path) if path else None, self.record.compactions, searched)
+                name, given, cause, files, self.names.of(path) if path else None, self.record.compactions, searched, reading)
             if self._tool(name):
                 self.calls[call] = (self._tool(name), given)
 
-    def _shell_called(self, call: object, given: dict[str, Any], cwd: str, is_bash: bool) -> list[str]:
-        """The event of a shell command, and those of the notes it reads, to
-        be told once it returned (`_returned`); gives the files it reads."""
+    def _shell_called(self, call: object, given: dict[str, Any], cwd: str, is_bash: bool) -> tuple[list[str], shellfiles.Reading]:
+        """The event of a shell command, and those of the notes it may read,
+        to be told once it returned (`_returned`); gives the files it names
+        for a program to read, and its reading."""
         command = _text(given.get("command"))
-        read = shellfiles.reads(command, cwd, powershell=not is_bash)
+        files, reading = shellfiles.read_by(command, cwd, not is_bash), shellfiles.reading(command, cwd, not is_bash)
         routine = is_bash and commands.is_routine(command)
         self._event("command", first_line=commands.first_line(command), named=commands.named(command),
                     **({"routine": True} if routine else {}))
         if isinstance(call, str) and not given.get("run_in_background"):
-            notes = self._reads_to_come(read)
+            notes = self._reads_to_come(reading)
             self.running[call] = notes._replace(
-                command=notes.start - 1, answers_by_failing=routine and commands.answers_by_failing(command))
-        return [one.path for one in read]
+                command=notes.start - 1, text=command, answers_by_failing=routine and commands.answers_by_failing(command))
+        return files, reading
 
-    def _reads_to_come(self, files: list[shellfiles.Read]) -> _Running:
+    def _reads_to_come(self, reading: shellfiles.Reading) -> _Running:
         start = len(self.record.events)
-        for one in files:
+        for one in reading.names():
             if _is_md(one.path):
-                self._event("read", path=one.path, **({"searched": True} if one.searched else {}), unanswered=True)
-        return _Running(None, start, len(self.record.events))
+                self._event("read", path=one.path, unanswered=True)
+        return _Running(None, start, len(self.record.events), reading)
 
     def _returned(self, ran: _Running, block: dict[str, Any], went_on: bool) -> None:
-        """A call's result is there: its command failed or not, and the notes
-        it names were read, unless it failed or goes on in the background."""
+        """A call's result is there: its command failed or not, and which of
+        the notes it names were read, none when it failed or goes on in the
+        background."""
         events, failed, text = self.record.events, bool(block.get("is_error")), _result_text(block.get("content"))
         if ran.command is not None:
             event = {**events[ran.command], "failed": failed}
-            if failed and not (ran.answers_by_failing and self._FAILED_WITH_1.match(text)):
+            if failed and not (ran.answers_by_failing and self._FAILED_WITH_1.match(text)) or commands.threw_files_away(ran.text, text):
                 event.pop("routine", None)
             events[ran.command] = event
         if not failed and not went_on and not text.startswith("<tool_use_error>"):
+            read = {one.path: one for one in ran.reading.told(text)} if ran.start < ran.stop else {}
             for at in range(ran.start, ran.stop):
-                events[at] = _without(events[at], "unanswered")
+                if one := read.get(events[at]["path"]):
+                    events[at] = {**_without(events[at], "unanswered"), **({"searched": True} if one.searched else {}),
+                                  **({"reached": one.reached} if one.reached else {})}
 
     def _blocks(self, message: dict[str, Any]) -> list[dict[str, Any]]:
         content = message.get("content")
@@ -1275,7 +1301,7 @@ class _ClaudeLog:
         if isinstance(call, str):
             self.record.asking.pop(call, None)
         made = self.tools.pop(call, None) if isinstance(call, str) else None
-        tool, given, cause, files, named_by, compactions, searched = made or _Call(
+        tool, given, cause, files, named_by, compactions, searched, reading = made or _Call(
             "", {}, self._cause("model"), [], None, self.record.compactions)
         if compactions != self.record.compactions:
             cause, named_by = {**cause, "turn": 0}, None
@@ -1283,6 +1309,8 @@ class _ClaudeLog:
         if tool.startswith("mcp__"):
             item["tool"] = tool
         text = unwrapped(_result_text(block.get("content")))
+        if files and reading and (misplaced := reading.misplaced(files, text)):
+            item["misplaced"] = misplaced
         if item["kind"] in ("file", "note") and (block.get("is_error") or text.startswith("<tool_use_error>")):
             item["kind"] = "tool"
         if not block.get("is_error"):

@@ -11,7 +11,7 @@ from pathlib import Path
 import pytest
 
 import pace
-from erudition.shellfiles import LONGEST_COMMAND, MOST_FILES, names_a_file, read_by
+from erudition.shellfiles import LONGEST_COMMAND, MOST_FILES, names_a_file, read_by, reading
 
 HERE = "/code/widget"
 
@@ -147,6 +147,191 @@ def test_git_show_reads_the_file_at_its_place_in_the_repo(command, files):
 ])
 def test_cd_moves_the_folder_of_what_follows_it(command, files):
     assert read_by(command, HERE) == files
+
+
+def told(command: str, result: str = "", here: str = HERE, powershell: bool = False) -> list[str]:
+    """What the Story tells: "?" before a file that was only searched."""
+    return [("?" if one.searched else "") + one.path for one in reading(command, here, powershell).told(result)]
+
+
+def where(*names: str) -> list[str]:
+    """`at`, with "?" kept in front."""
+    return ["?" * name.startswith("?") + at(name.removeprefix("?"))[0] for name in names]
+
+
+@pytest.mark.parametrize("command, files", [
+    # Each way to move, and back.
+    ("pushd docs && cat a.md && popd && cat b.md", ["docs/a.md", "b.md"]),
+    ("pushd docs >/dev/null; pushd ../specs >/dev/null; cat a.md; popd; cat b.md; popd; cat c.md", ["specs/a.md", "docs/b.md", "c.md"]),
+    ("builtin cd docs && cat a.md", ["docs/a.md"]),
+    ("command cd docs && cat a.md", ["docs/a.md"]),
+    ("CDPATH= cd docs && cat a.md", ["docs/a.md"]),
+    ("X=1; \\cd -L -- docs; cat a.md", ["docs/a.md"]),
+    ("time cd docs; cat a.md", ["docs/a.md"]),
+    ("cd docs; cat a.md; cd - >/dev/null; cat b.md", ["docs/a.md", "b.md"]),
+    ("env -C docs cat a.md; cat b.md", ["docs/a.md", "b.md"]),
+    ("env -u X --chdir=docs head a.md", ["docs/a.md"]),
+    ("git -C ../other show HEAD:a.md; cat b.md; make -C docs; cat c.md", ["/code/other/a.md", "b.md", "c.md"]),
+    # A move ends with its brackets, its `$(…)` and its part of a pipe.
+    ("(cd docs && cat a.md); cat b.md", ["docs/a.md", "b.md"]),
+    ("cd docs && (cd ../specs && ls); cat a.md", ["docs/a.md"]),
+    ("(pushd docs; (cd x; cat a.md); cat b.md) | head; cat c.md", ["docs/x/a.md", "docs/b.md", "c.md"]),
+    ("echo $(cd docs; cat a.md) $(cat b.md); cat c.md", ["docs/a.md", "b.md", "c.md"]),
+    ("cat <<EOF\n$( (cd docs; ls); cat a.md)\nEOF\ncat b.md", ["a.md", "b.md"]),
+    ("cd docs | cat a.md; cat b.md", ["a.md", "b.md"]),
+    ("{ cd docs; ls; } | head; cat a.md", ["a.md"]),
+    ("{ cd docs; ls; }; cat a.md", ["docs/a.md"]),
+    ("cd docs && { cd ../specs; cat a.md; }; cat b.md", ["specs/a.md", "specs/b.md"]),
+])
+def test_a_move_counts_as_far_as_it_reaches(command, files):
+    assert told(command) == where(*files)
+
+
+@pytest.mark.parametrize("command", [
+    "cd -P docs/..; {}", "cd a b; {}", "cd +1; {}", "cd ~me; {}", "cd *; {}", "cd {{a,b}}; {}", "pushd; {}", "pushd +1; {}", "pushd -n docs; {}",
+    "popd; {}", "popd +1; {}", "pushd docs; popd; popd; {}", "cd -; {}",
+    "CDPATH=../x; cd docs; {}", "export CDPATH=../x && cd docs && {}", "HOME=../x; cd; {}", "set -P; cd docs/..; {}",
+    "z docs; {}", "chdir2 docs; {}", "../other; {}", "..; {}", "$GO docs; {}", "eval 'cd docs'; {}", "source ./go.sh; {}", ". go.sh && {}",
+    "alias cat=ls; {}", "shopt -s cdable_vars; cd docs; {}", "f() {{ cd docs; }}; f; {}", "function f {{ cd docs; }}; f; {}", "trap 'cd docs' DEBUG; {}",
+    "sudo -i {}", "env -S 'cat a.md'", "sudo -D docs {}", "env -iC docs {}",
+    # It may have happened or not.
+    "ls | cd docs; {}", "ls | {{ cd docs; ls; }}; {}", "ls | while read d; do cd $d; done; {}", "[ -d docs ] && cd docs; {}", "cd docs || cd specs; {}",
+    "[ -d docs ] && {{ cd docs; ls; }}; {}", "if [ -d docs ]; then cd docs; fi; {}", "case $X in a) cd docs;; esac; {}", "for d in a b; do cd $d; done; {}",
+    "cd docs 2>/dev/null; {}", "cd docs >/dev/null 2>&1 || true; {}",
+])
+def test_after_a_move_that_isnt_clear_nothing_is_told_by_a_name_alone(command):
+    command = command.format("cat a.md /abs/b.md")
+    assert told(command) in ([], ["/abs/b.md"])
+
+
+@pytest.mark.parametrize("command, reached", [
+    ("cat docs/a.md; git show HEAD:docs/a.md", None),
+    ("cd docs && cat a.md", None),
+    ("cat ../docs/a.md", f"{HERE}/../docs/a.md"),
+    ("cat link/../a.md", f"{HERE}/link/../a.md"),
+    ("cd link && cat ../a.md", f"{HERE}/link/../a.md"),
+    ("cd link && cd .. && cat a.md", None),
+    ("cd link && git show HEAD:a.md", f"{HERE}/link/../a.md"),
+    ("git -C link/.. show HEAD:a.md", f"{HERE}/link/../a.md"),
+    ("env -C link/.. cat a.md", f"{HERE}/link/../a.md"),
+])
+def test_a_way_that_a_link_can_turn_is_told_with_the_file(command, reached):
+    """`cd link; cd ..` is where it was, but `link/../a.md` lies beside what
+    the link leads to. Which it is, only the disk says."""
+    assert {one.reached or None for one in reading(command, HERE).told()} == {reached}
+
+
+GONE = "cat: gone.md: No such file or directory"
+
+
+@pytest.mark.parametrize("command, result, files", [
+    # The result says that a name isn't there, whatever the exit code.
+    ("cat gone.md | head -50", GONE, []),
+    ("cat gone.md; ls", f"{GONE}\na.md", []),
+    ("ls; cat gone.md a.md; echo done", f"a.md\n{GONE}\ntext\ndone", ["a.md"]),
+    ("sed -n 1,40p gone.md 2>&1 | head -5", "sed: gone.md: No such file or directory", []),
+    ("cat x/gone.md 'my gone.md' gone.md-old.md agone.md", GONE, ["x/gone.md", "my gone.md", "gone.md-old.md", "agone.md"]),
+    ("cat ~/gone.md; ls", "cat: {home}/gone.md: No such file or directory", []),
+    ("grep -n x gone.md a.md | head", "grep: gone.md: No such file or directory\na.md:1:x", ["?a.md"]),
+    ("cat docs.md | head", "cat: docs.md: Is a directory", []),
+    ("cat gone.md | head", "zsh: permission denied: gone.md", []),
+    ("git show HEAD:gone.md 2>&1 | head", "fatal: path 'gone.md' does not exist in 'HEAD'", []),
+    ("git show HEAD:docs/gone.md | head; git show HEAD:a.md", "fatal: path 'docs/gone.md' exists on disk, but not in 'HEAD'\ntext", ["a.md"]),
+    ("git show gone:a.md | head", "fatal: invalid object name 'gone'.", []),
+    ("git show HEAD:a.md | head", "fatal: not a git repository (or any of the parent directories): .git", []),
+    ("cat a.md", "Read gone.md first.\nThere is No such file as b.md", ["a.md"]),
+    # Claude Code cut the result, so an error may be in the part left out.
+    ("cat gone.md; cat a.md", "<persisted-output>\nOutput too large (58.6KB). Full output saved to: /x\n\nPreview (first 2KB):\ntext", ["a.md"]),
+    ("cat gone.md; ls", "a.md\n\n... [1200 characters truncated] ...\n\nb.md", []),
+    # What stood on a name that wasn't there wasn't run, or ran elsewhere.
+    ("cat gone.md && cat a.md; cat b.md", f"{GONE}\ntext", ["b.md"]),
+    ("cd gone && cat a.md; cat /abs/b.md", "cd: no such file or directory: gone", ["/abs/b.md"]),
+    ("cd gone; cat a.md", "bash: cd: gone: No such file or directory\ntext", []),
+    # Without a word from it, only the end of the command tells.
+    ("cat gone.md 2>/dev/null | head -50", "", []),
+    ("cat gone.md 2>/dev/null; ls", "a.md", []),
+    ("cat gone.md 2>/dev/null || echo none", "none", []),
+    ("cat gone.md &>/dev/null; ls", "a.md", []),
+    ("{ cat gone.md; ls; } 2>/dev/null", "a.md", []),
+    ("(cat gone.md; ls) 2>&1 | grep x", "", []),
+    ("exec 2>/dev/null; cat gone.md; ls", "a.md", []),
+    ("cat gone.md 2>&1 | grep x", "", []),
+    ("cat gone.md |& tail -3", "", []),
+    ("cat a.md gone.md 2>&1 | head -3", "text", ["a.md"]),
+    ("echo; cat 2>&- gone.md; ls", "a.md", []),
+    ("! cat gone.md 2>/dev/null", "", []),
+    ("cat a.md 2>/dev/null", "text", ["a.md"]),
+    ("cd docs && head -40 a.md 2>/dev/null", "text", ["docs/a.md"]),
+    ("(cd docs && cat a.md) 2>/dev/null", "text", ["docs/a.md"]),
+    ("cat a.md 2>/dev/null &", "", []),
+    # What may not have run: after `||`, a test, or anything that fails in silence.
+    ("cat a.md || cat b.md", "text", ["a.md"]),
+    ("cat a.md || true", "text", ["a.md"]),
+    ("true || cat a.md", "", []),
+    ("cat a.md 2>/dev/null || cat gone.md", "text", []),
+    ("[ -f gone.md ] && cat gone.md; ls", "a.md", []),
+    ("test -e gone.md && cat gone.md || echo none", "none", []),
+    ("[ -f gone.md ] || exit 0; cat gone.md", "", []),
+    ("[ -f a.md ] && cat a.md", "text", ["a.md"]),
+    ("[ -f a.md ] && cat a.md | head -3", "text", ["a.md"]),
+    ("[ -f gone.md ] && cat gone.md &", "", []),
+    ("[ -f gone.md ] && { cat gone.md; }; ls", "a.md", []),
+    ("[ -f gone.md ] || { echo none; exit; }; cat gone.md", "none", []),
+    ("grep -q x a.md && cat b.md; ls", "a.md", ["?a.md"]),
+    ("if [ -f gone.md ]; then cat gone.md; else echo none; fi", "none", []),
+    ("if cat a.md; then cat b.md; elif cat c.md; then ls; else cat d.md; fi", "text", ["a.md"]),
+    ("while read f; do cat gone.md; done < b.txt", "", []),
+    ("for f in $(ls); do cat gone.md; done", "", []),
+    ("for f in 1 2; do cat a.md; continue; cat b.md; done; cat c.md", "text", ["a.md", "c.md"]),
+    ("for f in 1 2; do [ -f $f ] || break; cat gone.md; done", "", []),
+    ("case $X in a) cat gone.md;; esac", "", []),
+    ("false && cat a.md; ls", "a.md", []),
+    ("exit 0; cat a.md", "", []),
+    ("(exit 0; cat a.md); cat b.md", "text", ["b.md"]),
+    ("cat a.md; exec cat b.md; cat c.md", "text", ["a.md", "b.md"]),
+    ("f() { cat gone.md; }; ls", "a.md", []),
+    ("trap 'cat gone.md' EXIT; ls", "a.md", []),
+    ("command -v cat a.md", "/bin/cat", []),
+    ("./cat a.md; sed --in-pl s/a/b/ b.md", "", []),
+    # What surely ran all the same.
+    ("cd docs || exit 1\ncat a.md", "text", ["docs/a.md"]),
+    ("echo '== a'; cat a.md; echo '== b' && cat b.md; ls", "text", ["a.md", "b.md"]),
+    ("cat a.md && sed -n 1,5p b.md && head -3 c.md; ls", "text", ["a.md", "b.md", "c.md"]),
+    ("X=1; set -euo pipefail; cat a.md", "text", ["a.md"]),
+    ("source .venv/bin/activate && cat a.md", "text", ["a.md"]),
+    ("if true; then ls; fi; cat a.md", "text", ["a.md"]),
+    ("git commit -m \"$(cat <<'EOF'\nsee a.md (new)\nEOF\n)\" && cat b.md", "text", ["b.md"]),
+])
+def test_only_what_was_surely_read_is_told(command, result, files):
+    """`result` is what came back of a command that ended well. A wrong row
+    is worse than a missing one."""
+    assert told(command, result.replace("{home}", str(Path.home()))) == where(*files)
+
+
+@pytest.mark.parametrize("command, result, files", [
+    ("gc gone.md; ls", "Get-Content: Cannot find path 'C:\\code\\gone.md' because it does not exist.", []),
+    ("gc .\\docs\\gone.md, a.md", "Get-Content : Cannot find path 'C:\\code\\do\ncs\\gone.md' because it does not exist.\ntext", ["a.md"]),
+    ("gc a.md 2>$null; ls", "", []),
+    ("gc a.md -ErrorAction SilentlyContinue", "", []),
+    ("$ErrorActionPreference = 'SilentlyContinue'; gc a.md", "", []),
+    ("if (Test-Path a.md) {\n  gc a.md\n}\ngc b.md", "text", ["b.md"]),
+    ("ls | % {\n  gc a.md\n}", "text", []),
+    ("gc a.md || gc b.md", "text", ["a.md"]),
+    ("cd docs && gc a.md; gc b.md", "text", ["docs\\a.md", "docs\\b.md"]),
+    ("Test-Path a.md && gc a.md; ls", "text", []),
+    ("pushd docs; gc a.md; popd; gc b.md; Push-Location specs; gc c.md; Pop-Location; gc d.md", "text", ["docs\\a.md", "b.md", "specs\\c.md", "d.md"]),
+    ("exit; gc a.md", "", []),
+    ("(cd docs); gc a.md", "", []),
+    ("$x = cd docs; gc a.md", "", []),
+    ("iex 'cd docs'; gc a.md", "", []),
+    (". .\\go.ps1; gc a.md", "", []),
+    ("jump docs; gc a.md", "", []),
+    ("cd HKCU:\\x; gc a.md", "", []),
+    ("popd; gc a.md", "", []),
+    ("Get-ChildItem docs; $x = 1; gc a.md | Select-String y | Out-Host; gc b.md", "text", ["a.md", "b.md"]),
+])
+def test_a_powershell_command_tells_what_it_surely_read(command, result, files):
+    assert told(command, result, "C:\\code", powershell=True) == [f"C:\\code\\{name}" for name in files]
 
 
 def test_a_tilde_and_a_bare_cd_are_the_home_folder():

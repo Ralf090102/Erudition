@@ -24,9 +24,10 @@ from hypothesis import strategies as st
 
 import access_world
 from conftest import approve
-from erudition import sessions
+from erudition import commands, sessions
 from erudition.access import AccountView, load_lock
 from erudition.sessions import PROVIDERS, AutoCompaction, Record, Split, compacts_at, known_window, recent, split_for, story
+from ui_world import link
 
 SESSION = "11111111-2222-4333-8444-555555555555"
 CLAUDE = PROVIDERS["claude"]
@@ -355,6 +356,36 @@ def test_a_command_that_read_nothing_in_the_end_tells_no_note(tmp_path):
     assert read_told(log, tmp_path) == []
 
 
+def test_a_command_tells_only_the_notes_it_surely_read(tmp_path):
+    """The result of a call decides, and it is that call's own."""
+    log = Log()
+    log.tool("Bash", {"command": "cat gone.md a.md | head -50"}, "cat: gone.md: No such file or directory\ntext")
+    log.tool("Bash", {"command": "pushd ../other && cat b.md && popd && grep x c.md"}, "~/other\ntext")
+    log.tool("Bash", {"command": "[ -f d.md ] && cat d.md; ls"}, "main.py")
+    log.tool("PowerShell", {"command": "gc gone.md; gc e.md"},
+             "Get-Content: Cannot find path '/code/widget/gone.md' because it does not exist.\ntext")
+    assert read_told(log, tmp_path) == [
+        (at(0), "/code/widget/a.md", False), (at(2), "/code/other/b.md", False), (at(2), "/code/widget/c.md", True),
+        (at(6), "/code/widget/e.md", False)]
+
+
+def test_a_file_that_a_link_makes_another_one_is_not_told(tmp_path):
+    """`cat link/../x.md` opens the file beside what the link leads to. Its
+    folder in the command's text is the one beside the link."""
+    code, elsewhere = tmp_path / "code", tmp_path / "elsewhere" / "deep"
+    elsewhere.mkdir(parents=True)
+    (code / "plain").mkdir(parents=True)
+    link(code / "link", elsewhere)
+    log = Log()
+    for command in ("cat link/../a.md", "cd link && cat ../b.md", "cat plain/../c.md", "cd link && cd .. && cat d.md", "cat link/e.md",
+                    "cat gone/../f.md"):
+        log.tool("Bash", {"command": command}, "text", cwd=str(code))
+    told = [Path(path) for _, path, _ in read_told(log, tmp_path)]
+    assert told == [code / "c.md", code / "d.md", code / "link" / "e.md", code / "f.md"]
+    record = read(log.data(), tmp_path)
+    assert not [event for event in story(record, tmp_path / "my-vault", outside=lambda path: "") if "reached" in event]
+
+
 def test_parallel_commands_each_tell_their_own_notes(tmp_path):
     log = Log()
     log.answer(1000, *({"type": "tool_use", "id": f"toolu_{name}", "name": "Bash", "input": {"command": f"cat {name}.md"}}
@@ -385,6 +416,38 @@ def test_a_routine_command_that_failed_is_routine_no_more(tmp_path, command, res
     log.tool("Bash", {"command": command}, result or "text", error=bool(result))
     (event,) = commands_told(read(log.data(), tmp_path), tmp_path)
     assert (event.get("routine", False), event["failed"]) == (routine, bool(result))
+
+
+@pytest.mark.parametrize("command, result, routine", [
+    ("git checkout src", "Updated 3 paths from the index", False),
+    ("git status && git checkout src 2>&1 | tail -1", "On branch main\nUpdated 1 path from 4f1c2ab\n", False),
+    ("git checkout src", "Switched to branch 'src'", True),
+    ("git checkout src", "", True),
+    ("grep -rn checkout notes", "Updated 1 path from the index", True),
+])
+def test_a_checkout_of_files_is_told_from_a_branchs_by_its_result(tmp_path, command, result, routine):
+    """`src` can name either; the words are those the next test has git say."""
+    log = Log()
+    log.tool("Bash", {"command": command}, result)
+    (event,) = commands_told(read(log.data(), tmp_path), tmp_path)
+    assert event.get("routine", False) is routine
+
+
+def test_git_says_how_many_files_it_put_back(tmp_path):
+    """On its error output (2.56), for a folder's name alone as well."""
+    def git(*args: str) -> str:
+        done = subprocess.run(["git", "-C", str(tmp_path), *args], capture_output=True, text=True, encoding="utf-8", timeout=60,
+                              env={**os.environ, "LC_ALL": "C", "LANGUAGE": ""}, check=True)
+        return done.stderr
+
+    git("init", "-q")
+    (tmp_path / "src").mkdir()
+    for text in ("kept", "lost"):
+        (tmp_path / "src" / "a.txt").write_text(text, encoding="utf-8")
+        if text == "kept":
+            git("add", "src")
+    assert commands.threw_files_away("git checkout src", git("checkout", "src"))
+    assert (tmp_path / "src" / "a.txt").read_text(encoding="utf-8") == "kept"
 
 
 def test_a_powershell_command_is_never_routine(tmp_path):
@@ -1253,7 +1316,7 @@ def big_transcript(path: Path, size: int) -> None:
 FIRST_READ = """\
 import sys, time
 from pathlib import Path
-from erudition import sessions
+from erudition import commands, sessions
 begun = time.process_time()
 sessions.PROVIDERS["claude"].open(Path(sys.argv[1])).read()
 print(time.process_time() - begun)
