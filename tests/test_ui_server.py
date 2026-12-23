@@ -10,6 +10,7 @@ import functools
 import http.client
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -38,7 +39,7 @@ if "UI_WATCHED" in os.environ:
     def note(event, args):
         opened = str(args[0]) if event == "open" else ""
         if event == "subprocess.Popen" or opened.endswith(".jsonl"):
-            os.write(watched, f"{event} {args[0]}\\n".encode())
+            os.write(watched, f"{event} {args[0] or args[1]}\\n".encode())
     watched = os.open(os.environ["UI_WATCHED"], os.O_CREAT | os.O_APPEND | os.O_WRONLY)
     sys.addaudithook(note)
 limits, doctor, argv = (json.loads(arg) for arg in sys.argv[1:])
@@ -837,7 +838,8 @@ def test_with_its_last_page_closed_it_starts_no_process_and_opens_no_transcript(
     for _ in range(20):
         server.ask("POST", "/api/ping", {"page": "a"})
         server.home()
-    assert any(line.startswith("subprocess.Popen") and Path(line).stem == "t3" for line in did()), did()[:5]
+    # platform: Windows' Popen names no program apart from the whole command line
+    assert any(re.match(r"subprocess\.Popen .*[\\/]t3(\.cmd)?\b", line) for line in did()), did()[:5]
     assert any(line.startswith("open") for line in did())
     server.ask("POST", "/api/bye", {"page": "a"})
     before = -1
