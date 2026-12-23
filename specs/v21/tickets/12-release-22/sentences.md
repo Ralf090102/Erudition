@@ -47,7 +47,7 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 
 **CLAUDE.md**
 
-- The version a vault wants is read through `Vault.pin` (R7 in `tests/test_code_rules.py`) and compared with `pins.older`. Only `erudition pin` and `erudition upgrade` ask PyPI, never a hook.
+- The version a vault wants is read through `Vault.pin` (R9 in `tests/test_code_rules.py`) and compared with `pins.older`. Only `erudition pin` and `erudition upgrade` ask PyPI, never a hook.
 - A warning after a write uses `commit_write(…, quoting=False)` for anyone but the personal account.
 
 ## 15 memory-hygiene (merged before this release, so its words go here)
@@ -77,12 +77,20 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 - Nothing has to be closed, on Windows either. An open session keeps its version until it ends, and the next start gets the new one.
 - The versions are in `~/.local/share/erudition/` (macOS, Linux) or `%LOCALAPPDATA%\erudition\` (Windows). The version in use and the two before it are kept.
 - "Windows": the paragraph on closing sessions and the background install applies only to a uv tool install.
+- Every `erudition upgrade` first tidies up after an earlier run that was cut short, also when nothing has to be installed. If that run had stopped the page's server, it starts it again.
+- A version that is there and damaged is installed again. If a session runs from it, the message says which folder's sessions to close.
+- To go back to a version before 0.22.0, use `uv tool install --force erudition-mcp==<x>`; `erudition upgrade --to` says so.
 - "Recovery": after an upgrade that was cut short, run `erudition upgrade` again. If `erudition` says that no version is installed, run `uv tool install --force erudition-mcp`.
 
 **CLAUDE.md**
 
 - `versions.py` and `launcher/` own the version folders. `current` and `state.json` are written only by `versions.put` and read only by `launcher.windows.read`. A folder named as a version is whole and compared with its wheel.
 - The launchers use only the standard library or plain `sh`, and read nothing from the current folder or the environment.
+- Both launchers ask a version about a work account's guard with the lines in `launcher/windows.py` (`ASK`). Only its `YES` becomes 0; every other end is 2.
+- `current` is `x.y.z` and one line break, at most nine digits a part. Shell, Python and `pins` are held to one table of forms.
+- An upgrade reads what it says and writes under the lock. `page.json` exists only while the page's server is stopped for an upgrade.
+- A program started by a relative path, or one that can't be told, counts as running from every version. Tests therefore see only their own processes (`only_own_processes`).
+- The code rules read packages inside `erudition/` too.
 - What a hook starts in the background goes through `launch.digest_command` or `launch.launch_server`, which name the version's folder. An upgrade sees by that path that the version is in use.
 - A new check in `doctor` that only the new version's `bootstrap` can mend is a warning at first: an upgrade stops when the new version's doctor fails something the old one's didn't.
 - `pytest -m wheels tests/test_versions.py` upgrades between three releases built from the repo. It needs the network, and the CI job `upgrade` runs it.
