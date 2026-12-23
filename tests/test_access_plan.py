@@ -69,6 +69,7 @@ PLANS: dict[str, Callable[[World], Plan]] = {
     "grant": lambda w: access_plan.plan_grant(w.vault, "acme", "shared/beta", ["read", "write"]),
     "revoke": lambda w: access_plan.plan_revoke(w.vault, "acme", "professional/acme", ["write"]),
     "suggest": lambda w: access_plan.plan_suggest(w.vault, "shared/alpha"),
+    "grants": lambda w: access_plan.plan_grants(w.vault, {("acme", "shared/beta"): "read", ("zed", "professional/zed"): []}),
 }
 
 
@@ -170,6 +171,27 @@ def test_the_hits_are_of_what_is_gained(world):
     assert access_plan.plan_grant(world.vault, "acme", "shared/garden", ["log"]).hits.lines == []
 
 
+def test_a_note_counts_whatever_the_case_of_its_ending(world):
+    """`list_notes` names it on Windows, and `search_notes` quotes it."""
+    world.write("Shared/Alpha/UP.MD", "x\n")
+    gained = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]).gains["acme"]["read"]
+    assert gained == Reach(3, ("Shared/Alpha/Alpha.md", "Shared/Alpha/More.md", "Shared/Alpha/UP.MD"))
+
+
+def test_a_zone_that_grows_is_gained_by_who_already_held_it(world):
+    """The commonest edit: no grant changes."""
+    wider(world)
+    world.approve()
+    world.swap('notes = ["Shared/Alpha"]', 'notes = ["Shared/Alpha", "Notes"]')
+    plan = access_plan.plan_approve(world.vault)
+    assert plan.lines == ("~ notes shared/alpha Shared/Alpha -> Notes,Shared/Alpha",)
+    assert plan.gains == {"acme": {"read": Reach(2, ("Notes/Linked.md", "Notes/Second.md"))}} and plan.losses == {}
+    world.approve()
+    world.swap('notes = ["Shared/Alpha", "Notes"]', 'notes = ["Notes"]')
+    alpha = Reach(2, ("Shared/Alpha/Alpha.md", "Shared/Alpha/More.md"))
+    assert access_plan.plan_approve(world.vault).losses == {"acme": {"read": alpha}}
+
+
 def test_a_file_the_scan_cant_judge_is_named_with_the_hits(world):
     (world.vault / "Shared/Alpha/pic.png").write_bytes(b"\x89PNG\x00\x00")
     hits = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]).hits
@@ -194,6 +216,48 @@ def test_a_chosen_file_joins_the_plan_and_the_first_plan_stays(world):
     assert plan.text == text and plan.gains["acme"]["read"].count == 2
     assert access_plan.with_offers(plan, [linked, beta]).text == access_plan.with_offers(taken, [beta]).text != taken.text
     assert access_plan.with_offers(plan, []).text == plan.text
+
+
+def test_a_term_that_is_never_shared_is_found_in_an_offered_file(world):
+    world.write("Notes/Linked.md", "# Linked\n\nFor Exampleco only.\n")
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    assert plan.hits_in(plan.offers.personal_offers[0]).hits == ["Notes/Linked.md:3: deny term: Exampleco"]
+
+
+def _offers_of_two_zones(world: World) -> Plan:
+    """acme newly reads alpha and beta: both link Linked, alpha a note of
+    garden, and beta Second."""
+    world.swap(ACME_OWN, ACME_OWN + ALPHA + BETA)
+    world.write("Shared/Alpha/Alpha.md", "# Alpha\n\n[[Linked]] [[Garden]]\n")
+    world.write("Shared/Beta/One.md", "# One\n\n[[Linked]] [[Second]]\n")
+    return access_plan.plan_approve(world.vault)
+
+
+def test_offers_taken_together_end_where_one_after_another_does(world):
+    """One after another, each is held against the table the last one left. The
+    second zone's offer of a file that has just joined the first is moot."""
+    plan = _offers_of_two_zones(world)
+    offers = plan.offers.offers()
+    assert [(offer.zone, None) if isinstance(offer, suggest.ZoneOffer) else (offer.source_zone, offer.target) for offer in offers] == [
+        ("shared/garden", None), ("shared/alpha", "Notes/Linked.md"), ("shared/beta", "Notes/Linked.md"),
+        ("shared/beta", "Notes/Second.md")]
+    for number in range(1, 2 ** len(offers)):
+        chosen = [offer for at, offer in enumerate(offers) if number >> at & 1]
+        one_by_one = plan
+        for offer in chosen:
+            if live := one_by_one.offers.same(offer):
+                one_by_one = access_plan.with_offers(one_by_one, [live])
+        together = access_plan.with_offers(plan, reversed(chosen))
+        assert together.text == one_by_one.text and together.table == one_by_one.table, chosen
+
+
+def test_the_links_are_sorted_once_for_a_plan(world, monkeypatch):
+    classify, sorted_for = suggest.classify, []
+    monkeypatch.setattr(suggest, "classify", lambda *args: (sorted_for.append(1), classify(*args))[1])
+    plan = _offers_of_two_zones(world)
+    taken = access_plan.with_offers(plan, plan.offers.offers())
+    assert len(sorted_for) == 1
+    assert taken.offers.offers() == [] and len(sorted_for) == 2
 
 
 def test_a_file_that_was_not_offered_is_refused_without_its_name(world):
@@ -222,11 +286,108 @@ def test_an_offer_reaches_no_reader_it_did_not_name(world):
     assert not taken.accounts["acme"].allows("shared/delta", "read")
 
 
+# Several grants
+
+
+def _grants(vault: Path) -> dict[tuple[str, str], set[str]]:
+    return {(account.id, grant.zone): set(grant.allow)
+            for account in load_manifest(vault).access.accounts.values() for grant in account.grants}
+
+
+def test_one_plan_adds_and_takes_away_and_leaves_the_rest(world):
+    """A row of the page, or several, is one approval."""
+    world.swap(ACME_OWN, ACME_OWN + BETA)
+    world.approve()
+    before = _grants(world.vault)
+    plan = access_plan.plan_grants(world.vault, {
+        ("acme", "shared/alpha"): "read", ("acme", "professional/acme"): ["read", "write"],
+        ("acme", "shared/beta"): [], ("zed", "shared/garden"): ["write", "read"]})
+    assert plan.kind == "grants" and plan.waiting == ()
+    assert set(plan.lines) == {
+        "+ grant acme shared/alpha read", "~ grant acme professional/acme read,write,log -> read,write",
+        "- grant acme shared/beta read,log", "+ grant zed shared/garden read,write"}
+    assert plan.gains["acme"]["read"].paths == ("Shared/Alpha/Alpha.md", "Shared/Alpha/More.md")
+    assert plan.losses["acme"]["read"].paths == ("Shared/Beta/One.md", "Shared/Beta/Two.md")
+    assert set(plan.losses["acme"]) == {"read", "log"} and set(plan.gains["zed"]) == {"read", "write"}
+    assert plan.offers.kinds()["Notes/Linked.md"] == "personal"
+    outcome = _both(plan)
+    assert outcome.failed == () and outcome.lines[0].startswith("Approved: wrote ")
+    assert access.load_lock(world.vault) == load_manifest(world.vault).access
+    assert _grants(world.vault) == {
+        **{key: allow for key, allow in before.items() if key != ("acme", "shared/beta")}, ("acme", "shared/alpha"): {"read"},
+        ("acme", "professional/acme"): {"read", "write"}, ("zed", "shared/garden"): {"read", "write"}}
+
+
+def test_grants_that_stand_already_change_nothing(world):
+    before = _state(world)
+    for wanted in ({}, {("acme", "professional/acme"): "log,read,write", ("acme", "shared/alpha"): []}):
+        plan = access_plan.plan_grants(world.vault, wanted)
+        assert not plan.rewrites and plan.lines == () and plan.offers.offers() == []
+        assert access_plan.apply(plan, approve=False).lines == ()
+    assert _state(world) == before
+
+
+@pytest.mark.parametrize(("key", "allow", "said"), [
+    (("yew", "shared/alpha"), ["read"], "Unknown account 'yew'"), (("acme", "shared/none"), ["read"], "Unknown zone 'shared/none'"),
+    (("acme", "shared/none"), [], "Unknown zone 'shared/none'"), (("acme", "shared/alpha"), ["own"], "Actions are"),
+    (("personal", "shared/alpha"), ["read"], "The personal account holds every grant"),
+])
+def test_one_grant_that_cant_be_set_refuses_them_all(world, key, allow, said):
+    before = _state(world)
+    with pytest.raises(AccessCliError, match=f"^{said}"):
+        access_plan.plan_grants(world.vault, {("acme", "shared/beta"): ["read"], key: allow})
+    assert _state(world) == before
+
+
+@pytest.mark.parametrize("seed", range(25))
+def test_random_grants_are_what_was_asked_and_the_rest_stands(linked_world, seed):
+    world, rng = linked_world, random.Random(1000 + seed)
+    _random_manifest(world, rng)
+    table = load_manifest(world.vault).access
+    accounts = sorted(set(table.accounts) - {access.PERSONAL})
+    wanted = {(account, zone): rng.sample(ACTIONS, rng.randint(0, 3))
+              for account in accounts for zone in table.zones if rng.random() < 0.6}
+    before = _grants(world.vault)
+    _both(access_plan.plan_grants(world.vault, wanted))
+    now = load_manifest(world.vault).access
+    assert _grants(world.vault) == {key: set(allow) for key, allow in {**before, **wanted}.items() if allow}
+    assert now.zones == table.zones and access.load_lock(world.vault) == now
+    assert {a: now.accounts[a].deny for a in accounts} == {a: table.accounts[a].deny for a in accounts}
+
+
 # Applying
 
 
 def _both(plan: Plan) -> access_plan.Outcome:
     return access_plan.apply(plan, approve=True, now=NOW)
+
+
+def _of_another_plan(plan: Plan, other: Plan) -> dict[str, Plan]:
+    accounts = {**plan.table.accounts}
+    bent = dataclasses.replace(plan, table=dataclasses.replace(plan.table, accounts=accounts))
+    accounts.update(other.table.accounts)
+    return {"another table": dataclasses.replace(plan, table=other.table), "another text": dataclasses.replace(plan, text=other.text),
+            "a table changed in place": bent}
+
+
+@pytest.mark.parametrize("approve", [True, False], ids=["with its approval", "the manifest alone"])
+@pytest.mark.parametrize("how", ["another table", "another text", "a table changed in place"])
+def test_a_plan_whose_table_is_not_its_texts_is_refused(world, how, approve):
+    plan, other = (access_plan.plan_grant(world.vault, "acme", zone, ["read"]) for zone in ("shared/alpha", "shared/garden"))
+    before = _state(world)
+    with pytest.raises(AccessCliError, match=r"^The plan's table isn't the one its manifest declares; look again\.$"):
+        access_plan.apply(_of_another_plan(plan, other)[how], approve=approve)
+    assert _state(world) == before
+
+
+def test_a_plan_stays_with_its_vault_when_the_working_folder_changes(world, monkeypatch):
+    monkeypatch.chdir(world.vault.parent)
+    plans = [PLANS[kind](dataclasses.replace(world, vault=Path(world.vault.name))) for kind in PLANS]
+    plans.append(access_plan.plan_grants(Path(world.vault.name), {("acme", "shared/alpha"): "read"}))
+    monkeypatch.chdir(world.home)
+    assert {plan.vault for plan in plans} == {world.vault}
+    _both(plans[-1])
+    assert access.load_lock(world.vault) == plans[-1].table and not (world.home / "vault").exists()
 
 
 def test_what_was_shown_is_what_is_written(world):
@@ -404,6 +565,22 @@ def test_a_change_made_while_a_question_stands_is_kept(world, monkeypatch, quest
     assert [(world.manifest.read_bytes(), world.lock.read_bytes())] == saved
 
 
+def test_a_change_made_while_an_account_is_added_is_kept(world, monkeypatch):
+    """`scope add` asks nothing, and still reads the manifest a moment before
+    it writes: what it compares with is what it read first."""
+    interface, saved = access_cli._interface, []
+
+    def meanwhile(vault):
+        world.swap("# Machine manifest", "# Someone's own manifest")
+        saved.append(world.tree())
+        return interface(vault)
+
+    monkeypatch.setattr(access_cli, "_interface", meanwhile)
+    with pytest.raises(Changed, match=MANIFEST_CHANGED):
+        access_cli.scope_add(world.vault, "Newco")
+    assert [world.tree()] == saved
+
+
 # After the lock
 
 
@@ -569,6 +746,7 @@ def test_a_work_account_gets_no_plan_and_applies_none(world, monkeypatch):
     _as_acme(world, monkeypatch)
     for ask in (*(lambda make=make: make(world) for make in PLANS.values()),
                 lambda: access_plan.with_offers(plan, plan.offers.offers()),
+                lambda: access_plan.write_manifest(world.vault, plan.text, plan.before.manifest),
                 lambda: access_plan.apply(plan, approve=True), lambda: access_plan.apply(plan, approve=False)):
         with pytest.raises(AccessCliError, match=r"^Refused: only the personal account can (approve|change) access \(this is acme\)\.$"):
             ask()
@@ -588,6 +766,8 @@ def test_from_a_work_accounts_own_process_every_call_is_refused(world):
         os.environ["CLAUDE_CONFIG_DIR"] = acme
         for call in (lambda: p.plan_approve(vault), lambda: p.plan_grant(vault, "acme", "shared/alpha", ["read"]),
                      lambda: p.plan_revoke(vault, "acme", "professional/acme", None), lambda: p.plan_suggest(vault, "shared/alpha"),
+                     lambda: p.plan_grants(vault, {("acme", "shared/alpha"): "read"}),
+                     lambda: p.write_manifest(vault, plan.text, plan.before.manifest),
                      lambda: p.with_offers(plan, []), lambda: p.apply(plan, approve=True), lambda: p.apply(plan, approve=False)):
             try:
                 call()
@@ -598,7 +778,7 @@ def test_from_a_work_accounts_own_process_every_call_is_refused(world):
     before = world.tree()
     done = subprocess.run([sys.executable, str(script), str(world.vault), str(world.acme)], capture_output=True, text=True,
                           encoding="utf-8", timeout=120)
-    assert done.stdout.splitlines() == ["Refused: only the personal account"] * 7, done.stderr
+    assert done.stdout.splitlines() == ["Refused: only the personal account"] * 9, done.stderr
     assert world.tree() == before
 
 

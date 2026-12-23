@@ -2,8 +2,8 @@
 writes that plan or nothing. No prompt and no print: `erudition access` and
 `erudition zone` ask their questions around it.
 
-`plan_approve`, `plan_grant` and `plan_revoke` read the manifest and
-`System/access.lock` once and give a `Plan`: the manifest's new text, what
+`plan_approve`, `plan_grant`, `plan_revoke` and `plan_grants` read the manifest
+and `System/access.lock` once and give a `Plan`: the manifest's new text, what
 approving it changes, the notes each account gains and loses, what the content
 scan finds in what is gained, and the linked files that could join. A plan
 writes nothing. What it doesn't need to write (`gains`, `losses`, `hits`,
@@ -191,13 +191,24 @@ def _grant(text: str, data: dict, account_id: str, zone_id: str) -> tuple[dict, 
     return raw, next((g for g in raw["grants"] if g.get("zone") == zone_id), None)
 
 
+def _with_exactly(text: str, data: dict, account_id: str, zone_id: str, allow: list[str]) -> str:
+    """`text` with the account's grant on `zone_id` allowing `allow`, or
+    without that grant when it is empty."""
+    raw, current = _grant(text, data, account_id, zone_id)
+    if not allow:
+        raw["grants"] = [g for g in raw["grants"] if g is not current]
+    elif current is None:
+        raw["grants"].append({"zone": zone_id, "allow": allow})
+    else:
+        current["allow"] = allow
+    return set_table(text, ("accounts", account_id), raw)
+
+
 def _with_grant(text: str, data: dict, account_id: str, zone_id: str, wanted: Sequence[str]) -> str:
     """`text` with `wanted` merged into the account's grant on `zone_id`."""
-    raw, current = _grant(text, data, account_id, zone_id)
-    if current is None:
-        raw["grants"].append(current := {"zone": zone_id})
-    current["allow"] = [a for a in ACTIONS if a in {*current.get("allow", []), *wanted}]
-    return set_table(text, ("accounts", account_id), raw)
+    _, current = _grant(text, data, account_id, zone_id)
+    held = current.get("allow", []) if current else []
+    return _with_exactly(text, data, account_id, zone_id, [a for a in ACTIONS if a in {*held, *wanted}])
 
 
 def _accepted_text(text: str, offer: suggest.Offer) -> str:
@@ -340,6 +351,7 @@ def write_manifest(vault: Path, text: str, read: str | None) -> str:
     Every command here writes the manifest through this function. An editor
     or a `git pull` takes no lock: one that saves between the comparison and
     the rename is overwritten."""
+    _require_personal(vault, "change access")
     _checked_table(text)
     path = vault / DEFAULT_MANIFEST_PATH
     with logline.vault_lock(vault):
@@ -422,12 +434,14 @@ Moves = Mapping[str, Mapping[str, Reach]]
 def _every_note(vault: Path) -> list[str]:
     """Every note an account's tools could open, by path: those in dot
     folders too, which `list_notes` lists. What lies behind a linked folder
-    is there under its own path."""
+    is there under its own path. A note in a `.git` or `.erudition` folder,
+    at whatever depth, is left out though a tool that is given its path opens
+    it."""
     found: list[str] = []
     for folder, below, names in os.walk(vault):
         below[:] = [d for d in below if d not in (".git", dailynote.WORKDIR) and not lint.is_junction(os.path.join(folder, d))]
         inside = Path(folder).relative_to(vault)
-        found += [(inside / name).as_posix() for name in names if name.endswith(".md")]
+        found += [(inside / name).as_posix() for name in names if name.lower().endswith(".md")]
     return sorted(found)
 
 
@@ -599,7 +613,7 @@ def _prescan_target(vault: Path, table: AccessTable, zone_id: str, target: str) 
                     if path_under(target, where) or path_under(_projects_root(_interface(vault)), where)])
 
 
-Kind = Literal["approve", "grant", "revoke", "suggest"]
+Kind = Literal["approve", "grant", "revoke", "grants", "suggest"]
 
 
 @dataclasses.dataclass(frozen=True, repr=False)
@@ -608,8 +622,8 @@ class Plan:
     leave and `table` what that declares; `lock` the approved table `before`
     stands for, or why there is none; `waiting` what the manifest held
     unapproved before this change, in the words of `lines`; `allow` the
-    actions granted or revoked; `rewrites` whether the manifest is written at
-    all. `linking` are the zones whose notes are searched for links (None:
+    actions granted or revoked, where it is one grant; `rewrites` whether the
+    manifest is written at all. `vault` is absolute. `linking` are the zones whose notes are searched for links (None:
     those the plan widens), `links` what that search found."""
 
     kind: Kind
@@ -668,7 +682,7 @@ class Plan:
         is taken."""
         return _prescan_target(self.vault, self.table, offer.source_zone, offer.target)
 
-    def once_written(self, after: Digests) -> Plan:
+    def _once_written(self, after: Digests) -> Plan:
         """The same plan with its manifest written, which leaves the approval."""
         return dataclasses.replace(self, before=after, rewrites=False, waiting=self.lines)
 
@@ -726,7 +740,7 @@ def _planned(kind: Kind, vault: Path, read: ManifestText, text: str, table: Acce
         waiting = _since(lock, table_of(read.text))
     except (ManifestError, tomllib.TOMLDecodeError):
         waiting = _since(lock, table)
-    return Plan(kind, vault, Digests(read.digest, digest), text, table, lock, waiting, rewrites, tuple(allow), linking)
+    return Plan(kind, vault.absolute(), Digests(read.digest, digest), text, table, lock, waiting, rewrites, tuple(allow), linking)
 
 
 def plan_approve(vault: Path) -> Plan:
@@ -747,8 +761,7 @@ def plan_grant(vault: Path, account: str, zone: str, allow: str | Sequence[str])
     _require_personal(vault, "change access")
     read, data = _live(vault)
     _account_raw(read.text, data, account)
-    if zone not in (data.get("zones") or {}):
-        raise AccessCliError(f"Unknown zone {zone!r}; add it with `erudition zone add`.")
+    _require_zone(data, zone)
     wanted = _actions(allow)
     text = _with_grant(read.text, data, account, zone, wanted)
     return _planned("grant", vault, read, text, _checked_table(text), rewrites=True, allow=wanted,
@@ -761,17 +774,41 @@ def plan_revoke(vault: Path, account: str, zone: str, allow: str | Sequence[str]
     refusal says so, with exit code 0."""
     _require_personal(vault, "change access")
     read, data = _live(vault)
-    raw, current = _grant(read.text, data, account, zone)
+    _, current = _grant(read.text, data, account, zone)
     if current is None:
         raise AccessCliError(f"{account} has no grant on {zone}; nothing changed.", 0)
     dropped = list(current.get("allow", [])) if allow is None or allow == "" else _actions(allow)
-    left = [a for a in current.get("allow", []) if a not in dropped]
-    if left:
-        current["allow"] = left
-    else:
-        raw["grants"].remove(current)
-    text = set_table(read.text, ("accounts", account), raw)
+    text = _with_exactly(read.text, data, account, zone, [a for a in current.get("allow", []) if a not in dropped])
     return _planned("revoke", vault, read, text, _checked_table(text), rewrites=True, allow=dropped, linking=())
+
+
+def plan_grants(vault: Path, wanted: Mapping[tuple[str, str], str | Sequence[str]]) -> Plan:
+    """Set each grant `wanted` names, by account and zone, to exactly the
+    actions given (as `plan_grant` takes them; none takes the grant away).
+    Every other grant stays, and one that can't be set refuses them all.
+    `offers` are those of the zones an account newly reads by it."""
+    _require_personal(vault, "change access")
+    read, declared = _live(vault)
+    text, data = read.text, declared
+    newly_read: set[str] = set()
+    for (account, zone), allow in wanted.items():
+        _, current = _grant(text, data, account, zone)
+        _require_zone(data, zone)
+        exactly = _actions(allow) if allow else []
+        held = current.get("allow", []) if current else []
+        if set(held) == set(exactly):
+            continue
+        if "read" in exactly and "read" not in held:
+            newly_read.add(zone)
+        text = _with_exactly(text, data, account, zone, exactly)
+        data = tomllib.loads(text)
+    return _planned("grants", vault, read, text, _checked_table(text), linking=tuple(sorted(newly_read)),
+                    rewrites=text != read.text or "access" not in declared)
+
+
+def _require_zone(data: dict, zone: str) -> None:
+    if zone not in (data.get("zones") or {}):
+        raise AccessCliError(f"Unknown zone {zone!r}; add it with `erudition zone add`.")
 
 
 def plan_suggest(vault: Path, zone: str) -> Plan:
@@ -788,28 +825,30 @@ def plan_suggest(vault: Path, zone: str) -> Plan:
 
 def with_offers(plan: Plan, chosen: Iterable[suggest.Offer]) -> Plan:
     """`plan` with the `chosen` ones of `plan.offers.offers()` taken, in the
-    order the plan lists them. One that an earlier one made moot is left out,
-    and none reaches a reader it didn't name. Raises `NotOneTable` for one
-    that can't be written, and refuses one the plan doesn't offer."""
+    order the plan lists them and as it shows them: none reaches a reader it
+    didn't name, and a file that has just joined one zone joins no second one.
+    Raises `NotOneTable` for one that can't be written, and refuses one the
+    plan doesn't offer. A zone offer opens the whole zone, while `hits_in`
+    looks at personal files only: show the new plan, with its `gains` and
+    `hits`, before it is applied."""
     _require_personal(plan.vault, "change access")
-    wanted, offered = list(chosen), plan.offers.offers()
-    if any(offer not in offered for offer in wanted):
+    wanted, offered = set(chosen), plan.offers.offers()
+    if not wanted <= set(offered):
         raise AccessCliError("A chosen file isn't one this plan offers; look again.")
-    text, table = plan.text, plan.table
+    text = plan.text
+    joined: list[str] = []
     for offer in (offer for offer in offered if offer in wanted):
-        live = suggest.classify(plan.vault, table, plan._links).same(offer)
-        if isinstance(live, suggest.ZoneOffer) and isinstance(offer, suggest.ZoneOffer):
-            live = dataclasses.replace(live, readers=tuple(r for r in live.readers if r in offer.readers))
-        if live is None or (isinstance(live, suggest.ZoneOffer) and not live.readers):
-            continue
+        if isinstance(offer, suggest.PersonalOffer):
+            if any(path_under(offer.target, target) for target in joined):
+                continue
+            joined.append(offer.target)
         try:
-            text = _accepted_text(text, live)
+            text = _accepted_text(text, offer)
         except AccessCliError as exc:
             raise NotOneTable(str(exc)) from exc
-        table = _checked_table(text)
     if text == plan.text:
         return plan
-    return dataclasses.replace(plan, text=text, table=table, rewrites=True, links=plan._links)
+    return dataclasses.replace(plan, text=text, table=_checked_table(text), rewrites=True, links=plan._links)
 
 
 @dataclasses.dataclass(frozen=True, repr=False)
@@ -835,6 +874,8 @@ def apply(plan: Plan, approve: bool, now: dt.datetime | None = None) -> Outcome:
     raised once it is written. `now`: the time the lock records."""
     vault, after = plan.vault, plan.before
     _require_personal(vault, "approve access" if approve else "change access")
+    if access.canonical(_checked_table(plan.text)) != access.canonical(plan.table):
+        raise AccessCliError("The plan's table isn't the one its manifest declares; look again.")
     writes = plan.rewrites or (approve and bool(plan.lines))
     with logline.vault_lock(vault) if writes else contextlib.nullcontext():
         _refuse_unless(vault, plan.before)

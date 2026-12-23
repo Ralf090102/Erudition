@@ -157,7 +157,7 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
     _say(*plan.lines)
     plan, accepted, _ = _suggestions(plan, yes, ask)
     if accepted:
-        plan = plan.once_written(access_plan.apply(plan, approve=False).after)
+        plan = plan._once_written(access_plan.apply(plan, approve=False).after)
         _say("Diff with the accepted suggestions:", *plan.lines)
     unwritten = (f"Manifest updated with {accepted} suggestion(s); the lock was not written. "
                  "Run `erudition access approve` again to apply it.")
@@ -288,7 +288,7 @@ def zone_grant(vault: Path, account: str, zone: str, actions: str, yes: bool = F
     done = f"Granted {','.join(plan.allow)} on {zone} to {account}. Run `erudition access approve` to apply it."
     if "read" not in plan.allow:
         return done
-    wider, accepted, _ = _suggestions(plan.once_written(written), yes, ask)
+    wider, accepted, _ = _suggestions(plan._once_written(written), yes, ask)
     if not accepted:
         return done
     try:
