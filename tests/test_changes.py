@@ -643,11 +643,13 @@ def test_ten_tabs_share_one_build_while_a_note_changes(vault, tab, clock, accoun
 
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_a_document_that_cant_be_built_doesnt_stop_the_question(vault, tab, clock, monkeypatch, account):
-    page = tab(account)
+    """An error's text can name what an account may not see: its tag is the
+    same whatever went wrong."""
+    page, why = tab(account), ["the garden's list is broken"]
     before = page.tags(*page.topics())
 
     def broken(self, *args, **kwargs):
-        raise RuntimeError("the garden's list is broken")
+        raise RuntimeError(why[-1])
 
     monkeypatch.setattr(threadpage.Threads, "active", broken)
     ui_world.write(vault, "01-Projects/Bakery/Prices.md", "# Prices\n")
@@ -656,6 +658,8 @@ def test_a_document_that_cant_be_built_doesnt_stop_the_question(vault, tab, cloc
     assert page.tags("active")["active"] == tags["active"]
     status, _, answer = page.load("active")
     assert status == 500 and (account == "personal" or "garden" not in json.dumps(answer))
+    why.append("the garden's list is broken in another way")
+    assert (page.tags("active")["active"] == tags["active"]) is (account == "acme")
 
 
 # --- what is kept -------------------------------------------------------------------------------
