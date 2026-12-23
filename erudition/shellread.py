@@ -102,15 +102,15 @@ class Command:
     """One simple command: its words (redirect targets too), which of them,
     by position, an output redirect writes to, the text fed to it by heredocs
     and here-strings, and the pipelines its words run. `scripts` adds which
-    words a redirect takes, whether parentheses hold it, and what it hands to
-    a shell."""
+    words a redirect takes, how many parentheses hold it, and what it hands
+    to a shell."""
 
     words: list[str] = field(default_factory=list)
     written: list[int] = field(default_factory=list)
     texts: list[str] = field(default_factory=list)
     inner: list[Pipeline] = field(default_factory=list)
     redirects: set[int] = field(default_factory=set)
-    grouped: bool = False
+    grouped: int = 0
     scripts: list[Script] = field(default_factory=list)
 
     @property
@@ -200,7 +200,7 @@ def _handed_over(pipeline: Pipeline, at: int, code: str, level: int) -> Iterator
         step()
         for text in _code_given_by(pipeline, at, args, n):
             first = pipeline.commands[0]
-            whole = at and (first.grouped or not _CLOSES_A_GROUP.isdisjoint(first.args[:1]))
+            whole = at and (first.grouped > pipeline.commands[at].grouped or not _CLOSES_A_GROUP.isdisjoint(first.args[:1]))
             source = code if whole else pipeline.said()
             yield Script([], source) if text is None else _script(text, source, level)
 
@@ -209,7 +209,7 @@ def _code_given_by(pipeline: Pipeline, at: int, args: list[str], n: int) -> Iter
     """The code that word `n` of command `at` gives to a shell, None for one
     that a pipe brings and only the shell knows."""
     name, rest, own = program(args[n]), args[n + 1 :], pipeline.commands[at].texts
-    piped = _printed_by(pipeline.commands[at - 1]) if at and n <= program_at(args) else ""
+    piped = _printed_by(pipeline.commands[at - 1], pipeline.commands[at].grouped) if at and n <= program_at(args) else ""
     if _SHELL.fullmatch(name):
         inline, operands = _shell_options(rest)
         if inline:
@@ -229,12 +229,12 @@ def _code_given_by(pipeline: Pipeline, at: int, args: list[str], n: int) -> Iter
         yield from (word for word in rest if _SPACE.search(word))
 
 
-def _printed_by(command: Command) -> str | None:
+def _printed_by(command: Command, depth: int) -> str | None:
     """What `command` prints, None when only the shell knows."""
     args = command.args
     if args == ["cat"]:
         return "".join(command.texts)
-    if args[:1] not in (["echo"], ["printf"]) or command.grouped:
+    if args[:1] not in (["echo"], ["printf"]) or command.grouped > depth:
         return None
     if args[0] == "echo" or "%" not in "".join(args[1:2]):
         return " ".join(args[1:]).replace("\\n", "\n")
@@ -319,7 +319,7 @@ class _Reader:
                     current.redirects.add(len(current.words))
                 elif word in ("case", "esac") and _KEYWORDS.issuperset(current.words):
                     cases += 1 if word == "case" else -1
-                current.grouped = current.grouped or groups > 0
+                current.grouped = max(current.grouped, groups)
                 current.words.append(word)
                 word, writes, redirected = None, False, False
             if not here:

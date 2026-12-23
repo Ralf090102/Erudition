@@ -101,7 +101,7 @@ def test_commands_are_told_apart(command, words):
     "zsh -eo pipefail -c 'a \"b c\"'", "dash -c -e 'a \"b c\"'", "bash --rcfile x -c 'a \"b c\"'", "/bin/bash -c 'a \"b c\"'",
     "env X=/bin/sh bash -c 'a \"b c\"'", "sudo -u me sh -c 'a \"b c\"'", "eval 'a \"b c\"'", "eval a \"'b c'\"", "eval a '\"b' 'c\"'",
     "bash <<'E'\na \"b c\"\nE", "bash <<E\na \"b c\"\nE", "bash -s <<-'E'\n\ta \"b c\"\n\tE", "bash <<< 'a \"b c\"'",
-    "echo 'a \"b c\"' | sh", "printf 'a \"b c\"\\n' | bash", "echo 'a \"b c\"' |\n sudo bash", "cat <<'E' | sh\na \"b c\"\nE",
+    "echo 'a \"b c\"' | sh", "( echo 'a \"b c\"' | sh\n)", "env -iS 'a \"b c\"'", "printf 'a \"b c\"\\n' | bash", "echo 'a \"b c\"' |\n sudo bash", "cat <<'E' | sh\na \"b c\"\nE",
     "env -S 'a \"b c\"'", "env -S'a \"b c\"'", "env -u X --split-string='a \"b c\"'", "env -S a 'b c'",
     "tmux new -d 'a \"b c\"'", "screen -dm bash -c 'a \"b c\"'", "xargs sh -c 'a \"b c\"'", "echo 'a \"b c\"' | xargs -I{} sh -c {}",
     "bash -c 'bash -c \"a '\\''b c'\\''\"'", "x=\"$(bash -c 'a \"b c\"')\"", "bash -c 'a \\\n \"b c\"'",
@@ -126,7 +126,7 @@ def test_what_no_shell_runs_is_no_code(command):
 
 @pytest.mark.parametrize("command", [
     'bash -c "a $B"', 'bash -c "$B; a"', 'bash $B -c "a $C"', "bash -c 'a '\"$B\"", "eval \"$(a)\"", "sh -c 'a", "bash -c 'a \"b'", "a $(b", "bash -c 'a \"$@\"' _ b",
-    "bash <<E\na $B\nE", "a | sed s/x/y/ | sh", "{ echo a; echo b; } | sh", "printf '%s %s' a b | sh", "bash <<< \"a $B\"",
+    "bash <<E\na $B\nE", "a | sed s/x/y/ | sh", "{ echo a; echo b; } | sh", "(echo a; echo b) | sh", "((echo a; echo b) | sh)", "printf '%s %s' a b | sh", "bash <<< \"a $B\"",
     'tmux new "a $B"', "env -S \"a $B\"", "sh -c \"a '\\\"$B\\\"'\"$C", 'b "$\\\n(a)"', "b $(\\\n(1<<2))\na",
 ])
 def test_code_that_isnt_literal_or_doesnt_close_is_told(command):

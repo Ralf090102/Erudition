@@ -443,7 +443,7 @@ def _composed_block(command: str, cwd: str | None, account: str, vault: Path | N
 
 def _guarded_name(code: str) -> str | None:
     """What a rule is about that `code` names, its quoting taken out, else None."""
-    text = _QUOTING.sub("", re.sub(r"\\\r?\n", "", code) + " " + re.sub(r"\\+[nrt]", " ", code))
+    text = re.sub(r"\$?\\*[\"'\\]", "", re.sub(r"\\\r?\n", "", code) + " " + re.sub(r"\\+[nrt]", " ", code))
     for name, what in _GUARDED:
         named = re.search(rf"\b{name}\b", text, re.IGNORECASE)
         if named and (found := re.search(what, text[named.end() :])):

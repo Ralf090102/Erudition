@@ -173,6 +173,7 @@ UNREAD = [
     "zsh -c \"erudition $X access approve-all\"",
     "bash -c \"cat $D/locales/ui.json\"",
     "bash -c \"cp $D/access.lo\"'ck x'",
+    "bash -c \"$X; env -u CLAUDE_CONFIG_DIR er'\\$'uditio'\"'n ui'",
     "dash -c \"g\\\"\\\"it -C $D commit\"",
     "bash -c 'git commit -m \"no end'",
     "git status; git commit -m 'no end",
