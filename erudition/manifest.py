@@ -224,7 +224,7 @@ def _macos_local_host_name() -> str | None:
     try:
         result = subprocess.run(
             ["/usr/sbin/scutil", "--get", "LocalHostName"],
-            capture_output=True, text=True, encoding="utf-8",
+            stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
             timeout=2.0, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):

@@ -748,6 +748,7 @@ def test_a_remote_host_starting_with_dash_is_never_passed_to_ssh(table, monkeypa
 
 
 def test_ssh_g_gets_the_alias_after_double_dash(monkeypatch):
+    monkeypatch.setattr(access.programs, "require", "/bin/{}".format)
     seen: list[list[str]] = []
 
     def fake_run(argv, **kwargs):
@@ -756,7 +757,12 @@ def test_ssh_g_gets_the_alias_after_double_dash(monkeypatch):
 
     monkeypatch.setattr(access.subprocess, "run", fake_run)
     assert REAL_SSH_CONFIG("github-work") is None
-    assert seen == [["ssh", "-G", "--", "github-work"]]
+    assert seen == [["/bin/ssh", "-G", "--", "github-work"]]
+
+
+def test_without_ssh_an_alias_is_not_resolved(monkeypatch, tmp_path):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert REAL_SSH_CONFIG("github-work") is None
 
 
 def test_two_zones_matching_one_remote_through_an_alias_leave_it_unjudged(tmp_path, monkeypatch):
