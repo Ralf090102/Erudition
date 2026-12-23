@@ -186,6 +186,7 @@ def check_another_program_at_the_address_never_gets_the_key(site: Callable[..., 
         for tab in (page, stays):
             bar(tab, OTHER).wait_for(timeout=7_000)
             assert tab.evaluate(key) is None
+        assert not theirs.got_a_key(), theirs.asked
         said = page.evaluate("""() => { window.told = 0;
             new MutationObserver(() => { window.told++; }).observe(document.getElementById('gone'), {childList: true, characterData: true, subtree: true});
             return document.getElementById('gone').getAttribute('role'); }""")
