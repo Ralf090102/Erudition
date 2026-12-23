@@ -663,7 +663,7 @@ def test_stop_size_growth_is_not_new(vault):
 def test_stop_does_nothing_when_nothing_changed(vault, monkeypatch):
     interface = _interface(vault)
     stop_check(vault, interface)
-    monkeypatch.setattr(lint, "lint_vault", lambda *a, **k: pytest.fail("re-linted an unchanged vault"))
+    monkeypatch.setattr(lint, "lint_seen", lambda *a, **k: pytest.fail("re-linted an unchanged vault"))
     assert stop_check(vault, interface) is None
 
 
@@ -869,21 +869,20 @@ def test_l16_says_nothing_of_a_note_the_account_may_not_read(vault, code):
 
     assert len(judged("Nothing")) == 2
     assert judged("03-Resources") == ["[[Alpha#On Mars]]: the note has no such heading"]
-    assert judged("01-Projects/Alpha") == ["[[Alpha-Gotchas#On Mars]]: the note has no such heading"]
+    assert judged("01-Projects/Alpha") == [], "a hidden note is not judged at all"
     _write(vault, "00-Inbox/Alpha-Gotchas.md", "## On Mars\n")
     assert len(judged("00-Inbox")) == 2, "a hidden note of the same name changes nothing"
 
 
 def test_l16_a_stop_check_with_a_path_test_says_nothing_of_what_a_hidden_note_holds(vault, code):
-    def visible(rel):
-        return not rel.startswith("03-Resources")
-
-    stop_check(vault, _interface(vault), visible=visible)
+    reach = lint.Reach(may_read_note=lambda rel: not rel.startswith("03-Resources"))
+    stop_check(vault, _interface(vault), reach=reach)
     path, block = vault / "01-Projects/Alpha/Alpha.md", "### Inputs\n- always: [[Alpha-Gotchas#On Mars]]\n"
     _touch(path, _project() + block)
-    assert stop_check(vault, _interface(vault), visible=visible) is None
+    assert stop_check(vault, _interface(vault), reach=reach).splitlines()[1:] == [
+        "info 01-Projects/Alpha/Alpha.md: L7 link [[Alpha-Gotchas]] can't be checked from this account"]
     _touch(path, _project() + block.replace("Alpha-Gotchas", "Alpha"), bump=20)
-    assert "[[Alpha#On Mars]]" in stop_check(vault, _interface(vault), visible=visible)
+    assert "[[Alpha#On Mars]]" in stop_check(vault, _interface(vault), reach=reach)
 
 
 def test_l16_the_cli_and_the_personal_stop_look_into_this_machines_repo(hook_vault, code, capsys, monkeypatch):

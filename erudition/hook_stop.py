@@ -186,7 +186,6 @@ def scope_stop(name: str, hook_input: dict) -> dict:
             interface,
             only=view.zone_notes("write"),
             state_name=f"lint-{name}",
-            visible=lambda rel: view.may(rel, "read"),
             reach=lint.Reach.of(vault, view),
         )
         if message:
