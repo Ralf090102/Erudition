@@ -405,7 +405,7 @@ def test_next_steps_printed(setup, capsys):
 
 
 def test_claude_missing_fails_mcp_other_steps_run(setup, capsys, monkeypatch):
-    monkeypatch.setattr(bootstrap.shutil, "which", lambda name: None)
+    monkeypatch.setenv("PATH", str(setup["config"].parent / "empty"))
     code, out = _run(setup, capsys, "--scope", "tundra")
     assert code == 1
     assert "❌ mcp: claude not found" in out
