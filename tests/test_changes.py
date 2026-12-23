@@ -1287,7 +1287,8 @@ def every_route(page: Tab) -> list[tuple[str, object]]:
     asked += [("/api/refresh", {}), ("/api/look", {}), ("/api/inputs", project), ("/api/compact", thread), ("/api/capture", {"id": "c1", "text": "Buy eggs"}),
               ("/api/drafts", {"approve": ["d1"], "expected": {"d1": "not its line"}}), ("/api/context-setting/undo", {**thread, "change": "none"}),
               ("/api/context-setting", {**thread, "kind": "server", "key": "weather", "state": "off"}),
-              (f"/api/context-settings?thread={THREAD[page.account]}", None), ("/api/image?path=01-Projects/Bakery/oven.png", None)]
+              (f"/api/context-settings?thread={THREAD[page.account]}", None), ("/api/image?path=01-Projects/Bakery/oven.png", None),
+              ("/api/memory-tidy", {}), ("/api/memory-keep", {"id": "none", "keep": True})]
     assert {path for path, _ in asked} >= set(ui._ROUTES)
     return asked
 
