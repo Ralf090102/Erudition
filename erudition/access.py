@@ -291,16 +291,14 @@ def _is_project_in(scan: Scan, rel: str) -> bool:
 
 def _notes(vault: Path, scan: Scan | None = None) -> Iterator[tuple[str, str]]:
     """(vault-relative path, `folded` stem) of every `.md` file outside
-    dot folders, folder by folder, each in name order."""
+    dot folders and behind no link, folder by folder, each in name order."""
+    from erudition.lint import names_by_folder
+
     if scan is not None:
         yield from ((rel, folded(rel.rpartition("/")[2][:-3])) for rel in (*scan.files, *scan.nowhere) if rel.endswith(".md"))
         return
-    for dirpath, dirnames, filenames in os.walk(vault):
-        dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
-        rel_dir = Path(dirpath).relative_to(vault).as_posix()
-        for filename in sorted(filenames):
-            if filename.endswith(".md"):
-                yield filename if rel_dir == "." else f"{rel_dir}/{filename}", folded(filename[:-3])
+    for folder, _, names in names_by_folder(vault):
+        yield from ((f"{folder}{name}", folded(name[:-3])) for name in names if name.endswith(".md"))
 
 
 def _is_project(note: Path) -> bool:
