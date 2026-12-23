@@ -7,6 +7,7 @@ told of them must be the same, byte for byte."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import json
 import os
@@ -18,6 +19,7 @@ from pathlib import Path
 
 import pace
 import pytest
+import ui_world
 from conftest import approve
 
 from erudition import access, cli, hooks, lint
@@ -520,6 +522,21 @@ def test_no_hidden_file_is_opened_and_no_hidden_folder_listed(twins, monkeypatch
     assert _not_the_accounts(world, opened_in(world, lambda: lint.scan_vault(world.vault))) != []
 
 
+def test_a_rule_is_handed_nothing_that_leads_to_what_is_hidden(new_world):
+    """Neither the vault's folder, to look for itself, nor the name of
+    another account, a hidden note or a hidden folder."""
+    hidden = MORE["all at once"]
+    seen = {rel: text for rel, text in SEEN.items() if rel in ("01-Projects/Acme/Plan.md", "03-Resources/Acme/Tips.md")}
+    world = new_world("box", seen | hidden.files, hidden.manifest)
+    declared = Vault(world.vault)
+    assert declared.interface is not None
+    for view, is_told in ((world.view(), False), (None, True)):
+        given = repr(lint.Seen.of(world.vault, declared.interface, lint.Reach.of(declared, view))).replace("\\\\", "/")
+        assert "03-Resources/Acme/Tips.md" in given
+        for name in (world.vault.as_posix(), "tundra", "05-Self", "01-Projects/Home", "Diary"):
+            assert (name in given) == is_told, name
+
+
 def test_the_run_takes_no_longer_for_what_is_hidden(new_world):
     """300 long notes that `acme` can't see cost it nothing it could measure."""
     long = "- [[Plan]] and ![](a.png) said again\n" * 400
@@ -536,9 +553,19 @@ def test_the_run_takes_no_longer_for_what_is_hidden(new_world):
 # --- the paths it is given ------------------------------------------------------------------
 
 
+def _link(path: Path, target: Path) -> None:
+    """`path` leads to `target`: by a junction for a folder on Windows, where
+    a link to a file raises OSError for most accounts."""
+    if target.is_dir():
+        ui_world.link(path, target)
+    else:
+        path.symlink_to(target)
+
+
 @pytest.fixture
 def linked(new_world, monkeypatch) -> World:
-    """`acme`'s shell on a machine whose vault has links in every direction."""
+    """`acme`'s shell on a machine whose vault has links in every direction.
+    A link to a file that can't be made is a name with nothing behind it."""
     world = new_world("box", SEEN | {
         "05-Self/Target.md": "x\n", "05-Self/Caf\u00e9.md": "x\n", "01-Projects/Acme/Secret/Secret.md": "x\n",
         "01-Projects/Acme/Caf\u00e9.md": "x\n", "01-Projects/Acme/more/deep.md": "x\n"}, TWIN)
@@ -548,10 +575,8 @@ def linked(new_world, monkeypatch) -> World:
                          "vault/01-Projects/Acme/nowhere.md": "gone.md", "vault/05-Self/in.md": "vault/01-Projects/Acme/Plan.md",
                          "vault/05-Self/acme": "vault/01-Projects/Acme", "shortcut.md": "vault/01-Projects/Acme/Plan.md",
                          "vault/01-Projects/Acme/folder": "vault/05-Self", "alias": "vault"}.items():
-        try:
-            (world.root / link).symlink_to(world.root / target, target_is_directory=(world.root / target).is_dir())
-        except OSError:
-            pytest.skip("this account may not make links here")
+        with contextlib.suppress(OSError):
+            _link(world.root / link, world.root / target)
     return world
 
 
@@ -619,11 +644,10 @@ def test_a_link_that_leads_out_is_as_good_as_not_there(new_world, monkeypatch, c
     twins = [new_world(name, files, TWIN) for name in ("with", "without")]
     for world in twins:
         _write(world.root / "outside.md", "x\n")
-    to = twins[0].vault / target
     try:
-        (twins[0].vault / link).symlink_to(to, target_is_directory=to.is_dir())
+        _link(twins[0].vault / link, twins[0].vault / target)
     except OSError:
-        pytest.skip("this account may not make links here")
+        pytest.skip("this account may not make a link to a file here")
     said = []
     for world in twins:
         _at(world, monkeypatch)

@@ -288,6 +288,9 @@ def sweep_cli(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
     for command in (["pending", "list", "3650"], ["lint", "--vault", vault], ["doctor", "--vault", vault],
                     ["bootstrap", "--yes", "--vault", vault]):
         _cli(world, f"cli {command[0]}", lambda c=command: cli.main(c))
+    _cli(world, "lint paths", lambda: cli.main(["lint", *_paths(), "05-Self", "01-Projects/Tundra/Secret", str(world.vault / "02-Areas")]))
+    for other in ("personal", *ACCOUNTS):
+        _cli(world, f"lint --scope {other}", lambda o=other: cli.main(["lint", "--scope", o]))
     _cli(world, "scope export", lambda: access_cli.run_scope(["export", account, "--out", str(world.tmp / f"ex-{account}"),
                                                        "--vault", vault]))
     with mp.context() as personal:
@@ -300,6 +303,15 @@ def sweep_cli(world: World, mp: pytest.MonkeyPatch, account: str) -> None:
             ["--scope", account, "--vault", vault, "--home", home, "--yes"], ask=no_prompt), as_account=False)
         _cli(world, "doctor --scope", lambda: doctor.run(["--scope", account, "--vault", vault, "--home", home]),
              as_account=False)
+        _cli(world, "lint as the account", lambda: cli.main(["lint", "--scope", account]))
+
+
+def plant_lint(world: World) -> None:
+    """A personal note whose folder and link lint would quote, and a note of
+    the same name, with a link that leads nowhere, for each account."""
+    for folder, link in (("05-Self/PERSONAL-linted-7f3a", "PERSONAL-linted-7f3a"), ("01-Projects/Tundra", "TUNDRA-linted-7f3a"),
+                         ("01-Projects/Acme", "ACME-linted-7f3a")):
+        _write(world.vault / folder / "Faulty.md", f"[[{link}]]\n")
 
 
 LINT_ERRORS = {"personal": 70001, "tundra": 70002, "acme": 70003}
@@ -818,11 +830,12 @@ def world(tmp_path, monkeypatch):
 
 SURFACES = {"read_note", "list_notes", "search_notes", "recent_log", "append_log_line", "list_pending",
             "resolve_pending", "save_memory", "sync_memory", "scope_info", "session-start", "stop", "session-end",
-            "digest", "ticket-gate", "git-guard", "thread-filter", "access", "zone", "scope", "bootstrap", "doctor", "cli", "page"}
+            "digest", "ticket-gate", "git-guard", "thread-filter", "access", "zone", "scope", "bootstrap", "doctor", "cli", "page", "lint"}
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_no_account_reaches_what_it_is_not_granted(world, monkeypatch, account):
+    plant_lint(world)
     found = sweep(world, monkeypatch, account)
     assert found == []
     surfaces = {surface.split(" ")[0] for surface, _, _ in world.outputs}
@@ -830,12 +843,28 @@ def test_no_account_reaches_what_it_is_not_granted(world, monkeypatch, account):
     out = {surface: text for surface, text, _ in world.outputs}
     for surface in ("bootstrap --scope", "doctor --scope"):
         assert out[surface].startswith("exit 0"), out[surface]
-    for surface in ("access approve", "zone grant", "access show tundra", "cli pending", "cli lint", "cli doctor", "cli bootstrap"):
+    for surface in ("access approve", "zone grant", "access show tundra", "cli pending", "cli doctor", "cli bootstrap"):
         assert not out[surface].startswith("exit 0"), out[surface]
+    assert out["cli lint"] == out[f"lint --scope {account}"] == out["lint as the account"]
+    assert f"{account.upper()}-linted-7f3a" in out["cli lint"] and f"\nas {account}: " in out["lint paths"]
     counts: dict[str, int] = {}
     for surface, _, _ in world.outputs:
         counts[surface.split(" ")[0]] = counts.get(surface.split(" ")[0], 0) + 1
     print(f"{account}: swept {len(world.outputs)} outputs: {counts}")
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+@pytest.mark.parametrize("broken", ["its view", "its run"])
+def test_an_accounts_lint_of_the_whole_vault_is_caught(world, monkeypatch, account, broken):
+    plant_lint(world)
+    of = lint.Reach.of
+    if broken == "its view":
+        monkeypatch.setattr(lint.Reach, "of", lambda vault, view=None: of(vault))
+    else:
+        monkeypatch.setattr(lint, "_run_as", lint._run_whole)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(world.config(account)))
+    _cli(world, "cli lint", lambda: cli.main(["lint"]))
+    assert "PERSONAL-linted-7f3a" in _forbidden(account, world.outputs[-1][1])
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)
