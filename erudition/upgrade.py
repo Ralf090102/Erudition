@@ -11,9 +11,10 @@ says otherwise.
 
 What is installed is the file that was judged. It is downloaded from the
 address PyPI gave into `<uv tool dir>/../erudition-mcp-wheel`, compared with
-PyPI's SHA-256 there and again right before uv runs, and what uv unpacked is
-compared with it byte for byte afterwards. How uv 0.13.13 behaves (seen
-2026-12-24) decides how it is told:
+PyPI's SHA-256 there and again right before uv runs, and what uv installed is
+compared with it afterwards, both ways (`unlike`). How uv behaves, seen
+2026-12-24 with 0.13.13 and 0.12.8 on macOS and with 0.12.8 on Windows,
+decides how it is told:
 
 - `--default-index` on the command line doesn't outrank `UV_INDEX`,
   `UV_INDEX_URL`, `UV_EXTRA_INDEX_URL` or `UV_FIND_LINKS`, and
@@ -23,10 +24,21 @@ compared with it byte for byte afterwards. How uv 0.13.13 behaves (seen
 - A wheel given by its path is written into the receipt as that path, and
   every later `uv tool upgrade` then fails once the file is gone. It also
   isn't checked against a hash in its URL. Given as a `--find-links` folder,
-  the wheel in it is taken before the index's file of the same version and the
+  the wheel in it is taken before the index's file of the same name and the
   receipt says `==<x>`, as for any install from PyPI.
+- Another build of the same version that the index lists, with a build number
+  or a narrower tag, is taken before the one in the folder. With
+  `--exclude-newer-package` and a date before all of them none in an index
+  counts, and the folder's, which has no date, still does. uv has that option
+  since 0.8.4.
+- A wheel that was once in that folder under the same name is taken from uv's
+  cache, whatever is there now; `--refresh-package` has it look again.
 - The receipt keeps that folder's name, and `uv tool upgrade` fails when it is
   gone. So the wheel is deleted after the install and the folder stays, empty.
+
+A run that is killed once uv is done leaves an install that nobody compared,
+and the wheel. While the wheel of the installed version is there, the next run
+doesn't take that version for installed and installs it again.
 
 Before installing, `<uv tool dir>/erudition-mcp` is renamed to
 `<uv tool dir>/../erudition-mcp.prev` (outside the tools folder, where
@@ -60,7 +72,9 @@ since none runs there.
 from __future__ import annotations
 
 import argparse
+import configparser
 import contextlib
+import csv
 import hashlib
 import io
 import json
@@ -88,6 +102,7 @@ UV_VARIABLES = frozenset({
     "UV_PYTHON", "UV_PYTHON_INSTALL_DIR", "UV_PYTHON_PREFERENCE", "UV_PYTHON_DOWNLOADS", "UV_MANAGED_PYTHON", "UV_NO_MANAGED_PYTHON",
     "UV_SYSTEM_CERTS", "UV_NATIVE_TLS", "UV_HTTP_TIMEOUT", "UV_OFFLINE", "UV_EXCLUDE_NEWER",
 })
+UV_ADDS = ("INSTALLER", "REQUESTED", "RECORD", "uv_cache.json")
 INSTALL_TIMEOUT = 600
 DOCTOR_TIMEOUT = 120
 WAIT_SECONDS = 60
@@ -111,7 +126,8 @@ class Proc:
 class ToolPaths:
     """Where uv keeps the tool (`tools`: `uv tool dir`; `bin`: `uv tool dir
     --bin`) and the files `upgrade` keeps beside the tools folder. `wheels`
-    holds the judged wheel while it is installed."""
+    holds the judged wheel until what uv made of it has been compared: while
+    that of the installed version is there, nobody knows what is installed."""
 
     def __init__(self, tools: Path, bin: Path) -> None:
         self.tools, self.bin, self.folder = tools, bin, tools / PACKAGE
@@ -212,20 +228,36 @@ def uv_env() -> dict[str, str]:
     return {name: value for name, value in os.environ.items() if not name.upper().startswith("UV_") or name.upper() in UV_VARIABLES}
 
 
-def _another_file(wheel: bytes, site: Path) -> str | None:
-    """The first file of `wheel` that isn't in `site` byte for byte. uv writes
-    RECORD anew, and what is under `.data` goes to other places."""
+def unlike(wheel: bytes, info: Path) -> str | None:
+    """Why the install with the dist-info folder `info` isn't this `wheel`,
+    else None. Each file of the wheel is there byte for byte; one that has a
+    `.data` folder, which uv empties, is therefore never like its install.
+    And the install's RECORD names no more than those, uv's own (`UV_ADDS`)
+    and the program of each entry point. uv names every file there that it put
+    anywhere, also one that the wheel's own RECORD left out."""
     with zipfile.ZipFile(io.BytesIO(wheel)) as packed:
-        for name in packed.namelist():
-            if name.endswith((".dist-info/RECORD", "/")) or name.split("/")[0].endswith(".data"):
-                continue
-            try:
-                same = (site / name).read_bytes() == packed.read(name)
-            except OSError:
-                same = False
-            if not same:
-                return name
-    return None
+        held = {name: packed.read(name) for name in packed.namelist() if not name.endswith("/")}
+    added, record = {f"{info.name}/{name}" for name in UV_ADDS}, f"{info.name}/RECORD"
+    try:
+        named = {row[0] for row in csv.reader(io.StringIO((info / "RECORD").read_text(encoding="utf-8"))) if row}
+    except (OSError, ValueError, csv.Error):
+        return f"{record} can't be read"
+    for name in (name for name in held if name not in added):
+        try:
+            same = (info.parent / name).read_bytes() == held[name]
+        except FileNotFoundError:
+            return f"{name} is missing"
+        except OSError:
+            same = False
+        if not same:
+            return f"{name} differs"
+        if name not in named:
+            return f"{record} doesn't name {name}"
+    entry_points = configparser.ConfigParser(delimiters=("=",), interpolation=None)
+    entry_points.read_string(held.get(f"{info.name}/entry_points.txt", b"").decode())
+    for program in entry_points["console_scripts"] if "console_scripts" in entry_points else ():
+        added |= {f"../../../bin/{program}", f"../../Scripts/{program}.exe"}
+    return next((f"{name} isn't in it" for name in sorted(named - held.keys() - added)), None)
 
 
 def _install(uv: str, version: str, sha256: str, paths: ToolPaths) -> str | None:
@@ -240,11 +272,14 @@ def _install(uv: str, version: str, sha256: str, paths: ToolPaths) -> str | None
         return f"{path.name} isn't the file PyPI names (its SHA-256 differs)"
     try:
         result = _run([uv, "tool", "install", "--force", "--no-config", "--default-index", PYPI_INDEX,
-                       "--find-links", str(paths.wheels), f"{PACKAGE}=={version}"], INSTALL_TIMEOUT, uv_env())
+                       "--find-links", str(paths.wheels), "--exclude-newer-package", f"{PACKAGE}=1970-01-01T00:00:00Z",
+                       "--refresh-package", PACKAGE, f"{PACKAGE}=={version}"], INSTALL_TIMEOUT, uv_env())
     except subprocess.TimeoutExpired:
         return f"uv timed out after {INSTALL_TIMEOUT} s"
     except OSError as exc:
         return f"uv didn't start: {exc}"
+    if "unexpected argument" in result.stderr:
+        return "this uv doesn't know --exclude-newer-package, which came with 0.8.4; update uv"
     if result.returncode != 0:
         return _last_line(result.stderr) or _last_line(result.stdout) or f"uv exited {result.returncode}"
     if not (paths.folder / "uv-receipt.toml").is_file():
@@ -252,8 +287,8 @@ def _install(uv: str, version: str, sha256: str, paths: ToolPaths) -> str | None
     info = next((info for info in dist_infos(paths.folder) if info.name == f"{DIST}-{version}.dist-info"), None)
     if info is None:
         return f"the new install holds no {DIST}-{version}.dist-info"
-    if other := _another_file(wheel, info.parent):
-        return f"uv installed another {other} than the judged one"
+    if why := unlike(wheel, info):
+        return f"uv installed something else than the judged wheel: {why}"
     return None
 
 
@@ -303,6 +338,14 @@ def replace_install(paths: ToolPaths, version: str, sha256: str, was: str, uv: s
         problems = [p for p in (_discard(paths.prev), _discard(paths.prev_shim)) if p]
         return Outcome(True, f"installed {version}", "; ".join(problems) or None)
     return Outcome(False, f"install failed ({reason}); {restore_failure() or f'restored {was}'}")
+
+
+def _drop_wheel(paths: ToolPaths, version: str, was: str, outcome: Outcome | None) -> None:
+    """Delete the wheel of a run that ends. After one that failed to install
+    the version that is there already, what is there is still unknown, and the
+    wheel stays to say so."""
+    if version != was or (outcome is not None and outcome.ok):
+        _discard(paths.wheel(version))
 
 
 def _alive(pid: int) -> bool:
@@ -372,7 +415,7 @@ def finish_in_background(
                                   f"({', '.join(str(pid) for pid in started)})")
         return replace_install(paths, version, sha256, was, uv, shim=None)
 
-    problem = None
+    problem = outcome = None
     try:
         try:
             outcome = install()
@@ -381,7 +424,7 @@ def finish_in_background(
                 problem = start(paths.shim(sys.platform == "win32"), page)
         return _log_result(paths, outcome.ok, "; ".join(filter(None, (outcome.text, outcome.warning, problem))))
     finally:
-        _discard(paths.wheel(version))
+        _drop_wheel(paths, version, was, outcome)
         _discard(paths.script)
 
 
@@ -505,13 +548,17 @@ def judged(version: str) -> Wheel:
 
 def fetch(wheel: Wheel, folder: Path) -> None:
     """The judged wheel, downloaded into `folder` and alone there: uv would
-    take a dependency from it too."""
+    take a dependency from it too. What was there stays until it has come."""
     from erudition import pins
 
     try:
-        _remove(folder)
-        folder.mkdir()
-        pins.fetch(wheel, folder)
+        if folder.is_symlink() or not folder.is_dir():
+            _remove(folder)
+            folder.mkdir()
+        judged = pins.fetch(wheel, folder)
+        for path in folder.iterdir():
+            if path != judged:
+                _remove(path)
     except pins.Unproven as why:
         raise Refusal(str(why)) from why
     except OSError as exc:
@@ -840,7 +887,8 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
     source = _source(paths, host, current)
     if args.to is None and pin.problem:
         print(f"⚠️ upgrade: {pin.problem}")
-    if target == installed and source == "pypi":
+    cut_short = target == installed and paths.wheel(installed).exists()
+    if target == installed and source == "pypi" and not cut_short:
         if target == pin.version:
             print(f"✅ upgrade: {target} installed (pypi), matches the pin")
         else:
@@ -861,6 +909,7 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
         for note, applies in (
             ("downgrading", older(target, installed)),
             ("replacing a source install", source != "pypi"),
+            ("again since an earlier run was cut short", cut_short),
         )
         if applies
     ]
@@ -907,10 +956,11 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
             server.handed_over = True
             print("↷ upgrade: finishing in the background; start no erudition or Claude session for a minute, then run erudition upgrade --check for the result")
             return 0
+        outcome = None
         try:
             outcome = replace_install(paths, target, wheel.sha256, installed, uv, shim)
         finally:
-            _discard(paths.wheel(target))
+            _drop_wheel(paths, target, installed, outcome)
     if not outcome.ok:
         print(f"❌ upgrade: {outcome.text}")
         return 1

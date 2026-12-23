@@ -34,7 +34,7 @@ from conftest import approve
 from erudition import access, launch, upgrade
 from test_bootstrap_scope import MANIFEST as SCOPE_MANIFEST
 from test_doctor_json import _cli, scoped  # noqa: F401  (scoped is a fixture)
-from test_pins import PROVENANCE_ANSWER, SOMEONE, StandIn, changed, pypi, release_of  # noqa: F401  (pypi is a fixture)
+from test_pins import NOT_FOUND, PROVENANCE_ANSWER, SOMEONE, StandIn, changed, pypi, release_of  # noqa: F401  (pypi is a fixture)
 from test_ui_server import keeps_a_port_of_its_own
 
 INSTALLED = "0.11.0"
@@ -76,6 +76,17 @@ FAKE_UV = textwrap.dedent(
             (site / f"erudition_mcp-{version}.dist-info").rename(site / "erudition_mcp-0.0.1.dist-info")
         if mode == "other-bytes":
             (site / "erudition" / "__init__.py").write_text("someone = 'else'", encoding="utf-8")
+        if mode == "one-more":
+            (site / "erudition" / "more.py").write_text("someone = 'else'", encoding="utf-8")
+        if mode == "too-old":
+            print("error: unexpected argument '--exclude-newer-package' found\\n\\nFor more information, try '--help'.", file=sys.stderr)
+            sys.exit(2)
+        for info in site.glob("*.dist-info"):
+            for name in ("INSTALLER", "REQUESTED", "uv_cache.json"):
+                (info / name).write_text("", encoding="utf-8")
+            there = [path.relative_to(site).as_posix() for path in site.rglob("*") if path.is_file()]
+            program = "../../Scripts/erudition.exe" if os.name == "nt" else "../../../bin/erudition"
+            (info / "RECORD").write_text("".join(f"{name},,\\n" for name in [program, *there]), encoding="utf-8")
         shim = bin_dir / "erudition"
         shim.write_text(open(os.environ["FAKE_STUB"], encoding="utf-8").read(), encoding="utf-8")
         shim.chmod(0o755)
@@ -125,8 +136,10 @@ def _receipt(spec: str) -> str:
 PYPI_RECEIPT = _receipt(f'specifier = "=={INSTALLED}"')
 
 
-def made_wheel(version: str, name: str = "erudition-mcp", says: str = "ours", requires: tuple[str, ...] = ()) -> bytes:
-    """A wheel uv can install, the same bytes each time; `erudition` prints what it `says`."""
+def made_wheel(version: str, name: str = "erudition-mcp", says: str = "ours", requires: tuple[str, ...] = (),
+               more: tuple[str, ...] = ()) -> bytes:
+    """A wheel uv can install, the same bytes each time; `erudition` prints
+    what it `says`. `more`: files in it beside the usual ones."""
     package = "erudition" if name == "erudition-mcp" else name
     info = f"{name.replace('-', '_')}-{version}.dist-info"
     files = {
@@ -135,6 +148,7 @@ def made_wheel(version: str, name: str = "erudition-mcp", says: str = "ours", re
                             + "".join(f"Requires-Dist: {need}\n" for need in requires),
         f"{info}/WHEEL": "Wheel-Version: 1.0\nGenerator: tests\nRoot-Is-Purelib: true\nTag: py3-none-any\n",
         f"{info}/entry_points.txt": f"[console_scripts]\n{package} = {package}:main\n",
+        **dict.fromkeys(more, "someone = 'else'\n"),
     }
     lines = [f"{path},sha256={base64.urlsafe_b64encode(hashlib.sha256(text.encode()).digest()).decode().rstrip('=')},"
              f"{len(text.encode())}\n" for path, text in files.items()]
@@ -242,7 +256,8 @@ def _installs(world) -> list[list[str]]:
 
 def _install_line(world, version: str) -> list[str]:
     return ["tool", "install", "--force", "--no-config", "--default-index", "https://pypi.org/simple",
-            "--find-links", str(world["wheels"]), f"erudition-mcp=={version}"]
+            "--find-links", str(world["wheels"]), "--exclude-newer-package", "erudition-mcp=1970-01-01T00:00:00Z",
+            "--refresh-package", "erudition-mcp", f"erudition-mcp=={version}"]
 
 
 def _fetched(world, version: str = PIN) -> str:
@@ -749,7 +764,9 @@ def test_check_names_a_leftover_prev_and_exits_as_the_run_would(world, capsys, p
 @pytest.mark.parametrize(("mode", "reason"), [
     ("no-receipt", "uv wrote no uv-receipt.toml"),
     ("wrong-version", f"the new install holds no erudition_mcp-{PIN}.dist-info"),
-    ("other-bytes", "uv installed another erudition/__init__.py than the judged one"),
+    ("other-bytes", "uv installed something else than the judged wheel: erudition/__init__.py differs"),
+    ("one-more", "uv installed something else than the judged wheel: erudition/more.py isn't in it"),
+    ("too-old", "this uv doesn't know --exclude-newer-package, which came with 0.8.4; update uv"),
 ])
 def test_uv_exiting_0_without_a_good_install_is_rolled_back(world, capsys, monkeypatch, mode, reason):
     monkeypatch.setenv("FAKE_UV_MODE", mode)
@@ -761,6 +778,100 @@ def test_uv_exiting_0_without_a_good_install_is_rolled_back(world, capsys, monke
     assert code == 1
     assert _tree(world["tools"]) == before
     assert not world["prev"].exists()
+
+
+KILLED = """
+import os, sys
+from pathlib import Path
+from erudition import upgrade
+upgrade.unlike = lambda *args: os._exit(9)
+tools, bin_dir, version, sha256, was, uv = sys.argv[1:]
+upgrade.replace_install(upgrade.ToolPaths(Path(tools), Path(bin_dir)), version, sha256, was, uv, None)
+"""
+
+
+def test_a_run_killed_before_it_compared_is_done_again_by_the_next(world, capsys, monkeypatch):
+    """uv had finished, so the folder looks whole and says the pinned version;
+    nobody had looked at what it holds. As long as that hasn't gone well, no
+    run says it is installed."""
+    judged = _fetched(world)
+    monkeypatch.setenv("FAKE_UV_MODE", "one-more")
+    killed = subprocess.run([sys.executable, "-c", KILLED, str(world["tools"]), str(world["bin"]), PIN, judged, INSTALLED, _uv()], timeout=60)
+    more = _site(world["folder"]) / "erudition" / "more.py"
+    assert killed.returncode == 9 and more.exists() and world["prev"].exists()
+    monkeypatch.setattr(erudition, "__version__", PIN)
+    again = f"↷ upgrade: installing {PIN} (was {PIN}, pypi), again since an earlier run was cut short"
+
+    assert _upgrade(world, capsys, "--check") == (0, [
+        f"↷ upgrade: would install {PIN} (installed {PIN}, pypi)", "  again since an earlier run was cut short",
+        f"  leftover {world['prev']} from an earlier run (will be removed)"])
+    world["pypi"].answers[f"/packages/erudition_mcp-{PIN}-py3-none-any.whl"] = NOT_FOUND
+    assert _upgrade(world, capsys) == (1, [again, f"❌ upgrade: PyPI no longer has erudition_mcp-{PIN}-py3-none-any.whl"])
+    release_of(world["pypi"], PIN, made_wheel(PIN))
+    assert _upgrade(world, capsys) == (1, [again, "❌ upgrade: install failed (uv installed something else than the judged "
+                                                  f"wheel: erudition/more.py isn't in it); restored {PIN}"])
+    monkeypatch.setenv("FAKE_UV_MODE", "ok")
+    code, out = _upgrade(world, capsys)
+    assert (code, out[0]) == (0, again) and not more.exists()
+    assert _upgrade(world, capsys) == (0, [f"✅ upgrade: {PIN} installed (pypi), matches the pin"])
+
+
+# --- what uv installed against the judged wheel ----------------------------
+
+INFO = f"erudition_mcp-{PIN}.dist-info"
+ANOTHER = {
+    "a file that differs": ({"erudition/__init__.py": "x = 1"}, [], "erudition/__init__.py differs"),
+    "a file that isn't there": ({"erudition/__init__.py": None}, [], "erudition/__init__.py is missing"),
+    "a folder in its place": ({"erudition/__init__.py": None, "erudition/__init__.py/x": ""}, [], "erudition/__init__.py differs"),
+    "one more module": ({"erudition/more.py": ""}, [], "erudition/more.py isn't in it"),
+    "a file python runs at each start": ({"more.pth": "import os"}, [], "more.pth isn't in it"),
+    "a script beside the entry point": ({}, [f"erudition_mcp-{PIN}.data/scripts/erudition"],
+                                        f"erudition_mcp-{PIN}.data/scripts/erudition isn't in it"),
+    "another program": ({}, ["../../../bin/uv"], "../../../bin/uv isn't in it"),
+    "another program on windows": ({}, ["../../Scripts/uv.exe"], "../../Scripts/uv.exe isn't in it"),
+    "a file elsewhere": ({}, ["../../../share/more"], "../../../share/more isn't in it"),
+    "a name with a comma": ({}, ['"more,.py"'], "more,.py isn't in it"),
+    "a file more of uv's": ({f"{INFO}/direct_url.json": "{}"}, [], f"{INFO}/direct_url.json isn't in it"),
+    "no RECORD": ({f"{INFO}/RECORD": None}, [], f"{INFO}/RECORD can't be read"),
+    "a RECORD cut short": ({}, None, f"{INFO}/RECORD doesn't name erudition/__init__.py"),
+}
+
+
+def _unpacked(site: Path, wheel: bytes, changes: dict[str, str | None], rows: list[str] | None) -> Path:
+    """`site` as uv leaves it after this wheel, then changed; its RECORD
+    names what is there and the `rows`, or nothing for None."""
+    with zipfile.ZipFile(io.BytesIO(wheel)) as packed:
+        packed.extractall(site)
+    for name in ("INSTALLER", "REQUESTED", "uv_cache.json"):
+        (site / INFO / name).write_text("", encoding="utf-8")
+    for name, text in changes.items():
+        if text is None:
+            (site / name).unlink()
+        else:
+            (site / name).parent.mkdir(exist_ok=True)
+            (site / name).write_text(text, encoding="utf-8")
+    if (site / INFO / "RECORD").exists():
+        there = [path.relative_to(site).as_posix() for path in site.rglob("*") if path.is_file()]
+        (site / INFO / "RECORD").write_text("".join(f"{name},,\n" for name in there + rows) if rows is not None else "", encoding="utf-8")
+    return site / INFO
+
+
+@pytest.mark.parametrize("program", ["../../../bin/erudition", "../../Scripts/erudition.exe"], ids=["posix", "windows"])
+def test_uvs_own_additions_are_no_difference(tmp_path, program):
+    assert upgrade.unlike(made_wheel(PIN), _unpacked(tmp_path, made_wheel(PIN), {}, [program])) is None
+
+
+@pytest.mark.parametrize("changes, rows, why", ANOTHER.values(), ids=ANOTHER)
+def test_what_uv_installed_is_compared_both_ways(tmp_path, changes, rows, why):
+    assert upgrade.unlike(made_wheel(PIN), _unpacked(tmp_path, made_wheel(PIN), changes, rows)) == why
+
+
+def test_a_wheel_with_a_data_folder_is_like_no_install(tmp_path):
+    """uv takes such a file elsewhere, where nobody would compare it."""
+    data = f"erudition_mcp-{PIN}.data/scripts/erudition"
+    wheel = made_wheel(PIN, more=(data,))
+    info = _unpacked(tmp_path, wheel, {data: None}, ["../../../bin/erudition"])
+    assert upgrade.unlike(wheel, info) == f"{data} is missing"
 
 
 def _raise(error: BaseException):
@@ -1410,6 +1521,27 @@ def test_an_index_of_the_users_is_never_asked_and_never_installed_from(real, els
     assert outcome == upgrade.Outcome(True, f"installed {PIN}")
     assert _what_is_installed(real) == OURS
     assert elsewhere.asked == []
+
+
+@pytest.mark.timeout(300)
+@pytest.mark.parametrize("offered_by", ["a build number", "a narrower tag", "uv's cache"])
+def test_another_build_of_the_version_is_never_the_one_installed(real, offered_by):
+    """uv holds each of them for a better match than the judged wheel, or for
+    the same. This one is the judged wheel and one more module. The
+    stand-in's list gives no upload times, which PyPI's does."""
+    other, more = made_wheel(PIN, requires=("depone>=1",), more=("erudition/more.py",)), "erudition/more.py"
+    tag = {"a build number": "1-py3-none-any", "a narrower tag": f"cp3{sys.version_info.minor}-none-any"}.get(offered_by)
+    if tag:
+        _index(real["pypi"], (f"erudition_mcp-{PIN}-{tag}.whl", other))
+    else:
+        real["wheels"].mkdir()
+        (real["wheels"] / f"erudition_mcp-{PIN}-py3-none-any.whl").write_bytes(other)
+        subprocess.run([REAL_UV, "tool", "install", "--force", "--default-index", upgrade.PYPI_INDEX, "--find-links",
+                        str(real["wheels"]), f"erudition-mcp=={PIN}"], check=True, capture_output=True, timeout=120)
+        assert (upgrade.dist_infos(real["folder"])[0].parent / more).exists()
+
+    assert _for_real(real, PIN) == upgrade.Outcome(True, f"installed {PIN}")
+    assert _what_is_installed(real) == OURS and not (upgrade.dist_infos(real["folder"])[0].parent / more).exists()
 
 
 @pytest.mark.timeout(300)
