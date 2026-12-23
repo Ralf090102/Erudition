@@ -131,3 +131,4 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 - 2026-12-23, on the user's word: a work account's shell may not read the vault as a whole (28 rule 7).
 - 2026-12-23, on the user's word: 01 gets a third round for six small findings, fixed by the coordinator and reviewed by a fresh critic for those only.
 - 2026-12-23, 01's third round failed on one point that a fix of the round had broken: text typed in the filter on Memories was lost at a version's change, as that view is drawn anew at each letter. Fixed with four small ones of the same review, and read again by another critic for those only.
+- 2026-12-23: 02's timing on the user's own vault moves to 06, after 0.21.0 is installed. No development build runs on the real vault.

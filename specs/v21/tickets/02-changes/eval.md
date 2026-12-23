@@ -7,7 +7,7 @@
 3. **Claude-runs.** The stamp test: each document's builder is run with file opens recorded; every opened file, in the vault or outside it, is in its stamps. A read added on purpose without a stamp fails it.
 4. **Claude-runs.** Clock moments: a thread that turns idle after the set hours leaves `active` within 2 s of it without any file changed; a thread that is no longer just started, one whose T3 word ran out and one that turned idle each move `thread:<id>`; midnight moves `home`; an hour that passes moves nothing.
 5. **Claude-runs.** Access: `acme` revoked between two questions → 403 at the next; the canary sweep covers `/api/changes` and the kept documents, and fails when documents are kept by topic alone.
-6. **Claude-runs.** Home after one note's change: the median of 10 under 50 ms on the user's vault as the work account, and on the built one within the machine's pace; shown failing with `vaultscan` taken out.
+6. **Claude-runs.** Home after one note's change: the median of 10 under 50 ms on the built vault, held to the machine's pace (on the user's own vault: 06, check 4); shown failing with `vaultscan` taken out.
 7. **Claude-runs.** Load: five tabs on a built vault of 1,000 notes and 8 threads, nothing changing: the median question under 10 ms and the server under 3% of one core over 60 s, held to the machine's pace.
 8. **Claude-runs.** Ten threads at once ask for one document while a file changes: one build, no error, the file's new text in the answer that follows.
 
