@@ -49,3 +49,21 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 
 - The version a vault wants is read through `Vault.pin` (R7 in `tests/test_code_rules.py`) and compared with `pins.older`. Only `erudition pin` and `erudition upgrade` ask PyPI, never a hook.
 - A warning after a write uses `commit_write(…, quoting=False)` for anyone but the personal account.
+
+## 15 memory-hygiene (merged before this release, so its words go here)
+
+**README**, after the Memories paragraph
+
+- **To tidy**, above the list and closed at first, names memories that nearly repeat each other (at least 60% of their runs of three words, or the same title), side by side, and those older than 60 days that no thread on this machine opened in the last 60. If this machine keeps its sessions for less than 60 days, it says so and lists none. Nothing is deleted by itself: you edit, delete, or press "Keep", which hides a memory or group for 180 days or until its text changes. "Bring back" shows all kept ones again. A work account's page goes by the memories that account may read and by its own sessions.
+
+**README**, the table of `.erudition/`
+
+- `memory-keep/`: which memories and groups you chose to keep in "To tidy", per account, for 180 days.
+
+**DESIGN**, Components
+
+- **To tidy:** a card with one fold, its count in the head. Memories of a group stand side by side from 230 px each, the group's Keep at the right edge above them; hairlines between groups. Red only on the Delete that confirms and on Save.
+
+**CLAUDE.md**, the page's modules
+
+- `memoryuse.py` for the memories to tidy.
