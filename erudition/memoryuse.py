@@ -1,0 +1,392 @@
+"""Which memories nearly repeat each other and which no session opened, for a
+person to tidy (v21/15). No HTTP here."""
+
+from __future__ import annotations
+
+import contextlib
+import datetime as dt
+import math
+import re
+import sys
+import threading
+import time
+import unicodedata
+from collections import Counter, defaultdict
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
+from functools import partial
+from pathlib import Path
+from stat import S_ISREG
+from typing import Any
+
+from erudition import access, changes, lint, memories, sessions, threadpage
+from erudition.access import AccountView
+from erudition.config import EruditionConfig
+from erudition.manifest import folded
+from erudition.vaultscan import Stamp
+
+File = tuple[str, str]
+"""A Markdown file a session opened: its name, folded, and its path as the
+session named it."""
+
+ALIKE = 60
+FEW_WORDS = 12
+DAYS = 60
+WAIT = 0.5
+ROUND = 60.0
+READ_ON = 8
+TRIES = 3
+_DAY = 86400
+_USED = dt.timedelta(days=DAYS)
+_WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
+
+
+def _plain(text: str) -> str:
+    return unicodedata.normalize("NFC", text).casefold()
+
+
+def _same_title(title: str) -> str:
+    """What two titles share that read the same on the page."""
+    return " ".join(re.split(r"[\s_-]+", _plain(title))).strip() or title
+
+
+def _runs(text: str) -> frozenset[int]:
+    """The runs of three words of a memory's text, each by its hash; none for
+    a text of so few words that its title alone counts."""
+    begins = lint.parse_frontmatter(text.removeprefix("\ufeff"))[1]
+    words = [word.replace("’", "'") for word in _WORD.findall(_plain("\n".join(text.split("\n")[begins:])))]
+    return frozenset(map(hash, zip(words, words[1:], words[2:], strict=False))) if len(words) >= FEW_WORDS else frozenset()
+
+
+class _Together:
+    """Numbers joined into groups."""
+
+    def __init__(self, count: int):
+        self.leads = list(range(count))
+
+    def lead(self, one: int) -> int:
+        while self.leads[one] != one:
+            self.leads[one] = one = self.leads[self.leads[one]]
+        return one
+
+    def join(self, one: int, other: int) -> None:
+        self.leads[self.lead(one)] = self.lead(other)
+
+    def groups(self) -> list[list[int]]:
+        found = defaultdict[int, list[int]](list)
+        for one in range(len(self.leads)):
+            found[self.lead(one)].append(one)
+        return [group for group in found.values() if len(group) > 1]
+
+
+def _alike(texts: Sequence[frozenset[int]], together: _Together) -> None:
+    """Join the texts that have `ALIKE` percent of their runs in common.
+
+    Not every pair is compared. Of two such texts of n runs and more, all but
+    `ALIKE` percent of the n, plus one, can't be missing from the other: so
+    they share one of that many of their rarest runs, and only the texts met
+    there are compared. A run is a bit, the most frequent the lowest, and one
+    that a single text has is none."""
+    times = Counter(run for runs in texts for run in runs)
+    bit = {run: at for at, (run, count) in enumerate(times.most_common()) if count > 1}
+    bits, met = [0] * len(texts), defaultdict[int, list[int]](list)
+    for one in sorted((at for at, runs in enumerate(texts) if runs), key=lambda at: len(texts[at])):
+        size, shared = len(texts[one]), sorted((bit[run] for run in texts[one] if run in bit), reverse=True)
+        rarest = shared[:max(len(shared) - (ALIKE * size + 99) // 100 + 1, 0)]
+        if not rarest:
+            continue
+        held = bytearray(shared[0] // 8 + 1)
+        for at in shared:
+            held[at // 8] |= 1 << at % 8
+        bits[one] = int.from_bytes(held, "little")
+        for other in set[int]().union(*(met[at] for at in rarest)):
+            both = (bits[one] & bits[other]).bit_count()
+            if both * 100 >= ALIKE * (size + len(texts[other]) - both):
+                together.join(one, other)
+        for at in rarest:
+            met[at].append(one)
+
+
+def repeating(held: Sequence[memories.Held]) -> list[list[str]]:
+    """The ids of the memories that nearly repeat each other, in groups, in
+    the order of their titles."""
+    held = sorted(held, key=lambda one: (one.title.casefold(), one.id))
+    together, titled = _Together(len(held)), dict[str, int]()
+    for at, one in enumerate(held):
+        together.join(at, titled.setdefault(_same_title(one.title), at))
+    _alike([_runs(one.text) for one in held], together)
+    return sorted([held[at].id for at in group] for group in together.groups())
+
+
+def _turns_old(one: memories.Held) -> dt.datetime:
+    """When the memory is `DAYS` days old, by its `created` (a day alone is
+    over when it ends), or by its file's time without a readable one."""
+    said = str(lint.parse_frontmatter(one.text.removeprefix("\ufeff"))[0].get("created"))
+    with contextlib.suppress(ValueError, OverflowError, OSError):
+        made = dt.datetime.combine(dt.date.fromisoformat(said), dt.time.max) if len(said) == 10 else dt.datetime.fromisoformat(said)
+        return (made if made.tzinfo else made.astimezone()) + _USED
+    return dt.datetime.fromisoformat(one.modified) + _USED
+
+
+class _Lying:
+    """Where the memories of one viewer lie, to know each by the path a
+    session named. A copy that the mirror made counts for the vault's."""
+
+    def __init__(self, vault: Path, held: Sequence[memories.Held], copies: Iterable[tuple[Path, str]], sources: changes.Sources):
+        self.vault, self.sources, self.named = vault, sources, defaultdict[str, list[tuple[str, str]]](list)
+        in_vault = {folded(one.name): one.id for one in held if one.place.rel is not None}
+        for folder, name, id in (*((one.place.folder, one.name, one.id) for one in held),
+                                 *((folder, name, in_vault[folded(name)]) for folder, name in copies if folded(name) in in_vault)):
+            self.named[folded(name)].append((folded(sources.place(folder)), id))
+
+    def opened(self, files: Iterable[File]) -> set[str]:
+        return {id for name, path in files if name in self.named
+                for lies, folder in [(self.named[name], self._folder(path))] for place, id in lies if place == folder}
+
+    def _folder(self, path: str) -> str:
+        """The folder of a file a session named: from Erudition's own tools
+        the path is one in the vault."""
+        rel = None if sessions._pure(path).is_absolute() else access.normalise(path)
+        return folded(self.sources.place((self.vault / rel if rel else Path(path)).parent))
+
+
+@dataclass(frozen=True)
+class _Transcript:
+    """A session's file as it is now, `path` with links followed."""
+
+    provider: sessions.Provider
+    listed_as: Path
+    path: Path
+    stamp: Stamp
+
+
+@dataclass(frozen=True)
+class _Kept:
+    """What a session had opened when its transcript was read in round `turn`
+    and had this `stamp`. None: it couldn't be read, `failed` times by now,
+    and `opened` is what was known before."""
+
+    stamp: Stamp | None
+    turn: int
+    opened: frozenset[File] = frozenset()
+    failed: int = 0
+
+
+@dataclass(frozen=True)
+class _Known:
+    """What some transcripts say: the files `opened` in them; those still to
+    be read; and those of which another state than the present one is known."""
+
+    opened: set[File]
+    missing: list[_Transcript]
+    passing: list[_Transcript]
+
+
+class _Sessions:
+    """Which Markdown files each session opened, kept as long as the page's
+    process runs. One thread beside the server reads the transcripts, each
+    only when it changed, and the `READ_ON` written last on from where it
+    ended."""
+
+    def __init__(self) -> None:
+        self.kept: dict[Path, _Kept] = {}
+        self.queue: dict[Path, _Transcript] = {}
+        self.news = threading.Condition()
+        self.worker: threading.Thread | None = None
+        self.stopped = False
+        self.turn = 0
+        self.rounds: dict[str, tuple[int, float]] = {}
+        self.readers: dict[tuple[Path, Path], tuple[int, sessions.Reader]] = {}
+
+    def stop(self) -> None:
+        with self.news:
+            self.stopped = True
+            self.news.notify_all()
+
+    def round(self, viewer: str) -> int:
+        """The round this question of the viewer belongs to. The questions of
+        one round are the page asking again until the answer is ready: what
+        was read in it isn't read again, or a session that goes on would
+        never let it be."""
+        now = time.monotonic()
+        with self.news:
+            turn, asked_at = self.rounds.get(viewer, (0, float("-inf")))
+            if now - asked_at > ROUND:
+                turn = self.turn = self.turn + 1
+            self.rounds[viewer] = turn, now
+            return turn
+
+    def answered(self, viewer: str) -> None:
+        with self.news:
+            self.rounds.pop(viewer, None)
+
+    def known(self, written: Iterable[_Transcript], since: int) -> _Known:
+        found = _Known(set(), [], [])
+        for transcript in written:
+            kept = self.kept.get(transcript.path)
+            if kept is None or not (kept.stamp == transcript.stamp or kept.turn >= since and (kept.stamp or kept.failed >= TRIES)):
+                found.missing.append(transcript)
+            elif kept.stamp != transcript.stamp:
+                found.passing.append(transcript)
+            found.opened.update(kept.opened if kept else ())
+        return found
+
+    def read(self, wanted: Sequence[_Transcript], until: float) -> bool:
+        """Have the thread read these first, so that nobody waits for all
+        that another viewer's question has it read. Whether it was done by
+        `until`."""
+        with self.news:
+            if self.stopped:
+                return False
+            asked = {transcript.path: transcript for transcript in wanted}
+            self.queue = {**asked, **{path: other for path, other in self.queue.items() if path not in asked}}
+            if self.worker is None:
+                self.worker = threading.Thread(target=self._run, name="memory-tidy", daemon=True)
+                self.worker.start()
+            self.news.notify_all()
+            return self.news.wait_for(lambda: self.stopped or not asked.keys() & self.queue.keys(),
+                                      max(until - time.monotonic(), 0)) and not self.stopped
+
+    def _run(self) -> None:
+        while True:
+            with self.news:
+                self.news.wait_for(lambda: self.stopped or self.queue)
+                if self.stopped:
+                    return
+                path, transcript = next(iter(self.queue.items()))
+                turn = self.turn
+            kept = self._look(transcript, turn)
+            with self.news:
+                self.kept[path] = kept
+                del self.queue[path]
+                self.news.notify_all()
+
+    def _look(self, transcript: _Transcript, turn: int) -> _Kept:
+        before = self.kept.get(transcript.path) or _Kept(None, turn)
+        try:
+            record = self._record(transcript)
+            return _Kept(transcript.stamp, turn, frozenset((folded(name), path) for path in record.reads
+                                                           for name in [sessions._pure(path).name] if name.lower().endswith(".md")))
+        except Exception as exc:  # noqa: BLE001
+            failed = before.failed + 1 if before.stamp is None else 1
+            if failed == TRIES:
+                with contextlib.suppress(OSError, ValueError):
+                    print(f"erudition ui: a session couldn't be read for the memories it opened ({type(exc).__name__}); it isn't counted.",
+                          file=sys.stderr, flush=True)
+            return _Kept(None, turn, before.opened, failed)
+
+    def _record(self, transcript: _Transcript) -> sessions.Record:
+        """All the session holds. A reader says of a file it can't open what
+        it knew before, so the file is opened here before and after."""
+        name = transcript.path, transcript.listed_as
+        kept = self.readers.pop(name, None)
+        session = kept[1] if kept else transcript.provider.open(transcript.listed_as)
+        transcript.listed_as.open("rb").close()
+        record = session.read()
+        transcript.listed_as.open("rb").close()
+        self.readers[name] = transcript.stamp.mtime, session
+        while len(self.readers) > READ_ON:
+            del self.readers[min(self.readers, key=lambda one: self.readers[one][0])]
+        return record
+
+
+def _transcripts(provider: sessions.Provider, folder: Path) -> tuple[Path, ...]:
+    return tuple(provider.transcripts(folder))
+
+
+def _written(folders: Iterable[Path], sources: changes.Sources) -> tuple[list[_Transcript], int]:
+    """The transcripts of the last `DAYS` days in these accounts' folders,
+    the newest first, and for how many days back, `DAYS` at most, each of
+    the accounts has sessions: none is counted that a link leads out to."""
+    found, now, begins = dict[Path, _Transcript](), sources.now.timestamp(), list[float]()
+
+    def transcript(provider: sessions.Provider, path: Path, folder: Path) -> _Transcript | None:
+        stamp = sources.stamp(path)
+        if stamp is None or not S_ISREG(stamp.kind) or not sources.parts.once(
+                ("inside", path, folder), (stamp.place, sources.place(folder)), partial(access.inside, path, folder)):
+            return None
+        return _Transcript(provider, path, Path(stamp.place), stamp)
+
+    for name, provider in sessions.PROVIDERS.items():
+        for folder in folders:
+            listed = sources.value(("transcripts", name, folder), partial(_transcripts, provider, folder))
+            if oldest := next(filter(None, (transcript(provider, path, folder) for path in reversed(listed))), None):
+                begins.append(oldest.stamp.mtime / 1e9)
+            for one in (transcript(provider, path, folder) for path in listed):
+                leaves = one.stamp.mtime / 1e9 + DAYS * _DAY if one else math.inf
+                if leaves <= now:
+                    break
+                if one:
+                    found.setdefault(one.path, one)
+                    sources.changes_at(_moment(leaves))
+    days = min(max(int((now - max(begins)) // _DAY), 0), DAYS) if begins else 0
+    if begins and days < DAYS:
+        sources.changes_at(_moment(max(begins) + (days + 1) * _DAY))
+    return sorted(found.values(), key=lambda one: one.stamp, reverse=True), days
+
+
+def _moment(seconds: float) -> dt.datetime:
+    return dt.datetime.fromtimestamp(math.ceil(seconds), dt.timezone.utc)
+
+
+class Tidying:
+    """The memories of each viewer to tidy. A question that finds more
+    sessions to read than `WAIT` seconds take answers `reading`, with the
+    groups. `documents` keeps the answers, with the page's documents when the
+    server gives its own."""
+
+    def __init__(self, config: EruditionConfig, documents: changes.Documents | None = None):
+        self.config, self.vault = config, Path(config.vault_path)
+        self.documents = documents or changes.Documents(config.vault_path, config.manifest_path)
+        self.sessions = _Sessions()
+
+    def document(self, view: AccountView | None) -> dict[str, Any]:
+        return self.documents.ask(view.account if view else access.PERSONAL, "memory-tidy", view.table if view else None,
+                                  partial(self._answer, view)).content
+
+    def _answer(self, view: AccountView | None, sources: changes.Sources) -> dict[str, Any]:
+        view, lock = view and replace(view, scan=sources.scan), sources.lock
+        folders = sources.value("config folders", lambda: threadpage.config_dirs(self.vault, view, lock))
+        found = memories.Memories(self.config, folders, view, sources=sources)
+        held = list(found.held())
+        same = sources.parts.once("same", frozenset((one.id, one.version) for one in held), partial(repeating, held))
+        written, days = _written(folders.values(), sources)
+        old = [one.id for one in held if self._is_old(one, sources)] if days == DAYS else []
+        lying = _Lying(self.vault, held, found.copies(), sources)
+        unopened = self._unopened(old, lying, written, view.account if view else access.PERSONAL, sources)
+        return {"state": "reading" if unopened is None else "ready", "same": same, "unopened": unopened or [], "days": days, "kept": 0}
+
+    def _is_old(self, one: memories.Held, sources: changes.Sources) -> bool:
+        old_at = _turns_old(one)
+        sources.changes_at(old_at)
+        return old_at <= sources.now
+
+    def _unopened(self, old: list[str], lying: _Lying, written: list[_Transcript], viewer: str, sources: changes.Sources) -> list[str] | None:
+        """Those of `old` that no session opened; None while that isn't known."""
+        since, until, tried, is_late = self.sessions.round(viewer), time.monotonic() + WAIT, set[Path](), False
+        while True:
+            known = self.sessions.known(written, since)
+            opened = lying.opened(known.opened)
+            left = [id for id in old if id not in opened]
+            wanted = [transcript for transcript in known.missing if transcript.path not in tried]
+            if not left or not wanted or is_late:
+                break
+            tried.update(transcript.path for transcript in wanted)
+            is_late = not self.sessions.read(wanted, until)
+        if left and sources.asked is not None:
+            for transcript in (*known.missing, *known.passing):
+                sources.asked.lost("file", str(transcript.listed_as))
+        if left and known.missing:
+            return None
+        self.sessions.answered(viewer)
+        return left
+
+    def keep(self, view: AccountView | None, id: str, keep: bool) -> dict[str, Any]:
+        return self.document(view)
+
+    def bring_back(self, view: AccountView | None) -> dict[str, Any]:
+        return self.document(view)
+
+    def stop(self) -> None:
+        """Read no further transcript: the server is ending."""
+        self.sessions.stop()

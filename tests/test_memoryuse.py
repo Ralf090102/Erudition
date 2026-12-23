@@ -1,0 +1,608 @@
+"""Memories to tidy (erudition/memoryuse.py, v21/15): which nearly repeat each
+other, which no session opened, and what a person keeps out of the list.
+
+The world is `page_world` without its memories and sessions: each test writes
+its own. The transcripts are made up in the shape tests/test_sessions_loads.py
+holds against real ones, and a session's age is its file's time."""
+
+from __future__ import annotations
+
+import datetime as dt
+import hashlib
+import itertools
+import json
+import os
+import random
+import threading
+import time
+import uuid
+from collections.abc import Iterator
+from dataclasses import replace
+from pathlib import Path
+
+import pytest
+
+import page_world
+import test_changes
+import ui_world
+from erudition import access, memories, memoryuse, sessions, threadpage
+from erudition.access import AccountView
+from erudition.memoryuse import Tidying
+from pace import passes
+
+GARDEN, SHOP = "-code-garden", "-code-shop"
+WORDS = [f"{a}{b}{c}" for a, b, c in itertools.product("bdfgklmnprst", "aeiou", "dgklmnrst")]
+"""Words that are no others' parts, for texts whose runs can be counted by hand."""
+
+
+@pytest.fixture
+def world(tmp_path, monkeypatch) -> Path:
+    page_world.build(tmp_path, monkeypatch)
+    assert "pytest-of" in str(Path.home())
+    for path in [*(tmp_path / "home").rglob("*.jsonl"), *(tmp_path / "home").rglob("memory/*.md"), *(tmp_path / "my-vault/Memory").glob("*.md")]:
+        path.unlink()
+    return tmp_path
+
+
+@pytest.fixture
+def tidying(world) -> Iterator[Tidying]:
+    made = Tidying(ui_world.config())
+    yield made
+    made.stop()
+
+
+def config_dir(world: Path, account: str) -> Path:
+    return world / f"home/.claude{f'-{account}' if account else ''}"
+
+
+def folder(world: Path, account: str = "", project: str = GARDEN) -> Path:
+    return config_dir(world, account) / "projects" / project / "memory"
+
+
+def remember(folder: Path, name: str, text: str, title: str = "", days: float = 0, created: str = "") -> Path:
+    """A memory whose file is `days` old, titled by its name unless told."""
+    head = "".join(f"{key}: {value}\n" for key, value in (("name", title or name), ("created", created)) if value)
+    folder.mkdir(parents=True, exist_ok=True)
+    path = folder / f"{name}.md"
+    path.write_text(f"---\n{head}---\n\n{text}\n", encoding="utf-8", newline="\n")
+    at = time.time() - days * 86400
+    os.utime(path, (at, at))
+    return path
+
+
+def acme(world: Path, *reads: str) -> AccountView:
+    """The work account, that also `reads` these notes of the vault."""
+    lock = access.load_lock(world / "my-vault")
+    assert isinstance(lock, access.AccessTable)
+    zone = lock.zones["professional/acme"]
+    return AccountView("acme", replace(lock, zones={**lock.zones, zone.id: replace(zone, notes=(*zone.notes, *reads))}), world / "my-vault")
+
+
+def answer(tidying: Tidying, view: AccountView | None = None) -> dict:
+    """What the page has once it has asked until the sessions are read."""
+    until = time.monotonic() + 60
+    while time.monotonic() < until:
+        said = tidying.document(view)
+        assert said.keys() == {"state", "same", "unopened", "days", "kept"}
+        if said["state"] == "ready":
+            return said
+        assert said["unopened"] == [], "told before the sessions are read"
+        time.sleep(0.005)
+    raise AssertionError("never ready")
+
+
+def ids(world: Path, view: AccountView | None = None) -> dict[str, str]:
+    """Each memory's id with its title, as `/api/memories` lists them."""
+    found = memories.Memories(ui_world.config(), threadpage.config_dirs(world / "my-vault", view), view).listing()
+    return {memory["id"]: memory["title"] for memory in found}
+
+
+def same(world: Path, tidying: Tidying, view: AccountView | None = None) -> list[set[str]]:
+    named = ids(world, view)
+    return [{named[id] for id in group} for group in answer(tidying, view)["same"]]
+
+
+# --- nearly the same (eval 1) ------------------------------------------------------------------
+
+
+def text_of(start: int, words: int, tail: int = 0, tail_from: int = 0) -> str:
+    """`words` words of `WORDS` from `start` on, then `tail` from another place."""
+    return " ".join([*WORDS[start:start + words], *WORDS[tail_from:tail_from + tail]])
+
+
+def sharing(runs: int, at: int) -> tuple[str, str]:
+    """Two texts of 102 words, so of 100 runs of three, that share the first
+    `runs` of them: they are `runs / (200 - runs)` alike."""
+    shared = runs + 2
+    return (text_of(at, shared, 102 - shared, at + 110), text_of(at, shared, 102 - shared, at + 220))
+
+
+def test_ten_memories_make_the_groups_counted_by_hand(world, tidying):
+    """74 of 126 runs are 58.7%, 77 of 123 are 62.6%. The short ones say the
+    same in eleven words, which counts for nothing; `notes` is two memories
+    by its title alone; and `first` is like `third` only through `second`."""
+    memory, garden, shop = world / "my-vault/Memory", folder(world), folder(world, "acme", SHOP)
+    below, above = sharing(74, 0), sharing(77, 45)
+    first, second = sharing(80, 90)
+    third = " ".join([*second.split()[20:], *WORDS[520:540]])
+    remember(memory, "below one", below[0])
+    remember(garden, "below two", below[1])
+    remember(memory, "above one", above[0])
+    remember(shop, "above two", above[1])
+    remember(garden, "short one", text_of(400, 11))
+    remember(shop, "short two", text_of(400, 11))
+    remember(garden, "notes-a", text_of(420, 30), title="Our notes")
+    remember(shop, "notes-b", text_of(460, 30), title="our_notes")
+    remember(memory, "first", first)
+    remember(garden, "second", second)
+    remember(shop, "third", third)
+    (shop / ".erudition-mirror.json").write_text(json.dumps({
+        "schema": 1, "files": {"first.md": hashlib.sha256((memory / "first.md").read_bytes()).hexdigest()}}), encoding="utf-8")
+    (shop / "first.md").write_bytes((memory / "first.md").read_bytes())
+    said = answer(tidying)
+    named = ids(world)
+    assert len(named) == 11, "the copy is no memory"
+    assert sorted(sorted(named[id] for id in group) for group in said["same"]) == [
+        ["Our notes", "our_notes"], ["above one", "above two"], ["first", "second", "third"]]
+
+
+@pytest.mark.parametrize("words, groups", [(11, []), (12, [{"one", "two"}])])
+def test_a_text_of_a_few_words_counts_by_its_title_alone(world, tidying, words, groups):
+    """A word with an apostrophe is one word."""
+    text = "Don't " + text_of(0, words - 1)
+    remember(folder(world), "one", text)
+    remember(folder(world), "two", text)
+    assert same(world, tidying) == groups
+
+
+def test_case_marks_frontmatter_and_link_brackets_are_no_difference(world, tidying):
+    said = "Der Ofen läuft heiß, so the [[Shop prices|price list]] says don't open the door before *noon* on any Friday."
+    spelled = "DER OFEN LÄUFT HEISS (so the shop prices price list says: don’t open the _door_ before noon, on any friday)"
+    remember(folder(world), "one", said, created="2026-01-02")
+    remember(folder(world), "two", f"# {spelled}", title="Another one")
+    assert same(world, tidying) == [{"one", "Another one"}]
+
+
+def test_frontmatter_alone_makes_no_two_memories_alike(world, tidying):
+    """Two texts that share nothing under twenty equal lines of frontmatter."""
+    for name, start in (("one", 0), ("two", 100)):
+        path = remember(folder(world), name, text_of(start, 20))
+        same_lines = "".join(f"key{line}: {text_of(200, 5)}\n" for line in range(20))
+        path.write_text(path.read_text(encoding="utf-8").replace("---\n\n", f"{same_lines}---\n\n"), encoding="utf-8")
+    assert same(world, tidying) == []
+
+
+@pytest.mark.parametrize("one, other, are_same", [
+    ("Short commits", "short-commits", True), ("Short  commits", "short_commits", True), ("Übung", "U\u0308BUNG", True),
+    ("C++", "C#", False), ("Short commits", "Short commit", False), ("---", "___", False)])
+def test_titles_are_the_same_when_they_read_the_same(world, tidying, one, other, are_same):
+    remember(folder(world), "a", "Few words.", title=one)
+    remember(folder(world), "b", "Other few.", title=other)
+    assert len(answer(tidying)["same"]) == are_same
+
+
+def held(texts: list[str]) -> list[memories.Held]:
+    place = memories.Place("vault", access.PERSONAL, Path("Memory"), "Memory")
+    return [memories.Held(f"{at:032x}", place, f"{at}.md", f"memory {at}", text, str(at), "") for at, text in enumerate(texts)]
+
+
+def test_the_groups_are_those_of_comparing_every_pair():
+    """Texts that share from none to all of their words, in every size, held
+    against each pair compared one by one."""
+    chance = random.Random(15)
+    texts = []
+    for _ in range(40):
+        base = chance.choices(WORDS, k=chance.randint(12, 60))
+        for _ in range(chance.randint(1, 5)):
+            cut = chance.randint(0, len(base) // 3)
+            texts.append(" ".join([*base[cut:], *chance.choices(WORDS, k=chance.randint(0, 25))]))
+    runs = [{tuple(words[at:at + 3]) for at in range(len(words) - 2)} if len(words) >= 12 else set() for words in map(str.split, texts)]
+    alike = {(a, b) for a, b in itertools.combinations(range(len(texts)), 2)
+             if runs[a] and runs[b] and len(runs[a] & runs[b]) / len(runs[a] | runs[b]) >= 0.6}
+    assert 40 < len(alike) < 400
+    groups = [{at} for at in range(len(texts))]
+    for a, b in alike:
+        one, other = (next(group for group in groups if at in group) for at in (a, b))
+        if one is not other:
+            one |= other
+            groups.remove(other)
+    found = memoryuse.repeating(held(texts))
+    assert sorted(sorted(int(id, 16) for id in group) for group in found) == sorted(sorted(group) for group in groups if len(group) > 1)
+
+
+def test_two_thousand_memories_are_compared_in_a_moment():
+    """That is two million pairs, and comparing each took 450 passes. The
+    second kind is the worst found, and half as many: a template that all
+    share, and each filled in twice, so that every pair is nearly alike
+    enough. They took 5 and 8 passes on 2026-12-24."""
+    chance = random.Random(15)
+
+    def text(words: int) -> str:
+        return " ".join(chance.choices(WORDS, k=words))
+
+    template = text(210)
+    filled = [f"{template} {text(100)}" for _ in range(500)]
+    for texts, groups in ((held([text(300) for _ in range(2000)]), 0), (held(filled + filled), 500)):
+        found: list[list[list[str]]] = []
+        assert passes(lambda texts=texts, found=found: found.append(memoryuse.repeating(texts))) < 60
+        assert len(found[0]) == groups
+
+
+# --- not opened (eval 2) -----------------------------------------------------------------------
+
+
+class Session(page_world.Transcript):
+    """A session of Claude Code in the Garden's folder."""
+
+    def __init__(self, world: Path):
+        super().__init__(str(uuid.uuid4()), world / "code/Garden")
+        self.world = world
+        self.prompt("Go on")
+
+    def reads(self, path: Path) -> Session:
+        self.tool("Read", {"file_path": str(path)}, "text", 1000)
+        return self
+
+    def reads_note(self, rel: str) -> Session:
+        self.tool("mcp__my-notes__read_note", {"path": rel}, "text", 1000)
+        return self
+
+    def runs(self, command: str) -> Session:
+        self.tool("Bash", {"command": command}, "text", 1000)
+        return self
+
+    def attaches(self, *paths: Path) -> Session:
+        self.add("attachment", attachment={"type": "instructions", "files": [{"path": str(path), "content": "text"} for path in paths]})
+        return self
+
+    def ends(self, account: str = "", days: float = 0) -> Path:
+        path = self.save(config_dir(self.world, account))
+        at = time.time() - days * 86400
+        os.utime(path, (at, at))
+        return path
+
+
+OPENS = {
+    "the read tool": lambda session, path: session.reads(path),
+    "the read tool, for a copy": lambda session, path: session.reads(folder(session.world, project=SHOP) / path.name),
+    "the vault's tool": lambda session, path: session.reads_note(f"Memory/{path.name}"),
+    "a shell command": lambda session, path: session.runs(f"cat {path.as_posix()}"),
+    "an attachment": lambda session, path: session.attaches(path),
+}
+
+
+def unopened(world: Path, tidying: Tidying, view: AccountView | None = None) -> set[str]:
+    named = ids(world, view)
+    return {named[id] for id in answer(tidying, view)["unopened"]}
+
+
+@pytest.mark.parametrize("way", OPENS)
+@pytest.mark.parametrize("days, is_listed", [(59, False), (61, True)])
+def test_a_memory_a_session_opened_in_the_last_60_days_isnt_listed(world, tidying, way, days, is_listed):
+    vault = world / "my-vault/Memory"
+    path = remember(vault, "style", "Short words.", days=70)
+    remember(vault, "other", "Another.", days=70)
+    copied = remember(folder(world, project=SHOP), "style", "Short words.")
+    copied.write_bytes(path.read_bytes())
+    (copied.parent / ".erudition-mirror.json").write_text(
+        json.dumps({"schema": 1, "files": {"style.md": memories.digest(path.read_bytes())}}), encoding="utf-8")
+    OPENS[way](Session(world), path).ends(days=days)
+    Session(world).ends(days=80)
+    assert answer(tidying)["days"] == 60
+    assert unopened(world, tidying) == ({"style", "other"} if is_listed else {"other"})
+
+
+def test_a_project_memory_is_opened_in_its_own_folder_alone(world, tidying):
+    """Two of one name: the session opened one."""
+    one, _ = (remember(folder(world, project=project), "notes", f"Of {project}.", title=project, days=70) for project in (GARDEN, SHOP))
+    Session(world).reads(one).ends(days=1)
+    Session(world).ends(days=80)
+    assert unopened(world, tidying) == {SHOP}
+
+
+def test_the_index_naming_a_memory_doesnt_open_it(world, tidying):
+    remember(folder(world), "style", "Short words.", days=70)
+    index = folder(world) / "MEMORY.md"
+    index.write_text("- [Style](style.md): short words\n", encoding="utf-8")
+    Session(world).attaches(index).reads(index).runs(f"cat {index.as_posix()}").ends(days=1)
+    Session(world).ends(days=80)
+    assert unopened(world, tidying) == {"style"}
+
+
+def test_sessions_that_reach_back_34_days_say_only_that(world, tidying):
+    remember(folder(world), "style", "Short words.", days=70)
+    Session(world).ends(days=34.5)
+    Session(world).ends(days=1)
+    said = answer(tidying)
+    assert (said["days"], said["unopened"]) == (34, [])
+
+
+@pytest.mark.parametrize("days, created_days, is_listed", [(10, None, False), (59.9, None, False), (60.1, None, True), (10, 70, True), (70, 10, False)])
+def test_a_memory_is_as_old_as_it_says_or_else_as_its_file(world, tidying, days, created_days, is_listed):
+    created = "" if created_days is None else (dt.datetime.now() - dt.timedelta(days=created_days)).date().isoformat()
+    remember(folder(world), "style", "Short words.", days=days, created=created)
+    Session(world).ends(days=80)
+    assert unopened(world, tidying) == ({"style"} if is_listed else set())
+
+
+@pytest.fixture
+def clock(monkeypatch) -> test_changes.Clock:
+    """The time of now, moved on by a test."""
+    made = test_changes.Clock(monkeypatch)
+    made.ahead = dt.timedelta(0)
+    return made
+
+
+class Watched(sessions.ClaudeCode):
+    """Claude Code's provider that keeps which transcripts were read from
+    their start, and holds each back until `may_read` is set."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.opened: list[Path] = []
+        self.begun, self.may_read = threading.Event(), threading.Event()
+        self.may_read.set()
+
+    def open(self, transcript: Path) -> sessions.ClaudeReader:
+        self.opened.append(transcript)
+        self.begun.set()
+        assert self.may_read.wait(60)
+        return super().open(transcript)
+
+
+@pytest.fixture
+def provider(monkeypatch) -> Iterator[Watched]:
+    made = Watched()
+    monkeypatch.setitem(sessions.PROVIDERS, "claude", made)
+    yield made
+    made.may_read.set()
+
+
+def aged(world: Path, *names: str) -> list[Path]:
+    """Memories of the Garden's folder that are old enough to ask about, in
+    a world whose sessions reach back far enough."""
+    Session(world).ends(days=80)
+    return [remember(folder(world), name, f"About {name}.", days=70) for name in names]
+
+
+def grow(transcript: Path, session: Session, path: Path) -> None:
+    written = len(session.lines)
+    session.reads(path)
+    with transcript.open("a", encoding="utf-8", newline="\n") as file:
+        file.write("".join(line + "\n" for line in session.lines[written:]))
+
+
+def test_a_session_that_goes_on_is_read_on_from_where_it_was(world, tidying, provider):
+    one, two, _ = aged(world, "one", "two", "three")
+    session = Session(world).reads(one)
+    transcript = session.ends()
+    Session(world).ends(days=2)
+    assert unopened(world, tidying) == {"two", "three"}
+    assert len(provider.opened) == 2
+    grow(transcript, session, two)
+    assert unopened(world, tidying) == {"three"}
+    assert len(provider.opened) == 2
+
+
+def test_a_session_that_goes_on_meanwhile_doesnt_keep_the_answer_from_being_ready(world, tidying, provider, monkeypatch):
+    monkeypatch.setattr(memoryuse, "WAIT", 0)
+    one, _ = aged(world, "one", "two")
+    session = Session(world).reads(one)
+    transcript = session.ends()
+    until = time.monotonic() + 60
+    while (said := tidying.document(None))["state"] == "reading" and time.monotonic() < until:
+        grow(transcript, session, one)
+        time.sleep(0.01)
+    assert said["state"] == "ready"
+    assert unopened(world, tidying) == {"two"}
+
+
+def test_no_session_is_read_when_nothing_is_left_to_find_out(world, tidying, provider):
+    """No memory is old; or the newest session opened each that is."""
+    remember(folder(world), "young", "About it.", days=3)
+    Session(world).ends(days=80)
+    Session(world).ends(days=9)
+    assert unopened(world, tidying) == set()
+    assert provider.opened == []
+
+
+def test_while_it_reads_the_groups_are_there_already(world, tidying, provider, monkeypatch):
+    monkeypatch.setattr(memoryuse, "WAIT", 0.05)
+    one, _ = aged(world, "one", "two")
+    remember(folder(world, project=SHOP), "one", "Of the shop.")
+    Session(world).reads(one).ends(days=1)
+    provider.may_read.clear()
+    said = tidying.document(None)
+    assert (said["state"], len(said["same"]), said["unopened"], said["days"]) == ("reading", 1, [], 60)
+    provider.may_read.set()
+    assert unopened(world, tidying) == {"two"}
+
+
+@pytest.mark.parametrize("refusals", [1, 2])
+def test_a_transcript_that_cant_be_opened_for_a_moment_is_waited_for(world, tidying, monkeypatch, refusals):
+    """Not told meanwhile that its memory wasn't opened. The refusal stands
+    in for a file Windows holds, or too many open ones."""
+    one, _ = aged(world, "one", "two")
+    path = Session(world).reads(one).ends(days=1)
+    real, left = Path.open, [refusals]
+
+    def refuses(self, *args, **kwargs):
+        if self == path and left[0]:
+            left[0] -= 1
+            raise PermissionError(13, "Permission denied")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", refuses)
+    assert unopened(world, tidying) == {"two"}
+    assert left == [0]
+
+
+def test_a_transcript_that_cant_be_read_is_left_out_and_said_once(world, tidying, monkeypatch, capsys):
+    """Until it can be read. What was known of it before still counts."""
+    one, two, _ = aged(world, "one", "two", "three")
+    session = Session(world).reads(one)
+    path = session.ends(days=1)
+    assert unopened(world, tidying) == {"two", "three"}
+    grow(path, session, two)
+    real = sessions.ClaudeReader.read
+
+    def fails(self) -> sessions.Record:
+        if self.path == path:
+            raise KeyError("secret")
+        return real(self)
+
+    monkeypatch.setattr(sessions.ClaudeReader, "read", fails)
+    assert unopened(world, tidying) == unopened(world, tidying) == {"two", "three"}
+    told = capsys.readouterr().err
+    assert told.count("(KeyError)") == 1 and "secret" not in told and path.name not in told
+    monkeypatch.setattr(sessions.ClaudeReader, "read", real)
+    assert unopened(world, tidying) == {"three"}
+
+
+def test_a_folder_a_session_named_counts_for_where_it_leads_now(world, tidying):
+    aged(world, "one")
+    remember(folder(world, project=SHOP), "one", "Of the shop.", title="shop", days=70)
+    shortcut = world / "code/remembered"
+    ui_world.link(shortcut, folder(world))
+    Session(world).reads(shortcut / "one.md").ends(days=1)
+    assert unopened(world, tidying) == {"shop"}
+    os.unlink(shortcut)
+    ui_world.link(shortcut, folder(world, project=SHOP))
+    assert unopened(world, tidying) == {"one"}
+
+
+def test_the_answer_moves_on_with_the_clock(world, tidying, clock):
+    """A memory gets old, and the session that opened another is long over."""
+    one, _ = aged(world, "one", "two")
+    remember(folder(world), "young", "About it.", days=58)
+    Session(world).reads(one).ends(days=55)
+    assert unopened(world, tidying) == {"two"}
+    clock.passes(days=3)
+    assert unopened(world, tidying) == {"two", "young"}
+    clock.passes(days=3)
+    assert unopened(world, tidying) == {"one", "two", "young"}
+
+
+def test_the_sessions_reach_back_a_day_further_each_day(world, tidying, clock):
+    aged(world, "one")
+    for path in (world / "home").rglob("*.jsonl"):
+        path.unlink()
+    Session(world).ends(days=58.5)
+    assert answer(tidying)["days"] == 58
+    clock.passes(days=1)
+    assert (answer(tidying)["days"], unopened(world, tidying)) == (59, set())
+    clock.passes(days=1)
+    assert (answer(tidying)["days"], unopened(world, tidying)) == (60, {"one"})
+
+
+def test_every_account_must_have_sessions_that_far_back(world, tidying):
+    """Its sessions of before could have opened what the personal account's
+    didn't. One without any session hides none."""
+    aged(world, "one")
+    assert unopened(world, tidying) == {"one"}
+    Session(world).ends("acme", days=20.5)
+    assert (answer(tidying)["days"], unopened(world, tidying)) == (20, set())
+
+
+def test_a_text_changed_at_once_to_one_as_long_is_seen(world, tidying):
+    """Two writes in one tick of the clock that dates files."""
+    one = remember(folder(world), "one", text_of(0, 20))
+    remember(folder(world), "two", text_of(0, 20))
+    assert same(world, tidying) == [{"one", "two"}]
+    before = one.stat()
+    one.write_text(one.read_text(encoding="utf-8").replace(text_of(0, 20), text_of(100, 20)), encoding="utf-8", newline="\n")
+    os.utime(one, ns=(before.st_atime_ns, before.st_mtime_ns))
+    assert one.stat().st_size == before.st_size
+    assert same(world, tidying) == []
+
+
+def test_the_server_ends_while_a_transcript_is_read(world, provider):
+    aged(world, "one")
+    Session(world).ends(days=1)
+    provider.may_read.clear()
+    made = Tidying(ui_world.config())
+    asking = threading.Thread(target=made.document, args=(None,))
+    asking.start()
+    assert provider.begun.wait(60)
+    made.stop()
+    asking.join(60)
+    provider.may_read.set()
+    assert made.sessions.worker is not None
+    made.sessions.worker.join(60)
+    assert not asking.is_alive() and not made.sessions.worker.is_alive()
+
+
+# --- each account its own (eval 3) -------------------------------------------------------------
+
+
+WRITING = "Memory/writing.md"
+
+
+def test_an_account_is_told_nothing_of_a_memory_it_cant_see(world, tidying):
+    """Its answer is the same, letter by letter, before and after the
+    personal account has memories that repeat its own and sessions that
+    opened what both may read."""
+    view = acme(world, WRITING)
+    shared = remember(world / "my-vault/Memory", "writing", "Short words.", days=70)
+    own = remember(folder(world, "acme", SHOP), "oven", text_of(0, 40), days=70)
+    remember(folder(world, "acme", SHOP), "till", "The till.", days=70)
+    Session(world).ends("acme", days=80)
+    before = answer(tidying, view)
+    assert {ids(world, view)[id] for id in before["unopened"]} == {"writing", "oven", "till"}
+    assert (before["same"], before["kept"]) == ([], 0)
+    remember(world / "my-vault/Memory", "personal oven", text_of(0, 40), days=70)
+    remember(folder(world), "oven", text_of(0, 40), days=70)
+    remember(folder(world), "till", "Another till.", days=70)
+    Session(world).reads(shared).reads(own).ends(days=1)
+    Session(world).ends(days=90)
+    assert sorted(map(sorted, same(world, tidying))) == [["oven", "personal oven"], ["till"]]
+    assert unopened(world, tidying) == {"personal oven", "oven", "till"}
+    assert answer(tidying, view) == before
+    assert json.dumps(answer(Tidying(ui_world.config()), view)) == json.dumps(before)
+
+
+def test_what_an_account_opened_is_said_by_its_own_sessions(world, tidying):
+    """The personal account sees the sessions of all."""
+    shared = remember(world / "my-vault/Memory", "writing", "Short words.", days=70)
+    remember(world / "my-vault/Memory", "private", "Long words.", days=70)
+    for account in ("", "acme"):
+        Session(world).ends(account, days=80)
+    Session(world).reads(shared).ends("acme", days=1)
+    assert unopened(world, tidying, acme(world, WRITING)) == set()
+    assert unopened(world, tidying) == {"private"}
+
+
+def test_an_account_that_lost_a_memory_hears_no_more_of_it(world, tidying):
+    remember(world / "my-vault/Memory", "writing", text_of(0, 40), days=70)
+    remember(folder(world, "acme", SHOP), "own", text_of(0, 40), days=10)
+    Session(world).ends("acme", days=80)
+    assert unopened(world, tidying, acme(world, WRITING)) == {"writing"}
+    assert same(world, tidying, acme(world, WRITING)) == [{"writing", "own"}]
+    said = answer(tidying, acme(world))
+    assert (said["same"], said["unopened"]) == ([], [])
+
+
+def test_a_link_in_an_accounts_folder_shows_it_no_other_accounts_session(world, tidying):
+    shared = remember(world / "my-vault/Memory", "writing", "Short words.", days=70)
+    Session(world).ends("acme", days=80)
+    Session(world).ends(days=90)
+    Session(world).reads(shared).ends(days=1)
+    ui_world.link(config_dir(world, "acme") / "projects/-linked", config_dir(world, "") / "projects/-code")
+    assert unopened(world, tidying, acme(world, WRITING)) == {"writing"}
+
+
+def test_the_account_that_asks_last_is_read_for_first(world, tidying, provider, monkeypatch):
+    """However many sessions the personal account's question has still to read."""
+    monkeypatch.setattr(memoryuse, "WAIT", 0)
+    aged(world, "one")
+    remember(folder(world, "acme", SHOP), "own", "About it.", days=70)
+    Session(world).ends("acme", days=80)
+    theirs = [Session(world).ends(days=day) for day in range(1, 4)]
+    own = Session(world).ends("acme", days=50)
+    provider.may_read.clear()
+    assert tidying.document(None)["state"] == "reading"
+    assert provider.begun.wait(60)
+    assert tidying.document(acme(world))["state"] == "reading"
+    provider.may_read.set()
+    assert unopened(world, tidying) == {"one", "own"}
+    assert provider.opened[:2] == [theirs[0], own]

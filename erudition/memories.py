@@ -95,6 +95,19 @@ class Place:
 
 
 @dataclass(frozen=True)
+class Held:
+    """A memory as it lies in its place, without what only a transcript tells."""
+
+    id: str
+    place: Place
+    name: str
+    title: str
+    text: str
+    version: str
+    modified: str
+
+
+@dataclass(frozen=True)
 class _IndexLine:
     """A line taken out of an index: where it stood and the line before it."""
 
@@ -160,9 +173,22 @@ class Memories:
     def known(self) -> list[dict[str, Any]]:
         """Every memory the viewer may see with its `id`, `title`, `text` and
         `modified`, in no order: what can be said without a transcript."""
-        return [{"id": _memory_id(place.key, path.name), "title": _described_text(path.name, text)["title"], "text": text,
-                 "modified": _modified(path)}
-                for place in self._folders() for path, data in self._items(place) for text in [_text(data)]]
+        return [{"id": one.id, "title": one.title, "text": one.text, "modified": one.modified} for one in self.held()]
+
+    def held(self) -> Iterator[Held]:
+        """As `known`, each with its place, its file's name and its version."""
+        for place in self._folders():
+            for path, data in self._items(place):
+                text = _text(data)
+                yield Held(_memory_id(place.key, path.name), place, path.name, _described_text(path.name, text)["title"], text,
+                           digest(data), _modified(path))
+
+    def copies(self) -> Iterator[tuple[Path, str]]:
+        """The folder and the name of each file that Erudition mirrored from
+        the vault's memories."""
+        for place in self._folders():
+            for name in self._mirrored(place):
+                yield place.folder, name
 
     def change(self, id: str, version: str, text: str) -> dict[str, Any]:
         """Replace a memory's whole text, keeping the newline it uses."""
@@ -303,7 +329,7 @@ class Memories:
     def _items(self, place: Place) -> Iterator[tuple[Path, bytes]]:
         """The place's memories with their bytes, without the copies
         Erudition mirrored there from the vault."""
-        mirrored = self._made(place.folder / RECORD, lambda: _mirrored(place))
+        mirrored = self._mirrored(place)
         for path in self._files(place):
             try:
                 data = self._data(place, path)
@@ -311,6 +337,9 @@ class Memories:
                 continue
             if data is not None and mirrored.get(path.name) != digest(data):
                 yield path, data
+
+    def _mirrored(self, place: Place) -> dict[str, str]:
+        return self._made(place.folder / RECORD, lambda: _mirrored(place))
 
     def _find(self, id: str) -> tuple[Place, Path]:
         for place in self._folders():
