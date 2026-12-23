@@ -9,7 +9,7 @@ import subprocess
 from pathlib import Path
 
 import pytest
-from repo_world import HOST, build, clone, git, with_grant
+from repo_world import HOST, REPOS, build, clone, git, with_grant
 
 from erudition import access, denyrules, doctor, hook_account, hooks
 from erudition.access import load_lock
@@ -626,9 +626,8 @@ def test_a_lying_repo_opens_nothing(world):
     origin that borrows the account's."""
     for name in ("JAT", "Kestrel"):
         config = world.code / name / ".git/config"
-        config.write_text(_rewrite("https://github.com/Tundra/", "https://github.com/Ralf090102/")
-                          + _rewrite("https://github.com/Tundra/", "git@github.com:Ralf090102/")
-                          + config.read_text(encoding="utf-8"), encoding="utf-8")
+        owner = REPOS[name].rpartition("/")[0] + "/"
+        config.write_text(_rewrite("https://github.com/Tundra/", owner) + config.read_text(encoding="utf-8"), encoding="utf-8")
     borrows = clone(world.code, "Borrows", None)
     with (borrows / ".git/config").open("a", encoding="utf-8") as config:
         config.write(f"[include]\n\tpath = {(world.code / 'Playground/.git/config').as_posix()}\n")
