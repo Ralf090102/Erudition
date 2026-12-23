@@ -120,10 +120,12 @@ def _knows_acme(root: Path, monkeypatch, vault: str) -> None:
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(root / "home/.claude-acme"))
 
 
-def test_a_refused_command_names_the_account_of_the_folders_vault(machine, monkeypatch, capsys):
+@pytest.mark.parametrize("knows_it, named", [("mine", "acme"), ("other", "foreign")])
+def test_a_refused_command_names_the_account_of_this_machines_vault(machine, monkeypatch, capsys, knows_it, named):
+    """Never that of the vault an `erudition.toml` in the folder leads to (v21/22)."""
     _write(machine / "shell/erudition.toml", f"vault_path = '{machine / 'other'}'\n")
-    _knows_acme(machine, monkeypatch, "other")
-    assert _said(capsys, "bootstrap")[1].strip().endswith("(this is acme).")
+    _knows_acme(machine, monkeypatch, knows_it)
+    assert _said(capsys, "bootstrap")[1].strip().endswith(f"(this is {named}).")
 
 
 def test_an_accounts_session_start_reads_the_configs_manifest(machine, monkeypatch, capsys):

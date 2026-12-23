@@ -16,31 +16,118 @@ machine where the vault comes only from that folder.
 from __future__ import annotations
 
 import importlib
+import os
 import sys
 from pathlib import Path
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Sequence
+
+    from erudition.access import Account
+
+_READ_THE_WORKING_FOLDERS_VAULT = ("erudition pending", "erudition digest --stats")
 
 
 def account_refusal(what: str, rest: list[str]) -> str | None:
     """Why `what` may not run here, else None: it runs only for the
     personal account (a shell without CLAUDE_CONFIG_DIR, or one whose
-    config folder resolves to it)."""
+    config folder is the personal one in every vault concerned)."""
     from erudition import access
 
     if access.env_config_dir() is None:
         return None
-    if "--vault" in rest[:-1]:
-        vault = Path(rest[rest.index("--vault") + 1]).expanduser()
-    else:
-        try:
-            from erudition.config import from_working_folder
+    named, home = _options(rest)
+    found: list[Path | None] = []
+    if what in _READ_THE_WORKING_FOLDERS_VAULT:
+        found = working_folders_vault()
+    elif not named:
+        named = _vaults_doctor_finds(home)
+    account = account_here(named, found)
+    return None if account.kind == "personal" else refusal(what, account.id)
 
-            vault = from_working_folder().vault_path
-        except Exception:  # noqa: BLE001
-            vault = Path(".")
-    account = access.current_account(vault)
-    if account.kind == "personal":
-        return None
-    return refusal(what, account.id)
+
+def account_here(named: Sequence[Path], found: Sequence[Path | None] = ()) -> Account:
+    """The account this process runs under, asked of every vault concerned:
+    this machine's own, which the working folder never says, and the one the
+    command would read, `named` to it or `found` through an `erudition.toml`
+    in the working folder. One config folder can be the personal account's
+    in a vault and a work account's in another, so it is personal only when
+    each of them says so, and else what the first of them that doesn't calls
+    it. One that is `found` can take that away and never give it. None is a
+    vault that can't be told: like a lock that can't be read, it says it of
+    no folder but Claude Code's own default."""
+    from erudition.config import configured_vault_path
+
+    vouching: list[Path | None] = [*named]
+    try:
+        if own := configured_vault_path():
+            vouching.insert(0, own)
+    except (OSError, RuntimeError, ValueError):
+        vouching.insert(0, None)
+    said = [_account_in(vault) for vault in (*(vouching or [None]), *found)]
+    return next((account for account in said if account.kind != "personal"), said[0])
+
+
+def _account_in(vault: Path | None) -> Account:
+    from erudition import access
+
+    lock: access.AccessTable | access.LockProblem = access.LockProblem("unreadable")
+    if vault is not None:
+        try:
+            lock = access.load_lock(vault)
+        except (OSError, ValueError):
+            pass
+    return access.current_account(vault or Path("."), lock=lock)
+
+
+def named_vault(given: str | None) -> list[Path]:
+    """The folder `--vault` names, as a list, empty without one. With a `~`
+    it is two where both are there: `lint` takes that for the home folder,
+    and `doctor`, `bootstrap` and `upgrade` for a folder of that name."""
+    if not given:
+        return []
+    from_home, as_it_is = Path(os.path.expanduser(given)), Path(given)
+    return [from_home, as_it_is] if from_home != as_it_is and as_it_is.is_dir() else [from_home]
+
+
+def working_folders_vault() -> list[Path | None]:
+    """The vault of a command that takes `config.from_working_folder`, as a
+    list, empty when it has none: the command says so and reads nothing."""
+    from erudition.config import EruditionConfigError, from_working_folder
+
+    try:
+        return [from_working_folder().vault_path]
+    except EruditionConfigError:
+        return []
+    except (OSError, RuntimeError, ValueError):
+        return [None]
+
+
+def _options(rest: list[str]) -> tuple[list[Path], Path]:
+    """The vault of `--vault` and the folder of `--home`, spelled in any way
+    argparse takes: `--vault x`, `--vault=x`, shortened, or twice, when the
+    last one counts. Options that the command will refuse name nothing."""
+    import argparse
+
+    parser = argparse.ArgumentParser(add_help=False, exit_on_error=False)
+    parser.add_argument("--vault")
+    parser.add_argument("--home")
+    try:
+        given = parser.parse_known_args(rest)[0]
+    except argparse.ArgumentError:
+        return [], Path.home()
+    return named_vault(given.vault), Path(given.home) if given.home else Path.home()
+
+
+def _vaults_doctor_finds(home: Path) -> list[Path]:
+    """Where `doctor`, `bootstrap` and `upgrade` look without `--vault`: the
+    current folder when it is a vault, and the one `home`'s config names."""
+    from erudition import bootstrap
+
+    here, configured = Path.cwd(), bootstrap.user_config(home).get("vault_path")
+    found = [here] if bootstrap.not_a_vault(here, bootstrap.configured_manifest_path(home)) is None else []
+    return [*found, Path(os.path.expanduser(configured))] if isinstance(configured, str) and configured else found
 
 
 def refusal(what: str, account_id: str) -> str:

@@ -993,18 +993,15 @@ def _run_as(args: Namespace) -> int:
     from erudition.config import from_machine
     from erudition.vault import Vault
 
-    given = Path(args.vault).expanduser() if args.vault else None
-    account, lock, vault = _asking(given)
+    named, is_whole = cli.named_vault(args.vault), (args.scope or "").strip() in ("", access.PERSONAL)
+    given = named[0] if named else None
+    account = cli.account_here(named, cli.working_folders_vault() if is_whole and not named else ())
     is_personal = account.kind == "personal"
     if is_personal:
-        if args.scope is None:
-            return _run_whole(args)
         vault = _folder(args.vault) if given else from_machine().vault_path
         lock = access.load_lock(vault)
     name = access.run_as(account, args.scope, lock)
-    if name is None:
-        return _run_whole(args)
-    assert vault is not None and isinstance(lock, access.AccessTable)
+    assert name is not None and vault is not None and isinstance(lock, access.AccessTable)
     if given and not is_personal and not access.same_folder(given, vault):
         raise access.AccessRefused(f"{name} can lint this machine's vault only")
     try:
@@ -1017,12 +1014,13 @@ def _run_as(args: Namespace) -> int:
         return 2
 
 
-def _asking(given: Path | None) -> tuple[Account, AccessTable | LockProblem, Path | None]:
-    """The account this process runs under, the lock that says so and the
-    vault it is in: this machine's. Only on a machine without one is it the
-    vault named with `--vault`; an `erudition.toml` in the working folder,
-    which a session can write, never says it."""
-    from erudition import access
+def _on_this_machine(given: Path | None) -> tuple[Account, AccessTable | LockProblem, Path | None]:
+    """What this machine's own vault calls an account that isn't personal
+    everywhere (`cli.account_here`), with that vault's lock and the vault.
+    Only on a machine without one is it the vault named with `--vault`; an
+    `erudition.toml` in the working folder, which a session can write, never
+    says it."""
+    from erudition import access, cli
     from erudition.config import configured_vault_path
 
     vault: Path | None = None
@@ -1040,11 +1038,20 @@ def _lint_as(view: AccountView, declared: Vault, paths: list[str]) -> int:
     name. A path that names none gets one line, whatever the reason."""
     if declared.interface is None:
         print(_OFF)
+    if is_personal and is_whole:
+        return _run_whole(args)
+    lock: AccessTable | LockProblem
+    vault: Path | None
         return 0
     seen = Seen.of(declared.path, declared.interface, Reach.of(declared, view))
     findings, asked = lint_seen(seen), [_named(declared.path, given) for given in paths]
     for given, named in zip(paths, asked, strict=True):
         if not any(_is_named(rel, named) for rel in seen.scan.files):
+    else:
+        own, lock, vault = _on_this_machine(given)
+        if own.kind == "personal":
+            raise access.AccessRefused(f"the vault this would read knows this Claude account as {account.id}, not as the personal one")
+        account = own
             print(f"{_on_one_line(given)}: not a note this account can lint")
 
     def wanted(rel: str) -> bool:
