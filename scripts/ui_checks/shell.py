@@ -237,7 +237,7 @@ def check_with_motion_everything_settles(site: Callable[..., Site]) -> None:
     assert abs(used - 88.5 / 200) < 0.02, f"{used:.0%} of the bar is filled"
     page.locator("summary", has_text="Read 4 notes").click()
     page.wait_for_timeout(500)
-    assert page.locator("#story details a").all_inner_texts() == ["Beds", "Garden", "Oven", "Bakery"]
+    assert inner_texts(page.locator("#story details a")) == ["Beds", "Garden", "Oven", "Bakery"]
     go(page, "#/")
     page.wait_for_timeout(500)
     assert page.evaluate("getComputedStyle(document.getElementById('app')).opacity") == "1"
@@ -347,7 +347,7 @@ def check_the_rails_current_item_follows_the_route(site: Callable[..., Site]) ->
         go(page, at)
         page.locator("#rail .projects a").first.wait_for()
         marked = page.locator("#rail [aria-current=page]")
-        assert marked.count() == (1 if current else 0), (at, marked.all_inner_texts())
+        assert marked.count() == (1 if current else 0), (at, inner_texts(marked))
         if current:
             assert marked.locator(".name").inner_text() == current, (at, marked.inner_text())
 
@@ -501,14 +501,14 @@ def check_the_rail_draws_its_names_without_its_data(site: Callable[..., Site]) -
     with page.expect_response(ASKED_HOME):
         come_back(page)
     page.locator(".memory").first.wait_for()
-    assert rail.locator(".places .name").all_inner_texts() == NAV
+    assert inner_texts(rail.locator(".places .name")) == NAV
     assert rail.locator(".places .count").count() == rail.locator(".projects, .machines").count() == 0
     page.unroute(ASKED_HOME)
     page.route(ASKED_HOME, lambda route: route.fulfill(status=500, json={"error": "disk full"}))
     with page.expect_response(ASKED_HOME):
         come_back(page)
     page.locator(".memory").first.wait_for()
-    assert rail.locator(".places .name").all_inner_texts() == NAV
+    assert inner_texts(rail.locator(".places .name")) == NAV
     page.unroute(ASKED_HOME)
     railed(page)
     poll(page)
@@ -580,7 +580,7 @@ def check_the_bar_draws_the_data_to_a_pixel(site: Callable[..., Site]) -> None:
 
 def said(where: Locator) -> list[str]:
     """Each element's words, in lower case: mono labels draw in capitals."""
-    return [squeeze(text).lower() for text in where.all_inner_texts()]
+    return [squeeze(text).lower() for text in inner_texts(where)]
 
 
 def kilo(tokens: int) -> str:

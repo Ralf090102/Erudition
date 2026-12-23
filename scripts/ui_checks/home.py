@@ -184,7 +184,7 @@ def check_the_fullest_thread_is_the_panel_and_the_rest_are_cards(site: Callable[
     assert "accent" in (panel.locator(".numeral").first.get_attribute("class") or ""), "87 % is near its limit"
     assert panel.locator(".ridge svg").count() == 1 and panel.locator(".ridge circle.mark").count() == 3
     assert panel.locator(".ridge line.limit").count() == 1, "the dashed compaction line"
-    assert [text.upper() for text in panel.locator(".legend-row li").all_inner_texts()] == ["CONVERSATION", "TOOL RESULTS", "SERVERS", "MEMORY", "SYSTEM"]
+    assert [text.upper() for text in inner_texts(panel.locator(".legend-row li"))] == ["CONVERSATION", "TOOL RESULTS", "SERVERS", "MEMORY", "SYSTEM"]
     cards = working.locator(".thread-card:not(.feature)")
     assert cards.count() == 2
     assert squeeze(cards.nth(0).inner_text()).upper().startswith("A ATLAS · MY-LAPTOP IMPORT THE OLD TICKETS 36%")
@@ -558,7 +558,7 @@ def check_no_log_lines_today_shows_yesterdays_last_three(site: Callable[..., Sit
     s = stubbed(site, threads(), yesterday)
     today = section(s.page, "Today")
     assert today.locator("h3").inner_text() == "Yesterday"
-    shown = [squeeze(text) for text in today.locator(".timeline li").all_inner_texts()]
+    shown = [squeeze(text) for text in inner_texts(today.locator(".timeline li"))]
     assert shown == ["Yesterday's line 5 Garden", "Yesterday's line 4 Garden", "Yesterday's line 3 Garden"], (shown, today.inner_text())
 
 
@@ -612,7 +612,7 @@ def check_waiting_shows_at_most_five_a_kind_and_all_opens_with_a_way_back(site: 
     page.wait_for_selector("#app[aria-busy=false]")
     title(page, "Waiting on you")
     assert page.locator("#app .item", has_text=re.compile(r"Check \d failed")).count() == 7
-    groups = page.locator("#app section h2").all_inner_texts()
+    groups = inner_texts(page.locator("#app section h2"))
     assert groups and len(groups) == len(set(groups)), groups
     page.locator("#bar").get_by_role("link", name="Home").click()
     title(page, DAY)
@@ -624,7 +624,7 @@ def check_the_waiting_route_filtered_to_a_project_lists_only_its_items(site: Cal
     items = s.page.locator("#app .item")
     drafts = [item for item in s.document()["needs_you"]["items"] if item.get("project") == "Garden"]
     assert items.count() == len(drafts) and len(drafts) > 5, (items.count(), len(drafts))
-    assert all("Garden" in text for text in items.all_inner_texts())
+    assert all("Garden" in text for text in inner_texts(items))
     assert "Bakery" not in s.page.locator("#app").inner_text()
     assert s.page.get_by_role("link", name=re.compile("every project", re.I)).get_attribute("href") == "#/waiting"
 
@@ -923,7 +923,7 @@ def check_approve_edit_and_discard(site: Callable[..., Site]) -> None:
     s.page.get_by_role("button", name="Save and approve").click()
     draft(s, "Labelled the photos").get_by_role("button", name="Discard").click()
     assert band_count(s.page, "Waiting") == "7" and s.page.title() == "(7) Erudition"
-    assert s.page.locator(".toast").all_inner_texts() == ["Approved.\nUndo", "Discarded.\nUndo"]
+    assert inner_texts(s.page.locator(".toast")) == ["Approved.\nUndo", "Discarded.\nUndo"]
     assert D1 in waiting_in(s, MARCH_5), "sent before the undo time was over"
     until(lambda: not waiting_in(s, MARCH_5) and not waiting_in(s, MARCH_10) and len(verdicts.read(s.vault)[0]) == 2)
     assert "- [[Bakery]] Planned the spring menu → Two questions (auto:session, acme) ^d1" in log_of(s, MARCH_5)
