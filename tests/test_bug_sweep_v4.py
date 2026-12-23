@@ -6,6 +6,7 @@ import contextlib
 import os
 import subprocess
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -119,7 +120,8 @@ def test_a_stalled_mklink_is_an_oserror(tmp_path, monkeypatch):
     def stalled(*args, **kwargs):
         raise subprocess.TimeoutExpired(args[0], 30)
 
-    monkeypatch.setattr(os, "name", "nt")
+    monkeypatch.setattr(bootstrap, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(bootstrap.programs, "require", lambda name, path=None: name)
     monkeypatch.setattr(subprocess, "run", stalled)
-    with pytest.raises(OSError):
+    with pytest.raises(OSError, match="mklink /J timed out"):
         bootstrap._make_link(tmp_path / "link", tmp_path)

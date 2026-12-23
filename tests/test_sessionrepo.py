@@ -4,6 +4,7 @@ project's repo's (erudition/sessionrepo.py), on `page_world`: Bakery's repo is
 
 from __future__ import annotations
 
+import dataclasses
 import subprocess
 from pathlib import Path
 
@@ -11,8 +12,9 @@ import pytest
 
 import page_world
 import ui_world
-from erudition import access, sessionrepo
+from erudition import access, sessionrepo, vaultscan
 from erudition.access import AccountView
+from erudition.manifest import DEFAULT_MANIFEST_PATH
 
 
 @pytest.fixture
@@ -88,3 +90,36 @@ def test_a_worktree_inside_the_repo_is_a_checkout_of_its_own(world):
 
 def test_a_path_that_leaves_its_root_or_names_it_is_none(world):
     assert paths(world, [], "code/Shop-Site/../Other/README.md", "code/Shop-Site") == [None, None]
+
+
+def test_many_sessions_are_placed_as_one_is(world):
+    """`Projects` goes by notes that were read before, `of` and `roots` read
+    them now: the same for every folder and both accounts."""
+    vault = world / "my-vault"
+    garden, settings = vault / "01-Projects/Garden/Garden.md", vault / DEFAULT_MANIFEST_PATH
+    garden.write_text(garden.read_text(encoding="utf-8").replace("status:", "repo: git@example.com:me/Garden-Site.git\nstatus:"), encoding="utf-8")
+    settings.write_text(settings.read_text(encoding="utf-8") + '\n[automation.projects]\nTools = "Bakery"\nOdd = "Nobody"\n', encoding="utf-8")
+    git(world / "code/Shop-Site", "init", "-q", "-b", "main")
+    git(world / "code/Shop-Site", "commit", "-q", "--allow-empty", "-m", "start")
+    git(world / "code/Shop-Site", "worktree", "add", "-q", str(world / "home/live"), "-b", "live")
+    git(world / "code/Shop-Site", "worktree", "add", "-q", str(world / "code/Beside"), "-b", "beside")
+    for folder in ("code/Tools", "code/Odd", "code/Garden-Site/deep", "home/Shop-Site"):
+        (world / folder).mkdir(parents=True)
+    folders = [str(world / folder) for folder in (
+        "code/Shop-Site", "code/shop-site", "code/Shop-Site/specs", "code/Tools", "code/Odd", "code/Garden-Site/deep", "code/Beside", "code",
+        "code/Gone", "home/live", "home/Shop-Site", "home/.t3/worktrees/Shop-Site/x", "home/.t3/worktrees/Garden-Site/x",
+        "home/.t3/worktrees/Beside/x", "home/old/Tools/x", "home/a/Odd/Shop-Site", "home/../code/Shop-Site", "home", "my-vault",
+        "my-vault/01-Projects/Bakery", "elsewhere")] + ["", "Shop-Site"]
+    lock = access.load_lock(vault)
+    assert isinstance(lock, access.AccessTable)
+    names = set()
+    for view in (None, AccountView("acme", lock, vault)):
+        scan = vaultscan.Kept(vault).scan()
+        projects = sessionrepo.Projects(scan, view and dataclasses.replace(view, scan=scan))
+        for folder in folders:
+            one = sessionrepo.of(ui_world.config(), folder, view)
+            assert projects.of(folder, lambda name, see: see()) == (one and (one.repo, one.note.rel)), (folder, view and view.account)
+            names.add(one and one.repo)
+        for repo in ("Shop-Site", "Tools"):
+            assert projects.roots(repo, folders, lambda name, see: see()) == sessionrepo.roots(ui_world.config(), repo, folders)
+    assert names >= {None, "Shop-Site", "Tools", "Garden-Site", "Beside"}

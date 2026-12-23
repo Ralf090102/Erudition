@@ -7,16 +7,18 @@ import datetime
 import os
 from pathlib import Path
 
-from erudition.config import from_working_folder
+from erudition.config import from_machine
 from erudition.hook_account import err, inside, load_scope, refresh_deny_rules
 from erudition.vault import Vault
 
 
 def _launch(argv: list[str], vault: Path, env: dict[str, str] | None = None) -> None:
-    """Start a detached digest. A module attribute so tests can swap it."""
+    """Start a detached digest, in the vault: an `erudition.toml` of the repo
+    the hook runs in could name another manifest, and with it the
+    summarizer's command line. A module attribute so tests can swap it."""
     from erudition.launch import launch_detached
 
-    launch_detached(argv, vault, env)
+    launch_detached(argv, vault, env, cwd=vault)
 
 
 def _digest_session(hook_input: dict, config, manifest, account: str | None = None) -> None:
@@ -45,9 +47,9 @@ def _digest_session(hook_input: dict, config, manifest, account: str | None = No
 
 
 def session_end(hook_input: dict) -> None:
-    """Global SessionEnd. Config from the user-level file, never
-    $CLAUDE_PROJECT_DIR (this fires in every repo)."""
-    config = from_working_folder()
+    """Global SessionEnd. This fires in every repo, so the config is the
+    machine's, never the repo's or $CLAUDE_PROJECT_DIR's."""
+    config = from_machine()
     _digest_session(hook_input, config, Vault.of(config).manifest)
     refresh_deny_rules(config.vault_path)
 

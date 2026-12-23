@@ -7,7 +7,7 @@ import sys
 import pytest
 
 from erudition import manifest as manifest_module
-from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, host_key, load_manifest
+from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, host_key, load_manifest, same_path_key
 
 
 @pytest.fixture(autouse=True)
@@ -364,3 +364,22 @@ def _vault_with(tmp_path, body: str):
     path.parent.mkdir()
     path.write_text(body, encoding="utf-8")
     return tmp_path
+
+
+def test_two_names_compare_equal_only_where_the_disk_opens_one_file_for_both(tmp_path):
+    """Every letter that has another spelling, asked of the disk itself."""
+    letters = {letter: other for letter in map(chr, range(0x80, 0x20000)) if (other := same_path_key(letter)) != letter}
+    for letter in letters:
+        (tmp_path / f"{ord(letter):x} {letter}").touch()
+    apart = [f"{letter} {other}" for letter, other in letters.items() if not (tmp_path / f"{ord(letter):x} {other}").exists()]
+    assert apart == []
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+@pytest.mark.parametrize("one,other", [("Acme", "aCME"), ("\u00c4pfel", "\u00e4PFEL"), ("\u0416\u0443\u043a", "\u0436\u0423\u041a"),
+                                       ("\u03a9mega", "\u03c9MEGA")])
+def test_a_name_in_other_case_is_the_same_name_where_case_doesnt_count(tmp_path, monkeypatch, platform, one, other):
+    (tmp_path / one).touch()
+    assert (tmp_path / other).exists() or sys.platform.startswith("linux")
+    monkeypatch.setattr(manifest_module.sys, "platform", platform)
+    assert same_path_key(one) == same_path_key(other)

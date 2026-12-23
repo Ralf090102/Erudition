@@ -25,7 +25,6 @@ import json
 import os
 import posixpath
 import re
-import shutil
 import statistics
 import subprocess
 import threading
@@ -38,7 +37,7 @@ from typing import Any, Literal, TypeVar
 
 from erudition import (
     access, bootstrap, contextsettings, dailynote, denyrules, home, hook_account, lint, logline, objectives, projectnote, sessions,
-    summarise, themes, threads,
+    programs, summarise, themes, threads,
 )
 from erudition.access import AccountView
 from erudition.changes import Sources, Stamp
@@ -309,7 +308,7 @@ def bare_title(title: str) -> str:
 def _t3(thread: str) -> str | None:
     """T3 Code's command, when there is one and `thread` can be one of its threads."""
     # platform: T3 Code's sessions get its command's path in T3CODE_CLI_PATH.
-    command = shutil.which(os.environ.get("T3CODE_CLI_PATH") or "t3")
+    command = programs.find(os.environ.get("T3CODE_CLI_PATH") or "t3")
     return command if command and T3_THREAD_ID.fullmatch(thread) else None
 
 
