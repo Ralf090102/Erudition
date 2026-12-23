@@ -14,6 +14,7 @@
   "route": "GET /api/home",
   "status": 200,
   "answer": {
+   "generated_at": "<time>",
    "rail": {
     "state": "ok",
     "message": null,
@@ -229,7 +230,6 @@
     "vault_pin": "0.13.0"
    },
    "schema": 2,
-   "generated_at": "<time>",
    "host": "my-laptop",
    "erudition": "<version>",
    "needs_you": {
@@ -553,11 +553,11 @@
       "checked_at": "2026-03-10T05:00:00Z"
      }
     ],
-    "doctor_age_hours": 2.0,
+    "doctor_checked_at": "2026-03-10T06:00:00Z",
     "lint": {
      "errors": 0,
      "warnings": 0,
-     "age_hours": 5.0
+     "checked_at": "2026-03-10T03:00:00Z"
     },
     "pin": "0.13.0",
     "installed": "<version>"
@@ -654,12 +654,12 @@
     "motion": "system",
     "breakdown_open": "largest"
    },
+   "doctor_running": false,
    "counts": {
     "open": 0,
     "search": 0,
     "obsidian": 0
-   },
-   "doctor_running": false
+   }
   }
  },
  {
@@ -5166,6 +5166,7 @@
   "route": "GET /api/home",
   "status": 200,
   "answer": {
+   "generated_at": "<time>",
    "rail": {
     "state": "ok",
     "message": null,
@@ -5381,7 +5382,6 @@
     "vault_pin": "0.13.0"
    },
    "schema": 2,
-   "generated_at": "<time>",
    "host": "my-laptop",
    "erudition": "<version>",
    "needs_you": {
@@ -5705,11 +5705,11 @@
       "checked_at": "2026-03-10T05:00:00Z"
      }
     ],
-    "doctor_age_hours": 2.0,
+    "doctor_checked_at": "2026-03-10T06:00:00Z",
     "lint": {
      "errors": 0,
      "warnings": 0,
-     "age_hours": 5.0
+     "checked_at": "2026-03-10T03:00:00Z"
     },
     "pin": "0.13.0",
     "installed": "<version>"
@@ -5807,12 +5807,12 @@
     "motion": "system",
     "breakdown_open": "largest"
    },
+   "doctor_running": false,
    "counts": {
     "open": 0,
     "search": 1,
     "obsidian": 0
-   },
-   "doctor_running": false
+   }
   }
  },
  {

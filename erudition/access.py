@@ -28,11 +28,14 @@ from collections.abc import Callable, Iterable, Iterator, Mapping
 import datetime as dt
 from dataclasses import dataclass, field, replace
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlsplit
 
 from erudition import dailynote
 from erudition.manifest import Manifest, ManifestError, folded, host_key, path_refused_under, path_under, same_path_key
+
+if TYPE_CHECKING:
+    from erudition.vaultscan import Scan
 
 Action = Literal["read", "write", "log"]
 ACTIONS: tuple[Action, ...] = ("read", "write", "log")
@@ -244,7 +247,10 @@ def project_note(
     return note if all(zone_of(table, rel) == zone for rel, stem in _notes(vault) if stem == wanted) else None
 
 
-def _project_notes(vault: Path, projects_notes: str) -> list[str]:
+def _project_notes(vault: Path, projects_notes: str, scan: Scan | None = None) -> list[str]:
+    """`scan`: the vault's notes when the caller has them read."""
+    if scan is not None:
+        return list(scan.derived.once(("project notes", projects_notes), None, lambda: _project_notes_in(scan, projects_notes)))
     root = vault / projects_notes.strip("/")
     if not root.is_dir():
         return []
@@ -257,9 +263,38 @@ def _project_notes(vault: Path, projects_notes: str) -> list[str]:
     return found
 
 
-def _notes(vault: Path) -> Iterator[tuple[str, str]]:
+def _project_notes_in(scan: Scan, projects_notes: str) -> list[str]:
+    found = []
+    for first in _folders_in(scan, Path(projects_notes.strip("/"))):
+        for folder in [first, *_folders_in(scan, first)]:
+            rel = (folder / f"{folder.name}.md").as_posix()
+            if scan.has(rel) and _is_project_in(scan, rel):
+                found.append(rel)
+    return found
+
+
+def _folders_in(scan: Scan, folder: Path) -> list[Path]:
+    """The folders right in a folder of the vault, dot folders and linked
+    ones too, in the order a listing of the disk is gone through."""
+    return scan.derived.once(("folders in", folder), None, lambda: sorted(
+        folder / name for name in scan.folders_in("" if folder == Path() else folder.as_posix())))
+
+
+def _is_project_in(scan: Scan, rel: str) -> bool:
+    """As `_is_project` reads it: no note that isn't UTF-8 is one."""
+    try:
+        scan.text(rel)
+        return scan.note(rel).frontmatter.get("type") == "project"
+    except (OSError, UnicodeDecodeError):
+        return False
+
+
+def _notes(vault: Path, scan: Scan | None = None) -> Iterator[tuple[str, str]]:
     """(vault-relative path, `folded` stem) of every `.md` file outside
     dot folders, folder by folder, each in name order."""
+    if scan is not None:
+        yield from ((rel, folded(rel.rpartition("/")[2][:-3])) for rel in (*scan.files, *scan.nowhere) if rel.endswith(".md"))
+        return
     for dirpath, dirnames, filenames in os.walk(vault):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
         rel_dir = Path(dirpath).relative_to(vault).as_posix()
@@ -938,9 +973,9 @@ class LockCache:
         self._settled: tuple[tuple[int, int, int, int] | None, AccessTable | LockProblem] | None = None
 
     def get(self) -> AccessTable | LockProblem:
-        stamp = self._stat()
-        if self._settled and self._settled[0] == stamp:
-            return self._settled[1]
+        stamp, kept = self._stat(), self._settled
+        if kept and kept[0] == stamp:
+            return kept[1]
         value = load_lock(self.vault)
         settled = not (isinstance(value, LockProblem) and value.transient) and self._stat() == stamp
         self._settled = (stamp, value) if settled else None
@@ -1024,14 +1059,15 @@ def run_as(
     return name
 
 
-def approval_line(vault: Path, manifest: Manifest) -> str | None:
+def approval_line(vault: Path, manifest: Manifest, lock: AccessTable | LockProblem | None = None) -> str | None:
     """The one line `doctor` and the personal session-start show when the
     approved lock and the live manifest disagree; None when they agree, and
     always None for a vault with no `[access]` table and no lock, so a
-    personal-only vault shows nothing."""
+    personal-only vault shows nothing. `lock`: the lock when the caller has
+    it read."""
     if "access" not in manifest.access_source and not (Path(vault) / LOCK_PATH).exists():
         return None
-    lock = load_lock(vault)
+    lock = lock or load_lock(vault)
     if isinstance(lock, LockProblem):
         return f"access.lock {lock.kind}: {APPROVE_HINT}"
     if canonical(manifest.access) != canonical(lock):
@@ -1047,11 +1083,13 @@ class ScopeError(RuntimeError):
 class AccountView:
     """What one non-personal account may see and do in the vault, from its
     approved table (`load_lock`). The MCP server, the hooks and the digest
-    ask it every access question through `decide`."""
+    ask it every access question through `decide`. `scan`: the vault's notes
+    when the caller has them read; it decides nothing."""
 
     account: str
     table: AccessTable
     vault_path: Path
+    scan: Scan | None = field(default=None, compare=False, repr=False)
 
     @property
     def name(self) -> str:
@@ -1088,12 +1126,18 @@ class AccountView:
 
     def projects(self, projects_root: str = DEFAULT_PROJECTS_NOTES) -> list[str]:
         """Project note names the account may log to (`decide_log`'s rule),
-        found with one walk of the vault. Read from disk on every call."""
-        candidates = _project_notes(self.vault_path, projects_root)
+        found with one walk of the vault, or in the view's `scan`. Without
+        one it is read from disk on every call."""
+        if self.scan is None:
+            return self._projects(projects_root)
+        return list(self.scan.derived_for(self).once(("projects", projects_root), None, lambda: self._projects(projects_root)))
+
+    def _projects(self, projects_root: str) -> list[str]:
+        candidates = _project_notes(self.vault_path, projects_root, self.scan)
         if not candidates:
             return []
         by_stem: dict[str, list[str]] = {}
-        for rel, stem in _notes(self.vault_path):
+        for rel, stem in _notes(self.vault_path, self.scan):
             by_stem.setdefault(stem, []).append(rel)
         stems = [folded(Path(c).stem) for c in candidates]
         return [

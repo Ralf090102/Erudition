@@ -114,8 +114,8 @@ def test_the_document(vault):
 
     problem = {"account": "personal", "checked_at": "2026-03-10T06:00:00Z"}
     assert doc["health"] == {
-        **ok, "pin": "0.13.0", "installed": erudition.__version__, "doctor_age_hours": 2.0,
-        "lint": {"errors": 0, "warnings": 0, "age_hours": 5.0},
+        **ok, "pin": "0.13.0", "installed": erudition.__version__, "doctor_checked_at": "2026-03-10T06:00:00Z",
+        "lint": {"errors": 0, "warnings": 0, "checked_at": "2026-03-10T03:00:00Z"},
         "machines": [
             reported("my-laptop", "failed", "2026-03-10T06:00:00Z", ["Skills", "Commands"], ["Version"], "0.13.0"),
             reported("attic", "never"),
@@ -172,8 +172,8 @@ def test_the_document_of_a_work_account(vault):
                 {"key": "s1", "what": "Fixed the order form", "outcome": "Live, two orders resent", "source": "session",
                  "account": "acme", "at": "2026-03-10", "new": False}]}]}]},
         "health": {
-            **ok, "pin": "0.13.0", "installed": erudition.__version__, "doctor_age_hours": 3.0,
-            "lint": {"errors": 0, "warnings": 0, "age_hours": 1.0},
+            **ok, "pin": "0.13.0", "installed": erudition.__version__, "doctor_checked_at": "2026-03-10T05:00:00Z",
+            "lint": {"errors": 0, "warnings": 0, "checked_at": "2026-03-10T07:00:00Z"},
             "machines": [
                 {"host": "my-laptop", "this_machine": True, "state": "failed", "pin": "0.13.0", "erudition": "0.13.0",
                  "accounts": {"acme": {"checked_at": "2026-03-10T05:00:00Z", "failed": ["Settings"], "warned": ["Version"]}}},
@@ -326,7 +326,7 @@ def test_a_vault_without_a_manifest_or_an_access_table(tmp_path, monkeypatch):
 def test_this_machine_without_a_result_is_not_an_item(vault):
     (vault / ".erudition/doctor/my-laptop/personal.json").unlink()
     doc = build(vault)
-    assert doc["health"]["machines"][0]["state"] == "never" and doc["health"]["doctor_age_hours"] is None
+    assert doc["health"]["machines"][0]["state"] == "never" and doc["health"]["doctor_checked_at"] is None
     assert not [i for i in doc["needs_you"]["items"] if i.get("host") == "my-laptop"]
 
 

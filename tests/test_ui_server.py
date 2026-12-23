@@ -25,7 +25,7 @@ import pytest
 import erudition
 import page_world
 import ui_world
-from erudition import doctor, ui
+from erudition import doctor, home, ui
 from erudition.access import write_lock
 from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
 
@@ -923,14 +923,13 @@ def test_a_running_request_ends_before_the_server(vault, monkeypatch):
     server = ui.Server(ui_world.config(), ui.Limits(drain=5), ("true",))
     inside, release = threading.Event(), threading.Event()
 
-    def slow(self, view, visit=True):
+    def slow(self, sources, view):
         inside.set()
         release.wait(5)
         return {}
 
-    monkeypatch.setattr(ui.Server, "document", slow)
+    monkeypatch.setattr(ui.Server, "_home", slow)
     monkeypatch.setattr(ui.Doctor, "start_if_old", lambda self: None)
-    monkeypatch.setattr(ui.Server, "with_doctor", lambda self, document, view, ran_at_build: document)
     threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
     key, _ = server.session.log_in(server.session.new_token("personal"))
     connection = http.client.HTTPConnection("127.0.0.1", server.server_port, timeout=10)
@@ -1091,14 +1090,14 @@ def test_a_run_that_ends_while_the_document_is_built_keeps_the_page_waiting(vaul
     `ended_during` stands in for the doctor thread finishing mid-build, which
     under load happened in CI (windows, 3.15) and in 7 of 180 local runs."""
     server = ui.Server(ui_world.config(), ui.Limits(), ("true",))
-    built = ui.Server.document
+    built = home.build
 
-    def ended_during(self, view, visit=True):
-        document = built(self, view, visit)
-        self.doctor.running = False
+    def ended_during(*args, **kwargs):
+        document = built(*args, **kwargs)
+        server.doctor.running = False
         return document
 
-    monkeypatch.setattr(ui.Server, "document", ended_during)
+    monkeypatch.setattr(home, "build", ended_during)
     monkeypatch.setattr(ui.Doctor, "start_if_old", lambda self: None)
     monkeypatch.setattr(ui.Doctor, "start_if_failed", lambda self, document: None)
     server.doctor.running = True
@@ -1112,3 +1111,36 @@ def test_a_run_that_ends_while_the_document_is_built_keeps_the_page_waiting(vaul
         connection.close()
     finally:
         server.finish()
+
+
+# --- what the server did (v21/02) ----------------------------------------------------------------
+
+
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_stats_prints_what_the_running_server_did_in_numbers_only(start, vault, monkeypatch, account):
+    """The numbers move by what the page asked for, and asking for them
+    neither starts a server nor stops one."""
+    if account == "acme":
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude-acme"))
+    alone = start("--stats")
+    assert alone.process.communicate(timeout=20)[0] == "⚠️ No page server answers for this vault.\n" and alone.process.returncode == 1
+
+    def stats() -> dict[str, int]:
+        asker = start("--stats")
+        said = asker.process.communicate(timeout=20)[0]
+        assert asker.process.returncode == 0, said
+        return json.loads(said)
+
+    page = start(split_after=3600).login()
+    page.settled() if account == "personal" else page.home()
+    before = stats()
+    assert list(before) == ["vault files read", "vault walks", "documents built", "documents sent", "bytes sent", "questions"]
+    assert all(type(number) is int for number in before.values()) and before["questions"] == 0
+    status, text, _ = page.ask("GET", "/api/home?poll=1")
+    page.ask("POST", "/api/changes", {"page": "tab-1", "have": {"home": ""}})
+    page.ask("POST", "/api/changes", {"page": "tab-1", "have": {"home": ""}})
+    now = stats()
+    told = {name: now[name] - before[name] for name in now}
+    assert (status, told["questions"], told["documents sent"], told["documents built"]) == (200, 2, 1, 0)
+    assert told["bytes sent"] >= len(text.encode()) and told["vault files read"] == 0 and told["vault walks"] <= 3
+    assert page.process.poll() is None

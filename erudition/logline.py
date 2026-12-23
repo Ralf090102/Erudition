@@ -27,11 +27,14 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import TYPE_CHECKING, Literal
 
 from erudition import dailynote
 from erudition.interface import Interface
 from erudition.manifest import machine_name
+
+if TYPE_CHECKING:
+    from erudition.vaultscan import Scan
 
 LOCK_NAME = "log.lock"
 _STALE_LOCK_SECONDS = 30.0
@@ -125,16 +128,17 @@ def read_log_lines(
     days: int | None,
     order: Literal["newest", "oldest"] = "newest",
     today: dt.date | None = None,
+    scan: Scan | None = None,
 ) -> list[LogEntry]:
     """`## Log` lines (never pending ones) of the Daily notes from the last
     `days` days, today included and counted like `list_pending` (None: every
     Daily), limited to lines about `projects` (None: all). Unreadable Dailies
-    are skipped."""
+    are skipped. `scan`: the vault's notes when the caller has them read."""
     found: list[LogEntry] = []
     wanted = None if projects is None else {name.casefold() for name in projects}
-    for day, rel in _dailies(Path(vault), interface, days, today or dt.date.today()):
+    for day, rel in _dailies(Path(vault), interface, days, today or dt.date.today(), scan):
         try:
-            text, _ = dailynote.read(Path(vault) / rel)
+            text = scan.text(rel) if scan else dailynote.read(Path(vault) / rel)[0]
         except (OSError, UnicodeDecodeError):
             continue
         lines = text.split("\n")
@@ -155,14 +159,14 @@ def read_log_lines(
     return found
 
 
-def _dailies(vault: Path, interface: Interface, days: int | None, today: dt.date) -> list[tuple[dt.date, str]]:
+def _dailies(vault: Path, interface: Interface, days: int | None, today: dt.date,
+             scan: Scan | None = None) -> list[tuple[dt.date, str]]:
     """(date, vault-relative path) of existing Dailies, oldest first."""
     if days is not None:
-        wanted = [today - dt.timedelta(days=back) for back in range(days, -1, -1)]
-        return [(day, interface.daily_path(day)) for day in wanted if (vault / interface.daily_path(day)).is_file()]
+        wanted = [(day, interface.daily_path(day)) for day in (today - dt.timedelta(days=back) for back in range(days, -1, -1))]
+        return [(day, rel) for day, rel in wanted if (scan.has(rel) if scan else (vault / rel).is_file())]
     out = []
-    for path in vault.rglob("*.md"):
-        rel = path.relative_to(vault).as_posix()
+    for rel in scan.notes if scan else [path.relative_to(vault).as_posix() for path in vault.rglob("*.md")]:
         day = interface.daily_date(rel)
         if day is not None:
             out.append((day, rel))

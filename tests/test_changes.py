@@ -1,0 +1,1279 @@
+"""The page's question whether anything changed (v21/02: erudition/changes.py
+and `/api/changes`), asked over HTTP of a server in this process, on
+`page_world`'s vault with its two accounts. T3 Code and Claude are
+`page_world`'s stand-ins, and no sync runs."""
+
+from __future__ import annotations
+
+import builtins
+import copy
+import datetime as dt
+import http.client
+import itertools
+import io
+import json
+import os
+import statistics
+import sys
+import threading
+import time
+import types
+from collections.abc import Callable
+from pathlib import Path
+
+import pytest
+
+import pace
+import page_world
+import ui_world
+from erudition import changes, dailynote, home, lint, syncing, threadpage, ui
+from erudition.access import personal_config_dir
+from erudition.manifest import load_manifest
+from test_page_data import Page, plant_threads
+
+BAKERY, GARDEN = "01-Projects/Bakery/Bakery.md", "01-Projects/Garden/Garden.md"
+THREAD = {"personal": "thread-garden", "acme": "thread-bakery"}
+PROJECT = {"personal": GARDEN, "acme": BAKERY}
+ACCOUNTS = ("personal", "acme")
+
+
+@pytest.fixture
+def vault(tmp_path, monkeypatch) -> Path:
+    """`page_world`'s vault, whose Garden note names its repo, so that the
+    personal thread works on that project as acme's works on the Bakery."""
+    vault = page_world.build(tmp_path, monkeypatch)
+    replaced(vault / GARDEN, "type: project\n", "type: project\nrepo: Garden\n")
+    return vault
+
+
+class Clock:
+    """`datetime.now()` for the whole process: page_world's day, run on from
+    there, and moved by a test."""
+
+    def __init__(self, monkeypatch):
+        real, self.ahead = dt.datetime, ui_world.NOW - dt.datetime.now(dt.timezone.utc)
+        clock = self
+
+        class Moved(real):
+            @classmethod
+            def now(cls, tz=None):
+                return real.now(tz) + clock.ahead
+
+        monkeypatch.setattr(dt, "datetime", Moved)
+
+    def passes(self, **time: float) -> None:
+        self.ahead += dt.timedelta(**time)
+
+
+@pytest.fixture
+def clock(monkeypatch) -> Clock:
+    return Clock(monkeypatch)
+
+
+class Tab(Page):
+    """A tab of `account`. Its server looks at the files at each question,
+    where a real one looks once a second, and `words` stands for what T3
+    Code says of a thread: nothing, unless a test puts it there."""
+
+    def __init__(self, account: str = "personal", **limits: float):
+        super().__init__(account, **{"look_every": 0, "t3_every": 3600, "split_after": 3600, **limits})
+        self.account = account
+        self.words: dict[str, threadpage.T3Said] = {}
+        self.server.t3.ask = self.words.get
+
+    def beside(self, account: str) -> Tab:
+        """A tab of another account on the same server."""
+        other = copy.copy(self)
+        other.account = account
+        other.key, _ = self.server.session.log_in(self.server.session.new_token(account))
+        return other
+
+    def get(self, path: str, body: object = None, key: str | None = None) -> tuple[int, str | None, dict]:
+        """The status, the tag in the header, the document; {} for a picture."""
+        connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
+        headers = {"X-Erudition-Key": key or self.key, "Origin": self.server.origin, "Content-Type": "application/json"}
+        connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
+        try:
+            answer = connection.getresponse()
+            said, is_json = answer.read(), "json" in (answer.getheader("Content-Type") or "")
+            return answer.status, answer.getheader("X-Erudition-Tag"), json.loads(said) if is_json else {}
+        finally:
+            connection.close()
+
+    def tags(self, *topics: str, key: str | None = None) -> dict[str, str]:
+        status, _, answer = self.get("/api/changes", {"page": "tab-1", "thread": None, "have": dict.fromkeys(topics, "")}, key)
+        assert status == 200, answer
+        return answer["tags"]
+
+    def load(self, topic: str) -> tuple[int, str | None, dict]:
+        """What the page loads for a topic whose tag changed."""
+        kind, _, about = topic.partition(":")
+        return {"home": lambda: self.get("/api/home?poll=1"), "active": lambda: self.get("/api/active", {}),
+                "thread": lambda: self.get("/api/thread", {"thread": about}),
+                "project": lambda: self.get("/api/project", {"path": about}),
+                "settings": lambda: self.get(f"/api/context-settings?thread={about}")}[kind]()
+
+    def topics(self) -> list[str]:
+        """One of each kind, with something in it for the tab's account."""
+        thread = THREAD[self.account]
+        return ["home", "active", f"thread:{thread}", f"project:{PROJECT[self.account]}", f"settings:{thread}"]
+
+
+@pytest.fixture
+def tab(vault):
+    opened: list[Tab] = []
+
+    def _tab(account: str = "personal", **limits: float) -> Tab:
+        opened.append(Tab(account, **limits))
+        return opened[-1]
+
+    yield _tab
+    for one in opened:
+        one.close()
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_a_question_gives_the_tag_the_loaded_document_came_with(tab, clock, account):
+    page = tab(account)
+    loaded = {topic: page.load(topic) for topic in page.topics()}
+    assert {status for status, _, _ in loaded.values()} == {200}
+    tags = page.tags(*page.topics())
+    assert tags == {topic: tag for topic, (_, tag, _) in loaded.items()}
+    assert len(set(tags.values())) == 5 and all(len(tag) == 32 and int(tag, 16) for tag in tags.values())
+
+
+def test_a_question_names_topics_there_are_and_at_most_eight(tab):
+    page = tab()
+    for have in ({"nonsense": ""}, {"home:": ""}, {"thread:": ""}, {"thread": ""}, dict.fromkeys(map(str, range(9)), ""),
+                 {f"thread:{n}": "" for n in range(9)}, {"home": None}, ["home"], None):
+        assert page.get("/api/changes", {"page": "tab-1", "have": have})[0] == 400, have
+    assert page.get("/api/changes", {"have": {"home": ""}})[0] == 400
+    assert page.tags() == {} and len(page.tags(*(f"thread:{n}" for n in range(8)))) == 8
+
+
+def test_a_question_keeps_the_tab_known(tab):
+    """It is the page's ping: the thread's tab counts as open after it."""
+    page = tab()
+    assert not page.server.session.is_open(ui.Login("personal", "thread-garden"))
+    page.get("/api/changes", {"page": "tab-1", "thread": "thread-garden", "have": {}})
+    assert page.server.session.is_open(ui.Login("personal", "thread-garden"))
+
+
+# --- what moves which tag -----------------------------------------------------------------------
+
+
+def replaced(path: Path, old: str, new: str) -> None:
+    text = path.read_text(encoding="utf-8")
+    assert text.count(old) == 1, (path, old)
+    path.write_text(text.replace(old, new), encoding="utf-8", newline="\n")
+
+
+def today(vault: Path, heading: str, line: str) -> None:
+    replaced(vault / "Daily/2026-03-10.md", f"\n## {heading}\n", f"\n## {heading}\n{line}\n")
+
+
+def grown(vault: Path, thread: str) -> None:
+    """The session writes on, now."""
+    bound = threadpage.lookup(vault, thread)
+    assert bound is not None
+    said = {"type": "user", "timestamp": dt.datetime.now(dt.timezone.utc).isoformat(), "promptSource": "sdk",
+            "message": {"role": "user", "content": "Go on"}}
+    with bound.transcript.open("a", encoding="utf-8", newline="\n") as file:
+        file.write(json.dumps(said) + "\n")
+
+
+def bound_anew(vault: Path) -> None:
+    log = page_world.Transcript("44444444-2222-4333-8444-555555555555", vault.parent / "code/Garden")
+    log.prompt("Paint the fence")
+    log.tool("Read", {"file_path": "README.md"}, "z" * 200, 9_000)
+    threadpage.bind(vault, "thread-fence", str(log.save(personal_config_dir())))
+
+
+def synced(vault: Path) -> None:
+    syncing._keep(vault, syncing.SyncResult(state="synced", at="2026-03-10T08:00:00Z", lines=[], files=[], version=""))
+
+
+def approved(vault: Path) -> None:
+    """The change that waits: acme may read the Garden's notes."""
+    ui_world.write_lock(vault, load_manifest(vault).access)
+
+
+def off_in_a_terminal(folder: str) -> None:
+    path = Path.home() / folder / "settings.json"
+    settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    path.write_text(json.dumps({**settings, "permissions": {"deny": ["mcp__weather"]}}), encoding="utf-8")
+
+
+def recipe(folder: str) -> None:
+    ui_world.write(Path.home() / folder, "memory/recipe.md", "---\nname: Recipe\ndescription: A cake.\n---\n\nFlour.\n")
+
+
+def result(vault: Path, account: str) -> None:
+    ui_world.doctor_result(vault, [ui_world.check("skills", "ok", "linked")], hours_ago=0, account=account)
+
+
+def marked(vault: Path) -> None:
+    now = dt.datetime.now().astimezone()
+    home.MarkStore(vault).mark(now, now, now.date())
+
+
+MOVES = {
+    "a Log line of the Bakery": (lambda v: today(v, "Log", "- [[Bakery]] Sold out (manual)"), "home", "home project"),
+    "a Log line of the Garden": (lambda v: today(v, "Log", "- [[Garden]] Watered (manual)"), "home project", ""),
+    "a draft of the Bakery": (lambda v: today(v, "Log (pending)", "- [[Bakery]] Took a call (auto:session) ^n1"),
+                              "home thread", "home thread project"),
+    "a draft of the Garden": (lambda v: today(v, "Log (pending)", "- [[Garden]] Took a call (auto:session) ^n1"),
+                              "home thread project", ""),
+    "an objective ticked": (lambda v: replaced(v / GARDEN, "- [ ] Order seeds", "- [x] Order seeds ✅ 2026-03-10"),
+                            "home thread project", ""),
+    "the State of a project note": (lambda v: replaced(v / BAKERY, "Prices come next.", "Prices are in."), "", "thread project"),
+    "a note no page shows": (lambda v: ui_world.write(v, "02-Areas/Taxes.md", "# Taxes\n"), "", ""),
+    "acme's transcript grew": (lambda v: grown(v, "thread-bakery"), "home active", "home active thread project"),
+    "the personal transcript grew": (lambda v: grown(v, "thread-garden"), "home active thread project", ""),
+    "a thread bound": (bound_anew, "home active project", ""),
+    "acme's setting saved": (lambda v: threadpage.save_settings(v, "acme", {"today_lines": 20}), "", "home"),
+    "a sync that ended": (synced, "home thread", "home thread"),
+    "doctor's result": (lambda v: result(v, "personal"), "home", ""),
+    "doctor's result for acme": (lambda v: result(v, "acme"), "home", "home"),
+    "the lock": (approved, "home", "home thread project"),
+    "a memory of the personal account": (lambda v: recipe(".claude/projects/-code-garden"), "home", ""),
+    "a first memory in a folder of acme's": (lambda v: recipe(".claude-acme/projects/-code-new"), "home", "home"),
+    "a project's board": (lambda v: replaced(v.parent / "code/Shop-Site/specs/board.md", "| building |", "| done: PR 9 |"),
+                          "home", ""),
+    "a server switched off in a terminal": (lambda v: off_in_a_terminal(".claude"), "settings", ""),
+    "a server switched off on the thread's page":
+        (lambda v: threadpage.Threads(ui_world.config()).change_setting("thread-garden", "server", "weather", "off", None),
+         "thread settings", ""),
+    "a server of acme's switched off in a terminal": (lambda v: off_in_a_terminal(".claude-acme"), "", "settings"),
+    "what is new marked as seen": (marked, "home", ""),
+}
+"""Each change, and by hand which of a tab's topics it moves: of the personal
+tab, which shows the Garden's thread and project, and of acme's, which shows
+the Bakery's and may not read the Garden."""
+
+
+def moved_by(personal: Tab, clock: Clock, change: Callable[[], object]) -> list[set[str]]:
+    """Which kinds of topics the change moved for the personal account and
+    for acme, who ask one server in turn. The files are older than a tick
+    and time goes by: until the change, no question builds anything."""
+    tabs, documents = [personal, personal.beside("acme")], personal.server.documents
+    for page in tabs:
+        settled(page)
+    before, built = [page.tags(*page.topics()) for page in tabs], (documents.built, documents.vault.files_read)
+    clock.passes(seconds=3)
+    assert [page.tags(*page.topics()) for page in tabs] == before and (documents.built, documents.vault.files_read) == built
+    change()
+    clock.passes(seconds=3)
+    return [moved(page, was) for page, was in zip(tabs, before, strict=True)]
+
+
+@pytest.mark.parametrize("change", list(MOVES))
+def test_a_change_moves_the_tags_of_what_shows_it_and_no_other(vault, tab, clock, change):
+    """Both accounts ask one server, one after the other."""
+    make, *moves = MOVES[change]
+    assert moved_by(tab("personal"), clock, lambda: make(vault)) == [set(kinds.split()) for kinds in moves]
+
+
+def test_a_setting_change_whose_record_goes_moves_its_thread_and_the_settings(vault, tab, clock):
+    """As an old record is tidied away: nothing else changes."""
+    assert "change" in threadpage.Threads(ui_world.config()).change_setting("thread-garden", "server", "weather", "off", None)
+    record, = (vault / ".erudition/sessions/changes/personal").glob("*.json")
+    assert moved_by(tab("personal"), clock, record.unlink) == [{"thread", "settings"}, set()]
+
+
+def test_a_commit_of_the_state_moves_its_project(vault, tab, clock):
+    """The State's day is the note's own until its lines are committed, and
+    then the commit's."""
+    replaced(vault / BAKERY, "Prices come next.", "Prices are in.")
+    written = dt.datetime(2026, 3, 12, 12).timestamp()
+    os.utime(vault / BAKERY, (written, written))
+
+    def committed() -> None:
+        page_world.git(vault, "add", BAKERY)
+        page_world.git(vault, "commit", "-qm", "Prices", at=dt.datetime(2026, 3, 14, 12).timestamp())
+
+    page = tab("personal")
+    assert page.beside("acme").load(f"project:{BAKERY}")[2]["state"]["changed"] == "2026-03-12"
+    assert moved_by(page, clock, committed) == [set(), {"project"}]
+    assert page.beside("acme").load(f"project:{BAKERY}")[2]["state"]["changed"] == "2026-03-14"
+
+
+def settled(page: Tab) -> dict[str, str]:
+    """The tags once no file is as young as a tick of its file system: until
+    then each question looks into it again."""
+    page.tags(*page.topics())
+    time.sleep(0.1)
+    return page.tags(*page.topics())
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_a_question_without_a_change_reads_and_builds_nothing(vault, tab, clock, account):
+    page = tab(account)
+    page.tags(*page.topics())
+    recipe(".claude-acme/projects/-code-new")
+    ui_world.write(vault, "01-Projects/Bakery/Prices.md", "# Prices\n")
+    tags, documents = settled(page), page.server.documents
+    counted = documents.vault.files_read, documents.built
+    assert page.tags(*page.topics()) == tags
+    assert (documents.vault.files_read, documents.built) == counted
+
+
+# --- what a document is built from --------------------------------------------------------------
+
+_SEEN: list[tuple[str, str]] = []
+_WATCHING = threading.local()
+
+
+def _note_open(event: str, args: tuple) -> None:
+    """An audit hook stays for the life of the process, so it does nothing
+    but while `opened` watches in the same thread."""
+    if not getattr(_WATCHING, "on", False):
+        return
+    if event == "open" and isinstance(args[0], str | bytes | os.PathLike):
+        writes = isinstance(args[2], int) and args[2] & (os.O_WRONLY | os.O_RDWR | os.O_CREAT)
+        _SEEN.append(("wrote" if writes else "read", os.fsdecode(args[0])))
+    elif event == "sqlite3.connect":
+        _SEEN.append(("read", os.fsdecode(args[0])))
+    elif event in ("os.listdir", "os.scandir") and args[0] is not None:
+        _SEEN.append(("listed", os.fsdecode(args[0])))
+
+
+sys.addaudithook(_note_open)
+
+
+def opened(work: Callable[[], object], root: Path) -> set[tuple[str, Path]]:
+    """What `work` read and listed under `root`; the interpreter's own files
+    lie elsewhere."""
+    _SEEN.clear()
+    _WATCHING.on = True
+    try:
+        work()
+    finally:
+        _WATCHING.on = False
+    return {(how, Path(path)) for how, path in _SEEN if how != "wrote" and Path(path).is_relative_to(root)}
+
+
+def touched(path: Path, how: str) -> None:
+    """The file or folder as another program changes it: a file is written
+    anew or appears, a folder gets one more file. Of the lines a visit
+    showed, what the file says counts and not its time."""
+    target = path / "zz-new.md" if how == "listed" else path
+    if target.name.startswith("ui-seen"):
+        target.write_text(json.dumps({"schema": 1, "baseline": {}, "shown": {}, "visit": "2026-03-09", "previous_visit": "2026-03-08",
+                                      "last_build": "2026-03-09T08:00:00+00:00"}), encoding="utf-8")
+    elif target.exists():
+        found = target.stat()
+        os.utime(target, ns=(found.st_atime_ns, found.st_mtime_ns + 1_234_567_890))
+    elif target.parent.is_dir():
+        target.write_text("{}", encoding="utf-8")
+
+
+def unnamed(page: Tab, topic: str, vault: Path) -> list[tuple[str, str]]:
+    """What the first build of `topic` reads and lists, and may change
+    without the next question building it again."""
+    server = page.server
+    view = server.view_of(page.account)
+    look = server.documents.look()
+    found = opened(lambda: server.ask(topic, view, look), vault.parent)
+    assert found and server.documents.built == 1
+
+    def built_again() -> bool:
+        built = server.documents.built
+        server.ask(topic, view)
+        return server.documents.built > built
+
+    missed, began = [], time.monotonic()
+    for how, path in sorted(found):
+        while built_again():
+            assert time.monotonic() - began < 60, "it never settles"
+            time.sleep(0.06)
+        touched(path, how)
+        if (path.exists() or how == "read") and path.parent.is_dir() and not built_again():
+            missed.append((how, path.relative_to(vault.parent).as_posix()))
+    return missed
+
+
+TOPICS = {"home": 0, "active": 1, "thread": 2, "project": 3, "settings": 4}
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+@pytest.mark.parametrize("kind", list(TOPICS))
+def test_every_file_a_document_is_built_from_makes_it_old(vault, tab, clock, account, kind):
+    """Each file and folder the builder opens, changed one after the other."""
+    page = tab(account)
+    assert unnamed(page, page.topics()[TOPICS[kind]], vault) == []
+
+
+@pytest.fixture
+def hidden(vault, tmp_path, monkeypatch) -> Path:
+    """`vault` with everything the config, the manifest and the note
+    interface can place put into dot folders, which no walk goes into."""
+    ui_world.write(tmp_path, "erudition.toml", 'manifest_path = ".setup/machines.toml"\nmemory_folder = ".memories"\n')
+    monkeypatch.setenv("ERUDITION_CONFIG", str(tmp_path / "erudition.toml"))
+    (vault / ".setup").mkdir()
+    for folder, place in (("Daily", ".journal"), ("Memory", ".memories"), ("System/health", ".setup/health")):
+        (vault / folder).rename(vault / place)
+    ui_world.write(vault, ".setup/note-interface.toml", ui_world.INTERFACE.replace("Daily/", ".journal/"))
+    manifest = (vault / "System/machines.toml").read_text(encoding="utf-8").replace("System/note-interface.toml", ".setup/note-interface.toml")
+    for rel in ("System/machines.toml", ".setup/machines.toml"):
+        ui_world.write(vault, rel, manifest + '\n[bootstrap]\nskills_dir = ".setup/skills"\nsettings_fragment = ".setup/claude/settings.json"\n')
+    ui_world.write(vault, ".setup/skills/plan-trip/SKILL.md", "# Plan a trip\n")
+    for name in ("settings.json", "settings.scope.json"):
+        ui_world.write(vault, f".setup/claude/{name}", json.dumps({"permissions": {"deny": ["mcp__radio"]}}))
+    ui_world.write(vault, "01-Projects/.Attic/.Attic.md", ui_world.project("building", "", "- [ ] Clear the attic\n"))
+    return vault
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+@pytest.mark.parametrize("kind", list(TOPICS))
+def test_every_file_in_a_dot_folder_a_document_is_built_from_makes_it_old(hidden, tab, clock, account, kind):
+    page = tab(account)
+    assert unnamed(page, page.topics()[TOPICS[kind]], hidden) == []
+
+
+def test_a_project_in_a_dot_folder_makes_its_document_old(hidden, tab, clock):
+    page, topic, note = tab(), "project:01-Projects/.Attic/.Attic.md", hidden / "01-Projects/.Attic/.Attic.md"
+    assert page.load(topic)[2]["counts"]["objectives_total"] == 1
+    assert unnamed(tab(), topic, hidden) == []
+    replaced(note, "- [ ] Clear the attic\n", "- [ ] Clear the attic\n- [ ] Mend the roof\n")
+    assert page.load(topic)[2]["counts"]["objectives_total"] == 2
+
+
+def in_setup(vault: Path, name: str, old: str, new: str) -> None:
+    replaced(vault / ".setup" / name, old, new)
+
+
+MOVES_HIDDEN = {
+    "a Log line of the Bakery": (lambda v: replaced(v / ".journal/2026-03-10.md", "\n## Log\n", "\n## Log\n- [[Bakery]] Sold out (manual)\n"),
+                                 "home", "home project"),
+    "a draft of the Garden": (lambda v: replaced(v / ".journal/2026-03-10.md", "\n## Log (pending)\n",
+                                                 "\n## Log (pending)\n- [[Garden]] Took a call (auto:session) ^n1\n"), "home thread project", ""),
+    "a Daily note of a day Home doesn't list": (lambda v: ui_world.write(v, ".journal/2026-03-09.md", "## Log\n- [[Bakery]] Sold out (manual)\n"),
+                                                "", "project"),
+    "today's Daily note deleted": (lambda v: (v / ".journal/2026-03-10.md").unlink(), "home thread project", "home project"),
+    "the version the manifest wants": (lambda v: in_setup(v, "machines.toml", "0.13.0", "0.14.0"), "home", "home"),
+    "where the Daily notes are": (lambda v: in_setup(v, "note-interface.toml", ".journal/", ".diary/"), "home thread project", "home thread project"),
+    "another machine's result": (lambda v: in_setup(v, "health/desk-pc.json", '["version"]', '["version", "host"]'), "home", ""),
+    "a memory": (lambda v: ui_world.write(v, ".memories/tea.md", "# Tea\n"), "home", ""),
+    "a skill": (lambda v: (v / ".setup/skills/read-map").mkdir(), "settings", ""),
+    "the personal settings the vault gives": (lambda v: in_setup(v, "claude/settings.json", "mcp__radio", "mcp__clock"), "settings", ""),
+    "the settings the vault gives accounts": (lambda v: in_setup(v, "claude/settings.scope.json", "mcp__radio", "mcp__clock"), "", "settings"),
+}
+
+
+@pytest.mark.parametrize("change", list(MOVES_HIDDEN))
+def test_a_change_in_a_dot_folder_moves_the_tags_of_what_shows_it(hidden, tab, clock, change):
+    make, *moves = MOVES_HIDDEN[change]
+    assert moved_by(tab("personal"), clock, lambda: make(hidden)) == [set(kinds.split()) for kinds in moves]
+
+
+@pytest.mark.parametrize("kind", list(TOPICS))
+def test_a_file_read_without_being_named_is_found(vault, tab, clock, monkeypatch, kind):
+    """The check above, with a read added to each builder on purpose."""
+    page = tab()
+    (vault / ".erudition/extra.json").write_text("{}", encoding="utf-8")
+    name = {"home": "_home", "active": "_active", "thread": "_thread", "project": "_project", "settings": "_thread_settings"}[kind]
+    real = getattr(ui.Server, name)
+
+    def reads_more(self, *args):
+        (vault / ".erudition/extra.json").read_text(encoding="utf-8")
+        return real(self, *args)
+
+    monkeypatch.setattr(ui.Server, name, reads_more)
+    assert unnamed(page, page.topics()[TOPICS[kind]], vault) == [("read", "my-vault/.erudition/extra.json")]
+
+
+def test_a_skill_the_vault_gained_moves_the_settings(vault, tab, clock):
+    """A skill is a folder. An empty one is no file of the vault."""
+    manifest = vault / "System/machines.toml"
+    manifest.write_text(manifest.read_text(encoding="utf-8") + '\n[bootstrap]\nskills_dir = "System/skills"\n', encoding="utf-8")
+    (vault / "System/skills").mkdir()
+    page = tab()
+    before = settled(page)
+    (vault / "System/skills/plan-trip").mkdir()
+    assert moved(page, before) == {"settings"}
+    assert "plan-trip" in json.dumps(page.load("settings:thread-garden")[2])
+
+
+def test_a_worktree_that_became_another_repos_moves_its_thread(vault, tab, clock):
+    """What repo a session's folder belongs to is said by a file outside the
+    vault: a linked worktree's `.git`."""
+    page, code, tree = tab(), vault.parent / "code", vault.parent / "trees/fence"
+    for repo in ("Garden", "Shop-Site"):
+        page_world.git(code / repo, "commit", "-q", "--allow-empty", "-m", "start")
+    page_world.git(code / "Garden", "worktree", "add", "-q", "--detach", str(tree))
+    log = page_world.Transcript("77777777-2222-4333-8444-555555555555", tree)
+    log.prompt("Paint the fence")
+    threadpage.bind(vault, "thread-fence", str(log.save(personal_config_dir())))
+    settled(page)
+    before = page.tags("active", "thread:thread-fence")
+    assert page.load("thread:thread-fence")[2]["project"]["name"] == "Garden"
+    page_world.git(code / "Garden", "worktree", "remove", str(tree))
+    page_world.git(code / "Shop-Site", "worktree", "add", "-q", "--detach", str(tree))
+    after = page.tags("active", "thread:thread-fence")
+    assert all(after[topic] != tag for topic, tag in before.items())
+    assert page.load("thread:thread-fence")[2]["project"]["name"] == "Bakery"
+
+
+# --- by the clock -------------------------------------------------------------------------------
+
+
+def quiet(vault: Path, thread: str, **since: float) -> None:
+    """The session last wrote `since` ago."""
+    bound = threadpage.lookup(vault, thread)
+    assert bound is not None
+    records = [json.loads(line) for line in bound.transcript.read_text(encoding="utf-8").splitlines()]
+    last = dt.datetime.now(dt.timezone.utc) - dt.timedelta(**since)
+    moved = last - max(dt.datetime.fromisoformat(record["timestamp"]) for record in records if "timestamp" in record)
+    for record in records:
+        if "timestamp" in record:
+            record["timestamp"] = (dt.datetime.fromisoformat(record["timestamp"]) + moved).isoformat()
+    bound.transcript.write_text("".join(json.dumps(record) + "\n" for record in records), encoding="utf-8", newline="\n")
+    os.utime(bound.transcript, (last.timestamp(), last.timestamp()))
+
+
+def moved(page: Tab, before: dict[str, str]) -> set[str]:
+    return {topic.partition(":")[0] for topic, tag in page.tags(*page.topics()).items() if tag != before[topic]}
+
+
+@pytest.mark.parametrize("first", ["the last record", "the file"])
+def test_a_thread_leaves_the_list_when_its_idle_hours_are_over(vault, tab, clock, first):
+    """In real time, with the pace of a page's questions: no file changes.
+    A session's program can write a line without a time after the last
+    record, and a copied file can be dated before it."""
+    page, soon, later = tab(look_every=1), dt.timedelta(hours=2, seconds=-1.5), dt.timedelta(hours=1)
+    record, file = (soon, later) if first == "the last record" else (later, soon)
+    quiet(vault, "thread-garden", seconds=record.total_seconds())
+    bound = threadpage.lookup(vault, "thread-garden")
+    at = (dt.datetime.now(dt.timezone.utc) - file).timestamp()
+    os.utime(bound.transcript, (at, at))
+    tag, began = page.tags("active")["active"], time.monotonic()
+    assert "thread-garden" in [row["thread"] for row in page.load("active")[2]["threads"]]
+    while page.tags("active")["active"] == tag:
+        assert time.monotonic() - began < 10, "it never left"
+        time.sleep(0.05)
+    took = time.monotonic() - began
+    assert "thread-garden" not in [row["thread"] for row in page.load("active")[2]["threads"]]
+    assert took < 1.5 + 2
+
+
+def test_a_thread_that_stopped_writing_turns_idle_on_its_page(vault, tab, clock):
+    page = tab()
+    quiet(vault, "thread-garden", seconds=100)
+    before = settled(page)
+    assert page.load("thread:thread-garden")[2]["thread_state"] == "working"
+    clock.passes(seconds=30)
+    assert moved(page, before) == {"home", "active", "thread", "project"}
+    assert page.load("thread:thread-garden")[2]["thread_state"] == "idle"
+
+
+def test_a_thread_that_wrote_nothing_is_unreadable_once_it_isnt_new(vault, tab, clock):
+    page = tab()
+    threadpage.bind(vault, "thread-new", str(personal_config_dir() / "projects/-code/55555555-2222-4333-8444-555555555555.jsonl"))
+    topic = "thread:thread-new"
+    time.sleep(0.1)
+    waits = page.tags(topic)
+    assert page.load(topic)[2]["state"] == "waiting"
+    clock.passes(minutes=9)
+    assert page.tags(topic) == waits
+    clock.passes(minutes=2)
+    assert page.tags(topic) != waits and page.load(topic)[2]["state"] == "unreadable"
+
+
+def at_noon(clock: Clock) -> dt.datetime:
+    """Noon of the next day, far from every midnight: what moves in the
+    next minutes moves by its own moment."""
+    now = dt.datetime.now().astimezone()
+    noon = dt.datetime.combine(now.date() + dt.timedelta(days=1), dt.time(12), now.tzinfo)
+    clock.passes(seconds=(noon - now).total_seconds())
+    return noon
+
+
+def test_a_machine_turns_silent_seven_days_after_its_last_result(vault, tab, clock):
+    page, noon = tab(doctor_fresh=float("inf")), at_noon(clock)
+    last = noon - dt.timedelta(days=7) + dt.timedelta(minutes=1)
+    ui_world.machine(vault, "desk-pc", last.astimezone(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"), [], [])
+    before = settled(page)
+
+    def state() -> str:
+        return next(one["state"] for one in page.load("home")[2]["rail"]["machines"] if one["name"] == "desk-pc")
+
+    assert state() != "silent"
+    clock.passes(minutes=2)
+    assert moved(page, before) == {"home"} and state() == "silent"
+
+
+def test_a_memory_is_no_longer_new_after_seven_days(vault, tab, clock):
+    page, noon = tab(doctor_fresh=float("inf")), at_noon(clock)
+    recipe(".claude/projects/-code-garden")
+    written = (noon - dt.timedelta(days=7) + dt.timedelta(minutes=1)).timestamp()
+    os.utime(Path.home() / ".claude/projects/-code-garden/memory/recipe.md", (written, written))
+    before, new = settled(page), page.load("home")[2]["rail"]["counts"]["new"]
+    clock.passes(minutes=2)
+    assert moved(page, before) == {"home"}
+    assert page.load("home")[2]["rail"]["counts"]["new"] == new - 1
+
+
+def test_a_word_of_t3_codes_that_ran_out_moves_its_thread(vault, tab, clock):
+    """A word is dated: time that passes makes it an older one. The files
+    are older than a tick, so the word alone can move anything."""
+    page = tab(t3_stale=60)
+    quiet(vault, "thread-garden", minutes=30)
+    topic = "thread:thread-garden"
+
+    def heard(seconds_ago: float) -> None:
+        said = threadpage.T3Said("running", 1, (), None, time.monotonic() - seconds_ago)
+        page.words["thread-garden"] = page.server.t3.kept["thread-garden"] = said
+
+    heard(20)
+    waits = {topic: settled(page)[topic]}
+    assert page.load(topic)[2]["thread_state"] == "waiting"
+    heard(0)
+    assert page.tags(topic) == waits
+    heard(61)
+    assert page.tags(topic) != waits
+    said = page.load(topic)[2]
+    assert (said["thread_state"], said["waiting_known"]) == ("idle", False)
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_an_hour_moves_nothing_and_midnight_moves_home(vault, tab, clock, account):
+    """The evening of the next day, wherever this runs: every thread has
+    long been quiet, and no doctor runs."""
+    page, now = tab(account, doctor_fresh=float("inf")), dt.datetime.now().astimezone()
+    evening = dt.datetime.combine(now.date() + dt.timedelta(days=1), dt.time(20), now.tzinfo)
+    clock.passes(seconds=(evening - now).total_seconds())
+    ui_world.daily(vault, evening.date().isoformat(), "- [[Bakery]] Baked for the weekend (manual)\n")
+    before, documents = settled(page), page.server.documents
+    assert page.load("home")[2]["rail"]["counts"]["log_today"] == 1
+    built = documents.built
+    clock.passes(hours=1)
+    assert moved(page, before) == set() and documents.built == built
+    clock.passes(hours=3, seconds=1)
+    assert "home" in moved(page, before) and documents.built == built + 5
+    assert page.load("home")[2]["rail"]["counts"]["log_today"] == 0
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_building_again_after_a_moment_reads_no_file_of_the_vault(vault, tab, clock, account):
+    page = tab(account)
+    settled(page)
+    server = page.server
+    clock.passes(days=1)
+    view, look, built, read = server.view_of(account), server.documents.look(), server.documents.built, server.documents.vault.files_read
+    found = opened(lambda: [server.ask(topic, view, look) for topic in page.topics()], vault)
+    assert server.documents.built == built + 5 and server.documents.vault.files_read == read
+    assert [path for how, path in found if how == "read" and not path.is_relative_to(vault / ".erudition")] == []
+
+
+# --- a visit ------------------------------------------------------------------------------------
+
+
+def news(document: dict) -> set[str]:
+    return {line["what"] for day in document["activity"]["days"] for project in day["projects"] for line in project["lines"] if line["new"]}
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_a_visit_is_recorded_though_home_was_kept_and_comes_with_the_next_tag(vault, tab, clock, account):
+    page = tab(account)
+    store = vault / ".erudition" / ("ui-seen.json" if account == "personal" else "ui-seen-acme.json")
+
+    def visit() -> tuple[str | None, set[str]]:
+        status, tag, document = page.get("/api/home")
+        assert status == 200 and tag == page.tags("home")["home"]
+        return tag, news(document)
+
+    assert visit()[1] == set()
+    today(vault, "Log", "- [[Bakery]] Sold out (manual)")
+    clock.passes(minutes=40)
+    second, new = visit()
+    assert new == {"Sold out"}
+    settled(page)
+    built, recorded = page.server.documents.built, store.read_text(encoding="utf-8")
+    clock.passes(minutes=1)
+    assert visit() == (second, new)
+    assert page.server.documents.built == built and store.read_text(encoding="utf-8") != recorded
+    clock.passes(minutes=40)
+    assert page.load("home")[1] == second and news(page.load("home")[2]) == new
+    third, new = visit()
+    assert new == set() and third != second
+
+
+# --- whose document it is -----------------------------------------------------------------------
+
+
+def test_what_an_account_may_not_have_is_answered_as_what_isnt_there(vault, tab, clock):
+    """A thread bound to nobody has a transcript in neither account's folder."""
+    stray = page_world.Transcript("66666666-2222-4333-8444-555555555555", vault.parent / "code/Garden")
+    stray.prompt("Whose is this?")
+    threadpage.bind(vault, "thread-nobodys", str(stray.save(vault.parent / "elsewhere")))
+    for account, anothers in (("acme", "thread-garden"), ("personal", None)):
+        page = tab(account)
+        threads = [name for name in (anothers, "thread-nobodys", "thread-none") if name]
+        topics = [f"{kind}:{name}" for kind in ("thread", "settings") for name in threads]
+        topics += ["project:01-Projects/Nowhere.md", "project:../outside.md", *([f"project:{GARDEN}"] if anothers else [])]
+        assert set(page.tags(*topics[:8]).values()) | set(page.tags(*topics[8:]).values()) == {""}
+        answers = [page.load(f"thread:{name}") for name in threads]
+        assert {tag for _, tag, _ in answers} == {""}
+        assert len({json.dumps({**document, "thread": None, "generated_at": None}, sort_keys=True) for _, _, document in answers}) == 1
+    assert tab().tags("settings:thread-bakery") == {"settings:thread-bakery": ""}
+
+
+def said_by(page: Tab, topic: str) -> str:
+    """The document as the page gets it, without the moment it was sent."""
+    status, tag, document = page.load(topic)
+    return json.dumps([status, tag, {name: value for name, value in document.items() if name != "generated_at"}], sort_keys=True)
+
+
+def test_two_accounts_that_ask_one_server_each_get_what_a_server_of_their_own_says(vault, tab, clock):
+    """They share a look at the files, as open pages do (`look_every`): the
+    accounts ask in turn, either one first, and at the same moment. Nothing
+    changes, so no tag moves, and each document is what a server that starts
+    now builds for that account alone."""
+    first = tab("personal", look_every=1)
+    tabs = [first, first.beside("acme")]
+    alone = {page.account: {topic: said_by(tab(page.account), topic) for topic in page.topics()} for page in tabs}
+    settled(first)
+    tags = {page.account: page.tags(*page.topics()) for page in tabs}
+    for order in (tabs, tabs[::-1], tabs, tabs[::-1]):
+        time.sleep(1.01)
+        assert {page.account: page.tags(*page.topics()) for page in order} == tags
+    time.sleep(1.01)
+    asked = together(lambda n: (tabs[n % 2].account, tabs[n % 2].tags(*tabs[n % 2].topics())), 8)
+    assert [told for account, told in asked if told != tags[account]] == []
+
+    def loads(n: int) -> list[str]:
+        page = tabs[n % 2]
+        return [f"{page.account}: {topic}" for topic in page.topics() * 4 if said_by(page, topic) != alone[page.account][topic]]
+
+    assert together(loads, 8) == [[]] * 8
+
+
+class Held:
+    """Files that another program has open for itself, so that nobody can
+    open them, as on Windows: a `PermissionError` from `io.open`, which
+    every reader of a whole file comes to. Their times don't change.
+    `paths` says how often each can still be opened before that. Whoever
+    waits for one (`dailynote._retrying`) has waited its whole time at once."""
+
+    def __init__(self, monkeypatch):
+        self.paths: dict[Path, int] = {}
+        waited, real = [0.0], time.monotonic
+        monkeypatch.setattr(dailynote, "time", types.SimpleNamespace(
+            monotonic=lambda: real() + waited[0], sleep=lambda seconds: waited.append(waited.pop() + 60)))
+        for module in (io, builtins):
+            monkeypatch.setattr(module, "open", self._opener(module.open))
+
+    def _opener(self, real: Callable[..., object]) -> Callable[..., object]:
+        def opens(file, *args, **kwargs):
+            if isinstance(file, str | os.PathLike) and Path(file) in self.paths:
+                self.paths[Path(file)] -= 1
+                if self.paths[Path(file)] < 0:
+                    raise PermissionError(13, "in use", str(file))
+            return real(file, *args, **kwargs)
+
+        return opens
+
+
+@pytest.fixture
+def lived_in(vault) -> Path:
+    """`vault` after some days of use: each file a page keeps holds something."""
+    for account, folder in (("personal", ".claude"), ("acme", ".claude-acme")):
+        threadpage.save_settings(vault, account, {"today_lines": 20, "near_limit": 60})
+        threadpage.count(vault, account, "open", dt.datetime.now().date())
+        home.MarkStore(vault, account).mark(dt.datetime.now().astimezone() - dt.timedelta(days=2), dt.datetime.now().astimezone())
+        home.SeenStore(vault, account).visit({"an-old-line": "2026-03-01"}, dt.datetime.now().astimezone() - dt.timedelta(hours=5))
+        home.SeenStore(vault, account).visit({"an-old-line": "2026-03-01"}, dt.datetime.now().astimezone())
+        off_in_a_terminal(folder)
+    threadpage.Threads(ui_world.config()).change_setting("thread-garden", "server", "my__tracker", "off", None)
+    synced(vault)
+    for path in vault.parent.rglob("*"):
+        if path.is_file() and ".git" not in path.parts and time.time() - path.stat().st_mtime < 60:
+            os.utime(path, (time.time() - 60,) * 2)
+    return vault
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+@pytest.mark.parametrize("kind", list(TOPICS))
+def test_a_file_nobody_could_open_during_a_build_is_read_at_the_next_question(lived_in, tab, clock, monkeypatch, account, kind):
+    """Each file the builder opens, held by another program from the start of
+    the first build or once it was opened, and later once more while it had
+    changed: the question after it gets what a new server says."""
+    held, page = Held(monkeypatch), tab(account)
+    server, topic = page.server, page.topics()[TOPICS[kind]]
+    view = server.view_of(account)
+
+    def forgets() -> None:
+        """As a server that was just started."""
+        server.documents = changes.Documents(server.config.vault_path, server.config.manifest_path)
+        server.threads = threadpage.Threads(server.config)
+
+    def asked() -> dict[str, str]:
+        return page.get("/api/changes", {"page": "tab-1", "thread": None, "have": {topic: ""}})[2].get("tags", {})
+
+    read = {path for how, path in opened(lambda: server.ask(topic, view), lived_in.parent) if how == "read" and path.is_file()}
+    assert len(read) > 3
+    tag, wrong = page.tags(topic), []
+    for path, opened_before in itertools.product(sorted(read), (1, 0)):
+        forgets()
+        held.paths = {path: opened_before}
+        asked()
+        held.paths = {}
+        if asked() != tag:
+            wrong.append(f"{path.relative_to(lived_in.parent).as_posix()}, opened {opened_before} times")
+        if opened_before:
+            continue
+        os.utime(path, ns=(path.stat().st_atime_ns, path.stat().st_mtime_ns + 1_500_000_000))
+        held.paths = {path: 0}
+        asked()
+        held.paths = {}
+        said = asked()
+        forgets()
+        tag = page.tags(topic)
+        if said != tag:
+            wrong.append(f"{path.relative_to(lived_in.parent).as_posix()}, changed")
+    assert wrong == []
+
+
+def as_a_new_server(page: Tab, new: Callable[[str], Tab], *more: str) -> None:
+    """What `page` is told now, by its tags and by its documents, is what a
+    server that starts now says."""
+    topics, other = [*page.topics(), *more], new(page.account)
+    assert page.tags(*topics) == other.tags(*topics)
+    assert [said_by(page, topic) for topic in topics] == [said_by(other, topic) for topic in topics]
+
+
+@pytest.mark.parametrize("moved", ["the file", "its folder"])
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_a_transcript_that_comes_to_lie_in_another_accounts_folder_is_that_accounts(vault, tab, clock, account, moved):
+    """acme's transcript, or the folder it is in, becomes a link to a session
+    of the personal account, which goes on; then it is put back."""
+    page = tab(account)
+    settled(page)
+    session = page_world.Transcript(page_world.BAKERY, vault.parent / "code/Garden")
+    session.prompt("Who comes?")
+    session.title("The surprise party")
+    session.tool("Read", {"file_path": "guests.md"}, "z" * 200, 61_000)
+    private = session.save(personal_config_dir())
+    own = Path.home() / ".claude-acme/projects/-code" / private.name
+    place, target = (own, private) if moved == "the file" else (own.parent, private.parent)
+    aside = place.rename(place.with_name("aside"))
+    ui_world.link(place, target)
+    as_a_new_server(page, tab)
+    session.title("The surprise party, on Friday")
+    session.save(personal_config_dir())
+    as_a_new_server(page, tab)
+    told = json.dumps([page.load(topic)[2] for topic in page.topics()])
+    assert ("The surprise party" in told) is (account == "personal")
+    place.unlink()
+    aside.rename(place)
+    as_a_new_server(page, tab)
+    assert account == "personal" or "Order form" in json.dumps(page.load("active")[2])
+
+
+def test_a_folder_that_was_moved_away_and_linked_back_is_judged_where_it_lies(vault, tab, clock):
+    """Its files keep their stamps, and what is behind a link is no memory
+    of the project."""
+    page = tab()
+    settled(page)
+    for folder in (Path.home() / ".claude/projects/-code-garden/memory", vault.parent / "code/Shop-Site/specs"):
+        folder.rename(vault.parent / f"moved-{folder.name}")
+        ui_world.link(folder, vault.parent / f"moved-{folder.name}")
+        as_a_new_server(page, tab)
+    assert "Garden tools" not in json.dumps(page.get("/api/memories", {})[2])
+
+
+def relinked(place: Path, target: Path) -> None:
+    """`place`, a link or a folder, now leads to `target`; what was there is
+    left beside it."""
+    place.rename(next(aside for n in itertools.count(1) if not (aside := place.with_name(f"{place.name}-{n}")).exists()))
+    ui_world.link(place, target)
+
+
+def test_a_session_that_comes_to_lie_in_two_accounts_folders_is_nobodys_but_the_personal_ones(vault, tab, clock):
+    """The personal account's folder of sessions becomes a link to acme's."""
+    page = tab("acme")
+    assert settled(page)[f"thread:{THREAD['acme']}"]
+    relinked(personal_config_dir() / "projects", Path.home() / ".claude-acme/projects")
+    as_a_new_server(page, tab)
+    assert page.tags(*page.topics())[f"thread:{THREAD['acme']}"] == ""
+
+
+def test_a_repo_behind_a_link_that_comes_to_lead_elsewhere_shows_the_other_ones_board(vault, tab, clock):
+    repo = vault.parent / "code/Shop-Site"
+    ui_world.write(vault.parent / "other", "specs/board.md", "# Board\n")
+    relinked(repo, repo.with_name("Shop-Site-1"))
+    page = tab()
+    before = settled(page)
+    relinked(repo, vault.parent / "other")
+    as_a_new_server(page, tab)
+    assert page.tags("home")["home"] != before["home"]
+
+
+def test_a_note_behind_a_link_that_comes_to_lead_to_a_hidden_folder_is_named_no_more(vault, tab, clock):
+    """A large step of acme's thread read it through a link in its own
+    project."""
+    link = vault / "01-Projects/Bakery/current"
+    for folder in ("01-Projects/Bakery/old", "01-Projects/Cellar"):
+        ui_world.write(vault, f"{folder}/Prices.md", "# Prices\n")
+    ui_world.link(link, vault / "01-Projects/Bakery/old")
+    log = page_world.Transcript(page_world.BAKERY, vault.parent / "code/Shop-Site")
+    log.prompt("Look at the list")
+    log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Bakery/current/Prices.md"}, "x" * 100_000, 10_000)
+    log.tool("Bash", {"command": "ls"}, "ok", 60_000)
+    log.save(Path.home() / ".claude-acme")
+    page = tab("acme")
+    settled(page)
+    assert "Prices.md" in json.dumps(page.load("active")[2])
+    relinked(link, vault / "01-Projects/Cellar")
+    as_a_new_server(page, tab)
+    assert "Prices.md" not in json.dumps([page.load(topic)[2] for topic in page.topics()])
+
+
+def approve(vault: Path, old: str, new: str) -> None:
+    replaced(vault / "System/machines.toml", old, new)
+    ui_world.write_lock(vault, load_manifest(vault).access)
+
+
+GRANT = 'grants = [{ zone = "professional/acme", allow = ["read", "write", "log"] }, { zone = "shared/recipes", allow = ["read"] }]'
+
+
+def test_an_account_that_lost_its_access_is_told_no_at_its_next_question(vault, tab, clock):
+    page = tab("acme")
+    page.tags(*page.topics())
+    approve(vault, f'[accounts.acme]\nconfig_dir = "~/.claude-acme"\n{GRANT}\n', "")
+    status, tag, answer = page.get("/api/changes", {"page": "tab-1", "thread": None, "have": {"home": ""}})
+    assert (status, tag, answer.get("reason")) == (403, None, "access"), answer
+
+
+def test_a_grant_taken_away_is_gone_from_the_kept_documents(vault, tab, clock):
+    """At the next question, however lately the server looked at the files."""
+    page = tab("acme", look_every=3600)
+    before = page.tags(*page.topics())
+    assert "Holiday menu" in json.dumps(page.load("home")[2])
+    approve(vault, GRANT, 'grants = [{ zone = "shared/recipes", allow = ["read"] }]')
+    after = page.tags(*page.topics())
+    assert after[f"project:{BAKERY}"] == "" and after["home"] != before["home"]
+    assert "Holiday menu" not in json.dumps(page.load("home")[2])
+
+
+def test_an_inbox_an_account_may_no_longer_write_is_gone_at_its_next_question(vault, tab, clock):
+    """However lately the server looked: what a viewer may do is kept with
+    the access it was judged by."""
+    approve(vault, 'notes = ["01-Projects/Bakery"]', 'notes = ["01-Projects/Bakery", "00-Inbox/acme"]')
+    page = tab("acme", look_every=3600)
+    assert page.load("home")[2]["rail"]["capture"] is True
+    page.tags("home")
+    approve(vault, '"professional/acme", allow = ["read", "write", "log"]', '"professional/acme", allow = ["read", "log"]')
+    told = page.tags("home")
+    assert page.load("home")[2]["rail"]["capture"] is False
+    assert told == page.tags("home") == tab("acme").tags("home")
+
+
+def test_a_note_an_account_may_no_longer_read_is_gone_from_the_thread_it_keeps(vault, tab, clock):
+    """Its thread's largest steps are named by the notes they read, and only
+    the account's access changes."""
+    approved(vault)
+    log = page_world.Transcript(page_world.BAKERY, vault.parent / "code/Shop-Site")
+    log.prompt("Look at the beds")
+    log.tool("mcp__my-notes__read_note", {"path": GARDEN}, "x" * 100_000, 10_000)
+    log.tool("Bash", {"command": "ls"}, "ok", 60_000)
+    log.save(Path.home() / ".claude-acme")
+    page = tab("acme")
+    before = settled(page)["active"]
+    assert "Garden.md" in json.dumps(page.load("active")[2])
+    approve(vault, GRANT, 'grants = [{ zone = "professional/acme", allow = ["read", "write", "log"] }]')
+    tag, said = page.load("active")[1:]
+    assert tag != before and [row["thread"] for row in said["threads"]] == ["thread-bakery"]
+    assert "Garden.md" not in json.dumps(said)
+
+
+@pytest.mark.parametrize("place", ["a folder behind a link", "a dot folder"])
+def test_a_project_of_the_same_name_in_another_zone_hides_both_wherever_it_lies(vault, tab, clock, place):
+    """The Log names a project by its name alone, so with another Bakery the
+    account may log to neither, and reads none of the lines: its project's
+    activity is what the note itself says."""
+    page = tab("acme")
+    settled(page)
+    assert "Fixed the order form" in json.dumps(page.load("home")[2]["activity"])
+    folder = vault / "01-Projects/.old" if place == "a dot folder" else vault.parent / "old"
+    ui_world.write(folder, "Bakery/Bakery.md", "---\ntype: project\n---\n\n# The other one\n")
+    if place != "a dot folder":
+        ui_world.link(vault / "01-Projects/old", folder)
+    assert page.server.view_of("acme").projects() == []
+    said = page.load("home")[2]
+    assert said["activity"]["days"] == [] and "holiday menu" not in json.dumps(said["waiting"])
+    activity = page.load(f"project:{BAKERY}")[2]["activity"]["items"]
+    assert [item["kind"] for item in activity] == ["tick", "decision", "decision"]
+
+
+# --- many askers --------------------------------------------------------------------------------
+
+
+def together(ask: Callable[[int], object], times: int) -> list:
+    """What `ask` gave each of `times` threads that asked at once, by number."""
+    gate, answers = threading.Barrier(times), []
+
+    def one(n: int) -> None:
+        gate.wait()
+        answers.append(ask(n))
+
+    threads = [threading.Thread(target=one, args=(n,)) for n in range(times)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(60)
+    assert len(answers) == times
+    return answers
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_ten_tabs_share_one_build_while_a_note_changes(vault, tab, clock, account):
+    page, note, stop = tab(account, look_every=1), vault / BAKERY, threading.Event()
+    text = note.read_text(encoding="utf-8")
+
+    def writes() -> None:
+        for n in range(1_000_000):
+            dailynote.write_atomic(vault, note, text.replace("Prices come next.", f"Round {n}."))
+            if stop.wait(0.001):
+                return
+
+    writer = threading.Thread(target=writes)
+    writer.start()
+    try:
+        project = f"project:{BAKERY}"
+        asked = together(lambda n: page.tags(project)[project], 10)
+        assert page.server.documents.built == 1 and len(set(asked)) == 1
+        loaded = together(lambda n: page.load(project), 10)
+        assert {status for status, _, _ in loaded} == {200}
+        assert all("Round " in json.dumps(document["state"]) for _, _, document in loaded)
+    finally:
+        stop.set()
+        writer.join(60)
+    dailynote.write_atomic(vault, note, text.replace("Prices come next.", "The last round."))
+    _, tag, document = page.load(project)
+    assert "The last round." in json.dumps(document["state"]) and page.tags(project) == {project: tag}
+
+
+# --- when something goes wrong ------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_a_document_that_cant_be_built_doesnt_stop_the_question(vault, tab, clock, monkeypatch, account):
+    """An error's text can name what an account may not see: its tag is the
+    same whatever went wrong."""
+    page, why = tab(account), ["the garden's list is broken"]
+    before = page.tags(*page.topics())
+
+    def broken(self, *args, **kwargs):
+        raise RuntimeError(why[-1])
+
+    monkeypatch.setattr(threadpage.Threads, "active", broken)
+    ui_world.write(vault, "01-Projects/Bakery/Prices.md", "# Prices\n")
+    tags = page.tags(*page.topics())
+    assert tags["active"] not in ("", before["active"]) and tags[f"thread:{THREAD[account]}"] == before[f"thread:{THREAD[account]}"]
+    assert page.tags("active")["active"] == tags["active"]
+    status, tag, answer = page.load("active")
+    assert (status, tag) == (500, tags["active"]) and (account == "personal" or "garden" not in json.dumps(answer))
+    why.append("the garden's list is broken in another way")
+    assert (page.tags("active")["active"] == tags["active"]) is (account == "acme")
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+@pytest.mark.parametrize("kind", list(TOPICS))
+def test_a_load_that_fails_comes_with_the_tag_of_the_question(vault, tab, clock, monkeypatch, account, kind):
+    """The page then knows it has what there is, and asks for it again only
+    when the tag moves. A wait for another program's lock that took too long
+    says so."""
+    page, why = tab(account), [RuntimeError("the garden's list is broken"), TimeoutError("the garden's lock is held")]
+    topic = page.topics()[TOPICS[kind]]
+    whole = page.tags(topic)
+
+    def broken(self, *args, **kwargs):
+        raise why[0]
+
+    with monkeypatch.context() as patched:
+        patched.setattr(ui.Server, {"home": "_home", "active": "_active", "thread": "_thread", "project": "_project", "settings": "_thread_settings"}[kind], broken)
+        for status, said in ((500, "wrong" if account == "acme" else "the garden's list is broken"), (503, "Another program is writing")):
+            page.server.documents.look()
+            clock.passes(days=1)
+            tag = page.tags(topic)[topic]
+            assert tag not in ("", whole[topic])
+            loaded = page.load(topic)
+            assert loaded[:2] == (status, tag) and said in loaded[2]["error"] and (account == "personal" or "garden" not in json.dumps(loaded[2]))
+            why.pop(0)
+    assert page.load(topic)[0] == 200
+
+
+def test_those_who_wait_for_a_build_that_fails_get_its_failure(vault, tab, clock, monkeypatch):
+    """Eight ask at once, then twice more: at the same look nothing is tried
+    again, and at the next one it is."""
+    page, tried, slow = tab(look_every=3600), [], 0.3
+
+    def broken(self, *args, **kwargs):
+        tried.append(1)
+        time.sleep(slow)
+        raise RuntimeError(f"broken, try {len(tried)}")
+
+    monkeypatch.setattr(ui.Server, "_active", broken)
+    page.server.documents.look()
+    loaded = together(lambda n: page.tags("active")["active"] if n % 2 else page.load("active")[:2], 8)
+    assert len(tried) <= 2 and len({told if isinstance(told, str) else told[1] for told in loaded}) <= 2
+    tried.clear()
+    page.server.documents.look()
+    first = page.tags("active")
+    assert page.tags("active") == first and len(tried) == 1
+    page.server.documents.look()
+    assert page.tags("active") != first and len(tried) == 2
+
+
+def test_a_project_that_isnt_there_is_built_once(vault, tab, clock):
+    """Nor is one the account may not read, or a note that is no project."""
+    ui_world.write(vault, "01-Projects/Bakery/Prices.md", "---\ntype: note\n---\n\n# Prices\n")
+    for account, unseen in (("personal", "01-Projects/Nowhere.md"), ("acme", GARDEN)):
+        page = tab(account)
+        topics = [f"project:{rel}" for rel in ("01-Projects/Gone/Gone.md", unseen, "01-Projects/Bakery/Prices.md")]
+        page.tags(*topics)
+        time.sleep(0.1)
+        assert set(page.tags(*topics).values()) == {""}
+        built = page.server.documents.built
+        for _ in range(3):
+            assert set(page.tags(*topics).values()) == {""}
+            assert [page.load(topic)[0] for topic in topics] == [404, 404, 400]
+        assert page.server.documents.built == built
+        ui_world.write(vault, "01-Projects/Gone/Gone.md", ui_world.project("building", "", "- [ ] Come back\n"))
+        assert (page.load(topics[0])[0] == 200) is (account == "personal")
+        (vault / "01-Projects/Gone/Gone.md").unlink()
+
+
+# --- what is kept -------------------------------------------------------------------------------
+
+
+def test_a_document_nobody_asked_for_is_dropped(vault, monkeypatch):
+    """Sixty-four are kept, the longest unasked goes first; and none that
+    nobody asked for in ten minutes."""
+    documents, real, ahead = changes.Documents(vault), time.monotonic, [0.0]
+    monkeypatch.setattr(changes.time, "monotonic", lambda: real() + ahead[0])
+    look = documents.look()
+
+    def built(viewer: str, *topics: str) -> int:
+        before = documents.built
+        for topic in topics:
+            documents.ask(viewer, topic, None, lambda sources: {}, look)
+        return documents.built - before
+
+    names = [f"thread:{n}" for n in range(64)]
+    assert built("personal", *names) == 64 and built("personal", *names) == 0
+    assert built("acme", "thread:0") == 1
+    assert built("personal", *names[1:]) == 0 and built("personal", names[0]) == 1
+    ahead[0] = 599
+    assert built("personal", names[0]) == 0
+    ahead[0] = 1198
+    assert built("personal", names[0], names[1]) == 1
+
+
+# --- what it costs ------------------------------------------------------------------------------
+
+
+@pytest.fixture
+def a_thousand_notes(vault, tmp_path) -> Path:
+    """`vault` with 1,000 more notes, forty of them projects, and eight more
+    of the personal account's threads."""
+    for n in range(960):
+        links = " ".join(f"[[Note {(n * k + 7) % 960}]]" for k in range(1, 6))
+        ui_world.write(vault, f"{f'01-Projects/P{n % 40}' if n % 5 == 0 else f'02-Areas/A{n % 60}'}/Note {n}.md",
+                       f"---\ntype: note\n---\n\n# Note {n}\n\n{links}\n" + "Some text of the note, a line.\n" * 40)
+    for n in range(40):
+        ui_world.write(vault, f"01-Projects/P{n}/P{n}.md", ui_world.project("building", "", "### Now\n- [ ] One\n- [ ] Two\n"))
+    plant_threads(vault, tmp_path, 8)
+    return vault
+
+
+def spent(work: Callable[[], object]) -> float:
+    began = time.process_time()
+    work()
+    return time.process_time() - began
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_home_after_one_notes_change_costs_a_walk_and_little_else(a_thousand_notes, tab, clock, account):
+    """The median of ten. D7's 50 ms, on a Mac whose bare walk of this vault
+    takes 6 ms and whose pass 90: what is allowed is 40 ms there, and it
+    took 12. The limit is the machine's own, in processor time."""
+    vault, page = a_thousand_notes, tab(account)
+    text = (vault / BAKERY).read_text(encoding="utf-8")
+    settled(page)
+    walk, read = pace.seconds(lambda: lint.file_mtimes(vault)), page.server.documents.vault.files_read
+    took = []
+    for n in range(10):
+        ui_world.write(vault, BAKERY, text.replace("Waiting for the price list", f"Waiting, day {n}"))
+        took.append(spent(lambda: page.load("home")))
+        assert f"Waiting, day {n}" in json.dumps(page.load("home")[2])
+    assert page.server.documents.vault.files_read <= read + 20
+    assert statistics.median(took) < 1.5 * walk + pace.a_pass() / 3
+
+
+@pytest.mark.parametrize("account", ACCOUNTS)
+def test_a_second_of_five_open_tabs_costs_a_walk_and_little_else(a_thousand_notes, tab, clock, account):
+    """Twenty seconds of five tabs, back to back: at each, the server looks
+    at the files once and answers five questions, the client's side counted
+    in. D6's 3% of a core and 10 ms a question are 30 ms and 10 ms on a Mac
+    whose bare walk of this vault takes 6 ms and whose pass takes 90."""
+    page = tab(account, look_every=3600)
+    settled(page)
+    topics = page.topics()
+    page.server.documents.look()
+    page.tags(*topics)
+    page.server.documents.look()
+    tags, documents = page.tags(*topics), page.server.documents
+    walk, a_pass, counted = pace.seconds(lambda: lint.file_mtimes(a_thousand_notes)), pace.a_pass(), (documents.vault.files_read, documents.built)
+    questions: list[float] = []
+
+    def ask() -> None:
+        began = time.perf_counter()
+        assert page.tags(*topics) == tags
+        questions.append(time.perf_counter() - began)
+
+    def second() -> None:
+        documents.look()
+        for _ in range(5):
+            ask()
+
+    seconds = [spent(second) for _ in range(20)]
+    assert (documents.vault.files_read, documents.built) == counted
+    assert statistics.mean(seconds) < 1.5 * walk + a_pass / 6
+    assert statistics.median(questions) < a_pass / 9
+
+
+# --- the kept vault under its readers ------------------------------------------------------------
+
+
+def every_route(page: Tab) -> list[tuple[str, object]]:
+    """The recorded visit of the tab's account (tests/fixtures/page), and
+    what it leaves out."""
+    steps = json.loads((Path(__file__).parent / f"fixtures/page/{page.account}.json").read_text(encoding="utf-8"))
+    asked = [(step["route"].partition(" ")[2], step.get("request")) for step in steps if step["route"] != "POST /api/login"]
+    thread, project = {"thread": THREAD[page.account]}, {"path": PROJECT[page.account]}
+    asked += [("/api/refresh", {}), ("/api/look", {}), ("/api/inputs", project), ("/api/compact", thread), ("/api/capture", {"id": "c1", "text": "Buy eggs"}),
+              ("/api/drafts", {"approve": ["d1"], "expected": {"d1": "not its line"}}), ("/api/context-setting/undo", {**thread, "change": "none"}),
+              ("/api/context-setting", {**thread, "kind": "server", "key": "weather", "state": "off"}),
+              (f"/api/context-settings?thread={THREAD[page.account]}", None), ("/api/image?path=01-Projects/Bakery/oven.png", None)]
+    assert {path for path, _ in asked} >= set(ui._ROUTES)
+    return asked
+
+
+def test_no_reader_changes_what_is_kept(vault, tab, clock):
+    """After every route was asked by both accounts, twice, each note as it
+    was first read is what its bytes say, and every document is what a
+    server that starts now would build."""
+    first = tab("personal")
+    tabs = [first, first.beside("acme")]
+    scans = [first.server.documents.look().scan]
+    for page in tabs * 2:
+        for path, body in every_route(page):
+            assert page.get(path, body)[0] in (200, 400, 403, 404, 409), (path, body)
+        scans.append(first.server.documents.look().scan)
+    for scan in scans:
+        assert scan.notes == {rel: lint.parse_note(rel, data.decode(), len(data)) for rel, data in scan.data.items()}
+    for page in tabs:
+        assert page.tags(*page.topics()) == tab(page.account).tags(*page.topics())
