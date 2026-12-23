@@ -25,6 +25,7 @@ import argparse
 import contextlib
 import dataclasses
 import datetime as dt
+import errno
 import hashlib
 import hmac
 import html
@@ -108,6 +109,8 @@ _THREAD_CHARS = 1024
 ID_DIGITS = 16
 """How much of its key's hash a tab names its login by."""
 T3_ASKS_AT_ONCE = 4
+# platform: on Windows a refused connection to 127.0.0.1 is tried again for about 2 s before it fails; an accepted one takes no time on any system.
+_KNOCK_SECONDS = 0.25
 
 
 @dataclass(frozen=True)
@@ -513,6 +516,13 @@ class Address:
         self.kept = port
 
 
+def _is_held(port: int) -> bool:
+    """Whether a program takes the connections to `port`."""
+    with contextlib.suppress(OSError), socket.create_connection((LOOPBACK, port), _KNOCK_SECONDS):
+        return True
+    return False
+
+
 def _leaving(state: dict[str, Any], limits: Limits) -> Callable[[], bool]:
     """Whether the server that `ui.json` named may still give its port back:
     its process runs, and `port_wait` seconds aren't over."""
@@ -790,7 +800,7 @@ class Session:
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
-    # platform: on macOS and Linux a port that just closed can't be bound for a while without SO_REUSEADDR, which there still refuses a second listener; on Windows that option lets a second program take the port, so there SO_EXCLUSIVEADDRUSE is set instead (server_bind).
+    # platform: on macOS and Linux a port that just closed can't be bound for a while without SO_REUSEADDR, which there still refuses a second listener at the same address; on Windows that option lets a second program take the port, so there SO_EXCLUSIVEADDRUSE is set instead (server_bind).
     allow_reuse_address = sys.platform != "win32"
     allow_reuse_port = False
     # platform: a browser opens a connection per script at once; macOS resets those beyond the queue, which is 5 by default.
@@ -822,6 +832,9 @@ class Server(ThreadingHTTPServer):
         for port in ports:
             self.server_address = (LOOPBACK, port)
             try:
+                # platform: macOS lets a server listen on 127.0.0.1 beside another program's listener on every address, so that a port can be bound doesn't say it is free.
+                if port and _is_held(port):
+                    raise OSError(errno.EADDRINUSE, "another program answers there")
                 self.server_bind()
                 self.server_activate()
                 return

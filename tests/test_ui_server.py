@@ -515,6 +515,23 @@ def test_a_kept_port_that_is_taken_gives_the_next_free_one_from_then_on(start, v
     assert start().login().port == first + 1
 
 
+@pytest.mark.parametrize("host", ["0.0.0.0", "::"])
+def test_a_program_that_listens_on_every_address_holds_the_port_too(start, vault, host):
+    """macOS lets a server listen on 127.0.0.1 beside it. The tabs would be
+    that program's once the server stopped."""
+    port = OWN_PORTS[0] + 10
+    ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": port}))
+    try:
+        others = Taken(port, host=host)
+    except OSError:
+        pytest.skip(f"this machine has no {host}")
+    with others:
+        server = start().login()
+        server.home()
+        assert server.port == port + 1 and kept_port(vault) == {"port": port + 1}
+        assert len([line for line in server.said if "taken by another program" in line]) == 1
+
+
 def test_a_start_that_ends_another_version_waits_for_its_port(start, vault):
     """The old server looks once a second whether it was told to stop, so it
     still holds the port when the new one asks for it."""
