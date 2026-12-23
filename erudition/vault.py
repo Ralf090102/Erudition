@@ -1,7 +1,8 @@
-"""What a vault declares about itself: its manifest and its note interface.
+"""What a vault declares about itself: its manifest, its note interface and
+the Erudition version it wants.
 
-The one place that calls the two files' loaders; R6 in
-`tests/test_code_rules.py` refuses a call of them anywhere else.
+The one place that calls the two files' loaders and asks the manifest for its
+version; R6 and R7 in `tests/test_code_rules.py` refuse both anywhere else.
 """
 
 from __future__ import annotations
@@ -12,6 +13,7 @@ from pathlib import Path
 from erudition.config import EruditionConfig
 from erudition.interface import Interface, load_interface
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, load_manifest
+from erudition.pins import Pin, pin_of
 
 
 class Vault:
@@ -51,3 +53,10 @@ class Vault:
     def interface(self) -> Interface | None:
         """None when the manifest names none."""
         return load_interface(self.path, self.manifest)
+
+    @property
+    def pin(self) -> Pin:
+        """The Erudition version the vault wants. Read again at each use: a
+        page's server keeps a `Vault` for as long as the manifest stays the
+        same, and `System/pins.toml` changes without it."""
+        return pin_of(self.path, self.manifest.erudition_version)

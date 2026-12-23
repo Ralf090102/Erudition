@@ -478,14 +478,14 @@ def test_held_commit_is_a_fixed_string(env, synced, capsys):
 
 def test_version_and_host_status(env, capsys):
     manifest = env["vault"] / "System/machines.toml"
-    manifest.write_text('erudition_version = "0.0.1"\n' + manifest.read_text(encoding="utf-8"), encoding="utf-8")
+    manifest.write_text('erudition_version = "99.0.0"\n' + manifest.read_text(encoding="utf-8"), encoding="utf-8")
     env["mp"].setenv("ERUDITION_HOST", "stranger")
     _, out, _ = _hook(capsys, "session-start", "--scope", "tundra", stdin={"cwd": str(env["repo"])})
     lines = _context(out).splitlines()
     import erudition
 
     assert lines[0] == "Scope tundra · repo Tundra-Playground → [[Tundra]]"
-    assert f"Erudition {erudition.__version__} differs from the pinned 0.0.1." in lines
+    assert f"Erudition {erudition.__version__} differs from the pinned 99.0.0." in lines
     assert "Unknown host stranger in the manifest." in lines
 
 
