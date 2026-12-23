@@ -883,9 +883,9 @@ def test_what_a_hook_starts_names_the_folder_of_its_version(tmp_path, monkeypatc
 
     launch.launch_server(tmp_path)
 
-    start = start if own else [sys.executable, "-P", "-m", "erudition"]
-    assert started == [([*start, "ui", "--background"], tmp_path, tmp_path)]
-    assert launch.digest_command("--backfill") == [*start, "digest", "--backfill"]
+    server, digest = (start, start) if own else ([sys.executable, "-P", "-m", "erudition"], [sys.executable, "-m", "erudition"])
+    assert started == [([*server, "ui", "--background"], tmp_path, tmp_path)]
+    assert launch.digest_command("--backfill") == [*digest, "digest", "--backfill"]
 
 
 # --- the launcher on the PATH ----------------------------------------------
