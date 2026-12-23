@@ -925,6 +925,25 @@ def ask_while(trouble: Trouble, when: str, comparison: Comparison, view: Account
     return said
 
 
+@pytest.mark.skipif(os.name == "nt", reason="Windows has no file mode that keeps its owner out")
+@pytest.mark.parametrize("account", ["personal", "acme"])
+@pytest.mark.parametrize("when", ["all the time", "after the look"])
+def test_a_folder_that_a_session_only_passed_through_is_asked_again(world, comparison, monkeypatch, when, account):
+    """No session started in that worktree, so nothing else looks at it."""
+    declare(world, "always: `specs/board.md`")
+    page_world.git(world / "code/Shop-Site", "-c", "user.name=T", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false",
+                   "commit", "-q", "--allow-empty", "-m", "first")
+    page_world.git(world / "code/Shop-Site", "worktree", "add", "-q", str(world / "home/trees/menu"))
+    went = Session(world, "code/Shop-Site")
+    went.goes_to("home/trees/menu")
+    went.reads("specs/board.md")
+    went.ends("acme", days_ago=1)
+    written_a_while_ago(world)
+    view = acme(world) if account == "acme" else None
+    ask_while(Trouble(world / "home/trees/menu/.git", "can't be opened"), when, comparison, view, monkeypatch)
+    assert reads_of(answer(comparison, view)) == [1]
+
+
 PLACED_BY = {
     "the project's note": "my-vault/01-Projects/Bakery/Bakery.md", "the project's folder/": "my-vault/01-Projects/Bakery",
     "the manifest": f"my-vault/{DEFAULT_MANIFEST_PATH}", "the note interface": "my-vault/System/note-interface.toml",
@@ -1096,9 +1115,11 @@ IN_PLACE = {
 
 
 @pytest.mark.parametrize("account", ["personal", "acme"])
+@pytest.mark.parametrize("went_on", [False, True])
 @pytest.mark.parametrize("edit", list(IN_PLACE))
-def test_a_transcript_edited_in_place_is_read_whole_again(world, comparison, edit, account):
-    """Its end is as it was, far from what was changed."""
+def test_a_transcript_edited_in_place_is_read_whole_again(world, comparison, edit, went_on, account):
+    """Its end is as it was, far from what was changed; or lines were added
+    to it as well."""
     was, is_now = IN_PLACE[edit]
     declare(world, "always: `docs/first-one.md`, `docs/other-one.md`, `docs/o.md`")
     view = acme(world) if account == "acme" else None
@@ -1109,9 +1130,32 @@ def test_a_transcript_edited_in_place_is_read_whole_again(world, comparison, edi
     text = path.read_text(encoding="utf-8")
     assert was in text[:-2000]
     path.write_text(text.replace(was, is_now), encoding="utf-8", newline="\n")
+    if went_on:
+        grow(path, world, "README.md")
     os.utime(path, (time.time() - 60, time.time() - 60))
     said = answer(comparison, view)
     assert said == told_anew(world, view) and reads_of(said) != [1, 0, 0]
+
+
+def test_a_transcript_that_grew_as_it_was_read_and_was_then_edited_is_read_again(world, comparison, monkeypatch):
+    """What was edited came while it was read, so no look had seen it."""
+    declare(world, "always: `docs/first-one.md`, `docs/other-one.md`")
+    session = Session(world, "code/Shop-Site")
+    session.reads("README.md")
+    path, real, opened_once = session.ends(days_ago=1), sessions.ClaudeCode.open, []
+
+    def opens(self, transcript):
+        if not opened_once:
+            opened_once.append(True)
+            grow(path, world, "docs/first-one.md", *(f"docs/page-{n}.md" for n in range(20)))
+            os.utime(path, (time.time() - 120, time.time() - 120))
+        return real(self, transcript)
+
+    monkeypatch.setattr(sessions.ClaudeCode, "open", opens)
+    assert reads_of(answer(comparison)) == [1, 0] and opened_once
+    path.write_text(path.read_text(encoding="utf-8").replace("first-one", "other-one"), encoding="utf-8", newline="\n")
+    os.utime(path, (time.time() - 60, time.time() - 60))
+    assert reads_of(answer(comparison)) == [0, 1]
 
 
 def not_the_projects(world: Path) -> dict[str, Path]:

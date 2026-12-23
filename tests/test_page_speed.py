@@ -323,6 +323,30 @@ def test_a_signal_that_comes_while_it_ends_leaves_no_step_out(built, server, cap
     assert sent and note.read_bytes() == whole and server.session.logins == logins
 
 
+@pytest.mark.parametrize("step", ["the note is put back", "it signs out"])
+def test_no_later_signal_breaks_into_the_way_out(built, server, capsys, monkeypatch, step):
+    """Ctrl-C while it measures, and again each time it begins the step."""
+    note, logins, sent = the_note(built), dict(server.session.logins), []
+    whole = note.read_bytes()
+
+    def with_a_signal(real, number, when=lambda args: True):
+        def does(*args, **kwargs):
+            if (len(sent) == number or (number and sent)) and when(args):
+                sent.append(True)
+                signal.raise_signal(signal.SIGINT)
+            return real(*args, **kwargs)
+        return does
+
+    monkeypatch.setattr(page_speed.Page, "topic", with_a_signal(page_speed.Page.topic, 0, lambda args: note.read_bytes() != whole))
+    if step == "the note is put back":
+        monkeypatch.setattr(page_speed.os, "truncate", with_a_signal(os.truncate, 1))
+    else:
+        monkeypatch.setattr(page_speed.Page, "ask", with_a_signal(page_speed.Page.ask, 1, lambda args: "/api/bye" in args))
+    with pytest.raises(page_speed.Ended):
+        run(capsys, "--built", built, "--only", "home")
+    assert len(sent) >= 2 and note.read_bytes() == whole and server.session.logins == logins
+
+
 @pytest.mark.parametrize("read_on", [True, False])
 def test_a_long_session_that_goes_on_costs_what_it_added(built, monkeypatch, read_on):
     """What took the most of an answer from within a running session: all it

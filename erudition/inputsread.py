@@ -14,18 +14,18 @@ from __future__ import annotations
 import contextlib
 import datetime as dt
 import math
-import os
 import re
 import sys
 import threading
 import time
+import zlib
 from collections import Counter
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field, replace
 from functools import lru_cache, partial
 from pathlib import Path
 from stat import S_ISREG
-from typing import Any
+from typing import Any, NamedTuple
 
 from erudition import (
     access,
@@ -55,6 +55,7 @@ SHOWN = 8
 WAIT = 0.5
 ROUND = 60.0
 READ_ON = 8
+_PART = 1 << 20
 NAMES_KEPT = 20_000
 _LOADED = ("claude.md", "agents.md")
 _VERSION = re.compile(r"v[0-9]{1,6}")
@@ -200,28 +201,52 @@ class _Found:
     passing: list[_Transcript]
 
 
+class _Sum(NamedTuple):
+    """A file's first `size` bytes, told apart from others by `sum`."""
+
+    size: int
+    sum: int
+
+    @classmethod
+    def of(cls, path: Path, start: int) -> tuple[_Sum, _Sum]:
+        """That of the first `start` bytes, or of all when there are fewer,
+        and that of all."""
+        with path.open("rb") as file:
+            begun = whole = cls(0, 0)
+            while part := file.read(min(start - whole.size, _PART) if whole.size < start else _PART):
+                whole = cls(whole.size + len(part), zlib.crc32(part, whole.sum))
+                if whole.size <= start:
+                    begun = whole
+        return begun, whole
+
+
 class _Readers:
     """Reads sessions whole, the `READ_ON` written last on from where they
-    ended. A file is read on only when it grew: one of the same size or a
-    smaller one was changed in place, and is read from its start. One that
-    grew and was changed in its middle as well is taken for one that only
-    grew. No program that is known does that, and to find out would take
-    reading all of it at every question."""
+    ended. A file is read on only while its bytes up to there are the ones
+    that were read, by their sum: one that was changed in place is read from
+    its start, however it ends. A file that changed under the reading is
+    read from its start the next time."""
 
     def __init__(self) -> None:
-        self._kept: dict[tuple[Path, Path], tuple[int, int, sessions.Reader]] = {}
+        self._kept: dict[tuple[Path, Path], tuple[int, _Sum, sessions.Reader]] = {}
 
     def read(self, transcript: _Transcript) -> sessions.Record | None:
         """All the session holds; None when its file can't be opened: its
         reader then says what it knew before."""
-        name, file = (transcript.path, transcript.listed_as), str(transcript.listed_as)
-        _, size, session = self._kept.pop(name, (0, math.inf, None))
-        if session is None or transcript.stamp.size <= size:
-            session = transcript.provider.open(transcript.listed_as)
-        record = session.read() if changes._opens(file) else None
-        if record is None or not record.cwds or not changes._opens(file):
+        name = transcript.path, transcript.listed_as
+        _, was, session = self._kept.pop(name, (0, _Sum(0, 0), None))
+        try:
+            start, whole = _Sum.of(transcript.listed_as, was.size)
+            if session is None or start != was:
+                session = transcript.provider.open(transcript.listed_as)
+            record = session.read()
+            _, after = _Sum.of(transcript.listed_as, 0)
+        except OSError:
             return None
-        self._kept[name] = transcript.stamp.mtime, os.stat(file).st_size, session
+        if not record.cwds:
+            return None
+        if after == whole:
+            self._kept[name] = transcript.stamp.mtime, whole, session
         while len(self._kept) > READ_ON:
             del self._kept[min(self._kept, key=lambda one: self._kept[one][0])]
         return record
@@ -405,7 +430,7 @@ class Comparison:
                 glanced = transcript.provider.glance(transcript.listed_as)
                 return _Kept(stamp, turn, glanced.cwd if glanced else None)
             record = self.readers.read(transcript)
-            return _Kept(stamp, turn, look.folder, _Held(record.words, tuple(record.cwds), tuple(record.reads))) if record else _Kept(None, turn, None)
+            return _Kept(stamp, turn, record.cwd, _Held(record.words, tuple(record.cwds), tuple(record.reads))) if record else _Kept(None, turn, None)
         except Exception as exc:  # noqa: BLE001
             with contextlib.suppress(OSError, ValueError):
                 print(f"erudition ui: a session couldn't be read for a project's inputs ({type(exc).__name__}); it isn't counted.",
