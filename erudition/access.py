@@ -276,8 +276,8 @@ def _project_notes_in(scan: Scan, projects_notes: str) -> list[str]:
 def _folders_in(scan: Scan, folder: Path) -> list[Path]:
     """The folders right in a folder of the vault, dot folders and linked
     ones too, in the order a listing of the disk is gone through."""
-    return scan.derived.once(("folders in", folder), None, lambda: sorted(
-        folder / name for name in scan.folders_in("" if folder == Path() else folder.as_posix())))
+    rel = "" if folder == Path() else folder.as_posix()
+    return scan.derived.once(("folders in", rel), None, lambda: sorted(folder / name for name in scan.folders_in(rel)))
 
 
 def _is_project_in(scan: Scan, rel: str) -> bool:
@@ -973,9 +973,9 @@ class LockCache:
         self._settled: tuple[tuple[int, int, int, int] | None, AccessTable | LockProblem] | None = None
 
     def get(self) -> AccessTable | LockProblem:
-        stamp = self._stat()
-        if self._settled and self._settled[0] == stamp:
-            return self._settled[1]
+        stamp, kept = self._stat(), self._settled
+        if kept and kept[0] == stamp:
+            return kept[1]
         value = load_lock(self.vault)
         settled = not (isinstance(value, LockProblem) and value.transient) and self._stat() == stamp
         self._settled = (stamp, value) if settled else None

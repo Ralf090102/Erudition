@@ -324,7 +324,8 @@ class Documents:
         `max_age` seconds found it. Askers of the same moment share one."""
         since = time.monotonic() - max_age
         with self._looking:
-            if self._look is None or self._look.began < since:
+            # platform: Windows' clock stands still for 15.6 ms at a time (Python 3.11 and 3.12), so a look that began at `since` can be older.
+            if self._look is None or self._look.began <= since:
                 began = time.monotonic()
                 self._look = Look(next(self._numbers), began, self.vault.scan())
             return self._look
@@ -352,7 +353,7 @@ class Documents:
             if slot.built and slot.built.holds(table, look, values, now):
                 return slot.built.document
             failed = slot.failed
-            if failed and failed.table == table and (came <= failed.ended or look.number <= failed.look):
+            if failed and failed.table == table and (came < failed.ended or look.number <= failed.look):
                 raise NotBuilt(failed.why)
             slot.built = slot.failed = None
             if slot.table != table:

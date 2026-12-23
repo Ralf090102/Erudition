@@ -20,7 +20,7 @@ import pytest
 
 import page_world
 import ui_world
-from erudition import access, lint, logline, memories, objectives, pending, projectnote, reader, threadpage, vaultscan
+from erudition import access, dailynote, lint, logline, memories, objectives, pending, projectnote, reader, threadpage, vaultscan
 from erudition.vault import Vault
 
 
@@ -97,7 +97,8 @@ class Steps:
 
     def take(self) -> str:
         step = self.random.choice([self.write, self.write, self.rename, self.delete, self.edit_same_size, self.edit_same_size, self.move_folder, self.link])
-        with contextlib.suppress(FileExistsError, IsADirectoryError):
+        # Windows says "permission denied" of a file that would take a folder's place.
+        with contextlib.suppress(FileExistsError, IsADirectoryError, *([PermissionError] if sys.platform == "win32" else [])):
             step()
         return step.__name__
 
@@ -185,6 +186,16 @@ def test_a_second_write_in_the_same_tick_is_seen_after_a_long_walk(vault, monkey
     assert kept.scan().notes["z.md"].text == "two"
 
 
+def test_a_change_is_seen_though_the_clock_didnt_move_since_the_last_walk(vault, monkeypatch):
+    """Windows' clock moves in steps of 15.6 ms (Python 3.11 and 3.12)."""
+    monkeypatch.setattr(time, "monotonic", lambda: 5.0)
+    kept = vaultscan.Kept(vault)
+    for text, seconds_ago in (("one", 60), ("two", 50)):
+        settled(write(vault, "a.md", text), seconds_ago)
+        assert kept.scan().notes["a.md"].text == text
+    assert (kept.scan(max_age=1), kept.walks) == (kept.scan(max_age=1), 2)
+
+
 def test_a_note_that_cant_be_read_is_tried_again(vault, monkeypatch):
     settled(write(vault, "a.md", "# a\n"))
     read_bytes, held = Path.read_bytes, [True]
@@ -202,6 +213,48 @@ def test_a_note_that_cant_be_read_is_tried_again(vault, monkeypatch):
         found.text("a.md")
     held[0] = False
     assert kept.scan().text("a.md") == "# a\n"
+
+
+class InUse:
+    """Notes another program replaces, which Windows opens for nobody
+    meanwhile. `left`: how many more times each is refused, by name."""
+
+    def __init__(self, monkeypatch):
+        self.left: dict[str, float] = {}
+        self.tried: Counter[str] = Counter()
+        read_bytes = Path.read_bytes
+
+        def read(path):
+            self.tried[path.name] += 1
+            if self.left.get(path.name, 0) > 0:
+                self.left[path.name] -= 1
+                raise PermissionError(13, "in use", path.name)
+            return read_bytes(path)
+
+        monkeypatch.setattr(Path, "read_bytes", read)
+        monkeypatch.setattr(vaultscan, "_REPLACED_WITHIN", 0.3)
+
+
+@pytest.mark.parametrize("rel", ["a.md", ".hidden/a.md"])
+def test_a_note_that_is_just_being_replaced_is_waited_for(vault, monkeypatch, rel):
+    write(vault, rel, "# a\n")
+    InUse(monkeypatch).left["a.md"] = 3
+    assert vaultscan.Kept(vault).scan().text(rel) == "# a\n"
+
+
+def test_notes_that_stay_in_use_are_waited_for_together_and_once(vault, monkeypatch):
+    names = ("a.md", "b.md", "c.md")
+    for name in names:
+        write(vault, name, "# One\n")
+    kept, in_use = vaultscan.Kept(vault), InUse(monkeypatch)
+    in_use.left = dict.fromkeys(names, float("inf"))
+    began = time.perf_counter()
+    assert kept.scan().notes == {} and 0.3 <= time.perf_counter() - began < 0.8
+    for in_use.left["b.md"], found in ((float("inf"), []), (0, ["b.md"])):
+        in_use.tried.clear()
+        assert list(kept.scan().notes) == found and in_use.tried == dict.fromkeys(names, 1)
+    in_use.left["b.md"] = 3
+    assert "b.md" in kept.scan().notes
 
 
 def test_the_manifest_is_read_again_only_when_a_file_that_is_no_note_changed(vault):
@@ -222,12 +275,14 @@ def test_threads_that_ask_while_files_change_get_a_state_no_older_than_their_que
     kept, done, wrong, written = vaultscan.Kept(vault), threading.Event(), [], [0]
 
     def replace(name: str, n: int) -> None:
-        os.replace(write(vault, f".{name}.tmp", str(n)), vault / f"{name}.md")
+        dailynote.write_atomic(vault, vault / f"{name}.md", str(n))
 
     def ask() -> None:
         while not done.is_set():
             before = written[0]
             scan = kept.scan()
+            if sys.platform == "win32" and len(scan.notes) < 2:
+                continue  # Windows opens no file while another is renamed onto it.
             a, b = (int(scan.notes[f"{name}.md"].text) for name in ("a", "b"))
             if min(a, b) < before or set(scan.data) != set(scan.notes) or scan.data["a.md"] != str(a).encode():
                 wrong.append((before, a, b))
@@ -381,8 +436,14 @@ class Projects:
         elif folder.is_dir():
             shutil.rmtree(folder)
 
+    def other_zones_gone(self) -> None:
+        """Else every name is soon in two zones, and none is a project."""
+        for top in ("02-Areas", ".elsewhere", "../outside"):
+            shutil.rmtree(self.vault / top, ignore_errors=True)
+
     def take(self) -> str:
-        step = self.random.choice([self.note, self.note, self.note, self.link, self.link, self.note_of_the_name, self.empty_folder, self.gone])
+        step = self.random.choice([self.note, self.note, self.note, self.link, self.link, self.note_of_the_name, self.empty_folder, self.gone,
+                                   self.other_zones_gone])
         with contextlib.suppress(FileExistsError, FileNotFoundError, NotADirectoryError):
             step()
         return step.__name__
@@ -390,7 +451,7 @@ class Projects:
 
 def with_more_projects(view: access.AccountView) -> access.AccountView:
     """acme's zone claims projects of several names, each in one spelling."""
-    zones = {id: dataclasses.replace(zone, notes=("01-Projects/Bakery", "01-Projects/Tart", "01-Projects/.Shed", "01-Projects/STRASSE"))
+    zones = {id: dataclasses.replace(zone, notes=tuple(f"01-Projects/{name}" for name in ("Bakery", "Garden", "Tart", "Caf\u00e9", ".Shed", "STRASSE")))
              if id == "professional/acme" else zone for id, zone in view.table.zones.items()}
     return dataclasses.replace(view, table=dataclasses.replace(view.table, zones=zones))
 

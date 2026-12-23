@@ -5,7 +5,9 @@ took up to 100 times as long over a large text as a fast one (2026-12-23)."""
 
 from __future__ import annotations
 
+import itertools
 import re
+import sys
 import time
 from collections.abc import Callable
 
@@ -15,14 +17,24 @@ SLOW = 40
 4 here, and each one broken on purpose took from 62 to 458 for some text."""
 
 
+ENOUGH = 0.15 if sys.platform == "win32" else 0.0
+"""Seconds a run is measured for: Windows counts processor time in steps of
+15.6 ms, and work shorter than that took none or a whole one."""
+
+
 def seconds(work: Callable[[], object]) -> float:
     """The best of three runs of `work`, in processor time."""
-    spent = []
-    for _ in range(3):
-        begun = time.process_time()
+    return min(_a_run(work) for _ in range(3))
+
+
+def _a_run(work: Callable[[], object]) -> float:
+    begun = time.process_time()
+    for times in itertools.count(1):
         work()
-        spent.append(time.process_time() - begun)
-    return min(spent)
+        spent = time.process_time() - begun
+        if spent >= ENOUGH:
+            return spent / times
+    raise AssertionError
 
 
 def a_pass() -> float:
