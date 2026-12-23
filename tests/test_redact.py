@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from erudition.redact import redact, scan
+from pace import SLOW, passes
 
 FIXTURES = Path(__file__).parent / "fixtures" / "redact"
 
@@ -115,3 +116,33 @@ def test_deny_terms_whole_word_case_insensitive():
 def test_crlf_and_multiline():
     raw = f"line one\r\nGITHUB_TOKEN={FAKES['GITHUB']}\r\nline three\r\n"
     assert redact(raw).text == "line one\r\nGITHUB_TOKEN=[REDACTED:github-token]\r\nline three\r\n"
+
+
+@pytest.mark.parametrize(
+    ("text", "masked"),
+    [
+        ("2password=Sup3rS3cret!", "2password=[REDACTED:secret-assignment]"),
+        ("x.2.db_password=Sup3rS3cret!", "x.2.db_password=[REDACTED:secret-assignment]"),
+        ("é%me@example.com", "é%[REDACTED:email]"),
+        ("1.https://me:pw1234@host.com/x", "1.https://[REDACTED:url-credentials]@host.com/x"),
+        ("a password=short token=Sup3rS3cret!", "a password=short token=[REDACTED:secret-assignment]"),
+    ],
+)
+def test_a_match_may_begin_after_a_words_first_characters(text, masked):
+    """A word is taken whole (v21/05), but where it can't begin a match it
+    still begins at its first character that can."""
+    assert redact(text).text == masked
+
+
+UNBROKEN = {"hex": "a1b2c3d4", "percent": "%20ab%2F", "dotted": "ab.cd.", "tokens cut short": "eyJab-", "assigned": "ab=cd,"}
+"""A piece per rule that once read a long word from each of its characters
+(assignment, email, url-credentials, jwt), and one full of short words."""
+
+
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("piece", UNBROKEN.values(), ids=UNBROKEN)
+def test_a_megabyte_without_a_blank_takes_a_few_passes(piece):
+    """The assignment rule read a word again from each of its characters:
+    20 s for 60,000 hex digits (v19/04's review)."""
+    line = piece * (1_000_000 // len(piece))
+    assert passes(lambda: redact(line)) < SLOW
