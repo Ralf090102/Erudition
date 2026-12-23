@@ -423,3 +423,34 @@ def test_a_long_command_is_read_in_time_that_grows_with_it():
 
     seconds(10)
     assert seconds(1_000) < 40 * max(seconds(100), 0.005)
+
+
+PRINTED = "".join(f"    x{n} = 'cat a{n}.md' if y[{n}] else None  # it's one of [{n} files]\n" for n in range(16_000))
+GONE = "".join(f"cat: {n}.md: No such file or directory\n" for n in range(2_000))
+
+
+@pytest.mark.parametrize("piece, powershell", [
+    ("cd a && ", False), ("cd a && ", True), ("cd a; ", True), ("pushd a; ", False), ("cat a.md && ", False), ("cat a.md && ", True),
+    ("cat a.md && cd a && ", False), ("(cat a.md && ", False), ("if cat a.md; then cd a; ", False), ("exit 3; ", False),
+    ("alias a=b; ", False), ("cat $(cat a.md) && ", False), ("ls && ", False), ("exit; ", True)])
+def test_a_long_chain_is_followed_in_time(piece, powershell):
+    """What a file was read after is part of whether it was: each command of
+    a chain asks after all before it."""
+    command = piece * ((LONGEST_COMMAND - 10) // len(piece)) + "cat a.md"
+    assert pace.passes(lambda: reading(command, HERE, powershell).told(GONE)) < 8
+
+
+@pytest.mark.parametrize("powershell", [False, True])
+def test_a_large_result_is_hardly_looked_at(powershell):
+    """A thread has read thousands of files, and loading a megabyte of
+    results takes a tenth of a second as it is."""
+    read = reading("cd specs && cat a.md | head -n 50", HERE, powershell)
+    assert len(PRINTED) > 1_000_000
+    assert pace.passes(lambda: read.told(PRINTED)) < 0.3
+    assert pace.passes(lambda: read.misplaced(at("specs/a.md"), PRINTED)) < 0.3
+
+
+@pytest.mark.parametrize("powershell", [False, True])
+def test_a_command_of_too_many_parts_tells_nothing(powershell):
+    assert reading("cat a.md; " * 300, HERE, powershell).told()
+    assert not reading("cat a.md; " * 1_000, HERE, powershell).told()

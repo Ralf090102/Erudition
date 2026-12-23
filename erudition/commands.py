@@ -110,7 +110,7 @@ _NEVER_STARTS_ROUTINE = frozenset(("sudo", "exec"))
 _ANSWERS_BY_FAILING = frozenset("grep egrep fgrep rg diff cmp which".split())
 _BARE_FILES = r"(?:GNU)?[Mm]akefile|[A-Z][a-z]+file|[Jj]ustfile|LICEN[CS]E|README|CHANGELOG|CONTRIBUTING|COPYING|NOTICE|VERSION|CODEOWNERS"
 _A_PATH = re.compile(
-    rf"\.{{1,2}}(?:/.*)?|[~:/].*|.*/|.*\.\w*[^\W\d_]\w*|(?:.*/)?(?:{_BARE_FILES})|.*[{LIVE}{BRACE}*?\[].*", re.DOTALL)
+    rf"\.{{1,2}}(?:/.*)?|[~:/].*|.*/|.*\.(?=\w*[^\W\d_])\w+|(?:.*/)?(?:{_BARE_FILES})|.*[{LIVE}{BRACE}*?\[].*", re.DOTALL)
 """What `git checkout` takes for files; a name of a folder without a slash
 reads like a branch's (`threw_files_away`)."""
 _THREW_FILES_AWAY = re.compile(r"^Updated \d+ paths? from ", re.MULTILINE)
@@ -414,8 +414,8 @@ def is_routine(command: str) -> bool:
     """Whether every part of the command runs a program of `ROUTINE`, git
     with a word of `ROUTINE_GIT`, or nothing, and none has a form that can
     destroy work or hides a write. One that can't be read isn't routine."""
-    parts = _parts(command)
-    return any(not is_a_mark(part.words[0]) for part in parts) and all(map(_is_routine_part, parts))
+    parts = _judged(command)
+    return any(not is_a_mark(part.words[0]) for part, _ in parts) and all(is_so for _, is_so in parts)
 
 
 def threw_files_away(command: str, result: str) -> bool:
@@ -442,6 +442,12 @@ def is_a_mark(word: str) -> bool:
 
 def _parts(command: str) -> list[Command]:
     return [part for pipeline in pipelines(command) or [] for part in pipeline.commands if part.words]
+
+
+@lru_cache(maxsize=1)
+def _judged(command: str) -> list[tuple[Command, bool]]:
+    """Each part of the command, and whether it is routine."""
+    return [(part, _is_routine_part(part)) for part in _parts(command)]
 
 
 def _arguments(part: Command) -> list[str]:
@@ -594,14 +600,14 @@ def named(command: str) -> str:
     """The first part of the command that isn't routine, or the first of all
     when each is: its program, with its subcommand and the program it runs in
     turn, each only when its list knows it."""
-    parts = _parts(command)
-    told = (_part(_arguments(part)) for part in itertools.chain(itertools.filterfalse(_is_routine_part, parts), parts))
+    parts = sorted(_judged(command), key=lambda judged: judged[1])
+    told = (_part(_arguments(part)) for part, _ in parts)
     return next(filter(None, told), "") or (UNNAMED if parts else _first_named(command))
 
 
 def _first_named(command: str) -> str:
     """The first program the command names, also one that can't be read whole."""
-    for line in re.sub(r"\\\r?\n", " ", command).split("\n"):
+    for line in re.sub(r"\\\r?\n", " ", command[:LONGEST_COMMAND]).split("\n"):
         if line.lstrip().startswith("#"):
             continue
         part: list[str] = []

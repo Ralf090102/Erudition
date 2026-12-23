@@ -19,11 +19,13 @@ that isn't absolute.
 
 from __future__ import annotations
 
+import itertools
 import ntpath
 import posixpath
 import re
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from pathlib import Path
 
 from erudition import commands, shellread
@@ -32,6 +34,9 @@ from erudition.shellread import LIVE, Command, Pipeline
 from erudition.transcript import _inside
 
 MOST_FILES = 40
+MOST_STEPS = 400
+"""The strict reader leaves a command with more to go well unread: each step
+is kept with all before it. A real command has a dozen."""
 
 _BARE_FILES = frozenset(("Makefile", "Dockerfile", "LICENSE"))
 _DOT_FOLDERS = frozenset(".git .github .claude .venv .config .cache .vscode .idea .obsidian .erudition .ssh .tox".split())
@@ -129,10 +134,9 @@ _SIGNS = (
     "o such file", "s a directory", "ot a directory", "ermission denied", "ot permitted", "annot open", "an't open", "ould not open",
     "annot find ", "annot access", "annot change directory", "ccess is denied", "nput/output error")
 """The words by which a program, Git, a shell or the system says that it can't open a name."""
-_MISSING = re.compile(rf"^(?:.*(?:{'|'.join(_SIGNS)}).*|fatal: .*)$", re.MULTILINE)
-# platform: Claude Code keeps 30,000 characters of a result, or a preview of what it wrote to a file (2.1.353).
-_CUT = re.compile(r"\A<persisted-output>|\.\.\. \[\d+ \w+ truncated\]")
-_NAMED_IN_ERRORS = "|".join(sorted({*_READERS, *_PS_READERS, "git"}))
+_CUT = re.compile(r"\.\.\. \[\d+ \w+ truncated\]")
+_COMPLAINERS = frozenset((*_READERS, *_PS_READERS, "git"))
+_NAMED_IN_ERRORS = "|".join(sorted(_COMPLAINERS))
 _COMPLAINT = re.compile(
     rf"^(?:\S*/)?({_NAMED_IN_ERRORS})(?:\.exe)?[ ]?: (?=\S)(?!.*(?:{'|'.join(_SIGNS)}))"
     rf"|(?:not found: |: )({_NAMED_IN_ERRORS})(?=$|: (?:command )?not found)", re.MULTILINE | re.IGNORECASE)
@@ -477,26 +481,26 @@ class Reading:
     def told(self, result: str = "") -> list[Read]:
         """The files read by a command that ended well with this `result`,
         each once and in the order they are named, at most `MOST_FILES`."""
-        said = _Result(result, self._powershell)
-        return _each_once([one for one in self._files if all(step.went_well(said) for step in one.steps)])[:MOST_FILES]
+        failed = _failed((one.steps for one in self._files), _Result(result, self._powershell))
+        return _each_once([one for one in self._files if failed.isdisjoint(one.steps)])[:MOST_FILES]
 
     def misplaced(self, paths: list[str], result: str = "") -> dict[str, str | None]:
         """Those of `read_by`'s paths that this reading doesn't place where
         they say: a path with the way that leads to it when a link can turn
         that, or None when the command's folder isn't clear."""
-        said = _Result(result, self._powershell)
+        failed = _failed((one.led_by for one in self._files), _Result(result, self._powershell))
         placed: dict[str, set[str]] = {}
         for one in self._files:
-            if all(step.went_well(said) for step in one.led_by):
+            if failed.isdisjoint(one.led_by):
                 placed.setdefault(one.path, set()).add(one.reached)
         return {path: max(placed[path]) if path in placed else None for path in paths if "" not in placed.get(path, ())}
 
 
 def reading(command: str, cwd: str, powershell: bool = False) -> Reading:
     """The command read for what it surely read. `cwd` is as in `read_by`."""
-    if powershell:
-        return Reading(_PowerShellWalk(cwd).run(command if len(command) <= LONGEST_COMMAND else ""), powershell)
     try:
+        if powershell:
+            return Reading(_PowerShellWalk(cwd).run(command if len(command) <= LONGEST_COMMAND else ""), powershell)
         return Reading(_Walk(cwd).run(commands.pipelines(command) or []))
     except _UnclearError:
         return Reading([])
@@ -513,6 +517,10 @@ def _each_once(files: list[_Opened]) -> list[Read]:
         known = found.get(one.path, Read(one.path, True, one.reached))
         found[one.path] = Read(one.path, known.searched and one.searched, known.reached and one.reached)
     return list(found.values())
+
+
+def _failed(steps: Iterable[Iterable[_Step]], said: _Result) -> set[_Step]:
+    return {step for step in set(itertools.chain.from_iterable(steps)) if not step.went_well(said)}
 
 
 class _UnclearError(Exception):
@@ -537,6 +545,18 @@ class _Step:
         return self.is_proven or self.errors != HIDDEN and not result.is_cut and not result.complains_of(self)
 
 
+def _kept(steps: list[_Step], step: _Step) -> _Step:
+    if len(steps) >= MOST_STEPS:
+        raise _UnclearError
+    steps.append(step)
+    return step
+
+
+def _all_of(*steps: Iterable[_Step]) -> tuple[_Step, ...]:
+    """Each step once, in order."""
+    return tuple(dict.fromkeys(itertools.chain.from_iterable(steps)))
+
+
 _NEVER = _Step()
 """Stands before what may not have run, whatever the result says."""
 _SKIPPED = _Step()
@@ -545,26 +565,57 @@ _SKIPPED = _Step()
 
 class _Result:
     """What a command's result says went wrong. Of one that Claude Code cut,
-    nobody knows what the rest says."""
+    nobody knows what the rest says. A result can be large and says nothing
+    of the kind most of the time, so it is searched for a step's own words
+    before it is taken apart."""
 
     def __init__(self, text: str, powershell: bool) -> None:
-        self.is_cut = _CUT.search(text) is not None
-        # platform: PowerShell folds its errors to the width of the console, in the middle of a path.
-        self.folded = re.sub(r"\r?\n(?:[ ]*\| )?", "", text).casefold() if powershell else ""
-        self.missing = "\n".join(_MISSING.findall(text)) if not powershell and any(sign in text for sign in (*_SIGNS, "fatal: ")) else ""
-        programs = {(found[1] or found[2]).casefold() for found in _COMPLAINT.finditer(text)}
-        self.programs = {"get-content" if powershell and program in _PS_READERS else program for program in programs}
-        self.known: dict[str, bool] = {}
+        self.text, self.powershell = text, powershell
+        self._names: dict[str, bool] = {}
+        self._programs: dict[str, bool] = {}
+
+    @cached_property
+    def is_cut(self) -> bool:
+        # platform: Claude Code keeps 30,000 characters of a result, or a preview of what it wrote to a file (2.1.353).
+        return self.text.startswith("<persisted-output>") or " truncated]" in self.text and _CUT.search(self.text) is not None
+
+    @cached_property
+    def _missing(self) -> str:
+        """The lines that say a name can't be opened; PowerShell's whole
+        text when one does."""
+        if self.powershell:
+            # platform: PowerShell folds its errors to the width of the console, in the middle of a path.
+            return re.sub(r"\r?\n(?:[ ]*\| )?", "", self.text).casefold() if "annot find" in self.text else ""
+        if not any(sign in self.text for sign in (*_SIGNS, "fatal: ")):
+            return ""
+        return "\n".join(line for line in self._lines if line.startswith("fatal: ") or any(sign in line for sign in _SIGNS))
+
+    @cached_property
+    def _lines(self) -> list[str]:
+        return self.text.split("\n")
 
     def complains_of(self, step: _Step) -> bool:
-        return step.program in self.programs or any(map(self._names, step.names))
+        program = step.program
+        if program in _COMPLAINERS and program not in self._programs:
+            self._programs[program] = self._is_said_by(program)
+        for name in step.names:
+            if name not in self._names:
+                self._names[name] = self._says_is_missing(name)
+        return self._programs.get(program, False) or any(map(self._names.__getitem__, step.names))
 
-    def _names(self, name: str) -> bool:
-        if self.folded:
-            return "annot find" in self.folded and f"'{name.casefold()}'" in self.folded
-        if name not in self.known and self.missing:
-            self.known[name] = bool(re.search(rf"(?<![\w./\\-]){re.escape(name)}(?![\w\\/-]|\.\w)", self.missing))
-        return self.known.get(name, False)
+    def _is_said_by(self, program: str) -> bool:
+        """Whether the program says that something else is wrong. Each of
+        PowerShell's own is `get-content` by another name."""
+        names = tuple(_PS_READERS) if self.powershell else (program,)
+        lines = (line.casefold() if self.powershell else line for line in self._lines if ": " in line)
+        return any((found[1] or found[2]).casefold() in names for line in lines if any(name in line for name in names)
+                   for found in _COMPLAINT.finditer(line))
+
+    def _says_is_missing(self, name: str) -> bool:
+        if self.powershell:
+            return f"'{name.casefold()}'" in self._missing
+        found = re.escape(name)
+        return name in self.text and re.search(rf"{found}(?<![\w./\\-]{found})(?![\w\\/-]|\.\w)", self._missing) is not None
 
 
 @dataclass
@@ -620,7 +671,7 @@ class _Level:
         self.list_place, self.list_files = place, files
 
     def needs(self, place: _Place) -> list[_Step]:
-        return [*self.base, *self.chain, *place.needs]
+        return list(_all_of(self.base, self.chain, place.needs))
 
 
 class _Walk:
@@ -712,7 +763,7 @@ class _Walk:
                 self._open("(", is_fed, is_negated)
                 return
             if word == commands.FUNCTION:
-                self.place = replace(self.place, needs=(*self.place.needs, _NEVER))
+                self._needs(_NEVER)
                 return
             if word == "!":
                 is_negated = not is_negated
@@ -754,7 +805,7 @@ class _Walk:
         elif kind == "loop":
             kept, more = level.start.needs, self.place.needs[len(level.start.needs):]
             moved = () if self.place.folder == level.start.folder and self.place.pushed == level.start.pushed else (_NEVER,)
-            self.place = replace(self.place, led_by=(*self.place.led_by, *moved), needs=(*kept, *(one for one in more if one is not _SKIPPED)))
+            self.place = replace(self.place, led_by=_all_of(self.place.led_by, moved), needs=(*kept, *(one for one in more if one is not _SKIPPED)))
         if not after:
             is_plain = kind in ("(", "{") and not level.is_negated
             self._ended([], level.proofs if is_plain else [], level.last if is_plain else [], is_silent=True)
@@ -772,21 +823,20 @@ class _Walk:
         for the last part's in some shells."""
         place, self.place = self.place, start
         if is_last and place != start:
-            self.place = replace(start, led_by=(*start.led_by, _NEVER), needs=(*start.needs, *([_NEVER] if place.needs != start.needs else [])))
+            self.place = replace(start, led_by=_all_of(start.led_by, (_NEVER,)),
+                                 needs=_all_of(start.needs, [_NEVER] if place.needs != start.needs else []))
 
     def _ended(self, files: list[_Step], proofs: list[_Step], last: list[_Step], is_silent: bool) -> None:
         """The last command of a pipeline ended. `files` had to go well for
         it to; when it can fail in silence, nothing else tells."""
         level = self.levels[-1]
-        silent = [_Step()] if is_silent else []
+        silent = [self._step(HIDDEN)] if is_silent else []
         level.chain += [*files, *silent]
         level.proofs += [*proofs, *silent]
         level.last = last
 
     def _step(self, errors: str, names: tuple[str, ...] = (), program: str = "") -> _Step:
-        step = _Step(HIDDEN if self.place.is_quiet else errors, names, program)
-        self.steps.append(step)
-        return step
+        return _kept(self.steps, _Step(HIDDEN if self.place.is_quiet else errors, names, program))
 
     def _run(self, words: list[str], part: Command, after: list[Command], is_fed: bool, is_negated: bool) -> None:
         """A command with a program, a word of the shell's own, or only
@@ -847,7 +897,7 @@ class _Walk:
         return found, found, is_silent or program == "sed" and re.search("[qQ]", " ".join(given)) is not None
 
     def _needs(self, step: _Step) -> None:
-        self.place = replace(self.place, needs=(*self.place.needs, step))
+        self.place = replace(self.place, needs=_all_of(self.place.needs, (step,)))
 
     def _leaves(self, code: str) -> _Step:
         """What had to go well for the shell to be past an `exit`: nothing
@@ -875,7 +925,7 @@ class _Walk:
             pushed = (here.folder, *pushed) if program == "pushd" else pushed
         step = self._step(errors, tuple(filter(None, (target.removeprefix("-"), folder))))
         needs = self.levels[-1].needs(here)
-        self.place = _Place(folder, here.folder, pushed if folder else (), (*led_by, *needs, step), here.needs, here.is_quiet)
+        self.place = _Place(folder, here.folder, pushed if folder else (), _all_of(led_by, needs, (step,)), here.needs, here.is_quiet)
         return step
 
     def _opens(self, words: list[str], before: list[str], errors: list[str]) -> list[_Step]:
@@ -1000,6 +1050,7 @@ class _PowerShellWalk:
         self.shell = _Shell(cwd)
         self.place = _Place(self.shell.folder)
         self.files: list[_Opened] = []
+        self.steps: list[_Step] = []
 
     def run(self, command: str) -> list[_Opened]:
         parts = _powershell(command, by_and=True) or []
@@ -1031,10 +1082,10 @@ class _PowerShellWalk:
         if is_a_move and not part.depth and part.joined != "|" and not is_piped:
             return self._move(name, words[1:], paths + operands, needs, is_quiet)
         if name in _PS_ENDS:
-            self.place = replace(self.place, needs=(*self.place.needs, _NEVER))
+            self.place = replace(self.place, needs=_all_of(self.place.needs, (_NEVER,)))
         elif _PS_MOVES.search(said) or not _PS_STAYS.fullmatch(name):
             self.place = replace(self.place, folder=None, pushed=())
-        return [] if name in ("echo", "write-host", "write-output") else [_Step()]
+        return [] if name in ("echo", "write-host", "write-output") else [_kept(self.steps, _Step())]
 
     def _assigned(self, name: str, words: list[list[str]]) -> list[_Step]:
         """`$name = …`, whose right side can be a command of its own."""
@@ -1044,12 +1095,12 @@ class _PowerShellWalk:
         elif _PS_MOVES.search(" ".join([name.partition("=")[2], *value])) or value and not _PS_STAYS.fullmatch(value[0].casefold()) and (
                 len(value) > 1 or re.fullmatch(r"[A-Za-z][\w-]*", value[0])):
             self.place = replace(self.place, folder=None, pushed=())
-        return [_Step()]
+        return [_kept(self.steps, _Step())]
 
     def _read(self, name: str, program: str, needs: list[_Step], is_quiet: bool) -> _Step:
         here = self.place
         path = None if _PS_DRIVE.match(name) else self.shell.place(name, here.folder)
-        step = _Step(HIDDEN if is_quiet or path is None else ERRORS, tuple(filter(None, (path,))), "get-content")
+        step = _kept(self.steps, _Step(HIDDEN if is_quiet or path is None else ERRORS, tuple(filter(None, (path,))), "get-content"))
         if path and names_a_file(name):
             whole = self.shell.whole(name, here.folder) or ""
             led_by = () if self.shell.place(name, None) else here.led_by
@@ -1068,6 +1119,6 @@ class _PowerShellWalk:
         elif target and is_plain and not _PS_DRIVE.match(target):
             folder = self.shell.place(target, here.folder)
             pushed = (here.folder, *pushed) if name in ("push-location", "pushd") else pushed
-        step = _Step(HIDDEN if is_quiet else ERRORS, tuple(filter(None, (folder,))))
-        self.place = _Place(folder, here.folder, pushed if folder else (), (*here.led_by, *needs, step), here.needs, here.is_quiet)
+        step = _kept(self.steps, _Step(HIDDEN if is_quiet else ERRORS, tuple(filter(None, (folder,)))))
+        self.place = _Place(folder, here.folder, pushed if folder else (), _all_of(here.led_by, needs, (step,)), here.needs, here.is_quiet)
         return [step]

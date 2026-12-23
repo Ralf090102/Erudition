@@ -285,7 +285,8 @@ def test_a_kept_story_drops_a_note_once_the_account_may_not_know_of_it(vault, ac
     for n, note in enumerate(("docs/Beds.md", "README.md")):
         ran(log, n, f"cat '{repo / note}'")
     long_ago = ui_world.NOW.timestamp()
-    os.utime(log.save(tmp_path / "home/.claude-acme"), (long_ago, long_ago))
+    for path in (log.save(tmp_path / "home/.claude-acme"), repo, repo / "specs"):
+        os.utime(path, (long_ago, long_ago))
     documents, threads = changes.Documents(vault), threadpage.Threads(ui_world.config())
 
     def told() -> list[str]:

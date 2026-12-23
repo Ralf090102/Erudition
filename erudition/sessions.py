@@ -1171,7 +1171,8 @@ class _ClaudeLog:
         to be told once it returned (`_returned`); gives the files it names
         for a program to read, and its reading."""
         command = _text(given.get("command"))
-        files, reading = shellfiles.read_by(command, cwd, not is_bash), shellfiles.reading(command, cwd, not is_bash)
+        files = shellfiles.read_by(command, cwd, not is_bash)
+        reading = shellfiles.reading(command, cwd, not is_bash) if files or ".md" in command.casefold() else shellfiles.Reading([])
         routine = is_bash and commands.is_routine(command)
         self._event("command", first_line=commands.first_line(command), named=commands.named(command),
                     **({"routine": True} if routine else {}))

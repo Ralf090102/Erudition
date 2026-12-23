@@ -10,6 +10,7 @@ import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
+import pace
 from erudition import commands, shellfiles, shellread
 
 NAMED = {
@@ -400,6 +401,27 @@ def test_no_command_is_lost_where_the_joins_are_spelled(pieces):
     command = "".join(pieces)
     if "\\\n#" not in command and "rm" in programs(shellread.read(command)):
         assert not commands.is_routine(command)
+
+
+@pytest.mark.parametrize("before, piece, after", [
+    ("git checkout .", "a", "!"), ("git checkout ", ".a", "!"), ("git checkout ", "a/", "!"), ("awk '", '"\\', "'"), ("awk '", "print ( ", "'"),
+    ("sed -n '", "/x/", "'"), ("sed '", "s/a/b/;", "w"), ("", "env ", "ls"), ("", "A=1 ", "ls"), ("ls ", "1 >a ", ""), ("ls ", "`", "")])
+def test_a_command_is_judged_in_time_whatever_it_says(before, piece, after):
+    """The pattern for a file's name took 25 passes over the first of these
+    while it tried each letter as the extension's."""
+    command = before + piece * ((commands.LONGEST_COMMAND - 40) // len(piece)) + after
+
+    def judged() -> None:
+        commands.pipelines.cache_clear()
+        commands.is_routine(command)
+        commands.named(command)
+
+    assert pace.passes(judged) < 10
+
+
+def test_a_command_too_long_to_read_is_named_by_its_start():
+    assert commands.named("make build " + "a" * 200_000) == "make"
+    assert pace.passes(lambda: commands.named("echo " + "a" * 200_000)) < 3
 
 
 def test_a_powershell_command_that_reads_is_not_routine():
