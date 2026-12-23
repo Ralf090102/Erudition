@@ -1,0 +1,15 @@
+# 01 address: eval
+
+## Checks
+
+1. **Claude-runs.** Server tests, on real sockets: started, stopped and started again → the same port; the kept port held by another listener → another one, kept, one stderr line; two vaults → two ports; bound again within a second of closing on this machine and on all three systems in CI; on Windows a second listener on the port is refused.
+2. **Claude-runs.** Logins: a key works after a restart; not after 7 days (clock passed in), a sign-out, its account's removal from the lock, or another account's bind to its thread while no server ran; the file holds no key (searched for each key given) and its mode is 0600; a broken file starts a server with no logins. Broken variants that fail it: the bind check dropped, `until` ignored.
+3. **Claude-runs.** `hello`: right proof for a known id, `null` for an unknown one, 403 for a wrong origin; it doesn't move the deadline; a server without the logins file can't give a right proof.
+4. **Claude-runs.** Page checks in a real browser: the server is killed under an open tab and started again → the bar shows and goes within 6 s with no reload, typed text and scroll kept, and the thread the test starts in between is on Home; a stand-in listener on the port gets no request with the key's header; another version → one reload; with typed text → none until it is saved.
+5. **Claude-runs.** Background: with short limits, alive after its last page closed, gone after the idle limit; `erudition ui` in a terminal ends as before. With no page for a minute it starts no process and opens no transcript (counted).
+6. **Claude-runs.** `upgrade` with a server running: it is told to stop before uv is called, and runs again after success and after failure.
+7. **Claude-runs, live.** On this Mac, from the branch, on a built vault: a tab left open while the server is stopped for ten minutes, then a new thread's session start brings it back at the same address.
+
+## Done when
+
+1 to 7 pass, 1 to 4 shown failing first.

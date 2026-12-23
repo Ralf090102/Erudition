@@ -1,0 +1,39 @@
+# 01 address
+
+The page's server keeps its address, and a tab finds it again by itself (D3, D4).
+
+## Behaviour
+
+1. **One address.** The server listens on a port it keeps in `.erudition/ui-address.json` (`{"port": N}`, this machine's: the folder is untracked). Without one it starts from a number derived from the vault's path in 21600–21699, below every system's range for outgoing connections, and takes the first free one from there on, round the range. It writes the file once it listens. A kept port that another program holds: the next free one, kept from then on, and one line on stderr. When none of the hundred is free: port 0, as today, and nothing is kept.
+   - `# platform:` on macOS and Linux a port that just closed can't be bound for a while without `SO_REUSEADDR`, which there still refuses a second listener; on Windows that option lets a second program take the port, so there `SO_EXCLUSIVEADDRUSE` is set instead.
+2. **Logins outlive a restart.** `.erudition/ui-logins.json` holds `[{"hash", "account", "thread", "until"}]`, with `hash` the SHA-256 of the key (256 random bits), never the key. Readable by this OS user only from its first byte, as `ui.json` is, and replaced by rename. Written at a login, a sign-out, a `bound` that ends logins, and when one runs out.
+   - A login is good for 7 days from when it was made, in a server that never restarted too.
+   - At start the server takes the file's entries but for: those run out; those of an account the lock doesn't hold; and those for a thread that another account is bound to now (`threadpage.lookup`'s record), since a session may have started there while no server ran.
+   - A file that can't be read is no logins, one line on stderr, and is written anew at the next login.
+   - What a login may see is asked per request, as today.
+3. **Proof before the key.** A tab that lost its server asks `POST /api/hello {"id", "nonce"}` first, without its key: `id` is the first 16 hex digits of the key's hash, `nonce` 32 random hex digits. The answer is `{"version", "proof"}`, `proof` the HMAC-SHA-256 of the nonce with the key's hash, or `null` for an id the server doesn't know. The tab sends its key only when the proof is right, so another program that took the port never gets it. The route answers the same whoever asks, checks Host and Origin as the others do, and is no "use" of the server.
+4. **The tab comes back.** When a request finds no server, the bar at the top says "Erudition has stopped. This page is from 10:42 and comes back by itself." The tab asks `hello` every 5 s while visible, every 30 s while hidden, and at once when it becomes visible.
+   - Right proof: the bar goes, the view and the rail are read again, and what is typed, open or selected stays.
+   - `null`: today's "This tab's login has ended. …".
+   - A wrong proof or an answer that isn't Erudition's: "Another program uses Erudition's address." and what to do, once; it goes on asking.
+   - `version` other than the one of the tab's first `hello`: the page reloads itself; with an unsaved edit (`isChanged`) or a held draft or capture it waits and says "Erudition was updated. This page reloads once your text is saved."
+5. **When it stops.** A server started in the background stops 8 hours after its last use: a logged-in request, a page's ping, or a login link asked for. A closed last page no longer ends it in 10 s. One started in a terminal (`erudition ui`) keeps today's rules, so the terminal comes back. While no page asks, it asks T3 Code nothing and reads no transcript.
+6. **Upgrade.** `erudition upgrade` tells the vault's running server to stop before it installs (`/control/stop`), waits at most 10 s for it to end, and starts it again after a finished or failed install when one was running. On Windows this comes before other running copies are counted.
+7. `ui.json`'s `PROTOCOL` goes up by one.
+
+## States
+
+Server gone and never back; back with the login known, unknown, or its account revoked; back as another version with and without unsaved text; laptop asleep for a day; two tabs of two accounts; the port taken.
+
+## Non-goals
+
+Starting the server from a tab; reaching it from another machine; more than one server a vault.
+
+## Files
+
+**May touch:** `erudition/ui.py`, `erudition/upgrade.py`, `erudition/ui_static/server.js`, `app.js`, `state.js`, `index.html`, `style.css`, `tests/test_ui_server.py`, `test_ui_accounts.py`, `test_ui_interrupt.py`, `test_ui_static.py`, `test_thread_hook.py`, `test_upgrade.py`, `scripts/ui_check.py`, `scripts/ui_checks/shell.py`.
+**Must not touch:** `threadpage.py`, `home.py`, `access.py`, the hooks.
+
+## Depends on
+
+Nothing.

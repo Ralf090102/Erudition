@@ -285,3 +285,34 @@ From the user's decision of 2026-12-21 and the spike of 2026-12-22 (`v19/evidenc
 | 05 | [read-or-not](v20/tickets/05-read-or-not/prd.md) | done: the whole answer, the undeclared list and the accounts failed first. The first critic failed it on a transcript that couldn't be opened for a moment counting as one that read nothing, the second on the same of the machine's settings; both fixed with failing cases, and a third found a test that needed a fast machine. On this account's 105 sessions of this repo: the plan read in 30 of 40 planning sessions (75%; the spike had 63), the board in 22 (55%; 35, before a version was planned and built in them); the first answer in 4.4 s, a later one in 0.02. orchestrated · claude-opus-5-6 · 3 · pass · 1 | 01, 02 | 2 |
 | 06 | [release](v20/tickets/06-release/prd.md) | done: 0.20.0 on PyPI and tagged from the release merge c8796a8, whose Release run says "releasing 0.20.0" (PR 172). The published wheel, installed in a clean environment, holds the source's 114 files byte for byte, and `erudition hook prompt` answers there without a vault. The README's example block is held by a test (no L16, the lines a session is told). Bug sweep: 7 findings (2 important), 6 fixed with failing tests, 1 documented (plan, Amendments). On the released code `ui_check.py` 317 checks, 0 failed; `pytest -q -n auto` 4813 passed, 13 skipped; ruff and mypy clean. The release PR took five rounds, since only it runs on macOS: time limits its Macs missed, held to the machine's own pace now, and one real race on the page, a sync that ended while the page read its result (PRs 173 to 178, read by three fresh critics). In the fifth round one of the four macOS jobs was cancelled at its 30-minute limit, with no log; it alone was rerun on the same commit and passed in 15 minutes. That looks like a lost runner and isn't proven (backlog). orchestrated · claude-opus-5-6 · 5 · pass · 0 | 03, 04, 05 | 3 |
 | 07 | [smoke-run](v20/tickets/07-smoke-run/prd.md) | done: 0.20.0 runs on both machines, for the personal and the work account, level with the pin. On both a new session was given the hint for "planning" and then read files it named. Both new views were looked at on the installed page with the real threads and notes; no bug found in 0.20.0, one race in the page's own checks, fixed. Doctor exits 0 for both accounts on the Mac, with two warnings for the work account that 0.19.0 gave too; on Windows the personal account's exits 1 for two required skills it has lacked since before v20, which is the user's to decide: [evidence/smoke.md](v20/evidence/smoke.md) | 06 | 4 |
+
+## v21: Live page, hands-off releases, deeper context, access from the page (Erudition 0.21.0 to 0.24.0; not signed off yet)
+
+Four releases in one plan; no ticket starts after 2027-01-03, and what hasn't started then goes to the backlog, the last release first (plan).
+
+| # | Ticket | Status | Depends on | Wave |
+|---|---|---|---|---|
+| 01 | [address](v21/tickets/01-address/prd.md) | ready | – | 1 |
+| 02 | [changes](v21/tickets/02-changes/prd.md) | ready | 01 | 2 |
+| 03 | [page-speed](v21/tickets/03-page-speed/prd.md) | ready | 02 | 3 |
+| 04 | [story-reads](v21/tickets/04-story-reads/prd.md) | ready | 02 | 3 |
+| 05 | [small-fixes](v21/tickets/05-small-fixes/prd.md) | ready | 02 | 3 |
+| 06 | [release-21](v21/tickets/06-release-21/prd.md) | ready | 03, 04, 05 | 4 |
+| 07 | [install-facts](v21/tickets/07-install-facts/prd.md) | ready | – | 1 |
+| 08 | [pins](v21/tickets/08-pins/prd.md) | ready | 06 | 5 |
+| 09 | [versions](v21/tickets/09-versions/prd.md) | ready | 07, 08 | 6 |
+| 10 | [update-button](v21/tickets/10-update-button/prd.md) | ready | 09, 15 | 7 |
+| 11 | [dependencies](v21/tickets/11-dependencies/prd.md) | ready | 06 | 5 |
+| 12 | [release-22](v21/tickets/12-release-22/prd.md) | ready | 08, 09, 10, 11 | 8 |
+| 13 | [compaction](v21/tickets/13-compaction/prd.md) | ready | 06 | 5 |
+| 14 | [subagents](v21/tickets/14-subagents/prd.md) | ready | 13 | 6 |
+| 15 | [memory-hygiene](v21/tickets/15-memory-hygiene/prd.md) | ready | 06 | 6 |
+| 16 | [correction-count](v21/tickets/16-correction-count/prd.md) | ready | – | 1 |
+| 17 | [promotion](v21/tickets/17-promotion/prd.md) | draft (only if 16 passes its bar) | 16 | 7 |
+| 18 | [release-23](v21/tickets/18-release-23/prd.md) | ready | 13, 14, 15 | 9 |
+| 19 | [access-plan](v21/tickets/19-access-plan/prd.md) | ready | 18 | 10 |
+| 20 | [access-page](v21/tickets/20-access-page/prd.md) | ready (the user sees it before its merge) | 19 | 11 |
+| 21 | [rule-checks](v21/tickets/21-rule-checks/prd.md) | ready | 19, 22 | 11 |
+| 22 | [scoped-lint](v21/tickets/22-scoped-lint/prd.md) | ready | 18 | 10 |
+| 23 | [release-24](v21/tickets/23-release-24/prd.md) | ready | 19, 20, 21, 22 | 12 |
+| 24 | [smoke-run](v21/tickets/24-smoke-run/prd.md) | ready | 23 | 13 |
