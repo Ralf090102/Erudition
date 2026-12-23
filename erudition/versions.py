@@ -5,6 +5,8 @@
         versions/.new-0.23.0-…   one that isn't finished, `.old-…` one on its way out
         current                  the version in use and a line break
         state.json               what the last upgrade came to (`State`)
+        page.json                the page's server that an upgrade has stopped and not
+                                 started again yet; else it isn't there
         upgrade.lock             held by the upgrade that runs
 
 A folder whose name is a version is whole and checked, always: it is made
@@ -56,6 +58,9 @@ WORDS: dict[Check, str] = {
     "server": "its MCP server doesn't answer",
     "doctor": "its doctor fails what the version before didn't",
 }
+FIRST = "0.22.0"
+"""The first version that knows of these folders. An older one would run from
+one and then say of each upgrade that it is no uv tool install."""
 WINDOWS = sys.platform == "win32"
 PYTHON, PROGRAM = ("Scripts/python.exe", "Scripts/erudition.exe") if WINDOWS else ("bin/python", "bin/erudition")
 NEW, OLD = ".new-", ".old-"
@@ -234,10 +239,32 @@ class Versions:
         return State.of(read(str(self.home / "state.json")))
 
     def tell(self, state: State) -> None:
+        self._write("state.json", state.text())
+
+    def _write(self, name: str, text: str) -> None:
         try:
-            put(self.home / "state.json", state.text().encode())
+            put(self.home / name, text.encode())
         except OSError as exc:
-            self.problems.append(f"couldn't write {self.home / 'state.json'} ({exc})")
+            self.problems.append(f"couldn't write {self.home / name} ({exc})")
+
+    def keep_page(self, vault: Path, account: object) -> None:
+        """Have the next run know that `vault`'s page server was stopped for
+        this one, and for which account it ran."""
+        self._write("page.json", json.dumps({"vault": str(vault), "account": account}))
+
+    def page_left(self) -> tuple[Path, object] | None:
+        """The page's server that a run stopped which was then cut short."""
+        try:
+            said = json.loads(read(str(self.home / "page.json")) or b"")
+            return (Path(said["vault"]), said["account"]) if os.path.isabs(said["vault"]) else None
+        except (ValueError, KeyError, TypeError, RecursionError):
+            return None
+
+    def forget_page(self) -> None:
+        try:
+            _patiently(lambda: (self.home / "page.json").unlink(missing_ok=True))
+        except OSError as exc:
+            self.problems.append(f"couldn't delete {self.home / 'page.json'} ({exc})")
 
     @contextlib.contextmanager
     def locked(self, wait: float | None = None) -> Iterator[None]:
@@ -457,12 +484,14 @@ class Versions:
         commands = _commands()
         return commands is None or _is_named(commands, self.folders, version, folder)
 
-    def put_launcher(self, place: Path) -> None:
-        """Have the launcher at `place`, the `erudition` on the PATH. One that
-        is right already isn't touched, and one that can't be replaced stays:
-        an older launcher runs any version."""
+    def put_launcher(self, place: Path | None) -> None:
+        """Have the launcher at `place`, the `erudition` on the PATH, when that
+        is known. One that is right already isn't touched, and one that can't
+        be replaced stays: an older launcher runs any version."""
         from erudition import launcher
 
+        if place is None:
+            return
         try:
             there = place.read_bytes()
         except OSError:

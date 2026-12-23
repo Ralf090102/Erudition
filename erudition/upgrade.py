@@ -117,6 +117,7 @@ WAIT_SECONDS = 60
 PAGE_STOP_SECONDS = 10
 PAGE_START_TIMEOUT = 60
 LAUNCHER_SECONDS = 2
+PAGE_UNKNOWN = "the page's server was stopped and stays so, since the account it ran for isn't known any more; erudition ui starts one"
 NEXT = "↷ upgrade: now run erudition doctor; a hook that is new in this version needs erudition bootstrap, once per account"
 
 
@@ -859,8 +860,7 @@ def _without_page_server(vault: Path | None, host: Host, program: Sequence[str])
     if vault is not None and said is not None:
         stopped = _Stopped(True, _page_of(vault, said.get("account")))
         if stopped.page is None:
-            print("⚠️ upgrade: the page's server was stopped and stays so, since the account it ran for isn't known "
-                  "any more; erudition ui starts one")
+            print(f"⚠️ upgrade: {PAGE_UNKNOWN}")
     try:
         yield stopped
     finally:
@@ -959,71 +959,76 @@ def _is_above(args: argparse.Namespace, target: str, installed: str, source: str
 
 @contextlib.contextmanager
 def _alone(versions: Versions) -> Iterator[None]:
-    from erudition.versions import Busy
+    from erudition.versions import Busy, NoLock
 
     try:
         with versions.locked():
             yield
     except Busy:
         raise Refusal("another erudition upgrade is running; try again once it has ended") from None
+    except NoLock as why:
+        raise Refusal(str(why)) from why
     except OSError as exc:
         raise Refusal(f"stopped ({exc}); run it again") from exc
 
 
 def _upgrade_beside(args: argparse.Namespace, host: Host, versions: Versions, vault: Path | None, pin: Pin, target: str) -> int:
     """`upgrade` where each version has a folder of its own: the new one is
-    installed and checked beside the one in use, then `current` names it."""
-    from erudition.pins import older
-    from erudition.versions import WORDS, Failed, State, command
+    installed and checked beside the one in use, then `current` names it.
 
+    The lock is let go of while PyPI is asked, and what is there is looked at
+    again once it is held: another run can have changed all of it."""
+    from erudition.pins import older
+    from erudition.versions import FIRST, WORDS, Failed, State, command
+
+    if args.to is not None and older(target, FIRST):
+        raise Refusal(f"{target} is from before versions had folders of their own; to go back to it: uv tool install --force {PACKAGE}=={target}")
     if args.to is None and pin.problem:
         print(f"⚠️ upgrade: {pin.problem}")
-    if not args.check:
-        _mend(versions, host, vault)
-    elif _is_cut_short(versions.state()):
-        print("↷ upgrade: another run is at work, or was cut short and would be tidied up after")
-    was = versions.current() or host.prefix.name
-    if target == versions.current():
-        _say_level(target, pin)
-        return _say_problems(versions)
-    if _is_above(args, target, was, "pypi"):
-        return _say_problems(versions)
-    note = ", downgrading" if older(target, was) else ""
-    known = versions.state()
-    begun = State("installing", was, target, previous=known.previous if known else None, held=known.held if known else None)
+    if args.check:
+        return _say_what_would_happen(args, host, versions, pin, target)
+    place = _launchers_place(host)
 
-    def failed(why: Failed) -> int:
-        versions.tell(replace(begun, result="failed", check=why.check, at=State.now()))
-        print(f"❌ upgrade: {target} wasn't installed: {WORDS[why.check]} ({why}); {was} is still in use")
-        _say_problems(versions)
-        return 1
+    def in_use() -> str:
+        return versions.current() or host.prefix.name
 
+    with _alone(versions):
+        versions.step("locked")
+        _tidy(versions, host, vault, place)
+        if _is_done(args, versions.current(), pin, target, in_use()):
+            return _say_problems(versions)
+        seen = in_use()
     check: Check = "published"
+    missing = None
     try:
         wheel = judged(target)
         check = "install"
         uv = _uv(host)
-        place = _launchers_place(uv, host)
+        place = place or _launchers_place(host)
     except Refusal as why:
-        if args.check:
-            raise
-        with _alone(versions):
-            return failed(Failed(check, str(why)))
-    if args.check:
-        print(f"↷ upgrade: would install {target} (installed {was}){note}")
-        return 0
+        missing = Failed(check, str(why))
     with _alone(versions):
-        versions.step("locked")
-        if (now := versions.current()) == target:
-            _say_level(target, pin)
-            return 0
-        if now not in (was, None):
-            raise Refusal(f"another run has installed {now} meanwhile; run it again")
-        versions.sweep(place)
+        _tidy(versions, host, vault, place)
         versions.step("swept")
+        was, known = in_use(), versions.state()
+        if versions.current() == target:
+            _say_level(target, pin)
+            return _say_problems(versions)
+        begun = State("installing", was, target, previous=known.previous if known else None, held=known.held if known else None)
+
+        def failed(why: Failed) -> int:
+            versions.tell(replace(begun, result="failed", check=why.check, at=State.now()))
+            print(f"❌ upgrade: {target} wasn't installed: {WORDS[why.check]} ({why}); {was} is still in use")
+            _say_problems(versions)
+            return 1
+
+        if missing is not None:
+            return failed(missing)
+        if was != seen:
+            raise Refusal(f"another run has installed {was} meanwhile; run it again")
         versions.tell(begun)
         versions.step("begun")
-        print(f"↷ upgrade: installing {target} beside {was}{note}", flush=True)
+        print(f"↷ upgrade: installing {target} beside {was}{', downgrading' if older(target, was) else ''}", flush=True)
         try:
             versions.take(wheel, uv, command(versions.folder(was)), vault, _scoped_accounts(vault))
             try:
@@ -1041,6 +1046,29 @@ def _upgrade_beside(args: argparse.Namespace, host: Host, versions: Versions, va
     return _say_problems(versions)
 
 
+def _is_done(args: argparse.Namespace, current: str | None, pin: Pin, target: str, installed: str) -> bool:
+    """Whether there is nothing to install, which is then said."""
+    if target == current:
+        _say_level(target, pin)
+        return True
+    return _is_above(args, target, installed, "pypi")
+
+
+def _say_what_would_happen(args: argparse.Namespace, host: Host, versions: Versions, pin: Pin, target: str) -> int:
+    """`--check`: changes nothing."""
+    from erudition.pins import older
+
+    if _is_cut_short(versions.state()):
+        print("↷ upgrade: another run is at work, or was cut short and would be tidied up after")
+    was = versions.current() or host.prefix.name
+    if _is_done(args, versions.current(), pin, target, was):
+        return 0
+    judged(target)
+    _uv(host)
+    print(f"↷ upgrade: would install {target} (installed {was}){', downgrading' if older(target, was) else ''}")
+    return 0
+
+
 def _say_problems(versions: Versions) -> int:
     for problem in versions.problems:
         print(f"⚠️ upgrade: {problem}")
@@ -1051,47 +1079,71 @@ def _is_cut_short(state: State | None) -> bool:
     return state is not None and state.result == "installing"
 
 
-def _launchers_place(uv: str, host: Host) -> Path:
-    return ToolPaths(Path(), _uv_dir(uv, "--bin")).shim(host.platform == "win32")
+def _launchers_place(host: Host) -> Path | None:
+    """The `erudition` on the PATH, which uv knows; None without a uv: what
+    needs none then goes on."""
+    try:
+        return ToolPaths(Path(), _uv_dir(_uv(host), "--bin")).shim(host.platform == "win32")
+    except Refusal:
+        return None
 
 
-def _mend(versions: Versions, host: Host, vault: Path | None) -> None:
-    """Finish a run that was cut short after it switched, say of one before
-    that it failed, and have `current` name a version."""
+def _tidy(versions: Versions, host: Host, vault: Path | None, place: Path | None) -> None:
+    """What every run does first: have `current` name a version, finish a run
+    that was cut short after it switched, say of one before that it failed,
+    and delete or write what an earlier one couldn't."""
     from erudition.versions import State
 
-    if not _is_cut_short(versions.state()) and versions.current() is not None:
-        return
-    place = _launchers_place(_uv(host), host)
-    with _alone(versions):
-        if versions.current() is None:
-            versions.switch(host.prefix.name)
-        left = versions.state()
-        if left is None or not _is_cut_short(left):
-            return
-        versions.sweep(place)
+    if versions.current() is None and versions.is_whole(host.prefix.name):
+        versions.switch(host.prefix.name)
+    left = versions.state()
+    versions.sweep(place)
+    if left is not None and _is_cut_short(left):
         if left.to == versions.current():
             _after_the_switch(versions, left, place, host, vault)
             print(f"↷ upgrade: finished an earlier run, which had installed {left.to}")
-        else:
-            versions.tell(replace(left, result="failed", at=State.now()))
-            print(f"↷ upgrade: tidied up after an earlier run, which was cut short before it had installed {left.to}")
+            return
+        versions.tell(replace(left, result="failed", at=State.now()))
+        print(f"↷ upgrade: tidied up after an earlier run, which was cut short before it had installed {left.to}")
+    versions.put_launcher(place)
+    versions.prune(left.previous if left is not None else None)
 
 
-def _after_the_switch(versions: Versions, begun: State, place: Path, host: Host, vault: Path | None) -> None:
+def _after_the_switch(versions: Versions, begun: State, place: Path | None, host: Host, vault: Path | None) -> None:
     """The rest of an upgrade once `current` names the new version. It is done
     again as a whole when it was cut short."""
     from erudition.versions import State, command
 
     versions.put_launcher(place)
     versions.step("launcher")
-    with _without_page_server(vault, host, command(versions.folder(begun.to))):
-        versions.step("page stopped")
+    _page_server_anew(versions, host, vault, command(versions.folder(begun.to)))
     versions.step("page started")
     done = replace(begun, result="installed", previous=begun.was, held=None, at=State.now())
     versions.tell(done)
     versions.step("told")
     versions.prune(done.previous)
+
+
+def _page_server_anew(versions: Versions, host: Host, vault: Path | None, program: Sequence[str]) -> None:
+    """Stop `vault`'s page server and have `program` start it again, and one
+    that a run stopped which was then cut short. It is written down before it
+    is stopped, as far as its `ui.json` tells: it gets a while to end."""
+    from erudition.dailynote import WORKDIR, read_json
+
+    left = versions.page_left()
+    if vault is not None:
+        if left is None and (written := read_json(vault / WORKDIR / "ui.json")):
+            versions.keep_page(vault, written.get("account"))
+        if (said := host.stop_page(vault)) is not None:
+            left = vault, said.get("account")
+            versions.keep_page(*left)
+    versions.step("page stopped")
+    if left is not None:
+        page = _page_of(*left)
+        problem = PAGE_UNKNOWN if page is None else host.start_page(program, page)
+        if problem:
+            print(f"⚠️ upgrade: {problem}")
+    versions.forget_page()
 
 
 def _upgrade(args: argparse.Namespace, host: Host) -> int:
