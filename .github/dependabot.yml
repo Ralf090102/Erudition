@@ -1,0 +1,31 @@
+version: 2
+
+# Small updates come as one PR per ecosystem and merge by themselves when they pass
+# (.github/workflows/dependencies.yml); a major update comes alone and waits for a person.
+# `cooldown` counts from a version's release. platform: it doesn't hold back security updates.
+updates:
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    # uv.lock alone. The ranges in pyproject.toml are for whoever installs the package.
+    versioning-strategy: lockfile-only
+    groups:
+      small:
+        patterns: ["*"]
+        update-types: [minor, patch]
+
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      small:
+        patterns: ["*"]
+        update-types: [minor, patch]

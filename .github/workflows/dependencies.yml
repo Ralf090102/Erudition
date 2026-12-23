@@ -1,0 +1,129 @@
+name: Dependencies
+
+# A small update from Dependabot merges by itself once the required checks are green. Any other PR of
+# Dependabot's gets a comment that says why it waits for a person. scripts/dependency_check.py holds the rules.
+#
+#   auto-merge-off  turns auto-merge off at each new commit, whoever pushed it.
+#   judge           main's copy of the script reads the PR's commits as data: it checks none of them out
+#                   and runs nothing of theirs. Its token can only read.
+#   act             turns auto-merge on for exactly the commit that was judged, or comments. It has no copy
+#                   of the repository.
+#
+# Everything in a PR may be written by an attacker, so no `${{ }}` stands inside a `run:`.
+#
+# platform: `pull_request_target` runs the default branch's copy of this file, with a token that can write.
+# `pull_request` would run the PR's copy, and gives Dependabot's PRs a token that can only read.
+# platform: GitHub blocks `pull_request_target` in public repositories (since 2026-12-02) unless an Actions
+# policy of the repository allows it. Without one each run of this workflow fails and nothing merges by itself.
+# platform: a merge made with the workflow's own token starts no run on main; the next merge's run covers it.
+# No other token is made for this.
+# platform: that token can't merge a change of a workflow file, so an action's update passes here and still
+# waits for a person; act's comment says so.
+#
+# No job may be skipped, on anyone's PR: a skipped job leaves a check run that isn't success, and the merge
+# gate needs every check run green. So the conditions are on the steps.
+
+on:
+  pull_request_target:
+    types: [opened, synchronize, reopened]
+    branches: [main]
+
+permissions: {}
+
+concurrency:
+  group: dependencies-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  BY_DEPENDABOT: ${{ github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository }}
+  REPO: ${{ github.repository }}
+  PR: ${{ github.event.pull_request.number }}
+  HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+
+jobs:
+  auto-merge-off:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Turn auto-merge off until this commit is judged
+        if: env.BY_DEPENDABOT == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          # platform: turning off what isn't on is an error, so GitHub is asked before and after.
+          for _ in 1 2 3 4 5; do
+            off="$(gh pr view "$PR" --repo "$REPO" --json autoMergeRequest --jq '.autoMergeRequest == null')" || off=unknown
+            if [ "$off" = true ]; then
+              echo "auto-merge is off"
+              exit 0
+            fi
+            gh pr merge "$PR" --repo "$REPO" --disable-auto || sleep 5
+          done
+          echo "auto-merge is still on, or GitHub doesn't answer"
+          exit 1
+
+  judge:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      verdict: ${{ steps.judge.outputs.verdict }}
+      comment: ${{ steps.judge.outputs.comment }}
+    steps:
+      # main's files, and every branch's commits beside them. platform: without a `ref`, checkout takes the
+      # default branch for this event.
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4.4.0
+        if: env.BY_DEPENDABOT == 'true'
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: GitHub's answers about the PR and about main
+        if: env.BY_DEPENDABOT == 'true'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir "$RUNNER_TEMP/facts"
+          # a failed fetch leaves an empty file, which the script reads as a reason to wait
+          fetch() { gh api "repos/$REPO/$2" > "$RUNNER_TEMP/facts/$1.json" || : > "$RUNNER_TEMP/facts/$1.json"; }
+          fetch pull "pulls/$PR"
+          fetch commits "pulls/$PR/commits?per_page=100"
+          fetch branch branches/main
+          fetch rules "rules/branches/main?per_page=100"
+      - name: Judge
+        id: judge
+        if: env.BY_DEPENDABOT == 'true'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: python3 scripts/dependency_check.py --base "$BASE_SHA" --head "$HEAD_SHA" --facts "$RUNNER_TEMP/facts"
+
+  act:
+    needs: [auto-merge-off, judge]
+    if: ${{ !cancelled() }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VERDICT: ${{ needs.auto-merge-off.result == 'success' && needs.judge.outputs.verdict || 'wait' }}
+      COMMENT: ${{ needs.judge.outputs.comment }}
+    steps:
+      - name: Merge once the required checks are green, or say why not
+        if: env.BY_DEPENDABOT == 'true'
+        run: |
+          if [ "$VERDICT" = merge ]; then
+            if gh pr merge "$PR" --repo "$REPO" --auto --merge --match-head-commit "$HEAD_SHA"; then
+              exit 0
+            fi
+            COMMENT="Checked at ${HEAD_SHA:0:12}: every update passed, but GitHub refused to turn auto-merge on, so this waits for a person. A change of a workflow file always ends here, since GitHub lets no workflow's own token merge one; for anything else, GitHub's answer is in the log of the Dependencies run."
+          fi
+          if [ -z "$COMMENT" ]; then
+            COMMENT="Checked at ${HEAD_SHA:0:12}: the check didn't finish, so this waits for a person. The log of the Dependencies run says where it stopped."
+          fi
+          printf '%s\n' "$COMMENT" | gh pr comment "$PR" --repo "$REPO" --edit-last --create-if-none --body-file -
