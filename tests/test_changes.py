@@ -85,13 +85,14 @@ class Tab(Page):
         return other
 
     def get(self, path: str, body: object = None, key: str | None = None) -> tuple[int, str | None, dict]:
-        """The status, the tag in the header, the document."""
+        """The status, the tag in the header, the document; {} for a picture."""
         connection = http.client.HTTPConnection("127.0.0.1", self.server.server_port, timeout=30)
         headers = {"X-Erudition-Key": key or self.key, "Origin": self.server.origin, "Content-Type": "application/json"}
         connection.request("GET" if body is None else "POST", path, None if body is None else json.dumps(body), headers)
         try:
             answer = connection.getresponse()
-            return answer.status, answer.getheader("X-Erudition-Tag"), json.loads(answer.read())
+            said, is_json = answer.read(), "json" in (answer.getheader("Content-Type") or "")
+            return answer.status, answer.getheader("X-Erudition-Tag"), json.loads(said) if is_json else {}
         finally:
             connection.close()
 
@@ -759,3 +760,37 @@ def test_a_second_of_five_open_tabs_costs_a_walk_and_little_else(a_thousand_note
     assert (documents.vault.files_read, documents.built) == counted
     assert statistics.mean(seconds) < 1.5 * walk + a_pass / 6
     assert statistics.median(questions) < a_pass / 9
+
+
+# --- the kept vault under its readers ------------------------------------------------------------
+
+
+def every_route(page: Tab) -> list[tuple[str, object]]:
+    """The recorded visit of the tab's account (tests/fixtures/page), and
+    what it leaves out."""
+    steps = json.loads((Path(__file__).parent / f"fixtures/page/{page.account}.json").read_text(encoding="utf-8"))
+    asked = [(step["route"].partition(" ")[2], step.get("request")) for step in steps if step["route"] != "POST /api/login"]
+    thread, project = {"thread": THREAD[page.account]}, {"path": PROJECT[page.account]}
+    asked += [("/api/refresh", {}), ("/api/look", {}), ("/api/inputs", project), ("/api/compact", thread), ("/api/capture", {"id": "c1", "text": "Buy eggs"}),
+              ("/api/drafts", {"approve": ["d1"], "expected": {"d1": "not its line"}}), ("/api/context-setting/undo", {**thread, "change": "none"}),
+              ("/api/context-setting", {**thread, "kind": "server", "key": "weather", "state": "off"}),
+              (f"/api/context-settings?thread={THREAD[page.account]}", None), ("/api/image?path=01-Projects/Bakery/oven.png", None)]
+    assert {path for path, _ in asked} >= set(ui._ROUTES)
+    return asked
+
+
+def test_no_reader_changes_what_is_kept(vault, tab, clock):
+    """After every route was asked by both accounts, twice, each note as it
+    was first read is what its bytes say, and every document is what a
+    server that starts now would build."""
+    first = tab("personal")
+    tabs = [first, first.beside("acme")]
+    scans = [first.server.documents.look().scan]
+    for page in tabs * 2:
+        for path, body in every_route(page):
+            assert page.get(path, body)[0] in (200, 400, 403, 404, 409), (path, body)
+        scans.append(first.server.documents.look().scan)
+    for scan in scans:
+        assert scan.notes == {rel: lint.parse_note(rel, data.decode(), len(data)) for rel, data in scan.data.items()}
+    for page in tabs:
+        assert page.tags(*page.topics()) == tab(page.account).tags(*page.topics())
