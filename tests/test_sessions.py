@@ -288,7 +288,7 @@ def test_a_command_tells_when_it_was_called_and_whether_it_failed(tmp_path):
     assert commands_told(read(log.data(), tmp_path), tmp_path) == [
         {"kind": "command", "at": at(0), "said": "make build", "failed": False},
         {"kind": "command", "at": at(2), "said": "git status", "failed": True},
-        {"kind": "command", "at": at(4), "said": "sleep 9"},
+        {"kind": "command", "at": at(4), "said": "sleep 9", "routine": True},
         {"kind": "command", "at": at(8), "said": "a command", "failed": False},
         {"kind": "command", "at": at(10), "said": "pytest -q"},
     ]
@@ -316,6 +316,103 @@ def test_a_commands_result_leaves_a_record_read_before_it_as_it_was(tmp_path):
     path.write_bytes(log.data())
     assert [event.get("failed") for event in commands_told(reader.read(), tmp_path)] == [True]
     assert [event.get("failed") for event in commands_told(before, tmp_path)] == [None]
+
+
+def read_told(log: Log, tmp_path: Path) -> list[tuple]:
+    """Every `.md` file the Story names of a session, wherever it lies, with
+    the minute and whether it was only searched."""
+    told = story(read(log.data(), tmp_path), tmp_path / "my-vault", outside=lambda path: "")
+    return [(event["at"], event["path"], event.get("searched", False)) for event in told if event["kind"] == "read"]
+
+
+def test_the_notes_a_command_read_are_told_at_its_call(tmp_path):
+    log = Log()
+    log.tool("Bash", {"command": "cat a.md B.MD a.md main.py; grep x c.md"}, "text")                     # 10:00, 01
+    log.tool("Bash", {"command": "cat plan.md"}, "text", cwd="/code/widget/specs")
+    log.tool("PowerShell", {"command": "Get-Content d.md; Select-String x e.md"}, "text")
+    log.tool("Read", {"file_path": "f.md"}, "text")                                                      # 10:06, 07
+    log.tool("Grep", {"pattern": "x", "path": "g.md"}, "g.md: x")                                        # 10:08, 09
+    log.tool("Grep", {"pattern": "x", "path": "docs"}, "docs/h.md")
+    log.tool("Grep", {"pattern": "x", "path": "main.py"}, "main.py")
+    assert read_told(log, tmp_path) == [
+        (at(0), "/code/widget/a.md", False), (at(0), "/code/widget/B.MD", False), (at(0), "/code/widget/c.md", True),
+        (at(2), "/code/widget/specs/plan.md", False), (at(4), "/code/widget/d.md", False), (at(4), "/code/widget/e.md", True),
+        (at(7), "/code/widget/f.md", False), (at(8), "/code/widget/g.md", True)]
+
+
+def test_a_command_that_read_nothing_in_the_end_tells_no_note(tmp_path):
+    """One that failed, was refused, runs in the background or was moved
+    there, was a subagent's, or has no result yet."""
+    log = Log()
+    log.tool("Bash", {"command": "cat a.md"}, "Exit code 1\ncat: a.md: No such file or directory", error=True)
+    log.tool("Bash", {"command": "cat a.md"}, "The user doesn't want to proceed with this tool use.", error=True)
+    log.tool("Bash", {"command": "cat a.md"}, "<tool_use_error>Cancelled</tool_use_error>")
+    log.tool("Bash", {"command": "cat a.md", "run_in_background": True}, "Command running in background with ID: b1")
+    log.tool("Bash", {"command": "cat a.md"}, "Command did not complete", toolUseResult={"backgroundTaskId": "b2"})
+    log.tool("Bash", {"command": "cat a.md"}, "text", isSidechain=True)
+    log.tool("Grep", {"pattern": "x", "path": "a.md"}, "<tool_use_error>No such file</tool_use_error>", error=True)
+    log.answer(1000, {"type": "tool_use", "id": "toolu_open", "name": "Bash", "input": {"command": "cat a.md"}})
+    assert read_told(log, tmp_path) == []
+
+
+def test_parallel_commands_each_tell_their_own_notes(tmp_path):
+    log = Log()
+    log.answer(1000, *({"type": "tool_use", "id": f"toolu_{name}", "name": "Bash", "input": {"command": f"cat {name}.md"}}
+                       for name in "abc"))
+    for name, error in (("c", False), ("a", True), ("b", False)):
+        log.add("user", message={"content": [{"type": "tool_result", "tool_use_id": f"toolu_{name}", "content": "text", "is_error": error}]})
+    assert [path for _, path, _ in read_told(log, tmp_path)] == ["/code/widget/b.md", "/code/widget/c.md"]
+    told = commands_told(read(log.data(), tmp_path), tmp_path)
+    assert [(event["said"], event["failed"]) for event in told] == [("cat a.md", True), ("cat b.md", False), ("cat c.md", False)]
+
+
+@pytest.mark.parametrize("command, result, routine", [
+    ("grep x a.md", "", True),
+    ("grep x a.md", "Exit code 1", True),
+    ("cat a.md | grep x", "Exit code 1\n", True),
+    ("grep x a.md", "Exit code 2\ngrep: a.md: No such file", False),
+    ("grep x a.md", "Exit code 127", False),
+    ("grep x a.md", "The user doesn't want to proceed with this tool use.", False),
+    ("ls build", "Exit code 1\nls: build: No such file", False),
+    ("make", "", False),
+])
+def test_a_routine_command_that_failed_is_routine_no_more(tmp_path, command, result, routine):
+    """But for a search or a comparison, whose exit code 1 is an answer.
+    Claude Code starts the result of a failed command with its exit code: of
+    179 failed ones in 57 real sessions (2.1.353), 95 say one, and 84 were
+    refused or never ran."""
+    log = Log()
+    log.tool("Bash", {"command": command}, result or "text", error=bool(result))
+    (event,) = commands_told(read(log.data(), tmp_path), tmp_path)
+    assert (event.get("routine", False), event["failed"]) == (routine, bool(result))
+
+
+def test_a_powershell_command_is_never_routine(tmp_path):
+    """Its text is read as Bash's to judge it, and `(…)` runs what it holds."""
+    log = Log()
+    log.tool("PowerShell", {"command": "mkdir (Remove-Item build)"}, "")
+    assert "routine" not in commands_told(read(log.data(), tmp_path), tmp_path)[0]
+
+
+def test_a_note_outside_the_vault_is_told_with_its_folder_if_the_viewer_may_know_of_it(tmp_path):
+    """`outside` says which, and gives the folder; without it none is told.
+    A file that isn't a note, or was changed, isn't."""
+    vault = tmp_path / "my-vault"
+    log = Log()
+    log.tool("Bash", {"command": f"cat specs/plan.md secret.md main.py; grep x {vault.as_posix()}/Beds.md"}, "text")
+    log.tool("Read", {"file_path": "main.py"}, "text")
+    log.tool("Write", {"file_path": "specs/plan.md", "content": "x"}, "File created successfully at: …")
+    record = read(log.data(), tmp_path)
+
+    def told(**how) -> list[dict]:
+        return [event for event in story(record, vault, **how) if event["kind"] in ("read", "changed")]
+
+    asked: list[str] = []
+    assert told(outside=lambda path: (asked.append(path), None if "secret" in path else "specs")[1]) == [
+        {"kind": "read", "at": at(0), "path": "/code/widget/specs/plan.md", "folder": "specs"},
+        {"kind": "read", "at": at(0), "path": "Beds.md", "searched": True}]
+    assert set(asked) == {"/code/widget/specs/plan.md", "/code/widget/secret.md"}
+    assert told() == [{"kind": "read", "at": at(0), "path": "Beds.md", "searched": True}]
 
 
 def test_a_vault_reached_through_a_link_is_the_same_vault(tmp_path):

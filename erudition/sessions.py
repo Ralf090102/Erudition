@@ -6,8 +6,9 @@ end. The rest works on a provider's `Record`.
 
 A `Record`'s events hold paths as the session gave them: vault-relative from
 Erudition's own tools, absolute from the program's file tools. `story` turns
-them into vault-relative paths, drops files outside the vault, and leaves out
-what an account's view may not read. Show a record's events only through it.
+them into vault-relative paths and leaves out what an account's view may not
+read, files outside the vault among them. Show a record's events only through
+it.
 """
 
 from __future__ import annotations
@@ -25,7 +26,7 @@ import subprocess
 import threading
 import time
 import uuid
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Any, NamedTuple, Protocol
@@ -35,7 +36,9 @@ from erudition.access import AccountView
 from erudition.commands import SHELL_WRAPPERS, WRAPPER_VALUE_FLAGS
 from erudition.dailynote import _retrying, read_json
 from erudition.state import _parse as _timestamp
-from erudition.transcript import _inside, _prompt_text, _pure, _result_text, find_transcripts, is_no_request, is_relayed, unwrapped
+from erudition.transcript import (
+    _RELAYED, _inside, _prompt_text, _pure, _result_text, find_transcripts, is_no_request, is_relayed, unwrapped,
+)
 
 GROWTH_POINTS = 120
 PART_LIMIT = 2000
@@ -361,26 +364,41 @@ def _without(item: dict[str, Any], key: str) -> dict[str, Any]:
 
 
 def story(
-    record: Record, vault: Path, view: AccountView | None = None, projects_root: str = access.DEFAULT_PROJECTS_NOTES
+    record: Record, vault: Path, view: AccountView | None = None, projects_root: str = access.DEFAULT_PROJECTS_NOTES,
+    outside: Callable[[str], str | None] | None = None,
 ) -> list[Event]:
     """The record's events on this vault, oldest first. With a view, a note
     it may not read is absent, and so is a Log line on a project it may not
     log to (`projects_root` is the vault's projects folder); a command is
-    said by its known words only, see `commands`."""
+    said by its known words only, see `commands`, and has `routine` when it is.
+
+    A `.md` file read outside the vault keeps its path and gets the `folder`
+    that `outside` gives for it; it is absent when that is None, as it is
+    for one the viewer may not know of. Any other file outside is absent."""
     place = _Vault(vault)
     projects = {p.casefold() for p in view.projects(projects_root)} if view else set()
     told = []
     for event in record.events:
+        if "unanswered" in event:
+            continue
         if "path" in event:
             rel = place.relative(event["path"])
             if rel and (view is None or view.may(rel, "read")):
                 told.append({**event, "path": rel})
+            elif rel is None and outside and event["kind"] == "read" and _is_md(event["path"]):
+                folder = outside(event["path"])
+                if folder is not None:
+                    told.append({**event, "folder": folder})
         elif event["kind"] == "command":
             said = {"kind": "command", "at": event["at"], "said": event["first_line" if view is None else "named"]}
-            told.append({**said, "failed": event["failed"]} if "failed" in event else said)
+            told.append({**said, **{key: event[key] for key in ("failed", "routine") if key in event}})
         elif event["kind"] != "logged" or view is None or event["project"].casefold() in projects:
             told.append(event)
     return told
+
+
+def _is_md(path: str) -> bool:
+    return path.lower().endswith(".md")
 
 
 def followed(path: str) -> str:
@@ -887,6 +905,17 @@ class _Call(NamedTuple):
     searched: str = ""
 
 
+class _Running(NamedTuple):
+    """The events of a call without a result: its `command`'s, if it is a
+    shell's, and those of the notes it reads, from `start` up to `stop`.
+    `answers_by_failing`: a routine command's exit code 1 is an answer."""
+
+    command: int | None
+    start: int
+    stop: int
+    answers_by_failing: bool = False
+
+
 class _ClaudeLog:
     """A Claude Code transcript's lines turned into a Record, fed in order.
 
@@ -929,17 +958,19 @@ class _ClaudeLog:
     _OPENING = re.compile(rb'\{"type":"([\w-]+)"')
     _TASK = "task-notification"
     _ASK = "AskUserQuestion"
+    # platform: Claude Code starts the result of a command that failed with its exit code, and that of a refused one without (2.1.353).
+    _FAILED_WITH_1 = re.compile(r"Exit code 1\b")
 
     def __init__(self, session: str) -> None:
         self.record = Record(session, turns=[{"at": "", "kind": "start", "text": ""}])
         self.custom_title = ""
         self.ai_title = ""
-        self.first_prompt = ""
+        self.opening: dict[str, str] = {}
         self.points: list[tuple[str, int]] = []
         self.compaction_points: set[int] = set()
         self.calls: dict[str, tuple[str, dict[str, Any]]] = {}
         self.tools: dict[str, _Call] = {}
-        self.running: dict[str, int] = {}
+        self.running: dict[str, _Running] = {}
         self.answer_id: str | None = None
         self.reply: dict[str, Any] | None = None
         self.pending: list[dict[str, Any]] = []
@@ -950,11 +981,21 @@ class _ClaudeLog:
     def title(self) -> str:
         return self.custom_title or self.ai_title
 
+    def _opened_with(self, prompt: str) -> None:
+        """Keeps the first prompt that a person typed, the first that T3
+        Code relayed, without its header, and the first that asks nothing."""
+        relayed = _RELAYED.match(prompt)
+        kind = "relayed" if relayed else "no request" if is_no_request(prompt) else "typed"
+        self.opening.setdefault(kind, prompt[relayed.end():].strip() or prompt if relayed else prompt)
+
+    def _opening_prompt(self) -> str:
+        return next((self.opening[kind] for kind in ("typed", "relayed", "no request") if kind in self.opening), "")
+
     def snapshot(self) -> Record:
         """The record as of now; what is fed later doesn't change it."""
         return replace(
             self.record,
-            title=self.title or _one_line(self.first_prompt, TITLE_LIMIT),
+            title=self.title or _one_line(self._opening_prompt(), TITLE_LIMIT),
             growth=_thinned(self.points, self.compaction_points),
             events=list(self.record.events),
             note_chars=dict(self.record.note_chars),
@@ -1090,19 +1131,51 @@ class _ClaudeLog:
             asked = [_text(_dict(one).get("question")).strip() for one in questions] if isinstance(questions, list) else []
             self.record.asking[call] = "\n".join(filter(None, asked))
         files: list[str] = []
+        searched = self._whole(_text(given.get("path")), cwd) if name == "Grep" else ""
         if name in self._SHELLS:
-            if isinstance(call, str) and not given.get("run_in_background"):
-                self.running[call] = len(self.record.events)
-            command = _text(given.get("command"))
-            self._event("command", first_line=commands.first_line(command), named=commands.named(command))
-            files = shellfiles.read_by(command, cwd, powershell=name == "PowerShell")
+            files = self._shell_called(call, given, cwd, is_bash=name == "Bash")
+        elif searched and isinstance(call, str):
+            self.running[call] = self._reads_to_come([shellfiles.Read(searched, True)])
         if isinstance(call, str):
             path = files[0] if len(files) == 1 else "" if files else self._read_path(name, given)
-            searched = self._whole(_text(given.get("path")), cwd) if name == "Grep" else ""
             self.tools[call] = _Call(
                 name, given, cause, files, self.names.of(path) if path else None, self.record.compactions, searched)
             if self._tool(name):
                 self.calls[call] = (self._tool(name), given)
+
+    def _shell_called(self, call: object, given: dict[str, Any], cwd: str, is_bash: bool) -> list[str]:
+        """The event of a shell command, and those of the notes it reads, to
+        be told once it returned (`_returned`); gives the files it reads."""
+        command = _text(given.get("command"))
+        read = shellfiles.reads(command, cwd, powershell=not is_bash)
+        routine = is_bash and commands.is_routine(command)
+        self._event("command", first_line=commands.first_line(command), named=commands.named(command),
+                    **({"routine": True} if routine else {}))
+        if isinstance(call, str) and not given.get("run_in_background"):
+            notes = self._reads_to_come(read)
+            self.running[call] = notes._replace(
+                command=notes.start - 1, answers_by_failing=routine and commands.answers_by_failing(command))
+        return [one.path for one in read]
+
+    def _reads_to_come(self, files: list[shellfiles.Read]) -> _Running:
+        start = len(self.record.events)
+        for one in files:
+            if _is_md(one.path):
+                self._event("read", path=one.path, **({"searched": True} if one.searched else {}), unanswered=True)
+        return _Running(None, start, len(self.record.events))
+
+    def _returned(self, ran: _Running, block: dict[str, Any], went_on: bool) -> None:
+        """A call's result is there: its command failed or not, and the notes
+        it names were read, unless it failed or goes on in the background."""
+        events, failed, text = self.record.events, bool(block.get("is_error")), _result_text(block.get("content"))
+        if ran.command is not None:
+            event = {**events[ran.command], "failed": failed}
+            if failed and not (ran.answers_by_failing and self._FAILED_WITH_1.match(text)):
+                event.pop("routine", None)
+            events[ran.command] = event
+        if not failed and not went_on and not text.startswith("<tool_use_error>"):
+            for at in range(ran.start, ran.stop):
+                events[at] = _without(events[at], "unanswered")
 
     def _blocks(self, message: dict[str, Any]) -> list[dict[str, Any]]:
         content = message.get("content")
@@ -1117,16 +1190,16 @@ class _ClaudeLog:
 
     def _user(self, entry: dict[str, Any]) -> None:
         message = _dict(entry.get("message"))
-        if not self.first_prompt and self._by_a_person(entry):
-            self.first_prompt = _prompt_text(message.get("content"))
+        if "typed" not in self.opening and self._by_a_person(entry) and (prompt := _prompt_text(message.get("content"))):
+            self._opened_with(prompt)
         self._came_in(entry, message.get("content"))
         for block in self._blocks(message):
             call = block.get("tool_use_id")
             if block.get("type") != "tool_result" or not isinstance(call, str):
                 continue
             if call in self.running:
-                at = self.running.pop(call)
-                self.record.events[at] = {**self.record.events[at], "failed": bool(block.get("is_error"))}
+                # platform: Claude Code moves a command that takes too long to the background, and its result names the task (2.1.353).
+                self._returned(self.running.pop(call), block, "backgroundTaskId" in _dict(entry.get("toolUseResult")))
             if call in self.calls:
                 name, given = self.calls.pop(call)
                 text = _result_text(block.get("content"))
@@ -1451,8 +1524,8 @@ class ClaudeCode(Provider):
         return scaled_steps(record, split)
 
     def glance(self, transcript: Path) -> Record | None:
-        """Reads the file's start up to the person's first prompt and its
-        last `TAIL_BYTES`, and the rest only when the title, the model or the
+        """Reads the file's start up to the first prompt and its last
+        `TAIL_BYTES`, and the rest only when the title, the model or the
         size isn't there. An unchanged file isn't read again. Erudition's own
         runs are known by the summariser's work folder."""
         try:
@@ -1470,7 +1543,7 @@ class ClaudeCode(Provider):
         with transcript.open("rb") as handle:
             for line in handle:
                 head.feed(line)
-                if head.first_prompt:
+                if head.opening:
                     break
             else:
                 return None
@@ -1484,9 +1557,8 @@ class ClaudeCode(Provider):
             return None
         if size > self.TAIL_BYTES and not (tail.title and end.model and end.tokens):
             end = self.open(transcript).read()
-            start = replace(start, title=end.title)
         return Record(
-            start.session, title=tail.title or start.title, cwd=start.cwd, model=end.model, entrypoint=end.entrypoint,
+            start.session, title=end.title, cwd=start.cwd, model=end.model, entrypoint=end.entrypoint,
             started=start.started, updated=end.updated, tokens=end.tokens,
             auto_compaction=end.auto_compaction,
         )

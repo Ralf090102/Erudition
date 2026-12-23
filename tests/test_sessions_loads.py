@@ -519,12 +519,35 @@ def test_a_report_and_a_relayed_message_are_no_prompt_of_the_persons(tmp_path):
         ("prompt", "Your prompt", "And the docs", 1), ("prompt", "Your prompt", "Go on.", 1)]
 
 
-def test_a_relayed_message_still_titles_its_session(tmp_path):
+@pytest.mark.parametrize("prompts, title", [
+    ([RELAYED], "Build the second part."),
+    ([RELAYED, "Paint the fence"], "Paint the fence"),
+    ([RELAYED, "[Request interrupted by user]", "<command-name>/context</command-name>"], "Build the second part."),
+    (["<command-name>/context</command-name>", RELAYED], "Build the second part."),
+    (["Paint the fence", RELAYED], "Paint the fence"),
+    (["[T3 Code: sent by a tool, not the user.]"], "[T3 Code: sent by a tool, not the user.]"),
+    (["<command-name>/context</command-name>"], "/context"),
+])
+@pytest.mark.parametrize("tail", [2_000_000, 300])
+def test_a_session_is_called_by_the_first_prompt_a_person_typed(tmp_path, monkeypatch, prompts, title, tail):
+    """Without one by the text T3 Code relayed. The long tail of the listing
+    holds the whole file, the short one only its last answer."""
+    monkeypatch.setattr(sessions.ClaudeCode, "TAIL_BYTES", tail)
     log = Log()
-    log.prompt(RELAYED)
+    for prompt in prompts:
+        log.prompt(prompt)
     log.answer(5_000)
     path = log.save(tmp_path)
-    assert CLAUDE.open(path).read().title == CLAUDE.glance(path).title == " ".join(RELAYED.split())[:79].rstrip() + "…"
+    assert (CLAUDE.open(path).read().title, CLAUDE.glance(path).title) == (title, title)
+
+
+def test_a_sessions_own_title_stands_over_every_prompt(tmp_path):
+    log = Log()
+    log.prompt(RELAYED)
+    log.prompt("Paint the fence")
+    log.raw(json.dumps({"type": "ai-title", "aiTitle": "The fence"}))
+    path = log.save(tmp_path)
+    assert (CLAUDE.open(path).read().title, CLAUDE.glance(path).title) == ("The fence", "The fence")
 
 
 def test_the_items_are_those_of_the_steps(tmp_path):
