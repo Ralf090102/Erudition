@@ -13,6 +13,17 @@
 6. **Claude-runs.** `upgrade` with a server running: it is told to stop before uv is called, and runs again after success and after failure, for the same account; on Windows' path (the child) as well.
 7. **Claude-runs, live.** On this Mac, from the branch, on a built vault: a tab left open while the server is stopped for ten minutes, then a new thread's session start brings it back at the same address.
 
+### Third round (2026-12-23)
+
+8. **Claude-runs.** Six findings of the second review, each shown failing first:
+   - The vault's own server is slow for a moment (a paused process) while a second start asks → the second start hands out a link to the first; no server at the next port.
+   - A program that accepts nothing and whose queue is full holds the kept port → the server takes the next one (macOS and Linux; on Windows a silent port counts as free).
+   - A server that ends, asked over a connection that was open before → it gives no link and no login, ends none, and writes nothing to the logins file.
+   - Another version runs and the click that meets it brings an Undo → the reload waits until the Undo is over.
+   - Another version runs while a field that holds text only has the focus → the page reloads.
+   - A tab closes at "Saving…", with its approval still behind the question whose server it is → the draft arrives, once.
+9. **Claude-runs.** While a tab is logged in, no name or value in the browser's storage but the entry `key` holds the key, and a new login in the tab finds no look of the login before.
+
 ## Done when
 
-1 to 7 pass, 1 to 4 shown failing first.
+1 to 9 pass, 1 to 4 and 8 shown failing first.
