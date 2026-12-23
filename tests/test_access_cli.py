@@ -13,7 +13,7 @@ from pathlib import Path
 import pytest
 from access_world import HOST, OLD, ROOT_FIXTURES, TAGGED, TODAY, build, cli, env, make_repo, tree
 
-from erudition import access, access_cli, refusals
+from erudition import access, access_cli, denyrules, refusals
 from erudition.manifest import load_manifest
 
 MIGRATED_FIXTURE = ROOT_FIXTURES / "v6_manifest" / "machines.toml"
@@ -93,7 +93,7 @@ def test_approve_calls_regenerate_once_with_the_lock_hash(world, monkeypatch):
         monkeypatch.setenv(key, value)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     calls = []
-    monkeypatch.setattr(access_cli.denyrules, "regenerate", lambda *args: calls.append(args) or [])
+    monkeypatch.setattr(denyrules, "regenerate", lambda *args: calls.append(args) or [])
     write_lock = access.write_lock
 
     def refused(*_args):
@@ -472,7 +472,7 @@ def test_approve_with_nothing_changed_still_regenerates_deny_rules(approved, mon
         monkeypatch.setenv(key, value)
     monkeypatch.delenv("CLAUDE_CONFIG_DIR", raising=False)
     calls = []
-    monkeypatch.setattr(access_cli.denyrules, "regenerate", lambda *args: calls.append(args) or [])
+    monkeypatch.setattr(denyrules, "regenerate", lambda *args: calls.append(args) or [])
     assert "already approved" in access_cli.approve(approved.vault)
     assert len(calls) == 1
 

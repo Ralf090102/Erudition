@@ -1,0 +1,913 @@
+"""A change of access as a plan that is looked at first, and an apply that
+writes that plan or nothing. No prompt and no print: `erudition access` and
+`erudition zone` ask their questions around it.
+
+`plan_approve`, `plan_grant` and `plan_revoke` read the manifest and
+`System/access.lock` once and give a `Plan`: the manifest's new text, what
+approving it changes, the notes each account gains and loses, what the content
+scan finds in what is gained, and the linked files that could join. A plan
+writes nothing. What it doesn't need to write (`gains`, `losses`, `hits`,
+`offers`) is worked out when it is first asked for, and kept.
+
+`apply` works nothing out again. Under the vault's lock it compares both files
+with the digests the plan was made from, raises `Changed` when either is
+another, and else writes the manifest, then the lock; the deny rules and the
+CLAUDE.md files follow. A crash between the manifest and the lock leaves a
+difference the next `access approve` shows and finishes.
+
+`write_manifest` is the one writer of the manifest for every command here.
+
+A plan names personal notes and quotes what the scan found in them. It is for
+the personal account's own screen: no class here shows its contents when it is
+printed, and no error names a note that the manifest doesn't.
+"""
+
+from __future__ import annotations
+
+import contextlib
+import dataclasses
+import datetime as dt
+import functools
+import hashlib
+import io
+import json
+import os
+import re
+import sys
+import tomllib
+from collections.abc import Callable, Iterable, Mapping, Sequence
+from pathlib import Path, PurePosixPath
+from typing import Literal
+
+from erudition import access, bootstrap, dailynote, denyrules, lint, logline, suggest
+from erudition.access import ACTIONS, PERSONAL, AccessTable
+from erudition.git_utils import git_output
+from erudition.interface import Interface, InterfaceError
+from erudition.manifest import DEFAULT_MANIFEST_PATH, ManifestError, host_key, path_under
+from erudition.vault import Vault
+
+NAMED = 200
+"""How many of the notes that change hands a plan names; it counts them all."""
+
+_DATE_RE = re.compile(r"\d{4}-\d{2}-\d{2}")
+_SECRET_NAME_RE = re.compile(r"^(\.env.*|.*\.pem|.*\.key|credentials.*|id_rsa.*)$", re.IGNORECASE)
+# platform: Windows refuses to open a file in the moment another program replaces it.
+_REPLACE_SECONDS = 5.0 if sys.platform == "win32" else 0.0
+
+
+class AccessCliError(Exception):
+    """A refusal: the message is printed and the command exits `code`."""
+
+    def __init__(self, message: str, code: int = 1) -> None:
+        super().__init__(message)
+        self.code = code
+
+
+class Changed(AccessCliError):
+    """The manifest or the lock is no longer the one the change was made
+    from. Nothing was written."""
+
+    def __init__(self, what: str = "manifest") -> None:
+        super().__init__(f"The {what} changed meanwhile; look again.")
+
+
+class NotOneTable(AccessCliError):
+    """An offer that can't be written, for the way the manifest spells the
+    table it belongs in. The plan stays as it is."""
+
+
+def _require_personal(vault: Path, what: str) -> None:
+    account = access.current_account(vault)
+    if account.kind != "personal":
+        raise AccessCliError(f"Refused: only the personal account can {what} (this is {account.id}).")
+
+
+def _interface(vault: Path) -> Interface | None:
+    try:
+        return Vault(vault).interface
+    except (InterfaceError, ManifestError):
+        return None
+
+
+def _projects_root(interface: Interface | None) -> str:
+    return interface.folders.projects.strip("/") if interface else access.DEFAULT_PROJECTS_NOTES
+
+
+def _header_key(row: str) -> tuple[str, ...] | None:
+    match = re.match(r"^\s*\[(?!\[)(?P<inner>[^\[\]]+)\]\s*(?:#.*)?$", row)
+    if match is None:
+        return None
+    try:
+        data: object = tomllib.loads(f"[{match['inner']}]\n")
+    except tomllib.TOMLDecodeError:
+        return None
+    key: list[str] = []
+    while isinstance(data, dict) and len(data) == 1:
+        ((name, data),) = data.items()
+        key.append(name)
+    return tuple(key)
+
+
+def _array_key(row: str) -> tuple[str, ...] | None:
+    """The key of a `[[array.of.tables]]` header row, else None."""
+    match = re.match(r"^\s*\[\[(?P<inner>[^\[\]]+)\]\]\s*(?:#.*)?$", row)
+    return _header_key(f"[{match['inner']}]") if match else None
+
+
+def _table_spans(rows: list[str], wanted: Callable[[tuple[str, ...]], bool]) -> list[tuple[int, int]]:
+    """(header row, past-last row) of every table whose key `wanted` accepts.
+    Blank and comment rows just above the next header belong to that header."""
+    spans = []
+    for start, row in enumerate(rows):
+        key = _header_key(row)
+        if key is None or not wanted(key):
+            continue
+        end = next((i for i in range(start + 1, len(rows)) if re.match(r"^\s*\[", rows[i])), len(rows))
+        if end < len(rows):
+            while end > start + 1 and (not rows[end - 1].strip() or rows[end - 1].lstrip().startswith("#")):
+                end -= 1
+        spans.append((start, end))
+    return spans
+
+
+def _toml_key(name: str) -> str:
+    return name if re.fullmatch(r"[A-Za-z0-9_-]+", name) else json.dumps(name, ensure_ascii=False)
+
+
+def _toml_value(value: object) -> str:
+    if isinstance(value, (bool, str)):
+        return json.dumps(value, ensure_ascii=False)
+    if isinstance(value, (int, float)):
+        return str(value)
+    if isinstance(value, Mapping):
+        return "{ " + ", ".join(f"{_toml_key(k)} = {_toml_value(v)}" for k, v in value.items()) + " }"
+    if isinstance(value, (list, tuple)):
+        return "[" + ", ".join(_toml_value(v) for v in value) + "]"
+    raise AccessCliError(f"can't write {value!r} to the manifest")
+
+
+def set_table(text: str, key: tuple[str, ...], block: Mapping[str, object]) -> str:
+    """`text` with table `key` replaced by `block` (appended when missing);
+    every other row unchanged."""
+    rows = text.split("\n")
+    table = ["[" + ".".join(map(_toml_key, key)) + "]", *(f"{_toml_key(k)} = {_toml_value(v)}" for k, v in block.items())]
+    spans = _table_spans(rows, lambda found: found == key)
+    if not spans:
+        return text.rstrip("\n") + "\n\n" + "\n".join(table) + "\n"
+    start, end = spans[0]
+    rows[start:end] = table
+    return "\n".join(rows)
+
+
+def _account_raw(text: str, data: dict, account_id: str) -> dict:
+    """The account's keys, when the manifest declares it as one plain
+    `[accounts.<id>]` table: the only shape `set_table` can rewrite."""
+    raw = (data.get("accounts") or {}).get(account_id)
+    if account_id == PERSONAL:
+        raise AccessCliError("The personal account holds every grant; nothing to change.")
+    if not isinstance(raw, dict):
+        raise AccessCliError(f"Unknown account {account_id!r}; add it with `erudition scope add <Name>`.")
+    _require_plain(text, ("accounts", account_id))
+    return dict(raw)
+
+
+def _require_plain(text: str, key: tuple[str, ...]) -> None:
+    """Refuses unless table `key` is written as one plain table."""
+    rows = text.split("\n")
+    headers = [_header_key(rows[start]) for start, _ in _table_spans(rows, lambda found: found[:2] == key)]
+    arrays = [k for k in map(_array_key, rows) if k is not None and k[:2] == key]
+    if headers != [key] or arrays:
+        raise AccessCliError(
+            f"[{'.'.join(_toml_key(k) for k in key)}] isn't one plain table in {DEFAULT_MANIFEST_PATH} (sub-tables, "
+            "an inline table or dotted keys); edit it by hand, then run `erudition access approve`."
+        )
+
+
+def _grant(text: str, data: dict, account_id: str, zone_id: str) -> tuple[dict, dict | None]:
+    """The account's keys (`_account_raw`) with its `grants` copied, and of
+    those the grant on `zone_id`, if any."""
+    raw = _account_raw(text, data, account_id)
+    raw["grants"] = [dict(g) for g in raw.get("grants", [])]
+    return raw, next((g for g in raw["grants"] if g.get("zone") == zone_id), None)
+
+
+def _with_grant(text: str, data: dict, account_id: str, zone_id: str, wanted: Sequence[str]) -> str:
+    """`text` with `wanted` merged into the account's grant on `zone_id`."""
+    raw, current = _grant(text, data, account_id, zone_id)
+    if current is None:
+        raw["grants"].append(current := {"zone": zone_id})
+    current["allow"] = [a for a in ACTIONS if a in {*current.get("allow", []), *wanted}]
+    return set_table(text, ("accounts", account_id), raw)
+
+
+def _accepted_text(text: str, offer: suggest.Offer) -> str:
+    """`text` with `offer` written in: `read` merged into each reader's grant,
+    or the personal target appended to the source zone's `notes`."""
+    if isinstance(offer, suggest.ZoneOffer):
+        for reader in offer.readers:
+            text = _with_grant(text, tomllib.loads(text), reader, offer.zone, ["read"])
+        return text
+    key = ("zones", offer.source_zone)
+    raw = tomllib.loads(text)["zones"][offer.source_zone]
+    _require_plain(text, key)
+    return set_table(text, key, {**raw, "notes": [*raw.get("notes", []), offer.target]})
+
+
+def _actions(raw: str | Sequence[str]) -> list[str]:
+    wanted = [a.strip() for a in (raw.split(",") if isinstance(raw, str) else raw) if a.strip()]
+    unknown = [a for a in wanted if a not in ACTIONS]
+    if unknown or not wanted:
+        raise AccessCliError(f"Actions are a comma-separated list of {', '.join(ACTIONS)}; got {raw!r}.")
+    return [a for a in ACTIONS if a in wanted]
+
+
+@dataclasses.dataclass(frozen=True)
+class Digests:
+    """The sha256 of the manifest's bytes and of the lock's; None for a file
+    that isn't there."""
+
+    manifest: str | None
+    lock: str | None
+
+
+@dataclasses.dataclass(frozen=True, repr=False)
+class ManifestText:
+    """One read of the manifest: its text with `\\n` newlines, the newline
+    the file uses, and the digest of its bytes (None: no file)."""
+
+    text: str
+    newline: str
+    digest: str | None
+
+
+_UNREADABLE = "unreadable"
+
+
+def _bytes(path: Path) -> bytes | None:
+    return dailynote._retrying(path.read_bytes, path, _REPLACE_SECONDS) if path.is_file() else None
+
+
+def _digest(data: bytes | None) -> str | None:
+    return None if data is None else hashlib.sha256(data).hexdigest()
+
+
+def _manifest_text(vault: Path) -> ManifestText:
+    data = _bytes(vault / DEFAULT_MANIFEST_PATH)
+    text = (data or b"").decode("utf-8")
+    return ManifestText(text.replace("\r\n", "\n"), "\r\n" if "\r\n" in text else "\n", _digest(data))
+
+
+def _lock(vault: Path) -> tuple[str | None, AccessTable | access.LockProblem]:
+    """The lock's digest, and the table those same bytes approve or why there
+    is none (`access.load_lock`)."""
+    try:
+        data = _bytes(vault / access.LOCK_PATH)
+    except OSError as exc:
+        return _UNREADABLE, access.LockProblem("unreadable", str(exc), transient=True)
+    if data is None:
+        return None, access.LockProblem("missing")
+    try:
+        text = io.TextIOWrapper(io.BytesIO(data), encoding="utf-8").read()
+    except UnicodeDecodeError as exc:
+        return _digest(data), access.LockProblem("unreadable", str(exc))
+    return _digest(data), access.parse_lock(text)
+
+
+def _digests(vault: Path) -> Digests:
+    return Digests(_digest(_bytes(vault / DEFAULT_MANIFEST_PATH)), _lock(vault)[0])
+
+
+def _raw(vault: Path) -> tuple[ManifestText, dict]:
+    """The manifest as text with `\n` newlines, and parsed."""
+    path = vault / DEFAULT_MANIFEST_PATH
+    read = _manifest_text(vault)
+    try:
+        data = tomllib.loads(read.text)
+    except tomllib.TOMLDecodeError as exc:
+        raise AccessCliError(f"Can't read {DEFAULT_MANIFEST_PATH}: {exc}") from exc
+    try:
+        access.refuse_legacy(data, data.get("hosts"))
+    except ManifestError as exc:
+        raise ManifestError(f"{path}: {exc}") from exc
+    return read, data
+
+
+def _live(vault: Path) -> tuple[ManifestText, dict]:
+    """`_raw`, with the text ready for v6 tables: `[access] schema = 2` is
+    added when missing."""
+    read, data = _raw(vault)
+    if "access" in data:
+        return read, data
+    return dataclasses.replace(read, text=set_table(read.text, ("access",), {"schema": access.SCHEMA})), data
+
+
+def table_of(text: str) -> AccessTable:
+    """The access table `text` declares, validated as reading the manifest would."""
+    data = tomllib.loads(text)
+    hosts = data.get("hosts", {})
+    return access.load_access(data, hosts if isinstance(hosts, dict) else {})
+
+
+def _checked_table(text: str) -> AccessTable:
+    try:
+        return table_of(text)
+    except (ManifestError, tomllib.TOMLDecodeError) as exc:
+        raise AccessCliError(f"Nothing changed: {exc}") from exc
+
+
+def write_manifest(vault: Path, text: str, read: str | None) -> str:
+    """Write `text` (`\n` newlines) over the manifest whose digest is `read`,
+    in the file's own line ending, by a temp file in `.erudition/` and a
+    rename; the digest it has then. Another program's change since then raises
+    `Changed`; a manifest that can't be read back is put back as it was.
+
+    Every command here writes the manifest through this function. An editor
+    or a `git pull` takes no lock: one that saves between the comparison and
+    the rename is overwritten."""
+    _checked_table(text)
+    path = vault / DEFAULT_MANIFEST_PATH
+    with logline.vault_lock(vault):
+        original = _manifest_text(vault)
+        if original.digest != read:
+            raise Changed
+        written = text.replace("\n", original.newline)
+        dailynote.write_atomic(vault, path, written, newline="")
+        try:
+            _ = Vault(vault).manifest
+        except ManifestError as exc:
+            if original.digest is not None:
+                dailynote.write_atomic(vault, path, original.text.replace("\n", original.newline), newline="")
+            raise AccessCliError(f"Nothing changed, manifest restored: {exc}") from exc
+    return hashlib.sha256(written.encode()).hexdigest()
+
+
+def _shown(value: object) -> str:
+    if value is None:
+        return "none"
+    if isinstance(value, list):
+        return ",".join(str(v) for v in value) or "none"
+    if isinstance(value, dict):
+        return ",".join(f"{k}={v}" for k, v in value.items()) or "none"
+    return str(value)
+
+
+def diff_lines(old: AccessTable, new: AccessTable) -> list[str]:
+    """One `+`, `-` or `~` line per change from `old` to `new`."""
+    a, b = json.loads(access.canonical(old)), json.loads(access.canonical(new))
+    out: list[str] = []
+    for host in sorted(set(a["projects_roots"]) | set(b["projects_roots"])):
+        was, now = a["projects_roots"].get(host), b["projects_roots"].get(host)
+        if was != now:
+            out.append(f"~ projects_root {host} {_shown(was)} -> {_shown(now)}")
+    for kind in ("zone", "account"):
+        for ident in sorted(set(a[f"{kind}s"]) | set(b[f"{kind}s"])):
+            was, now = a[f"{kind}s"].get(ident), b[f"{kind}s"].get(ident)
+            if now is None:
+                out.append(f"- {kind} {ident}")
+                continue
+            if was is None:
+                out.append(f"+ {kind} {ident}")
+            old_grants = {g["zone"]: g["allow"] for g in (was or {}).get("grants", [])}
+            new_grants = {g["zone"]: g["allow"] for g in now.get("grants", [])}
+            for zone_id in sorted(set(old_grants) | set(new_grants)):
+                had, has = old_grants.get(zone_id), new_grants.get(zone_id)
+                if had is None:
+                    out.append(f"+ grant {ident} {zone_id} {_shown(has)}")
+                elif has is None:
+                    out.append(f"- grant {ident} {zone_id} {_shown(had)}")
+                elif had != has:
+                    out.append(f"~ grant {ident} {zone_id} {_shown(had)} -> {_shown(has)}")
+            if was is not None:
+                out += [f"~ {key} {ident} {_shown(was.get(key))} -> {_shown(now[key])}"
+                        for key in sorted(now) if key != "grants" and was.get(key) != now[key]]
+    return out
+
+
+def _since(lock: AccessTable | access.LockProblem, table: AccessTable) -> tuple[str, ...]:
+    """What approving `table` over `lock` changes, as `access approve` prints it."""
+    if isinstance(lock, AccessTable):
+        return tuple(diff_lines(lock, table))
+    return ("first approval" if lock.kind == "missing" else f"first approval (access.lock {lock.kind})",)
+
+
+@dataclasses.dataclass(frozen=True, repr=False)
+class Reach:
+    """Notes that become or stop being reachable: how many, and the first
+    `NAMED` of them by path."""
+
+    count: int
+    paths: tuple[str, ...]
+
+
+Moves = Mapping[str, Mapping[str, Reach]]
+"""By account, then by action."""
+
+
+def _every_note(vault: Path) -> list[str]:
+    """Every note an account's tools could open, by path: those in dot
+    folders too, which `list_notes` lists. What lies behind a linked folder
+    is there under its own path."""
+    found: list[str] = []
+    for folder, below, names in os.walk(vault):
+        below[:] = [d for d in below if d not in (".git", dailynote.WORKDIR) and not lint.is_junction(os.path.join(folder, d))]
+        inside = Path(folder).relative_to(vault)
+        found += [(inside / name).as_posix() for name in names if name.endswith(".md")]
+    return sorted(found)
+
+
+def _files_under(vault: Path, entries: Sequence[str]) -> list[Path]:
+    """Every file at or under `entries` whose link-resolved path is still
+    under the same entry: a link out of the zone is left behind."""
+    root = vault.resolve()
+    found: list[Path] = []
+    for entry in entries:
+        path = vault / entry
+        inside = path.rglob("*") if os.path.isdir(path) else ()
+        below = (p for p in inside if os.path.isfile(p) and not p.name.startswith(".git"))
+        for candidate in [path] if os.path.isfile(path) else sorted(below):
+            try:
+                real = candidate.resolve().relative_to(root).as_posix()
+            except (OSError, ValueError):
+                continue
+            if path_under(real, entry):
+                found.append(candidate)
+    return found
+
+
+def _phone(match: str) -> bool:
+    digits = sum(c.isdigit() for c in match)
+    return digits >= 7 and any(c in " ().-" for c in match.strip("+"))
+
+
+def _scan_text(label: str, text: str, checks: list[tuple[str, re.Pattern[str]]]) -> list[str]:
+    hits = []
+    for number, line in enumerate(text.splitlines(), 1):
+        for kind, regex in checks:
+            for match in regex.finditer(_DATE_RE.sub(lambda m: " " * len(m.group(0)), line) if kind == "phone" else line):
+                if kind == "phone" and not _phone(match.group(0)):
+                    continue
+                hits.append(f"{label}:{number}: {kind}: {match.group(0).strip()}")
+    return hits
+
+
+_NOT_SCANNED = ": not scanned: "
+
+
+@dataclasses.dataclass(frozen=True, repr=False)
+class Prescan:
+    """What `prescan` found: a `path:line: kind: text` line per hit, and a
+    `path: not scanned: why` line per file or folder it couldn't judge."""
+
+    hits: list[str] = dataclasses.field(default_factory=list)
+    unread: list[str] = dataclasses.field(default_factory=list)
+
+    @property
+    def lines(self) -> list[str]:
+        return [*self.hits, *self.unread]
+
+    def __str__(self) -> str:
+        counts = [(self.hits, f"{len(self.hits)} hit(s)"), (self.unread, f"{len(self.unread)} file(s) not scanned")]
+        return " and ".join(text for lines, text in counts if lines)
+
+    def add_file(self, label: str, path: Path, checks: list[tuple[str, re.Pattern[str]]]) -> None:
+        if _SECRET_NAME_RE.match(path.name):
+            self.hits.append(f"{label}:0: secret file: {path.name}")
+        try:
+            data = path.read_bytes() if path.stat().st_size <= 1_000_000 else None
+        except OSError as exc:
+            self.unread.append(f"{label}{_NOT_SCANNED}{_unreadable(exc)}")
+            return
+        if data is None:
+            self.unread.append(f"{label}{_NOT_SCANNED}larger than 1 MB")
+        elif b"\x00" in data[:8192]:
+            self.unread.append(f"{label}{_NOT_SCANNED}not text")
+        else:
+            self.hits.extend(_scan_text(label, data.decode("utf-8", errors="replace"), checks))
+
+
+def _unreadable(exc: OSError) -> str:
+    return f"can't be read ({exc.__class__.__name__})"
+
+
+def _closed(folder: str | Path) -> OSError | None:
+    """Why `folder` can't be listed or entered, None for one that can or isn't there."""
+    try:
+        os.scandir(folder).close()
+        os.stat(os.path.join(folder, os.curdir))
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as exc:
+        return exc
+    return None
+
+
+def _closed_folders(vault: Path, entries: Sequence[str], projects: str) -> list[str]:
+    """A line for each folder that hides something from the scan: the first
+    closed one on the way to an entry or to the `projects` notes, whose names
+    are looked for, and each one under an entry."""
+    failed: list[OSError] = []
+    for way in (*(PurePosixPath(entry).parents for entry in entries), (PurePosixPath(projects), *PurePosixPath(projects).parents)):
+        failed += [exc for folder in reversed(way) if (exc := _closed(vault / folder))][:1]
+    for entry in entries:
+        for folder, _, _ in os.walk(vault / entry, onerror=failed.append) if os.path.isdir(vault / entry) else ():
+            failed += filter(None, [_closed(folder)])
+    return list(dict.fromkeys(f"{Path(exc.filename).relative_to(vault).as_posix()}{_NOT_SCANNED}{_unreadable(exc)}" for exc in failed))
+
+
+def _personal_notes(vault: Path, projects: str) -> list[Path]:
+    """`access.personal_notes`, with those of the projects only when their folder can be read."""
+    return access.personal_notes(vault, projects if _closed(vault / projects) is None else os.devnull)
+
+
+def _words(kind: str, words: Sequence[str]) -> tuple[str, re.Pattern[str]]:
+    return kind, re.compile(r"(?<![\w-])(?:" + "|".join(map(re.escape, words)) + r")(?![\w-])", re.IGNORECASE)
+
+
+def prescan(vault: Path, table: AccessTable, zone_id: str, deny_terms: Sequence[str] = ()) -> Prescan:
+    """Every hit of personal content in what sharing `zone_id` would expose:
+    its notes, and each repo it claims (tracked files, last 50 commit
+    messages); and every file and folder it couldn't read. The zone's own notes,
+    its repo names and the account IDs (`touched_by`, Log tags) are never
+    personal terms."""
+    zone = table.zones[zone_id]
+    return _scanned(vault, table, zone, deny_terms, _files_under(vault, zone.notes), zone.repos)
+
+
+def _scanned(vault: Path, table: AccessTable, zone: access.ZoneSpec, deny_terms: Sequence[str],
+             files: Sequence[Path], repos: Sequence[str]) -> Prescan:
+    """`prescan` of only those `files` and `repos` of `zone`."""
+    root = _projects_root(_interface(vault))
+    repo_names = {name.casefold() for name in zone.repos}
+    shared_notes = [n for n in _personal_notes(vault, root)
+                    if not any(path_under(n.relative_to(vault).as_posix(), entry) for entry in zone.notes)]
+    visible = repo_names | {account.casefold() for account in table.accounts}
+    personal = access.note_terms(shared_notes, keep=lambda term: term.casefold() not in visible)
+    checks = [_words("deny term", deny_terms)] if deny_terms else []
+    checks += [("email", re.compile(r"[\w.+-]+@[\w-]+(?:\.[\w-]+)+")),
+               ("phone", re.compile(r"(?<![\w.])\+?\(?\d[\d ().-]{5,}\d(?![\w.])"))]
+    if personal:
+        checks.append(_words("personal note", sorted(personal, key=len, reverse=True)))
+    found = Prescan(unread=_closed_folders(vault, zone.notes, root))
+    for path in files:
+        found.add_file(path.relative_to(vault).as_posix(), path, checks)
+    projects_root = table.projects_root(host_key())
+    for name in repos:
+        repo = projects_root / name if projects_root else None
+        if repo is None or not repo.is_dir():
+            found.hits.append(f"{name}:0: repo: not found under projects_root; not scanned")
+            continue
+        tracked = git_output(repo, "ls-files", "-z")
+        if tracked is None:
+            found.hits.append(f"{name}:0: repo: not a git repository; not scanned")
+            continue
+        for rel in sorted(filter(None, tracked.split("\0"))):
+            found.add_file(f"{name}/{rel}", repo / rel, checks)
+        log = git_output(repo, "log", "-50", "--format=%h%x00%B%x1e") or ""
+        for record in filter(None, (r.strip("\n") for r in log.split("\x1e"))):
+            sha, _, message = record.partition("\0")
+            found.hits.extend(_scan_text(f"{name}@{sha}", message, checks))
+    return found
+
+
+def _prescan_target(vault: Path, table: AccessTable, zone_id: str, target: str) -> Prescan:
+    """What `prescan` finds in personal file `target` alone, judged as if it
+    had joined `zone_id`: the zone's own notes are no personal terms there.
+    A folder above it that can't be read counts too, and the projects', whose
+    names it is searched for."""
+    zone = table.zones[zone_id]
+    widened = dataclasses.replace(zone, notes=(*zone.notes, target), repos=())
+    probe = dataclasses.replace(table, zones={**table.zones, zone_id: widened})
+    found = _scanned(vault, probe, widened, Vault(vault).manifest.automation.deny_terms, _files_under(vault, [target]), ())
+    return Prescan(found.hits,
+                   [line for line in found.unread for where in [line.partition(_NOT_SCANNED)[0]]
+                    if path_under(target, where) or path_under(_projects_root(_interface(vault)), where)])
+
+
+Kind = Literal["approve", "grant", "revoke", "suggest"]
+
+
+@dataclasses.dataclass(frozen=True, repr=False)
+class Plan:
+    """One change of access, not written yet. `text` is the manifest it would
+    leave and `table` what that declares; `lock` the approved table `before`
+    stands for, or why there is none; `waiting` what the manifest held
+    unapproved before this change, in the words of `lines`; `allow` the
+    actions granted or revoked; `rewrites` whether the manifest is written at
+    all. `linking` are the zones whose notes are searched for links (None:
+    those the plan widens), `links` what that search found."""
+
+    kind: Kind
+    vault: Path
+    before: Digests
+    text: str
+    table: AccessTable
+    lock: AccessTable | access.LockProblem
+    waiting: tuple[str, ...]
+    rewrites: bool = False
+    allow: tuple[str, ...] = ()
+    linking: tuple[str, ...] | None = None
+    links: suggest.Scan | None = None
+
+    @functools.cached_property
+    def lines(self) -> tuple[str, ...]:
+        """What approving the plan changes, waiting changes included; none
+        when it is approved already."""
+        return _since(self.lock, self.table)
+
+    @property
+    def gains(self) -> Moves:
+        """The notes each account can newly reach once the plan is approved.
+        The personal account reaches every note and is never in it."""
+        return self._moved[0]
+
+    @property
+    def losses(self) -> Moves:
+        return self._moved[1]
+
+    @functools.cached_property
+    def hits(self) -> Prescan:
+        """What the content scan finds in the files an account can newly read,
+        in whatever kind of zone, and in the repos of a zone it newly reads."""
+        deny_terms = Vault(self.vault).manifest.automation.deny_terms
+        found = Prescan()
+        widened = suggest.source_zones(self._approved, self.table)
+        for zone in self.table.zones.values():
+            files = [f for f in _files_under(self.vault, zone.notes) if self._newly_read(f)]
+            repos = [name for name in zone.repos if self._newly_read_repo(zone, name)]
+            if files or repos or (zone.id in widened and suggest.readers(self.table, zone.id)):
+                scanned = _scanned(self.vault, self.table, zone, deny_terms, files, repos)
+                found.hits.extend(scanned.hits)
+                found.unread.extend(line for line in scanned.unread if line not in found.unread)
+        return found
+
+    @functools.cached_property
+    def offers(self) -> suggest.Findings:
+        """The files the granted notes link to and their readers can't read:
+        `offers()` are those `with_offers` takes, `reports` those that are
+        only named, `kinds()` gives each file's kind."""
+        return suggest.classify(self.vault, self.table, self._links)
+
+    def hits_in(self, offer: suggest.PersonalOffer) -> Prescan:
+        """What the content scan finds in an offered personal file, before it
+        is taken."""
+        return _prescan_target(self.vault, self.table, offer.source_zone, offer.target)
+
+    def once_written(self, after: Digests) -> Plan:
+        """The same plan with its manifest written, which leaves the approval."""
+        return dataclasses.replace(self, before=after, rewrites=False, waiting=self.lines)
+
+    @property
+    def _approved(self) -> AccessTable | None:
+        return self.lock if isinstance(self.lock, AccessTable) else None
+
+    @functools.cached_property
+    def _links(self) -> suggest.Scan:
+        if self.links is not None:
+            return self.links
+        zones = suggest.source_zones(self._approved, self.table) if self.linking is None else self.linking
+        return suggest.scan(self.vault, self.table, zones)
+
+    @functools.cached_property
+    def _judged_anew(self) -> list[str]:
+        """The accounts whose rights the plan could change."""
+        old, new = self._approved or AccessTable(), self.table
+        return [account for account in sorted({*old.accounts, *new.accounts} - {PERSONAL})
+                if old.zones != new.zones or old.accounts.get(account) != new.accounts.get(account)]
+
+    @functools.cached_property
+    def _moved(self) -> tuple[Moves, Moves]:
+        gains: dict[str, dict[str, Reach]] = {}
+        losses: dict[str, dict[str, Reach]] = {}
+        notes = _every_note(self.vault) if self._judged_anew else []
+        for account in self._judged_anew:
+            for action in ACTIONS:
+                moved = [(note, *self._before_and_after(account, note, action)) for note in notes]
+                for found, these in ((gains, [note for note, had, has in moved if has and not had]),
+                                     (losses, [note for note, had, has in moved if had and not has])):
+                    if these:
+                        found.setdefault(account, {})[action] = Reach(len(these), tuple(these[:NAMED]))
+        return gains, losses
+
+    def _before_and_after(self, account: str, rel: str, action: access.Action) -> tuple[bool, bool]:
+        old = self._approved or AccessTable()
+        return (access.decide(old, account, rel, action, self.vault).allowed,
+                access.decide(self.table, account, rel, action, self.vault).allowed)
+
+    def _newly_read(self, path: Path) -> bool:
+        rel = path.relative_to(self.vault).as_posix()
+        return any(self._before_and_after(account, rel, "read") == (False, True) for account in self._judged_anew)
+
+    def _newly_read_repo(self, zone: access.ZoneSpec, name: str) -> bool:
+        old = self._approved or AccessTable()
+        had = {reader for was in old.zones.values() if name in was.repos for reader in suggest.readers(old, was.id)}
+        return bool(set(suggest.readers(self.table, zone.id)) - had)
+
+
+def _planned(kind: Kind, vault: Path, read: ManifestText, text: str, table: AccessTable, *, rewrites: bool = False,
+             allow: Sequence[str] = (), linking: tuple[str, ...] | None = None) -> Plan:
+    digest, lock = _lock(vault)
+    try:
+        waiting = _since(lock, table_of(read.text))
+    except (ManifestError, tomllib.TOMLDecodeError):
+        waiting = _since(lock, table)
+    return Plan(kind, vault, Digests(read.digest, digest), text, table, lock, waiting, rewrites, tuple(allow), linking)
+
+
+def plan_approve(vault: Path) -> Plan:
+    """Approve the manifest's access table as it stands."""
+    _require_personal(vault, "approve access")
+    read = _manifest_text(vault)
+    try:
+        _ = Vault(vault).manifest.access
+        table = table_of(read.text)
+    except (ManifestError, tomllib.TOMLDecodeError) as exc:
+        raise AccessCliError(f"Nothing approved: {exc}") from exc
+    return _planned("approve", vault, read, read.text, table)
+
+
+def plan_grant(vault: Path, account: str, zone: str, allow: str | Sequence[str]) -> Plan:
+    """Add the actions `allow` (`"read,log"` or a list) to `account`'s grant
+    on `zone`."""
+    _require_personal(vault, "change access")
+    read, data = _live(vault)
+    _account_raw(read.text, data, account)
+    if zone not in (data.get("zones") or {}):
+        raise AccessCliError(f"Unknown zone {zone!r}; add it with `erudition zone add`.")
+    wanted = _actions(allow)
+    text = _with_grant(read.text, data, account, zone, wanted)
+    return _planned("grant", vault, read, text, _checked_table(text), rewrites=True, allow=wanted,
+                    linking=(zone,) if "read" in wanted else ())
+
+
+def plan_revoke(vault: Path, account: str, zone: str, allow: str | Sequence[str] | None = None) -> Plan:
+    """Take the actions `allow` from `account`'s grant on `zone`, or the whole
+    grant when none are given. Without a grant there nothing is planned: the
+    refusal says so, with exit code 0."""
+    _require_personal(vault, "change access")
+    read, data = _live(vault)
+    raw, current = _grant(read.text, data, account, zone)
+    if current is None:
+        raise AccessCliError(f"{account} has no grant on {zone}; nothing changed.", 0)
+    dropped = list(current.get("allow", [])) if allow is None or allow == "" else _actions(allow)
+    left = [a for a in current.get("allow", []) if a not in dropped]
+    if left:
+        current["allow"] = left
+    else:
+        raw["grants"].remove(current)
+    text = set_table(read.text, ("accounts", account), raw)
+    return _planned("revoke", vault, read, text, _checked_table(text), rewrites=True, allow=dropped, linking=())
+
+
+def plan_suggest(vault: Path, zone: str) -> Plan:
+    """Nothing but the offers of shared zone `zone`, whatever the last
+    approval held."""
+    _require_personal(vault, "change access")
+    read, _ = _live(vault)
+    table = _checked_table(read.text)
+    if zone not in table.zones or table.zones[zone].kind != "shared":
+        known = ", ".join(sorted(z for z, spec in table.zones.items() if spec.kind == "shared")) or "none"
+        raise AccessCliError(f"{zone!r} is not a shared zone; suggestions are for shared zones: {known}", 2)
+    return _planned("suggest", vault, read, read.text, table, linking=(zone,))
+
+
+def with_offers(plan: Plan, chosen: Iterable[suggest.Offer]) -> Plan:
+    """`plan` with the `chosen` ones of `plan.offers.offers()` taken, in the
+    order the plan lists them. One that an earlier one made moot is left out,
+    and none reaches a reader it didn't name. Raises `NotOneTable` for one
+    that can't be written, and refuses one the plan doesn't offer."""
+    _require_personal(plan.vault, "change access")
+    wanted, offered = list(chosen), plan.offers.offers()
+    if any(offer not in offered for offer in wanted):
+        raise AccessCliError("A chosen file isn't one this plan offers; look again.")
+    text, table = plan.text, plan.table
+    for offer in (offer for offer in offered if offer in wanted):
+        live = suggest.classify(plan.vault, table, plan._links).same(offer)
+        if isinstance(live, suggest.ZoneOffer) and isinstance(offer, suggest.ZoneOffer):
+            live = dataclasses.replace(live, readers=tuple(r for r in live.readers if r in offer.readers))
+        if live is None or (isinstance(live, suggest.ZoneOffer) and not live.readers):
+            continue
+        try:
+            text = _accepted_text(text, live)
+        except AccessCliError as exc:
+            raise NotOneTable(str(exc)) from exc
+        table = _checked_table(text)
+    if text == plan.text:
+        return plan
+    return dataclasses.replace(plan, text=text, table=table, rewrites=True, links=plan._links)
+
+
+@dataclasses.dataclass(frozen=True, repr=False)
+class Outcome:
+    """What `apply` did. `lines` is what `access approve` prints; `after` the
+    digests the two files have now; `failed` what went wrong once the lock was
+    written, which stays written; `stopped` the error that cut the rest short."""
+
+    lines: tuple[str, ...]
+    after: Digests
+    failed: tuple[str, ...] = ()
+    stopped: Exception | None = None
+
+
+def apply(plan: Plan, approve: bool, now: dt.datetime | None = None) -> Outcome:
+    """Write `plan`: its manifest, and with `approve` the lock, then the deny
+    rules and CLAUDE.md files that follow from it. Raises `Changed`, with
+    nothing written, when the manifest or the lock isn't the one the plan was
+    made from. Any other error comes before the lock is written, and leaves
+    at most the change in the manifest, waiting for its approval. `now`: the
+    time the lock records."""
+    vault = plan.vault
+    _require_personal(vault, "approve access" if approve else "change access")
+    writes = plan.rewrites or (approve and bool(plan.lines))
+    with logline.vault_lock(vault) if writes else contextlib.nullcontext():
+        after = _digests(vault)
+        if after.manifest != plan.before.manifest:
+            raise Changed
+        if after.lock != plan.before.lock:
+            raise Changed("approved access")
+        if plan.rewrites:
+            after = dataclasses.replace(after, manifest=write_manifest(vault, plan.text, after.manifest))
+        if approve and plan.lines:
+            try:
+                access.write_lock(vault, plan.table, None, now)
+            except access.AccessRefused as exc:
+                raise AccessCliError(f"Refused: {exc} ({exc.detail})") from exc
+            after = dataclasses.replace(after, lock=_lock(vault)[0])
+    return _followed_through(plan, after) if approve else Outcome((), after)
+
+
+def _followed_through(plan: Plan, after: Digests) -> Outcome:
+    """The deny rules and CLAUDE.md files of the table that is approved now.
+    The vault's lock is free meanwhile: with many repos the rules take
+    seconds, and every hook's Log line needs it."""
+    vault = plan.vault
+    table = plan.lock if not plan.lines and isinstance(plan.lock, AccessTable) else plan.table
+    sha = denyrules.lock_sha(table)
+    changes: list[denyrules.Change] = []
+    claude_mds: list[str] = []
+    stopped: Exception | None = None
+    try:
+        changes = _bring_rules_in_line(vault, table)
+        claude_mds = _refresh_claude_mds(vault, table)
+    except Exception as exc:  # noqa: BLE001
+        stopped = exc
+    rules = [f"Deny rules: {len(changes)} change(s)."] if changes else []
+    if plan.lines:
+        lines = [f"Approved: wrote {access.LOCK_PATH} (sha256 {sha[:12]}).", *rules, *claude_mds,
+                 "Other machines pick it up on their next git pull."]
+    else:
+        lines = [" ".join(["The live access table is already approved; nothing changed.", *rules]), *claude_mds]
+    failed = _rules_left_alone(vault, table)
+    if stopped is not None:
+        failed.append(f"The deny rules and CLAUDE.md files weren't all updated: {type(stopped).__name__}: {stopped}")
+    return Outcome(tuple(lines), after, tuple(failed), stopped)
+
+
+def _bring_rules_in_line(vault: Path, table: AccessTable) -> list[denyrules.Change]:
+    """`denyrules.regenerate` for `table`, just approved. When another
+    approval lands meanwhile, its rules may be overwritten here with older
+    ones: they are written again, until the last approved table's stand."""
+    sha = denyrules.lock_sha(table)
+    changes = denyrules.regenerate(vault, table, sha, host_key())
+    while isinstance(approved := _lock(vault)[1], AccessTable) and (newer := denyrules.lock_sha(approved)) != sha:
+        sha = newer
+        denyrules.regenerate(vault, approved, sha, host_key())
+    return changes
+
+
+def _rules_left_alone(vault: Path, table: AccessTable) -> list[str]:
+    """A line for each account whose deny rules `denyrules.regenerate` leaves
+    as they were, which it says on stderr only: a file it can't read."""
+    left = []
+    for account in sorted(table.accounts):
+        folder = access.account_config_dir(table, account, host_key())
+        if account == PERSONAL or folder is None or not folder.is_dir():
+            continue
+        try:
+            for path in (denyrules.record_path(vault, account), folder / "settings.json"):
+                denyrules._read_json(path)
+        except denyrules.DenyRulesError as exc:
+            left.append(f"Deny rules: {account} not updated: {exc}")
+    return left
+
+
+def _refresh_claude_mds(vault: Path, table: AccessTable) -> list[str]:
+    """Re-render the CLAUDE.md of each non-personal account in `table` whose
+    config folder is on this host, from the lock just approved; one line per
+    file written, template missing or write failed (the lock is already
+    written, so a failure is reported, not raised), nothing for an unchanged
+    account."""
+    manifest = Vault(vault).manifest
+    out = []
+    for account_id in sorted(table.accounts):
+        if account_id == access.PERSONAL or bootstrap.scope_claude_md_path(vault, account_id) is None:
+            continue
+        try:
+            wrote = bootstrap.refresh_scope_claude_md(vault, manifest, account_id)
+        except (OSError, UnicodeError) as exc:
+            out.append(f"CLAUDE.md: {account_id} not re-rendered: {type(exc).__name__}: {exc}")
+            continue
+        if wrote:
+            out.append(f"CLAUDE.md: re-rendered for {account_id}")
+        elif rel := bootstrap.missing_scope_template(vault, manifest, account_id):
+            out.append(f"CLAUDE.md: {account_id} has no template at {rel}")
+    return out
