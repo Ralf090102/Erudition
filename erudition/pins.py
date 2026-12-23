@@ -354,6 +354,9 @@ def run(argv: list[str]) -> int:
         print(f"❌ pin: {exc}")
     except _Refusal as refusal:
         print(refusal)
+    except KeyboardInterrupt:
+        print("❌ pin: stopped")
+        return 130
     return 1
 
 

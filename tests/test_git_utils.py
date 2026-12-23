@@ -298,6 +298,43 @@ def test_a_path_in_another_case_is_the_note_where_the_disk_says_so(tmp_path, rel
     assert _last(tmp_path) == [status]
 
 
+@pytest.mark.parametrize("ignorecase", ["true", "false"])
+@pytest.mark.parametrize(("rel", "status"), [
+    ("übungen/äpfel.md", "M\tÜbungen/Äpfel.md"), ("ÜBUNGEN/neu.md", "A\tÜbungen/neu.md"),
+    ("straßen/plan.md", "M\tStraßen/Plan.md"), ("straßen/fresh.md", "A\tStraßen/fresh.md"), ("notes/a.md", "M\tNotes/a.md")])
+def test_a_path_in_another_case_is_committed_as_the_disk_has_it(tmp_path, rel, status, ignorecase):
+    """git takes no `ä` for `Ä`, whatever the disk does, and only `core.ignorecase` has it take `a` for `A`."""
+    _seeded(tmp_path)
+    if not (tmp_path / "NOTES").exists():
+        pytest.skip("this disk tells names apart by case")
+    for note in ("Übungen/Äpfel.md", "Straßen/Plan.md"):
+        (tmp_path / note).parent.mkdir()
+        (tmp_path / note).write_text("one\n", encoding="utf-8")
+        assert commit_write(tmp_path, note, "write") is None
+    subprocess.run(["git", "config", "core.ignorecase", ignorecase], cwd=tmp_path, check=True)
+    (tmp_path / rel).write_text("two\n", encoding="utf-8")
+
+    assert commit_write(tmp_path, rel, "write") is None
+    assert _last(tmp_path) == [status]
+    assert git_output(tmp_path, "status", "--porcelain") == ""
+
+
+@pytest.mark.parametrize("folder", ["Notes", "Straßen"])
+def test_a_note_renamed_to_another_case_on_disk_is_committed_as_git_has_it(tmp_path, folder):
+    """The one in `Straßen` failed on Windows alone: a Mac's disk takes `SS` for `ß`."""
+    _seeded(tmp_path)
+    if not (tmp_path / "NOTES").exists():
+        pytest.skip("this disk tells names apart by case")
+    (tmp_path / folder).mkdir(exist_ok=True)
+    (tmp_path / folder / "Plan.md").write_text("one\n", encoding="utf-8")
+    assert commit_write(tmp_path, f"{folder}/Plan.md", "write") is None
+    (tmp_path / folder / "Plan.md").rename(tmp_path / folder / "plan.md")
+    (tmp_path / folder / "plan.md").write_text("two\n", encoding="utf-8")
+
+    assert commit_write(tmp_path, f"{folder}/plan.md", "write") is None
+    assert _last(tmp_path) == [f"M\t{folder}/Plan.md"]
+
+
 def test_a_vault_inside_a_larger_repo_commits_its_own_note(tmp_path):
     """The path is the vault's, and another folder may hold one like it."""
     _seeded(tmp_path)
