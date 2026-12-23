@@ -3831,22 +3831,6 @@
       "line": "2026-03-01: one form for all orders, simpler than two."
      }
     ],
-    "all": [
-     {
-      "date": "2026-03-09",
-      "decision": "prices in one table.",
-      "why": null,
-      "beat": null,
-      "line": "2026-03-09: prices in one table."
-     },
-     {
-      "date": "2026-03-01",
-      "decision": "one form for all orders, simpler than two.",
-      "why": null,
-      "beat": null,
-      "line": "2026-03-01: one form for all orders, simpler than two."
-     }
-    ],
     "total": 2
    },
    "waiting": {
@@ -4306,22 +4290,6 @@
       "line": "2026-03-01: one form for all orders, simpler than two."
      }
     ],
-    "all": [
-     {
-      "date": "2026-03-09",
-      "decision": "prices in one table.",
-      "why": null,
-      "beat": null,
-      "line": "2026-03-09: prices in one table."
-     },
-     {
-      "date": "2026-03-01",
-      "decision": "one form for all orders, simpler than two.",
-      "why": null,
-      "beat": null,
-      "line": "2026-03-01: one form for all orders, simpler than two."
-     }
-    ],
     "total": 2
    },
    "waiting": {
@@ -4490,6 +4458,51 @@
     "total": 4,
     "more": 0
    }
+  }
+ },
+ {
+  "route": "POST /api/decisions",
+  "request": {
+   "path": "01-Projects/Bakery/Bakery.md"
+  },
+  "status": 200,
+  "answer": {
+   "items": [
+    {
+     "date": "2026-03-09",
+     "decision": "prices in one table.",
+     "why": null,
+     "beat": null,
+     "line": "2026-03-09: prices in one table."
+    },
+    {
+     "date": "2026-03-01",
+     "decision": "one form for all orders, simpler than two.",
+     "why": null,
+     "beat": null,
+     "line": "2026-03-01: one form for all orders, simpler than two."
+    }
+   ]
+  }
+ },
+ {
+  "route": "POST /api/decisions",
+  "request": {
+   "path": "01-Projects/Garden/Garden.md"
+  },
+  "status": 200,
+  "answer": {
+   "items": []
+  }
+ },
+ {
+  "route": "POST /api/decisions",
+  "request": {
+   "path": "01-Projects/Bakery/Oven.md"
+  },
+  "status": 400,
+  "answer": {
+   "error": "01-Projects/Bakery/Oven.md isn't a project note: its type is note."
   }
  },
  {

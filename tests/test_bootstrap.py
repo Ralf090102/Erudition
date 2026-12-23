@@ -827,6 +827,7 @@ def test_a_failed_junction_raises_mklinks_first_line(tmp_path, monkeypatch):
     from types import SimpleNamespace
 
     monkeypatch.setattr(bootstrap, "os", SimpleNamespace(name="nt"))
+    monkeypatch.setattr(bootstrap.programs, "require", lambda name, path=None: name)
     monkeypatch.setattr(bootstrap, "capture", lambda argv, timeout: subprocess.CompletedProcess(
         argv, 1, "", "Cannot create a file when that file already exists.\nmore\n"))
 

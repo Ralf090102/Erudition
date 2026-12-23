@@ -683,6 +683,7 @@ def sweep_page(world: World, account: str) -> None:
         for path in (*_paths(), *LINKED.values(), *PROJECT_LINKS, "01-Projects/Nope/Nope.md"):
             ask(f"project {path}, {state}", "/api/project", {"path": path or "/"})
             ask(f"roadmap {path}, {state}", "/api/roadmap", {"path": path or "/"})
+            ask(f"decisions {path}, {state}", "/api/decisions", {"path": path or "/"})
         ask(f"project page 1, {state}", "/api/project", {"path": "01-Projects/Tundra/Tundra.md", "page": 1})
         for name in ("Personal", "Tundra", "Acme", "Nope"):
             ask(f"image {name}, {state}", f"/api/image?path={PICTURE.format(name)}")
@@ -915,6 +916,7 @@ THREAD_SHOWS = {
     "objectives 01-Projects/{Own}/{Own}.md": ["sections"],
     "project 01-Projects/{Own}/{Own}.md": ["{OWN}-notes-7f3a", "{OWN}-state-7f3a", "{OWN}-decision-7f3a", "{OWN}-objective-7f3a",
                                          "{OWN}-log-7f3a", "{OWN}-notesblocked-7f3a", "{OWN}-pending-7f3a", "{OWN}-title-7f3a"],
+    "decisions 01-Projects/{Own}/{Own}.md": ["{OWN}-decision-7f3a"],
     "roadmap 01-Projects/{Own}/{Own}.md": ["{OWN}-roadmap-7f3a"],
     "roadmap Templates/Recipe.md": ['200 {"roadmap": null}'],
     "project Templates/Recipe.md": ["REFERENCE-recipe-7f3a", '"activity": {"items": [], "total": 0'],
@@ -961,7 +963,7 @@ def test_what_an_account_may_not_see_is_answered_as_what_does_not_exist(world, a
                 surface: answers[f"page {surface.format('t-none')}, {state}"] for surface in asked}
         hidden = [LINKED["PERSONAL"], LINKED[other.upper()], "01-Projects/Personal/Personal.md", f"01-Projects/{other.title()}/{other.title()}.md",
                   "Memory/CURRENT.md", "System/machines.toml"]
-        for route in ("note", "objectives", "change", "project", "roadmap"):
+        for route in ("note", "objectives", "change", "project", "roadmap", "decisions"):
             nothing = answers[f"page {route} 01-Projects/Nope/Nope.md, {state}"]
             assert nothing.startswith("404 ") and {answers[f"page {route} {path}, {state}"] for path in hidden} == {nothing}
         assert answers[f"page image Personal, {state}"] == answers[f"page image {other.title()}, {state}"] == answers[f"page image Nope, {state}"]
@@ -1926,3 +1928,41 @@ def test_the_question_tells_an_account_nothing_of_what_it_may_not_see(world, acc
                 path.unlink()
             else:
                 path.write_bytes(unbroken)
+
+
+# --- the inputs, asked again (v21/03) ---------------------------------------------------------
+
+
+def inputs_kept_for_one_shown_to_another(world: World) -> dict[str, tuple[list[str], bool]]:
+    """Every account has the inputs of every project kept, and each asks
+    again: what that showed each work account that it may not see, and whether
+    it was shown what its own sessions read."""
+    plant_reads(world)
+    with one_server_for_all(world) as (_, ask):
+        def ask_all(viewer: str) -> None:
+            for path in every_path():
+                for _ in range(200):
+                    if '"reading"' not in ask(viewer, "/api/inputs", {"path": path or "/"})[2]:
+                        break
+                else:
+                    raise AssertionError("never ready")
+
+        for viewer in VIEWERS:
+            ask_all(viewer)
+        found = {}
+        for viewer in ACCOUNTS:
+            world.outputs.clear()
+            ask_all(viewer)
+            found[viewer] = page_leaks(world, viewer), any(READ_FILES[viewer.upper()] in text for _, text, _ in world.outputs)
+        return found
+
+
+def test_inputs_kept_for_one_account_are_shown_to_no_other(world):
+    assert inputs_kept_for_one_shown_to_another(world) == {"tundra": ([], True), "acme": ([], True)}
+
+
+def test_inputs_kept_without_their_viewer_are_caught(world, monkeypatch):
+    real = changes.Documents.ask
+    monkeypatch.setattr(changes.Documents, "ask", lambda self, viewer, topic, table, build, look=None: real(
+        self, "", topic, None, build, look))
+    assert all(leaks for leaks, _ in inputs_kept_for_one_shown_to_another(world).values())

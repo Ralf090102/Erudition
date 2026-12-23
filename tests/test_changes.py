@@ -356,14 +356,15 @@ def opened(work: Callable[[], object], root: Path) -> set[tuple[str, Path]]:
 def touched(path: Path, how: str) -> None:
     """The file or folder as another program changes it: a file is written
     anew or appears, a folder gets one more file. Of the lines a visit
-    showed, what the file says counts and not its time."""
+    showed, what the file says counts and not its time. The new time lies
+    back: when now comes near one ahead, its file counts as just written."""
     target = path / "zz-new.md" if how == "listed" else path
     if target.name.startswith("ui-seen"):
         target.write_text(json.dumps({"schema": 1, "baseline": {}, "shown": {}, "visit": "2026-03-09", "previous_visit": "2026-03-08",
                                       "last_build": "2026-03-09T08:00:00+00:00"}), encoding="utf-8")
     elif target.exists():
         found = target.stat()
-        os.utime(target, ns=(found.st_atime_ns, found.st_mtime_ns + 1_234_567_890))
+        os.utime(target, ns=(found.st_atime_ns, found.st_mtime_ns - 1_234_567_890))
     elif target.parent.is_dir():
         target.write_text("{}", encoding="utf-8")
 

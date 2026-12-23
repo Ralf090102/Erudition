@@ -14,6 +14,7 @@ A machine moves from a uv tool install to 09's folders in one upgrade, with sess
 3. **Held.** The version gone back from is `held`. The session start and doctor then say "0.23.0 is held back on this machine" in place of asking for it. It ends with a pin newer than the held one, or an `erudition upgrade` run without `--back`.
 4. `--back` twice goes forward again: the two versions change places, and the one left is held.
 5. Killed at any step and run again, it ends in a working `erudition`: the uv tool's, the bridge's or the launcher's.
+6. (Added 2026-12-24, from 09's second round.) **`current` can't be read** (Windows, held by another program for longer than the launcher tries): the launcher falls back to the newest whole version, and not to one that `state.json` calls `held`. An upgrade that can't read `current` writes nothing into it and says so.
 
 ## States
 

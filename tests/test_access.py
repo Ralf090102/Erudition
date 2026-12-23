@@ -11,7 +11,7 @@ import pytest
 from conftest import approve
 from test_scope import READABLE_WRITABLE_CASES
 
-from erudition import access, manifest, reader
+from erudition import access, lint, manifest, reader
 from erudition.access import (
     AccessTable,
     AccountView,
@@ -257,6 +257,28 @@ def test_a_granted_name_covers_its_twin_only_where_they_are_one_file(tmp_path, m
     assert decide(table, "acme", f"01-Projects/{twin}/a.md", "read", tmp_path).allowed is (platform == "darwin")
 
 
+SHARP, DOUBLE_S = "Stra\u00dfe", "Strasse"
+
+
+@pytest.mark.parametrize("platform", ["darwin", "linux", "win32"])
+@pytest.mark.parametrize("entry,twin", [(SHARP, DOUBLE_S), (DOUBLE_S, SHARP)])
+def test_a_grant_covers_a_name_with_other_letters_only_where_they_are_one_file(tmp_path, monkeypatch, platform, entry, twin):
+    table = _twin_table(tmp_path, f"01-Projects/{entry}")
+    monkeypatch.setattr(manifest.sys, "platform", platform)
+    assert decide(table, "acme", f"01-Projects/{entry}/a.md", "read", tmp_path).allowed
+    assert decide(table, "acme", f"01-Projects/{twin}/a.md", "read", tmp_path).allowed is (platform == "darwin")
+
+
+@pytest.mark.parametrize("platform", ["darwin", "win32"])
+@pytest.mark.parametrize("entry,twin", [(SHARP, DOUBLE_S), (DOUBLE_S, SHARP), ("\u00c4pfel", "\u00e4PFEL"), ("Caf\u00e9", "CAFE\u0301")])
+def test_a_refusal_covers_every_spelling_of_a_name_that_may_be_the_same(tmp_path, monkeypatch, platform, entry, twin):
+    table = _twin_table(tmp_path, "01-Projects/Bakery", deny=f"01-Projects/Bakery/{entry}")
+    monkeypatch.setattr(manifest.sys, "platform", platform)
+    for name in (entry, twin):
+        assert not decide(table, "acme", f"01-Projects/Bakery/{name}/a.md", "read", tmp_path).allowed
+    assert decide(table, "acme", "01-Projects/Bakery/Other/a.md", "read", tmp_path).allowed
+
+
 def test_a_project_is_not_loggable_while_a_hidden_note_has_its_name_in_the_other_form(tmp_path):
     """A Log line names its project by name only, so the account would read
     the hidden note's lines."""
@@ -405,6 +427,7 @@ def test_decide_log_waits_out_a_project_note_mid_replace(table, tmp_path, monkey
 
     monkeypatch.setattr(Path, "read_text", read_text)
     monkeypatch.setattr(access.sys, "platform", "win32")
+    monkeypatch.setattr(lint, "is_junction", lambda path: False)
     assert decide_log(table, "tundra", "Kestrel", tmp_path).allowed
     assert len(refusals) == 2
 
@@ -747,6 +770,7 @@ def test_a_remote_host_starting_with_dash_is_never_passed_to_ssh(table, monkeypa
 
 
 def test_ssh_g_gets_the_alias_after_double_dash(monkeypatch):
+    monkeypatch.setattr(access.programs, "require", "/bin/{}".format)
     seen: list[list[str]] = []
 
     def fake_run(argv, **kwargs):
@@ -755,7 +779,12 @@ def test_ssh_g_gets_the_alias_after_double_dash(monkeypatch):
 
     monkeypatch.setattr(access.subprocess, "run", fake_run)
     assert REAL_SSH_CONFIG("github-work") is None
-    assert seen == [["ssh", "-G", "--", "github-work"]]
+    assert seen == [["/bin/ssh", "-G", "--", "github-work"]]
+
+
+def test_without_ssh_an_alias_is_not_resolved(monkeypatch, tmp_path):
+    monkeypatch.setenv("PATH", str(tmp_path))
+    assert REAL_SSH_CONFIG("github-work") is None
 
 
 def test_two_zones_matching_one_remote_through_an_alias_leave_it_unjudged(tmp_path, monkeypatch):
