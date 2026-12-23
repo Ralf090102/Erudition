@@ -183,12 +183,12 @@ class Memories:
                 yield Held(_memory_id(place.key, path.name), place, path.name, _described_text(path.name, text)["title"], text,
                            digest(data), _modified(path))
 
-    def copies(self) -> Iterator[tuple[Path, str]]:
-        """The folder and the name of each file that Erudition mirrored from
+    def copies(self) -> Iterator[tuple[Place, str]]:
+        """The place and the name of each file that Erudition mirrored from
         the vault's memories."""
         for place in self._folders():
             for name in self._mirrored(place):
-                yield place.folder, name
+                yield place, name
 
     def change(self, id: str, version: str, text: str) -> dict[str, Any]:
         """Replace a memory's whole text, keeping the newline it uses."""

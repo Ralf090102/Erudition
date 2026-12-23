@@ -30,7 +30,7 @@ import ui_world
 from erudition import access, changes, hook_start, memories, memoryuse, sessions, threadpage
 from erudition.access import AccountView
 from erudition.memoryuse import Tidying
-from pace import passes
+from pace import a_pass, passes, seconds
 
 GARDEN, SHOP = "-code-garden", "-code-shop"
 WORDS = [f"{a}{b}{c}" for a, b, c in itertools.product("bdfgklmnprst", "aeiou", "dgklmnrst")]
@@ -319,6 +319,27 @@ class Session(page_world.Transcript):
         self.add("attachment", attachment={"type": "instructions", "files": [{"path": str(path), "content": "text"} for path in paths]})
         return self
 
+    def shows(self, kind: str, path: Path) -> Session:
+        """As Claude Code 2.1 writes down an @ mention, a file that changed
+        and is shown again, and one it only names after a compaction."""
+        held = {"file": {"content": {"type": "text", "file": {"filePath": str(path), "content": "text"}}}, "edited_text_file": {"snippet": "1\ttext"},
+                "compact_file_reference": {"pathOnly": True}}[kind]
+        self.add("attachment", attachment={"type": kind, "filename": str(path), "displayPath": path.name, **held})
+        return self
+
+    def edits(self, path: Path, error: bool = False) -> Session:
+        given = {"file_path": str(path), "old_string": "Short", "new_string": "Long"}
+        self.tool("Edit", given, "String to replace not found" if error else "The file has been updated.", 1000, error)
+        return self
+
+    def calls_for(self, tool: str, given: dict, result: str = "text") -> Session:
+        self.tool(tool, given, result, 1000)
+        return self
+
+    def writes(self, tool: str, rel: str) -> Session:
+        given = {"path": rel, "content": "Long.", "old_string": "Short", "new_string": "Long"}
+        return self.calls_for(f"mcp__my-notes__{tool}", given, f"Written: {rel}")
+
     def ends(self, account: str = "", days: float = 0) -> Path:
         path = self.save(config_dir(self.world, account))
         at = time.time() - days * 86400
@@ -332,6 +353,17 @@ OPENS = {
     "the vault's tool": lambda session, path: session.reads_note(f"Memory/{path.name}"),
     "a shell command": lambda session, path: session.runs(f"cat {path.as_posix()}"),
     "an attachment": lambda session, path: session.attaches(path),
+    "an @ mention": lambda session, path: session.shows("file", path),
+    "a changed file shown again": lambda session, path: session.shows("edited_text_file", path),
+    "a file named after a compaction": lambda session, path: session.shows("compact_file_reference", path),
+    "an Edit": lambda session, path: session.edits(path),
+    "a Write": lambda session, path: session.calls_for("Write", {"file_path": str(path), "content": "Long."}, "The file has been updated."),
+    **{tool: lambda session, path, tool=tool: session.writes(tool, f"Memory/{path.name}")
+       for tool in ("write_note", "append_to_note", "str_replace_in_note", "save_memory")},
+    "a glob": lambda session, path: session.runs(f"cat {path.parent.as_posix()}/st*.md"),
+    "a glob, for a copy": lambda session, path: session.runs(f"cat {folder(session.world, project=SHOP).as_posix()}/st*.md"),
+    "a search of the copy's folder": lambda session, path: session.calls_for(
+        "Grep", {"pattern": "words", "path": str(folder(session.world, project=SHOP))}),
 }
 
 
@@ -353,7 +385,202 @@ def test_a_memory_a_session_opened_in_the_last_60_days_isnt_listed(world, tidyin
     OPENS[way](Session(world), path).ends(days=days)
     Session(world).ends(days=80)
     assert answer(tidying)["days"] == 60
-    assert unopened(world, tidying) == ({"style", "other"} if is_listed else {"other"})
+    left = set() if way == "a glob" else {"other"}
+    assert unopened(world, tidying) == ({"style", "other"} if is_listed else left)
+
+
+def test_an_edit_that_failed_opened_nothing(world, tidying):
+    one, _ = aged(world, "one", "two")
+    Session(world).edits(one, error=True).ends(days=1)
+    assert unopened(world, tidying) == {"one", "two"}
+
+
+GARDENS, SHOPS, VAULTS = {"style", "other"}, {"till"}, {"writing"}
+PROJECTS = GARDENS | SHOPS
+FOLDER_READ = {
+    # Its files by a glob, a variable or braces, however the folder is written.
+    "cat <F>/*.md": GARDENS, "cat ~/.claude/projects/-code-garden/memory/*.md": GARDENS, "head -5 <F>/st?le.md": GARDENS, "cat <F>/[so]*.md": GARDENS,
+    'cat "$HOME/.claude/projects/-code-garden/memory/"*.md': GARDENS, "cat ${HOME}/.claude/projects/-code-garden/memory/{style,other}.md": GARDENS,
+    "sed -n 1,5p <F>/*.md": GARDENS, "wc -l <F>/*.md": GARDENS, "awk 1 <F>/*": GARDENS, "tail -n +2 -q <F>/*": GARDENS,
+    'cat <F>/"$NAME".md': GARDENS, 'cat "<F>/$(date +%F).md"': GARDENS, "cat <F>/style": GARDENS,
+    "M=<F>; cat $M/*.md": GARDENS, 'M="<F>"\nfor f in "$M"/*.md; do echo "== $f"; cat "$f"; done': GARDENS,
+    'cat "$CLAUDE_CONFIG_DIR/projects/-code-garden/memory/"*.md': GARDENS,
+    # A loop, a pipe, `find` and `xargs`.
+    'for f in <F>/*.md; do head -3 "$f"; done': GARDENS, "for n in style other; do cat <F>/$n.md; done": GARDENS,
+    "ls <F>/*.md | xargs cat": GARDENS, 'ls <F> | while read -r f; do cat "<F>/$f"; done': GARDENS, "ls <F> | sort | xargs -I% cat <F>/%": GARDENS,
+    "find <F> -name '*.md' -exec cat {} +": GARDENS, "find <F> -name '*.md' | xargs grep -l words": GARDENS, "find <F> -type f -print0 | xargs -0 cat": GARDENS,
+    "cat $(ls <F>/*.md)": GARDENS, 'while read -r f; do cat "$f"; done < <(ls <F>/*)': GARDENS, "echo `cat <F>/*.md`": GARDENS,
+    # A search of the folder, and a command that stands in it.
+    "grep -rn words <F>": GARDENS, "grep words <F>/*.md": GARDENS, "rg words <F>": GARDENS, "rg -l words <F>/": GARDENS, "ls | grep -r words <F>": GARDENS,
+    "cd <F> && cat *.md": GARDENS, "cd <F>; grep -rn words .": GARDENS, "cd <F> && rg words": GARDENS, "cd <F> && grep -rn style.md": GARDENS,
+    "(cd <F> && tail -3 *.md)": GARDENS, "cd <F> && python tool.py": GARDENS, "pushd <F>; cat *": GARDENS,
+    "cd <P> && cat memory/*.md": GARDENS, "cd <P>/memory/../memory && cat ./*.md": GARDENS, "cd ~/.claude/projects; cat ./-code-garden/memory/*": GARDENS,
+    "cd /tmp || exit; cd <P>; cat memory/*.md": GARDENS, "cd <P>; (cd /tmp && ls); cat memory/*.md": GARDENS,
+    # A program that is given the folder, or a script that names it.
+    "python tool.py <F>": GARDENS, "python tool.py --folder=<F>": GARDENS, "FOLDER=<F> python tool.py": GARDENS, "export FOLDER=<F>; python tool.py": GARDENS,
+    "tar czf m.tgz -C <F> .": GARDENS, "cp -r <F> copy": GARDENS, "bash -c 'cat <F>/*.md'": GARDENS, 'eval "cat <F>/*.md"': GARDENS,
+    "bash -lc 'cd ~/.claude/projects/-code-garden/memory && cat *.md'": GARDENS, "env -C <F> sh -c 'cat *'": GARDENS,
+    "cat > s.sh <<'E'\ncat <F>/*.md\nE\nsh s.sh": GARDENS, "echo 'cat <F>/*.md' > s.sh; sh s.sh": GARDENS, "echo 'cat <F>/*.md' | sh": GARDENS,
+    "ls <F> > names; python all.py names": GARDENS, "cat <F>/*.md 'not closed": GARDENS,
+    "python -c \"import glob; [print(open(p).read()) for p in glob.glob('<F>/*.md')]\"": GARDENS,
+    'python - <<\'E\'\nfrom pathlib import Path\nfor p in Path("<F>").glob("*.md"): print(p.read_text())\nE': GARDENS,
+    'python - <<\'E\'\nfrom pathlib import Path\nd = Path.home() / ".claude" / "projects" / "-code-garden" / "memory"\nE': GARDENS,
+    'python - <<\'E\'\nfrom pathlib import Path\nd = Path.home() / ".claude/projects/-code-garden" / "memory"\nE': GARDENS,
+    "python - <<'E'\nimport os\nd = os.path.join(os.path.expanduser('~'), '.claude', 'projects', '-code-garden', 'memory')\nE": GARDENS,
+    "python - <<'E'\nimport os\nd = os.path.expanduser('~/.claude/projects/-code-garden/memory')\nE": GARDENS,
+    'python - <<\'E\'\nd = f"{home}/.claude/projects/-code-garden/memory/{name}.md"\nE': GARDENS,
+    "python - <<E\nd = '$HOME/.claude/projects/-code-garden/memory'\nE": GARDENS,
+    "node -e 'const d = `${process.env.HOME}/.claude/projects/-code-garden/memory`'": GARDENS,
+    'python - ~/.claude/projects/-code-garden <<\'E\'\nimport sys\nfrom pathlib import Path\nd = Path(sys.argv[1]) / "memory"\nE': GARDENS,
+    # A variable that the command sets itself, in the shell or in a script.
+    "D=<P>; cat $D/memory/*.md": GARDENS, "D=<P>; for f in ${D}/memory/*; do cat $f; done": GARDENS, "for d in <P> /tmp; do cat $d/memory/*.md; done": GARDENS,
+    "D=/tmp; [ -d <P> ] && D=<P>; cat $D/memory/*.md": GARDENS, "D=<P>; D+=/memory; cat $D/*.md": GARDENS, "A=<P>; B=$A/memory; cat $B/*.md": GARDENS,
+    'python - <<\'E\'\nbase = "<P>"\nfor p in glob.glob(f"{base}/memory/*.md"): print(open(p).read())\nE': GARDENS,
+    "python - <<'E'\nbase = os.environ['HOME'] + '/.claude/projects/-code-garden'\nfor p in glob.glob(base + '/memory/*.md'): print(open(p).read())\nE": GARDENS,
+    "node -e \"const b='<P>'; fs.readdirSync(b+'/memory/').forEach(show)\"": GARDENS,
+    'FOLDER=<P> python - <<\'E\'\nimport os\nprint(os.listdir(os.environ["FOLDER"] + "/memory"))\nE': GARDENS,
+    "D=<P>; ls | while read -r D; do cat $D/memory/*; done": PROJECTS | VAULTS,
+    'python - <<\'E\'\nbase = Path("~/.claude/projects").expanduser() / NAME\nprint(*glob.glob(f"{base}/memory/*.md"))\nE': PROJECTS | VAULTS,
+    # More than one folder.
+    "cat ~/.claude/projects/*/memory/*.md": PROJECTS, "cat ~/.claude/projects/-code-garden/*/*.md": GARDENS, "cat ~/.claude/projects/-code-*/mem*/*.md": PROJECTS,
+    "cat ~/.claude/projects/{-code-garden,-code-shop}/memory/*": PROJECTS,
+    "cat ~/.claude/projects/**/*.md": PROJECTS, "cat <P>/**/*.md": GARDENS, "cat <F>/**/*.md": GARDENS, "cat <P>/*/*.{md,txt}": GARDENS,
+    'python - <<\'E\'\nfrom pathlib import Path\nfor d in (Path.home() / ".claude/projects").iterdir():\n    print(*(d / "memory").glob("*"))\nE': PROJECTS,
+    'python - <<\'E\'\nfrom pathlib import Path\nfor p in Path.home().glob(".claude/projects/*/memory/*.md"): print(p.read_text())\nE': PROJECTS,
+    'cat "$SOMEWHERE/memory/"*.md': PROJECTS | VAULTS, "cd $SOMEWHERE && cat memory/*": PROJECTS | VAULTS,
+    "find ~/.claude/projects -path '*/memory/*' | xargs cat": PROJECTS | VAULTS,
+    "cat <V>/Memory/*.md": VAULTS, "cd <V> && rg words Memory": VAULTS, 'python - <<\'E\'\nimport os\nd = os.path.join("<V>", "Memory")\nE': VAULTS,
+}
+FILE_READ = {
+    "cat <F>/style.md": {"style"}, "cat ~/.claude/projects/-code-garden/memory/style.md": {"style"}, "cd <F> && cat style.md": {"style"},
+    "cd <F> && grep -n words style.md": {"style"}, 'grep -n "$WORD" <F>/style.md': {"style"}, "grep '<F>/*' <F>/style.md": {"style"},
+    "python tool.py <F>/style.md": {"style"}, "cp <F>/style.md copy.md": {"style"}, "diff <F>/style.md <F>/other.md": GARDENS,
+    "python tool.py < <F>/style.md": {"style"}, 'while read -r l; do echo "$l"; done < <F>/style.md': {"style"}, "cat < <F>/style.md": {"style"},
+    "python -c \"print(open('<F>/style.md').read())\"": {"style"}, 'cat "$SOMEWHERE/memory/style.md"': {"style"},
+    'for f in <F>/style.md <F>/MEMORY.md; do cat "$f"; done': {"style"}, "ls <F>/style.md | xargs cat": {"style"},
+    "D=<P>; cat $D/memory/style.md": {"style"}, "FILES='<F>/style.md <F>/MEMORY.md'; cat $FILES": {"style"}, "for n in style; do cat <F>/$n.md; done": {"style"},
+    "echo more >> <F>/style.md": {"style"}, "cat > <F>/style.md <<'E'\nLong.\nE": {"style"}, "sed -i s/a/b/ <F>/style.md": {"style"},
+    "ls <F> && cat <F>/style.md": {"style"}, "cat <F>/style.md; git status": {"style"}, "ls <F>; cat <F>/MEMORY.md; git log -1": set(),
+}
+NOTHING_READ = dict.fromkeys((
+    "ls <F>", "ls -la <F>/*.md", "ls <F> | head -20", "ls <F>/*.md | wc -l", "ls <F> | grep style", "ls <F> | sort | tail -3", "ls -la <F>/style.md",
+    "find <F> -name '*.md'", "find <F> -type f | sort | head", "cd <F> && ls", "cd <F> && ls && cd /tmp && python tool.py", "du -sh <F>", "echo <F>",
+    "ls <F> && git status", "test -d <F> && echo yes", "[ -f <F>/style.md ] && echo yes", 'for f in <F>/*.md; do echo "$f"; done', "ls <F> | awk '{print $1}'",
+    "ls <F>; for i in 1 2; do python tool.py $i; done", "cd <F> && git status", "cd <V> && git add Memory", "git -C <V> add Memory/", "rm -f <F>/*.tmp",
+    "cat <F>/MEMORY.md", "cat <P>/../-code-other/memory/*.md", "cat <F>-old/*.md", "cat <F>/archive/old.md", "cat <F>/archive/*.md",
+    "cat <P>/*/*.jsonl", "cat ~/.claude/projects/**/*.jsonl", "cat <F>/*.txt", 'cat "<F>/$NAME.json"', "cat <F>/*/old.md", "cat <P>/*/subagents/*.md",
+    "cat memory/*.md", "cat *.md", "cat src/memory/*.md", "cat garden/memory/*.md", "grep -rn memory src/", "python tool.py --name memory",
+    "git commit -m 'Tidy the memory folder'", "pytest tests/test_memory.py -k memory", "python -c \"print('memory')\"",
+    "ls -t <P>/*.jsonl | head -1 | xargs tail -5", "rg words ~/.claude/projects", "rg words <V>", "cd <V> && grep -rn words .", "", "cat", "'"), set[str]())
+
+
+@pytest.fixture
+def many(world) -> Path:
+    """Old memories in the Garden's folder, the shop's and the vault's."""
+    Session(world).ends(days=80)
+    for place, names in ((folder(world), GARDENS), (folder(world, project=SHOP), SHOPS), (world / "my-vault/Memory", VAULTS)):
+        for name in names:
+            remember(place, name, f"About {name}.", days=70)
+    return world
+
+
+def opened_by(world: Path, tidying: Tidying, cwd: Path, tool: str, given: dict) -> set[str]:
+    """What a session opened that called the tool once."""
+    session = Session(world)
+    session.base["cwd"] = str(cwd)
+    path = session.calls_for(tool, given).ends()
+    found = (PROJECTS | VAULTS) - unopened(world, tidying)
+    path.unlink()
+    return found
+
+
+def told_wrongly(world: Path, tidying: Tidying, cwd: Path, commands: dict[str, set[str]], tool: str = "Bash") -> dict[str, set[str]]:
+    """`<F>` is the Garden's memory folder, `<P>` the one above it and `<V>` the vault."""
+    def said(command: str) -> str:
+        for name, place in (("<F>", folder(world)), ("<P>", folder(world).parent), ("<V>", world / "my-vault")):
+            command = command.replace(name, place.as_posix())
+        return command
+
+    found = {command: opened_by(world, tidying, cwd, tool, {"command": said(command)}) for command in commands}
+    return {command: opened for command, opened in found.items() if opened != commands[command]}
+
+
+@pytest.mark.parametrize("commands", [FOLDER_READ, FILE_READ, NOTHING_READ], ids=["the folder", "a file", "nothing"])
+def test_what_a_shell_command_opened(many, tidying, commands):
+    """One that names the folder and doesn't spell out what it read there
+    opened all of it; one that lists names opened nothing."""
+    assert told_wrongly(many, tidying, many / "code/Garden", commands) == {}
+
+
+def test_what_a_command_opened_where_it_stands(many, tidying):
+    """It started in the folder, above it, in the vault."""
+    inside = {"cat *.md": GARDENS, "cat style.md": {"style"}, "rg words": GARDENS, "python tool.py": GARDENS, "cat ../memory/*": GARDENS, "ls": set(),
+              "ls | head": set(), "cat $NAME": GARDENS, "cd /tmp; python tool.py": set(), "cat ~/*.md": set()}
+    above = {"cat memory/*.md": GARDENS, "grep -rn words memory": GARDENS, "rg words memory/": GARDENS, "cat memory/style.md": {"style"}, "ls memory": set(),
+             "cat $NAME": set(), "python -c \"from pathlib import Path; print(*Path('memory').glob('*'))\"": GARDENS}
+    vault = {"cat Memory/*.md": VAULTS, "cat Memory/writing.md": VAULTS, "ls Memory": set(), "rg words": set(), "python tool.py Memory": VAULTS,
+             "cat Memory/$NAME.md": VAULTS}
+    assert told_wrongly(many, tidying, folder(many), inside) == {}
+    assert told_wrongly(many, tidying, folder(many).parent, above) == {}
+    assert told_wrongly(many, tidying, many / "my-vault", vault) == {}
+
+
+def test_what_a_search_opened(many, tidying):
+    code, place, above = many / "code/Garden", folder(many), folder(many).parent
+    for given, opened in (({"path": str(place)}, GARDENS), ({"path": str(above), "glob": "memory/*.md"}, GARDENS), ({"path": str(place / "style.md")}, {"style"}),
+                          ({"path": str(above.parent), "glob": "**/memory/*.md"}, PROJECTS), ({"path": str(many / "my-vault")}, set()), ({}, set())):
+        assert opened_by(many, tidying, code, "Grep", {"pattern": "words", **given}) == opened, given
+    assert opened_by(many, tidying, place, "Grep", {"pattern": "words"}) == GARDENS
+    assert opened_by(many, tidying, code, "Glob", {"pattern": f"{place}/*.md"}) == set()
+
+
+def test_what_a_powershell_command_opened(many, tidying):
+    assert told_wrongly(many, tidying, many / "code/Garden", {
+        "Get-Content <F>/*.md": GARDENS, "Get-ChildItem <F> | Get-Content": GARDENS, "$m = '<F>'; Get-ChildItem $m | % { Get-Content $_ }": GARDENS,
+        'Get-Content "$env:USERPROFILE/.claude/projects/-code-garden/memory/*.md"': GARDENS, "gc $HOME/.claude/projects/-code-garden/memory/*": GARDENS,
+        "Get-Content ~/.claude/projects/-code-garden/memory/*.md": GARDENS, "Select-String -Path <F>/*.md -Pattern words": GARDENS,
+        "cd <F>; gc *.md": GARDENS, "Get-Content <F>/style.md": {"style"}, "Get-Content <F>/style.md | Select-Object -First 3": {"style"},
+        "$d = '<P>'; gc $d/memory/*.md": GARDENS, "Get-Content (Join-Path <P> 'memory' '*.md')": GARDENS, "gc (Join-Path -Path <P> -ChildPath memory/style.md)": {"style"},
+        "foreach ($f in Get-ChildItem <F>) { gc $f }": GARDENS, "$n = (gci <F>).Count; echo $n": set(),
+        "Get-ChildItem <F>": set(), "ls <F> | Select-Object Name": set(), "Set-Location <F>; dir": set(), "Get-ChildItem <F>; Get-Content <F>/MEMORY.md": set(),
+    }, "PowerShell") == {}
+
+
+@pytest.mark.parametrize("tool, command", [
+    ("Bash", "cat /c/Users/me/.claude/projects/-g/memory/*.md"), ("Bash", r"cat 'C:\Users\me\.claude\projects\-g\memory\'*"),
+    ("Bash", "cd /c/Users/me/.claude/projects/-g && cat memory/*"), ("Bash", "cat ../.claude/projects/-g/memory/*"),
+    ("PowerShell", r"Get-Content C:\Users\me\.claude\projects\-g\memory\*.md"), ("PowerShell", r"cd ..\.claude\projects\-g; gc .\memory\*.md")])
+def test_a_folder_is_known_in_every_way_windows_writes_it(tool, command):
+    ran = sessions.Ran(tool, {"command": command}, r"C:\Users\me\code")
+    assert ("c:/users/me/.claude/projects/-g/memory", "") in {(folder.casefold(), name) for folder, name in memoryuse.named_by(ran, {"memory"})}
+
+
+def test_a_folder_a_link_leads_to_is_the_one_a_command_named(many, tidying):
+    """As with a config folder or a vault that lies elsewhere."""
+    ui_world.link(many / "linked", many / "my-vault")
+    ui_world.link(many / "claude", config_dir(many, ""))
+    linked, claude = (many / "linked").as_posix(), (many / "claude").as_posix()
+    assert told_wrongly(many, tidying, many / "code", {
+        f"cat {linked}/Memory/*.md": VAULTS, f"cat {linked}/Mem*/*.md": VAULTS,
+        f"cat {claude}/projects/-code-garden/memory/*": GARDENS, f"cat {claude}/projects/*/memory/*": PROJECTS}) == {}
+
+
+def test_a_long_or_wild_command_takes_no_time(many, tidying):
+    """And counts when it names the folder: for it alone, or for all when it
+    would take too long to tell which."""
+    place, wild, code = folder(many).as_posix(), "$A*" * 400, many / "code"
+    script = "\n".join(f'line{n} = "words {n}" + memory[{n}] / "{WORDS[n % len(WORDS)]}"' for n in range(2000))
+    limit = 5 * a_pass()
+    for command, opened in {
+        f"cat {place}/{wild}": GARDENS, f"cat {wild}/memory/{wild}": PROJECTS | VAULTS, "(" * 5000 + place: GARDENS,
+        f"python - <<'E'\n{script}\nE": set[str](), f"python - <<'E'\n{script}\nx = '{place}'\nE": GARDENS,
+        f"A=x; {'A=$A$A; ' * 60} cat {place}/$A": GARDENS, f"A=xx; {'A+=$A; ' * 60} cat {place}/$A": GARDENS,
+        f"{'A=x; B=y; ' * 900} cat {place}/$A$B.md": set[str](),
+        f"a || b; {'cd x*; ' * 50} python -c '{' '.join(f'memory/{n}' for n in range(1500))}'": PROJECTS | VAULTS,
+    }.items():
+        ran = sessions.Ran("Bash", {"command": command}, str(code))
+        assert seconds(lambda ran=ran: memoryuse.named_by(ran, {"memory"})) < limit, command[:80]
+        assert opened_by(many, tidying, code, "Bash", {"command": command}) == opened, command[:80]
 
 
 def test_a_project_memory_is_opened_in_its_own_folder_alone(world, tidying):

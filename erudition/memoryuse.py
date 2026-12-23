@@ -5,7 +5,9 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import functools
 import hashlib
+import itertools
 import json
 import math
 import re
@@ -14,20 +16,21 @@ import threading
 import time
 import unicodedata
 from collections import Counter, defaultdict
-from collections.abc import Iterable, Sequence
+from collections.abc import Collection, Iterable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
 from stat import S_ISREG
 from typing import Any
 
-from erudition import access, changes, lint, logline, memories, sessions, threadpage
+from erudition import access, changes, commands, lint, logline, memories, sessions, shellfiles, shellread, threadpage
 from erudition.access import AccountView
 from erudition.bootstrap import _remove_link
 from erudition.config import EruditionConfig
 from erudition.dailynote import WORKDIR, _retrying, write_atomic
 from erudition.interface import Interface
 from erudition.manifest import folded
+from erudition.shellread import LIVE, Command, Pipeline
 from erudition.vaultscan import Stamp
 
 File = tuple[str, str]
@@ -150,30 +153,414 @@ def _turns_old(one: memories.Held) -> dt.datetime:
     return dt.datetime.fromisoformat(one.modified) + _USED
 
 
+Named = tuple[str, str]
+"""What a command named: a folder, and one file in it, or "" for whatever
+lies there. In the folder `LIVE` stands for any steps nobody can tell,
+`_BELOW` for any steps, `*` for anything within one, and `?` for a
+character."""
+
+_AT_HOME, _BELOW, _HERE = "\ue001", "\ue002", "."
+_HOME = re.compile(r"\$(?:(?:env:)?(?:HOME|USERPROFILE)\b|\{(?:env:)?(?:HOME|USERPROFILE)\})", re.IGNORECASE)
+_PWD = re.compile(r"\$(?:PWD\b|\{PWD\})")
+_UNTOLD = re.compile(rf"[{LIVE}$](?:\w+|\{{[^{{}}]*\}})?|%s|\{{[^{{}}/]*/[^{{}}]*\}}")
+_SOME = re.compile(r"\[[^\[\]/]*\]|\{[^{}]*\}")
+_WILD = re.compile(rf"[{LIVE}{_BELOW}*?]")
+_NO_MEMORY = re.compile(r"\.(?!md$)[A-Za-z0-9]+$", re.IGNORECASE)
+_GAPS = re.compile(r"[\s'\"`=,;()<>|&@]+")
+_IN_A_WORD = re.compile(r"[=,@]|(?<![A-Za-z]):|(?<=[A-Za-z]{2}):")
+_QUOTED = re.compile(r"'([^'\n]{1,400})'|\"([^\"\n]{1,400})\"|`([^`\n]{1,400})`")
+_JOINED = re.compile(r"""(?<=[\w./~-])(['"])\s*/\s*[a-z]{0,2}\1(?=[\w./~-])""")
+_IN_A_JOIN = re.compile(r"join\([^()]*(?:\([^()]*\)[^()]*)*\)")
+_NEXT_IN_A_JOIN = re.compile(r"""(?<=[\w./~-])(['"])\s*,\s*[a-z]{0,2}\1(?=[\w./~-])""")
+_UNKNOWN = f"{LIVE}{{}}"
+_VARIABLE = re.compile(rf"[{LIVE}$]?\{{(\w+)\}}|[{LIVE}$](\w+)")
+_SETS = re.compile(r"([A-Za-z_]\w*)(\+?)=(.*)", re.DOTALL)
+_SETS_IN_TEXT = re.compile(r"\s*(?:(?:export|const|let|var|my|local)\s+)?\$?([A-Za-z_]\w*)\s*(\+?)=(?!=)\s*(.{0,400}?)\s*")
+_EACH_IN_TEXT = re.compile(r"\bfor\s*\(?\s*(?:(?:const|let|var)\s+)?(\w+)\s+(?:in|of)\b")
+_ONE_STRING = re.compile(r"""(?:(?P<before>.*?)\s*(?P<sign>[/+])\s*)?(?:[\w.]+\()*[a-z]{0,2}(?P<quote>['"`])(?P<text>[^'"`]*)(?P=quote)\)*(?:\.\w+\(\))*""")
+_MANY, _LONG, _MOST_FOLDERS, _MOST_STEPS = 100, 400, 20, 40_000
+_MOVES = frozenset(("cd", "pushd", "popd"))
+_LISTS = frozenset("ls find fd tree stat du pwd echo printf basename dirname realpath readlink mkdir rmdir rm touch chmod date sleep".split())
+_GIT_LISTS = frozenset("add branch checkout commit fetch init ls-files mv pull push restore rm stash status switch tag".split())
+_RUNS_ANOTHER = frozenset(("-exec", "-execdir", "-ok", "-okdir", "-x", "-X", "--exec", "--exec-batch"))
+_SEARCHES = frozenset(("grep", "egrep", "fgrep", "rg"))
+_READERS = {**shellfiles._READERS, "wc": shellfiles._program(""), "sort": shellfiles._program("-k -t -o -S -T"),
+            "uniq": shellfiles._program("-f -s -w"), "cut": shellfiles._program("-b -c -d -f"), "tr": shellfiles._program("", "")}
+"""The programs that read the files they are given, or else what is fed to
+them, and nothing beside."""
+_IN_POWERSHELL = {**dict.fromkeys(("get-content", "gc", "type"), "cat"), **dict.fromkeys(("get-childitem", "gci", "dir"), "ls"),
+                  **dict.fromkeys(("set-location", "sl", "chdir", "push-location"), "cd"),
+                  **dict.fromkeys(("select-object", "select", "sort-object", "measure-object", "format-table", "ft", "format-list", "fl", "foreach-object",
+                                   "%", "where-object", "?", "write-output", "write-host", "get-location", "test-path", "out-null"), "echo")}
+_PS_PIECE = re.compile(r"(?P<single>'(?:[^']|'')*')|(?P<double>\"(?:[^\"`]|`[\s\S]|\"\")*\")|(?P<end>[|;\n{}()&])|(?P<space>\s+)|(?P<plain>[^\s'\"|;{}()&]+|['\"])")
+
+
+def named_by(ran: sessions.Ran, names: Collection[str]) -> set[Named]:
+    """The folders called one of `names` (folded) of which the command or the
+    search opened something, as far as its text tells. A file counts alone
+    when it is spelled out. Any other way to read there counts for the whole
+    folder, and so does what can't be told; a list of names opens nothing."""
+    if ran.tool == "Grep":
+        path, glob = (one if isinstance(one := ran.given.get(key), str) else "" for key in ("path", "glob"))
+        walk = _Walk(names, ran.cwd)
+        return walk.named([path or _HERE, *([f"{path or _HERE}/{glob}"] if glob else [])])
+    command = ran.given.get("command")
+    if not isinstance(command, str) or not _may_name(command, ran.cwd, names):
+        return set()
+    text = _PWD.sub(_HERE, _HOME.sub(_AT_HOME, re.sub(f"[{_AT_HOME}{_BELOW}\0]", "?", command)))
+    walk = _Walk(names, ran.cwd, may_stand_elsewhere="||" in text or re.search(r"(?<![$<>\w])\(|\bif\b", text) is not None)
+    pipelines = None if len(text) > shellfiles.LONGEST_COMMAND else _in_powershell(text) if ran.tool == "PowerShell" else shellread.read(text)
+    try:
+        if pipelines is None:
+            walk.unknown([], [text])
+        else:
+            walk.run(pipelines)
+    except _TooMuchError:
+        return {(f"{LIVE}/{name}", "") for name in names}
+    return walk.opened()
+
+
+class _TooMuchError(Exception):
+    """A command that names more paths than anybody would wait for."""
+
+
+def _may_name(command: str, cwd: str, names: Collection[str]) -> bool:
+    text = folded(f"{cwd}\n{command}")
+    return any(name in text for name in names) or any(sign in command for sign in "*?[{$")
+
+
+class _Walk:
+    """One command, part by part. What a part named counts at once when the
+    part `read` it. What it only listed or set (`listed`) counts when another
+    part takes a name from a variable, and what it left in a file or gave to
+    the programs after it (`left`) when one of those runs. `values` are all
+that the command gives each of its variables."""
+
+    def __init__(self, names: Collection[str], cwd: str, may_stand_elsewhere: bool = False):
+        self.names, self.may_stand_elsewhere = names, may_stand_elsewhere
+        self.folders = [cwd or LIVE]
+        self.read, self.listed, self.left = set[Named](), set[Named](), set[Named]()
+        self.values: dict[str, list[str]] = {}
+        self.takes = self.runs = False
+        self.steps = 0
+
+    def opened(self) -> set[Named]:
+        return self.read | (self.listed if self.takes else set()) | (self.left if self.runs else set())
+
+    def run(self, pipelines: list[Pipeline]) -> None:
+        nested = {id(inner) for pipeline in pipelines for part in pipeline.commands for inner in part.inner}
+        for pipeline in pipelines:
+            if id(pipeline) in nested:
+                continue
+            piped = set[Named]()
+            for at, part in enumerate(pipeline.commands):
+                before = list(self.folders)
+                self.run(part.inner)
+                self.folders = before
+                piped |= self._part(part, piped if at else None)
+
+    def _part(self, part: Command, piped: set[Named] | None) -> set[Named]:
+        """What the part hands on through the pipe; `piped` is what the parts
+        before it did, None for the first."""
+        self._set_in(part.words)
+        words = [way for at, word in enumerate(part.words) if at not in part.written for way in self._filled(word)]
+        self.read |= self.named(way for at in part.written for way in self._filled(part.words[at]))
+        begins = next((word for word in words if word not in commands._SHELL_WORDS and not _SETS.fullmatch(word)), "")
+        program = commands._from_program(words)
+        name = re.split(r"[\\/]", program[0] if program else begins)[-1].removesuffix(".exe")
+        only_lists = name in _LISTS and not _RUNS_ANOTHER & set(program) or name == "git" and _GIT_LISTS & set(shellfiles._operands(program[1:], shellfiles._GIT)[0][:1])
+        if name in _MOVES:
+            self._move(words[words.index(begins) + 1:])
+        elif name in ("done", "fi", "esac", "}"):
+            self.read |= self.named(words[words.index(begins) + 1:])
+        elif name in ("source", "."):
+            self.unknown(words, part.texts, piped)
+        elif not program or only_lists:
+            found = self.named(words, as_text=True)
+            self.listed |= found
+            if part.written or name == "export":
+                self.left |= found
+            return found
+        elif name in _READERS:
+            return self._reader(name, program[1:], part, piped is not None)
+        else:
+            self.unknown(words, part.texts, piped)
+        return set()
+
+    def _set_in(self, words: list[str]) -> None:
+        """Takes up the variables that a part of the command sets."""
+        for at, word in enumerate(words):
+            if one := _SETS.fullmatch(word):
+                values = [way for value in dict.fromkeys((one[3], *one[3].split())) for way in self._filled(value)]
+                self._set(one[1], values, is_more=bool(one[2]))
+            elif word in ("for", "select"):
+                self._set("".join(words[at + 1:at + 2]), [way for value in words[at + 3:] for way in self._filled(value)] or [_UNKNOWN])
+                return
+            elif word in ("read", "mapfile", "readarray"):
+                for name in words[at + 1:]:
+                    self._set(name, [_UNKNOWN])
+                return
+            elif word not in commands._SHELL_WORDS and word not in ("export", "local", "declare", "typeset", "readonly", "env"):
+                return
+
+    def _set(self, name: str, values: list[str], is_more: bool = False) -> None:
+        before = self.values.setdefault(name, [])
+        if is_more:
+            values = [f"{one}{more}" for one in before or [_UNKNOWN] for more in values]
+        before[:] = dict.fromkeys((*before, *(value if len(value) < _LONG else _UNKNOWN for value in values)))
+        if len(before) > _MANY:
+            before[:] = [_UNKNOWN]
+
+    def _filled(self, word: str) -> list[str]:
+        """`word` with what the command itself gave its variables, once for
+        each way that can be."""
+        used = [name for one in _VARIABLE.findall(word) if (name := one[0] or one[1]) in self.values]
+        names = list(dict.fromkeys(used))
+        if not names or math.prod(len(self.values[name]) for name in names) * (len(word) + len(used) * _LONG) > _MANY * _LONG * 10:
+            return [word]
+        ways = (dict(zip(names, one, strict=True)) for one in itertools.product(*(self.values[name] for name in names)))
+        return [_VARIABLE.sub(lambda one, way=way: way.get(one[1] or one[2], one[0]), word) for way in ways]  # type: ignore[misc]
+
+    def _reader(self, name: str, words: list[str], part: Command, is_fed: bool) -> set[Named]:
+        program = _READERS[name]
+        files, options = shellfiles._operands(words, program)
+        pattern = None
+        if program.pattern_from is not None and not options & program.pattern_from:
+            pattern, files = next(iter(files), None), files[1:]
+        if name in _SEARCHES and not files and (not is_fed or options & {"-r", "-R", "--recursive"}):
+            files = [_HERE]
+        if all(file == "-" or shellfiles.names_a_file(file) and not _WILD.search(_canonical(file)) for file in files):
+            self.read |= self.named(files)
+            found = self.named(part.texts, as_text=True)
+            if part.written:
+                self.left |= found
+            return found
+        self.read |= self.named(files) | self.named(word for word in words if word != pattern and "/" in word)
+        self.takes = self.takes or any(LIVE in file for file in files)
+        return set()
+
+    def unknown(self, words: list[str], texts: list[str], piped: set[Named] | None = None) -> None:
+        """A program that may read whatever it is given, and where it stands."""
+        found = self.named([*words, _HERE], as_text=True)
+        for text in texts:
+            found |= self._in_text(text, words)
+        if "xargs" in words and any(re.match("-[IJi]|--replace", word) for word in words):
+            found = {(folder, "") for folder, _ in found}
+        self.read |= found | (piped or set())
+        self.runs = True
+        self.takes = self.takes or any(LIVE in word for word in words) or any("$" in text for text in texts)
+
+    def _move(self, words: list[str]) -> None:
+        to = next((word for word in words if word == "-" or not word.startswith("-")), _AT_HOME)
+        moved = [LIVE if to == "-" else _whole(to, folder) for folder in self.folders]
+        self.folders = list(dict.fromkeys([*moved, *(self.folders if self.may_stand_elsewhere else [])]))
+        if len(self.folders) > _MOST_FOLDERS:
+            self.folders[_MOST_FOLDERS:] = [LIVE]
+
+    def named(self, words: Iterable[str], as_text: bool = False) -> set[Named]:
+        """The folders that `words` name as paths, whole or behind a sign;
+        with `as_text` also those in a word that is a text of its own."""
+        found = set[Named]()
+        for word in words:
+            for piece in dict.fromkeys((word, *_IN_A_WORD.split(word))):
+                if piece and not piece.startswith("-"):
+                    found |= self._from_here(piece)
+                    if piece.startswith("*"):
+                        found |= self._spots(_whole(piece, LIVE))
+            if as_text and re.search(r"[\s'\"`]", word):
+                found |= self._in_text(word, [])
+        return found
+
+    def _from_here(self, path: str) -> set[Named]:
+        if not self._may_name(path) and not any(map(self._may_name, self.folders)):
+            return set()
+        ways = (path, f"./{path}") if path.startswith((LIVE, "$")) else (path,)
+        return set().union(*(self._spots(_whole(way, folder)) for way in ways for folder in self.folders))
+
+    def _may_name(self, path: str) -> bool:
+        return _WILD.search(path) is not None or any(sign in path for sign in "$[{") or any(name in folded(path) for name in self.names)
+
+    def _in_text(self, text: str, words: list[str]) -> set[Named]:
+        """The folders that a script or any other text names: as a path from
+        anywhere on, or in pieces that a program joins, `words` among them."""
+        found = set[Named]()
+        text = _IN_A_JOIN.sub(lambda one: _NEXT_IN_A_JOIN.sub("/", one.group()), _JOINED.sub("/", text))
+        self._set_in_text(text)
+        quoted = list(dict.fromkeys(next(filter(None, one)) for one in _QUOTED.findall(text) if any(one)))
+        for piece in dict.fromkeys(way for one in dict.fromkeys((*quoted, *_GAPS.split(text))) for way in self._filled(one)):
+            if self._may_name(piece):
+                found |= self._from_here(piece) | {spot for spot in self._spots(_whole(piece, LIVE)) if spot[0].count("/") > 1}
+        tails = [piece for piece in quoted if self._is_called(re.split(r"[\\/]", piece.lstrip("\\/"))[0])]
+        if not tails:
+            return found
+        given = (*(piece for word in words for piece in (word, *_IN_A_WORD.split(word))), *itertools.chain.from_iterable(self.values.values()))
+        heads = [piece for piece in dict.fromkeys((*quoted, *given)) if re.search(r"\w", _canonical(piece)) and not self._is_called(re.split(r"[\\/]", piece)[-1])]
+        for head, tail in itertools.product(heads, tails):
+            between = ("/", "/*/") if re.split(r"[\\/]", head.rstrip("\\/"))[-1] == "projects" else ("/",)
+            for path in (f"{head}{way}{tail}" for way in between):
+                found |= self._from_here(path) | self._spots(_whole(path, LIVE))
+        return found
+
+    def _set_in_text(self, text: str) -> None:
+        """Takes up the variables that a script sets, each to one string, or
+        to one behind another variable or behind what nobody can tell."""
+        for name in _EACH_IN_TEXT.findall(text):
+            self._set(name, [_UNKNOWN])
+        for one in filter(None, map(_SETS_IN_TEXT.fullmatch, re.split(r"[;\n]", text))):
+            name, more, value = one.groups()
+            starts, said = [""], value
+            if string := _ONE_STRING.fullmatch(value):
+                said = string["text"]
+                if string["sign"]:
+                    starts = [f"{start}{string['sign'].strip('+')}" for start in self.values.get(string["before"], [_UNKNOWN])]
+            is_told = string or re.match(rf"[/~${_AT_HOME}{LIVE}]\S*$", value)
+            self._set(name, [f"{start}{way}" for start in starts for way in self._filled(said)] if is_told else [_UNKNOWN], is_more=bool(more))
+
+    def _is_called(self, step: str) -> bool:
+        return re.search(r"\w", step) is not None and self._is_named(step)
+
+    def _is_named(self, step: str) -> bool:
+        return any(_matcher(step).fullmatch(name) for name in self.names) if _WILD.search(step) else folded(step) in self.names
+
+    def _spots(self, path: str) -> set[Named]:
+        found, steps, is_known = set[Named](), path.split("/"), True
+        self.steps += len(steps)
+        if self.steps > _MOST_STEPS:
+            raise _TooMuchError
+        for at, step in enumerate(steps):
+            is_known = is_known and LIVE not in step
+            if not (self._is_named(step) if is_known else self._is_called(step)):
+                continue
+            deeper = list(itertools.dropwhile(lambda one: one in (LIVE, _BELOW), steps[at + 1:-1]))
+            last = "".join(steps[at + 1:][-1:])
+            if not deeper and not (_WILD.search(last) and _NO_MEMORY.search(last)):
+                is_spelled = not _WILD.search(last) and shellfiles.names_a_file(last)
+                found.add(("/".join(steps[:at + 1]), last if is_spelled else ""))
+        return found
+
+
+def _canonical(path: str) -> str:
+    """`path` with `LIVE` and `*` for all that a shell or a program fills in."""
+    path = _SOME.sub("*", re.sub(r"\*\*+", _BELOW, _UNTOLD.sub(LIVE, path)))
+    return re.sub(rf"[*{LIVE}]*{LIVE}[*{LIVE}]*", LIVE, path)
+
+
+def _whole(path: str, folder: str) -> str:
+    """`path`, counted from `folder`, as an absolute one in slashes."""
+    path = _canonical(path).replace("\\", "/")
+    if _AT_HOME in path:
+        path = path[path.rindex(_AT_HOME):].replace(_AT_HOME, Path.home().as_posix(), 1)
+    elif path.startswith("~"):
+        path = Path.home().as_posix() + path[1:] if path[1:2] in ("", "/") else LIVE + path[1:]
+    folder = folder.replace("\\", "/")
+    # platform: Git Bash writes the drive `C:\` as `/c/`.
+    if re.match(r"[A-Za-z]:", folder) and (drive := re.match(r"/([A-Za-z])(?=/|$)", path)):
+        path = f"{drive[1]}:{path[2:]}"
+    if not path.startswith(("/", LIVE)) and not re.match(r"[A-Za-z]:/", path):
+        path = f"{folder}/{path}"
+    steps: list[str] = []
+    for step in path.split("/"):
+        if step == "..":
+            if steps and LIVE not in steps[-1]:
+                steps.pop()
+        elif step not in ("", "."):
+            steps.append(step)
+    return ("/" if path.startswith("/") else "") + "/".join(steps)
+
+
+@functools.lru_cache(maxsize=1024)
+def _matcher(pattern: str) -> re.Pattern[str]:
+    """What `pattern` stands for, in a folded name or path."""
+    if len(_WILD.findall(pattern)) > 8:
+        pattern = re.sub(rf"[^/]*{_WILD.pattern}[^/]*(?:/[^/]*{_WILD.pattern}[^/]*)*", LIVE, pattern)
+    return re.compile("".join({LIVE: ".*", _BELOW: ".*", "*": "[^/]*", "?": "[^/]"}.get(sign) or re.escape(sign) for sign in folded(pattern)), re.DOTALL)
+
+
+def _in_powershell(text: str) -> list[Pipeline]:
+    """A PowerShell command as `shellread.read` gives a Bash one, its known
+    commands by the name of the program that does the same."""
+    done, word = [Pipeline()], None
+
+    def ended() -> None:
+        nonlocal word
+        if word is not None:
+            done[-1].commands[-1].words.append(word)
+        word = None
+
+    for piece in _PS_PIECE.finditer(text):
+        kind, said = piece.lastgroup, piece.group()
+        if kind == "single":
+            word = (word or "") + said[1:-1].replace("''", "'")
+        elif kind in ("double", "plain"):
+            word = (word or "") + (said[1:-1] if kind == "double" else said).replace("$", LIVE)
+        else:
+            ended()
+            if said == "|":
+                done[-1].commands.append(Command())
+            elif kind == "end":
+                done.append(Pipeline())
+    ended()
+    for part in (part for pipeline in done for part in pipeline.commands):
+        if len(part.words) > 1 and part.words[0].startswith(LIVE) and part.words[1] == "=":
+            value = part.words[2:]
+            part.words = value if value and re.fullmatch(r"[A-Za-z]+-[A-Za-z]+", value[0]) else [f"{part.words[0][1:]}={one}" for one in value]
+    for pipeline in done:
+        for at, part in enumerate(one for one in pipeline.commands if one.words):
+            name = _IN_POWERSHELL.get(part.words[0].casefold(), part.words[0])
+            # platform: PowerShell's `Get-Content` takes the names of the files to read from the pipe.
+            part.words[0] = "xargs" if at and name == "cat" else name
+            if name.casefold() == "join-path":
+                part.words[1:] = ["/".join(word for word in part.words[1:] if not word.startswith("-"))]
+    return done
+
+
 def _lies(one: memories.Held, sources: changes.Sources) -> str:
     return folded(str(Path(sources.place(one.place.folder)) / one.name))
 
 
 class _Lying:
     """Where the memories of one viewer lie, to know each by the path a
-    session named. A copy that the mirror made counts for the vault's."""
+    session named, or by its folder. A copy that the mirror made counts for
+    the vault's. `config_dirs` are the viewer's, by account."""
 
-    def __init__(self, vault: Path, held: Sequence[memories.Held], copies: Iterable[tuple[Path, str]], sources: changes.Sources):
-        self.vault, self.sources, self.named = vault, sources, defaultdict[str, list[tuple[str, str]]](list)
+    def __init__(self, vault: Path, held: Sequence[memories.Held], copies: Iterable[tuple[memories.Place, str]],
+                 config_dirs: Mapping[str, Path], sources: changes.Sources):
+        self.vault, self.sources = vault, sources
+        self.named = defaultdict[str, dict[str, str]](dict)
+        self.written = defaultdict[str, set[str]](set)
+        """Each folder's paths, as it is written and as it really lies."""
         in_vault = {folded(one.name): one.id for one in held if one.place.rel is not None}
-        for folder, name, id in (*((one.place.folder, one.name, one.id) for one in held),
-                                 *((folder, name, in_vault[folded(name)]) for folder, name in copies if folded(name) in in_vault)):
-            self.named[folded(name)].append((folded(sources.place(folder)), id))
+        for place, name, id in (*((one.place, one.name, one.id) for one in held),
+                                *((place, name, in_vault[folded(name)]) for place, name in copies if folded(name) in in_vault)):
+            lies = folded(sources.place(place.folder))
+            self.named[folded(name)][lies] = id
+            given = config_dirs.get(place.account) if place.rel is None else None
+            self.written[lies] |= {lies.replace("\\", "/"), folded(place.folder.as_posix()),
+                                   *([folded((given / "projects" / place.folder.parent.name / place.folder.name).as_posix())] if given else [])}
 
-    def opened(self, files: Iterable[File]) -> set[str]:
-        return {id for name, path in files if name in self.named
-                for lies, folder in [(self.named[name], self._folder(path))] for place, id in lies if place == folder}
+    def opened(self, files: Iterable[File], folders: Iterable[Named]) -> set[str]:
+        found = {id for name, path in files if name in self.named for id in [self.named[name].get(self._folder(path))] if id}
+        for folder, name in folders:
+            places = self._places(folder)
+            found |= {id for lying in ([self.named.get(folded(name), {})] if name else self.named.values()) for place, id in lying.items() if place in places}
+        return found
 
     def _folder(self, path: str) -> str:
         """The folder of a file a session named: from Erudition's own tools
         the path is one in the vault."""
         rel = None if sessions._pure(path).is_absolute() else access.normalise(path)
         return folded(self.sources.place((self.vault / rel if rel else Path(path)).parent))
+
+    def _places(self, folder: str) -> set[str]:
+        """The memory folders that `folder` (`Named`) can be, its links
+        followed as far as it is spelled out."""
+        steps = folder.split("/")
+        known = next((at for at, step in enumerate(steps) if _WILD.search(step)), len(steps))
+        way = self.sources.place(Path("/".join(steps[:known]) + "/")) if known else ""
+        if known == len(steps):
+            return {folded(way)} & self.written.keys()
+        ways = [_matcher(one) for one in (folder, "/".join((way.replace("\\", "/").rstrip("/"), *steps[known:])))]
+        return {place for place, written in self.written.items() if any(one.fullmatch(path) for one in ways for path in written)}
 
 
 @dataclass(frozen=True)
@@ -189,21 +576,25 @@ class _Transcript:
 @dataclass(frozen=True)
 class _Kept:
     """What a session had opened when its transcript was read in round `turn`
-    and had this `stamp`. None: it couldn't be read, `failed` times by now,
-    and `opened` is what was known before."""
+    and had this `stamp`: files, and `folders` as its commands named them.
+    None: it couldn't be read, `failed` times by now, and the two are what
+    was known before."""
 
     stamp: Stamp | None
     turn: int
     opened: frozenset[File] = frozenset()
+    folders: frozenset[Named] = frozenset()
     failed: int = 0
 
 
 @dataclass(frozen=True)
 class _Known:
-    """What some transcripts say: the files `opened` in them; those still to
-    be read; and those of which another state than the present one is known."""
+    """What some transcripts say: the files and folders `opened` in them;
+    those still to be read; and those of which another state than the present
+    one is known."""
 
     opened: set[File]
+    folders: set[Named]
     missing: list[_Transcript]
     passing: list[_Transcript]
 
@@ -212,9 +603,10 @@ class _Sessions:
     """Which Markdown files each session opened, kept as long as the page's
     process runs. One thread beside the server reads the transcripts, each
     only when it changed, and the `READ_ON` written last on from where it
-    ended."""
+    ended. `names` are those a memory folder can have."""
 
-    def __init__(self) -> None:
+    def __init__(self, names: Collection[str]) -> None:
+        self.names = names
         self.kept: dict[Path, _Kept] = {}
         self.queue: dict[Path, _Transcript] = {}
         self.news = threading.Condition()
@@ -257,7 +649,7 @@ class _Sessions:
             self.readers = {name: reader for name, reader in self.readers.items() if name[0] in held}
 
     def known(self, written: Iterable[_Transcript], since: int) -> _Known:
-        found = _Known(set(), [], [])
+        found = _Known(set(), set(), [], [])
         for transcript in written:
             kept = self.kept.get(transcript.path)
             if kept is None or not (kept.stamp == transcript.stamp or kept.turn >= since and (kept.stamp or kept.failed >= TRIES)):
@@ -265,6 +657,7 @@ class _Sessions:
             elif kept.stamp != transcript.stamp:
                 found.passing.append(transcript)
             found.opened.update(kept.opened if kept else ())
+            found.folders.update(kept.folders if kept else ())
         return found
 
     def read(self, wanted: Sequence[_Transcript], until: float) -> bool:
@@ -304,15 +697,17 @@ class _Sessions:
         before = self.kept.get(transcript.path) or _Kept(None, turn)
         try:
             record = self._record(transcript)
-            return _Kept(transcript.stamp, turn, frozenset((folded(name), path) for path in record.reads
-                                                           for name in [sessions._pure(path).name] if name.lower().endswith(".md")))
+            paths = (*record.reads, *record.shown, *(event["path"] for event in record.events if event["kind"] == "changed"))
+            return _Kept(transcript.stamp, turn, frozenset(
+                (folded(name), path) for path in paths for name in [sessions._pure(path).name] if name.lower().endswith(".md")),
+                frozenset(itertools.chain.from_iterable(named_by(ran, self.names) for ran in record.ran)))
         except BaseException as exc:  # noqa: BLE001
             failed = before.failed + 1 if before.stamp is None else 1
             if failed == TRIES:
                 with contextlib.suppress(OSError, ValueError):
                     print(f"erudition ui: a session couldn't be read for the memories it opened ({type(exc).__name__}); it isn't counted.",
                           file=sys.stderr, flush=True)
-            return _Kept(None, turn, before.opened, failed)
+            return _Kept(None, turn, before.opened, before.folders, failed)
 
     def _record(self, transcript: _Transcript) -> sessions.Record:
         """All the session holds. A reader says of a file it can't open what
@@ -418,7 +813,7 @@ class Tidying:
     def __init__(self, config: EruditionConfig, documents: changes.Documents | None = None):
         self.config, self.vault = config, Path(config.vault_path)
         self.documents = documents or changes.Documents(config.vault_path, config.manifest_path)
-        self.sessions = _Sessions()
+        self.sessions = _Sessions({"memory", folded(Path(config.memory_folder).name)})
 
     def document(self, view: AccountView | None) -> dict[str, Any]:
         """`same`: the ids of the memories that nearly repeat each other, in
@@ -498,7 +893,7 @@ class Tidying:
         written, days = _written(folders.values(), sources)
         given = self._given(sources)
         old = [one.id for one in held if self._is_old(one, sources) and _lies(one, sources) not in given] if days == DAYS else []
-        lying = _Lying(self.vault, held, found.copies(), sources)
+        lying = _Lying(self.vault, held, found.copies(), folders, sources)
         unopened = self._unopened([id for id in old if id not in kept], lying, written, _viewer(view), sources)
         sources.beside["texts"] = texts
         return {"state": "reading" if unopened is None else "ready", "same": [group for group in same if group_id(group) not in kept],
@@ -550,7 +945,7 @@ class Tidying:
         since, until, tried, is_late = self.sessions.round(viewer), time.monotonic() + WAIT, set[Path](), False
         while True:
             known = self.sessions.known(written, since)
-            opened = lying.opened(known.opened)
+            opened = lying.opened(known.opened, known.folders)
             left = [id for id in old if id not in opened]
             wanted = [transcript for transcript in known.missing if transcript.path not in tried]
             if not left or not wanted or is_late:
