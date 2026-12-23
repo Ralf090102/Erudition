@@ -875,6 +875,36 @@ def test_a_pin_is_committed_as_other_writes_are(releases, capsys, monkeypatch):
         "erudition: pin System/pins.toml", "", "System/pins.toml"]
 
 
+def _failing(vault: Path, step: str) -> None:
+    """`git <step>` fails and names a note, as a filter or a hook may."""
+    says = "echo 05-Self/a-note.md >&2; exit 1"
+    if step == "add":
+        git(vault, "config", "filter.picky.clean", says)
+        git(vault, "config", "filter.picky.required", "true")
+        (vault / ".git/info/attributes").write_text("* filter=picky\n", encoding="utf-8", newline="\n")
+    else:
+        hook = vault / ".git/hooks/pre-commit"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f"#!/bin/sh\n{says}\n", encoding="utf-8", newline="\n")
+        hook.chmod(0o755)
+
+
+@pytest.mark.parametrize("step", ["add", "commit"])
+def test_what_git_says_of_a_failed_commit_is_for_the_owner(releases, capsys, monkeypatch, step):
+    monkeypatch.setenv("ERUDITION_AUTO_COMMIT", "true")
+    grant_acme(releases, "read", "write")
+    git(releases, "init", "-q")
+    git(releases, "config", "user.email", "dev@example.invalid")
+    git(releases, "config", "user.name", "Dev")
+    _failing(releases, step)
+
+    code, out = pin(capsys, "0.23.0")
+    assert (code, out[0]) == (0, "✅ pin: 0.23.0 is pinned (was 0.22.0)")
+    assert "05-Self/a-note.md" in "\n".join(out[1:])
+    as_acme(monkeypatch)
+    assert pin(capsys, "0.24.0") == (0, ["✅ pin: 0.24.0 is pinned (was 0.23.0)", f"⚠️ pin: auto-commit skipped: git {step} failed"])
+
+
 def test_check_needs_a_version(releases):
     with pytest.raises(SystemExit) as ended:
         cli.main(["pin", "--check"])

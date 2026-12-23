@@ -417,7 +417,7 @@ def _run(config: EruditionConfig, account: str | None, version: str | None, chec
         print(f"✅ pin: {version} is already pinned")
         return 0
     print(f"✅ pin: {version} is pinned (was {now.version or 'none'})")
-    if config.auto_commit and (warning := commit_write(vault, PATH, "pin")):
+    if config.auto_commit and (warning := commit_write(vault, PATH, "pin", quoting=account is None)):
         print(f"⚠️ pin: {warning}")
     return 0
 

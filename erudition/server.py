@@ -271,9 +271,15 @@ def _locked_message(path: str) -> str:
 def _after_write(rel: str, action: str) -> str:
     """What a tool adds to its result for a note it just wrote: the
     search-index warning, then (with auto_commit) the commit warning, each
-    in brackets, or ""."""
-    warnings = [notewrite.index_written(VAULT_PATH, rel),
-                commit_write(VAULT_PATH, rel, action) if _config.auto_commit else None]
+    in brackets, or "". Only the personal account is told what git said,
+    which names other notes; one that isn't known any more is not it."""
+    warnings = [notewrite.index_written(VAULT_PATH, rel)]
+    if _config.auto_commit:
+        try:
+            personal = _view() is None
+        except _Refused:
+            personal = False
+        warnings.append(commit_write(VAULT_PATH, rel, action, quoting=personal))
     return "".join(f" ({warning})" for warning in warnings if warning)
 
 
