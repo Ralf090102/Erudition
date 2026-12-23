@@ -487,10 +487,13 @@ def repacked(wheel: bytes) -> bytes:
 
 
 @pytest.mark.timeout(300)
-@pytest.mark.parametrize("when, other", [("written", "one module more"), ("fetched", "one module more"), ("fetched", "the same files")])
-def test_a_wheel_that_is_exchanged_on_the_way_is_not_installed(machine, capsys, monkeypatch, when, other):
+@pytest.mark.parametrize("when, other, put_back", [
+    ("written", "one module more", False), ("written", "one module more", True), ("fetched", "one module more", False),
+    ("fetched", "one module more", True), ("fetched", "the same files", False)])
+def test_a_wheel_that_is_exchanged_on_the_way_is_not_installed(machine, capsys, monkeypatch, when, other, put_back):
     """By another program: after it was downloaded and before it is read
-    again, or after that and before uv reads it."""
+    again, or after that and before uv reads it. It may put the judged one
+    back once uv is done."""
     machine.install(OLD)
     judged = machine.release(NEW)
     wheel = repacked(judged) if other == "the same files" else a_wheel(NEW, more={"erudition/more.py": ""})
@@ -502,9 +505,9 @@ def test_a_wheel_that_is_exchanged_on_the_way_is_not_installed(machine, capsys, 
         return path
 
     def step(name: str) -> None:
-        if name == when:
+        if name == when or (put_back and name == "installed"):
             [path] = machine.versions.folders.glob(".new-*.wheel/*.whl")
-            path.write_bytes(wheel)
+            path.write_bytes(wheel if name == when else judged)
 
     if when == "written":
         monkeypatch.setattr(pins, "fetch", exchanged)
@@ -742,6 +745,14 @@ def test_a_second_upgrade_waits_and_then_says_that_one_runs(machine, capsys, mon
         code, out = machine.upgrade(capsys)
     assert (code, out) == (1, ["❌ upgrade: another erudition upgrade is running; try again once it has ended"])
     assert machine.names() == [OLD] and not (machine.home / "state.json").exists()
+
+
+def test_an_upgrade_says_of_an_odd_lock_that_it_is_one(machine, capsys):
+    machine.install(OLD)
+    machine.release(NEW)
+    (machine.home / "upgrade.lock").mkdir()
+    assert machine.upgrade(capsys) == (1, [f"❌ upgrade: {machine.home / 'upgrade.lock'} is a folder and no file; delete it and try again"])
+    assert machine.names() == [OLD]
 
 
 @pytest.mark.parametrize("installed, code, last", [
@@ -1018,6 +1029,7 @@ LONG_LINES = {
 
 
 @posix_only
+@pytest.mark.timeout(120)
 @pytest.mark.parametrize("part", LONG_LINES.values(), ids=LONG_LINES)
 def test_a_long_command_line_is_looked_through_in_a_moment(tmp_path, monkeypatch, part):
     """The lock is held meanwhile. A megabyte is the most that macOS takes."""
