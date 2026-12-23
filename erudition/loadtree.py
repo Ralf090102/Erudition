@@ -4,25 +4,20 @@ stored."""
 
 from __future__ import annotations
 
-import os
 import re
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Any
 
-from erudition import inputs, projectnote, reader, roadmap, sessionrepo, sessions, threadpage
+from erudition import filesight, inputs, reader, sessionrepo, sessions, threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
-from erudition.interface import InterfaceError
-from erudition.manifest import ManifestError, same_path_key
+from erudition.manifest import same_path_key
 from erudition.threadpage import HIDDEN_NOTE, KeptSession
-from erudition.transcript import _inside
 from erudition.vault import Vault
 
 TURNS_KEPT = 40
 ROWS_KEPT = 60
 HIDDEN_FILE = "a file"
-_UNREADABLE = (ManifestError, InterfaceError, OSError, UnicodeDecodeError)
 
 
 def document(config: EruditionConfig, session: KeptSession, view: AccountView | None) -> dict[str, Any] | None:
@@ -39,18 +34,14 @@ def document(config: EruditionConfig, session: KeptSession, view: AccountView | 
 
 class _Shown(threadpage.Shown):
     """Items with what brought them in, as one viewer may see them. A path
-    outside the vault is said to an account only when it lies under `roots`,
-    where its session's repo is, in the account's own config folder, or in a
-    repo of a zone it may read; any other is `HIDDEN_FILE`. A skill is named
-    where its call's text is, and what named a file is left out when it is a
-    file or note the viewer may not know of."""
+    outside the vault is said to an account only when it may know of the file
+    (`filesight`, with `roots` where its session's repo is); any other is
+    `HIDDEN_FILE`. A skill is named where its call's text is, and what named a
+    file is left out when it is a file or note the viewer may not know of."""
 
     def __init__(self, config: EruditionConfig, session: KeptSession, view: AccountView | None, roots: tuple[str, ...]) -> None:
         super().__init__(config.vault_path, view)
-        self.declared, self.own_roots = Vault.of(config), roots
-        self.config_dir = str(session.bound.config_dir)
-        self.may_read: dict[str, bool] = {}
-        self.may_read_repo: dict[str, bool] = {}
+        self.sight = filesight.FileSight(Vault.of(config), view, str(session.bound.config_dir), roots)
 
     def item(self, item: dict[str, Any]) -> dict[str, Any]:
         shown = super().item(item)
@@ -66,32 +57,9 @@ class _Shown(threadpage.Shown):
         return shown
 
     def path(self, path: str) -> str:
-        if self.view is None or self._relative(path) is not None or self._is_open(path, self.view):
+        if self._relative(path) is not None or self.sight.may_see(path):
             return super().path(path)
         return HIDDEN_FILE
-
-    def _is_open(self, path: str, view: AccountView) -> bool:
-        if ".." in re.split(r"[\\/]", path):
-            return False
-        if sessionrepo.repo_path(path, self.own_roots) or _inside(path, self.config_dir):
-            return True
-        folder = os.path.dirname(path)
-        if folder not in self.may_read:
-            self.may_read[folder] = self._may_read_repo_of(folder, view)
-        return self.may_read[folder]
-
-    def _may_read_repo_of(self, folder: str, view: AccountView) -> bool:
-        try:
-            manifest = self.declared.manifest
-        except _UNREADABLE:
-            return False
-        repo, _ = projectnote.repo_of(manifest, folder)
-        if repo is None:
-            return False
-        if repo not in self.may_read_repo:
-            root = Path((manifest.current_host()[1] or {})["projects_root"]).expanduser()
-            self.may_read_repo[repo] = roadmap._may_read(root / repo, root, self.declared.path, view)
-        return self.may_read_repo[repo]
 
 
 @dataclass(frozen=True)
@@ -119,7 +87,7 @@ def _project(config: EruditionConfig, record: sessions.Record, view: AccountView
     try:
         found = sessionrepo.of(config, record.cwd, view)
         roots = sessionrepo.roots(config, found.repo, record.cwds) if found else ()
-    except _UNREADABLE:
+    except filesight.UNREADABLE:
         return _Project()
     if found is None:
         return _Project()
