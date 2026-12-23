@@ -5,18 +5,27 @@ alone. The machine manifest's `erudition_version` is the floor: a file that
 names less, or that can't be read as a version, doesn't count. Why it didn't
 is said in fixed words, never in the file's own, since the owner's sessions
 read them. `Vault.pin` is how everyone reads it.
+
+Who may name a version doesn't decide what is installed: PyPI does. `judged`
+takes one only when PyPI says that this project's own release workflow
+published each of its files. That is PyPI's word over HTTPS; the signature in
+its answer isn't checked. PyPI is asked by `erudition pin` and
+`erudition upgrade`, never by a hook, and told the package and the version.
 """
 
 from __future__ import annotations
 
+import hashlib
+import json
 import os
 import re
 import stat
 import sys
+import time
 import tomllib
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 
 from erudition import dailynote
 
@@ -24,6 +33,14 @@ PATH = "System/pins.toml"
 MOST_BYTES = 16 * 1024
 # platform: only Windows refuses to open a file while another program replaces it, and only briefly.
 _REPLACED_WITHIN = 1.0 if sys.platform == "win32" else 0.0
+
+PACKAGE = "erudition-mcp"
+PYPI = "https://pypi.org"
+SCHEME = "https://"
+PUBLISHER = {"kind": "GitHub", "repository": "Ralf090102/Erudition", "workflow": "release.yml", "environment": "pypi"}
+WAIT_SECONDS = 15.0
+_MOST_ANSWER, _MOST_WHEEL = 4_000_000, 64_000_000
+_WHEEL_WAITS = 12
 
 _NUMBER = r"(0|[1-9][0-9]{0,8})"
 _VERSION = re.compile(rf"{_NUMBER}\.{_NUMBER}\.{_NUMBER}")
@@ -123,3 +140,138 @@ def _plain_bytes(path: Path) -> bytes:
     fd = os.open(path, os.O_RDONLY | getattr(os, "O_NONBLOCK", 0) | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
     with open(fd, "rb") as f:
         return f.read(MOST_BYTES + 1)
+
+
+class Unproven(Exception):
+    """Why a version isn't known to be this project's own release."""
+
+
+@dataclass(frozen=True)
+class Wheel:
+    """The one file of a judged version that is installed: where PyPI keeps
+    it and the SHA-256 PyPI gives for it."""
+
+    version: str
+    name: str
+    url: str
+    sha256: str
+
+
+def published(version: str) -> str | None:
+    """None when this project's release workflow published `version`, else why
+    that isn't known. No answer is a reason too."""
+    try:
+        judged(version)
+    except Unproven as why:
+        return str(why)
+    return None
+
+
+def judged(version: str) -> Wheel:
+    """The wheel of `version`, once PyPI has it, doesn't call it yanked, and
+    names `PUBLISHER` for each of its files. Raises Unproven."""
+    if not is_version(version):
+        raise Unproven("a version is written like 1.2.3")
+    try:
+        return _judged(version)
+    except (LookupError, TypeError, AttributeError):
+        raise Unproven(_STRANGE) from None
+
+
+_STRANGE = "PyPI's answer isn't one this version of Erudition can read"
+
+
+def _judged(version: str) -> Wheel:
+    release = ask(f"/pypi/{PACKAGE}/{version}/json")
+    if release is None:
+        raise Unproven(f"{PACKAGE} {version} is not on PyPI (yet?)")
+    info, files = release["info"], release["urls"]
+    if (info["name"], info["version"]) != (PACKAGE, version):
+        raise Unproven(_STRANGE)
+    if any(thing["yanked"] is not False for thing in (info, *files)):
+        raise Unproven(f"{PACKAGE} {version} was taken back (yanked)")
+    wheel = _wheel(version, files)
+    for file in files:
+        _check_publisher(version, file["filename"])
+    return wheel
+
+
+def _wheel(version: str, files: list[dict[str, Any]]) -> Wheel:
+    name = f"erudition_mcp-{version}-py3-none-any.whl"
+    found = next((file for file in files if file["filename"] == name), None)
+    if found is None:
+        raise Unproven(f"{PACKAGE} {version} has no wheel on PyPI")
+    url, sha256 = found["url"], found["digests"]["sha256"]
+    if not url.startswith(SCHEME) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise Unproven(_STRANGE)
+    return Wheel(version, name, url, sha256)
+
+
+def _check_publisher(version: str, file: str) -> None:
+    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", file):
+        raise Unproven(_STRANGE)
+    said = ask(f"/integrity/{PACKAGE}/{version}/{file}/provenance")
+    bundles = said["attestation_bundles"] if said is not None else []
+    if not bundles or not all(bundle["attestations"] for bundle in bundles):
+        raise Unproven(f"PyPI doesn't say who published {file}")
+    for bundle in bundles:
+        publisher = bundle["publisher"]
+        if {key: publisher.get(key) for key in PUBLISHER} != PUBLISHER:
+            raise Unproven(f"PyPI says someone else published {file}")
+
+
+def ask(path: str) -> dict[str, Any] | None:
+    """PyPI's JSON answer at `path`, None where it has nothing. Raises Unproven."""
+    data = _get(PYPI + path, _MOST_ANSWER, WAIT_SECONDS)
+    try:
+        answer = json.loads(data) if data is not None else None
+    except (ValueError, RecursionError):
+        raise Unproven(_STRANGE) from None
+    if answer is not None and not isinstance(answer, dict):
+        raise Unproven(_STRANGE)
+    return answer
+
+
+def fetch(wheel: Wheel, folder: Path) -> Path:
+    """The judged file, downloaded into `folder`. Raises Unproven, and leaves
+    nothing there, when it isn't byte for byte the one PyPI names."""
+    data = _get(wheel.url, _MOST_WHEEL, WAIT_SECONDS * _WHEEL_WAITS)
+    if data is None:
+        raise Unproven(f"PyPI no longer has {wheel.name}")
+    if hashlib.sha256(data).hexdigest() != wheel.sha256:
+        raise Unproven(f"the {wheel.name} that came isn't the one PyPI names (its SHA-256 differs)")
+    path = folder / wheel.name
+    path.write_bytes(data)
+    return path
+
+
+def _get(url: str, most: int, seconds: float) -> bytes | None:
+    """What is at `url`, None for a 404. A request says the package's name as
+    its User-Agent and nothing of who asks; an answer that points elsewhere
+    isn't followed. Raises Unproven after `seconds`, or for more than `most` bytes."""
+    import http.client
+    import urllib.error
+    import urllib.request
+
+    class Stay(urllib.request.HTTPRedirectHandler):
+        def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+            return None
+
+    until, data = time.monotonic() + seconds, bytearray()
+    request = urllib.request.Request(url, headers={"User-Agent": PACKAGE})
+    try:
+        with urllib.request.build_opener(Stay).open(request, timeout=WAIT_SECONDS) as answer:
+            while part := answer.read1(65536):
+                data += part
+                if len(data) > most:
+                    raise Unproven(f"PyPI unreachable (its answer is over {most // 1_000_000} MB)")
+                if time.monotonic() > until:
+                    raise TimeoutError("timed out")
+    except urllib.error.HTTPError as exc:
+        exc.close()
+        if exc.code == 404:
+            return None
+        raise Unproven(f"PyPI unreachable (HTTP {exc.code})") from exc
+    except (OSError, ValueError, http.client.HTTPException) as exc:
+        raise Unproven(f"PyPI unreachable ({getattr(exc, 'reason', None) or exc})") from exc
+    return bytes(data)

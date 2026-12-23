@@ -5,10 +5,14 @@ owner's side of that: what every reader makes of a file, whatever is in it."""
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
+import hashlib
+import http.server
 import json
 import os
 import sys
+import threading
 from pathlib import Path
 
 import pytest
@@ -236,3 +240,276 @@ def test_a_vault_that_is_kept_sees_a_changed_file(vault):
 def test_versions_are_compared_by_their_numbers(version, than, older):
     """A build of one's own that isn't X.Y.Z is older than every release."""
     assert pins.older(version, than) is older
+
+
+# --- who published it ------------------------------------------------------
+
+WHEEL_BYTES = b"PK the wheel's bytes"
+WHEEL_NAME = "erudition_mcp-0.20.0-py3-none-any.whl"
+SDIST_NAME = "erudition_mcp-0.20.0.tar.gz"
+RELEASE = "/pypi/erudition-mcp/0.20.0/json"
+WHEEL_PROVENANCE = f"/integrity/erudition-mcp/0.20.0/{WHEEL_NAME}/provenance"
+SDIST_PROVENANCE = f"/integrity/erudition-mcp/0.20.0/{SDIST_NAME}/provenance"
+
+RELEASE_ANSWER = {
+    "info": {"name": "erudition-mcp", "version": "0.20.0", "yanked": False, "yanked_reason": None},
+    "last_serial": 38194473,
+    "urls": [
+        {"digests": {"sha256": "00cb873f62b44a700dd0e79085bb17b2a31f14a6061c860a46fdb8680df0e243"},
+         "filename": WHEEL_NAME, "packagetype": "bdist_wheel", "size": 667269,
+         "url": "https://files.pythonhosted.org/packages/86/e9/"
+                "9a5dbd030d322f9154c3593c5841cee1a318c782c63b466eacd0ee0e7c13/erudition_mcp-0.20.0-py3-none-any.whl",
+         "yanked": False, "yanked_reason": None},
+        {"digests": {"sha256": "bda2df4e596b166c1933fc2ab96c6f81224d34e33a20bd6ad4935e1daa7a32db"},
+         "filename": SDIST_NAME, "packagetype": "sdist", "size": 1151086,
+         "url": "https://files.pythonhosted.org/packages/92/87/"
+                "9e7ff9d6a886c65daedfd990c9954dcf4f110cb649d4bd211edfb1450479/erudition_mcp-0.20.0.tar.gz",
+         "yanked": False, "yanked_reason": None},
+    ],
+    "vulnerabilities": [],
+}
+"""PyPI's answer for 0.20.0 on 2026-12-24, without what nobody reads here."""
+
+PROVENANCE_ANSWER = {
+    "attestation_bundles": [{
+        "attestations": [{"envelope": {"signature": "…", "statement": "…"}, "verification_material": {}, "version": 1}],
+        "publisher": {"environment": "pypi", "kind": "GitHub", "repository": "Ralf090102/Erudition",
+                      "workflow": "release.yml"},
+    }],
+    "version": 1,
+}
+"""The integrity API's answer for either file of 0.20.0 that day, its
+signature and certificate left out."""
+
+NOT_FOUND = (404, "application/json", b'{"message": "Not Found"}')
+"""For a version PyPI doesn't have."""
+NO_PROVENANCE = (404, "text/html; charset=UTF-8", b'<!DOCTYPE html>\n<html lang="en" dir="ltr">\n  <head>\n')
+"""For a file nobody attested."""
+
+
+class StandIn:
+    """What answers in PyPI's place: `answers` by path, each a JSON-ready
+    value, bytes, or a status, a content type and bytes. `asked` keeps every
+    request with its headers. A path it doesn't know is a 404 as PyPI gives it."""
+
+    def __init__(self) -> None:
+        self.answers: dict[str, object] = {}
+        self.asked: list[tuple[str, dict[str, str]]] = []
+        self.over = threading.Event()
+        stand_in = self
+
+        class Handler(http.server.BaseHTTPRequestHandler):
+            def do_GET(self) -> None:
+                stand_in.asked.append((self.path, dict(self.headers.items())))
+                answer = stand_in.answers.get(self.path, NOT_FOUND)
+                if callable(answer):
+                    return answer(self)
+                if isinstance(answer, bytes):
+                    answer = (200, "application/octet-stream", answer)
+                if not isinstance(answer, tuple):
+                    answer = (200, "application/json", json.dumps(answer).encode())
+                status, kind, body = answer
+                self.send_response(status)
+                self.send_header("Content-Type", kind)
+                self.send_header("Content-Length", str(len(body)))
+                self.end_headers()
+                self.wfile.write(body)
+
+            def log_message(self, *args: object) -> None:
+                pass
+
+        self.server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
+        self.server.daemon_threads = True
+        self.url = f"http://127.0.0.1:{self.server.server_port}"
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.02}, daemon=True)
+        self.thread.start()
+
+    @property
+    def paths(self) -> list[str]:
+        return [path for path, _ in self.asked]
+
+    def close(self) -> None:
+        self.over.set()
+        self.server.shutdown()
+        self.server.server_close()
+        self.thread.join(5)
+
+
+def release_of(stand_in: StandIn, version: str, wheel: bytes = WHEEL_BYTES) -> None:
+    """`stand_in` answers for `version` as PyPI does for a release of ours."""
+    said = json.loads(json.dumps(RELEASE_ANSWER).replace("0.20.0", version))
+    said["urls"][0] |= {"digests": {"sha256": hashlib.sha256(wheel).hexdigest()}, "size": len(wheel),
+                        "url": f"{stand_in.url}/packages/{said['urls'][0]['filename']}"}
+    stand_in.answers[f"/pypi/erudition-mcp/{version}/json"] = said
+    stand_in.answers[f"/packages/{said['urls'][0]['filename']}"] = wheel
+    for file in said["urls"]:
+        stand_in.answers[f"/integrity/erudition-mcp/{version}/{file['filename']}/provenance"] = PROVENANCE_ANSWER
+
+
+@pytest.fixture
+def pypi(monkeypatch):
+    stand_in = StandIn()
+    release_of(stand_in, "0.20.0")
+    monkeypatch.setattr(pins, "PYPI", stand_in.url)
+    monkeypatch.setattr(pins, "SCHEME", "http://")
+    monkeypatch.setenv("no_proxy", "*")
+    yield stand_in
+    stand_in.close()
+
+
+def test_a_release_from_our_own_workflow_is_published(pypi):
+    assert pins.published("0.20.0") is None
+    assert pypi.paths == [RELEASE, WHEEL_PROVENANCE, SDIST_PROVENANCE]
+
+
+def test_a_request_names_the_package_and_nothing_of_who_asks(pypi):
+    assert pins.published("0.20.0") is None
+    host = pypi.url.removeprefix("http://")
+    assert {tuple(sorted(headers.items())) for _, headers in pypi.asked} == {
+        (("Accept-Encoding", "identity"), ("Connection", "close"), ("Host", host), ("User-Agent", "erudition-mcp"))}
+
+
+def changed(answer: dict, *path: str | int, to: object) -> dict:
+    """A copy of `answer` with the value at `path` changed, or gone for `GONE`."""
+    copy = json.loads(json.dumps(answer))
+    at = copy
+    for key in path[:-1]:
+        at = at[key]
+    if to is GONE:
+        del at[path[-1]]
+    else:
+        at[path[-1]] = to
+    return copy
+
+
+GONE = object()
+SOMEONE = ("attestation_bundles", 0, "publisher")
+OTHER_PUBLISHER = "PyPI says someone else published {}"
+NO_PUBLISHER = "PyPI doesn't say who published {}"
+STRANGE = "PyPI's answer isn't one this version of Erudition can read"
+HTML = (200, "text/html", b"<!DOCTYPE html>\n<html></html>\n")
+
+NOT_OURS = {
+    "yanked": (RELEASE, changed(RELEASE_ANSWER, "info", "yanked", to=True), "erudition-mcp 0.20.0 was taken back (yanked)"),
+    "one file yanked": (RELEASE, changed(RELEASE_ANSWER, "urls", 1, "yanked", to=True),
+                        "erudition-mcp 0.20.0 was taken back (yanked)"),
+    "not said whether yanked": (RELEASE, changed(RELEASE_ANSWER, "urls", 0, "yanked", to=GONE), STRANGE),
+    "not there": (RELEASE, NOT_FOUND, "erudition-mcp 0.20.0 is not on PyPI (yet?)"),
+    "no files": (RELEASE, changed(RELEASE_ANSWER, "urls", to=[]), "erudition-mcp 0.20.0 has no wheel on PyPI"),
+    "no wheel": (RELEASE, changed(RELEASE_ANSWER, "urls", 0, to=RELEASE_ANSWER["urls"][1]),
+                 "erudition-mcp 0.20.0 has no wheel on PyPI"),
+    "another version": (RELEASE, changed(RELEASE_ANSWER, "info", "version", to="0.20.1"), STRANGE),
+    "another package": (RELEASE, changed(RELEASE_ANSWER, "info", "name", to="erudition"), STRANGE),
+    "a file named as a path": (RELEASE, changed(RELEASE_ANSWER, "urls", 1, "filename", to="../../../simple/x"), STRANGE),
+    "a wheel by plain http": (RELEASE, changed(RELEASE_ANSWER, "urls", 0, "url", to="ftp://127.0.0.1/x.whl"), STRANGE),
+    "a hash that is none": (RELEASE, changed(RELEASE_ANSWER, "urls", 0, "digests", "sha256", to="00cb"), STRANGE),
+    "html for the release": (RELEASE, HTML, STRANGE),
+    "a list for the release": (RELEASE, [RELEASE_ANSWER], STRANGE),
+    "nested without end": (RELEASE, (200, "application/json", b"[" * 200_000), STRANGE),
+    "not utf-8": (RELEASE, (200, "application/json", b'{"info": "\xff"}'), STRANGE),
+    "PyPI is down": (RELEASE, (503, "text/plain", b"down"), "PyPI unreachable (HTTP 503)"),
+    "no attestation for the wheel": (WHEEL_PROVENANCE, NO_PROVENANCE, NO_PUBLISHER.format(WHEEL_NAME)),
+    "no attestation for the other file": (SDIST_PROVENANCE, NO_PROVENANCE, NO_PUBLISHER.format(SDIST_NAME)),
+    "no bundle": (WHEEL_PROVENANCE, changed(PROVENANCE_ANSWER, "attestation_bundles", to=[]), NO_PUBLISHER.format(WHEEL_NAME)),
+    "a bundle that attests nothing": (WHEEL_PROVENANCE, changed(PROVENANCE_ANSWER, "attestation_bundles", 0, "attestations", to=[]),
+                                      NO_PUBLISHER.format(WHEEL_NAME)),
+    "one of two bundles attests nothing": (WHEEL_PROVENANCE, {"version": 1, "attestation_bundles": [
+        PROVENANCE_ANSWER["attestation_bundles"][0],
+        changed(PROVENANCE_ANSWER, "attestation_bundles", 0, "attestations", to=[])["attestation_bundles"][0]]},
+                                           NO_PUBLISHER.format(WHEEL_NAME)),
+    "another repository": (WHEEL_PROVENANCE, changed(PROVENANCE_ANSWER, *SOMEONE, "repository", to="acme/Erudition"),
+                           OTHER_PUBLISHER.format(WHEEL_NAME)),
+    "another workflow": (SDIST_PROVENANCE, changed(PROVENANCE_ANSWER, *SOMEONE, "workflow", to="tests.yml"),
+                         OTHER_PUBLISHER.format(SDIST_NAME)),
+    "another environment": (WHEEL_PROVENANCE, changed(PROVENANCE_ANSWER, *SOMEONE, "environment", to=""),
+                            OTHER_PUBLISHER.format(WHEEL_NAME)),
+    "another kind": (WHEEL_PROVENANCE, changed(PROVENANCE_ANSWER, *SOMEONE, "kind", to="GitLab"),
+                     OTHER_PUBLISHER.format(WHEEL_NAME)),
+    "no environment": (WHEEL_PROVENANCE, changed(PROVENANCE_ANSWER, *SOMEONE, "environment", to=GONE),
+                       OTHER_PUBLISHER.format(WHEEL_NAME)),
+    "two publishers": (WHEEL_PROVENANCE, {"version": 1, "attestation_bundles": [
+        PROVENANCE_ANSWER["attestation_bundles"][0],
+        changed(PROVENANCE_ANSWER, *SOMEONE, "repository", to="acme/Erudition")["attestation_bundles"][0]]},
+                       OTHER_PUBLISHER.format(WHEEL_NAME)),
+    "html for a publisher": (WHEEL_PROVENANCE, HTML, STRANGE),
+    "a publisher as text": (WHEEL_PROVENANCE, changed(PROVENANCE_ANSWER, *SOMEONE, to="GitHub"), STRANGE),
+}
+
+
+@pytest.mark.parametrize("path, answer, why", NOT_OURS.values(), ids=NOT_OURS)
+def test_anything_else_pypi_says_is_a_reason_not_to(pypi, path, answer, why):
+    pypi.answers[path] = answer
+    assert pins.published("0.20.0") == why
+
+
+def _silent(stand_in: StandIn):
+    return lambda handler: stand_in.over.wait(20)
+
+
+def _a_byte_at_a_time(stand_in: StandIn):
+    def answer(handler) -> None:
+        handler.send_response(200)
+        handler.send_header("Content-Length", "100000")
+        handler.end_headers()
+        with contextlib.suppress(OSError):
+            while not stand_in.over.wait(0.02):
+                handler.wfile.write(b" ")
+    return answer
+
+
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize("answer", [_silent, _a_byte_at_a_time], ids=["silence", "a byte at a time"])
+@pytest.mark.parametrize("path", [RELEASE, SDIST_PROVENANCE], ids=["release", "provenance"])
+def test_an_answer_that_does_not_come_is_a_reason_not_to(pypi, monkeypatch, path, answer):
+    monkeypatch.setattr(pins, "WAIT_SECONDS", 0.5)
+    pypi.answers[path] = answer(pypi)
+    assert pins.published("0.20.0") == "PyPI unreachable (timed out)"
+
+
+def test_nobody_at_the_address_is_a_reason_not_to(pypi):
+    pypi.close()
+    assert pins.published("0.20.0").startswith("PyPI unreachable (")
+
+
+def test_an_answer_without_end_is_not_read_whole(pypi):
+    pypi.answers[RELEASE] = b" " * 6_000_000
+    assert pins.published("0.20.0") == "PyPI unreachable (its answer is over 4 MB)"
+
+
+def test_an_answer_that_sends_us_elsewhere_is_not_followed(pypi):
+    def elsewhere(handler) -> None:
+        handler.send_response(302)
+        handler.send_header("Location", f"{pypi.url}/elsewhere")
+        handler.end_headers()
+
+    pypi.answers[RELEASE] = elsewhere
+    assert pins.published("0.20.0") == "PyPI unreachable (HTTP 302)"
+    assert pypi.paths == [RELEASE]
+
+
+@pytest.mark.parametrize("version", ["0.20", "00.20.0", "0.20.0\n", "0.20.0/../0.19.0", "0.20.0 --help", "", "latest"])
+def test_pypi_is_not_asked_about_what_is_no_version(pypi, version):
+    """It answers for some of these as for 0.20.0: `00.20.0`, `0.20` and
+    `0.20.0%0A` all got a 200 on 2026-12-24."""
+    assert pins.published(version) == "a version is written like 1.2.3"
+    assert pypi.asked == []
+
+
+def test_the_judged_wheel_is_fetched_from_the_address_pypi_gave(pypi, tmp_path):
+    path = pins.fetch(pins.judged("0.20.0"), tmp_path)
+    assert (path, path.read_bytes()) == (tmp_path / WHEEL_NAME, WHEEL_BYTES)
+    assert pypi.paths[-1] == f"/packages/{WHEEL_NAME}"
+
+
+@pytest.mark.parametrize("sent, why", [
+    (WHEEL_BYTES + b".", f"the {WHEEL_NAME} that came isn't the one PyPI names (its SHA-256 differs)"),
+    (WHEEL_BYTES[:-1], f"the {WHEEL_NAME} that came isn't the one PyPI names (its SHA-256 differs)"),
+    (NOT_FOUND, f"PyPI no longer has {WHEEL_NAME}"),
+], ids=["other bytes", "cut short", "gone"])
+def test_a_wheel_that_is_not_the_judged_one_is_not_kept(pypi, tmp_path, sent, why):
+    wheel = pins.judged("0.20.0")
+    pypi.answers[f"/packages/{WHEEL_NAME}"] = sent
+    with pytest.raises(pins.Unproven) as raised:
+        pins.fetch(wheel, tmp_path)
+    assert str(raised.value) == why
+    assert list(tmp_path.iterdir()) == []
