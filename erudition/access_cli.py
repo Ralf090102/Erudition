@@ -12,9 +12,9 @@ purge access.
 
 Every command runs as the personal account only. `zone …` and
 `scope add` edit `System/machines.toml` as text: they insert, replace or
-remove whole tables and keep every other row (comments, host sections, key
-order, line endings) byte for byte, through a temp file and a rename. A
-table they replace (`zone grant` and `revoke` rewrite `[accounts.<id>]`) is
+remove whole tables and keep the text of every other row (comments, host
+sections, key order), through a temp file and a rename. The file has one line
+ending afterwards: CRLF when any row had it, else LF. A table they replace (`zone grant` and `revoke` rewrite `[accounts.<id>]`) is
 written fresh, without the comments it held. A change reaches a
 non-personal account only after `access approve` writes `System/access.lock`.
 
@@ -657,9 +657,11 @@ def run_scope(argv: list[str]) -> int:
 
 
 def _run(dispatch: Callable[[Path], str], vault_arg: str | None) -> int:
+    """What `dispatch` says, or in its place why it couldn't be done. An
+    OSError's own text names the file, as one that another program holds."""
     try:
         print(dispatch(Path(vault_arg).expanduser().resolve() if vault_arg else config.from_working_folder().vault_path))
-    except (AccessCliError, ManifestError, InterfaceError, config.EruditionConfigError, TimeoutError) as exc:
+    except (AccessCliError, ManifestError, InterfaceError, config.EruditionConfigError, OSError) as exc:
         print(exc)
         return exc.code if isinstance(exc, AccessCliError) else 1
     return 0

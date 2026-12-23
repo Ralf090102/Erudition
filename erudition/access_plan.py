@@ -343,9 +343,9 @@ def _checked_table(text: str) -> AccessTable:
 
 
 def write_manifest(vault: Path, text: str, read: str | None) -> str:
-    """Write `text` (`\n` newlines) over the manifest whose digest is `read`,
-    in the file's own line ending, by a temp file in `.erudition/` and a
-    rename; the digest it has then. Another program's change since then raises
+    """Write `text` (`\\n` newlines) over the manifest whose digest is `read`,
+    with CRLF when the file has one anywhere, by a temp file in `.erudition/`
+    and a rename; the digest it has then. Another program's change since then raises
     `Changed`; a manifest that can't be read back is put back as it was.
 
     Every command here writes the manifest through this function. An editor
@@ -361,7 +361,7 @@ def write_manifest(vault: Path, text: str, read: str | None) -> str:
         written = text.replace("\n", original.newline)
         dailynote.write_atomic(vault, path, written, newline="")
         try:
-            _ = Vault(vault).manifest
+            dailynote._retrying(lambda: Vault(vault).manifest, path, _REPLACE_SECONDS)
         except ManifestError as exc:
             if original.digest is not None:
                 dailynote.write_atomic(vault, path, original.text.replace("\n", original.newline), newline="")
@@ -452,9 +452,9 @@ def _files_under(vault: Path, entries: Sequence[str]) -> list[Path]:
     found: list[Path] = []
     for entry in entries:
         path = vault / entry
-        inside = path.rglob("*") if os.path.isdir(path) else ()
-        below = (p for p in inside if os.path.isfile(p) and not p.name.startswith(".git"))
-        for candidate in [path] if os.path.isfile(path) else sorted(below):
+        # platform: Windows can't list a junction that leads back into its own folder, and `rglob` raises for one up to Python 3.12.
+        below = (Path(folder, name) for folder, _, names in os.walk(path) for name in names if not name.startswith(".git"))
+        for candidate in [path] if os.path.isfile(path) else sorted(p for p in below if os.path.isfile(p)):
             try:
                 real = candidate.resolve().relative_to(root).as_posix()
             except (OSError, ValueError):
@@ -544,9 +544,20 @@ def _closed_folders(vault: Path, entries: Sequence[str], projects: str) -> list[
     return list(dict.fromkeys(f"{Path(exc.filename).relative_to(vault).as_posix()}{_NOT_SCANNED}{_unreadable(exc)}" for exc in failed))
 
 
-def _personal_notes(vault: Path, projects: str) -> list[Path]:
-    """`access.personal_notes`, with those of the projects only when their folder can be read."""
-    return access.personal_notes(vault, projects if _closed(vault / projects) is None else os.devnull)
+def _personal_notes(vault: Path, projects: str) -> tuple[list[Path], list[str]]:
+    """`access.personal_notes`, with those of the projects only when they can
+    be listed, and a line when a junction among them stops that. The projects'
+    own folder is `_closed_folders`' to name. Before Python 3.14 a folder that
+    can be listed and not entered raises PermissionError: nothing is shared."""
+    unread = []
+    if _closed(vault / projects) is None:
+        try:
+            return access.personal_notes(vault, projects), []
+        except PermissionError:
+            raise
+        except OSError as exc:
+            unread.append(f"{projects}{_NOT_SCANNED}{_unreadable(exc)}")
+    return access.personal_notes(vault, os.devnull), unread
 
 
 def _words(kind: str, words: Sequence[str]) -> tuple[str, re.Pattern[str]]:
@@ -568,7 +579,8 @@ def _scanned(vault: Path, table: AccessTable, zone: access.ZoneSpec, deny_terms:
     """`prescan` of only those `files` and `repos` of `zone`."""
     root = _projects_root(_interface(vault))
     repo_names = {name.casefold() for name in zone.repos}
-    shared_notes = [n for n in _personal_notes(vault, root)
+    personal_notes, unlisted = _personal_notes(vault, root)
+    shared_notes = [n for n in personal_notes
                     if not any(path_under(n.relative_to(vault).as_posix(), entry) for entry in zone.notes)]
     visible = repo_names | {account.casefold() for account in table.accounts}
     personal = access.note_terms(shared_notes, keep=lambda term: term.casefold() not in visible)
@@ -577,7 +589,7 @@ def _scanned(vault: Path, table: AccessTable, zone: access.ZoneSpec, deny_terms:
                ("phone", re.compile(r"(?<![\w.])\+?\(?\d[\d ().-]{5,}\d(?![\w.])"))]
     if personal:
         checks.append(_words("personal note", sorted(personal, key=len, reverse=True)))
-    found = Prescan(unread=_closed_folders(vault, zone.notes, root))
+    found = Prescan(unread=[*_closed_folders(vault, zone.notes, root), *unlisted])
     for path in files:
         found.add_file(path.relative_to(vault).as_posix(), path, checks)
     projects_root = table.projects_root(host_key())

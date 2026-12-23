@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import contextlib
 import dataclasses
+import errno
 import hashlib
 import json
 import os
@@ -196,6 +197,28 @@ def test_a_file_the_scan_cant_judge_is_named_with_the_hits(world):
     (world.vault / "Shared/Alpha/pic.png").write_bytes(b"\x89PNG\x00\x00")
     hits = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]).hits
     assert hits.hits == [] and hits.unread == ["Shared/Alpha/pic.png: not scanned: not text"]
+
+
+@pytest.mark.parametrize(("zone", "folder"), [("shared/alpha", "Shared/Alpha"), ("shared/garden", "01-Projects/Garden")])
+def test_a_folder_that_leads_back_into_its_own_zone_is_not_scanned(world, monkeypatch, zone, folder):
+    """A junction does on Windows, and listing it ends in an error that is no
+    PermissionError. Here a refused `os.scandir` stands in for it. Among the
+    projects it can also cost the names of their notes: that is said too."""
+    world.write(f"{folder}/loop/in.md", "x\n")
+    world.write(f"{folder}/mail.md", "someone@example.com\n")
+    scandir = os.scandir
+
+    def refusing(path="."):
+        if Path(os.fsdecode(path)).name == "loop":
+            raise OSError(errno.ELOOP, "Too many levels of symbolic links", str(path))
+        return scandir(path)
+
+    monkeypatch.setattr(os, "scandir", refusing)
+    hits = access_plan.plan_grant(world.vault, "acme", zone, ["read"]).hits
+    loop, *names = hits.unread
+    assert loop == f"{folder}/loop: not scanned: can't be read (OSError)"
+    assert names == [] or (zone, names) == ("shared/garden", ["01-Projects: not scanned: can't be read (OSError)"])
+    assert f"{folder}/mail.md:1: email: someone@example.com" in hits.hits
 
 
 # With offers
@@ -478,6 +501,56 @@ def test_a_broken_lock_is_known_by_its_bytes(world, data):
         _both(plan)
     _both(access_plan.plan_approve(world.vault))
     assert access.load_lock(world.vault) == plan.table
+
+
+def test_a_manifest_held_for_a_moment_after_its_rename_is_read_back(world, monkeypatch):
+    """Windows refuses to open a file that another program holds. Two refusals
+    stand in for one here."""
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    replace, read_bytes, refusals = os.replace, Path.read_bytes, []
+
+    def renamed(source, target):
+        replace(source, target)
+        refusals.extend([1, 1] if Path(target) == world.manifest else [])
+
+    def held(path):
+        if path == world.manifest and refusals:
+            refusals.pop()
+            raise PermissionError(13, "Permission denied", str(path))
+        return read_bytes(path)
+
+    monkeypatch.setattr(access_plan, "_REPLACE_SECONDS", 5.0)
+    monkeypatch.setattr(os, "replace", renamed)
+    monkeypatch.setattr(Path, "read_bytes", held)
+    access_plan.apply(plan, approve=False)
+    assert refusals == [] and world.manifest.read_text(encoding="utf-8") == plan.text
+
+
+def test_a_manifest_with_mixed_line_ends_has_one_afterwards(world):
+    world.manifest.write_bytes(world.manifest.read_bytes().replace(b"\n", b"\r\n", 1))
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    access_plan.apply(plan, approve=False)
+    assert world.manifest.read_bytes() == plan.text.replace("\n", "\r\n").encode("utf-8")
+
+
+@needs_modes
+def test_a_command_that_cant_read_a_file_says_which(world, capsys):
+    with shut(world.manifest):
+        assert access_cli.run(["show", "acme", "--vault", str(world.vault)]) == 1
+    said = capsys.readouterr()
+    assert len(said.out.splitlines()) == 1 and str(world.manifest) in said.out and said.err == ""
+
+
+def test_a_command_that_cant_write_a_file_says_which(world, monkeypatch, capsys):
+    def full(source, target):
+        raise OSError(28, "No space left on device", str(source), None, str(target))
+
+    before = world.tree()
+    monkeypatch.setattr(os, "replace", full)
+    assert access_cli.run_zone(["revoke", "acme", "professional/acme", "--vault", str(world.vault)]) == 1
+    said = capsys.readouterr()
+    assert len(said.out.splitlines()) == 1 and str(world.manifest) in said.out and said.err == ""
+    assert world.tree() == before
 
 
 def test_a_file_saved_again_with_the_same_bytes_is_no_change(world):
