@@ -103,21 +103,29 @@ def test_an_accounts_page_never_starts_doctor(start_as, vault):
 
 
 def test_an_account_that_loses_its_place_is_out_at_once(start_as, vault):
+    """For good: its key opens nothing when the account comes back, here or
+    after a restart. A lock that can't be read ends nothing. Every request a
+    tab makes at once is told the same."""
     server, personal = start_as("acme").login(), start_as("").login()
-    server.home()
     lock = (vault / access.LOCK_PATH).read_bytes()
-    manifest = vault / DEFAULT_MANIFEST_PATH
-    manifest.write_text(manifest.read_text(encoding="utf-8").split("[accounts.acme]")[0], encoding="utf-8")
-    access.write_lock(vault, load_manifest(vault).access)
+    (vault / access.LOCK_PATH).write_text("<<<<<<< ours\n", encoding="utf-8")
+    assert answers(server) == (403, "access") and personal.home()["access"]["state"] == "error"
+    (vault / access.LOCK_PATH).write_bytes(lock)
+    other = tab(server, vault, "acme")
+    server.home()
+    approved_without_acme(vault)
     for method, path, body in (("GET", "/api/home", None), ("POST", "/api/refresh", {}), ("POST", "/api/ping", {"page": "a"}),
                                ("POST", "/api/drafts", {"approve": ["d1"], "expected": {"d1": "x"}})):
         status, text, _ = server.ask(method, path, body)
         assert status == 403 and json.loads(text) == {"error": "This account no longer has access.", "reason": "access"}
+    assert answers(other) == (403, "access") and whose(vault) == [("personal", None)]
     personal.home()
-    (vault / access.LOCK_PATH).write_text("<<<<<<< ours\n", encoding="utf-8")
-    assert server.ask("GET", "/api/home")[0] == 403 and personal.home()["access"]["state"] == "error"
     (vault / access.LOCK_PATH).write_bytes(lock)
-    server.home()
+    assert answers(server) == answers(other) == (403, "login") and names(tab(server, vault, "acme")) == ["Bakery"]
+    server.process.kill()
+    server.process.wait(10)
+    start_as("").ready()
+    assert answers(server) == (403, "login") and answers(personal) == (200, None)
 
 
 def test_another_company_is_a_change_to_the_lock_alone(start_as, vault):

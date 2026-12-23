@@ -814,6 +814,9 @@ class Server(ThreadingHTTPServer):
         self.config, self.limits = config, limits
         self.session = Session(limits, LoginFile(config.vault_path / WORKDIR / LOGINS), background, self.server_port)
         self.session.restore(self._ended_meanwhile)
+        self.revoked: dict[str, str] = {}
+        """The account of each login that ended with it, by the key's hash: a
+        tab asks for several things at once, and each is told why."""
         self.doctor = Doctor(config, limits, doctor_command)
         self.syncer = Syncer(config, limits)
         self.threads = threadpage.Threads(config)
@@ -859,9 +862,15 @@ class Server(ThreadingHTTPServer):
     def _ended_meanwhile(self, login: Login) -> bool:
         """A login that ended while no server ran: its account left the lock,
         or another account's session started in its thread."""
+        return self._has_left(login.account) or self._is_anothers_thread(login) is True
+
+    def _has_left(self, account: str) -> bool:
+        """Whether the lock holds the account no longer. One that can't be
+        read doesn't say so."""
+        if account == access.PERSONAL:
+            return False
         lock = access.load_lock(self.config.vault_path)
-        left = isinstance(lock, access.AccessTable) and login.account not in (access.PERSONAL, *lock.accounts)
-        return left or self._is_anothers_thread(login) is True
+        return isinstance(lock, access.AccessTable) and account not in lock.accounts
 
     def _is_anothers_thread(self, login: Login) -> bool | None:
         """Whether the session that last started in the login's thread is of
@@ -878,10 +887,15 @@ class Server(ThreadingHTTPServer):
         return True if isinstance(access.load_lock(vault), access.AccessTable) else None
 
     def login_of(self, hash: str | None) -> Login | None:
-        """What the key with that hash was given for. One an earlier server
-        gave is judged at each request: this server heard of no session that
-        started before it."""
+        """What the key with that hash was given for. It ends when its account
+        has left the lock. One an earlier server gave is judged at each
+        request: this server heard of no session that started before it."""
         kept = self.session.kept(hash)
+        if hash and kept and self._has_left(kept.login.account):
+            self.revoked[hash] = kept.login.account
+            self.session.end(hash)
+        if self._has_left(self.revoked.get(hash or "", access.PERSONAL)):
+            raise Refused(403, _NO_ACCESS, "access")
         if kept is None or not kept.restored:
             return kept.login if kept else None
         taken = self._is_anothers_thread(kept.login)
