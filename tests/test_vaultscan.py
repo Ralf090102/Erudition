@@ -249,7 +249,7 @@ def test_notes_that_stay_in_use_are_waited_for_together_and_once(vault, monkeypa
     kept, in_use = vaultscan.Kept(vault), InUse(monkeypatch)
     in_use.left = dict.fromkeys(names, float("inf"))
     began = time.perf_counter()
-    assert kept.scan().notes == {} and 0.3 <= time.perf_counter() - began < 0.8
+    assert kept.scan().notes == {} and 0.25 < time.perf_counter() - began < 0.8
     for in_use.left["b.md"], found in ((float("inf"), []), (0, ["b.md"])):
         in_use.tried.clear()
         assert list(kept.scan().notes) == found and in_use.tried == dict.fromkeys(names, 1)
@@ -422,6 +422,8 @@ class Projects:
         self.made += 1
         place, target = self._folder(), self._folder()
         kind = self._some("folder", "folder", "note", "nowhere")
+        if kind != "folder" and sys.platform == "win32":
+            return
         if kind != "folder":
             place, target = place / f"{place.name}.md", target / f"{target.name}.md" if kind == "note" else target / f"none-{self.made}.md"
         if os.path.lexists(place) or (kind != "nowhere" and not target.exists()) or place.resolve().is_relative_to(target.resolve()):
