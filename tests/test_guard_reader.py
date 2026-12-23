@@ -379,8 +379,9 @@ LONG = {
 def _stop_what_is_left() -> None:
     """Ends the thread of a judgement that the hook gave up on, which in the hook's own process ends with it."""
     for thread in [thread for thread in threading.enumerate() if thread.name == "git-guard"]:
-        ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.ident or 0), ctypes.py_object(SystemExit))
-        thread.join(60)
+        while thread.is_alive():
+            ctypes.pythonapi.PyThreadState_SetAsyncExc(ctypes.c_ulong(thread.ident or 0), ctypes.py_object(SystemExit))
+            thread.join(5)
 
 
 def _takes(judge) -> float:
@@ -416,7 +417,9 @@ REPEATED = [
 
 
 @pytest.mark.parametrize("around", ["{}", "echo '{}", 'bash -c "$X git {}"', "cat {}x", "git clean -{}1"])
-def test_a_long_run_of_anything_is_judged_within_a_second(world, capsys, a_second, around):
+def test_a_long_run_of_anything_is_judged_within_a_second(world, capsys, monkeypatch, a_second, around):
+    """Nothing can end a regular expression at work, so each has to be linear. Half the limit leaves room to see one."""
+    monkeypatch.setattr(hook_guard, "SECONDS", hook_guard.SECONDS / 2)
     slow = {piece: spent for piece in REPEATED if (spent := _takes(
         lambda piece=piece: _judged(world, capsys, around.replace("{}", piece * (60_000 // len(piece)))))) > a_second}
     assert slow == {}
@@ -443,6 +446,8 @@ def _hangs(over: threading.Event) -> None:
 def test_the_limit_holds_whatever_a_rule_is_doing(world, capsys, monkeypatch, doing, who, without):
     """The reader stands in for any rule: it works, asks one question after another or waits for one, without an end."""
     over = threading.Event()
+    in_any_case = threading.Timer(60, over.set)
+    in_any_case.start()
     monkeypatch.setattr(hook_guard, without, 1_000.0)
     monkeypatch.setattr(shellread, "scripts", lambda command: doing(over) or [])
     begun = time.monotonic()
@@ -450,6 +455,7 @@ def test_the_limit_holds_whatever_a_rule_is_doing(world, capsys, monkeypatch, do
         code, err = _judged(world, capsys, "ls", world.work_transcript if who == "work" else world.personal_transcript)
     finally:
         over.set()
+        in_any_case.cancel()
         _stop_what_is_left()
     assert time.monotonic() - begun < 30
     if who == "work":

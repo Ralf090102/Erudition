@@ -280,7 +280,8 @@ def _git_check(call: guard.Call, vault: Path | None, policy_of: Policy, strict: 
     if git.sub == "commit":
         if vault is not None and guard.asked(Checkout.is_vault, checkout, vault):
             return None
-        if branch and branch in guard.asked(Checkout.default_branches, checkout) and guard.asked(Checkout.born, checkout, branch):
+        if branch and branch in guard.asked(Checkout.default_branches, checkout) and guard.asked(
+                Checkout.born, checkout, branch):
             return (f"{branch} is the default branch of {checkout.name}: commit on a branch instead "
                     "(git switch -c <type>/<slug>)")
         return None

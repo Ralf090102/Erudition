@@ -313,6 +313,19 @@ def test_a_commit_on_the_default_branch_is_blocked_for_both(world, capsys, who, 
     assert code == 2 and "main is the default branch" in err and "git switch -c <type>/<slug>" in err, err
 
 
+@pytest.mark.parametrize("command", [
+    "git -C x\ue000 commit -m x", "git -C x\ue000/.. commit -m x", "cd ./\ue000 && git commit -m x",
+    "git -C x\ue000 push origin main",
+])
+def test_the_readers_own_mark_in_a_path_is_a_character_like_any(world, capsys, command):
+    """`shellread` writes U+E000 for what only the shell knows, and a command may hold one itself."""
+    repo = world.code / "Kestrel"
+    _commit(repo, "main")
+    _note(world, "Kestrel", "repo: Kestrel\nreview: required\n")
+    code, err = guard(capsys, command, repo, _as(world, "personal"))
+    assert code == 2 and ("main is the default branch" in err or "needs a reviewer" in err), err
+
+
 @pytest.mark.parametrize("who", WHO)
 def test_a_commit_on_a_branch_is_allowed(world, capsys, who):
     repo = world.code / "Playground"

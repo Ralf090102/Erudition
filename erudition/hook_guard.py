@@ -18,12 +18,15 @@ from collections.abc import Callable
 from contextvars import copy_context
 from functools import partial
 from pathlib import Path
+from typing import TYPE_CHECKING
 
 from erudition import access, git_utils, hook_account
 from erudition.hook_account import err, scoped_error
 from erudition.manifest import host_key
 from erudition.vault import Vault
 
+if TYPE_CHECKING:
+    from erudition.guard import Answers
 
 SECONDS = 0.6
 """Of processor time and of waiting for answers, so a busy machine refuses nothing."""
@@ -37,12 +40,10 @@ class TooMuchError(Exception):
     """A command that takes longer to judge than a judgement may."""
 
 
-def _in_time(judge: Callable[[], Verdict]) -> Verdict:
+def _in_time(judge: Callable[[], Verdict], answers: Answers) -> Verdict:
     """What `judge` answers, or TooMuchError when its time is over. It works
     in a thread of its own, which is left behind then and ends with the
     process: no rule has to look at the time, whatever it is doing."""
-    from erudition import guard
-
     said: queue.SimpleQueue[Verdict | BaseException] = queue.SimpleQueue()
 
     def work() -> None:
@@ -52,7 +53,7 @@ def _in_time(judge: Callable[[], Verdict]) -> Verdict:
             said.put(exc)
 
     def spent() -> float:
-        return time.process_time() + guard.waited()
+        return time.process_time() + answers.waited
 
     ends, latest = spent() + SECONDS, time.monotonic() + LONGEST
     threading.Thread(target=copy_context().run, args=(work,), name="git-guard", daemon=True).start()
@@ -93,15 +94,16 @@ def git_guard(hook_input: dict) -> Verdict:
         err("erudition hook git-guard: no readable command in the hook input")
         command = None
     try:
-        with guard.judging():
-            return _account_guard(hook_input, command, check)
+        with guard.judging() as answers:
+            return _account_guard(hook_input, command, check, answers)
     except TooMuchError as exc:
         return guard.BLOCK, f"BLOCKED: {exc}."
     except Exception as exc:  # noqa: BLE001
         return guard.BLOCK, f"BLOCKED: git-guard couldn't check this command ({scoped_error(exc, None, 'git-guard')})."
 
 
-def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Verdict] | None) -> Verdict:
+def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Verdict] | None,
+                   answers: Answers) -> Verdict:
     """The review policy for every account (`_review_guard`); before it, for
     a non-personal account, `guard.account_block`. Both again on the composed
     commands when the raw text shows nothing, after `check`."""
@@ -151,11 +153,11 @@ def _account_guard(hook_input: dict, command: str | None, check: Callable[[], Ve
         return verdict if (verdict := judged(False))[0] != guard.ALLOW else judged(True)
 
     if strict:
-        return _in_time(both)
+        return _in_time(both, answers)
     if (verdict := judged(False))[0] != guard.ALLOW:
         return verdict
     try:
-        return _in_time(partial(judged, True))
+        return _in_time(partial(judged, True), answers)
     except Exception as exc:  # noqa: BLE001
         err(f"erudition hook git-guard: the command as a shell reads it isn't judged (allowing): {exc}")
         return guard.ALLOW, ""
