@@ -138,7 +138,7 @@ def _read(path: Path) -> str:
 
 def _scanned(vault: Path, rel: str, scan: Scan | None) -> str:
     """The note's text as `_read` gives it."""
-    return scan.notes[rel].text.removeprefix("\ufeff") if scan and rel in scan.notes else _read(vault / rel)
+    return scan.note(rel).text.removeprefix("\ufeff") if scan else _read(vault / rel)
 
 
 class _Files:
@@ -184,7 +184,7 @@ class _Files:
             raise NoNote
         path = self.vault / clean
         try:
-            found = path.is_file()
+            found = self.scan.has(clean) if self.scan else path.is_file()
         except (OSError, ValueError):
             found = False
         if not found:

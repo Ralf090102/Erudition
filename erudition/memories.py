@@ -36,7 +36,7 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path, PureWindowsPath
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import unquote
 
 from erudition import logline, search_index
@@ -47,7 +47,9 @@ from erudition.dailynote import WORKDIR, _retrying, ensure_workdir, read_json, w
 from erudition.git_utils import commit_write, git_output
 from erudition.lint import parse_frontmatter
 from erudition.memory_sync import END, INDEX, RECORD, START, claude_project_slug, digest
-from erudition.vaultscan import Scan
+from erudition.vaultscan import Scan, Stamp
+
+T = TypeVar("T")
 
 TRASH = "memory-trash"
 KEEP = dt.timedelta(days=30)
@@ -142,6 +144,7 @@ class Memories:
         self.config_dirs = config_dirs
         self.project_of = project_of
         self._projects: dict[str, dict[str, str] | None] = {}
+        self._stamps: dict[Path, Stamp | None] = {}
         self.trash_dir = self.vault / WORKDIR / TRASH
 
     def places(self) -> list[Place]:
@@ -239,10 +242,13 @@ class Memories:
         """The memory folders the viewer may have anything in, holding
         markdown or not: one whose last memory was deleted takes it back."""
         rel = normalise(self.config.memory_folder)
+        if rel and (self.scan is None or rel not in self.scan.folders):
+            self._name(self.vault / rel)
         if rel and (self.vault / rel).resolve().is_relative_to(self.vault.resolve()):
             yield Place(_VAULT, PERSONAL, self.vault / rel, rel)
         seen: set[Path] = set()
         for account, config_dir in self._own_config_dirs():
+            self.sources.place(config_dir)
             root = config_dir.resolve() / "projects"
             if root in seen:
                 continue
@@ -250,9 +256,12 @@ class Memories:
             self.sources.names(root)
             for project in _entries_of(root):
                 folder = project / "memory"
-                self.sources.folder(folder)
+                self._name(folder)
                 if project.is_dir() and _is_itself(folder) and (folder.is_dir() or not folder.exists()):
                     yield Place(f"{account}/{project.name}", account, folder)
+
+    def _name(self, folder: Path) -> None:
+        self._stamps |= self.sources.stamps(folder)
 
     def _own_config_dirs(self) -> list[tuple[str, Path]]:
         """An account gets its own folder only, and not one that is another
@@ -283,12 +292,18 @@ class Memories:
 
     def _data(self, place: Place, path: Path) -> bytes | None:
         kept = self.scan.data.get(f"{place.rel}/{path.name}") if self.scan and place.rel is not None else None
-        return _read(path, _LISTING_WAIT) if kept is None else kept
+        return self._made(path, lambda: _read(path, _LISTING_WAIT)) if kept is None else kept
+
+    def _made(self, path: Path, read: Callable[[], T]) -> T:
+        """What `read` gives of a file, as it did when the file last had the
+        stamp it has."""
+        stamp = self._stamps.get(path)
+        return self.sources.made(("memory", path), {path: stamp}, read) if stamp else read()
 
     def _items(self, place: Place) -> Iterator[tuple[Path, bytes]]:
         """The place's memories with their bytes, without the copies
         Erudition mirrored there from the vault."""
-        mirrored = _mirrored(place)
+        mirrored = self._made(place.folder / RECORD, lambda: _mirrored(place))
         for path in self._files(place):
             try:
                 data = self._data(place, path)

@@ -3,20 +3,24 @@ fresh `lint.scan_vault` after every change."""
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
 import os
 import random
 import shutil
+import sys
 import threading
 import time
+from collections import Counter
+from collections.abc import Callable
 from pathlib import Path
-from types import SimpleNamespace
+from stat import S_ISREG
 
 import pytest
 
 import page_world
 import ui_world
-from erudition import access, lint, logline, memories, objectives, pending, reader, threadpage, vaultscan
+from erudition import access, lint, logline, memories, objectives, pending, projectnote, reader, threadpage, vaultscan
 from erudition.vault import Vault
 
 
@@ -80,9 +84,21 @@ class Steps:
         if not target.exists():
             shutil.move(source, target)
 
+    def link(self) -> None:
+        """A folder of the vault leads out of it, and where a file may be
+        linked, a note leads to another one or to nowhere."""
+        outside = self.vault.parent / "outside"
+        write(outside, "far.md", self.random.choice(TEXTS))
+        path = self.vault / self._place()
+        targets = [outside] if sys.platform == "win32" else [outside, outside / "far.md", outside / "nowhere.md", *self._files()]
+        if not os.path.lexists(path):
+            path.parent.mkdir(exist_ok=True, parents=True)
+            ui_world.link(path, self.random.choice(targets))
+
     def take(self) -> str:
-        step = self.random.choice([self.write, self.write, self.rename, self.delete, self.edit_same_size, self.edit_same_size, self.move_folder])
-        step()
+        step = self.random.choice([self.write, self.write, self.rename, self.delete, self.edit_same_size, self.edit_same_size, self.move_folder, self.link])
+        with contextlib.suppress(FileExistsError, IsADirectoryError):
+            step()
         return step.__name__
 
 
@@ -114,20 +130,30 @@ def test_only_what_changed_is_opened_and_an_unchanged_vault_is_the_same_scan(vau
     assert kept.scan().files["b.md"] != second.files["b.md"] and kept.scan().notes["b.md"] is second.notes["b.md"]
 
 
+class Dated:
+    """A file system that dates the files of a folder with `time_of(path,
+    the real time)`, in nanoseconds, and has no time of the last change of
+    any kind (Windows' is the file's creation)."""
+
+    def __init__(self, monkeypatch, folder: Path, time_of: Callable[[str, int], int]):
+        real = os.stat
+
+        def stat(path, *args, **kwargs):
+            found = real(path, *args, **kwargs)
+            if not isinstance(path, str | os.PathLike) or Path(path).parent != folder or not S_ISREG(found.st_mode):
+                return found
+            at = time_of(os.path.basename(path), found.st_mtime_ns)
+            return os.stat_result(tuple(found)[:7] + (0, at // 10**9, 0), {
+                "st_atime": 0.0, "st_mtime": at / 1e9, "st_ctime": 0.0, "st_atime_ns": 0, "st_mtime_ns": at, "st_ctime_ns": 0})
+
+        monkeypatch.setattr(os, "stat", stat)
+
+
 @pytest.mark.parametrize("tick, waits", [(2.0, 2.1), (0.0156, 0.06)])
 def test_a_second_write_of_the_same_size_in_the_same_tick_is_seen(vault, monkeypatch, tick, waits):
-    """A file system whose times move in steps of 2 s (FAT) or 15.6 ms
-    (Windows), and that has no time of the last change of any kind (Windows'
-    is the file's creation). `lint._walk` stands in for it: it gives this
-    machine's files with their times rounded down."""
-    walk, step = lint._walk, int(tick * 1e9)
-
-    def coarse(folder):
-        for rel, full, stat in walk(folder):
-            at = stat.st_mtime_ns // step * step
-            yield rel, full, SimpleNamespace(st_mtime=at / 1e9, st_mtime_ns=at, st_size=stat.st_size, st_ctime_ns=0)
-
-    monkeypatch.setattr(lint, "_walk", coarse)
+    """A file system whose times move in steps of 2 s (FAT) or 15.6 ms (Windows)."""
+    step = int(tick * 1e9)
+    Dated(monkeypatch, vault, lambda name, at: at // step * step)
     kept, n, until = vaultscan.Kept(vault), 0, time.monotonic() + 2 * tick
     while n < 20 or time.monotonic() < until:
         n += 1
@@ -137,6 +163,26 @@ def test_a_second_write_of_the_same_size_in_the_same_tick_is_seen(vault, monkeyp
     kept.scan()
     read = kept.files_read
     assert kept.scan().notes["a.md"].text == f"{n:06}" and kept.files_read == read
+
+
+def test_a_second_write_in_the_same_tick_is_seen_after_a_long_walk(vault, monkeypatch):
+    """The walk comes to `z.md` long after it began, just as that is
+    written, and the next write has the same time and size."""
+    times: dict[str, int] = {}
+
+    def time_of(name: str, at: int) -> int:
+        if name == "a.md" and not times:
+            time.sleep(0.12)
+        return times.setdefault(name, time.time_ns()) if name == "z.md" else at
+
+    for name in ("a", "z"):
+        write(vault, f"{name}.md", "one")
+    Dated(monkeypatch, vault, time_of)
+    kept = vaultscan.Kept(vault)
+    assert kept.scan().notes["z.md"].text == "one"
+    write(vault, "z.md", "two")
+    time.sleep(0.1)
+    assert kept.scan().notes["z.md"].text == "two"
 
 
 def test_a_note_that_cant_be_read_is_tried_again(vault, monkeypatch):
@@ -283,3 +329,92 @@ def test_each_reader_says_the_same_from_the_kept_notes_as_from_the_disk(world, v
     assert told_of == (["01-Projects/Garden-2/Garden-2.md", "01-Projects/Bakery/Bakery.md", "01-Projects/Garden/Shed/Shed.md",
                         "01-Projects/Garden/Pond/Pond.md", "01-Projects/Bakery/Tart/Tart.md", None, told_of[6], None] if viewer == "personal"
                        else [None, "01-Projects/Bakery/Bakery.md", None, None, None, None, None, None])
+
+
+# --- what access decides ------------------------------------------------------------------------
+
+
+class Projects:
+    """Random project folders of every kind: one or two levels down, in a dot
+    folder, behind a link that leads to another zone or out of the vault,
+    empty, one name in two zones and one name in several spellings."""
+
+    NAMES = ("Bakery", "bakery", "Garden", "Tart", "Caf\u00e9", "Cafe\u0301", ".Shed", "Stra\u00dfe", "STRASSE")
+    NOTES = ("---\ntype: project\n---\n", "---\r\ntype: project\r\n---\r\n", "\ufeff---\ntype: project\n---\n", "---\ntype: note\n---\n", "# None\n")
+
+    def __init__(self, vault: Path, seed: int):
+        self.vault, self.random, self.made = vault, random.Random(seed), 0
+
+    def _some(self, *of: str) -> str:
+        return self.random.choice(of or self.NAMES)
+
+    def _folder(self) -> Path:
+        top = self._some("01-Projects", "01-Projects", "01-Projects", "02-Areas", ".elsewhere", "../outside")
+        return self.vault / top / "/".join(self._some() for _ in range(self.random.choice([1, 1, 2])))
+
+    def note(self) -> None:
+        folder = self._folder()
+        write(folder, f"{folder.name}.md", self.random.choice([*(note.encode() for note in self.NOTES), b"---\ntype: project\n---\n\xff"]))
+
+    def note_of_the_name(self) -> None:
+        write(self._folder(), f"{self._some()}.md", "# Another\n")
+
+    def empty_folder(self) -> None:
+        self._folder().mkdir(parents=True, exist_ok=True)
+
+    def link(self) -> None:
+        """A folder, a note or a name that leads nowhere."""
+        self.made += 1
+        place, target = self._folder(), self._folder()
+        kind = self._some("folder", "folder", "note", "nowhere")
+        if kind != "folder":
+            place, target = place / f"{place.name}.md", target / f"{target.name}.md" if kind == "note" else target / f"none-{self.made}.md"
+        if os.path.lexists(place) or (kind != "nowhere" and not target.exists()) or place.resolve().is_relative_to(target.resolve()):
+            return
+        place.parent.mkdir(parents=True, exist_ok=True)
+        ui_world.link(place, target)
+
+    def gone(self) -> None:
+        folder = self._folder()
+        if folder.is_symlink():
+            folder.unlink()
+        elif folder.is_dir():
+            shutil.rmtree(folder)
+
+    def take(self) -> str:
+        step = self.random.choice([self.note, self.note, self.note, self.link, self.link, self.note_of_the_name, self.empty_folder, self.gone])
+        with contextlib.suppress(FileExistsError, FileNotFoundError, NotADirectoryError):
+            step()
+        return step.__name__
+
+
+def with_more_projects(view: access.AccountView) -> access.AccountView:
+    """acme's zone claims projects of several names, each in one spelling."""
+    zones = {id: dataclasses.replace(zone, notes=("01-Projects/Bakery", "01-Projects/Tart", "01-Projects/.Shed", "01-Projects/STRASSE"))
+             if id == "professional/acme" else zone for id, zone in view.table.zones.items()}
+    return dataclasses.replace(view, table=dataclasses.replace(view.table, zones=zones))
+
+
+@pytest.mark.parametrize("seed", range(6))
+def test_access_decides_the_same_with_a_kept_scan_as_from_the_disk(tmp_path, monkeypatch, seed):
+    """After each of many changes under one `Kept`: which notes are projects,
+    which an account may log to, and which note a project's name means."""
+    vault = page_world.build(tmp_path, monkeypatch)
+    kept, steps, acme = vaultscan.Kept(vault), Projects(vault, seed), views(vault)["acme"]
+    assert acme is not None
+    view, answers, names = with_more_projects(acme), Counter(), ("Bakery", "Garden", "Tart", "Cafe\u0301", ".Shed", "STRASSE", "Nowhere")
+
+    def decided(scan: vaultscan.Scan | None) -> dict[str, object]:
+        seeing = dataclasses.replace(view, scan=scan)
+        notes = {name: (threadpage._project_note(scan, viewer, "01-Projects", name) if scan
+                        else projectnote.project_note(vault, viewer, "01-Projects", name)) for viewer in (view, None) for name in names}
+        return {"project notes": [access._project_notes(vault, root, scan) for root in ("01-Projects", "/01-Projects/", "01-projects", "Nowhere")],
+                "projects": seeing.projects(), "named": [seeing.project_named(name) for name in names],
+                "notes": {name: note and (note.rel, note.frontmatter) for name, note in notes.items()}}
+
+    for n in range(60):
+        step, scan = steps.take(), kept.scan()
+        fresh = decided(None)
+        assert decided(scan) == fresh, f"step {n}: {step}"
+        answers.update([tuple(fresh["projects"])])
+    assert len(answers) >= 3, answers

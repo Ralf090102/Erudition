@@ -1822,15 +1822,15 @@ def test_a_document_kept_for_one_account_is_shown_to_no_other(world):
     assert kept_for_one_shown_to_another(world) == {"tundra": [], "acme": []}
 
 
-@pytest.mark.parametrize("by", ["topic alone", "topic and access"])
-def test_documents_kept_without_their_viewer_are_caught(world, monkeypatch, by):
+@pytest.mark.parametrize("by, caught", [("topic alone", {"tundra", "acme"}), ("topic and access", {"acme"})])
+def test_documents_kept_without_their_viewer_are_caught(world, monkeypatch, by, caught):
     """Two work accounts have one access table between them, so what is kept
-    by topic and access is still another's."""
+    by topic and access is still another's: tundra asks first, and acme gets
+    what was built for it."""
     real = changes.Documents.ask
     monkeypatch.setattr(changes.Documents, "ask", lambda self, viewer, topic, table, build, look=None: real(
         self, "", topic, table if by == "topic and access" else None, build, look))
-    found = kept_for_one_shown_to_another(world)
-    assert found["tundra"] and found["acme"]
+    assert {viewer for viewer, leaks in kept_for_one_shown_to_another(world).items() if leaks} == caught
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)

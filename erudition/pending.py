@@ -132,7 +132,7 @@ def list_pending(
     for back in range(days + 1):
         day = today - dt.timedelta(days=back)
         rel = interface.daily_path(day)
-        if not (rel in scan.files if scan else (Path(vault) / rel).is_file()):
+        if not (scan.has(rel) if scan else (Path(vault) / rel).is_file()):
             continue
         try:
             text = scan.text(rel) if scan else dailynote.read(Path(vault) / rel)[0]

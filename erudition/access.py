@@ -249,12 +249,9 @@ def project_note(
 
 def _project_notes(vault: Path, projects_notes: str, scan: Scan | None = None) -> list[str]:
     """`scan`: the vault's notes when the caller has them read."""
-    root = vault / projects_notes.strip("/")
     if scan is not None:
-        folders = _folders_of(scan, projects_notes.strip("/"))
-        own = [f"{folder}/{folder.rpartition('/')[2]}.md" for folder in folders]
-        return list(scan.derived.once(("project notes", projects_notes), None, lambda: [
-            rel for rel in own if _is_project_in(vault, rel, scan)]))
+        return list(scan.derived.once(("project notes", projects_notes), None, lambda: _project_notes_in(scan, projects_notes)))
+    root = vault / projects_notes.strip("/")
     if not root.is_dir():
         return []
     found: list[str] = []
@@ -266,34 +263,36 @@ def _project_notes(vault: Path, projects_notes: str, scan: Scan | None = None) -
     return found
 
 
-def _folders_of(scan: Scan, root: str) -> list[str]:
-    """The folders one and two levels under `root` that hold files, in the
-    order `_project_notes` looks through them."""
-    def find() -> list[str]:
-        inside = {tuple(rel[len(root) + 1:].split("/")[:-1][:2]) for rel in scan.files if rel.startswith(f"{root}/")}
-        folders = {parts[:level] for parts in inside for level in range(1, len(parts) + 1)}
-        return [folder.as_posix() for folder in sorted(Path(root, *parts) for parts in folders)]
+def _project_notes_in(scan: Scan, projects_notes: str) -> list[str]:
+    found = []
+    for first in _folders_in(scan, Path(projects_notes.strip("/"))):
+        for folder in [first, *_folders_in(scan, first)]:
+            rel = (folder / f"{folder.name}.md").as_posix()
+            if scan.has(rel) and _is_project_in(scan, rel):
+                found.append(rel)
+    return found
 
-    return scan.derived.once(("folders of projects", root), None, find)
+
+def _folders_in(scan: Scan, folder: Path) -> list[Path]:
+    """The folders right in a folder of the vault, dot folders and linked
+    ones too, in the order a listing of the disk is gone through."""
+    return sorted(folder / name for name in scan.folders_in("" if folder == Path() else folder.as_posix()))
 
 
-def _is_project_in(vault: Path, rel: str, scan: Scan) -> bool:
-    """One the scan has under another spelling is read: the file system may
-    not tell the two apart."""
-    if rel not in scan.data:
-        return (vault / rel).is_file() and _is_project(vault / rel)
+def _is_project_in(scan: Scan, rel: str) -> bool:
+    """As `_is_project` reads it: no note that isn't UTF-8 is one."""
     try:
         scan.text(rel)
-    except UnicodeDecodeError:
+        return scan.note(rel).frontmatter.get("type") == "project"
+    except (OSError, UnicodeDecodeError):
         return False
-    return scan.notes[rel].frontmatter.get("type") == "project"
 
 
 def _notes(vault: Path, scan: Scan | None = None) -> Iterator[tuple[str, str]]:
     """(vault-relative path, `folded` stem) of every `.md` file outside
     dot folders, folder by folder, each in name order."""
     if scan is not None:
-        yield from ((rel, folded(rel.rpartition("/")[2][:-3])) for rel in scan.files if rel.endswith(".md"))
+        yield from ((rel, folded(rel.rpartition("/")[2][:-3])) for rel in (*scan.files, *scan.nowhere) if rel.endswith(".md"))
         return
     for dirpath, dirnames, filenames in os.walk(vault):
         dirnames[:] = sorted(d for d in dirnames if not d.startswith("."))
@@ -1130,8 +1129,7 @@ class AccountView:
         one it is read from disk on every call."""
         if self.scan is None:
             return self._projects(projects_root)
-        return list(self.scan.derived.once(("projects", self.account, projects_root), self.table,
-                                           lambda: self._projects(projects_root)))
+        return list(self.scan.derived_for(self).once(("projects", projects_root), None, lambda: self._projects(projects_root)))
 
     def _projects(self, projects_root: str) -> list[str]:
         candidates = _project_notes(self.vault_path, projects_root, self.scan)

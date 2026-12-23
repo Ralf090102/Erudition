@@ -153,7 +153,7 @@ class _Home:
         except PanelOff as exc:
             return {"state": "off", "message": self.off(exc), "fix": None}
         except Exception as exc:  # noqa: BLE001
-            self.sources.part_failed()
+            self.sources.part_failed(exc)
             return {"state": "error", "message": self.reason(exc), "fix": None}
 
     def off(self, exc: PanelOff) -> str:
@@ -190,19 +190,21 @@ class _Home:
             notes = {rel: note for rel, note in scan.notes.items() if rel in files}
             return render.build_model(self.vault, self.interface, self.manifest, lint.VaultScan(files, notes, scan.resolver))
 
-        return self.scan.derived.once("model", self._boards(), build)
+        places, boards = self._boards()
+        return self.sources.made("model", boards, build, (self.scan.version, places))
 
-    def _boards(self) -> list[Stamp | None]:
-        """Each project's `specs/board.md` in its repo, which the model reads."""
+    def _boards(self) -> tuple[list[str], dict[Path, Stamp | None]]:
+        """Where each project's repo really lies, and its `specs/board.md`,
+        which the model reads."""
         code = (self.manifest.current_host()[1] or {}).get("projects_root")
         repos = {render._text(note.frontmatter.get("repo")) for note in self.scan.notes.values()
                  if note.frontmatter.get("type") == "project"}
-
-        def board(repo: str) -> Stamp | None:
-            folder = roadmap.repo_folder(repo, code)
-            return changes.stamp(folder / "specs/board.md") if folder else None
-
-        return [self.sources.value(("board", code, repo), functools.partial(board, repo)) for repo in sorted(repos - {""})]
+        if not code:
+            return [], {}
+        named = sorted(repos - {""})
+        places = [self.sources.place(Path(code).expanduser() / repo) for repo in named]
+        boards = [folder / "specs/board.md" for repo in named if (folder := roadmap.repo_folder(repo, code))]
+        return places, {board: self.sources.stamp(board) for board in boards}
 
     @cached_property
     def machines(self) -> list[health.MachineHealth]:
@@ -210,12 +212,16 @@ class _Home:
 
     def read_machines(self) -> list[health.MachineHealth]:
         """Empty for a vault with no manifest, which doctor doesn't check."""
+        manifest = self.vault / self.manifest_path
+        read = {path: self.sources.stamp(path) for path in (manifest, self.vault / access.LOCK_PATH)}
         if not self.has_manifest:
             return []
         accounts = self.lock.accounts if isinstance(self.lock, access.AccessTable) else ()
-        results = [self.sources.file(doctor.cache_path(self.vault, name)) for name in {access.PERSONAL: 0, **dict.fromkeys(accounts)}]
-        found = self.sources.parts.once("machines", (self.scan.version, results), lambda: health.read_all(
-            self.vault, self.manifest, self.manifest_path, _BEFORE_ANY_RESULT))
+        for path in (doctor.cache_path(self.vault, name) for name in {access.PERSONAL: 0, **dict.fromkeys(accounts)}):
+            read[path] = self.sources.file(path)
+        read |= self.sources.stamps(manifest.parent / "health")
+        found = self.sources.made("machines", read, lambda: health.read_all(
+            self.vault, self.manifest, self.manifest_path, _BEFORE_ANY_RESULT), self.scan.version)
         return [dataclasses.replace(machine, state="silent") if self._is_silent(machine.accounts.values()) else machine
                 for machine in found]
 
@@ -266,7 +272,7 @@ class _Home:
             except PanelOff:
                 continue
             except Exception as exc:  # noqa: BLE001
-                self.sources.part_failed()
+                self.sources.part_failed(exc)
                 items.append(_item("error", f"Couldn't read {name}", self.reason(exc)))
         return {"items": items}
 
@@ -368,6 +374,7 @@ class _Home:
 
         if not self.seen.record:
             self.sources.value(self.seen.source, self.seen.last_visit)
+            self.sources.reads(self.seen.path)
         visit = self.seen.visit(keys, self.now)
         new_count = 0
         shown = [day for day in days if visit.since and day >= visit.since]
@@ -393,7 +400,7 @@ class _Home:
         scan = self.sources.scan
         for back in range(ACTIVITY_DAYS + 1):
             rel = self.interface.daily_path(self.today - dt.timedelta(days=back))
-            if rel in scan.files if scan else (self.vault / rel).is_file():
+            if scan.has(rel) if scan else (self.vault / rel).is_file():
                 try:
                     _ = scan.text(rel) if scan else dailynote.read(self.vault / rel)
                 except (OSError, UnicodeDecodeError):
