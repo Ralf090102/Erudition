@@ -215,6 +215,48 @@ def test_a_note_that_cant_be_read_is_tried_again(vault, monkeypatch):
     assert kept.scan().text("a.md") == "# a\n"
 
 
+class InUse:
+    """Notes another program replaces, which Windows opens for nobody
+    meanwhile. `left`: how many more times each is refused, by name."""
+
+    def __init__(self, monkeypatch):
+        self.left: dict[str, float] = {}
+        self.tried: Counter[str] = Counter()
+        read_bytes = Path.read_bytes
+
+        def read(path):
+            self.tried[path.name] += 1
+            if self.left.get(path.name, 0) > 0:
+                self.left[path.name] -= 1
+                raise PermissionError(13, "in use", path.name)
+            return read_bytes(path)
+
+        monkeypatch.setattr(Path, "read_bytes", read)
+        monkeypatch.setattr(vaultscan, "_REPLACED_WITHIN", 0.3)
+
+
+@pytest.mark.parametrize("rel", ["a.md", ".hidden/a.md"])
+def test_a_note_that_is_just_being_replaced_is_waited_for(vault, monkeypatch, rel):
+    write(vault, rel, "# a\n")
+    InUse(monkeypatch).left["a.md"] = 3
+    assert vaultscan.Kept(vault).scan().text(rel) == "# a\n"
+
+
+def test_notes_that_stay_in_use_are_waited_for_together_and_once(vault, monkeypatch):
+    names = ("a.md", "b.md", "c.md")
+    for name in names:
+        write(vault, name, "# One\n")
+    kept, in_use = vaultscan.Kept(vault), InUse(monkeypatch)
+    in_use.left = dict.fromkeys(names, float("inf"))
+    began = time.perf_counter()
+    assert kept.scan().notes == {} and 0.3 <= time.perf_counter() - began < 0.8
+    for in_use.left["b.md"], found in ((float("inf"), []), (0, ["b.md"])):
+        in_use.tried.clear()
+        assert list(kept.scan().notes) == found and in_use.tried == dict.fromkeys(names, 1)
+    in_use.left["b.md"] = 3
+    assert "b.md" in kept.scan().notes
+
+
 def test_the_manifest_is_read_again_only_when_a_file_that_is_no_note_changed(vault):
     settled(write(vault, "System/machines.toml", 'erudition_version = "1.0.0"\n'))
     kept = vaultscan.Kept(vault)

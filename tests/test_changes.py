@@ -1216,9 +1216,17 @@ def spent(work: Callable[[], object]) -> float:
     return time.process_time() - began
 
 
+def usual(times: list[float]) -> float:
+    """The mean without the fastest and the slowest fifth: one run can meet a
+    collection of all of pytest's garbage, and Windows counts in steps of
+    15.6 ms, of which a median is one."""
+    aside = len(times) // 5
+    return statistics.mean(sorted(times)[aside:-aside])
+
+
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_home_after_one_notes_change_costs_a_walk_and_little_else(a_thousand_notes, tab, clock, account):
-    """The mean of ten. D7's 50 ms, on a Mac whose bare walk of this vault
+    """The `usual` one of ten. D7's 50 ms, on a Mac whose bare walk of this vault
     takes 6 ms and whose pass 90: what is allowed is 40 ms there, and it
     took 12. The limit is the machine's own, in processor time."""
     vault, page = a_thousand_notes, tab(account)
@@ -1231,7 +1239,7 @@ def test_home_after_one_notes_change_costs_a_walk_and_little_else(a_thousand_not
         took.append(spent(lambda: page.load("home")))
         assert f"Waiting, day {n}" in json.dumps(page.load("home")[2])
     assert page.server.documents.vault.files_read <= read + 20
-    assert statistics.mean(took) < 1.5 * walk + pace.a_pass() / 3
+    assert usual(took) < 1.5 * walk + pace.a_pass() / 3
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)
@@ -1262,7 +1270,7 @@ def test_a_second_of_five_open_tabs_costs_a_walk_and_little_else(a_thousand_note
 
     seconds = [spent(second) for _ in range(20)]
     assert (documents.vault.files_read, documents.built) == counted
-    assert statistics.mean(seconds) < 1.5 * walk + a_pass / 6
+    assert usual(seconds) < 1.5 * walk + a_pass / 6
     assert statistics.median(questions) < a_pass / 9
 
 

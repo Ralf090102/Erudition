@@ -31,7 +31,7 @@ from pathlib import Path
 from stat import S_IFMT, S_ISREG
 from typing import Any, Literal, NamedTuple, TypeVar, cast
 
-from erudition import access, lint
+from erudition import access, dailynote, lint
 from erudition.interface import Interface
 from erudition.manifest import DEFAULT_MANIFEST_PATH, Manifest, folded
 from erudition.vault import Vault
@@ -41,6 +41,8 @@ T = TypeVar("T")
 _SECOND = 1_000_000_000
 _FINE_TICK, _COARSE_TICK = _SECOND // 20, 2 * _SECOND
 _LOOKS = itertools.count(1)
+# platform: only Windows refuses to open a file while another program replaces it, and only briefly.
+_REPLACED_WITHIN = 1.0 if sys.platform == "win32" else 0.0
 
 
 class Stamp(NamedTuple):
@@ -343,7 +345,7 @@ class Scan(lint.VaultScan):
         path = str(self.vault / rel)
         self.asked.at("file", path)
         try:
-            return Path(path).read_bytes()
+            return _bytes(Path(path), _REPLACED_WITHIN)
         except OSError:
             self.asked.lost("file", path)
             raise
@@ -358,6 +360,11 @@ class Scan(lint.VaultScan):
         if found.failed:
             raise PermissionError(errno.EACCES, "it couldn't be listed", rel)
         return tuple(name for name, is_folder in found.entries if is_folder)
+
+
+def _bytes(path: Path, within: float) -> bytes:
+    """What the file holds; one that is in use is waited for `within` seconds."""
+    return cast(bytes, dailynote._retrying(path.read_bytes, path, within)) if within > 0 else path.read_bytes()
 
 
 def _parsed(rel: str, data: bytes) -> lint.Note:
@@ -444,6 +451,8 @@ class Kept:
         self._walked = float("-inf")
         self._read: dict[str, _Read] = {}
         self._others: dict[str, Stamp] = {}
+        self._wait_until = 0.0
+        self._in_use: set[str] = set()
         self._scan: Scan | None = None
 
     def scan(self, max_age: float = 0) -> Scan:
@@ -461,6 +470,8 @@ class Kept:
     def _walk(self, before: Scan | None) -> Scan:
         self.walks += 1
         disk, walk = Disk(), _Walk(self.vault)
+        self._wait_until = time.monotonic() + _REPLACED_WITHIN
+        self._in_use &= walk.stamps.keys()
         others = {rel: stamp for rel, stamp in walk.stamps.items() if not rel.endswith(".md")}
         read = {rel: found for rel, stamp in walk.stamps.items() if rel.endswith(".md") and (found := self._note(rel, stamp))}
         same_notes = [(rel, one.data) for rel, one in read.items()] == [(rel, one.data) for rel, one in self._read.items()]
@@ -481,15 +492,18 @@ class Kept:
 
     def _note(self, rel: str, stamp: Stamp) -> _Read | None:
         """The note of now, opened only when its stamp changed; None when it
-        can't be read, and the next walk tries again."""
+        can't be read, and the next walk tries again. A walk waits for those
+        in use together, and for none that was so at the last one."""
         kept = self._read.get(rel)
         if kept and kept.stamp == stamp:
             return kept
         self.files_read += 1
         try:
-            data = (self.vault / rel).read_bytes()
+            data = _bytes(self.vault / rel, 0 if rel in self._in_use else self._wait_until - time.monotonic())
         except OSError:
+            self._in_use.add(rel)
             return None
+        self._in_use.discard(rel)
         if kept and kept.data == data:
             return kept._replace(stamp=stamp)
         return _Read(stamp, data, _parsed(rel, data))
