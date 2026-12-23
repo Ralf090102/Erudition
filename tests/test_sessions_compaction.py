@@ -183,6 +183,19 @@ def test_two_files_of_one_name_are_told_apart_by_their_folder(tmp_path, said, un
     assert [path for path, *_ in lists(read(log.data(), tmp_path), tmp_path / "my-notes")[0]] == unnamed
 
 
+@pytest.mark.parametrize("said, unnamed", [
+    ("menu.py is short", []), ("src/menu.py", []), ("the menu", [f"{CODE}/src/menu.py", f"{CODE}-2/src/Menu.py"]),
+    ("menu.py and shop/index.py", [f"{CODE}/oven/index.py"])])
+def test_one_file_in_two_checkouts_is_named_by_its_name(tmp_path, said, unnamed):
+    """Their folders share a name too, which tells neither from the other."""
+    log = Session()
+    for path, chars in ((f"{CODE}/src/menu.py", 80), (f"{CODE}-2/src/Menu.py", 40), (f"{CODE}/shop/index.py", 40), (f"{CODE}/oven/index.py", 40)):
+        log.reads(path, chars)
+    log.compacts()
+    log.sums_up(said if "index" in said else f"{said}, shop/index.py, oven/index.py")
+    assert [path for path, *_ in lists(read(log.data(), tmp_path), tmp_path / "my-notes")[0]] == unnamed
+
+
 def test_only_what_was_surely_read_from_a_known_place_counts(tmp_path):
     """Each of these names a file that no text came from, or one that nobody
     can tell the place of."""

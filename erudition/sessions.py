@@ -552,9 +552,10 @@ def _not_named(
 ) -> list[tuple[str, _File]]:
     """Those of `held` that are gone and that the summary doesn't name, by
     `_same_file`, the largest first. Where two of the files the viewer may
-    know of share a name, that alone says neither. One with a name of its
-    own that stays or is named is on no list, whatever a shell command says
-    of it: that is asked for the others only."""
+    know of share a name and lie in folders of different names, the name
+    alone says neither. One with a name of its own that stays or is named is
+    on no list, whatever a shell command says of it: that is asked for the
+    others only."""
     alike = collections.Counter(_name_of(one.path) for one in held)
     files: dict[str, _File] = {}
     for one in held:
@@ -573,9 +574,9 @@ def _not_named(
         file.stays |= one.stays
         file.named |= one.named
         file.named_in_folder |= one.named_in_folder
-    sharing = collections.Counter(_name_of(file.path) for file in files.values())
+    folders = collections.Counter(name for _, name in {_folder_and_name(file.path) for file in files.values()})
     gone = [(key, file) for key, file in files.items()
-            if not file.stays and not (file.named if sharing[_name_of(file.path)] == 1 else file.named_in_folder)]
+            if not file.stays and not (file.named if folders[_name_of(file.path)] == 1 else file.named_in_folder)]
     return sorted(gone, key=lambda entry: (-entry[1].chars, entry[1].path))
 
 
@@ -591,8 +592,13 @@ def _same_file(path: str, place: _Vault) -> str:
     return same_path_key((place.relative(path) or path).replace("\\", "/"))
 
 
+def _folder_and_name(path: str) -> tuple[str, str]:
+    folder, name = ("", *re.split(r"[\\/]", path))[-2:]
+    return folded(folder), folded(name)
+
+
 def _name_of(path: str) -> str:
-    return folded(re.split(r"[\\/]", path)[-1])
+    return _folder_and_name(path)[1]
 
 
 _PLACED = re.compile(r"[A-Za-z]:[\\/](?![\\/])[^\0:]*[^\s\0:]" if os.name == "nt" else r"/(?!/)[^\0]*[^\s\0]")
