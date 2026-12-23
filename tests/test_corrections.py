@@ -20,6 +20,8 @@ SCRIPT = Path(__file__).resolve().parent.parent / "scripts" / "corrections.py"
 def script():
     spec = importlib.util.spec_from_file_location("corrections", SCRIPT)
     module = importlib.util.module_from_spec(spec)
+    # platform: Python 3.11's dataclasses look their module up in sys.modules while the class is made
+    sys.modules[spec.name] = module
     spec.loader.exec_module(module)
     return module
 
