@@ -175,7 +175,7 @@ function put(el, next, {twins, whole}) {
     if (whole.has(node) && !node.matches(LEADS)) return fill(node, drawn[i]);
     dress(node, drawn[i]);
     if (!whole.has(node)) put(node, drawn[i], {twins, whole});
-    else if (node.innerHTML !== drawn[i].innerHTML) node.replaceChildren(...drawn[i].childNodes);
+    else if (!node.isEqualNode(drawn[i])) node.replaceChildren(...drawn[i].childNodes);
   });
 }
 /* What is typed or ticked isn't in the attributes. */
