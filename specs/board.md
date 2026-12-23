@@ -292,12 +292,12 @@ Four releases in one plan; no ticket starts after 2027-01-03, and what hasn't st
 
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
-| 01 | [address](v21/tickets/01-address/prd.md) | ready | – | 1 |
+| 01 | [address](v21/tickets/01-address/prd.md) | done: on the merged tree 5,185 tests and every page check pass (thread, project and views once more after a fix to the checks' own helper); a tab left without its server for ten minutes on a built vault came back at the same address, not reloaded, its half-typed line kept, when a new thread asked for its link. Each of the last round's findings was shown failing first. Windows in CI found two more: a test that knew a program by a name Windows doesn't give, and `_pid_alive`, which took a process for ended while it still held its files (since 0.5.4; also in `upgrade`). orchestrated · claude-opus-5-6 · 4 (2 by the rule, the third on the user's word, the fourth for what the third found) · pass · 1 | – | 1 |
 | 02 | [changes](v21/tickets/02-changes/prd.md) | ready | 01 | 2 |
 | 25 | [live-page](v21/tickets/25-live-page/prd.md) | ready | 02 | 3 |
 | 03 | [page-speed](v21/tickets/03-page-speed/prd.md) | ready | 25 | 4 |
 | 04 | [story-reads](v21/tickets/04-story-reads/prd.md) | ready | 25 | 4 |
-| 05 | [small-fixes](v21/tickets/05-small-fixes/prd.md) | ready | – | 1 |
+| 05 | [small-fixes](v21/tickets/05-small-fixes/prd.md) | done: twelve fixes, each with a test that failed first; the guard part is 28. On the merged tree with 01. A sign-out that the server doesn't take is said, found by 01's last round. orchestrated · claude-opus-5-6 · 2, then the last fix with 01's rounds · pass once the guard part was out · 1 | – | 1 |
 | 28 | [guard-reader](v21/tickets/28-guard-reader/prd.md) | ready (split from 05; 0.21.0 if it passes in time, else 0.22.0) | 05 | beside 2 to 4 |
 | 06 | [release-21](v21/tickets/06-release-21/prd.md) | ready | 03, 04, 05, 25 | 5 |
 | 07 | [install-facts](v21/tickets/07-install-facts/prd.md) | done: every question answered by a command on both systems, in scratch folders; the real installs are the same before and after by a listing of every file. Relocatable folders, renamed once checked; a shell script as the launcher on the Mac (4 to 10 ms a hook), a launcher stub on Windows (39 to 41 ms); a pointer replaced by rename, with a second try on Windows; nothing to close on either, for the first move by a bridge in the old install on Windows. 09, 26 and 12 amended: [evidence/install.md](v21/evidence/install.md). orchestrated · claude-opus-5-6 · read by the coordinator · pass · 0 | – | 1 |
