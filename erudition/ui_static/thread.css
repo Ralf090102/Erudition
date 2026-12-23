@@ -31,6 +31,16 @@
 .thread .routine { display: grid; justify-items: start; gap: 6px; }
 .thread .routine > :empty { margin-top: -6px; }
 
+/* What a compaction's summary doesn't name: the sizes stand under each other
+   at the right edge. */
+#story .unnamed { width: 100%; }
+#story .unnamed > div { display: grid; grid-template-columns: minmax(0, 1fr); gap: 4px; justify-items: start; }
+#story .unnamed > div > :empty { margin-top: -4px; }
+#story .unnamed [role=status]:not(:empty) { padding-top: 6px; }
+#story .unnamed ul { width: 100%; }
+#story .unnamed .line { grid-template-columns: minmax(0, 1fr) 3.4em 1em; overflow-wrap: anywhere; }
+#story .unnamed .mark { grid-column: 3; }
+
 /* The panel: the share full, the bar and its legend, how it grew, compacting. */
 .thread-panel { background: var(--panel); color: var(--panel-text); border-radius: var(--rounded-card); padding: var(--spacing-lg); display: grid;
   grid-template-columns: minmax(0, 1fr); gap: var(--spacing-md); }

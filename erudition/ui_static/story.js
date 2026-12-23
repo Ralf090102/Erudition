@@ -1,8 +1,9 @@
 /* What happened, newest first: one row per event, days between them. */
 
-import {S, address} from "./state.js";
+import {S, address, draw, drawSoon} from "./state.js";
 import {h, btn, bad, muted, fold, flip} from "./dom.js";
 import {plain, plural, stem, time, dayOf, dayName, percent, tokens} from "./format.js";
+import {call} from "./server.js";
 
 /* Text the page didn't write, beside text it did: neither turns the other's
    direction. */
@@ -86,12 +87,43 @@ function reads({kind, notes, first: at}) {
   return fold(`read ${at}`, read ? `Read ${plural(read, word)}${searched ? `, searched ${searched}` : ""}` : `Searched ${plural(searched, word)}`,
     h("ul", {class: "bare"}, all.map(one => h("li", {}, file(one, {kind, at}), read && one.searched ? h("span", {class: "muted"}, " \u00b7 searched") : null))));
 }
+/* The notes and files a compaction's summary doesn't name, by the thread and
+   the compaction. They are asked for when the line is opened, and while it is
+   open, which each redraw says again, once for each size of the thread (a file
+   outside the vault can be read again without an event). While a newer list
+   comes by itself, the older one stays without a word; `again` is a person's
+   second try. */
+const unnamed = new Map();
+async function askUnnamed(thread, one, context, again = false) {
+  const key = `${thread} ${one.at}`, own = unnamed.get(key) ?? {};
+  const at = `${one.unnamed} ${context?.tokens}`;
+  if (own.asking || own.for === at && !again) return;
+  unnamed.set(key, Object.assign(own, {asking: true, for: at, error: null}));
+  if (again || !own.said) draw();
+  const said = await call("/api/unnamed", {thread, at: one.at});
+  Object.assign(own, {asking: false}, said.error ? {error: said.error} : {said});
+  drawSoon();
+}
+function unnamedPart(one, context) {
+  const thread = S.route.arg || S.thread, {asking, said, error} = unnamed.get(`${thread} ${one.at}`) ?? {};
+  const part = fold(`unnamed ${one.at}`, one.unnamed === 1 ? "1 note or file isn't named in the summary" : `${one.unnamed} notes and files aren't named in the summary`, [
+    h("div", {role: "status"}, error ? bad("The list couldn't be loaded. ", h("span", {class: "muted"}, `${error}.`)) : asking && !said ? muted("Loading") : null),
+    error ? btn("Try again", () => askUnnamed(thread, one, context, true), `unnamed again ${one.at}`) : null,
+    said ? h("ul", {class: "bare"}, said.items.map(item => h("li", {class: "line"},
+      h("span", {}, file(item, {kind: "unnamed", at: one.at}), item.again ? h("span", {class: "muted"}, " \u00b7 read again since") : null),
+      h("span", {class: "num"}, tokens(item.tokens)), h("span", {class: "mark"}, "\u2248")))) : null,
+    said?.more ? muted(`${said.more} more not listed`) : null,
+  ], {class: "unnamed"});
+  part.addEventListener("toggle", () => { if (part.open) askUnnamed(thread, one, context); });
+  return part;
+}
 const KINDS = {
   read: reads,
   changed: one => [h("p", {}, one.created ? "Wrote " : "Changed ", link(one.path, one)), change(one)],
   logged: one => [one.project ? muted(one.project) : null, h("p", {}, "Logged: ", own(plain(one.what)), one.outcome ? h("span", {class: "muted"}, ` → ${plain(one.outcome)}`) : null)],
   compacted: (one, context) => [h("p", {}, h("b", {}, "Compacted")), one.before ? muted(context?.limit
-    ? `From ${percent(Math.min(one.before / context.limit, 1))} to ${percent(one.after / context.limit)}` : `From ${tokens(one.before)} to ${tokens(one.after)} tokens`) : null],
+    ? `From ${percent(Math.min(one.before / context.limit, 1))} to ${percent(one.after / context.limit)}` : `From ${tokens(one.before)} to ${tokens(one.after)} tokens`) : null,
+    one.unnamed ? unnamedPart(one, context) : null],
   started: () => h("p", {}, "The thread started"),
   command: one => h("p", {class: one.routine ? "muted" : null}, h("code", {}, own(one.said)), one.failed && !one.routine ? [" ", h("span", {class: "small muted"}, "failed")] : null),
   setting: one => h("p", {}, `${{off: "Turned off", "name-only": "Set"}[one.state] ?? "Turned back on"} ${one.item_kind} `, own(one.item),
