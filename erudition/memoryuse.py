@@ -5,6 +5,8 @@ from __future__ import annotations
 
 import contextlib
 import datetime as dt
+import hashlib
+import json
 import math
 import re
 import sys
@@ -19,9 +21,10 @@ from pathlib import Path
 from stat import S_ISREG
 from typing import Any
 
-from erudition import access, changes, lint, memories, sessions, threadpage
+from erudition import access, changes, lint, logline, memories, sessions, threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig
+from erudition.dailynote import WORKDIR, _retrying, write_atomic
 from erudition.manifest import folded
 from erudition.vaultscan import Stamp
 
@@ -36,6 +39,9 @@ WAIT = 0.5
 ROUND = 60.0
 READ_ON = 8
 TRIES = 3
+KEPT = "memory-keep"
+KEEP = dt.timedelta(days=180)
+_KEPT_FILE = re.compile(r"([0-9a-f]{16}|[0-9a-f]{32})\.json")
 _DAY = 86400
 _USED = dt.timedelta(days=DAYS)
 _WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
@@ -329,6 +335,40 @@ def _moment(seconds: float) -> dt.datetime:
     return dt.datetime.fromtimestamp(math.ceil(seconds), dt.timezone.utc)
 
 
+def group_id(ids: Iterable[str]) -> str:
+    return hashlib.sha256("".join(sorted(ids)).encode()).hexdigest()[:16]
+
+
+def _texts(held: Iterable[memories.Held], groups: Iterable[Sequence[str]]) -> dict[str, str]:
+    """What each memory and each group says now, by its id: another when a
+    text in it changed."""
+    texts = {one.id: one.version for one in held}
+    return texts | {group_id(group): memories.digest(" ".join(f"{id} {texts[id]}" for id in sorted(group)).encode()) for group in groups}
+
+
+@dataclass(frozen=True)
+class _Keep:
+    """What a file in the viewer's folder keeps out of its list: the memory
+    or group while it says `text`, "" for a broken file, and until `ends`."""
+
+    text: str
+    ends: dt.datetime
+
+    @classmethod
+    def read(cls, path: Path, modified: float, now: dt.datetime) -> _Keep:
+        """A broken file ends as if it had been written whole. One that
+        can't be read keeps nothing, and isn't over."""
+        with contextlib.suppress(ValueError, TypeError, KeyError, OverflowError, RecursionError):
+            try:
+                record = json.loads(path.read_text(encoding="utf-8"))
+            except OSError:
+                return cls("", now + KEEP)
+            at = dt.datetime.fromisoformat(record["at"])
+            if (record["schema"], record["id"]) == (1, path.stem) and isinstance(record["text"], str) and at.tzinfo:
+                return cls(record["text"], at + KEEP)
+        return cls("", dt.datetime.fromtimestamp(modified, dt.timezone.utc) + KEEP)
+
+
 class Tidying:
     """The memories of each viewer to tidy. A question that finds more
     sessions to read than `WAIT` seconds take answers `reading`, with the
@@ -341,8 +381,55 @@ class Tidying:
         self.sessions = _Sessions()
 
     def document(self, view: AccountView | None) -> dict[str, Any]:
-        return self.documents.ask(view.account if view else access.PERSONAL, "memory-tidy", view.table if view else None,
-                                  partial(self._answer, view)).content
+        """`same`: the ids of the memories that nearly repeat each other, in
+        groups; `unopened`: those older than `DAYS` days that no session of
+        the viewer's accounts opened in them; `days`: for how many, `DAYS` at
+        most, there are sessions here; `kept`: how many memories and groups
+        the viewer keeps out of the two."""
+        document = self._ask(view)
+        if document.beside["over"]:
+            with contextlib.suppress(OSError), self._alone(view, 0.5):
+                for path in self._ask(view).beside["over"]:
+                    _remove(path)
+        return document.content
+
+    def keep(self, view: AccountView | None, id: str, keep: bool) -> dict[str, Any]:
+        """Keep the memory or group out of the viewer's list for `KEEP` or
+        until its text changes, or no longer. Raises `memories.NoMemory` for
+        one the viewer hasn't got."""
+        with self._alone(view):
+            text = self._ask(view).beside["texts"].get(id)
+            if text is None:
+                raise memories.NoMemory
+            path = self._kept(view) / f"{id}.json"
+            if keep:
+                at = dt.datetime.now(dt.timezone.utc).isoformat()
+                write_atomic(self.vault, path, json.dumps({"schema": 1, "id": id, "text": text, "at": at}) + "\n")
+            else:
+                _remove(path)
+        return self.document(view)
+
+    def bring_back(self, view: AccountView | None) -> dict[str, Any]:
+        """Keep nothing out of the viewer's list any longer."""
+        with self._alone(view):
+            for path in list(self._kept(view).glob("*.json")):
+                if _KEPT_FILE.fullmatch(path.name) and path.is_file():
+                    _remove(path)
+        return self.document(view)
+
+    def stop(self) -> None:
+        """Read no further transcript: the server is ending."""
+        self.sessions.stop()
+
+    def _kept(self, view: AccountView | None) -> Path:
+        return self.vault / WORKDIR / KEPT / _viewer(view)
+
+    def _alone(self, view: AccountView | None, wait: float | None = None) -> contextlib.AbstractContextManager[None]:
+        """What the viewer keeps is changed by one at a time."""
+        return logline.file_lock(self.vault / WORKDIR / f"{KEPT}-{_viewer(view)}.lock", wait)
+
+    def _ask(self, view: AccountView | None) -> changes.Document:
+        return self.documents.ask(_viewer(view), "memory-tidy", view.table if view else None, partial(self._answer, view))
 
     def _answer(self, view: AccountView | None, sources: changes.Sources) -> dict[str, Any]:
         view, lock = view and replace(view, scan=sources.scan), sources.lock
@@ -350,11 +437,31 @@ class Tidying:
         found = memories.Memories(self.config, folders, view, sources=sources)
         held = list(found.held())
         same = sources.parts.once("same", frozenset((one.id, one.version) for one in held), partial(repeating, held))
+        texts = _texts(held, same)
+        kept, over = self._keeps(view, texts, sources)
         written, days = _written(folders.values(), sources)
         old = [one.id for one in held if self._is_old(one, sources)] if days == DAYS else []
         lying = _Lying(self.vault, held, found.copies(), sources)
-        unopened = self._unopened(old, lying, written, view.account if view else access.PERSONAL, sources)
-        return {"state": "reading" if unopened is None else "ready", "same": same, "unopened": unopened or [], "days": days, "kept": 0}
+        unopened = self._unopened([id for id in old if id not in kept], lying, written, _viewer(view), sources)
+        sources.beside.update(texts=texts, over=over)
+        return {"state": "reading" if unopened is None else "ready", "same": [group for group in same if group_id(group) not in kept],
+                "unopened": unopened or [], "days": days, "kept": len(kept)}
+
+    def _keeps(self, view: AccountView | None, texts: dict[str, str], sources: changes.Sources) -> tuple[set[str], list[Path]]:
+        """The ids of what the viewer keeps now, and the files that are over.
+        One for what isn't there now stays: a deleted memory can come back."""
+        kept, over = set[str](), list[Path]()
+        for path, stamp in sources.folder(self._kept(view)).items():
+            if stamp is None or not S_ISREG(stamp.kind) or not _KEPT_FILE.fullmatch(path.name):
+                continue
+            keep = sources.made(("kept", path), {path: stamp}, partial(_Keep.read, path, stamp.mtime / 1e9, sources.now))
+            if keep.ends <= sources.now or keep.text and texts.get(path.stem, keep.text) != keep.text:
+                over.append(path)
+                continue
+            sources.changes_at(keep.ends)
+            if keep.text and path.stem in texts:
+                kept.add(path.stem)
+        return kept, over
 
     def _is_old(self, one: memories.Held, sources: changes.Sources) -> bool:
         old_at = _turns_old(one)
@@ -381,12 +488,10 @@ class Tidying:
         self.sessions.answered(viewer)
         return left
 
-    def keep(self, view: AccountView | None, id: str, keep: bool) -> dict[str, Any]:
-        return self.document(view)
 
-    def bring_back(self, view: AccountView | None) -> dict[str, Any]:
-        return self.document(view)
+def _viewer(view: AccountView | None) -> str:
+    return view.account if view else access.PERSONAL
 
-    def stop(self) -> None:
-        """Read no further transcript: the server is ending."""
-        self.sessions.stop()
+
+def _remove(path: Path) -> None:
+    _retrying(lambda: path.unlink(missing_ok=True), path)

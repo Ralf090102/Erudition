@@ -155,6 +155,14 @@ def test_a_text_of_a_few_words_counts_by_its_title_alone(world, tidying, words, 
     assert same(world, tidying) == groups
 
 
+@pytest.mark.parametrize("words, groups", [(61, []), (62, [{"part", "whole"}])])
+def test_a_text_that_is_60_percent_of_another_is_the_same(world, tidying, words, groups):
+    """59 and 60 of 100 runs."""
+    remember(folder(world), "part", text_of(0, words))
+    remember(folder(world), "whole", text_of(0, 102))
+    assert same(world, tidying) == groups
+
+
 def test_case_marks_frontmatter_and_link_brackets_are_no_difference(world, tidying):
     said = "Der Ofen läuft heiß, so the [[Shop prices|price list]] says don't open the door before *noon* on any Friday."
     spelled = "DER OFEN LÄUFT HEISS (so the shop prices price list says: don’t open the _door_ before noon, on any friday)"
@@ -606,3 +614,191 @@ def test_the_account_that_asks_last_is_read_for_first(world, tidying, provider, 
     provider.may_read.set()
     assert unopened(world, tidying) == {"one", "own"}
     assert provider.opened[:2] == [theirs[0], own]
+
+
+# --- what a person keeps (eval 4) --------------------------------------------------------------
+
+
+def kept_files(world: Path, account: str = "personal") -> set[str]:
+    return {path.stem for path in (world / "my-vault/.erudition/memory-keep" / account).glob("*")}
+
+
+def group_id(ids: list[str]) -> str:
+    """As the prd says it, so that the page can make it of an answer."""
+    return hashlib.sha256("".join(sorted(ids)).encode()).hexdigest()[:16]
+
+
+@pytest.fixture
+def untidy(world, tidying) -> dict:
+    """Two memories that say the same, and `old`, that no session opened."""
+    aged(world, "old")
+    for project in (GARDEN, SHOP):
+        remember(folder(world, project=project), "beds", text_of(0, 40), days=1)
+    said = answer(tidying)
+    assert (len(said["same"]), len(said["unopened"]), said["kept"]) == (1, 1, 0)
+    return said
+
+
+def test_what_is_kept_is_out_of_the_list_until_it_is_brought_back(world, tidying, untidy):
+    memory, group = untidy["unopened"][0], group_id(untidy["same"][0])
+    assert tidying.keep(None, memory, True) == {**untidy, "unopened": [], "kept": 1}
+    assert tidying.keep(None, group, True) == {**untidy, "unopened": [], "same": [], "kept": 2}
+    assert kept_files(world) == {memory, group}
+    assert answer(Tidying(ui_world.config()))["kept"] == 2
+    assert tidying.keep(None, memory, False) == {**untidy, "same": [], "kept": 1}
+    assert tidying.keep(None, memory, False) == {**untidy, "same": [], "kept": 1}
+    assert tidying.keep(None, memory, True)["kept"] == 2
+    assert tidying.bring_back(None) == untidy
+    assert kept_files(world) == set()
+
+
+@pytest.mark.parametrize("days, is_kept", [(179, True), (181, False)])
+def test_a_keep_runs_out_after_180_days(world, tidying, untidy, clock, days, is_kept):
+    """And its file goes the first time it is read after that."""
+    group = group_id(untidy["same"][0])
+    tidying.keep(None, group, True)
+    clock.passes(days=days)
+    assert (answer(tidying)["same"] == [], kept_files(world)) == (is_kept, {group} if is_kept else set())
+
+
+def test_a_keep_ends_when_a_text_changes(world, tidying, untidy):
+    """A group's when any of its memories does."""
+    memory, group = untidy["unopened"][0], group_id(untidy["same"][0])
+    tidying.keep(None, memory, True)
+    tidying.keep(None, group, True)
+    remember(folder(world), "old", "About it, corrected.", days=70)
+    assert (answer(tidying)["unopened"], kept_files(world)) == ([memory], {group})
+    remember(folder(world), "beds", text_of(0, 41), days=1)
+    assert (answer(tidying), kept_files(world)) == (untidy, set())
+
+
+def test_a_kept_memory_that_is_deleted_and_brought_back_is_still_kept(world, tidying, untidy):
+    memory = untidy["unopened"][0]
+    tidying.keep(None, memory, True)
+    path = folder(world) / "old.md"
+    path.rename(path.with_suffix(".away"))
+    assert (answer(tidying)["kept"], kept_files(world)) == (0, {memory})
+    path.with_suffix(".away").rename(path)
+    assert (answer(tidying)["unopened"], answer(tidying)["kept"]) == ([], 1)
+
+
+@pytest.mark.parametrize("what", ["", "{", "[]", "null", '{"schema": 1}', "\x00\x00", '{"schema": 9, "id": "ID", "text": "TEXT", "at": "NOW"}',
+                                  '{"schema": 1, "id": "other", "text": "TEXT", "at": "NOW"}', '{"schema": 1, "id": "ID", "text": 3, "at": "NOW"}',
+                                  '{"schema": 1, "id": "ID", "text": "TEXT", "at": "yesterday"}', '{"schema": 1, "id": "ID", "text": "TEXT", "at": 4}',
+                                  '{"schema": 1, "id": "ID", "text": "TEXT", "at": "2026-01-01T00:00:00"}', "[" * 100_000])
+def test_a_broken_file_keeps_nothing_and_breaks_nothing(world, tidying, untidy, what):
+    """It lies there until it is as old as a keep gets, or is replaced."""
+    memory = untidy["unopened"][0]
+    tidying.keep(None, memory, True)
+    path = next((world / "my-vault/.erudition/memory-keep/personal").iterdir())
+    whole = json.loads(path.read_text(encoding="utf-8"))
+    path.write_text(what.replace("ID", memory).replace("TEXT", whole["text"]).replace("NOW", whole["at"]), encoding="utf-8")
+    assert answer(tidying) == untidy
+    assert kept_files(world) == {memory}
+    assert tidying.keep(None, memory, True)["kept"] == 1
+    path.write_text(what, encoding="utf-8")
+    os.utime(path, (time.time() - 181 * 86400,) * 2)
+    assert answer(tidying) == untidy
+    assert kept_files(world) == set()
+
+
+def test_other_files_beside_the_kept_ones_are_left_alone(world, tidying, untidy):
+    tidying.keep(None, untidy["unopened"][0], True)
+    beside = world / "my-vault/.erudition/memory-keep/personal"
+    names = ["notes.txt", "0123.json", f"{'g' * 32}.json", f"{'a' * 32}.json.tmp"]
+    for name in names:
+        (beside / name).write_text("mine", encoding="utf-8")
+        os.utime(beside / name, (0, 0))
+    (beside / f"{'b' * 32}.json").mkdir()
+    assert answer(tidying)["kept"] == 1
+    tidying.bring_back(None)
+    assert {path.name for path in beside.iterdir()} == {*names, f"{'b' * 32}.json"}
+
+
+def test_a_kept_file_that_cant_be_opened_for_a_moment_stays_kept(world, tidying, untidy, monkeypatch):
+    memory = untidy["unopened"][0]
+    tidying.keep(None, memory, True)
+    path, real, held = world / f"my-vault/.erudition/memory-keep/personal/{memory}.json", Path.open, [True]
+    os.utime(path, (time.time() - 181 * 86400,) * 2)
+
+    def refuses(self, *args, **kwargs):
+        if self == path and held[0]:
+            raise PermissionError(13, "Permission denied")
+        return real(self, *args, **kwargs)
+
+    monkeypatch.setattr(Path, "open", refuses)
+    assert tidying.document(None)["kept"] == 0
+    held[0] = False
+    assert (answer(tidying)["kept"], kept_files(world)) == (1, {memory})
+
+
+def test_two_tabs_and_two_servers_at_once_leave_whole_files(world, tidying, untidy):
+    """Each keeps and brings back what the other does; at last all is kept."""
+    named, other = [untidy["unopened"][0], group_id(untidy["same"][0])], Tidying(ui_world.config())
+    failed: list[Exception] = []
+
+    def tab(server: Tidying, turn: int) -> None:
+        try:
+            for step in range(12):
+                if (step + turn) % 4 == 3:
+                    server.bring_back(None)
+                else:
+                    server.keep(None, named[(step + turn) % 2], (step + turn) % 3 > 0)
+            for id in named:
+                server.keep(None, id, True)
+        except Exception as exc:  # noqa: BLE001
+            failed.append(exc)
+
+    tabs = [threading.Thread(target=tab, args=(server, turn)) for turn, server in enumerate((tidying, other, tidying, other))]
+    for one in tabs:
+        one.start()
+    for one in tabs:
+        one.join(120)
+    other.stop()
+    assert failed == []
+    assert answer(tidying) == {**untidy, "same": [], "unopened": [], "kept": 2}
+    assert kept_files(world) == set(named)
+    assert not list((world / "my-vault/.erudition").glob("*.tmp"))
+
+
+@pytest.mark.parametrize("step", ["replace", "fsync"])
+def test_a_crash_while_it_is_written_keeps_nothing_or_all(world, tidying, untidy, monkeypatch, step):
+    memory = untidy["unopened"][0]
+
+    def dies(*args):
+        raise KeyboardInterrupt
+
+    with monkeypatch.context() as during:
+        during.setattr(os, step, dies)
+        with pytest.raises(KeyboardInterrupt):
+            tidying.keep(None, memory, True)
+    assert (answer(tidying), kept_files(world)) == (untidy, set())
+    assert tidying.keep(None, memory, True)["kept"] == 1
+
+
+@pytest.mark.parametrize("keep", [True, False])
+def test_an_id_the_viewer_has_no_memory_for_is_no_memory(world, tidying, untidy, keep):
+    """Also for one that is another account's, or a group that only the
+    personal account sees; and nothing is written down of it."""
+    Session(world).ends("acme", days=80)
+    remember(folder(world, "acme", SHOP), "till", "The till.", days=70)
+    named = [untidy["unopened"][0], group_id(untidy["same"][0]), *untidy["same"][0]]
+    for view, ids in ((acme(world), [*named, "0" * 32]), (None, ["0" * 32, "0" * 16, "../personal", ""])):
+        for id in ids:
+            with pytest.raises(memories.NoMemory) as told:
+                tidying.keep(view, id, keep)
+            assert str(told.value) == str(memories.NoMemory())
+    assert not (world / "my-vault/.erudition/memory-keep").exists()
+
+
+def test_what_one_account_keeps_hides_nothing_from_another(world, tidying):
+    remember(world / "my-vault/Memory", "writing", "Short words.", days=70)
+    for account in ("", "acme"):
+        Session(world).ends(account, days=80)
+    view = acme(world, WRITING)
+    shared = answer(tidying, view)["unopened"]
+    assert tidying.keep(None, shared[0], True)["kept"] == 1
+    assert (answer(tidying, view)["unopened"], answer(tidying, view)["kept"]) == (shared, 0)
+    assert tidying.keep(view, shared[0], True)["kept"] == 1
+    assert tidying.bring_back(None)["unopened"] == shared
+    assert (answer(tidying, view)["unopened"], kept_files(world, "acme")) == ([], set(shared))
