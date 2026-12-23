@@ -309,7 +309,7 @@ Four releases in one plan; no ticket starts after 2027-01-03, and what hasn't st
 | 13 | [compaction](v21/tickets/13-compaction/prd.md) | ready | 06 | 6 |
 | 14 | [subagents](v21/tickets/14-subagents/prd.md) | ready | 13 | 7 |
 | 15 | [memory-hygiene](v21/tickets/15-memory-hygiene/prd.md) | ready | 06 | 7 |
-| 16 | [correction-count](v21/tickets/16-correction-count/prd.md) | ready | – | 1 |
+| 16 | [correction-count](v21/tickets/16-correction-count/prd.md) | done: the bar is met. Four causes that nothing covers came up on three days or more in the work account alone (7, 6, 4 and 3 days) and in both together (9, 8, 5 and 4). 429 and 327 typed prompts since 2026-12-07, 72 and 43 corrections; a second reader agreed on 35 of 40; the word list misses 3 and 4 of 100. Both accounts keep transcripts for 365 days, so the deadline of early January falls away. `pytest tests/test_corrections.py` 50 passed, 23 deliberate breaks caught. The critic failed it on rows missing from the evidence, two untested protections and a mistyped day that could move a cause over the bar; all fixed, the tests seen failing: [evidence/corrections.md](v21/evidence/corrections.md). orchestrated · claude-opus-5-6 · 1 · fail, then fixed by the coordinator · 0 | – | 1 |
 | 17 | [promotion](v21/tickets/17-promotion/prd.md) | draft (only if 16 passes its bar) | 16 | 8 |
 | 18 | [release-23](v21/tickets/18-release-23/prd.md) | ready | 13, 14, 15; 12 unless it waits for the user | 11 |
 | 19 | [access-plan](v21/tickets/19-access-plan/prd.md) | ready | 18 | 12 |
