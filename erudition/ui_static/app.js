@@ -228,11 +228,12 @@ const load = refresh => { if (S.entry && !S.out) VIEWS[S.route.name].load(refres
 onDraw(draw, drawSoon, load);
 /* A field keeps what is typed in it until it is left, and is saved a moment
    later, or marked when that is refused. The search field's text is in the address. */
-let leftAt = -Infinity;
-addEventListener("change", () => { leftAt = performance.now(); }, true);
+let leftAt = -Infinity, typedIn = null;
+addEventListener("input", event => { typedIn = event.target; }, true);
+addEventListener("change", () => { [leftAt, typedIn] = [performance.now(), null]; }, true);
 function isTyping() {
   const at = document.activeElement;
-  return at !== $("q") && !!at?.matches(FIELD) && !!at.value || performance.now() - leftAt < SAVED_MS || !!document.querySelector("[aria-invalid=true]");
+  return at !== $("q") && at === typedIn && !!at?.matches(FIELD) && !!at.value || performance.now() - leftAt < SAVED_MS || !!document.querySelector("[aria-invalid=true]");
 }
 /* A message with a button offers to undo what isn't sent yet, or was just done. */
 onReturn(() => {

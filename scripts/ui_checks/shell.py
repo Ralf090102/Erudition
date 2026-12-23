@@ -34,7 +34,7 @@ SOWING = "44444444-2222-4333-8444-555555555555"
 
 def without_a_server(site: Site) -> None:
     """The browser logs each request that found none; this check had some."""
-    site.trouble[:] = [text for text in site.trouble if not re.search("ERR_(CONNECTION|EMPTY)_", text)]
+    site.trouble[:] = [text for text in site.trouble if not re.search("ERR_(CONNECTION|EMPTY|SOCKET)_", text)]
 
 
 def bar(page: Page, text: str | re.Pattern[str]) -> Locator:
@@ -514,6 +514,43 @@ def check_another_version_waits_for_a_field_that_is_being_typed_in(site: Callabl
     come_back(page)
     reloads_once(page, reloads)
     assert page.locator("#q").input_value() == "oven"
+    without_a_server(s)
+
+
+def check_a_field_that_only_has_the_focus_holds_no_reload(site: Callable[..., Site]) -> None:
+    """Nobody typed in it, so there is nothing to keep. What is typed in it
+    then does hold the next one."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/settings/home")
+    page.get_by_role("spinbutton", name="Lines in Today").focus()
+    reloads = loads(page)
+    s.kill()
+    s.start("99.0.0")
+    come_back(page)
+    soon(page, lambda: len(reloads) == 1)
+    without_a_server(s)
+
+
+def check_a_click_that_meets_another_version_keeps_its_undo(site: Callable[..., Site]) -> None:
+    """The server was replaced since the tab last asked. The page reloads for
+    it once the click was answered and its Undo is gone."""
+    s = site(shop, page_world)
+    tools = s.vault.parent / "home/.claude/projects/-code-garden/memory/tools.md"
+    page = s.beside(SHOP, at="#/memories")
+    memory(page, "Garden tools").locator("summary").click()
+    page.get_by_role("button", name="Delete").click()
+    sure = page.get_by_role("button", name="Delete", exact=True)
+    sure.wait_for()
+    reloads = loads(page)
+    s.kill()
+    s.start("99.0.0")
+    page.route("**/api/memories/delete", lambda route: (time.sleep(1), route.continue_()))
+    sure.click()
+    undo = page.locator("#toasts").get_by_role("button", name="Undo")
+    undo.wait_for()
+    assert not tools.exists() and not reloads, reloads
+    undo.click()
+    soon(page, lambda: tools.exists() and len(reloads) == 1)
     without_a_server(s)
 
 

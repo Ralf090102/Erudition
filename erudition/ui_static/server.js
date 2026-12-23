@@ -96,7 +96,7 @@ export function parting() {
 /* `farewell` is what a tab that closes or reloads says instead of its key. It
    is made at a right proof, for this address, and the server takes it for the
    goodbye, a line for the inbox and drafts only. */
-let proving = null, updated = null, farewell = null, returned = () => {}, isUnsaved = () => false;
+let proving = null, updated = null, asking = 0, farewell = null, returned = () => {}, isUnsaved = () => false;
 /* `back` runs when the server is there again after it was gone; `unsaved`
    says whether a reload would take something that a person typed or did. */
 export const onReturn = (back, unsaved) => { [returned, isUnsaved] = [back, unsaved]; };
@@ -144,7 +144,13 @@ async function hello() {
    nothing typed goes with it. Until then the new server saves what the old
    page sends. */
 function renew() {
-  if (!S.out && !S.gone && !isUnsaved()) location.reload();
+  if (!S.out && !S.gone && !asking && !isUnsaved()) location.reload();
+}
+/* Until what was asked is answered and shown, no reload takes it away: the
+   answer may bring the only Undo. */
+async function shown(answering) {
+  asking++;
+  try { return await answering; } finally { asking--; }
 }
 const ENDED = () => `This tab's login has ended. ${again()}`;
 
@@ -178,7 +184,8 @@ export async function ask(path, body, keepalive = false, leaving = keepalive) {
   return answer;
 }
 /* The answer's document; `error` is why there is none. */
-export async function call(path, body, keepalive) {
+export const call = (path, body, keepalive) => shown(said(path, body, keepalive));
+async function said(path, body, keepalive) {
   const answer = await ask(path, body, keepalive);
   if (!answer) return {error: S.gone ? "Erudition has stopped" : "no answer"};
   const said = await answer.json().catch(() => null);
