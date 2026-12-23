@@ -594,3 +594,31 @@ def test_a_record_read_before_more_came_in_stays_as_it_was(tmp_path):
     path.write_bytes(log.data())
     assert len(reader.read().turns) == 3
     assert json.dumps([loads(CLAUDE, before), before.reads, sorted(before.words), before.cwds]) == kept
+
+
+# --- what no result spells out (v21/15) ----------------------------------------------------------
+
+
+def test_the_files_the_program_showed_and_the_commands_that_ran(tmp_path):
+    """The files of attachments other than the instructions, and the shell
+    commands and searches with the folder each started in. They are no
+    `reads`, and a record that was taken doesn't change."""
+    log = Log()
+    log.prompt("Go on")
+    attached(log, type="file", filename="/notes/a.md", displayPath="a.md", content={"type": "text"})
+    attached(log, type="edited_text_file", filename="/notes/b.md", snippet="1\ttext")
+    attached(log, type="compact_file_reference", filename="/notes/c.md", displayPath="c.md", pathOnly=True)
+    attached(log, type="directory", path="/notes", content="a.md")
+    attached(log, type="file", filename=4)
+    reader = CLAUDE.open(log.save(tmp_path))
+    before = reader.read()
+    assert (before.shown, before.ran, before.reads) == ({"/notes/a.md", "/notes/b.md", "/notes/c.md"}, [], {})
+    calls = [("Bash", {"command": "cat /notes/*.md"}), ("Grep", {"pattern": "x", "path": "/notes"}), ("PowerShell", {"command": "gc /notes/*.md"})]
+    for tool, asked in calls:
+        log.tool(tool, asked, "text")
+    log.tool("Read", {"file_path": "/notes/d.md"}, "text")
+    log.tool("Bash", {"command": "cat /notes/of-a-subagent.md"}, "text", isSidechain=True)
+    log.save(tmp_path)
+    after = reader.read()
+    assert after.ran == [(tool, asked, "/code/widget") for tool, asked in calls]
+    assert (before.ran, after.shown, after.reads) == ([], before.shown, {"/notes/d.md": 1})
