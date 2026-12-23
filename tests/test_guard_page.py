@@ -348,16 +348,17 @@ def _split(command: str, at: int) -> str:
 
 def _bash(world, command: str) -> str:
     """What bash prints, in an empty folder, for a command the guard lets through, else "". Its PATH holds the
-    stand-ins and the system's own tools, so no command can reach a real `erudition`."""
+    stand-ins and the system's own tools, so no command can reach a real `erudition`, and it gets no other
+    variable of this process."""
     here, tmp = world.code / "Playground", world.vault.parent
     shutil.rmtree(here)
     (here / "sub").mkdir(parents=True)
     if git_guard.account_block(command, str(here), "tundra", lambda repo: None, world.vault) is not None:
         return ""
-    env = {**os.environ, "PATH": f"{tmp / 'bin'}:/usr/bin:/bin", "HOME": str(world.home), "BIN": str(tmp / "bin"), "CLAUDE_CONFIG_DIR": OWN,
+    env = {"PATH": f"{tmp / 'bin'}:/usr/bin:/bin", "HOME": str(world.home), "BIN": str(tmp / "bin"), "CLAUDE_CONFIG_DIR": OWN,
            "OWN": OWN, "V": str(world.vault)}
-    return subprocess.run(["bash", "-c", command], cwd=here, env=env, capture_output=True, text=True, encoding="utf-8", timeout=20,
-                          check=False).stdout
+    return subprocess.run(["bash", "-c", command], cwd=here, env=env, capture_output=True, text=True, encoding="utf-8", errors="replace",
+                          stdin=subprocess.DEVNULL, timeout=20, check=False).stdout
 
 
 @needs_bash
