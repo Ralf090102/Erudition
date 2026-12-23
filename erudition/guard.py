@@ -11,9 +11,11 @@ It reads each git invocation in the command (global options such as
 - `reset --hard`, `clean -f…`, `branch -D`, `checkout .`, `restore .`.
 
 A command split over lines with backslashes is judged as the one bash makes
-of it (`joined`). Quotes are ignored and every `git` word is checked, so
-`sh -c "git push -f"` is caught; the cost is that a commit message quoting a
-blocked command is blocked too (write such text with a file tool instead).
+of it (`joined`). It is read twice. Once with quotes ignored and every `git`
+word checked, so `sh -c "git push -f"` is caught; the cost is that a commit
+message quoting a blocked command is blocked too (write such text with a file
+tool instead). Once in the shell's own words, so a quoted value or path hides
+no git command (`git -c user.name="T Y" commit`).
 Started as a port of mattpocock/skills' git-guardrails-claude-code script,
 which blocks every push.
 
@@ -24,8 +26,10 @@ place (`cd "$X" && git push`); a command that opens or changes the vault's
 `machines.toml` or `access.lock` (see `_vaults_access_file`: naming them is
 fine); `erudition ui` with CLAUDE_CONFIG_DIR unset or changed, which opens
 another account's page (`_starts_anothers_page`), and a command that opens
-the vault's `ui.json` or `ui-logins.json` (`_PageFiles`), both against
-accidents: what a script hides from the command line gets through (v21/05);
+the vault's `ui.json` or `ui-logins.json`, or its `.erudition` folder as a
+whole (`_PageFiles`), both against accidents: what a script hides from the
+command line gets through (v21/05); a command so big that judging it would
+outlast the hook, after which it would run (`TooMuchError`);
 `erudition access approve|migrate|purge`, `erudition zone …`
 and `erudition scope add` under any module or script name, and a Python
 command that calls the access-changing code (`write_lock`, `access_cli`,

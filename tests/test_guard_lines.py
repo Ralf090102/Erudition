@@ -215,6 +215,14 @@ def test_a_folder_only_the_shell_knows_cant_be_placed(world, capsys, command):
     assert _judged(world, capsys, command) == 2
 
 
+def test_a_home_nobody_has_cant_be_placed(world, capsys):
+    """For the personal account a crash here would skip the review policy."""
+    command = "cd ~nobody-here/x && gh pr merge 5"
+    assert [call.here for call in git_guard.walk(command, "/srv") if call.program == "gh"] == [None]
+    assert _judged(world, capsys, "cd ~nobody-here/x && git push") == 2
+    assert _judged(world, capsys, "git -C ~nobody-here/x status") == 0
+
+
 @pytest.mark.parametrize("command", [
     'git -c user.name="T Y" commit -m "fix: the push --force case"', "git -C '<code>/Playground' commit -m 'say \"git status\"'",
     'git -c user.name="T Y" log -1 && git -c core.x="a b" push', "git commit -m \"it's $(date) o'clock\"", 'git -c "user.name=T Y" remote -v',
