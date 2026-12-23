@@ -298,8 +298,9 @@ Four releases in one plan; no ticket starts after 2027-01-03, and what hasn't st
 | 03 | [page-speed](v21/tickets/03-page-speed/prd.md) | ready | 25 | 4 |
 | 04 | [story-reads](v21/tickets/04-story-reads/prd.md) | ready | 25 | 4 |
 | 05 | [small-fixes](v21/tickets/05-small-fixes/prd.md) | ready | – | 1 |
+| 28 | [guard-reader](v21/tickets/28-guard-reader/prd.md) | ready (split from 05; 0.21.0 if it passes in time, else 0.22.0) | 05 | beside 2 to 4 |
 | 06 | [release-21](v21/tickets/06-release-21/prd.md) | ready | 03, 04, 05, 25 | 5 |
-| 07 | [install-facts](v21/tickets/07-install-facts/prd.md) | ready | – | 1 |
+| 07 | [install-facts](v21/tickets/07-install-facts/prd.md) | done: every question answered by a command on both systems, in scratch folders; the real installs are the same before and after by a listing of every file. Relocatable folders, renamed once checked; a shell script as the launcher on the Mac (4 to 10 ms a hook), a launcher stub on Windows (39 to 41 ms); a pointer replaced by rename, with a second try on Windows; nothing to close on either, for the first move by a bridge in the old install on Windows. 09, 26 and 12 amended: [evidence/install.md](v21/evidence/install.md). orchestrated · claude-opus-5-6 · read by the coordinator · pass · 0 | – | 1 |
 | 08 | [pins](v21/tickets/08-pins/prd.md) | ready | 06 | 6 |
 | 09 | [versions](v21/tickets/09-versions/prd.md) | ready | 07, 08 | 7 |
 | 26 | [move-and-back](v21/tickets/26-move-and-back/prd.md) | ready | 09 | 8 |
@@ -309,13 +310,13 @@ Four releases in one plan; no ticket starts after 2027-01-03, and what hasn't st
 | 13 | [compaction](v21/tickets/13-compaction/prd.md) | ready | 06 | 6 |
 | 14 | [subagents](v21/tickets/14-subagents/prd.md) | ready | 13 | 7 |
 | 15 | [memory-hygiene](v21/tickets/15-memory-hygiene/prd.md) | ready | 06 | 7 |
-| 16 | [correction-count](v21/tickets/16-correction-count/prd.md) | ready | – | 1 |
+| 16 | [correction-count](v21/tickets/16-correction-count/prd.md) | done: the bar is met. Four causes that nothing covers came up on three days or more in the work account alone (7, 6, 4 and 3 days) and in both together (9, 8, 5 and 4). 429 and 327 typed prompts since 2026-12-07, 72 and 43 corrections; a second reader agreed on 35 of 40; the word list misses 3 and 4 of 100. Both accounts keep transcripts for 365 days, so the deadline of early January falls away. `pytest tests/test_corrections.py` 50 passed, 23 deliberate breaks caught. The critic failed it on rows missing from the evidence, two untested protections and a mistyped day that could move a cause over the bar; all fixed, the tests seen failing: [evidence/corrections.md](v21/evidence/corrections.md). orchestrated · claude-opus-5-6 · 1 · fail, then fixed by the coordinator · 0 | – | 1 |
 | 17 | [promotion](v21/tickets/17-promotion/prd.md) | draft (only if 16 passes its bar) | 16 | 8 |
 | 18 | [release-23](v21/tickets/18-release-23/prd.md) | ready | 13, 14, 15; 12 unless it waits for the user | 11 |
 | 19 | [access-plan](v21/tickets/19-access-plan/prd.md) | ready | 18 | 12 |
 | 22 | [scoped-lint](v21/tickets/22-scoped-lint/prd.md) | ready | 18 | 12 |
 | 20 | [access-page](v21/tickets/20-access-page/prd.md) | ready (the user sees it before its merge) | 19 | 13 |
 | 21 | [rule-checks](v21/tickets/21-rule-checks/prd.md) | ready | 22 | 13 |
-| 27 | [guard-checks](v21/tickets/27-guard-checks/prd.md) | ready | 19 | 13 |
+| 27 | [guard-checks](v21/tickets/27-guard-checks/prd.md) | ready | 19, 28 | 13 |
 | 23 | [release-24](v21/tickets/23-release-24/prd.md) | ready | 19, 21, 22, 27; 20 on the user's word | 14 |
 | 24 | [smoke-run](v21/tickets/24-smoke-run/prd.md) | ready | the last release that was made | 15 |

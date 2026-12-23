@@ -32,6 +32,7 @@ Facts measured that day, on this repo's work account and the running page:
 | 03 page-speed | The project page and Inputs, and a check of the speed targets | 0.21.0 |
 | 04 story-reads | Story shows what the shell read, and hides routine commands | 0.21.0 |
 | 05 small-fixes | Known small bugs with a known fix | 0.21.0 |
+| 28 guard-reader | git-guard reads commands as the shell does and refuses a work account what it can't read | 0.21.0 or 0.22.0 |
 | 06 release-21 | Docs, sweep, 0.21.0 | 0.21.0 |
 | 07 install-facts | Spike: how versions can sit side by side on Windows and macOS | 0.22.0 |
 | 08 pins | A pins file, `erudition pin`, who published a version | 0.22.0 |
@@ -112,6 +113,19 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 - The shared test files (the canary sweep, `test_ui_routes.py`, `page_world.py`, `ui_world.py`, the recorded fixtures) may be touched by any ticket: each adds its own functions at a file's end, and the coordinator resolves the merge and records the fixtures again.
 - `README.md`, `DESIGN.md`, `DIRECTION.md` and `CLAUDE.md` are changed by the release tickets only; a builder returns the sentences it needs there.
 - A time limit in a test is held to the machine's own pace (`tests/pace.py`).
+- Several agents test on one machine at once: end only processes you started, each by its own pid, never all that a name or a folder pattern finds.
+- **A probe that writes runs inside pytest, from a file in the worktree's `tests/`,** so that `conftest.py` gives it a temp home, and asserts that `Path.home()` is one. A probe run from elsewhere on 2026-12-23 overwrote the machine's own `~/.gitconfig`.
+- Independent checks run side by side in one call, so that a full round takes minutes.
 - The repo is public: no private project, account, machine or note name in specs, evidence, tests or commits.
 
 ## Amendments
+
+- 2026-12-23, during wave 1: 05 gets a thirteenth fix, keys that begin with `sk_` or `rk_`, which `redact` didn't know (found by 16 in a real prompt).
+- 2026-12-23: a wave is merged on a branch of its own (`v21/wave-N`), checked there whole and brought to `main` as one PR.
+- 2026-12-23, 07 answered every question on macOS and Windows (`evidence/install.md`): 09, 26 and 12 are amended. Nothing has to be closed on either system, for an upgrade or for the first move, so the last upgrade "the old way" falls away. The package will hold a 108 KB launcher stub for Windows, with its licence. A launcher that finds no version refuses a work account's command in place of skipping the guard.
+- 2026-12-23, wave 1: 05's one red run (`test_no_link_is_kept_anywhere`, connection refused) came from another builder's script that ended every page server of any test vault. Ending the server between the link and its opening gives the same failure at the same line. Hence the new rule on ending processes.
+- 2026-12-23, 01's first review failed it: a tab that closed or reloaded before it noticed the stop gave its key to whatever held the port. Now a login counts only at the port it was made at, and a leaving tab sends a value that is good for its goodbye alone. It beat logging a tab out whenever it is reloaded while the server is stopped, which would undo D4.
+- 2026-12-23, 05's first review failed it: a line break got its new page rule past, and older rules too, so 05 gets 14 (split commands), 15 (no command slow enough to outlast the hook) and 16 (a quoted value hid the git command after it; two of the coordinator's own commits passed that way). All three make the guard stricter and change nothing an account may do.
+- 2026-12-23, on the user's word after two failed reviews of 05: its guard part (12, 14, 15, 16) becomes **28 guard-reader**, with another approach: today's checks stay untouched, one real reader stands beside them, and what it can't read is refused for a work account. That covers the class; chasing single forms had grown to 830 lines and didn't end. The other twelve fixes ship in wave 1.
+- 2026-12-23, on the user's word: a work account's shell may not read the vault as a whole (28 rule 7).
+- 2026-12-23, on the user's word: 01 gets a third round for six small findings, fixed by the coordinator and reviewed by a fresh critic for those only.
