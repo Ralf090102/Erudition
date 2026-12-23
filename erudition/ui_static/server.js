@@ -49,7 +49,7 @@ const UPDATED = "Erudition was updated. This page reloads once your text is save
    would say them again at each try. */
 function tell(text) {
   if ($("gone").textContent !== text) $("gone").textContent = text;
-  $("gone").hidden = !text;
+  if ($("gone").hidden !== !text) $("gone").hidden = !text;
 }
 function setGone(why) {
   S.gone = !!why;

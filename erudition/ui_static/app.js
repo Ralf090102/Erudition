@@ -58,21 +58,37 @@ const left = new Map();
 
 /* --- drawing --- */
 
-const TEXT = "textarea, input:not([type=checkbox])", FIELD = `${TEXT}:not([type=radio])`, DAY_MS = 10_000, SAVED_MS = 1_000;
+/* The fields a person types text in. A radio button, a switch and a drop-down
+   that is closed can have the focus for hours and hold nothing back. */
+const TEXT = "textarea, input:is([type=text], [type=search], [type=number])", DAY_MS = 10_000, SAVED_MS = 1_000;
 /* A drop-down's list that is down, of which no event says when it closes. A
    browser that can't tell says so of the drop-down with the focus. */
-const DOWN = CSS.supports("selector(select:open)") ? "select:open" : "select", CLOSED_MS = 200;
+const TELLS = CSS.supports("selector(select:open)"), DOWN = TELLS ? "select:open" : "select", CLOSED_MS = 200;
 const isDown = () => !!$("app").querySelector(DOWN)?.matches(":focus");
 const keys = () => new Map([...document.querySelectorAll("[data-k]")].reverse().map(el => [el.dataset.k, el]));
-let pressed = false, composing = false, waits = null, looking = 0;
 
-/* A button that is held down or a word an input method is composing would be
-   lost with its element, so a drawing waits for the end of both. */
+/* What a drawing would take out of a person's hands. A press (of the pointer
+   or the space bar) and a word an input method is composing are lost with
+   their element, so every drawing waits for their end. A selection and a
+   list that is down are lost too: only what the person does just now is drawn
+   over them, and the answer to a click over a selection older than the
+   click. News waits for typing as well. */
+const holding = new Set();
+let waits = null, looking = 0, chosenAt = 0, actedAt = 0;
+const isActing = () => !!window.event?.isTrusted;
+const isReady = () => $("app").getAttribute("aria-busy") === "false";
+function isChoosing() {
+  const chosen = getSelection();
+  return !chosen.isCollapsed && ["app", "bar", "rail-body"].some(id => $(id).contains(chosen.anchorNode));
+}
+const isTaken = () => isReady() && (isChoosing() && chosenAt > actedAt || TELLS && isDown());
+const isReading = () => isReady() && ($("app").contains(document.activeElement) && document.activeElement.matches(TEXT) || isDown() || isChoosing());
+
 function draw() {
   if (S.out || !S.entry) return;
-  if (pressed || composing) {
-    [waits, S.focus] = ["now", null];
-    return;
+  if (holding.size || !isActing() && isTaken()) {
+    S.focus = null;
+    return wait("now");
   }
   waits = null;
   const view = VIEWS[S.route.name], at = document.activeElement, top = scrollY, wanted = S.focus, typing = typedIn;
@@ -80,7 +96,7 @@ function draw() {
   const caret = [at?.selectionStart, at?.selectionEnd];
   S.focus = null;
   $("page").className = `on-${S.route.name}`;
-  $("app").replaceChildren(...[view.view()].flat(Infinity).filter(Boolean));
+  live.redraw($("app"), view.view());
   $("app").setAttribute("aria-busy", String(!view.ready()));
   document.title = rail.tabTitle(view.title());
   rail.drawBand(view);
@@ -93,9 +109,12 @@ function draw() {
   if (view.ready()) settle();
 }
 /* The focus goes to what is asked for, else stays where it was, else goes to
-   the nearest control before it that is still there. */
+   the nearest control before it that leads somewhere: a press meant for the
+   one that is gone does nothing there. */
 function refocus(wanted, had, order, caret) {
-  const now = keys(), before = order.slice(0, order.indexOf(had)).reverse().filter(key => !now.get(key)?.matches(TEXT));
+  const at = document.activeElement;
+  if (!wanted && at.dataset.k === had && $("app").contains(at)) return;
+  const now = keys(), before = order.slice(0, order.indexOf(had)).reverse().filter(key => now.get(key)?.matches(live.LEADS));
   for (const key of [wanted, had, ...before, "title"]) {
     const el = now.get(key);
     el?.focus({preventScroll: true});
@@ -104,35 +123,42 @@ function refocus(wanted, had, order, caret) {
     return;
   }
 }
-function isReading() {
-  const at = document.activeElement, chosen = getSelection();
-  return $("app").contains(at) && at.matches(TEXT) || isDown()
-    || !chosen.isCollapsed && ["app", "bar", "rail-body"].some(id => $(id).contains(chosen.anchorNode));
-}
 function drawSoon() {
-  if (isReading() && $("app").getAttribute("aria-busy") === "false") wait();
+  if (holding.size || isReading()) wait("soon");
   else draw();
 }
-/* What waits is drawn after the click or the input that ends the wait. */
-function wait() {
-  waits ??= "soon";
+/* What waits is looked at again after each click or input that may end the
+   wait, and drawn as it would be if it came then. */
+function wait(how) {
+  waits = waits === "now" ? waits : how;
   clearTimeout(looking);
   if (isDown()) looking = setTimeout(drawWaiting, CLOSED_MS);
 }
 function drawWaiting() {
-  if (waits) setTimeout(() => { if (waits && !pressed && !composing && (waits === "now" || !isReading())) draw(); else if (waits) wait(); });
+  if (waits) setTimeout(() => { if (waits) waits === "now" ? draw() : drawSoon(); });
 }
-const press = down => { pressed = down; drawWaiting(); };
-addEventListener("pointerdown", event => { if (event.button === 0 && !event.ctrlKey) press(true); }, true);
-for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => press(false), true);
-addEventListener("blur", () => press(false));
-addEventListener("pointermove", event => { if (pressed && !event.buttons) press(false); }, true);
-addEventListener("compositionstart", () => { composing = true; }, true);
-addEventListener("compositionend", () => { composing = false; drawWaiting(); }, true);
-for (const end of ["focusout", "selectionchange"]) document.addEventListener(end, drawWaiting);
+function hold(what, isHeld) {
+  isHeld ? holding.add(what) : holding.delete(what);
+  if (!isHeld) drawWaiting();
+}
+addEventListener("pointerdown", event => { if (event.button === 0 && !event.ctrlKey) hold("pointer", true); }, true);
+for (const end of ["pointerup", "pointercancel"]) addEventListener(end, () => hold("pointer", false), true);
+addEventListener("pointermove", event => { if (holding.has("pointer") && !event.buttons) hold("pointer", false); }, true);
+/* Beside another key the system may take the bar's release. */
+addEventListener("keydown", event => { if (event.key === " " && !event.metaKey && !event.ctrlKey && !event.altKey) hold("space", true); }, true);
+addEventListener("keyup", event => { if (event.key === " " || event.key === "Meta") hold("space", false); }, true);
+addEventListener("blur", event => { if (event.target === window) for (const what of ["pointer", "space"]) hold(what, false); });
+addEventListener("compositionstart", () => hold("word", true), true);
+addEventListener("compositionend", () => hold("word", false), true);
+document.addEventListener("focusout", drawWaiting);
+document.addEventListener("selectionchange", () => {
+  chosenAt = performance.now();
+  drawWaiting();
+});
+addEventListener("click", event => { if (event.target.closest?.("a, button, summary, label, input")) actedAt = performance.now(); }, true);
 /* The rail's news waits as the view's does. */
 addEventListener("home-changed", () => {
-  if (pressed || composing || isReading()) wait();
+  if (holding.size || isReading()) wait("soon");
   else rail.drawRail();
 });
 
@@ -266,7 +292,7 @@ addEventListener("input", event => { typedIn = nameOf(event.target); }, true);
 addEventListener("change", () => { [leftAt, typedIn] = [performance.now(), null]; }, true);
 function isTyping() {
   const at = document.activeElement;
-  return at !== $("q") && !!at?.matches(FIELD) && nameOf(at) === typedIn && !!at.value || performance.now() - leftAt < SAVED_MS || !!document.querySelector("[aria-invalid=true]");
+  return at !== $("q") && !!at?.matches(TEXT) && nameOf(at) === typedIn && !!at.value || performance.now() - leftAt < SAVED_MS || !!document.querySelector("[aria-invalid=true]");
 }
 /* A message with a button offers to undo what isn't sent yet, or was just done. */
 onReturn(() => {

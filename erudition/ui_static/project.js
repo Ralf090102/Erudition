@@ -31,8 +31,10 @@ const WEB = /^https?:\/\//i;
    first that were opened; `ticking`, the ticks sent and not yet read back;
    `roadmaps` and `inputs`, each `{asked, given, error}`, `given` undefined
    until answered;
-   `linksAs`, "graph" or "list" once a person picked one for the Links. */
-const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), told: null, linksAs: new Map(), host: null};
+   `linksAs`, "graph" or "list" once a person picked one for the Links;
+   `goals`, the objectives as they were drawn last, since a box that keeps
+   the focus may be from an older drawing. */
+const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), told: null, linksAs: new Map(), host: null, goals: []};
 const pathOf = route => route.arg;
 /* The server's error as the end of a sentence, with one full stop. */
 const sentence = error => `${String(error).replace(/\.$/, "")}.`;
@@ -128,8 +130,8 @@ async function readInputs(path) {
   drawSoon();
 }
 const versionKey = (path, name) => `roadmap ${path} ${name}`;
-async function earlier(path, doc) {
-  const kept = P.earlier.get(path) ?? {items: [], page: 0, asking: false, error: null};
+async function earlier(path) {
+  const doc = P.docs.get(path), kept = P.earlier.get(path) ?? {items: [], page: 0, asking: false, error: null};
   if (kept.asking) return;
   P.earlier.set(path, Object.assign(kept, {asking: true, error: null}));
   draw();
@@ -138,7 +140,9 @@ async function earlier(path, doc) {
   if (P.earlier.get(path) !== kept) return;
   if (said.error) kept.error = said.error;
   else Object.assign(kept, {items: [...kept.items, ...said.activity.items], page: kept.page + 1});
-  if (doc === P.docs.get(path)) drawSoon();
+  drawSoon();
+  const now = P.docs.get(path);
+  if (now && !sameActivity(doc.activity, now.activity)) reread(path, now);
 }
 addEventListener("home-changed", () => { if (S.route.name === "project" && P.host !== hostNow()) drawSoon(); });
 const hostNow = () => homeDoc()?.host ?? null;
@@ -229,6 +233,7 @@ function objectives(doc) {
   }
   const ticks = P.ticking.get(path) ?? new Map(), keys = unique(list.items.map(item => item.text));
   const items = list.items.map((item, at) => ({...item, key: `${path} ${keys[at]}`, done: ticks.get(item.line) ?? item.done}));
+  P.goals = items;
   const next = items.find(item => !item.done && !item.in_thread);
   const open = items.filter(item => !item.done), done = items.filter(item => item.done);
   const [doneShown, more] = limited(`done ${path}`, done, DONE_SHOWN);
@@ -242,7 +247,7 @@ function objectives(doc) {
 }
 function goal(path, item, writable, isNext) {
   const box = h("input", {type: "checkbox", "data-k": `objective ${item.key}`, disabled: !writable,
-    onchange: event => tick(path, item, event.target.checked)});
+    onchange: event => tick(path, P.goals.find(one => one.key === item.key) ?? item, event.target.checked)});
   box.checked = item.done;
   const state = item.done ? (item.done_on ? when(item.done_on) : "Done") : item.in_thread ? "In a thread now" : isNext ? "Next" : null;
   return h("li", {class: `objective in${Math.min(item.depth, 3)}${item.done ? " done" : ""}`},
@@ -334,7 +339,7 @@ function activity(doc) {
       h("div", {}, h("p", {}, (LINE[item.kind] ?? plain)(plain(item.text))), item.outcome ? h("p", {class: "small muted"}, plain(item.outcome)) : null))))
       : h("p", {class: "muted"}, "Nothing has happened here yet."),
     kept?.error ? bad(`The earlier lines couldn't be read: ${sentence(kept.error)}`) : null,
-    left ? h("p", {class: "earlier"}, btn(kept?.asking ? "Reading\u2026" : `${left} earlier`, () => earlier(doc.path, doc), `earlier ${doc.path}`, "text mono")) : null);
+    left ? h("p", {class: "earlier"}, btn(kept?.asking ? "Reading\u2026" : `${left} earlier`, () => earlier(doc.path), `earlier ${doc.path}`, "text mono")) : null);
 }
 function linkTo(node, nodes) {
   const name = nameOf(node, nodes);

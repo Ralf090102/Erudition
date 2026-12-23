@@ -8,7 +8,7 @@ import {S, $, address, drawSoon} from "./state.js";
 import {h} from "./dom.js";
 import {plural} from "./format.js";
 import {read} from "./server.js";
-import {loading} from "./live.js";
+import {loading, redraw} from "./live.js";
 import {needs, held} from "./drafts.js";
 import * as look from "./look.js";
 
@@ -84,8 +84,8 @@ export function drawRail() {
 }
 function keepFocus(el, build) {
   const had = el.contains(document.activeElement) ? document.activeElement.dataset.k : null;
-  el.replaceChildren(...build().flat(Infinity).filter(Boolean));
-  if (had) el.querySelector(`[data-k="${CSS.escape(had)}"]`)?.focus({preventScroll: true});
+  redraw(el, build());
+  if (had && !el.contains(document.activeElement)) el.querySelector(`[data-k="${CSS.escape(had)}"]`)?.focus({preventScroll: true});
 }
 const current = place => place === currentPlace() ? "page" : null;
 /* A place chosen in the sheet closes it; the new view's drawing takes the

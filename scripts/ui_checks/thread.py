@@ -5,6 +5,7 @@ Run by scripts/ui_check.py, which gives every name used here."""
 from __future__ import annotations
 
 from ui_check import *  # noqa: F403
+from ui_checks.shell import settled
 from ui_checks.views import peek_of, peeks
 
 
@@ -1713,3 +1714,62 @@ def check_the_split_and_how_it_got_here_follow_the_thread(site: Callable[..., Si
     page.wait_for_timeout(3_000)
     assert count("/api/split") == count("/api/load-tree") == 1, asked
 
+
+
+def writes_on(s: Site, log: page_world.Transcript, tokens: int) -> None:
+    """The agent of the thread reads one more note, which leaves it at `tokens`."""
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 400, tokens)
+    save(s.vault, log)
+
+
+def check_a_button_held_with_the_space_bar_is_pressed(site: Callable[..., Site]) -> None:
+    """As one held with the pointer: news waits until the bar is let go. A
+    bar let go in another program holds nothing back for good."""
+    s = site(shop, page_world)
+    page, log = s.beside(SHOP), talk(s.vault)
+    settled(page)
+    button = page.get_by_role("button", name=HOW)
+    button.focus()
+    page.keyboard.down("Space")
+    before = page.locator(".thread-panel .numeral").inner_text()
+    writes_on(s, log, 120_000)
+    page.wait_for_timeout(WITHIN + 500)
+    assert page.locator(".thread-panel .numeral").inner_text() == before, "it moved under the press"
+    page.keyboard.up("Space")
+    page.get_by_role("button", name="What fills it").wait_for(timeout=1_000)
+    numeral(page, "72%").wait_for(timeout=WITHIN)
+
+    page.keyboard.down("Space")
+    page.evaluate("dispatchEvent(new Event('blur'))")
+    writes_on(s, log, 130_000)
+    numeral(page, "78%").wait_for(timeout=2 * WITHIN)
+
+
+def check_a_mark_of_the_ridge_keeps_the_focus_and_its_tip(site: Callable[..., Site]) -> None:
+    """While the thread writes on, on its own page and on Home: by its place
+    in time, so the tip moves with it. One closed with Escape stays closed,
+    and one that is gone gives the focus to the mark before it."""
+    s = site(shop, page_world)
+    page, log = s.beside(SHOP), talk(s.vault)
+    tokens = iter(range(100_000, 160_000, 5_000))
+    for at in ("#/thread", "#/"):
+        go(page, at)
+        settled(page)
+        marks, tip = page.locator("#app .ridge .at"), page.locator("#app .ridge .tip")
+        for dot in (marks.first, marks.last):
+            dot.focus()
+            had, words = focused(page), tip.inner_text()
+            assert words
+            for _ in range(2):
+                size = next(tokens)
+                writes_on(s, log, size)
+                soon(page, lambda size=size: f"{round(size / 1000)}k" in (page.locator("#app .ridge svg").get_attribute("aria-label") or ""))
+            assert focused(page) == had and tip.is_visible(), (at, had, focused(page))
+            now = f"\u00b7 {round(size / 1000)}k"
+            assert now in tip.inner_text() if had == "mark now" else tip.inner_text() == words, (words, tip.inner_text())
+            spot, point = tip.evaluate("tip => [tip.style.left, tip.style.top]"), page.evaluate("[document.activeElement.style.left, document.activeElement.style.top]")
+            assert spot == point, "the tip stands beside another mark"
+        page.keyboard.press("Escape")
+        writes_on(s, log, next(tokens))
+        page.wait_for_timeout(WITHIN)
+        assert focused(page) == "mark now" and not tip.is_visible(), "a tip that was closed came back"

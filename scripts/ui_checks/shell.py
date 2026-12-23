@@ -2044,6 +2044,184 @@ def check_what_a_person_holds_survives_ten_seconds_of_changes(site: Callable[...
     assert field.input_value() == "Half a thought" and ticket.is_visible(), "the opened list closed"
 
 
+def chosen(page: Page) -> str:
+    return page.evaluate("String(getSelection())")
+
+
+def check_a_selection_dragged_while_news_comes_is_kept(site: Callable[..., Site]) -> None:
+    """What waited for the end of the press waits on for what the press
+    leaves behind: the news of the page itself, and the answer to something
+    the person did before. It is drawn once the selection is let go."""
+    s = site(shop, page_world)
+    page = s.page
+    go(page, f"#/project/{BAKERY}")
+    activity = page.locator("section.activity")
+    answers_late = "import('/state.js').then(state => state.draw())"
+    for what in ("news before the drag", "news within the drag", "an answer before the drag", "an answer after the drag"):
+        settled(page)
+        line = f"Told by {what}"
+        box = page.locator(".project .fact p").first.bounding_box()
+        assert box
+        page.mouse.move(box["x"] + 2, box["y"] + 8)
+        page.mouse.down()
+        if what == "news within the drag":
+            page.mouse.move(box["x"] + 60, box["y"] + 8)
+        if what != "an answer after the drag":
+            log_line(s, line)
+            page.wait_for_timeout(WITHIN)
+        if what == "an answer before the drag":
+            page.evaluate(answers_late)
+        page.mouse.move(box["x"] + 160, box["y"] + 8, steps=5)
+        held = chosen(page)
+        page.mouse.up()
+        if what == "an answer after the drag":
+            log_line(s, line)
+            page.wait_for_timeout(WITHIN)
+            page.evaluate(answers_late)
+        page.wait_for_timeout(300)
+        assert held and chosen(page) == held, f"{what}: {held!r} became {chosen(page)!r}"
+        assert activity.get_by_text(line).count() == 0, f"{what}: it moved under the selection"
+        page.evaluate("getSelection().removeAllRanges()")
+        activity.get_by_text(line).wait_for(timeout=WITHIN)
+
+
+def check_an_older_selection_holds_no_answer_back(site: Callable[..., Site]) -> None:
+    """A click on a button leaves what is selected elsewhere selected: the
+    answer to that click still shows."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP)
+    settled(page)
+    page.evaluate("getSelection().selectAllChildren(document.querySelector('h1'))")
+    menu = page.get_by_role("button", name="Change: Holiday menu page")
+    menu.click()
+    page.evaluate("getSelection().selectAllChildren(document.querySelector('h1'))")
+    page.get_by_role("button", name="Move to Later").click()
+    toast(page, "Moved to Later.")
+    page.locator("#project summary", has_text="Later, 2").wait_for(timeout=WITHIN)
+
+
+def check_a_control_with_the_focus_holds_nothing_back(site: Callable[..., Site]) -> None:
+    """Only a field a person types text in does. Each kind of control the
+    page uses, as a click leaves it: a radio button and a switch of Settings, a
+    drop-down that is closed again, and an objective's box."""
+    s = site(shop, page_world)
+    page = s.page
+    lines = page.locator("#rail .places a", has_text="Log").locator(".count")
+    counted = lambda: int(lines.inner_text().split()[0])  # noqa: E731
+    for at, kind, control in (("#/settings/appearance", "radio", page.locator("#app label:has(input[type=radio])").first),
+                              ("#/settings/home", "checkbox", page.get_by_role("switch").first),
+                              ("#/settings/appearance", "select-one", page.get_by_role("combobox", name="Theme")),
+                              (f"#/project/{BAKERY}", "checkbox", page.get_by_role("checkbox", name="Holiday menu page"))):
+        go(page, at)
+        control.wait_for()
+        settled(page)
+        control.click()
+        if kind == "select-one":
+            control.click()
+        page.wait_for_timeout(1_200)
+        had = page.evaluate("[document.activeElement.type, document.activeElement.dataset.k]")
+        assert had[0] == kind, had
+        before = counted()
+        log_line(s, f"Tray beside a {kind}")
+        soon(page, lambda now=before: counted() == now + 1)
+        assert page.evaluate("[document.activeElement.type, document.activeElement.dataset.k]") == had
+
+
+def listen_in(page: Page) -> None:
+    """What a screen reader would read out by itself from now on: `focused`
+    counts each time an element gets the focus, `spoken` holds each message
+    that is put in a live region of the page or comes with one."""
+    page.evaluate("""() => { window.spoken = []; window.focused = 0; const live = '[role=status], [role=alert], [aria-live]';
+        addEventListener('focusin', () => { focused++; }, true);
+        new MutationObserver(all => { for (const {addedNodes} of all) for (const node of addedNodes) {
+            const el = node.nodeType === 1 ? node : node.parentElement;
+            for (const region of [el?.closest(live), ...(el?.querySelectorAll(live) ?? [])]) if (region?.textContent.trim()) spoken.push(region.textContent.trim());
+        } }).observe(document.body, {childList: true, subtree: true, characterData: true}); }""")
+
+
+def stands_on(site: Callable[..., Site], at: str, stops: Callable[[Locator], dict[str, Locator]]) -> tuple[Page, Callable[[int], None]]:
+    """The focus stands on each of the `stops` in the view `at` for three
+    changes of the vault and of the thread beside: it is never set again and
+    nothing is said. What a screen reader really says isn't known from this."""
+    s = site(shop, page_world)
+    page, log, more = s.beside(SHOP), talk(s.vault), iter(range(1, 1_000))
+    s.page.close()
+
+    def change(_: int) -> None:
+        n = next(more)
+        log_line(s, f"Tray {n}")
+        log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 400, 89_000 + 100 * n)
+        save(s.vault, log)
+
+    go(page, at)
+    settled(page)
+    for what, stop in stops(page.locator("#app")).items():
+        stop.focus()
+        had = focused(page)
+        listen_in(page)
+        all_the_while(page, 4, change)
+        assert page.evaluate("[focused, spoken]") == [0, []] and focused(page) == had, (at, what, page.evaluate("[focused, spoken]"), focused(page))
+    return page, change
+
+
+def check_nothing_is_read_out_twice_on_home(site: Callable[..., Site]) -> None:
+    stands_on(site, "#/", lambda app: {
+        "a link": app.get_by_role("link", name="Whole log"), "a button": app.get_by_role("button", name="Compact", exact=True),
+        "the end of the ridge": app.locator(".ridge .at").last, "a draft's button": app.get_by_role("button", name="Approve").first})
+
+
+def check_nothing_is_read_out_twice_on_a_thread(site: Callable[..., Site]) -> None:
+    stands_on(site, "#/thread", lambda app: {
+        "the title": app.locator("h1"), "a part that opens": app.locator("#fills .twisty").first,
+        "an objective": app.get_by_role("checkbox", name="Holiday menu page"), "a switch": app.get_by_role("switch").first})
+
+
+def check_nothing_is_read_out_twice_on_a_project(site: Callable[..., Site]) -> None:
+    """Nor is a message that stays, such as that a tick wasn't saved."""
+    page, change = stands_on(site, f"#/project/{BAKERY}", lambda app: {
+        "an objective": app.get_by_role("checkbox", name="Holiday menu page"), "a note of the graph": app.locator(".graph .node-link[tabindex='0']")})
+    page.route("**/api/objectives", lambda route: route.fulfill(json={"state": "changed", "warnings": []})
+               if "request" in (route.request.post_data or "") else route.continue_())
+    page.get_by_role("checkbox", name="Holiday menu page").click()
+    page.get_by_text("This changed meanwhile, so it wasn't saved.").wait_for()
+    settled(page)
+    listen_in(page)
+    all_the_while(page, 4, change)
+    assert page.evaluate("[focused, spoken]") == [0, []], page.evaluate("[focused, spoken]")
+    assert page.get_by_text("This changed meanwhile, so it wasn't saved.").is_visible()
+
+
+def check_a_control_that_keeps_the_focus_acts_on_what_it_shows(site: Callable[..., Site]) -> None:
+    """The page was drawn around it: its press is for the note, the thread
+    and the lines as they are now."""
+    s = site(shop, page_world)
+    page = s.page
+    go(page, f"#/project/{BAKERY}")
+    box = page.get_by_role("checkbox", name="Photos of the cakes")
+    settled(page)
+    box.focus()
+    page.evaluate("window.pressed = document.activeElement")
+    write_objectives(s.vault, "- [ ] Photos of the cakes", "- [ ] Photos of the cakes ^cakes")
+    log_line(s, "Greased the tins")
+    page.locator("section.activity").get_by_text("Greased the tins").wait_for(timeout=WITHIN)
+    assert page.evaluate("pressed === document.activeElement"), "the box didn't stay"
+    page.keyboard.press("Space")
+    toast(page, "Ticked.")
+    assert re.search(r"^- \[x\] Photos of the cakes .*\^cakes$", (s.vault / BAKERY).read_text(encoding="utf-8"), re.MULTILINE)
+
+
+def check_an_unchanged_bar_is_left_alone(site: Callable[..., Site]) -> None:
+    """Each answer says that the server is there. The bar for when it isn't
+    is touched only when that changes."""
+    s = site(normal)
+    settled(s.page)
+    s.page.evaluate("""() => { window.touched = 0; new MutationObserver(all => { touched += all.length; })
+        .observe(document.getElementById('gone'), {attributes: true, childList: true, characterData: true, subtree: true}); }""")
+    asked = requests_of(s.page)
+    s.page.wait_for_timeout(3_000)
+    assert len(asked) > 3 and s.page.evaluate("touched") == 0, s.page.evaluate("touched")
+
+
 def check_a_dropped_down_list_stays_while_things_change(site: Callable[..., Site]) -> None:
     """The page's one drop-down, in Settings, which draws again with Home's
     answer. Its element has to stay while the list is down: the browser
