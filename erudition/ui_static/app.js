@@ -74,7 +74,7 @@ const keys = () => new Map([...document.querySelectorAll("[data-k]")].reverse().
    over them, and the answer to a click over a selection older than the
    click. News waits for typing as well. */
 const holding = new Set();
-let waits = null, looking = 0, chosenAt = 0, actedAt = 0;
+let waits = null, looking = 0, chosenAt = 0, actedAt = 0, isDrawing = false;
 const isActing = () => !!window.event?.isTrusted;
 const isReady = () => $("app").getAttribute("aria-busy") === "false";
 function isChoosing() {
@@ -86,6 +86,7 @@ const isReading = () => isReady() && ($("app").contains(document.activeElement) 
 
 function draw() {
   if (S.out || !S.entry) return;
+  if (isDrawing) return wait("now");
   if (holding.size || !isActing() && isTaken()) {
     S.focus = null;
     return wait("now");
@@ -96,7 +97,10 @@ function draw() {
   const caret = [at?.selectionStart, at?.selectionEnd];
   S.focus = null;
   $("page").className = `on-${S.route.name}`;
-  live.redraw($("app"), view.view());
+  /* A field that goes says that it changed, and a button that it lost the
+     focus: what they ask for then is drawn after this. */
+  isDrawing = true;
+  try { live.redraw($("app"), view.view()); } finally { isDrawing = false; }
   $("app").setAttribute("aria-busy", String(!view.ready()));
   document.title = rail.tabTitle(view.title());
   rail.drawBand(view);
@@ -107,6 +111,7 @@ function draw() {
   typedIn = typing;
   if (scrollY !== top) scrollTo(scrollX, top);
   if (view.ready()) settle();
+  drawWaiting();
 }
 /* The focus goes to what is asked for, else stays where it was, else goes to
    the nearest control before it that leads somewhere: a press meant for the

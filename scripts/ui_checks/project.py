@@ -12,7 +12,7 @@ from __future__ import annotations
 import shutil
 
 from ui_check import *  # noqa: F403
-from ui_checks.shell import from_the_top
+from ui_checks.shell import from_the_top, settled
 from ui_checks.views import peek_of, peeks, read_on
 
 PROJECT = f"#/project/{BAKERY}"
@@ -1364,3 +1364,91 @@ def check_a_project_whose_note_is_deleted_says_so(site: Callable[..., Site]) -> 
     (s.vault / BAKERY).write_text(text, encoding="utf-8", newline="\n")
     exactly(page, "Holiday menu page").wait_for(timeout=WITHIN)
 
+
+
+THEIRS = "This is gone. Your text is still here to copy."
+
+
+def fields_with(page: Page, words: str) -> int:
+    """How many fields in the view hold `words`."""
+    return page.evaluate("words => [...document.querySelectorAll('#app input, #app textarea')].filter(el => el.value === words && el.offsetParent).length", words)
+
+
+def check_a_text_stays_when_its_projects_note_is_deleted(site: Callable[..., Site]) -> None:
+    """Half an objective, typed and left. It can be copied, given up, and is
+    back in its place with the note."""
+    s = site(shop, page_world)
+    page, note = s.page, s.vault / BAKERY
+    go(page, PROJECT)
+    settled(page)
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("Half a thought")
+    text = note.read_text(encoding="utf-8")
+    note.unlink()
+    page.wait_for_timeout(WITHIN + 500)
+    assert page.get_by_label("New objective").input_value() == "Half a thought"
+    page.get_by_role("button", name="Cancel").focus()
+    page.get_by_text("Nothing is at this address").wait_for(timeout=WITHIN)
+    page.get_by_text(THEIRS).wait_for(timeout=1_000)
+    assert fields_with(page, "Half a thought") == 1
+    no_findings(page)
+    note.write_text(text, encoding="utf-8", newline="\n")
+    page.get_by_label("New objective").wait_for(timeout=2 * WITHIN)
+    assert page.get_by_label("New objective").input_value() == "Half a thought"
+    note.unlink()
+    page.get_by_text(THEIRS).wait_for(timeout=2 * WITHIN)
+    page.get_by_role("button", name="Close").click()
+    page.get_by_text(THEIRS).wait_for(state="hidden", timeout=1_000)
+
+
+def check_a_text_stays_when_the_project_loses_its_objectives(site: Callable[..., Site]) -> None:
+    """The note stays and the heading they stood under goes."""
+    s = site(shop, page_world)
+    page, note = s.page, s.vault / BAKERY
+    go(page, PROJECT)
+    settled(page)
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("Half a thought")
+    page.get_by_role("button", name="Cancel").focus()
+    text = note.read_text(encoding="utf-8")
+    note.write_text(text[:text.index("## Objectives")] + text[text.index("## Decisions"):], encoding="utf-8", newline="\n")
+    exactly(page, "Holiday menu page").wait_for(state="hidden", timeout=2 * WITHIN)
+    assert fields_with(page, "Half a thought") == 1
+
+
+def check_a_draft_that_is_edited_keeps_its_place_on_the_project(site: Callable[..., Site]) -> None:
+    """The project's card shows the first thing that waits. Something more
+    pressing comes while a draft is edited there: the draft stays until the
+    person is done with it. Handled elsewhere, its text is still there."""
+    s = site(shop, page_world)
+    page, note, daily = s.page, s.vault / GARDEN_NOTE, s.vault / MARCH_10
+    go(page, f"#/project/{GARDEN_NOTE}")
+    settled(page)
+    card = page.locator("#app .first-wait")
+    card.get_by_role("button", name="Edit").click()
+    page.get_by_label("Outcome").fill("42 photos")
+    card.get_by_role("button", name="Cancel").focus()
+    note.write_text(re.sub("^blocked:.*$", "blocked: No rain yet", note.read_text(encoding="utf-8"), flags=re.MULTILINE), encoding="utf-8", newline="\n")
+    page.wait_for_timeout(WITHIN + 500)
+    assert fields_with(page, "42 photos") == 1 and "Draft Log line" in (card.text_content() or ""), card.text_content()
+    lines = daily.read_text(encoding="utf-8")
+    daily.write_text(re.sub(r"^.*Labelled the photos.*\n", "", lines, flags=re.MULTILINE), encoding="utf-8", newline="\n")
+    page.get_by_text(THEIRS).wait_for(timeout=2 * WITHIN)
+    assert fields_with(page, "42 photos") == 1
+    page.locator("#app .first-wait", has_text="No rain yet").wait_for(timeout=1_000)
+
+
+def check_a_button_of_the_projects_card_stays_under_the_focus(site: Callable[..., Site]) -> None:
+    """The next Enter is for the draft a person stands on, not for what came
+    in its place."""
+    s = site(shop, page_world)
+    page, note = s.page, s.vault / GARDEN_NOTE
+    go(page, f"#/project/{GARDEN_NOTE}")
+    settled(page)
+    card = page.locator("#app .first-wait")
+    card.get_by_role("button", name="Approve").focus()
+    note.write_text(re.sub("^blocked:.*$", "blocked: No rain yet", note.read_text(encoding="utf-8"), flags=re.MULTILINE), encoding="utf-8", newline="\n")
+    page.wait_for_timeout(WITHIN + 500)
+    assert focused(page) == "approve d2" and "Labelled the photos" in (card.text_content() or ""), (focused(page), card.text_content())
+    page.get_by_role("link", name="Open the note").first.focus()
+    page.locator("#app .first-wait", has_text="No rain yet").wait_for(timeout=WITHIN)

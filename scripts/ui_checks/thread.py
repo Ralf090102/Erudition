@@ -1773,3 +1773,46 @@ def check_a_mark_of_the_ridge_keeps_the_focus_and_its_tip(site: Callable[..., Si
         writes_on(s, log, next(tokens))
         page.wait_for_timeout(WITHIN)
         assert focused(page) == "mark now" and not tip.is_visible(), "a tip that was closed came back"
+
+
+def check_what_is_typed_stays_when_its_thread_is_gone(site: Callable[..., Site]) -> None:
+    """An objective, a draft and a word about compacting, typed on a thread's
+    page and left. The thread isn't known here any more, or is but has no
+    project and nothing to compact: each text can be copied. The server's
+    answers stand in for a thread that goes."""
+    s = site(shop, page_world)
+    page, gone, bare = s.beside(SHOP), "This is gone. Your text is still here to copy.", {"on": False, "lost": False}
+    settled(page)
+
+    def tags(route: Route) -> None:
+        got = route.fetch()
+        said = got.json()["tags"]
+        route.fulfill(response=got, json={"tags": {topic: "" if bare["lost"] and topic.startswith("thread:") else tag for topic, tag in said.items()}})
+
+    def without(route: Route) -> None:
+        got = route.fetch()
+        doc = got.json()
+        route.fulfill(response=got, json={**doc, "project": None, "context": {**doc["context"], "compact": False}, "drafts": []} if bare["on"] else doc)
+
+    page.route("**/api/changes", tags)
+    page.route("**/api/thread", without)
+    page.get_by_label("What the compaction should keep, if anything").fill("keep the prices")
+    page.get_by_role("button", name="Add an objective").click()
+    page.keyboard.type("Half a thought")
+    page.locator("#needs .item").first.get_by_role("button", name="Edit").click()
+    page.get_by_label("Outcome").fill("half an outcome")
+    page.locator("#fills .twisty").first.focus()
+    typed = ("keep the prices", "Half a thought", "half an outcome")
+    shown = lambda: [text for text in typed if page.evaluate(  # noqa: E731
+        "text => [...document.querySelectorAll('#app input, #app textarea')].filter(el => el.value === text && el.offsetParent).length === 1", text)]
+    assert shown() == list(typed), shown()
+    for way in ("on", "lost"):
+        bare[way] = True
+        writes_on(s, talk(s.vault), 90_000 + len(way))
+        page.locator("#project").wait_for(state="detached", timeout=2 * WITHIN) if way == "on" else page.get_by_text("It isn't known here any more").wait_for(timeout=2 * WITHIN)
+        assert shown() == list(typed), (way, shown())
+        assert page.get_by_text(gone).count() >= 2, way
+        no_findings(page)
+    bare.update(on=False, lost=False)
+    page.locator("#project").wait_for(timeout=3 * WITHIN)
+    assert shown() == list(typed) and page.get_by_text(gone).count() == 0, shown()

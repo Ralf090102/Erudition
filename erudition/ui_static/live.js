@@ -9,29 +9,34 @@ import {S} from "./state.js";
 import {h} from "./dom.js";
 import {question, tagOf} from "./server.js";
 
-const EVERY_MS = 1_000, LOAD_MS = 2_000, STUCK_MS = 30_000;
+const EVERY_MS = 1_000, LOAD_MS = 2_000, LIMIT_MS = 5_000, LONGEST_MS = 40_000;
 const loads = new Map();
 let shown = () => [], timer = 0, asking = false, atOnce = false;
 
-/* `topics()` gives what the page shows now, each `{name, held(), load(),
-   lost()}`: the document it has, how to load it, and what to do when there is
-   none any more. */
+/* `topics()` gives what the page shows now, each `{name, held(),
+   load(limit), lost()}`: the document it has, how to load it and wait for it
+   no longer than `limit` ms, and what to do when there is none any more. */
 export const follow = topics => { shown = topics; };
 
 const loadOf = name => {
-  if (!loads.has(name)) loads.set(name, {under: 0, at: -Infinity, failed: false, tried: undefined});
+  if (!loads.has(name)) loads.set(name, {under: 0, at: -Infinity, failed: false, tried: undefined, refused: false, limit: LIMIT_MS});
   return loads.get(name);
 };
 /* The answer to a load of the topic `name`, which every load of it goes
    through. `tried` is the tag that asked for a load which failed: only
-   another tag asks for the next. A load that nobody answered tried nothing. */
+   another tag asks for the next. A load that nobody answered tried nothing.
+   One that isn't answered within the `limit` is given up, so what changes
+   after it isn't held up; a server that is only slow gets twice as long the
+   next time. */
 export async function loading(name, answer) {
-  const load = loadOf(name);
+  const load = loadOf(name), at = performance.now();
   load.under++;
-  load.at = performance.now();
+  load.at = at;
   try {
-    const said = await answer;
+    const said = await answer, took = performance.now() - at;
     load.failed = !!said.error;
+    if (took < LIMIT_MS) load.limit = LIMIT_MS;
+    else if (load.failed && !said.status) load.limit = Math.min(2 * load.limit, LONGEST_MS);
     if (tagOf(said) !== undefined) load.tried = load.failed ? tagOf(said) : undefined;
     else if (load.failed && !said.status) load.tried = undefined;
     return said;
@@ -63,30 +68,40 @@ async function ask() {
   }
 }
 /* Loads what changed, and says when to ask again. A question that the server
-   can't answer is a tag of its own: each document is loaded once, and its
-   view says what is wrong. */
+   refuses says nothing of any document: each is loaded once, so its view says
+   what is wrong, and then not again until a question is answered. */
 async function compare() {
   const had = new Map(shown().map(topic => [topic.name, tag(topic)]));
   const said = await question(Object.fromEntries(had));
   if (!said || !seen()) return EVERY_MS;
+  if (!said.error) for (const load of loads.values()) load.refused = false;
   const waits = shown().filter(topic => had.has(topic.name))
-    .map(topic => changed(topic, had.get(topic.name), said.error ?? said.tags[topic.name]));
+    .map(topic => said.error ? refused(topic) : changed(topic, had.get(topic.name), said.tags[topic.name]));
   return Math.min(EVERY_MS, ...waits);
 }
 /* What the answer means for one topic, and in how long it may be loaded. An
    answer is about the document that was named: one loaded or asked for since
    is newer. */
 function changed(topic, had, now) {
-  const load = loadOf(topic.name), since = performance.now() - load.at;
-  if (tag(topic) !== had || load.under && since < STUCK_MS) return EVERY_MS;
+  const load = loadOf(topic.name);
+  if (tag(topic) !== had || isUnderWay(load)) return EVERY_MS;
   if (now === "") {
     if (had) topic.lost();
     return EVERY_MS;
   }
   if (now === load.tried || now === had && !load.failed) return EVERY_MS;
+  return again(topic, load, () => { load.tried = now; });
+}
+function refused(topic) {
+  const load = loadOf(topic.name);
+  return load.refused || isUnderWay(load) ? EVERY_MS : again(topic, load, () => { load.refused = true; });
+}
+const isUnderWay = load => load.under > 0 && performance.now() - load.at < load.limit;
+function again(topic, load, note) {
+  const since = performance.now() - load.at;
   if (since < LOAD_MS) return LOAD_MS - since;
-  load.tried = now;
-  topic.load();
+  note();
+  topic.load(load.limit);
   return EVERY_MS;
 }
 next(EVERY_MS);

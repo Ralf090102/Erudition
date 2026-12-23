@@ -8,6 +8,7 @@ here proves when the real ones know of what a transcript shows."""
 from __future__ import annotations
 
 import sys
+import threading
 import time
 from collections.abc import Callable
 
@@ -154,13 +155,22 @@ def test_a_question_waits_a_moment_for_t3_code_and_no_longer(vault, listened):  
 
 
 def test_an_accounts_question_never_waits_for_a_thread_it_may_not_see(vault, listened):  # noqa: F811
+    """T3 Code is being asked about it: the page of the account whose thread
+    it is waits for the word, and nothing tells the other one."""
     page = listened()
     theirs = page.beside("acme")
     append(vault, "thread-garden", ASKED)
     page.slow = 1.5
+    ours = threading.Thread(target=page.tags, args=("home",))
+    ours.start()
+    until = time.monotonic() + 5
+    while not page.asked and time.monotonic() < until:
+        time.sleep(0.01)
     began = time.monotonic()
     theirs.tags("home")
-    assert time.monotonic() - began < 1 and page.asked == []
+    took, still_waits = time.monotonic() - began, ours.is_alive()
+    ours.join()
+    assert page.asked_about() and still_waits and took < 1
 
 
 # --- doctor -------------------------------------------------------------------------------------

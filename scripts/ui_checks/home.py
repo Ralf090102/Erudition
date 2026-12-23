@@ -17,6 +17,7 @@ import copy
 import sys
 
 from ui_check import *  # noqa: F403
+from ui_checks.shell import settled, sowing
 
 DAY = "Tuesday 10 March"
 """`ui_world.NOW`'s day, the band's title."""
@@ -1155,3 +1156,85 @@ def check_an_account_tag_sits_on_the_neutral_surface(site: Callable[..., Site]) 
           const said = getComputedStyle(i).backgroundColor; i.remove(); return said; }""")
         grounds = page.locator("#app .tag").evaluate_all("all => all.map(tag => getComputedStyle(tag).backgroundColor)")
         assert set(grounds) == {probe}, (appearance, grounds, probe)
+
+
+def fills_up(s: Site, log: page_world.Transcript, tokens: int) -> None:
+    log.tool("mcp__my-notes__read_note", {"path": OVEN}, "x" * 4_000, tokens)
+    threadpage.bind(s.vault, "thread-sowing", str(log.save(s.vault.parent / "home" / ".claude")))
+
+
+def check_the_panel_keeps_its_thread_while_a_person_is_in_it(site: Callable[..., Site]) -> None:
+    """Another thread becomes the fullest. What is typed about compacting
+    stays in view with its own button, and is what that button sends. Once
+    the person has left the panel it shows the fullest thread."""
+    s = site(shop, page_world)
+    page, sent = s.page, []
+    page.route("**/api/compact", lambda route: (sent.append(route.request.post_data_json), route.fulfill(json={"asked": True})))
+    settled(page)
+    panel, text = page.locator("#working .feature"), page.get_by_label("What the compaction should keep, if anything")
+    ours = "Order form and prices"
+    assert panel.get_attribute("aria-label") == f"The fullest thread: {ours}"
+    text.click()
+    page.keyboard.type("keep the prices")
+    page.keyboard.press("Tab")
+    log = sowing(s)
+    fills_up(s, log, 140_000)
+    page.locator("#working .cards").get_by_role("link", name="Sow the winter seeds").wait_for(timeout=2 * WITHIN)
+    assert panel.locator("h3").inner_text() == ours and panel.get_attribute("aria-label") == ours
+    assert text.input_value() == "keep the prices" and page.evaluate("document.activeElement.textContent") == "Compact"
+    page.keyboard.press("Enter")
+    soon(page, lambda: len(sent) == 1)
+    assert sent == [{"thread": SHOP, "instructions": "keep the prices"}]
+
+    fills_up(s, log, 141_000)
+    page.wait_for_timeout(WITHIN + 500)
+    assert panel.locator("h3").inner_text() == ours, "it went on to another thread under the focus"
+    page.get_by_role("link", name="Whole log").focus()
+    page.locator("#working .feature h3", has_text="Sow the winter seeds").wait_for(timeout=WITHIN)
+    assert panel.get_attribute("aria-label") == "The fullest thread: Sow the winter seeds"
+
+
+def check_text_about_compacting_stays_when_its_thread_is_gone(site: Callable[..., Site]) -> None:
+    """Typed, left, and then the thread is off the list. The text goes with
+    a person's own Escape or deletion only."""
+    rows = threads()
+    s = site(normal, ui_world)
+    page, given = s.page, {"threads": rows}
+    stub(s.context, "/api/active", lambda said: said.update(threads=copy.deepcopy(given["threads"]), problems=[]))
+    page.reload()
+    page.wait_for_selector("#app[aria-busy=false]")
+    settled(page)
+    panel, text = page.locator("#working .feature"), page.get_by_label("What the compaction should keep, if anything")
+    ours = panel.locator("h3").inner_text()
+    text.fill("keep the prices")
+    page.get_by_role("link", name="Whole log").focus()
+    given["threads"] = rows[1:]
+    with page.expect_response(re.compile("/api/active")):
+        poll(page)
+    page.wait_for_timeout(300)
+    assert inner_texts(page.locator("#working .cards h3")) == [one["title"] for one in rows[1:]]
+    assert panel.locator("h3").inner_text() == ours and text.input_value() == "keep the prices"
+    assert "Not running any more" in panel.text_content()
+    text.fill("")
+    page.get_by_role("link", name="Whole log").focus()
+    page.locator("#working .feature h3", has_text=rows[1]["title"]).wait_for()
+
+
+def check_the_focus_never_goes_to_a_control_that_acts_on_something_else(site: Callable[..., Site]) -> None:
+    """A draft is handled elsewhere while its Approve has the focus. The next
+    Enter was meant for it, so it does nothing to the draft before."""
+    s = site(shop, page_world)
+    page, sent = s.page, []
+    page.route("**/api/drafts", lambda route: (sent.append(route.request.post_data_json), route.continue_()))
+    settled(page)
+    draft = page.locator("#needs .item", has_text="Labelled the photos")
+    draft.get_by_role("button", name="Approve").focus()
+    line = "- [[Garden]] Labelled the photos \u2192 41 photos (auto:session) ^d2\n"
+    note = s.vault / MARCH_10
+    assert line in note.read_text(encoding="utf-8")
+    note.write_text(note.read_text(encoding="utf-8").replace(line, ""), encoding="utf-8", newline="\n")
+    draft.wait_for(state="detached", timeout=WITHIN)
+    assert focused(page) != "BODY" and page.evaluate("document.activeElement.matches('a, h1, h2, summary, [aria-expanded]')"), focused(page)
+    page.keyboard.press("Enter")
+    page.wait_for_timeout(500)
+    assert page.locator(".toast").count() == 0 and sent == []

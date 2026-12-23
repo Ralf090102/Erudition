@@ -2173,7 +2173,7 @@ def check_nothing_is_read_out_twice_on_home(site: Callable[..., Site]) -> None:
 def check_nothing_is_read_out_twice_on_a_thread(site: Callable[..., Site]) -> None:
     stands_on(site, "#/thread", lambda app: {
         "the title": app.locator("h1"), "a part that opens": app.locator("#fills .twisty").first,
-        "an objective": app.get_by_role("checkbox", name="Holiday menu page"), "a switch": app.get_by_role("switch").first})
+        "an objective": app.get_by_role("checkbox", name="Holiday menu page"), "a button": app.get_by_role("button", name="How it got here")})
 
 
 def check_nothing_is_read_out_twice_on_a_project(site: Callable[..., Site]) -> None:
@@ -2298,7 +2298,8 @@ def check_what_changes_ten_times_a_second_is_loaded_every_two(site: Callable[...
 
 def check_an_answer_older_than_the_document_loads_nothing(site: Callable[..., Site]) -> None:
     """A question and a load cross: the answer says that Home changed, and
-    Home was loaded with the change before it came."""
+    Home was loaded with the change before it came, long enough ago that it
+    could be loaded again."""
     s = site(shop, page_world)
     page, held = s.page, []
     settled(page)
@@ -2310,7 +2311,7 @@ def check_an_answer_older_than_the_document_loads_nothing(site: Callable[..., Si
     assert got.json()["tags"]["home"] != held[0].request.post_data_json["have"]["home"]
     page.evaluate("import('/state.js').then(state => state.reload())")
     page.locator("#today li", has_text="Greased the trays").wait_for()
-    page.wait_for_timeout(300)
+    page.wait_for_timeout(2_500)
     asked = requests_of(page)
     held[0].fulfill(response=got)
     page.wait_for_timeout(3_000)
@@ -2358,6 +2359,86 @@ def check_a_document_that_fails_is_asked_for_once_a_tag(site: Callable[..., Site
     page.locator("section.activity").get_by_text("Tray 3").wait_for(timeout=WITHIN)
     assert page.get_by_text("Not up to date").count() == 0
     expected_trouble(s, "500")
+
+
+def check_a_question_that_is_refused_loads_each_document_once(site: Callable[..., Site]) -> None:
+    """The server answers the question with an error, for whatever reason, and
+    each document as ever. It is loaded once, not again and again; what
+    changes is shown once the question works again, and the next refusal is
+    another one."""
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+    refusal = {"status": 500, "json": {"error": "The disk is full"}}
+    page.route("**/api/changes", lambda route: route.fulfill(**refusal))
+    asked = requests_of(page)
+    page.wait_for_timeout(8_000)
+    loads_of = lambda: {path: [one for _, one in asked].count(path) for path in ("/api/home?poll=1", "/api/active")}  # noqa: E731
+    assert loads_of() == {"/api/home?poll=1": 1, "/api/active": 1}, loads_of()
+    assert [path for _, path in asked].count("/api/changes") >= 6, "it stopped asking"
+    log_line(s, "Greased the tins")
+    page.unroute("**/api/changes")
+    page.locator("#today li", has_text="Greased the tins").wait_for(timeout=2 * WITHIN)
+    page.wait_for_timeout(WITHIN)
+    asked.clear()
+    page.route("**/api/changes", lambda route: route.fulfill(**refusal))
+    page.wait_for_timeout(4_000)
+    assert loads_of() == {"/api/home?poll=1": 1, "/api/active": 1}, loads_of()
+    expected_trouble(s, "500")
+
+
+def check_an_address_that_names_nothing_asks_for_nothing(site: Callable[..., Site]) -> None:
+    """A project's address without a project. The sidebar beside it goes on
+    following the vault."""
+    s = site(shop, page_world)
+    page = s.page
+    go(page, "#/project/")
+    settled(page)
+    asked = requests_of(page)
+    lines = page.locator("#rail .places a", has_text="Log").locator(".count")
+    before = int(lines.inner_text().split()[0])
+    page.wait_for_timeout(3_000)
+    assert not [path for _, path in asked if path not in {*QUESTIONS, "/api/look"}], asked
+    log_line(s, "Greased the tins")
+    soon(page, lambda: int(lines.inner_text().split()[0]) == before + 1)
+    expected_trouble(s, "400")
+
+
+def check_a_load_that_nobody_answers_holds_nothing_up_for_long(site: Callable[..., Site]) -> None:
+    """One load hangs while the questions are answered. What changes after it
+    shows as soon as that load is given up, and the next change as ever."""
+    s = site(shop, page_world)
+    page, held = s.page, []
+    settled(page)
+    page.route(POLLED, held.append, times=1)
+    log_line(s, "Hung one")
+    soon(page, lambda: len(held) == 1)
+    log_line(s, "Hung two")
+    began = time.monotonic()
+    page.locator("#today li", has_text="Hung two").wait_for(timeout=9_000)
+    print(f"  a load hangs: the change after it shows after {time.monotonic() - began:.1f} s")
+    settled(page)
+    log_line(s, "Hung three")
+    page.locator("#today li", has_text="Hung three").wait_for(timeout=WITHIN)
+    assert not page.locator("#gone").is_visible()
+
+
+def check_a_slow_server_is_given_the_time_it_needs(site: Callable[..., Site]) -> None:
+    """Every load takes 8 s, longer than the first may take: the next is
+    given twice as long, so the page gets there."""
+    s = site(shop, page_world)
+    page = s.page
+    settled(page)
+
+    def late(route: Route) -> None:
+        got = route.fetch()
+        page.wait_for_timeout(8_000)
+        with contextlib.suppress(PlaywrightError):
+            route.fulfill(response=got)
+
+    page.route(POLLED, late)
+    log_line(s, "Slow but sure")
+    page.locator("#today li", has_text="Slow but sure").wait_for(timeout=22_000)
 
 
 def check_the_third_question_nobody_answers_brings_the_bar(site: Callable[..., Site]) -> None:

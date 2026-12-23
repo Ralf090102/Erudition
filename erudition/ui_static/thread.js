@@ -12,10 +12,10 @@ import {howItGotHere, swapTo} from "./loadtree.js";
 import {homeDoc} from "./rail.js";
 import {notify} from "./toasts.js";
 import {storyPart} from "./story.js";
-import {draftsCard} from "./drafts.js";
-import {block, feed, mark} from "./objectives.js";
+import {draftsCard, editsWithout} from "./drafts.js";
+import {block, feed, mark, unsaved} from "./objectives.js";
 import {syncLine, isTrouble, watch} from "./sync.js";
-import {seen} from "./compact.js";
+import {seen, unsent} from "./compact.js";
 
 const TREE_MS = 5_000, STEP = 30;
 const kept = new Map();
@@ -26,7 +26,7 @@ function current() {
   if (!kept.has(id())) {
     kept.set(id(), {asked: 0, drawn: 0, text: "", doc: null, split: null, asking: false, askedAt: "", error: null, shown: STEP,
       settings: undefined, refused: null, settingsDoc: null, settingsAsked: 0, settingsDrawn: 0, moving: new Map(),
-      tree: {}});
+      tree: {}, projects: new Set()});
   }
   return kept.get(id());
 }
@@ -36,9 +36,9 @@ function load() {
   loadThread(id(), current());
   askSettings(id(), current());
 }
-async function loadThread(thread, t) {
+async function loadThread(thread, t, limit = undefined) {
   const turn = ++t.asked, from = mark();
-  const doc = await loading(`thread:${thread}`, read("/api/thread", {thread}));
+  const doc = await loading(`thread:${thread}`, read("/api/thread", {thread}, limit));
   if (turn < t.drawn || doc.error && !doc.status && (t.doc || S.out)) return;
   t.drawn = turn;
   if (doc.error) {
@@ -59,11 +59,11 @@ async function loadThread(thread, t) {
 function follows() {
   const thread = id(), t = thread && current();
   return thread ? [
-    {name: `thread:${thread}`, held: () => t.doc, load: () => loadThread(thread, t), lost: () => {
+    {name: `thread:${thread}`, held: () => t.doc, load: limit => loadThread(thread, t, limit), lost: () => {
       Object.assign(t, {doc: null, text: "", error: "It isn't known here any more"});
       drawSoon();
     }},
-    {name: `settings:${thread}`, held: () => t.settingsDoc, load: () => askSettings(thread, t), lost: () => {
+    {name: `settings:${thread}`, held: () => t.settingsDoc, load: limit => askSettings(thread, t, limit), lost: () => {
       Object.assign(t, {settings: null, refused: null, settingsDoc: null});
       drawSoon();
     }}] : [];
@@ -116,9 +116,9 @@ async function askTree(thread, t, again = false) {
 }
 
 /* What the thread's account's settings say. Asked after each change too. */
-async function askSettings(thread, t) {
+async function askSettings(thread, t, limit = undefined) {
   const turn = ++t.settingsAsked;
-  const said = await loading(`settings:${thread}`, read(`/api/context-settings?thread=${encodeURIComponent(thread)}`));
+  const said = await loading(`settings:${thread}`, read(`/api/context-settings?thread=${encodeURIComponent(thread)}`, undefined, limit));
   if (turn < t.settingsDrawn || said.error) return;
   t.settingsDrawn = turn;
   const news = !t.settingsDoc || JSON.stringify(said) !== JSON.stringify(t.settingsDoc);
@@ -244,17 +244,24 @@ function filling(context, t, own) {
 function view() {
   if (!id()) return [title("No thread"), h("p", {class: "muted"}, "This tab was opened without a thread. Home lists the recent ones.")];
   const t = current(), doc = t.doc;
-  if (!doc) return t.error ? [title("This thread"), failed("This thread couldn't be loaded.", `${t.error}.`, load)] : [title("This thread"), muted("Loading")];
+  if (!doc) return t.error ? [title("This thread"), failed("This thread couldn't be loaded.", `${t.error}.`, load), typedFor(id(), t, null), editsWithout([], false)] : [title("This thread"), muted("Loading")];
   const context = doc.context, own = live(id(), t);
   return h("div", {class: "thread"}, top(doc), question(doc), stateLine(doc),
     t.error ? bad(`Not up to date: ${t.error}.`) : null,
-    doc.problems.map(problem => bad(`${PARTS[problem.part] ?? problem.part} couldn't be read. `, h("span", {class: "muted"}, problem.message))),
+    typedFor(id(), t, doc), doc.problems.map(problem => bad(`${PARTS[problem.part] ?? problem.part} couldn't be read. `, h("span", {class: "muted"}, problem.message))),
     isTrouble(doc.sync) ? h("section", {class: "card", "aria-label": "Sync"}, syncLine(doc.sync)) : null,
     h("div", {class: "sheet"}, context ? panel(doc, t.asking, own) : null, context ? filling(context, t, own) : null,
       doc.state === "ok" || doc.story.events.length || doc.story.commands.length ? story(doc, t) : null,
       h("div", {class: "thread-side"}, draftsCard(doc.drafts, doc.project?.name, !doc.problems.some(problem => problem.part === "drafts")),
         doc.project ? projectCard(doc.project) : null)),
     isTrouble(doc.sync) ? null : h("footer", {}, syncLine(doc.sync)));
+}
+/* What was typed here for something the page doesn't draw any more: the
+   thread itself, its compaction, or a project it was on. */
+function typedFor(thread, t, doc) {
+  const on = doc?.project?.note.path;
+  if (on) t.projects.add(on);
+  return [doc?.context?.compact ? null : unsent(thread), [...t.projects].filter(path => path !== on).map(unsaved)];
 }
 function projectCard(project) {
   const [, day, words] = /^(\d{4}-\d\d-\d\d)[:,.]?\s+(.*)$/s.exec(project.decision ?? "") ?? [null, null, project.decision];

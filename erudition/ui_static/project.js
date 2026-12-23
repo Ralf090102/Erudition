@@ -7,7 +7,7 @@
    of every other view. The note itself stays one click away, in the note
    reader. */
 
-import {S, $, address, draw, drawSoon, passFocus} from "./state.js";
+import {S, $, address, draw, drawSoon, edits, passFocus} from "./state.js";
 import {h, btn, muted, bad, cut, fold, limited, failed} from "./dom.js";
 import {plain, plural, shortDay, stem, dayOf, tokens, unique} from "./format.js";
 import {call, read} from "./server.js";
@@ -15,9 +15,9 @@ import {loading} from "./live.js";
 import {notify} from "./toasts.js";
 import {threadCard} from "./ridge.js";
 import {asked, openInT3} from "./waiting.js";
-import {needItem, draftItem, isHandled, listing} from "./drafts.js";
+import {needItem, draftItem, editsWithout, isEdited, isHandled, listing} from "./drafts.js";
 import {homeDoc} from "./rail.js";
-import {adder, feed} from "./objectives.js";
+import {adder, feed, unsaved} from "./objectives.js";
 import {KINDS as LINK_KINDS, graph, legend, nameOf} from "./graph.js";
 
 const DONE_SHOWN = 3, DECISIONS_SHOWN = 3, PAGE = 20, TICKETS_SHOWN = 12, AMENDMENTS_SHOWN = 8, EVIDENCE_CHARS = 160, READING_MS = 2_000, FEW = 3;
@@ -33,8 +33,10 @@ const WEB = /^https?:\/\//i;
    until answered;
    `linksAs`, "graph" or "list" once a person picked one for the Links;
    `goals`, the objectives as they were drawn last, since a box that keeps
-   the focus may be from an older drawing. */
-const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), told: null, linksAs: new Map(), host: null, goals: []};
+   the focus may be from an older drawing; `drafts`, by path, the ids of the
+   drafts that waited on the project so far; `card`, what its card shows, and
+   `isKept`, whether that is no longer the first thing. */
+const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), told: null, linksAs: new Map(), host: null, goals: [], drafts: new Map(), card: null, isKept: false};
 const pathOf = route => route.arg;
 /* The server's error as the end of a sentence, with one full stop. */
 const sentence = error => `${String(error).replace(/\.$/, "")}.`;
@@ -44,10 +46,11 @@ const shown = route => P.docs.get(pathOf(route));
 
 /* A list read while a tick was on its way is older than the tick: it is
    dropped, and the tick reads the list again when it is answered. */
-export async function load(route = S.route) {
+export const load = (route = S.route) => bring(route);
+async function bring(route, limit = undefined) {
   if (route.name !== "project") return;
   const path = pathOf(route), turn = ++P.asked, from = S.changes;
-  const [said, goals] = await both(path);
+  const [said, goals] = await both(path, limit);
   if (turn !== P.asked || from !== S.changes) return;
   if (said.error) {
     P.failures.set(path, said);
@@ -62,13 +65,14 @@ export async function load(route = S.route) {
   }
   drawSoon();
 }
-function both(path) {
-  const project = read("/api/project", {path});
-  const goals = project.then(said => said.objectives ? read("/api/objectives", {path}) : null);
+function both(path, limit) {
+  const project = read("/api/project", {path}, limit);
+  const goals = project.then(said => said.objectives ? read("/api/objectives", {path}, limit) : null);
   return loading(topicOf(path), goals.then(() => project)).then(async said => [said, await goals]);
 }
 const topicOf = path => `project:${path}`;
-export const follows = route => [{name: topicOf(pathOf(route)), held: () => shown(route), load: () => load(route), lost: () => {
+/* An address without a path names no project to ask about. */
+export const follows = route => !pathOf(route) ? [] : [{name: topicOf(pathOf(route)), held: () => shown(route), load: limit => bring(route, limit), lost: () => {
   P.failures.set(pathOf(route), {error: "This note isn't there any more", status: 404});
   P.docs.delete(pathOf(route));
   drawSoon();
@@ -213,23 +217,42 @@ function facts(doc) {
 
 /* --- the work: what waits, the objectives, the threads --- */
 
+/* The first thing that waits. A draft that is edited, or whatever a person
+   stands on, keeps the card while it waits: their next press is for that. */
+const cardOf = (path, item) => [path, item.kind, item.id ?? item.thread ?? item.title].join(" ");
+const isOnCard = () => !!document.activeElement?.closest("#app .first-wait");
+function firstOf(path, items) {
+  const first = items.find(item => item.kind === "draft" && isEdited(item.id)) ?? (isOnCard() ? items.find(item => cardOf(path, item) === P.card) : null) ?? items[0];
+  Object.assign(P, {card: cardOf(path, first), isKept: first !== items[0]});
+  return first;
+}
+document.addEventListener("focusout", () => setTimeout(() => { if (S.route.name === "project" && P.isKept && !isOnCard()) drawSoon(); }));
+/* What was typed for a draft of this project that waits no more. */
+function editsGone(path, items) {
+  const own = P.drafts.get(path) ?? new Set(), drafts = items.filter(item => item.kind === "draft");
+  P.drafts.set(path, own);
+  drafts.forEach(item => own.add(item.id));
+  const others = [...edits.values()].filter(edit => edit.kind === "draft" && !own.has(edit.id));
+  return editsWithout([...drafts, ...others], true);
+}
 function waitingCard(doc) {
   P.host = hostNow();
-  const items = doc.waiting?.items?.filter(item => item.kind !== "draft" || !isHandled(item.id)) ?? [];
-  if (!items.length) return null;
-  const [first] = items, more = items.length - 1 + Math.max(0, (doc.waiting.total ?? 0) - doc.waiting.items.length);
+  const items = doc.waiting?.items?.filter(item => item.kind !== "draft" || !isHandled(item.id)) ?? [], gone = editsGone(doc.path, items);
+  P.isKept = false;
+  if (!items.length) return gone;
+  const first = firstOf(doc.path, items), more = items.length - 1 + Math.max(0, (doc.waiting.total ?? 0) - doc.waiting.items.length);
   const label = h("p", {class: first.kind === "question" ? "kind mono accent" : "kind mono muted"}, h("span", {class: "n muted"}, "01"), `\u00a0\u00b7 ${KINDS[first.kind] ?? first.kind}`);
   if (first.kind === "draft") listing([first]);
   const body = first.kind === "question" ? h("div", {class: "item question"}, label, h("p", {class: "card-title"}, asked(first)), openInT3(first, true))
     : first.kind === "draft" ? draftItem(first, false, label) : needItem(first, homeDoc() ?? {}, label);
-  return h("article", {class: "first-wait", "aria-label": "Waiting on you"}, body,
-    more ? h("p", {class: "small"}, h("a", {href: address("waiting", "", {project: doc.name}), "data-k": `waiting ${doc.path}`}, `and ${more} more`)) : null);
+  return [gone, h("article", {class: "first-wait", "aria-label": "Waiting on you"}, body,
+    more ? h("p", {class: "small"}, h("a", {href: address("waiting", "", {project: doc.name}), "data-k": `waiting ${doc.path}`}, `and ${more} more`)) : null)];
 }
 function objectives(doc) {
-  const list = doc.objectives, path = doc.path, control = list ? adder(path, load) : null;
+  const list = doc.objectives, path = doc.path, control = list ? adder(path, load) : null, lost = list ? [] : unsaved(path);
   if (!list || !list.items.length) {
     return h("section", {class: "goals", "aria-label": "Objectives"}, head("Objectives"), h("p", {class: "muted"}, "No objectives yet."),
-      control ?? muted("Add one to the note as a line such as \u201c- [ ] Write the menu\u201d under ", h("code", {}, "## Objectives"), ". ", openNote(path)));
+      control ?? (lost.length ? lost : muted("Add one to the note as a line such as \u201c- [ ] Write the menu\u201d under ", h("code", {}, "## Objectives"), ". ", openNote(path))));
   }
   const ticks = P.ticking.get(path) ?? new Map(), keys = unique(list.items.map(item => item.text));
   const items = list.items.map((item, at) => ({...item, key: `${path} ${keys[at]}`, done: ticks.get(item.line) ?? item.done}));
@@ -376,7 +399,8 @@ export function view(el, route) {
   if (!doc) {
     el.append(...[failure?.status === 404 ? nothingHere()
       : failure?.status === 400 ? [h("p", {}, `This note isn't a project: ${sentence(failure.error)}`), h("p", {}, h("a", {href: address("note", path), "data-k": `open note ${path}`}, "Open it as a note"))]
-        : failure ? failed("This project couldn't be loaded.", `${sentence(failure.error)}`, () => enter(route)) : muted("Loading")].flat());
+        : failure ? failed("This project couldn't be loaded.", `${sentence(failure.error)}`, () => enter(route)) : muted("Loading"),
+      failure ? unsaved(path) : null].flat().filter(Boolean));
     return;
   }
   el.append(h("div", {class: "project"}, failure ? bad(`Not up to date: ${sentence(failure.error)}`) : null,

@@ -153,33 +153,35 @@ async function shown(answering) {
 const ENDED = () => `This tab's login has ended. ${again()}`;
 
 /* No answer: the page says that the server has stopped. A question of
-   live.js is one of many, so only the third in a row that nobody answers says
-   so; what a person asked for says it at once. */
+   live.js is one of many, and so is a load it gave up waiting for: only the
+   third in a row that nobody answers says so. What a person asked for says it
+   at once. */
 let missed = 0;
-function unanswered(path) {
-  if (!S.out && (path !== CHANGES || ++missed >= MISSED)) setGone(STOPPED());
+function unanswered(isOneOfMany) {
+  if (!S.out && (!isOneOfMany || ++missed >= MISSED)) setGone(STOPPED());
   return null;
 }
 /* The answer, or null when there is none and the page says why. What a page
    that is `leaving` sends goes out at once, with its farewell, unless the
-   server is known to be gone or never proved itself. */
-export async function ask(path, body, keepalive = false, leaving = keepalive) {
+   server is known to be gone or never proved itself. After `limit` ms it is
+   waited for no more. */
+export async function ask(path, body, keepalive = false, leaving = keepalive, limit = path === CHANGES ? HELLO_MS : null) {
   const login = path === "/api/login";
   if ((!S.key || S.out) && !login) return null;
   if (!login && leaving && (S.gone || !farewell)) return null;
   if (!login && !leaving) {
     const isRight = await isOurs();
-    if (isRight === null) return unanswered(path);
+    if (isRight === null) return unanswered(path === CHANGES);
     if (!isRight || !S.key || S.out) return null;
   }
   const headers = login ? {} : leaving ? {"X-Erudition-Leaving": farewell} : {"X-Erudition-Key": S.key};
+  const signal = limit ? AbortSignal.timeout(limit) : null;
   let answer;
   try {
-    answer = await fetch(path, body === undefined ? {headers}
-      : {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body), keepalive,
-        signal: path === CHANGES ? AbortSignal.timeout(HELLO_MS) : null});
+    answer = await fetch(path, body === undefined ? {headers, signal}
+      : {method: "POST", headers: {...headers, "Content-Type": "application/json"}, body: JSON.stringify(body), keepalive, signal});
   } catch {
-    return unanswered(path);
+    return unanswered(path === CHANGES || !!signal?.aborted);
   }
   missed = 0;
   if (answer.status === 403 && !login) {
@@ -197,11 +199,12 @@ export async function ask(path, body, keepalive = false, leaving = keepalive) {
 /* The answer's document; `error` is why there is none. A document that is
    only looked at is asked for with `read`: it holds no reload back, since the
    page of the next version loads it again. */
-export const call = (path, body, keepalive) => shown(read(path, body, keepalive));
-export async function read(path, body, keepalive) {
-  const answer = await ask(path, body, keepalive);
+export const call = (path, body, keepalive) => shown(read(path, body, undefined, keepalive));
+export async function read(path, body, limit, keepalive) {
+  const answer = await ask(path, body, keepalive, keepalive, limit);
   if (!answer) return {error: S.gone ? "Erudition has stopped" : "no answer"};
   const given = await answer.json().catch(() => null);
+  if (answer.ok && !given) return {error: "no answer"};
   const said = answer.ok && given ? given : {error: (given?.error ?? "no answer").replace(/\.$/, ""), status: answer.status};
   if (answer.headers.has("X-Erudition-Tag")) tags.set(said, answer.headers.get("X-Erudition-Tag"));
   return said;

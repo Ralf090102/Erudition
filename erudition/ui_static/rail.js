@@ -34,9 +34,9 @@ export function heard(doc, turn) {
 /* The server records each `/api/home` call as a visit that showed the Log
    lines; a view that shows them asks with `visit`, the rail's own looks say
    they are polls. */
-export async function refresh(visit = false) {
+export async function refresh(visit = false, limit = undefined) {
   if (!S.key || S.out || !S.entry) return;
-  const turn = asking(), said = await loading("home", read(visit ? "/api/home" : "/api/home?poll=1"));
+  const turn = asking(), said = await loading("home", read(visit ? "/api/home" : "/api/home?poll=1", undefined, limit));
   if (turn < R.drawn || S.out) return;
   R.drawn = turn;
   if (said.error) R.failed = said.error;
@@ -48,7 +48,7 @@ function news() {
   document.title = tabTitle(R.part);
   dispatchEvent(new Event("home-changed"));
 }
-export const followed = {name: "home", held: homeDoc, load: () => refresh(), lost() {}};
+export const followed = {name: "home", held: homeDoc, load: limit => refresh(false, limit), lost() {}};
 
 const rail = () => R.doc?.rail ?? null;
 const counts = () => rail()?.counts ?? {};
