@@ -733,7 +733,8 @@ class Session:
         lives: its tab then finds the server by itself."""
         with self.lock:
             self._end_old_ones()
-            return any(known.login == login for known in (*self.logins.values(), *self._open_pages()))
+            known = [kept.login for kept in self.logins.values()] + [page.login for page in self._open_pages()]
+            return login in known
 
     def _ends(self) -> float:
         """A link given to a thread's agent is good until it runs out."""
@@ -1556,11 +1557,30 @@ def _ask(state: dict[str, Any], path: str, timeout: float, body: dict[str, Any])
     return answer if isinstance(answer, dict) else None
 
 
+def _written_state(path: Path) -> dict[str, Any] | None:
+    """What `ui.json` says of a server of any version, which may have ended."""
+    state = read_json(path)
+    return state if isinstance(state.get("port"), int) and isinstance(state.get("control"), str) else None
+
+
+def stop_running(vault: Path, within: float) -> dict[str, Any] | None:
+    """Tell the vault's running server to stop, whatever its version, and wait
+    at most `within` seconds for its process to end. What its `ui.json` said;
+    None when no server answered."""
+    state = _written_state(vault / WORKDIR / STATE)
+    if state is None or _ask(state, "stop", Limits().probe, {}) is None:
+        return None
+    pid, until = state.get("pid"), time.monotonic() + within
+    while isinstance(pid, int) and 0 < pid < 2**31 and logline._pid_alive(pid) and time.monotonic() < until:
+        time.sleep(0.05)
+    return state
+
+
 def _running(path: Path, limits: Limits) -> dict[str, Any] | None:
     """What `ui.json` says of a server this version can talk to, which may
     have ended. One of another version or protocol is told to stop."""
-    state = read_json(path)
-    if not isinstance(state.get("port"), int) or not isinstance(state.get("control"), str):
+    state = _written_state(path)
+    if state is None:
         return None
     if (state.get("version"), state.get("protocol")) != (erudition.__version__, PROTOCOL):
         _ask(state, "stop", limits.probe, {})

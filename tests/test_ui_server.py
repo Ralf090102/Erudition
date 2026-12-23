@@ -672,6 +672,34 @@ def test_what_counts_as_a_use_of_a_server_in_the_background(start, vault, use, k
     assert is_up(server, 0 if keeps else 1) is keeps
 
 
+@pytest.mark.parametrize("version", [None, "0.1.0"])
+def test_a_running_server_of_any_version_is_stopped_and_waited_for(start, vault, version):
+    server = in_background(start, vault)
+    path = vault / ".erudition/ui.json"
+    if version:
+        path.write_text(json.dumps(state(vault) | {"version": version, "protocol": 1}), encoding="utf-8")
+    stopped = ui.stop_running(vault, 10)
+    assert server.process.poll() == 0 and stopped is not None and stopped["account"] == "personal"
+    assert ui.stop_running(vault, 10) is None
+
+
+def test_a_server_that_crashed_was_not_running(start, vault):
+    server = in_background(start, vault)
+    server.process.kill()
+    server.process.wait(10)
+    assert state(vault) and ui.stop_running(vault, 10) is None
+
+
+def test_a_server_that_does_not_end_is_waited_for_only_so_long(start, vault):
+    """Its file names this process, which goes on."""
+    in_background(start, vault)
+    path = vault / ".erudition/ui.json"
+    path.write_text(json.dumps(state(vault) | {"pid": os.getpid()}), encoding="utf-8")
+    begun = time.monotonic()
+    assert ui.stop_running(vault, 0.5) is not None
+    assert 0.5 <= time.monotonic() - begun < 5
+
+
 @pytest.mark.parametrize("account, thread, until", [("personal", "t-1", 60), ("acme", "t-2", 60), ("acme", "t-1", -1), (None, None, 0)])
 def test_a_session_start_starts_no_server_without_a_live_login_of_its_own(vault, monkeypatch, account, thread, until):
     """No server runs. Another account's login in the thread, one in another
