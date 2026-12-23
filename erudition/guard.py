@@ -404,6 +404,7 @@ _INTERPRETER = re.compile(
     r"(?:python|pypy)[\d.]*|(?:ba|z|da|k|fi|c|tc)?sh|node|deno|bun|ruby|perl|php|lua|[gmn]?awk|osascript|pwsh|powershell"
     r"|cmd|ssh|eval|watch|su|script|parallel|expect|tclsh|xonsh|nu|tmux|screen", re.IGNORECASE)
 _INLINE_CODE = re.compile(r"-[A-Za-z]*[ceE]|-p|-r|--eval|--print|-Command|/c")
+_WHAT_PYTHON_RUNS = re.compile(r"-[ABD-Zabd-ln-z]*([cm])")
 _ENV_SPLITS = ("-S", "--split-string")
 _FOLDER_OPTIONS = ("-C", "--chdir", "--directory", "--git-dir", "--work-tree")
 _HOME = re.compile(r"~[^\s/~]+")
@@ -773,9 +774,24 @@ class _Interpreter:
 
     def code(self) -> list[str]:
         """What it may run: each text fed to it, each word that is more than
-        a name or a path."""
+        a name or a path. The words of a Python that runs a module or a
+        script are that program's arguments."""
+        own = () if self._runs_a_program() else self.words
         return [_code_joined(text) for c in self.given
-                for text in (*c.texts, *(w for w in c.words if not _PLAIN_WORD.fullmatch(w)))]
+                for text in (*c.texts, *(w for w in (own if c.words is self.words else c.words) if not _PLAIN_WORD.fullmatch(w)))]
+
+    def _runs_a_program(self) -> bool:
+        if not _PYTHON.fullmatch(_program(self.words[self.at])):
+            return False
+        after = iter(self.words[self.at + 1 :])
+        for word in after:
+            if word in ("-W", "-X", "--check-hash-based-pycs"):
+                next(after, None)
+            elif deciding := _WHAT_PYTHON_RUNS.match(word):
+                return deciding.group(1) == "m"
+            elif word == "-" or not word.startswith("-"):
+                return word != "-"
+        return False
 
 
 def _interpreters(pipelines: list[Pipeline]) -> Iterator[_Interpreter]:
