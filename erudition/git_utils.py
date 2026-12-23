@@ -24,6 +24,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
+from erudition import programs
+
 
 # platform: git gives its hooks GIT_DIR and the rest of `git rev-parse --local-env-vars`; they beat `-C`.
 # platform: GIT_CONFIG_COUNT, also on that list, is never set by git itself and names no repo, so it stays.
@@ -64,12 +66,13 @@ def run_git(repo: Path, *args: str, timeout: float = 10, env: Mapping[str, str] 
     Raises FileNotFoundError (no git), TimeoutExpired or OSError; the caller
     reads the return code."""
     clean = _environment(env)
+    git = programs.require("git", clean.get("PATH"))
     if grace:
         from erudition import summarise
 
-        return summarise.run(["git", "-C", str(repo), *args], input or "", timeout, None, clean, grace)
+        return summarise.run([git, "-C", str(repo), *args], input or "", timeout, None, clean, grace)
     return subprocess.run(
-        ["git", "-C", str(repo), *args],
+        [git, "-C", str(repo), *args],
         capture_output=True,
         text=True,
         encoding=encoding,  # platform: git writes UTF-8; Windows' cp1252 default fails on emoji and non-ASCII paths
