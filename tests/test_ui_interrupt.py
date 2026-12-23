@@ -59,9 +59,9 @@ def test_ctrl_c_in_its_console_stops_it_and_leaves_no_state(vault, tmp_path):
                               timeout=30, creationflags=subprocess.DETACHED_PROCESS)
         assert sent.returncode == 0, sent.stderr
 
-        assert server.wait(30) == 0
+        ended = server.wait(30)
         reader.join(10)
-        assert "Stopped." in "".join(said)
+        assert (ended, "Stopped." in "".join(said)) == (0, True), "".join(said)
         assert not (vault / ".erudition/ui.json").exists()
     finally:
         # platform: kill() ends only the Python process; /T takes its children with it
