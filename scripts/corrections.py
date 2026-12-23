@@ -37,8 +37,19 @@ from erudition import transcript
 from erudition.redact import redact
 from erudition.state import _parse as timestamp
 
-WORDS = ("no", "wrong", "again", "i said", "not what", "stop", "instead", "still")
-_WORDS = re.compile(r"\b(?:" + "|".join(re.escape(w) for w in WORDS) + r")\b", re.IGNORECASE)
+WORDS = (
+    "no", "nope", "nah", "not", "never", "nothing", "none", "wrong", "again", "still", "stop", "instead", "rather",
+    "i said", "i told", "i thought", "i mean", "we decided", "we talked", "as we", "talked about", "actually", "already",
+    "wait", "hold on", "hmm+", "why", "wdym", "what do you mean", "what are you talking", "confus(?:ed|ing)", "clear(?:er)?",
+    "but", "though", "however", "unless", "except", "too", "way more", "concern(?:ed|ing)", "supposed", "should(?:'ve| have)",
+    "don't", "didn't", "doesn't", "isn't", "wasn't", "aren't", "won't", "wouldn't", "shouldn't", "haven't", "hasn't",
+    "can't", "cannot", "unneeded", "unnecessary", "no need", "need(?:s)? to", "yourself", "by yourself", "automatically",
+    "you (?:should|can|forgot|missed|need)", "can you do", "could you not", "forg[eo]t", "miss(?:ed|ing)", "gone", "broken",
+    "broke", "error", "failed", "fail(?:s|ing)?", "undo", "revert", "remove", "redo", "tweaks?", "different", "generic",
+    "taking", "running for", "how(?:'s| is)? (?:much|progress|long)", "progress", "stuck", "hanging", "make sure", "remember",
+    "never ?mind", "mistake", "incorrect", "keep", "just",
+)
+_WORDS = re.compile(r"\b(?:" + "|".join(WORDS).replace("'", "['’]?") + r")\b", re.IGNORECASE)
 # platform: T3 Code writes these into a thread as user turns, without the line that marks a relayed one (2026-12-23).
 _T3_WROTE = re.compile(
     r"Delegated task |The thread you launched, \[|(?:Update on pull|Pull) request #\d+ \(https?://|"
@@ -68,6 +79,7 @@ class Prompt:
     day: str
     text: str
     before: tuple[tuple[str, str], ...]
+    quoted: tuple[str, ...]
 
 
 def _records(path: Path) -> Iterator[dict]:
@@ -88,21 +100,24 @@ def _assistant_text(content) -> str:
                      if isinstance(b, dict) and b.get("type") == "text" and isinstance(b.get("text"), str)).strip()
 
 
-def _comments(quotes: re.Match[str]) -> str:
+def _cited(quotes: re.Match[str], part: str) -> list[str]:
+    """The `comment` (the user's words) or the `text` (the quote) of each quote T3 Code put beside a prompt."""
     try:
         cited = json.loads(quotes.group(1))
     except ValueError:
-        return ""
-    return "\n".join(str((c.get("citation") or {}).get("comment") or "") for c in cited if isinstance(c, dict))
+        return []
+    return [str((c.get("citation") or {}).get(part) or "") for c in cited if isinstance(c, dict)]
 
 
-def _own_words(text: str) -> str:
-    return _QUOTES.sub(_comments, _MENTION.sub("", text))
-
-
-def _user_text(record: dict) -> str:
+def _user_text(record: dict) -> tuple[str, list[str]]:
     """The text of a user turn, or of a prompt sent while the agent worked, which Claude Code records as an
-    attachment; without what T3 Code put beside it."""
+    attachment; without what T3 Code put beside it, but for the quotes, which come apart."""
+    quoted: list[str] = []
+
+    def own_words(text: str) -> str:
+        quoted.extend(q for match in _QUOTES.finditer(text) for q in _cited(match, "text"))
+        return _QUOTES.sub(lambda match: "\n".join(_cited(match, "comment")), _MENTION.sub("", text))
+
     if record.get("type") == "attachment":
         attachment = record.get("attachment") or {}
         is_prompt = attachment.get("type") == "queued_command" and attachment.get("commandMode") == "prompt"
@@ -110,13 +125,13 @@ def _user_text(record: dict) -> str:
     elif record.get("type") == "user" and not (record.get("isMeta") or record.get("isCompactSummary")):
         content = (record.get("message") or {}).get("content")
     else:
-        return ""
+        return "", []
     if isinstance(content, list):
-        content = [{**b, "text": _own_words(b["text"])} if isinstance(b, dict) and isinstance(b.get("text"), str) else b
+        content = [{**b, "text": own_words(b["text"])} if isinstance(b, dict) and isinstance(b.get("text"), str) else b
                    for b in content]
     elif isinstance(content, str):
-        content = _own_words(content)
-    return transcript._prompt_text(content)
+        content = own_words(content)
+    return transcript._prompt_text(content), quoted
 
 
 def _typed(text: str, cwd: str) -> bool:
@@ -136,14 +151,14 @@ def prompts_in(path: Path) -> Iterator[Prompt]:
             elif text:
                 messages.append(("agent", text))
             continue
-        text = _user_text(record)
+        text, quoted = _user_text(record)
         stamp = timestamp(record.get("timestamp"))
         if not text or stamp is None:
             continue
         typed = _typed(text, str(record.get("cwd") or ""))
         if typed:
             yield Prompt(hashlib.sha256(f"{path.stem}:{number}".encode()).hexdigest()[:8],
-                         stamp.astimezone().date().isoformat(), text, tuple(messages[-2:]))
+                         stamp.astimezone().date().isoformat(), text, tuple(messages[-2:]), tuple(quoted))
         messages.append(("user" if typed else "not the user", text))
 
 
@@ -157,7 +172,8 @@ def _shortened(text: str) -> str:
 
 def _for_the_reader(prompt: Prompt) -> str:
     before = "".join(f"[{who}, before] {_shortened(_masked(text))}\n" for who, text in prompt.before)
-    return f"=== {prompt.id} · {prompt.day}\n{before}[PROMPT] {_masked(prompt.text)}\n"
+    quoted = "".join(f"[quoted] {_shortened(_masked(quote))}\n" for quote in prompt.quoted)
+    return f"=== {prompt.id} · {prompt.day}\n{before}{quoted}[PROMPT] {_masked(prompt.text)}\n"
 
 
 def _own_transcripts(account: Path) -> list[Path]:

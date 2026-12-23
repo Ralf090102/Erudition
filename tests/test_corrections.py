@@ -104,7 +104,7 @@ def test_a_prompt_typed_while_the_agent_works_is_picked(account, pick):
     queued = {"type": "attachment", "timestamp": "2026-12-10T12:00:00.000Z", "cwd": "/code/widget",
               "attachment": {"type": "queued_command", "commandMode": "prompt", "prompt": "stop, wrong folder"}}
     report = {**queued, "attachment": {"type": "queued_command", "commandMode": "task-notification",
-                                       "prompt": "<task-notification>wrong result</task-notification>"}}
+                                       "prompt": "wrong result"}}
     session(account, "s1", assistant("Moving the files."), queued, report)
     text = pick()
     assert "stop, wrong folder" in text
@@ -122,6 +122,7 @@ def test_the_users_comment_on_a_quote_counts_and_the_quote_does_not(account, pic
     text = pick()
     assert text.count("===") == 1
     assert "wrong page" in text
+    assert "[quoted] the page is merged" in text
 
 
 def test_the_text_t3_attaches_to_a_mention_is_not_the_users(account, pick):
@@ -131,13 +132,13 @@ def test_the_text_t3_attaches_to_a_mention_is_not_the_users(account, pick):
 
 
 def test_a_secret_is_masked_in_the_prompt_and_in_what_came_before(account, pick):
-    known = "gh" + "p_" + secrets.token_hex(20)
+    known = "password=" + secrets.token_hex(6)
     unknown_to_redact = "sk" + "_" + secrets.token_hex(24)
     session(account, "s1", user(f"use {known}"), assistant(f"Using {unknown_to_redact}."),
             user(f"wrong key, it is {known} and {unknown_to_redact}"))
     text = pick()
     assert "wrong key" in text
-    assert known not in text
+    assert known.removeprefix("password=") not in text
     assert unknown_to_redact not in text
 
 
@@ -302,9 +303,18 @@ def test_answers_about_other_prompts_are_not_overwritten(script, account, pick, 
 
 def test_a_long_message_before_keeps_its_start_and_end_and_no_part_of_a_secret(account, pick):
     key = "gh" + "p_" + secrets.token_hex(20)
-    session(account, "s1", assistant("I moved it. " + "word " * 80 + key + " word" * 500 + " Shall I merge?"), user("no"))
+    session(account, "s1", assistant("I moved it. " + "word " * 55 + key + " word" * 500 + " Shall I merge?"), user("no"))
     text = pick()
     assert "I moved it." in text
     assert "Shall I merge?" in text
     assert len(text) < 2000
     assert not any(key[i:i + 8] in text for i in range(len(key) - 7))
+
+
+@pytest.mark.parametrize("prompt", ["why didn't you log it", "Why didnt you log it", "why didn’t you log it",
+                                    "CANT YOU run it yourself", "the page is now gone?", "wdym by that"])
+def test_a_correction_is_picked_however_it_is_spelled(account, pick, prompt):
+    session(account, "s1", user(prompt), user("looks good, merge it"))
+    text = pick()
+    assert f"[PROMPT] {prompt}" in text
+    assert text.count("===") == 1
