@@ -1,7 +1,8 @@
-"""git-guard and a command split over lines (v21 ticket 05, 14): bash removes a
-backslash and the line break after it, so a rule that sees the two pieces sees
-another command than the one that runs. The rows are the tables of the guard's
-other tests, split after each word; bash itself is asked in `test_guard_page`,
+"""git-guard and how a command is split into words (v21 ticket 05, 14 and 16).
+Bash removes a backslash and the line break after it, and a quoted value is one
+word, so a rule that reads either otherwise judges another command than the one
+that runs. The rows are the tables of the guard's other tests, split after each
+word or with a quoted value put in; bash itself is asked in `test_guard_page`,
 whose generated commands are split anywhere."""
 
 from __future__ import annotations
@@ -13,7 +14,7 @@ import test_guard
 import test_guard_files
 import test_guard_page
 import test_guard_repos
-from repo_world import build, guard
+from repo_world import REPOS, build, clone, git, guard
 
 from erudition import guard as git_guard
 from erudition import review
@@ -142,3 +143,83 @@ def test_the_review_policy_sees_the_joined_command(world):
 
     reason = review.command_block("gh pr \\\n merge 5", str(world.code / "Playground"), world.vault, needs_review, True)
     assert reason is not None
+
+
+# --- a quoted value hides no git command ------------------------------------------------------
+
+WITH_A_VALUE = [
+    '-c user.name="T"', "-c user.name='T'", '-c user.name="T Y Z"', "-c user.name='T Y Z'", '-c "user.name=T Y"', "-c 'user.name=T Y'",
+    '-c user.name="it\'s; T && Y"', '-c user.name="$(git config user.name)"', "-c user.name=$(whoami)", "-c user.name=`id -un`",
+    "-c user.name=T\\ Y", '-c user.name="T \\"Y\\""', "-c user.name=$'T Y'",
+]
+GIT_ROWS = [row for row in REFUSED if re.search(r"(?:^|&& |; )(?:\S+ )?git ", row) and "sh -c" not in row and "<<" not in row]
+OF_BOTH = _rows(test_guard.test_blocks_each_dangerous_command)
+
+
+def _before_each_subcommand(command: str, option: str) -> str:
+    return re.sub(r"\bgit(?= )", lambda _: f"git {option}", command)
+
+
+@pytest.mark.parametrize("option", WITH_A_VALUE)
+def test_a_quoted_value_hides_no_refused_git_command(world, capsys, option):
+    assert [row for row in GIT_ROWS if _judged(world, capsys, _before_each_subcommand(row, option)) != 2] == []
+    assert [row for row in OF_BOTH if not git_guard.dangerous(_before_each_subcommand(row, option)) and "sh -c" not in row] == []
+
+
+@pytest.fixture
+def repos(tmp_path, monkeypatch):
+    """Repos on their default branch, in folders with a blank in the name:
+    the personal account's own, and one of the work account's."""
+    world = build(tmp_path, monkeypatch)
+    for name, origin in (("my own", REPOS["Kestrel"].replace("Kestrel", "own")), ("at work", REPOS["Playground"].replace("playground", "at-work"))):
+        repo = clone(world.code, name, origin)
+        git(repo, "checkout", "-q", "-b", "main")
+        git(repo, "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "x")
+    (world.code / "at work" / "some where").mkdir()
+    return world
+
+
+IN_THE_FOLDER = [
+    'git -C "{}" {}', "git -C '{}' {}", 'git -c user.name="T Y" -C "{}" {}', 'cd "{}" && git -c user.name="T Y" {}', "cd '{}' && git {}",
+    'pushd "{}" && git {}', 'sh -c \'git -C "{}" {}\'', "bash <<'EOF'\ngit -C \"{}\" {}\nEOF", 'echo "$(git -C "{}" {})"', 'if git -C "{}" {}; then :; fi',
+]
+
+
+@pytest.mark.parametrize("command", IN_THE_FOLDER)
+def test_a_repo_in_a_folder_with_a_blank_is_judged(repos, capsys, command):
+    own, work = repos.code / "my own", repos.code / "at work"
+
+    def said(folder, what: str, who: str) -> tuple[int, str]:
+        return guard(capsys, command.format(folder.as_posix(), what), repos.home, who)
+
+    for what in ("commit -m x", "push origin feat/x"):
+        code, err = said(own, what, repos.work_transcript)
+        assert code == 2 and ("can't commit to my own" in err or "can't tell which repo" in err), err
+    for who in (repos.work_transcript, repos.personal_transcript):
+        code, err = said(work / "some where", "commit -m x", who)
+        assert code == 2 and ("main is the default branch" in err or "can't tell which repo" in err), err
+        code, err = said(work, "push origin HEAD:main", who)
+        assert code == 2 and ("at work needs a reviewer" in err or "can't tell which repo" in err), err
+    assert "can't tell" not in said(work, "commit -m x", repos.personal_transcript)[1]
+    git(work, "checkout", "-q", "-b", "feat/x")
+    assert said(work, "commit -m x", repos.personal_transcript) == (0, "")
+    if not command.startswith(("cd", "pushd")):
+        assert said(work, "commit -m x", repos.work_transcript) == (0, "")
+
+
+@pytest.mark.parametrize("command", [
+    'git -C "$(git rev-parse --show-toplevel)" commit -m x', "git -C $(pwd) push", 'git -C "$D/my repo" commit -m x', "git -C `pwd` commit -m x",
+    "git -C <code>/JAT/some\\ where commit -m x",
+])
+def test_a_folder_only_the_shell_knows_cant_be_placed(world, capsys, command):
+    assert _judged(world, capsys, command) == 2
+
+
+@pytest.mark.parametrize("command", [
+    'git -c user.name="T Y" commit -m "fix: the push --force case"', "git -C '<code>/Playground' commit -m 'say \"git status\"'",
+    'git -c user.name="T Y" log -1 && git -c core.x="a b" push', "git commit -m \"it's $(date) o'clock\"", 'git -c "user.name=T Y" remote -v',
+    "git -c user.name='T Y' checkout -b x; git -c user.name='T Y' config --get remote.origin.url",
+    "> 'a file' ; <<< \"a b\" ; git status > 'a b' 2>&1",
+])
+def test_ordinary_git_with_quoted_values_runs(world, capsys, command):
+    assert _judged(world, capsys, command) == 0

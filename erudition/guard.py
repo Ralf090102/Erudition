@@ -54,7 +54,7 @@ import re
 import sys
 from collections.abc import Callable, Iterator
 from dataclasses import dataclass
-from itertools import accumulate, dropwhile, zip_longest
+from itertools import accumulate, chain, dropwhile, zip_longest
 from pathlib import Path, PureWindowsPath
 
 from erudition import access, shellread
@@ -67,6 +67,9 @@ ALLOW = 0
 _GLOBAL_OPTIONS_TAKING_A_VALUE = {"-C", "-c", "--git-dir", "--work-tree", "--namespace", "--super-prefix", "--config-env"}
 _JOINERS = re.compile(r"([;&|\n]+)")
 _STRIP = re.compile(r"[\"'`()$]")
+_QUOTING = re.compile(r"[\"'\\]")
+_SPACE = re.compile(r"\s")
+_MOST_ARGUMENTS = 1_000_000
 
 
 def check(hook_input: dict) -> tuple[int, str]:
@@ -85,15 +88,69 @@ def check(hook_input: dict) -> tuple[int, str]:
 _PAIR = re.compile(r"\\\r?\n")
 _UNESCAPED_PAIR = re.compile(r"(?<!\\)((?:\\\\)*+)\\\r?\n")
 _MAY_COMMENT = re.compile(r"(?:^|[\s;&|()\"'`])#")
+_HEREDOC = r"""<<(?P<tabs>-?)(?!<)(?:[ \t]|\\\r?\n)*(?P<end>(?:'[^']*'|"[^"]*"|\\[^\r\n]|[^\s;&|<>()'"\\])+)"""
 _PIECE = re.compile(
-    r"""(?P<pair>\\\r?\n) | \\[\s\S]? | (?P<quoted>'[^']*'?) | \$'(?:[^'\\]+|\\[\s\S])*+'?
-    | (?P<heredoc><<(?P<tabs>-?)(?!<)(?:[ \t]|\\\r?\n)*(?P<end>(?:'[^']*'|"[^"]*"|\\[^\r\n]|[^\s;&|<>()'"\\])+))
-    | <+ | (?P<opens>\$\{|[("`]) | (?P<closes>[)}]) | (?P<comment>\#) | (?P<newline>\n) | \$ | [^\\'"`$()}\#<\n]+""", re.VERBOSE)
+    rf"""(?P<pair>\\\r?\n) | \\[\s\S]? | (?P<quoted>'[^']*'?) | \$'(?:[^'\\]+|\\[\s\S])*+'? | (?P<heredoc>{_HEREDOC})
+    | <+ | (?P<opens>\$\{{|[("`]) | (?P<closes>[)}}]) | (?P<comment>\#) | (?P<newline>\n) | \$ | [^\\'"`$()}}\#<\n]+""", re.VERBOSE)
 _PIECE_IN_QUOTES = re.compile(r"""(?P<pair>\\\r?\n) | \\[\s\S]? | (?P<opens>\$\(|`) | (?P<closes>") | \$ | [^\\"`$]+""", re.VERBOSE)
-_CLOSED_BY = {"${": "}", "(": ")", "$(": ")", '"': '"', "`": "`"}
+_CLOSED_BY = {"${": "}", "(": ")", "$(": ")", "<(": ")", ">(": ")", '"': '"', "`": "`"}
 _LINE = re.compile(r"[^\n]*\n?")
 _LOGICAL_LINE = re.compile(r"(?:[^\\\n]+|\\(?:\r\n|[\s\S])?)*+\n?")
 _MOST_ENDLESS = 8
+
+
+def _scan(text: str, at: int = 0, closer: str = "") -> Iterator[tuple[str, int, int]]:
+    """The pieces of `text` from `at` as bash reads them, each its kind (""
+    for most), start and end, up to the one that closes `closer`, which is an
+    "end". A heredoc with no end counts as commands."""
+    levels = [closer]
+    waiting: list[tuple[str, bool, bool]] = []
+    endless: set[str] = set()
+    last = "\n"
+    while at < len(text):
+        piece = (_PIECE_IN_QUOTES if levels[-1] == '"' else _PIECE).match(text, at)
+        assert piece is not None
+        start, at, kind, found = at, piece.end(), piece.lastgroup or "", piece.group()
+        if found == levels[-1]:
+            levels.pop()
+            if not levels:
+                yield "end", start, at
+                return
+        elif kind == "opens":
+            levels.append(_CLOSED_BY[found])
+        elif kind == "heredoc":
+            end = piece.group("end")
+            waiting.append((re.sub(r"""\\(.)|['"]""", r"\1", end), _QUOTING.search(end) is not None, bool(piece.group("tabs"))))
+        elif kind == "comment" and levels[-1] != "}" and last in " \t\n;&|()`":
+            stop = text.find("\n", at)
+            stop = len(text) if stop < 0 else stop
+            closing = text.find("`", at, stop) if levels[-1] == "`" else -1
+            at = stop if closing < 0 else closing
+        yield kind, start, at
+        last = last if kind == "pair" else text[at - 1]
+        if kind == "newline":
+            for delimiter, quoted, tabs in waiting:
+                if delimiter in endless or len(endless) == _MOST_ENDLESS:
+                    continue
+                closed = _heredoc_end(text, at, delimiter, quoted, tabs)
+                if closed is None:
+                    endless.add(delimiter)
+                else:
+                    yield "quoted body" if quoted else "body", at, closed
+                    at = closed
+            waiting = []
+
+
+def _heredoc_end(text: str, at: int, delimiter: str, quoted: bool, tabs: bool) -> int | None:
+    """Where the heredoc from `at` ends, its last line included; None for one that isn't closed."""
+    while at < len(text):
+        found = (_LINE if quoted else _LOGICAL_LINE).match(text, at)
+        assert found is not None
+        at = found.end()
+        line = (found.group() if quoted else _UNESCAPED_PAIR.sub(r"\1", found.group())).rstrip("\r\n")
+        if (line.lstrip("\t") if tabs else line) == delimiter:
+            return at
+    return None
 
 
 def joined(command: str, code: bool = False) -> str:
@@ -102,62 +159,20 @@ def joined(command: str, code: bool = False) -> str:
     quotes, a comment, a heredoc whose delimiter is quoted, or behind
     another backslash. With `code` a text in single quotes or such a heredoc
     is joined too (`_code_joined`), for a rule that reads a quoted text as
-    commands. A heredoc with no end counts as commands."""
+    commands."""
     if _PAIR.search(command) is None:
         return command
-    done: list[str] = []
-    levels = [""]
-    waiting: list[tuple[str, bool, bool]] = []
-    endless: set[str] = set()
-    at = 0
-    while at < len(command):
-        piece = (_PIECE_IN_QUOTES if levels[-1] == '"' else _PIECE).match(command, at)
-        assert piece is not None
-        text, kind, at = piece.group(), piece.lastgroup, piece.end()
-        if kind == "pair":
-            continue
-        if text == levels[-1]:
-            levels.pop()
-        elif kind == "opens":
-            levels.append(_CLOSED_BY[text])
-        elif kind == "quoted" and code:
-            text = _code_joined(text)
-        elif kind == "heredoc":
-            text, end = _PAIR.sub("", text), piece.group("end")
-            waiting.append((re.sub(r"""\\(.)|['"]""", r"\1", end), _QUOTING.search(end) is not None, bool(piece.group("tabs"))))
-        elif kind == "comment" and levels[-1] != "}" and (not done or done[-1][-1] in " \t\n;&|()`"):
-            stop = command.find("\n", at)
-            stop = len(command) if stop < 0 else stop
-            if levels[-1] == "`" and (closing := command.find("`", at, stop)) >= 0:
-                stop = closing
-            text, at = text + command[at:stop], stop
-        elif kind == "newline":
-            for delimiter, quoted, tabs in waiting:
-                if delimiter in endless or len(endless) == _MOST_ENDLESS:
-                    continue
-                body, after = _heredoc_body(command, at, delimiter, quoted, tabs)
-                if body is None:
-                    endless.add(delimiter)
-                else:
-                    text, at = text + (_code_joined(body) if code else body), after
-            waiting = []
-        done.append(text)
+    done = []
+    for kind, start, end in _scan(command):
+        piece = command[start:end]
+        if kind in ("pair", "heredoc"):
+            piece = _PAIR.sub("", piece)
+        elif kind == "body":
+            piece = _UNESCAPED_PAIR.sub(r"\1", piece)
+        elif code and kind in ("quoted", "quoted body"):
+            piece = _code_joined(piece)
+        done.append(piece)
     return "".join(done)
-
-
-def _heredoc_body(command: str, at: int, delimiter: str, quoted: bool, tabs: bool) -> tuple[str | None, int]:
-    """The heredoc from `at` to its closing line, joined unless `quoted`, and
-    where it ends; None for one that isn't closed."""
-    lines = []
-    while at < len(command):
-        found = (_LINE if quoted else _LOGICAL_LINE).match(command, at)
-        assert found is not None
-        at = found.end()
-        lines.append(found.group() if quoted else _UNESCAPED_PAIR.sub(r"\1", found.group()))
-        line = lines[-1].rstrip("\r\n")
-        if (line.lstrip("\t") if tabs else line) == delimiter:
-            return "".join(lines), at
-    return None, at
 
 
 def _code_joined(text: str) -> str:
@@ -171,15 +186,149 @@ def _code_joined(text: str) -> str:
     return _UNESCAPED_PAIR.sub(between, text)
 
 
+_WORD_PIECE = re.compile(
+    rf"""(?P<blank>[ \t\r]+) | \\(?P<escaped>[\s\S]?) | '(?P<single>[^']*)'? | \$'(?P<ansi>(?:[^'\\]+|\\[\s\S])*+)'? | (?P<double>")
+    | (?P<heredoc>{_HEREDOC}) | (?P<opens>\$\(|\$\{{|[<>]\(|`) | (?P<redirect>&?[<>]+[&|]?) | (?P<joiner>[;&|]+|\n) | (?P<group>[()])
+    | (?P<comment>\#) | (?P<plain>\$|[^\\'"`$()\#<>;&|\ \t\r\n]+)""", re.VERBOSE)
+_DEEPEST = 8
+
+
+@dataclass
+class _Part:
+    """One simple command as the shell reads it: its words without their
+    quotes, `$` for what only the shell knows and its redirects left out; its
+    text; what joins it to the next; and the texts in it that hold more than
+    a word, which may be commands of their own."""
+
+    words: list[str]
+    texts: list[str]
+    raw: str = ""
+    joiner: str = ""
+
+
+def _parts(text: str) -> Iterator[_Part]:
+    part, begun, at = _Part([], []), 0, 0
+    word: str | None = None
+    skipped = False
+    bodies: list[tuple[str, bool, bool]] = []
+
+    def ended() -> None:
+        nonlocal word, skipped
+        if word is not None and not skipped:
+            part.words.append(word)
+        skipped = skipped and word is None
+        word = None
+
+    while at < len(text):
+        piece = _WORD_PIECE.match(text, at)
+        assert piece is not None
+        start, at, kind = at, piece.end(), piece.lastgroup
+        if kind in ("blank", "group"):
+            ended()
+        elif kind == "joiner":
+            ended()
+            if piece.group() == "\n":
+                for delimiter, quoted, tabs in bodies:
+                    closed = _heredoc_end(text, at, delimiter, quoted, tabs)
+                    if closed is None:
+                        break
+                    part.texts.append(text[at:closed])
+                    at = closed
+                bodies = []
+            if part.words or part.texts:
+                part.raw, part.joiner = text[begun:start], piece.group()
+                yield part
+                part = _Part([], [])
+            begun = at
+            skipped = False
+        elif kind == "comment" and word is None:
+            stop = text.find("\n", at)
+            at = len(text) if stop < 0 else stop
+        elif kind == "heredoc":
+            ended()
+            end = piece.group("end")
+            bodies.append((re.sub(r"""\\(.)|['"]""", r"\1", end), _QUOTING.search(end) is not None, bool(piece.group("tabs"))))
+        elif kind == "redirect":
+            word = None if word is not None and word.isdigit() else word
+            ended()
+            skipped = True
+        elif kind == "double":
+            value, inner, at = _double_quoted(text, at)
+            word = (word or "") + value
+            part.texts += [value, *inner]
+        elif kind == "opens":
+            inside, at = _inside(text, at, piece.group())
+            word = (word or "") + "$"
+            part.texts.append(inside)
+        else:
+            value = piece.group(kind) if kind in ("escaped", "single", "ansi") else piece.group()
+            if kind == "escaped":
+                value = value if value in (" ", "\t", "") else f"\\{value}"
+            elif kind in ("single", "ansi"):
+                part.texts.append(value)
+                value = f"${value}" if kind == "ansi" and "\\" in value else value
+            word = (word or "") + value
+    ended()
+    if part.words or part.texts:
+        part.raw = text[begun:]
+        yield part
+
+
+def _double_quoted(text: str, at: int) -> tuple[str, list[str], int]:
+    """What the double quotes opened before `at` hold, the texts bash runs in it, and where it ends."""
+    value, inner = [], []
+    while at < len(text):
+        piece = _PIECE_IN_QUOTES.match(text, at)
+        assert piece is not None
+        found, kind, at = piece.group(), piece.lastgroup, piece.end()
+        if kind == "closes":
+            break
+        if kind == "opens":
+            inside, at = _inside(text, at, found)
+            inner.append(inside)
+            found = "$"
+        elif kind == "pair":
+            found = ""
+        elif found[0] == "\\" and found[1:] in ("$", "`", '"', "\\"):
+            found = found[1:]
+        value.append(found)
+    return "".join(value), inner, at
+
+
+def _inside(text: str, at: int, opening: str) -> tuple[str, int]:
+    """What the `opening` before `at` holds, and where it ends: at the end of
+    `text` when nothing closes it."""
+    end = at
+    for kind, start, end in _scan(text, at, _CLOSED_BY[opening]):
+        if kind == "end":
+            return text[at:start], end
+    return text[at:end], end
+
+
+def _shell_parts(text: str, depth: int = 0) -> Iterator[_Part]:
+    """Every part of `text` and of the texts in it, `_DEEPEST` levels down."""
+    for part in _parts(text):
+        yield part
+        if depth < _DEEPEST:
+            for inner in part.texts:
+                if _SPACE.search(inner):
+                    yield from _shell_parts(inner, depth + 1)
+
+
+def _has_quoting(text: str) -> bool:
+    return any(char in text for char in "\"'\\$`<>")
+
+
 def dangerous(command: str) -> str | None:
-    """The blocked pattern the command matches, e.g. "git push --force", else None."""
-    for segment in _JOINERS.split(_STRIP.sub(" ", joined(command, code=True)))[::2]:
-        words = segment.split()
-        for i, word in enumerate(words):
-            reason = _judge(words[i + 1 :]) if _is_git(word) else None
-            if reason:
-                return reason
-    return None
+    """The blocked pattern the command matches, e.g. "git push --force", else
+    None. Read twice: with every quote a blank, so that no quoted command is
+    missed, and as the shell reads it, so that no quoted value is taken for
+    the subcommand."""
+    command = joined(command, code=True)
+    readings = [segment.split() for segment in _JOINERS.split(_STRIP.sub(" ", command))[::2]]
+    if _has_quoting(command):
+        readings += [part.words for part in _shell_parts(command)]
+    return next((reason for words in readings if (reason := _destructive(words))), None)
 
 
 def _is_git(word: str) -> bool:
@@ -187,38 +336,41 @@ def _is_git(word: str) -> bool:
     return name in ("git", "git.exe")
 
 
-def _judge(args: list[str]) -> str | None:
-    i = 0
-    while i < len(args) and args[i].startswith("-"):
-        i += 2 if args[i] in _GLOBAL_OPTIONS_TAKING_A_VALUE else 1
-    if i >= len(args):
+def _destructive(words: list[str]) -> str | None:
+    """The first destructive git command among `words`. A git word's
+    arguments are all the words after it, so they are read once, from the
+    last: what each would mean as the subcommand, and where the options from
+    it on end."""
+    if not any(_is_git(word) for word in words):
         return None
-    sub, rest = args[i], args[i + 1 :]
-
-    if sub == "push":
-        for arg in rest:
-            if (
-                arg in ("--mirror", "--prune")
-                or arg.startswith(("--force", "--delete", "+"))
-                or (re.fullmatch(r"-[A-Za-z]+", arg) and set(arg[1:]) & {"f", "d"})
-                or (arg.startswith(":") and len(arg) > 1)
-            ):
-                return f"git push {arg}"
-    elif sub == "reset" and "--hard" in rest:
-        return "git reset --hard"
-    elif sub == "clean":
-        for arg in rest:
-            if arg == "--force" or re.fullmatch(r"-[A-Za-z]*f[A-Za-z]*", arg):
-                return f"git clean {arg}"
-    elif sub == "branch":
-        for arg in rest:
-            if re.fullmatch(r"-[A-Za-z]*D[A-Za-z]*", arg):
-                return "git branch -D"
-            if arg == "--delete" and ("--force" in rest or "-f" in rest):
-                return "git branch --delete --force"
-    elif sub in ("checkout", "restore") and "." in rest:
-        return f"git {sub} ."
-    return None
+    as_subcommand: list[str | None] = [None] * len(words)
+    options_end = [len(words)] * (len(words) + 2)
+    first: dict[str, str] = {}
+    for i in range(len(words) - 1, -1, -1):
+        word = words[i]
+        as_subcommand[i] = first.get(word)
+        options_end[i] = i if word[:1] != "-" else options_end[i + (2 if word in _GLOBAL_OPTIONS_TAKING_A_VALUE else 1)]
+        if (
+            word in ("--mirror", "--prune")
+            or word.startswith(("--force", "--delete", "+"))
+            or (re.fullmatch(r"-[A-Za-z]+", word) and set(word[1:]) & {"f", "d"})
+            or (word.startswith(":") and len(word) > 1)
+        ):
+            first["push"] = f"git push {word}"
+        if word == "--hard":
+            first["reset"] = "git reset --hard"
+        if word == "--force" or re.fullmatch(r"-[A-Za-z]*f[A-Za-z]*", word):
+            first["clean"] = f"git clean {word}"
+        if word == ".":
+            first["checkout"], first["restore"] = "git checkout .", "git restore ."
+        if re.fullmatch(r"-[A-Za-z]*D[A-Za-z]*", word):
+            first["branch"] = "git branch -D"
+        elif word in ("--delete", "--force", "-f"):
+            first["a branch's delete" if word == "--delete" else "a branch's force"] = word
+            if "a branch's delete" in first and "a branch's force" in first:
+                first.setdefault("branch", "git branch --delete --force")
+    return next((reason for i, word in enumerate(words)
+                 if _is_git(word) and options_end[i + 1] < len(words) and (reason := as_subcommand[options_end[i + 1]])), None)
 
 
 _ACCESS_FILES = ("machines.toml", "access.lock")
@@ -230,10 +382,8 @@ def _access_file(text: str) -> re.Match[str] | None:
     return _ACCESS_FILE.search(folded(text))
 
 
-_QUOTING = re.compile(r"[\"'\\]")
 _FRAGMENT = re.compile(r"[\s=@,;<>|&()\"'`]+|(?<![A-Za-z]):|(?<=[A-Za-z]{2}):")
 _PLAIN_WORD = re.compile(r"[\w./\\~+@:=,-]*")
-_SPACE = re.compile(r"\s")
 _GLOB = re.compile(r"[*?\[]")
 _INTERPRETER = re.compile(
     r"(?:python|pypy)[\d.]*|(?:ba|z|da|k|fi|c|tc)?sh|node|deno|bun|ruby|perl|php|lua|[gmn]?awk|osascript|pwsh|powershell"
@@ -768,9 +918,16 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
     code = _ADMIN_CODE.search(unsplit) if _PYTHON.search(unsplit) else None
     if code:
         return f"{account} can't call erudition's {code.group(1)} from Python: only the personal account changes access"
+    judged: dict[Path, str | None] = {}
+
+    def may_write(repo: Path) -> str | None:
+        if repo not in judged:
+            judged[repo] = can_write(repo)
+        return judged[repo]
+
     for call in walk(command, cwd):
         if call.program == "git":
-            reason = _git_block(call.args, call.here, account, can_write, call.redirected)
+            reason = _git_block(call.args, call.here, account, may_write, call.redirected)
             if reason:
                 return reason
     return None
@@ -795,14 +952,35 @@ def walk(command: str, cwd: str | None) -> Iterator[Call]:
     """Every segment of `command` and every `git` and `gh` word in it, with
     the folder each runs in. The working repo follows a plain `cd` or
     `pushd` that starts a segment and carries only across `&&`. A command
-    split over lines is walked as the one it is."""
+    split over lines is walked as the one it is.
+
+    Read twice, as `dangerous` reads it: the calls with every quote a blank,
+    then those that the shell's own words give otherwise. Raises ValueError
+    for a command with so many calls that judging them would outlast the
+    hook."""
     command = joined(command, code=True)
     redirected = bool(_GIT_ENV.search(command))
-    here: Path | None = None if redirected else (Path(cwd) if cwd else None)
+    start = None if redirected or not cwd else Path(cwd)
+    given = set()
+    arguments = 0
+    readings = [_walk_unquoted(command, start, redirected)]
+    if _has_quoting(command):
+        readings.append(_walk_as_the_shell(command, start, redirected))
+    for call in chain.from_iterable(readings):
+        arguments += len(call.args) if call.program else 0
+        if arguments > _MOST_ARGUMENTS:
+            raise ValueError("it names git too often")
+        what = (call.program, call.here, *call.args) if call.program else None
+        if what is None or what not in given:
+            given.add(what)
+            yield call
+
+
+def _walk_unquoted(command: str, here: Path | None, redirected: bool) -> Iterator[Call]:
     changed_folder = False
     parts = _JOINERS.split(command)
     for raw, joiner in zip(parts[::2], [*parts[1::2], ""], strict=True):
-        words = re.sub(r"[\"'()]", " ", raw).split()
+        words = _unquoted_words(raw)
         if words and _plain_cd(raw, words):
             here = _moved(here, words[1] if len(words) > 1 else None)
             changed_folder = True
@@ -820,6 +998,39 @@ def walk(command: str, cwd: str | None) -> Iterator[Call]:
                 elif word in _CD_WORDS and not after_git:
                     here = None
         if changed_folder and joiner.strip() != "&&":
+            here = None
+
+
+def _unquoted_words(raw: str) -> list[str]:
+    return re.sub(r"[\"'()]", " ", raw).split()
+
+
+def _walk_as_the_shell(text: str, here: Path | None, redirected: bool, depth: int = 0) -> Iterator[Call]:
+    """The `git` and `gh` calls of `text` with their arguments as the shell
+    reads them. A text inside it starts in the folder its command runs in and
+    moves nobody else's."""
+    changed_folder = False
+    for part in _parts(text):
+        if part.words and _plain_cd(part.raw, part.words):
+            here = _moved(here, part.words[1] if len(part.words) > 1 else None)
+            changed_folder = True
+        else:
+            if _ENV_CHDIR.search(part.raw):
+                here = None
+            after_git = False
+            for i, word in enumerate(part.words):
+                name = _program(word)
+                if name in ("git", "gh"):
+                    yield Call(name, part.words[i + 1 :], here, redirected, part.raw)
+                    after_git = after_git or name == "git"
+                elif word in _CD_WORDS and not after_git:
+                    here = None
+            for inner in part.texts if depth < _DEEPEST else ():
+                if _SPACE.search(inner):
+                    yield from _walk_as_the_shell(inner, here, redirected, depth + 1)
+            if not after_git and not _CD_WORDS.isdisjoint(_unquoted_words(part.raw)):
+                here = None
+        if changed_folder and part.joiner != "&&":
             here = None
 
 

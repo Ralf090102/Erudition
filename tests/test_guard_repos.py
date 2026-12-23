@@ -367,7 +367,7 @@ def test_a_cd_followed_only_by_and_and_carries(tmp_path):
     work = (tmp_path / "work").as_posix()
     command = f"cd {work} && git add . && git commit -m x && git push"
     assert git_guard.account_block(command, (tmp_path / "personal").as_posix(), "tundra", can_write) is None
-    assert asked == ["work", "work"]
+    assert asked == ["work"]
     asked.clear()  # a bare `cd` goes home
     assert git_guard.account_block("cd && git commit -m x", work, "tundra", can_write) is None
     assert asked == [Path.home().name]
@@ -376,13 +376,14 @@ def test_a_cd_followed_only_by_and_and_carries(tmp_path):
 @pytest.mark.parametrize(("command", "repos"), [
     ("cd $X && git -C {work} commit -m x", ["work"]),
     ("cd && git status", []),
-    ('git commit -m "cd docs" && git push', ["personal", "personal"]),
+    ('git commit -m "cd docs" && git push', ["personal"]),
     ("which git", []),
     ("ls ~/src/git", []),
 ])
 def test_commands_the_guard_can_place_are_not_refused(tmp_path, command, repos):
     """An absolute `-C` places the repo from an unknown folder, a bare `cd` goes home,
-    a `cd` inside git's arguments moves nothing, and a bare `git` word is no git call."""
+    a `cd` inside git's arguments moves nothing, and a bare `git` word is no git call.
+    A repo is asked about once, however many calls are in it."""
     asked: list[str] = []
 
     def can_write(repo: Path) -> str | None:
