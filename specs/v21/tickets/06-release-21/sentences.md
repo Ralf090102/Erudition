@@ -110,6 +110,17 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 
 - `filesight.py` says which files outside the vault a viewer may know of, judging a path as written and with its links followed; the Story, What fills it and How it got here ask it, and so does any new place that names such a file.
 
+## 29 own-programs
+
+**README**, where it says what Erudition runs
+
+- Erudition starts `git`, `ssh`, `uv`, `claude`, `gh` and `t3` only from a folder that your `PATH` names in full, never from the folder it happens to run in, so a repo can't bring its own.
+- At `summarizer`: its program is a name on the `PATH` or a full path.
+
+**CLAUDE.md**
+
+- Whatever starts a program gets its full path from `programs.find` (None when it isn't there) or `programs.require` (fails as the system does; Windows' own programs with `programs.of_windows()`): Windows would run one that lies in the repo a session was opened in (R7 in `tests/test_code_rules.py`). `upgrade.py`'s child can't import it and is given `uv`'s path. The command line begins with `programs.leave_out_the_current_folder()`, so what a started `.cmd` starts in turn isn't taken from there either; a program that is the person's own and outlives Erudition (the browser) gets `programs.environment_given()`. Every start names its stdin: below the MCP server, the inherited one is the client's next request.
+
 ## 28 guard-reader (only when it ships in this release)
 
 **README**, work accounts, after the access files
