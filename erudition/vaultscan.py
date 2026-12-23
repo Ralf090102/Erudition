@@ -39,7 +39,8 @@ from erudition.vault import Vault
 T = TypeVar("T")
 
 _SECOND = 1_000_000_000
-_FINE_TICK, _COARSE_TICK = _SECOND // 20, 2 * _SECOND
+_FINE_TICK = _SECOND // 20
+_COARSE_TICK = 2 * _SECOND + _FINE_TICK
 _LOOKS = itertools.count(1)
 # platform: only Windows refuses to open a file while another program replaces it, and only briefly.
 _REPLACED_WITHIN = 1.0 if sys.platform == "win32" else 0.0
@@ -62,7 +63,7 @@ class Stamp(NamedTuple):
 
 def stamp_of(stat: os.stat_result, before: int, after: int, place: str = "") -> Stamp:
     """`before`, `after`: `time.time_ns()` on either side of the look."""
-    # platform: a file's time moves in ticks: up to 2 s on FAT and some network shares, whose times are whole seconds, and up to about 16 ms elsewhere.
+    # platform: a file's time moves in ticks: up to 2 s on FAT and some network shares, whose times are whole seconds, and up to about 16 ms elsewhere. Windows dates files by a clock up to 16 ms behind `time.time_ns()` (Python 3.13 and newer).
     tick = _FINE_TICK if stat.st_mtime_ns % _SECOND else _COARSE_TICK
     may_hide_a_write = before - tick < stat.st_mtime_ns < after + tick
     return Stamp(stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns, S_IFMT(stat.st_mode), place, next(_LOOKS) if may_hide_a_write else 0)
