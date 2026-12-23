@@ -58,7 +58,7 @@ sys.exit(1)
 class Taken:
     """Other programs that listen on `ports` of `host`."""
 
-    def __init__(self, *ports: int, host: str = "127.0.0.1"):
+    def __init__(self, *ports: int, host: str = "127.0.0.1", queue: int = 128):
         self.sockets = [socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) for _ in ports]
         try:
             for listener, port in zip(self.sockets, ports, strict=True):
@@ -69,7 +69,7 @@ class Taken:
                     # platform: a listener on :: takes IPv4 connections too unless told not to, which is Windows' default
                     listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
                 listener.bind((host, port))
-                listener.listen()
+                listener.listen(queue)
         except OSError:
             self.__exit__()
             raise
@@ -565,6 +565,46 @@ def test_a_program_that_listens_on_every_address_holds_the_port_too(start, vault
         server.home()
         assert server.port == port + 1 and kept_port(vault) == {"port": port + 1}
         assert len([line for line in server.said if "taken by another program" in line]) == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no full queue is kept there")
+def test_a_program_that_answers_nobody_holds_the_port_too(start, vault):
+    """It listens on every address and takes no connection, so its queue is
+    full and the question gets no answer at all."""
+    port = OWN_PORTS[0] + 10
+    ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": port}))
+    waiting: list[socket.socket] = []
+    with Taken(port, host="0.0.0.0", queue=1):
+        try:
+            for _ in range(300):
+                waiting.append(socket.create_connection(("127.0.0.1", port), 0.3))
+            pytest.skip("this machine's queue has no end")
+        except TimeoutError:
+            pass
+        server = start().login()
+        server.home()
+        assert server.port == port + 1 and kept_port(vault) == {"port": port + 1}
+        for connection in waiting:
+            connection.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no SIGSTOP")
+def test_a_start_beside_a_server_that_is_slow_for_a_moment_gets_its_link(start, vault):
+    """The machine is busy, or the process was paused: it is still this
+    vault's server, and its address and logins stay."""
+    old = in_background(start, vault)
+    logins = (vault / ".erudition/ui-logins.json").read_bytes()
+    os.kill(old.process.pid, signal.SIGSTOP)
+    waking = threading.Timer(1.5, os.kill, (old.process.pid, signal.SIGCONT))
+    waking.start()
+    try:
+        beside = start(probe=0.5, port_wait=15).ready()
+    finally:
+        waking.join()
+    assert beside.port == old.port and beside.ends() == 0
+    assert kept_port(vault) == {"port": old.port} and state(vault)["pid"] == old.process.pid
+    assert (vault / ".erudition/ui-logins.json").read_bytes() == logins
+    assert old.home() and not any("taken" in line for line in beside.said)
 
 
 def test_a_start_that_ends_another_version_waits_for_its_port(start, vault):

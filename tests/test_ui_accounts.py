@@ -13,6 +13,7 @@ import json
 import os
 import re
 import shutil
+import socket
 import sys
 import threading
 import time
@@ -418,6 +419,51 @@ def test_signing_out_holds_after_a_restart(start_as, vault):
     server.process.wait(10)
     start_as("").ready()
     assert answers(gone) == (403, "login") and names(stays) == ["Bakery"]
+
+
+def over(connection: socket.socket, server: Ui, path: str, body: dict, **headers: str) -> int:
+    """The status of a request over a connection that was open before."""
+    host, data = f"127.0.0.1:{server.port}", json.dumps(body).encode()
+    said = {"Host": host, "Origin": f"http://{host}", "Content-Type": "application/json", "Content-Length": str(len(data)), **headers}
+    head = [f"POST {path} HTTP/1.1", *(f"{name}: {value}" for name, value in said.items()), "", ""]
+    connection.sendall("\r\n".join(head).encode() + data)
+    got = b""
+    while more := connection.recv(65536):
+        got += more
+    return int(got.split(b" ", 2)[1])
+
+
+def test_a_server_that_ends_gives_and_ends_no_login(start_as, vault):
+    """A browser opens connections ahead of need. One to the old server is
+    still served while the next one runs with the logins it read."""
+    old = start_as("").login()
+    beside, was = tab(old, vault, "acme", "t-1"), state(vault)
+    token = control(vault, "login-link", account="personal")["link"].split("#login=")[1]
+    spare = [socket.create_connection(("127.0.0.1", old.port), 5) for _ in range(5)]
+    time.sleep(0.3)
+    ui._ask(was, "stop", 5, {})
+    new = start_as("").ready()
+    assert new.port == old.port and old.process.poll() is None
+    fresh, logins = tab(new, vault, "personal"), whose(vault)
+    secret = {"X-Erudition-Control": was["control"]}
+    assert over(spare[0], old, "/api/bye", {"page": "a", "sign_out": True}, **{"X-Erudition-Key": beside.key}) == 503
+    assert over(spare[1], old, "/api/login", {"token": token}) == 503
+    assert over(spare[2], old, "/control/login-link", {"account": "personal"}, **secret) == 503
+    assert over(spare[3], old, "/control/bind", {"account": "personal", "thread": "t-1"}, **secret) == 503
+    assert over(spare[4], old, "/api/ping", {"page": "a"}, **{"X-Erudition-Key": beside.key}) == 200
+    assert whose(vault) == logins and answers(beside)[0] == answers(fresh)[0] == 200
+
+
+def test_an_ending_server_writes_no_logins(tmp_path):
+    """Its own list is from before: the file is the next server's."""
+    now, file = [1_000.0], ui.LoginFile(tmp_path / "ui-logins.json")
+    session = ui.Session(ui.Limits(), file=file, clock=lambda: now[0])
+    key = session.log_in(session.new_token("acme", "t-1"))[0]
+    session.hand_over()
+    (tmp_path / "ui-logins.json").write_text("[]", encoding="utf-8")
+    now[0] += ui.Limits().kept_login + 1
+    assert session.login_of(key) is None
+    assert (tmp_path / "ui-logins.json").read_text(encoding="utf-8") == "[]"
 
 
 def test_an_account_that_left_the_lock_while_no_server_ran_is_logged_out_for_good(start_as, vault):

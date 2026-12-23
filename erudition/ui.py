@@ -518,9 +518,14 @@ class Address:
 
 def _is_held(port: int) -> bool:
     """Whether a program takes the connections to `port`."""
-    with contextlib.suppress(OSError), socket.create_connection((LOOPBACK, port), _KNOCK_SECONDS):
-        return True
-    return False
+    try:
+        with socket.create_connection((LOOPBACK, port), _KNOCK_SECONDS):
+            return True
+    except TimeoutError:
+        # platform: a listener whose queue is full gives no answer; on Windows a port nobody listens on is as slow to say so
+        return sys.platform != "win32"
+    except OSError:
+        return False
 
 
 def _leaving(state: dict[str, Any], limits: Limits) -> Callable[[], bool]:
@@ -635,6 +640,7 @@ class Session:
     pages: dict[str, Page] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
     stopped: threading.Event = field(default_factory=threading.Event)
+    handed_over: bool = False
     deadline: float = 0
 
     def __post_init__(self) -> None:
@@ -654,6 +660,7 @@ class Session:
         token, now = secrets.token_urlsafe(32), time.monotonic()
         good_for = self.limits.thread_login if thread else self.limits.login
         with self.lock:
+            self._must_be_ours()
             self.tokens = {known: entry for known, entry in self.tokens.items() if entry[0] > now}
             self.tokens[token] = (now + good_for, Login(account, thread))
             self.deadline = max(self.deadline, self._time_left(self.limits.no_page))
@@ -662,6 +669,7 @@ class Session:
     def log_in(self, token: str) -> tuple[str, Login] | None:
         """A new key for a token that is still good, which it uses up."""
         with self.lock:
+            self._must_be_ours()
             until, login = self.tokens.pop(token, (0, Login("")))
             if until <= time.monotonic():
                 return None
@@ -682,8 +690,19 @@ class Session:
                 self._write()
 
     def _write(self) -> None:
-        if self.file is not None:
+        if self.file is not None and not self.handed_over:
             self.file.write(self.logins)
+
+    def hand_over(self) -> None:
+        """This server ends, and the next one may already run with the logins
+        in the file: from here on none is given, none ended, nothing written."""
+        with self.lock:
+            self.handed_over = True
+
+    def _must_be_ours(self) -> None:
+        """The caller holds the lock."""
+        if self.handed_over:
+            raise Refused(503, "This server is stopping. Try again.")
 
     def _keep(self, stays: Callable[[str, KeptLogin], bool]) -> None:
         """End the logins that don't stay, here and in the file; the caller
@@ -737,6 +756,7 @@ class Session:
             return login.thread != thread or login.account == account
 
         with self.lock:
+            self._must_be_ours()
             self.tokens = {token: entry for token, entry in self.tokens.items() if stays(entry[1])}
             self._keep(lambda hash, kept: stays(kept.login))
             self.pages = {id: page for id, page in self.pages.items() if stays(page.login)}
@@ -754,6 +774,7 @@ class Session:
 
     def end(self, ended: str) -> None:
         with self.lock:
+            self._must_be_ours()
             self._keep(lambda hash, kept: hash != ended)
 
     def closed(self, page: str, login: Login | None = None) -> None:
@@ -1317,6 +1338,7 @@ class Server(ThreadingHTTPServer):
     def finish(self) -> None:
         """Take no new request and let the running ones end. A second Ctrl-C
         stops the waiting."""
+        self.session.hand_over()
         self.t3.stop()
         self.warmer.stop()
         self.inputs.stop()
@@ -1661,6 +1683,13 @@ def _running(path: Path, limits: Limits) -> dict[str, Any] | None:
     return state
 
 
+def _holds_its_port(path: Path, limits: Limits) -> bool:
+    """Whether the server of this version that `ui.json` names is there,
+    though it doesn't answer: a machine that is busy or was paused."""
+    state = _running(path, limits)
+    return state is not None and _is_held(state["port"])
+
+
 def _running_link(path: Path, limits: Limits, account: str, thread: str | None = None) -> str | None:
     """`account`'s login link from the server already running for this vault;
     None when there is none to ask."""
@@ -1774,11 +1803,14 @@ def serve(
     folder = ensure_workdir(config.vault_path / WORKDIR)
     path, lock = folder / STATE, folder / LOCK
     with logline.file_lock(lock, limits.port_wait + limits.link_wait):
-        before = read_json(path)
+        may_answer_yet = _leaving(read_json(path), limits)
         link = _running_link(path, limits, account)
+        while link is None and _holds_its_port(path, limits) and may_answer_yet():
+            time.sleep(0.05)
+            link = _running_link(path, limits, account)
         if link is None:
             address = Address(config.vault_path)
-            server = Server(config, limits, doctor_command, address.ports(_leaving(before, limits)), background)
+            server = Server(config, limits, doctor_command, address.ports(may_answer_yet), background)
             address.keep(server.server_port)
             threading.Thread(target=server.serve_forever, args=(0.1,), name="http", daemon=True).start()
             _write_state(path, server, account)
