@@ -21,6 +21,7 @@ import argparse
 import contextlib
 import dataclasses
 import datetime as dt
+import hashlib
 import hmac
 import html
 import json
@@ -28,13 +29,14 @@ import os
 import queue
 import secrets
 import socketserver
+import socket
 import subprocess
 import sys
 import threading
 import time
 import urllib.request
 import webbrowser
-from collections.abc import Callable
+from collections.abc import Callable, Iterable, Iterator
 from dataclasses import dataclass, field
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from importlib import resources
@@ -47,13 +49,17 @@ from erudition import access, capture, doctor, home, inputsread, launch, lint, l
 from erudition import logline, memories, objectives, pending, project, reader, refusals, roadmap, syncing, themes, threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
-from erudition.dailynote import WORKDIR, ensure_workdir, read_json
+from erudition.dailynote import WORKDIR, ensure_workdir, read_json, write_atomic
 from erudition.git_utils import commit_write
 from erudition.manifest import host_key
 from erudition.vault import Vault
 
 LOOPBACK = "127.0.0.1"
 STATE = "ui.json"
+ADDRESS = "ui-address.json"
+PORTS = range(21600, 21700)
+"""Where a vault's page has its port: below every system's range for
+outgoing connections, so no browser or program is given one by chance."""
 PROTOCOL = 3
 """How a second `erudition ui` and the running server talk. A server whose
 `ui.json` says otherwise is replaced, whatever its version."""
@@ -101,6 +107,7 @@ class Limits:
     page_silent: float = 150
     sync_join: float = 1
     link_wait: float = 20
+    port_wait: float = 20
     memories_kept: float = 10
     bye: float = 10
     idle: float = 600
@@ -451,6 +458,48 @@ def _age(stamp: str) -> float:
     return (dt.datetime.now(dt.timezone.utc) - then).total_seconds()
 
 
+class Address:
+    """The port a vault's page keeps, in `ui-address.json`, so that a tab
+    finds the server that comes back."""
+
+    def __init__(self, vault: Path):
+        self.vault, self.path = vault, vault / WORKDIR / ADDRESS
+        port = read_json(self.path).get("port")
+        self.kept = port if type(port) is int and port in PORTS else None
+
+    def ports(self, leaving: Callable[[], bool] = lambda: False) -> Iterator[int]:
+        """The ports to try, in order: the kept one, or the one the vault's
+        path gives; that one again while the server that has it is `leaving`;
+        the rest, round the range; and at last 0, whichever is free."""
+        named = hashlib.sha256(os.path.realpath(self.vault).encode(errors="surrogatepass")).digest()
+        first = self.kept or PORTS[int.from_bytes(named) % len(PORTS)]
+        yield first
+        may_be_free_soon = leaving()
+        while may_be_free_soon:
+            may_be_free_soon = leaving()
+            time.sleep(0.05)
+            yield first
+        at = PORTS.index(first)
+        yield from (*PORTS[at + 1:], *PORTS[:at], 0)
+
+    def keep(self, port: int) -> None:
+        """Keep the port the server got, unless none of the range was free."""
+        if port not in PORTS or port == self.kept:
+            return
+        write_atomic(self.vault, self.path, json.dumps({"port": port}) + "\n")
+        if self.kept:
+            print(f"erudition ui: port {self.kept} is taken by another program; the page is at {port} from now on.",
+                  file=sys.stderr, flush=True)
+        self.kept = port
+
+
+def _leaving(state: dict[str, Any], limits: Limits) -> Callable[[], bool]:
+    """Whether the server that `ui.json` named may still give its port back:
+    its process runs, and `port_wait` seconds aren't over."""
+    pid, until = state.get("pid"), time.monotonic() + limits.port_wait
+    return lambda: type(pid) is int and 0 < pid < 2**31 and time.monotonic() < until and logline._pid_alive(pid)
+
+
 @dataclass(frozen=True)
 class Login:
     """Whose a link or a key is, and the thread it was made for."""
@@ -567,11 +616,16 @@ class Session:
 class Server(ThreadingHTTPServer):
     daemon_threads = True
     block_on_close = False
-    allow_reuse_address = False
+    # platform: on macOS and Linux a port that just closed can't be bound for a while without SO_REUSEADDR, which there still refuses a second listener; on Windows that option lets a second program take the port, so there SO_EXCLUSIVEADDRUSE is set instead (server_bind).
+    allow_reuse_address = sys.platform != "win32"
+    allow_reuse_port = False
     # platform: a browser opens a connection per script at once; macOS resets those beyond the queue, which is 5 by default.
     request_queue_size = 128
 
-    def __init__(self, config: EruditionConfig, limits: Limits, doctor_command: tuple[str, ...]):
+    def __init__(self, config: EruditionConfig, limits: Limits, doctor_command: tuple[str, ...], ports: Iterable[int] = (0,)):
+        """Listens on the first of `ports` that is free."""
+        super().__init__((LOOPBACK, 0), Handler, bind_and_activate=False)
+        self._listen(ports)
         self.config, self.limits = config, limits
         self.session = Session(limits)
         self.doctor = Doctor(config, limits, doctor_command)
@@ -584,9 +638,25 @@ class Server(ThreadingHTTPServer):
         self.static = static_files()
         self.busy = 0
         self.idle = threading.Condition()
-        super().__init__((LOOPBACK, 0), Handler)
+
+    def _listen(self, ports: Iterable[int]) -> None:
+        taken: OSError | None = None
+        for port in ports:
+            self.server_address = (LOOPBACK, port)
+            try:
+                self.server_bind()
+                self.server_activate()
+                return
+            except OSError as exc:
+                taken = exc
+                self.socket.close()
+                self.socket = socket.socket(self.address_family, self.socket_type)
+        self.socket.close()
+        raise taken or OSError("no port to listen on")
 
     def server_bind(self) -> None:
+        if sys.platform == "win32":
+            self.socket.setsockopt(socket.SOL_SOCKET, socket.SO_EXCLUSIVEADDRUSE, 1)
         # platform: HTTPServer.server_bind asks DNS for this machine's name, which takes seconds on some networks.
         socketserver.TCPServer.server_bind(self)
         self.server_name, self.server_port = LOOPBACK, self.server_address[1]
@@ -1384,10 +1454,13 @@ def serve(
     process's output goes to a file, so it prints none."""
     folder = ensure_workdir(config.vault_path / WORKDIR)
     path, lock = folder / STATE, folder / "ui.lock"
-    with logline.file_lock(lock):
+    with logline.file_lock(lock, limits.port_wait + limits.link_wait):
+        before = read_json(path)
         link = _running_link(path, limits, account)
         if link is None:
-            server = Server(config, limits, doctor_command)
+            address = Address(config.vault_path)
+            server = Server(config, limits, doctor_command, address.ports(_leaving(before, limits)))
+            address.keep(server.server_port)
             threading.Thread(target=server.serve_forever, args=(0.1,), name="http", daemon=True).start()
             _write_state(path, server)
     if link is not None:

@@ -31,6 +31,7 @@ if "UI_WORLD_CLOCK" in os.environ:
     import ui_world
     ui_world.shift_clock()
 from erudition import ui
+ui.PORTS = range(*json.loads(os.environ["UI_PORTS"]))
 limits, doctor, argv = (json.loads(arg) for arg in sys.argv[1:])
 sys.exit(ui.run(argv, ui.Limits(**limits), tuple(doctor) or ui.DOCTOR))
 """
@@ -43,6 +44,12 @@ with open(os.environ["STUB_LOG"] + ".env", "a", encoding="utf-8") as f:
 print(os.environ.get("STUB_PRINTS", "{}"))
 sys.exit(1)
 """
+
+
+FIRST_PORT = 22_000 + 100 * int(os.environ.get("PYTEST_XDIST_WORKER", "gw0").removeprefix("gw"))
+OWN_PORTS = (FIRST_PORT, FIRST_PORT + 100)
+"""Where this worker's servers look for a port: a hundred of its own, so no
+test beside it takes the port that a stopped server is to come back on."""
 
 
 class Ui:
@@ -58,11 +65,13 @@ class Ui:
             [sys.executable, "-c", CHILD, json.dumps({"tick": 0.05, **limits}), json.dumps(command),
              json.dumps(argv or ["--no-open"])],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", cwd=cwd or tmp,
-            env={**os.environ, "STUB_LOG": str(self.log), "PYTHONIOENCODING": "utf-8"}, creationflags=flags)
+            env={"UI_PORTS": json.dumps(OWN_PORTS), **os.environ, "STUB_LOG": str(self.log), "PYTHONIOENCODING": "utf-8"},
+            creationflags=flags)
         self.link, self.key, self.port = "", "", 0
+        self.said: list[str] = []
 
     def ready(self) -> Ui:
-        seen = []
+        seen = self.said
         assert self.process.stdout is not None
         for line in self.process.stdout:
             seen.append(line)
@@ -370,6 +379,161 @@ def test_a_server_of_another_version_is_replaced(start, vault, theirs):
     assert old.ends() == 0
     new.home()
     assert state(vault)["pid"] == new.process.pid and state(vault)["version"] == erudition.__version__
+
+
+# --- one address --------------------------------------------------------------------------
+
+
+def kept_port(vault: Path) -> object:
+    path = vault / ".erudition/ui-address.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def quits(server: Ui, vault: Path) -> None:
+    """Told to stop, as an upgrade tells it, and gone."""
+    ui._ask(state(vault), "stop", 5, {})
+    assert server.ends() == 0
+
+
+class Taken:
+    """Other programs that listen on `ports`."""
+
+    def __init__(self, *ports: int):
+        self.sockets = [socket.socket() for _ in ports]
+        for listener, port in zip(self.sockets, ports, strict=True):
+            if sys.platform != "win32":
+                # platform: only Windows lets SO_REUSEADDR take a port somebody listens on
+                listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+            listener.bind(("127.0.0.1", port))
+            listener.listen()
+
+    def __enter__(self) -> Taken:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        for listener in self.sockets:
+            listener.close()
+
+
+def test_the_real_range_is_below_every_systems_outgoing_ports():
+    assert (ui.PORTS[0], ui.PORTS[-1]) == (21600, 21699)
+
+
+def test_a_server_that_starts_again_has_the_same_address(start, vault):
+    """Stopped, then killed: each time the next one is up within a second of
+    the port's closing, and the port has just answered requests."""
+    first = start().login()
+    first.home()
+    assert first.port in range(*OWN_PORTS) and kept_port(vault) == {"port": first.port}
+    quits(first, vault)
+    second = start().login()
+    assert second.port == first.port
+    second.home()
+    second.process.kill()
+    second.process.wait(10)
+    third = start().login()
+    third.home()
+    assert third.port == first.port and kept_port(vault) == {"port": first.port}
+
+
+def test_a_port_that_just_closed_is_bound_at_once(vault):
+    """The connections it answered are still winding down in the system."""
+    server = ui.Server(ui_world.config(), ui.Limits(), ("true",))
+    port = server.server_port
+    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+    for _ in range(3):
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as asking:
+            asking.sendall(f"GET /icon.svg HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode())
+            while asking.recv(4096):
+                pass
+    server.finish()
+    closed = time.monotonic()
+    again = ui.Server(ui_world.config(), ui.Limits(), ("true",), [port])
+    try:
+        assert again.server_port == port and time.monotonic() - closed < 1
+    finally:
+        again.server_close()
+
+
+@pytest.mark.parametrize("option", [None, "SO_REUSEADDR", "SO_REUSEPORT"])
+def test_nobody_else_can_listen_on_its_port(vault, option):
+    """A second program that shared the port would be sent the tabs' keys."""
+    if option and not hasattr(socket, option):
+        pytest.skip(f"no {option} here")
+    server = ui.Server(ui_world.config(), ui.Limits(), ("true",))
+    second = socket.socket()
+    try:
+        if option:
+            second.setsockopt(socket.SOL_SOCKET, getattr(socket, option), 1)
+        with pytest.raises(OSError):
+            second.bind(("127.0.0.1", server.server_port))
+            second.listen()
+    finally:
+        second.close()
+        server.server_close()
+
+
+def test_two_vaults_have_two_addresses(tmp_path):
+    ports = {next(iter(ui.Address(tmp_path / f"vault-{n}").ports())) for n in range(20)}
+    assert len(ports) > 10 and ports <= set(ui.PORTS)
+    assert next(iter(ui.Address(tmp_path / "vault-3").ports())) in ports
+
+
+@pytest.mark.parametrize("kept", ["", "[", "[]", '{"port": "x"}', '{"port": true}', '{"port": 80}', '{"port": 21700}'])
+def test_an_address_file_that_names_no_port_of_the_range_is_none(tmp_path, kept):
+    ui_world.write(tmp_path, ".erudition/ui-address.json", kept)
+    fresh = tmp_path / "other"
+    fresh.mkdir()
+    ports = list(ui.Address(tmp_path).ports())
+    assert sorted(ports) == [0, *ui.PORTS] and ports[-1] == 0
+
+
+def test_a_kept_port_that_is_taken_gives_the_next_free_one_from_then_on(start, vault):
+    """Two programs hold the kept port and the one after it."""
+    first, last = OWN_PORTS[0], OWN_PORTS[1] - 1
+    (vault / ".erudition").mkdir(exist_ok=True)
+    ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": last}))
+    with Taken(last, first):
+        moved = start().login()
+        assert moved.port == first + 1 and kept_port(vault) == {"port": first + 1}
+        moved.process.send_signal(signal.SIGTERM)
+        moved.ends()
+        said = moved.process.stdout.read() if moved.process.stdout else ""
+    warned = [line for line in "".join([*moved.said, said]).splitlines() if str(last) in line]
+    assert warned == [f"erudition ui: port {last} is taken by another program; the page is at {first + 1} from now on."]
+    assert start().login().port == first + 1
+
+
+def test_a_start_that_ends_another_version_waits_for_its_port(start, vault):
+    """The old server looks once a second whether it was told to stop, so it
+    still holds the port when the new one asks for it."""
+    old = start(tick=1).login()
+    path = vault / ".erudition/ui.json"
+    path.write_text(json.dumps({**state(vault), "version": "0.1.0"}), encoding="utf-8")
+    new = start().login()
+    assert new.port == old.port and old.ends() == 0 and kept_port(vault) == {"port": old.port}
+    new.home()
+    assert not any("taken" in line for line in new.said)
+
+
+def test_a_port_taken_after_a_crash_is_not_waited_for(start, vault):
+    """Nobody is about to give it back: the server that had it is dead."""
+    dead = start().login()
+    dead.process.kill()
+    dead.process.wait(10)
+    with Taken(dead.port):
+        begun = time.monotonic()
+        server = start().login()
+        assert server.port != dead.port and time.monotonic() - begun < ui.Limits().port_wait / 2
+
+
+def test_with_every_port_taken_any_port_serves_and_none_is_kept(start, vault):
+    first = OWN_PORTS[0]
+    ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": first + 5}))
+    with Taken(*range(*OWN_PORTS)):
+        server = start().login()
+        server.home()
+        assert server.port not in range(*OWN_PORTS) and kept_port(vault) == {"port": first + 5}
 
 
 # --- stopping --------------------------------------------------------------------------
