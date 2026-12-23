@@ -1,11 +1,14 @@
 """Two changes of access at once (v21/19), as real processes that meet at a
 barrier after both have read and planned: whoever comes second is told, and
-nothing that was reported as done is lost. And one that is killed at any of
-its writes: the next approval ends where an unbroken run does."""
+nothing that was reported as done is lost. And one that is killed, or can't
+write, at any of its writes: the next approval ends where an unbroken run
+does."""
 
 from __future__ import annotations
 
+import dataclasses
 import itertools
+import json
 import multiprocessing
 import os
 import queue
@@ -14,9 +17,9 @@ from collections.abc import Callable
 from pathlib import Path
 
 import pytest
-from test_access_runs import NOW, World, another_table, build, in_pytests_folder
+from test_access_runs import ACME_OWN, NOW, World, another_table, build, in_pytests_folder
 
-from erudition import access, access_cli, access_plan
+from erudition import access, access_cli, access_plan, denyrules
 from erudition.manifest import load_manifest
 
 # Real processes and one lock: never two of this group at once under xdist (v12 D8).
@@ -181,39 +184,103 @@ def test_of_two_approvals_at_once_one_wins_and_the_other_is_told(world):
     assert access.load_lock(world.vault) == load_manifest(world.vault).access
 
 
-# Killed
+# Cut off
 
 
-WRITES = 7
-"""The manifest, the lock, each work account's settings and the record of its
-rules, and the one CLAUDE.md the vault has a template and a folder for."""
-
-
-def _planned(world_: World) -> access_plan.Plan:
+def _several(world_: World) -> access_plan.Plan:
     plan = access_plan.plan_grant(world_.vault, "acme", "shared/alpha", ["read"])
     return access_plan.with_offers(plan, plan.offers.offers())
 
 
-def _dying(world_: World, at: int, renamed: bool) -> None:
+def _approval(world_: World) -> access_plan.Plan:
+    return access_plan.plan_approve(world_.vault)
+
+
+def _garden_taken(world_: World) -> access_plan.Plan:
+    return access_plan.plan_revoke(world_.vault, "acme", "shared/garden")
+
+
+def _another_table(world_: World) -> None:
+    world_.approve()
+    another_table(world_)
+
+
+def _a_new_repo(world_: World) -> None:
+    world_.approve()
+    (world_.home / "Code" / "Diary").mkdir()
+
+
+def _garden_granted(world_: World) -> None:
+    world_.swap(ACME_OWN, ACME_OWN + '  { zone = "shared/garden", allow = ["read", "write"] },\n')
+    world_.approve()
+
+
+@dataclasses.dataclass(frozen=True)
+class Scenario:
+    """`before` leaves what the plan is made from. `writes` is how many files
+    an unbroken apply renames into place: the manifest, the lock, for each work
+    account its settings and the record of its rules (twice when rules are
+    added), and the one CLAUDE.md the vault has a template and a folder for,
+    each only when it changes."""
+
+    before: Callable[[World], None]
+    plan: Callable[[World], access_plan.Plan]
+    writes: int
+
+
+TAKES_RULES_AWAY = "rules taken away"
+SCENARIOS = {
+    TAKES_RULES_AWAY: Scenario(_another_table, _several, 7),
+    "a first approval": Scenario(lambda _world: None, _approval, 8),
+    "a new personal repo": Scenario(_a_new_repo, _approval, 7),
+    "a grant taken away": Scenario(_garden_granted, _garden_taken, 7),
+}
+BEFORE_IT, AFTER_IT, FAILS = "killed before", "killed after", "an error at"
+CUTS = [pytest.param(name, how, at, id=f"{name}, {how} write {at}") for name, scenario in SCENARIOS.items()
+        for how in (BEFORE_IT, AFTER_IT, FAILS)[name != TAKES_RULES_AWAY:] for at in range(1, scenario.writes + 1)]
+"""A kill before a write leaves what an error at it does, and a temp file and
+the vault's lock more: once is enough for that."""
+
+
+def _dying(world_: World, name: str, how: str, at: int) -> None:
     """In a process of its own: one apply that ends without a word at its
-    `at`-th rename, before or after it."""
+    `at`-th rename."""
     in_pytests_folder(world_.vault)
     replace, count = os.replace, itertools.count(1)
 
     def last(source, target) -> None:
         this = next(count) == at
-        if this and not renamed:
+        if this and how == BEFORE_IT:
             os._exit(9)
         replace(source, target)
         if this:
             os._exit(9)
 
     os.replace = last
-    access_plan.apply(_planned(world_), approve=True, now=NOW)
+    access_plan.apply(SCENARIOS[name].plan(world_), approve=True, now=NOW)
+
+
+def _with_a_full_disk(plan: access_plan.Plan, at: int, monkeypatch) -> access_plan.Outcome | None:
+    """`plan` applied while its `at`-th rename fails; None when that is raised."""
+    replace, count = os.replace, itertools.count(1)
+
+    def full(source, target) -> None:
+        if next(count) == at:
+            raise OSError(28, "No space left on device")
+        replace(source, target)
+
+    with monkeypatch.context() as patch:
+        patch.setattr(os, "replace", full)
+        try:
+            return access_plan.apply(plan, approve=True, now=NOW)
+        except OSError:
+            return None
 
 
 def _files(world_: World) -> dict[str, bytes]:
-    return {rel: data for rel, data in world_.tree().items() if "/.erudition/.write-" not in rel}
+    """Without what a killed process leaves for the next one to clear away."""
+    left = ("<vault>/.erudition/.write-", "<vault>/.erudition/log.lock")
+    return {rel: data for rel, data in world_.tree().items() if not rel.startswith(left)}
 
 
 def _put_back(world_: World, files: dict[str, bytes]) -> None:
@@ -228,32 +295,57 @@ def _put_back(world_: World, files: dict[str, bytes]) -> None:
     assert _files(world_) == files
 
 
-@pytest.mark.parametrize("renamed", [False, True], ids=["before its rename", "after its rename"])
-@pytest.mark.parametrize("at", range(1, WRITES + 1))
-def test_killed_at_any_write_the_next_approval_finishes(world, monkeypatch, at, renamed):
-    another_table(world)
+@pytest.mark.parametrize(("name", "how", "at"), CUTS)
+def test_cut_off_at_any_write_the_next_approval_finishes(tmp_path, monkeypatch, name, how, at):
+    world, scenario = build(tmp_path, monkeypatch), SCENARIOS[name]
+    write_lock = access.write_lock
+    monkeypatch.setattr(access, "write_lock", lambda vault, table, host=None, now=None: write_lock(vault, table, host, now or NOW))
+    scenario.before(world)
     begun = _files(world)
     replace, renames = os.replace, []
     with monkeypatch.context() as patch:
-        patch.setattr(os, "replace", lambda source, target: (renames.append(target), replace(source, target)))
-        access_plan.apply(_planned(world), approve=True, now=NOW)
+        patch.setattr(os, "replace", lambda source, target: (renames.append(Path(target)), replace(source, target)))
+        access_plan.apply(scenario.plan(world), approve=True, now=NOW)
     unbroken = _files(world)
-    assert len(renames) == WRITES and len(set(renames)) == WRITES, renames
+    assert len(renames) == scenario.writes, renames
     _put_back(world, begun)
 
-    process = SPAWN.Process(target=_dying, args=(world, at, renamed), daemon=True)
-    process.start()
-    process.join(timeout=PATIENCE)
-    assert process.exitcode == 9
-    assert isinstance(access.load_lock(world.vault), access.AccessTable)
+    if how == FAILS:
+        outcome = _with_a_full_disk(scenario.plan(world), at, monkeypatch)
+        if world.lock in renames[at - 1:]:
+            assert outcome is None
+        else:
+            assert outcome is not None and len(outcome.failed) == 1 and "No space left on device" in outcome.failed[0]
+    else:
+        process = SPAWN.Process(target=_dying, args=(world, name, how, at), daemon=True)
+        process.start()
+        process.join(timeout=PATIENCE)
+        assert process.exitcode == 9
     _ = load_manifest(world.vault).access
 
-    write_lock = access.write_lock
-    monkeypatch.setattr(access, "write_lock", lambda vault, table, host=None, now=None: write_lock(vault, table, host, NOW))
-    nothing_yet = at == 1 and not renamed
-    assert _files(world).get("<vault>/System/machines.toml") == (begun if nothing_yet else unbroken)["<vault>/System/machines.toml"]
-    if nothing_yet:
-        access_plan.apply(_planned(world), approve=True, now=NOW)
+    manifest = "<vault>/System/machines.toml"
+    if _files(world)[manifest] != unbroken[manifest]:
+        assert _files(world) == begun
+        access_plan.apply(scenario.plan(world), approve=True, now=NOW)
     else:
         access_cli.approve(world.vault, yes=True)
     assert _files(world) == unbroken
+
+    if name != TAKES_RULES_AWAY:
+        _a_wider_grant_opens_the_repos(world)
+
+
+def _a_wider_grant_opens_the_repos(world: World) -> None:
+    """A rule that nobody owns would stay, and nothing would say that the
+    grant does nothing."""
+    code = world.home / "Code"
+    opened = {rule for name in ("Garden", "Diary") if (code / name).is_dir() for rule in denyrules.path_rules(code / name)}
+    private = set(denyrules.path_rules(code / "Private"))
+    assert opened | private <= _denied(world)
+    world.swap('repos = ["Garden"]', 'repos = ["Garden", "Diary"]')
+    access_plan.apply(access_plan.plan_grant(world.vault, "acme", "shared/garden", "read,write"), approve=True)
+    assert not opened & _denied(world) and private <= _denied(world)
+
+
+def _denied(world: World) -> set[str]:
+    return set(json.loads((world.acme / "settings.json").read_text(encoding="utf-8"))["permissions"]["deny"])

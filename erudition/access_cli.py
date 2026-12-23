@@ -168,12 +168,17 @@ def approve(vault: Path, yes: bool = False, ask: Ask = input) -> str:
     if not approved:
         raise AccessCliError(unwritten if accepted else "Not approved; nothing changed.")
     try:
-        return _done(access_plan.apply(plan, approve=True))
+        outcome = access_plan.apply(plan, approve=True)
     except AccessCliError as exc:
         raise AccessCliError(f"{str(exc).removesuffix('.')}. {unwritten}" if accepted else str(exc), exc.code) from exc
+    return _done(outcome)
 
 
 def _done(outcome: access_plan.Outcome) -> str:
+    """What the approval did. A file that couldn't be written after it makes
+    the command fail, and what was done before that is said first."""
+    if isinstance(outcome.stopped, OSError):
+        raise AccessCliError("\n".join(dict.fromkeys([*outcome.lines, *outcome.failed])))
     if outcome.stopped is not None:
         raise outcome.stopped
     return "\n".join(outcome.lines)

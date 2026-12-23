@@ -29,8 +29,10 @@
  "writes": [
   "<vault>/System/machines.toml",
   "<vault>/System/access.lock",
+  "<vault>/.erudition/deny-acme.json",
   "<home>/.claude-acme/.claude/settings.json",
   "<vault>/.erudition/deny-acme.json",
+  "<vault>/.erudition/deny-zed.json",
   "<home>/.claude-zed/.claude/settings.json",
   "<vault>/.erudition/deny-zed.json",
   "<home>/.claude-acme/.claude/CLAUDE.md"

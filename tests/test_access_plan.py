@@ -4,7 +4,9 @@
 
 from __future__ import annotations
 
+import contextlib
 import dataclasses
+import hashlib
 import json
 import os
 import random
@@ -12,7 +14,7 @@ import subprocess
 import sys
 import textwrap
 import traceback
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
 from pathlib import Path
 
 import pytest
@@ -20,7 +22,7 @@ from test_access_runs import (
     ACME_OWN, ALPHA, BETA, HITS, LINKED_HIT, NO_LINKS, NOW, RUNS, World, build, placed, played, wider,
 )
 
-from erudition import access, access_cli, access_plan, denyrules, suggest
+from erudition import access, access_cli, access_plan, bootstrap, denyrules, suggest
 from erudition.access import ACTIONS
 from erudition.access_plan import AccessCliError, Changed, Plan, Reach
 from erudition.manifest import load_manifest
@@ -31,6 +33,20 @@ def world(tmp_path, monkeypatch) -> World:
     built = build(tmp_path, monkeypatch)
     built.approve()
     return built
+
+
+needs_modes = pytest.mark.skipif(getattr(os, "geteuid", lambda: 0)() == 0, reason="nothing here is shut by its mode")
+
+
+@contextlib.contextmanager
+def shut(path: Path) -> Iterator[None]:
+    """`path` as nobody may open it."""
+    mode = path.stat().st_mode
+    path.chmod(0)
+    try:
+        yield
+    finally:
+        path.chmod(mode)
 
 
 def _state(world: World) -> dict[str, tuple[int, bytes | None]]:
@@ -265,6 +281,44 @@ def test_a_lock_that_appears_in_between_refuses_a_first_approval(tmp_path, monke
         _both(plan)
 
 
+@needs_modes
+@pytest.mark.parametrize("kind", PLANS)
+def test_a_lock_that_cant_be_read_gives_no_plan(world, kind):
+    """Unreadable now and unreadable at the apply would look like the same
+    lock, and an approval made in between would be overwritten unseen."""
+    wider(world)
+    before = _state(world)
+    with shut(world.lock), pytest.raises(AccessCliError) as caught:
+        PLANS[kind](world)
+    assert str(caught.value) == f"Can't read {access.LOCK_PATH} (Permission denied), so nothing was changed."
+    assert _state(world) == before
+
+
+@needs_modes
+@pytest.mark.parametrize("approve", [True, False], ids=["with its approval", "the manifest alone"])
+@pytest.mark.parametrize(("rel", "what"), [("System/machines.toml", "manifest"), (access.LOCK_PATH, "approved access")])
+def test_a_file_that_cant_be_read_at_the_apply_refuses_the_plan(world, rel, what, approve):
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    before = world.tree()
+    with shut(world.vault / rel), pytest.raises(Changed) as caught:
+        access_plan.apply(plan, approve=approve)
+    assert str(caught.value) == f"The {what} changed meanwhile; look again."
+    assert world.tree() == before
+
+
+@pytest.mark.parametrize("data", [b"<<<<<<< ours\n", b"\xff\xfe not text", b"not a lock"], ids=["in conflict", "not UTF-8", "not TOML"])
+def test_a_broken_lock_is_known_by_its_bytes(world, data):
+    world.lock.write_bytes(data)
+    plan = access_plan.plan_approve(world.vault)
+    assert plan.before.lock == hashlib.sha256(data).hexdigest()
+    assert plan.lines == ("first approval (access.lock unreadable)",)
+    world.lock.write_bytes(data + b"\n")
+    with pytest.raises(Changed):
+        _both(plan)
+    _both(access_plan.plan_approve(world.vault))
+    assert access.load_lock(world.vault) == plan.table
+
+
 def test_a_file_saved_again_with_the_same_bytes_is_no_change(world):
     plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
     for path in (world.manifest, world.lock):
@@ -372,10 +426,100 @@ def test_a_failure_after_the_lock_is_reported_and_not_undone(world, monkeypatch)
     assert outcome.failed == (
         "The deny rules and CLAUDE.md files weren't all updated: OSError: [Errno 28] No space left on device",)
     assert access.load_lock(world.vault) == load_manifest(world.vault).access
-    wider_still = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["log"])
+    wider_still = access_plan.plan_grant(world.vault, "acme", "shared/beta", ["log"])
     access_plan.apply(wider_still, approve=False)
-    with pytest.raises(OSError, match="No space left"):
+    with pytest.raises(AccessCliError) as caught:
         access_cli.approve(world.vault, yes=True)
+    said = str(caught.value).splitlines()
+    assert said[0].startswith("Approved: wrote ") and said[-1] == outcome.failed[0] and caught.value.code == 1
+
+
+def test_an_error_after_the_lock_never_says_the_lock_was_not_written(world, monkeypatch):
+    def full(*_args):
+        raise OSError(28, "No space left on device")
+
+    wider(world)
+    monkeypatch.setattr(access_cli.sys.stdin, "isatty", lambda: True, raising=False)
+    monkeypatch.setattr(denyrules, "regenerate", full)
+    with pytest.raises(AccessCliError) as caught:
+        access_cli.approve(world.vault, ask=lambda _words: "y")
+    assert load_manifest(world.vault).access.accounts["acme"].has_grant_on("shared/beta")
+    assert access.load_lock(world.vault) == load_manifest(world.vault).access
+    assert "was not written" not in str(caught.value) and "No space left" in str(caught.value)
+
+
+@needs_modes
+def test_a_config_folder_that_cant_be_reached_is_reported_and_the_rest_goes_on(world):
+    """Pythons differ here: up to 3.13 `is_dir` raises, later it says no."""
+    world.swap('{ zone = "professional/zed", allow = ["read", "write", "log"] }',
+               '{ zone = "professional/zed", allow = ["read"] }, { zone = "shared/garden", allow = ["read", "write"] }')
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    garden = set(denyrules.path_rules(world.home / "Code/Garden"))
+    zed = world.home / ".claude-zed/.claude/settings.json"
+    assert garden <= set(json.loads(zed.read_text(encoding="utf-8"))["permissions"]["deny"])
+    with shut(world.acme.parent):
+        outcome = _both(plan)
+    assert access.load_lock(world.vault) == plan.table and outcome.lines[0].startswith("Approved: wrote ")
+    assert [line.partition(": can't read ")[0] for line in outcome.failed] == ["Deny rules: acme not updated"]
+    assert not garden & set(json.loads(zed.read_text(encoding="utf-8"))["permissions"]["deny"])
+
+
+def test_a_claude_md_that_cant_be_written_is_a_failure_too(world, monkeypatch):
+    replace = os.replace
+
+    def full(source, target):
+        if Path(target).name == "CLAUDE.md":
+            raise OSError(28, "No space left on device")
+        replace(source, target)
+
+    monkeypatch.setattr(os, "replace", full)
+    outcome = _both(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]))
+    said = "CLAUDE.md: acme not re-rendered: OSError: [Errno 28] No space left on device"
+    assert outcome.failed == (said,) and said in outcome.lines
+
+
+def test_a_template_that_is_gone_is_a_failure_too(world):
+    (world.vault / "System/Claude/CLAUDE.scope.md").unlink()
+    outcome = _both(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]))
+    said = "CLAUDE.md: acme has no template at System/Claude/CLAUDE.scope.md"
+    assert outcome.failed == (said,) and said in outcome.lines
+
+
+@pytest.mark.parametrize("error", [PermissionError(13, "Permission denied"), RuntimeError("Could not determine home directory.")],
+                         ids=lambda error: type(error).__name__)
+@pytest.mark.parametrize(("module", "name"), [
+    (denyrules, "regenerate"), (denyrules, "survey"), (denyrules, "on_this_host"), (denyrules, "_read_json"),
+    (bootstrap, "scope_claude_md_path"), (bootstrap, "refresh_scope_claude_md"), (bootstrap, "missing_scope_template"),
+], ids=lambda it: it if isinstance(it, str) else it.__name__.rpartition(".")[2])
+def test_nothing_after_the_lock_raises(world, monkeypatch, module, name, error):
+    """Whatever `apply` asks once the lock is written."""
+    def broken(*_args, **_kwargs):
+        raise error
+
+    plan = access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"])
+    monkeypatch.setattr(module, name, broken)
+    outcome = _both(plan)
+    assert outcome.lines[0].startswith("Approved: wrote ") and outcome.failed
+    assert any(str(error) in line for line in outcome.failed)
+    assert access.load_lock(world.vault) == plan.table
+
+
+@needs_modes
+def test_a_lock_that_cant_be_read_back_is_a_failure_and_equals_nothing(world, monkeypatch):
+    write_lock = access.write_lock
+
+    def then_shut(*args, **kwargs):
+        write_lock(*args, **kwargs)
+        world.lock.chmod(0)
+
+    monkeypatch.setattr(access, "write_lock", then_shut)
+    try:
+        outcome = _both(access_plan.plan_grant(world.vault, "acme", "shared/alpha", ["read"]))
+    finally:
+        world.lock.chmod(0o600)
+    assert outcome.lines[0].startswith("Approved: wrote ") and outcome.after.lock is None
+    assert outcome.failed == (f"{access.LOCK_PATH} was written and can't be read back; "
+                              "the CLAUDE.md files that follow from it weren't refreshed.",)
 
 
 def test_nobody_waits_for_the_look_through_the_repos(world, monkeypatch):

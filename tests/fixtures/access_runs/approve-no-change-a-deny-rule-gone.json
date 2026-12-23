@@ -9,6 +9,7 @@
  ],
  "stderr": [],
  "writes": [
+  "<vault>/.erudition/deny-acme.json",
   "<home>/.claude-acme/.claude/settings.json",
   "<vault>/.erudition/deny-acme.json",
   "<home>/.claude-acme/.claude/CLAUDE.md"
