@@ -280,11 +280,14 @@ def test_what_lies_in_the_current_folder_is_not_started(tmp_path, monkeypatch, s
 @on_windows
 @pytest.mark.xfail(strict=True, reason="access.py starts ssh by its bare name; the ticket may not touch it")
 def test_ssh_is_not_started_from_the_current_folder(tmp_path, monkeypatch, stand_in):
-    put(tmp_path, "ssh.exe", stand_in)
+    here, on_path = tmp_path / "here", tmp_path / "bin"
+    for folder in (here, on_path):
+        put(folder, "ssh.exe", stand_in)
+    monkeypatch.setenv("PATH", str(on_path))
     monkeypatch.delenv("NoDefaultCurrentDirectoryInExePath", raising=False)
-    monkeypatch.chdir(tmp_path)
+    monkeypatch.chdir(here)
     access.resolve_ssh_alias("a-host-of-this-test")
-    assert ran(tmp_path) == []
+    assert (ran(here), ran(on_path)) == ([], ["ssh.exe"])
 
 
 # --- the real entry points ----------------------------------------------------
