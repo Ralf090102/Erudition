@@ -75,6 +75,9 @@ def main(argv: list[str] | None = None) -> None:
     manifest, and upgrade replaces the install every account shares, so only
     the personal account runs them; a work shell reaches them through Bash.
     lint asks for itself which account runs it."""
+    from erudition import programs
+
+    programs.leave_out_the_current_folder()
     args = sys.argv[1:] if argv is None else argv
     if not args:
         from erudition import server
