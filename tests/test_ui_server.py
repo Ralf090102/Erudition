@@ -8,6 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import functools
 import http.client
+import itertools
 import json
 import os
 import re
@@ -890,6 +891,32 @@ def test_ctrl_c_stops_it(start, vault):
     server = start().login()
     server.process.send_signal(signal.SIGINT)
     assert server.ends() == 0 and not (vault / ".erudition/ui.json").exists()
+
+
+def test_a_ctrl_c_at_any_moment_of_the_wait_stays_a_ctrl_c():
+    """One that comes out as another error makes `run` report that and exit 1. The trace stands in for the key press:
+    it raises before each bytecode in turn, more moments than Python looks for a signal at. That a press reaches the
+    process at all is `test_ctrl_c_stops_it`'s and test_ui_interrupt's to show."""
+    def ended(nth: int) -> str:
+        session, bytecodes, outer = ui.Session(ui.Limits(tick=0.001, no_page=0)), itertools.count(1), sys.gettrace()
+
+        def press(frame, event, arg):
+            frame.f_trace_opcodes = True
+            if event == "opcode" and next(bytecodes) == nth:
+                raise KeyboardInterrupt
+            return press
+
+        sys.settrace(press)
+        try:
+            session.wait()
+        except (KeyboardInterrupt, RuntimeError) as exc:
+            return repr(exc)
+        finally:
+            sys.settrace(outer)
+        return ""
+
+    ends = list(itertools.takewhile(bool, map(ended, itertools.count(1))))
+    assert len(ends) > 20 and set(ends) == {"KeyboardInterrupt()"}
 
 
 def test_a_running_request_ends_before_the_server(vault, monkeypatch):
