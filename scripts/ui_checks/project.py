@@ -324,6 +324,124 @@ def check_a_project_without_why_or_state_starts_with_its_decisions(site: Callabl
     facts.first.locator(".head").get_by_role("link", name="Open the note").wait_for()
 
 
+def decided(vault: Path) -> None:
+    """The Bakery with 80 decisions of last year under its two of this one."""
+    normal(vault)
+    note = vault / BAKERY
+    old = "".join(f"- 2025-{1 + n // 28:02}-{1 + n % 28:02}: old way number {n}. Why: it was at hand.\n" for n in range(80))
+    note.write_text(note.read_text(encoding="utf-8").replace("## Decisions\n", f"## Decisions\n{old}"), encoding="utf-8")
+
+
+def decisions_of(page: Page) -> Locator:
+    return view_of(page).get_by_role("region", name="Decisions")
+
+
+def decisions_say(page: Page) -> tuple[int, list[str]]:
+    """How many decisions are listed, and what the button beside them reads,
+    which the page sets in capitals."""
+    part = decisions_of(page)
+    return len(inner_texts(part.locator(".decisions li"))), [words.capitalize() for words in inner_texts(part.get_by_role("button"))]
+
+
+def check_all_decisions_are_asked_for_when_a_person_opens_them(site: Callable[..., Site]) -> None:
+    """The project brings the newest three. While the others load the button
+    says so and they stay; it keeps the focus all the way."""
+    s = site(decided, page_world)
+    page = s.page
+    asked: list[Route] = []
+    page.route("**/api/decisions", asked.append)
+    go(page, PROJECT)
+    soon(page, lambda: decisions_say(page) == (3, ["All 82"]))
+    assert not asked
+    decisions_of(page).get_by_role("button").click()
+    soon(page, lambda: decisions_say(page) == (3, ["Loading"]) and len(asked) == 1)
+    decisions_of(page).get_by_role("button").click()
+    page.wait_for_timeout(200)
+    assert len(asked) == 1 and decisions_say(page) == (3, ["Loading"])
+    asked[0].continue_()
+    soon(page, lambda: decisions_say(page) == (82, ["Close"]))
+    assert focused(page) == f"decisions {BAKERY}"
+    assert squeeze(inner_texts(decisions_of(page).locator(".decisions li"))[-1]) == "old way number 0. it was at hand."
+    decisions_of(page).get_by_role("button").click()
+    soon(page, lambda: decisions_say(page) == (3, ["All 82"]))
+
+
+def check_decisions_that_cant_be_read_leave_the_newest(site: Callable[..., Site]) -> None:
+    """The server refuses, then doesn't answer, then does."""
+    s = site(decided, page_world)
+    page = s.page
+    go(page, PROJECT)
+    for refuse, words in ((lambda route: route.fulfill(status=503, json={"error": "The vault is busy."}), "The vault is busy."),
+                          (lambda route: route.abort(), "")):
+        page.route("**/api/decisions", refuse)
+        decisions_of(page).get_by_role("button", name="All 82").click()
+        said = decisions_of(page).get_by_text("The decisions couldn't be read: ")
+        said.wait_for()
+        soon(page, lambda said=said, words=words: words in inner_texts(said)[0])
+        assert decisions_say(page) == (3, ["All 82"])
+        page.unroute("**/api/decisions")
+    decisions_of(page).get_by_role("button", name="All 82").click()
+    soon(page, lambda: decisions_say(page) == (82, ["Close"]))
+    assert decisions_of(page).get_by_text("couldn't be read").count() == 0
+    s.trouble.clear()
+
+
+def check_opened_decisions_stay_open_over_a_change_that_arrives(site: Callable[..., Site]) -> None:
+    """The project is loaded again and its decisions after it: until those are
+    there the ones that are open stay, and a refusal leaves them too."""
+    s = site(decided, page_world)
+    page = s.page
+    go(page, PROJECT)
+    decisions_of(page).get_by_role("button", name="All 82").click()
+    soon(page, lambda: decisions_say(page) == (82, ["Close"]))
+    note, asked = s.vault / BAKERY, list[Route]()
+    page.route("**/api/decisions", asked.append)
+
+    def decide(words: str) -> None:
+        text = note.read_text(encoding="utf-8")
+        note.write_text(text.replace("## Decisions\n", f"## Decisions\n- 2026-03-10: {words}.\n"), encoding="utf-8")
+        poll(page)
+        soon(page, lambda: len(asked) == 1)
+        assert decisions_say(page) == (82, ["Close"])
+
+    decide("candles too")
+    asked.pop().fulfill(status=503, json={"error": "The vault is busy."})
+    decisions_of(page).get_by_text("The decisions couldn't be read: The vault is busy.").wait_for()
+    assert decisions_say(page) == (82, ["Close"])
+    decide("no candles after all")
+    asked.pop().continue_()
+    soon(page, lambda: decisions_say(page) == (84, ["Close"]))
+    assert "no candles after all" in inner_texts(decisions_of(page).locator(".decisions li"))[0]
+    assert decisions_of(page).get_by_text("couldn't be read").count() == 0
+    s.trouble.clear()
+
+
+def check_the_decisions_read_well_wide_and_narrow(site: Callable[..., Site], shots: Path) -> None:
+    """The three newest, all of them, and the words of a refusal."""
+    for scheme, name in (("dark", "night"), ("light", "day")):
+        s = site(decided, page_world, color_scheme=scheme)
+        page = s.page
+        go(page, PROJECT)
+        page.route("**/api/decisions", lambda route: route.fulfill(status=503, json={"error": "The vault is busy."}))
+        for state in ("-refused", "", "-all"):
+            if state != "":
+                decisions_of(page).get_by_role("button", name="All 82").click()
+                (decisions_of(page).get_by_text("couldn't be read") if state == "-refused" else decisions_of(page).get_by_role("button", name="Close")).wait_for()
+            else:
+                page.unroute("**/api/decisions")
+                go(page, "#/memories")
+                go(page, PROJECT)
+                soon(page, lambda: decisions_of(page).get_by_text("couldn't be read").count() == 0)
+            for width in WIDTHS:
+                page.set_viewport_size({"width": width, "height": 900})
+                page.wait_for_timeout(80)
+                fits(page, f"decisions{state} at {width}")
+                no_findings(page)
+                page.screenshot(path=shots / f"decisions{state}-{name}-{width}.png")
+        s.trouble.clear()
+        s.close()
+
+
 def check_while_it_loads_it_says_so(site: Callable[..., Site]) -> None:
     s = site(normal, page_world)
     held: list[Route] = []

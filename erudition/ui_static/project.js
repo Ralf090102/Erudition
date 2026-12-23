@@ -28,9 +28,10 @@ const WEB = /^https?:\/\//i;
 /* `docs` and `failures` by path; `earlier`, the Activity pages after the
    first that were opened; `ticking`, the ticks sent and not yet read back;
    `roadmaps` and `inputs`, each `{asked, given, error}`, `given` undefined
-   until answered;
+   until answered; `decisions`, every one of a project whose list was opened,
+   `{asked, isAsking, items, error}`, `items` null until answered;
    `linksAs`, "graph" or "list" once a person picked one for the Links. */
-const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), told: null, linksAs: new Map()};
+const P = {asked: 0, docs: new Map(), failures: new Map(), earlier: new Map(), ticking: new Map(), roadmaps: new Map(), inputs: new Map(), decisions: new Map(), told: null, linksAs: new Map()};
 const pathOf = route => route.arg;
 /* The server's error as the end of a sentence, with one full stop. */
 const sentence = error => `${String(error).replace(/\.$/, "")}.`;
@@ -56,6 +57,7 @@ export async function load(route = S.route) {
     P.failures.delete(path);
     P.ticking.delete(path);
     if (before && !sameActivity(before.activity, said.activity)) reread(path, said);
+    if (S.open.has(decisionsKey(path))) readDecisions(path);
   }
   drawSoon();
 }
@@ -83,6 +85,7 @@ async function reread(path, doc) {
 export function enter(route) {
   P.earlier.delete(pathOf(route));
   P.told = null;
+  if (!S.open.has(decisionsKey(pathOf(route)))) P.decisions.delete(pathOf(route));
   load(route);
   readRoadmap(pathOf(route));
   readInputs(pathOf(route));
@@ -113,6 +116,32 @@ async function readInputs(path) {
   if (kept.given?.state === "reading") {
     setTimeout(() => { if (turn === kept.asked && !S.out && S.route.name === "project" && pathOf(S.route) === path) readInputs(path); }, READING_MS);
   }
+  drawSoon();
+}
+/* The project brings its newest decisions; the others are asked for when a
+   person opens the list, and again with each project that comes while it is
+   open. What is listed stays until the answer is there, also when that is
+   a refusal. */
+const decisionsKey = path => `decisions ${path}`;
+function toggleDecisions(path) {
+  const kept = P.decisions.get(path);
+  if (kept?.isAsking && !kept.items) return;
+  if (S.open.delete(decisionsKey(path))) {
+    P.decisions.delete(path);
+    draw();
+  } else {
+    S.open.add(decisionsKey(path));
+    readDecisions(path);
+    draw();
+  }
+}
+async function readDecisions(path) {
+  const kept = P.decisions.get(path) ?? {asked: 0, isAsking: false, items: null, error: null}, turn = ++kept.asked;
+  P.decisions.set(path, Object.assign(kept, {isAsking: true, error: kept.items ? kept.error : null}));
+  const said = await call("/api/decisions", {path});
+  if (P.decisions.get(path) !== kept || turn !== kept.asked) return;
+  Object.assign(kept, {isAsking: false, error: said.error ?? null, items: said.error ? kept.items : said.items});
+  if (!kept.items) S.open.delete(decisionsKey(path));
   drawSoon();
 }
 const versionKey = (path, name) => `roadmap ${path} ${name}`;
@@ -174,14 +203,15 @@ function fact(path, name, part, ...aside) {
     part.more ? h("p", {class: "small"}, h("a", {href: noteAt(path, name), "data-k": `rest ${name} ${path}`}, `The rest of ${name} in the note`)) : null);
 }
 function decisions(path, given) {
-  const key = `decisions ${path}`, open = S.open.has(key), list = open ? given.all : given.items;
-  const toggle = given.total > DECISIONS_SHOWN ? h("button", {type: "button", class: "head-link mono", "data-k": key, "aria-expanded": String(open),
-    onclick: () => { open ? S.open.delete(key) : S.open.add(key); draw(); }}, open ? "Close" : `All ${given.total}`) : null;
+  const {isAsking, items, error} = P.decisions.get(path) ?? {}, isMore = given.total > DECISIONS_SHOWN, list = isMore && items || given.items;
+  const toggle = isMore ? h("button", {type: "button", class: "head-link mono", "data-k": decisionsKey(path), "aria-expanded": String(!!items),
+    onclick: () => toggleDecisions(path)}, items ? "Close" : isAsking ? "Loading" : `All ${given.total}`) : null;
   return h("section", {class: "fact", "aria-label": "Decisions"}, head("Decisions", toggle),
     list.length ? h("ol", {class: "decisions"}, list.map(item => h("li", {},
       h("p", {}, plain(item.decision ?? item.line)),
       item.why || item.beat ? h("p", {class: "small muted"}, [item.why, item.beat ? `Beat: ${item.beat}` : null].filter(Boolean).map(plain).join(" ")) : null)))
-      : muted("None recorded yet."));
+      : muted("None recorded yet."),
+    error ? bad(`The decisions couldn't be read: ${sentence(error)}`) : null);
 }
 /* "Open the note" sits on the first block there is. */
 function facts(doc) {
