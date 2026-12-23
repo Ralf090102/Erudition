@@ -249,7 +249,7 @@ def _a_rule_gone(world: World) -> None:
     (world.acme / "settings.json").write_text(json.dumps(settings, indent=2) + "\n", encoding="utf-8", newline="\n")
 
 
-def _another_table(world: World) -> None:
+def another_table(world: World) -> None:
     world.swap('[zones."shared/garden"]\nnotes = ["01-Projects/Garden"]\nrepos = ["Garden"]\n', "")
     world.swap("[accounts.zed]", '[accounts.yew]\ngrants = [{ zone = "shared/beta", allow = ["log"] }]\n\n[accounts.zed]')
     world.swap("grants = [\n", 'deny = ["01-Projects/Acme/Contracts"]\ngrants = [\n')
@@ -287,8 +287,8 @@ RUNS = {
     "approve-no-change-no-config-folder": Run("access approve", edit=_then(_no_config_folders, _nothing_derived)),
     "approve-wider-yes": Run("access approve --yes", edit=_then(wider, NO_LINKS)),
     "approve-narrower-answered-yes": Run("access approve", ("yes",), edit=_narrower),
-    "approve-many-changes-yes": Run("access approve --yes", edit=_another_table),
-    "approve-many-changes-answered-no": Run("access approve", ("",), edit=_another_table),
+    "approve-many-changes-yes": Run("access approve --yes", edit=another_table),
+    "approve-many-changes-answered-no": Run("access approve", ("",), edit=another_table),
     "approve-offers-taken": Run("access approve", ("y", "y", "y"), edit=wider),
     "approve-offers-refused": Run("access approve", ("n", "n", "y"), edit=wider),
     "approve-offers-listed-yes": Run("access approve --yes", edit=wider),
