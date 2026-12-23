@@ -337,6 +337,8 @@ def check_the_routine_commands(site: Callable[..., Site], shots: Path) -> None:
     log.tool("Bash", {"command": "wc -l menu.py"}, "ok", 89_100)
     save(s.vault, log)
     soon(page, lambda: held)
+    page.get_by_role("button", name="Show all 2 changes").click()
+    page.get_by_role("button", name="Show less").click()
     assert told() == whole and inner_texts(aloud) == [""], "the page says what it does by itself"
     held.pop().fulfill(status=500, json={"error": "Something went wrong"})
     page.get_by_text("The routine commands couldn't be loaded.").wait_for()

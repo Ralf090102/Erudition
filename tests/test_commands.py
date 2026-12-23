@@ -413,6 +413,7 @@ def test_a_command_is_judged_in_time_whatever_it_says(before, piece, after):
 
     def judged() -> None:
         commands.pipelines.cache_clear()
+        commands._judged.cache_clear()
         commands.is_routine(command)
         commands.named(command)
 

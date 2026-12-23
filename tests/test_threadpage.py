@@ -438,6 +438,7 @@ def test_an_account_reads_in_what_fills_it_only_the_names_of_files_it_may_know_o
     assert seen[0] == sorted([*((path, 1) for path in mine), ("a file", 6)]) and seen[2] == ["a file"]
     assert {*mine, "a file"} <= set(seen[1]) and not set(others) & set(seen[1])
     assert whole[0] == sorted((path, 2 if path == others[0] else 1) for path in (*mine, *others)) and whole[2] == [others[0]]
+    assert [threadpage.Shown(vault, view).path(mine[0]) for view in (acme, None)] == ["a file", mine[0]], "nobody said what the account may know of"
 
 
 def test_a_server_whose_name_holds_a_double_underscore_is_marked_not_switchable(vault):

@@ -61,10 +61,11 @@ def test_an_account_may_know_of_a_file_by_where_it_lies(world, acme, path, may):
     ("code/Shop-Site/to-home/notes.md", False), ("code/Shop-Site/to-home/.claude/CLAUDE.md", False),
     ("code/Shop-Site/to-elsewhere/a.md", False), ("home/.claude-acme/to-personal/CLAUDE.md", False),
     ("code/Garden/to-shop/a.md", False), ("code/Bridge/a.md", False), ("elsewhere/to-shop/a.md", False),
+    ("code/Shop-Site/to-specs/../a.md", False),
 ])
 def test_an_account_may_know_of_a_file_only_where_its_links_lead_too(world, acme, path, may):
     """As its path is written and as the links on it lead, both have to pass.
-    On a disk that tells letter case apart, a name in the wrong one is no link."""
+    Behind a link, `..` leads elsewhere than it says, so it never does. On a disk that tells letter case apart, a name in the wrong one is no link."""
     shop, home = world / "code/Shop-Site", world / "home"
     for link, target in {
         shop / "to-specs": shop / "specs", shop / "to-config": home / ".claude-acme", home / ".claude-acme/to-shop": shop,
