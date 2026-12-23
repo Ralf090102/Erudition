@@ -28,16 +28,18 @@ function healthLine(panel, running) {
   const line = notes ? `${notes}; ${machines.charAt(0).toLowerCase()}${machines.slice(1)}` : machines;
   return running ? `${line}, checking now` : line;
 }
-const VERSION = /^(\d+)\.(\d+)\.(\d+)/;
+/* As `pins.older` has it: what isn't `1.2.3`, such as a build of one's own,
+   is older than each that is. */
+const VERSION = /^(\d+)\.(\d+)\.(\d+)$/;
 function isOlder(version, than) {
   const [a, b] = [VERSION.exec(version ?? ""), VERSION.exec(than ?? "")];
-  if (!a || !b) return false;
+  if (!a || !b) return !a && Boolean(b);
   for (const at of [1, 2, 3]) if (Number(a[at]) !== Number(b[at])) return Number(a[at]) < Number(b[at]);
   return false;
 }
 function versionOf(machine, panel) {
   if (!machine.erudition) return "";
-  const pin = panel.pin && machine.erudition !== panel.pin ? `, expected ${panel.pin}` : "";
+  const pin = isOlder(machine.erudition, panel.pin) ? `, expected ${panel.pin}` : "";
   return isOlder(machine.erudition, panel.installed)
     ? [`${machine.erudition}${pin}`, h("span", {class: "older"}, ` · older than this one (${panel.installed})`)] : `${machine.erudition}${pin}`;
 }
