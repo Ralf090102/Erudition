@@ -395,6 +395,26 @@ def test_a_skill_the_vault_gained_moves_the_settings(vault, tab, clock):
     assert "plan-trip" in json.dumps(page.load("settings:thread-garden")[2])
 
 
+def test_a_worktree_that_became_another_repos_moves_its_thread(vault, tab, clock):
+    """What repo a session's folder belongs to is said by a file outside the
+    vault: a linked worktree's `.git`."""
+    page, code, tree = tab(), vault.parent / "code", vault.parent / "trees/fence"
+    for repo in ("Garden", "Shop-Site"):
+        page_world.git(code / repo, "commit", "-q", "--allow-empty", "-m", "start")
+    page_world.git(code / "Garden", "worktree", "add", "-q", "--detach", str(tree))
+    log = page_world.Transcript("77777777-2222-4333-8444-555555555555", tree)
+    log.prompt("Paint the fence")
+    threadpage.bind(vault, "thread-fence", str(log.save(personal_config_dir())))
+    settled(page)
+    before = page.tags("active", "thread:thread-fence")
+    assert page.load("thread:thread-fence")[2]["project"]["name"] == "Garden"
+    page_world.git(code / "Garden", "worktree", "remove", str(tree))
+    page_world.git(code / "Shop-Site", "worktree", "add", "-q", "--detach", str(tree))
+    after = page.tags("active", "thread:thread-fence")
+    assert all(after[topic] != tag for topic, tag in before.items())
+    assert page.load("thread:thread-fence")[2]["project"]["name"] == "Bakery"
+
+
 # --- by the clock -------------------------------------------------------------------------------
 
 
