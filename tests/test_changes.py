@@ -1127,6 +1127,27 @@ def test_those_who_wait_for_a_build_that_fails_get_its_failure(vault, tab, clock
     assert page.tags("active") != first and len(tried) == 2
 
 
+def test_a_question_goes_by_now_though_the_clock_didnt_move_since_the_last_one(vault, monkeypatch):
+    """Windows' clock moves in steps of 15.6 ms (Python 3.11 and 3.12). A
+    build that failed is tried again, and a change since the last look seen."""
+    monkeypatch.setattr(time, "monotonic", lambda: 5.0)
+    documents, broken = changes.Documents(vault), [RuntimeError("the list is broken")]
+
+    def text() -> str:
+        def build(sources: changes.Sources) -> dict[str, object]:
+            if broken:
+                raise broken.pop()
+            return {"text": sources.scan.text(BAKERY)}
+
+        return documents.ask("personal", "home", None, build).content["text"]
+
+    with pytest.raises(changes.NotBuilt):
+        text()
+    assert "price list" in text()
+    replaced(vault / BAKERY, "price list", "oven")
+    assert "price list" not in text()
+
+
 def test_a_project_that_isnt_there_is_built_once(vault, tab, clock):
     """Nor is one the account may not read, or a note that is no project."""
     ui_world.write(vault, "01-Projects/Bakery/Prices.md", "---\ntype: note\n---\n\n# Prices\n")
@@ -1197,7 +1218,7 @@ def spent(work: Callable[[], object]) -> float:
 
 @pytest.mark.parametrize("account", ACCOUNTS)
 def test_home_after_one_notes_change_costs_a_walk_and_little_else(a_thousand_notes, tab, clock, account):
-    """The median of ten. D7's 50 ms, on a Mac whose bare walk of this vault
+    """The mean of ten. D7's 50 ms, on a Mac whose bare walk of this vault
     takes 6 ms and whose pass 90: what is allowed is 40 ms there, and it
     took 12. The limit is the machine's own, in processor time."""
     vault, page = a_thousand_notes, tab(account)
@@ -1210,7 +1231,7 @@ def test_home_after_one_notes_change_costs_a_walk_and_little_else(a_thousand_not
         took.append(spent(lambda: page.load("home")))
         assert f"Waiting, day {n}" in json.dumps(page.load("home")[2])
     assert page.server.documents.vault.files_read <= read + 20
-    assert statistics.median(took) < 1.5 * walk + pace.a_pass() / 3
+    assert statistics.mean(took) < 1.5 * walk + pace.a_pass() / 3
 
 
 @pytest.mark.parametrize("account", ACCOUNTS)

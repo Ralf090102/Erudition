@@ -442,7 +442,8 @@ class Kept:
         it, and share the next one."""
         since = time.monotonic() - max_age
         with self._lock:
-            if self._scan is None or self._walked < since:
+            # platform: Windows' clock stands still for 15.6 ms at a time (Python 3.11 and 3.12), so a walk that began at `since` can be older.
+            if self._scan is None or self._walked <= since:
                 self._walked = time.monotonic()
                 self._scan = self._walk(self._scan)
             return self._scan

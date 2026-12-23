@@ -20,7 +20,7 @@ import pytest
 
 import page_world
 import ui_world
-from erudition import access, lint, logline, memories, objectives, pending, projectnote, reader, threadpage, vaultscan
+from erudition import access, dailynote, lint, logline, memories, objectives, pending, projectnote, reader, threadpage, vaultscan
 from erudition.vault import Vault
 
 
@@ -185,6 +185,16 @@ def test_a_second_write_in_the_same_tick_is_seen_after_a_long_walk(vault, monkey
     assert kept.scan().notes["z.md"].text == "two"
 
 
+def test_a_change_is_seen_though_the_clock_didnt_move_since_the_last_walk(vault, monkeypatch):
+    """Windows' clock moves in steps of 15.6 ms (Python 3.11 and 3.12)."""
+    monkeypatch.setattr(time, "monotonic", lambda: 5.0)
+    kept = vaultscan.Kept(vault)
+    for text in ("one", "two"):
+        settled(write(vault, "a.md", text))
+        assert kept.scan().notes["a.md"].text == text
+    assert (kept.scan(max_age=1), kept.walks) == (kept.scan(max_age=1), 2)
+
+
 def test_a_note_that_cant_be_read_is_tried_again(vault, monkeypatch):
     settled(write(vault, "a.md", "# a\n"))
     read_bytes, held = Path.read_bytes, [True]
@@ -222,12 +232,14 @@ def test_threads_that_ask_while_files_change_get_a_state_no_older_than_their_que
     kept, done, wrong, written = vaultscan.Kept(vault), threading.Event(), [], [0]
 
     def replace(name: str, n: int) -> None:
-        os.replace(write(vault, f".{name}.tmp", str(n)), vault / f"{name}.md")
+        dailynote.write_atomic(vault, vault / f"{name}.md", str(n))
 
     def ask() -> None:
         while not done.is_set():
             before = written[0]
             scan = kept.scan()
+            if sys.platform == "win32" and len(scan.notes) < 2:
+                continue  # Windows opens no file while another is renamed onto it.
             a, b = (int(scan.notes[f"{name}.md"].text) for name in ("a", "b"))
             if min(a, b) < before or set(scan.data) != set(scan.notes) or scan.data["a.md"] != str(a).encode():
                 wrong.append((before, a, b))
@@ -381,8 +393,14 @@ class Projects:
         elif folder.is_dir():
             shutil.rmtree(folder)
 
+    def other_zones_gone(self) -> None:
+        """Else every name is soon in two zones, and none is a project."""
+        for top in ("02-Areas", ".elsewhere", "../outside"):
+            shutil.rmtree(self.vault / top, ignore_errors=True)
+
     def take(self) -> str:
-        step = self.random.choice([self.note, self.note, self.note, self.link, self.link, self.note_of_the_name, self.empty_folder, self.gone])
+        step = self.random.choice([self.note, self.note, self.note, self.link, self.link, self.note_of_the_name, self.empty_folder, self.gone,
+                                   self.other_zones_gone])
         with contextlib.suppress(FileExistsError, FileNotFoundError, NotADirectoryError):
             step()
         return step.__name__
@@ -390,7 +408,7 @@ class Projects:
 
 def with_more_projects(view: access.AccountView) -> access.AccountView:
     """acme's zone claims projects of several names, each in one spelling."""
-    zones = {id: dataclasses.replace(zone, notes=("01-Projects/Bakery", "01-Projects/Tart", "01-Projects/.Shed", "01-Projects/STRASSE"))
+    zones = {id: dataclasses.replace(zone, notes=tuple(f"01-Projects/{name}" for name in ("Bakery", "Garden", "Tart", "Caf\u00e9", ".Shed", "STRASSE")))
              if id == "professional/acme" else zone for id, zone in view.table.zones.items()}
     return dataclasses.replace(view, table=dataclasses.replace(view.table, zones=zones))
 
