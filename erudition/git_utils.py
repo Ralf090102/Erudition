@@ -161,7 +161,7 @@ def commit_write(vault_path: Path, vault_relative_path: str, action: str, *, quo
 
     note = _as_the_disk_has_it(vault_path, Path(vault_relative_path).as_posix())
     # platform: where the disk takes `notes/a.md` for `Notes/a.md` (macOS, Windows), git's index still tells them apart.
-    fold = ",icase" if (vault_path / note.swapcase()).exists() else ""
+    fold = ",icase" if (vault_path / _in_the_other_case(note)).exists() else ""
     try:
         if operation := operation_in_progress(vault_path):
             return f"auto-commit skipped: {unfinished(operation).removeprefix('⚠️ ')}"
@@ -192,6 +192,11 @@ def _as_the_disk_has_it(vault_path: Path, note: str) -> str:
         same = [] if part in names else [name for name in names if _letters(name) == _letters(part)]
         found.append(same[0] if same and unicodedata.normalize("NFC", same[0]) != unicodedata.normalize("NFC", part) else part)
     return "/".join(found)
+
+
+def _in_the_other_case(note: str) -> str:
+    """`ß` stays: its capital is `SS`, which Windows takes for another name."""
+    return "".join(letter if len(letter.swapcase()) > 1 else letter.swapcase() for letter in note)
 
 
 def _letters(name: str) -> str:
