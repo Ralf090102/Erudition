@@ -113,6 +113,7 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 - `README.md`, `DESIGN.md`, `DIRECTION.md` and `CLAUDE.md` are changed by the release tickets only; a builder returns the sentences it needs there.
 - A time limit in a test is held to the machine's own pace (`tests/pace.py`).
 - Several agents test on one machine at once: end only processes you started, each by its own pid, never all that a name or a folder pattern finds.
+- **A probe that writes runs inside pytest, from a file in the worktree's `tests/`,** so that `conftest.py` gives it a temp home, and asserts that `Path.home()` is one. A probe run from elsewhere on 2026-12-23 overwrote the machine's own `~/.gitconfig`.
 - Independent checks run side by side in one call, so that a full round takes minutes.
 - The repo is public: no private project, account, machine or note name in specs, evidence, tests or commits.
 
