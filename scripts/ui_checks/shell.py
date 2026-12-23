@@ -669,6 +669,7 @@ def check_an_account_without_access_is_told(site: Callable[..., Site]) -> None:
     theirs.get_by_role("button", name="Refresh").click()
     theirs.get_by_text("This account no longer has access.").wait_for()
     assert squeeze(theirs.locator("body").inner_text()) == "This account no longer has access."
+    assert theirs.evaluate("Object.keys(sessionStorage).filter(name => ['key', 'look'].includes(name))") == []
     s.trouble[:] = [text for text in s.trouble if "403" not in text]
 
 

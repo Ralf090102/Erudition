@@ -170,10 +170,9 @@ export async function ask(path, body, keepalive = false, leaving = keepalive) {
   }
   if (answer.status === 403 && !login) {
     const {reason} = await answer.clone().json().catch(() => ({}));
-    if (reason === "access") return leave("This account no longer has access."), null;
-    if (reason === "login") {
+    if (reason === "access" || reason === "login") {
       dropKey();
-      return leave(ENDED()), null;
+      return leave(reason === "access" ? "This account no longer has access." : ENDED()), null;
     }
   }
   if (S.out && !login) return null;
