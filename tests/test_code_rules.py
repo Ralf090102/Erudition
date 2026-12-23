@@ -222,7 +222,6 @@ PROGRAMS_MODULE = "programs.py"
 STARTERS = {"run", "Popen", "call", "check_call", "check_output", "getoutput", "getstatusoutput", "create_subprocess_exec",
             "create_subprocess_shell", "_run", "capture", "launch_detached"}
 BY_THE_SYSTEM = re.compile(r"os\.(system|popen|startfile|(exec|spawn|posix_spawn)\w*)")
-BARE_STARTS_LEFT = {("access.py", "ssh")}
 FULL_PATH = re.compile(r"/|[A-Za-z]:[\\/]")
 
 
@@ -248,7 +247,7 @@ def _set_in(scope: ast.AST) -> dict[str, ast.expr]:
             for target in node.targets if isinstance(target, ast.Name)}
 
 
-def r7_programs_by_their_full_path(modules: list[tuple[str, ast.Module]], left=frozenset(BARE_STARTS_LEFT)) -> list[str]:
+def r7_programs_by_their_full_path(modules: list[tuple[str, ast.Module]]) -> list[str]:
     problems = []
     for name, tree in modules:
         if name == PROGRAMS_MODULE:
@@ -266,9 +265,8 @@ def r7_programs_by_their_full_path(modules: list[tuple[str, ast.Module]], left=f
                     continue
                 given = [*call.args[:1], *(k.value for k in call.keywords if k.arg in ("args", "argv", "executable"))]
                 for bare in filter(None, (_bare_name(argument, known) for argument in given)):
-                    if (name, bare) not in left:
-                        problems.append(f"R7 {name}:{call.lineno}: {called} starts {bare} by a bare name, which on Windows may lie in "
-                                        "the current folder; pass programs.find(...) or programs.require(...)")
+                    problems.append(f"R7 {name}:{call.lineno}: {called} starts {bare} by a bare name, which on Windows may lie in "
+                                    "the current folder; pass programs.find(...) or programs.require(...)")
     return problems
 
 
@@ -313,11 +311,6 @@ def test_r6_the_vaults_files_are_loaded_in_one_place():
 def test_r7_programs_are_started_by_their_full_path():
     problems = r7_programs_by_their_full_path(_modules())
     assert not problems, _report(problems)
-
-
-def test_r7_leaves_alone_only_what_is_still_there():
-    problems = r7_programs_by_their_full_path(_modules(), left=frozenset())
-    assert len(problems) == len(BARE_STARTS_LEFT), _report(problems)
 
 
 # The rules themselves, against code that breaks them.

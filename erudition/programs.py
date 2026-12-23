@@ -15,6 +15,31 @@ from pathlib import Path
 
 _PATHEXT = ".COM;.EXE;.BAT;.CMD;.VBS;.JS;.WS;.MSC"
 _found: dict[tuple[str, str, str], str] = {}
+_LEAVES_IT_OUT = "NODEFAULTCURRENTDIRECTORYINEXEPATH"
+_added = False
+
+
+def leave_out_the_current_folder() -> None:
+    """On Windows, have everything this process starts look for programs on the
+    PATH alone, and what that starts in turn: a `claude.cmd` that npm made
+    names `node`, and a git hook may name anything. Every command, every hook
+    and the MCP server begin with it."""
+    # platform: cmd.exe and CreateProcess skip the current folder for a bare name when this variable is there. cmd.exe
+    # platform: then finds nothing at all on a PATH that begins with an empty entry.
+    global _added
+    if sys.platform != "win32":
+        return
+    if _LEAVES_IT_OUT not in os.environ:
+        os.environ[_LEAVES_IT_OUT] = "1"
+        _added = True
+    if os.environ.get("PATH", "").startswith(";"):
+        os.environ["PATH"] = os.environ["PATH"].lstrip(";")
+
+
+def environment_given() -> dict[str, str]:
+    """This process's environment without what `leave_out_the_current_folder`
+    added, for a program that is the person's own and outlives this one."""
+    return {name: value for name, value in os.environ.items() if not (_added and name == _LEAVES_IT_OUT)}
 
 
 # platform: Windows looks in the current folder before the PATH: `shutil.which` in Python 3.11 always, later unless

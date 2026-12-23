@@ -3,12 +3,13 @@ to run in (ticket v21/29).
 
 The stand-ins are harmless: each writes `<its own path>.ran` and prints its
 path. Those in the current folder must never have run; those on the PATH stand
-in for `claude`, `t3`, `uv` and `gh`, which are not needed here. git is the real
-one where a test needs its answer."""
+in for `claude`, `t3`, `uv`, `gh` and `node`, which are not needed here. git is the
+real one where a test needs its answer."""
 
 from __future__ import annotations
 
 import asyncio
+import dataclasses
 import json
 import os
 import subprocess
@@ -21,7 +22,7 @@ import pytest
 import access_world
 import erudition
 from conftest import approve
-from erudition import access, git_utils, installed, programs, sessions, summarise, threadpage, threads
+from erudition import access, bootstrap, git_utils, installed, programs, sessions, summarise, threadpage, threads, ui
 
 on_windows = pytest.mark.skipif(sys.platform != "win32", reason="only Windows looks in the current folder")
 
@@ -29,13 +30,15 @@ SOURCE = """
 using System; using System.IO; using System.Reflection;
 class StandIn { static int Main() {
     string me = Assembly.GetExecutingAssembly().Location;
-    File.WriteAllText(me + ".ran", "ran");
+    File.WriteAllText(me + ".ran", Environment.GetEnvironmentVariable("NoDefaultCurrentDirectoryInExePath") ?? "not set");
+    if (Environment.GetEnvironmentVariable("STAND_IN_READS") != null) File.WriteAllText(me + ".read", Console.In.ReadToEnd());
     Console.WriteLine(me);
     return 0;
 } }
 """
 SCRIPT = '@>"%~f0.ran" echo ran\r\n@echo %~f0\r\n'
-PLANTED = ("git", "gh", "ssh", "uv", "claude", "t3", "erudition", "tool", "cmd", "taskkill")
+FROM_NPM = SCRIPT + '@node "%~dp0cli.js" %*\r\n'
+PLANTED = ("git", "gh", "ssh", "uv", "claude", "t3", "erudition", "tool", "cmd", "taskkill", "node")
 
 
 # --- find ----------------------------------------------------------------------
@@ -213,9 +216,9 @@ def stand_in(tmp_path_factory) -> bytes:
     return (folder / "standin.exe").read_bytes()
 
 
-def put(folder: Path, name: str, program: bytes) -> None:
+def put(folder: Path, name: str, program: bytes, script: str = SCRIPT) -> None:
     folder.mkdir(parents=True, exist_ok=True)
-    (folder / name).write_bytes(program if name.endswith(".exe") else SCRIPT.encode())
+    (folder / name).write_bytes(program if name.endswith(".exe") else script.encode())
 
 
 def ran(folder: Path) -> list[str]:
@@ -244,13 +247,13 @@ def _slow(here: Path) -> None:
     raise AssertionError("what it started still runs")
 
 
-RECORD = sessions.Record("11111111-aaaa-4bbb-8ccc-000000000001", cwd=str(Path(__file__).parent))
+RECORD = sessions.Record("11111111-aaaa-4bbb-8ccc-000000000001")
 STARTS = {
     "git": (lambda here: git_utils.run_git(here, "status"), "git.exe"),
     "git that is asked to end": (lambda here: git_utils.run_git(here, "status", grace=1), "git.exe"),
     "the summarizer": (lambda here: summarise.summarise("record", "Amber", "claude -p"), "claude.cmd"),
     "a command's version": (lambda here: installed.cli_version("tool"), "tool.cmd"),
-    "the context of a session": (lambda here: sessions.PROVIDERS["claude"].split(RECORD, None, 30), "claude.cmd"),
+    "the context of a session": (lambda here: sessions.PROVIDERS["claude"].split(dataclasses.replace(RECORD, cwd=str(here)), None, 30), "claude.cmd"),
     "T3 Code for a page": (lambda here: threadpage.t3_thread("t-1"), "t3.cmd"),
     "T3 Code for a hook": (lambda here: threads.show("t-1"), "t3.cmd"),
     "the end of a slow program": (_slow, None),
@@ -278,7 +281,6 @@ def test_what_lies_in_the_current_folder_is_not_started(tmp_path, monkeypatch, s
 
 
 @on_windows
-@pytest.mark.xfail(strict=True, reason="access.py starts ssh by its bare name; the ticket may not touch it")
 def test_ssh_is_not_started_from_the_current_folder(tmp_path, monkeypatch, stand_in):
     here, on_path = tmp_path / "here", tmp_path / "bin"
     for folder in (here, on_path):
@@ -288,6 +290,133 @@ def test_ssh_is_not_started_from_the_current_folder(tmp_path, monkeypatch, stand
     monkeypatch.chdir(here)
     access.resolve_ssh_alias("a-host-of-this-test")
     assert (ran(here), ran(on_path)) == ([], ["ssh.exe"])
+
+
+# --- what a started program does in turn --------------------------------------
+
+SCRIPTS = ("the summarizer", "a command's version", "the context of a session", "T3 Code for a page", "T3 Code for a hook")
+ONE_START = "import sys; sys.path.insert(0, sys.argv[1]); import test_programs; test_programs.start(sys.argv[2])"
+
+
+def start(name: str) -> None:
+    """One start of this file, prepared as every command prepares its own, in
+    a process that then says what is left on its stdin."""
+    programs.leave_out_the_current_folder()
+    {**{one: run for one, (run, _) in STARTS.items()}, **READERS, **BROWSERS}[name](Path.cwd())
+    print("left:", sys.stdin.read().strip())
+
+
+def started(name: str, here: Path, said: str = "", **given: str) -> str:
+    env = {key: value for key, value in os.environ.items()
+           if key.upper() != "NODEFAULTCURRENTDIRECTORYINEXEPATH" and key != "T3CODE_CLI_PATH"}
+    done = subprocess.run([sys.executable, "-c", ONE_START, str(Path(__file__).parent), name], cwd=here, env={**env, **given},
+                          input=said, capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert done.returncode == 0, done.stderr
+    return done.stdout
+
+
+@on_windows
+@pytest.mark.parametrize("script", SCRIPTS)
+def test_a_script_that_is_started_finds_its_node_on_the_path(tmp_path, stand_in, script):
+    """`claude.cmd` and `t3.cmd`, as npm makes them, name `node` and leave the
+    search to cmd.exe. The summarizer has a working folder of its own."""
+    here, own, on_path = tmp_path / "here", tmp_path / "temp" / summarise.WORK_DIR_NAME, tmp_path / "bin"
+    for folder in (here, own, on_path):
+        put(folder, "node.exe", stand_in)
+    for name in ("claude.cmd", "t3.cmd", "tool.cmd"):
+        put(on_path, name, stand_in, FROM_NPM)
+    started(script, here, PATH=os.pathsep.join([str(on_path), programs.of_windows()]), TEMP=str(own.parent), TMP=str(own.parent))
+    assert (ran(here), ran(own), ran(on_path)) == ([], [], sorted(["node.exe", STARTS[script][1]]))
+
+
+@on_windows
+def test_a_script_finds_its_node_on_a_path_that_begins_with_an_empty_entry(tmp_path, stand_in):
+    """As `set PATH=%NOT_SET%;%PATH%` leaves it."""
+    here, on_path = tmp_path / "here", tmp_path / "bin"
+    for folder in (here, on_path):
+        put(folder, "node.exe", stand_in)
+    put(on_path, "tool.cmd", stand_in, FROM_NPM)
+    started("a command's version", here, PATH=os.pathsep.join(["", "", str(on_path), programs.of_windows()]))
+    assert (ran(here), ran(on_path)) == ([], ["node.exe", "tool.cmd"])
+
+
+def _browser(here: Path) -> None:
+    assert ui._open(str(here / "browser.exe"))
+
+
+def _no_default_browser(here: Path) -> None:
+    assert ui._open(str(here / "gone.exe"))
+
+
+BROWSERS = {"the browser": _browser, "a browser that is not the default": _no_default_browser}
+
+
+@on_windows
+@pytest.mark.parametrize(("given", "seen"), [({}, "not set"), ({"NoDefaultCurrentDirectoryInExePath": "1"}, "1")],
+                         ids=["not set", "set by the person"])
+def test_the_browser_gets_the_environment_that_erudition_was_given(tmp_path, stand_in, given, seen):
+    """It runs on for days and hands its environment to what is opened from
+    it. The stand-in is opened as Windows opens a link."""
+    put(tmp_path, "browser.exe", stand_in)
+    started("the browser", tmp_path, **given)
+    mark = tmp_path / "browser.exe.ran"
+    until = time.monotonic() + 20
+    while not (mark.exists() and mark.stat().st_size):
+        assert time.monotonic() < until
+        time.sleep(0.05)
+    assert mark.read_text(encoding="utf-8") == seen
+
+
+@on_windows
+def test_a_browser_that_python_looks_for_comes_from_the_path(tmp_path, stand_in):
+    """What Python tries when Windows can't open the link: `firefox` by its
+    bare name. No browser of this machine is within its reach."""
+    here, on_path = tmp_path / "here", tmp_path / "bin"
+    for folder in (here, on_path):
+        put(folder, "firefox.exe", stand_in)
+    none = {name: str(tmp_path / "none") for name in ("PROGRAMFILES", "PROGRAMFILES(X86)")}
+    started("a browser that is not the default", here, PATH=str(on_path), **none)
+    until = time.monotonic() + 20
+    while not (seen := ran(on_path)):
+        assert time.monotonic() < until and ran(here) == []
+        time.sleep(0.05)
+    assert (ran(here), seen) == ([], ["firefox.exe"])
+
+
+def _git_reads(here: Path, **options) -> None:
+    (here / "git.read").write_text(git_utils.run_git(here, "stripspace", **options).stdout, encoding="utf-8")
+
+
+def _taskkill_reads(here: Path) -> None:
+    programs.of_windows = lambda: str(here)
+    slow = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"], stdin=subprocess.DEVNULL)
+    summarise._kill_tree(slow)
+    slow.wait(20)
+
+
+READERS = {
+    "git": _git_reads,
+    "git that is asked to end": lambda here: _git_reads(here, grace=1),
+    "ssh": lambda here: access._ssh_config("a-host-of-this-test"),
+    "claude": lambda here: bootstrap.capture([programs.require("claude")]),
+    "taskkill": _taskkill_reads,
+}
+
+
+@pytest.mark.parametrize("name", [pytest.param(name, marks=on_windows) if name == "taskkill" else name for name in READERS])
+def test_what_is_started_finds_its_stdin_at_its_end(tmp_path, request, name):
+    """What waits on the MCP server's stdin is the client's next request. git
+    is the real one."""
+    given = {"STAND_IN_READS": "1"}
+    if not name.startswith("git"):
+        given["PATH"] = str(tmp_path)
+        if sys.platform == "win32":
+            put(tmp_path, f"{name}.exe", request.getfixturevalue("stand_in"))
+        else:
+            a_program(tmp_path, name).write_text('#!/bin/sh\nexec /bin/cat > "$0.read"\n', encoding="utf-8")
+    left = started(name, tmp_path, "for the server\n", **given)
+    assert [read.read_text(encoding="utf-8") for read in tmp_path.glob("*.read")] == [""]
+    assert left == "left: for the server\n"
 
 
 # --- the real entry points ----------------------------------------------------
@@ -353,8 +482,9 @@ class Folder:
         for name in PLANTED:
             for ending in (".exe", ".cmd"):
                 put(self.here, name + ending, stand_in)
-        for name in ("claude.cmd", "erudition.cmd", "gh.exe", "t3.cmd", "uv.cmd"):
-            put(self.on_path, name, stand_in)
+        put(self.world.home, "node.exe", stand_in)
+        for name in ("claude.cmd", "erudition.cmd", "gh.exe", "node.exe", "t3.cmd", "uv.cmd"):
+            put(self.on_path, name, stand_in, FROM_NPM if name in ("claude.cmd", "t3.cmd") else SCRIPT)
         self.path = os.pathsep.join([str(self.on_path), *of_git, str(Path(os.environ["SystemRoot"]) / "System32")])
 
     def env(self, account: str) -> dict[str, str]:
@@ -373,6 +503,11 @@ class Folder:
         given = {"cwd": str(self.here), "session_id": "s-1", "transcript_path": str(folder / "projects/x/s-1.jsonl"), **said}
         scope = ["--scope", account] if account != "personal" else []
         return self.run(account, "hook", name, *([] if name == "git-guard" else scope), said=given)
+
+    def ran(self) -> list[str]:
+        """The stand-ins that must not run: those of the repo, and of the home
+        folder, where doctor asks `claude`."""
+        return [*ran(self.here), *ran(self.world.home)]
 
     def note(self, text: str) -> None:
         with (self.vault / NOTE).open("a", encoding="utf-8", newline="\n") as note:
@@ -402,7 +537,7 @@ def _hooks_run(folder: Folder, account: str, hooks: dict[str, dict]) -> tuple[di
     for name, said in hooks.items():
         folder.note(f"written before {name}")
         codes[name] = folder.hook(account, name, **said).returncode
-        started[name] = ran(folder.here)
+        started[name] = folder.ran()
     return started, codes
 
 
@@ -414,7 +549,7 @@ def test_no_hook_of_the_personal_account_starts_what_lies_in_its_folder(folder):
     assert started == dict.fromkeys(hooks, [])
     assert codes == {**dict.fromkeys(hooks, 0), "ticket-gate": 2}
     assert "written before stop" in folder.pushed() and "written before repo-stop" in folder.pushed()
-    assert ran(folder.on_path) == ["claude.cmd", "gh.exe", "t3.cmd", "uv.cmd"]
+    assert ran(folder.on_path) == ["claude.cmd", "gh.exe", "node.exe", "t3.cmd", "uv.cmd"]
 
 
 @on_windows
@@ -428,9 +563,9 @@ def test_no_hook_of_a_work_account_starts_what_lies_in_its_folder(folder):
 
 
 COMMANDS = {
-    "bootstrap": (["bootstrap", "--yes"], ["claude.cmd"]),
-    "doctor": (["doctor"], ["claude.cmd"]),
-    "doctor of an account": (["doctor", "--scope", "tundra"], ["claude.cmd", "gh.exe"]),
+    "bootstrap": (["bootstrap", "--yes"], ["claude.cmd", "node.exe"]),
+    "doctor": (["doctor"], ["claude.cmd", "node.exe"]),
+    "doctor of an account": (["doctor", "--scope", "tundra"], ["claude.cmd", "gh.exe", "node.exe"]),
     "upgrade": (["upgrade", "--check"], ["uv.cmd"]),
 }
 
@@ -440,26 +575,43 @@ def test_no_command_starts_what_lies_in_its_folder(folder):
     started, on_path = {}, {}
     for name, (args, _) in COMMANDS.items():
         folder.run("personal", *args, "--vault", str(folder.vault))
-        started[name], on_path[name] = ran(folder.here), ran(folder.on_path)
+        started[name], on_path[name] = folder.ran(), ran(folder.on_path)
 
     assert started == dict.fromkeys(COMMANDS, [])
     assert on_path == {name: found for name, (_, found) in COMMANDS.items()}
     assert (folder.world.home / ".claude/skills/tdd/SKILL.md").read_text(encoding="utf-8") == "tdd\n"
 
 
-@on_windows
-def test_the_mcp_server_starts_nothing_that_lies_in_its_folder(folder, stand_in):
-    """A stand-in is its git, too: this is about which one is started."""
+def _written_through_the_server(env: dict[str, str], cwd: Path) -> str:
+    """What the MCP server says of a write to NOTE."""
     from mcp import ClientSession, StdioServerParameters
     from mcp.client.stdio import stdio_client
 
     async def answer() -> str:
-        params = StdioServerParameters(command=sys.executable, args=["-m", "erudition"], env=folder.env("tundra"), cwd=str(folder.here))
+        params = StdioServerParameters(command=sys.executable, args=["-m", "erudition"], env=env, cwd=str(cwd))
         async with stdio_client(params, errlog=sys.__stderr__) as (read, write), ClientSession(read, write) as session:
             await session.initialize()
             result = await session.call_tool("append_to_note", {"path": NOTE, "content": "written by a tool"})
             return "\n".join(part.text for part in result.content if hasattr(part, "text"))
 
+    return asyncio.run(asyncio.wait_for(answer(), timeout=60))
+
+
+@on_windows
+def test_the_mcp_server_starts_nothing_that_lies_in_its_folder(folder, stand_in):
+    """A stand-in is its git, too: this is about which one is started, and
+    what that one is told about the current folder."""
     put(folder.on_path, "git.exe", stand_in)
-    said = asyncio.run(asyncio.wait_for(answer(), timeout=60))
-    assert (ran(folder.here), ran(folder.on_path)) == ([], ["git.exe"]), said
+    said = _written_through_the_server(folder.env("tundra"), folder.here)
+    assert (folder.on_path / "git.exe.ran").read_text(encoding="utf-8") == "1"
+    assert (folder.ran(), ran(folder.on_path)) == ([], ["git.exe"]), said
+
+
+def test_a_write_through_the_mcp_server_is_committed(tmp_path):
+    world = access_world.build(tmp_path, MANIFEST)
+    approve(world.vault)
+    access_world.make_repo(world.vault, {".gitignore": ".erudition/\n"})
+    env = access_world.env(world, ERUDITION_VAULT_PATH=str(world.vault), ERUDITION_AUTO_COMMIT="true")
+    said = _written_through_the_server(env, tmp_path)
+    assert "auto-commit" not in said
+    assert "written by a tool" in access_world.git(world.vault, "show", f"HEAD:{NOTE}")

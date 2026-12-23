@@ -259,6 +259,7 @@ def _kill_tree(proc: subprocess.Popen) -> None:
         if sys.platform == "win32":
             subprocess.run(
                 [programs.require("taskkill", programs.of_windows()), "/F", "/T", "/PID", str(proc.pid)],
+                stdin=subprocess.DEVNULL,
                 capture_output=True,
                 timeout=15,
                 check=True,

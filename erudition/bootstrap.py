@@ -96,9 +96,9 @@ def replace_text(path: Path, text: str) -> None:
 
 
 def capture(argv: Sequence[str], env: dict[str, str] | None = None, timeout: float = 60, cwd: Path | None = None):
-    """Run a command to its end, its output captured as UTF-8 text."""
+    """Run a command to its end with an empty stdin, its output captured as UTF-8 text."""
     return subprocess.run(
-        argv, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=cwd, timeout=timeout,
+        argv, stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace", env=env, cwd=cwd, timeout=timeout,
     )
 
 

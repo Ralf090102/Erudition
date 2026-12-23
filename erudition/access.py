@@ -31,7 +31,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Literal
 from urllib.parse import urlsplit
 
-from erudition import dailynote
+from erudition import dailynote, programs
 from erudition.manifest import Manifest, ManifestError, folded, host_key, path_refused_under, path_under, same_path_key
 
 if TYPE_CHECKING:
@@ -362,7 +362,8 @@ def _ssh_config(alias: str) -> str | None:
     """`ssh -G <alias>` output, or None without an ssh binary or on failure."""
     try:
         result = subprocess.run(
-            ["ssh", "-G", "--", alias], capture_output=True, text=True, encoding="utf-8", timeout=5.0, check=False,
+            [programs.require("ssh"), "-G", "--", alias], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8",
+            timeout=5.0, check=False,
         )
     except (OSError, subprocess.TimeoutExpired):
         return None

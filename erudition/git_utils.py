@@ -57,10 +57,12 @@ def _environment(given: Mapping[str, str] | None) -> dict[str, str]:
 def run_git(repo: Path, *args: str, timeout: float = 10, env: Mapping[str, str] | None = None,
             input: str | None = None, grace: float = 0, encoding: str = "utf-8") -> subprocess.CompletedProcess:
     """`git -C <repo> <args>`, captured as text, with `env` in place of this
-    process's environment when given and `input` on stdin. The one place
-    Erudition runs git. Always `repo`'s git: the variables that name another
-    repo (REPO_VARIABLES) are dropped, also from `env`. git's messages are in
-    English whatever the user's language, since callers read them.
+    process's environment when given and `input` on stdin, which is empty
+    without it: what waits on this process's own is for the MCP server. The
+    one place Erudition runs git. Always `repo`'s git: the variables that
+    name another repo (REPO_VARIABLES) are dropped, also from `env`. git's
+    messages are in English whatever the user's language, since callers read
+    them.
     With `grace`, a git past its `timeout` is first asked to end, with that
     many seconds to remove its lock files, and only then killed.
     Raises FileNotFoundError (no git), TimeoutExpired or OSError; the caller
@@ -79,7 +81,7 @@ def run_git(repo: Path, *args: str, timeout: float = 10, env: Mapping[str, str] 
         errors="replace",
         timeout=timeout,
         env=clean,
-        input=input,
+        input=input or "",
     )
 
 
