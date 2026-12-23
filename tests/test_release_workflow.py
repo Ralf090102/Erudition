@@ -8,10 +8,7 @@ Then every workflow, parsed (v21/11): each job's rights, what its shell gets to 
 rule is a function from a file's text to what breaks it, and is shown to catch a broken file."""
 
 import importlib.util
-import os
 import re
-import stat
-import subprocess
 from pathlib import Path
 
 import pytest
@@ -173,9 +170,10 @@ def _steps(job: dict) -> list[dict]:
 
 
 READ = {"contents": "read"}
-MAY_MERGE = {"contents": "write", "pull-requests": "write"}
+MAIN_ONLY = {"ref": "main", "persist-credentials": False}
 RIGHTS = {
-    "dependencies": {"auto-merge-off": MAY_MERGE, "judge": {"contents": "read", "pull-requests": "read"}, "act": MAY_MERGE},
+    "dependencies": {"judge": {"contents": "read", "pull-requests": "read", "checks": "read"},
+                     "act": {"contents": "write", "pull-requests": "write"}},
     "mutation": {"mutmut": READ},
     "release": {"decide": {"contents": "read", "pull-requests": "read", "actions": "read"}, "build": READ,
                 "publish": {"id-token": "write"}, "tag": {"contents": "write"}},
@@ -190,12 +188,14 @@ def rights(text: str) -> dict[str, dict | None]:
 
 
 def writers_with_code(text: str) -> list[str]:
-    """Jobs whose token can write and that get a copy of the repository or of a PR."""
+    """Jobs whose token can write and that may hold other code than main's: a checkout of anything but `main`
+    alone, or a fetch in the shell."""
     given = rights(text)
     fetches = re.compile(r"(^|[\s;&|(])git |\bgh (pr checkout|repo clone|run download)\b|/(tarball|zipball)/")
     return [name for name, job in _yaml(text)["jobs"].items()
             if (given[name] is None or "write" in str(given[name]))
-            and any("actions/checkout" in step.get("uses", "") or fetches.search(step.get("run", "")) for step in _steps(job))]
+            and any("actions/checkout" in step.get("uses", "") and step.get("with") != MAIN_ONLY
+                    or fetches.search(step.get("run", "")) for step in _steps(job))]
 
 
 def shell_gets_text(text: str) -> list[str]:
@@ -262,6 +262,18 @@ def test_each_rule_catches_a_file_that_breaks_it(rule, before, after):
     assert rule(GOOD.replace(before, after, 1)) != []
 
 
+@pytest.mark.parametrize("inputs, caught", [
+    ("ref: main\n          persist-credentials: false", []),
+    ("ref: main", ["one"]),
+    ("ref: main\n          persist-credentials: false\n          fetch-depth: 0", ["one"]),
+    ("ref: main\n          persist-credentials: false\n          repository: ${{ github.event.pull_request.head.repo.full_name }}", ["one"]),
+    ("ref: ${{ github.event.pull_request.head.sha }}\n          persist-credentials: false", ["one"]),
+])
+def test_a_job_that_can_write_may_check_out_main_and_nothing_else(inputs, caught):
+    text = GOOD.replace("contents: read", "contents: write").replace("# v4.4.0\n", f"# v4.4.0\n        with:\n          {inputs}\n")
+    assert writers_with_code(text) == caught
+
+
 def test_a_pr_fetched_into_a_job_that_can_write_is_caught():
     for command in ("git fetch origin x", "cd x && git clone y", "gh pr checkout 7", "gh api repos/o/r/tarball/x"):
         text = GOOD.replace("contents: read", "contents: write").replace("uses: actions/checkout@", "uses: actions/cache@")
@@ -269,138 +281,63 @@ def test_a_pr_fetched_into_a_job_that_can_write_is_caught():
         assert writers_with_code(text.replace('run: echo "$TITLE"', f"run: {command}")) == ["one"]
 
 
-DEPENDENCIES = GITHUB / "workflows" / "dependencies.yml"
-
-
 @pytest.fixture(scope="module")
 def dependencies() -> dict:
-    return _yaml(DEPENDENCIES.read_text(encoding="utf-8"))
+    return _yaml(_read("dependencies"))
 
 
 def _step(job: dict, name: str) -> dict:
     return next(step for step in _steps(job) if step.get("name") == name)
 
 
-def test_the_dependency_workflow_is_main_s_copy_at_each_new_commit_of_a_pr(dependencies):
-    assert dependencies["on"] == {
-        "pull_request_target": {"types": ["opened", "synchronize", "reopened"], "branches": ["main"]}}
+def test_the_dependency_workflow_runs_main_s_copy_once_a_day_and_by_hand(dependencies):
+    assert dependencies["on"] == {"schedule": [{"cron": "23 5 * * *"}], "workflow_dispatch": None}
     assert dependencies["permissions"] == {}
-    [checkout] = [step for job in dependencies["jobs"].values() for step in _steps(job) if "uses" in step]
-    assert checkout["uses"].startswith("actions/checkout@")
-    assert checkout["with"] == {"fetch-depth": 0, "persist-credentials": False}
+    judge, act = dependencies["jobs"]["judge"], dependencies["jobs"]["act"]
+    assert judge["if"] == "github.ref == 'refs/heads/main'"
+    assert act["needs"] == "judge" and "if" not in act
+    assert _steps(judge)[0]["with"] == {"ref": "main", "fetch-depth": 0, "persist-credentials": False}
+    assert _steps(act)[0]["with"] == MAIN_ONLY
 
 
-def test_the_dependency_workflow_acts_on_dependabot_s_prs_from_this_repository_only(dependencies):
-    assert dependencies["env"]["BY_DEPENDABOT"] == (
-        "${{ github.event.pull_request.user.login == 'dependabot[bot]' "
-        "&& github.event.pull_request.head.repo.full_name == github.repository }}")
-    for job in dependencies["jobs"].values():
-        for step in _steps(job):
-            assert step["if"] == "env.BY_DEPENDABOT == 'true'"
+def test_two_runs_of_the_dependency_workflow_never_overlap(dependencies):
+    """The second one reads the comments of the first, and judges against the main that it left."""
+    assert dependencies["concurrency"] == {"group": "dependencies", "cancel-in-progress": False}
 
 
-def test_no_job_of_the_dependency_workflow_is_skipped_on_another_pr(dependencies):
-    """A skipped job leaves a check run that isn't success, and the merge gate needs every one green."""
-    assert {name: job.get("if") for name, job in dependencies["jobs"].items()} == {
-        "auto-merge-off": None, "judge": None, "act": "${{ !cancelled() }}"}
+def test_the_second_job_acts_on_what_the_first_one_judged(dependencies):
+    judge, act = dependencies["jobs"]["judge"], dependencies["jobs"]["act"]
+    script = "python3 scripts/dependency_check.py"
+    assert judge["outputs"] == {"plan": "${{ steps.judge.outputs.plan }}"}
+    [judging], [acting] = ([step for step in _steps(job) if "run" in step] for job in (judge, act))
+    assert (judging["id"], judging["run"]) == ("judge", f'{script} judge --repo "$GITHUB_REPOSITORY"')
+    assert judging["env"] == {"GH_TOKEN": "${{ github.token }}"}
+    assert acting["run"] == f'{script} act --repo "$GITHUB_REPOSITORY"'
+    assert acting["env"] == {"GH_TOKEN": "${{ github.token }}", "PLAN": "${{ needs.judge.outputs.plan }}"}
 
 
-def test_auto_merge_is_off_before_anything_can_turn_it_on(dependencies):
-    jobs = dependencies["jobs"]
-    assert "needs" not in jobs["auto-merge-off"]
-    assert jobs["act"]["needs"] == ["auto-merge-off", "judge"]
-    assert jobs["act"]["env"]["VERDICT"] == (
-        "${{ needs.auto-merge-off.result == 'success' && needs.judge.outputs.verdict || 'wait' }}")
-    assert dependencies["env"]["HEAD_SHA"] == "${{ github.event.pull_request.head.sha }}"
-    assert dependencies["concurrency"] == {
-        "group": "dependencies-${{ github.event.pull_request.number }}", "cancel-in-progress": True}
-
-
-@pytest.fixture
-def shell(tmp_path, tmp_path_factory, dependencies):
-    """Runs one step's script with a `gh` that plays the given answers, one a call, and notes each call.
-    `PATH` holds that stand-in and nothing else, so no real program can be reached by name."""
-    if os.name == "nt":
-        pytest.skip("the steps run on Linux")
-    assert Path.home().is_relative_to(tmp_path_factory.getbasetemp())
-    programs = tmp_path / "bin"
-    programs.mkdir()
-
-    def run(job: str, name: str, answers: list[tuple[str, int]], **env: str) -> tuple[int, str, list[str]]:
-        (tmp_path / "answers").write_text("".join(f"{text}|{code}\n" for text, code in answers), encoding="utf-8")
-        (tmp_path / "calls").write_text("", encoding="utf-8")
-        for program, body in (("sleep", "exit 0\n"), ("gh", (
-                'echo "$*" >> "$CALLS"\n'
-                'case "$*" in *--body-file*) while IFS= read -r line || [ -n "$line" ]; do echo "< $line" >> "$CALLS"; done;; esac\n'
-                'n=0; while read -r _; do n=$((n+1)); done < "$COUNT"; echo x >> "$COUNT"\n'
-                'i=0; while IFS="|" read -r text code; do\n'
-                '  if [ "$i" = "$n" ]; then [ -z "$text" ] || echo "$text"; exit "$code"; fi; i=$((i+1))\n'
-                'done < "$ANSWERS"\nexit 99\n'))):
-            path = programs / program
-            path.write_text("#!/bin/bash\n" + body, encoding="utf-8")
-            path.chmod(path.stat().st_mode | stat.S_IXUSR)
-        (tmp_path / "count").write_text("", encoding="utf-8")
-        script = _step(dependencies["jobs"][job], name)["run"]
-        result = subprocess.run(
-            ["/bin/bash", "-e", "-c", script], cwd=tmp_path, capture_output=True, text=True, encoding="utf-8",
-            timeout=30, check=False,
-            env={"PATH": str(programs), "PR": "7", "REPO": "o/r", "HEAD_SHA": "a" * 40, "ANSWERS": str(tmp_path / "answers"),
-                 "CALLS": str(tmp_path / "calls"), "COUNT": str(tmp_path / "count"), **env})
-        return result.returncode, result.stdout, (tmp_path / "calls").read_text(encoding="utf-8").splitlines()
-
-    return run
-
-
-ASKED = "pr view 7 --repo o/r --json autoMergeRequest --jq .autoMergeRequest == null"
-OFF = "pr merge 7 --repo o/r --disable-auto"
-
-
-@pytest.mark.parametrize("answers, code, calls", [
-    ([("true", 0)], 0, [ASKED]),
-    ([("false", 0), ("", 0), ("true", 0)], 0, [ASKED, OFF, ASKED]),
-    ([("", 1), ("", 1), ("false", 0), ("", 0), ("true", 0)], 0, [ASKED, OFF, ASKED, OFF, ASKED]),
-    ([("false", 0), ("", 1)] * 5, 1, [ASKED, OFF] * 5),
-])
-def test_turning_auto_merge_off_succeeds_only_when_github_says_it_is_off(shell, answers, code, calls):
-    result, _, asked = shell("auto-merge-off", "Turn auto-merge off until this commit is judged", answers)
-    assert (result, asked) == (code, calls)
-
-
-ON = f"pr merge 7 --repo o/r --auto --merge --match-head-commit {'a' * 40}"
-SAID = "pr comment 7 --repo o/r --edit-last --create-if-none --body-file -"
-ACT = "Merge once the required checks are green, or say why not"
-
-
-def test_a_pr_that_passed_is_merged_on_green_at_the_commit_that_was_judged(shell):
-    assert shell("act", ACT, [("", 0)], VERDICT="merge", COMMENT="") == (0, "", [ON])
-
-
-def test_a_pr_that_waits_gets_the_reasons_as_they_are(shell):
-    comment = "Checked at x\n\n- `a` $(touch pwned) `touch pwned`"
-    code, _, calls = shell("act", ACT, [("", 0)], VERDICT="wait", COMMENT=comment)
-    assert (code, calls) == (0, [SAID, "< Checked at x", "< ", "< - `a` $(touch pwned) `touch pwned`"])
-
-
-def test_a_pr_that_github_wont_merge_by_itself_says_so(shell):
-    code, _, calls = shell("act", ACT, [("", 1), ("", 0)], VERDICT="merge", COMMENT="")
-    assert (code, calls[:2]) == (0, [ON, SAID])
-    assert calls[2].startswith("< Checked at aaaaaaaaaaaa: every update passed, but GitHub refused to turn auto-merge on")
-
-
-@pytest.mark.parametrize("verdict", ["wait", ""])
-def test_a_check_that_didnt_finish_says_so(shell, verdict):
-    code, _, calls = shell("act", ACT, [("", 0)], VERDICT=verdict, COMMENT="")
-    assert (code, calls[0]) == (0, SAID)
-    assert calls[1].startswith("< Checked at aaaaaaaaaaaa: the check didn't finish")
+def test_no_workflow_starts_on_an_event_that_gives_a_pr_from_outside_a_token_that_can_write():
+    for path in WORKFLOWS:
+        assert "pull_request_target" not in _yaml(path.read_text(encoding="utf-8"))["on"]
 
 
 def test_dependabot_opens_small_updates_together_and_none_in_its_first_week():
     config = _yaml((GITHUB / "dependabot.yml").read_text(encoding="utf-8"))
-    each = {"directory": "/", "schedule": {"interval": "weekly"}, "cooldown": {"default-days": 7},
-            "open-pull-requests-limit": 5, "groups": {"small": {"patterns": ["*"], "update-types": ["minor", "patch"]}}}
+    each = {"directory": "/", "schedule": {"interval": "weekly"}, "cooldown": {"default-days": 7}, "open-pull-requests-limit": 5}
+    small = {"update-types": ["minor", "patch"]}
     assert config == {"version": 2, "updates": [
-        {"package-ecosystem": "uv", "versioning-strategy": "lockfile-only", **each},
-        {"package-ecosystem": "github-actions", **each}]}
+        {"package-ecosystem": "uv", "versioning-strategy": "lockfile-only", **each, "groups": {
+            "no-publisher": {"patterns": ["ruff", "mypy", "hypothesis", "pytest-split", "pytest-timeout"], **small},
+            "small": {"patterns": ["*"], **small}}},
+        {"package-ecosystem": "github-actions", **each, "groups": {"small": {"patterns": ["*"], **small}}}]}
+
+
+def test_the_packages_without_a_publisher_are_ones_this_repo_asks_for():
+    """Dependabot groups by name, so a name with a slip in it, or one that left, would go unnoticed."""
+    config = _yaml((GITHUB / "dependabot.yml").read_text(encoding="utf-8"))
+    project = (GITHUB.parent / "pyproject.toml").read_text(encoding="utf-8")
+    for name in config["updates"][0]["groups"]["no-publisher"]["patterns"]:
+        assert f'"{name}>=' in project, name
 
 
 def test_the_job_from_the_lock_runs_on_the_oldest_python_and_the_summary_needs_it():
