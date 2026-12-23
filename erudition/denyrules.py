@@ -42,6 +42,7 @@ import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
 from pathlib import Path
+from typing import NamedTuple
 
 from erudition import access, config, dailynote, logline
 from erudition.access import PERSONAL, AccessTable
@@ -82,12 +83,78 @@ def record_path(vault: Path, account_id: str) -> Path:
     return vault / dailynote.WORKDIR / f"deny-{account_id}.json"
 
 
+class _Setting(NamedTuple):
+    """One line of a git config: the scope it was read in, its name as git
+    writes it, its value."""
+
+    scope: str
+    key: str
+    value: str
+
+    @property
+    def is_an_include(self) -> bool:
+        return self.key.startswith(("include.", "includeif."))
+
+
+_ORIGIN_SETTINGS = r"^(remote\.origin\.url|url\..*\.insteadof|include(if\..*)?\.path|core\.repositoryformatversion)$"
+"""What decides a repo's origin URL. The last is in every repo's config, so
+a repo without the others still gets an answer."""
+
+_REPOS_OWN = ("local", "worktree")
+
+
+def _origin_settings(folder: Path, *options: str) -> list[_Setting] | None:
+    """`folder`'s settings of that kind in git's order; None when git fails."""
+    said = git_output(folder, "config", *options, "--show-scope", "-z", "--get-regexp", _ORIGIN_SETTINGS)
+    if said is None:
+        return None
+    fields = said.split("\0")
+    return [_Setting(scope, *named.partition("\n")[::2]) for scope, named in zip(fields[::2], fields[1::2], strict=False)]
+
+
+def _without_the_repos_includes(folder: Path) -> list[_Setting]:
+    """The same settings when the repo's config includes a file, or can't be
+    read for one: only the person's config has its includes followed. Each
+    is read on its own, since a file the repo includes can change which of
+    the person's conditional includes apply."""
+    plain = _origin_settings(folder, "--no-includes") or []
+    persons: list[_Setting] = []
+    for scope in ("system", "global"):
+        own = [setting for setting in plain if setting.scope == scope]
+        followed = _origin_settings(folder, f"--{scope}", "--includes") if any(s.is_an_include for s in own) else None
+        persons += followed or own
+    return persons + [setting for setting in plain if setting.scope not in ("system", "global")]
+
+
+def _rewritten(url: str, settings: list[_Setting]) -> str:
+    """`url` after the person's `url.<base>.insteadOf`, as git applies it:
+    the longest match, once, and of two alike the base named first."""
+    written: dict[str, list[str]] = {}
+    for scope, key, value in settings:
+        if key.startswith("url.") and scope not in _REPOS_OWN:
+            written.setdefault(key.removeprefix("url.").removesuffix(".insteadof"), []).append(value)
+    matches = [(prefix, base) for base, prefixes in written.items() for prefix in prefixes if url.startswith(prefix)]
+    prefix, base = max(matches, key=lambda match: len(match[0]), default=("", ""))
+    return base + url.removeprefix(prefix)
+
+
 def origin_of(folder: Path) -> str | None:
     """The `origin` URL of the repo at `folder` itself (not a parent repo),
-    or None when it has no `.git` or no origin."""
+    or None when it has no `.git` or no origin. It is git's own answer, with
+    the person's rewrites and includes, except that a repo's own config can't
+    claim another repo's: its includes aren't followed and its `insteadOf`
+    isn't applied, since a session can write that file (v21/05). Whoever
+    judges a repo by its origin asks here."""
     if not (folder / ".git").exists():
         return None
-    return (git_output(folder, "remote", "get-url", "origin") or "").strip() or None
+    settings = _origin_settings(folder)
+    if settings is None or any(s.is_an_include and s.scope in _REPOS_OWN for s in settings):
+        settings = _without_the_repos_includes(folder)
+    urls: list[str] = []
+    for setting in settings:
+        if setting.key == "remote.origin.url":
+            urls = [*urls, setting.value] if setting.value else []
+    return _rewritten(urls[0], settings) if urls else None
 
 
 def repo_folders(root: Path | None) -> list[Path]:

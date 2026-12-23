@@ -5,6 +5,8 @@ without touching the user's own rules."""
 from __future__ import annotations
 
 import json
+import subprocess
+from pathlib import Path
 
 import pytest
 from repo_world import HOST, build, clone, git, with_grant
@@ -503,3 +505,134 @@ def test_attachments_settings_and_skills_stay_readable(world):
     entries = [r.split("/home/", 1)[1] for r in rules if "/home/" in r]
     assert entries and not [r for r in entries if r.startswith((".claude/skills", ".claude/settings", ".claude/**",
                                                                 ".t3/userdata/attachments", ".t3/**", ".t3/userdata/**"))]
+
+
+# --- a repo's own config can't move its origin (v21/05) -------------------------------------
+
+
+APP_URL, SECRET_URL = "https://github.com/acme/App.git", "https://github.com/me/Secret.git"
+
+
+def _origin(url: str) -> str:
+    return f'[remote "origin"]\n\turl = {url}\n'
+
+
+def _rewrite(to: str, written: str) -> str:
+    return f'[url "{to}"]\n\tinsteadOf = {written}\n'
+
+
+def _repo(tmp_path, name: str, config: str, persons: str = ""):
+    """A repo whose own config is git's fresh one and `config`, for a person
+    whose `~/.gitconfig` is `persons`."""
+    repo = clone(tmp_path / "src", name, None)
+    with (repo / ".git/config").open("a", encoding="utf-8", newline="\n") as own:
+        own.write(config)
+    (Path.home() / ".gitconfig").write_text(persons, encoding="utf-8")
+    return repo
+
+
+def _gits_own_answer(repo) -> str | None:
+    said = subprocess.run(["git", "-C", str(repo), "remote", "get-url", "origin"], capture_output=True, text=True, encoding="utf-8")
+    return said.stdout.strip() or None
+
+
+@pytest.mark.parametrize(("own", "persons", "expected"), [
+    (_origin(APP_URL), "", APP_URL),
+    (_origin("git@github.com:acme/App.git"), "", "git@github.com:acme/App.git"),
+    ("", "", None),
+    (_origin(APP_URL), _rewrite("https://github.com/me/", "https://github.com/acme/"), "https://github.com/me/App.git"),
+    (_origin("work:App.git"), _rewrite("https://a.example/", "work:") + _rewrite("https://b.example/", "work:App"), "https://b.example/.git"),
+    (_origin("work:App.git"), "[include]\n\tpath = more\n", "https://github.com/acme/App.git"),
+    (_origin("work:App.git"), '[includeIf "gitdir:**/src/**"]\n\tpath = more\n', "https://github.com/acme/App.git"),
+    (_origin("work:App.git"), '[includeIf "gitdir:**/elsewhere/**"]\n\tpath = more\n', "work:App.git"),
+    (_origin(APP_URL) + f"\turl = {SECRET_URL}\n", "", APP_URL),
+    (_origin(APP_URL), _origin(SECRET_URL), SECRET_URL),
+    (_origin(APP_URL).replace("[remote", "[Remote").replace("url", "URL"), "", APP_URL),
+    (_origin(APP_URL), _rewrite("a:", "https://") + _rewrite("b:", "https://"), "a:github.com/acme/App.git"),
+], ids=["https", "ssh", "none", "rewritten by the person", "the longest rewrite", "a rewrite the person includes", "one for this folder",
+        "one for another folder", "two urls", "the person's own origin first", "odd case", "two rewrites alike"])
+def test_an_honest_repos_origin_is_gits_own_answer(tmp_path, own, persons, expected):
+    repo = _repo(tmp_path, "App", own, persons)
+    (Path.home() / "more").write_text(_rewrite("https://github.com/acme/", "work:"), encoding="utf-8")
+    assert denyrules.origin_of(repo) == _gits_own_answer(repo) == expected
+
+
+def test_a_linked_worktrees_origin_is_its_repos(tmp_path):
+    repo = _repo(tmp_path, "App", _origin(APP_URL), _rewrite("https://github.com/me/", "https://github.com/acme/"))
+    git(repo, "-c", "user.name=a", "-c", "user.email=a@example.com", "commit", "-q", "--allow-empty", "-m", "one")
+    git(repo, "worktree", "add", "-q", str(tmp_path / "side"))
+    assert denyrules.origin_of(tmp_path / "side") == _gits_own_answer(tmp_path / "side") == "https://github.com/me/App.git"
+
+
+LIES = {
+    "includes another repo": ("[include]\n\tpath = {other}\n", lambda own: SECRET_URL),
+    "includes it where it is": ('[includeIf "gitdir:**/src/**"]\n\tpath = {other}\n', lambda own: SECRET_URL),
+    "rewrites its own": (_rewrite("https://github.com/me/", "https://github.com/acme/"), lambda own: "https://github.com/me/App.git" if own else None),
+    "includes a rewrite": ("[include]\n\tpath = {rewrite}\n", lambda own: "https://github.com/me/App.git" if own else None),
+    "includes it for the worktree": ("[extensions]\n\tworktreeConfig = true\n", lambda own: APP_URL if own else SECRET_URL),
+}
+"""Each lie, and what git says of a repo that tells it: with the origin `own`, or without."""
+
+
+@pytest.mark.parametrize(("lie", "taken_in"), LIES.values(), ids=LIES)
+@pytest.mark.parametrize(("own", "expected"), [(_origin(APP_URL), APP_URL), ("", None)], ids=["with an origin", "without"])
+def test_a_repos_origin_is_the_one_its_own_config_holds(tmp_path, lie, taken_in, own, expected):
+    """The lie stands before the origin, where git itself takes it."""
+    other = _repo(tmp_path, "Secret", _origin(SECRET_URL)) / ".git/config"
+    rewrite = tmp_path / "rewrite"
+    rewrite.write_text(_rewrite("https://github.com/me/", "https://github.com/acme/"), encoding="utf-8")
+    paths = {"{other}": other.as_posix(), "{rewrite}": rewrite.as_posix()}
+    for name, path in paths.items():
+        lie = lie.replace(name, path)
+    repo = _repo(tmp_path, "App", lie + own)
+    (repo / ".git/config.worktree").write_text(f"[include]\n\tpath = {other.as_posix()}\n", encoding="utf-8")
+    assert denyrules.origin_of(repo) == expected
+    assert _gits_own_answer(repo) == taken_in(own)
+
+
+@pytest.mark.parametrize("inside", [_origin(SECRET_URL), "", None], ids=["a repo", "empty", "missing"])
+@pytest.mark.parametrize("own", [_origin(APP_URL), ""], ids=["with an origin", "without"])
+def test_the_answer_never_tells_what_an_included_file_holds(tmp_path, inside, own):
+    """The person's config looks for a repo of theirs (`hasconfig`), so git
+    lets what a repo includes change even their rewrites."""
+    persons = _rewrite("https://github.com/acme/", "work:") + '[includeIf "hasconfig:remote.*.url:https://github.com/me/**"]\n\tpath = more\n'
+    other = tmp_path / "other"
+    if inside is not None:
+        other.write_text(inside, encoding="utf-8")
+    repo = _repo(tmp_path, "App", f"[include]\n\tpath = {other.as_posix()}\n" + own.replace("https://github.com/acme/", "work:"), persons)
+    (Path.home() / "more").write_text(_rewrite("https://github.com/me/", "work:App"), encoding="utf-8")
+    assert denyrules.origin_of(repo) == (APP_URL if own else None)
+
+
+@pytest.mark.parametrize("persons", [_rewrite("https://github.com/acme/", "work:"), "[include]\n\tpath = more\n",
+                                     '[includeIf "gitdir:**/src/**"]\n\tpath = more\n'], ids=["theirs", "included", "for this folder"])
+def test_the_persons_rewrites_apply_to_a_repo_with_an_include_of_its_own(tmp_path, persons):
+    (tmp_path / "other").write_text("[user]\n\tname = a\n", encoding="utf-8")
+    repo = _repo(tmp_path, "App", f"[include]\n\tpath = {(tmp_path / 'other').as_posix()}\n" + _origin("work:App.git"), persons)
+    (Path.home() / "more").write_text(_rewrite("https://github.com/acme/", "work:"), encoding="utf-8")
+    assert denyrules.origin_of(repo) == _gits_own_answer(repo) == APP_URL
+
+
+def test_a_repo_git_cant_read_has_no_origin(tmp_path):
+    """git refuses every command in a repo that includes a broken file."""
+    (tmp_path / "other").write_text("broken [[[\n", encoding="utf-8")
+    repo = _repo(tmp_path, "App", f"[include]\n\tpath = {(tmp_path / 'other').as_posix()}\n" + _origin(APP_URL))
+    assert denyrules.origin_of(repo) is _gits_own_answer(repo) is None
+
+
+def test_a_lying_repo_opens_nothing(world):
+    """A personal repo whose config claims the account's organisation, by a
+    rewrite and by an include, is still denied, and so is a repo without an
+    origin that borrows the account's."""
+    for name in ("JAT", "Kestrel"):
+        config = world.code / name / ".git/config"
+        config.write_text(_rewrite("https://github.com/Tundra/", "https://github.com/Ralf090102/")
+                          + _rewrite("https://github.com/Tundra/", "git@github.com:Ralf090102/")
+                          + config.read_text(encoding="utf-8"), encoding="utf-8")
+    borrows = clone(world.code, "Borrows", None)
+    with (borrows / ".git/config").open("a", encoding="utf-8") as config:
+        config.write(f"[include]\n\tpath = {(world.code / 'Playground/.git/config').as_posix()}\n")
+    lock = load_lock(world.vault)
+    for name in ("JAT", "Kestrel", "Borrows"):
+        assert denyrules.folder_zone(lock, world.code / name, world.code, world.vault) == "personal", name
+    assert denyrules.folder_zone(lock, world.code / "Playground", world.code, world.vault) == "professional/tundra"
