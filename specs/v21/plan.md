@@ -112,6 +112,8 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 - The shared test files (the canary sweep, `test_ui_routes.py`, `page_world.py`, `ui_world.py`, the recorded fixtures) may be touched by any ticket: each adds its own functions at a file's end, and the coordinator resolves the merge and records the fixtures again.
 - `README.md`, `DESIGN.md`, `DIRECTION.md` and `CLAUDE.md` are changed by the release tickets only; a builder returns the sentences it needs there.
 - A time limit in a test is held to the machine's own pace (`tests/pace.py`).
+- Several agents test on one machine at once: end only processes you started, each by its own pid, never all that a name or a folder pattern finds.
+- Independent checks run side by side in one call, so that a full round takes minutes.
 - The repo is public: no private project, account, machine or note name in specs, evidence, tests or commits.
 
 ## Amendments
@@ -119,3 +121,4 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 - 2026-12-23, during wave 1: 05 gets a thirteenth fix, keys that begin with `sk_` or `rk_`, which `redact` didn't know (found by 16 in a real prompt).
 - 2026-12-23: a wave is merged on a branch of its own (`v21/wave-N`), checked there whole and brought to `main` as one PR.
 - 2026-12-23, 07 answered every question on macOS and Windows (`evidence/install.md`): 09, 26 and 12 are amended. Nothing has to be closed on either system, for an upgrade or for the first move, so the last upgrade "the old way" falls away. The package will hold a 108 KB launcher stub for Windows, with its licence. A launcher that finds no version refuses a work account's command in place of skipping the guard.
+- 2026-12-23, wave 1: 05's one red run (`test_no_link_is_kept_anywhere`, connection refused) came from another builder's script that ended every page server of any test vault. Ending the server between the link and its opening gives the same failure at the same line. Hence the new rule on ending processes.

@@ -326,3 +326,7 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 **Found while building v21:**
 
 - **`transcript.py` takes notices that T3 Code writes into a thread for typed prompts** (a delegate's report, a pull request's state, "continue where you left off"; 335 of them against 429 typed ones on one account, 2026-12-23, found by v21/16). They have no line that marks them as relayed. `scripts/corrections.py` holds the pattern that tells them apart. It matters for Story's "Your prompt", a thread's title and the digest.
+- **A `.git` file that points at another repo's git folder borrows its origin** (v21/05): `denyrules.origin_of` follows it as git does. A linked worktree is the honest case of the same thing, so telling them apart needs the other side's `worktrees/` record.
+- **`digest` and `cli.account_refusal` still read an `erudition.toml` in the working folder** (v21/05), which the MCP server no longer does for a work account.
+- **`guard._ADMIN` takes about 3 s on 60 KB of `erudition-`** (v21/05): the same start-inside-a-word cost that `redact` lost.
+- **Small leftovers of v21/05:** `dailynote.drop_empty_pending` loses the Daily's last newline for `access purge`; `health.js` exports `healthPanel`, which nothing uses; `commands.py`'s docstring still calls `redact` quadratic.
