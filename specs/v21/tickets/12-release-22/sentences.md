@@ -27,10 +27,15 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 **README**, "Upgrading"
 
 - The version a vault wants stands in `System/pins.toml` (`[erudition]`, `version = "0.22.0"`). The manifest's `erudition_version` is the floor: a file that names less, or no version, doesn't count, and `erudition doctor` says why. Without the file the manifest's version is the pin.
-- `erudition pin` prints the pin, where it comes from, the floor and the installed version. `erudition pin <x.y.z>` raises it, and `--check` only says what it would do. A work account needs write on `System/pins.toml`. To lower the pin, edit the file.
+- `erudition pin` prints the pin, where it comes from, the floor and the installed version. `erudition pin <x.y.z>` raises it, and `--check` only says what it would do. A work account needs read and write on `System/pins.toml`. To lower the pin, edit the file.
 - `pin` and `upgrade` take a version only when PyPI says this project's release workflow published each of its files and it isn't yanked. That is PyPI's word over HTTPS: the signature isn't checked, and who published the dependencies isn't asked.
-- `upgrade` installs the wheel it asked about and takes the dependencies from PyPI alone. Index settings in uv's environment and every `uv.toml` are ignored; `UV_CACHE_DIR`, `UV_SYSTEM_CERTS`, `UV_EXCLUDE_NEWER` and proxies still count. An empty folder `erudition-mcp-wheel` stays beside uv's tools folder.
+- `upgrade` installs the wheel it asked about and takes the dependencies from PyPI alone. Index settings in uv's environment and every `uv.toml` are left out, so an `exclude-newer` in a `uv.toml` doesn't hold for this install; `UV_EXCLUDE_NEWER`, `UV_CACHE_DIR`, `UV_SYSTEM_CERTS` and proxies in the environment do. An empty folder `erudition-mcp-wheel` stays beside uv's tools folder.
 - A version below the installed one needs `erudition upgrade --to <x> --older`.
+- `upgrade` needs uv 0.8.4 or newer. An upgrade that was cut short is done again by the next run.
+
+**README**, `auto_commit`
+
+- A commit holds only the note it is for. A work account hears that a commit failed, not what git said.
 
 **README**, lines that change
 
@@ -43,8 +48,22 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 **CLAUDE.md**
 
 - The version a vault wants is read through `Vault.pin` (R7 in `tests/test_code_rules.py`) and compared with `pins.older`. Only `erudition pin` and `erudition upgrade` ask PyPI, never a hook.
+- A warning after a write uses `commit_write(…, quoting=False)` for anyone but the personal account.
 
-**With the merge, not in the docs**
+## 15 memory-hygiene (merged before this release, so its words go here)
 
-- The canary sweep calls `erudition pin` and `erudition pin 9.9.9 --check` too, and neither exits 0 for an account without the grant.
-- `ui_static/health.js` says ", expected <pin>" also for a machine above the pin. It should say so only below it (22's file, or a line of its own here).
+**README**, after the Memories paragraph
+
+- **To tidy**, above the list and closed at first, names memories that nearly repeat each other (at least 60% of their runs of three words, or the same title), side by side, and those older than 60 days that no thread on this machine opened in the last 60. If this machine keeps its sessions for less than 60 days, it says so and lists none. Nothing is deleted by itself: you edit, delete, or press "Keep", which hides a memory or group for 180 days or until its text changes. "Bring back" shows all kept ones again. A work account's page goes by the memories that account may read and by its own sessions.
+
+**README**, the table of `.erudition/`
+
+- `memory-keep/`: which memories and groups you chose to keep in "To tidy", per account, for 180 days.
+
+**DESIGN**, Components
+
+- **To tidy:** a card with one fold, its count in the head. Memories of a group stand side by side from 230 px each, the group's Keep at the right edge above them; hairlines between groups. Red only on the Delete that confirms and on Save.
+
+**CLAUDE.md**, the page's modules
+
+- `memoryuse.py` for the memories to tidy.
