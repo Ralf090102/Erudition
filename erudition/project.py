@@ -15,16 +15,18 @@ import datetime as dt
 import functools
 import re
 import sqlite3
-from collections.abc import Iterable, Iterator
+from collections.abc import Callable, Iterable, Iterator
 from pathlib import Path
 from typing import Any
 
 from erudition import access, git_utils, home, lint, logline, objectives, reader, render, search_index
 from erudition.access import AccountView
+from erudition.changes import Sources
 from erudition.config import EruditionConfig
 from erudition.interface import Interface
 from erudition.manifest import folded, path_under
 from erudition.vault import Vault
+from erudition.vaultscan import Scan
 
 DECISIONS_SHOWN = 3
 IN_THREAD_FROM = 12
@@ -46,30 +48,33 @@ class NotAProject(Exception):
     project; the text says why."""
 
 
-def document(config: EruditionConfig, rel: str, view: AccountView | None, now: dt.datetime, live: home.Live,
-             page: int = 0) -> dict[str, Any]:
+def document(config: EruditionConfig, rel: str, view: AccountView | None, now: dt.datetime,
+             live: home.Live | Callable[[], home.Live], page: int = 0, sources: Sources | None = None) -> dict[str, Any]:
     """The project note at `rel` as one document. Raises reader.NoNote for a
     note that isn't there or that the viewer may not read, NotAProject for
-    one that isn't a project."""
-    return _Project(config, rel, view, now, live).document(page)
+    one that isn't a project. `live` may be how to get it: it is then got
+    for a project only."""
+    return _Project(config, rel, view, now, live, sources or Sources()).document(page)
 
 
 class _Project:
     """One request's project: what several parts read is read once."""
 
-    def __init__(self, config: EruditionConfig, rel: str, view: AccountView | None, now: dt.datetime, live: home.Live):
-        self.config, self.view, self.now, self.live = config, view, now, live
+    def __init__(self, config: EruditionConfig, rel: str, view: AccountView | None, now: dt.datetime,
+                 live: home.Live | Callable[[], home.Live], sources: Sources):
+        self.config, self.view, self.now, self.sources, self.scan = config, view, now, sources, sources.scan
         self.vault = Path(config.vault_path)
-        self.files = _files(self.vault, view)
-        self.rel, path = self.files.locate(rel, (".md",))
+        self.files = _files(self.vault, view, self.scan)
+        self.rel, _ = self.files.locate(rel, (".md",))
         try:
-            text = reader._read(path)
+            text = self.files.text(self.rel)
         except OSError:
             raise reader.NoNote from None
         self.note = lint.parse_note(self.rel, text, len(text))
-        self.interface = Vault.of(config).interface
+        self.interface = (self.scan.setup.declared if self.scan else Vault.of(config)).interface
         _refuse_other_types(self.rel, self.note, self.interface)
         self.name = search_index.stem(self.rel)
+        self.live = live() if callable(live) else live
 
     def document(self, page: int) -> dict[str, Any]:
         decisions, goals, threads = self.decisions, self.objectives, self.threads()
@@ -100,14 +105,14 @@ class _Project:
         them (`edges`), and the notes one step further as bare `points`,
         each tied to the nodes it links with. Only notes the viewer may
         read, in every part and every count."""
-        with _Links.of(self.vault, self.files) as graph:
+        with _Links.of(self.vault, self.files, self.scan) as graph:
             first = graph.neighbours(self.rel) - {self.rel}
             around = {rel: graph.neighbours(rel) - {rel} for rel in first}
             found = graph.titles(first)
         titles = {rel: found.get(rel) or search_index.stem(rel) for rel in first}
         ranked = sorted(first, key=lambda rel: (-len(around[rel]), titles[rel].casefold(), rel))
         shown = ranked[:LINKS_SHOWN]
-        kinds = _Kinds(self.vault, self.interface)
+        kinds = _Kinds(self.vault, self.interface, self.scan)
         further: dict[str, list[str]] = {}
         for rel in shown:
             for other in sorted(around[rel] - first - {self.rel}):
@@ -145,14 +150,14 @@ class _Project:
     def log_entries(self) -> list[logline.LogEntry]:
         if self.interface is None:
             return []
-        return _log_entries(self.vault, self.interface, self.name, self.view, self.now.date())
+        return _log_entries(self.vault, self.interface, self.name, self.view, self.now.date(), self.scan)
 
     def waiting(self) -> dict[str, Any]:
         """Waiting on you as Home gives it (`home._Home.waiting`: its order,
         its caps and the total), from this project's sources only: its
         threads that wait on an answer, the note's `blocked`, and its drafts
         with what couldn't be read of them."""
-        page = _waiting_page(self.config, self.now, self.view)
+        page = _waiting_page(self.config, self.now, self.view, self.sources)
         own = folded(self.name)
 
         def blocked() -> Iterator[dict[str, Any]]:
@@ -189,6 +194,7 @@ class _Project:
         end = next((index for index, level, _ in self.note.headings if index > start and level <= 2), len(self.note.lines))
         if end - start < 2:
             return None
+        self.sources.stamp(self.vault / ".git" / "index")
         newest = _last_change(self.vault, self.rel, start + 2, end)
         return None if newest is None else dt.datetime.fromtimestamp(newest, self.now.tzinfo).date().isoformat()
 
@@ -203,7 +209,7 @@ class _Project:
         lines = [self.note.lines[index] for index, _ in self.note.section("Decisions")]
         for rel in self.spill_notes():
             try:
-                text = reader._read(self.vault / rel)
+                text = self.files.text(rel)
             except OSError:
                 continue
             lines += text.split("\n")[lint.parse_frontmatter(text)[1]:]
@@ -223,7 +229,7 @@ class _Project:
         without the section."""
         if not _has_section(self.note, objectives.OBJECTIVES):
             return None
-        listed = objectives.read(self.vault, self.rel, self.view)
+        listed = objectives.read(self.vault, self.rel, self.view, self.scan)
         items = [{"text": item["text"], "line": item["line"], "done": item["done"], "done_on": _done_on(item["line"]),
                   "section": section["name"], "depth": item["depth"],
                   "in_thread": not item["done"] and self.in_thread(item["text"])}
@@ -262,14 +268,14 @@ def _paragraph(note: lint.Note, title: str) -> dict[str, Any] | None:
     return {"text": " ".join(found), "more": any(line for line in rest)}
 
 
-def _files(vault: Path, view: AccountView | None) -> reader._Files:
+def _files(vault: Path, view: AccountView | None, scan: Scan | None = None) -> reader._Files:
     """The notes as the viewer knows them: the project note, the notes its
     decisions spilled to, and every note of its links are found here."""
-    return reader._Files(vault, view)
+    return reader._Files(vault, view, scan)
 
 
 def _log_entries(vault: Path, interface: Interface, name: str, view: AccountView | None,
-                 today: dt.date) -> list[logline.LogEntry]:
+                 today: dt.date, scan: Scan | None = None) -> list[logline.LogEntry]:
     """The project's Log lines of the last `LOG_DAYS` days, newest first:
     for an account only when it may log to the project, as `recent_log`
     has it."""
@@ -278,13 +284,13 @@ def _log_entries(vault: Path, interface: Interface, name: str, view: AccountView
         if found is None:
             return []
         name = found
-    return logline.read_log_lines(vault, interface, {name}, reader.LOG_DAYS, today=today)
+    return logline.read_log_lines(vault, interface, {name}, reader.LOG_DAYS, today=today, scan=scan)
 
 
-def _waiting_page(config: EruditionConfig, now: dt.datetime, view: AccountView | None) -> home._Home:
+def _waiting_page(config: EruditionConfig, now: dt.datetime, view: AccountView | None, sources: Sources | None = None) -> home._Home:
     """Home's build for the viewer, whose Waiting on you the project's is."""
     seen = home.SeenStore(config.vault_path, view.account if view else access.PERSONAL, record=False)
-    return home._page_of(config, now, seen, view)
+    return home._page_of(config, now, seen, view, sources)
 
 
 _BLAMED: dict[tuple[object, ...], float | None] = {}
@@ -333,10 +339,10 @@ class _Kinds:
     """What a linked note is to the graph: a project note, a memory, a Daily
     note, or a note."""
 
-    def __init__(self, vault: Path, interface: Interface | None):
+    def __init__(self, vault: Path, interface: Interface | None, scan: Scan | None = None):
         self.interface = interface
         root = interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
-        self.projects = set(access._project_notes(vault, root))
+        self.projects = set(access._project_notes(vault, root, scan))
 
     def of(self, rel: str) -> str:
         if rel in self.projects:
@@ -348,21 +354,48 @@ class _Kinds:
         return "note"
 
 
+_Named = tuple[search_index.Link, frozenset[str]]
+
+
+def _links_in(note: lint.Note) -> tuple[str, list[_Named]]:
+    """The note's title and its links, each with the names it may mean, as
+    the search index has them: it leaves out what a very long line holds."""
+    read = note if all(search_index._bounded_line(line) == line for line in note.lines) else search_index.parsed(note.rel, note.text)
+    title = search_index.page_title(note.rel, read)
+    return title, [(search_index.Link(note.rel, title, raw, wiki), frozenset(search_index.link_names(raw, wiki)))
+                   for raw, wiki in search_index._links(read)]
+
+
+def _by_name(pages: dict[str, tuple[str, list[_Named]]]) -> dict[str, list[search_index.Link]]:
+    found: dict[str, list[search_index.Link]] = {}
+    for _, links in pages.values():
+        for link, names in links:
+            for name in names:
+                found.setdefault(name, []).append(link)
+    return found
+
+
 class _Links:
     """The vault's wikilinks and in-vault markdown links as one viewer may
-    follow them: from the search index brought up to date once, else read
-    from the notes. A note the viewer may not read neither links nor is
-    linked."""
+    follow them: from the caller's `scan`; without one from the search index
+    brought up to date once, else read from the notes. A note the viewer may
+    not read neither links nor is linked."""
 
-    def __init__(self, files: reader._Files, conn: sqlite3.Connection | None):
-        self.files, self.conn = files, conn
+    def __init__(self, files: reader._Files, conn: sqlite3.Connection | None, scan: Scan | None = None):
+        self.files, self.conn, self.scan = files, conn, scan
         self.scanned: list[tuple[search_index.Page, list[search_index.Link]]] = []
-        if conn is None:
+        if scan:
+            self.pages = scan.each("links", _links_in)
+            self.named = scan.derived.once("links by name", None, lambda: _by_name(self.pages))
+        elif conn is None:
             self.scanned = list(search_index.read_pages(files.vault))
 
     @classmethod
     @contextlib.contextmanager
-    def of(cls, vault: Path, files: reader._Files) -> Iterator[_Links]:
+    def of(cls, vault: Path, files: reader._Files, scan: Scan | None = None) -> Iterator[_Links]:
+        if scan:
+            yield cls(files, None, scan)
+            return
         with contextlib.ExitStack() as stack:
             try:
                 conn: sqlite3.Connection | None = stack.enter_context(search_index.current_index(vault))
@@ -382,12 +415,16 @@ class _Links:
 
     def titles(self, notes: Iterable[str]) -> dict[str, str]:
         wanted = set(notes)
+        if self.scan:
+            return {rel: self.pages[rel][0] for rel in wanted if rel in self.pages}
         if self.conn is None:
             return {page.path: page.title for page, _ in self.scanned if page.path in wanted}
         rows = self.conn.execute("SELECT pages.path, pages_fts.title FROM pages JOIN pages_fts ON pages_fts.rowid = pages.id")
         return {path: title for path, title in rows if path in wanted}
 
     def _targets(self, rel: str) -> set[tuple[str, bool]]:
+        if self.scan:
+            return {(link.target, link.wiki) for link, _ in self.pages[rel][1]} if rel in self.pages else set()
         if self.conn is None:
             return {(link.target, link.wiki) for page, links in self.scanned if page.path == rel for link in links}
         rows = self.conn.execute("SELECT page_links.target, page_links.wiki FROM page_links "
@@ -395,6 +432,8 @@ class _Links:
         return {(target, bool(wiki)) for target, wiki in rows}
 
     def _named(self, name: str) -> list[search_index.Link]:
+        if self.scan:
+            return self.named.get(name, [])
         if self.conn is None:
             return [link for _, links in self.scanned for link in links
                     if name in search_index.link_names(link.target, link.wiki)]

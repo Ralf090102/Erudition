@@ -34,6 +34,7 @@ from erudition import access, dailynote, lint, logline, search_index
 from erudition.access import AccountView
 from erudition.interface import Interface
 from erudition.manifest import folded, path_under
+from erudition.vaultscan import Scan
 
 Node = str | list[Any]
 Extra = tuple[str, str, str, str]
@@ -86,10 +87,11 @@ class NoNote(Exception):
         super().__init__("There is nothing here to show: no such file, or no access to it.")
 
 
-def note(vault: Path, rel: str, view: AccountView | None = None) -> dict[str, Any]:
+def note(vault: Path, rel: str, view: AccountView | None = None, scan: Scan | None = None) -> dict[str, Any]:
     """One note: `path`, `title`, `folder`, `modified`, `properties`,
-    `blocks`, `linked_from` and `cut` (only its start was read)."""
-    files = _Files(Path(vault), view)
+    `blocks`, `linked_from` and `cut` (only its start was read). `scan`, here
+    and below: the vault's files when the caller has them read."""
+    files = _Files(Path(vault), view, scan)
     rel, path = files.locate(rel, _MARKDOWN)
     try:
         modified, text = path.stat().st_mtime, _read(path)
@@ -112,10 +114,10 @@ def note(vault: Path, rel: str, view: AccountView | None = None) -> dict[str, An
     }
 
 
-def image(vault: Path, rel: str, view: AccountView | None = None) -> tuple[str, bytes]:
+def image(vault: Path, rel: str, view: AccountView | None = None, scan: Scan | None = None) -> tuple[str, bytes]:
     """An image's media type and bytes. Being embedded in a readable note
     gives no access to it."""
-    _, path = _Files(Path(vault), view).locate(rel, tuple(IMAGE_TYPES))
+    _, path = _Files(Path(vault), view, scan).locate(rel, tuple(IMAGE_TYPES))
     try:
         with path.open("rb") as file:
             data = file.read(MAX_IMAGE + 1)
@@ -134,17 +136,26 @@ def _read(path: Path) -> str:
     return text.removeprefix("\ufeff")
 
 
+def _scanned(vault: Path, rel: str, scan: Scan | None) -> str:
+    """The note's text as `_read` gives it."""
+    return scan.note(rel).text.removeprefix("\ufeff") if scan else _read(vault / rel)
+
+
 class _Files:
     """The vault's files as one viewer knows them: every answer is about a
     file it may read, or None."""
 
-    def __init__(self, vault: Path, view: AccountView | None):
-        self.vault, self.view = vault, view
-        self.known = lint.file_mtimes(vault)
+    def __init__(self, vault: Path, view: AccountView | None, scan: Scan | None = None):
+        self.vault, self.view, self.scan = vault, view, scan
+        self.known = scan.files if scan else lint.file_mtimes(vault)
         self._by_name: dict[str, list[str]] = {}
         for rel in self.known:
             self._by_name.setdefault(rel.rsplit("/", 1)[-1].lower(), []).append(rel)
         self._readable: dict[str, bool] = {}
+
+    def text(self, rel: str) -> str:
+        """A known note's text. Raises OSError."""
+        return _scanned(self.vault, rel, self.scan)
 
     def readable(self, rel: str) -> bool:
         if rel not in self._readable:
@@ -173,7 +184,7 @@ class _Files:
             raise NoNote
         path = self.vault / clean
         try:
-            found = path.is_file()
+            found = self.scan.has(clean) if self.scan else path.is_file()
         except (OSError, ValueError):
             found = False
         if not found:
@@ -530,6 +541,7 @@ def _join(nodes: list[Node]) -> None:
 def search(
     vault: Path, view: AccountView | None, interface: Interface | None, query: str, *,
     project: str | None = None, archive: bool = False, extra: Iterable[Extra] = (), limit: int = 40,
+    scan: Scan | None = None,
 ) -> dict[str, Any]:
     """`results` (at most `limit`), whether there are `more`, and the names
     of the `projects` the viewer may see, which `project` can be.
@@ -544,10 +556,10 @@ def search(
     a note against the rest of the vault, so hidden notes can't change it.
     Log lines follow, newest first; up to a quarter of `limit` is theirs.
     """
-    words, projects = _Words(query), _projects(Path(vault), view, interface)
+    words, projects = _Words(query), _projects(Path(vault), view, interface, scan)
     if not words.typed:
         return {"results": [], "more": False, "projects": projects}
-    files, scope = _Files(Path(vault), view), _Scope(interface, project, archive)
+    files, scope = _Files(Path(vault), view, scan), _Scope(interface, project, archive)
     logs = _log_lines(files, interface, words, project) if interface else []
     told = {entry.path for entry, _ in logs}
     texts = [_Text(scope.kind(page.path), page.path, page.title, posixpath.dirname(page.path), page.content)
@@ -568,9 +580,9 @@ def search(
     }
 
 
-def _projects(vault: Path, view: AccountView | None, interface: Interface | None) -> list[str]:
+def _projects(vault: Path, view: AccountView | None, interface: Interface | None, scan: Scan | None = None) -> list[str]:
     root = interface.folders.projects if interface else access.DEFAULT_PROJECTS_NOTES
-    notes = access._project_notes(vault, root)
+    notes = access._project_notes(vault, root, scan)
     return sorted({search_index.stem(rel) for rel in notes if view is None or view.may(rel, "read")}, key=str.casefold)
 
 
@@ -702,7 +714,7 @@ def _log_lines(
         own = files.view.projects(interface.folders.projects)
         projects = {name for name in own if not project or folded(name) == folded(project.strip())}
     found = []
-    for entry in logline.read_log_lines(files.vault, interface, projects, LOG_DAYS):
+    for entry in logline.read_log_lines(files.vault, interface, projects, LOG_DAYS, scan=files.scan):
         parsed = logline.parse_line(entry.line)
         body = parsed.body if parsed else entry.line.removeprefix("- ")
         if words.are_in(entry.project or "", body):

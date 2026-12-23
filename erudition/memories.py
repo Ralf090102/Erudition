@@ -36,16 +36,20 @@ from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from functools import cached_property
 from pathlib import Path, PureWindowsPath
-from typing import Any
+from typing import Any, TypeVar
 from urllib.parse import unquote
 
 from erudition import logline, search_index
 from erudition.access import PERSONAL, AccountView, normalise
+from erudition.changes import Sources
 from erudition.config import EruditionConfig
 from erudition.dailynote import WORKDIR, _retrying, ensure_workdir, read_json, write_bytes_atomic
 from erudition.git_utils import commit_write, git_output
 from erudition.lint import parse_frontmatter
 from erudition.memory_sync import END, INDEX, RECORD, START, claude_project_slug, digest
+from erudition.vaultscan import Scan, Stamp
+
+T = TypeVar("T")
 
 TRASH = "memory-trash"
 KEEP = dt.timedelta(days=30)
@@ -128,13 +132,19 @@ class Memories:
     Claude config folder on this machine."""
 
     def __init__(self, config: EruditionConfig, config_dirs: dict[str, Path], view: AccountView | None = None,
-                 *, now: Callable[[], dt.datetime] = _utc_now, project_of: Callable[[str], dict[str, str] | None] | None = None):
+                 *, now: Callable[[], dt.datetime] = _utc_now, project_of: Callable[[str], dict[str, str] | None] | None = None,
+                 scan: Scan | None = None, sources: Sources | None = None):
         """`project_of` names the project a session in a folder works on, as
-        the viewer may see it; without it no memory carries a project."""
-        self.config, self.vault, self.view, self.now = config, config.vault_path, view, now
+        the viewer may see it; without it no memory carries a project.
+        `scan`: the vault's notes when the caller has them read, for a
+        listing; what changes a memory reads its file. `sources` has a scan
+        of its own, and is told what `known` reads beside it."""
+        self.sources = sources or Sources()
+        self.config, self.vault, self.view, self.now, self.scan = config, config.vault_path, view, now, scan or self.sources.scan
         self.config_dirs = config_dirs
         self.project_of = project_of
         self._projects: dict[str, dict[str, str] | None] = {}
+        self._stamps: dict[Path, Stamp | None] = {}
         self.trash_dir = self.vault / WORKDIR / TRASH
 
     def places(self) -> list[Place]:
@@ -146,6 +156,13 @@ class Memories:
         self.purge()
         found = [self._described(place, path, data) for place in self._folders() for path, data in self._items(place)]
         return sorted(found, key=lambda m: (m["title"].casefold(), m["where"].casefold(), m["id"]))
+
+    def known(self) -> list[dict[str, Any]]:
+        """Every memory the viewer may see with its `id`, `title`, `text` and
+        `modified`, in no order: what can be said without a transcript."""
+        return [{"id": _memory_id(place.key, path.name), "title": _described_text(path.name, text)["title"], "text": text,
+                 "modified": _modified(path)}
+                for place in self._folders() for path, data in self._items(place) for text in [_text(data)]]
 
     def change(self, id: str, version: str, text: str) -> dict[str, Any]:
         """Replace a memory's whole text, keeping the newline it uses."""
@@ -225,18 +242,26 @@ class Memories:
         """The memory folders the viewer may have anything in, holding
         markdown or not: one whose last memory was deleted takes it back."""
         rel = normalise(self.config.memory_folder)
+        if rel and (self.scan is None or rel not in self.scan.folders):
+            self._name(self.vault / rel)
         if rel and (self.vault / rel).resolve().is_relative_to(self.vault.resolve()):
             yield Place(_VAULT, PERSONAL, self.vault / rel, rel)
         seen: set[Path] = set()
         for account, config_dir in self._own_config_dirs():
+            self.sources.place(config_dir)
             root = config_dir.resolve() / "projects"
             if root in seen:
                 continue
             seen.add(root)
+            self.sources.names(root)
             for project in _entries_of(root):
                 folder = project / "memory"
+                self._name(folder)
                 if project.is_dir() and _is_itself(folder) and (folder.is_dir() or not folder.exists()):
                     yield Place(f"{account}/{project.name}", account, folder)
+
+    def _name(self, folder: Path) -> None:
+        self._stamps |= self.sources.stamps(folder)
 
     def _own_config_dirs(self) -> list[tuple[str, Path]]:
         """An account gets its own folder only, and not one that is another
@@ -254,17 +279,34 @@ class Memories:
         return self.view is None or place.rel is None
 
     def _files(self, place: Place) -> list[Path]:
-        return [path for path in _entries_of(place.folder)
+        return [path for path in self._scanned(place) or _entries_of(place.folder)
                 if _is_memory_name(path.name) and not path.is_symlink() and path.is_file()
                 and self._may_see(place, path.name)]
+
+    def _scanned(self, place: Place) -> list[Path]:
+        """The files of the vault's memory folder that the scan has; none
+        for any other folder and for one the scan has under another name."""
+        if self.scan is None or place.rel is None:
+            return []
+        return sorted(place.folder / name for rel in self.scan.files for folder, _, name in [rel.rpartition("/")] if folder == place.rel)
+
+    def _data(self, place: Place, path: Path) -> bytes | None:
+        kept = self.scan.data.get(f"{place.rel}/{path.name}") if self.scan and place.rel is not None else None
+        return self._made(path, lambda: _read(path, _LISTING_WAIT)) if kept is None else kept
+
+    def _made(self, path: Path, read: Callable[[], T]) -> T:
+        """What `read` gives of a file, as it did when the file last had the
+        stamp it has."""
+        stamp = self._stamps.get(path)
+        return self.sources.made(("memory", path), {path: stamp}, read) if stamp else read()
 
     def _items(self, place: Place) -> Iterator[tuple[Path, bytes]]:
         """The place's memories with their bytes, without the copies
         Erudition mirrored there from the vault."""
-        mirrored = _mirrored(place)
+        mirrored = self._made(place.folder / RECORD, lambda: _mirrored(place))
         for path in self._files(place):
             try:
-                data = _read(path, _LISTING_WAIT)
+                data = self._data(place, path)
             except OSError:
                 continue
             if data is not None and mirrored.get(path.name) != digest(data):
@@ -280,15 +322,10 @@ class Memories:
 
     def _described(self, place: Place, path: Path, data: bytes) -> dict[str, Any]:
         text = _text(data)
-        try:
-            modified = path.stat().st_mtime
-        except OSError:
-            modified = 0.0
         return {
             "id": _memory_id(place.key, path.name), "account": place.account, "where": place.where,
             "project": self._project(place), **_described_text(path.name, text), "text": text,
-            "modified": dt.datetime.fromtimestamp(modified, dt.timezone.utc).isoformat(timespec="seconds"),
-            "writable": self._writable(place), "version": digest(data),
+            "modified": _modified(path), "writable": self._writable(place), "version": digest(data),
         }
 
     def _project(self, place: Place) -> dict[str, str] | None:
@@ -522,6 +559,14 @@ def _unlink_if_it_holds(path: Path, data: bytes) -> bool:
         path.unlink(missing_ok=True)
         return True
     return found is None and not os.path.lexists(path)
+
+
+def _modified(path: Path) -> str:
+    try:
+        modified = path.stat().st_mtime
+    except OSError:
+        modified = 0.0
+    return dt.datetime.fromtimestamp(modified, dt.timezone.utc).isoformat(timespec="seconds")
 
 
 def _mirrored(place: Place) -> dict[str, str]:

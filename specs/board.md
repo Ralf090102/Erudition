@@ -293,7 +293,7 @@ Four releases in one plan; no ticket starts after 2027-01-03, and what hasn't st
 | # | Ticket | Status | Depends on | Wave |
 |---|---|---|---|---|
 | 01 | [address](v21/tickets/01-address/prd.md) | done: on the merged tree 5,185 tests and every page check pass (thread, project and views once more after a fix to the checks' own helper); a tab left without its server for ten minutes on a built vault came back at the same address, not reloaded, its half-typed line kept, when a new thread asked for its link. Each of the last round's findings was shown failing first. Windows in CI found two more: a test that knew a program by a name Windows doesn't give, and `_pid_alive`, which took a process for ended while it still held its files (since 0.5.4; also in `upgrade`). orchestrated · claude-opus-5-6 · 4 (2 by the rule, the third on the user's word, the fourth for what the third found) · pass · 1 | – | 1 |
-| 02 | [changes](v21/tickets/02-changes/prd.md) | ready | 01 | 2 |
+| 02 | [changes](v21/tickets/02-changes/prd.md) | done: on the merged tree 5,341 tests and all 350 page checks pass. On a built vault of 1,000 notes Home is there about 30 ms after one note's change on a busy machine (12 to 36), and five open tabs with nothing changing cost 2.0% of a core, a question 1.5 ms. The second review compared kept documents with a new server's over 404 rounds of random changes for both accounts, 115 of them with folders behind links, and found none that differed. The timing on the real vault waits for 06. orchestrated · claude-opus-5-6 · 2 · pass · no conflicts | 01 | 2 |
 | 25 | [live-page](v21/tickets/25-live-page/prd.md) | ready | 02 | 3 |
 | 03 | [page-speed](v21/tickets/03-page-speed/prd.md) | ready | 25 | 4 |
 | 04 | [story-reads](v21/tickets/04-story-reads/prd.md) | ready | 25 | 4 |
@@ -305,7 +305,7 @@ Four releases in one plan; no ticket starts after 2027-01-03, and what hasn't st
 | 09 | [versions](v21/tickets/09-versions/prd.md) | ready | 07, 08 | 7 |
 | 26 | [move-and-back](v21/tickets/26-move-and-back/prd.md) | ready | 09 | 8 |
 | 10 | [update-button](v21/tickets/10-update-button/prd.md) | ready | 09, 15, 26 | 9 |
-| 11 | [dependencies](v21/tickets/11-dependencies/prd.md) | ready | 06 | 6 |
+| 11 | [dependencies](v21/tickets/11-dependencies/prd.md) | ready: built on `v21/11-dependencies`, passed its first review (56 broken variants, one not noticed; its test and three small fixes added); merged after 06, then its live check | 06 | 6 |
 | 12 | [release-22](v21/tickets/12-release-22/prd.md) | ready | 08, 09, 10, 11, 26 | 10 |
 | 13 | [compaction](v21/tickets/13-compaction/prd.md) | ready | 06 | 6 |
 | 14 | [subagents](v21/tickets/14-subagents/prd.md) | ready | 13 | 7 |

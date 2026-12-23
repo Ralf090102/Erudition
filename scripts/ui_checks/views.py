@@ -123,8 +123,9 @@ def check_search_as_you_type(site: Callable[..., Site]) -> None:
     page = s.beside(SHOP)
     page.keyboard.press("/")
     page.keyboard.type("oven")
-    page.locator(".hit").first.wait_for()
-    assert page.url.endswith("#/search/oven") and page.evaluate("document.activeElement.id") == "q"
+    page.wait_for_url("**/#/search/oven")
+    page.locator(".hit mark", has_text=re.compile("^oven$", re.IGNORECASE)).first.wait_for()
+    assert page.evaluate("document.activeElement.id") == "q"
     names = inner_texts(page.locator(".hit a"))
     assert names[0] == "Oven" and "Deploying the shop" in names and page.locator(".hit mark").first.inner_text().lower() == "oven", names
     assert "Old oven" not in names
@@ -1215,6 +1216,7 @@ def check_a_peek_while_and_after_its_note_loads(site: Callable[..., Site]) -> No
     page.locator(".hit a", has_text="Oven").first.click()
     peek.get_by_text("Loading").wait_for()
     assert page.get_by_role("dialog", name="Oven").count() == 1 and inner_texts(peek.get_by_role("link")) == ["Open note"]
+    soon(page, lambda: len(asked) == 1)
     asked.pop().fulfill(status=500, json={"error": "The disk is full."})
     peek.get_by_text("This note couldn't be loaded.").wait_for()
     again = peek.get_by_role("button", name="Try again")

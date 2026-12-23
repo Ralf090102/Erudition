@@ -115,6 +115,7 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 - A time limit in a test is held to the machine's own pace (`tests/pace.py`).
 - Several agents test on one machine at once: end only processes you started, each by its own pid, never all that a name or a folder pattern finds.
 - **A probe that writes runs inside pytest, from a file in the worktree's `tests/`,** so that `conftest.py` gives it a temp home, and asserts that `Path.home()` is one. A probe run from elsewhere on 2026-12-23 overwrote the machine's own `~/.gitconfig`.
+- **Generated shell commands run in a cage only** (`specs/v21/evidence/cage.sb`, macOS `sandbox-exec`): no network, no home folder, no program but a named few and the stand-ins, no write outside its own folder. Stand-ins on `PATH` alone don't hold: on 2026-12-23 `env -i PATH=…` in 28's own check reached the machine's real tools and home.
 - Independent checks run side by side in one call, so that a full round takes minutes.
 - The repo is public: no private project, account, machine or note name in specs, evidence, tests or commits.
 
@@ -130,3 +131,8 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 - 2026-12-23, on the user's word: a work account's shell may not read the vault as a whole (28 rule 7).
 - 2026-12-23, on the user's word: 01 gets a third round for six small findings, fixed by the coordinator and reviewed by a fresh critic for those only.
 - 2026-12-23, 01's third round failed on one point that a fix of the round had broken: text typed in the filter on Memories was lost at a version's change, as that view is drawn anew at each letter. Fixed with four small ones of the same review, and read again by another critic for those only.
+- 2026-12-23: 02's timing on the user's own vault moves to 06, after 0.21.0 is installed. No development build runs on the real vault.
+- 2026-12-23: 11 is built beside wave 2, since it shares no file with the tickets before it and its live check needs days. It is merged after 0.21.0, as the board says.
+- 2026-12-23, 11 changes its way, not its aim. GitHub now blocks `pull_request_target` in public repos by default, the one event that gives a PR's check a token that can write. A daily run from `main` judges and merges in one step instead: no default is loosened, no auto-merge is left on for a commit nobody judged, and no job is added to every PR. A merge can wait a day for it. Updates of actions always wait for a person, as the workflow's own token may not merge them.
+- 2026-12-23, 02: "one walk a second at most" (rule 4) holds for the questions. A load always looks afresh, so that what a person just did is on the page; five tabs that load five documents each walk 25 times, about 9 ms a walk at 1,000 notes.
+- 2026-12-23, 02's first review failed it on six points: a value shared by two accounts, a transcript that became a link to another account's, access judged otherwise with the kept scan, files in dot folders without a stamp, a file that couldn't be opened for a moment, and tests that couldn't fail. The second review passed it; its four missing tests are in.
