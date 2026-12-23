@@ -6,19 +6,26 @@ with a marker in every place it must not show, in tests/test_canary_v6.py."""
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
+import hmac
 import importlib
 import json
+import os
+import re
 import shutil
+import sys
+import threading
+import time
 from pathlib import Path
 
 import pytest
 
 import erudition
 import ui_world
-from erudition import access, doctor, refusals, ui
+from erudition import access, doctor, refusals, threadpage, ui
 from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
 from test_ui_drafts import answer, left_behind
-from test_ui_server import Ui, result_from, start, state, vault  # noqa: F401  (fixtures)
+from test_ui_server import Ui, quits, result_from, start, state, vault  # noqa: F401  (fixtures)
 
 DRAFTS = {"b1": "- [[Bakery]] Planned the menu (auto:session, acme) ^b1", "g1x": "- [[Garden]] Pruned (auto:session) ^g1x"}
 
@@ -196,3 +203,370 @@ def test_a_link_for_another_account_is_not_taken(vault, monkeypatch, named, take
     link = "http://127.0.0.1:4000/#login=x"
     monkeypatch.setattr(ui, "_ask", lambda *args: {"link": link, "account": named})
     assert ui._running_link(path, ui.Limits(), "acme") == (link if taken else None)
+
+
+# --- logins outlive a restart (v21/01) ----------------------------------------------------
+
+DAY = 24 * 3600
+SESSION = "11111111-2222-4333-8444-555555555555"
+
+
+def kept(vault: Path) -> list[dict]:
+    path = vault / ".erudition/ui-logins.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else []
+
+
+def whose(vault: Path) -> list[tuple[str, str | None]]:
+    return sorted(((entry["account"], entry["thread"]) for entry in kept(vault)), key=str)
+
+
+def control(vault: Path, action: str, **body: object) -> dict:
+    answer = ui._ask(state(vault), action, 10, body)
+    assert answer is not None
+    return answer
+
+
+def tab(server: Ui, vault: Path, account: str, thread: str | None = None) -> Ui:
+    """Another tab on `server`, logged in with a link of its own."""
+    made = Ui.__new__(Ui)
+    made.port, made.link, made.key = server.port, control(vault, "login-link", account=account, thread=thread)["link"], ""
+    status, text, _ = made.use_link()
+    assert status == 200, text
+    made.key = json.loads(text)["key"]
+    return made
+
+
+def answers(page: Ui) -> tuple[int, str | None]:
+    status, text, _ = page.ask("GET", "/api/home")
+    return status, json.loads(text).get("reason")
+
+
+def session_starts(tmp_path: Path, vault: Path, folder: str, thread: str) -> None:
+    """What the hook of a session in the config folder `folder` leaves of it."""
+    threadpage.bind(vault, thread, str(tmp_path / "home" / folder / "projects/-code" / f"{SESSION}.jsonl"))
+
+
+def approved_without_acme(vault: Path) -> None:
+    manifest = vault / DEFAULT_MANIFEST_PATH
+    manifest.write_text(manifest.read_text(encoding="utf-8").split("[accounts.acme]")[0], encoding="utf-8")
+    access.write_lock(vault, load_manifest(vault).access)
+
+
+@pytest.mark.parametrize("ends", ["stopped", "killed"])
+def test_a_tab_stays_logged_in_when_the_server_starts_again(start_as, vault, ends):
+    personal = start_as("").login()
+    acme, beside = tab(personal, vault, "acme"), tab(personal, vault, "acme", "t-1")
+    if ends == "stopped":
+        quits(personal, vault)
+    else:
+        personal.process.kill()
+        personal.process.wait(10)
+    start_as("").ready()
+    assert names(personal) == ["Bakery", "Garden"] and names(acme) == names(beside) == ["Bakery"]
+    assert acme.home()["viewer"] == "acme"
+
+
+def test_the_disk_holds_no_key_and_only_its_owner_reads_the_logins(start_as, vault):
+    server = start_as("").login()
+    tabs = [server, tab(server, vault, "acme"), tab(server, vault, "acme", "t-1")]
+    entries = {entry["hash"]: entry for entry in kept(vault)}
+    assert set(entries) == {hashlib.sha256(page.key.encode()).hexdigest() for page in tabs}
+    assert all(set(entry) == {"hash", "account", "thread", "until"} for entry in entries.values())
+    assert whose(vault) == [("acme", "t-1"), ("acme", None), ("personal", None)]
+    assert all(abs(entry["until"] - time.time() - 7 * DAY) < 60 for entry in entries.values())
+    if sys.platform != "win32":
+        assert (vault / ".erudition/ui-logins.json").stat().st_mode & 0o777 == 0o600
+    for path in vault.rglob("*"):
+        if path.is_file():
+            written = path.read_bytes()
+            assert not any(page.key.encode() in written for page in tabs), path
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="POSIX file modes")
+def test_the_logins_are_private_from_their_first_byte(tmp_path, monkeypatch):
+    """Looked at just before the rename, when the text is on disk."""
+    modes, replace = [], os.replace
+    monkeypatch.setattr(ui.os, "replace", lambda a, b: (modes.append(Path(a).stat().st_mode & 0o777), replace(a, b)))
+    old = os.umask(0)
+    try:
+        session = ui.Session(ui.Limits(), file=ui.LoginFile(tmp_path / "ui-logins.json"))
+        session.log_in(session.new_token("personal"))
+    finally:
+        os.umask(old)
+    assert modes == [0o600]
+
+
+def test_a_login_is_good_for_seven_days_and_no_longer(tmp_path):
+    """In the server that made it, and in one that starts later. The clock is
+    a number here."""
+    now = [1_000_000.0]
+    file = ui.LoginFile(tmp_path / "ui-logins.json")
+
+    def server() -> ui.Session:
+        session = ui.Session(ui.Limits(), file=file, clock=lambda: now[0])
+        session.restore(lambda login: False)
+        return session
+
+    first = server()
+    key, login = first.log_in(first.new_token("acme", "t-1"))
+    now[0] += 7 * DAY - 1
+    later = server()
+    assert first.login_of(key) == later.login_of(key) == login == ui.Login("acme", "t-1")
+    assert later.is_open(login)
+    now[0] += 1
+    assert first.login_of(key) is None and later.login_of(key) is None and server().login_of(key) is None
+    assert not later.is_open(login) and json.loads(file.path.read_text(encoding="utf-8")) == []
+
+
+def test_a_login_that_runs_out_leaves_the_file_with_nobody_asking(start, vault):
+    server = start(kept_login=1).login()
+    assert len(kept(vault)) == 1
+    for _ in range(100):
+        if not kept(vault):
+            break
+        time.sleep(0.05)
+    assert kept(vault) == [] and server.ask("GET", "/api/home")[0] == 403
+
+
+@pytest.mark.parametrize("until", [float("nan"), float("inf"), 1e12, "soon", None, True])
+def test_a_login_without_a_believable_end_is_none(tmp_path, until):
+    file = tmp_path / "ui-logins.json"
+    key = "k" * 43
+    file.write_text(json.dumps([{"hash": hashlib.sha256(key.encode()).hexdigest(), "account": "personal", "thread": None,
+                                 "until": until}]), encoding="utf-8")
+    session = ui.Session(ui.Limits(), file=ui.LoginFile(file))
+    session.restore(lambda login: False)
+    assert session.login_of(key) is None
+
+
+def test_signing_out_holds_after_a_restart(start_as, vault):
+    server = start_as("").login()
+    gone, stays = tab(server, vault, "acme", "t-1"), tab(server, vault, "acme", "t-2")
+    assert gone.ask("POST", "/api/bye", {"page": "a", "sign_out": True})[0] == 200
+    assert whose(vault) == [("acme", "t-2"), ("personal", None)]
+    server.process.kill()
+    server.process.wait(10)
+    start_as("").ready()
+    assert answers(gone) == (403, "login") and names(stays) == ["Bakery"]
+
+
+def test_an_account_that_left_the_lock_while_no_server_ran_is_logged_out_for_good(start_as, vault):
+    personal = start_as("").login()
+    acme = tab(personal, vault, "acme")
+    lock = (vault / access.LOCK_PATH).read_bytes()
+    quits(personal, vault)
+    approved_without_acme(vault)
+    second = start_as("").ready()
+    assert answers(acme) == (403, "login") and whose(vault) == [("personal", None)]
+    (vault / access.LOCK_PATH).write_bytes(lock)
+    assert answers(acme) == (403, "login")
+    quits(second, vault)
+    start_as("").ready()
+    assert answers(acme) == (403, "login") and names(personal) == ["Bakery", "Garden"]
+
+
+@pytest.mark.parametrize("before, folder, stays", [
+    ("personal", ".claude-acme", False), ("acme", ".claude", False), ("acme", ".claude-acme", True),
+    ("personal", ".claude", True), ("personal", ".claude-nobodys", False)])
+def test_a_session_that_started_while_no_server_ran_ends_the_others_tab(start_as, vault, tmp_path, before, folder, stays):
+    """Its agent sees the tab beside its thread. Tabs of other threads, and
+    of none, stay."""
+    server = start_as("").login()
+    beside, elsewhere = tab(server, vault, before, "t-1"), tab(server, vault, before, "t-2")
+    quits(server, vault)
+    session_starts(tmp_path, vault, folder, "t-1")
+    start_as("").ready()
+    assert answers(beside) == ((200, None) if stays else (403, "login"))
+    assert answers(elsewhere) == answers(server) == (200, None)
+    assert ((before, "t-1") in whose(vault)) is stays
+
+
+def test_a_lock_that_cannot_be_read_ends_no_login_and_lets_none_pass(start_as, vault, tmp_path):
+    """The server starts while the lock is half merged. Whose session runs in
+    `t-1` can't be told until it can be read; then it is acme's, so the
+    personal tab beside it ends, and has shown nothing meanwhile."""
+    server = start_as("").login()
+    acme, beside, own = (tab(server, vault, *of) for of in (("acme", "t-2"), ("personal", "t-1"), ("personal", "t-3")))
+    lock = (vault / access.LOCK_PATH).read_bytes()
+    quits(server, vault)
+    session_starts(tmp_path, vault, ".claude-acme", "t-1")
+    session_starts(tmp_path, vault, ".claude", "t-3")
+    ui_world.break_lock(vault)
+    start_as("").ready()
+    assert answers(server) == answers(own) == (200, None)
+    assert acme.ask("GET", "/api/home")[0] == 403 and beside.ask("GET", "/api/home")[0] == 503
+    assert len(kept(vault)) == 4
+    (vault / access.LOCK_PATH).write_bytes(lock)
+    assert names(acme) == ["Bakery"] and answers(own) == (200, None)
+    assert answers(beside) == (403, "login") and ("personal", "t-1") not in whose(vault)
+
+
+@pytest.mark.parametrize("text", [
+    "", "[{", "{}", "[1]", '[{"hash": "x", "account": "personal", "thread": null, "until": 9e9}]', '[{"account": "personal"}]',
+    "[" * 100_000, "\udcff"], ids=["empty", "cut", "object", "number", "hash", "bare", "deep", "bytes"])
+def test_a_logins_file_that_cannot_be_read_is_no_logins(start_as, vault, text):
+    server = start_as("").login()
+    quits(server, vault)
+    (vault / ".erudition/ui-logins.json").write_bytes(text.encode(errors="surrogateescape"))
+    again = start_as("").ready()
+    assert answers(server) == (403, "login")
+    fresh = tab(again, vault, "personal")
+    assert answers(fresh) == (200, None) and whose(vault) == [("personal", None)]
+    again.process.kill()
+    said = "".join([*again.said, again.process.stdout.read() if again.process.stdout else ""])
+    assert len(re.findall(r"^erudition ui: .*logins.*$", said, re.MULTILINE)) == 1
+
+
+def test_a_tab_ended_by_a_work_session_stays_ended_after_a_crash(start_as, vault):
+    server = start_as("").login()
+    beside = tab(server, vault, "personal", "t-1")
+    control(vault, "bind", account="acme", thread="t-1")
+    server.process.kill()
+    server.process.wait(10)
+    start_as("").ready()
+    assert answers(beside) == (403, "login") and answers(server) == (200, None)
+
+
+@pytest.mark.parametrize("who", ["acme", "(not approved)"])
+def test_a_session_start_that_finds_no_server_ends_the_others_logins_itself(start_as, vault, who):
+    """Nothing records whose session that was when nobody approved it."""
+    server = start_as("").login()
+    tab(server, vault, "personal", "t-1")
+    theirs, elsewhere = tab(server, vault, "acme", "t-1"), tab(server, vault, "personal", "t-2")
+    server.process.kill()
+    server.process.wait(10)
+    ui.tell_bound(vault, who, "t-1")
+    stay = [("personal", "t-2"), ("personal", None)]
+    assert whose(vault) == [*([("acme", "t-1")] if who == "acme" else []), *stay]
+    start_as("").ready()
+    assert answers(theirs)[0] == (200 if who == "acme" else 403) and answers(elsewhere) == (200, None)
+
+
+def test_a_logout_that_cannot_be_written_leaves_no_file_to_come_back_from(tmp_path, monkeypatch, capsys):
+    file = ui.LoginFile(tmp_path / "ui-logins.json")
+    session = ui.Session(ui.Limits(), file=file)
+    key, _ = session.log_in(session.new_token("personal"))
+
+    def full(*_: object) -> None:
+        raise OSError(28, "No space left on device", str(tmp_path / "private-words"))
+
+    monkeypatch.setattr(ui.os, "replace", full)
+    session.sign_out(key)
+    assert session.login_of(key) is None and not file.path.exists()
+    said = capsys.readouterr().err
+    assert len(said.splitlines()) == 1 and "private-words" not in said
+
+
+def test_logins_made_at_once_are_all_kept(tmp_path):
+    file = ui.LoginFile(tmp_path / "ui-logins.json")
+    session = ui.Session(ui.Limits(), file=file)
+    tokens = [session.new_token("personal") for _ in range(24)]
+    threads = [threading.Thread(target=session.log_in, args=(token,)) for token in tokens]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(20)
+    assert len(json.loads(file.path.read_text(encoding="utf-8"))) == 24
+
+
+def test_a_thread_whose_login_lives_counts_as_open_after_a_restart(start_as, vault):
+    server = start_as("").login()
+    beside = tab(server, vault, "acme", "t-1")
+
+    def is_open(account: str = "acme", thread: str = "t-1") -> bool:
+        return control(vault, "thread-open", account=account, thread=thread)["open"]
+
+    assert is_open()
+    quits(server, vault)
+    start_as("").ready()
+    assert is_open() and not is_open("personal") and not is_open(thread="t-2")
+    assert beside.ask("POST", "/api/bye", {"page": "a", "thread": "t-1"})[0] == 200
+    assert is_open(), "a closed tab keeps its login"
+    assert beside.ask("POST", "/api/bye", {"page": "a", "thread": "t-1", "sign_out": True})[0] == 200
+    assert not is_open()
+
+
+# --- proof before the key (v21/01) ----------------------------------------------------------
+
+NONCE = "0123456789abcdef" * 2
+
+
+def id_of(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()[:16]
+
+
+def proof_for(key: str, origin: str, nonce: str = NONCE) -> str:
+    """What only a holder of the key, or of its hash, can say to `nonce`."""
+    return hmac.new(hashlib.sha256(key.encode()).digest(), f"{nonce} {origin}".encode(), hashlib.sha256).hexdigest()
+
+
+def hello(server: Ui, id: object, nonce: object = NONCE, **headers: str | None) -> tuple[int, dict]:
+    status, text, _ = server.ask("POST", "/api/hello", {"id": id, "nonce": nonce}, **{"X_Erudition_Key": None, **headers})
+    return status, json.loads(text)
+
+
+def test_hello_proves_that_the_server_knows_the_login(start_as, vault):
+    server = start_as("").login()
+    acme, origin = tab(server, vault, "acme"), f"http://127.0.0.1:{server.port}"
+    for page in (server, acme):
+        said = {"version": erudition.__version__, "proof": proof_for(page.key, origin)}
+        assert hello(server, id_of(page.key)) == (200, said)
+        assert hello(server, id_of(page.key), X_Erudition_Key="wrong") == (200, said)
+    assert hello(server, id_of(server.key), "f" * 32)[1]["proof"] == proof_for(server.key, origin, "f" * 32)
+    nobody = (200, {"version": erudition.__version__, "proof": None})
+    assert hello(server, id_of("x")) == nobody == hello(server, id_of("x"), X_Erudition_Key=server.key)
+    acme.ask("POST", "/api/bye", {"page": "a", "sign_out": True})
+    assert hello(server, id_of(acme.key)) == nobody
+
+
+def test_hello_after_a_restart_and_without_the_logins(start_as, vault):
+    server = start_as("").login()
+    origin = f"http://127.0.0.1:{server.port}"
+    quits(server, vault)
+    second = start_as("").ready()
+    assert hello(server, id_of(server.key))[1]["proof"] == proof_for(server.key, origin)
+    quits(second, vault)
+    (vault / ".erudition/ui-logins.json").unlink()
+    start_as("").ready()
+    assert hello(server, id_of(server.key))[1]["proof"] is None
+
+
+@pytest.mark.parametrize("headers, status", [
+    ({"Origin": "http://evil.example"}, 403), ({"Origin": None}, 403), ({"Host": "evil.example"}, 403),
+    ({"Origin": "http://localhost:{port}"}, 403), ({"Content_Type": "text/plain"}, 415)])
+def test_hello_checks_who_asks_as_the_others_do(start, headers, status):
+    server = start().login()
+    given = {name: value and value.format(port=server.port) for name, value in headers.items()}
+    got, said = hello(server, id_of(server.key), **given)
+    assert got == status and "proof" not in said
+
+
+@pytest.mark.parametrize("id, nonce", [
+    (None, NONCE), ("", NONCE), ("a" * 15, NONCE), ("a" * 64, NONCE), ("G" * 16, NONCE), (7, NONCE), ("a" * 16 + "\n", NONCE),
+    ("a" * 16, None), ("a" * 16, ""), ("a" * 16, "a" * 31), ("a" * 16, "a" * 32 + " "), ("a" * 16, ["a" * 32])])
+def test_hello_takes_only_what_a_tab_sends(start, id, nonce):
+    status, said = hello(start().login(), id, nonce)
+    assert status == 400 and "proof" not in said
+
+
+def test_a_question_passed_on_gets_the_proof_of_another_address(start):
+    """A program at the tab's address that asks the real server, elsewhere
+    now, as a page of that server would."""
+    server = start().login()
+    tabs_origin = "http://127.0.0.1:1"
+    assert hello(server, id_of(server.key))[1]["proof"] != proof_for(server.key, tabs_origin)
+    assert hello(server, id_of(server.key), Origin=tabs_origin, Host="127.0.0.1:1")[0] == 403
+
+
+def test_hello_is_no_use_of_the_server(start):
+    """Asked all the time, with a key's header too, it ends as if nobody asked."""
+    server = start(idle=1.5).login()
+    server.home()
+    begun = time.monotonic()
+    while server.process.poll() is None and time.monotonic() - begun < 20:
+        try:
+            hello(server, id_of(server.key), X_Erudition_Key=server.key)
+        except OSError:
+            break
+        time.sleep(0.05)
+    assert server.ends() == 0 and time.monotonic() - begun < 10

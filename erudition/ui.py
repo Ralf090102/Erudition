@@ -27,6 +27,7 @@ import html
 import json
 import os
 import queue
+import re
 import secrets
 import socketserver
 import socket
@@ -45,7 +46,7 @@ from typing import Any
 from urllib.parse import parse_qs, urlsplit
 
 import erudition
-from erudition import access, capture, doctor, home, inputsread, launch, lint, loadtree
+from erudition import access, capture, dailynote, doctor, home, inputsread, launch, lint, loadtree
 from erudition import logline, memories, objectives, pending, project, reader, refusals, roadmap, syncing, themes, threadpage
 from erudition.access import AccountView
 from erudition.config import EruditionConfig, from_machine
@@ -56,11 +57,13 @@ from erudition.vault import Vault
 
 LOOPBACK = "127.0.0.1"
 STATE = "ui.json"
+LOCK = "ui.lock"
+LOGINS = "ui-logins.json"
 ADDRESS = "ui-address.json"
 PORTS = range(21600, 21700)
 """Where a vault's page has its port: below every system's range for
 outgoing connections, so no browser or program is given one by chance."""
-PROTOCOL = 3
+PROTOCOL = 4
 """How a second `erudition ui` and the running server talk. A server whose
 `ui.json` says otherwise is replaced, whatever its version."""
 CONTROL_HEADER = "X-Erudition-Control"
@@ -92,6 +95,7 @@ _STEP_FAILED = "Saved, but a step after it failed."
 _ACCOUNT_WARNINGS = {"done": _STEP_FAILED, "refused": "Nothing was changed: this isn't possible here.",
                      "busy": "Nothing was changed: the file is in use. Try again."}
 _OTHER_ACCOUNTS_THREAD = "Another account works in this thread now."
+_WHOSE_THREAD = "The list of accounts can't be read, so whose thread this is can't be told. Try again."
 _NOTE_TYPES = ("project", "area")
 _ID_CHARS = 128
 _THREAD_CHARS = 1024
@@ -104,10 +108,12 @@ class Limits:
 
     login: float = 60
     thread_login: float = 900
+    kept_login: float = 7 * 24 * 3600
     page_silent: float = 150
     sync_join: float = 1
     link_wait: float = 20
     port_wait: float = 20
+    bind_wait: float = 3
     memories_kept: float = 10
     bye: float = 10
     idle: float = 600
@@ -509,6 +515,63 @@ class Login:
 
 
 @dataclass(frozen=True)
+class KeptLogin:
+    """What a key opens and until when, in the wall clock's seconds.
+    `restored`: an earlier server gave the key."""
+
+    login: Login
+    until: float
+    restored: bool = False
+
+
+def _hash(key: str) -> str:
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+class LoginFile:
+    """`ui-logins.json`: every login by its key's hash, so that they outlive
+    the server that made them. A key is 256 random bits, so its hash opens
+    nothing; only the key itself does, and that is in its tab alone."""
+
+    def __init__(self, path: Path):
+        self.path = path
+
+    def read(self) -> dict[str, KeptLogin]:
+        """None, and one line on stderr, when the file can't be read."""
+        try:
+            entries = json.loads(dailynote.read_text(self.path))
+            if not isinstance(entries, list):
+                raise ValueError("not a list")
+            return dict(map(self._entry, entries))
+        except FileNotFoundError:
+            return {}
+        except (OSError, ValueError, KeyError, TypeError, RecursionError) as exc:
+            print(f"erudition ui: the logins kept in {self.path.name} can't be read ({type(exc).__name__}); every tab logs in again.",
+                  file=sys.stderr, flush=True)
+            return {}
+
+    @staticmethod
+    def _entry(entry: dict[str, Any]) -> tuple[str, KeptLogin]:
+        hash, account, thread, until = (entry[name] for name in ("hash", "account", "thread", "until"))
+        if not isinstance(hash, str) or not re.fullmatch(r"[0-9a-f]{64}", hash) or not isinstance(account, str) or not account \
+                or not isinstance(thread, str | None) or type(until) not in (int, float):
+            raise ValueError("not a login")
+        return hash, KeptLogin(Login(account, thread), until, restored=True)
+
+    def write(self, logins: dict[str, KeptLogin]) -> None:
+        """A file that can't be replaced is removed: a login that just ended
+        must not come back with the next server, and tabs can log in again."""
+        text = json.dumps([{"hash": hash, "account": kept.login.account, "thread": kept.login.thread, "until": kept.until}
+                           for hash, kept in logins.items()])
+        try:
+            _write_private(self.path, text)
+        except OSError as exc:
+            print(f"erudition ui: the logins can't be kept ({type(exc).__name__}); a restart ends them.", file=sys.stderr, flush=True)
+            with contextlib.suppress(OSError):
+                self.path.unlink(missing_ok=True)
+
+
+@dataclass(frozen=True)
 class Page:
     """An open page that last said so at `seen`."""
 
@@ -518,12 +581,15 @@ class Page:
 
 @dataclass
 class Session:
-    """Who may use the server, which pages are open, and when to stop."""
+    """Who may use the server, which pages are open, and when to stop. With
+    a `file`, the logins are kept there too."""
 
     limits: Limits
+    file: LoginFile | None = None
+    clock: Callable[[], float] = lambda: time.time()
     control: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     tokens: dict[str, tuple[float, Login]] = field(default_factory=dict)
-    keys: dict[str, Login] = field(default_factory=dict)
+    logins: dict[str, KeptLogin] = field(default_factory=dict)
     pages: dict[str, Page] = field(default_factory=dict)
     lock: threading.Lock = field(default_factory=threading.Lock)
     stopped: threading.Event = field(default_factory=threading.Event)
@@ -550,13 +616,58 @@ class Session:
             if until <= time.monotonic():
                 return None
             key = secrets.token_urlsafe(32)
-            self.keys[key] = login
+            self.logins[_hash(key)] = KeptLogin(login, self.clock() + self.limits.kept_login)
+            self._write()
             return key, login
 
-    def login_of(self, key: str | None) -> Login | None:
-        """What a key was given for; None for a key this server never gave."""
+    def restore(self, is_over: Callable[[Login], bool]) -> None:
+        """Take over the logins an earlier server left, but for those that
+        ran out and those `is_over` says ended while none ran. One that ends
+        later than any login made now was not made as they are."""
+        if self.file is None:
+            return
+        found = self.file.read()
         with self.lock:
-            return next(iter([login for known, login in self.keys.items() if _same(key, known)]), None)
+            now = self.clock()
+            self.logins = {hash: kept for hash, kept in found.items()
+                           if now < kept.until <= now + self.limits.kept_login and not is_over(kept.login)}
+            if len(self.logins) != len(found):
+                self._write()
+
+    def _write(self) -> None:
+        if self.file is not None:
+            self.file.write(self.logins)
+
+    def _keep(self, stays: Callable[[str, KeptLogin], bool]) -> None:
+        """End the logins that don't stay, here and in the file; the caller
+        holds the lock."""
+        staying = {hash: kept for hash, kept in self.logins.items() if stays(hash, kept)}
+        if len(staying) != len(self.logins):
+            self.logins = staying
+            self._write()
+
+    def _end_old_ones(self) -> None:
+        now = self.clock()
+        self._keep(lambda hash, kept: now < kept.until)
+
+    def kept(self, key: str | None) -> KeptLogin | None:
+        """None for a key that no server of this vault gave, or whose login ended."""
+        with self.lock:
+            self._end_old_ones()
+            return self.logins.get(_hash(key or ""))
+
+    def login_of(self, key: str | None) -> Login | None:
+        """What a key was given for."""
+        kept = self.kept(key)
+        return kept.login if kept else None
+
+    def proof(self, id: str, nonce: str, origin: str) -> str | None:
+        """What only a server that knows the login can answer to `nonce`, and
+        only for the address it is at; None for a login it doesn't know."""
+        with self.lock:
+            self._end_old_ones()
+            known = next((hash for hash in self.logins if hash.startswith(id)), None)
+        return hmac.new(bytes.fromhex(known), f"{nonce} {origin}".encode(), hashlib.sha256).hexdigest() if known else None
 
     def bound(self, account: str, thread: str) -> None:
         """`account` works in `thread` now: its agent shares that thread's
@@ -566,7 +677,7 @@ class Session:
 
         with self.lock:
             self.tokens = {token: entry for token, entry in self.tokens.items() if stays(entry[1])}
-            self.keys = {key: login for key, login in self.keys.items() if stays(login)}
+            self._keep(lambda hash, kept: stays(kept.login))
             self.pages = {id: page for id, page in self.pages.items() if stays(page.login)}
 
     def seen(self, page: str | None = None, login: Login | None = None) -> None:
@@ -580,7 +691,7 @@ class Session:
     def sign_out(self, key: str | None) -> None:
         """The key opens nothing more; a reload's goodbye keeps it."""
         with self.lock:
-            self.keys = {known: login for known, login in self.keys.items() if not _same(key, known)}
+            self._keep(lambda hash, kept: hash != _hash(key or ""))
 
     def closed(self, page: str, login: Login | None = None) -> None:
         with self.lock:
@@ -589,11 +700,14 @@ class Session:
                 self.deadline = time.monotonic() + self.limits.bye
 
     def is_open(self, login: Login) -> bool:
-        """Whether a page is open for the account in the thread. One that
-        crashed never says goodbye, so a silent one doesn't count."""
+        """Whether a page is open for the account in the thread, or its login
+        lives: its tab then finds the server by itself. A page that crashed
+        never says goodbye, so a silent one doesn't count."""
         with self.lock:
+            self._end_old_ones()
             since = time.monotonic() - self.limits.page_silent
-            return any(page.login == login and page.seen > since for page in self.pages.values())
+            return any(kept.login == login for kept in self.logins.values()) or any(
+                page.login == login and page.seen > since for page in self.pages.values())
 
     def _ends(self) -> float:
         """A link given to a thread's agent is good until it runs out."""
@@ -608,6 +722,7 @@ class Session:
             with self.lock:
                 if now - wall > self.limits.clock_jump:
                     self.deadline = time.monotonic() + self.limits.idle
+                self._end_old_ones()
                 if time.monotonic() > self._ends():
                     return
             wall = now
@@ -627,7 +742,8 @@ class Server(ThreadingHTTPServer):
         super().__init__((LOOPBACK, 0), Handler, bind_and_activate=False)
         self._listen(ports)
         self.config, self.limits = config, limits
-        self.session = Session(limits)
+        self.session = Session(limits, LoginFile(config.vault_path / WORKDIR / LOGINS))
+        self.session.restore(self._ended_meanwhile)
         self.doctor = Doctor(config, limits, doctor_command)
         self.syncer = Syncer(config, limits)
         self.threads = threadpage.Threads(config)
@@ -664,6 +780,48 @@ class Server(ThreadingHTTPServer):
     @property
     def origin(self) -> str:
         return f"http://{LOOPBACK}:{self.server_port}"
+
+    def _ended_meanwhile(self, login: Login) -> bool:
+        """A login that ended while no server ran: its account left the lock,
+        or another account's session started in its thread."""
+        lock = access.load_lock(self.config.vault_path)
+        left = isinstance(lock, access.AccessTable) and login.account not in (access.PERSONAL, *lock.accounts)
+        return left or self._is_anothers_thread(login) is True
+
+    def _is_anothers_thread(self, login: Login) -> bool | None:
+        """Whether the session that last started in the login's thread is of
+        another account, whose agent sees the thread's tab. None when nobody
+        can tell, since the lock that names the accounts can't be read."""
+        vault = self.config.vault_path
+        if login.thread is None:
+            return False
+        bound = threadpage.lookup(vault, login.thread)
+        if bound is not None:
+            return bound.account != login.account
+        if not threadpage._file(vault, login.thread, ".json").exists():
+            return False
+        return True if isinstance(access.load_lock(vault), access.AccessTable) else None
+
+    def login_of(self, key: str | None) -> Login | None:
+        """What a key was given for. One an earlier server gave is judged at
+        each request: this server heard of no session that started before it."""
+        kept = self.session.kept(key)
+        if kept is None or not kept.restored:
+            return kept.login if kept else None
+        taken = self._is_anothers_thread(kept.login)
+        if taken is None:
+            raise Refused(503, _WHOSE_THREAD)
+        if taken:
+            self.session.sign_out(key)
+            return None
+        return kept.login
+
+    def hello(self, body: dict[str, Any]) -> dict[str, Any]:
+        """The proof a tab asks for before it sends its key."""
+        id, nonce = (_text(body, name, _ID_CHARS) for name in ("id", "nonce"))
+        if not re.fullmatch(r"[0-9a-f]{16}", id) or not re.fullmatch(r"[0-9a-f]{32}", nonce):
+            raise Refused(400, "id is 16 and nonce 32 hex digits.")
+        return {"version": erudition.__version__, "proof": self.session.proof(id, nonce, self.origin)}
 
     def login_link(self, account: str, thread: str | None = None) -> str:
         """The token sits in the fragment, which a browser never sends."""
@@ -1267,6 +1425,8 @@ class Handler(BaseHTTPRequestHandler):
             return self._control(path, self._document())
         if path == "/api/login":
             return self._login(self._document())
+        if path == "/api/hello":
+            return self._json(self.server.hello(self._document()))
         view = self._viewer()
         body = self._document()
         if path == "/api/refresh":
@@ -1317,7 +1477,7 @@ class Handler(BaseHTTPRequestHandler):
 
     def _viewer(self) -> AccountView | None:
         """What the request's key may see, None for personal."""
-        self.login = self.server.session.login_of(self.headers.get(KEY_HEADER))
+        self.login = self.server.login_of(self.headers.get(KEY_HEADER))
         if self.login is None:
             raise Refused(403, _LOGGED_OUT, "login")
         self.server.t3.asked(self.login.account)
@@ -1404,11 +1564,26 @@ def link_for(vault: Path, account: str, thread: str | None, deadline: float, lim
 
 def tell_bound(vault: Path, account: str, thread: str) -> None:
     """Tell a running server that `account` works in `thread` now. One that
-    doesn't answer in a second still reads it when it gets to it."""
+    doesn't answer in a second still reads it when it gets to it. Without an
+    answer the logins of others there end in the file, so that no server
+    that starts later takes them over."""
     limits = Limits(probe=1)
-    state = _running(vault / WORKDIR / STATE, limits)
-    if state is not None:
-        _ask(state, "bind", limits.probe, {"account": account, "thread": thread})
+    path = vault / WORKDIR / STATE
+
+    def is_told(state: dict[str, Any] | None) -> bool:
+        return state is not None and _ask(state, "bind", limits.probe, {"account": account, "thread": thread}) is not None
+
+    def stays(kept: KeptLogin) -> bool:
+        return kept.login.thread != thread or kept.login.account == account
+
+    before = _running(path, limits)
+    file = LoginFile(path.with_name(LOGINS))
+    if is_told(before) or all(map(stays, file.read().values())):
+        return
+    with logline.file_lock(path.with_name(LOCK), limits.bind_wait):
+        now = _running(path, limits)
+        if now == before or not is_told(now):
+            file.write({hash: kept for hash, kept in file.read().items() if stays(kept)})
 
 
 def thread_is_open(vault: Path, account: str, thread: str) -> bool:
@@ -1418,18 +1593,21 @@ def thread_is_open(vault: Path, account: str, thread: str) -> bool:
     return bool(answer and answer.get("open"))
 
 
-def _write_state(path: Path, server: Server) -> None:
-    """Readable by this OS user only, from its first byte."""
-    state = {"pid": os.getpid(), "port": server.server_port, "control": server.session.control,
-             "version": erudition.__version__, "protocol": PROTOCOL}
-    temp = path.with_name(f".ui-{os.getpid()}.tmp")
+def _write_private(path: Path, text: str) -> None:
+    """Replace `path` with a file that only this OS user can read, from its first byte."""
+    temp = path.with_name(f".{path.stem}-{os.getpid()}.tmp")
     temp.unlink(missing_ok=True)
     try:
         with os.fdopen(os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), "w", encoding="utf-8") as f:
-            json.dump(state, f)
-        os.replace(temp, path)
+            f.write(text)
+        dailynote._retrying(lambda: os.replace(temp, path), temp)
     finally:
         temp.unlink(missing_ok=True)
+
+
+def _write_state(path: Path, server: Server) -> None:
+    _write_private(path, json.dumps({"pid": os.getpid(), "port": server.server_port, "control": server.session.control,
+                                     "version": erudition.__version__, "protocol": PROTOCOL}))
 
 
 def _remove_state(path: Path, lock: Path, control: str) -> None:
@@ -1453,7 +1631,7 @@ def serve(
     """`background`: started by `link_for`, which asks for the links; this
     process's output goes to a file, so it prints none."""
     folder = ensure_workdir(config.vault_path / WORKDIR)
-    path, lock = folder / STATE, folder / "ui.lock"
+    path, lock = folder / STATE, folder / LOCK
     with logline.file_lock(lock, limits.port_wait + limits.link_wait):
         before = read_json(path)
         link = _running_link(path, limits, account)
