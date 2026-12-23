@@ -21,6 +21,7 @@ import hashlib
 import html
 import itertools
 import json
+import math
 import os
 import re
 import subprocess
@@ -614,31 +615,40 @@ def _is_placed(path: str) -> bool:
 
 class _Summary:
     """What a compaction's summary names, letter case aside. A file is named
-    by its name with its ending, as a word of its own. A note is named
-    without its `.md` too: inside a link or backticks, and anywhere when that
-    name has a hyphen or a digit. "The plan" names no `plan.md`."""
+    by its name with its ending, as a word of its own, also when the summary
+    writes several in braces (`_spelled_out`). A note is named without its
+    `.md` too: inside a link or backticks, anywhere when that name has a
+    hyphen or a digit, and where it stands in capitals when it is all
+    capitals. "The plan" names no `plan.md`, "the README" its `README.md`."""
 
     _MARKED = re.compile(r"\[\[([^\[\]\n]+)\]\]|\[([^\[\]\n]+)\]\(([^()\n]*)\)|`([^`\n]+)`")
     _WORD = re.compile(r"[^\W_]+")
 
     def __init__(self, text: str) -> None:
-        self.text = folded(text).replace("\\", "/")
+        self.written = _spelled_out(unicodedata.normalize("NFD", text).replace("\\", "/"))
+        self.text = folded(self.written)
         self.marked = "\n".join(itertools.chain.from_iterable(self._MARKED.findall(self.text)))
         self.words = set(self._WORD.findall(self.text))
 
     def of(self, path: str, came: list[Came], stays: bool) -> Held:
-        parts = folded(path).replace("\\", "/").split("/")
+        parts = unicodedata.normalize("NFD", path).replace("\\", "/").split("/")
         named = self._names(parts[-1])
         return Held(path, tuple(came), stays, named, named and len(parts) > 1 and self._names("/".join(parts[-2:])))
 
-    def _names(self, name: str) -> bool:
+    def _names(self, written: str) -> bool:
+        name = folded(written)
         note = name.removesuffix(".md")
         if not self.words.issuperset(self._WORD.findall(note)):
             return False
         if self._stands(name, self.text, "_"):
             return True
-        is_plain = re.search(r"[-\d]", note.rpartition("/")[2]) is None
-        return note != name and self._stands(note, self.marked if is_plain else self.text, "_-")
+        if note == name:
+            return False
+        if re.search(r"[-\d]", note.rpartition("/")[2]):
+            return self._stands(note, self.text, "_-")
+        bare = written[:-len(".md")]
+        own = bare.rpartition("/")[2]
+        return self._stands(note, self.marked, "_-") or own.isupper() and len(own) > 2 and self._stands(bare, self.written, "_-")
 
     @staticmethod
     def _stands(name: str, text: str, joined_by: str) -> bool:
@@ -652,6 +662,50 @@ class _Summary:
                 return True
             at = text.find(name, at + 1)
         return False
+
+
+SPELLINGS, SPELLED_CHARS = 100, 100_000
+
+
+def _spelled_out(text: str) -> str:
+    """The text with each word that has braces as a shell spells it out:
+    `{prd,eval}.md` is `prd.md eval.md`. A word that is no such thing, that
+    nests braces deeper than two or makes more than `SPELLINGS` stands as it
+    is, and so do all once `SPELLED_CHARS` were written: the text is another
+    program's, and must not grow without end."""
+    room = SPELLED_CHARS
+
+    def spelled(found: re.Match[str]) -> str:
+        nonlocal room
+        ways = _spellings(found[0], room)
+        room -= sum(map(len, ways)) if len(ways) > 1 else 0
+        return " ".join(ways)
+
+    return re.sub(r"(?<![^\s`])[^\s`{]*\{[^\s`]*", spelled, text)
+
+
+def _spellings(word: str, room: int) -> list[str]:
+    """`_spelled_out` for a word: `[word]` when it stands as it is, or would
+    take more than `room` characters."""
+    open_braces: list[tuple[list[str], list[list[str]]]] = [([], [])]
+    for piece in re.findall(r"[{},]|[^{},]+", word):
+        before_comma, parts = open_braces[-1]
+        if piece == "{":
+            open_braces.append(([], []))
+        elif piece in ",}" and len(open_braces) > 1:
+            if len(before_comma) + math.prod(map(len, parts)) > SPELLINGS:
+                return [word]
+            before_comma += map("".join, itertools.product(*parts))
+            parts.clear()
+            if piece == "}":
+                open_braces.pop()
+                open_braces[-1][1].append(before_comma if len(before_comma) > 1 else [f"{{{before_comma[0]}}}"])
+        else:
+            parts.append([piece])
+        if len(open_braces) > 3:
+            return [word]
+    ways = math.prod(map(len, open_braces[0][1]))
+    return [word] if len(open_braces) > 1 or ways > SPELLINGS or ways * len(word) > room else list(map("".join, itertools.product(*open_braces[0][1])))
 
 
 def _in_a_name(char: str) -> bool:

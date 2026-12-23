@@ -13,6 +13,7 @@ import json
 import os
 import posixpath
 import sys
+import time
 from pathlib import Path
 
 import pytest
@@ -159,6 +160,19 @@ NAMES = {
     "Cafe\u0301.md": {"caf\u00e9.md": True, "[[CAF\u00c9]]": True, "cafe.md": False},
     "Cafe.md": {"`caf\u00e9`": False, "`cafe\u0301`": False, "`cafe`": True},
     "Stra\u00dfe.md": {"STRASSE.md": True},
+    "eval.md": {
+        "`specs/v2/{prd,eval}.md`": True, "(specs/{PRD,Eval}.md, both)": True, "{prd,eval}.{md,txt}": True, "{{prd,eval},plan}.md": True, "{prd,ev{en,al}}.md": True,
+        "[both](specs/{prd,eval}.md)": True, "`{prd,eval}`": True, "C:\\specs\\{prd,eval}.md": True, "{prd,eval}.md and {a,b": True,
+        "{prd,eval}": False, "{prd,evals}.md": False, "{prd,eval}.mdx": False, "{,my-}eval.md": True, "{the,my-}eval.md": False, "{eval}.md": False, "{prd,eval.md": True,
+        "{a,{b,{prd,eval}}}.md": False, "{prd, eval}.md": False,
+        "{" + ",".join(f"n{n}" for n in range(99)) + ",eval}.md": True, "{" + ",".join(f"n{n}" for n in range(100)) + ",eval}.md": False,
+        "{a,b,c,d,e}{a,b,c,d,e}/{1,2}/{prd,eval}.md": True, "{a,b,c,d,e}{a,b,c,d,e}/{1,2,3}/{prd,eval}.md": False},
+    "README.md": {"the README says": True, "README, then": True, "**README**": True, "{README,WHY}": True, "the readme": False, "the Readme": False, "READMEs": False,
+                  "MY-README": False, "README-2": False, "README_OLD": False, "README.txt": False, "readme.md": True, "[[readme]]": True},
+    "HOW_TO.md": {"see HOW_TO": True, "see how_to": False},
+    "Readme.md": {"the README": False},
+    "UX.md": {"the UX": False, "`UX`": True},
+    "TODO.txt": {"TODO": False, "TODO.txt": True},
 }
 
 
@@ -169,6 +183,23 @@ def test_what_names_a_file(tmp_path, name, said, is_named):
     log.compacts()
     log.sums_up(said)
     assert counts(read(log.data(), tmp_path), tmp_path / "my-notes") == [0 if is_named else 1]
+
+
+@pytest.mark.parametrize("hostile", [
+    "{a,b}" * 20_000, "{" * 100_000, "{a," * 30_000, "{,}" * 30_000 + "{", "x" * 100_000, "{a,{b,c}}{}" * 10_000, ("{" + "a," * 99 + "b}" + "c" * 300 + " ") * 200, "[" * 100_000,
+    "`{a,b}" * 20_000], ids=range(9))
+def test_no_summary_makes_the_reader_slow(tmp_path, hostile):
+    """The limit is far above the few hundredths of a second it takes, and far
+    below what trying every spelling would."""
+    log = Session()
+    for n in range(sessions.HELD_KEPT):
+        log.reads(f"{CODE}/{n}/plan{n}.md", 40)
+    log.compacts()
+    log.sums_up(hostile + " and plan7.md")
+    began = time.process_time()
+    record = read(log.data(), tmp_path)
+    assert time.process_time() - began < 3
+    assert counts(record, tmp_path / "my-notes") == [sessions.HELD_KEPT - 1]
 
 
 @pytest.mark.parametrize("said, unnamed", [
