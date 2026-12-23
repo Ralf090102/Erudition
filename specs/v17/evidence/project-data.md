@@ -68,22 +68,6 @@ Body `{"path": "<vault-relative path of a project note>", "page": 0}`. `page` (a
     "line": "2026-03-01: one form for all orders, simpler than two."
    }
   ],
-  "all": [
-   {
-    "date": "2026-03-09",
-    "decision": "prices in one table.",
-    "why": null,
-    "beat": null,
-    "line": "2026-03-09: prices in one table."
-   },
-   {
-    "date": "2026-03-01",
-    "decision": "one form for all orders, simpler than two.",
-    "why": null,
-    "beat": null,
-    "line": "2026-03-01: one form for all orders, simpler than two."
-   }
-  ],
   "total": 2
  },
  "waiting": {

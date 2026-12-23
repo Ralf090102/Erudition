@@ -656,6 +656,7 @@ def sweep_page(world: World, account: str) -> None:
         for path in (*_paths(), *LINKED.values(), *PROJECT_LINKS, "01-Projects/Nope/Nope.md"):
             ask(f"project {path}, {state}", "/api/project", {"path": path or "/"})
             ask(f"roadmap {path}, {state}", "/api/roadmap", {"path": path or "/"})
+            ask(f"decisions {path}, {state}", "/api/decisions", {"path": path or "/"})
         ask(f"project page 1, {state}", "/api/project", {"path": "01-Projects/Tundra/Tundra.md", "page": 1})
         for name in ("Personal", "Tundra", "Acme", "Nope"):
             ask(f"image {name}, {state}", f"/api/image?path={PICTURE.format(name)}")
@@ -888,6 +889,7 @@ THREAD_SHOWS = {
     "objectives 01-Projects/{Own}/{Own}.md": ["sections"],
     "project 01-Projects/{Own}/{Own}.md": ["{OWN}-notes-7f3a", "{OWN}-state-7f3a", "{OWN}-decision-7f3a", "{OWN}-objective-7f3a",
                                          "{OWN}-log-7f3a", "{OWN}-notesblocked-7f3a", "{OWN}-pending-7f3a", "{OWN}-title-7f3a"],
+    "decisions 01-Projects/{Own}/{Own}.md": ["{OWN}-decision-7f3a"],
     "roadmap 01-Projects/{Own}/{Own}.md": ["{OWN}-roadmap-7f3a"],
     "roadmap Templates/Recipe.md": ['200 {"roadmap": null}'],
     "project Templates/Recipe.md": ["REFERENCE-recipe-7f3a", '"activity": {"items": [], "total": 0'],
@@ -930,7 +932,7 @@ def test_what_an_account_may_not_see_is_answered_as_what_does_not_exist(world, a
                 surface: answers[f"page {surface.format('t-none')}, {state}"] for surface in asked}
         hidden = [LINKED["PERSONAL"], LINKED[other.upper()], "01-Projects/Personal/Personal.md", f"01-Projects/{other.title()}/{other.title()}.md",
                   "Memory/CURRENT.md", "System/machines.toml"]
-        for route in ("note", "objectives", "change", "project", "roadmap"):
+        for route in ("note", "objectives", "change", "project", "roadmap", "decisions"):
             nothing = answers[f"page {route} 01-Projects/Nope/Nope.md, {state}"]
             assert nothing.startswith("404 ") and {answers[f"page {route} {path}, {state}"] for path in hidden} == {nothing}
         assert answers[f"page image Personal, {state}"] == answers[f"page image {other.title()}, {state}"] == answers[f"page image Nope, {state}"]

@@ -1174,6 +1174,15 @@ class Server(ThreadingHTTPServer):
             raise Refused(400, "page is a whole number from 0.")
         return self._project(*self._look_now(view), path, page) if page else self.ask(f"project:{path}", view)
 
+    def decisions(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
+        """Every decision of a project, of which its document has the newest."""
+        path = _text(body, "path")
+        sources, seeing = self._look_now(view)
+        try:
+            return project.decisions(self.config, path, seeing, sources)
+        except project.NotAProject as exc:
+            raise Refused(400, str(exc)) from None
+
     def roadmap(self, body: dict[str, Any], view: AccountView | None) -> dict[str, Any]:
         """What the project's repo plans, `roadmap` null when it has none the
         viewer may see."""
@@ -1553,7 +1562,7 @@ _Route = Callable[[Server, dict[str, Any], AccountView | None], dict[str, Any] |
 _ROUTES: dict[str, _Route] = {
     "/api/thread": Server.thread, "/api/active": Server.active, "/api/split": Server.split,
     "/api/load-tree": Server.load_tree, "/api/inputs": Server.declared_inputs,
-    "/api/note": Server.note, "/api/project": Server.project, "/api/roadmap": Server.roadmap,
+    "/api/note": Server.note, "/api/project": Server.project, "/api/decisions": Server.decisions, "/api/roadmap": Server.roadmap,
     "/api/search": Server.search, "/api/objectives": Server.objectives, "/api/memories": Server.all_memories,
     "/api/memories/change": Server.change_memory, "/api/memories/delete": Server.delete_memory,
     "/api/memories/undo": Server.undo_memory, "/api/sync": Server.sync, "/api/settings": Server.save_settings,
