@@ -278,9 +278,9 @@ def _install(uv: str, version: str, sha256: str, paths: ToolPaths) -> str | None
         return f"uv timed out after {INSTALL_TIMEOUT} s"
     except OSError as exc:
         return f"uv didn't start: {exc}"
-    if "unexpected argument" in result.stderr:
-        return "this uv doesn't know --exclude-newer-package, which came with 0.8.4; update uv"
     if result.returncode != 0:
+        if "unexpected argument" in result.stderr:
+            return "this uv doesn't know --exclude-newer-package, which came with 0.8.4; update uv"
         return _last_line(result.stderr) or _last_line(result.stdout) or f"uv exited {result.returncode}"
     if not (paths.folder / "uv-receipt.toml").is_file():
         return "uv wrote no uv-receipt.toml"

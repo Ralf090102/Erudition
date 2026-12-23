@@ -301,12 +301,14 @@ def test_a_vault_inside_a_larger_repo_commits_its_own_note(tmp_path):
     """The path is the vault's, and another folder may hold one like it."""
     _seeded(tmp_path)
     (tmp_path / "vault/Notes").mkdir(parents=True)
+    (tmp_path / "vault/Notes/a.md").write_text("one\n", encoding="utf-8")
+    assert commit_write(tmp_path / "vault", "Notes/a.md", "write") is None
     for note in ("vault/Notes/a.md", "Notes/a.md"):
         (tmp_path / note).write_text("two\n", encoding="utf-8")
     rel = "notes/a.md" if (tmp_path / "NOTES").exists() else "Notes/a.md"
 
     assert commit_write(tmp_path / "vault", rel, "write") is None
-    assert _last(tmp_path) == ["A\tvault/Notes/a.md"]
+    assert _last(tmp_path) == ["M\tvault/Notes/a.md"]
 
 
 def test_a_deleted_note_is_committed_as_gone(tmp_path):

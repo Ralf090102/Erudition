@@ -81,6 +81,8 @@ class World:
     vault: Path
     home: Path
     code: Path
+    approved: str
+    """The manifest the lock was made from; a test may change the live one."""
     before: dict[str, str] = dataclasses.field(default_factory=dict)
     outputs: list[tuple[str, str, bool]] = dataclasses.field(default_factory=list)
 
@@ -120,7 +122,7 @@ def make_world(tmp: Path, mp: pytest.MonkeyPatch) -> World:
     _git(vault, "remote", "add", "origin", str(tmp / "remote.git"))
     _git(vault, "push", "-q", "-u", "origin", "main")
 
-    world = World(tmp, vault, home, code)
+    world = World(tmp, vault, home, code, (vault / "System/machines.toml").read_text(encoding="utf-8"))
     for account in ACCOUNTS:
         world.config(account).mkdir(parents=True)
         for repo in snap.V6_REPOS:
@@ -333,7 +335,8 @@ def sweep_failed_commits(world: World, mp: pytest.MonkeyPatch, account: str) -> 
     manifest, lock = world.vault / "System/machines.toml", world.vault / access.LOCK_PATH
     before = manifest.read_bytes(), lock.read_bytes()
     known = f'{{ zone = "professional/{account}", allow = ["read", "write", "log"] }},'
-    text = manifest.read_text(encoding="utf-8").replace(known, known + ' { zone = "shared/pins", allow = ["read", "write"] },', 1)
+    assert known in world.approved
+    text = world.approved.replace(known, known + ' { zone = "shared/pins", allow = ["read", "write"] },', 1)
     _write(manifest, text + '\n[zones."shared/pins"]\nnotes = ["System/pins.toml"]\n')
     with mp.context() as owner:
         owner.delenv("CLAUDE_CONFIG_DIR")

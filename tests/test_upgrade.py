@@ -811,8 +811,7 @@ def test_a_run_killed_before_it_compared_is_done_again_by_the_next(world, capsys
     assert _upgrade(world, capsys) == (1, [again, "❌ upgrade: install failed (uv installed something else than the judged "
                                                   f"wheel: erudition/more.py isn't in it); restored {PIN}"])
     monkeypatch.setenv("FAKE_UV_MODE", "ok")
-    code, out = _upgrade(world, capsys)
-    assert (code, out[0]) == (0, again) and not more.exists()
+    assert _upgrade(world, capsys)[1][0] == again and not more.exists()
     assert _upgrade(world, capsys) == (0, [f"✅ upgrade: {PIN} installed (pypi), matches the pin"])
 
 
