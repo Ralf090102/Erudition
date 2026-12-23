@@ -11,6 +11,9 @@ from __future__ import annotations
 import importlib.util
 import os
 import re
+import shlex
+import signal
+import subprocess
 import sys
 import time
 import uuid
@@ -35,6 +38,7 @@ BAKERY = "01-Projects/Bakery/Bakery.md"
 REFERENCE_PASS, REFERENCE_WALK = 0.09, 0.006
 """`pace.a_pass()`, and a bare walk of such a vault as the page's server goes
 through it, on the Mac whose times the targets are."""
+ROOM = 1.3 if sys.platform == "win32" else 1.0
 OLD_DECISIONS = "".join(f"- 2025-{1 + n // 28:02}-{1 + n % 28:02}: {'the old way of it, told at length; ' * 14}number {n}.\n" for n in range(120))
 CLI = ("import sys\nfrom erudition import launch\nlaunch.launch_server = lambda vault: None\n"
        "from erudition import cli\nsys.exit(cli.main(sys.argv[1:]))\n")
@@ -87,11 +91,17 @@ def slower() -> float:
     """How many times as long as that Mac this machine takes, by what is
     slower here: its processor or its file system. The walk is the server's
     own: `lint`'s asks each file, which takes Python 3.11 on Windows so long
-    that a limit held to it let pass a page that reads every note again."""
+    that a limit held to it let pass a page that reads every note again.
+
+    Windows gets `ROOM` besides. Processor time moves there in steps of
+    15.6 ms, and a limit is taken at another moment than what it is for: in
+    44 measurements Home came as near as 1.38 times below its limit (94 ms
+    under 130), and with its improvement taken out no nearer than 2.4 times
+    above it. This leaves some 1.8 on both sides (2026-12-24)."""
     vault, looks = Path(os.environ["ERUDITION_VAULT_PATH"]), vaultscan._Files()
     looks.look()
     walk = pace.seconds(lambda: vaultscan._Walk(vault, looks.look()))
-    return max(pace.a_pass() / REFERENCE_PASS, walk / REFERENCE_WALK)
+    return ROOM * max(pace.a_pass() / REFERENCE_PASS, walk / REFERENCE_WALK)
 
 
 def run(capsys, *argv: object, seconds: int = 1) -> tuple[int, list[str]]:
@@ -212,6 +222,82 @@ def test_what_the_program_says_when_it_fails_is_not_repeated(capsys):
     assert capsys.readouterr().out == "Not measured: `erudition ui --link` failed. Run it to see why.\n"
     assert page_speed.main(["--erudition", "no-such-program-here"]) == 2
     assert capsys.readouterr().out == "Not measured: `erudition ui --link` didn't run.\n"
+
+
+def the_note(vault: Path) -> Path:
+    """The one that `--built` changes: the first in the order of paths."""
+    return min(path for path in vault.rglob("*.md") if not any(part.startswith(".") for part in path.relative_to(vault).parts))
+
+
+@pytest.mark.parametrize("when", ["at once", "half way"])
+def test_a_note_that_cant_be_written_ends_it_in_order(built, server, capsys, monkeypatch, when):
+    """Half way the disk is full, as the refusal stands for."""
+    note, logins, left = the_note(built), dict(server.session.logins), [3]
+    whole, real = note.read_bytes(), Path.open
+
+    def opens(self, mode="r", *args, **kwargs):
+        if self == note and mode != "rb":
+            left[0] -= 1
+            if left[0] < 0:
+                raise OSError(28, "No space left on device", str(self))
+        return real(self, mode, *args, **kwargs)
+
+    note.chmod(0o444) if when == "at once" else monkeypatch.setattr(Path, "open", opens)
+    code, said = run(capsys, "--built", built, "--only", "home")
+    assert (code, said) == (2, ["Not measured: a note of the built vault couldn't be written."])
+    assert note.read_bytes() == whole and server.session.logins == logins
+    note.chmod(0o644)
+
+
+def test_a_note_that_cant_be_put_back_is_said(built, server, capsys, monkeypatch):
+    note, real = the_note(built), page_speed.Page.topic
+
+    def topic(self, topic: str) -> str:
+        note.chmod(0o444)
+        return real(self, topic)
+
+    monkeypatch.setattr(page_speed.Page, "topic", topic)
+    code, said = run(capsys, "--built", built, "--only", "inputs")
+    note.chmod(0o644)
+    assert (code, said) == (2, ["Not measured: the note of the built vault that was changed couldn't be put back: it has empty lines more at its end."])
+
+
+def test_an_error_nobody_foresaw_names_nothing(built, server, capsys, monkeypatch):
+    logins = dict(server.session.logins)
+
+    def changed(self, tags):
+        raise KeyError(f"project:{BAKERY}")
+
+    monkeypatch.setattr(page_speed.Page, "changed", changed)
+    code, said = run(capsys, "--only", "questions")
+    assert code == 2 and len(said) == 1 and re.fullmatch(r"Not measured: a KeyError in line \d+ of the script\.", said[0]), said
+    assert capsys.readouterr().err == "" and server.session.logins == logins
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a program without telling it")
+@pytest.mark.parametrize("name", ["SIGTERM", "SIGINT", "SIGHUP"])
+def test_a_signal_ends_it_in_order(built, server, tmp_path, name):
+    """It comes while the note is changed. The program then ends as one does
+    that the signal itself ended."""
+    note, logins = the_note(built), dict(server.session.logins)
+    whole, number = note.read_bytes(), getattr(signal, name)
+    erudition = tmp_path / "erudition"
+    erudition.write_text(f"#!/bin/sh\nexec {shlex.join(ERUDITION)} \"$@\"\n", encoding="utf-8")
+    erudition.chmod(0o755)
+    asked = [sys.executable, str(SCRIPT), "--erudition", str(erudition), "--built", str(built), "--only", "home"]
+    script = subprocess.Popen(asked, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8",
+                              preexec_fn=lambda: signal.signal(signal.SIGINT, signal.default_int_handler))
+    try:
+        until = time.monotonic() + 60
+        while note.read_bytes() == whole and time.monotonic() < until:
+            time.sleep(0.005)
+        assert len(server.session.logins) == len(logins) + 1
+        script.send_signal(number)
+        said = script.communicate(timeout=60)[0]
+    finally:
+        script.kill()
+    assert (script.returncode, said) == (-number, "")
+    assert note.read_bytes() == whole and server.session.logins == logins
 
 
 @pytest.mark.parametrize("read_on", [True, False])

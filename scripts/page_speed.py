@@ -18,6 +18,8 @@ It writes nothing to the vault. With `--built` it changes one note for `home`
 and for `inputs`, and puts it back; the vault must hold the file `MARKER`. It
 prints numbers and no name of a note, a thread or a project, so its output
 can be passed on. Exit 1 when a target was missed, 2 when it couldn't measure.
+However it ends, Ctrl-C and a signal among it, the note is put back and the
+login is closed first.
 """
 
 from __future__ import annotations
@@ -29,10 +31,12 @@ import json
 import os
 import re
 import secrets
+import signal
 import statistics
 import subprocess
 import sys
 import time
+import traceback
 from collections.abc import Callable, Iterator, Sequence
 from functools import cached_property
 from pathlib import Path
@@ -43,10 +47,40 @@ LINK = re.compile(r"http://127\.0\.0\.1:(\d+)/#login=(\S+)")
 RUNS, POLLS, AGAIN = 5, 10, 5
 HOME_MS, INPUTS_MS, PROJECT_BYTES = 50, 200, 45_000
 READY_WITHIN = 300.0
+SIGNED_OUT_WITHIN = 10.0
+ENDS = [getattr(signal, name) for name in ("SIGINT", "SIGTERM", "SIGHUP") if hasattr(signal, name)]
 
 
 class CantMeasure(Exception):
     """There is no number; the text says why and names nothing."""
+
+
+class Ended(BaseException):
+    """The signal `number` asked the script to end."""
+
+    def __init__(self, number: int):
+        super().__init__(number)
+        self.number = number
+
+
+@contextlib.contextmanager
+def ends_in_order() -> Iterator[None]:
+    """The first signal is raised as `Ended` where the script is, so that all
+    is put back on the way out. Later ones don't break in on that."""
+    def end(number: int, _frame: object) -> None:
+        for one in before:
+            signal.signal(one, signal.SIG_IGN)
+        raise Ended(number)
+
+    before = {one: signal.getsignal(one) for one in ENDS}
+    try:
+        for one, was in before.items():
+            if was != signal.SIG_IGN:
+                signal.signal(one, end)
+        yield
+    finally:
+        for one, was in before.items():
+            signal.signal(one, was)
 
 
 def erudition_says(program: Sequence[str], asked: str) -> str:
@@ -64,18 +98,21 @@ def erudition_says(program: Sequence[str], asked: str) -> str:
 
 
 class Page:
-    """What a tab of the page asks, logged in with a link."""
+    """What a tab of the page asks, once it is logged in with a link."""
 
-    def __init__(self, link: str):
+    def __init__(self) -> None:
+        self.port, self.id, self.key = 0, secrets.token_hex(8), ""
+
+    def log_in(self, link: str) -> None:
         found = LINK.search(link)
         if found is None:
             raise CantMeasure("`erudition ui --link` gave no link")
-        self.port, self.id, self.key = int(found[1]), secrets.token_hex(8), ""
+        self.port = int(found[1])
         self.key = self.load("/api/login", {"token": found[2]})[0]["key"]
 
-    def ask(self, path: str, body: object = None) -> tuple[int, str, bytes]:
+    def ask(self, path: str, body: object = None, within: float = 120) -> tuple[int, str, bytes]:
         """The status, the document's tag and the answer."""
-        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=120)
+        connection = http.client.HTTPConnection("127.0.0.1", self.port, timeout=within)
         headers = {"Origin": f"http://127.0.0.1:{self.port}", "Content-Type": "application/json",
                    **({"X-Erudition-Key": self.key} if self.key else {})}
         try:
@@ -106,7 +143,8 @@ class Page:
         return [topic for topic, tag in tags.items() if now[topic] != tag]
 
     def sign_out(self) -> None:
-        self.ask("/api/bye", {"page": self.id, "thread": None, "sign_out": True})
+        if self.key:
+            self.ask("/api/bye", {"page": self.id, "thread": None, "sign_out": True}, SIGNED_OUT_WITHIN)
 
 
 class Speed:
@@ -202,16 +240,37 @@ class Speed:
         if self.built is None:
             yield lambda: None
             return
-        note = min(path for path in self.built.rglob("*.md") if not any(part.startswith(".") for part in path.relative_to(self.built).parts))
-        whole, read = note.read_bytes(), self.counted()[0]
         try:
-            note.write_bytes(whole + b"\n")
+            note = min(path for path in self.built.rglob("*.md") if not any(part.startswith(".") for part in path.relative_to(self.built).parts))
+            whole = note.read_bytes()
+        except (OSError, ValueError):
+            raise CantMeasure("the built vault has no note that can be read") from None
+        try:
+            read = self.counted()[0]
+            one_line_more(note)
             self.page.topic("home")
             if self.counted()[0] == read:
                 raise CantMeasure("the server doesn't read the vault that --built names")
-            yield lambda: note.write_bytes(note.read_bytes() + b"\n")
+            yield lambda: one_line_more(note)
         finally:
-            note.write_bytes(whole)
+            put_back(note, whole)
+
+
+def one_line_more(note: Path) -> None:
+    """Added at the end, so that a write that fails loses nothing."""
+    try:
+        with note.open("ab") as file:
+            file.write(b"\n")
+    except OSError:
+        raise CantMeasure("a note of the built vault couldn't be written") from None
+
+
+def put_back(note: Path, whole: bytes) -> None:
+    try:
+        if note.read_bytes() != whole:
+            os.truncate(note, len(whole))
+    except OSError:
+        raise CantMeasure("the note of the built vault that was changed couldn't be put back: it has empty lines more at its end") from None
 
 
 TARGETS: dict[str, Callable[[Speed], tuple[bool | None, str]]] = {
@@ -228,26 +287,42 @@ def main(argv: Sequence[str], program: Sequence[str] = (), clock: Callable[[], f
     parser.add_argument("--seconds", type=float, default=20, help="how long to ask whether anything changed")
     parser.add_argument("--slower", type=float, default=1, help="how many times as long as the reference this machine may take")
     args = parser.parse_args(argv)
-    program = program or (args.erudition,)
-    met = []
     try:
-        if args.built and not (args.built / MARKER).is_file():
-            raise CantMeasure(f"--built is for a vault that was built for this, with the file {MARKER}")
-        page = Page(erudition_says(program, "--link"))
-        try:
-            speed = Speed(page, program, args.seconds, args.slower, clock, args.built)
-            for name in [args.only] if args.only else TARGETS:
-                is_met, said = TARGETS[name](speed)
-                met.append(is_met is not False)
-                print(f"{'' if is_met is None else 'met' if is_met else 'missed':<7} {said}", flush=True)
-        finally:
-            with contextlib.suppress(CantMeasure):
-                page.sign_out()
+        with ends_in_order():
+            met = measured(args, program or (args.erudition,), clock)
     except CantMeasure as exc:
         print(f"Not measured: {exc}.")
+        return 2
+    except Exception as exc:  # noqa: BLE001
+        line = [frame.lineno for frame in traceback.extract_tb(exc.__traceback__) if frame.filename == __file__][-1]
+        print(f"Not measured: a {type(exc).__name__} in line {line} of the script.")
         return 2
     return 0 if all(met) else 1
 
 
+def measured(args: argparse.Namespace, program: Sequence[str], clock: Callable[[], float]) -> list[bool]:
+    """Print a line for each target; whether each was met."""
+    if args.built and not (args.built / MARKER).is_file():
+        raise CantMeasure(f"--built is for a vault that was built for this, with the file {MARKER}")
+    met, page = [], Page()
+    try:
+        page.log_in(erudition_says(program, "--link"))
+        speed = Speed(page, program, args.seconds, args.slower, clock, args.built)
+        for name in [args.only] if args.only else TARGETS:
+            is_met, said = TARGETS[name](speed)
+            met.append(is_met is not False)
+            print(f"{'' if is_met is None else 'met' if is_met else 'missed':<7} {said}", flush=True)
+    finally:
+        with contextlib.suppress(CantMeasure):
+            page.sign_out()
+    return met
+
+
 if __name__ == "__main__":
-    sys.exit(main(sys.argv[1:]))
+    try:
+        code = main(sys.argv[1:])
+    except Ended as ended:
+        signal.signal(ended.number, signal.SIG_DFL)
+        signal.raise_signal(ended.number)
+        code = 2
+    sys.exit(code)
