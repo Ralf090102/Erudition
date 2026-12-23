@@ -1,6 +1,6 @@
 """Which files a shell command an agent ran reads, from its text alone.
 
-`read_by` knows the programs that print, search or filter the files they are
+`reads` knows the programs that print, search or filter the files they are
 given, and `git show <rev>:<path>`. Nothing on disk is looked at, so a name
 counts only when the command spells it out and it looks like a file's. Known
 misses: a script's own reads, what is read by a relative name after a `cd`
@@ -17,12 +17,12 @@ import re
 from dataclasses import dataclass, replace
 from pathlib import Path
 
-from erudition import commands, shellread
+from erudition import commands
+from erudition.commands import LONGEST_COMMAND
 from erudition.shellread import LIVE, Command, Pipeline
 from erudition.transcript import _inside
 
 MOST_FILES = 40
-LONGEST_COMMAND = 20_000
 
 _BARE_FILES = frozenset(("Makefile", "Dockerfile", "LICENSE"))
 _DOT_FOLDERS = frozenset(".git .github .claude .venv .config .cache .vscode .idea .obsidian .erudition .ssh .tox".split())
@@ -71,11 +71,12 @@ _READERS = {
         "-T --type-not --type-add -M --max-columns -d --max-depth -j --threads -r --replace -E --encoding --sort --sortr --color "
         "--colors --engine --pre --pre-glob --ignore-file --max-filesize", "-e --regexp -f --file"),
 }
+_SEARCHES = frozenset(("grep", "egrep", "fgrep", "rg"))
 _IN_PLACE = frozenset(("-i", "-I", "--in-place"))
 _GIT = _program("-C -c --git-dir --work-tree --namespace --config-env")
 _GIT_SHOW = _program("-n -S -G -O --format")
 _PS_READERS = {"get-content": False, "gc": False, "cat": False, "type": False, "select-string": True, "sls": True}
-"""PowerShell's reading commands, and whether the first operand is a pattern."""
+"""PowerShell's reading commands, and whether it is a search, whose first operand is a pattern."""
 _PS_CD = frozenset(("cd", "chdir", "sl", "set-location"))
 _PS_PATHS = frozenset(("path", "literalpath"))
 _PS_VALUES = _PS_PATHS | frozenset(
@@ -102,20 +103,35 @@ def names_a_file(path: str) -> bool:
         re.fullmatch(r"\w+", extension) and re.search(r"[^\W\d_]", extension))
 
 
-def read_by(command: str, cwd: str, powershell: bool = False) -> list[str]:
+@dataclass(frozen=True)
+class Read:
+    """A file a command read; `searched` when only a search program did, so
+    that no more of it came in than the lines it found."""
+
+    path: str
+    searched: bool
+
+
+def reads(command: str, cwd: str, powershell: bool = False) -> list[Read]:
     """The files the command reads, each once, as absolute paths in the
     order they are named (a `$(…)`'s after those of the command that holds
     it), at most `MOST_FILES`; [] for a command that can't be read or is
     longer than `LONGEST_COMMAND`. `cwd` is the folder it starts in; without
     one only absolute names are told. A Windows folder gives Windows paths."""
     shell = _Shell(cwd)
-    if len(command) > LONGEST_COMMAND:
-        return []
     if powershell:
-        _run_powershell(shell, command)
+        _run_powershell(shell, command if len(command) <= LONGEST_COMMAND else "")
     else:
-        _run(shell, shellread.read(command) or [])
-    return list(dict.fromkeys(shell.files))[:MOST_FILES]
+        _run(shell, commands.pipelines(command) or [])
+    searched: dict[str, bool] = {}
+    for one in shell.files:
+        searched[one.path] = searched.get(one.path, True) and one.searched
+    return [Read(path, only) for path, only in searched.items()][:MOST_FILES]
+
+
+def read_by(command: str, cwd: str, powershell: bool = False) -> list[str]:
+    """The paths of `reads`."""
+    return [one.path for one in reads(command, cwd, powershell)]
 
 
 class _Shell:
@@ -125,7 +141,7 @@ class _Shell:
     def __init__(self, cwd: str, windows: bool | None = None) -> None:
         self.start = self.folder = cwd or None
         self.windows = bool(_DRIVE.match(cwd)) if windows is None else windows
-        self.files: list[str] = []
+        self.files: list[Read] = []
 
     def place(self, path: str, folder: str | None) -> str | None:
         """`path` as an absolute one; None when the command doesn't say it."""
@@ -144,9 +160,9 @@ class _Shell:
             path = f"{folder}/{path}"
         return (ntpath if _DRIVE.match(path) else posixpath).normpath(path)
 
-    def read(self, name: str, folder: str | None) -> None:
+    def read(self, name: str, folder: str | None, searched: bool = False) -> None:
         if names_a_file(name) and (path := self.place(name, folder)):
-            self.files.append(path)
+            self.files.append(Read(path, searched))
 
     def move(self, to: str) -> None:
         self.folder = None if to == "-" else self.place(to, self.folder)
@@ -195,7 +211,7 @@ def _read(shell: _Shell, words: list[str]) -> None:
         if program.pattern_from is not None and not options & program.pattern_from:
             operands = operands[1:]
         for operand in operands:
-            shell.read(operand, shell.folder)
+            shell.read(operand, shell.folder, name in _SEARCHES)
 
 
 def _operands(words: list[str], program: _Program) -> tuple[list[str], set[str]]:
@@ -256,7 +272,7 @@ def _run_powershell(shell: _Shell, command: str) -> None:
             if _PS_READERS[name] and not patterned:
                 operands = operands[1:]
             for path in [value for values in paths + operands for value in values]:
-                shell.read(path, shell.folder)
+                shell.read(path, shell.folder, _PS_READERS[name])
 
 
 def _parameters(words: list[list[str]]) -> tuple[list[list[str]], list[list[str]], bool]:

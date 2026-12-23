@@ -4,12 +4,13 @@ the personal account, only words of fixed lists for any other."""
 from __future__ import annotations
 
 import secrets
+from typing import NamedTuple
 
 import pytest
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from erudition import commands
+from erudition import commands, shellfiles
 
 NAMED = {
     "git push origin client-x": "git push",
@@ -108,3 +109,178 @@ def test_a_secret_is_masked_also_where_the_line_is_cut(before):
     said = commands.first_line(f"{'x' * before} API_KEY={secret} make")
     assert len(said) <= 201 and secret[:4] not in said
     assert before or said == "API_KEY=[REDACTED:secret-assignment] make"
+
+
+class Told(NamedTuple):
+    """A command and what a thread's Story makes of it (v21/04): the files it
+    read, those it only searched, whether it is routine, and what an account
+    reads of it."""
+
+    command: str
+    read: str = ""
+    searched: str = ""
+    routine: bool = False
+    named: str = ""
+
+
+TOLD = [
+    # What it reads and what it only searches.
+    Told("cat a.md b.md", read="a.md b.md", routine=True, named="cat"),
+    Told("grep x a.md | head", searched="a.md", routine=True, named="grep"),
+    Told("egrep x a.md; fgrep y b.md; rg z c.md", searched="a.md b.md c.md", routine=True, named="a script"),
+    Told("grep x a.md && cat a.md", read="a.md", routine=True, named="grep"),
+    Told("cat a.md | grep x", read="a.md", routine=True, named="cat"),
+    Told("grep -c x a.md b.md; tail -3 b.md", read="b.md", searched="a.md", routine=True, named="grep"),
+    Told("sed -n 1,5p a.md", read="a.md", routine=True, named="sed"),
+    Told("cd specs && head -40 plan.md 2>/dev/null", read="specs/plan.md", routine=True, named="head"),
+    Told("git show HEAD:specs/a.md", read="specs/a.md", routine=True, named="git show"),
+    Told("wc -l a.md; ls -la; pwd", routine=True, named="wc"),
+    Told('echo "$(cat a.md)"', read="a.md", routine=True, named="echo"),
+    Told("for f in a b; do cat $f.md; done", routine=True, named="cat"),
+    Told("less a.md", read="a.md", named="a script"),
+    Told("cat a.md | python3 -c 'print(1)'", read="a.md", named="python3"),
+    # What a redirect, `tee` or an option writes.
+    Told("cat <<EOF > a.md\nhello\nEOF", named="cat"),
+    Told("cat a.md > b.md", read="a.md", named="cat"),
+    Told("echo x >> a.md", named="echo"),
+    Told("ls > 1", named="ls"),
+    Told("ls 2> errors.log", named="ls"),
+    Told("ls &> all.log", named="ls"),
+    Told("ls >/dev/null 2>&1", routine=True, named="ls"),
+    Told("echo failed >&2", routine=True, named="echo"),
+    Told("echo x | tee a.md", named="a script"),
+    Told("sed -i s/a/b/ a.md", named="sed"),
+    Told("sed -Ei.bak s/a/b/ a.md", named="sed"),
+    Told("sed --in-place s/a/b/ a.md", named="sed"),
+    Told("sort -o a.txt a.txt", named="sort"),
+    Told("sort -uoa.txt b.txt", named="sort"),
+    Told("sort --output=a.txt b.txt", named="sort"),
+    Told("find . -name '*.md' | sort | head -5", routine=True, named="find"),
+    Told("find . -delete", named="find"),
+    Told("find . -name x -exec rm {} \\;", named="find"),
+    Told("find . -execdir rm {} +", named="find"),
+    Told("find . -ok rm {} \\;", named="find"),
+    Told("find . -okdir rm {} \\;", named="find"),
+    Told("find . -fprint out", named="find"),
+    Told("find . -fprintf out %p", named="find"),
+    Told("find . -fls out", named="find"),
+    Told("awk -F, '{print $1}' a.csv", read="a.csv", routine=True, named="awk"),
+    Told("awk '$3 >= 5 || $1 > 2 {n++} END {print n}' a.txt", read="a.txt", routine=True, named="awk"),
+    Told("""awk '{system("rm " $1)}' a.txt""", read="a.txt", named="awk"),
+    Told("""awk '{"date" | getline d; print d}' a.txt""", read="a.txt", named="awk"),
+    Told("""awk '{print $1 | "sh"}' a.txt""", read="a.txt", named="awk"),
+    Told("""awk '{print $1 > "b.txt"}' a.txt""", read="a.txt", named="awk"),
+    Told("""awk '{print "a;" > "b.txt"}' a.txt""", read="a.txt", named="awk"),
+    Told("awk -f job.awk a.txt", read="a.txt", named="awk"),
+    # git, form by form.
+    Told("git status && git diff --stat | tail -3 && git log --oneline -5", routine=True, named="git status"),
+    Told("git add -A && git commit -m x", named="git commit"),
+    Told("git merge main", routine=True, named="git merge"),
+    Told("git merge --abort", named="git merge"),
+    Told("git diff --output=a.patch", named="git diff"),
+    Told("git -C ../other fetch origin", routine=True, named="git fetch"),
+    Told("git -c alias.x='!rm x' status", named="git status"),
+    Told("git checkout main", routine=True, named="git checkout"),
+    Told("git checkout -b fix/x", routine=True, named="git checkout"),
+    Told("git checkout main 2>&1 | tail -1", routine=True, named="git checkout"),
+    Told("git checkout -- .", named="git checkout"),
+    Told("git checkout .", named="git checkout"),
+    Told("git checkout -- main", named="git checkout"),
+    Told("git checkout HEAD src", named="git checkout"),
+    Told("git checkout src/app.py", named="git checkout"),
+    Told("git checkout src/", named="git checkout"),
+    Told("git checkout $WHAT", named="git checkout"),
+    Told("git checkout -f main", named="git checkout"),
+    Told("git checkout -qf main", named="git checkout"),
+    Told("git checkout --force main", named="git checkout"),
+    Told("git switch -c fix/x", routine=True, named="git switch"),
+    Told("git switch -f main", named="git switch"),
+    Told("git switch --force main", named="git switch"),
+    Told("git switch -C fix/x", named="git switch"),
+    Told("git switch --discard-changes main", named="git switch"),
+    Told("git branch -vv --merged", routine=True, named="git branch"),
+    Told("git branch -d x", named="git branch"),
+    Told("git branch -rD x", named="git branch"),
+    Told("git branch -m x y", named="git branch"),
+    Told("git branch -M x y", named="git branch"),
+    Told("git branch -f x HEAD~3", named="git branch"),
+    Told("git branch --delete x", named="git branch"),
+    Told("git worktree add ../x -b x", routine=True, named="git worktree"),
+    Told("git worktree remove ../x", named="git worktree"),
+    Told("git worktree prune", named="git worktree"),
+    Told("git tag v1 && git tag -l", routine=True, named="git tag"),
+    Told("git tag -d v1", named="git tag"),
+    Told("git tag -f v1", named="git tag"),
+    Told("git remote; git remote -v; git remote show origin; git remote get-url origin", routine=True, named="git remote"),
+    Told("git remote remove origin", named="git remote"),
+    Told("git remote -v update", named="git remote"),
+    Told("git push", named="git push"),
+    Told("git reset --hard", named="git reset"),
+    Told("git stash", named="git stash"),
+    # What can stand behind a routine word.
+    Told("rm -r x", named="rm"),
+    Told("ls; rm x", named="rm"),
+    Told('echo "$(rm x)"', named="rm"),
+    Told("ls | xargs rm", named="a script"),
+    Told("cd build && (ls; make)", named="make"),
+    Told("ls() { rm x; }; ls", named="ls"),
+    Told("ls() ( rm x )\nls", named="ls"),
+    Told("case $1 in a) rm b;; esac; ls", named="rm"),
+    Told("trap 'rm x' EXIT; ls", named="ls"),
+    Told(". ./env.sh; ls", named="ls"),
+    Told("./ls x", named="ls"),
+    Told("/bin/ls x", routine=True, named="ls"),
+    Told("$TOOL x", named="a script"),
+    Told("timeout 5 grep -q x a.txt", searched="a.txt", routine=True, named="grep"),
+    Told("sudo ls", named="ls"),
+    Told("sudo -n rm ls", named="ls"),
+    Told("cat <<'EOF' | python3 -\nls\nEOF", named="python3"),
+    Told("mkdir -p a && cp x a/ && mv y a/ && chmod +x a/y && ln -s a b && touch c", routine=True, named="mkdir"),
+    Told("ls -l \\\n  build", routine=True, named="ls"),
+    Told("# see the notes \\\nrm x", named="rm"),
+    # What can't be read, and what holds nothing to run.
+    Told("cat 'a.md", named="cat"),
+    Told("make && cat $(ls", named="make"),
+    Told("", named="a command"),
+]
+POWERSHELL = [
+    Told("Get-Content a.md", read="a.md"),
+    Told("Select-String x a.md; gc b.md", read="b.md", searched="a.md"),
+    Told("Select-String x a.md; type a.md", read="a.md"),
+]
+
+
+def files(names: str) -> set[str]:
+    return {f"/code/widget/{name}" for name in names.split()}
+
+
+@pytest.mark.parametrize("told", [*TOLD, *POWERSHELL], ids=lambda told: told.command[:40])
+def test_a_command_reads_and_searches_these_files(told):
+    found = shellfiles.reads(told.command, "/code/widget", powershell=told in POWERSHELL)
+    assert {one.path for one in found if not one.searched} == files(told.read)
+    assert {one.path for one in found if one.searched} == files(told.searched)
+
+
+@pytest.mark.parametrize("told", TOLD, ids=lambda told: told.command[:40])
+def test_only_a_command_that_can_destroy_nothing_is_routine(told):
+    assert commands.is_routine(told.command) is told.routine
+
+
+@pytest.mark.parametrize("told", TOLD, ids=lambda told: told.command[:40])
+def test_an_account_reads_the_first_part_that_is_not_routine(told):
+    assert commands.named(told.command) == told.named
+
+
+def test_a_powershell_command_that_reads_is_not_routine():
+    assert not commands.is_routine("Get-Content a.md")
+
+
+@pytest.mark.parametrize("command, answers", [
+    ("grep -q x a.md", True), ("egrep x a", True), ("fgrep x a", True), ("rg x", True), ("diff a b", True), ("cmp a b", True),
+    ("which uv", True), ("git diff --exit-code", True), ("git -C ../other diff --quiet 2>/dev/null", True),
+    ("cd specs && cat a.md | grep x", True), ("ls; timeout 5 grep x $(ls build)", True), ("grep x a.md # nothing\n", True),
+    ("grep x a.md | head", False), ("grep x a.md; ls build", False), ("echo $(grep x a.md)", False), ("git log | cat", False),
+    ("git status", False), ("ls build", False), ("grep 'x", False), ("cd build", False), ("", False),
+])
+def test_the_last_program_says_whether_its_failure_is_an_answer(command, answers):
+    assert commands.answers_by_failing(command) is answers
