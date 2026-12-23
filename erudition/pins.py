@@ -38,7 +38,7 @@ if TYPE_CHECKING:
 PATH = "System/pins.toml"
 MOST_BYTES = 16 * 1024
 # platform: only Windows refuses to open a file while another program replaces it, and only briefly.
-_REPLACED_WITHIN = 1.0 if sys.platform == "win32" else 0.0
+_REPLACED_WITHIN = 0.5 if sys.platform == "win32" else 0.0
 
 PACKAGE = "erudition-mcp"
 PYPI = "https://pypi.org"

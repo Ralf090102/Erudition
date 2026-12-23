@@ -849,6 +849,25 @@ def test_scoped_stop_never_commits_changed_access_files(env, synced, capsys, rel
     assert _head_files(synced).startswith("init")
 
 
+@pytest.mark.parametrize("scope", [(), ("--scope", "tundra")], ids=["personal", "account"])
+def test_a_stop_pushes_a_changed_pins_file(env, synced, capsys, scope):
+    """It is an ordinary note to the sync, where the manifest is the owner's:
+    changed beside the pin, an account's Stop holds both."""
+    vault = env["vault"]
+    _write(vault / "System/pins.toml", '[erudition]\nversion = "99.0.0"\n')
+    _hook(capsys, "stop", *scope)
+    assert "System/pins.toml" in _head_files(synced)
+    if not scope:
+        return
+    pushed = _head_files(synced)
+    _write(vault / "System/pins.toml", '[erudition]\nversion = "99.1.0"\n')
+    manifest = vault / "System/machines.toml"
+    manifest.write_text('erudition_version = "99.1.0"\n' + manifest.read_text(encoding="utf-8"), encoding="utf-8")
+    _, out, _ = _hook(capsys, "stop", *scope)
+    assert json.loads(out)["systemMessage"] == "stop: access files changed outside the personal account; not committed"
+    assert _head_files(synced) == pushed
+
+
 def test_personal_stop_commits_a_changed_lock(env, synced, capsys):
     lock = env["vault"] / "System/access.lock"
     lock.write_text(lock.read_text(encoding="utf-8") + "\n# edited\n", encoding="utf-8")

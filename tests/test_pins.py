@@ -632,6 +632,18 @@ def test_an_account_with_the_grant_pins_as_the_owner_does(releases, capsys, monk
     assert pin(capsys) == (0, ["pin: 0.23.0 (System/pins.toml)", "floor: 0.22.0", "installed: 0.22.0"])
 
 
+def test_the_owners_steps_that_turn_it_on_let_the_account_pin(releases, capsys, monkeypatch):
+    """As the README gives them; the file needn't be there yet."""
+    for step in ("zone add shared/pins --notes System/pins.toml --yes",
+                 "zone grant acme shared/pins read,write --yes", "access approve --yes"):
+        with pytest.raises(SystemExit) as ended:
+            cli.main(step.split())
+        assert ended.value.code == 0, capsys.readouterr().out
+    capsys.readouterr()
+    as_acme(monkeypatch)
+    assert pin(capsys, "0.23.0") == (0, ["✅ pin: 0.23.0 is pinned (was 0.22.0)"])
+
+
 def test_a_folder_that_is_no_accounts_pins_nothing(releases, capsys, monkeypatch):
     monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude-stranger"))
     code, out = pin(capsys, "0.23.0")

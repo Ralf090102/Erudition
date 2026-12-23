@@ -125,6 +125,18 @@ def test_changed_access_files_are_held_until_that_version_is_approved(world):
     assert syncing.sync(world["A"]).state == "synced"
 
 
+def test_a_changed_pin_is_synced_and_a_changed_floor_is_held(world):
+    """The pin is an ordinary file of the vault; the floor stands in the manifest."""
+    a, pin = world["a"], "System/pins.toml"
+    _write(a, pin, '[erudition]\nversion = "99.0.0"\n')
+    assert syncing.sync(world["A"]).state == "synced"
+    assert git(world["remote"], "show", f"main:{pin}").stdout == '[erudition]\nversion = "99.0.0"\n'
+
+    _write(a, MANIFEST, 'erudition_version = "99.0.0"\n' + SYNC_ON)
+    held = syncing.sync(world["A"])
+    assert (held.state, held.files) == ("held", [MANIFEST])
+
+
 def test_an_access_change_already_committed_here_is_held_too(world):
     _write(world["a"], MANIFEST, SYNC_ON + "# one\n")
     _commit_all(world["a"], "committed by another tool")
