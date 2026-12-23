@@ -11,6 +11,7 @@ import hashlib
 import http.server
 import json
 import os
+import socket
 import sys
 import threading
 from pathlib import Path
@@ -394,56 +395,69 @@ NO_PUBLISHER = "PyPI doesn't say who published {}"
 STRANGE = "PyPI's answer isn't one this version of Erudition can read"
 HTML = (200, "text/html", b"<!DOCTYPE html>\n<html></html>\n")
 
+ANOTHER_RELEASE = "PyPI's answer is about another package or version"
+
+
+def but(*path: str | int, to: object):
+    """The right answer with the value at `path` changed, or gone for `GONE`."""
+    return lambda right: changed(right, *path, to=to)
+
+
+def instead(answer: object):
+    return lambda right: answer
+
+
+def one_more_bundle(*path: str | int, to: object):
+    """The right answer with a second bundle, which is the first one changed."""
+    return lambda right: {**right, "attestation_bundles": [
+        *right["attestation_bundles"], changed(right["attestation_bundles"][0], *path, to=to)]}
+
+
 NOT_OURS = {
-    "yanked": (RELEASE, changed(RELEASE_ANSWER, "info", "yanked", to=True), "erudition-mcp 0.20.0 was taken back (yanked)"),
-    "one file yanked": (RELEASE, changed(RELEASE_ANSWER, "urls", 1, "yanked", to=True),
-                        "erudition-mcp 0.20.0 was taken back (yanked)"),
-    "not said whether yanked": (RELEASE, changed(RELEASE_ANSWER, "urls", 0, "yanked", to=GONE), STRANGE),
-    "not there": (RELEASE, NOT_FOUND, "erudition-mcp 0.20.0 is not on PyPI (yet?)"),
-    "no files": (RELEASE, changed(RELEASE_ANSWER, "urls", to=[]), "erudition-mcp 0.20.0 has no wheel on PyPI"),
-    "no wheel": (RELEASE, changed(RELEASE_ANSWER, "urls", 0, to=RELEASE_ANSWER["urls"][1]),
-                 "erudition-mcp 0.20.0 has no wheel on PyPI"),
-    "another version": (RELEASE, changed(RELEASE_ANSWER, "info", "version", to="0.20.1"), STRANGE),
-    "another package": (RELEASE, changed(RELEASE_ANSWER, "info", "name", to="erudition"), STRANGE),
-    "a file named as a path": (RELEASE, changed(RELEASE_ANSWER, "urls", 1, "filename", to="../../../simple/x"), STRANGE),
-    "a wheel by plain http": (RELEASE, changed(RELEASE_ANSWER, "urls", 0, "url", to="ftp://127.0.0.1/x.whl"), STRANGE),
-    "a hash that is none": (RELEASE, changed(RELEASE_ANSWER, "urls", 0, "digests", "sha256", to="00cb"), STRANGE),
-    "html for the release": (RELEASE, HTML, STRANGE),
-    "a list for the release": (RELEASE, [RELEASE_ANSWER], STRANGE),
-    "nested without end": (RELEASE, (200, "application/json", b"[" * 200_000), STRANGE),
-    "not utf-8": (RELEASE, (200, "application/json", b'{"info": "\xff"}'), STRANGE),
-    "PyPI is down": (RELEASE, (503, "text/plain", b"down"), "PyPI unreachable (HTTP 503)"),
-    "no attestation for the wheel": (WHEEL_PROVENANCE, NO_PROVENANCE, NO_PUBLISHER.format(WHEEL_NAME)),
-    "no attestation for the other file": (SDIST_PROVENANCE, NO_PROVENANCE, NO_PUBLISHER.format(SDIST_NAME)),
-    "no bundle": (WHEEL_PROVENANCE, changed(PROVENANCE_ANSWER, "attestation_bundles", to=[]), NO_PUBLISHER.format(WHEEL_NAME)),
-    "a bundle that attests nothing": (WHEEL_PROVENANCE, changed(PROVENANCE_ANSWER, "attestation_bundles", 0, "attestations", to=[]),
-                                      NO_PUBLISHER.format(WHEEL_NAME)),
-    "one of two bundles attests nothing": (WHEEL_PROVENANCE, {"version": 1, "attestation_bundles": [
-        PROVENANCE_ANSWER["attestation_bundles"][0],
-        changed(PROVENANCE_ANSWER, "attestation_bundles", 0, "attestations", to=[])["attestation_bundles"][0]]},
-                                           NO_PUBLISHER.format(WHEEL_NAME)),
-    "another repository": (WHEEL_PROVENANCE, changed(PROVENANCE_ANSWER, *SOMEONE, "repository", to="acme/Erudition"),
-                           OTHER_PUBLISHER.format(WHEEL_NAME)),
-    "another workflow": (SDIST_PROVENANCE, changed(PROVENANCE_ANSWER, *SOMEONE, "workflow", to="tests.yml"),
-                         OTHER_PUBLISHER.format(SDIST_NAME)),
-    "another environment": (WHEEL_PROVENANCE, changed(PROVENANCE_ANSWER, *SOMEONE, "environment", to=""),
-                            OTHER_PUBLISHER.format(WHEEL_NAME)),
-    "another kind": (WHEEL_PROVENANCE, changed(PROVENANCE_ANSWER, *SOMEONE, "kind", to="GitLab"),
-                     OTHER_PUBLISHER.format(WHEEL_NAME)),
-    "no environment": (WHEEL_PROVENANCE, changed(PROVENANCE_ANSWER, *SOMEONE, "environment", to=GONE),
+    "yanked": (RELEASE, but("info", "yanked", to=True), "erudition-mcp 0.20.0 was taken back (yanked)"),
+    "one file yanked": (RELEASE, but("urls", 1, "yanked", to=True), "erudition-mcp 0.20.0 was taken back (yanked)"),
+    "not said whether yanked": (RELEASE, but("urls", 0, "yanked", to=GONE), "PyPI doesn't say whether erudition-mcp 0.20.0 was taken back"),
+    "yanked in other words": (RELEASE, but("info", "yanked", to=None), "PyPI doesn't say whether erudition-mcp 0.20.0 was taken back"),
+    "not there": (RELEASE, instead(NOT_FOUND), "erudition-mcp 0.20.0 is not on PyPI (yet?)"),
+    "no files": (RELEASE, but("urls", to=[]), "erudition-mcp 0.20.0 has no wheel on PyPI"),
+    "no wheel": (RELEASE, but("urls", 0, "filename", to="erudition_mcp-0.20.0.zip"), "erudition-mcp 0.20.0 has no wheel on PyPI"),
+    "another version": (RELEASE, but("info", "version", to="0.20.1"), ANOTHER_RELEASE),
+    "another package": (RELEASE, but("info", "name", to="erudition"), ANOTHER_RELEASE),
+    "a file named as a path": (RELEASE, but("urls", 1, "filename", to="../../../simple/x"),
+                               "PyPI names a file of erudition-mcp 0.20.0 that can't be asked about"),
+    "a wheel by another way than https": (RELEASE, but("urls", 0, "url", to="ftp://127.0.0.1/x.whl"),
+                                          "PyPI gives no https address for the wheel of erudition-mcp 0.20.0"),
+    "a hash that is none": (RELEASE, but("urls", 0, "digests", "sha256", to="00cb"),
+                            "PyPI gives no SHA-256 for the wheel of erudition-mcp 0.20.0"),
+    "html for the release": (RELEASE, instead(HTML), STRANGE),
+    "a list for the release": (RELEASE, lambda right: [right], STRANGE),
+    "nested without end": (RELEASE, instead((200, "application/json", b"[" * 200_000)), STRANGE),
+    "not utf-8": (RELEASE, instead((200, "application/json", b'{"info": "\xff"}')), STRANGE),
+    "PyPI is down": (RELEASE, instead((503, "text/plain", b"down")), "PyPI unreachable (HTTP 503)"),
+    "no attestation for the wheel": (WHEEL_PROVENANCE, instead(NO_PROVENANCE), NO_PUBLISHER.format(WHEEL_NAME)),
+    "no attestation for the other file": (SDIST_PROVENANCE, instead(NO_PROVENANCE), NO_PUBLISHER.format(SDIST_NAME)),
+    "no bundle": (WHEEL_PROVENANCE, but("attestation_bundles", to=[]), NO_PUBLISHER.format(WHEEL_NAME)),
+    **{f"a bundle whose attestations are {said!r}": (WHEEL_PROVENANCE, but("attestation_bundles", 0, "attestations", to=said),
+                                                    NO_PUBLISHER.format(WHEEL_NAME))
+       for said in ([], True, None, "yes", {"version": 1}, [None], [{}], [{"version": 1}, "yes"])},
+    "one of two bundles attests nothing": (WHEEL_PROVENANCE, one_more_bundle("attestations", to=[]), NO_PUBLISHER.format(WHEEL_NAME)),
+    "another repository": (WHEEL_PROVENANCE, but(*SOMEONE, "repository", to="acme/Erudition"), OTHER_PUBLISHER.format(WHEEL_NAME)),
+    "another workflow": (SDIST_PROVENANCE, but(*SOMEONE, "workflow", to="tests.yml"), OTHER_PUBLISHER.format(SDIST_NAME)),
+    "another environment": (WHEEL_PROVENANCE, but(*SOMEONE, "environment", to=""), OTHER_PUBLISHER.format(WHEEL_NAME)),
+    "another kind": (WHEEL_PROVENANCE, but(*SOMEONE, "kind", to="GitLab"), OTHER_PUBLISHER.format(WHEEL_NAME)),
+    "no environment": (WHEEL_PROVENANCE, but(*SOMEONE, "environment", to=GONE), OTHER_PUBLISHER.format(WHEEL_NAME)),
+    "two publishers": (WHEEL_PROVENANCE, one_more_bundle("publisher", "repository", to="acme/Erudition"),
                        OTHER_PUBLISHER.format(WHEEL_NAME)),
-    "two publishers": (WHEEL_PROVENANCE, {"version": 1, "attestation_bundles": [
-        PROVENANCE_ANSWER["attestation_bundles"][0],
-        changed(PROVENANCE_ANSWER, *SOMEONE, "repository", to="acme/Erudition")["attestation_bundles"][0]]},
-                       OTHER_PUBLISHER.format(WHEEL_NAME)),
-    "html for a publisher": (WHEEL_PROVENANCE, HTML, STRANGE),
-    "a publisher as text": (WHEEL_PROVENANCE, changed(PROVENANCE_ANSWER, *SOMEONE, to="GitHub"), STRANGE),
+    "html for a publisher": (WHEEL_PROVENANCE, instead(HTML), STRANGE),
+    "a publisher as text": (WHEEL_PROVENANCE, but(*SOMEONE, to="GitHub"), STRANGE),
 }
 
 
-@pytest.mark.parametrize("path, answer, why", NOT_OURS.values(), ids=NOT_OURS)
-def test_anything_else_pypi_says_is_a_reason_not_to(pypi, path, answer, why):
-    pypi.answers[path] = answer
+@pytest.mark.parametrize("path, change, why", NOT_OURS.values(), ids=NOT_OURS)
+def test_anything_else_pypi_says_is_a_reason_not_to(pypi, path, change, why):
+    """The same answers without the change are a release of ours."""
+    assert pins.published("0.20.0") is None
+    pypi.answers[path] = change(pypi.answers[path])
     assert pins.published("0.20.0") == why
 
 
@@ -469,6 +483,39 @@ def test_an_answer_that_does_not_come_is_a_reason_not_to(pypi, monkeypatch, path
     monkeypatch.setattr(pins, "WAIT_SECONDS", 0.5)
     pypi.answers[path] = answer(pypi)
     assert pins.published("0.20.0") == "PyPI unreachable (timed out)"
+
+
+def _a_header_at_a_time(stand_in: StandIn, ended: threading.Event):
+    def answer(handler) -> None:
+        handler.wfile.write(b"HTTP/1.0 200 OK\r\nX-Slow: ")
+        with contextlib.suppress(OSError):
+            for _ in range(400):
+                if stand_in.over.wait(0.02):
+                    break
+                handler.wfile.write(b"a")
+        ended.set()
+    return answer
+
+
+@pytest.mark.timeout(60)
+@pytest.mark.parametrize("slow", ["the headers", "the address"])
+def test_the_time_limit_is_for_the_whole_request(pypi, monkeypatch, slow):
+    """Each byte comes in time, and each step may take less than the limit:
+    the reason is given while the slow one, which takes 8 s, still goes on."""
+    monkeypatch.setattr(pins, "WAIT_SECONDS", 0.5)
+    ended = threading.Event()
+    if slow == "the headers":
+        pypi.answers[RELEASE] = _a_header_at_a_time(pypi, ended)
+    else:
+        found = socket.getaddrinfo
+
+        def slowly(*args, **kwargs):
+            pypi.over.wait(8)
+            ended.set()
+            return found(*args, **kwargs)
+        monkeypatch.setattr(socket, "getaddrinfo", slowly)
+    assert pins.published("0.20.0") == "PyPI unreachable (timed out)"
+    assert not ended.is_set()
 
 
 def test_nobody_at_the_address_is_a_reason_not_to(pypi):
@@ -624,6 +671,17 @@ def test_an_account_that_may_read_the_pin_may_not_change_it(releases, capsys, mo
     assert pin(capsys, "0.23.0") == (1, [NO_WRITE])
 
 
+def test_an_account_that_may_only_write_the_pin_is_not_told_what_it_is(releases, pypi, capsys, monkeypatch):
+    """Whether a version is below it, or it already, would tell."""
+    grant_acme(releases, "write")
+    write_pins(releases, pinned("0.23.0"))
+    as_acme(monkeypatch)
+    for args in (["0.22.0"], ["0.23.0"], ["0.24.0"], ["0.24.0", "--check"], []):
+        assert pin(capsys, *args) == (1, ["Refused: acme has no grant for this path."])
+    assert (pins_text(releases), pypi.asked) == (pinned("0.23.0"), [])
+    assert {(entry["action"], entry["path"]) for entry in refusals.read(releases)} == {("read", "System/pins.toml")}
+
+
 def test_an_account_with_the_grant_pins_as_the_owner_does(releases, capsys, monkeypatch):
     grant_acme(releases, "read", "write")
     as_acme(monkeypatch)
@@ -680,6 +738,13 @@ KEPT = {
     "a look-alike in a text": (
         '[quokka]\nsays = """\n[erudition]\nversion = "0.22.0"\n"""\n[erudition]\nversion = "0.22.0"\n',
         '[quokka]\nsays = """\n[erudition]\nversion = "0.22.0"\n"""\n[erudition]\nversion = "0.23.0"\n'),
+    "what equals nothing, not even itself": ("[quokka]\nx = [nan, -inf, 1.10]\n" + pinned("0.22.0"),
+                                             "[quokka]\nx = [nan, -inf, 1.10]\n" + pinned("0.23.0")),
+    "an inline table": ('erudition = {version = "0.22.0"} # ours\n', 'erudition = {version = "0.23.0"} # ours\n'),
+    "an inline table with more in it": ("erudition = { channel = 'x', version = '0.22.0' }\n[quokka]\nversion = \"0.22.0\"\n",
+                                        "erudition = { channel = 'x', version = \"0.23.0\" }\n[quokka]\nversion = \"0.22.0\"\n"),
+    "an inline table without a version": ('erudition = { channel = "x" }\n', 'erudition = { version = "0.23.0", channel = "x" }\n'),
+    "an empty inline table": ("erudition = {}\n", 'erudition = {version = "0.23.0"}\n'),
     "an empty file": ("", '[erudition]\nversion = "0.23.0"\n'),
     "only a comment": ("# nothing yet\n", '# nothing yet\n\n[erudition]\nversion = "0.23.0"\n'),
 }

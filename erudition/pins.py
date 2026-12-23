@@ -121,8 +121,10 @@ def _named(vault: Path) -> str | None:
 
 
 def _tables(data: bytes) -> dict[str, Any]:
+    """What the file says, each float in its own words: `nan` isn't even
+    equal to itself, and two readings of the file are compared."""
     try:
-        return tomllib.loads(data.decode())
+        return tomllib.loads(data.decode(), parse_float=str)
     except (ValueError, RecursionError):
         raise _DoesNotCount("it isn't valid TOML") from None
 
@@ -196,11 +198,16 @@ def _judged(version: str) -> Wheel:
         raise Unproven(f"{PACKAGE} {version} is not on PyPI (yet?)")
     info, files = release["info"], release["urls"]
     if (info["name"], info["version"]) != (PACKAGE, version):
-        raise Unproven(_STRANGE)
-    if any(thing["yanked"] is not False for thing in (info, *files)):
+        raise Unproven("PyPI's answer is about another package or version")
+    taken_back = [thing.get("yanked") for thing in (info, *files)]
+    if True in taken_back:
         raise Unproven(f"{PACKAGE} {version} was taken back (yanked)")
+    if any(said is not False for said in taken_back):
+        raise Unproven(f"PyPI doesn't say whether {PACKAGE} {version} was taken back")
     wheel = _wheel(version, files)
     for file in files:
+        if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", file["filename"]):
+            raise Unproven(f"PyPI names a file of {PACKAGE} {version} that can't be asked about")
         _check_publisher(version, file["filename"])
     return wheel
 
@@ -211,22 +218,27 @@ def _wheel(version: str, files: list[dict[str, Any]]) -> Wheel:
     if found is None:
         raise Unproven(f"{PACKAGE} {version} has no wheel on PyPI")
     url, sha256 = found["url"], found["digests"]["sha256"]
-    if not url.startswith(SCHEME) or not re.fullmatch(r"[0-9a-f]{64}", sha256):
-        raise Unproven(_STRANGE)
+    if not url.startswith(SCHEME):
+        raise Unproven(f"PyPI gives no https address for the wheel of {PACKAGE} {version}")
+    if not re.fullmatch(r"[0-9a-f]{64}", sha256):
+        raise Unproven(f"PyPI gives no SHA-256 for the wheel of {PACKAGE} {version}")
     return Wheel(version, name, url, sha256)
 
 
 def _check_publisher(version: str, file: str) -> None:
-    if not re.fullmatch(r"[A-Za-z0-9_][A-Za-z0-9_.-]*", file):
-        raise Unproven(_STRANGE)
     said = ask(f"/integrity/{PACKAGE}/{version}/{file}/provenance")
     bundles = said["attestation_bundles"] if said is not None else []
-    if not bundles or not all(bundle["attestations"] for bundle in bundles):
+    if not bundles or not all(_attests(bundle["attestations"]) for bundle in bundles):
         raise Unproven(f"PyPI doesn't say who published {file}")
     for bundle in bundles:
         publisher = bundle["publisher"]
         if {key: publisher.get(key) for key in PUBLISHER} != PUBLISHER:
             raise Unproven(f"PyPI says someone else published {file}")
+
+
+def _attests(attestations: object) -> bool:
+    return (isinstance(attestations, list) and len(attestations) > 0
+            and all(isinstance(one, dict) and len(one) > 0 for one in attestations))
 
 
 def ask(path: str) -> dict[str, Any] | None:
@@ -255,9 +267,40 @@ def fetch(wheel: Wheel, folder: Path) -> Path:
 
 
 def _get(url: str, most: int, seconds: float) -> bytes | None:
-    """What is at `url`, None for a 404. A request says the package's name as
-    its User-Agent and nothing of who asks; an answer that points elsewhere
-    isn't followed. Raises Unproven after `seconds`, or for more than `most` bytes."""
+    """What is at `url`, None for a 404. Raises Unproven for more than `most`
+    bytes, or when it isn't all there `seconds` after it was asked for. A
+    socket's own limit can't say that: it starts anew with each byte and each
+    address of a host, and looking a host up has none. So a thread asks, and
+    is left alone once the time is up."""
+    import threading
+
+    until = time.monotonic() + seconds
+    came: list[bytes | Exception | None] = []
+
+    def ask() -> None:
+        try:
+            came.append(_answer(url, most, until))
+        except Exception as exc:  # noqa: BLE001
+            came.append(exc)
+
+    thread = threading.Thread(target=ask, daemon=True)
+    thread.start()
+    while thread.is_alive() and (left := until - time.monotonic()) > 0:
+        # platform: on Windows Ctrl-C isn't heard during a wait, so it is a short one each time.
+        thread.join(min(left, 0.2))
+    if not came:
+        raise Unproven(_LATE)
+    if isinstance(came[0], Exception):
+        raise came[0]
+    return came[0]
+
+
+_LATE = "PyPI unreachable (timed out)"
+
+
+def _answer(url: str, most: int, until: float) -> bytes | None:
+    """`_get`'s request. It says the package's name as its User-Agent and
+    nothing of who asks, and an answer that points elsewhere isn't followed."""
     import http.client
     import urllib.error
     import urllib.request
@@ -266,7 +309,7 @@ def _get(url: str, most: int, seconds: float) -> bytes | None:
         def redirect_request(self, *args: Any, **kwargs: Any) -> None:
             return None
 
-    until, data = time.monotonic() + seconds, bytearray()
+    data = bytearray()
     request = urllib.request.Request(url, headers={"User-Agent": PACKAGE})
     try:
         with urllib.request.build_opener(Stay).open(request, timeout=WAIT_SECONDS) as answer:
@@ -275,7 +318,7 @@ def _get(url: str, most: int, seconds: float) -> bytes | None:
                 if len(data) > most:
                     raise Unproven(f"PyPI unreachable (its answer is over {most // 1_000_000} MB)")
                 if time.monotonic() > until:
-                    raise TimeoutError("timed out")
+                    raise Unproven(_LATE)
     except urllib.error.HTTPError as exc:
         exc.close()
         if exc.code == 404:
@@ -305,7 +348,7 @@ def run(argv: list[str]) -> int:
         parser.error("--check needs a version")
     try:
         config = from_machine()
-        account = _account(config, "read" if args.version is None else "write")
+        account = _account(config, ("read",) if args.version is None else ("write", "read"))
         return _run(config, account, args.version, args.check)
     except EruditionConfigError as exc:
         print(f"❌ pin: {exc}")
@@ -314,9 +357,10 @@ def run(argv: list[str]) -> int:
     return 1
 
 
-def _account(config: EruditionConfig, action: Literal["read", "write"]) -> str | None:
+def _account(config: EruditionConfig, actions: tuple[Literal["read", "write"], ...]) -> str | None:
     """The account this shell runs as, None for the personal one, once it may
-    do `action` with the file. A refusal is logged for the owner."""
+    do all the `actions` with the file. Raising the pin tells what it was, so
+    it takes the right to read it too. A refusal is logged for the owner."""
     from erudition import access, refusals
 
     vault = config.vault_path
@@ -331,10 +375,11 @@ def _account(config: EruditionConfig, action: Literal["read", "write"]) -> str |
     if name is None:
         return None
     assert isinstance(lock, access.AccessTable)
-    found = access.AccountView(name, lock, vault).decision(PATH, action)
-    if not found.allowed:
-        refusals.record(vault, account=name, action=action, path=PATH, zone=found.zone, rule=found.rule, surface="pin")
-        raise _Refusal(f"Refused: {name} has no grant {'for' if action == 'read' else 'to write'} this path.")
+    for action in actions:
+        found = access.AccountView(name, lock, vault).decision(PATH, action)
+        if not found.allowed:
+            refusals.record(vault, account=name, action=action, path=PATH, zone=found.zone, rule=found.rule, surface="pin")
+            raise _Refusal(f"Refused: {name} has no grant {'for' if action == 'read' else 'to write'} this path.")
     return name
 
 
@@ -414,9 +459,9 @@ def _plan(vault: Vault, version: str) -> tuple[Pin, str | None]:
 
 _TABLE = r"""(?:erudition|"erudition"|'erudition')"""
 _HEADER = re.compile(rf"^[ \t]*\[[ \t]*{_TABLE}[ \t]*\][^\r\n]*", re.MULTILINE)
-_VERSION_LINE = re.compile(
-    rf"""^[ \t]*(?:{_TABLE}[ \t]*\.[ \t]*)?["']?version["']?[ \t]*=[ \t]*"""
-    r"""(?P<value>"[^"\r\n]*"|'[^'\r\n]*'|[^\s#,}]+)""", re.MULTILINE)
+_INLINE = re.compile(rf"^[ \t]*{_TABLE}[ \t]*=[ \t]*\{{[ \t]*", re.MULTILINE)
+_VERSION_SET = re.compile(
+    r"""(?<![\w"'-])["']?version["']?[ \t]*=[ \t]*(?P<value>"[^"\r\n]*"|'[^'\r\n]*'|[^\s#,}]+)""")
 _MOST_PLACES = 50
 
 
@@ -432,15 +477,15 @@ def _with_version(text: str, wanted: dict[str, Any], version: str) -> str | None
     table["version"] = version
     for changed in islice(places, _MOST_PLACES):
         try:
-            if tomllib.loads(changed) == wanted and len(changed.encode()) <= MOST_BYTES:
+            if _tables(data := changed.encode()) == wanted and len(data) <= MOST_BYTES:
                 return changed
-        except (ValueError, RecursionError):
+        except _DoesNotCount:
             continue
     return None
 
 
 def _over_the_old(text: str, version: str) -> Iterator[str]:
-    for found in _VERSION_LINE.finditer(text):
+    for found in _VERSION_SET.finditer(text):
         yield f'{text[:found.start("value")]}"{version}"{text[found.end("value"):]}'
 
 
@@ -448,5 +493,8 @@ def _as_a_new_line(text: str, version: str) -> Iterator[str]:
     end = "\r\n" if "\r\n" in text else "\n"
     for found in _HEADER.finditer(text):
         yield f'{text[:found.end()]}{end}version = "{version}"{text[found.end():]}'
+    for found in _INLINE.finditer(text):
+        for comma in ("", ", "):
+            yield f'{text[:found.end()]}version = "{version}"{comma}{text[found.end():]}'
     before = text if not text or text.endswith("\n") else text + end
     yield f'{before}{end if text else ""}[erudition]{end}version = "{version}"{end}'
