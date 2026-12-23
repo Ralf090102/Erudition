@@ -17,6 +17,7 @@ import itertools
 import json
 import os
 import re
+import secrets
 import shutil
 import statistics
 import subprocess
@@ -374,6 +375,19 @@ def test_a_lock_that_cannot_be_one_says_what_it_is_and_what_to_do(tmp_path, make
         pass
     assert str(refused.value).startswith(f"{lock} {said}") and str(refused.value).endswith("delete it and try again")
     assert time.monotonic() - begun < versions.LOCK_SECONDS / 2 and not Versions(tmp_path).is_busy()
+
+
+@posix_only
+def test_a_home_that_cannot_be_written_in_is_no_lock_to_delete(tmp_path):
+    there = Versions(tmp_path)
+    there.folders.mkdir()
+    tmp_path.chmod(0o555)
+    try:
+        with pytest.raises(versions.NoLock) as refused, there.locked():
+            pass
+    finally:
+        tmp_path.chmod(0o755)
+    assert str(refused.value) == f"nothing can be written in {tmp_path} ([Errno 13] Permission denied)"
 
 
 # --- an upgrade ------------------------------------------------------------
@@ -1349,12 +1363,13 @@ def test_a_launcher_that_cannot_be_written_is_said_and_the_old_one_stays(machine
 
     def refused(path, data, mode=0o644):
         if path == machine.program:
-            raise PermissionError(13, "Permission denied")
+            raise PermissionError(13, "Permission denied", f"{path}-{secrets.token_hex(4)}.new")
         put(path, data, mode)
 
     monkeypatch.setattr(versions, "put", refused)
     code, out = machine.upgrade(capsys)
-    assert code == 0 and out[-1] == f"⚠️ upgrade: couldn't write the launcher {machine.program} ([Errno 13] Permission denied)"
+    said = [line for line in out if "couldn't" in line]
+    assert (code, said) == (0, [f"⚠️ upgrade: couldn't write the launcher {machine.program} ([Errno 13] Permission denied)"]), "said once"
     assert machine.program.read_bytes() == was and machine.says() == f"erudition {NEW}"
 
 
@@ -1476,6 +1491,34 @@ def test_files_that_are_held_for_a_moment_stop_no_upgrade(machine, capsys, step,
 
     assert (code, len(holds)) == (0, 1) and not any("couldn't" in line for line in out), out
     assert (machine.names(), machine.says()) == (["0.10.5", OLD, NEW], f"erudition {NEW}")
+
+
+WITHOUT_A_WINDOW = """
+import pathlib, sys, time
+begun, end = map(pathlib.Path, sys.argv[1:])
+begun.touch()
+while not end.exists():
+    time.sleep(0.02)
+"""
+
+
+@windows_only
+@pytest.mark.timeout(120)
+def test_a_version_that_runs_without_a_window_is_in_use(machine):
+    """What was started with its `pythonw.exe` holds that program and not `python.exe`."""
+    machine.install("0.9.0")
+    folder, begun, end = machine.versions.folder("0.9.0"), machine.world["tmp"] / "begun", machine.world["tmp"] / "end"
+    assert not machine.versions.is_in_use("0.9.0")
+    with subprocess.Popen([str(folder / "Scripts/pythonw.exe"), "-c", WITHOUT_A_WINDOW, str(begun), str(end)]) as session:
+        try:
+            while not begun.exists():
+                assert session.poll() is None
+                time.sleep(0.02)
+            assert machine.versions.is_in_use("0.9.0")
+        finally:
+            end.touch()
+        assert session.wait(30) == 0
+    assert not machine.versions.is_in_use("0.9.0")
 
 
 @windows_only

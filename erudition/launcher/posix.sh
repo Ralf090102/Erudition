@@ -12,7 +12,7 @@ for e_word in "$@"; do
   --scope | --scope=*) e_scope=x ;;
   esac
 done
-is_guard() { [ "$e_hook$e_guard$e_scope" = xxx ]; }
+is_guard() { case $e_hook$e_guard$e_scope in xxx) return 0 ;; *) return 1 ;; esac; }
 
 is_version() {
   case $1 in
@@ -43,8 +43,7 @@ become() {
   e_said=0
   "$e_bin/python" -P -c "$e_ask" "$e_bin/erudition" "$@" || e_said=$?
   # platform: Claude Code lets a command through unless its hook exits 2, whatever else went wrong.
-  [ "$e_said" = @YES@ ] && exit 0
-  exit 2
+  case $e_said in @YES@) exit 0 ;; *) exit 2 ;; esac
 }
 
 e_version='' e_more=''

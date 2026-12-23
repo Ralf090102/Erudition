@@ -1070,7 +1070,7 @@ def _say_what_would_happen(args: argparse.Namespace, host: Host, versions: Versi
 
 
 def _say_problems(versions: Versions) -> int:
-    for problem in versions.problems:
+    for problem in dict.fromkeys(versions.problems):
         print(f"⚠️ upgrade: {problem}")
     return 0
 
@@ -1094,6 +1094,7 @@ def _tidy(versions: Versions, host: Host, vault: Path | None, place: Path | None
     and delete or write what an earlier one couldn't."""
     from erudition.versions import State
 
+    versions.problems.clear()
     if versions.current() is None and versions.is_whole(host.prefix.name):
         versions.switch(host.prefix.name)
     left = versions.state()

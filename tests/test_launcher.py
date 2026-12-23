@@ -449,6 +449,15 @@ def test_what_the_guard_says_is_handed_on(tmp_path, form, args, ends, code):
     assert (done.returncode, done.stdout.decode().strip(), done.stderr.strip()) == (code, f"{list(args)} {200 * 1024}", b"why")
 
 
+@posix_only
+def test_a_shell_command_that_the_environment_replaces_lets_nothing_through(tmp_path):
+    """bash takes functions from the environment, macOS' `/bin/sh` too, and
+    one of them can carry the name of a test."""
+    machine = Machine(tmp_path, "posix", "0.22.0")
+    _cli_is(SAYS.format(ends="return 2"))(machine)
+    assert machine.run(*GUARD[0], env={"BASH_FUNC_[%%": "() { return 0; }"}).returncode == 2
+
+
 @pytest.mark.parametrize("args", [("hook", "stop", "--scope", "acme"), ("hook", "git-guard"), ("doctor",)], ids=" ".join)
 @pytest.mark.parametrize("code", [0, 1, 5])
 def test_any_other_command_gives_back_its_own_code(tmp_path, form, args, code):

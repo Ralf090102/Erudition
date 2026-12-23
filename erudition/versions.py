@@ -245,7 +245,7 @@ class Versions:
         try:
             put(self.home / name, text.encode())
         except OSError as exc:
-            self.problems.append(f"couldn't write {self.home / name} ({exc})")
+            self.problems.append(f"couldn't write {self.home / name} ({_why(exc)})")
 
     def keep_page(self, vault: Path, account: object) -> None:
         """Have the next run know that `vault`'s page server was stopped for
@@ -264,7 +264,7 @@ class Versions:
         try:
             _patiently(lambda: (self.home / "page.json").unlink(missing_ok=True))
         except OSError as exc:
-            self.problems.append(f"couldn't delete {self.home / 'page.json'} ({exc})")
+            self.problems.append(f"couldn't delete {self.home / 'page.json'} ({_why(exc)})")
 
     @contextlib.contextmanager
     def locked(self, wait: float | None = None) -> Iterator[None]:
@@ -293,7 +293,9 @@ class Versions:
         try:
             return os.open(place, os.O_RDWR | how, 0o600)
         except OSError as exc:
-            raise NoLock(f"{place} can't be opened ({exc.strerror}); delete it and try again") from exc
+            if how and not os.path.lexists(place):
+                raise NoLock(f"nothing can be written in {self.home} ({_why(exc)})") from exc
+            raise NoLock(f"{place} can't be opened ({_why(exc)}); delete it and try again") from exc
 
     def is_busy(self) -> bool:
         """Whether an upgrade runs now."""
@@ -459,7 +461,7 @@ class Versions:
         try:
             _patiently(lambda: os.rename(path, to))
         except OSError as exc:
-            self.problems.append(f"couldn't rename {path} to {to.name} ({exc}); the next upgrade tries again")
+            self.problems.append(f"couldn't rename {path} ({_why(exc)}); the next upgrade tries again")
             return False
         return True
 
@@ -502,7 +504,7 @@ class Versions:
         try:
             put(place, wanted, 0o755)
         except OSError as exc:
-            self.problems.append(f"couldn't write the launcher {place} ({exc})")
+            self.problems.append(f"couldn't write the launcher {place} ({_why(exc)})")
 
     def _launcher(self, python: Path | None) -> bytes:
         """The launcher's bytes. On Windows it names a Python: the one it
@@ -516,6 +518,12 @@ class Versions:
 
             python = Path(base_interpreter(self.folder(self.current() or "")))
         return launcher.for_windows(self.home, python)
+
+
+def _why(exc: OSError) -> str:
+    """Without the names of the files: one of the two is a new one each time,
+    and what is tried twice in a run is said once."""
+    return str(OSError(exc.errno, exc.strerror)) if exc.strerror else str(exc)
 
 
 def _no_folder(link: Path) -> str:
