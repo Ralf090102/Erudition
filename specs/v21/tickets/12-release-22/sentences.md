@@ -21,3 +21,30 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 - A dev package whose releases name no publisher on PyPI goes into the `no-publisher` group in `.github/dependabot.yml`.
 
 **The coordinator's steps on GitHub, at 11's merge:** look that merge commits are allowed, that `main` asks for no review and not for "up to date before merging". Nothing else is needed.
+
+## 08 pins
+
+**README**, "Upgrading"
+
+- The version a vault wants stands in `System/pins.toml` (`[erudition]`, `version = "0.22.0"`). The manifest's `erudition_version` is the floor: a file that names less, or no version, doesn't count, and `erudition doctor` says why. Without the file the manifest's version is the pin.
+- `erudition pin` prints the pin, where it comes from, the floor and the installed version. `erudition pin <x.y.z>` raises it, and `--check` only says what it would do. A work account needs write on `System/pins.toml`. To lower the pin, edit the file.
+- `pin` and `upgrade` take a version only when PyPI says this project's release workflow published each of its files and it isn't yanked. That is PyPI's word over HTTPS: the signature isn't checked, and who published the dependencies isn't asked.
+- `upgrade` installs the wheel it asked about and takes the dependencies from PyPI alone. Index settings in uv's environment and every `uv.toml` are ignored; `UV_CACHE_DIR`, `UV_SYSTEM_CERTS`, `UV_EXCLUDE_NEWER` and proxies still count. An empty folder `erudition-mcp-wheel` stays beside uv's tools folder.
+- A version below the installed one needs `erudition upgrade --to <x> --older`.
+
+**README**, lines that change
+
+- The opening of "Upgrading": doctor fails, and the session start speaks, only when the installed version is below the pin.
+- The Windows refusal ends "… then run in a plain terminal: erudition upgrade"; "or run the raw uv line yourself" goes.
+- The comment in the manifest's example becomes `# the lowest version this vault takes`.
+- "Rolling a machine back": the command is `erudition upgrade --to <previous> --older`. The sentence on versions below 0.10.0 goes: those are refused as yanked, missing or without a publisher.
+- Turning it on, once, by the personal account: a zone `shared/pins` with the note `System/pins.toml`, read and write for the work account, approved; then the manifest's `erudition_version` set to 0.22.0, committed and pushed. The exact commands are the README's, tried in a test vault by 08's builder.
+
+**CLAUDE.md**
+
+- The version a vault wants is read through `Vault.pin` (R7 in `tests/test_code_rules.py`) and compared with `pins.older`. Only `erudition pin` and `erudition upgrade` ask PyPI, never a hook.
+
+**With the merge, not in the docs**
+
+- The canary sweep calls `erudition pin` and `erudition pin 9.9.9 --check` too, and neither exits 0 for an account without the grant.
+- `ui_static/health.js` says ", expected <pin>" also for a machine above the pin. It should say so only below it (22's file, or a line of its own here).
