@@ -147,11 +147,11 @@ async function deliver(action, leaving) {
 /* Drafts approved or discarded here that the server hasn't counted yet:
    the tab's title leaves them out, as Waiting on you does. */
 export const held = () => D.waiting.reduce((sum, action) => sum + action.items.length, 0);
-/* For signing out: sends what is held and waits for the answers. "" once
-   everything arrived, and then nothing more is approved or discarded, as the
-   key it would go out with is about to end (`reopen` when it isn't). Else
-   why the page should stay; a draft said to be without an answer isn't
-   waited for again. */
+/* For signing out: sends what is held and waits for the answers. `kept` is ""
+   once everything arrived, and then nothing more is approved or discarded, as
+   the key it would go out with is about to end (`reopen` when it isn't). Else
+   it says why the page should stay. A draft said to be without an answer isn't
+   waited for again; `late` is what `kept` becomes once its answer is there. */
 export async function allArrived() {
   let arrived = true;
   for (let on; (on = D.waiting.filter(action => !action.givenUp)).length;) {
@@ -161,14 +161,16 @@ export async function allArrived() {
     if (!answers) {
       const silent = on.filter(action => D.waiting.includes(action));
       silent.forEach(action => { action.givenUp = true; });
-      return `${drafts(silent)} sent: no answer within ${ANSWER_MS / 1000} seconds.`;
+      return {kept: `${drafts(silent)} sent: no answer within ${ANSWER_MS / 1000} seconds.`,
+        late: Promise.all(silent.map(action => action.arrived)).then(all => all.every(Boolean) ? "" : UNSAVED)};
     }
     arrived &&= answers.every(Boolean);
   }
-  if (!arrived) return "A draft wasn't saved. It is back on Home, with the reason.";
+  if (!arrived) return {kept: UNSAVED};
   D.closed = true;
-  return "";
+  return {kept: ""};
 }
+const UNSAVED = "A draft wasn't saved. It is back on Home, with the reason.";
 const drafts = actions => {
   const count = actions.reduce((sum, action) => sum + action.items.length, 0);
   return count > 1 ? `${count} drafts weren't` : "A draft wasn't";

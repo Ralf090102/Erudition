@@ -634,6 +634,52 @@ def check_signing_out_without_an_answer_is_asked_twice(site: Callable[..., Site]
     assert not has_key(page) and len(slow) == 1
 
 
+def given_up(site: Callable[..., Site]) -> tuple[Site, Page, Route, Locator]:
+    """The page after 5 s without an answer: the approval still on its way, and what the page says of it."""
+    s, page, sign_out = approved_then_about(site)
+    slow: list[Route] = []
+    page.route("**/api/drafts", slow.append)
+    sign_out.click()
+    soon(page, lambda: len(slow) == 1)
+    page.clock.fast_forward(NO_ANSWER_MS + 500)
+    told = page.locator("#set-sign_out .bad")
+    told.get_by_text("A draft wasn't sent", exact=False).wait_for()
+    return s, page, slow[0], told
+
+
+def check_a_late_answer_takes_the_sign_out_message_back(site: Callable[..., Site]) -> None:
+    """It said the draft wasn't sent, and then the draft was saved."""
+    s, page, slow, told = given_up(site)
+    slow.continue_()
+    soon(page, lambda: told.count() == 0)
+    assert has_key(page) and D2 in log_of(s, MARCH_10)
+    page.get_by_role("button", name="Sign out of this page").click()
+    page.get_by_text("You signed out of this page.", exact=False).wait_for()
+
+
+def check_a_late_refusal_says_where_the_draft_is(site: Callable[..., Site]) -> None:
+    s, page, slow, told = given_up(site)
+    slow.fulfill(**ANSWER_503)
+    told.get_by_text("A draft wasn't saved. It is back on Home", exact=False).wait_for()
+    assert told.count() == 1 and D2 in waiting_in(s, MARCH_10)
+    expected_trouble(s, "503")
+
+
+def check_clicking_sign_out_again_and_again_says_goodbye_once(site: Callable[..., Site]) -> None:
+    s, page, sign_out = approved_then_about(site)
+    slow: list[Route] = []
+    goodbyes: list[str] = []
+    page.route("**/api/drafts", slow.append)
+    page.on("request", lambda request: goodbyes.append(request.url) if request.url.endswith("/api/bye") else None)
+    sign_out.click(click_count=3)
+    soon(page, lambda: len(slow) == 1)
+    sign_out.click()
+    slow[0].continue_()
+    page.get_by_text("You signed out of this page.", exact=False).wait_for()
+    assert len(goodbyes) == 1, goodbyes
+    assert D2 in log_of(s, MARCH_10)
+
+
 def check_signing_out_stops_for_an_approval_that_came_back(site: Callable[..., Site]) -> None:
     """A refused approval is back on Home, the inbox field still takes a line,
     and the next sign-out goes through."""

@@ -246,17 +246,33 @@ function aboutTab(doc) {
   ];
 }
 /* Waits for the drafts that are held and the lines on their way to the
-   inbox, and stays when one didn't arrive. Then it says goodbye and ends the
+   inbox, and stays when one didn't arrive. What it says of a draft follows
+   the answer that comes after all. Then it says goodbye and ends the
    key on the server, and forgets it: with no key the page asks nothing, and
    its next load shows the signed-out words once (server.js reads `parting`). */
 const SIGNED_OUT = "You signed out of this page. To open it again, run `erudition ui`, or ask the agent in the thread.";
+let signingOut = false;
 async function signOut() {
+  if (signingOut) return;
+  signingOut = true;
+  try {
+    await sendAndLeave();
+  } finally {
+    signingOut = S.key === null;
+  }
+}
+async function sendAndLeave() {
   delete V.said.sign_out;
   draw();
-  const kept = await drafts.allArrived();
+  const {kept, late} = await drafts.allArrived();
   if (kept) {
-    V.said.sign_out = {text: `${kept} Sign out again to leave anyway.`, bad: true};
-    say(V.said.sign_out.text);
+    const told = staying(kept);
+    late?.then(text => {
+      if (V.said.sign_out !== told) return;
+      if (text) staying(text);
+      else delete V.said.sign_out;
+      drawSoon();
+    });
     return draw();
   }
   if (!await allArrived()) return drafts.reopen();
@@ -267,6 +283,12 @@ async function signOut() {
   } catch { /* Blocked storage: the key goes with this page. */ }
   S.key = null;
   startOver();
+}
+
+function staying(why) {
+  const told = V.said.sign_out = {text: `${why} Sign out again to leave anyway.`, bad: true};
+  say(told.text);
+  return told;
 }
 
 /* --- the view --- */
