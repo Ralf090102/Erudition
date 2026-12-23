@@ -397,6 +397,21 @@ def loads(page: Page) -> list[str]:
     return asked
 
 
+@contextmanager
+def another_version(s: Site, page: Page) -> Iterator[None]:
+    """Another version runs from here on, and `page` learns of it at the end
+    of the block: it asks every second, and would reload before a click."""
+    held: list[Route] = []
+    page.route("**/api/hello", held.append)
+    s.kill()
+    s.start("99.0.0")
+    yield
+    page.unroute("**/api/hello")
+    for route in held:
+        with maybe_given_up():
+            route.continue_()
+
+
 def check_another_version_reloads_the_page_once(site: Callable[..., Site]) -> None:
     s = site(shop, page_world)
     page = s.beside(SHOP, at="#/search")
@@ -565,10 +580,9 @@ def check_a_click_that_meets_another_version_keeps_its_undo(site: Callable[..., 
     sure = page.get_by_role("button", name="Delete", exact=True)
     sure.wait_for()
     reloads = loads(page)
-    s.kill()
-    s.start("99.0.0")
     page.route("**/api/memories/delete", lambda route: (time.sleep(1), route.continue_()))
-    sure.click()
+    with another_version(s, page):
+        sure.click()
     undo = page.locator("#toasts").get_by_role("button", name="Undo")
     undo.wait_for()
     assert not tools.exists() and not reloads, reloads
@@ -581,11 +595,10 @@ def check_another_version_waits_while_a_draft_is_being_saved(site: Callable[...,
     """Its undo time is over, so the message has no button, and the server
     hasn't answered yet."""
     s = reviewing(site)
-    s.kill()
-    s.start("99.0.0")
     reloads, held = loads(s.page), []
     s.page.route("**/api/drafts", held.append)
-    draft(s, "Labelled").get_by_role("button", name="Approve").click()
+    with another_version(s, s.page):
+        draft(s, "Labelled").get_by_role("button", name="Approve").click()
     until(lambda: s.page.wait_for_timeout(50) or bool(held), 9)
     toast(s.page, "Saving")
     s.page.wait_for_timeout(1_500)
@@ -623,10 +636,9 @@ def check_a_tab_that_waits_to_reload_stays_while_no_server_runs(site: Callable[.
 
 def check_another_version_waits_for_a_draft_in_its_undo_time(site: Callable[..., Site]) -> None:
     s = reviewing(site)
-    s.kill()
-    s.start("99.0.0")
     reloads = loads(s.page)
-    draft(s, "Labelled").get_by_role("button", name="Approve").click()
+    with another_version(s, s.page):
+        draft(s, "Labelled").get_by_role("button", name="Approve").click()
     come_back(s.page)
     bar(s.page, UPDATED).wait_for(timeout=2_000)
     s.page.wait_for_timeout(2_000)
@@ -1411,13 +1423,14 @@ def check_a_slow_rail_answer_doesnt_undo_a_newer_home(site: Callable[..., Site])
         held.append((route, got, {**got.json(), "rail": older}))
     page.route(POLLED, hold)
     poll(page)
-    soon(page, lambda: len(held) == 1)
+    soon(page, lambda: bool(held))
     given["counts"]["waiting"] = 5
     with page.expect_response(re.compile(r"/api/home$")):
         come_back(page)
     soon(page, lambda: page.title() == "(5) Erudition")
     for route, got, document in held:
-        route.fulfill(response=got, json=document)  # type: ignore[arg-type]
+        with maybe_given_up():
+            route.fulfill(response=got, json=document)  # type: ignore[arg-type]
     page.wait_for_timeout(300)
     assert page.title() == "(5) Erudition", page.title()
 

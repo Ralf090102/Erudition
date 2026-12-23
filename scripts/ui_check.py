@@ -41,7 +41,7 @@ sys.path[:0] = [str(REPO), str(REPO / "tests")]
 import page_world  # noqa: E402
 import ui_world  # noqa: E402
 from axe_playwright_python.sync_playwright import Axe  # noqa: E402
-from playwright.sync_api import Browser, Locator, Page, Route, sync_playwright  # noqa: E402
+from playwright.sync_api import Browser, Locator, Page, Request, Route, sync_playwright  # noqa: E402
 from playwright.sync_api import Error as PlaywrightError  # noqa: E402
 
 from erudition import logline, pending, themes, threadpage, ui, verdicts  # noqa: E402
@@ -795,19 +795,54 @@ def red_uses(page: Page, allowed: dict[str, str] | None = None) -> list[dict]:
     }""", [list(RED_ROLES), allowed or {}])
 
 
+LOADS = {"home": "/api/home?poll=1", "active": "/api/active", "thread": "/api/thread", "settings": "/api/context-settings", "project": "/api/project"}
+polls: dict[Page, Callable[[], None]] = {}
+
+
 def poll(page: Page) -> None:
     """The page loads all it follows again, as when each had changed, without
-    waiting for it: its next question is answered with tags of no document."""
+    waiting for it: its questions are answered with tags of no document. The
+    page pays no heed to an answer that crosses a load of its own, so it is
+    told until each document was asked for, four times at most."""
+    polls.pop(page, lambda: None)()
+    tag_of_none, told, asked, times = f"changed {time.monotonic_ns()}", set[str](), set[str](), []
+
+    def heard(request: Request) -> None:
+        asked.update(kind for kind in told if LOADS[kind] in request.url)
+
+    def stop() -> None:
+        page.unroute("**/api/changes", other)
+        page.remove_listener("request", heard)
+
     def other(route: Route) -> None:
         try:
+            if len(times) == 4 or told and asked >= told:
+                polls.pop(page, stop)()
+                return route.fallback()
             got = route.fetch()
-            route.fulfill(response=got, json={"tags": {topic: tag and f"changed {time.monotonic_ns()}" for topic, tag in got.json()["tags"].items()}})
+            tags = got.json()["tags"]
+            told.update(topic.partition(":")[0] for topic, tag in tags.items() if tag)
+            times.append(1)
+            route.fulfill(response=got, json={"tags": {topic: tag and tag_of_none for topic, tag in tags.items()}})
         except PlaywrightError as error:
             if "disposed" not in str(error) and not page.is_closed():
                 raise
 
-    page.route("**/api/changes", other, times=1)
+    polls[page] = stop
+    page.on("request", heard)
+    page.route("**/api/changes", other)
     page.clock.fast_forward(2_000)
+
+
+@contextmanager
+def maybe_given_up() -> Iterator[None]:
+    """For answering a load that was held: the page waits for one it starts
+    by itself no longer than a few seconds, and then it is gone."""
+    try:
+        yield
+    except PlaywrightError as error:
+        if "already handled" not in str(error):
+            raise
 
 
 # --- a page that is left open (v21/25) ------------------------------------------

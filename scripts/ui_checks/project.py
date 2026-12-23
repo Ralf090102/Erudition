@@ -174,7 +174,8 @@ def check_a_note_changed_under_a_tick_says_so_and_reads_the_list_again(site: Cal
     assert "- [ ] Holiday menu pages\n" in note_of(s) and "✅ 2026-03-10\n- [x] Holiday" not in note_of(s)
     page.unroute(re.compile(r"/api/home(\?.*)?$"))
     for route in held:
-        route.continue_()
+        with maybe_given_up():
+            route.continue_()
 
 
 def check_objectives_the_account_may_not_change_cant_be_ticked(site: Callable[..., Site]) -> None:
