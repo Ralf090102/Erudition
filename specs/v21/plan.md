@@ -1,7 +1,7 @@
 ---
 version: v21
-status: planning
-build:
+status: building
+build: orchestrated
 ---
 
 # v21: Live page, hands-off releases, deeper context, access from the page (Erudition 0.21.0 to 0.24.0)
@@ -86,6 +86,9 @@ Facts measured that day, on this repo's work account and the running page:
 | D18 | A work account's lint says "can't be checked" of a link it can't follow, whether the note is hidden or missing (Q21) | the answer must not tell that a personal note exists | "points at no note" |
 | D19 | Outside checks (Q6): a thread that starts appears in a tab that was open before it, without a reload, ten times out of ten; and a release after 0.22.0 reaches both machines with no pin edited by hand and no script written for Windows | judged by what happens, not by Claude | the test suite |
 | D20 | The words L17 looks for are in a file in each account's config folder, not in the vault | the vault must not hold what the rule forbids; versions before 0.24.0 fail on an unknown key of a zone; an account can't test for another's words | `client_terms` in the machine manifest |
+| D21 | The steps a work account is refused are done in personal-account threads that the coordinator starts: those listed under "Needed from the user", and no others. The grant's exact commands are shown to the user first | each release would wait for the user otherwise | the user runs them by hand |
+| D22 | Changing access from the page is held by what holds `erudition access`: the guard refuses a work agent's plain attempts, and the README says that a hidden one gets through | the terminal has the same limit today; a separate OS user is the real boundary | a one-time word from the terminal |
+| D23 | A work login may click Install, which takes only the pinned version that Erudition's workflow published. "Go back" is the personal login's | going back puts both accounts on an older version | both for both |
 
 ## Non-goals
 
@@ -99,7 +102,7 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 
 ## Needed from the user
 
-- **Personal account:** `upgrade`, `doctor`, the manifest and the approve refuse a work account, so each of these is done in a personal-account thread, on the user's word given once at sign-off: 06 rule 5; 12 rule 4 (the exact commands are shown first); 16 rule 3; 18 and 23 where the button can't do it; 24 rule 2. In no other case does a ticket use that account.
+- **Personal account:** `upgrade`, `doctor`, the manifest and the approve refuse a work account, so each of these is done in a personal-account thread, on the user's word (given 2026-12-23, D21): 06 rule 5; 12 rule 4 (the exact commands are shown first); 16 rule 3; 18 and 23 where the button can't do it; 24 rule 2. In no other case does a ticket use that account.
 - **Windows:** reachable from T3 Code on 2026-12-23. 07 and 24 need no Claude session open there but their own.
 - **20:** a look at the built page before it is merged.
 
