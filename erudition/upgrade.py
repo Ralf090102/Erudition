@@ -178,7 +178,10 @@ def _discard(path: Path) -> str | None:
 
 
 def _last_line(text: str) -> str:
-    return next((line.strip() for line in reversed(text.splitlines()) if line.strip()), "")
+    """The last line that says something: uv ends its refusal of a value with
+    a pointer to its help, below the reason."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    return next((line for line in reversed(lines) if not line.startswith("For more information")), "")
 
 
 def dist_infos(folder: Path) -> list[Path]:
@@ -233,8 +236,9 @@ def unlike(wheel: bytes, info: Path) -> str | None:
     else None. Each file of the wheel is there byte for byte; one that has a
     `.data` folder, which uv empties, is therefore never like its install.
     And the install's RECORD names no more than those, uv's own (`UV_ADDS`)
-    and the program of each entry point. uv names every file there that it put
-    anywhere, also one that the wheel's own RECORD left out."""
+    and the program of each entry point. A late uv names every file there that
+    it put anywhere; those up to 0.10 leave out one that the wheel's own RECORD
+    left out."""
     with zipfile.ZipFile(io.BytesIO(wheel)) as packed:
         held = {name: packed.read(name) for name in packed.namelist() if not name.endswith("/")}
     added, record = {f"{info.name}/{name}" for name in UV_ADDS}, f"{info.name}/RECORD"

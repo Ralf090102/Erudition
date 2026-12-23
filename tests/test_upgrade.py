@@ -81,6 +81,9 @@ FAKE_UV = textwrap.dedent(
         if mode == "too-old":
             print("error: unexpected argument '--exclude-newer-package' found\\n\\nFor more information, try '--help'.", file=sys.stderr)
             sys.exit(2)
+        if mode == "bad-date":
+            print("error: invalid value 'soon' for '--exclude-newer <EXCLUDE_NEWER>'\\n\\nFor more information, try '--help'.", file=sys.stderr)
+            sys.exit(2)
         for info in site.glob("*.dist-info"):
             for name in ("INSTALLER", "REQUESTED", "uv_cache.json"):
                 (info / name).write_text("", encoding="utf-8")
@@ -767,6 +770,7 @@ def test_check_names_a_leftover_prev_and_exits_as_the_run_would(world, capsys, p
     ("other-bytes", "uv installed something else than the judged wheel: erudition/__init__.py differs"),
     ("one-more", "uv installed something else than the judged wheel: erudition/more.py isn't in it"),
     ("too-old", "this uv doesn't know --exclude-newer-package, which came with 0.8.4; update uv"),
+    ("bad-date", "error: invalid value 'soon' for '--exclude-newer <EXCLUDE_NEWER>'"),
 ])
 def test_uv_exiting_0_without_a_good_install_is_rolled_back(world, capsys, monkeypatch, mode, reason):
     monkeypatch.setenv("FAKE_UV_MODE", mode)

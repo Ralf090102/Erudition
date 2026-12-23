@@ -275,6 +275,7 @@ def test_a_note_with_brackets_in_its_name_is_not_taken_for_a_pattern(tmp_path):
 
     assert commit_write(tmp_path, "Plan [a].md", "write") is None
     assert _last(tmp_path) == ["A\tPlan [a].md"]
+    assert git_output(tmp_path, "status", "--porcelain") == '?? "Plan a.md"\n'
 
 
 @pytest.mark.parametrize("rel", ["Notes/new.md", str(Path("Notes/new.md")), "./Notes//new.md"])
