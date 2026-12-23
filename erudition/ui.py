@@ -839,6 +839,9 @@ class Server(ThreadingHTTPServer):
         self.revoked: dict[str, str] = {}
         """The account of each login that ended with it, by the key's hash: a
         tab asks for several things at once, and each is told why."""
+        self.offered: set[tuple[str, str]] = set()
+        """Each account with the ids of the drafts it had and asked to end: a
+        tab that closes asks once more, and that is no refusal."""
         self.doctor = Doctor(config, limits, doctor_command)
         self.syncer = Syncer(config, limits)
         self.threads = threadpage.Threads(config)
@@ -1294,8 +1297,11 @@ class Server(ThreadingHTTPServer):
             raise Refused(400, "The vault declares no note interface.")
         share = pending.scope_review(vault, interface, view, request.approve, request.discard, request.edits,
                                      home.DRAFT_DAYS, today)
+        self.offered |= {(view.account, id) for id in (*share.approve, *share.discard, *share.edits)}
         gone = list(dict.fromkeys(item.id for item in share.refused))
         for id in gone:
+            if (view.account, id) in self.offered:
+                continue
             refusals.record(vault, account=view.account, action="log", path=f"id {id}"[:64], zone=None,
                             rule=pending.NOT_LISTED, surface="ui")
         unread = gone and pending.list_pending(vault, interface, home.DRAFT_DAYS, today)[1]

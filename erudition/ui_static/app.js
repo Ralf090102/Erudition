@@ -68,7 +68,7 @@ function draw() {
     return;
   }
   waits = null;
-  const view = VIEWS[S.route.name], at = document.activeElement, top = scrollY, wanted = S.focus;
+  const view = VIEWS[S.route.name], at = document.activeElement, top = scrollY, wanted = S.focus, typing = typedIn;
   const had = $("app").contains(at) ? at.dataset.k : null, order = had ? [...$("app").querySelectorAll("[data-k]")].map(el => el.dataset.k) : [];
   const caret = [at?.selectionStart, at?.selectionEnd];
   S.focus = null;
@@ -81,6 +81,7 @@ function draw() {
   fit();
   toasts();
   if (wanted || had) refocus(wanted, had, order, caret);
+  typedIn = typing;
   if (scrollY !== top) scrollTo(scrollX, top);
   if (view.ready()) settle();
 }
@@ -227,13 +228,16 @@ async function begin() {
 const load = refresh => { if (S.entry && !S.out) VIEWS[S.route.name].load(refresh); };
 onDraw(draw, drawSoon, load);
 /* A field keeps what is typed in it until it is left, and is saved a moment
-   later, or marked when that is refused. The search field's text is in the address. */
+   later, or marked when that is refused. The search field's text is in the
+   address. A field is known by its name, as a view drawn again has a new one;
+   Chrome says of the old one that it changed, so `draw` puts the name back. */
 let leftAt = -Infinity, typedIn = null;
-addEventListener("input", event => { typedIn = event.target; }, true);
+const nameOf = field => field.dataset.k ?? field.id;
+addEventListener("input", event => { typedIn = nameOf(event.target); }, true);
 addEventListener("change", () => { [leftAt, typedIn] = [performance.now(), null]; }, true);
 function isTyping() {
   const at = document.activeElement;
-  return at !== $("q") && at === typedIn && !!at?.matches(FIELD) && !!at.value || performance.now() - leftAt < SAVED_MS || !!document.querySelector("[aria-invalid=true]");
+  return at !== $("q") && !!at?.matches(FIELD) && nameOf(at) === typedIn && !!at.value || performance.now() - leftAt < SAVED_MS || !!document.querySelector("[aria-invalid=true]");
 }
 /* A message with a button offers to undo what isn't sent yet, or was just done. */
 onReturn(() => {

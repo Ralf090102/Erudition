@@ -531,6 +531,24 @@ def check_a_field_that_only_has_the_focus_holds_no_reload(site: Callable[..., Si
     without_a_server(s)
 
 
+def check_a_filter_that_is_typed_holds_the_reload(site: Callable[..., Site]) -> None:
+    """The view is drawn again at each letter, with a new field in the old one's place."""
+    s = site(shop, page_world)
+    page = s.beside(SHOP, at="#/memories")
+    box = page.get_by_label("Show only memories with this text")
+    box.press_sequentially("oven")
+    reloads = loads(page)
+    s.kill()
+    s.start("99.0.0")
+    come_back(page)
+    bar(page, UPDATED).wait_for(timeout=7_000)
+    page.wait_for_timeout(1_500)
+    assert not reloads and box.input_value() == "oven"
+    box.fill("")
+    soon(page, lambda: len(reloads) == 1)
+    without_a_server(s)
+
+
 def check_a_click_that_meets_another_version_keeps_its_undo(site: Callable[..., Site]) -> None:
     """The server was replaced since the tab last asked. The page reloads for
     it once the click was answered and its Undo is gone."""

@@ -124,7 +124,7 @@ TEXT_OF = {
     ("dom.js", "`${name} ${edit.key}`"): "an open edit",
     ("compact.js", '"compact text"'): "an open edit",
     ("search.js", '"only project"'): "in the address",
-    ("memories.js", '"filter"'): "a search, given up with the page",
+    ("memories.js", '"filter"'): "waited for while it is typed, then given up with the page",
     ("settings.js", "key"): "saved when the field is left",
     ("settings.js", '"accent hex"'): "saved when the field is left, or marked as refused",
 }
