@@ -9,7 +9,9 @@ comments to what external behavior forces: anything else about our own code
 belongs in a name, a type, a test or a docstring. R6 keeps the loading of the
 config, the manifest and the note interface in one place: 19 modules each called
 the loaders, and which ones follow `manifest_path` or skip a config file a
-session can write was held by no test (v19/08).
+session can write was held by no test (v19/08). R7 keeps the version the vault
+wants to one reader: five modules read the manifest's `erudition_version`, and
+one that still did would go by the floor alone (v21/08).
 
 A failure names the rule, file:line and the fix.
 """
@@ -215,6 +217,22 @@ def r6_one_loader(modules: list[tuple[str, ast.Module]]) -> list[str]:
     return problems
 
 
+PIN_HOMES = {"manifest.py", "vault.py"}
+
+
+def r7_one_pin(modules: list[tuple[str, ast.Module]]) -> list[str]:
+    problems = []
+    for name, tree in modules:
+        for node in ast.walk(tree) if name not in PIN_HOMES else ():
+            match node:
+                case ast.Attribute(attr="erudition_version") | ast.Constant(value="erudition_version"):
+                    problems.append(
+                        f"R7 {name}:{node.lineno}: the manifest's erudition_version is the floor, and "
+                        "System/pins.toml may name more; ask vault.Vault(…).pin"
+                    )
+    return problems
+
+
 def _sources(package: Path = PACKAGE) -> list[tuple[str, str]]:
     return [(p.name, p.read_text(encoding="utf-8")) for p in sorted(package.glob("*.py"))]
 
@@ -250,6 +268,11 @@ def test_r5_comments_name_an_external_cause():
 
 def test_r6_the_vaults_files_are_loaded_in_one_place():
     problems = r6_one_loader(_modules())
+    assert not problems, _report(problems)
+
+
+def test_r7_the_wanted_version_is_read_in_one_place():
+    problems = r7_one_pin(_modules())
     assert not problems, _report(problems)
 
 
@@ -337,3 +360,15 @@ def test_r6_flags_a_loader_however_it_is_reached():
     assert r6_one_loader(_parsed("x = Vault(config.vault_path, config.manifest_path)\ny = Vault.of(config)\n")) == []
     assert r6_one_loader(_parsed("x = load_manifest(path)\n", "vault.py")) == []
     assert len(r6_one_loader(_parsed("x = load_manifest(path)\n", "config.py"))) == 1
+
+
+def test_r7_flags_the_manifests_version_however_it_is_read():
+    for source in (
+        "x = manifest.erudition_version\n",
+        "x = Vault(vault).manifest.erudition_version\n",
+        'x = getattr(manifest, "erudition_version")\n',
+        'x = tomllib.loads(text)["erudition_version"]\n',
+    ):
+        assert len(r7_one_pin(_parsed(source))) == 1, source
+        assert r7_one_pin(_parsed(source, "vault.py")) == []
+    assert r7_one_pin(_parsed("x = Vault(vault).pin.version\n")) == []
