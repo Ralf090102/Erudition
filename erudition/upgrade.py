@@ -109,6 +109,7 @@ UV_VARIABLES = frozenset({
     "UV_PYTHON", "UV_PYTHON_INSTALL_DIR", "UV_PYTHON_PREFERENCE", "UV_PYTHON_DOWNLOADS", "UV_MANAGED_PYTHON", "UV_NO_MANAGED_PYTHON",
     "UV_SYSTEM_CERTS", "UV_NATIVE_TLS", "UV_HTTP_TIMEOUT", "UV_OFFLINE", "UV_EXCLUDE_NEWER",
 })
+UV_SINCE = {"--exclude-newer-package": "0.8.4", "--default-index": "0.4.23", "--no-project": "0.2.32", "--relocatable": "0.2.31"}
 UV_ADDS = ("INSTALLER", "REQUESTED", "RECORD", "uv_cache.json")
 INSTALL_TIMEOUT = 600
 DOCTOR_TIMEOUT = 120
@@ -240,10 +241,10 @@ def uv_env() -> dict[str, str]:
     return {name: value for name, value in os.environ.items() if not name.upper().startswith("UV_") or name.upper() in UV_VARIABLES}
 
 
-def uv_failure(argv: list[str], cwd: Path | None = None) -> str | None:
-    """Run uv; why it failed, else None."""
+def uv_failure(argv: list[str], cwd: Path | None = None, env: dict[str, str] | None = None) -> str | None:
+    """Run uv, in `uv_env` unless another is given; why it failed, else None."""
     try:
-        result = _run(argv, INSTALL_TIMEOUT, uv_env(), cwd)
+        result = _run(argv, INSTALL_TIMEOUT, uv_env() if env is None else env, cwd)
     except subprocess.TimeoutExpired:
         return f"uv timed out after {INSTALL_TIMEOUT} s"
     except OSError as exc:
@@ -251,7 +252,8 @@ def uv_failure(argv: list[str], cwd: Path | None = None) -> str | None:
     if result.returncode == 0:
         return None
     if unknown := re.search(r"unexpected argument '(--[a-z-]+)'", result.stderr):
-        return f"this uv doesn't know {unknown[1]}; update uv"
+        since = f", which came with {UV_SINCE[unknown[1]]}" if unknown[1] in UV_SINCE else ""
+        return f"this uv doesn't know {unknown[1]}{since}; update uv"
     return _last_line(result.stderr) or _last_line(result.stdout) or f"uv exited {result.returncode}"
 
 

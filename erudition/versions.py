@@ -24,6 +24,7 @@ ends. That is why a folder is deleted only once no process runs from it.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import itertools
 import json
 import os
@@ -38,9 +39,9 @@ from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, Literal, get_args
+from typing import TYPE_CHECKING, Any, Literal, NamedTuple, get_args
 
-from erudition.launcher.windows import named, rank, read
+from erudition.launcher.windows import has, named, rank, read
 
 if TYPE_CHECKING:
     from erudition.pins import Wheel
@@ -50,7 +51,7 @@ Check = Literal["published", "install", "files", "version", "server", "doctor"]
 WORDS: dict[Check, str] = {
     "published": "PyPI doesn't prove who published it",
     "install": "it couldn't be installed",
-    "files": "what uv installed isn't what was judged",
+    "files": "its files aren't what was judged",
     "version": "its --version doesn't say it",
     "server": "its MCP server doesn't answer",
     "doctor": "its doctor fails what the version before didn't",
@@ -58,6 +59,7 @@ WORDS: dict[Check, str] = {
 WINDOWS = sys.platform == "win32"
 PYTHON, PROGRAM = ("Scripts/python.exe", "Scripts/erudition.exe") if WINDOWS else ("bin/python", "bin/erudition")
 NEW, OLD = ".new-", ".old-"
+UNFINISHED = re.compile(r"\.new-([0-9.]+)-[0-9a-f]{8}(\.wheel)?|\.old-([0-9.]+)-[0-9a-f]{8}")
 CHECK_SECONDS = 120.0
 LOCK_SECONDS = 10.0
 REPLACE_TRIES, REPLACE_PAUSE = 200, 0.002
@@ -76,6 +78,10 @@ class Failed(Exception):
 
 class Busy(Exception):
     """Another upgrade holds the lock."""
+
+
+class NoLock(Exception):
+    """What lies in the lock's place can't be one."""
 
 
 @dataclass(frozen=True)
@@ -201,15 +207,19 @@ class Versions:
         return self.folders / version
 
     def is_whole(self, version: str) -> bool:
-        return all((self.folder(version) / name).is_file() for name in (PYTHON, PROGRAM))
+        python, program = (str(self.folder(version) / name) for name in (PYTHON, PROGRAM))
+        return has(python) and os.access(python, os.X_OK) and has(program)
 
     def names(self) -> list[str]:
-        """The versions that are there, the oldest first."""
+        """The versions that are there and can run, the oldest first."""
+        return [name for name in self._folders() if self.is_whole(name)]
+
+    def _folders(self) -> list[str]:
+        """What has a version's name, the oldest first."""
         try:
-            names = os.listdir(self.folders)
+            return sorted(filter(rank, os.listdir(self.folders)), key=rank)
         except OSError:
             return []
-        return sorted((name for name in names if rank(name) and self.is_whole(name)), key=rank)
 
     def current(self) -> str | None:
         """The version in use, None when `current` can't be used: the
@@ -233,10 +243,11 @@ class Versions:
     def locked(self, wait: float | None = None) -> Iterator[None]:
         """Hold the lock that lets one upgrade run at a time; the system lets
         go of it when the process ends in whatever way. Raises Busy after
-        `wait` seconds, else after LOCK_SECONDS."""
+        `wait` seconds, else after LOCK_SECONDS, and NoLock when there can't
+        be one."""
         self.folders.mkdir(parents=True, exist_ok=True)
         until = time.monotonic() + (LOCK_SECONDS if wait is None else wait)
-        fd = os.open(self.home / "upgrade.lock", os.O_RDWR | os.O_CREAT, 0o600)
+        fd = self._lock_file(os.O_CREAT)
         try:
             while not _lock(fd):
                 if time.monotonic() >= until:
@@ -246,11 +257,22 @@ class Versions:
         finally:
             os.close(fd)
 
+    def _lock_file(self, how: int = 0) -> int:
+        place = self.home / "upgrade.lock"
+        if place.is_dir():
+            raise NoLock(f"{place} is a folder and no file; delete it and try again")
+        if place.exists() and not place.is_file():
+            raise NoLock(f"{place} is no plain file; delete it and try again")
+        try:
+            return os.open(place, os.O_RDWR | how, 0o600)
+        except OSError as exc:
+            raise NoLock(f"{place} can't be opened ({exc.strerror}); delete it and try again") from exc
+
     def is_busy(self) -> bool:
         """Whether an upgrade runs now."""
         try:
-            fd = os.open(self.home / "upgrade.lock", os.O_RDWR)
-        except FileNotFoundError:
+            fd = self._lock_file()
+        except NoLock:
             return False
         try:
             return not _lock(fd)
@@ -259,22 +281,29 @@ class Versions:
 
     def take(self, wheel: Wheel, uv: str, old: Sequence[str], vault: Path | None, accounts: Sequence[str]) -> None:
         """Have `wheel.version` in its folder, compared with the wheel and
-        checked. One that is there already is compared and checked again.
-        `old` starts the version in use. Raises Failed, and then nothing of a
-        new folder is left."""
+        checked. One that is there already is compared and checked again, and
+        made anew when it fails either. `old` starts the version in use.
+        Raises Failed, and then nothing of a new folder is left."""
         version, folder = wheel.version, self.folder(wheel.version)
         new = self.folders / f"{NEW}{version}-{secrets.token_hex(4)}"
         holder = new.with_name(f"{new.name}.wheel")
+
+        def tried(place: Path) -> None:
+            self.problems.extend(check(version, command(place), old, vault, accounts, self.home))
+
         try:
             data = self._judged(wheel, holder)
-            if not self._stays(version, data):
-                self._install(uv, version, data, holder / wheel.name, new)
-                check(version, command(new), old, vault, accounts, self.home)
-                self.step("checked")
-                _patiently(lambda: os.rename(new, folder))
-                self.step("renamed")
-            else:
-                check(version, command(folder), old, vault, accounts, self.home)
+            there = self._stays(version, data, tried)
+            if there is True:
+                return
+            self._install(uv, wheel, data, holder, new)
+            tried(new)
+            self.step("checked")
+            _on_the_disk(new)
+            if there is not None and not self._set_aside(version):
+                raise Failed(there.check, f"{there}; {_close(folder)}")
+            _patiently(lambda: os.rename(new, folder))
+            self.step("renamed")
         except OSError as exc:
             raise Failed("install", str(exc)) from exc
         finally:
@@ -288,35 +317,45 @@ class Versions:
 
         holder.mkdir()
         try:
-            data = pins.fetch(wheel, holder).read_bytes()
+            path = pins.fetch(wheel, holder)
         except pins.Unproven as why:
             raise Failed("install", str(why)) from why
+        data = _held_to(wheel, path)
         if odd := upgrade.odd(data):
             raise Failed("files", odd)
         self.step("fetched")
         return data
 
-    def _stays(self, version: str, data: bytes) -> bool:
-        """Whether the version's folder is there and an install of this
-        wheel. Any other in its place is taken away."""
+    def _stays(self, version: str, data: bytes, tried: Callable[[Path], None]) -> Failed | Literal[True] | None:
+        """Whether the version's folder is there, an install of this wheel and
+        good. None when there is none, one that isn't an install of this
+        wheel is taken away. For one that is and fails its check, how: it
+        stays until there is another."""
         from erudition import upgrade
 
         folder = self.folder(version)
         if not os.path.lexists(folder):
-            return False
+            return None
         if is_link(folder):
             raise Failed("files", _no_folder(folder))
-        why = upgrade.unlike(data, _info(folder, version), by_path=True) if self.is_whole(version) else "it isn't whole"
-        if why is None:
-            return True
-        if self.is_in_use(version) or not self._set_aside(version):
-            raise Failed("files", f"{folder}: {why}; close the sessions that run from it and try again")
-        return False
+        if why := upgrade.unlike(data, _info(folder, version), by_path=True) if self.is_whole(version) else "it isn't whole":
+            if self.is_in_use(version) or not self._set_aside(version):
+                raise Failed("files", f"{why}; {_close(folder)}")
+            return None
+        try:
+            tried(folder)
+        except Failed as failed:
+            if self.is_in_use(version):
+                raise Failed(failed.check, f"{failed}; {_close(folder)}") from failed
+            return failed
+        return True
 
-    def _install(self, uv: str, version: str, data: bytes, wheel: Path, new: Path) -> None:
+    def _install(self, uv: str, wheel: Wheel, data: bytes, holder: Path, new: Path) -> None:
         """Make the folder `new` with uv and compare it with the wheel. Given
         by its path, the wheel is what uv takes: no index is asked for this
-        package, and the path is a new one, so uv's cache knows nothing of it."""
+        package, and the path is a new one, so uv's cache knows nothing of it.
+        The file is read again once uv has read it, and what uv made of it is
+        compared with the bytes that were judged."""
         from erudition import upgrade
 
         # platform: uv takes the first Python it finds, and macOS' own 3.9 often is that; the wheel would then be refused.
@@ -325,46 +364,57 @@ class Versions:
         self._uv([uv, "venv", "--relocatable", "--no-project", "--no-config", *asked, str(new)])
         self.step("venv")
         self._uv([uv, "pip", "install", "--compile-bytecode", "--no-config", "--default-index", upgrade.PYPI_INDEX,
-                  "--python", str(new / PYTHON), str(wheel)])
+                  "--python", str(new / PYTHON), str(holder / wheel.name)])
         self.step("installed")
-        if why := upgrade.unlike(data, _info(new, version), by_path=True):
+        _held_to(wheel, holder / wheel.name)
+        if why := upgrade.unlike(data, _info(new, wheel.version), by_path=True):
             raise Failed("files", why)
         self.step("compared")
 
     def _uv(self, argv: list[str]) -> None:
+        """uv may link a version's files to its cache in each way but one: with
+        symbolic links the version would end with the cache."""
         from erudition import upgrade
 
-        if why := upgrade.uv_failure(argv, self.home):
+        env = upgrade.uv_env()
+        if env.get("UV_LINK_MODE") not in ("clone", "copy", "hardlink"):
+            env.pop("UV_LINK_MODE", None)
+        if why := upgrade.uv_failure(argv, self.home, env):
             raise Failed("install", why)
 
-    def sweep(self, place: Path) -> None:
+    def sweep(self, place: Path | None) -> None:
         """Delete what runs that were cut short left here and beside the
         launcher at `place`. An `.old-` folder that a session still runs from
-        gets its name back."""
+        gets its name back while its program is there, which is what a delete
+        takes first (`_delete`)."""
         for path in sorted(self.folders.iterdir()):
-            version = path.name.removeprefix(OLD).rpartition("-")[0] if path.name.startswith(OLD) else ""
-            if rank(version) and not is_link(path) and self.is_in_use(version, path):
-                if not os.path.lexists(self.folder(version)):
+            ours = UNFINISHED.fullmatch(path.name)
+            if ours is None or not rank(ours[1] or ours[3]) or not (path.is_dir() or is_link(path)):
+                continue
+            version = ours[3]
+            if version and not is_link(path) and self.is_in_use(version, path):
+                if has(str(path / PROGRAM)) and not os.path.lexists(self.folder(version)):
                     self._rename(path, self.folder(version))
-            elif path.name.startswith((OLD, NEW)):
+            else:
                 self._delete(path)
-        for file in (self.home / "current", self.home / "state.json", place):
-            for path in file.parent.glob(f".{file.name}-????????.new"):
+        for file in filter(None, (self.home / "current", self.home / "state.json", place)):
+            for path in file.parent.glob(f".{file.name}-{'[0-9a-f]' * 8}.new"):
                 with contextlib.suppress(OSError):
                     path.unlink()
 
     def prune(self, *keep: str | None) -> None:
         """Delete the versions older than the one in use but for the two
-        before it, those in `keep` and any that something runs from."""
+        before it, those in `keep` and any that something runs from. One that
+        can't run any more counts like the others."""
         current = self.current()
-        older = [name for name in self.names() if current is not None and rank(name) < rank(current)]
+        older = [name for name in self._folders() if current is not None and rank(name) < rank(current)]
         for version in older[:-KEPT_BEFORE]:
             if version not in keep and not self.is_in_use(version):
                 self._set_aside(version)
 
     def _set_aside(self, version: str) -> bool:
         """Take a version's folder away, unless something runs from it. It is
-        renamed first, since one whose delete is cut short looks whole."""
+        renamed first, since one whose delete is cut short can look whole."""
         folder, old = self.folder(version), self.folders / f"{OLD}{version}-{secrets.token_hex(4)}"
         if is_link(folder):
             self.problems.append(_no_folder(folder))
@@ -391,6 +441,7 @@ class Versions:
             self.problems.append(_no_folder(folder))
             return
         try:
+            _patiently(lambda: (folder / PROGRAM).unlink(missing_ok=True))
             _patiently(lambda: shutil.rmtree(folder))
         except OSError as exc:
             self.problems.append(f"couldn't delete {folder} ({exc}); the next upgrade tries again")
@@ -404,7 +455,7 @@ class Versions:
 
             return held_by_a_process(folder)
         commands = _commands()
-        return commands is None or _is_named(commands, self.folders, version)
+        return commands is None or _is_named(commands, self.folders, version, folder)
 
     def put_launcher(self, place: Path) -> None:
         """Have the launcher at `place`, the `erudition` on the PATH. One that
@@ -440,6 +491,30 @@ class Versions:
 
 def _no_folder(link: Path) -> str:
     return f"{link} is a link and no folder of Erudition's; delete the link"
+
+
+def _close(folder: Path) -> str:
+    return f"close the sessions that run from {folder} and try again"
+
+
+def _held_to(wheel: Wheel, path: Path) -> bytes:
+    """The bytes of the file at `path`, which are those that PyPI names."""
+    data = path.read_bytes()
+    if hashlib.sha256(data).hexdigest() != wheel.sha256:
+        raise Failed("files", f"{path.name} isn't the file any more that PyPI names (its SHA-256 differs)")
+    return data
+
+
+def _on_the_disk(folder: Path) -> None:
+    """Have the system write what it still holds in memory, before the folder
+    gets a name that says it is whole. Windows has no call for that but one
+    for each file, so there it is Erudition's own files and the two programs."""
+    if hasattr(os, "sync"):
+        os.sync()
+        return
+    for path in (folder / PYTHON, folder / PROGRAM, *folder.glob("Lib/site-packages/erudition/**/*.py")):
+        with contextlib.suppress(OSError), open(path, "r+b") as file:
+            os.fsync(file.fileno())
 
 
 def _info(folder: Path, version: str) -> Path:
@@ -480,35 +555,74 @@ def _commands() -> str | None:
     return listed.stdout if listed.returncode == 0 and listed.stdout.strip() else None
 
 
-def _is_named(commands: str, folders: Path, version: str) -> bool:
-    """Whether a command line names a path in the version's folder, by any
-    way that leads there; also when that can't be told, for a path that
-    doesn't start at the root and for a folder whose name `ps` changes."""
+# platform: without a UTF-8 locale `ps` writes ü as \\M-C\\M-< on macOS and as ?? on Linux, and a backslash as two.
+_CHANGED = re.compile(r"[\\?\ufffd]")
+_STARTED = re.compile(r"(?:/|(?<!\S))bin/(?:python|erudition)")
+_BY_NAME = re.compile(r"\s-m erudition(?!\S)")
+LONGEST_PATH, MOST_STARTS = 4096, 32
+
+
+def _is_named(commands: str, folders: Path, version: str, place: Path) -> bool:
+    """Whether a command line starts the version, whose folder is `place` now,
+    by any path that leads there; also when that can't be told. What stands
+    before `/bin/python` or `/bin/erudition` is the folder that a program was
+    started from. A command that starts the module by a Python without such a
+    path could be any version's."""
     if f"{os.path.realpath(folders)}/{version}/" in commands:
         return True
-    # platform: without a UTF-8 locale `ps` writes ü as \M-C\M-< on macOS and as ?? on Linux, and a backslash as two.
-    changed = re.search(r"[^ -~]|\\", str(folders)) is not None
+    known: dict[str, bool | None] = {}
+
+    def leads_here(path: str) -> bool | None:
+        if path not in known:
+            known[path] = _leads_to(path, folders, version, place)
+        return known[path]
+
     for line in commands.splitlines():
-        for found in re.finditer(rf"/{re.escape(folders.name)}(?=/{re.escape(version)}/)", line, re.IGNORECASE):
-            paths = [line[start.start():found.end()] for start in re.finditer(r"(?<!\S)/", line[:found.end()])]
-            there = [path for path in paths if os.path.isdir(path)]
-            if any(_is_same(path, folders) for path in there) or not paths or (changed and not there):
+        ends = 0
+        for found in _STARTED.finditer(line):
+            begin, ends = max(ends, found.start() - LONGEST_PATH), found.end()
+            if not found[0].startswith("/") or _starts_here(line[begin:found.start()], begin == 0, leads_here):
                 return True
+        if not ends and _BY_NAME.search(line):
+            return True
     return False
 
 
-def _is_same(path: str, folder: Path) -> bool:
+def _starts_here(before: str, is_all: bool, leads_here: Callable[[str], bool | None]) -> bool:
+    """Whether the path that ends with `before` is the version's folder, or
+    can't be told. A path can hold spaces, so it may begin with each word that
+    begins at the root. When none of those is there, the last word tells: a
+    path from the root is gone, and any other one could be here."""
+    starts = [found.start() for found in re.finditer(r"(?<!\S)/", before)]
+    if len(starts) > MOST_STARTS:
+        return True
+    there = [leads_here(before[start:]) for start in starts]
+    if any(there) or False in there:
+        return any(there)
+    word = re.split(r"\s", before)[-1]
+    at_the_root = word.startswith("/") or (not word and (is_all or before != ""))
+    return not at_the_root or _CHANGED.search(before) is not None
+
+
+def _leads_to(path: str, folders: Path, version: str, place: Path) -> bool | None:
+    """Whether a path is the version's folder, None when nothing is there.
+    Also by the name the folder had when a process was started from it."""
+    real = os.path.realpath(path or "/")
+    above, name = os.path.split(real)
     try:
-        return os.path.samefile(path, folder)
+        if name == version and os.path.isdir(above) and os.path.samefile(above, folders):
+            return True
+        return os.path.samefile(real, place) if os.path.isdir(real) else None
     except OSError:
         return True
 
 
-def check(version: str, new: Sequence[str], old: Sequence[str], vault: Path | None, accounts: Sequence[str], folder: Path) -> None:
+def check(version: str, new: Sequence[str], old: Sequence[str], vault: Path | None, accounts: Sequence[str], folder: Path) -> list[str]:
     """Try the version that `new` starts, in `folder` and not where the
     person stands. Raises Failed for the first of: `--version` says it, its
     MCP server lists its tools, its doctor fails nothing, for each account
-    here, that the `old` version's doesn't fail too."""
+    here, that the `old` version's doesn't fail too. What the new one's doctor
+    fails and the old one's gives no answer about."""
     until = time.monotonic() + CHECK_SECONDS
 
     def left(what: Check) -> float:
@@ -516,25 +630,34 @@ def check(version: str, new: Sequence[str], old: Sequence[str], vault: Path | No
             raise Failed(what, f"the check took more than {CHECK_SECONDS:.0f} s")
         return seconds
 
-    said, why = _ask([*new, "--version"], left("version"), folder)
-    if said.strip() != f"erudition {version}":
-        raise Failed("version", said.strip() or why)
+    said = _ask([*new, "--version"], left("version"), folder)
+    if said.out.strip() != f"erudition {version}":
+        raise Failed("version", said.out.strip() or said.why)
     if problem := _ask_server(new, vault, left("server"), folder):
         raise Failed("server", problem)
-    _compare_doctors(new, old, vault, accounts, lambda: left("doctor"), folder)
+    return [f"{version}'s {fails}" for fails in _compare_doctors(new, old, vault, accounts, left, until, folder)]
 
 
-def _ask(argv: Sequence[str], seconds: float, folder: Path) -> tuple[str, str]:
-    """What a program prints, and a line on why that may be nothing."""
+class _Said(NamedTuple):
+    """What a program printed, a line on why that may be nothing, and its exit code."""
+
+    out: str
+    why: str
+    code: int | None = None
+
+
+def _ask(argv: Sequence[str], seconds: float, folder: Path) -> _Said:
     from erudition import upgrade
 
+    if seconds <= 0:
+        return _Said("", "no time was left to ask it")
     try:
         done = upgrade._run(list(argv), seconds, cwd=folder)
     except upgrade.subprocess.TimeoutExpired:
-        return "", f"no answer in {seconds:.0f} s"
+        return _Said("", f"no answer in {seconds:.0f} s")
     except OSError as exc:
-        return "", str(exc)
-    return done.stdout, upgrade._last_line(done.stderr) or f"exit {done.returncode}"
+        return _Said("", str(exc))
+    return _Said(done.stdout, upgrade._last_line(done.stderr) or f"exit {done.returncode}", done.returncode)
 
 
 def _ask_server(new: Sequence[str], vault: Path | None, seconds: float, folder: Path) -> str | None:
@@ -563,41 +686,48 @@ def _ask_server(new: Sequence[str], vault: Path | None, seconds: float, folder: 
 
 
 def _compare_doctors(
-    new: Sequence[str], old: Sequence[str], vault: Path | None, accounts: Sequence[str], left: Callable[[], float], folder: Path,
-) -> None:
+    new: Sequence[str], old: Sequence[str], vault: Path | None, accounts: Sequence[str], left: Callable[[Check], float], until: float, folder: Path,
+) -> list[str]:
     """The version in use is asked only when the new one fails something, and
     then for each account: a doctor's run leaves its result for the page's
     Health, which so is that of the version in use whenever the new one isn't
-    taken. When it is taken, the new one's results are left there."""
+    taken. When it is taken, the new one's results are left there. A version
+    in use whose doctor gives no answer keeps nobody on it: what the new one
+    fails is then said."""
+    whose = {account: f"doctor --scope {account}" if account else "doctor" for account in (None, *accounts)}
 
-    def ask(program: Sequence[str]) -> dict[str | None, tuple[str, str]]:
-        on_vault = ["--vault", str(vault)] if vault else []
-        return {account: _ask([*program, "doctor", "--json", *(["--scope", account] if account else []), *on_vault], left(), folder)
-                for account in (None, *accounts)}
+    def argv(program: Sequence[str], account: str | None) -> list[str]:
+        return [*program, "doctor", "--json", *(["--scope", account] if account else []), *(["--vault", str(vault)] if vault else [])]
 
-    said = ask(new)
-    found = {account: _failing(out) for account, (out, _) in said.items()}
+    said = {account: _ask(argv(new, account), left("doctor"), folder) for account in whose}
+    found = {account: _failing(one) for account, one in said.items()}
     if not any(one is None or one for one in found.values()):
-        return
-    before = {account: _failing(out) for account, (out, _) in ask(old).items()}
+        return []
+    before = {account: _failing(_ask(argv(old, account), until - time.monotonic(), folder)) for account in whose}
+    alone = []
     for account, failing in found.items():
-        name, known = f"doctor --scope {account}" if account else "doctor", before[account]
+        name, known = whose[account], before[account]
         if failing is None:
-            raise Failed("doctor", f"{name} gives no result: {said[account][1]}")
+            raise Failed("doctor", f"{name} gives no result: {said[account].why}")
+        if known is None and failing:
+            alone.append(f"{name} fails this, and that of the version before gives no result to compare: {'; '.join(failing.values())}")
         if known is not None and (more := [text for key, text in failing.items() if key not in known]):
             raise Failed("doctor", f"{name}: {'; '.join(more)}")
-    for account, (out, _) in said.items():
-        _keep_result(vault, account, out)
+    for account, one in said.items():
+        _keep_result(vault, account, one.out)
+    return alone
 
 
-def _failing(said: str) -> dict[tuple[str, str | None], str] | None:
+def _failing(said: _Said) -> dict[tuple[str, str | None], str] | None:
     """What a doctor's document says is broken, but for the line on the
-    version; None when it is no such document."""
+    version. None when it is no such document, or when the doctor ended as
+    one that fails and names nothing that does."""
     try:
-        return {(one["id"], one["subject"]): f"{one['id']}: {one['detail']}"
-                for one in json.loads(said)["checks"] if one["status"] == "fail" and one["id"] != "version"}
+        failing = [one for one in json.loads(said.out)["checks"] if one["status"] == "fail"]
+        named = {(one["id"], one["subject"]): f"{one['id']}: {one['detail']}" for one in failing if one["id"] != "version"}
     except (ValueError, KeyError, TypeError, RecursionError):
         return None
+    return None if said.code and not failing else named
 
 
 def _keep_result(vault: Path | None, account: str | None, said: str) -> None:

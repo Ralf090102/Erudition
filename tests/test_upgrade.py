@@ -769,7 +769,7 @@ def test_check_names_a_leftover_prev_and_exits_as_the_run_would(world, capsys, p
     ("wrong-version", f"the new install holds no erudition_mcp-{PIN}.dist-info"),
     ("other-bytes", "uv installed something else than the judged wheel: erudition/__init__.py differs"),
     ("one-more", "uv installed something else than the judged wheel: erudition/more.py isn't in it"),
-    ("too-old", "this uv doesn't know --exclude-newer-package; update uv"),
+    ("too-old", "this uv doesn't know --exclude-newer-package, which came with 0.8.4; update uv"),
     ("bad-date", "error: invalid value 'soon' for '--exclude-newer <EXCLUDE_NEWER>'"),
 ])
 def test_uv_exiting_0_without_a_good_install_is_rolled_back(world, capsys, monkeypatch, mode, reason):
