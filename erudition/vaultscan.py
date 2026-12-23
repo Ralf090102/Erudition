@@ -395,11 +395,11 @@ class _Walk:
         folders, files = [], []
         for entry in entries:
             rel = f"{folder}/{entry.name}" if folder else entry.name
-            if _is_link(entry):
+            if is_link := _is_link(entry):
                 self.links[rel] = os.path.realpath(entry.path)
             if _is_folder(entry):
                 folders.append(entry.name)
-                if not entry.name.startswith(".") and not entry.is_symlink():
+                if not entry.name.startswith(".") and not (is_link and (entry.is_symlink() or lint.is_junction(entry.path))):
                     yield rel, entry.path
             else:
                 files.append(entry.name)
@@ -418,8 +418,10 @@ class _Walk:
 
 
 def _is_link(entry: os.DirEntry[str]) -> bool:
+    """Whether it can lead elsewhere, or be kept elsewhere: only the first
+    is a link a walk stops at."""
     if sys.platform == "win32":
-        # platform: a junction is no symlink on Windows, and `os.walk` goes into it.
+        # platform: a junction is no symlink on Windows, and a cloud drive marks its files and folders with a tag too.
         return entry.is_symlink() or bool(entry.stat(follow_symlinks=False).st_reparse_tag)
     return entry.is_symlink()
 

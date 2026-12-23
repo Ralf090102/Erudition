@@ -15,6 +15,7 @@ from collections import Counter
 from collections.abc import Callable
 from pathlib import Path
 from stat import S_ISREG
+from typing import Any
 
 import pytest
 
@@ -54,7 +55,15 @@ class Steps:
         self.vault, self.random = vault, random.Random(seed)
 
     def _files(self) -> list[Path]:
-        return sorted(path for path in self.vault.rglob("*") if path.is_file())
+        """Looked for through no link: those lead in circles."""
+        found, folders = [], [self.vault]
+        while folders:
+            for path in folders.pop().iterdir():
+                if path.is_file():
+                    found.append(path)
+                elif path.is_dir() and not ui_world.is_link(path):
+                    folders.append(path)
+        return sorted(found)
 
     def _place(self) -> str:
         folder = self.random.choice(["", "A/", "A/B/", "C/", ".hidden/"])
@@ -85,12 +94,15 @@ class Steps:
             shutil.move(source, target)
 
     def link(self) -> None:
-        """A folder of the vault leads out of it, and where a file may be
-        linked, a note leads to another one or to nowhere."""
+        """A folder of the vault leads out of it or back to one it lies in,
+        and where a file may be linked, a note leads to another one or to
+        nowhere."""
         outside = self.vault.parent / "outside"
         write(outside, "far.md", self.random.choice(TEXTS))
         path = self.vault / self._place()
-        targets = [outside] if sys.platform == "win32" else [outside, outside / "far.md", outside / "nowhere.md", *self._files()]
+        targets = [outside, self.vault, path.parent]
+        if sys.platform != "win32":
+            targets += [outside / "far.md", outside / "nowhere.md", *self._files()]
         if not os.path.lexists(path):
             path.parent.mkdir(exist_ok=True, parents=True)
             ui_world.link(path, self.random.choice(targets))
@@ -108,6 +120,99 @@ def test_it_is_a_fresh_scan_after_each_of_500_random_changes(vault):
     for n in range(500):
         step = steps.take()
         assert told(kept.scan()) == told(lint.scan_vault(vault)), f"step {n}: {step}"
+
+
+class Listed:
+    """`os.scandir`, but its entries say of a file or folder what `said(the
+    entry, whether links are followed, the real answer)` gives. Stands in for
+    what a file system's list of a folder can say."""
+
+    def __init__(self, monkeypatch, said: Callable[[os.DirEntry[str], bool, os.stat_result], Any]):
+        real = os.scandir
+
+        class Entry:
+            def __init__(self, entry: os.DirEntry[str]):
+                self._entry = entry
+
+            def __getattr__(self, name: str) -> Any:
+                return getattr(self._entry, name)
+
+            def stat(self, *, follow_symlinks: bool = True) -> Any:
+                return said(self._entry, follow_symlinks, self._entry.stat(follow_symlinks=follow_symlinks))
+
+        class Entries:
+            def __init__(self, path: Any = "."):
+                self._found = real(path)
+
+            def __enter__(self) -> Entries:
+                return self
+
+            def __exit__(self, *_: object) -> None:
+                self._found.close()
+
+            def __iter__(self) -> Entries:
+                return self
+
+            def __next__(self) -> Entry:
+                return Entry(next(self._found))
+
+        monkeypatch.setattr(os, "scandir", Entries)
+
+
+LINKED = {
+    "to its own folder": {"A/on": "A"},
+    "to the vault": {"A/on": "."},
+    "to a sibling": {"A/on": "B"},
+    "out of the vault": {"A/on": "../outside"},
+    "from two folders to each other": {"A/on": "B", "B/back": "A"},
+    "twice to its own folder": {"A/on": "A", "A/on too": "A"},
+}
+"""Folders linked into a vault: where each link lies, and where it leads."""
+
+
+@pytest.mark.parametrize("way", list(LINKED))
+def test_no_walk_goes_through_a_linked_folder_and_what_is_behind_it_is_found_by_name(vault, way):
+    for rel in ("A/a.md", "B/b.md", "../outside/far.md"):
+        settled(write(vault, rel, "# One\n"))
+    for rel, to in LINKED[way].items():
+        ui_world.link(vault / rel, (vault / to).resolve())
+    kept = vaultscan.Kept(vault)
+    scan = kept.scan()
+    assert list(scan.files) == list(scan.notes) == ["A/a.md", "B/b.md"]
+    assert told(scan) == told(lint.scan_vault(vault)) and lint.file_mtimes(vault) == scan.files
+    assert [rel for rel, _ in access._notes(vault)] == [rel for rel, _ in access._notes(vault, scan)] == ["A/a.md", "B/b.md"]
+    assert {rel: place for rel, place in scan.links.items() if rel} == {
+        rel: os.path.realpath(vault / to) for rel, to in LINKED[way].items()}
+    behind = {"A": "a.md", "B": "b.md", ".": "A/a.md", "../outside": "far.md"}
+    for n, (rel, to) in enumerate(LINKED[way].items()):
+        folder, name = rel.split("/")
+        note = f"{rel}/{behind[to]}"
+        assert name in scan.folders[folder].folders and rel not in scan.folders
+        assert scan.has(note) and not scan.has(f"{rel}/none.md") and scan.text(note) == kept.scan().text(note)
+        assert scan.folders_in(rel) == tuple(sorted(path.name for path in (vault / to).iterdir() if path.is_dir()))
+        settled(write(vault / to, behind[to], f"# Another {n}\n"), 50 - n)
+        assert kept.scan().text(note) == f"# Another {n}\n"
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows marks folders so")
+def test_a_folder_a_cloud_drive_keeps_is_walked(vault, monkeypatch):
+    """Windows marks it with a tag, as it marks a junction with another one.
+    OneDrive's tag is made up here: no test can have a folder of its own."""
+    write(vault, "Cloud/a.md", "# a\n")
+    real = os.lstat
+    onedrive = os.stat_result(tuple(real(vault / "Cloud"))[:10], {"st_reparse_tag": 0x9000001A})
+    monkeypatch.setattr(os, "lstat", lambda path, **kwargs: onedrive if str(path) == str(vault / "Cloud") else real(path, **kwargs))
+    Listed(monkeypatch, lambda entry, follows, found: onedrive if entry.name == "Cloud" and not follows else found)
+    scan = vaultscan.Kept(vault).scan()
+    assert list(scan.files) == list(lint.file_mtimes(vault)) == [rel for rel, _ in access._notes(vault)] == ["Cloud/a.md"]
+
+
+def test_two_links_that_lead_to_each_other_hold_nothing(vault):
+    write(vault, "A/a.md", "# a\n")
+    ui_world.link_in_a_circle(vault / "A/one", vault / "A/two")
+    scan = vaultscan.Kept(vault).scan()
+    assert told(scan) == told(lint.scan_vault(vault)) and list(scan.files) == ["A/a.md"]
+    assert {"A/one", "A/two"} <= scan.links.keys() and not scan.has("A/one/a.md") and scan.folders_in("A/one") == ()
 
 
 def settled(path: Path, seconds_ago: float = 60) -> Path:
@@ -384,6 +489,31 @@ def test_each_reader_says_the_same_from_the_kept_notes_as_from_the_disk(world, v
     assert told_of == (["01-Projects/Garden-2/Garden-2.md", "01-Projects/Bakery/Bakery.md", "01-Projects/Garden/Shed/Shed.md",
                         "01-Projects/Garden/Pond/Pond.md", "01-Projects/Bakery/Tart/Tart.md", None, told_of[6], None] if viewer == "personal"
                        else [None, "01-Projects/Bakery/Bakery.md", None, None, None, None, None, None])
+
+
+@pytest.mark.parametrize("viewer, bakery", [("personal", None), ("acme", "Bakery")])
+@pytest.mark.parametrize("way", list(LINKED))
+def test_an_account_may_see_the_same_beside_a_linked_folder_with_the_kept_notes_as_from_the_disk(tmp_path, monkeypatch, way, viewer, bakery):
+    """A is a project of the personal account and B is acme's. A note behind
+    a link is no second one of its name, which would hide both."""
+    vault = page_world.build(tmp_path, monkeypatch)
+    write(vault, "../outside/Bakery.md", "# Another\n")
+    projects = {"A": "01-Projects/Garden", "B": "01-Projects/Bakery"}
+    for rel, to in LINKED[way].items():
+        folder, name = rel.split("/")
+        ui_world.link(vault / projects[folder] / name, (vault / projects.get(to, to)).resolve())
+    view = views(vault)[viewer]
+
+    def seen(scan: vaultscan.Scan | None) -> dict[str, object]:
+        account = dataclasses.replace(view, scan=scan) if view else None
+        files = reader._Files(vault, account, scan)
+        return {"project notes": access._project_notes(vault, "01-Projects", scan), "projects": account and account.projects(),
+                "bakery": account and account.project_named("BAKERY"), "notes": [(rel, files.readable(rel)) for rel in files.known]}
+
+    found = seen(None)
+    assert seen(vaultscan.Kept(vault).scan()) == found and found["bakery"] == bakery
+    assert found["project notes"] == ["01-Projects/Bakery/Bakery.md", "01-Projects/Garden/Garden.md"]
+    assert not any("/on" in rel or "/back" in rel for rel, _ in found["notes"])
 
 
 # --- what access decides ------------------------------------------------------------------------
