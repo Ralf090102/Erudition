@@ -670,9 +670,8 @@ class _Sessions:
             asked = {transcript.path: transcript for transcript in wanted}
             self.queue = {**asked, **{path: other for path, other in self.queue.items() if path not in asked}}
             if self.worker is None or not self.worker.is_alive():
-                worker = threading.Thread(target=self._run, name="memory-tidy", daemon=True)
-                worker.start()
-                self.worker = worker
+                self.worker = threading.Thread(target=self._run, name="memory-tidy", daemon=True)
+                self.worker.start()
             self.news.notify_all()
             return self.news.wait_for(lambda: self.stopped or not asked.keys() & self.queue.keys(),
                                       max(until - time.monotonic(), 0)) and not self.stopped
@@ -923,7 +922,7 @@ class Tidying:
             if stamp is None or stamp.place or not S_ISREG(stamp.kind) or not _KEPT_FILE.fullmatch(path.name):
                 continue
             keep = sources.made(("kept", path), {path: stamp}, partial(_Keep.read, path, stamp.mtime / 1e9, sources.now))
-            ends = min(keep.at, sources.now) + KEEP
+            ends = keep.at + KEEP
             if ends <= sources.now or keep.text and texts.get(path.stem, keep.text) != keep.text:
                 over.add(path.stem)
                 continue

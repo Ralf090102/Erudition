@@ -413,7 +413,7 @@ FOLDER_READ = {
     # A search of the folder, and a command that stands in it.
     "grep -rn words <F>": GARDENS, "grep words <F>/*.md": GARDENS, "rg words <F>": GARDENS, "rg -l words <F>/": GARDENS, "ls | grep -r words <F>": GARDENS,
     "cd <F> && cat *.md": GARDENS, "cd <F>; grep -rn words .": GARDENS, "cd <F> && rg words": GARDENS, "cd <F> && grep -rn style.md": GARDENS,
-    "(cd <F> && tail -3 *.md)": GARDENS, "cd <F> && python tool.py": GARDENS, "pushd <F>; cat *": GARDENS,
+    "(cd <F> && tail -3 *.md)": GARDENS, "cd <F> && python tool.py": GARDENS, "cd <F> && ./tool.py": GARDENS, "pushd <F>; cat *": GARDENS,
     "cd <P> && cat memory/*.md": GARDENS, "cd <P>/memory/../memory && cat ./*.md": GARDENS, "cd ~/.claude/projects; cat ./-code-garden/memory/*": GARDENS,
     "cd /tmp || exit; cd <P>; cat memory/*.md": GARDENS, "cd <P>; (cd /tmp && ls); cat memory/*.md": GARDENS,
     # A program that is given the folder, or a script that names it.
@@ -1106,7 +1106,7 @@ def test_a_kept_file_that_leads_elsewhere_is_never_followed(world, tidying, unti
     ui_world.link(path, elsewhere)
     there = elsewhere.read_bytes()
     assert answer(tidying) == untidy
-    assert tidying.bring_back(None) == untidy
+    assert tidying.bring_back(None) == untidy and path.is_symlink(), "it is none of the viewer's"
     assert tidying.keep(None, memory, True) == {**untidy, "unopened": [], "kept": 1}
     assert elsewhere.read_bytes() == there and not path.is_symlink()
 
