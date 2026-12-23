@@ -754,6 +754,32 @@ def test_str_replace_in_note_auto_commit_produces_a_tagged_commit(reload_server,
     assert "erudition: edit idea.md" in log
 
 
+def test_a_failed_auto_commit_tells_the_owner_what_git_said(reload_server, vault_path):
+    """A work account hears that it failed and no more (test_canary_v6.py)."""
+    _init_repo(vault_path)
+    server = reload_server(ERUDITION_AUTO_COMMIT="true")
+    server.write_note("idea.md", "same\n")
+    (vault_path / "other.md").write_text("new\n", encoding="utf-8")
+
+    said = server.write_note("idea.md", "same\n", overwrite=True)
+
+    assert said.startswith("Written: idea.md (auto-commit skipped: git commit failed (") and "other.md" in said
+
+
+def test_an_account_that_isnt_known_any_more_after_its_write_hears_none_of_gits_words(reload_server, vault_path, monkeypatch):
+    _init_repo(vault_path)
+    server = reload_server(ERUDITION_AUTO_COMMIT="true")
+    server.write_note("idea.md", "same\n")
+    (vault_path / "other.md").write_text("new\n", encoding="utf-8")
+
+    def gone():
+        raise server._Refused("the access table can't be read")
+
+    monkeypatch.setattr(server, "_view", gone)
+
+    assert server._after_write("idea.md", "edit") == " (auto-commit skipped: git commit failed)"
+
+
 def test_auto_commit_off_by_default_makes_no_commit(reload_server, vault_path):
     _init_repo(vault_path)
     server = reload_server()  # no ERUDITION_AUTO_COMMIT

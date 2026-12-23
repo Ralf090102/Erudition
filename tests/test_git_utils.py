@@ -1,10 +1,12 @@
 """Unit tests for erudition/git_utils.py's best-effort commit-after-write."""
 
+import os
 import subprocess
+from pathlib import Path
 
 import pytest
 
-from erudition.git_utils import commit_write
+from erudition.git_utils import commit_write, git_output
 
 
 def _init_repo(path):
@@ -239,3 +241,95 @@ def test_only_a_linked_worktree_of_a_main_checkout_is_found(tmp_path, shape):
 
     found = linked_worktree(folder / "a.txt")
     assert found == ((folder, main) if shape == "linked worktree" else None)
+
+
+def _seeded(repo):
+    """A repo whose one commit holds `Notes/a.md` and `Notes/b.md`."""
+    _init_repo(repo)
+    (repo / "Notes").mkdir()
+    for name in ("a.md", "b.md"):
+        (repo / "Notes" / name).write_text("one\n", encoding="utf-8")
+    subprocess.run(["git", "add", "-A"], cwd=repo, check=True)
+    subprocess.run(["git", "commit", "-qm", "seed"], cwd=repo, check=True)
+
+
+def _last(repo) -> list[str]:
+    return (git_output(repo, "-c", "core.quotePath=off", "show", "--format=", "--name-status", "HEAD") or "").splitlines()
+
+
+def test_a_commit_holds_the_note_and_not_what_was_staged_beside_it(tmp_path):
+    _seeded(tmp_path)
+    for name in ("a.md", "b.md"):
+        (tmp_path / "Notes" / name).write_text("two\n", encoding="utf-8")
+    subprocess.run(["git", "add", "Notes/b.md"], cwd=tmp_path, check=True)
+
+    assert commit_write(tmp_path, "Notes/a.md", "edit") is None
+    assert _last(tmp_path) == ["M\tNotes/a.md"]
+    assert git_output(tmp_path, "status", "--porcelain") == "M  Notes/b.md\n"
+
+
+def test_a_note_with_brackets_in_its_name_is_not_taken_for_a_pattern(tmp_path):
+    _seeded(tmp_path)
+    for name in ("Plan [a].md", "Plan a.md"):
+        (tmp_path / name).write_text("x\n", encoding="utf-8")
+
+    assert commit_write(tmp_path, "Plan [a].md", "write") is None
+    assert _last(tmp_path) == ["A\tPlan [a].md"]
+    assert git_output(tmp_path, "status", "--porcelain") == '?? "Plan a.md"\n'
+
+
+@pytest.mark.parametrize("rel", ["Notes/new.md", str(Path("Notes/new.md")), "./Notes//new.md"])
+def test_a_new_note_is_committed_however_its_path_is_written(tmp_path, rel):
+    _seeded(tmp_path)
+    (tmp_path / "Notes/new.md").write_text("x\n", encoding="utf-8")
+
+    assert commit_write(tmp_path, rel, "write") is None
+    assert _last(tmp_path) == ["A\tNotes/new.md"]
+
+
+@pytest.mark.parametrize(("rel", "status"), [("notes/NEW.md", "A\tNotes/NEW.md"), ("notes/A.md", "M\tNotes/a.md")])
+def test_a_path_in_another_case_is_the_note_where_the_disk_says_so(tmp_path, rel, status):
+    _seeded(tmp_path)
+    if not (tmp_path / "NOTES").exists():
+        pytest.skip("this disk tells names apart by case")
+    (tmp_path / rel).write_text("two\n", encoding="utf-8")
+
+    assert commit_write(tmp_path, rel, "write") is None
+    assert _last(tmp_path) == [status]
+
+
+def test_a_vault_inside_a_larger_repo_commits_its_own_note(tmp_path):
+    """The path is the vault's, and another folder may hold one like it."""
+    _seeded(tmp_path)
+    (tmp_path / "vault/Notes").mkdir(parents=True)
+    (tmp_path / "vault/Notes/a.md").write_text("one\n", encoding="utf-8")
+    assert commit_write(tmp_path / "vault", "Notes/a.md", "write") is None
+    for note in ("vault/Notes/a.md", "Notes/a.md"):
+        (tmp_path / note).write_text("two\n", encoding="utf-8")
+    rel = "notes/a.md" if (tmp_path / "NOTES").exists() else "Notes/a.md"
+
+    assert commit_write(tmp_path / "vault", rel, "write") is None
+    assert _last(tmp_path) == ["M\tvault/Notes/a.md"]
+
+
+def test_a_deleted_note_is_committed_as_gone(tmp_path):
+    _seeded(tmp_path)
+    (tmp_path / "Notes/a.md").unlink()
+
+    assert commit_write(tmp_path, "Notes/a.md", "drop") is None
+    assert _last(tmp_path) == ["D\tNotes/a.md"]
+
+
+def test_without_quoting_a_warning_holds_none_of_gits_words(tmp_path, monkeypatch):
+    """git lists every changed note of the vault when it has nothing to commit."""
+    _seeded(tmp_path)
+    (tmp_path / "Notes/b.md").write_text("two\n", encoding="utf-8")
+    assert "Notes/b.md" in (commit_write(tmp_path, "Notes/a.md", "edit") or "")
+    assert commit_write(tmp_path, "Notes/a.md", "edit", quoting=False) == "auto-commit skipped: git commit failed"
+    assert commit_write(tmp_path, "Notes/none.md", "edit", quoting=False) == "auto-commit skipped: git add failed"
+
+    def refused(*args, **kwargs):
+        raise OSError(5, "Input/output error", os.fspath(tmp_path / "Notes/b.md"))
+    monkeypatch.setattr("erudition.git_utils.run_git", refused)
+    assert "b.md" in (commit_write(tmp_path, "Notes/a.md", "edit") or "")
+    assert commit_write(tmp_path, "Notes/a.md", "edit", quoting=False) == "auto-commit skipped: git could not run"

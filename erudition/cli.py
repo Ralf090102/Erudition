@@ -4,9 +4,9 @@ Subcommands: `hook <name>` (a Claude Code hook), `bootstrap` (set up this
 machine from a vault), `doctor` (check it), `lint` (check the vault's
 notes), `digest` (transcripts and commits into Log lines), `pending` (review
 draft Log lines), `access` (see, approve, export or purge access),
-`zone` (add a zone, grant or revoke it), `scope` (v5 aliases), `upgrade`
-(install the version the vault pins), `ui` (the home screen in the browser). `--version` (or `-V`) prints the
-version. With no arguments it starts the MCP server; any other first
+`zone` (add a zone, grant or revoke it), `scope` (v5 aliases), `pin` (see or
+raise the version the vault wants), `upgrade` (install it), `ui` (the home
+screen in the browser). `--version` (or `-V`) prints the version. With no arguments it starts the MCP server; any other first
 argument exits 2 naming the commands. Subcommands are dispatched before erudition.server is imported, because that module resolves
 its config at import time and can't see the hook's project folder
 ($CLAUDE_PROJECT_DIR): importing it first would make a hook fail on a
@@ -57,6 +57,7 @@ RUNNERS: dict[str, tuple[str, str]] = {
     "access": ("erudition.access_cli", "run"),
     "zone": ("erudition.access_cli", "run_zone"),
     "scope": ("erudition.access_cli", "run_scope"),
+    "pin": ("erudition.pins", "run"),
     "upgrade": ("erudition.upgrade", "run"),
     "ui": ("erudition.ui", "run"),
 }
