@@ -18,6 +18,7 @@ import os
 import re
 import subprocess
 import time
+import unicodedata
 from collections import Counter
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
@@ -158,7 +159,7 @@ def commit_write(vault_path: Path, vault_relative_path: str, action: str, *, quo
     def skipped(what: str, said: str) -> str:
         return f"auto-commit skipped: {what} ({said})" if quoting else f"auto-commit skipped: {what}"
 
-    note = Path(vault_relative_path).as_posix()
+    note = _as_the_disk_has_it(vault_path, Path(vault_relative_path).as_posix())
     # platform: where the disk takes `notes/a.md` for `Notes/a.md` (macOS, Windows), git's index still tells them apart.
     fold = ",icase" if (vault_path / note.swapcase()).exists() else ""
     try:
@@ -177,6 +178,24 @@ def commit_write(vault_path: Path, vault_relative_path: str, action: str, *, quo
         if quoting or isinstance(exc, FileNotFoundError | subprocess.TimeoutExpired):
             return f"auto-commit skipped: {_not_run(exc, 'git command timed out (possible lock contention)')}"
         return "auto-commit skipped: git could not run"
+
+
+def _as_the_disk_has_it(vault_path: Path, note: str) -> str:
+    """`note` with each part in the letter case of the folder or file it
+    leads to; a part that nothing there is called by stays as it is."""
+    found = list[str]()
+    for part in note.split("/"):
+        try:
+            names = os.listdir(vault_path.joinpath(*found))
+        except OSError:
+            names = []
+        same = [] if part in names else [name for name in names if _letters(name) == _letters(part)]
+        found.append(same[0] if same and unicodedata.normalize("NFC", same[0]) != unicodedata.normalize("NFC", part) else part)
+    return "/".join(found)
+
+
+def _letters(name: str) -> str:
+    return unicodedata.normalize("NFC", name).lower()
 
 
 _PUSH_TIMEOUT_SECONDS = 20

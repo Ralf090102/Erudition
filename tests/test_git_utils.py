@@ -298,6 +298,27 @@ def test_a_path_in_another_case_is_the_note_where_the_disk_says_so(tmp_path, rel
     assert _last(tmp_path) == [status]
 
 
+@pytest.mark.parametrize("ignorecase", ["true", "false"])
+@pytest.mark.parametrize(("rel", "status"), [
+    ("übungen/äpfel.md", "M\tÜbungen/Äpfel.md"), ("ÜBUNGEN/neu.md", "A\tÜbungen/neu.md"),
+    ("straßen/plan.md", "M\tStraßen/Plan.md"), ("straßen/fresh.md", "A\tStraßen/fresh.md"), ("notes/a.md", "M\tNotes/a.md")])
+def test_a_path_in_another_case_is_committed_as_the_disk_has_it(tmp_path, rel, status, ignorecase):
+    """git takes no `ä` for `Ä`, whatever the disk does, and only `core.ignorecase` has it take `a` for `A`."""
+    _seeded(tmp_path)
+    if not (tmp_path / "NOTES").exists():
+        pytest.skip("this disk tells names apart by case")
+    for note in ("Übungen/Äpfel.md", "Straßen/Plan.md"):
+        (tmp_path / note).parent.mkdir()
+        (tmp_path / note).write_text("one\n", encoding="utf-8")
+        assert commit_write(tmp_path, note, "write") is None
+    subprocess.run(["git", "config", "core.ignorecase", ignorecase], cwd=tmp_path, check=True)
+    (tmp_path / rel).write_text("two\n", encoding="utf-8")
+
+    assert commit_write(tmp_path, rel, "write") is None
+    assert _last(tmp_path) == [status]
+    assert git_output(tmp_path, "status", "--porcelain") == ""
+
+
 def test_a_vault_inside_a_larger_repo_commits_its_own_note(tmp_path):
     """The path is the vault's, and another folder may hold one like it."""
     _seeded(tmp_path)

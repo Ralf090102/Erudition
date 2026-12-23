@@ -909,3 +909,14 @@ def test_check_needs_a_version(releases):
     with pytest.raises(SystemExit) as ended:
         cli.main(["pin", "--check"])
     assert ended.value.code == 2
+
+
+def test_ctrl_c_ends_the_command_with_a_line(vault, capsys, monkeypatch):
+    def pressed(version):
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(pins, "judged", pressed)
+    before = {path: path.read_bytes() for path in vault.rglob("*") if path.is_file()}
+
+    assert pin(capsys, "0.24.0") == (130, ["❌ pin: stopped"])
+    assert {path: path.read_bytes() for path in vault.rglob("*") if path.is_file()} == before
