@@ -128,8 +128,11 @@ def home_folder() -> Path:
 
 def home_of(prefix: Path) -> Path | None:
     """The folder of the versions that the program with this `sys.prefix`
-    runs from, None for any other install."""
-    return prefix.parent.parent if prefix.parent.name == "versions" and rank(prefix.name) else None
+    runs from, None for any other install. The folder has the number of the
+    Erudition in it: pyenv keeps each Python in a `versions/<x.y.z>` too, and
+    an upgrade there would delete the older ones."""
+    ours = prefix.parent.name == "versions" and rank(prefix.name) and _info(prefix, prefix.name).is_dir()
+    return prefix.parent.parent if ours else None
 
 
 def command(folder: Path) -> list[str]:
@@ -489,9 +492,16 @@ def _is_named(commands: str, folders: Path, version: str) -> bool:
         for found in re.finditer(rf"/{re.escape(folders.name)}(?=/{re.escape(version)}/)", line, re.IGNORECASE):
             paths = [line[start.start():found.end()] for start in re.finditer(r"(?<!\S)/", line[:found.end()])]
             there = [path for path in paths if os.path.isdir(path)]
-            if any(os.path.samefile(path, folders) for path in there) or not paths or (changed and not there):
+            if any(_is_same(path, folders) for path in there) or not paths or (changed and not there):
                 return True
     return False
+
+
+def _is_same(path: str, folder: Path) -> bool:
+    try:
+        return os.path.samefile(path, folder)
+    except OSError:
+        return True
 
 
 def check(version: str, new: Sequence[str], old: Sequence[str], vault: Path | None, accounts: Sequence[str], folder: Path) -> None:

@@ -238,6 +238,8 @@ def test_the_version_fix_is_upgrade_and_never_an_install_by_number(tmp_path, cap
 
     monkeypatch.setattr(sys, "platform", platform)
     monkeypatch.setattr(sys, "prefix", str(tmp_path / prefix))
+    for site in ("Lib/site-packages", "lib/python3.12/site-packages"):
+        (tmp_path / prefix / site / "erudition_mcp-0.22.0.dist-info").mkdir(parents=True, exist_ok=True)
     r = doctor.Report(tmp_path, False)
 
     doctor.check_version(r, Pin("9.9.9", "file"))

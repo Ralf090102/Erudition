@@ -99,7 +99,7 @@ from typing import TYPE_CHECKING, Any, Callable
 
 if TYPE_CHECKING:
     from erudition.pins import Pin, Wheel
-    from erudition.versions import State, Versions
+    from erudition.versions import Check, State, Versions
 
 PACKAGE = "erudition-mcp"
 DIST = "erudition_mcp"
@@ -996,15 +996,17 @@ def _upgrade_beside(args: argparse.Namespace, host: Host, versions: Versions, va
         _say_problems(versions)
         return 1
 
+    check: Check = "published"
     try:
         wheel = judged(target)
+        check = "install"
+        uv = _uv(host)
+        place = _launchers_place(uv, host)
     except Refusal as why:
         if args.check:
             raise
         with _alone(versions):
-            return failed(Failed("published", str(why)))
-    uv = _uv(host)
-    place = _launchers_place(uv, host)
+            return failed(Failed(check, str(why)))
     if args.check:
         print(f"↷ upgrade: would install {target} (installed {was}){note}")
         return 0

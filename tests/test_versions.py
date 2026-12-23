@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import io
 import itertools
 import json
 import os
@@ -23,6 +24,7 @@ import sys
 import threading
 import time
 import urllib.request
+import zipfile
 from collections.abc import Awaitable, Callable
 from pathlib import Path
 
@@ -31,6 +33,7 @@ import pytest
 from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 
+import erudition
 from erudition import doctor, launch, launcher, pins, upgrade, versions
 from erudition.versions import State, Versions
 from test_pins import NOT_FOUND, pypi, release_of  # noqa: F401  (pypi is a fixture)
@@ -119,7 +122,7 @@ class Machine:
         self.shelf = shelf
         self.world, self.home, self.bin = world, world["tmp"] / "share" / "erudition", world["bin"]
         self.program = self.bin / ("erudition.exe" if WINDOWS else "erudition")
-        self.program.unlink(missing_ok=True)
+        (self.bin / "erudition").unlink()
         self.versions = Versions(self.home)
         self.versions.folders.mkdir(parents=True)
         self.pages: list[tuple[list[str], upgrade.Page]] = []
@@ -197,6 +200,13 @@ def machine(real, shelf, monkeypatch) -> Machine:  # noqa: F811
     return made
 
 
+def a_versions_folder(folder: Path, holds: str | None) -> Path:
+    """The folder of an install, as far as it tells which version it `holds`."""
+    site = folder / ("Lib/site-packages" if WINDOWS else "lib/python3.12/site-packages")
+    (site / (f"erudition_mcp-{holds}.dist-info" if holds else "pip")).mkdir(parents=True)
+    return folder
+
+
 # --- the files -------------------------------------------------------------
 
 STATE = {"result": "installed", "from": "0.22.0", "to": "0.23.0", "check": None, "at": "2026-12-24T10:00:00+01:00",
@@ -271,12 +281,15 @@ def test_the_folder_is_the_systems_own_and_a_test_can_move_it(tmp_path, monkeypa
     assert versions.home_folder() == tmp_path / "moved"
 
 
-@pytest.mark.parametrize("prefix, home", [
-    ("share/erudition/versions/0.22.0", "share/erudition"), ("uv/tools/erudition-mcp", None), ("repo/.venv", None),
-    ("share/erudition/versions/.new-0.22.0-1a2b3c4d", None), ("share/erudition/0.22.0", None)])
-def test_a_version_knows_from_its_own_folder_where_the_others_are(tmp_path, monkeypatch, prefix, home):
-    """So no variable of a repo's sends an upgrade elsewhere."""
+@pytest.mark.parametrize("prefix, holds, home", [
+    ("share/erudition/versions/0.22.0", "0.22.0", "share/erudition"), ("uv/tools/erudition-mcp", "0.22.0", None), ("repo/.venv", "0.22.0", None),
+    ("share/erudition/versions/.new-0.22.0-1a2b3c4d", "0.22.0", None), ("share/erudition/0.22.0", "0.22.0", None),
+    (".pyenv/versions/3.12.1", "0.22.0", None), (".pyenv/versions/3.12.1", None, None)])
+def test_a_version_knows_from_its_own_folder_where_the_others_are(tmp_path, monkeypatch, prefix, holds, home):
+    """So no variable of a repo's sends an upgrade elsewhere, and pyenv's
+    Pythons, which lie in a `versions` too, are never taken for ours."""
     monkeypatch.setenv("ERUDITION_HOME", str(tmp_path / "moved"))
+    a_versions_folder(tmp_path / prefix, holds)
     assert versions.home_of(tmp_path / prefix) == (tmp_path / home if home else None)
 
 
@@ -343,7 +356,7 @@ sys.exit(done.returncode)
 
 def a_uv_that_adds_a_file(tmp: Path) -> str:
     """What uv would do that took another build than the one it was given."""
-    folder = tmp / "another uv"
+    folder = tmp / "another-uv"
     folder.mkdir(exist_ok=True)
     (folder / "uv.py").write_text(ONE_MORE.format(uv=REAL_UV), encoding="utf-8")
     _command(folder, "uv", folder / "uv.py")
@@ -464,12 +477,16 @@ def ended_at(machine: Machine, step: str | None, *args: str, uv: str | None = No
 
 
 def nothing_is_there_that_nobody_compared(machine: Machine, out: list[str]) -> None:
-    """Each folder with a version's name is that release, whole, and each ✅
-    is of such a one."""
+    """Each folder with a version's name is that release, whole, file for
+    file, and each ✅ is of such a one. `upgrade.unlike` isn't asked: it is
+    what an upgrade looks with."""
     for version in filter(pins.is_version, machine.names()):
-        wheel = machine.world["pypi"].answers[f"/packages/erudition_mcp-{version}-py3-none-any.whl"]
-        [info] = upgrade.dist_infos(machine.versions.folder(version))
-        assert upgrade.unlike(wheel, info, by_path=True) is None and machine.versions.is_whole(version)
+        with zipfile.ZipFile(io.BytesIO(machine.world["pypi"].answers[f"/packages/erudition_mcp-{version}-py3-none-any.whl"])) as wheel:
+            released = {name: wheel.read(name) for name in wheel.namelist() if name.startswith("erudition/")}
+        [package] = machine.versions.folder(version).glob("**/site-packages/erudition")
+        there = {path.relative_to(package.parent).as_posix(): path.read_bytes() for path in package.rglob("*")
+                 if path.is_file() and path.parent.name != "__pycache__"}
+        assert there == released and machine.versions.is_whole(version), version
     for line in out:
         if line.startswith("✅"):
             assert line.split()[2] in machine.versions.names(), line
@@ -655,10 +672,25 @@ def test_which_command_lines_name_a_version(tmp_path, monkeypatch, command, name
     assert Versions(home).is_in_use("0.9.0") is in_use
 
 
+@posix_only
+def test_a_folder_that_goes_away_while_it_is_looked_at_is_left_alone(tmp_path, monkeypatch):
+    (tmp_path / "versions" / "0.9.0").mkdir(parents=True)
+    line = f"  612 {tmp_path}/./versions/0.9.0/bin/python"
+    monkeypatch.setattr(upgrade, "_run", lambda argv, *_, **__: subprocess.CompletedProcess(argv, 0, line, ""))
+
+    def gone(*paths):
+        raise FileNotFoundError(2, "No such file or directory")
+
+    monkeypatch.setattr(versions.os.path, "samefile", gone)
+    assert Versions(tmp_path).is_in_use("0.9.0")
+
+
 @pytest.mark.timeout(300)
-def test_the_next_upgrade_clears_away_what_was_left_and_nothing_else(machine, capsys):
+@pytest.mark.parametrize("runs", [False, pytest.param(True, marks=posix_only)], ids=["", "a session runs from it"])
+def test_the_next_upgrade_clears_away_what_was_left_and_nothing_else(machine, capsys, runs):
+    """Windows renames no folder that something runs from."""
     machine.install("0.10.5")
-    with started(machine) as session:
+    with started(machine) if runs else contextlib.nullcontext() as session:
         machine.install(OLD)
         folders = machine.versions.folders
         os.rename(folders / "0.10.5", folders / ".old-0.10.5-1a2b3c4d")
@@ -671,8 +703,9 @@ def test_the_next_upgrade_clears_away_what_was_left_and_nothing_else(machine, ca
 
         assert machine.upgrade(capsys)[0] == 0
 
-        session.stdin.close()
-    assert machine.names() == ["0.10.5", OLD, NEW, "notes"], "a session still ran from 0.10.5"
+        if session is not None:
+            session.stdin.close()
+    assert machine.names() == [*(["0.10.5"] if runs else []), OLD, NEW, "notes"]
     assert sorted(os.listdir(machine.home)) == [".notes.new", "current", "state.json", "upgrade.lock", "versions"]
     assert os.listdir(machine.bin) == [machine.program.name]
 
@@ -795,7 +828,9 @@ def test_a_uv_that_lies_in_the_current_folder_is_none(machine, capsys, found):
     machine.install(OLD)
     machine.release(NEW)
     code, out = machine.upgrade(capsys, which=lambda name: found)
-    assert (code, out) == (1, ["❌ upgrade: uv not found; install it from https://docs.astral.sh/uv/"])
+    assert (code, out) == (1, [f"❌ upgrade: {NEW} wasn't installed: it couldn't be installed (uv not found; install it from "
+                               f"https://docs.astral.sh/uv/); {OLD} is still in use"])
+    assert (machine.told()["result"], machine.told()["check"]) == ("failed", "install"), "the page's button reads it there"
 
 
 @pytest.mark.timeout(300)
@@ -841,7 +876,7 @@ def test_a_page_server_that_ran_is_started_by_the_new_versions_own_program(machi
 @pytest.mark.parametrize("prefix, own", [("share/erudition/versions/0.22.0", True), ("uv/tools/erudition-mcp", False)])
 def test_what_a_hook_starts_names_the_folder_of_its_version(tmp_path, monkeypatch, prefix, own):
     """On macOS `ps` may name the system's Python for `python -m erudition`."""
-    monkeypatch.setattr(sys, "prefix", str(tmp_path / prefix))
+    monkeypatch.setattr(sys, "prefix", str(a_versions_folder(tmp_path / prefix, "0.22.0")))
     start = [str(tmp_path / prefix / versions.PYTHON), "-P", *(["-m", "erudition"] if WINDOWS else [str(tmp_path / prefix / "bin/erudition")])]
     started: list = []
     monkeypatch.setattr(launch, "launch_detached", lambda argv, vault, **how: started.append((argv, vault, how["cwd"])))
@@ -953,14 +988,6 @@ def test_an_index_that_the_user_or_a_repo_names_is_never_asked(machine, elsewher
     assert elsewhere.asked == []
 
 
-TELLS = """
-import json, subprocess, sys
-with open({log!r}, "a", encoding="utf-8") as file:
-    file.write(json.dumps(sys.argv[1:]) + "\\n")
-sys.exit(subprocess.run([{uv!r}, *sys.argv[1:]], timeout=120).returncode)
-"""
-
-
 @pytest.mark.timeout(300)
 @pytest.mark.parametrize("named", [True, False])
 def test_uv_is_told_which_python_the_version_needs(machine, capsys, monkeypatch, named):
@@ -969,18 +996,16 @@ def test_uv_is_told_which_python_the_version_needs(machine, capsys, monkeypatch,
     `UV_PYTHON` is theirs to choose."""
     machine.install(OLD)
     machine.release(NEW)
-    folder, log = machine.world["tmp"] / "telling uv", machine.world["tmp"] / "uv-asked.jsonl"
-    folder.mkdir()
-    (folder / "uv.py").write_text(TELLS.format(uv=REAL_UV, log=str(log)), encoding="utf-8")
-    _command(folder, "uv", folder / "uv.py")
     if not named:
         monkeypatch.delenv("UV_PYTHON")
+    asked, run = [], upgrade._run
+    monkeypatch.setattr(upgrade, "_run", lambda argv, *args, **how: asked.append(argv) or run(argv, *args, **how))
 
-    code, out = machine.upgrade(capsys, which=lambda name: str(folder / ("uv.cmd" if WINDOWS else "uv")))
+    code, out = machine.upgrade(capsys)
 
     assert code == 0, out
-    [made] = [argv for argv in map(json.loads, log.read_text(encoding="utf-8").splitlines()) if argv[0] == "venv"]
-    assert made[1:-1] == ["--relocatable", "--no-project", "--no-config", *([] if named else ["--python", ">=3.11"])]
+    [made] = [argv for argv in asked if argv[:2] == [REAL_UV, "venv"]]
+    assert made[2:-1] == ["--relocatable", "--no-project", "--no-config", *([] if named else ["--python", ">=3.11"])]
 
 
 # --- on Windows alone ------------------------------------------------------
@@ -1055,7 +1080,7 @@ def test_an_install_that_is_reached_another_way_with_a_session_running(machine, 
 # --- three releases of this repo -------------------------------------------
 
 RELEASES = FIRST, SECOND, THIRD = "0.90.1", "0.90.4", "0.90.5"
-REPO = Path(__file__).resolve().parent.parent
+REPO = Path(erudition.__file__).resolve().parent.parent
 BY_THE_VERSION_IN_USE = """
 import sys
 from erudition import pins, upgrade
