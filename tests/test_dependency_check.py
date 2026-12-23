@@ -710,3 +710,34 @@ def test_a_long_list_of_reasons_is_cut_in_the_comment_and_whole_in_the_log(inico
     assert comment.count("- `newcomer-") == 40
     assert comment.endswith("- and 60 more, in the log of the run")
     assert iniconfig.log.count("no: `newcomer-") == 100
+
+
+@pytest.mark.parametrize("change", [
+    lambda text: text + "# a comment\n",
+    lambda text: "\n".join([text, INICONFIG[0]]),
+])
+def test_a_lock_that_changes_without_a_package_changing_waits(iniconfig, change):
+    """No finding at all must not read as "all of them pass"."""
+    text = lock(INICONFIG[0])
+    iniconfig.start({"uv.lock": text})
+    iniconfig.push({"uv.lock": change(text)})
+    verdict, comment = iniconfig.judge()
+    assert verdict == "wait"
+    assert "- `uv.lock`: it changed and none of its packages did" in comment
+
+
+def test_a_workflow_that_isnt_text_waits(actions):
+    """Two broken bytes read as the same sign, so a change from one to the other must not go unseen."""
+    pin = f"actions/checkout@{CHECKOUT_431} # v4.3.1"
+    actions.start({WORKFLOW: workflow(pin)})
+    new = actions.tag("actions/checkout", "v4.4.0")
+    for text, last in ((workflow(pin), b"# \xff\n"), (workflow(f"actions/checkout@{new} # v4.4.0"), b"# \xfe\n")):
+        (actions.folder / WORKFLOW).write_bytes(text.encode() + last)
+        git(actions.folder, "add", "-A")
+        if last == b"# \xff\n":
+            git(actions.folder, "commit", "-q", "-m", "base")
+            actions.base = git(actions.folder, "rev-parse", "HEAD")
+    actions.push({})
+    verdict, comment = actions.judge()
+    assert verdict == "wait"
+    assert f"- `{WORKFLOW}`: the check can't read it" in comment

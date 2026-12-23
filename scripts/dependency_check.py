@@ -255,12 +255,15 @@ def judge_lock(before: bytes, after: bytes, opener) -> list[Finding]:
         gone = [package for package in old.get(name, []) if package not in new.get(name, [])]
         came = [package for package in new.get(name, []) if package not in old.get(name, [])]
         findings += judge_package(name, gone, came, opener)
-    return findings
+    return findings or [Finding(False, f"`{LOCK}`", "it changed and none of its packages did")]
 
 
 def changed_pins(before: bytes, after: bytes) -> set[tuple[Pin, Pin]]:
     """The pins that changed, when nothing else in the workflow did."""
-    old, new = (data.decode("utf-8", "replace").split("\n") for data in (before, after))
+    try:
+        old, new = (data.decode("utf-8").split("\n") for data in (before, after))
+    except UnicodeDecodeError as error:
+        raise Unsure("the check can't read it") from error
     pins = set()
     for was, now in zip(old, new, strict=False):
         if was != now:
