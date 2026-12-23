@@ -9,6 +9,12 @@ It starts the version that `current` names and gives back its exit code. When
 `current` can't be used, that is the newest whole version, with a line on
 stderr. `read` is also how every other reader of `current` and `state.json`
 reads them (`erudition.versions`).
+
+`hook git-guard` with `--scope` decides whether a work account's command runs,
+and Claude Code blocks a command on exit 2 alone. So both launchers ask the
+version with the few lines of `ASK`, which end with `YES` once it has let the
+command through. Any other end is 2: of a version that is damaged, that was
+killed, or that never came to say anything.
 """
 
 from __future__ import annotations
@@ -18,9 +24,24 @@ import re
 import sys
 import time
 
+TYPE_CHECKING = False
+if TYPE_CHECKING:
+    from collections.abc import Callable
+    from typing import Any
+
 HOME = "@HOME@"
 VERSION = re.compile(r"(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})\.(0|[1-9][0-9]{0,8})")
 READ_TRIES, READ_PAUSE = 5, 0.01
+YES = 77
+ASK = """import sys
+del sys.argv[0]
+try:
+    from erudition.cli import main
+    said = main()
+except SystemExit as end:
+    said = end.code
+sys.exit(@YES@ if said == 0 else 2)
+""".replace("@YES@", str(YES))
 
 
 def read(path: str) -> bytes | None:
@@ -56,8 +77,20 @@ def python(home: str, version: str) -> str:
     return os.path.join(home, "versions", version, "Scripts", "python.exe")
 
 
+def program(home: str, version: str) -> str:
+    return os.path.join(home, "versions", version, "Scripts", "erudition.exe")
+
+
+def has(path: str) -> bool:
+    """Whether a file is there and holds something."""
+    try:
+        return os.path.isfile(path) and os.path.getsize(path) > 0
+    except OSError:
+        return False
+
+
 def is_whole(home: str, version: str) -> bool:
-    return os.path.isfile(python(home, version)) and os.path.isfile(os.path.join(home, "versions", version, "Scripts", "erudition.exe"))
+    return has(python(home, version)) and has(program(home, version))
 
 
 def newest(home: str) -> str | None:
@@ -79,13 +112,18 @@ def choose(home: str) -> str | None:
 
 
 def say(text: str) -> None:
-    print(f"erudition: {text}", file=sys.stderr, flush=True)
+    # platform: Windows gives a program's stderr the old code page, and None when it was closed.
+    if sys.stderr is not None:
+        sys.stderr.buffer.write(f"erudition: {text}\n".encode("utf-8", "backslashreplace"))
+        sys.stderr.buffer.flush()
+
+
+def is_guard(args: list[str]) -> bool:
+    return "hook" in args and "git-guard" in args and any(arg == "--scope" or arg.startswith("--scope=") for arg in args)
 
 
 def code_for_nothing(args: list[str]) -> int:
-    # platform: Claude Code lets a command through unless its hook exits 2, whatever else went wrong.
-    scoped = any(arg == "--scope" or arg.startswith("--scope=") for arg in args)
-    return 2 if scoped and "hook" in args and "git-guard" in args else 127
+    return 2 if is_guard(args) else 127
 
 
 def start(argv: list[str]) -> int:
@@ -95,20 +133,20 @@ def start(argv: list[str]) -> int:
 
     # platform: Ctrl-C reaches every process of the console; the version decides what it does, and this one waits for it.
     signal.signal(signal.SIGINT, signal.SIG_IGN)
+    put_into_job = ends_with_this_process()
     child = subprocess.Popen(argv, executable=argv[0], close_fds=False)
-    job = end_with_this_process(child)
-    code = child.wait()
-    del job
-    return code
+    put_into_job(child)
+    return child.wait()
 
 
-def end_with_this_process(child: object) -> object:
-    """Put the child into a job that Windows closes, and so ends the child,
-    when this process ends in whatever way. What the child itself starts is
-    outside the job, as with the launchers of uv and pip: the page's server
-    and the digest live on. The job, to be held until the child has ended."""
+def ends_with_this_process() -> Callable[[Any], object]:
+    """What puts a child into a job that Windows closes, and so ends the
+    child, when this process ends in whatever way. What the child itself
+    starts is outside the job, as with the launchers of uv and pip: the page's
+    server and the digest live on. The job is made before the child, which
+    else has started others by then."""
     if sys.platform != "win32":
-        return None
+        return lambda child: None
     import ctypes
     from ctypes import wintypes
 
@@ -135,8 +173,7 @@ def end_with_this_process(child: object) -> object:
     limits = Extended()
     limits.Basic.LimitFlags = kill_on_close | silent_breakaway
     kernel32.SetInformationJobObject(job, extended_limits, ctypes.byref(limits), ctypes.sizeof(limits))
-    kernel32.AssignProcessToJobObject(job, int(child._handle))  # type: ignore[attr-defined]
-    return job
+    return lambda child: kernel32.AssignProcessToJobObject(job, int(child._handle))
 
 
 def run(home: str, args: list[str]) -> int:
@@ -144,6 +181,8 @@ def run(home: str, args: list[str]) -> int:
     if version is None:
         say(f"no version under {os.path.join(home, 'versions')} can run; install one: uv tool install --force erudition-mcp")
         return code_for_nothing(args)
+    if is_guard(args):
+        return 0 if start([python(home, version), "-P", "-c", ASK, program(home, version), *args]) == YES else 2
     return start([python(home, version), "-P", "-m", "erudition", *args])
 
 

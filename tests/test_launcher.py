@@ -10,7 +10,9 @@ is the small package below. The tests in `test_versions.py` that are marked
 
 from __future__ import annotations
 
+import contextlib
 import hashlib
+import itertools
 import json
 import os
 import shutil
@@ -20,6 +22,7 @@ import sys
 import time
 import venv
 from collections import Counter
+from collections.abc import Callable
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -35,7 +38,7 @@ PROGRAMS = {"posix": ("bin/erudition", "bin/python"), "windows": ("Scripts/erudi
 BASE_PYTHON = Path(getattr(sys, "_base_executable", sys.executable))
 
 STAND_IN = '''
-import hashlib, json, os, sys, time
+import hashlib, json, os, subprocess, sys, time
 
 VERSION = {version!r}
 
@@ -59,10 +62,27 @@ def main():
         return 0
     if asked == ["wait"]:
         tell()
-        time.sleep(float(sys.argv[2]))
+        try:
+            time.sleep(float(sys.argv[2]))
+        except KeyboardInterrupt:
+            time.sleep(0.5)
+            return 7
+        return 0
+    if asked == ["detach"]:
+        tell(child=detached())
         return 0
     tell()
     return 0
+
+
+def detached():
+    """As `erudition/launch.py` starts the digest and the page's server."""
+    argv, streams = [sys._base_executable, "-c", "import time; time.sleep(60)"], dict.fromkeys(("stdin", "stdout", "stderr"), subprocess.DEVNULL)
+    flags = subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+    try:
+        return subprocess.Popen(argv, creationflags=flags | subprocess.CREATE_BREAKAWAY_FROM_JOB, **streams).pid
+    except OSError:
+        return subprocess.Popen(argv, creationflags=flags, **streams).pid
 '''
 PROGRAM_TEXT = """#!/bin/sh
 '''exec' "$(dirname -- "$0")/python" "$0" "$@"
@@ -152,11 +172,21 @@ def test_the_version_gets_the_arguments_and_the_input_and_gives_back_the_rest(tm
         assert (said["version"], os.path.realpath(said["cwd"])) == ("0.22.0", os.path.realpath(machine.repo))
 
 
+def shell_named(name: str) -> str:
+    """The shell's full path. On Windows the first `bash` on the PATH can be
+    that of WSL, which is another system: Git's own is the one that counts."""
+    found = shutil.which(name)
+    if WINDOWS and name == "bash":
+        inside = Path(subprocess.run(["git", "--exec-path"], capture_output=True, text=True, encoding="utf-8", timeout=30, check=True).stdout.strip())
+        found = next((str(folder / "bin/bash.exe") for folder in inside.parents if (folder / "bin/bash.exe").is_file()), None)
+    if found is None:
+        pytest.skip(f"no {name} here")
+    return found
+
+
 @pytest.mark.parametrize("shell", ["cmd", "powershell", "pwsh", "bash"] if WINDOWS else ["sh", "bash", "dash", "zsh"])
 def test_every_shell_of_the_system_starts_it_by_its_name(tmp_path, shell):
-    found = shutil.which(shell)
-    if found is None:
-        pytest.skip(f"no {shell} here")
+    found = shell_named(shell)
     machine = Machine(tmp_path, "windows" if WINDOWS else "posix", "0.22.0")
     options = {"cmd": ["/d", "/c"], "powershell": ["-NoProfile", "-Command"], "pwsh": ["-NoProfile", "-Command"]}.get(shell, ["-c"])
     line = "erudition read 2; exit $LASTEXITCODE" if "-Command" in options else "erudition read 2"
@@ -173,9 +203,7 @@ def test_every_shell_of_the_system_starts_it_by_its_name(tmp_path, shell):
 @pytest.mark.parametrize("current", [b"0.22.0\n", b""], ids=["as it is", "by falling back"])
 def test_each_shell_that_can_be_the_systems_reads_the_launcher(tmp_path, shell, current):
     """`/bin/sh` is bash on macOS, where it can be set to the others, and dash or bash on Linux."""
-    found = shutil.which(shell)
-    if found is None:
-        pytest.skip(f"no {shell} here")
+    found = shell_named(shell)
     machine = Machine(tmp_path, "posix", "0.9.0", "0.22.0", "0.21.10")
     (machine.home / "current").write_bytes(current)
     (tmp_path / "sh").symlink_to(found)
@@ -239,7 +267,13 @@ UNUSABLE = {
     "a path to a version": b"../versions/0.9.0\n", "dots": b"..\n", "zero bytes": bytes(8), "a version that isn't there": b"0.23.0\n",
     "a folder without its program": b"0.24.0\n", "a folder without its python": b"0.25.0\n", "a hidden folder": b".new-0.26.0-x\n",
     "a carriage return": b"0.9.0\r\n", "two words": b"0.9.0 0.9.0\n", "not utf-8": b"\xff\xfe\n",
+    "a second line": b"0.9.0\n0.22.9\n", "a blank line after it": b"0.9.0\n\n", "the start of a second line": b"0.9.0\n0",
+    "spaces round it": b"  0.9.0 \n", "a tab after it": b"0.9.0\t\n", "a backslash": b"0.9.0\\\n", "ten digits": b"0.22.1234567890\n",
+    "a zero in front": b"0.030.0\n", "a small two": "0.9.²\n".encode(), "another alphabet's digits": "٠.٩.٠\n".encode(),
+    "long and without a line break": b"0" * 100_000,
 }
+"""What `current` can hold that isn't a version and a line break. A zero byte
+inside the line isn't here: the shells drop it, each in its own way."""
 
 
 _BROKEN: dict[str, Machine] = {}
@@ -253,7 +287,7 @@ def broken(tmp_path_factory, form):
     if form in _BROKEN:
         return _BROKEN[form]
     machine, (program, python) = Machine(tmp_path_factory.mktemp("broken"), form, "0.9.0", "0.22.10", "0.22.9"), PROGRAMS[form]
-    for name, gone in (("0.24.0", program), ("0.25.0", python), (".new-0.26.0-x", None), ("0.27", None), ("0.030.0", None)):
+    for name, gone in (("0.24.0", program), ("0.25.0", python), (".new-0.26.0-x", None), ("0.27", None), ("0.030.0", None), ("0.22.1234567890", None)):
         folder = machine.fill(name, "0.99.0")
         if gone:
             (folder / gone).unlink()
@@ -262,12 +296,16 @@ def broken(tmp_path_factory, form):
     return machine
 
 
-@pytest.mark.parametrize("case", [*UNUSABLE, "a folder"])
-def test_with_a_current_that_cannot_be_used_the_newest_whole_version_runs(broken, case):
-    current = broken.home / "current"
+def nothing_at(current: Path) -> Path:
     if current.is_dir():
         current.rmdir()
     current.unlink(missing_ok=True)
+    return current
+
+
+@pytest.mark.parametrize("case", [*UNUSABLE, "a folder"])
+def test_with_a_current_that_cannot_be_used_the_newest_whole_version_runs(broken, case):
+    current = nothing_at(broken.home / "current")
     if case == "a folder":
         current.mkdir()
     elif (data := UNUSABLE[case]) is not None:
@@ -275,9 +313,25 @@ def test_with_a_current_that_cannot_be_used_the_newest_whole_version_runs(broken
 
     done = broken.run("read", "2", "x")
 
+    assert Versions(broken.home).current() is None, "what an upgrade reads is what the launcher reads"
     assert (done.returncode, told(done)["version"], told(done)["argv"]) == (2, "0.22.10", ["read", "2", "x"])
     [line, _] = done.stderr.decode().splitlines()
     assert line == f"erudition: {current} names no installed version; running 0.22.10"
+
+
+@posix_only
+@pytest.mark.parametrize("shell", ["bash", "dash", "zsh"])
+def test_each_shell_takes_the_same_form_of_current(broken, tmp_path, shell):
+    if broken.form != "posix":
+        pytest.skip("the launcher of Windows isn't read by a shell")
+    (tmp_path / "sh").symlink_to(shell_named(shell))
+    current = nothing_at(broken.home / "current")
+    ran = {}
+    for case, data in ((case, data) for case, data in {**UNUSABLE, "as it is": b"0.9.0\n"}.items() if data is not None):
+        current.write_bytes(data)
+        done = subprocess.run([str(tmp_path / "sh"), str(broken.program)], capture_output=True, timeout=60)
+        ran[case] = told(done)["version"]
+    assert ran == {**dict.fromkeys(ran, "0.22.10"), "as it is": "0.9.0"}
 
 
 STARTS, SWITCHES = 500, 100
@@ -285,14 +339,16 @@ STARTS, SWITCHES = 500, 100
 
 @pytest.mark.timeout(600)
 def test_no_start_fails_while_current_is_changed(tmp_path):
-    """Each start reads `current` anew; the writer is the one an upgrade uses."""
+    """Each start reads `current` anew; the writer is the one an upgrade uses
+    and never rests while something starts: with 100 changes in all, a
+    launcher on Windows that looked only once went unnoticed."""
     machine = Machine(tmp_path, "windows" if WINDOWS else "posix", "0.22.0", "0.23.0")
     there = Versions(machine.home)
     with ThreadPoolExecutor(4) as pool:
         running = [pool.submit(machine.run, "--version") for _ in range(STARTS)]
-        for turn in range(SWITCHES):
-            while sum(one.done() for one in running) < turn * STARTS // SWITCHES:
-                time.sleep(0.001)
+        for turn in itertools.count():
+            if turn >= SWITCHES and all(one.done() for one in running):
+                break
             there.switch(("0.22.0", "0.23.0")[turn % 2])
     said = Counter((done.returncode, done.stdout.strip(), done.stderr) for done in (one.result() for one in running))
     assert set(said) == {(0, b"erudition 0.22.0", b""), (0, b"erudition 0.23.0", b"")} and min(said.values()) >= STARTS // 10, said
@@ -305,33 +361,100 @@ GUARD = [("hook", "git-guard", "--scope", "acme"), ("hook", "git-guard", "--scop
     *(((), 127), (("--version",), 127), (("hook", "stop", "--scope", "acme"), 127), (("hook", "git-guard"), 127)), *((args, 2) for args in GUARD)])
 @pytest.mark.parametrize("left", ["nothing", "a hidden one", "no folder at all"])
 def test_with_no_version_at_all_a_work_accounts_command_is_not_let_through(tmp_path, form, args, code, left):
-    """Claude Code blocks a command on exit 2 alone."""
-    machine = Machine(tmp_path, form)
+    """Claude Code blocks a command on exit 2 alone. The line is UTF-8, also
+    on Windows, where a program's own way is the old code page."""
+    machine = Machine(tmp_path, form, home="a home with ü")
+    old_code_page = {"LC_ALL": "en_US.ISO8859-1"}
     if left == "a hidden one":
         machine.fill(".old-0.22.0-x", "0.22.0")
     if left == "no folder at all":
         shutil.rmtree(machine.home)
 
-    done = machine.run(*args, stdin=b"hook input")
+    done = machine.run(*args, stdin=b"hook input", env=old_code_page)
 
     assert (done.returncode, done.stdout) == (code, b"")
     [line] = done.stderr.decode().splitlines()
     assert line == f"erudition: no version under {machine.versions} can run; install one: uv tool install --force erudition-mcp"
 
 
-@pytest.mark.parametrize("args, code", [(GUARD[0], 2), (("hook", "stop"), 127)], ids=["git-guard", "another hook"])
-def test_on_windows_a_version_that_does_not_start_lets_no_work_command_through(tmp_path, args, code):
-    """On macOS and Linux the launcher has become the version by then."""
-    machine = Machine(tmp_path, "windows", "0.22.0")
-    python = machine.versions / "0.22.0" / PROGRAMS["windows"][1]
-    python.unlink()
-    python.write_text("#!/nowhere/python\n", encoding="utf-8")
-    python.chmod(0o755)
+def _package(machine: Machine) -> Path:
+    [package] = (machine.versions / "0.22.0").glob("**/site-packages/erudition")
+    return package
 
-    done = machine.run(*args)
 
-    assert (done.returncode, done.stdout) == (code, b"")
-    assert done.stderr.startswith(b"erudition: the launcher failed (")
+def _python_is(text: str) -> Callable[[Machine], None]:
+    def change(machine: Machine) -> None:
+        python = machine.versions / "0.22.0" / PROGRAMS[machine.form][1]
+        python.unlink()
+        python.write_text(text, encoding="utf-8")
+        python.chmod(0o755)
+    return change
+
+
+def _a_folder_is(which: int) -> Callable[[Machine], None]:
+    def change(machine: Machine) -> None:
+        path = machine.versions / "0.22.0" / PROGRAMS[machine.form][which]
+        path.unlink()
+        path.mkdir()
+    return change
+
+
+def _cli_is(text: str) -> Callable[[Machine], object]:
+    return lambda machine: (_package(machine) / "cli.py").write_text(text, encoding="utf-8")
+
+
+NO_ANSWER: dict[str, Callable[[Machine], object]] = {
+    "its python is empty": _python_is(""), "its python is a blank line": _python_is("\n"), "its python is gone": _python_is("#!/nowhere/python\n"),
+    "its python is another machine's": _python_is("\x7fELF\x02\x01\x01 not for here\n"), "its python is a folder": _a_folder_is(1),
+    "its program is empty": lambda machine: (machine.versions / "0.22.0" / PROGRAMS[machine.form][0]).write_text("", encoding="utf-8"),
+    "its program is a folder": _a_folder_is(0),
+    "its package is gone": lambda machine: shutil.rmtree(_package(machine)),
+    "its files are empty": lambda machine: [path.write_text("", encoding="utf-8") for path in _package(machine).glob("*.py")],
+    "its pyvenv.cfg is gone": lambda machine: (machine.versions / "0.22.0/pyvenv.cfg").unlink(),
+    "it says nothing": _cli_is("def main():\n    pass\n"), "it ends before it has said it": _cli_is("import os\nos._exit(0)\n"),
+    "it says 1": _cli_is("def main():\n    return 1\n"), "it is killed": _cli_is("import os, signal\nos.kill(os.getpid(), signal.SIGTERM)\n"),
+}
+
+
+@pytest.mark.parametrize("beside", [(), ("0.21.0",)], ids=["alone", "with an older one"])
+@pytest.mark.parametrize("change", NO_ANSWER.values(), ids=NO_ANSWER)
+def test_a_version_that_does_not_answer_lets_no_work_command_through(tmp_path, form, change, beside):
+    """An older version that is whole may answer in its place."""
+    machine = Machine(tmp_path, form, *beside, "0.22.0")
+    change(machine)
+
+    done = machine.run(*GUARD[0], stdin=b"hook input")
+
+    assert done.returncode == 2 or (beside and done.returncode == 0 and told(done)["version"] == "0.21.0"), done
+
+
+SAYS = """
+import sys
+
+def main():
+    print(sys.argv[1:], len(sys.stdin.buffer.read()))
+    print("why", file=sys.stderr)
+    {ends}
+"""
+
+
+@pytest.mark.parametrize("args", GUARD, ids=" ".join)
+@pytest.mark.parametrize("ends, code", [("return 0", 0), ("raise SystemExit(0)", 0), ("return 2", 2), ("raise SystemExit(2)", 2)])
+def test_what_the_guard_says_is_handed_on(tmp_path, form, args, ends, code):
+    machine = Machine(tmp_path, form, "0.22.0")
+    _cli_is(SAYS.format(ends=ends))(machine)
+
+    done = machine.run(*args, stdin=b"x" * 200 * 1024)
+
+    assert (done.returncode, done.stdout.decode().strip(), done.stderr.strip()) == (code, f"{list(args)} {200 * 1024}", b"why")
+
+
+@pytest.mark.parametrize("args", [("hook", "stop", "--scope", "acme"), ("hook", "git-guard"), ("doctor",)], ids=" ".join)
+@pytest.mark.parametrize("code", [0, 1, 5])
+def test_any_other_command_gives_back_its_own_code(tmp_path, form, args, code):
+    machine = Machine(tmp_path, form, "0.22.0")
+    _cli_is(f"def main():\n    return {code}\n")(machine)
+    assert machine.run(*args).returncode == code
 
 
 @posix_only
@@ -379,6 +502,49 @@ def test_a_launcher_that_is_ended_leaves_no_version_running(tmp_path):
         time.sleep(0.05)
 
 
+@windows_only
+def test_what_a_version_starts_on_its_own_outlives_the_launcher(tmp_path):
+    """The page's server and the digest: the job that ends the version with
+    its launcher must let go of what the version itself starts."""
+    from erudition.logline import _pid_alive
+
+    child = told(Machine(tmp_path, "windows", "0.22.0").run("detach"))["child"]
+    try:
+        time.sleep(1)
+        assert _pid_alive(child)
+    finally:
+        with contextlib.suppress(OSError):
+            os.kill(child, signal.SIGTERM)
+
+
+CTRL_C = """
+import ctypes, signal, subprocess, sys, time
+
+kernel32 = ctypes.WinDLL("kernel32")
+kernel32.SetConsoleCtrlHandler(None, False)
+signal.signal(signal.SIGINT, signal.SIG_IGN)
+started = subprocess.Popen(sys.argv[2:], stdout=subprocess.PIPE)
+started.stdout.readline()
+time.sleep(0.3)
+kernel32.GenerateConsoleCtrlEvent(0, 0)
+code = started.wait(30)
+with open(sys.argv[1], "w", encoding="utf-8") as file:
+    file.write(str(code))
+"""
+
+
+@windows_only
+def test_ctrl_c_ends_the_version_and_the_launcher_gives_back_its_code(tmp_path):
+    """In a console of its own, since Ctrl-C reaches each process of one. The
+    version takes half a second to end and says 7; a launcher that went first
+    would say 3221225786."""
+    machine, said = Machine(tmp_path, "windows", "0.22.0"), tmp_path / "said"
+    hidden = subprocess.STARTUPINFO(dwFlags=subprocess.STARTF_USESHOWWINDOW)  # type: ignore[attr-defined]
+    subprocess.run([sys.executable, "-c", CTRL_C, str(said), *machine.command, "wait", "30"], timeout=60, cwd=machine.repo, check=True,
+                   creationflags=subprocess.CREATE_NEW_CONSOLE, startupinfo=hidden)  # type: ignore[attr-defined]
+    assert said.read_text(encoding="utf-8") == "7"
+
+
 # --- the file itself -------------------------------------------------------
 
 T64 = "81a618f21cb87db9076134e70388b6e9cb7c2106739011b6a51772d22cae06b7"
@@ -403,7 +569,8 @@ def test_the_same_launcher_has_the_same_bytes_and_names_its_python(tmp_path):
     assert [launcher.python_of(other) for other in (b"", launcher.for_posix(tmp_path), (Path(launcher.__file__).parent / "t64.exe").read_bytes())] == [None] * 3
 
 
-@pytest.mark.parametrize("text", ["0.22.0", "10.0.999999999", "0.22", "0.22.0.1", "0.022.0", "v0.22.0", "0.22.0 ", "0.22.0rc1", "", ".", "1..2", "٣.1.2", "0.22.0\n"])
+@pytest.mark.parametrize("text", ["0.22.0", "10.0.999999999", "0.22", "0.22.0.1", "0.022.0", "v0.22.0", "0.22.0 ", "0.22.0rc1", "", ".", "1..2", "٣.1.2", "0.22.²", "0.22.0\n",
+                                  "0.22.1234567890", "1234567890.0.0"])
 def test_the_launchers_and_pins_agree_on_what_a_version_is(tmp_path, text):
     from erudition import pins
     from erudition.launcher import windows

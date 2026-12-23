@@ -16,12 +16,15 @@ import os
 import zipfile
 from pathlib import Path
 
+from erudition.launcher import windows
+
 FILES = ("posix.sh", "windows.py", "t64.exe", "LICENSE-t64.txt")
 _HERE = Path(__file__).resolve().parent
 
 
 def for_posix(home: Path) -> bytes:
-    return os.fsencode(_source("posix.sh").replace("@HOME@", _quoted(str(home)), 1))
+    text = _source("posix.sh").replace("@ASK@", _quoted(windows.ASK), 1).replace("@YES@", str(windows.YES), 1)
+    return os.fsencode(text.replace("@HOME@", _quoted(str(home)), 1))
 
 
 def for_windows(home: Path, python: Path) -> bytes:
