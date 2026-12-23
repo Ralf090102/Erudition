@@ -63,15 +63,6 @@ Step = dict[str, Any]
 Turn = dict[str, Any]
 
 
-@dataclass(frozen=True)
-class AutoCompaction:
-    """The moment a context compacted by itself, full at `tokens`."""
-
-    at: str
-    model: str
-    tokens: int
-
-
 class Ran(NamedTuple):
     """A shell command or a search as its tool was given it, in the folder
     `cwd`."""
@@ -79,6 +70,15 @@ class Ran(NamedTuple):
     tool: str
     given: dict[str, Any]
     cwd: str
+
+
+@dataclass(frozen=True)
+class AutoCompaction:
+    """The moment a context compacted by itself, full at `tokens`."""
+
+    at: str
+    model: str
+    tokens: int
 
 
 @dataclass
