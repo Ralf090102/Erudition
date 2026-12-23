@@ -3,6 +3,8 @@ What the words are is held by `guard`'s tests."""
 
 from __future__ import annotations
 
+import shlex
+
 import pytest
 
 from erudition import shellread
@@ -39,3 +41,145 @@ def test_the_mark_is_on_the_redirects_word_and_not_on_an_equal_one():
 def test_a_redirect_ends_with_its_own_command():
     pipelines = shellread.read("cat a.md > b.md; cat c.md | cat d.md")
     assert [command.written for pipeline in pipelines for command in pipeline.commands] == [[2], [], []]
+
+
+# --- as bash reads it, with the code a command hands to a shell (v21/28) ----------------------
+
+V = shellread.LIVE
+
+
+def _said(command: str) -> list[list[str]]:
+    """The words, redirects left out, of every command that `scripts` finds, deepest last."""
+    return [found.args for script in shellread.scripts(command) for inner in script.within() for pipeline in inner.walk()
+            for found in pipeline.commands if found.args]
+
+
+def _unread(command: str) -> list[str]:
+    return [inner.unread for script in shellread.scripts(command) for inner in script.within() if inner.unread]
+
+
+@pytest.mark.parametrize("command, words", [
+    ("a 'b'\\''c' \"d\"'e f'", ["a", "b'c", "de f"]),
+    ("a \\\n b\\\nc", ["a", "bc"]),
+    ("a \"b\\\nc\" 'd\\\ne'", ["a", "bc", "d\\\ne"]),
+    ('a "b\\"c" "\\$d" "\\x"', ["a", 'b"c', "$d", "\\x"]),
+    ("a $'b\\'c\\x41\\n'", ["a", "b'cA\n"]),
+    ("a $b.c \"$d\"e ${f:-g h}i \"${j:-it's}\" k$ $.l", ["a", f"{V}.c", f"{V}e", f"{V}i", V, "k$", "$.l"]),
+    ("a 2>&1 >b <c --d 3>>e &>f g", ["a", "--d", "g"]),
+    ("a > b 2 c", ["a", "2", "c"]),
+    ("a $((1<<2)) $((16#ff))", ["a", V, V]),
+    ("a <<E\\\nF\nx\nEF", ["a"]),
+])
+def test_a_word_is_composed_from_its_pieces(command, words):
+    assert _said(command) == [words]
+
+
+@pytest.mark.parametrize("command, words", [
+    ("a # b \\\nc", [["a"], ["c"]]),
+    ("a \\\\\nb", [["a", "\\"], ["b"]]),
+    ("a <<'E'\nx \\\nE\nb", [["a"], ["b"]]),
+    ("a <<E\nx \\\nE\nE\nb", [["a"], ["b"]]),
+    ("a <<-E\n\tx\n\tE\nb", [["a"], ["b"]]),
+    ("a <<E\nx", [["a"]]),
+    ("case a in b) c d;; (e) f;; esac; g", [["case", "a", "in", "b"], ["c", "d"], ["e", "f"], ["esac"], ["g"]]),
+    ('a "$(case b in b) c;; esac)" d', [["a", V, "d"], ["case", "b", "in", "b"], ["c"], ["esac"]]),
+    ("((1<<2)); a", [["a"]]),
+    ("a $((b c) )", [["a", V], ["b", "c"]]),
+    ('a "${b:-$(c d)}" `e`', [["a", V, V], ["c", "d"], ["e"]]),
+])
+def test_commands_are_told_apart(command, words):
+    assert _said(command) == words
+
+
+@pytest.mark.parametrize("command", [
+    "bash -c 'a '\\''b c'\\'''", "bash -c 'a '\"'\"'b c'\"'\"''", 'sh -c "a \'b c\'"', "sh -c 'a \"b c\"'", "bash -lc 'a \"b c\"'",
+    "zsh -eo pipefail -c 'a \"b c\"'", "dash -c -e 'a \"b c\"'", "bash --rcfile x -c 'a \"b c\"'", "/bin/bash -c 'a \"b c\"'",
+    "env X=/bin/sh bash -c 'a \"b c\"'", "sudo -u me sh -c 'a \"b c\"'", "eval 'a \"b c\"'", "eval a \"'b c'\"", "eval a '\"b' 'c\"'",
+    "bash <<'E'\na \"b c\"\nE", "bash <<E\na \"b c\"\nE", "bash -s <<-'E'\n\ta \"b c\"\n\tE", "bash <<< 'a \"b c\"'",
+    "echo 'a \"b c\"' | sh", "printf 'a \"b c\"\\n' | bash", "echo 'a \"b c\"' |\n sudo bash", "cat <<'E' | sh\na \"b c\"\nE",
+    "env -S 'a \"b c\"'", "env -S'a \"b c\"'", "env -u X --split-string='a \"b c\"'", "env -S a 'b c'",
+    "tmux new -d 'a \"b c\"'", "screen -dm bash -c 'a \"b c\"'", "xargs sh -c 'a \"b c\"'", "echo 'a \"b c\"' | xargs -I{} sh -c {}",
+    "bash -c 'bash -c \"a '\\''b c'\\''\"'", "x=\"$(bash -c 'a \"b c\"')\"", "bash -c 'a \\\n \"b c\"'",
+    "bash <<'E'\n# x \\\na \"b c\"\nE", "bash -c '# x \\\na \"b c\"'",
+])
+def test_code_for_a_shell_is_read_as_commands(command):
+    assert ["a", "b c"] in _said(command)
+    assert _unread(command) == []
+
+
+def test_what_a_pipe_gives_xargs_is_added_to_its_words():
+    assert ["a", "b", "c"] in _said("echo b c | xargs a")
+
+
+@pytest.mark.parametrize("command", [
+    "bash script.sh <<E\na b\nE", "cat x | grep sh", "git log | xargs a", "cat <<'E'\na b\nE", "echo 'bash -c \"a b\"'",
+])
+def test_what_no_shell_runs_is_no_code(command):
+    assert ["a", "b"] not in _said(command)
+    assert _unread(command) == []
+
+
+@pytest.mark.parametrize("command", [
+    'bash -c "a $B"', "bash -c 'a '\"$B\"", "eval \"$(a)\"", "sh -c 'a", "bash -c 'a \"b'", "a $(b", "bash -c 'a \"$@\"' _ b",
+    "bash <<E\na $B\nE", "a | sed s/x/y/ | sh", "{ echo a; echo b; } | sh", "printf 'a %s' b | sh", "bash <<< \"a $B\"",
+    'tmux new "a $B"', "env -S \"a $B\"", "sh -c \"a '\\\"$B\\\"'\"$C",
+])
+def test_code_that_isnt_literal_or_doesnt_close_is_told(command):
+    (told, *_) = _unread(command)
+    assert "a" in told
+
+
+def _nested(levels: int) -> str:
+    command = "a b"
+    for _ in range(levels):
+        command = f"bash -c {shlex.quote(command)}"
+    return command
+
+
+def test_code_is_read_three_levels_deep():
+    assert ["a", "b"] in _said(_nested(3)) and _unread(_nested(3)) == []
+    assert ["a", "b"] not in _said(_nested(4)) and len(_unread(_nested(4))) == 1
+
+
+def test_a_backslash_before_a_windows_line_break_is_read_both_ways():
+    """Bash on a Mac escapes the return and runs the next line; a shell that drops returns joins the two."""
+    found = _said("a \\\r\nb c")
+    assert ["a", "b", "c"] in found and ["b", "c"] in found
+    assert _said("a\r\nb c") == [["a"], ["b", "c"]]
+
+
+def test_what_joins_two_commands_is_told():
+    (script,) = shellread.scripts("a && \n b || (c; d) | e & f")
+    assert [p.joiner for p in script.pipelines if p.commands[0].args] == ["", "&&", "||", ";", "&"]
+    assert [found.args[0] for p in script.pipelines for found in p.commands if found.grouped] == ["c", "d"]
+
+
+def test_a_program_is_told_from_an_argument():
+    for words in ("x", "env A=1 x", "sudo -u me x", "timeout 5 nohup x", "then x", "uv run --with y x", "python3 -m x"):
+        args = words.split()
+        assert shellread.is_program(args, len(args) - 1), words
+    assert not shellread.is_program(["grep", "-r", "x"], 2) and not shellread.is_program(["echo", "x"], 1)
+
+
+def test_a_judgement_ends_when_its_time_is_over(monkeypatch):
+    monkeypatch.setattr(shellread, "SECONDS", 0.05)
+    with pytest.raises(shellread.TooMuchError), shellread.judging():
+        while True:
+            shellread.step()
+    shellread.step()
+
+
+def test_a_question_is_asked_once_in_a_judgement_and_costs_time(monkeypatch):
+    asked: list[int] = []
+
+    def question(about: int) -> int:
+        asked.append(about)
+        return -about
+
+    with shellread.judging(), shellread.judging():
+        assert [shellread.asked(question, n) for n in (1, 2, 1)] == [-1, -2, -1]
+    assert asked == [1, 2]
+    with pytest.raises(shellread.TooMuchError), shellread.judging():
+        for n in range(10_000):
+            shellread.asked(question, n)
+    assert len(asked) < 200

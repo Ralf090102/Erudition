@@ -6,45 +6,152 @@ unbalanced quote or parenthesis, a heredoc with no end). A quoted heredoc
 body and a comment are text, so they give no words. Nothing is expanded: a
 `$` or a backtick the shell would act on becomes `LIVE` in the word, so a
 caller can tell `'$D'` from `"$D"`.
+
+`scripts(command)` is the same reader, closer to bash (`case`, arithmetic,
+`${…}` as one part, `$'…'`, a heredoc's joined lines), and it reads on: code
+that a command hands to a shell (`bash -c`, `eval`, a heredoc or a literal
+piped into one, `env -S`, `xargs`, `tmux`, `screen`) is composed and read
+again, three levels deep. What it can't take literally is in `Script.unread`.
+
+`judging()` bounds what one judgement of a command may take: every loop whose
+length the command decides calls `step`, every question to git is `asked`.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Iterator
+import shlex
+import time
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import lru_cache
+from itertools import zip_longest
 
 LIVE = "\ue000"
 """Stands for a part of a word only the shell knows: a variable, a command's
 output."""
 
+SECONDS = 0.6
+_QUESTION_COSTS = 0.02
+_LONGEST_WAIT = 12.0
+
 _HEREDOC = re.compile(r"<<(-?)[ \t]*")
 _WORD_END = " \t\n;&|<>()"
 _PLAIN = re.compile(r"[\w./=,:+%@~-]+")
 _PLAIN_IN_QUOTES = re.compile(r'[^"\\$`]+')
+_VARIABLE = re.compile(r"[A-Za-z_]\w*|[0-9@*#?$!-]")
+_SPACE = re.compile(r"\s")
+_DEEPEST = 3
+_SHELL = re.compile(r"(?:ba|z|da|k|a)?sh")
+_TAKES_CODE = re.compile(rf"{_SHELL.pattern}|eval|env|tmux|screen|xargs")
+_SPLIT_STRING = re.compile(r"-[A-Za-z0]*S(.*)|--split-string(?:=(.*))?", re.DOTALL)
+_KEYWORDS = frozenset("{ ! if then elif else while until do time".split())
+_CLOSES_A_GROUP = frozenset("} done fi esac".split())
+_STARTERS = _KEYWORDS | frozenset(
+    "env sudo doas command builtin exec nohup nice timeout stdbuf setsid xargs uv uvx pipx tool run python".split())
+_BEFORE_A_PROGRAM = re.compile(r"-.*|\w+\+?=.*|[\d.]+[smhd]?", re.DOTALL)
+
+
+class TooMuchError(Exception):
+    """A command that takes longer to judge than a judgement may."""
+
+
+class _Limit:
+    """What is left of a judgement's time, and its answers. It counts
+    processor time, so that a busy machine refuses nothing, a fixed price for
+    each question to git, and the clock only in case git hangs."""
+
+    def __init__(self) -> None:
+        self.ends = time.process_time() + SECONDS
+        self.latest = time.monotonic() + _LONGEST_WAIT
+        self.answers: dict = {}
+
+
+_LIMIT: ContextVar[_Limit | None] = ContextVar("limit", default=None)
+
+
+@contextmanager
+def judging() -> Iterator[None]:
+    """One judgement of a command. One inside another is a part of it."""
+    token = _LIMIT.set(_LIMIT.get() or _Limit())
+    try:
+        yield
+    finally:
+        _LIMIT.reset(token)
+
+
+def step(costs: float = 0) -> None:
+    """Raises TooMuchError once the judgement's time is over."""
+    if limit := _LIMIT.get():
+        limit.ends -= costs
+        if time.process_time() > limit.ends or time.monotonic() > limit.latest:
+            raise TooMuchError
+
+
+def asked(question: Callable, *about):
+    """`question(*about)`, which may start git: asked once in a judgement."""
+    answers = limit.answers if (limit := _LIMIT.get()) else {}
+    if (question, *about) not in answers:
+        step(_QUESTION_COSTS)
+        answers[question, *about] = question(*about)
+    return answers[question, *about]
 
 
 @dataclass
 class Command:
     """One simple command: its words (redirect targets too), which of them,
     by position, an output redirect writes to, the text fed to it by heredocs
-    and here-strings, and the pipelines its words run."""
+    and here-strings, and the pipelines its words run. `scripts` also tells
+    which words belong to a redirect, whether it stands in parentheses, its
+    own text (heredocs included) and the scripts it hands to a shell."""
 
     words: list[str] = field(default_factory=list)
     written: list[int] = field(default_factory=list)
     texts: list[str] = field(default_factory=list)
     inner: list[Pipeline] = field(default_factory=list)
+    redirects: set[int] = field(default_factory=set)
+    grouped: bool = False
+    start: int = -1
+    source: str = ""
+    scripts: list[Script] = field(default_factory=list)
+
+    @property
+    def args(self) -> list[str]:
+        return [word for at, word in enumerate(self.words) if at not in self.redirects]
 
 
 @dataclass
 class Pipeline:
     commands: list[Command] = field(default_factory=lambda: [Command()])
+    joiner: str = ""
 
     def walk(self) -> Iterator[Pipeline]:
         yield self
         for command in self.commands:
             for pipeline in command.inner:
                 yield from pipeline.walk()
+
+
+@dataclass
+class Script:
+    """What a shell runs when it is given a text: its pipelines, and in
+    `unread` where the text comes from when they may not be all it runs."""
+
+    pipelines: list[Pipeline]
+    unread: str = ""
+
+    def walk(self) -> Iterator[Pipeline]:
+        """Its pipelines, those in `$(…)` too."""
+        return (p for top in self.pipelines for p in top.walk())
+
+    def within(self) -> Iterator[Script]:
+        """It and every script that its commands hand to a shell."""
+        yield self
+        for command in (c for p in self.walk() for c in p.commands):
+            for script in command.scripts:
+                yield from script.within()
 
 
 class _UnreadableError(Exception):
@@ -61,6 +168,95 @@ def read(command: str) -> list[Pipeline] | None:
     return [p for pipeline in top for p in pipeline.walk()]
 
 
+@lru_cache(maxsize=1)
+def scripts(command: str) -> list[Script]:
+    """`command` as bash reads it: once, or twice when a backslash stands
+    before a Windows line break, which joins two lines in one shell and ends
+    the first in another."""
+    return [_script(text, text, 0) for text in dict.fromkeys((command, command.replace("\\\r\n", "\n")))]
+
+
+def _script(code: str, source: str, level: int) -> Script:
+    try:
+        script = Script(_Reader(code, as_bash=True).commands(closing="") if level <= _DEEPEST else [])
+    except (_UnreadableError, RecursionError):
+        return Script([], source)
+    for pipeline in script.walk():
+        for at, command in enumerate(pipeline.commands):
+            command.scripts = list(_handed_over(pipeline, at, code, level + 1))
+    script.unread = source if level > _DEEPEST or LIVE in code else ""
+    return script
+
+
+def _handed_over(pipeline: Pipeline, at: int, code: str, level: int) -> Iterator[Script]:
+    """The scripts that the pipeline's command `at` gives to a shell."""
+    args = pipeline.commands[at].args
+    for n in (n for n, word in enumerate(args) if _TAKES_CODE.fullmatch(program(word))):
+        for text in _code_given_by(pipeline, at, args, n):
+            first = pipeline.commands[0]
+            whole = first.grouped or not _CLOSES_A_GROUP.isdisjoint(first.args[:1])
+            source = code if at and whole else "".join(c.source for c in pipeline.commands[: at + 1])
+            yield Script([], source) if text is None else _script(text, source, level)
+
+
+def _code_given_by(pipeline: Pipeline, at: int, args: list[str], n: int) -> Iterator[str | None]:
+    """The code that word `n` of command `at` gives to a shell, None for one
+    that a pipe brings and only the shell knows."""
+    name, rest, own = program(args[n]), args[n + 1 :], pipeline.commands[at].texts
+    piped = _printed_by(pipeline.commands[at - 1]) if at and is_program(args, n) else ""
+    if _SHELL.fullmatch(name):
+        inline, operands = _shell_options(rest)
+        if inline:
+            yield from (code + f" {LIVE}" * (len(operands) > 1 and "$" in code) for code in operands[:1])
+        elif operands[:1] in ([], ["-"], ["/dev/stdin"]) or "-s" in rest:
+            yield from (*own, *([] if piped == "" else [piped]))
+    elif name == "eval":
+        yield " ".join(rest)
+    elif name == "env":
+        for i, found in ((i, found) for i, word in enumerate(rest) if (found := _SPLIT_STRING.fullmatch(word))):
+            words = [*filter(None, found.groups()), *rest[i + 1 :]]
+            yield " ".join([*words[:1], *map(shlex.quote, words[1:])])
+            break
+    elif name == "xargs":
+        yield from (piped, shlex.join([*rest, *piped.split()])) if piped else ()
+    else:
+        yield from (word for word in rest if _SPACE.search(word))
+
+
+def _printed_by(command: Command) -> str | None:
+    """What `command` prints, None when only the shell knows."""
+    args = command.args
+    if args == ["cat"]:
+        return "".join(command.texts)
+    if args[:1] not in (["echo"], ["printf"]) or "%" in "".join(args[1:2]) or command.grouped:
+        return None
+    return " ".join(args[1:]).replace("\\n", "\n")
+
+
+def _shell_options(rest: list[str]) -> tuple[bool, list[str]]:
+    """Whether the words after a shell's name hold `-c`, and its operands."""
+    at, inline = 0, False
+    while at < len(rest) and rest[at] != "-" and rest[at][:1] in ("-", "+", LIVE):
+        option = rest[at]
+        long = option.startswith("--")
+        inline = inline or (option[0] == "-" and not long and "c" in option)
+        at += 1 + (option in ("--rcfile", "--init-file") if long else option.count("o") + option.count("O"))
+        if option == "--":
+            break
+    return inline, rest[at:]
+
+
+def program(word: str) -> str:
+    return word.replace("\\", "/").rpartition("/")[2].lower().removesuffix(".exe")
+
+
+def is_program(args: list[str], n: int) -> bool:
+    """Whether word `n` is what runs, after words that only start a program
+    (`env A=1`, `sudo -u me`, `uv run`, `then`)."""
+    return all(program(word).rstrip("0123456789.") in _STARTERS or _BEFORE_A_PROGRAM.fullmatch(word)
+               or (i > 0 and args[i - 1][:1] == "-") for i, word in enumerate(args[:n]))
+
+
 @dataclass
 class _Heredoc:
     command: Command
@@ -70,8 +266,11 @@ class _Heredoc:
 
 
 class _Reader:
-    def __init__(self, text: str) -> None:
-        self.text = text.replace(LIVE, "?").replace("\r\n", "\n")
+    """Reads `text`; `as_bash` for `scripts`, without for `read`."""
+
+    def __init__(self, text: str, as_bash: bool = False) -> None:
+        self.text = (text if as_bash else text.replace(LIVE, "?")).replace("\r\n", "\n")
+        self.as_bash = as_bash
         self.at = 0
         self.heredocs: list[_Heredoc] = []
 
@@ -94,35 +293,57 @@ class _Reader:
     def commands(self, closing: str) -> list[Pipeline]:
         """The pipelines up to the unquoted `closing`, or to the end when it
         is empty."""
+        done = self._commands(closing)
+        every = [c for pipeline in done for c in pipeline.commands]
+        for command, following in zip_longest(every, every[1:]):
+            command.source = self.text[command.start : following.start if following else self.at]
+        return done
+
+    def _commands(self, closing: str) -> list[Pipeline]:
         done = [Pipeline()]
         word: str | None = None
-        groups = 0
-        writes = False
+        groups = cases = 0
+        writes = redirected = False
 
         while True:
+            step()
             here = self._peek()
             current = done[-1].commands[-1]
+            current.start = self.at if current.start < 0 else current.start
             if word is not None and (not here or here in _WORD_END) and self._peek(2) not in ("<(", ">("):
                 if writes:
                     current.written.append(len(current.words))
+                if redirected or (here in ("<", ">") and word.isdigit()):
+                    current.redirects.add(len(current.words))
+                elif word in ("case", "esac") and _KEYWORDS.issuperset(current.words):
+                    cases += 1 if word == "case" else -1
+                current.grouped = current.grouped or groups > 0
                 current.words.append(word)
-                word, writes = None, False
+                word, writes, redirected = None, False, False
             if not here:
-                if closing or groups or self.heredocs:
+                if closing or groups or (self.heredocs and not self.as_bash):
                     raise _UnreadableError
+                self._heredoc_bodies()
                 return done
+            if self.as_bash and here == ")" and not groups and cases > 0:
+                self.at += 1
+                done.append(Pipeline(joiner=here))
+                continue
             if here == closing and not groups:
                 self.at += 1
                 return done
             if here in " \t":
                 self.at += 1
+            elif self.as_bash and self._peek(2) == "\\\n":
+                self.at += 2
             elif here == "#" and word is None:
                 stop = self.text.find("\n", self.at)
                 self.at = len(self.text) if stop < 0 else stop
             elif here == "\n":
                 self.at += 1
                 self._heredoc_bodies()
-                done.append(Pipeline())
+                if not self.as_bash or current.words or current.inner or current.texts:
+                    done.append(Pipeline(joiner=here))
             elif self._peek(2) in ("<(", ">("):
                 self.at += 2
                 current.inner += self.commands(")")
@@ -133,10 +354,12 @@ class _Reader:
             elif self._peek(2) == "<<":
                 self._heredoc(current)
             elif here in "<>":
-                writes = here == ">"
+                writes, redirected = here == ">", True
                 self.at += 1
                 if self._peek() in ("&", "|", ">"):
                     self.at += 1
+            elif self.as_bash and self._peek(2) == "((" and word is None and self._arithmetic(current):
+                pass
             elif here in "()":
                 self.at += 1
                 groups += 1 if here == "(" else -1
@@ -157,7 +380,7 @@ class _Reader:
         if char == "|" and following != "|":
             done[-1].commands.append(Command())
         else:
-            done.append(Pipeline())
+            done.append(Pipeline(joiner=char * (1 + (following == char))))
 
     def _here_string(self, command: Command) -> str:
         while self._peek() in (" ", "\t"):
@@ -189,6 +412,14 @@ class _Reader:
         return self._expansion(char, command)
 
     def _ansi_quoted(self) -> str:
+        if self.as_bash:
+            start = self.at
+            while (char := self._take()) != "'":
+                self.at += char == "\\"
+            try:
+                return self.text[start : self.at - 1].encode("latin-1", "backslashreplace").decode("unicode_escape")
+            except UnicodeDecodeError:
+                return LIVE
         found = ""
         while (char := self._take()) != "'":
             if char == "\\":
@@ -210,11 +441,46 @@ class _Reader:
                 self.at += 1
                 found += "" if following == "\n" else following
             else:
-                found += self._expansion(char, command)
+                found += self._expansion(char, command, in_quotes=True)
 
-    def _expansion(self, char: str, command: Command) -> str:
+    def _arithmetic(self, command: Command) -> bool:
+        """Reads the `((…))` that starts here, where `<<` and `#` mean
+        something else, unless it is a subshell that starts with another."""
+        start, depth = self.at, 1
+        self.at += 2
+        while depth:
+            here = self._peek()
+            if here in ("(", ")"):
+                self.at += 1
+                depth += 1 if here == "(" else -1
+            else:
+                self._piece(command)
+        closed = self._peek() == ")"
+        self.at = self.at + 1 if closed else start
+        return closed
+
+    def _braces(self, command: Command, in_quotes: bool) -> str:
+        """What `${` opens is one part of a word, whatever it holds."""
+        self.at += 1
+        while (here := self._peek()) != "}":
+            if in_quotes and here not in ('"', "\\", "$", "`"):
+                self._take()
+            else:
+                self._piece(command)
+        self.at += 1
+        return LIVE
+
+    def _expansion(self, char: str, command: Command, in_quotes: bool = False) -> str:
+        if self.as_bash and char == "$" and self._peek() != "(":
+            if self._peek() == "{":
+                return self._braces(command, in_quotes)
+            name = _VARIABLE.match(self.text, self.at)
+            self.at = name.end() if name else self.at
+            return LIVE if name else char
         if char == "$" and self._peek() == "(":
-            arithmetic = self._peek(2) == "(("
+            arithmetic = self._peek(2) == "((" and not self.as_bash
+            if self._peek(2) == "((" and self.as_bash and self._arithmetic(command):
+                return LIVE
             self.at += 2 if arithmetic else 1
             command.inner += self.commands(")")
             if arithmetic and self._peek() == ")":
@@ -222,7 +488,7 @@ class _Reader:
             return LIVE
         if char == "`":
             unescaped = re.sub(r"\\([`$\\])", r"\1", self._until("`"))
-            command.inner += _Reader(unescaped).commands(closing="")
+            command.inner += _Reader(unescaped, self.as_bash).commands(closing="")
             return LIVE
         return LIVE if char == "$" else char
 
@@ -230,14 +496,17 @@ class _Reader:
         match = _HEREDOC.match(self.text, self.at)
         assert match is not None
         self.at = match.end()
-        start, delimiter = self.at, ""
+        start, delimiter, joined = self.at, "", 0
         while self._peek() and self._peek() not in _WORD_END:
             char = self._take()
-            if char == "\\":
+            if self.as_bash and char + self._peek() == "\\\n":
+                self.at += 1
+                joined += 2
+            elif char == "\\":
                 delimiter += self._take()
             else:
                 delimiter += self._until(char) if char in ("'", '"') else char
-        quoted = self.text[start : self.at] != delimiter
+        quoted = self.at - start - joined != len(delimiter)
         self.heredocs.append(_Heredoc(command, delimiter, quoted, bool(match.group(1))))
 
     def _heredoc_bodies(self) -> None:
@@ -246,22 +515,36 @@ class _Reader:
             lines: list[str] = []
             while True:
                 if self.at >= len(self.text):
+                    if self.as_bash:
+                        break
                     raise _UnreadableError
-                stop = self.text.find("\n", self.at)
-                stop = len(self.text) if stop < 0 else stop
-                line, self.at = self.text[self.at : stop], min(stop + 1, len(self.text))
-                if (line.lstrip("\t") if doc.tabs else line) == doc.delimiter:
+                line = self._line(joined=self.as_bash and not doc.quoted)
+                bare = line.lstrip("\t") if doc.tabs else line
+                if bare == doc.delimiter:
                     break
-                lines.append(line)
+                lines.append(bare if self.as_bash else line)
             body = "\n".join(lines)
-            doc.command.texts.append(body)
-            if not doc.quoted:
-                _Reader(body)._run_what_a_body_runs(doc.command)
+            composed = body if doc.quoted else _Reader(body, self.as_bash)._body(doc.command)
+            doc.command.texts.append(composed if self.as_bash else body)
 
-    def _run_what_a_body_runs(self, command: Command) -> None:
+    def _line(self, joined: bool) -> str:
+        """The next line, `joined` with those that a backslash at its end adds."""
+        line, more = "", True
+        while more and self.at < len(self.text):
+            stop = self.text.find("\n", self.at)
+            stop = len(self.text) if stop < 0 else stop
+            part, self.at = self.text[self.at : stop], min(stop + 1, len(self.text))
+            more = joined and (len(part) - len(part.rstrip("\\"))) % 2 == 1
+            line += part[:-1] if more else part
+        return line
+
+    def _body(self, command: Command) -> str:
+        """An unquoted heredoc's text as its command gets it."""
+        found = []
         while self._peek():
             char = self._take()
-            if char == "\\":
-                self.at += 1
+            if char == "\\" and self._peek() in ("\\", "$", "`"):
+                found.append(self._take())
             else:
-                self._expansion(char, command)
+                found.append(self._expansion(char, command, in_quotes=True))
+        return "".join(found)
