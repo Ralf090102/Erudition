@@ -147,7 +147,11 @@ def reads_every_note(monkeypatch) -> None:
 
 def places_every_session_again(monkeypatch) -> None:
     """Whose repo a session was in is looked up in every project's note, for
-    each of the folders."""
+    each of the folders. Only the project with most sessions is asked for: all
+    42 took a busy Windows machine up to 581 s (2026-12-24), and CI ends a
+    test after 300."""
+    monkeypatch.setattr(page_speed.Speed, "projects", [(0, BAKERY)])
+
     def of(self, folder: str, ask: sessionrepo.Ask) -> tuple[str, str] | None:
         found = sessionrepo.of(ui_world.config(), folder, None)
         return (found.repo, found.note.rel) if found else None

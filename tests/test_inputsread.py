@@ -887,7 +887,7 @@ class Trouble:
             self.path.rename(self.away)
         else:
             self.whole = self.path.read_bytes()
-            self.path.write_bytes(self.whole[:len(self.whole) // 2])
+            self.holds(self.whole[:len(self.whole) // 2])
 
     def ends(self) -> None:
         if not self.is_on:
@@ -898,8 +898,15 @@ class Trouble:
         elif self.kind == "is gone":
             self.away.rename(self.path)
         else:
-            self.path.write_bytes(self.whole)
+            self.holds(self.whole)
         os.utime(self.path, ns=(self.was.st_atime_ns, self.was.st_mtime_ns))
+
+    def holds(self, content: bytes) -> None:
+        """Written in place: git hides a worktree's `.git` on Windows, which
+        opens no hidden file with "wb"."""
+        with self.path.open("r+b") as file:
+            file.write(content)
+            file.truncate()
 
 
 def ask_while(trouble: Trouble, when: str, comparison: Comparison, view: AccountView | None, monkeypatch) -> object:
@@ -1108,9 +1115,9 @@ def test_a_session_written_anew_is_read_from_its_start(world, comparison):
 
 
 IN_PLACE = {
-    "of the same size": ("docs/first-one.md", "docs/other-one.md"),
-    "that is shorter": ("docs/first-one.md", "docs/o.md"),
-    "with another folder": ("code/Shop-Site", "code/Shop-Gone"),
+    "of the same size": ("first-one.md", "other-one.md"),
+    "that is shorter": ("first-one.md", "o.md"),
+    "with another folder": ("Shop-Site", "Shop-Gone"),
 }
 
 
