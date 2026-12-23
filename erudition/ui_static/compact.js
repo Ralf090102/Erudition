@@ -13,7 +13,7 @@
      counts from the newest answer's compactions, and a compaction after
      the one asked for ends the wait. */
 
-import {draw, drawSoon, say} from "./state.js";
+import {draw, drawSoon, edits, say} from "./state.js";
 import {h, reason} from "./dom.js";
 import {tokens} from "./format.js";
 import {call} from "./server.js";
@@ -23,15 +23,24 @@ const SAYS = {sending: "Asking T3 Code\u2026", asked: "Compaction asked", done: 
   unsure: "T3 Code took long to answer; the compaction may still come"};
 const kept = new Map();
 const of = id => {
-  if (!kept.has(id)) kept.set(id, {state: "idle", text: ""});
+  if (!kept.has(id)) kept.set(id, {state: "idle"});
   return kept.get(id);
 };
+/* What to keep is an open edit, as every text is that nobody took yet: it
+   outlives the view, and the page doesn't reload over it. */
+const keyOf = id => `compact ${id}`;
+const textOf = id => edits.get(keyOf(id))?.now.text ?? "";
+function write(id, text) {
+  const key = keyOf(id);
+  if (text) edits.set(key, {key, kind: "compact", from: {text: ""}, now: {text}});
+  else edits.delete(key);
+}
 
 export function compactControl(thread, frees) {
   const asked = of(thread.thread), busy = ["sending", ...WATCHING].includes(asked.state);
   const text = h("input", {type: "text", maxlength: 500, "data-k": "compact text", "aria-label": "What the compaction should keep, if anything",
-    placeholder: "What to keep, if anything", oninput: event => { asked.text = event.target.value; }});
-  text.value = asked.text;
+    placeholder: "What to keep, if anything", oninput: event => write(thread.thread, event.target.value)});
+  text.value = textOf(thread.thread);
   return h("form", {class: "compact", onsubmit: event => { event.preventDefault(); compactNow(thread); }}, text,
     h("button", {"data-k": "compact", "aria-disabled": busy ? "true" : null}, "Compact"),
     frees ? h("span", {class: "frees mono muted"}, `Frees ${tokens(frees)}`) : null,
@@ -44,9 +53,10 @@ async function compactNow({thread, compactions}) {
   const from = asked.latest ?? compactions ?? 0;
   Object.assign(asked, {state: "sending", from});
   draw();
-  const said = await call("/api/compact", {thread, instructions: asked.text.trim()});
+  const said = await call("/api/compact", {thread, instructions: textOf(thread).trim()});
   if (said.asked) {
-    Object.assign(asked, {state: said.unsure ? "unsure" : "asked", from, text: "", timer: setTimeout(() => {
+    write(thread, "");
+    Object.assign(asked, {state: said.unsure ? "unsure" : "asked", from, timer: setTimeout(() => {
       if (!WATCHING.includes(asked.state)) return;
       asked.state = "none";
       say("No compaction seen.");

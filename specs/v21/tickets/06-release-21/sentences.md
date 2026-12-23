@@ -9,6 +9,7 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 - The page keeps one address per vault (`.erudition/ui-address.json`), and a tab stays logged in for 7 days, also when the server restarts. A login counts only at the address it was made at: when another program holds the port, the server takes the next free one and tabs log in again. Only hashes of the keys are on disk.
 - When the server stops, the tab says so and comes back by itself. It sends its key only to a server that has just proved it knows the login, and a tab that closes or reloads never sends it, so another program at that address doesn't get it.
 - Not protected against: a program that runs as your own user, which can read the logins file; the text (not the key) that a tab sends as it closes, in the seconds before it noticed that the server stopped; and a hostile program that held the address while no server ran and whose page was opened there. That one can keep a key from the tab's storage, or a script in the browser (a cached file or a service worker), until the server is at that address again.
+- What such a program can catch from a tab that closes is a value for the goodbye. With it, it can add a line to the inbox, and approve or discard a draft whose text it knows, for up to 7 days and at that address only.
 - A server started for a thread stops 8 hours after its last use. One started with `erudition ui` ends as before.
 - `erudition upgrade` stops the page's server before it installs and starts it again afterwards, for the same account.
 - After an update the page reloads by itself, once no text you typed is unsaved.
@@ -28,7 +29,7 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 
 **README**
 
-- Signing out first sends the drafts still held. If one gets no answer within 5 seconds or is refused, the page stays and says so; signing out again leaves anyway. The message goes if the late answer did save the draft.
+- Signing out first sends the drafts still held. If one gets no answer within 5 seconds or is refused, the page stays and says so; signing out again leaves anyway. The message goes if the late answer did save the draft. The same when the server doesn't take the sign-out itself: the login then ends by itself within 7 days.
 - `[checks] shared_identity = ["acme"]` declares that an account shares the personal git email; `doctor` then reports it as ok.
 - The share prescan names every file and folder it couldn't read (over 1 MB, not text, unreadable), the projects folder included, and asks before going on.
 - A setting's change record is kept for 90 days after a newer one replaced it. Undo never claims a setting made by hand.

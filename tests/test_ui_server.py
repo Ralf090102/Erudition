@@ -6,9 +6,11 @@ does with its login, reloads and closed tabs is checked in scripts/ui_check.py."
 from __future__ import annotations
 
 import datetime as dt
+import functools
 import http.client
 import json
 import os
+import re
 import signal
 import socket
 import subprocess
@@ -20,6 +22,7 @@ from pathlib import Path
 import pytest
 
 import erudition
+import page_world
 import ui_world
 from erudition import doctor, ui
 from erudition.access import write_lock
@@ -31,6 +34,14 @@ if "UI_WORLD_CLOCK" in os.environ:
     import ui_world
     ui_world.shift_clock()
 from erudition import ui
+ui.PORTS = range(*json.loads(os.environ["UI_PORTS"]))
+if "UI_WATCHED" in os.environ:
+    def note(event, args):
+        opened = str(args[0]) if event == "open" else ""
+        if event == "subprocess.Popen" or opened.endswith(".jsonl"):
+            os.write(watched, f"{event} {args[0] or args[1]}\\n".encode())
+    watched = os.open(os.environ["UI_WATCHED"], os.O_CREAT | os.O_APPEND | os.O_WRONLY)
+    sys.addaudithook(note)
 limits, doctor, argv = (json.loads(arg) for arg in sys.argv[1:])
 sys.exit(ui.run(argv, ui.Limits(**limits), tuple(doctor) or ui.DOCTOR))
 """
@@ -43,6 +54,68 @@ with open(os.environ["STUB_LOG"] + ".env", "a", encoding="utf-8") as f:
 print(os.environ.get("STUB_PRINTS", "{}"))
 sys.exit(1)
 """
+
+
+class Taken:
+    """Other programs that listen on `ports` of `host`."""
+
+    def __init__(self, *ports: int, host: str = "127.0.0.1", queue: int = 128):
+        self.sockets = [socket.socket(socket.AF_INET6 if ":" in host else socket.AF_INET) for _ in ports]
+        try:
+            for listener, port in zip(self.sockets, ports, strict=True):
+                if sys.platform != "win32":
+                    # platform: only Windows lets SO_REUSEADDR take a port somebody listens on
+                    listener.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+                if listener.family == socket.AF_INET6:
+                    # platform: a listener on :: takes IPv4 connections too unless told not to, which is Windows' default
+                    listener.setsockopt(socket.IPPROTO_IPV6, socket.IPV6_V6ONLY, 0)
+                listener.bind((host, port))
+                listener.listen(queue)
+        except OSError:
+            self.__exit__()
+            raise
+
+    def __enter__(self) -> Taken:
+        return self
+
+    def __exit__(self, *_: object) -> None:
+        for listener in self.sockets:
+            listener.close()
+
+
+def claimed(blocks: list[range], locks: range) -> tuple[socket.socket, range]:
+    """One of the `blocks` of ports, for this process alone while it runs: it
+    listens on the lock port that goes with the block, so a test worker beside
+    it, of this run or of another on the same machine, finds that one taken and
+    goes on to the next. A block that some other program listens in is left out."""
+    for turn in range(len(blocks)):
+        at = (os.getpid() + turn) % len(blocks)
+        lock = socket.socket()
+        try:
+            lock.bind(("127.0.0.1", locks[at]))
+            lock.listen()
+            with Taken(*blocks[at]):
+                return lock, blocks[at]
+        except OSError:
+            lock.close()
+    raise RuntimeError("every block of ports is taken")
+
+
+_CLAIM, _OWN = claimed([range(first, first + 25) for first in range(31_000, 32_400, 25)], range(32_400, 32_500))
+OWN_PORTS = (_OWN.start, _OWN.stop)
+"""Where this process's servers look for a port, so that no test beside it
+takes the one that a stopped server is to come back on."""
+
+
+@functools.cache
+def _own_real_port() -> tuple[socket.socket, range]:
+    return claimed([range(port, port + 1) for port in ui.PORTS], range(32_500, 32_600))
+
+
+def keeps_a_port_of_its_own(vault: Path) -> None:
+    """For a server that a hook or a command starts as a user's: it looks in
+    the real range, first at a port that no other test's vault is given."""
+    ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": _own_real_port()[1].start}))
 
 
 class Ui:
@@ -58,11 +131,13 @@ class Ui:
             [sys.executable, "-c", CHILD, json.dumps({"tick": 0.05, **limits}), json.dumps(command),
              json.dumps(argv or ["--no-open"])],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, encoding="utf-8", cwd=cwd or tmp,
-            env={**os.environ, "STUB_LOG": str(self.log), "PYTHONIOENCODING": "utf-8"}, creationflags=flags)
+            env={"UI_PORTS": json.dumps(OWN_PORTS), **os.environ, "STUB_LOG": str(self.log), "PYTHONIOENCODING": "utf-8"},
+            creationflags=flags)
         self.link, self.key, self.port = "", "", 0
+        self.said: list[str] = []
 
     def ready(self) -> Ui:
-        seen = []
+        seen = self.said
         assert self.process.stdout is not None
         for line in self.process.stdout:
             seen.append(line)
@@ -359,9 +434,10 @@ def test_a_killed_server_is_replaced(start, vault):
     assert state(vault)["pid"] != dead.process.pid
 
 
-@pytest.mark.parametrize("theirs", [{"version": "0.1.0"}, {"protocol": None}, {"protocol": 1}])
+@pytest.mark.parametrize("theirs", [{"version": "0.1.0"}, {"protocol": None}, {"protocol": 3}])
 def test_a_server_of_another_version_is_replaced(start, vault, theirs):
-    """0.13.0 wrote no protocol, and its version string can equal this one's."""
+    """0.13.0 wrote no protocol and 0.20.0, the last release, wrote 3, and
+    their version string can equal this one's."""
     old = start().login()
     path = vault / ".erudition/ui.json"
     written = {name: value for name, value in {**state(vault), **theirs}.items() if value is not None}
@@ -370,6 +446,198 @@ def test_a_server_of_another_version_is_replaced(start, vault, theirs):
     assert old.ends() == 0
     new.home()
     assert state(vault)["pid"] == new.process.pid and state(vault)["version"] == erudition.__version__
+
+
+# --- one address --------------------------------------------------------------------------
+
+
+def kept_port(vault: Path) -> object:
+    path = vault / ".erudition/ui-address.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+
+
+def quits(server: Ui, vault: Path) -> None:
+    """Told to stop, as an upgrade tells it, and gone."""
+    ui._ask(state(vault), "stop", 5, {})
+    assert server.ends() == 0
+
+
+def test_the_real_range_is_below_every_systems_outgoing_ports():
+    assert (ui.PORTS[0], ui.PORTS[-1]) == (21600, 21699)
+
+
+def test_a_server_that_starts_again_has_the_same_address(start, vault):
+    """Stopped, then killed: each time the next one is up within a second of
+    the port's closing, and the port has just answered requests."""
+    first = start().login()
+    first.home()
+    assert first.port in range(*OWN_PORTS) and kept_port(vault) == {"port": first.port}
+    quits(first, vault)
+    second = start().login()
+    assert second.port == first.port
+    second.home()
+    second.process.kill()
+    second.process.wait(10)
+    third = start().login()
+    third.home()
+    assert third.port == first.port and kept_port(vault) == {"port": first.port}
+
+
+def test_a_port_that_just_closed_is_bound_at_once(vault):
+    """The connections it answered are still winding down in the system."""
+    server = ui.Server(ui_world.config(), ui.Limits(), ("true",))
+    port = server.server_port
+    threading.Thread(target=server.serve_forever, args=(0.05,), daemon=True).start()
+    for _ in range(3):
+        with socket.create_connection(("127.0.0.1", port), timeout=5) as asking:
+            asking.sendall(f"GET /icon.svg HTTP/1.0\r\nHost: 127.0.0.1:{port}\r\n\r\n".encode())
+            while asking.recv(4096):
+                pass
+    server.finish()
+    closed = time.monotonic()
+    again = ui.Server(ui_world.config(), ui.Limits(), ("true",), [port])
+    try:
+        assert again.server_port == port and time.monotonic() - closed < 1
+    finally:
+        again.server_close()
+
+
+@pytest.mark.parametrize("option", [None, "SO_REUSEADDR", "SO_REUSEPORT"])
+def test_nobody_else_can_listen_on_its_port(vault, option):
+    """A second program that shared the port would be sent the tabs' keys."""
+    if option and not hasattr(socket, option):
+        pytest.skip(f"no {option} here")
+    server = ui.Server(ui_world.config(), ui.Limits(), ("true",))
+    second = socket.socket()
+    try:
+        if option:
+            second.setsockopt(socket.SOL_SOCKET, getattr(socket, option), 1)
+        with pytest.raises(OSError):
+            second.bind(("127.0.0.1", server.server_port))
+            second.listen()
+    finally:
+        second.close()
+        server.server_close()
+
+
+def test_two_vaults_have_two_addresses(tmp_path):
+    ports = {next(iter(ui.Address(tmp_path / f"vault-{n}").ports())) for n in range(20)}
+    assert len(ports) > 10 and ports <= set(ui.PORTS)
+    assert next(iter(ui.Address(tmp_path / "vault-3").ports())) in ports
+
+
+@pytest.mark.parametrize("kept", ["", "[", "[]", '{"port": "x"}', '{"port": true}', '{"port": 80}', '{"port": 21700}'])
+def test_an_address_file_that_names_no_port_of_the_range_is_none(tmp_path, kept):
+    ui_world.write(tmp_path, ".erudition/ui-address.json", kept)
+    fresh = tmp_path / "other"
+    fresh.mkdir()
+    ports = list(ui.Address(tmp_path).ports())
+    assert sorted(ports) == [0, *ui.PORTS] and ports[-1] == 0
+
+
+def test_a_kept_port_that_is_taken_gives_the_next_free_one_from_then_on(start, vault):
+    """Two programs hold the kept port and the one after it."""
+    first, last = OWN_PORTS[0], OWN_PORTS[1] - 1
+    (vault / ".erudition").mkdir(exist_ok=True)
+    ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": last}))
+    with Taken(last, first):
+        moved = start().login()
+        assert moved.port == first + 1 and kept_port(vault) == {"port": first + 1}
+        moved.process.send_signal(signal.SIGTERM)
+        moved.ends()
+        said = moved.process.stdout.read() if moved.process.stdout else ""
+    warned = [line for line in "".join([*moved.said, said]).splitlines() if str(last) in line]
+    assert warned == [f"erudition ui: port {last} is taken by another program; the page is at {first + 1} from now on."]
+    assert start().login().port == first + 1
+
+
+@pytest.mark.parametrize("host", ["0.0.0.0", "::"])
+def test_a_program_that_listens_on_every_address_holds_the_port_too(start, vault, host):
+    """macOS lets a server listen on 127.0.0.1 beside it. The tabs would be
+    that program's once the server stopped."""
+    port = OWN_PORTS[0] + 10
+    ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": port}))
+    try:
+        others = Taken(port, host=host)
+    except OSError:
+        pytest.skip(f"this machine has no {host}")
+    with others:
+        server = start().login()
+        server.home()
+        assert server.port == port + 1 and kept_port(vault) == {"port": port + 1}
+        assert len([line for line in server.said if "taken by another program" in line]) == 1
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no full queue is kept there")
+def test_a_program_that_answers_nobody_holds_the_port_too(start, vault):
+    """It listens on every address and takes no connection, so its queue is
+    full and the question gets no answer at all."""
+    port = OWN_PORTS[0] + 10
+    ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": port}))
+    waiting: list[socket.socket] = []
+    with Taken(port, host="0.0.0.0", queue=1):
+        try:
+            for _ in range(300):
+                waiting.append(socket.create_connection(("127.0.0.1", port), 0.3))
+            pytest.skip("this machine's queue has no end")
+        except TimeoutError:
+            pass
+        server = start().login()
+        server.home()
+        assert server.port == port + 1 and kept_port(vault) == {"port": port + 1}
+        for connection in waiting:
+            connection.close()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no SIGSTOP")
+def test_a_start_beside_a_server_that_is_slow_for_a_moment_gets_its_link(start, vault):
+    """The machine is busy, or the process was paused: it is still this
+    vault's server, and its address and logins stay."""
+    old = in_background(start, vault)
+    logins = (vault / ".erudition/ui-logins.json").read_bytes()
+    os.kill(old.process.pid, signal.SIGSTOP)
+    waking = threading.Timer(1.5, os.kill, (old.process.pid, signal.SIGCONT))
+    waking.start()
+    try:
+        beside = start(probe=0.5, port_wait=15).ready()
+    finally:
+        waking.join()
+    assert beside.port == old.port and beside.ends() == 0
+    assert kept_port(vault) == {"port": old.port} and state(vault)["pid"] == old.process.pid
+    assert (vault / ".erudition/ui-logins.json").read_bytes() == logins
+    assert old.home() and not any("taken" in line for line in beside.said)
+
+
+def test_a_start_that_ends_another_version_waits_for_its_port(start, vault):
+    """The old server looks once a second whether it was told to stop, so it
+    still holds the port when the new one asks for it."""
+    old = start(tick=1).login()
+    path = vault / ".erudition/ui.json"
+    path.write_text(json.dumps({**state(vault), "version": "0.1.0"}), encoding="utf-8")
+    new = start().login()
+    assert new.port == old.port and old.ends() == 0 and kept_port(vault) == {"port": old.port}
+    new.home()
+    assert not any("taken" in line for line in new.said)
+
+
+def test_a_port_taken_after_a_crash_is_not_waited_for(start, vault):
+    """Nobody is about to give it back: the server that had it is dead."""
+    dead = start().login()
+    dead.process.kill()
+    dead.process.wait(10)
+    with Taken(dead.port):
+        begun = time.monotonic()
+        server = start().login()
+        assert server.port != dead.port and time.monotonic() - begun < ui.Limits().port_wait / 2
+
+
+def test_with_every_port_taken_any_port_serves_and_none_is_kept(start, vault):
+    first = OWN_PORTS[0]
+    ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": first + 5}))
+    with Taken(*range(*OWN_PORTS)):
+        server = start().login()
+        server.home()
+        assert server.port not in range(*OWN_PORTS) and kept_port(vault) == {"port": first + 5}
 
 
 # --- stopping --------------------------------------------------------------------------
@@ -417,6 +685,173 @@ def test_signing_out_of_one_tab_leaves_another_tabs_key(start):
     assert first.ask("POST", "/api/ping", {"page": "c"})[0] == 403
     assert second.ask("POST", "/api/ping", {"page": "b"})[0] == 200
     second.home()
+
+
+def in_background(start, vault: Path, **limits: float) -> Ui:
+    """A server as a session start leaves one, and a tab logged in on it.
+    It prints nothing: `ui.json` says where it is."""
+    server = start("--background", **limits)
+    until = time.monotonic() + 20
+    while not (vault / ".erudition/ui.json").exists():
+        assert time.monotonic() < until and server.process.poll() is None
+        time.sleep(0.02)
+    server.port = state(vault)["port"]
+    link = ui._ask(state(vault), "login-link", 5, {"account": "personal"})
+    assert link is not None
+    server.link = link["link"]
+    server.key = json.loads(server.use_link()[1])["key"]
+    return server
+
+
+def is_up(server: Ui, seconds: float) -> bool:
+    """Whether it still runs that much later."""
+    try:
+        server.process.wait(seconds)
+    except subprocess.TimeoutExpired:
+        return True
+    return False
+
+
+SHORT = {"bye": 0.2, "idle": 0.2, "no_page": 0.2}
+"""What ends a server in a terminal, too short to matter to one in the background."""
+
+
+def test_a_server_in_the_background_outlives_its_last_page(start, vault):
+    server = in_background(start, vault, unused=2, **SHORT)
+    server.ask("POST", "/api/ping", {"page": "a"})
+    server.ask("POST", "/api/bye", {"page": "a"})
+    assert is_up(server, 1), "a closed page ended it"
+    server.home()
+    assert is_up(server, 1.2), "its time runs from the last use"
+    assert server.ends() == 0 and not (vault / ".erudition/ui.json").exists()
+
+
+def test_a_server_in_the_background_has_eight_hours_from_each_use():
+    session = ui.Session(ui.Limits(), background=True)
+
+    def hours_left() -> float:
+        return round((session.deadline - time.monotonic()) / 3600, 2)
+
+    assert hours_left() == 8
+    for use in (lambda: session.new_token("personal"), lambda: session.seen("a", ui.Login("personal")), lambda: session.closed("a"),
+                session.used):
+        session.deadline = 0
+        use()
+        assert hours_left() == 8
+    terminal = ui.Session(ui.Limits())
+    before = terminal.deadline
+    terminal.used()
+    assert terminal.deadline == before, "one in a terminal ends as it did"
+
+
+@pytest.mark.parametrize("use, keeps", [
+    (("GET", "/api/home"), True), (("POST", "/api/look", {}), True), (("POST", "/api/ping", {"page": "a"}), True), ("login-link", True),
+    (("GET", "/"), False), (("POST", "/api/hello", {"id": "a" * 16, "nonce": "a" * 32}), False), ("thread-open", False), ("bind", False),
+    ("nobody", False)])
+def test_what_counts_as_a_use_of_a_server_in_the_background(start, vault, use, keeps):
+    """Each is done every half second for three seconds, against a second and a half."""
+    server = in_background(start, vault, unused=1.5, **SHORT)
+    running = state(vault)
+    begun = time.monotonic()
+    while time.monotonic() - begun < 3 and server.process.poll() is None:
+        try:
+            if use == "nobody":
+                server.ask("GET", "/api/home", X_Erudition_Key="wrong")
+            elif isinstance(use, str):
+                ui._ask(running, use, 2, {"account": "personal", "thread": "t-1"})
+            else:
+                server.ask(*use)
+        except OSError:
+            assert not keeps, "it ended although it was used"
+            break
+        time.sleep(0.3)
+    assert is_up(server, 0 if keeps else 1) is keeps
+
+
+@pytest.mark.parametrize("version", [None, "0.1.0"])
+def test_a_running_server_of_any_version_is_stopped_and_waited_for(start, vault, version):
+    server = in_background(start, vault)
+    path = vault / ".erudition/ui.json"
+    if version:
+        path.write_text(json.dumps(state(vault) | {"version": version, "protocol": 1}), encoding="utf-8")
+    stopped = ui.stop_running(vault, 10)
+    assert server.process.poll() == 0 and stopped is not None and stopped["account"] == "personal"
+    assert ui.stop_running(vault, 10) is None
+
+
+def test_a_server_that_crashed_was_not_running(start, vault):
+    server = in_background(start, vault)
+    server.process.kill()
+    server.process.wait(10)
+    assert state(vault) and ui.stop_running(vault, 10) is None
+
+
+def test_a_server_that_does_not_end_is_waited_for_only_so_long(start, vault):
+    """Its file names this process, which goes on."""
+    in_background(start, vault)
+    path = vault / ".erudition/ui.json"
+    path.write_text(json.dumps(state(vault) | {"pid": os.getpid()}), encoding="utf-8")
+    begun = time.monotonic()
+    assert ui.stop_running(vault, 0.5) is not None
+    assert 0.5 <= time.monotonic() - begun < 5
+
+
+@pytest.mark.parametrize("account, thread, until, port", [
+    ("personal", "t-1", 60, 21650), ("acme", "t-2", 60, 21650), ("acme", "t-1", -1, 21650), ("acme", "t-1", 8 * 24 * 3600, 21650),
+    ("acme", "t-1", 60, 21651), (None, None, 0, 0)])
+def test_a_session_start_starts_no_server_without_a_live_login_of_its_own(vault, monkeypatch, account, thread, until, port):
+    """No server runs. Another account's login in the thread, one in another
+    thread, one that ran out or never would have been made, one of an address
+    the vault has left, and none at all are no reason to start one."""
+    ui_world.write(vault, ".erudition/ui-address.json", json.dumps({"port": 21650}))
+    kept = {"a" * 64: ui.KeptLogin(ui.Login(account, thread), time.time() + until, port)} if account else {}
+    ui.LoginFile(vault / ".erudition/ui-logins.json").write(kept)
+    started: list[Path] = []
+    monkeypatch.setattr(ui.launch, "launch_server", started.append)
+    monkeypatch.setattr(ui, "Limits", functools.partial(ui.Limits, link_wait=0.1))
+    assert ui.thread_is_open(vault, "acme", "t-1") is False and started == []
+    ui.LoginFile(vault / ".erudition/ui-logins.json").write({"a" * 64: ui.KeptLogin(ui.Login("acme", "t-1"), time.time() + 60, 21650)})
+    assert ui.thread_is_open(vault, "acme", "t-1") is False and started == [vault], "for a live one it does"
+
+
+def test_the_running_servers_file_names_the_account_it_runs_for(start, vault):
+    start().ready()
+    assert state(vault)["account"] == "personal"
+
+
+def test_with_its_last_page_closed_it_starts_no_process_and_opens_no_transcript(start, tmp_path, monkeypatch):
+    """T3 Code is asked twenty times a second while a page asks, and not once
+    after the last one closed: a minute at the real pace is a quarter of a
+    second here, and this waits three, once the sync that the login asked for
+    is done. The `t3` stands in for T3 Code's."""
+    folder = tmp_path / "pages"
+    folder.mkdir()
+    vault, watched = page_world.build(folder, monkeypatch), tmp_path / "watched.txt"
+    monkeypatch.setenv("UI_WATCHED", str(watched))
+    monkeypatch.setenv("UI_WORLD_CLOCK", "1")
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join((str(Path(__file__).parent), os.environ.get("PYTHONPATH", ""))))
+    server = in_background(start, vault, t3_every=0.05, split_again=0.2)
+
+    def did() -> list[str]:
+        return watched.read_text(encoding="utf-8", errors="replace").splitlines()
+
+    for _ in range(20):
+        server.ask("POST", "/api/ping", {"page": "a"})
+        server.home()
+    # platform: Windows' Popen names no program apart from the whole command line
+    assert any(re.match(r"subprocess\.Popen .*[\\/]t3(\.cmd)?\b", line) for line in did()), did()[:5]
+    assert any(line.startswith("open") for line in did())
+    server.ask("POST", "/api/bye", {"page": "a"})
+    before = -1
+    for _ in range(10):
+        time.sleep(1.5)
+        if len(did()) == before:
+            break
+        before = len(did())
+    assert is_up(server, 3) and did()[before:] == []
+    server.home()
+    time.sleep(0.5)
+    assert len(did()) > before, "a page that asks again is told of its threads again"
 
 
 def test_a_page_without_a_login_keeps_nothing_running(start):

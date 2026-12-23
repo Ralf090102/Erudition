@@ -53,11 +53,18 @@ import os
 import sys
 import ui_world
 ui_world.shift_clock()
+import erudition
 from erudition import ui
+erudition.__version__ = os.environ.get("UI_CHECK_VERSION") or erudition.__version__
+first = int(os.environ["UI_CHECK_PORTS"])
+ui.PORTS = range(first, first + 100)
 sys.exit(ui.run(sys.argv[1:] or ["--no-open"], ui.Limits(split_after=float(os.environ["UI_CHECK_SPLIT_AFTER"])), (sys.executable, "-c", "print('{}')")))
 """
 EVIL = "<img src=x onerror=alert(1)>"
 WIDTHS = (1280, 560, 400)
+PORTS = 23_000 + os.getpid() % 80 * 100
+"""The first of this run's hundred ports. No run beside it, and no real vault's
+page, takes one that a stopped server is to come back on."""
 
 
 class Env:
@@ -78,9 +85,22 @@ class Site:
     def __init__(self, browser: Browser, vault: Path, split_after: float = 0, **context):
         self.vault = vault
         self.trouble: list[str] = []
-        self.env = {**os.environ, "PYTHONPATH": f"{REPO}{os.pathsep}{REPO / 'tests'}", "UI_CHECK_SPLIT_AFTER": str(split_after)}
+        self.env = {**os.environ, "PYTHONPATH": f"{REPO}{os.pathsep}{REPO / 'tests'}", "UI_CHECK_SPLIT_AFTER": str(split_after),
+                    "UI_CHECK_PORTS": str(PORTS)}
+        self.start()
+        self.origin = "/".join(self.link.split("/")[:3])
+        self.context = browser.new_context(**{"viewport": {"width": 1280, "height": 900}, "timezone_id": "Europe/Paris",
+                                              "reduced_motion": "reduce", **context})
+        self.context.clock.install(time=ui_world.NOW)
+        self.page = self.open(self.link)
+
+    def start(self, version: str = "") -> None:
+        """Starts the server, as another `version` when one is given. After
+        `kill` it is at the address it had, unless another program took that:
+        `origin` stays the first one, `link` says where it is now."""
         self.process = subprocess.Popen(
-            [sys.executable, "-c", CHILD], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, env=self.env)
+            [sys.executable, "-c", CHILD], stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True,
+            env={**self.env, "UI_CHECK_VERSION": version})
         said = []
         for line in self.process.stdout or []:
             said.append(line)
@@ -89,11 +109,10 @@ class Site:
         else:
             raise SystemExit(f"the server didn't start: {''.join(said)}")
         self.link = said[-1].strip()
-        self.origin = "/".join(self.link.split("/")[:3])
-        self.context = browser.new_context(**{"viewport": {"width": 1280, "height": 900}, "timezone_id": "Europe/Paris",
-                                              "reduced_motion": "reduce", **context})
-        self.context.clock.install(time=ui_world.NOW)
-        self.page = self.open(self.link)
+
+    def kill(self) -> None:
+        self.process.kill()
+        self.process.wait(10)
 
     def open(self, url: str | None = None) -> Page:
         page = self.context.new_page()
@@ -134,8 +153,7 @@ class Site:
 
     def close(self) -> None:
         self.context.close()
-        self.process.kill()
-        self.process.wait(10)
+        self.kill()
 
 
 # --- vaults -------------------------------------------------------------------
@@ -188,6 +206,16 @@ def inner_texts(rows: Locator) -> list[str]:
         if read is not None:
             return read
     raise AssertionError(f"the page never stopped replacing {rows}")
+
+
+def style(one: Locator, name: str) -> str:
+    """The computed style `name` of `one`. An element the page replaced
+    between being found and being read has none, so it is then found again."""
+    for _ in range(50):
+        read = one.evaluate("(el, name) => el.isConnected ? getComputedStyle(el)[name] : null", name)
+        if read is not None:
+            return read
+    raise AssertionError(f"the page never stopped replacing {one}")
 
 
 def says(site: Site, panel: str, *wanted: object) -> None:
@@ -371,19 +399,20 @@ def answers(page: Page, path: str, change: Callable[[dict], object]) -> None:
     """Make `change` to each answer the server gives to `path`, asked with
     or without a query. An answer still on its way when the check ends
     meets a closed page, and is dropped; a failure while it is open (the
-    server gone) is raised."""
+    server gone) is raised. A context that closes disposes its answers
+    before its pages say they are closed."""
     def gone(error: PlaywrightError) -> bool:
         closed = page.is_closed() if hasattr(page, "is_closed") else "net::ERR" not in str(error)
-        return closed and ("disposed" in str(error) or "closed" in str(error))
+        return "disposed" in str(error) or closed and "closed" in str(error)
 
     def handle(route: Route) -> None:
         try:
             got = route.fetch()
+            document = got.json()
         except PlaywrightError as error:
             if not gone(error):
                 raise
             return
-        document = got.json()
         change(document)
         try:
             route.fulfill(response=got, json=document)

@@ -23,7 +23,7 @@ import ui_world
 from erudition import access, threadpage, ui
 from erudition.manifest import DEFAULT_MANIFEST_PATH
 from page_world import BAKERY, GARDEN
-from test_ui_server import Ui
+from test_ui_server import Ui, keeps_a_port_of_its_own
 
 LINK = re.compile(r"http://127\.0\.0\.1:(\d+)/#login=([\w-]+)")
 OPEN, ASK, REOPEN = "Open it once, before you answer", "If the user asks you to open Erudition", "Call the T3 Code tool `preview_status` once"
@@ -114,13 +114,31 @@ class Thread:
                     break
                 time.sleep(0.05)
 
+    def end(self) -> None:
+        """Leaves no server behind. Of two that hooks launched at once, the
+        second waits for the first, and would run on for hours after it: it
+        finds a file where the vault was, and gives up. Windows moves no folder
+        that a process is in, so there this goes on until the last one ended."""
+        until, was = time.monotonic() + 30, self.vault
+        while True:
+            self.stop()
+            try:
+                self.vault = was.rename(self.tmp / "vault-of-before")
+                was.touch()
+                break
+            except PermissionError:
+                assert time.monotonic() < until, "a server never ended"
+                time.sleep(0.1)
+        self.stop()
+
 
 @pytest.fixture
 def thread(tmp_path, monkeypatch):
     vault = page_world.build(tmp_path, monkeypatch)
+    keeps_a_port_of_its_own(vault)
     made = Thread(tmp_path, vault)
     yield made
-    made.stop()
+    made.end()
 
 
 @pytest.mark.parametrize("who, account, shown", [
@@ -156,18 +174,64 @@ def test_other_starts_bind_and_open_nothing(thread, source):
 
 
 @pytest.mark.parametrize("source", ["startup", "resume"])
-def test_a_page_that_was_open_before_gets_a_new_link_once_it_is_closed(thread, source):
+def test_a_page_that_was_open_before_gets_a_new_link_once_its_login_ended(thread, source):
+    """A closed tab keeps its login, so there is nothing to tell the agent."""
     page = thread.opened(thread.start())
     page.ask("POST", "/api/ping", {"page": "tab", "thread": "t-1"})
     text = thread.start(source=source)
     assert ASK in text and not LINK.search(text)
-
     page.ask("POST", "/api/bye", {"page": "tab", "thread": "t-1"})
+    text = thread.start(source=source)
+    assert ASK in text and not LINK.search(text)
+
+    page.ask("POST", "/api/bye", {"page": "tab", "thread": "t-1", "sign_out": True})
     for other in ("clear", "compact"):
         assert not LINK.search(thread.start(source=other))
     text = thread.start(source=source)
     assert REOPEN in text and OPEN not in text
     thread.opened(text).home()
+
+
+@pytest.mark.parametrize("source", ["startup", "resume"])
+def test_a_session_start_brings_back_the_server_a_tab_waits_for(thread, source):
+    """No server runs, and the tab beside the thread is still logged in: it
+    finds the new one by itself, and the agent isn't told of an ended login."""
+    page = thread.opened(thread.start())
+    thread.stop()
+    assert thread.state() == {}
+    text = thread.start(source=source)
+    assert ASK in text and not LINK.search(text)
+    page.port = thread.state()["port"]
+    assert page.home()["viewer"] == "acme"
+
+
+def test_without_a_server_an_ended_login_is_still_said(thread):
+    page = thread.opened(thread.start())
+    page.ask("POST", "/api/bye", {"page": "tab", "thread": "t-1", "sign_out": True})
+    thread.stop()
+    text = thread.start(source="resume")
+    assert REOPEN in text
+    thread.opened(text).home()
+
+
+@pytest.mark.parametrize("who", ["acme", "nobody"])
+def test_a_session_that_starts_while_no_server_runs_ends_the_personal_tab(thread, who):
+    """acme's, and one of an account nobody approved, whose hook leaves no
+    record of the thread. The next server doesn't take the login over."""
+    personal = thread.opened(thread.start("repo"))
+    thread.stop()
+    if who == "acme":
+        thread.start("acme", source="clear")
+    else:
+        folder = thread.home / ".claude-other"
+        thread.run("hook", "repo-start", CLAUDE_CONFIG_DIR=str(folder), CLAUDE_PROJECT_DIR=str(thread.vault), stdin=json.dumps({
+            "session_id": BAKERY, "source": "startup", "cwd": str(thread.tmp), "hook_event_name": "SessionStart",
+            "transcript_path": str(folder / "projects/-x" / f"{BAKERY}.jsonl")}))
+    assert thread.state() == {}
+    thread.run("ui", "--link", T3CODE_THREAD_ID=None)
+    personal.port = thread.state()["port"]
+    status, text, _ = personal.ask("GET", "/api/home")
+    assert status == 403 and json.loads(text)["reason"] == "login"
 
 
 def test_the_setting_turns_it_off_for_one_account(thread):

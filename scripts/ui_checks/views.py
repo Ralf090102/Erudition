@@ -903,7 +903,7 @@ def check_a_ticked_box_is_in_the_text_colour(site: Callable[..., Site]) -> None:
     page = s.beside(SHOP, at=f"#/note/{BAKERY}")
     page.locator("#app input[type=checkbox]").first.wait_for()
     text = role_color(page, "--text")
-    assert page.locator("#app input[type=checkbox]").first.evaluate("el => getComputedStyle(el).accentColor") == text
+    assert style(page.locator("#app input[type=checkbox]").first, "accentColor") == text
     drawn = page.evaluate("""() => { const at = document.querySelector('#app .text') ?? document.querySelector('#app');
       const box = Object.assign(document.createElement('input'), {type: 'checkbox', disabled: true, checked: true});
       const holder = document.createElement('div'); holder.className = 'text'; holder.append(box); at.append(holder);
@@ -916,7 +916,7 @@ def check_the_projects_first_waiting_item_has_a_muted_index(site: Callable[..., 
     page = s.beside(SHOP, at=f"#/project/{BAKERY}")
     n = page.locator(".first-wait .kind .n")
     n.wait_for()
-    assert n.text_content() == "01" and n.evaluate("el => getComputedStyle(el).color") == role_color(page, "--text-muted")
+    assert n.text_content() == "01" and style(n, "color") == role_color(page, "--text-muted")
 
 
 # --- v19/05: the peek ---------------------------------------------------------

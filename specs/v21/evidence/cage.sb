@@ -1,0 +1,22 @@
+(version 1)
+; env -i PATH=<tmp>/bin:/usr/bin:/bin HOME=<tmp>/home sandbox-exec -D TMP=<tmp, by its real path> -f cage.sb /bin/bash -c "$command"
+; For generated shell commands: they see the folder TMP and the system's own
+; tools, and nothing else. No network, no home folder, no other program, no
+; way to ask another process (a browser, launchd, the keychain) for anything.
+(deny default)
+(allow process-fork)
+(allow signal (target same-sandbox))
+(allow sysctl-read)
+(allow file-read-metadata)
+(allow file-read* (subpath "/bin") (subpath "/usr/bin") (subpath "/usr/lib") (subpath "/usr/share")
+  (subpath "/System/Library") (subpath "/System/Volumes/Preboot/Cryptexes") (subpath "/private/var/db/dyld")
+  (literal "/") (literal "/dev/null") (literal "/dev/zero") (literal "/dev/random") (literal "/dev/urandom") (literal "/dev/tty")
+  (subpath "/dev/fd") (literal "/private/etc/shells") (subpath (param "TMP")))
+(allow file-write* (literal "/dev/null") (literal "/dev/tty") (subpath "/dev/fd") (subpath (param "TMP")))
+(allow process-exec (subpath (param "TMP"))
+  (literal "/bin/bash") (literal "/bin/sh") (literal "/bin/zsh") (literal "/bin/dash") (literal "/bin/cat") (literal "/bin/cp")
+  (literal "/bin/echo") (literal "/bin/ls") (literal "/bin/mkdir") (literal "/bin/sleep")
+  (literal "/usr/bin/env") (literal "/usr/bin/true") (literal "/usr/bin/false") (literal "/usr/bin/head") (literal "/usr/bin/tail")
+  (literal "/usr/bin/xargs") (literal "/usr/bin/printf") (literal "/usr/bin/grep") (literal "/usr/bin/sed") (literal "/usr/bin/tr")
+  (literal "/usr/bin/tee") (literal "/usr/bin/find") (literal "/usr/bin/sort") (literal "/usr/bin/wc") (literal "/usr/bin/nohup")
+  (literal "/usr/bin/time") (literal "/usr/bin/nice"))

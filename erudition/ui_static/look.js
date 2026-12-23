@@ -17,9 +17,8 @@ const ROLE_VARS = {
   panelContextServers: "panel-ctx-servers", panelContextMemory: "panel-ctx-memory", panelContextSystem: "panel-ctx-system",
 };
 const SAVE_WAIT_MS = 150;
-/* Only colours are kept, and only for this tab's login: another account
-   logging in here gets none of them. */
-const kept = () => `look ${S.key}`;
+/* Only colours are kept, and only for this tab's login: server.js drops them
+   with its key, so another account logging in here gets none of them. */
 let waiting = null, queued = {}, sending = Promise.resolve();
 
 export function apply(answer) {
@@ -27,7 +26,7 @@ export function apply(answer) {
   S.look = answer.look;
   S.settings = {...S.settings, ...answer.settings};
   paint(answer.look.palettes, S.settings.appearance, S.settings.motion);
-  try { sessionStorage.setItem(kept(), JSON.stringify([answer.look.palettes, S.settings.appearance, S.settings.motion])); } catch { /* Blocked storage. */ }
+  try { sessionStorage.setItem("look", JSON.stringify([answer.look.palettes, S.settings.appearance, S.settings.motion])); } catch { /* Blocked storage. */ }
 }
 function paint({light, dark}, appearance, motion) {
   const root = document.documentElement;
@@ -41,7 +40,7 @@ export const shown = () => { document.documentElement.dataset.ready = ""; };
    keeps the last look. */
 export async function load() {
   try {
-    const [palettes, appearance, motion] = JSON.parse(sessionStorage.getItem(kept()));
+    const [palettes, appearance, motion] = JSON.parse(sessionStorage.getItem("look"));
     paint(palettes, appearance, motion);
     S.settings = {...S.settings, motion};
   } catch { /* None kept, or blocked. */ }
