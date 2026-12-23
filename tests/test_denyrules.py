@@ -6,13 +6,14 @@ from __future__ import annotations
 
 import json
 import subprocess
+import sys
 from pathlib import Path
 
 import pytest
 import ui_world
 from repo_world import HOST, REPOS, build, clone, git, with_grant
 
-from erudition import access, denyrules, doctor, hook_account, hooks
+from erudition import access, dailynote, denyrules, doctor, hook_account, hooks
 from erudition.access import load_lock
 from erudition.bootstrap import vault_rule
 from erudition.manifest import load_manifest
@@ -636,3 +637,101 @@ def test_a_lying_repo_opens_nothing(world):
     for name in ("JAT", "Kestrel", "Borrows"):
         assert denyrules.folder_zone(lock, world.code / name, world.code, world.vault) == "personal", name
     assert denyrules.folder_zone(lock, world.code / "Playground", world.code, world.vault) == "professional/tundra"
+
+
+# Cut off between the settings and the record of whose rules they are
+
+
+def _cut_off_at(world, monkeypatch, *, settings_written: bool) -> None:
+    """A refresh whose disk is full: at the settings, or right after them."""
+    write = dailynote.write_atomic
+    reached = False
+
+    def full(vault, target, text, newline=None):
+        nonlocal reached
+        if reached or (Path(target) == world.settings and not settings_written):
+            raise OSError(28, "No space left on device")
+        write(vault, target, text, newline=newline)
+        reached = Path(target) == world.settings
+
+    with monkeypatch.context() as patch:
+        patch.setattr(dailynote, "write_atomic", full)
+        with pytest.raises(OSError, match="No space left"):
+            _refresh(world)
+
+
+def _give_kestrel(world) -> None:
+    """The next approval lets tundra read and write that repo."""
+    world.write_manifest(with_grant("shared/kestrel", '"read", "write"'))
+    world.approve()
+
+
+@pytest.mark.parametrize("settings_written", [True, False], ids=["after the settings", "at the settings"])
+def test_rules_written_by_a_run_that_was_cut_off_are_still_erudition_s(world, monkeypatch, settings_written):
+    _cut_off_at(world, monkeypatch, settings_written=settings_written)
+    assert world.settings.exists() is settings_written
+    _refresh(world)
+    record = json.loads(denyrules.record_path(world.vault, "tundra").read_text(encoding="utf-8"))
+    assert len(record["owned"]) == 32 and set(record) == {
+        "settings", "fingerprint", "owned", "wanted", "t3_homes", "memory_dirs"}
+    _give_kestrel(world)
+    _refresh(world)
+    assert not set(_rules(world.code / "Kestrel")) & set(_deny(world))
+
+
+@pytest.mark.parametrize("settings_written", [True, False], ids=["after the settings", "at the settings"])
+def test_a_rule_the_person_had_before_a_cut_off_run_stays_theirs(world, monkeypatch, settings_written):
+    mine, other = _rules(world.code / "Kestrel")
+    world.settings.write_text(json.dumps({"permissions": {"deny": [mine]}}), encoding="utf-8")
+    _cut_off_at(world, monkeypatch, settings_written=settings_written)
+    _refresh(world)
+    _give_kestrel(world)
+    _refresh(world)
+    assert mine in _deny(world) and other not in _deny(world)
+
+
+def test_a_rule_the_person_writes_after_a_run_that_never_wrote_it_is_theirs(world, monkeypatch):
+    """The record names what was about to be added; the settings never got it."""
+    _cut_off_at(world, monkeypatch, settings_written=False)
+    mine, other = _rules(world.code / "Kestrel")
+    world.settings.write_text(json.dumps({"permissions": {"deny": [mine]}}), encoding="utf-8")
+    _refresh(world)
+    assert other in _deny(world)
+    _give_kestrel(world)
+    _refresh(world)
+    assert mine in _deny(world) and other not in _deny(world)
+
+
+def test_a_cut_off_run_is_finished_even_when_the_lock_is_what_it_was(world, monkeypatch):
+    """The rules of a new clone never reached the settings, and the clone is
+    gone again: what the person then writes about that folder is theirs."""
+    _refresh(world)
+    diary = clone(world.code, "Diary", "https://github.com/Ralf090102/diary.git")
+    _cut_off_at(world, monkeypatch, settings_written=False)
+    diary.rename(world.home / "Diary")
+    _refresh(world)
+    mine = _rules(diary)
+    world.settings.write_text(json.dumps({"permissions": {"deny": [*_deny(world), *mine]}}), encoding="utf-8")
+    (world.home / "Diary").rename(diary)
+    _refresh(world)
+    diary.rename(world.home / "Diary")
+    _refresh(world)
+    assert set(mine) <= set(_deny(world))
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="no folder is closed by its mode there")
+def test_a_config_folder_that_cant_be_reached_is_said_and_the_others_get_their_rules(world, capsys):
+    world.manifest.write_text(world.manifest.read_text(encoding="utf-8") + (
+        '\n[accounts.acme]\nconfig_dir = "~/.claude-acme/.claude"\n'
+        'grants = [{ zone = "professional/acme", allow = ["read"] }]\n'
+        '\n[zones."professional/acme"]\nnotes = ["01-Projects/Acme"]\n'), encoding="utf-8")
+    world.approve()
+    closed = world.home / ".claude-acme"
+    (closed / ".claude").mkdir(parents=True)
+    closed.chmod(0)
+    try:
+        changes = _refresh(world)
+    finally:
+        closed.chmod(0o700)
+    assert {c.account for c in changes} == {"tundra"}
+    assert "deny rules for acme not updated: can't read" in capsys.readouterr().err

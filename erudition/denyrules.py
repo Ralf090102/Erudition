@@ -19,7 +19,8 @@ running (v6/06 spike).
 Which rules are Erudition's lives in the vault, at
 `.erudition/deny-<account>.json`, out of the account's reach: a rule that
 was in `settings.json` before Erudition first wanted it is the user's and is
-never removed. The record also holds the folders only some processes can
+never removed. Rules that are added are in the record first, so a run cut off
+between the two files leaves none that nobody owns. The record also holds the folders only some processes can
 see (a T3 Code home or memory folder set by variable), so a hook without the
 variable doesn't drop their rules, and a fingerprint of the lock, of the
 repos under `projects_root` (folder and origin), of the live hints below and
@@ -38,6 +39,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import stat
 import sys
 from collections.abc import Iterable, Mapping
 from dataclasses import dataclass, field
@@ -387,6 +389,21 @@ def _read_json(path: Path) -> dict:
     return data
 
 
+def _strings(record: dict, key: str) -> set[str]:
+    return {r for r in record.get(key, []) if isinstance(r, str)}
+
+
+def _owned(record: dict, settings: Path, deny: list[str]) -> set[str]:
+    """The rules of `deny` that are Erudition's. A record with `adding` is
+    from a run that was cut off: it was about to write those rules, all in one
+    rename. With all of them in `deny` it did. Else it never got there, and
+    what is there of them is the person's own."""
+    if record.get("settings") != str(settings):
+        return set()
+    owned, adding = _strings(record, "owned"), _strings(record, "adding")
+    return owned if adding <= set(deny) else owned - adding
+
+
 def regenerate_account(vault: Path, table: AccessTable, account_id: str, settings: Path, lock_sha: str,
                        host: str | None, repos: Survey | None = None) -> list[Change]:
     """Bring one account's `settings` in line with `table`; returns what
@@ -402,32 +419,47 @@ def regenerate_account(vault: Path, table: AccessTable, account_id: str, setting
         perms = current.get("permissions")
         perms = dict(perms) if isinstance(perms, dict) else {}
         deny = [r for r in perms["deny"] if isinstance(r, str)] if isinstance(perms.get("deny"), list) else []
-        same_target = record.get("settings") == str(settings)
-        owned = {r for r in record.get("owned", []) if isinstance(r, str)} if same_target else set()
-        wanted = {r for r in record.get("wanted", []) if isinstance(r, str)}
-        if same_target and record.get("fingerprint") == stamp and "wanted" in record and wanted <= set(deny):
+        owned, same_target = _owned(record, settings, deny), record.get("settings") == str(settings)
+        if (same_target and record.get("fingerprint") == stamp and "wanted" in record
+                and _strings(record, "wanted") <= set(deny)):
             return []
         want = deny_rules(table, account_id, vault, host, repos=repos, seen=seen)
         drop = [r for r in deny if r in owned and r not in want]
         add = [r for r in want if r not in deny]
         changes = [Change(account_id, settings, r, False) for r in drop]
         changes += [Change(account_id, settings, r, True) for r in add]
+        after = {"settings": str(settings), "fingerprint": stamp, "owned": sorted((owned & set(want)) | set(add)),
+                 "wanted": want, "t3_homes": seen.t3_homes, "memory_dirs": seen.memory_dirs}
+        if add:
+            _write_record(vault, record_file, {**after, "fingerprint": None, "owned": sorted(owned | set(add)), "adding": add})
         if changes:
             perms["deny"] = [r for r in deny if r not in drop] + add
             text = json.dumps(dict(current, permissions=perms), indent=2, ensure_ascii=False) + "\n"
             dailynote.write_atomic(vault, settings, text, newline="\n")
-        kept = sorted((owned & set(want)) | set(add))
-        body = json.dumps({"settings": str(settings), "fingerprint": stamp, "owned": kept, "wanted": want,
-                           "t3_homes": seen.t3_homes, "memory_dirs": seen.memory_dirs}, indent=2) + "\n"
-        dailynote.write_atomic(vault, record_file, body, newline="\n")
+        _write_record(vault, record_file, after)
     return changes
+
+
+def _write_record(vault: Path, path: Path, record: dict) -> None:
+    dailynote.write_atomic(vault, path, json.dumps(record, indent=2) + "\n", newline="\n")
+
+
+def on_this_host(folder: Path) -> bool:
+    """Whether config folder `folder` is on this host. Raises DenyRulesError
+    for one that can't be looked at: its account's rules can't be updated."""
+    try:
+        return stat.S_ISDIR(folder.stat().st_mode)
+    except (FileNotFoundError, NotADirectoryError):
+        return False
+    except OSError as exc:
+        raise DenyRulesError(f"can't read {folder}: {exc}") from exc
 
 
 def regenerate(vault: Path, table: AccessTable, lock_sha: str, host: str | None) -> list[Change]:
     """Bring every local non-personal config folder's deny rules in line with
     `table` (approved as `lock_sha`); returns what changed. A config folder
     that doesn't exist on this host is skipped: bootstrap creates it. An
-    account whose files can't be read is reported on stderr and skipped, so
+    account whose folder or files can't be read is reported on stderr and skipped, so
     the others still get their rules."""
     changes: list[Change] = []
     repos: Survey | None = None
@@ -435,11 +467,11 @@ def regenerate(vault: Path, table: AccessTable, lock_sha: str, host: str | None)
         if account_id == PERSONAL:
             continue
         folder = access.account_config_dir(table, account_id, host)
-        if folder is None or not folder.is_dir():
-            continue
-        if repos is None:
-            repos = survey(table.projects_root(host))
         try:
+            if folder is None or not on_this_host(folder):
+                continue
+            if repos is None:
+                repos = survey(table.projects_root(host))
             changes += regenerate_account(vault, table, account_id, folder / "settings.json", lock_sha, host, repos)
         except DenyRulesError as exc:
             print(f"erudition: deny rules for {account_id} not updated: {exc}", file=sys.stderr)

@@ -41,7 +41,7 @@ def ensure_workdir(folder: Path) -> Path:
     ignore = folder / ".gitignore"
     if folder.name == WORKDIR and not ignore.exists():
         try:
-            ignore.write_text("# Derived, per machine: never commit.\n*\n", encoding="utf-8")
+            ignore.write_text("# Derived, per machine: never commit.\n*\n", encoding="utf-8", newline="\n")
         except OSError:
             pass
     return folder
