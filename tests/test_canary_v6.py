@@ -27,6 +27,7 @@ import re
 import subprocess
 import sys
 import threading
+import time
 from collections.abc import Callable
 from pathlib import Path
 
@@ -514,6 +515,30 @@ def _memory(world: World, owner: str, folder: Path, name: str) -> tuple[str, str
                 if memory["title"] == title)
 
 
+def plant_twins(world: World) -> None:
+    """A memory of each account that says what the others' do, and a session
+    of each that opened its own long ago. All are older than 60 days."""
+    words = " ".join(f"word{n}" for n in range(30))
+    for days, name in enumerate(SESSIONS, 65):
+        folder = world.home / ".claude" if name == "personal" else world.config(name)
+        log = page_world.Transcript(f"7{SESSION_OF[name]}777777-2222-4333-8444-555555555555", world.code / SESSIONS[name])
+        log.prompt("Go on")
+        for end in ("twin", "other"):
+            path = folder / f"projects/-x/memory/{end}.md"
+            _write(path, f"---\nname: {name.upper()}-{end}-7f3a\n---\n\n{words} {end} {name}\n")
+            log.tool("Read", {"file_path": str(path)}, "text", 1000)
+            os.utime(path, (time.time() - days * 86400,) * 2)
+        os.utime(log.save(folder), (time.time() - days * 86400,) * 2)
+
+
+def named_memories(world: World, answer: str) -> str:
+    """What each id in an answer about the memories stands for."""
+    folders = {name: world.home / ".claude" if name == "personal" else world.config(name) for name in SESSIONS}
+    listed = memories.Memories(load_config(in_cwd=False), folders).listing()
+    titles = {memory["id"]: memory["title"] for memory in listed}
+    return " ".join(titles[id] for id in re.findall(r"[0-9a-f]{32}", answer))
+
+
 COMMANDS = {
     "git push origin {}-command-7f3a": "git push",
     "./{}-command-7f3a.sh": "a script",
@@ -597,6 +622,7 @@ def sweep_page(world: World, account: str) -> None:
     plant_threads(world, account)
     plant_project_links(world)
     plant_roadmaps(world)
+    plant_twins(world)
     others = [name for name in SESSIONS if name != account]
     folders = {name: world.home / ".claude" if name == "personal" else world.config(name) for name in SESSIONS}
     strange = [_memory(world, name, folders[name], "note") for name in others]
@@ -668,6 +694,11 @@ def sweep_page(world: World, account: str) -> None:
             ask(f"memory delete, {state}", "/api/memories/delete", {"id": id, "version": version})
         for id in undo:
             ask(f"memory undo, {state}", "/api/memories/undo", {"undo": id})
+        ask(f"memory tidy, {state}", "/api/memory-tidy", {})
+        world.add(f"page memory tidy names, {state}", named_memories(world, world.outputs[-1][1]))
+        for n, id in enumerate([*(id for id, _ in strange), "0" * 32]):
+            ask(f"memory keep {n}, {state}", "/api/memory-keep", {"id": id, "keep": True})
+        ask(f"memory keep none, {state}", "/api/memory-keep", {"all": True, "keep": False})
         ask(f"sync, {state}", "/api/sync", {})
         ask(f"sync push, {state}", "/api/sync", {"push_access": "PERSONAL-version-7f3a"})
         ask(f"settings, {state}", "/api/settings", {"open_in_threads": True})
@@ -893,6 +924,8 @@ THREAD_SHOWS = {
     "project Templates/Recipe.md": ["REFERENCE-recipe-7f3a", '"activity": {"items": [], "total": 0'],
     "search 7f3a None": ["{OWN}-title-7f3a", "{OWN}-log-7f3a", "{OWN}-memory-7f3a", "REFERENCE-shared-7f3a"],
     "memories": ["{OWN}-memory-7f3a", "{OWN}-gone-7f3a", "REFERENCE-shared-7f3a"],
+    "memory tidy names": ["{OWN}-twin-7f3a", "{OWN}-other-7f3a"],
+    "memory keep none": ['"same": [["', '"kept": 0'],
 }
 
 
@@ -933,6 +966,7 @@ def test_what_an_account_may_not_see_is_answered_as_what_does_not_exist(world, a
         for route in ("note", "objectives", "change", "project", "roadmap"):
             nothing = answers[f"page {route} 01-Projects/Nope/Nope.md, {state}"]
             assert nothing.startswith("404 ") and {answers[f"page {route} {path}, {state}"] for path in hidden} == {nothing}
+        assert {answers[f"page memory keep {n}, {state}"] for n in range(len(SESSIONS) + 1)} == {'404 {"error": "There is no such memory."}'}
         assert answers[f"page image Personal, {state}"] == answers[f"page image {other.title()}, {state}"] == answers[f"page image Nope, {state}"]
 
 
@@ -1807,13 +1841,16 @@ def kept_for_one_shown_to_another(world: World) -> dict[str, list[str]]:
     second round showed each work account that it may not see."""
     with one_server_for_all(world) as (_, ask):
         topics = every_topic()
+        plant_twins(world)
         for viewer in (*VIEWERS, *VIEWERS):
             tags_of(ask, viewer, topics)
+            ask(viewer, "/api/memory-tidy", {})
         found = {}
         for viewer in ACCOUNTS:
             world.outputs.clear()
             tags_of(ask, viewer, topics)
             load_all(ask, viewer, topics)
+            world.add("page memory tidy names", named_memories(world, ask(viewer, "/api/memory-tidy", {})[2]))
             found[viewer] = page_leaks(world, viewer)
         return found
 
