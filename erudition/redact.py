@@ -96,7 +96,6 @@ _RULES: list[tuple[str, re.Pattern[str], Callable[[re.Match[str]], str | None] |
         re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?(?:-----END [A-Z ]*PRIVATE KEY-----|\Z)"), None),
     ("anthropic-key", re.compile(r"\bsk-ant-[A-Za-z0-9_-]{20,}"), None),
     ("openai-key", re.compile(r"\bsk-(?:proj-)?[A-Za-z0-9_-]{20,}"), None),
-    ("stripe-key", _UNDERSCORE_KEY_RE, None),
     (
         "github-token",
         re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{30,})"), None),
@@ -119,6 +118,9 @@ _RULES: list[tuple[str, re.Pattern[str], Callable[[re.Match[str]], str | None] |
         _with_rest("email")),
     ("phone", _PHONE_RE, _phone),
 ]
+_LAST_RULE = ("stripe-key", _UNDERSCORE_KEY_RE, None)
+"""Runs after every other rule, the deny terms too: a key's shape may be the
+start of a longer secret, which the other rules mask to its end."""
 
 
 def redact(text: str, deny_terms: Iterable[str] = ()) -> Redacted:
@@ -130,6 +132,7 @@ def redact(text: str, deny_terms: Iterable[str] = ()) -> Redacted:
     if terms:
         alternation = "|".join(re.escape(t) for t in terms)
         rules.append(("deny-term", re.compile(rf"(?<!\w)(?:{alternation})(?!\w)", re.IGNORECASE), None))
+    rules.append(_LAST_RULE)
     for name, pattern, replace in rules:
 
         def sub(m: re.Match[str], name=name, replace=replace) -> str:

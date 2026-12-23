@@ -169,3 +169,30 @@ def test_a_live_or_test_key_needs_no_digit():
 ])
 def test_an_identifier_that_begins_like_a_key_is_untouched(name):
     assert redact(f"see {name}() there").text == f"see {name}() there"
+
+
+KEY_SHAPE = "Fa4keFakeKey" * 2
+
+
+@pytest.mark.parametrize(("text", "masked"), [
+    (f"SECRET_KEY=sk_{KEY_SHAPE}_tail9", "SECRET_KEY=[REDACTED:secret-assignment]"),
+    (f"api_key: 'sk_live_{KEY_SHAPE}-tail/9=='", "api_key: '[REDACTED:secret-assignment]'"),
+    (f"TOKEN=rk_{KEY_SHAPE}.tail", "TOKEN=[REDACTED:secret-assignment]"),
+    (f"Authorization: Bearer sk_live_{KEY_SHAPE}.tail", "Authorization: Bearer [REDACTED:bearer]"),
+    (f"https://me:sk_live_{KEY_SHAPE}.tail@host.example/x", "https://[REDACTED:url-credentials]@host.example/x"),
+    (f"to sk_live_{KEY_SHAPE}.tail@host.example", "to [REDACTED:email]"),
+])
+def test_a_key_shape_inside_a_longer_secret_is_masked_to_its_end(text, masked):
+    assert redact(text).text == masked
+
+
+def test_a_deny_term_that_holds_a_key_shape_is_masked_whole():
+    term = f"sk_{KEY_SHAPE} of the lab"
+    assert redact(f"see {term}.", [term]).text == "see [REDACTED:deny-term]."
+
+
+@pytest.mark.parametrize("quote", ['"', "'"])
+def test_a_secret_under_a_quoted_name_is_masked(quote):
+    """JSON and a Python dict, where the name's closing quote comes before the colon."""
+    shape = "{~password~: ~%s~, ~name~: ~me~}".replace("~", quote)
+    assert redact(shape % FAKES["PASSWORD"]).text == shape % "[REDACTED:secret-assignment]"
