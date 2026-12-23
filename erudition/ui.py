@@ -1,13 +1,17 @@
 """`erudition ui`: the home screen, served to this machine's browser.
 
-A local HTTP server on 127.0.0.1 that shows `home.build`'s document and
-stops by itself once no page is open. The personal account and every approved
-account may run it, and share one server per vault. A login belongs to the
-account that asked for it, and its page holds what the approved lock lets
-that account see at each request. A one-time link logs one tab in: the tab trades the link's token for a key and
-sends it with every request. Another tab of the same browser has no key.
-`.erudition/ui.json` lets a second `erudition ui` find the running server
-and ask it for a new link.
+A local HTTP server on 127.0.0.1 that shows `home.build`'s document. One in
+a terminal stops by itself once no page is open, one in the background eight
+hours after its last use. The personal account and every approved account may
+run it, and share one server per vault, at one address the vault keeps
+(`.erudition/ui-address.json`). A login belongs to the account that asked for
+it, and its page holds what the approved lock lets that account see at each
+request. A one-time link logs one tab in: the tab trades the link's token for
+a key and sends it with every request. Another tab of the same browser has no
+key. `.erudition/ui-logins.json` keeps the keys' hashes for seven days, so a
+tab outlives the server, and a server proves with them that it is the vault's
+before a tab sends its key (`/api/hello`). `.erudition/ui.json` lets a second
+`erudition ui` find the running server and ask it for a new link.
 
 A link can belong to a T3 Code thread (erudition/threadpage.py): the hook of
 a session start asks for one, starting a server without a window when none
@@ -118,6 +122,7 @@ class Limits:
     bye: float = 10
     idle: float = 600
     no_page: float = 120
+    unused: float = 8 * 3600
     clock_jump: float = 120
     drain: float = 15
     tick: float = 0.5
@@ -263,6 +268,11 @@ class T3Watch:
                 self.worker.start()
         if time.monotonic() - self.refreshed_at > self.limits.t3_every:
             self.wake.set()
+
+    def rest(self) -> None:
+        """The last page closed: ask nothing until one asks for something."""
+        with self.lock:
+            self.asked_at = float("-inf")
 
     def stop(self) -> None:
         self.stopped.set()
@@ -582,10 +592,13 @@ class Page:
 @dataclass
 class Session:
     """Who may use the server, which pages are open, and when to stop. With
-    a `file`, the logins are kept there too."""
+    a `file`, the logins are kept there too. A server in the `background` ends
+    `unused` seconds after its last use, whatever page closed; one that was
+    started in a terminal ends soon after its last page, and gives it back."""
 
     limits: Limits
     file: LoginFile | None = None
+    background: bool = False
     clock: Callable[[], float] = lambda: time.time()
     control: str = field(default_factory=lambda: secrets.token_urlsafe(32))
     tokens: dict[str, tuple[float, Login]] = field(default_factory=dict)
@@ -596,7 +609,15 @@ class Session:
     deadline: float = 0
 
     def __post_init__(self) -> None:
-        self.deadline = time.monotonic() + self.limits.no_page
+        self.deadline = self._time_left(self.limits.no_page)
+
+    def _time_left(self, in_a_terminal: float) -> float:
+        return time.monotonic() + (self.limits.unused if self.background else in_a_terminal)
+
+    def used(self) -> None:
+        """Someone logged in asked for something."""
+        if self.background:
+            self.deadline = self._time_left(0)
 
     def new_token(self, account: str, thread: str | None = None) -> str:
         """A login token for `account`, and time for the browser to use it.
@@ -606,7 +627,7 @@ class Session:
         with self.lock:
             self.tokens = {known: entry for known, entry in self.tokens.items() if entry[0] > now}
             self.tokens[token] = (now + good_for, Login(account, thread))
-            self.deadline = max(self.deadline, now + self.limits.no_page)
+            self.deadline = max(self.deadline, self._time_left(self.limits.no_page))
         return token
 
     def log_in(self, token: str) -> tuple[str, Login] | None:
@@ -683,10 +704,9 @@ class Session:
     def seen(self, page: str | None = None, login: Login | None = None) -> None:
         """A logged-in page asked for something, so one is open."""
         with self.lock:
-            now = time.monotonic()
             if page and login:
-                self.pages[page] = Page(login, now)
-            self.deadline = now + self.limits.idle
+                self.pages[page] = Page(login, time.monotonic())
+            self.deadline = self._time_left(self.limits.idle)
 
     def sign_out(self, key: str | None) -> None:
         """The key opens nothing more; a reload's goodbye keeps it."""
@@ -697,17 +717,23 @@ class Session:
         with self.lock:
             self.pages.pop(page, None)
             if not self.pages:
-                self.deadline = time.monotonic() + self.limits.bye
+                self.deadline = self._time_left(self.limits.bye)
+
+    def has_pages(self) -> bool:
+        with self.lock:
+            return bool(self._open_pages())
+
+    def _open_pages(self) -> list[Page]:
+        """A page that crashed never says goodbye, so a silent one doesn't count."""
+        since = time.monotonic() - self.limits.page_silent
+        return [page for page in self.pages.values() if page.seen > since]
 
     def is_open(self, login: Login) -> bool:
         """Whether a page is open for the account in the thread, or its login
-        lives: its tab then finds the server by itself. A page that crashed
-        never says goodbye, so a silent one doesn't count."""
+        lives: its tab then finds the server by itself."""
         with self.lock:
             self._end_old_ones()
-            since = time.monotonic() - self.limits.page_silent
-            return any(kept.login == login for kept in self.logins.values()) or any(
-                page.login == login and page.seen > since for page in self.pages.values())
+            return any(known.login == login for known in (*self.logins.values(), *self._open_pages()))
 
     def _ends(self) -> float:
         """A link given to a thread's agent is good until it runs out."""
@@ -721,7 +747,7 @@ class Session:
             now = time.time()
             with self.lock:
                 if now - wall > self.limits.clock_jump:
-                    self.deadline = time.monotonic() + self.limits.idle
+                    self.deadline = self._time_left(self.limits.idle)
                 self._end_old_ones()
                 if time.monotonic() > self._ends():
                     return
@@ -737,12 +763,13 @@ class Server(ThreadingHTTPServer):
     # platform: a browser opens a connection per script at once; macOS resets those beyond the queue, which is 5 by default.
     request_queue_size = 128
 
-    def __init__(self, config: EruditionConfig, limits: Limits, doctor_command: tuple[str, ...], ports: Iterable[int] = (0,)):
+    def __init__(self, config: EruditionConfig, limits: Limits, doctor_command: tuple[str, ...], ports: Iterable[int] = (0,),
+                 background: bool = False):
         """Listens on the first of `ports` that is free."""
         super().__init__((LOOPBACK, 0), Handler, bind_and_activate=False)
         self._listen(ports)
         self.config, self.limits = config, limits
-        self.session = Session(limits, LoginFile(config.vault_path / WORKDIR / LOGINS))
+        self.session = Session(limits, LoginFile(config.vault_path / WORKDIR / LOGINS), background)
         self.session.restore(self._ended_meanwhile)
         self.doctor = Doctor(config, limits, doctor_command)
         self.syncer = Syncer(config, limits)
@@ -1450,8 +1477,11 @@ class Handler(BaseHTTPRequestHandler):
             raise Refused(400, "sign_out is true or false.")
         assert self.login is not None
         (session.seen if path == "/api/ping" else session.closed)(page, Login(self.login.account, thread))
-        if path == "/api/bye" and sign_out:
-            session.sign_out(self.headers.get(KEY_HEADER))
+        if path == "/api/bye":
+            if sign_out:
+                session.sign_out(self.headers.get(KEY_HEADER))
+            if not session.has_pages():
+                self.server.t3.rest()
         return self._json({"ok": True})
 
     def _read_body(self) -> bytes:
@@ -1480,8 +1510,10 @@ class Handler(BaseHTTPRequestHandler):
         self.login = self.server.login_of(self.headers.get(KEY_HEADER))
         if self.login is None:
             raise Refused(403, _LOGGED_OUT, "login")
+        view = self.server.view_of(self.login.account)
+        self.server.session.used()
         self.server.t3.asked(self.login.account)
-        return self.server.view_of(self.login.account)
+        return view
 
     def _json(self, document: dict[str, Any], status: int = 200) -> None:
         """A transcript can hold half a character, which no UTF-8 can."""
@@ -1587,9 +1619,24 @@ def tell_bound(vault: Path, account: str, thread: str) -> None:
 
 
 def thread_is_open(vault: Path, account: str, thread: str) -> bool:
-    limits = Limits()
-    state = _running(vault / WORKDIR / STATE, limits)
-    answer = _ask(state, "thread-open", limits.probe, {"account": account, "thread": thread}) if state else None
+    """Whether the thread's tab needs no new link. When no server answers and
+    the account's login there lives, one is started: the tab finds it."""
+    limits, path = Limits(), vault / WORKDIR / STATE
+
+    def said() -> dict[str, Any] | None:
+        state = _running(path, limits)
+        return _ask(state, "thread-open", limits.probe, {"account": account, "thread": thread}) if state else None
+
+    answer = said()
+    if answer is None:
+        kept = LoginFile(path.with_name(LOGINS)).read().values()
+        if not any(one.login == Login(account, thread) and time.time() < one.until for one in kept):
+            return False
+        launch.launch_server(vault)
+        until = time.monotonic() + limits.link_wait
+        while answer is None and time.monotonic() < until:
+            time.sleep(0.05)
+            answer = said()
     return bool(answer and answer.get("open"))
 
 
@@ -1605,9 +1652,9 @@ def _write_private(path: Path, text: str) -> None:
         temp.unlink(missing_ok=True)
 
 
-def _write_state(path: Path, server: Server) -> None:
+def _write_state(path: Path, server: Server, account: str) -> None:
     _write_private(path, json.dumps({"pid": os.getpid(), "port": server.server_port, "control": server.session.control,
-                                     "version": erudition.__version__, "protocol": PROTOCOL}))
+                                     "version": erudition.__version__, "protocol": PROTOCOL, "account": account}))
 
 
 def _remove_state(path: Path, lock: Path, control: str) -> None:
@@ -1637,10 +1684,10 @@ def serve(
         link = _running_link(path, limits, account)
         if link is None:
             address = Address(config.vault_path)
-            server = Server(config, limits, doctor_command, address.ports(_leaving(before, limits)))
+            server = Server(config, limits, doctor_command, address.ports(_leaving(before, limits)), background)
             address.keep(server.server_port)
             threading.Thread(target=server.serve_forever, args=(0.1,), name="http", daemon=True).start()
-            _write_state(path, server)
+            _write_state(path, server, account)
     if link is not None:
         if not background:
             _show(link, no_open, _OPENED)

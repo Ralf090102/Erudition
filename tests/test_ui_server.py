@@ -20,6 +20,7 @@ from pathlib import Path
 import pytest
 
 import erudition
+import page_world
 import ui_world
 from erudition import doctor, ui
 from erudition.access import write_lock
@@ -32,6 +33,13 @@ if "UI_WORLD_CLOCK" in os.environ:
     ui_world.shift_clock()
 from erudition import ui
 ui.PORTS = range(*json.loads(os.environ["UI_PORTS"]))
+if "UI_WATCHED" in os.environ:
+    def note(event, args):
+        opened = str(args[0]) if event == "open" else ""
+        if event == "subprocess.Popen" or opened.endswith(".jsonl"):
+            os.write(watched, f"{event} {args[0]}\\n".encode())
+    watched = os.open(os.environ["UI_WATCHED"], os.O_CREAT | os.O_APPEND | os.O_WRONLY)
+    sys.addaudithook(note)
 limits, doctor, argv = (json.loads(arg) for arg in sys.argv[1:])
 sys.exit(ui.run(argv, ui.Limits(**limits), tuple(doctor) or ui.DOCTOR))
 """
@@ -581,6 +589,138 @@ def test_signing_out_of_one_tab_leaves_another_tabs_key(start):
     assert first.ask("POST", "/api/ping", {"page": "c"})[0] == 403
     assert second.ask("POST", "/api/ping", {"page": "b"})[0] == 200
     second.home()
+
+
+def in_background(start, vault: Path, **limits: float) -> Ui:
+    """A server as a session start leaves one, and a tab logged in on it.
+    It prints nothing: `ui.json` says where it is."""
+    server = start("--background", **limits)
+    until = time.monotonic() + 20
+    while not (vault / ".erudition/ui.json").exists():
+        assert time.monotonic() < until and server.process.poll() is None
+        time.sleep(0.02)
+    server.port = state(vault)["port"]
+    link = ui._ask(state(vault), "login-link", 5, {"account": "personal"})
+    assert link is not None
+    server.link = link["link"]
+    server.key = json.loads(server.use_link()[1])["key"]
+    return server
+
+
+def is_up(server: Ui, seconds: float) -> bool:
+    """Whether it still runs that much later."""
+    try:
+        server.process.wait(seconds)
+    except subprocess.TimeoutExpired:
+        return True
+    return False
+
+
+SHORT = {"bye": 0.2, "idle": 0.2, "no_page": 0.2}
+"""What ends a server in a terminal, too short to matter to one in the background."""
+
+
+def test_a_server_in_the_background_outlives_its_last_page(start, vault):
+    server = in_background(start, vault, unused=2, **SHORT)
+    server.ask("POST", "/api/ping", {"page": "a"})
+    server.ask("POST", "/api/bye", {"page": "a"})
+    assert is_up(server, 1), "a closed page ended it"
+    server.home()
+    assert is_up(server, 1.2), "its time runs from the last use"
+    assert server.ends() == 0 and not (vault / ".erudition/ui.json").exists()
+
+
+def test_a_server_in_the_background_has_eight_hours_from_each_use():
+    session = ui.Session(ui.Limits(), background=True)
+
+    def hours_left() -> float:
+        return round((session.deadline - time.monotonic()) / 3600, 2)
+
+    assert hours_left() == 8
+    for use in (lambda: session.new_token("personal"), lambda: session.seen("a", ui.Login("personal")), lambda: session.closed("a"),
+                session.used):
+        session.deadline = 0
+        use()
+        assert hours_left() == 8
+    terminal = ui.Session(ui.Limits())
+    before = terminal.deadline
+    terminal.used()
+    assert terminal.deadline == before, "one in a terminal ends as it did"
+
+
+@pytest.mark.parametrize("use, keeps", [
+    (("GET", "/api/home"), True), (("POST", "/api/look", {}), True), (("POST", "/api/ping", {"page": "a"}), True), ("login-link", True),
+    (("GET", "/"), False), (("POST", "/api/hello", {"id": "a" * 16, "nonce": "a" * 32}), False), ("thread-open", False), ("bind", False),
+    ("nobody", False)])
+def test_what_counts_as_a_use_of_a_server_in_the_background(start, vault, use, keeps):
+    """Each is done every half second for three seconds, against a second and a half."""
+    server = in_background(start, vault, unused=1.5, **SHORT)
+    running = state(vault)
+    begun = time.monotonic()
+    while time.monotonic() - begun < 3 and server.process.poll() is None:
+        try:
+            if use == "nobody":
+                server.ask("GET", "/api/home", X_Erudition_Key="wrong")
+            elif isinstance(use, str):
+                ui._ask(running, use, 2, {"account": "personal", "thread": "t-1"})
+            else:
+                server.ask(*use)
+        except OSError:
+            assert not keeps, "it ended although it was used"
+            break
+        time.sleep(0.3)
+    assert is_up(server, 0 if keeps else 1) is keeps
+
+
+@pytest.mark.parametrize("account, thread, until", [("personal", "t-1", 60), ("acme", "t-2", 60), ("acme", "t-1", -1), (None, None, 0)])
+def test_a_session_start_starts_no_server_without_a_live_login_of_its_own(vault, monkeypatch, account, thread, until):
+    """No server runs. Another account's login in the thread, one in another
+    thread, one that ran out, and none at all are no reason to start one."""
+    kept = {"a" * 64: ui.KeptLogin(ui.Login(account, thread), time.time() + until)} if account else {}
+    ui.LoginFile(vault / ".erudition/ui-logins.json").write(kept)
+    started: list[Path] = []
+    monkeypatch.setattr(ui.launch, "launch_server", started.append)
+    monkeypatch.setattr(ui.Limits, "link_wait", 0.1)
+    assert ui.thread_is_open(vault, "acme", "t-1") is False and started == []
+
+
+def test_the_running_servers_file_names_the_account_it_runs_for(start, vault):
+    start().ready()
+    assert state(vault)["account"] == "personal"
+
+
+def test_with_its_last_page_closed_it_starts_no_process_and_opens_no_transcript(start, tmp_path, monkeypatch):
+    """T3 Code is asked twenty times a second while a page asks, and not once
+    after the last one closed: a minute at the real pace is a quarter of a
+    second here, and this waits three, once the sync that the login asked for
+    is done. The `t3` stands in for T3 Code's."""
+    folder = tmp_path / "pages"
+    folder.mkdir()
+    vault, watched = page_world.build(folder, monkeypatch), tmp_path / "watched.txt"
+    monkeypatch.setenv("UI_WATCHED", str(watched))
+    monkeypatch.setenv("UI_WORLD_CLOCK", "1")
+    monkeypatch.setenv("PYTHONPATH", os.pathsep.join((str(Path(__file__).parent), os.environ.get("PYTHONPATH", ""))))
+    server = in_background(start, vault, t3_every=0.05, split_again=0.2)
+
+    def did() -> list[str]:
+        return watched.read_text(encoding="utf-8", errors="replace").splitlines()
+
+    for _ in range(20):
+        server.ask("POST", "/api/ping", {"page": "a"})
+        server.home()
+    assert any(line.startswith("subprocess.Popen") and Path(line).stem == "t3" for line in did()), did()[:5]
+    assert any(line.startswith("open") for line in did())
+    server.ask("POST", "/api/bye", {"page": "a"})
+    before = -1
+    for _ in range(10):
+        time.sleep(1.5)
+        if len(did()) == before:
+            break
+        before = len(did())
+    assert is_up(server, 3) and did()[before:] == []
+    server.home()
+    time.sleep(0.5)
+    assert len(did()) > before, "a page that asks again is told of its threads again"
 
 
 def test_a_page_without_a_login_keeps_nothing_running(start):
