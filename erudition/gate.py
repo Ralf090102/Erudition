@@ -69,8 +69,8 @@ def project_of(root: str, path: str) -> tuple[str, str, str] | None:
 
 
 def plan_statuses(project_dir: str) -> list[tuple[str, str]]:
-    """(version, status) per `specs/v*/plan.md`, in numeric version order
-    (v10 after v2): the last entry is the latest version."""
+    """(version, status) per `specs/v*/plan.md`, in version order (v10 after
+    v2, v11.1 between v11 and v12): the last entry is the latest version."""
     out = []
     for plan in glob.glob(os.path.join(project_dir, "specs", "v*", "plan.md")):
         try:
@@ -81,7 +81,7 @@ def plan_statuses(project_dir: str) -> list[tuple[str, str]]:
         m = re.search(r"^status:\s*(\S+)", text, re.MULTILINE)
         version = os.path.basename(os.path.dirname(plan))
         out.append((version, m.group(1).lower() if m else "unknown"))
-    out.sort(key=lambda vs: int(re.sub(r"\D", "", vs[0]) or 0))
+    out.sort(key=lambda vs: [int(part) for part in re.findall(r"\d+", vs[0])])
     return out
 
 

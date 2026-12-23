@@ -5,6 +5,8 @@ two suggestion kinds, and where they are offered (approve, `zone grant`,
 from __future__ import annotations
 
 import hashlib
+import os
+import sys
 import tomllib
 from pathlib import Path
 
@@ -270,6 +272,19 @@ def test_a_personal_target_with_a_scan_hit_asks_again(tmp_path, monkeypatch, ter
     access_cli.suggest_zone(world.vault, "shared/alpha", ask=answers)
     assert len(answers.prompts) == 2 and "1 hit(s) in Notes/Linked.md" in answers.prompts[1]
     assert ("Notes/Linked.md" in zone_notes(world, "shared/alpha")) is joined
+
+
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder its own user can't list")
+def test_a_personal_target_asks_again_when_the_projects_names_cant_be_read(tmp_path, monkeypatch, terminal):
+    world = make(tmp_path, monkeypatch, files={"Shared/Alpha/Alpha.md": "# Alpha\n\n[[Linked]]\n", "01-Projects/Garden/Garden.md": "# Garden\n"})
+    answers = Answers("y", "n")
+    try:
+        (world.vault / "01-Projects").chmod(0o111)
+        access_cli.suggest_zone(world.vault, "shared/alpha", ask=answers)
+    finally:
+        (world.vault / "01-Projects").chmod(0o700)
+    assert len(answers.prompts) == 2 and "1 file(s) not scanned in Notes/Linked.md" in answers.prompts[1]
+    assert "Notes/Linked.md" not in zone_notes(world, "shared/alpha")
 
 
 def test_two_targets_in_one_shared_zone_are_one_prompt_unioned_with_a_log_grant(tmp_path, monkeypatch, terminal):

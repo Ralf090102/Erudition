@@ -322,3 +322,13 @@ Found while pinning what the probe left unpinned; each was already in 0.11.0 and
 - **A guard for `rm -r`, SQL and cloud commands** (Q20): still waits for a real near-miss.
 - **Inputs in area notes:** after the look of 2026-12-30.
 - **A relayed message as the thread's title, unlinking a machine, `ui_check.py` in parallel parts, the cancelled macOS job, a `manifest_path` of its own, a pin that a pull brings:** no one asked for them this time; as described above.
+
+**Found while building v21:**
+
+- **`transcript.py` takes notices that T3 Code writes into a thread for typed prompts** (a delegate's report, a pull request's state, "continue where you left off"; 335 of them against 429 typed ones on one account, 2026-12-23, found by v21/16). They have no line that marks them as relayed. `scripts/corrections.py` holds the pattern that tells them apart. It matters for Story's "Your prompt", a thread's title and the digest.
+- **A `.git` file that points at another repo's git folder borrows its origin** (v21/05): `denyrules.origin_of` follows it as git does. A linked worktree is the honest case of the same thing, so telling them apart needs the other side's `worktrees/` record.
+- **`digest` and `cli.account_refusal` still read an `erudition.toml` in the working folder** (v21/05), which the MCP server no longer does for a work account.
+- **Small leftovers of v21/05:** `dailynote.drop_empty_pending` loses the Daily's last newline for `access purge`; `health.js` exports `healthPanel`, which nothing uses; `commands.py`'s docstring still calls `redact` quadratic.
+- **`access.notes_under` raises before Python 3.14** on a folder in `01-Projects` that can be listed but not entered (v21/05). The prescan then ends in an error, and nothing is shared.
+- **Four older test files undo conftest's temp `HOME` with `monkeypatch.undo`** (v21/05): `test_contextsettings.py`, `test_page_data.py`, `test_search_index.py`, `test_gitsource.py`. What they write goes to temp paths set before. A shared helper that keeps the temp home would end the pattern.
+- **Small leftovers of v21/01's last review:** the reload for a new version waits while the focus is in "only project" (its text is in the address already), or in a number field that another answer drew again; signing out just as another version starts says "This tab's login has ended" in place of "You signed out"; a goodbye on an open connection has no time limit, so a sign-out that a frozen server gets says nothing; an inbox line still in its undo time goes without a word when another tab ended the login.

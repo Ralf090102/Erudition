@@ -76,6 +76,14 @@ def _without(lines: list[str], drop: list[int]) -> list[str]:
     return [line for i, line in enumerate(lines) if i not in gone]
 
 
+def _without_empty_section(lines: list[str]) -> list[str]:
+    """`lines` without an emptied pending section; a file that ended with a
+    newline still does."""
+    ended = lines[-1] == ""
+    kept = dailynote.drop_empty_pending(lines)
+    return [*kept, ""] if ended and kept and kept[-1] != "" else kept
+
+
 def _write(vault: Path, target: Path, text: str, newline: str) -> None:
     dailynote.write_atomic(vault, target, text.replace("\n", newline), newline="")
 
@@ -323,7 +331,7 @@ def resolve_pending(
                 resolved.append((id, draft, final))
             if expected is not None and not resolved:
                 continue
-            updated = "\n".join(dailynote.drop_empty_pending(lines))
+            updated = "\n".join(_without_empty_section(lines))
             try:
                 _write(vault, target, updated, newline)
             except OSError as exc:

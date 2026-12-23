@@ -22,6 +22,11 @@ chain to exit, installs, and writes its result to
 once. Everything the child calls therefore uses the standard library only;
 erudition's own modules are imported inside the parent's functions.
 
+A page server that runs for the vault (`erudition ui`) is stopped before the
+other running processes are counted, and runs again after the install, whether
+that worked or not, for the account it ran for. On Windows the child starts
+it, told so by `--page-vault` and `--page-config`.
+
 Never writes the pin, the manifest, the lock or an account's settings: a
 hook that is new in the version reaches those through `erudition bootstrap`.
 Both doctors say so where they run; the background result says it (`NEXT`),
@@ -31,6 +36,7 @@ since none runs there.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import json
 import os
 import re
@@ -41,16 +47,20 @@ import time
 import tomllib
 import urllib.error
 import urllib.request
+from collections.abc import Iterator
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Callable
+from typing import Any, Callable
 
 PACKAGE = "erudition-mcp"
 DIST = "erudition_mcp"
 INSTALL_TIMEOUT = 600
 DOCTOR_TIMEOUT = 120
 WAIT_SECONDS = 60
+PAGE_STOP_SECONDS = 10
+PAGE_START_TIMEOUT = 60
+LAUNCHER_SECONDS = 2
 NEXT = "↷ upgrade: now run erudition doctor; a hook that is new in this version needs erudition bootstrap, once per account"
 _VERSION = re.compile(r"\d+\.\d+\.\d+")
 
@@ -80,6 +90,10 @@ class ToolPaths:
             tools.parent / f"{PACKAGE}{end}"
             for end in (".prev", ".prev-shim", "-upgrade.log", "-upgrade.log.seen", "-upgrade.py")
         )
+
+    def shim(self, windows: bool) -> Path:
+        """The `erudition` that is on PATH."""
+        return self.bin / ("erudition.exe" if windows else "erudition")
 
 
 @dataclass(frozen=True)
@@ -124,11 +138,39 @@ def dist_infos(folder: Path) -> list[Path]:
     return [path for layout in layouts for path in folder.glob(f"{layout}/{DIST}-*.dist-info")]
 
 
-def _run(argv: list[str], timeout: int) -> subprocess.CompletedProcess[str]:
+def _run(argv: list[str], timeout: int, env: dict[str, str] | None = None) -> subprocess.CompletedProcess[str]:
     return subprocess.run(
         argv, capture_output=True, text=True, encoding="utf-8", errors="replace", stdin=subprocess.DEVNULL,
-        timeout=timeout,
+        timeout=timeout, env=env,
     )
+
+
+@dataclass(frozen=True)
+class Page:
+    """The vault's page server, to be started again: `config_dir` is the
+    Claude config folder of the account it ran for, None for personal."""
+
+    vault: Path
+    config_dir: Path | None
+
+
+def start_page(shim: Path, page: Page) -> str | None:
+    """Have the installed `erudition` start the vault's page server in the
+    background; why it didn't, else None. The login link it prints is never
+    shown, and nobody can use it after a minute."""
+    env = {name: value for name, value in os.environ.items() if name != "T3CODE_THREAD_ID"}
+    env["ERUDITION_VAULT_PATH"] = str(page.vault)
+    if page.config_dir is not None:
+        env["CLAUDE_CONFIG_DIR"] = str(page.config_dir)
+    try:
+        result = _run([str(shim), "ui", "--link"], PAGE_START_TIMEOUT, env)
+    except (OSError, subprocess.SubprocessError) as exc:
+        why = str(exc)
+    else:
+        if result.returncode == 0:
+            return None
+        why = _last_line(result.stderr) or _last_line(result.stdout) or f"exit {result.returncode}"
+    return f"the page's server didn't start again ({why})"
 
 
 def _install(uv: str, version: str, paths: ToolPaths) -> str | None:
@@ -200,17 +242,16 @@ def replace_install(paths: ToolPaths, version: str, was: str, uv: str, shim: Pat
 def _alive(pid: int) -> bool:
     """Whether a process with this pid is running. A reused pid counts."""
     if sys.platform == "win32":
-        # platform: os.kill(pid, 0) on Windows terminates the process, so ask for its exit code instead.
+        # platform: os.kill(pid, 0) on Windows terminates the process, and its exit code is there before it let go of its files, so ask whether it has ended.
         import ctypes
 
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        query_limited_information, still_active, access_denied = 0x1000, 259, 5
-        handle = kernel32.OpenProcess(query_limited_information, False, pid)
+        synchronize, ended, access_denied = 0x100000, 0, 5
+        handle = kernel32.OpenProcess(synchronize, False, pid)
         if not handle:
             return ctypes.get_last_error() == access_denied
         try:
-            code = ctypes.c_ulong()
-            return not kernel32.GetExitCodeProcess(handle, ctypes.byref(code)) or code.value == still_active
+            return kernel32.WaitForSingleObject(handle, 0) != ended
         finally:
             kernel32.CloseHandle(handle)
     try:
@@ -239,30 +280,39 @@ def finish_in_background(
     sleep: Callable[[float], None] = time.sleep,
     clock: Callable[[], float] = time.monotonic,
     processes: Callable[[], list[Proc]] | None = None,
+    page: Page | None = None,
+    start: Callable[[Path, Page], str | None] = start_page,
 ) -> int:
     """The Windows child: wait until every pid in `wait_for` has exited (at
     most WAIT_SECONDS, then give up with nothing touched), check that no
-    `erudition` started meanwhile, replace the install, log the result, and
-    delete its own script copy. The bin shim is left alone: it is the same
-    file for every version."""
-    try:
+    `erudition` started meanwhile, replace the install, start the `page`
+    server again when one ran, log the result, and delete its own script
+    copy. The bin shim is left alone: it is the same file for every version."""
+
+    def install() -> Outcome:
         deadline = clock() + WAIT_SECONDS
         while running := [pid for pid in wait_for if alive(pid)]:
             if clock() >= deadline:
                 pids = ("pid " if len(running) == 1 else "pids ") + ", ".join(str(pid) for pid in running)
-                return _log_result(
-                    paths, False, f"gave up after {WAIT_SECONDS} s waiting for {pids} to exit; nothing changed")
+                return Outcome(False, f"gave up after {WAIT_SECONDS} s waiting for {pids} to exit; nothing changed")
             sleep(0.5)
         try:
             started = [proc.pid for proc in (processes or windows_processes)() if is_erudition(proc.image, paths)]
         except OSError as exc:
-            return _log_result(
-                paths, False, f"gave up: couldn't list the running processes ({exc}); nothing changed")
+            return Outcome(False, f"gave up: couldn't list the running processes ({exc}); nothing changed")
         if started:
-            return _log_result(paths, False, f"gave up: {len(started)} erudition processes started meanwhile "
-                                             f"({', '.join(str(pid) for pid in started)})")
-        outcome = replace_install(paths, version, was, uv, shim=None)
-        return _log_result(paths, outcome.ok, outcome.text + (f"; {outcome.warning}" if outcome.warning else ""))
+            return Outcome(False, f"gave up: {len(started)} erudition processes started meanwhile "
+                                  f"({', '.join(str(pid) for pid in started)})")
+        return replace_install(paths, version, was, uv, shim=None)
+
+    problem = None
+    try:
+        try:
+            outcome = install()
+        finally:
+            if page is not None:
+                problem = start(paths.shim(sys.platform == "win32"), page)
+        return _log_result(paths, outcome.ok, "; ".join(filter(None, (outcome.text, outcome.warning, problem))))
     finally:
         _discard(paths.script)
 
@@ -272,9 +322,12 @@ def child_main(argv: list[str]) -> int:
     for option in ("--tools", "--bin", "--version", "--was", "--uv"):
         parser.add_argument(option, required=True)
     parser.add_argument("--wait", default="")
+    parser.add_argument("--page-vault", help="start this vault's page server again")
+    parser.add_argument("--page-config", default="", help="as the account of this Claude config folder")
     args = parser.parse_args(argv)
     pids = [int(pid) for pid in args.wait.split(",") if pid.strip()]
-    return finish_in_background(ToolPaths(Path(args.tools), Path(args.bin)), args.version, args.was, args.uv, pids)
+    page = Page(Path(args.page_vault), Path(args.page_config) if args.page_config else None) if args.page_vault else None
+    return finish_in_background(ToolPaths(Path(args.tools), Path(args.bin)), args.version, args.was, args.uv, pids, page=page)
 
 
 def windows_processes() -> list[Proc]:
@@ -362,12 +415,12 @@ def is_erudition(image: str, paths: ToolPaths) -> bool:
     shared with unrelated Python processes, so it never counts."""
     scripts = paths.folder / "Scripts"
     return _norm(image) in {
-        _norm(paths.bin / "erudition.exe"), _norm(scripts / "python.exe"), _norm(scripts / "pythonw.exe")}
+        _norm(paths.shim(windows=True)), _norm(scripts / "python.exe"), _norm(scripts / "pythonw.exe")}
 
 
-def other_erudition_pids(procs: list[Proc], paths: ToolPaths, pid: int) -> list[int]:
-    """The `erudition` processes outside `pid`'s parent chain."""
-    mine = set(parent_chain(procs, pid))
+def other_erudition_pids(procs: list[Proc], paths: ToolPaths, *pids: int) -> list[int]:
+    """The `erudition` processes outside the parent chains of `pids`."""
+    mine = {pid for known in pids for pid in parent_chain(procs, known)}
     return [proc.pid for proc in procs if proc.pid not in mine and is_erudition(proc.image, paths)]
 
 
@@ -421,6 +474,13 @@ def held_by_a_process(folder: Path) -> bool:
     return False
 
 
+def stop_page(vault: Path) -> dict[str, Any] | None:
+    """Stop the vault's page server; what it said of itself, None when none ran."""
+    from erudition import ui
+
+    return ui.stop_running(vault, PAGE_STOP_SECONDS)
+
+
 def launch_child(argv: list[str], log_root: Path) -> None:
     """Start the detached child with launch.py's flags; its stray output goes
     to `<log_root>/.erudition/digest.log`."""
@@ -444,6 +504,8 @@ class Host:
     launch: Callable[[list[str], Path], None] = launch_child
     base_python: Callable[[], str] = lambda: base_interpreter(Path(sys.prefix))
     in_use: Callable[[Path], bool] = held_by_a_process
+    stop_page: Callable[[Path], dict[str, Any] | None] = stop_page
+    start_page: Callable[[Path, Page], str | None] = start_page
 
 
 def _pin(vault: Path | None, strict: bool) -> str | None:
@@ -579,6 +641,65 @@ def _scoped_accounts(vault: Path | None) -> list[str]:
     return [a for a, folder in folders.items() if a != access.PERSONAL and folder is not None and folder.is_dir()]
 
 
+def _page_of(vault: Path, account: object) -> Page | None:
+    """The page server that ran for `account`; None when that can't be told
+    any more, as it must not start for an account that may see more."""
+    from erudition import access
+    from erudition.manifest import host_key
+
+    if account == access.PERSONAL:
+        return Page(vault, None)
+    table = access.load_lock(vault)
+    known = isinstance(account, str) and isinstance(table, access.AccessTable)
+    folder = access.account_config_dir(table, account, host_key()) if known else None  # type: ignore[arg-type]
+    return Page(vault, folder) if folder is not None else None
+
+
+@dataclass
+class _Stopped:
+    """The vault's page server while `upgrade` works: whether one `ran`, and
+    the `page` to start again, by the Windows child once `handed_over`."""
+
+    ran: bool = False
+    page: Page | None = None
+    handed_over: bool = False
+
+
+@contextlib.contextmanager
+def _without_page_server(vault: Path | None, host: Host, shim: Path) -> Iterator[_Stopped]:
+    """`vault`'s page server is stopped, and one that ran starts again at the
+    end, whatever came of the upgrade."""
+    said = host.stop_page(vault) if vault is not None else None
+    stopped = _Stopped()
+    if vault is not None and said is not None:
+        stopped = _Stopped(True, _page_of(vault, said.get("account")))
+        if stopped.page is None:
+            print("⚠️ upgrade: the page's server was stopped and stays so, since the account it ran for isn't known "
+                  "any more; erudition ui starts one")
+    try:
+        yield stopped
+    finally:
+        if stopped.page is not None and not stopped.handed_over and (problem := host.start_page(shim, stopped.page)):
+            print(f"⚠️ upgrade: {problem}")
+
+
+def _others_running(paths: ToolPaths, host: Host, page_pid: object, wait: float) -> tuple[list[Proc], list[int]]:
+    """All processes, and the `erudition` ones among them that are neither
+    this run's nor the page server's. They get `wait` seconds to end: the
+    launchers of a server that stopped end a moment after it."""
+    until = time.monotonic() + wait
+    mine = [host.pid, *([page_pid] if isinstance(page_pid, int) else [])]
+    while True:
+        try:
+            procs = host.processes()
+        except OSError as exc:
+            raise Refusal(f"couldn't list the running processes ({exc})") from exc
+        others = other_erudition_pids(procs, paths, *mine)
+        if not others or time.monotonic() >= until:
+            return procs, others
+        time.sleep(0.1)
+
+
 def _read_doctor(stdout: str, stderr: str, returncode: int, as_json: bool) -> tuple[list[str], set[str]]:
     """One doctor run's lines and its failing check IDs, or `exit` when it
     failed without naming one (text mode, bad JSON, or no failing record).
@@ -628,6 +749,7 @@ def _run_doctors(shim: Path, vault: Path | None, as_json: bool) -> list[set[str]
 def _upgrade(args: argparse.Namespace, host: Host) -> int:
     import erudition
     from erudition import doctor
+    from erudition.dailynote import WORKDIR, read_json
 
     installed = erudition.__version__
     vault = doctor._find_vault(args.vault, Path.home())
@@ -663,47 +785,48 @@ def _upgrade(args: argparse.Namespace, host: Host) -> int:
         )
         if applies
     ]
-    try:
-        procs = host.processes()
-    except OSError as exc:
-        raise Refusal(f"couldn't list the running processes ({exc})") from exc
-    others = other_erudition_pids(procs, paths, host.pid)
-    images = {proc.pid: proc.image for proc in procs}
-    chain = [p for p in parent_chain(procs, host.pid) if p == host.pid or is_erudition(images.get(p, ""), paths)]
-    if args.check:
-        print(f"↷ upgrade: would install {target} (installed {installed}, {source})")
-        for note in notes:
-            print(f"  {note}")
-        if held is not None:
-            print(f"  leftover {paths.prev} from an earlier run {'(in use: will refuse)' if held else '(will be removed)'}")
+    shim = paths.shim(windows)
+    with _without_page_server(None if args.check else vault, host, shim) as server:
+        page_pid = read_json(vault / WORKDIR / "ui.json").get("pid") if args.check and vault is not None else None
+        procs, others = _others_running(paths, host, page_pid, LAUNCHER_SECONDS if server.ran else 0)
+        images = {proc.pid: proc.image for proc in procs}
+        chain = [p for p in parent_chain(procs, host.pid) if p == host.pid or is_erudition(images.get(p, ""), paths)]
+        if args.check:
+            print(f"↷ upgrade: would install {target} (installed {installed}, {source})")
+            for note in notes:
+                print(f"  {note}")
+            if held is not None:
+                print(f"  leftover {paths.prev} from an earlier run {'(in use: will refuse)' if held else '(will be removed)'}")
+            if windows:
+                print(f"  running erudition processes: {len(others)}")
+        if others:
+            raise Refusal(
+                f"{len(others)} erudition processes are running ({', '.join(str(pid) for pid in others)}); close every "
+                f"Claude session, then run in a plain terminal: uv tool install --force {PACKAGE}=={target}")
+        if held:
+            raise Refusal(in_use)
+        if args.check:
+            return 0
+        for leftover in (paths.prev, paths.prev_shim):
+            if problem := _discard(leftover):
+                raise Refusal(in_use if windows else problem)
+        print(f"↷ upgrade: installing {target} (was {installed}, {source})" + "".join(f", {note}" for note in notes))
         if windows:
-            print(f"  running erudition processes: {len(others)}")
-    if others:
-        raise Refusal(
-            f"{len(others)} erudition processes are running ({', '.join(str(pid) for pid in others)}); close every "
-            f"Claude session, then run in a plain terminal: uv tool install --force {PACKAGE}=={target}")
-    if held:
-        raise Refusal(in_use)
-    if args.check:
-        return 0
-    for leftover in (paths.prev, paths.prev_shim):
-        if problem := _discard(leftover):
-            raise Refusal(in_use if windows else problem)
-    print(f"↷ upgrade: installing {target} (was {installed}, {source})" + "".join(f", {note}" for note in notes))
-    if windows:
-        try:
-            _write_atomic(paths.script, Path(__file__).read_bytes())
-            host.launch(
-                [host.base_python(), "-I", str(paths.script), "--tools", str(paths.tools), "--bin", str(paths.bin),
-                 "--version", target, "--was", installed, "--uv", uv, "--wait", ",".join(str(pid) for pid in chain)],
-                vault or paths.tools.parent,
-            )
-        except OSError as exc:
-            raise Refusal(f"couldn't start the background install ({exc}); nothing changed") from exc
-        print("↷ upgrade: finishing in the background; start no erudition or Claude session for a minute, then run erudition upgrade --check for the result")
-        return 0
-    shim = paths.bin / "erudition"
-    outcome = replace_install(paths, target, installed, uv, shim)
+            page = server.page
+            told = ["--page-vault", str(page.vault), "--page-config", str(page.config_dir or "")] if page is not None else []
+            try:
+                _write_atomic(paths.script, Path(__file__).read_bytes())
+                host.launch(
+                    [host.base_python(), "-I", str(paths.script), "--tools", str(paths.tools), "--bin", str(paths.bin),
+                     "--version", target, "--was", installed, "--uv", uv, "--wait", ",".join(str(pid) for pid in chain), *told],
+                    vault or paths.tools.parent,
+                )
+            except OSError as exc:
+                raise Refusal(f"couldn't start the background install ({exc}); nothing changed") from exc
+            server.handed_over = True
+            print("↷ upgrade: finishing in the background; start no erudition or Claude session for a minute, then run erudition upgrade --check for the result")
+            return 0
+        outcome = replace_install(paths, target, installed, uv, shim)
     if not outcome.ok:
         print(f"❌ upgrade: {outcome.text}")
         return 1

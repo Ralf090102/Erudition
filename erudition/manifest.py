@@ -85,6 +85,7 @@ class Manifest:
     check_commands: dict[str, str] = field(default_factory=dict)
     check_skills: dict[str, str] = field(default_factory=dict)
     check_untracked: list[str] = field(default_factory=list)
+    shared_identity: tuple[str, ...] = ()
     notes_interface: str | None = None
     automation: AutomationSpec = field(default_factory=AutomationSpec)
     access_source: dict = field(default_factory=dict, repr=False, compare=False)
@@ -117,7 +118,7 @@ def load_manifest(vault_path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) 
         data = tomllib.loads(path.read_bytes().decode())
     except tomllib.TOMLDecodeError as exc:
         raise ManifestError(f"Can't read the machine manifest {path}: {exc}") from exc
-    from erudition.access import refuse_legacy
+    from erudition.access import PERSONAL, refuse_legacy
 
     hosts = data.get("hosts", {})
     if not isinstance(hosts, dict) or not all(isinstance(values, dict) for values in hosts.values()):
@@ -145,13 +146,25 @@ def load_manifest(vault_path: Path, manifest_path: str = DEFAULT_MANIFEST_PATH) 
         check_commands=dict(checks.get("commands", {})),
         check_skills=dict(checks.get("skills", {})),
         check_untracked=list(checks.get("untracked", [])),
+        shared_identity=_shared_identity(checks.get("shared_identity", [])),
         notes_interface=data.get("notes", {}).get("interface") or None,
         automation=_automation(data.get("automation", {})),
         access_source={key: data[key] for key in ("access", "accounts", "zones", "hosts") if key in data},
     )
     if manifest.access_source.keys() - {"hosts"}:
         _ = manifest.access
+    for name in manifest.shared_identity:
+        if name == PERSONAL or name not in manifest.access.accounts:
+            raise ManifestError(f"{path}: checks.shared_identity: {name!r} isn't an account of this manifest")
     return manifest
+
+
+def _shared_identity(raw: object) -> tuple[str, ...]:
+    """The accounts that push with the personal account's git email and login
+    on purpose, which doctor then doesn't warn about."""
+    if not isinstance(raw, list) or not all(isinstance(name, str) for name in raw):
+        raise ManifestError("checks.shared_identity must be a list of account names")
+    return tuple(raw)
 
 
 def _automation(raw: object) -> AutomationSpec:

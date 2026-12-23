@@ -444,9 +444,9 @@ REMOTE = '[remote "origin"]\n\turl = https://github.com/{owner}/App.git\n'
     (REWRITE.format(to="me", written="https://github.com/acme/"), REMOTE.format(owner="acme"), False),
     (REWRITE.format(to="acme", written="work:"), '[remote "origin"]\n\turl = work:App.git\n', True),
     (REMOTE.format(owner="me"), REMOTE.format(owner="acme"), False),
-    ("", "[include]\n\tpath = more\n", True),
+    ("", "[include]\n\tpath = more\n", False),
     ("", REMOTE.format(owner="acme").replace("[remote", "[Remote"), True)],
-    ids=["rewritten away", "rewritten to it", "another in the person's config", "included", "an odd header"])
+    ids=["rewritten away", "rewritten to it", "another in the person's config", "borrowed from a file", "an odd header"])
 def test_a_repo_is_placed_by_what_git_says_of_its_origin(acme, persons, repos, named):
     git(acme.repo, "remote", "remove", "origin")
     write(acme.tmp / "home/.gitconfig", persons)

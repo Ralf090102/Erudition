@@ -14,9 +14,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import textwrap
+import time
 from pathlib import Path
 
 import pytest
@@ -26,6 +28,7 @@ from conftest import approve
 from erudition import access, launch, upgrade
 from test_bootstrap_scope import MANIFEST as SCOPE_MANIFEST
 from test_doctor_json import _cli, scoped  # noqa: F401  (scoped is a fixture)
+from test_ui_server import keeps_a_port_of_its_own
 
 INSTALLED = "0.11.0"
 PIN = "0.11.1"
@@ -40,6 +43,12 @@ FAKE_UV = textwrap.dedent(
     folder = tools / "erudition-mcp"
     with open(os.environ["FAKE_UV_LOG"], "a", encoding="utf-8") as log:
         state = {"prev": (tools.parent / "erudition-mcp.prev").is_dir(), "folder": folder.exists()}
+        if os.name != "nt" and "FAKE_PAGE_PID" in os.environ:
+            try:
+                os.kill(int(os.environ["FAKE_PAGE_PID"]), 0)
+                state["page"] = True
+            except ProcessLookupError:
+                state["page"] = False
         log.write(json.dumps({"argv": args, **state}) + "\\n")
     if args == ["tool", "dir"]:
         print(tools)
@@ -1193,3 +1202,230 @@ def test_version_prints_and_exits_without_starting_the_server(flag):
 
     assert code == 0
     assert out.decode("utf-8").strip() == f"erudition {erudition.__version__}"
+
+
+# --- the page's server -----------------------------------------------------
+
+PAGE_SHIM = """#!/bin/sh
+if [ "$1" = ui ]; then exec "{python}" -P -m erudition "$@"; fi
+exec "{python}" "{doctor}" "$@"
+"""
+
+TELLING_SHIM = """#!/bin/sh
+exec "{python}" -c 'import json, os, sys
+names = ("CLAUDE_CONFIG_DIR", "ERUDITION_VAULT_PATH", "T3CODE_THREAD_ID")
+with open(sys.argv[1], "a") as log:
+    log.write(json.dumps([sys.argv[2:], [os.environ.get(name) for name in names]]) + "\\n")
+print("only this line is told", file=sys.stderr)
+sys.exit(int(os.environ.get("SHIM_EXIT", "0")))' "{log}" "$@"
+"""
+
+
+def _page_state(world) -> dict:
+    path = world["vault"] / ".erudition" / "ui.json"
+    return json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+
+
+def _shim(world, text: str) -> None:
+    """The bin shim, and the one a new install brings."""
+    for path in (world["bin"] / "erudition", Path(os.environ["FAKE_STUB"])):
+        path.write_text(text, encoding="utf-8")
+        path.chmod(0o755)
+
+
+@pytest.fixture
+def page(world, monkeypatch):
+    """Starts the vault's real page server as a session start of `account`
+    does, from a process that ends, and gives the bin dir a shim that can
+    start it too."""
+    _shim(world, PAGE_SHIM.format(python=sys.executable, doctor=world["tmp"] / "scripts" / "fake_doctor.py"))
+    keeps_a_port_of_its_own(world["vault"])
+
+    def start(account: str) -> dict:
+        env = {"CLAUDE_CONFIG_DIR": str(world["home"] / ".claude-work" / ".claude")} if account == "acme" else {}
+        subprocess.run([sys.executable, "-c", "import sys; from erudition import launch; launch.launch_server(sys.argv[1])",
+                        str(world["vault"])], env=os.environ | env, check=True, timeout=60)
+        until = time.monotonic() + 30
+        while not _page_state(world):
+            assert time.monotonic() < until
+            time.sleep(0.05)
+        monkeypatch.setenv("FAKE_PAGE_PID", str(_page_state(world)["pid"]))
+        return _page_state(world)
+
+    yield start
+    if running := _page_state(world):
+        with contextlib.suppress(OSError):
+            os.kill(running["pid"], signal.SIGTERM)
+
+
+@posix_only
+@pytest.mark.parametrize("mode, code", [("ok", 0), ("fail", 1)])
+@pytest.mark.parametrize("account", ["personal", "acme"])
+def test_a_running_page_server_ends_before_uv_installs_and_runs_again(world, page, capsys, monkeypatch, account, mode, code):
+    """The real server, for the account it ran for, at the same address."""
+    before = page(account)
+    assert before["account"] == account
+    monkeypatch.setenv("FAKE_UV_MODE", mode)
+
+    assert _upgrade(world, capsys)[0] == code
+
+    [install] = [entry for entry in map(json.loads, (world["tmp"] / "uv.jsonl").read_text(encoding="utf-8").splitlines())
+                 if entry["argv"][:2] == ["tool", "install"]]
+    assert install["page"] is False, "it still ran when uv was called"
+    after = _page_state(world)
+    assert after["pid"] != before["pid"] and upgrade._alive(after["pid"])
+    assert (after["account"], after["port"]) == (account, before["port"])
+
+
+def test_windows_ends_the_page_server_before_it_counts_and_the_child_is_told_to_start_it(world, page, capsys):
+    before, ran = page("acme"), []
+
+    def processes():
+        ran.append(upgrade._alive(before["pid"]))
+        return _win_tree(world, others=False)
+
+    code, out = _upgrade(world, capsys, host=_host(world, platform="win32", processes=processes))
+
+    assert code == 0, out
+    assert ran == [False], "it still ran when the others were counted"
+    [(argv, _)] = world["launched"]
+    options = dict(zip(argv[3::2], argv[4::2], strict=True))
+    assert options["--page-vault"] == str(world["vault"].resolve())
+    assert Path(options["--page-config"]) == world["home"] / ".claude-work" / ".claude"
+    assert _page_state(world) == {}, "the child starts it once it has installed"
+
+
+def _with_page(world, account: object = "personal", **overrides) -> tuple[upgrade.Host, list]:
+    """A host whose page server ran for `account`: stopping it and starting it again are faked."""
+    started: list = []
+    fields = {"stop_page": lambda vault: {"account": account}, "start_page": lambda shim, page: started.append((shim, page))}
+    return _host(world, **{**fields, **overrides}), started
+
+
+@pytest.mark.parametrize("failing", ["others", "listing", "in use", "launch"])
+def test_a_windows_upgrade_that_refuses_after_the_stop_starts_the_page_server_again(world, capsys, failing):
+    broken = _raise(OSError(1, "Snapshot failed"))
+    if failing == "in use":
+        world["prev"].mkdir()
+    host, started = _with_page(
+        world, platform="win32", in_use=lambda path: True,
+        processes=broken if failing == "listing" else lambda: _win_tree(world, others=failing == "others"),
+        **({"launch": broken} if failing == "launch" else {}))
+
+    code, out = _upgrade(world, capsys, host=host)
+
+    assert code == 1 and out[-1].startswith("❌ upgrade: ")
+    assert started == [(world["bin"] / "erudition.exe", upgrade.Page(world["vault"].resolve(), None))]
+
+
+def test_a_stopped_servers_launcher_that_ends_a_moment_later_is_no_reason_to_refuse(world, capsys):
+    """On Windows the process that `ui.json` names is a child of uv's launchers."""
+    counts = iter([True, True, False])
+    host, started = _with_page(world, platform="win32", processes=lambda: _win_tree(world, others=next(counts)))
+
+    code, out = _upgrade(world, capsys, host=host)
+
+    assert code == 0 and len(world["launched"]) == 1, out
+    assert started == [], "that is the child's to do: a server that runs holds the files it replaces"
+
+
+def test_check_leaves_the_page_server_running_and_does_not_count_it(world, capsys):
+    """`_win_tree`'s other session has two processes of the server's and one more."""
+    (world["vault"] / ".erudition").mkdir(exist_ok=True)
+    (world["vault"] / ".erudition" / "ui.json").write_text('{"pid": 22780}', encoding="utf-8")
+    refuse = _raise(AssertionError("--check changes nothing"))
+    host, _ = _with_page(world, platform="win32", stop_page=refuse, start_page=refuse,
+                         processes=lambda: _win_tree(world, others=True))
+
+    _, out = _upgrade(world, capsys, "--check", host=host)
+
+    assert "  running erudition processes: 1" in out
+
+
+@posix_only
+@pytest.mark.parametrize("account, lock, starts", [
+    ("personal", True, True), ("personal", False, True), ("acme", True, True), ("acme", False, False), ("ghost", True, False),
+    (None, True, False), (7, True, False)])
+def test_a_page_server_is_started_again_only_for_the_account_it_ran_for(world, capsys, account, lock, starts):
+    """One whose account the lock doesn't know, or whose `ui.json` names none
+    (an older version's), isn't started as personal, which may see more."""
+    if not lock:
+        (world["vault"] / access.LOCK_PATH).unlink()
+    host, started = _with_page(world, account)
+
+    code, out = _upgrade(world, capsys, host=host)
+
+    config = world["home"] / ".claude-work" / ".claude" if account == "acme" else None
+    assert started == ([(world["bin"] / "erudition", upgrade.Page(world["vault"].resolve(), config))] if starts else [])
+    assert any("the page's server was stopped and stays so" in line for line in out) is not starts
+    assert code == 0
+
+
+@posix_only
+def test_a_page_server_that_does_not_start_again_is_said_and_the_install_counts(world, capsys):
+    host, _ = _with_page(world, start_page=lambda shim, page: "the page's server didn't start again (boom)")
+
+    code, out = _upgrade(world, capsys, host=host)
+
+    assert code == 0 and "⚠️ upgrade: the page's server didn't start again (boom)" in out
+
+
+@posix_only
+@pytest.mark.parametrize("config", [None, "acme"])
+def test_the_page_server_is_started_from_the_shim_as_its_account(world, monkeypatch, config):
+    log = world["tmp"] / "shim.jsonl"
+    _shim(world, TELLING_SHIM.format(python=sys.executable, log=log))
+    folder = world["home"] / ".claude-work" / ".claude" if config else None
+    monkeypatch.setenv("T3CODE_THREAD_ID", "t-1")
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", "/own")
+    shim = world["bin"] / "erudition"
+
+    assert upgrade.start_page(shim, upgrade.Page(world["vault"], folder)) is None
+    monkeypatch.setenv("SHIM_EXIT", "3")
+    assert upgrade.start_page(shim, upgrade.Page(world["vault"], folder)) == (
+        "the page's server didn't start again (only this line is told)")
+    shim.unlink()
+    assert (upgrade.start_page(shim, upgrade.Page(world["vault"], folder)) or "").startswith(
+        "the page's server didn't start again ([Errno 2]")
+
+    said = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert said == [[["ui", "--link"], [str(folder or "/own"), str(world["vault"]), None]]] * 2
+
+
+@pytest.mark.parametrize("case", ["installed", "failed", "gave up"])
+def test_the_child_starts_the_page_server_whatever_came_of_the_install(world, monkeypatch, case):
+    if case == "failed":
+        monkeypatch.setenv("FAKE_UV_MODE", "fail")
+    asked = upgrade.Page(world["vault"], None)
+    started: list = []
+
+    def start(shim, page):
+        started.append((shim, page, len(_installs(world))))
+        return "the page's server didn't start again (boom)"
+
+    upgrade.finish_in_background(
+        _child_paths(world), PIN, INSTALLED, _uv(), [300], alive=lambda pid: False, sleep=lambda s: None, page=asked, start=start,
+        processes=lambda: _win_tree(world, others=True) if case == "gave up" else [])
+
+    assert started == [(world["bin"] / ("erudition.exe" if sys.platform == "win32" else "erudition"), asked, int(case != "gave up"))]
+    assert _log_lines(world)[-1].endswith("; the page's server didn't start again (boom)")
+
+
+@posix_only
+@pytest.mark.parametrize("config", ["", "acme"])
+def test_the_child_script_starts_the_page_server_on_a_bare_interpreter(world, config):
+    """Told so by its arguments; without them (the tests above) it starts none."""
+    log = world["tmp"] / "shim.jsonl"
+    _shim(world, TELLING_SHIM.format(python=sys.executable, log=log))
+    copy = world["tmp"] / "erudition-mcp-upgrade.py"
+    shutil.copyfile(upgrade.__file__, copy)
+    folder = str(world["home"] / ".claude-work" / ".claude") if config else ""
+
+    result = subprocess.run(
+        [getattr(sys, "_base_executable", sys.executable), "-I", str(copy), "--tools", str(world["tools"]), "--bin", str(world["bin"]),
+         "--version", PIN, "--was", INSTALLED, "--uv", _uv(), "--page-vault", str(world["vault"]), "--page-config", folder],
+        capture_output=True, text=True, encoding="utf-8", timeout=120, cwd=world["tmp"])
+
+    assert result.returncode == 0, result.stderr
+    [(argv, env)] = [json.loads(line) for line in log.read_text(encoding="utf-8").splitlines()]
+    assert argv == ["ui", "--link"] and env == [folder or None, str(world["vault"]), None]

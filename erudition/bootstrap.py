@@ -730,10 +730,16 @@ def _first_line(result) -> str:
     return ((result.stderr or result.stdout or "").strip().splitlines() or ["unknown error"])[0]
 
 
+_NEEDS_ESCAPING = re.compile(r"[\x00-\x1f\x7f]")
+
+
 def _toml_string(value: str) -> str:
-    if "'" not in value and "\n" not in value:
+    """`value` as a TOML string on one line. TOML takes no control character
+    as it is, but for a tab."""
+    if "'" not in value and not _NEEDS_ESCAPING.search(value):
         return f"'{value}'"
-    return '"' + value.replace("\\", "\\\\").replace('"', '\\"') + '"'
+    escaped = value.replace("\\", "\\\\").replace('"', '\\"')
+    return '"' + _NEEDS_ESCAPING.sub(lambda m: f"\\u{ord(m.group()):04x}", escaped) + '"'
 
 
 SCOPE_HOOKS = (

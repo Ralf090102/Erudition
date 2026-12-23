@@ -14,6 +14,8 @@ import datetime as dt
 import io
 import json
 import os
+import random
+import shutil
 from pathlib import Path
 
 import pytest
@@ -679,3 +681,221 @@ def test_an_old_record_that_cant_be_read_keeps_its_name(world, monkeypatch):
     cs.set_skill(acct, "docs", "off", thread="thread-2")
 
     assert old.exists()
+
+
+# --- records another change took over from (v21/05) ------------------------------------------
+
+
+def _at(monkeypatch, days: float, *change):
+    """`change` made `days` ago."""
+    make, *args = change
+    with monkeypatch.context() as then:
+        then.setattr(cs, "_now", lambda: _days_ago(days))
+        return make(*args)
+
+
+def _kept(acct):
+    return {path.stem for path in acct.changes.glob("*.json")}
+
+
+def test_a_record_older_than_90_days_goes_once_a_newer_one_took_over(world, monkeypatch):
+    monkeypatch.setenv("ERUDITION_HOST", "thisbox")
+    acct = _account(world)
+
+    def off(kind, item, days):
+        return _at(monkeypatch, days, cs.set_server if kind == "server" else cs.set_skill, acct, item, "off")
+
+    def on(item, days):
+        return _at(monkeypatch, days, cs.set_server, acct, item, "on")
+
+    replaced = [off("server", "both", 100), on("both", 95)]
+    last = off("server", "both", 92)
+    recent = [off("server", "young", 89), on("young", 88)]
+    alone = off("server", "alone", 200)
+    other_kind = off("skill", "alone", 100)
+    taken_back = [off("server", "taken", 100), on("taken", 99)]
+    _at(monkeypatch, 1, cs.undo, acct, taken_back[1].id)
+    unsure = off("server", "unsure", 100)
+    crashed = on("unsure", 99)
+    path = acct.changes / f"{crashed.id}.json"
+    path.write_text(json.dumps({**json.loads(path.read_text(encoding="utf-8")), "pending": True}), encoding="utf-8")
+    before = cs.state(acct)
+
+    new = cs.set_skill(acct, "next", "off")
+
+    assert {change.id for change in replaced} & _kept(acct) == set()
+    assert _kept(acct) == {c.id for c in (last, *recent, alone, other_kind, *taken_back, unsure, crashed, new)}
+    after = cs.state(acct)
+    assert after["skills"].pop("next") == "off" and after["changed"].pop(0)["item"] == "next"
+    assert after == before
+
+
+def test_undo_after_the_older_record_went_leaves_the_server_ours(world, monkeypatch):
+    """Off long ago, on now, and Undo: the page still says it is off, still
+    lists it as changed here, and can still turn it on. The thread's story
+    tells the change and its undo, and nothing more."""
+    acct = _account(world)
+    first = _at(monkeypatch, 120, cs.set_server, acct, "weather", "off")
+    back = cs.set_server(acct, "weather", "on", "thread-1")
+    assert _kept(acct) == {back.id}, first
+
+    cs.undo(acct, back.id)
+
+    said = cs.state(acct)
+    assert said["servers"] == {"weather": "off"}
+    assert [(one["item"], one["before"], one["after"]) for one in said["changed"]] == [("weather", "on", "off")]
+    bound = threadpage.Bound("thread-1", "claude", "tundra", world["work"], world["work"] / "x.jsonl", "")
+    assert [event["state"] for event in threadpage.setting_events(world["vault"], bound)] == ["on", "off"]
+    assert cs.set_server(acct, "weather", "on") is not None
+    assert cs.state(acct)["servers"] == {"weather": "on"}
+
+
+def _by_hand(world, skill: str, to: str) -> None:
+    """The person edits `skillOverrides` themselves."""
+    path = _settings(world)
+    settings = json.loads(path.read_text(encoding="utf-8")) if path.exists() else {}
+    path.write_text(json.dumps({**settings, "skillOverrides": {**settings.get("skillOverrides", {}), skill: to}}), encoding="utf-8")
+
+
+def _listed(acct) -> list[tuple[str, str, str]]:
+    return sorted((c["item"], c["before"], c["after"]) for c in cs.state(acct)["changed"])
+
+
+def _from_before_v21(acct) -> None:
+    """Every record as the versions before v21 wrote it."""
+    for path in acct.changes.glob("*.json"):
+        record = json.loads(path.read_text(encoding="utf-8"))
+        record.pop("under", None)
+        path.write_text(json.dumps(record), encoding="utf-8")
+
+
+@pytest.mark.parametrize("earlier", [False, True])
+def test_undo_never_claims_a_setting_made_by_hand(world, monkeypatch, earlier):
+    acct = _account(world)
+    if earlier:
+        _at(monkeypatch, 120, cs.set_skill, acct, "mine", "off")
+    _by_hand(world, "mine", "name-only")
+    cs.undo(acct, cs.set_skill(acct, "mine", "off").id)
+    assert cs.state(acct)["skills"] == {"mine": "name-only"} and _listed(acct) == []
+
+
+@pytest.mark.parametrize("old_records", [False, True])
+def test_undo_goes_back_through_what_was_set_here_to_what_was_by_hand(world, monkeypatch, old_records):
+    """Though the records of the two older changes went after 90 days."""
+    acct = _account(world)
+    _by_hand(world, "mine", "user-invocable-only")
+    _at(monkeypatch, 120, cs.set_skill, acct, "mine", "off")
+    if old_records:
+        _from_before_v21(acct)
+    _at(monkeypatch, 110, cs.set_skill, acct, "mine", "name-only")
+    last = cs.set_skill(acct, "mine", "on")
+    assert _kept(acct) == {last.id}
+
+    cs.undo(acct, last.id)
+
+    assert _listed(acct) == [("mine", "off", "name-only")]
+    cs.undo(acct, cs.state(acct)["changed"][0]["id"])
+    assert _listed(acct) == [("mine", "user-invocable-only", "off")]
+    cs.undo(acct, cs.state(acct)["changed"][0]["id"])
+    assert cs.state(acct)["skills"] == {"mine": "user-invocable-only"} and _listed(acct) == []
+
+
+def test_a_record_that_one_from_before_v21_stands_on_is_kept(world, monkeypatch):
+    acct = _account(world)
+    first = _at(monkeypatch, 120, cs.set_server, acct, "weather", "off")
+    monkeypatch.setattr(cs, "SUPERSEDED_KEPT_DAYS", 10_000)
+    back = cs.set_server(acct, "weather", "on")
+    _from_before_v21(acct)
+    monkeypatch.setattr(cs, "SUPERSEDED_KEPT_DAYS", 90)
+    cs.set_skill(acct, "other", "off")
+    assert {first.id, back.id} <= _kept(acct)
+    cs.undo(acct, back.id)
+    assert ("weather", "on", "off") in _listed(acct)
+
+
+def test_a_writer_that_prunes_beside_an_undo_leaves_no_item_off_without_a_record(world, monkeypatch):
+    """Another process drops the older record after Undo looked at it and before Undo writes."""
+    acct = _account(world)
+    _at(monkeypatch, 120, cs.set_server, acct, "weather", "off")
+    monkeypatch.setattr(cs, "SUPERSEDED_KEPT_DAYS", 10_000)
+    back = cs.set_server(acct, "weather", "on")
+    monkeypatch.setattr(cs, "SUPERSEDED_KEPT_DAYS", 90)
+    write = cs._write
+
+    def after_another(*args):
+        monkeypatch.setattr(cs, "_write", write)
+        cs.set_skill(acct, "other", "off")
+        return write(*args)
+
+    monkeypatch.setattr(cs, "_write", after_another)
+    cs.undo(acct, back.id)
+
+    assert ("weather", "on", "off") in _listed(acct)
+    assert cs.set_server(acct, "weather", "on") is not None
+
+
+def test_an_undo_beside_a_writer_that_prunes_leaves_no_item_off_without_a_record(world, monkeypatch):
+    """Undo runs after the pruning writer read the records and before it drops the older one."""
+    acct = _account(world)
+    _at(monkeypatch, 120, cs.set_server, acct, "weather", "off")
+    monkeypatch.setattr(cs, "SUPERSEDED_KEPT_DAYS", 10_000)
+    back = cs.set_server(acct, "weather", "on")
+    monkeypatch.setattr(cs, "SUPERSEDED_KEPT_DAYS", 90)
+    read = cs._all_records
+
+    def then_undone(*args):
+        found = read(*args)
+        monkeypatch.setattr(cs, "_all_records", read)
+        cs.undo(acct, back.id)
+        return found
+
+    monkeypatch.setattr(cs, "_all_records", then_undone)
+    cs.set_skill(acct, "other", "off")
+
+    assert ("weather", "on", "off") in _listed(acct)
+    assert cs.set_server(acct, "weather", "on") is not None
+
+
+def _history(world, monkeypatch, seed: int, keep_days: int) -> list:
+    """What the page shows after each step of one made-up year of changes,
+    undos of anything it lists and edits by hand, with superseded records
+    kept `keep_days`; for some seeds the first half is from before v21,
+    which dropped none. No edit by hand gives a skill what a change here gave it before: an old
+    record still there counts that as its own. As `context.js` reads it, an
+    item without an entry is on."""
+    rng = random.Random(seed)
+    shutil.rmtree(world["vault"] / cs.CHANGES, ignore_errors=True)
+    _settings(world).unlink(missing_ok=True)
+    acct, last, shown, given = _account(world), None, [], {"x": set(), "y": set()}
+    for days in sorted((rng.uniform(0, 365) for _ in range(18)), reverse=True):
+        monkeypatch.setattr(cs, "_now", lambda days=days: _days_ago(days))
+        before_v21 = seed % 3 == 0 and days > 180
+        monkeypatch.setattr(cs, "SUPERSEDED_KEPT_DAYS", 10_000 if before_v21 else keep_days)
+        roll, server, skill = rng.random(), rng.choice("ab"), rng.choice("xy")
+        to, how = rng.choice(cs.SERVER_STATES), rng.choice(cs.SKILL_STATES)
+        listed = sorted((c for c in cs.state(acct)["changed"] if c["after"] != "on"), key=lambda c: (c["kind"], c["item"]))
+        try:
+            if last and roll < 0.2:
+                last = cs.undo(acct, last.id)
+            elif listed and roll < 0.4:
+                cs.undo(acct, listed[int(roll * 1000) % len(listed)]["id"])
+            elif roll < 0.5:
+                _by_hand(world, skill, rng.choice(sorted({"off", "name-only", "user-invocable-only"} - given[skill])))
+            elif roll < 0.7:
+                last = cs.set_server(acct, server, to)
+            else:
+                last = cs.set_skill(acct, skill, how)
+                given[skill].add(how)
+        except cs.Refused as exc:
+            shown.append(exc.reason)
+        if before_v21:
+            _from_before_v21(acct)
+        said = cs.state(acct)
+        listed = sorted((c["kind"], c["item"], c["after"]) for c in said["changed"])
+        shown.append([{one for one in of if one[-1] != "on"} for of in (said["servers"].items(), said["skills"].items(), listed)])
+    return shown
+
+
+@pytest.mark.parametrize("seed", range(40))
+def test_dropping_superseded_records_never_changes_what_the_page_shows(world, monkeypatch, seed):
+    assert _history(world, monkeypatch, seed, 90) == _history(world, monkeypatch, seed, 10_000)

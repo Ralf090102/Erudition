@@ -4,11 +4,13 @@ browser. scripts/ui_check.py checks the page itself."""
 from __future__ import annotations
 
 import http.client
+import json
 import re
 from pathlib import Path
 
 import pytest
 
+import erudition
 from erudition import ui
 from test_ui_server import start, vault  # noqa: F401  (fixtures)
 
@@ -105,3 +107,65 @@ def test_a_script_sets_no_style_attribute_and_imports_only_served_files(name):
     assert len(imported) == len(re.findall(r"^import\b|\bimport\(", script, re.MULTILINE))
     assert {path.removeprefix("./") for path in imported} <= set(SCRIPTS)
     assert all(path.startswith("./") for path in imported)
+
+
+def test_the_page_names_the_version_that_the_server_proves_with(start, vault, monkeypatch):  # noqa: F811
+    """A tab reloads itself when the two differ, so one that did at once would do so for ever."""
+    server = start().login()
+    _, page, _ = server.ask("GET", "/")
+    _, said, _ = server.ask("POST", "/api/hello", {"id": "a" * 16, "nonce": "b" * 32})
+    [version] = re.findall(r'<meta name="version" content="([^"]*)">', page)
+    assert version == json.loads(said)["version"] == erudition.__version__
+
+
+TEXT_OF = {
+    ("index.html", "q"): "in the address",
+    ("index.html", "capture-text"): "waited for until it is sent",
+    ("dom.js", "`${name} ${edit.key}`"): "an open edit",
+    ("compact.js", '"compact text"'): "an open edit",
+    ("search.js", '"only project"'): "in the address",
+    ("memories.js", '"filter"'): "waited for while it is typed, then given up with the page",
+    ("settings.js", "key"): "saved when the field is left",
+    ("settings.js", '"accent hex"'): "saved when the field is left, or marked as refused",
+}
+"""What becomes of the text of each field one can type in."""
+
+
+def test_no_field_is_forgotten_when_the_page_reloads_for_a_new_version():
+    """The page waits while somebody types in a field, and until no open edit
+    is left. A new field fails here until it is known that its text is an
+    open edit (state.js), or is kept some other way (app.js, `isTyping`)."""
+    found = set()
+    for name, (_, data) in ui.static_files().items():
+        text = data.decode() if name.endswith((".js", ".html")) else ""
+        assert "contenteditable" not in text, name
+        found |= {(name, id) for id in re.findall(r'<(?:input|textarea) id="([^"]+)"', text)}
+        made = re.findall(r'\bh\((?:[^()"]*"textarea" : )?"(?:input|textarea)", \{type: ([^,]+),(.*?)(?=\bh\(|$)', text, re.DOTALL)
+        assert len(made) == len(re.findall(r'\bh\([^()]*?"(?:input|textarea)"|createElement\("(?:input|textarea)"|<(?:input|textarea)(?! id=)', text)), name
+        for type, rest in made:
+            if type not in ('"checkbox"', '"radio"'):
+                key = re.search(r'"data-k": (`[^`]*`|"[^"]*"|\w+)', rest)
+                found.add((name, key[1] if key else ""))
+    assert found == set(TEXT_OF)
+
+
+def _dead_exports(scripts: dict[str, str]) -> list[str]:
+    """`<script> <name>` for each exported name that its own script never
+    uses and no other script imports from it or reads off its namespace."""
+    named = {(source, name.split(" as ")[0].strip()) for text in scripts.values()
+             for names, source in re.findall(r'import (?:\w+, )?\{([^}]*)\} from "\./([\w.]+)"', text) for name in names.split(",")}
+    return [f"{file} {name}" for file, text in scripts.items()
+            for name in re.findall(r"^export (?:async )?(?:function|const|let) (\w+)", text, re.MULTILINE)
+            if len(re.findall(rf"\b{name}\b", text)) == 1 and (file, name) not in named
+            and not any(re.search(rf"\.{name}\b", other) for at, other in scripts.items() if at != file)]
+
+
+LEFT_OVER = {"health.js healthPanel"}
+"""Known and not removed yet: `health.js` is outside v21/05's files."""
+
+
+def test_no_script_exports_what_nothing_uses():
+    """A part of a view that moved to another script leaves nothing behind
+    (`log.js` kept Home's old story for two releases)."""
+    dead = _dead_exports({name: (FOLDER / name).read_text(encoding="utf-8") for name in SCRIPTS})
+    assert set(dead) <= LEFT_OVER, dead
