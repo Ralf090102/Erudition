@@ -87,6 +87,28 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 
 - `scripts/page_speed.py` measures the page's four speed targets; `tests/test_page_speed.py` holds them on a built vault. What `inputsread.py` keeps goes through `changes.Documents`, by viewer.
 
+## 04 story-reads
+
+**README**, the Story
+
+- Notes read, notes changed with what changed in them, Log lines, compactions. A `.md` file outside the vault that the session read, with a read tool or a shell command, stands there with its folder and without a link ("Read plan.md · specs/v20"), and as "Searched" when only a search went through it. A shell command's file is listed only when the command and its result leave no doubt that it was read: not one that wasn't there, nor one behind `||` or a test, nor one in a folder the command doesn't spell out.
+- "Show commands" adds the shell commands, each where it belongs in time. Those that only look around or do everyday git work wait behind a button at the end of the list ("60 routine commands"), which puts them in their places in muted text. A command that can destroy work, or writes a file through a redirect, is never routine; nor is one that failed, unless it was a search or comparison answering no. A `git checkout` whose result says that files were put back is shown.
+- In place of "Notes a subagent or a shell command reads or changes don't show in the story, nor do the commands a subagent runs": Notes a subagent reads or changes, and notes a shell command changes, don't show in the story, nor do the commands a subagent runs.
+- A thread without a title is called by the first prompt you typed; a message another thread sent names it only when you typed none.
+
+**README**, on a work account's page
+
+- In Story it is told of a `.md` file outside the vault only when that lies, as its path is written and with the links on it followed, in its session's repo, its Claude folder, or a repo of a zone it may read. Of any other, Story says nothing, not even a count. A command is named by its first part that isn't routine.
+
+**DESIGN**
+
+- **Story:** a file outside the vault is its name in text and its folder muted after " · ", never a link. Routine commands are mono in muted text, in their places by time; the underlined text button that brings them ends the list.
+- Text the page didn't write (names, folders, commands, log lines) stands in `<bdi>`.
+
+**CLAUDE.md**
+
+- `filesight.py` says which files outside the vault a viewer may know of, judging a path as written and with its links followed; the Story, What fills it and How it got here ask it, and so does any new place that names such a file.
+
 ## 28 guard-reader (only when it ships in this release)
 
 **README**, work accounts, after the access files
