@@ -166,8 +166,8 @@ NAMES = {
     "git restore": "git -C 'a b' restore .", "git remote": "git -C 'a b' remote add x y", "git config": "git -C 'a b' config remote.origin.url x",
     "gh": "gh 'pr' merge 5", "erudition access": "erudition 'access' approve", "erudition zone": "erudition 'zone' add x",
     "erudition scope": "erudition 'scope' add x", "erudition ui": "env -u CLAUDE_CONFIG_DIR erudition 'ui'",
-    "machines.toml": "cat $D/'machines'.toml", "access.lock": "cat $D/'access'.lock", "ui.json": "cat <vault>/.erudition/'ui'.json",
-    "ui-logins.json": "cat <vault>/.erudition/ui'-logins'.json",
+    "machines.toml": "cat $D/'machines'.toml", "access.lock": "cat $D/'access'.lock", "ui.json": "cat <vault>/.e*/'ui'.json",
+    "ui-logins.json": "cat <vault>/.e*/ui'-logins'.json",
 }
 """What code that can't be read may not name, each in a command that is refused when it can."""
 
@@ -176,7 +176,7 @@ NAMES = {
 @pytest.mark.parametrize("name", NAMES)
 def test_a_literal_that_a_pipe_brings_to_a_shell_is_read_or_refused(world, capsys, name, between):
     code, err = _judged(world, capsys, "echo '" + NAMES[name].replace("'", "'\\''") + f"' | {between} | sh", cwd=world.home)
-    told = f"it gives a shell, which names {'erudition ui' if name.startswith('ui') else name}: write it" in err
+    told = f"it gives a shell, which names {name}: write it" in err
     assert code == 2 and told != (between in ("cat", "cat - | cat")), err
 
 
