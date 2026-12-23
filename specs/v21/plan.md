@@ -118,3 +118,4 @@ Desktop and phone apps; `erudition init`, 1.0 and posting; the orchestrator bot;
 
 - 2026-12-23, during wave 1: 05 gets a thirteenth fix, keys that begin with `sk_` or `rk_`, which `redact` didn't know (found by 16 in a real prompt).
 - 2026-12-23: a wave is merged on a branch of its own (`v21/wave-N`), checked there whole and brought to `main` as one PR.
+- 2026-12-23, 07 answered every question on macOS and Windows (`evidence/install.md`): 09, 26 and 12 are amended. Nothing has to be closed on either system, for an upgrade or for the first move, so the last upgrade "the old way" falls away. The package will hold a 108 KB launcher stub for Windows, with its licence. A launcher that finds no version refuses a work account's command in place of skipping the guard.

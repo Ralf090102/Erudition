@@ -299,7 +299,7 @@ Four releases in one plan; no ticket starts after 2027-01-03, and what hasn't st
 | 04 | [story-reads](v21/tickets/04-story-reads/prd.md) | ready | 25 | 4 |
 | 05 | [small-fixes](v21/tickets/05-small-fixes/prd.md) | ready | – | 1 |
 | 06 | [release-21](v21/tickets/06-release-21/prd.md) | ready | 03, 04, 05, 25 | 5 |
-| 07 | [install-facts](v21/tickets/07-install-facts/prd.md) | ready | – | 1 |
+| 07 | [install-facts](v21/tickets/07-install-facts/prd.md) | done: every question answered by a command on both systems, in scratch folders; the real installs are the same before and after by a listing of every file. Relocatable folders, renamed once checked; a shell script as the launcher on the Mac (4 to 10 ms a hook), a launcher stub on Windows (39 to 41 ms); a pointer replaced by rename, with a second try on Windows; nothing to close on either, for the first move by a bridge in the old install on Windows. 09, 26 and 12 amended: [evidence/install.md](v21/evidence/install.md). orchestrated · claude-opus-5-6 · read by the coordinator · pass · 0 | – | 1 |
 | 08 | [pins](v21/tickets/08-pins/prd.md) | ready | 06 | 6 |
 | 09 | [versions](v21/tickets/09-versions/prd.md) | ready | 07, 08 | 7 |
 | 26 | [move-and-back](v21/tickets/26-move-and-back/prd.md) | ready | 09 | 8 |

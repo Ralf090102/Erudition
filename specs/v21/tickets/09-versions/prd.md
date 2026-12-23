@@ -1,26 +1,34 @@
 # 09 versions
 
-Each version in a folder of its own and one small launcher (the user's decision of 2026-12-21). Rules 2 to 5 are amended from 07 before the build. Until 26 a uv tool install upgrades as today; this is used where the folders are.
+Each version in a folder of its own and one small launcher (the user's decision of 2026-12-21). Settled by 07: [evidence/install.md](../../evidence/install.md), which holds the numbers, the launcher's text for macOS and what each form beat. Until 26 a uv tool install upgrades as today; this is used where the folders are.
 
 ## Behaviour
 
-1. **Where.** `~/.local/share/erudition/` on macOS and Linux, `%LOCALAPPDATA%\erudition\` on Windows: `versions/<x.y.z>/`, `current` (one line, the version), `state.json`. `ERUDITION_HOME` moves it, for tests.
-   - `state.json`: `{"result": "installed" | "failed" | "back" | "installing", "from", "to", "check": <the one that failed> | null, "at", "previous": <the version in use before> | null, "held": <version> | null}`, replaced by rename. 26 and 10 read and write these fields and no others.
-2. **The launcher** is the `erudition` on the PATH. It reads `current` and runs that version's `erudition` with the same arguments, input, output and exit code. It is installed once and changes only when its own form does. A `current` that is missing, empty or names no whole version: the newest whole one, with a line on stderr. It adds at most 40 ms on the Mac and 80 ms on Windows.
-3. **`erudition upgrade`**: the target as in 08 → who published it → installed into `versions/.<x>-<random>` and renamed when whole → **checked** → `current` replaced by rename → the page's server stopped and started (01), with the new version's own program: `launch.launch_server` uses the interpreter it runs in, which here is the old version's.
-4. **The check**, with the new version's own program: `--version` says it; its MCP server answers `initialize` and lists its tools; `doctor --json` for each account here fails nothing that the old version's didn't, the version line aside. At most 120 s. A check that fails leaves `current` as it was, deletes the new folder and says which check it was, exit 1.
-5. **Nothing has to be closed.** Running sessions keep their version until they end; the next one gets the new. This holds on Windows too, where `upgrade` no longer refuses because of running copies.
-6. **Kept:** the current version and the two before it. Older ones are deleted at the end of an upgrade, but for one that a process still runs from: looked for before deleting, since macOS and Linux would delete it under a live session. It goes the next time. When it can't be told, it stays.
-7. A source install, an editable one or `uvx` stays outside all this and is told so, as today.
+1. **Where.** `~/.local/share/erudition/` on macOS and Linux, `%LOCALAPPDATA%\erudition\` on Windows: `versions/<x.y.z>/`, `current`, `state.json`, `upgrade.lock`. `ERUDITION_HOME` moves it, for tests.
+   - `current`: the version and a line break, ASCII. `state.json`: `{"result": "installed" | "failed" | "back" | "installing", "from", "to", "check": <the one that failed> | null, "at", "previous": <the version in use before> | null, "held": <version> | null}`. 26 and 10 read and write these fields and no others.
+   - Both are written beside their place, flushed and renamed over it. `# platform:` on Windows a rename or a read is refused while the other side has the file open: the writer tries again every 2 ms, up to 200 times, the reader 5 times, 10 ms apart. One function each, used by everyone who reads or writes them.
+   - A folder in `versions/` whose name is a version is whole and checked, always. Unfinished ones are `versions/.new-<x>-<random>`, ones on their way out `versions/.old-<x>-<random>`; the next upgrade deletes what is left of both.
+2. **The launcher** is the `erudition` on the PATH. It reads `current` and runs that version with the same arguments, input, output, stderr and exit code. It is written only when its own text differs, beside its place and renamed over it.
+   - **macOS and Linux:** the shell script of `install-mac.md`, question 1, with the folder of rule 1 written into it (`$HOME` isn't read). It becomes (`exec`) `<version>/bin/python -P <version>/bin/erudition`: by the path and not `-m erudition`, since rule 6 finds a running version by it. The file is also valid Python that runs `erudition.cli.main`, for a start that had begun with uv's program when it was replaced.
+   - **Windows:** one `erudition.exe`: the stub `t64.exe` of `distlib`, a line with the path of uv's Python of that minor version and `-I -S`, and a zipped script that uses only the standard library. It starts `<version>\Scripts\python.exe -P -m erudition` in a job object that ends the child with it and lets the child's own detached processes (the page's server, the digest) live on; it ignores Ctrl-C itself and gives back the child's exit code. The stub is in `erudition/launcher/` with its licence, and a test holds its bytes to the published `distlib`.
+   - **`current` can't be used** (missing, empty, no version, a folder without its program): the newest whole version, with a line on stderr. **None at all:** a line on stderr with the install command, exit 127; but exit 2 for `hook git-guard` with `--scope`, so that a work account's command isn't let through unjudged.
+   - It adds at most 40 ms on the Mac and 80 ms on Windows (measured: 4 to 10, and 39 to 41).
+3. **`erudition upgrade`**: the target as in 08 → who published it → the lock (one run at a time) → `uv venv --relocatable --no-project` and `uv pip install --compile-bytecode` of the judged wheel (08, rule 6) into `.new-…` → **checked there** → renamed to `versions/<x>` → `current` → the page's server stopped and started (01) with the new version's own program: `launch.launch_server` uses the interpreter it runs in, which here is the old version's. A `versions/<x>` that is there already is checked again and not installed again.
+4. **The check**, with the new version's own Python and not through the launcher: `--version` says it; its MCP server answers `initialize` and lists its tools; `doctor --json` for each account here fails nothing that the old version's didn't, the version line aside. At most 120 s. A check that fails leaves `current` as it was, deletes the new folder and says which check it was, exit 1.
+5. **Nothing has to be closed**, on Windows either, where `upgrade` no longer refuses because of running copies. A session or a page's server was started from its version's folder and keeps it until it ends; the next start gets the new one.
+6. **Kept:** the current version and the two before it. An older one is deleted at the end of an upgrade when nothing runs from it, else at a later one.
+   - In use: on macOS and Linux a process whose command names a path in that folder (`ps -axww -o pid=,command=`; `lsof` misses the page's server); on Windows a `Scripts\python.exe` or `pythonw.exe` that can't be opened for writing. When it can't be told, it stays.
+   - It is renamed to `.old-…`, looked at once more (in use now: renamed back), then deleted. A delete in place that is killed leaves a folder that looks whole.
+7. A source install and an editable one stay outside all this and are told so, as today.
 8. Killed at any step and run again, it ends in a whole old or a whole new version; two runs at once: the second waits 10 s, then says one is running.
 
 ## Non-goals
 
-Going back and the move from a uv tool install (26); installing from a hook or without a person; other packages; a GUI installer; Linux beyond CI.
+Going back and the move from a uv tool install (26); installing from a hook or without a person; other packages; a GUI installer; Linux beyond CI; a launcher built for ARM64 Windows.
 
 ## Files
 
-**May touch:** `erudition/upgrade.py`, `erudition/versions.py` (new), `erudition/launcher/` (new, if 07 says so), `erudition/doctor.py` (install lines), `erudition/bootstrap.py` (only if the program's path is written anywhere), `erudition/launch.py`, `pyproject.toml`, `tests/test_upgrade.py`, `tests/test_versions.py` (new), `tests/test_doctor*.py`, `scripts/release_check.py` (the wheel's smoke), `.github/workflows/tests.yml` (one job that upgrades between two built wheels on each system).
+**May touch:** `erudition/upgrade.py`, `erudition/versions.py` (new), `erudition/launcher/` (new: the two launchers, the stub and its licence), `erudition/doctor.py` (install lines), `erudition/bootstrap.py` (only if the program's path is written anywhere), `erudition/launch.py`, `pyproject.toml`, `tests/test_upgrade.py`, `tests/test_versions.py` (new), `tests/test_launcher.py` (new), `tests/test_doctor*.py`, `scripts/release_check.py` (the wheel's smoke), `.github/workflows/tests.yml` (one job that upgrades between two built wheels on each system).
 **Must not touch:** `ui.py`, `sessions.py`, `pins.py`.
 
 ## Depends on
