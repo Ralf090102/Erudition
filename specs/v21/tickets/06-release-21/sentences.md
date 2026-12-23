@@ -142,3 +142,14 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 - `shellread.scripts` is the one reader of shell commands: a guard rule takes its commands from `guard.composed_calls` or `shellread.commands` and never parses one itself. The checks on the raw text stay as they are; a new reading goes behind `composed=True`, which the hook asks for only when the raw text shows nothing, so it can only add a refusal.
 - `git-guard`'s time limit is held from outside by `hook_guard._in_time`, whatever a rule is doing. A question to git or the disk goes through `guard.asked` (once a judgement, its waiting counted), and a regular expression over a command has to be linear, since nothing can interrupt one: add what it repeats to `REPEATED` in `tests/test_guard_reader.py`.
 - A test that runs generated commands in real bash runs them through `in_a_cage` of `tests/test_guard_files.py` (`specs/v21/evidence/cage.sb`), with stand-ins for every program that matters.
+
+## 22 scoped-lint (in whichever release it ships first)
+
+**README, `erudition lint`**
+
+- `erudition lint --scope acme` lints as that work account; in the account's own session, plain `erudition lint` does the same. It reads only the notes the account may read and ends with `as acme: N notes` and the counts. A link it can't resolve is `info` ("can't be checked from this account"), whether the target is hidden or missing; `info` never changes the exit code. Unused resources and images are left out, and L15 names only what could never be an account. A path the account may not read and one that doesn't exist get the same line: `not a note this account can lint`. A work session's Stop reports the same findings for the files the account may write.
+- The rule table: L7's level is `warn` (`info` for a work account).
+
+**CLAUDE.md**
+
+- A lint rule takes a `lint.Seen` and never reaches the vault itself; a new one gets its row in `HIDDEN` in `tests/test_lint_scope.py`.
