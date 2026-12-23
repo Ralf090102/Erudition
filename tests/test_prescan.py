@@ -162,6 +162,31 @@ def test_a_note_and_a_folder_that_cant_be_opened_are_named(world):
         closed.chmod(0o700)
 
 
+@pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a folder its own user can't read")
+@pytest.mark.parametrize("mode", [0, 0o444, 0o111], ids=["closed", "listed only", "entered only"])
+@pytest.mark.parametrize("folder", ["01-Projects", "01-Projects/Kestrel"])
+def test_a_folder_that_cant_be_opened_is_named_itself(world, folder, mode):
+    """The one the zone's notes are in too, and the repo is scanned all the
+    same. Before Python 3.14 `access.notes_under` raises on a folder inside it
+    that can only be listed, and nothing is shared."""
+    repo = world.code / "Kestrel"
+    (repo / "docs.md").write_text("Write to someone@example.com\n", encoding="utf-8")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "docs")
+    try:
+        (world.vault / folder).chmod(mode)
+        if (folder, mode) == ("01-Projects/Kestrel", 0o444) and sys.version_info < (3, 14):
+            with pytest.raises(PermissionError):
+                _scan(world)
+            return
+        said = _scan(world)
+    finally:
+        (world.vault / folder).chmod(0o700)
+    assert f"{folder}: not scanned: can't be read (PermissionError)" in said
+    assert len({line for line in said if ": not scanned: " in line and line.startswith("01-Projects")}) == 1, said
+    assert any(line.startswith("Kestrel/docs.md:1: email") for line in said), said
+
+
 def test_repo_commit_messages_are_scanned(world):
     repo = world.code / "Kestrel"
     (repo / "notes.txt").write_text("plain\n", encoding="utf-8")

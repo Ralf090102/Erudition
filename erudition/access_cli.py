@@ -44,7 +44,7 @@ import shutil
 import sys
 import tomllib
 from collections.abc import Callable, Iterator, Mapping, Sequence
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 from erudition import access, bootstrap, config, dailynote, denyrules, logline, refusals, suggest
 from erudition.access import ACTIONS, PERSONAL, AccessTable
@@ -410,8 +410,9 @@ def _files_under(vault: Path, entries: Sequence[str]) -> list[Path]:
     found: list[Path] = []
     for entry in entries:
         path = vault / entry
-        below = (p for p in path.rglob("*") if p.is_file() and not p.name.startswith(".git"))
-        for candidate in [path] if path.is_file() else sorted(below):
+        inside = path.rglob("*") if os.path.isdir(path) else ()
+        below = (p for p in inside if os.path.isfile(p) and not p.name.startswith(".git"))
+        for candidate in [path] if os.path.isfile(path) else sorted(below):
             try:
                 real = candidate.resolve().relative_to(root).as_posix()
             except (OSError, ValueError):
@@ -476,14 +477,34 @@ def _unreadable(exc: OSError) -> str:
     return f"can't be read ({exc.__class__.__name__})"
 
 
-def _closed_folders(vault: Path, entries: Sequence[str]) -> list[str]:
-    """A line for each folder under `entries` that `_files_under` can't look into."""
+def _closed(folder: str | Path) -> OSError | None:
+    """Why `folder` can't be listed or entered, None for one that can or isn't there."""
+    try:
+        os.scandir(folder).close()
+        os.stat(os.path.join(folder, os.curdir))
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    except OSError as exc:
+        return exc
+    return None
+
+
+def _closed_folders(vault: Path, entries: Sequence[str], projects: str) -> list[str]:
+    """A line for each folder that hides something from the scan: the first
+    closed one on the way to an entry or to the `projects` notes, whose names
+    are looked for, and each one under an entry."""
     failed: list[OSError] = []
+    for way in (*(PurePosixPath(entry).parents for entry in entries), (PurePosixPath(projects), *PurePosixPath(projects).parents)):
+        failed += [exc for folder in reversed(way) if (exc := _closed(vault / folder))][:1]
     for entry in entries:
-        if (vault / entry).is_dir():
-            for _ in os.walk(vault / entry, onerror=failed.append):
-                pass
-    return [f"{Path(exc.filename).relative_to(vault).as_posix()}{_NOT_SCANNED}{_unreadable(exc)}" for exc in failed]
+        for folder, _, _ in os.walk(vault / entry, onerror=failed.append) if os.path.isdir(vault / entry) else ():
+            failed += filter(None, [_closed(folder)])
+    return list(dict.fromkeys(f"{Path(exc.filename).relative_to(vault).as_posix()}{_NOT_SCANNED}{_unreadable(exc)}" for exc in failed))
+
+
+def _personal_notes(vault: Path, projects: str) -> list[Path]:
+    """`access.personal_notes`, with those of the projects only when their folder can be read."""
+    return access.personal_notes(vault, projects if _closed(vault / projects) is None else os.devnull)
 
 
 def _words(kind: str, words: Sequence[str]) -> tuple[str, re.Pattern[str]]:
@@ -493,13 +514,13 @@ def _words(kind: str, words: Sequence[str]) -> tuple[str, re.Pattern[str]]:
 def prescan(vault: Path, table: AccessTable, zone_id: str, deny_terms: Sequence[str] = ()) -> Prescan:
     """Every hit of personal content in what sharing `zone_id` would expose:
     its notes, and each repo it claims (tracked files, last 50 commit
-    messages); and every file there it couldn't read. The zone's own notes,
+    messages); and every file and folder it couldn't read. The zone's own notes,
     its repo names and the account IDs (`touched_by`, Log tags) are never
     personal terms."""
     zone = table.zones[zone_id]
     root = _projects_root(_interface(vault))
     repo_names = {name.casefold() for name in zone.repos}
-    shared_notes = [n for n in access.personal_notes(vault, root)
+    shared_notes = [n for n in _personal_notes(vault, root)
                     if not any(path_under(n.relative_to(vault).as_posix(), entry) for entry in zone.notes)]
     visible = repo_names | {account.casefold() for account in table.accounts}
     personal = access.note_terms(shared_notes, keep=lambda term: term.casefold() not in visible)
@@ -508,7 +529,7 @@ def prescan(vault: Path, table: AccessTable, zone_id: str, deny_terms: Sequence[
                ("phone", re.compile(r"(?<![\w.])\+?\(?\d[\d ().-]{5,}\d(?![\w.])"))]
     if personal:
         checks.append(_words("personal note", sorted(personal, key=len, reverse=True)))
-    found = Prescan(unread=_closed_folders(vault, zone.notes))
+    found = Prescan(unread=_closed_folders(vault, zone.notes, root))
     for path in _files_under(vault, zone.notes):
         found.add_file(path.relative_to(vault).as_posix(), path, checks)
     projects_root = table.projects_root(host_key())
@@ -547,12 +568,16 @@ def _write_shared(vault: Path, text: str, zone_id: str, yes: bool, ask: Ask) -> 
 
 def _prescan_target(vault: Path, table: AccessTable, zone_id: str, target: str) -> Prescan:
     """What `prescan` finds in personal file `target` alone, judged as if it
-    had joined `zone_id`: the zone's own notes are no personal terms there."""
+    had joined `zone_id`: the zone's own notes are no personal terms there.
+    A folder above it that can't be read counts too, and the projects', whose
+    names it is searched for."""
     zone = table.zones[zone_id]
     widened = dataclasses.replace(zone, notes=(*zone.notes, target), repos=())
     probe = dataclasses.replace(table, zones={**table.zones, zone_id: widened})
     found = prescan(vault, probe, zone_id, Vault(vault).manifest.automation.deny_terms)
-    return Prescan(*([line for line in lines if line.startswith(f"{target}:")] for lines in (found.hits, found.unread)))
+    return Prescan([line for line in found.hits if line.startswith(f"{target}:")],
+                   [line for line in found.unread for where in [line.partition(_NOT_SCANNED)[0]]
+                    if path_under(target, where) or path_under(_projects_root(_interface(vault)), where)])
 
 
 def _offer_line(offer: suggest.Offer) -> str:
