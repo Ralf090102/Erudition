@@ -35,12 +35,13 @@ _SPACE = re.compile(r"\s")
 _NO_PARAMETERS = re.compile(r"\([ \t]*\)")
 _SPLIT_TOKEN = re.compile(r"\$\\\n|([()<])(?:\\\n)+\1")
 _DEEPEST = 3
-_LONGEST_PRINT = 1_000_000
+_ESCAPES = re.compile(r"(?<!\\)(?:\\\\)*\\\Z")
 _SHELL = re.compile(r"(?:ba|z|da|k|a)?sh")
 TAKES_CODE = re.compile(rf"{_SHELL.pattern}|eval|env|tmux|screen|xargs")
 _SPLIT_STRING = re.compile(r"-[A-Za-z0]*S(.*)|--split-string(?:=(.*))?", re.DOTALL)
 _KEYWORDS = frozenset("{ ! if then elif else while until do time coproc function".split())
 _CLOSES_A_GROUP = frozenset("} done fi esac".split())
+_OF_A_GROUP = _CLOSES_A_GROUP | _KEYWORDS | {"for", "case", "select"}
 _STARTERS = _KEYWORDS | frozenset(
     "env sudo doas command builtin exec nohup nice timeout stdbuf setsid xargs uv uvx pipx tool run python".split())
 _BEFORE_A_PROGRAM = re.compile(r"-.*|\w+\+?=.*|[\d.]+[smhd]?", re.DOTALL)
@@ -135,7 +136,8 @@ def _script(code: str, source: str, level: int) -> Script:
         script = Script(_Reader(code, as_bash=True).commands(closing="") if level <= _DEEPEST else [], code=code)
     except (_UnreadableError, RecursionError):
         return Script([], source, code)
-    for pipeline in script.walk():
+    words = {program(word) for pipeline in script.walk() for command in pipeline.commands for word in command.args}
+    for pipeline in script.walk() if any(map(TAKES_CODE.fullmatch, words)) else ():
         for at, command in enumerate(pipeline.commands):
             command.scripts = list(_handed_over(pipeline, at, code, level + 1))
     script.unread = source if level > _DEEPEST or LIVE in code or _SPLIT_TOKEN.search(code) else ""
@@ -143,12 +145,19 @@ def _script(code: str, source: str, level: int) -> Script:
 
 
 def _handed_over(pipeline: Pipeline, at: int, code: str, level: int) -> Iterator[Script]:
-    """The scripts that the pipeline's command `at` gives to a shell."""
-    args = pipeline.commands[at].args
+    """The scripts that the pipeline's command `at` gives to a shell. Which
+    command of a group reads what the group is fed isn't told."""
+    command, first = pipeline.commands[at], pipeline.commands[0]
+    args, start = command.args, program_at(command.args)
+    whole = first.grouped > command.grouped or not _CLOSES_A_GROUP.isdisjoint(first.args[:1])
+    in_a_group = command.grouped or not _OF_A_GROUP.isdisjoint(args[:1])
+    if in_a_group and not TAKES_CODE.fullmatch(program("".join(args[start : start + 1]))):
+        told = [code] if whole else [text for c in pipeline.commands[:at] for text in (
+            *c.texts, *(c.args[1:] if c.args[:1] in (["echo"], ["printf"]) else []))]
+        yield from (Script(_script(text, text, level).pipelines if text else [], text or " ".join(told))
+                    for text in _fed(pipeline, at))
     for n in (n for n, word in enumerate(args) if TAKES_CODE.fullmatch(program(word))):
         for text in _code_given_by(pipeline, at, args, n):
-            first = pipeline.commands[0]
-            whole = at and (first.grouped > pipeline.commands[at].grouped or not _CLOSES_A_GROUP.isdisjoint(first.args[:1]))
             source = code if whole else pipeline.said()
             yield Script([], source) if text is None else _script(text, source, level)
 
@@ -195,11 +204,11 @@ def _fed(pipeline: Pipeline, at: int) -> list[str | None]:
 
 
 def _printed(args: list[str]) -> str | None:
-    """What `echo` or `printf` prints, None for a form that isn't read."""
+    """What `echo` or `printf` prints, None for a form that isn't read or prints a megabyte."""
     form, words = "".join(args[1:2]).replace("\\n", "\n"), args[2:]
     if args[0] == "echo" or "%" not in form:
         return " ".join(args[1:]).replace("\\n", "\n")
-    if "%" in form.replace("%s", "", 1) or len(form) * len(words) > _LONGEST_PRINT:
+    if "%" in form.replace("%s", "", 1) or len(form) * len(words) > 1_000_000:
         return None
     return "".join(form.replace("%s", word) for word in words or [""])
 
@@ -215,11 +224,6 @@ def _shell_options(rest: list[str]) -> tuple[bool, list[str]]:
         if option == "--":
             break
     return inline, rest[at:]
-
-
-def _escapes(text: str) -> bool:
-    """Whether `text` ends in a backslash that escapes what comes next."""
-    return (len(text) - len(text.rstrip("\\"))) % 2 == 1
 
 
 def program(word: str) -> str:
@@ -458,7 +462,7 @@ class _Reader:
             return LIVE
         if char == "`":
             code = self._until("`")
-            while self.as_bash and _escapes(code):
+            while self.as_bash and _ESCAPES.search(code):
                 code += "`" + self._until("`")
             unescaped = re.sub(r'\\([`$\\"])' if self.as_bash and in_quotes else r"\\([`$\\])", r"\1", code)
             command.inner += _Reader(unescaped, self.as_bash).commands(closing="")
@@ -507,6 +511,6 @@ class _Reader:
             stop = self.text.find("\n", self.at)
             stop = len(self.text) if stop < 0 else stop
             part, self.at = self.text[self.at : stop], min(stop + 1, len(self.text))
-            more = joined and _escapes(part)
+            more = joined and _ESCAPES.search(part) is not None
             line += part[:-1] if more else part
         return line

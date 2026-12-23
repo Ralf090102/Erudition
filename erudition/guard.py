@@ -53,12 +53,11 @@ _STRIP = re.compile(r"[\"'`()$]")
 
 class Answers(dict):
     """What git and the disk said while one command is judged, and the seconds
-    waited for it, no more than `_A_WAIT` each: a busy machine starts git late."""
+    waited for it, at most 0.02 each: a busy machine starts git late."""
 
     waited = 0.0
 
 
-_A_WAIT = 0.02
 _ANSWERS: ContextVar[Answers | None] = ContextVar("answers", default=None)
 
 
@@ -81,7 +80,7 @@ def asked(question: Callable, *about):
         try:
             answers[question, *about] = question(*about)
         finally:
-            answers.waited += min(time.monotonic() - begun, _A_WAIT)
+            answers.waited += min(time.monotonic() - begun, 0.02)
     return answers[question, *about]
 
 
@@ -448,8 +447,7 @@ def account_block(command: str, cwd: str | None, account: str, can_write: RepoCh
 
 
 def _composed_block(command: str, cwd: str | None, account: str, vault: Path | None) -> str | None:
-    """What only the reader's words show, last code for a shell that couldn't
-    be read."""
+    """What only the reader's words show, last code for a shell that can't be read."""
     for whole in shellread.scripts(command):
         calls = list(_calls(whole.pipelines, None, (cwd or LIVE,)))
         left = any(_leaves_the_account(call.args) for call in calls if "env" not in call.args and
@@ -542,8 +540,7 @@ def _in_its_code(call: Call, at: int, starts: list[str], vault: Path | None) -> 
 
 
 def _below(name: str, rest: list[str], piped: bool, starts: list[str], vault: Path) -> str | None:
-    """What a program names that reads all below the folder it is in, unless
-    a word says where else it looks."""
+    """What a program that reads all below its folder names, unless a word says where else it looks."""
     if not (name in ("rg", "ag", "ack", "fd") and not piped
             or any(_READS_ALL.fullmatch(f"{name} {word}") for word in rest or [""])):
         return None
@@ -719,9 +716,8 @@ def _calls(pipelines: Iterable[Pipeline], here: Path | None, stands: tuple[str, 
                 stands = tuple(dict.fromkeys((*stay, *places.values())))
             yield Call("", args, own, False, raw, command, before[1], at > 0, left)
             yield from _calls(command.inner, *before, left)
-            leaves = left or (command.scripts != [] and _leaves_the_account(args))
             for script in command.scripts:
-                yield from _calls(script.pipelines, own, before[1], leaves)
+                yield from _calls(script.pipelines, own, before[1], left or _leaves_the_account(args))
 
 
 @dataclass(frozen=True)

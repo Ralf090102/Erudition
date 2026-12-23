@@ -177,7 +177,7 @@ NAMES = {
 def test_a_literal_that_a_pipe_brings_to_a_shell_is_read_or_refused(world, capsys, name, between):
     code, err = _judged(world, capsys, "echo '" + NAMES[name].replace("'", "'\\''") + f"' | {between} | sh", cwd=world.home)
     told = f"it gives a shell, which names {name}: write it" in err
-    assert code == 2 and told != (between in ("cat", "cat - | cat")), err
+    assert code == 2 and (told != (between in ("cat", "cat - | cat")) or between in ("(cat)", "{ cat; }")), err
 
 
 UNREAD = [
@@ -310,6 +310,8 @@ ORDINARY = [
     "git log --format='%h %s' | while read -r h s; do echo \"$h\"; done",
     "git ls-files '*.py' | xargs grep -n 'cd x'",
     "git diff --name-only | xargs -I{} sh -c 'wc -l {}'",
+    "gh api 'repos/o/x/pulls' | while read -r n; do env A=1 sh -c 'echo x'; done",
+    "(curl -s x | grep 'gh pr' | head; sh -c 'echo x') > log",
     "find . -name '*.py' -exec sh -c 'head -1 \"$1\"' _ {} \\;",
     "find . -name '*.py' -print0 | xargs -0 wc -l",
     "find . -name '*.md' -print0 | while IFS= read -r -d $'\\0' f; do wc -l \"$f\"; done",

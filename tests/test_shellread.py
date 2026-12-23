@@ -127,7 +127,7 @@ def test_what_a_pipe_gives_xargs_is_added_to_its_words():
 
 
 @pytest.mark.parametrize("command", [
-    "bash script.sh <<E\na b\nE", "cat x | grep sh", "git log | xargs a", "cat <<'E'\na b\nE", "echo 'bash -c \"a b\"'",
+    "bash script.sh <<E\na b\nE", "cat x | grep sh", "while read -r x; do c \"$x\"; done <<'E'\na b\nE", "echo 'a b' | { cat; }; c", "git log | xargs a", "cat <<'E'\na b\nE", "echo 'bash -c \"a b\"'",
 ])
 def test_what_no_shell_runs_is_no_code(command):
     assert ["a", "b"] not in _said(command)
@@ -143,6 +143,21 @@ def test_what_no_shell_runs_is_no_code(command):
 def test_code_that_isnt_literal_or_doesnt_close_is_told(command):
     (told, *_) = _unread(command)
     assert "a" in told
+
+
+@pytest.mark.parametrize("command", [
+    "{ sh; } <<'E'\na b\nE", "{ cd x; sh -s; c; } <<< 'a b'", "(sh; c) <<< 'a b'", "{ cat | sh; } <<< 'a b'", "{ sed s/x/y/ | sh; } <<< 'a b'",
+    "if c; then sh; fi <<< 'a b'", "while read -r x; do eval \"$x\"; done <<'E'\na b\nE", "echo 'a b' | { cd x; sh; }", "echo 'a b' | (cd x; sh)",
+    "echo 'a b' | while read -r x; do eval \"$x\"; done", "echo 'a b' | cat | for i in 1; do sh; done", "bash -c '{ sh; } <<< \"a b\"'",
+])
+def test_what_a_group_with_a_shell_is_fed_is_read_and_counts_as_unread(command):
+    """Which of the group's commands gets it, and what the ones before leave of it, isn't told."""
+    assert ["a", "b"] in _said(command) and "a b" in "".join(_unread(command))
+
+
+def test_what_a_group_with_a_shell_is_fed_by_a_program_is_told_by_the_literals_before_it():
+    assert _unread("echo 'a b' | tee x | { c; sh; }") == ["a b"]
+    assert _unread("a b | tee x | { c; sh; }") == []
 
 
 def _nested(levels: int) -> str:
