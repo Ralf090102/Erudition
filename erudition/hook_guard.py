@@ -9,16 +9,18 @@ from __future__ import annotations
 
 from pathlib import Path
 
-from erudition import access, git_utils, hook_account
+from erudition import access, git_utils, hook_account, shellread
 from erudition.hook_account import err, scoped_error
 from erudition.manifest import host_key
 from erudition.vault import Vault
 
 
+@shellread.judging()
 def git_guard(hook_input: dict) -> tuple[int, str]:
     """The destructive-command check (fails open), then, for a non-personal
     account, the repo and access checks (fail closed). A call with no
-    readable command says so, and is blocked for a non-personal account."""
+    readable command says so, and is blocked for a non-personal account, and
+    so is one that takes too long to judge: one limit holds for all of it."""
     from erudition import guard, review
 
     tool = hook_input.get("tool_name")
@@ -40,6 +42,8 @@ def git_guard(hook_input: dict) -> tuple[int, str]:
         command = None
     try:
         return _account_guard(hook_input, command)
+    except shellread.TooMuchError as exc:
+        return guard.BLOCK, f"BLOCKED: {exc}."
     except Exception as exc:  # noqa: BLE001
         return guard.BLOCK, f"BLOCKED: git-guard couldn't check this command ({scoped_error(exc, None, 'git-guard')})."
 

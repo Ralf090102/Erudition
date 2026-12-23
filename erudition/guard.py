@@ -1,43 +1,27 @@
-"""`erudition hook git-guard`: a PreToolUse hook (matcher `Bash`) that blocks
-destructive git commands before Claude Code runs them.
+"""`erudition hook git-guard`: a PreToolUse hook (matcher `Bash`) that judges
+each command before Claude Code runs it.
 
-It reads each git invocation in the command (global options such as
-`-C <path>` and `-c key=val` are skipped, so `git -C repo …` is judged like
-`git …`) and blocks:
+`dangerous` blocks, for every account, the git commands that lose work: a
+`push` that can lose remote history (`--force…`, `-f`, `--mirror`, `--prune`,
+`--delete`, `-d`, a `+refspec`, a `:branch`), `reset --hard`, `clean -f…`,
+`branch -D`, `checkout .` and `restore .`. Every `git` word is judged, so a
+commit message quoting such a command is blocked too (write it with a file
+tool). It started as a port of mattpocock/skills' git-guardrails-claude-code.
 
-- `push` that can lose remote history: `--force`, `-f`, `--force-with-lease`,
-  `--force-if-includes`, `--mirror`, `--prune`, `--delete`/`-d`, a `+refspec`
-  or a `:branch` deletion. A plain push only fast-forwards, so it goes through.
-- `reset --hard`, `clean -f…`, `branch -D`, `checkout .`, `restore .`.
+`account_block` refuses a work account, besides:
 
-Quotes are ignored and every `git` word is checked, so `sh -c "git push -f"`
-is caught; the cost is that a commit message quoting a blocked command is
-blocked too (write such text with a file tool instead). Started as a port of
-mattpocock/skills' git-guardrails-claude-code script, which blocks every push.
+- a `commit` or `push` in a repo it can't write or the guard can't place. The
+  repo follows a plain `cd` or `pushd` across `&&`, and `git -C`; any other
+  move, a `GIT_*` variable that moves the git dir and a path with a backslash
+  leave it unknown;
+- a change to where a repo pushes, and a change of access: `erudition access`,
+  `zone` or `scope`, the code behind them, `machines.toml` and `access.lock`;
+- the page's login files, `erudition ui` started as another account, and the
+  vault read as a whole;
+- code for a shell that can't be read and names one of these.
 
-For a non-personal account, `account_block` also judges where a command
-writes (v6/06): a `commit` or `push` in a repo under `projects_root` that is
-personal or in a zone the account can't write, or in a repo the guard can't
-place (`cd "$X" && git push`); a command that opens or changes the vault's
-`machines.toml` or `access.lock` (see `_vaults_access_file`: naming them is
-fine); `erudition access approve|migrate|purge`, `erudition zone …`
-and `erudition scope add` under any module or script name, and a Python
-command that calls the access-changing code (`write_lock`, `access_cli`,
-`scope_cli`, `cli.main`); and changes to where a repo pushes (`git remote
-add|set-url|rename|remove`, `git config` writes to `remote.*`, `url.*` or
-`include*`, and the same keys through `git -c` or `--config-env`). The
-working repo follows a plain `cd <path>` or `pushd <path>` that starts a
-segment, from the hook's cwd, and `git -C <path>`. Any other directory change
-(`cd` inside `sh -c` or a subshell, `cd -P`, `builtin cd`, `popd`, `env -C`)
-and any `GIT_DIR`, `GIT_WORK_TREE`, `GIT_COMMON_DIR`, `GIT_INDEX_FILE` or
-`GIT_CONFIG*` variable in the command leaves the repo unknown, so a commit or
-push after it is refused. A `cd` carries only across `&&`: after `;`, `||`,
-`&`, `|` or a newline the next command may run where the shell started, so
-the repo is unknown from there on. A `cd` or `-C` path holding a backslash
-leaves it unknown too. On Windows a path written the Git Bash or Cygwin way
-(`/d/x`, `/cygdrive/d/x`) names drive `D:`, and any other path rooted without
-a drive (`/srv`), with a drive but no root (`D:x`), a device path (`//?/D:/x`)
-or a `..` above a drive root (`/c/../d`) leaves the repo unknown.
+The checks run on the raw text and then on the commands `shellread` composes
+from it, which can only add a refusal.
 """
 
 from __future__ import annotations
@@ -45,14 +29,16 @@ from __future__ import annotations
 import os
 import re
 import sys
-from collections.abc import Callable, Iterator
-from dataclasses import dataclass
-from itertools import accumulate, zip_longest
+from collections.abc import Callable, Iterable, Iterator
+from dataclasses import dataclass, field
+from fnmatch import fnmatchcase
+from itertools import accumulate, chain, zip_longest
 from pathlib import Path, PureWindowsPath
 
 from erudition import access, shellread
 from erudition.manifest import folded
 from erudition.shellread import LIVE, Pipeline
+from erudition.shellread import program as _program
 
 BLOCK = 2
 ALLOW = 0
@@ -77,12 +63,13 @@ def check(hook_input: dict) -> tuple[int, str]:
 
 def dangerous(command: str) -> str | None:
     """The blocked pattern the command matches, e.g. "git push --force", else None."""
-    for segment in _JOINERS.split(_STRIP.sub(" ", command))[::2]:
-        words = segment.split()
+    raw = (segment.split() for segment in _JOINERS.split(_STRIP.sub(" ", command))[::2])
+    for words in chain(raw, (c.args for c in shellread.commands(command))):
         for i, word in enumerate(words):
-            reason = _judge(words[i + 1 :]) if _is_git(word) else None
-            if reason:
-                return reason
+            if _is_git(word):
+                shellread.step()
+                if reason := _judge(words[i + 1 :]):
+                    return reason
     return None
 
 
@@ -146,9 +133,8 @@ _INLINE_CODE = re.compile(r"-[A-Za-z]*[ceE]|-p|-r|--eval|--print|-Command|/c")
 _ENV_SPLITS = ("-S", "--split-string")
 _FOLDER_OPTIONS = ("-C", "--chdir", "--directory", "--git-dir", "--work-tree")
 _MOST_FOLDERS = 64
-_ADMIN = re.compile(
-    r"\berudition[\w.-]*\s+(access\s+(?:approve|migrate|purge|suggest|show|export)|zone|scope\s+(?:add|show|export))\b", re.IGNORECASE
-)
+_ADMIN = re.compile(r"(?<![\w.-])([\w.-]++)(?=\s++(access\s+(?:approve|migrate|purge|suggest|show|export)|zone"
+                    r"|scope\s+(?:add|show|export))\b)", re.IGNORECASE)
 _PYTHON = re.compile(r"\bpython[\d.]*(?:\.exe)?\b", re.IGNORECASE)
 _ADMIN_CODE = re.compile(r"\b(write_lock|access_cli|scope_cli|cli\.main)\b")
 _REMOTE_CHANGES = {"add", "set-url", "rename", "remove", "rm"}
@@ -158,15 +144,46 @@ _UNPLACEABLE = {"--git-dir", "--work-tree"}
 _CONFIG_OPTIONS = ("-c", "--config-env")
 _CONFIG_VALUE_OPTIONS = {"-f", "--file", "--blob", "--type", "-t", "--default", "--comment", "--value", "--url"}
 _REDIRECT_KEYS = ("remote", "url.", "include")
+_ONLY_PERSONAL = "{} can't run `erudition {}`: only the personal account changes access"
+_ERUDITION = re.compile(r"(?:(?:.*[/\\]|-\w*m)?erudition(?:-mcp)?(?:\.exe|\.cli|\.__main__|[@=<>~\[].*)?"
+                        r"|(?:.*[/\\])?erudition[/\\](?:__main__|cli)\.py)", re.IGNORECASE | re.DOTALL)
+_GUARDED = (("git", r"\b(?:commit|push|reset|clean|branch|checkout|restore|remote|config)\b"),
+            ("erudition", r"\b(?:access|zone|scope|ui)\b"), ("gh", ""))
+_ACCOUNT_FOLDER = "CLAUDE_CONFIG_DIR"
+_LEAVES_IT = re.compile(
+    rf"-|-[0v]*i.*|--ignore-environment|(?:-\w*u|--unset=)?(?:{_ACCOUNT_FOLDER}|{LIVE}(?:=.*)?)", re.DOTALL)
+_SETS_VARIABLES = {"unset", "export", "declare", "typeset", "readonly", "local"}
+_TO_A_FOLDER = re.compile(r"-[A-Za-z0]*C.*|--chdir.*", re.DOTALL)
+_IS_PERSONAL = ("can't touch {}: the access files are the personal account's. To name one, give its full path outside "
+                "the vault; to write text about it, use a file tool")
+_HOLD_LOGINS = ("can't open the vault's .erudition as a whole, nor its ui.json and ui-logins.json: they hold the page's "
+                "logins. `erudition ui --link` opens this account's page; to write text about them, use a file tool")
+_AS_A_WHOLE = ("can't read the vault as a whole from the shell: name one file or folder in it, or use the vault's "
+               "own tools (search_notes, read_note)")
+_PAGE_FILES = ("ui.json", "ui-logins.json")
+_OF_THE_VAULT: dict[tuple[str, ...], str] = {
+    (".erudition",): _HOLD_LOGINS, **{(".erudition", file): _HOLD_LOGINS for file in _PAGE_FILES},
+    **{("system", file): _IS_PERSONAL.format(file) for file in _ACCESS_FILES}}
+_OF_THE_PAGE = re.compile(r"\.erudition|\bui(?:-logins)?\.json", re.IGNORECASE)
+_UNSURE = re.compile(rf"[*?\[{LIVE}]")
+_ANY = "\ue001"
+_STARTS_A_PATH = re.compile(r"[/~]|\*+(?:/|$)|\.\.?/|[A-Za-z]:")
+_LONGEST_PATH = 4096
+_BRACES = re.compile(r"\{[^{}]*(?:,|\.\.)[^{}]*\}")
+_GLUED = re.compile(rf"^-[A-Za-z]+([/~.{LIVE}].*)", re.DOTALL)
+_SEARCHES = {"grep", "egrep", "fgrep", "rgrep", "rg", "ag", "ack"}
+_GIVES_A_PATTERN = re.compile(r"-[A-Za-z]*[ef].*|--(?:reg|fi).*", re.DOTALL)
+_FIND_BY_NAME = re.compile(r"-i?(?:name|path|wholename)")
 _CD_WORDS = {"cd", "pushd", "popd", "chdir"}
 _GIT_ENV = re.compile(r"\bGIT_(?:DIR|WORK_TREE|COMMON_DIR|INDEX_FILE|CONFIG\w*)\b")
-_ENV_CHDIR = re.compile(r"\benv\b[^;&|\n]*\s(?:-C|--chdir)\b")
+_ENV = re.compile(r"\benv\b")
+_ENV_CHDIR = re.compile(r"\s(?:-C|--chdir)\b")
 
 RepoCheck = Callable[[Path], "str | None"]
 
 
 def _dynamic(word: str) -> bool:
-    return "$" in word or "`" in word
+    return "$" in word or "`" in word or LIVE in word
 
 
 _GIT_BASH_DRIVE = re.compile(r"(?:/cygdrive)?/([A-Za-z])(?=/|$)")
@@ -212,6 +229,7 @@ def _place(base: Path | None, target: str) -> Path | None:
             return None if _climbs_above_drive(pure) else Path(os.path.normpath(native))
         if base is not None and not native.startswith("~") and _climbs_above_drive(PureWindowsPath(str(base)) / pure):
             return None
+    shellread.step(0.005 if re.match("~[^/]", target) else 0)
     path = Path(target).expanduser()
     if path.is_absolute():
         return Path(os.path.normpath(path))
@@ -245,6 +263,7 @@ class _Folders:
         """Everywhere a relative or full `path` may point, else None when one
         of the places can't be told."""
         path = _slashed(path)
+        shellread.step()
         full = None if LIVE in path else _place_quietly(None, path)
         if full is not None:
             return [full]
@@ -352,6 +371,7 @@ def _in_code(pipelines: list[Pipeline]) -> bool:
     heredoc, here-string or pipe into it, or beside its inline-code option."""
     for pipeline in pipelines:
         for i, command in enumerate(pipeline.commands):
+            shellread.step()
             at = next((n for n, word in enumerate(command.words)
                        if _INTERPRETER.fullmatch(_program(word)) or word.startswith(_ENV_SPLITS)), None)
             if at is None:
@@ -369,33 +389,189 @@ def _in_code(pipelines: list[Pipeline]) -> bool:
     return False
 
 
-def _program(word: str) -> str:
-    return word.replace("\\", "/").rpartition("/")[2].lower().removesuffix(".exe")
+def _access_change(text: str) -> str | None:
+    """The change of access that `text` asks erudition for, else None."""
+    found = next((m for m in _ADMIN.finditer(text) if re.search(r"\berudition", m.group(1), re.IGNORECASE)), None)
+    return " ".join(found.group(2).split()) if found else None
 
 
+@shellread.judging()
 def account_block(command: str, cwd: str | None, account: str, can_write: RepoCheck,
                   vault: Path | None = None) -> str | None:
     """Why `account` may not run `command`, else None. `can_write(repo)` is
     the reason a commit or push in `repo` is refused, else None (outside
     `projects_root`, unclaimed, or a zone the account can write). Without
     `vault`, any mention of an access file is refused."""
-    found = _vaults_access_file(command, cwd, vault)
-    if found:
-        return (f"{account} can't touch {found}: the access files are the personal account's. To name one, give its "
-                "full path outside the vault; to write text about it, use a file tool")
-    admin = _ADMIN.search(_STRIP.sub(" ", command))
-    if admin:
-        what = " ".join(admin.group(1).split())
-        return f"{account} can't run `erudition {what}`: only the personal account changes access"
-    code = _ADMIN_CODE.search(command) if _PYTHON.search(command) else None
-    if code:
+    joined = re.sub(r"\\\r?\n", "", command)
+    if found := _vaults_access_file(command, cwd, vault) or _vaults_access_file(joined, cwd, vault):
+        return f"{account} {_IS_PERSONAL.format(found)}"
+    if what := _access_change(_STRIP.sub(" ", command)):
+        return _ONLY_PERSONAL.format(account, what)
+    if _PYTHON.search(command) and (code := _ADMIN_CODE.search(command)):
         return f"{account} can't call erudition's {code.group(1)} from Python: only the personal account changes access"
     for call in walk(command, cwd):
-        if call.program == "git":
-            reason = _git_block(call.args, call.here, account, can_write, call.redirected)
-            if reason:
-                return reason
+        if call.program == "git" and (
+                reason := _git_block(call.args, call.here, account, can_write, call.redirected)):
+            return reason
+    return _composed_block(command, cwd, account, vault)
+
+
+def _composed_block(command: str, cwd: str | None, account: str, vault: Path | None) -> str | None:
+    """What only the reader's words show: a change of access under any name of
+    the program, another account's page, the page's files, the vault as a
+    whole and, last, code for a shell that couldn't be read."""
+    for whole in shellread.scripts(command):
+        calls = list(_calls(whole.pipelines, None, False, (cwd or LIVE,)))
+        left = any(_leaves_the_account(call.args) for call in calls if "env" not in call.args and
+                   _SETS_VARIABLES.issuperset(call.args[shellread.program_at(call.args) :][:1]))
+        for call in calls:
+            for i in (i for i, word in enumerate(call.args) if _ERUDITION.fullmatch(word)):
+                shellread.step()
+                if what := _access_change(" ".join(["erudition", *call.args[i + 1 : i + 3]])):
+                    return _ONLY_PERSONAL.format(account, what)
+                if call.args[i + 1 : i + 2] == ["ui"] and (left or call.left or _leaves_the_account(call.args[:i])):
+                    return (f"{account} can't start the page as another account: run `erudition ui --link` with "
+                            f"{_ACCOUNT_FOLDER} as it is; to write text about it, use a file tool")
+            if refused := _reaches(call, vault):
+                return f"{account} {refused}"
+        for what in (_guarded_name(script.unread) for script in whole.within()):
+            if what:
+                return (f"{account} can't run this: git-guard can't read all of the code it gives a shell, which names "
+                        f"{what}: write it without nesting, or as separate commands")
     return None
+
+
+def _guarded_name(code: str) -> str | None:
+    """What a rule is about that `code` names, its quoting taken out, else None."""
+    text = _QUOTING.sub("", re.sub(r"\\\r?\n", "", code) + " " + re.sub(r"\\+[nrt]", " ", code))
+    for name, what in _GUARDED:
+        named = re.search(rf"\b{name}\b", text, re.IGNORECASE)
+        if named and (found := re.search(what, text[named.end() :])):
+            return f"{name} {found.group()}".strip()
+    file = re.search(r"\bui(?:-logins)?\.json", text, re.IGNORECASE) or _access_file(text)
+    return file.group() if file else None
+
+
+def _leaves_the_account(words: list[str]) -> bool:
+    """Whether `words`, those before a program or of a command that sets
+    variables, give what comes after them another CLAUDE_CONFIG_DIR."""
+    own, clears = access.env_config_dir(), False
+    for word in words:
+        name, equals, value = word.partition("=")
+        if equals and name.rstrip("+") == _ACCOUNT_FOLDER and not (
+                own and value and LIVE not in value and name == _ACCOUNT_FOLDER and "-n" not in words
+                and access.same_folder(Path(os.path.expanduser(value)), own)):
+            return True
+        if _program(word) in ("sudo", "doas", "su") or (clears and _LEAVES_IT.fullmatch(word)):
+            return True
+        clears = clears or word in _SETS_VARIABLES or _program(word) == "env"
+    return False
+
+
+def _from(start: str, path: str) -> str:
+    """Where `path` leads from the folder `start`, LIVE when the guard can't
+    place it. One that starts with a variable may be a full path already."""
+    if path[:1] == LIVE and not path.partition("/")[0].strip(LIVE):
+        return path
+    place = _place_quietly(Path(start), _slashed(path).replace(LIVE, _ANY))
+    return place.as_posix().replace(_ANY, LIVE) if place else LIVE
+
+
+def _reaches(call: Call, vault: Path | None) -> str | None:
+    """Why `call` is refused for what it reaches of the vault, else None. What
+    names the vault and opens nothing is left out: a `cd`, `git -C`,
+    erudition's own commands, and the pattern of a search."""
+    args, at = call.args, shellread.program_at(call.args)
+    name, rest = _program(args[at]) if at < len(args) else "", args[at + 1 :]
+    folders = [_folders([Pipeline([call.command])], stand) for stand in call.stands]
+    starts = [place.as_posix() for each in folders for place in each.known]
+    patterns = {i for i, option in enumerate(args, 1) if i > at + 1 and (
+        name == "git" and option == "-C" or name == "find" and _FIND_BY_NAME.fullmatch(option))}
+    if name in _SEARCHES and not any(map(_GIVES_A_PATTERN.fullmatch, rest)):
+        patterns.add(next((i for i, word in enumerate(rest, at + 1) if word[:1] != "-"), at))
+    words = [call.command.words[i] for i in sorted(call.command.redirects)]
+    if name not in _CD_WORDS and not any(map(_ERUDITION.fullmatch, args[: at + 1])):
+        words += [word for i, word in enumerate(args) if i not in patterns]
+    found = [what for word in words for path in _paths_in(word) if (what := _reached(path, starts, vault))
+             and not (what == _AS_A_WHOLE and re.match(r"\w+=", word))]
+    if any(_INTERPRETER.fullmatch(w) and not shellread.TAKES_CODE.fullmatch(w) for w in map(_program, args[: at + 1])):
+        known = [start for start in starts if LIVE not in start]
+        found += [what for part in _FRAGMENT.split(call.raw) if _OF_THE_PAGE.search(part)
+                  if (what := _reached(part, known, vault))]
+    if vault and _reads_below(name, rest, call.piped) and not any(
+            os.path.lexists(_from(start, word)) for word in rest if word[:1] != "-" for start in starts):
+        found += [what for start in starts if (what := _names(start, vault))]
+    if vault and any(name == "find" and word.strip("*") and _fits(word, file) for file in _PAGE_FILES
+                     for word in (folded(args[i].rpartition("/")[2]) for i in patterns if i < len(args))):
+        first = next((i for i, word in enumerate(rest) if word[:1] in ("-", "(", "!")), len(rest))
+        found += [_HOLD_LOGINS for each in folders for word in rest[:first] or ["."]
+                  if _covers_the_vault(word, each, vault)]
+    return found[0] if found else None
+
+
+def _reached(path: str, starts: list[str], vault: Path | None) -> str | None:
+    """What `path` names from one of `starts`. A relative glob names the vault
+    only as `*` or `*/…`: `.[]` or `v1.*` is a word more often than a path."""
+    for start in starts if 0 < len(path) < _LONGEST_PATH else []:
+        shellread.step()
+        found = _names(_from(start, path), vault) if len(start) < _LONGEST_PATH else None
+        if found and (found != _AS_A_WHOLE or not _UNSURE.search(path) or _STARTS_A_PATH.match(path)):
+            return found
+    return None
+
+
+def _names(path: str, vault: Path | None) -> str | None:
+    """What `path` names, globs and LIVE in it standing for anything they may
+    be: the page's files or their folder, an access file, the vault's own
+    folder or a glob right below it."""
+    unsure = _UNSURE.search(path)
+    cut = path.rfind("/", 0, unsure.start()) + 1 if unsure else len(path)
+    parts, root = _parts(path[cut:]), _parts(os.path.realpath(vault)) if vault else []
+    anywhere = next((i for i, part in enumerate(parts) if LIVE in part or part == "**"), len(parts))
+    for i in range(anywhere + 1, len(parts)):
+        if parts[i][:2] in (".e", "sy") and (found := _the_vaults(parts[i:])):
+            return found
+    parts = [*_parts(os.path.realpath(path[:cut])), *parts] if cut else parts
+    if not root or len(parts) < len(root) or not all(map(_fits, parts, root)):
+        return None
+    spelled, below = all(part.strip(f"*?{LIVE}") for part in parts[: len(root)]), parts[len(root) :]
+    if below and (spelled or not _UNSURE.match(below[0])) and (found := _the_vaults(below)):
+        return found
+    return _AS_A_WHOLE if spelled and (not below or _UNSURE.search(below[0])) else None
+
+
+def _parts(path: str) -> list[str]:
+    return [part for part in folded(_slashed(path)).split("/") if part not in ("", ".")]
+
+
+def _the_vaults(below: list[str]) -> str | None:
+    """Why a path to `below`, the parts of a path in the vault, is refused."""
+    return next((why for parts, why in _OF_THE_VAULT.items()
+                 if len(parts) == len(below) and all(map(_fits, below, parts))), None)
+
+
+def _fits(pattern: str, name: str) -> bool:
+    """Whether a part of a path that may hold globs and LIVE can be `name`."""
+    if not _UNSURE.search(pattern):
+        return pattern == name
+    hidden = name[0] == "." and pattern[0] in "*?["
+    return not hidden and fnmatchcase(name, pattern.replace(LIVE, "*").replace("[^", "[!"))
+
+
+def _paths_in(word: str) -> list[str]:
+    """Each path that `word` may hold, a brace list in it unknown: all of it,
+    what is glued to an option and, in a word without blanks, its parts."""
+    parts = [] if _SPACE.search(word) else [re.sub(r"[{}]", "", part) for part in _FRAGMENT.split(word)]
+    glued = [word[2:], *_GLUED.findall(word)] if word[:1] == "-" else []
+    return list(dict.fromkeys([_BRACES.sub(LIVE, word[:_LONGEST_PATH]), *glued, *parts]))
+
+
+def _reads_below(name: str, rest: list[str], piped: bool) -> bool:
+    """Whether a program without a path reads all below the folder it is in."""
+    letters = "".join(word for word in rest if re.fullmatch(r"-[A-Za-z]+", word))
+    deep = "r" in letters or "R" in letters or any(word.startswith("--recursive") for word in rest)
+    return (name in ("find", "fd", "tree", "rgrep") or name in ("rg", "ag", "ack") and not piped
+            or name in _SEARCHES and deep or name == "ls" and ("R" in letters or "--recursive" in rest))
 
 
 @dataclass(frozen=True)
@@ -404,18 +580,24 @@ class Call:
     words after it, or a whole segment (`program` ""). `here` is the folder
     it runs in as far as the guard can follow, else None; a segment's is None
     once a `cd` word or `env -C` appears in it. `redirected`: a `GIT_*`
-    variable moves the git dir or work tree."""
+    variable moves the git dir or work tree. The reader's segments also say
+    which folders they may stand in and whether their shell left the account."""
 
     program: str
     args: list[str]
     here: Path | None
     redirected: bool
     raw: str = ""
+    command: shellread.Command = field(default_factory=shellread.Command)
+    stands: tuple[str, ...] = ()
+    piped: bool = False
+    left: bool = False
 
 
 def walk(command: str, cwd: str | None) -> Iterator[Call]:
     """Every segment of `command` and every `git` and `gh` word in it, with
-    the folder each runs in. The working repo follows a plain `cd` or
+    the folder each runs in, first as the raw text spells them, then every
+    command the reader gives. The working repo follows a plain `cd` or
     `pushd` that starts a segment and carries only across `&&`."""
     redirected = bool(_GIT_ENV.search(command))
     here: Path | None = None if redirected else (Path(cwd) if cwd else None)
@@ -427,7 +609,7 @@ def walk(command: str, cwd: str | None) -> Iterator[Call]:
             here = _moved(here, words[1] if len(words) > 1 else None)
             changed_folder = True
         elif words:
-            if _ENV_CHDIR.search(raw):
+            if (env := _ENV.search(raw)) and _ENV_CHDIR.search(raw, env.end()):
                 here = None
             moves = any(word in _CD_WORDS for word in words)
             yield Call("", words, None if moves else here, redirected, raw)
@@ -435,12 +617,55 @@ def walk(command: str, cwd: str | None) -> Iterator[Call]:
             for i, word in enumerate(words):
                 name = _program(word.strip("`$"))
                 if name in ("git", "gh"):
+                    shellread.step()
                     yield Call(name, words[i + 1 :], here, redirected, raw)
                     after_git = after_git or name == "git"
                 elif word in _CD_WORDS and not after_git:
                     here = None
         if changed_folder and joiner.strip() != "&&":
             here = None
+    redirected = redirected or any(_GIT_ENV.search(word) for c in shellread.commands(command) for word in c.words)
+    for whole in shellread.scripts(command):
+        for call in _calls(whole.pipelines, Path(cwd) if cwd and not redirected else None, redirected):
+            yield call
+            for i, word in enumerate(call.args):
+                if (name := _program(word)) in ("git", "gh"):
+                    shellread.step()
+                    yield Call(name, call.args[i + 1 :], call.here, redirected, call.raw)
+
+
+def _calls(pipelines: Iterable[Pipeline], here: Path | None, redirected: bool, stands: tuple[str, ...] = (LIVE,),
+           left: bool = False) -> Iterator[Call]:
+    """Every command of a reading, each before those it runs in `$(…)` or
+    hands to a shell. As in `walk`, a plain `cd` carries `here` only across
+    `&&`; one after `||` or in a pipe may not have run where the next command
+    does. For `stands` a `cd` counts as done, unless it may not have run or
+    its folder isn't there."""
+    moved = False
+    for pipeline in pipelines:
+        here = here if not moved or pipeline.joiner == "&&" else None
+        raw = pipeline.said()
+        for at, command in enumerate(pipeline.commands):
+            shellread.step(0.0001 * (len(stands) - 1))
+            args, before = command.args, (here, redirected, stands)
+            env = next((i for i, word in enumerate(args) if _program(word) == "env"), len(args))
+            own = None if any(map(_TO_A_FOLDER.fullmatch, args[env + 1 :])) else here
+            cd = next((i for i, word in enumerate(args) if word in _CD_WORDS or _is_git(word)), None)
+            if cd is not None and args[cd] in _CD_WORDS:
+                target = next((word for word in args[cd + 1 :] if word == "-" or word[:1] != "-"), "~")
+                done = not (cd or command.grouped or pipeline.commands[1:] or pipeline.joiner in ("||", ")"))
+                plain = done and args[0] in ("cd", "pushd") and args[1:] in ([], [target]) and not (
+                    _GLOB.search(target) or target[:1] == "{")
+                here, moved = _place_quietly(here, target) if plain and here and target != "-" else None, True
+                there = LIVE if target == "-" or args[cd] == "popd" else target
+                places = {stand: _from(stand, there) for stand in stands}
+                stay = [stand for stand, to in places.items() if not (done and (LIVE in to or os.path.isdir(to)))]
+                stands = tuple(dict.fromkeys((*stay, *places.values())))
+            yield Call("", args, own, redirected, raw, command, before[2], at > 0, left)
+            yield from _calls(command.inner, *before, left)
+            leaves = left or (command.scripts != [] and _leaves_the_account(args))
+            for script in command.scripts:
+                yield from _calls(script.pipelines, own, redirected, before[2], leaves)
 
 
 @dataclass(frozen=True)
@@ -504,7 +729,7 @@ def _git_block(args: list[str], here: Path | None, account: str, can_write: Repo
         return None
     if call.repo is None:
         return f"{account} can't {sub} here: can't tell which repo"
-    return can_write(call.repo)
+    return shellread.asked(can_write, call.repo)
 
 
 def _config_writes_remote(rest: list[str]) -> bool:
