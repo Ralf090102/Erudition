@@ -12,6 +12,8 @@ the loaders, and which ones follow `manifest_path` or skip a config file a
 session can write was held by no test (v19/08). R7 lets only `programs.py` look
 for a program, and no program be started by a bare name: Windows then runs one
 that lies in the current folder, which is the repo a session was opened in (v21/29).
+Python started with `-m` looks for the module there too, on every system, unless
+it is told `-P` or `-I`.
 
 A failure names the rule, file:line and the fix.
 """
@@ -247,6 +249,16 @@ def _set_in(scope: ast.AST) -> dict[str, ast.expr]:
             for target in node.targets if isinstance(target, ast.Name)}
 
 
+def _module_from_here(node: ast.AST) -> bool:
+    """Whether an argv, or a part of one, has Python look for a module in the current folder."""
+    if not isinstance(node, (ast.List, ast.Tuple)):
+        return False
+    words = [ast.unparse(word) for word in node.elts]
+    if "sys.executable" not in words or "'-m'" not in words:
+        return False
+    return not {"'-P'", "'-I'"} & set(words[:words.index("'-m'")])
+
+
 def r7_programs_by_their_full_path(modules: list[tuple[str, ast.Module]]) -> list[str]:
     problems = []
     for name, tree in modules:
@@ -256,6 +268,8 @@ def r7_programs_by_their_full_path(modules: list[tuple[str, ast.Module]]) -> lis
             match node:
                 case ast.Attribute(value=ast.Name("shutil"), attr="which") | ast.alias("which"):
                     problems.append(f"R7 {name}:{node.lineno}: shutil.which outside {PROGRAMS_MODULE}; use programs.find")
+        problems += [f"R7 {name}:{node.lineno}: python -m takes a module of the current folder first; pass -P before it"
+                     for node in ast.walk(tree) if _module_from_here(node)]
         of_the_module = _set_in(tree)
         for scope in _functions(tree):
             known = {**of_the_module, **_set_in(scope)}
@@ -415,13 +429,16 @@ def test_r7_flags_a_search_or_a_bare_start_however_it_is_written():
         "from erudition import summarise\nsummarise.run(['claude'], '', 5, None, {})\n",
         "import os\nos.system('git status')\n",
         "import os\nos.execvp('git', argv)\n",
+        "import sys\nargv = [sys.executable, '-m', 'erudition', *args]\n",
+        "import sys\nARGV = (sys.executable, '-m', 'erudition', '-P')\n",
     ):
         assert len(r7_programs_by_their_full_path(_parsed(source))) == 1, source
 
 
 def test_r7_passes_a_start_by_a_full_path():
     for source in (
-        "import subprocess, sys\nsubprocess.run([sys.executable, '-m', 'erudition'], timeout=5)\n",
+        "import subprocess, sys\nsubprocess.run([sys.executable, '-P', '-m', 'erudition'], timeout=5)\n",
+        "import sys\nargv = [sys.executable, '-I', '-m', 'erudition']\n",
         "import subprocess\nsubprocess.run(['/usr/sbin/scutil', '--get'], timeout=5)\n",
         "import subprocess\nfrom erudition import programs\nsubprocess.run([programs.require('git'), 'status'], timeout=5)\n",
         "from erudition import programs, summarise\nclaude = programs.find('claude')\nsummarise.run([claude, '-p'], '', 5, None, {})\n",

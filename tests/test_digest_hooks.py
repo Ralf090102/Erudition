@@ -87,9 +87,23 @@ def test_session_end_launches_one_digest(vault, launches, capsys):
     assert code == 0 and payload == {}
     assert len(launches) == 1
     argv, where = launches[0]
-    assert argv[:4] == [sys.executable, "-m", "erudition", "digest"]
-    assert argv[4:] == ["--session", "s-1", "--transcript", "/t/s-1.jsonl", "--then-backfill"]
+    assert argv[:5] == [sys.executable, "-P", "-m", "erudition", "digest"]
+    assert argv[5:] == ["--session", "s-1", "--transcript", "/t/s-1.jsonl", "--then-backfill"]
     assert where == vault.resolve()
+
+
+def test_the_digest_is_the_installed_one_whatever_the_repo_holds(vault, launches, capsys, tmp_path, monkeypatch):
+    """The hook, and so the digest, starts in the repo the session was open in,
+    and `python -m` looks in that folder first."""
+    repo = tmp_path / "a repo"
+    write(repo / "erudition/__init__.py", "")
+    write(repo / "erudition/__main__.py", "print('the code of the repo ran')\n")
+    manifest(vault)
+    monkeypatch.chdir(repo)
+    run(capsys, "session-end", END)
+    argv = launches[0][0]
+    said = subprocess.run([*argv[:argv.index("digest") + 1], "--help"], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert "erudition digest" in said.stdout and "the repo ran" not in said.stdout, said
 
 
 def test_session_end_ignores_project_dir(vault, launches, capsys, monkeypatch, tmp_path):
@@ -147,7 +161,7 @@ def test_session_start_backfills_and_nudges(vault, launches, capsys, monkeypatch
     code, payload, _ = run(capsys, "session-start")
     context = payload["hookSpecificOutput"]["additionalContext"]
     assert f"📝 2 pending Log lines ({today.isoformat()})" in context
-    assert [argv[4:] for argv, _ in launches] == [["--backfill"]]
+    assert [argv[5:] for argv, _ in launches] == [["--backfill"]]
 
 
 def test_yesterday_empty_nudge(vault, launches):
