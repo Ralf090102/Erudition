@@ -145,14 +145,24 @@ def test_the_ticket_gate_allows_and_says_why(machine, capsys, broken):
         f"erudition hook ticket-gate failed (allowing): Can't read the machine manifest {manifest}: ")
 
 
-@pytest.mark.parametrize("broken", [_the_folders_vault_is_broken, _the_manifest_elsewhere_is_broken])
-def test_a_session_end_says_why_and_ends(machine, capsys, broken):
-    manifest = broken(machine)
-    ended = json.dumps({"session_id": "s1", "cwd": str(machine / "shell")})
+def _a_session_ends(root: Path, capsys) -> str:
+    ended = json.dumps({"session_id": "s1", "cwd": str(root / "shell")})
     assert hooks.run_hook_cli(["hook", "session-end"], stdin_text=ended) == 0
     captured = capsys.readouterr()
     assert json.loads(captured.out) == {}
-    assert captured.err.startswith(f"erudition hook session-end failed: Can't read the machine manifest {manifest}: ")
+    return captured.err
+
+
+def test_a_session_end_says_why_and_ends(machine, capsys):
+    manifest = _the_manifest_elsewhere_is_broken(machine)
+    said = _a_session_ends(machine, capsys)
+    assert said.startswith(f"erudition hook session-end failed: Can't read the machine manifest {manifest}: ")
+
+
+def test_a_session_end_reads_nothing_of_the_folders_config(machine, capsys):
+    """It is the repo's that the session was open in."""
+    _the_folders_vault_is_broken(machine)
+    assert _a_session_ends(machine, capsys) == ""
 
 
 @pytest.mark.parametrize("broken", [_the_folders_vault_is_broken, _the_manifest_elsewhere_is_broken])

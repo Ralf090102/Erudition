@@ -524,8 +524,8 @@ class Folder:
 
 
 @pytest.fixture
-def folder(tmp_path, stand_in):
-    assert "pytest-" in str(Path.home())
+def folder(tmp_path, tmp_path_factory, stand_in):
+    assert tmp_path_factory.getbasetemp() in Path.home().parents
     return Folder(tmp_path, stand_in)
 
 
