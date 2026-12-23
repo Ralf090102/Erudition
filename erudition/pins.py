@@ -23,11 +23,17 @@ import stat
 import sys
 import time
 import tomllib
+from collections.abc import Iterator
 from dataclasses import dataclass
+from itertools import islice
 from pathlib import Path
-from typing import Any, Literal
+from typing import TYPE_CHECKING, Any, Literal
 
 from erudition import dailynote
+
+if TYPE_CHECKING:
+    from erudition.config import EruditionConfig
+    from erudition.vault import Vault
 
 PATH = "System/pins.toml"
 MOST_BYTES = 16 * 1024
@@ -79,11 +85,14 @@ class _DoesNotCount(Exception):
     """Why the file names no version that can be taken."""
 
 
+_BAD_FLOOR = "the machine manifest's erudition_version isn't one like 1.2.3"
+
+
 def pin_of(vault: Path, floor: object) -> Pin:
     """The vault's pin, `floor` being its manifest's `erudition_version`. A
     floor that is no version lets no file count: there is nothing to hold it to."""
     if floor is not None and not is_version(floor):
-        return Pin(problem="the machine manifest's erudition_version isn't one like 1.2.3")
+        return Pin(problem=_BAD_FLOOR)
     low = str(floor) if floor is not None else None
     problem = None
     try:
@@ -111,7 +120,7 @@ def _named(vault: Path) -> str | None:
     return str(version)
 
 
-def _tables(data: bytes) -> dict[str, object]:
+def _tables(data: bytes) -> dict[str, Any]:
     try:
         return tomllib.loads(data.decode())
     except (ValueError, RecursionError):
@@ -275,3 +284,169 @@ def _get(url: str, most: int, seconds: float) -> bytes | None:
     except (OSError, ValueError, http.client.HTTPException) as exc:
         raise Unproven(f"PyPI unreachable ({getattr(exc, 'reason', None) or exc})") from exc
     return bytes(data)
+
+
+class _Refusal(Exception):
+    """The one line said, with exit 1 and nothing written."""
+
+
+def run(argv: list[str]) -> int:
+    """`erudition pin [<x.y.z> [--check]]`. A work account runs it too, with
+    the grants the approved table gives it on `System/pins.toml`."""
+    import argparse
+
+    from erudition.config import EruditionConfigError, from_machine
+
+    parser = argparse.ArgumentParser(prog="erudition pin", description="See or raise the erudition version the vault wants.")
+    parser.add_argument("version", nargs="?", help="pin this version (x.y.z); without it, say what is pinned")
+    parser.add_argument("--check", action="store_true", help="say what pinning it would do, and write nothing")
+    args = parser.parse_args(argv)
+    if args.check and args.version is None:
+        parser.error("--check needs a version")
+    try:
+        config = from_machine()
+        account = _account(config, "read" if args.version is None else "write")
+        return _run(config, account, args.version, args.check)
+    except EruditionConfigError as exc:
+        print(f"❌ pin: {exc}")
+    except _Refusal as refusal:
+        print(refusal)
+    return 1
+
+
+def _account(config: EruditionConfig, action: Literal["read", "write"]) -> str | None:
+    """The account this shell runs as, None for the personal one, once it may
+    do `action` with the file. A refusal is logged for the owner."""
+    from erudition import access, refusals
+
+    vault = config.vault_path
+    lock = access.load_lock(vault)
+    account = access.current_account(vault, lock=lock)
+    try:
+        name = access.run_as(account, config.scope, lock)
+    except access.AccessRefused as exc:
+        rule = f"lock: {lock.kind}" if isinstance(lock, access.LockProblem) else exc.detail
+        refusals.record(vault, account=account.id, action="use", path="", zone=None, rule=rule, surface="pin")
+        raise _Refusal(f"Refused: {exc}.") from exc
+    if name is None:
+        return None
+    assert isinstance(lock, access.AccessTable)
+    found = access.AccountView(name, lock, vault).decision(PATH, action)
+    if not found.allowed:
+        refusals.record(vault, account=name, action=action, path=PATH, zone=found.zone, rule=found.rule, surface="pin")
+        raise _Refusal(f"Refused: {name} has no grant {'for' if action == 'read' else 'to write'} this path.")
+    return name
+
+
+def _run(config: EruditionConfig, account: str | None, version: str | None, check: bool) -> int:
+    from erudition import access
+    from erudition.git_utils import commit_write
+    from erudition.logline import vault_lock
+    from erudition.manifest import ManifestError
+    from erudition.vault import Vault
+
+    vault = config.vault_path
+    try:
+        if version is None:
+            return _show(Vault.of(config).pin)
+        if not is_version(version):
+            raise _Refusal(f"❌ pin: a version is written like 1.2.3, not {version!r}")
+        now, text = _plan(Vault.of(config), version)
+        if text is not None:
+            if why := published(version):
+                raise _Refusal(f"❌ pin: {why}")
+            if check:
+                print(f"↷ pin: would pin {version} (now {now.version or 'none'})")
+                return 0
+            with vault_lock(vault):
+                now, text = _plan(Vault.of(config), version)
+                if text is not None:
+                    dailynote.write_atomic(vault, vault / PATH, text, newline="")
+    except ManifestError as exc:
+        raise _Refusal(f"❌ pin: {exc if account is None else access.CONFIG_ERROR}") from exc
+    except TimeoutError as exc:
+        raise _Refusal(f"❌ pin: {PATH} wasn't written (another session is writing to the vault)") from exc
+    except OSError as exc:
+        raise _Refusal(f"❌ pin: {PATH} wasn't written ({exc.strerror or type(exc).__name__})") from exc
+    if text is None:
+        print(f"✅ pin: {version} is already pinned")
+        return 0
+    print(f"✅ pin: {version} is pinned (was {now.version or 'none'})")
+    if config.auto_commit and (warning := commit_write(vault, PATH, "pin")):
+        print(f"⚠️ pin: {warning}")
+    return 0
+
+
+def _show(now: Pin) -> int:
+    import erudition
+
+    source = {"file": PATH, "manifest": "the machine manifest"}
+    print(f"pin: {now.version} ({source[now.source]})" if now.source else "pin: none")
+    print(f"floor: {now.floor or 'none'}")
+    print(f"installed: {erudition.__version__}")
+    if now.problem:
+        print(f"⚠️ {now.problem}")
+    return 0
+
+
+def _plan(vault: Vault, version: str) -> tuple[Pin, str | None]:
+    """The pin as it is, and what the file has to say for `version` to be it:
+    None when it is already. A file that doesn't count is mended when all
+    that is wrong with it is the version."""
+    now = vault.pin
+    if now.problem == _BAD_FLOOR:
+        raise _Refusal(f"❌ pin: {now.problem}")
+    if now.version == version and now.problem is None:
+        return now, None
+    if now.version is not None and older(version, now.version):
+        by_hand = f"; to lower that, edit {PATH}" if now.source == "file" else ""
+        raise _Refusal(f"❌ pin: {version} is below the pin, {now.version}{by_hand}")
+    try:
+        data = _bytes(vault.path / PATH) or b""
+        tables = _tables(data)
+    except _DoesNotCount as why:
+        raise _Refusal(f"❌ pin: {PATH} doesn't count: {why}. Mend or delete it first") from None
+    text = _with_version(data.decode(), tables, version)
+    if text is None:
+        raise _Refusal(f"❌ pin: the version in {PATH} has to be changed by hand")
+    return now, text
+
+
+_TABLE = r"""(?:erudition|"erudition"|'erudition')"""
+_HEADER = re.compile(rf"^[ \t]*\[[ \t]*{_TABLE}[ \t]*\][^\r\n]*", re.MULTILINE)
+_VERSION_LINE = re.compile(
+    rf"""^[ \t]*(?:{_TABLE}[ \t]*\.[ \t]*)?["']?version["']?[ \t]*=[ \t]*"""
+    r"""(?P<value>"[^"\r\n]*"|'[^'\r\n]*'|[^\s#,}]+)""", re.MULTILINE)
+_MOST_PLACES = 50
+
+
+def _with_version(text: str, wanted: dict[str, Any], version: str) -> str | None:
+    """The file's `text`, which says what is in `wanted`, with this version
+    and everything else as it was. Each place the version could stand is
+    tried and the outcome read, so a line that only looks like it isn't
+    taken. None when no place will do."""
+    table = wanted.setdefault("erudition", {})
+    if not isinstance(table, dict):
+        return None
+    places = _over_the_old(text, version) if "version" in table else _as_a_new_line(text, version)
+    table["version"] = version
+    for changed in islice(places, _MOST_PLACES):
+        try:
+            if tomllib.loads(changed) == wanted and len(changed.encode()) <= MOST_BYTES:
+                return changed
+        except (ValueError, RecursionError):
+            continue
+    return None
+
+
+def _over_the_old(text: str, version: str) -> Iterator[str]:
+    for found in _VERSION_LINE.finditer(text):
+        yield f'{text[:found.start("value")]}"{version}"{text[found.end("value"):]}'
+
+
+def _as_a_new_line(text: str, version: str) -> Iterator[str]:
+    end = "\r\n" if "\r\n" in text else "\n"
+    for found in _HEADER.finditer(text):
+        yield f'{text[:found.end()]}{end}version = "{version}"{text[found.end():]}'
+    before = text if not text or text.endswith("\n") else text + end
+    yield f'{before}{end if text else ""}[erudition]{end}version = "{version}"{end}'

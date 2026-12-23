@@ -19,8 +19,10 @@ import pytest
 
 import erudition
 import ui_world
-from erudition import doctor, health, home, hooks, pins
-from erudition.manifest import DEFAULT_MANIFEST_PATH
+from access_world import git
+from erudition import access, cli, doctor, health, home, hooks, logline, pins, refusals
+from erudition.access import write_lock
+from erudition.manifest import DEFAULT_MANIFEST_PATH, load_manifest
 from erudition.vault import Vault
 
 FLOOR = "0.22.0"
@@ -513,3 +515,287 @@ def test_a_wheel_that_is_not_the_judged_one_is_not_kept(pypi, tmp_path, sent, wh
         pins.fetch(wheel, tmp_path)
     assert str(raised.value) == why
     assert list(tmp_path.iterdir()) == []
+
+
+# --- erudition pin ---------------------------------------------------------
+
+NO_WRITE = "Refused: acme has no grant to write this path."
+
+
+@pytest.fixture
+def releases(vault, pypi, monkeypatch):
+    """The vault, with PyPI's stand-in holding 0.21.0 to 0.25.0 of ours."""
+    for version in ("0.21.0", "0.22.0", "0.23.0", "0.24.0", "0.25.0"):
+        release_of(pypi, version)
+    monkeypatch.setattr(erudition, "__version__", "0.22.0")
+    return vault
+
+
+def grant_acme(vault: Path, *actions: str) -> None:
+    """The shared zone of the pins file, approved."""
+    manifest = vault / DEFAULT_MANIFEST_PATH
+    text = manifest.read_text(encoding="utf-8")
+    known = '{ zone = "professional/acme", allow = ["read", "write", "log"] }'
+    assert known in text
+    text = text.replace(known, f'{known}, {{ zone = "shared/pins", allow = {json.dumps(actions)} }}')
+    manifest.write_text(text + '\n[zones."shared/pins"]\nnotes = ["System/pins.toml"]\n', encoding="utf-8")
+    write_lock(vault, load_manifest(vault).access)
+
+
+def as_acme(monkeypatch) -> None:
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude-acme"))
+
+
+def pin(capsys, *args: str) -> tuple[int, list[str]]:
+    """`erudition pin <args>`: its exit code and what it printed."""
+    with pytest.raises(SystemExit) as ended:
+        cli.main(["pin", *args])
+    return ended.value.code, capsys.readouterr().out.splitlines()
+
+
+def pins_text(vault: Path) -> str | None:
+    path = vault / "System/pins.toml"
+    return path.read_bytes().decode() if path.exists() else None
+
+
+def test_pin_alone_says_what_is_wanted_and_what_is_there(releases, pypi, capsys):
+    assert pin(capsys) == (0, ["pin: 0.22.0 (the machine manifest)", "floor: 0.22.0", "installed: 0.22.0"])
+    write_pins(releases, pinned("0.23.0"))
+    assert pin(capsys) == (0, ["pin: 0.23.0 (System/pins.toml)", "floor: 0.22.0", "installed: 0.22.0"])
+    write_pins(releases, pinned("latest"))
+    assert pin(capsys) == (0, ["pin: 0.22.0 (the machine manifest)", "floor: 0.22.0", "installed: 0.22.0", f"⚠️ {NO_VERSION}"])
+    (releases / "System/pins.toml").unlink()
+    set_floor(releases, None)
+    assert pin(capsys) == (0, ["pin: none", "floor: none", "installed: 0.22.0"])
+    assert pypi.asked == []
+
+
+def test_pinning_writes_the_file_once_and_says_so(releases, pypi, capsys):
+    assert pin(capsys, "0.23.0", "--check") == (0, ["↷ pin: would pin 0.23.0 (now 0.22.0)"])
+    assert pins_text(releases) is None
+    assert pin(capsys, "0.22.0") == (0, ["✅ pin: 0.22.0 is already pinned"])
+    assert pin(capsys, "0.21.0") == (1, ["❌ pin: 0.21.0 is below the pin, 0.22.0"])
+    assert pins_text(releases) is None
+    assert pin(capsys, "0.23.0") == (0, ["✅ pin: 0.23.0 is pinned (was 0.22.0)"])
+    assert pins_text(releases) == '[erudition]\nversion = "0.23.0"\n'
+    assert Vault(releases).pin.version == "0.23.0"
+
+    asked, written = len(pypi.asked), (releases / "System/pins.toml").stat().st_mtime_ns
+    for again in (("0.23.0",), ("0.23.0", "--check")):
+        assert pin(capsys, *again) == (0, ["✅ pin: 0.23.0 is already pinned"])
+    assert (len(pypi.asked), (releases / "System/pins.toml").stat().st_mtime_ns) == (asked, written)
+
+
+@pytest.mark.parametrize("version, said", [
+    ("0.22.0", "❌ pin: 0.22.0 is below the pin, 0.23.0; to lower that, edit System/pins.toml"),
+    ("0.23", "❌ pin: a version is written like 1.2.3, not '0.23'"),
+    ("0.24.0\n", "❌ pin: a version is written like 1.2.3, not '0.24.0\\n'"),
+    ("latest", "❌ pin: a version is written like 1.2.3, not 'latest'"),
+    ("9.9.9", "❌ pin: erudition-mcp 9.9.9 is not on PyPI (yet?)"),
+    ("0.24.0", "❌ pin: PyPI says someone else published erudition_mcp-0.24.0-py3-none-any.whl"),
+])
+@pytest.mark.parametrize("check", [(), ("--check",)], ids=["", "check"])
+def test_a_version_that_may_not_be_pinned_leaves_the_file(releases, pypi, capsys, version, said, check):
+    write_pins(releases, pinned("0.23.0"))
+    pypi.answers["/integrity/erudition-mcp/0.24.0/erudition_mcp-0.24.0-py3-none-any.whl/provenance"] = changed(
+        PROVENANCE_ANSWER, *SOMEONE, "repository", to="acme/Erudition")
+    assert pin(capsys, version, *check) == (1, [said])
+    assert pins_text(releases) == pinned("0.23.0")
+
+
+def test_an_account_without_a_grant_is_refused_and_the_owner_can_see_it(releases, pypi, capsys, monkeypatch):
+    """It hears nothing of the pin, and PyPI isn't asked."""
+    as_acme(monkeypatch)
+    assert pin(capsys, "0.23.0") == pin(capsys, "0.23.0", "--check") == (1, [NO_WRITE])
+    assert pin(capsys) == (1, ["Refused: acme has no grant for this path."])
+    assert (pins_text(releases), pypi.asked) == (None, [])
+    assert [(entry["account"], entry["action"], entry["path"], entry["surface"]) for entry in refusals.read(releases)] == [
+        ("acme", "write", "System/pins.toml", "pin"), ("acme", "write", "System/pins.toml", "pin"),
+        ("acme", "read", "System/pins.toml", "pin")]
+
+
+def test_an_account_that_may_read_the_pin_may_not_change_it(releases, capsys, monkeypatch):
+    grant_acme(releases, "read")
+    as_acme(monkeypatch)
+    assert pin(capsys)[0] == 0
+    assert pin(capsys, "0.23.0") == (1, [NO_WRITE])
+
+
+def test_an_account_with_the_grant_pins_as_the_owner_does(releases, capsys, monkeypatch):
+    grant_acme(releases, "read", "write")
+    as_acme(monkeypatch)
+    assert pin(capsys, "0.23.0") == (0, ["✅ pin: 0.23.0 is pinned (was 0.22.0)"])
+    assert pin(capsys, "0.22.0") == (1, ["❌ pin: 0.22.0 is below the pin, 0.23.0; to lower that, edit System/pins.toml"])
+    assert pin(capsys) == (0, ["pin: 0.23.0 (System/pins.toml)", "floor: 0.22.0", "installed: 0.22.0"])
+
+
+def test_a_folder_that_is_no_accounts_pins_nothing(releases, capsys, monkeypatch):
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(Path.home() / ".claude-stranger"))
+    code, out = pin(capsys, "0.23.0")
+    assert (code, pins_text(releases)) == (1, None)
+    assert out[0].startswith("Refused: ")
+
+
+def test_a_manifest_that_does_not_load_is_the_owners_to_hear_of(releases, capsys, monkeypatch):
+    grant_acme(releases, "read", "write")
+    manifest = releases / DEFAULT_MANIFEST_PATH
+    manifest.write_text("quokka = [\n" + manifest.read_text(encoding="utf-8"), encoding="utf-8")
+    code, out = pin(capsys, "0.23.0")
+    assert code == 1 and out[0].startswith("❌ pin: ") and "machines.toml" in out[0]
+    as_acme(monkeypatch)
+    assert pin(capsys, "0.23.0") == (1, [f"❌ pin: {access.CONFIG_ERROR}"])
+
+
+KEPT = {
+    "comments and another table": (
+        '# whose turn it is\n[quokka]\nversion = "1.0.0"   # theirs\n\n[erudition]  # ours\n'
+        'version = "0.22.0"  # moves with each release\nchannel = "x"\n',
+        '# whose turn it is\n[quokka]\nversion = "1.0.0"   # theirs\n\n[erudition]  # ours\n'
+        'version = "0.23.0"  # moves with each release\nchannel = "x"\n'),
+    "no table of ours": ('[quokka]\nversion = "0.22.0"', '[quokka]\nversion = "0.22.0"\n\n[erudition]\nversion = "0.23.0"\n'),
+    "a table without a version": ('[erudition]\nchannel = "x"\n', '[erudition]\nversion = "0.23.0"\nchannel = "x"\n'),
+    "windows newlines": ('[erudition]\r\nversion = "0.22.0"\r\n# end\r\n', '[erudition]\r\nversion = "0.23.0"\r\n# end\r\n'),
+    "a table to add with windows newlines": ("[quokka]\r\nx = 1\r\n",
+                                             '[quokka]\r\nx = 1\r\n\r\n[erudition]\r\nversion = "0.23.0"\r\n'),
+    "a version below the floor": (pinned("0.21.0"), pinned("0.23.0")),
+    "no version at all": (pinned("latest"), pinned("0.23.0")),
+    "a number": ("[erudition]\nversion = 0.22 # hm\n", '[erudition]\nversion = "0.23.0" # hm\n'),
+    "single quotes": ("[erudition]\n'version' = '0.22.0'\n", "[erudition]\n'version' = \"0.23.0\"\n"),
+    "a dotted key": ('erudition.version = "0.22.0"\n', 'erudition.version = "0.23.0"\n'),
+    "a look-alike in a text": (
+        '[quokka]\nsays = """\n[erudition]\nversion = "0.22.0"\n"""\n[erudition]\nversion = "0.22.0"\n',
+        '[quokka]\nsays = """\n[erudition]\nversion = "0.22.0"\n"""\n[erudition]\nversion = "0.23.0"\n'),
+    "an empty file": ("", '[erudition]\nversion = "0.23.0"\n'),
+    "only a comment": ("# nothing yet\n", '# nothing yet\n\n[erudition]\nversion = "0.23.0"\n'),
+}
+
+
+@pytest.mark.parametrize("before, after", KEPT.values(), ids=KEPT)
+def test_pinning_changes_the_version_and_nothing_else(releases, capsys, before, after):
+    write_pins(releases, before)
+    code, _ = pin(capsys, "0.23.0")
+    assert (code, pins_text(releases)) == (0, after)
+
+
+MEND = ". Mend or delete it first"
+BY_HAND = "the version in System/pins.toml has to be changed by hand"
+NOT_CHANGED = {
+    "broken": ("<<<<<<< ours\n" + pinned("0.23.0"), NO_TOML + MEND),
+    "too long": (pinned("0.23.0") + "#" * 20_000, DOES_NOT_COUNT + "it is over 16 KB" + MEND),
+    "a version written over lines": ('[erudition]\nversion = """\n0.22.0"""\n', BY_HAND),
+    "no table where ours goes": ('erudition = "0.22.0"\n', BY_HAND),
+    "no room left": ("[quokka] #" + "#" * (16 * 1024 - 11) + "\n", BY_HAND),
+}
+
+
+@pytest.mark.parametrize("before, why", NOT_CHANGED.values(), ids=NOT_CHANGED)
+def test_a_file_that_cannot_be_changed_safely_is_left(releases, capsys, before, why):
+    write_pins(releases, before)
+    assert pin(capsys, "0.23.0") == (1, [f"❌ pin: {why}"])
+    assert pins_text(releases) == before
+
+
+@pytest.mark.timeout(30)
+@pytest.mark.parametrize("put", [_link_to_a_file, _link_to_nothing, _pipe, Path.mkdir], ids=["link", "dead link", "pipe", "folder"])
+def test_nothing_is_written_through_what_is_no_plain_file(releases, capsys, put):
+    """A link there would have the pin written over another file."""
+    put(releases / "System/pins.toml")
+    before = sorted(path.name for path in (releases / "System").iterdir())
+    assert pin(capsys, "0.24.0") == (1, [f"❌ pin: {NOT_PLAIN}{MEND}"])
+    assert sorted(path.name for path in (releases / "System").iterdir()) == before
+    if "other.toml" in before:
+        assert (releases / "System/other.toml").read_text(encoding="utf-8") == pinned("0.23.0")
+
+
+def test_a_floor_that_is_no_version_is_mended_first(releases, capsys):
+    set_floor(releases, "soon")
+    assert pin(capsys, "0.23.0") == (1, ["❌ pin: the machine manifest's erudition_version isn't one like 1.2.3"])
+    assert pins_text(releases) is None
+
+
+def test_a_pin_that_rose_while_pypi_was_asked_is_not_lowered(releases, capsys, monkeypatch):
+    asks, codes = pins.published, []
+
+    def meanwhile(version: str) -> str | None:
+        if version == "0.23.0":
+            codes.append(pins.run(["0.24.0"]))
+        return asks(version)
+
+    monkeypatch.setattr(pins, "published", meanwhile)
+    code, out = pin(capsys, "0.23.0")
+    assert (codes, code, out[-1]) == ([0], 1, "❌ pin: 0.23.0 is below the pin, 0.24.0; to lower that, edit System/pins.toml")
+    assert pins_text(releases) == pinned("0.24.0")
+
+
+@pytest.mark.timeout(120)
+def test_who_pins_at_once_leaves_a_whole_file(releases, monkeypatch):
+    """The highest stands, and nobody who reads meanwhile finds half a file."""
+    versions = ("0.23.0", "0.24.0", "0.25.0")
+    monkeypatch.setattr(pins, "published", lambda version: None)
+    for _ in range(5):
+        write_pins(releases, "# kept\n" + pinned("0.22.0"))
+        start, done = threading.Barrier(len(versions) + 1), threading.Event()
+        problems: set[str | None] = set()
+
+        def pins_one(version: str, start: threading.Barrier = start) -> None:
+            start.wait(10)
+            pins.run([version])
+
+        def reads(start: threading.Barrier = start, done: threading.Event = done, problems: set = problems) -> None:
+            start.wait(10)
+            while not done.wait(0.001):
+                problems.add(Vault(releases).pin.problem)
+
+        writers = [threading.Thread(target=pins_one, args=(version,)) for version in versions]
+        reader = threading.Thread(target=reads)
+        for thread in (*writers, reader):
+            thread.start()
+        for thread in writers:
+            thread.join(30)
+        done.set()
+        reader.join(30)
+        assert pins_text(releases) == "# kept\n" + pinned("0.25.0")
+        assert problems <= {None}
+
+
+def test_a_lock_that_stays_held_is_said(releases, capsys, monkeypatch):
+    monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 0.1)
+    held, over = threading.Event(), threading.Event()
+
+    def holds() -> None:
+        with logline.vault_lock(releases):
+            held.set()
+            over.wait(20)
+
+    thread = threading.Thread(target=holds)
+    thread.start()
+    held.wait(10)
+    try:
+        code, out = pin(capsys, "0.23.0")
+    finally:
+        over.set()
+        thread.join(10)
+    assert (code, out) == (1, ["❌ pin: System/pins.toml wasn't written (another session is writing to the vault)"])
+    assert pins_text(releases) is None
+
+
+def test_a_pin_is_committed_as_other_writes_are(releases, capsys, monkeypatch):
+    """A vault that is no git repo keeps the pin and hears why nothing was committed."""
+    monkeypatch.setenv("ERUDITION_AUTO_COMMIT", "true")
+    code, out = pin(capsys, "0.23.0")
+    assert (code, out[0], len(out)) == (0, "✅ pin: 0.23.0 is pinned (was 0.22.0)", 2)
+    assert out[1].startswith("⚠️ pin: auto-commit skipped: git add failed")
+    assert pins_text(releases) == pinned("0.23.0")
+
+    git(releases, "init", "-q")
+    git(releases, "config", "user.email", "dev@example.invalid")
+    git(releases, "config", "user.name", "Dev")
+    assert pin(capsys, "0.24.0") == (0, ["✅ pin: 0.24.0 is pinned (was 0.23.0)"])
+    assert git(releases, "log", "--format=%s", "--name-only").splitlines() == [
+        "erudition: pin System/pins.toml", "", "System/pins.toml"]
+
+
+def test_check_needs_a_version(releases):
+    with pytest.raises(SystemExit) as ended:
+        cli.main(["pin", "--check"])
+    assert ended.value.code == 2
