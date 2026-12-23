@@ -883,6 +883,53 @@ def test_a_folder_that_was_moved_away_and_linked_back_is_judged_where_it_lies(va
     assert "Garden tools" not in json.dumps(page.get("/api/memories", {})[2])
 
 
+def relinked(place: Path, target: Path) -> None:
+    """`place`, a link or a folder, now leads to `target`; what was there is
+    left beside it."""
+    place.rename(next(aside for n in itertools.count(1) if not (aside := place.with_name(f"{place.name}-{n}")).exists()))
+    ui_world.link(place, target)
+
+
+def test_a_session_that_comes_to_lie_in_two_accounts_folders_is_nobodys_but_the_personal_ones(vault, tab, clock):
+    """The personal account's folder of sessions becomes a link to acme's."""
+    page = tab("acme")
+    assert settled(page)[f"thread:{THREAD['acme']}"]
+    relinked(personal_config_dir() / "projects", Path.home() / ".claude-acme/projects")
+    as_a_new_server(page, tab)
+    assert page.tags(*page.topics())[f"thread:{THREAD['acme']}"] == ""
+
+
+def test_a_repo_behind_a_link_that_comes_to_lead_elsewhere_shows_the_other_ones_board(vault, tab, clock):
+    repo = vault.parent / "code/Shop-Site"
+    ui_world.write(vault.parent / "other", "specs/board.md", "# Board\n")
+    relinked(repo, repo.with_name("Shop-Site-1"))
+    page = tab()
+    before = settled(page)
+    relinked(repo, vault.parent / "other")
+    as_a_new_server(page, tab)
+    assert page.tags("home")["home"] != before["home"]
+
+
+def test_a_note_behind_a_link_that_comes_to_lead_to_a_hidden_folder_is_named_no_more(vault, tab, clock):
+    """A large step of acme's thread read it through a link in its own
+    project."""
+    link = vault / "01-Projects/Bakery/current"
+    for folder in ("01-Projects/Bakery/old", "01-Projects/Cellar"):
+        ui_world.write(vault, f"{folder}/Prices.md", "# Prices\n")
+    ui_world.link(link, vault / "01-Projects/Bakery/old")
+    log = page_world.Transcript(page_world.BAKERY, vault.parent / "code/Shop-Site")
+    log.prompt("Look at the list")
+    log.tool("mcp__my-notes__read_note", {"path": "01-Projects/Bakery/current/Prices.md"}, "x" * 100_000, 10_000)
+    log.tool("Bash", {"command": "ls"}, "ok", 60_000)
+    log.save(Path.home() / ".claude-acme")
+    page = tab("acme")
+    settled(page)
+    assert "Prices.md" in json.dumps(page.load("active")[2])
+    relinked(link, vault / "01-Projects/Cellar")
+    as_a_new_server(page, tab)
+    assert "Prices.md" not in json.dumps([page.load(topic)[2] for topic in page.topics()])
+
+
 def approve(vault: Path, old: str, new: str) -> None:
     replaced(vault / "System/machines.toml", old, new)
     ui_world.write_lock(vault, load_manifest(vault).access)
@@ -908,6 +955,19 @@ def test_a_grant_taken_away_is_gone_from_the_kept_documents(vault, tab, clock):
     after = page.tags(*page.topics())
     assert after[f"project:{BAKERY}"] == "" and after["home"] != before["home"]
     assert "Holiday menu" not in json.dumps(page.load("home")[2])
+
+
+def test_an_inbox_an_account_may_no_longer_write_is_gone_at_its_next_question(vault, tab, clock):
+    """However lately the server looked: what a viewer may do is kept with
+    the access it was judged by."""
+    approve(vault, 'notes = ["01-Projects/Bakery"]', 'notes = ["01-Projects/Bakery", "00-Inbox/acme"]')
+    page = tab("acme", look_every=3600)
+    assert page.load("home")[2]["rail"]["capture"] is True
+    page.tags("home")
+    approve(vault, '"professional/acme", allow = ["read", "write", "log"]', '"professional/acme", allow = ["read", "log"]')
+    told = page.tags("home")
+    assert page.load("home")[2]["rail"]["capture"] is False
+    assert told == page.tags("home") == tab("acme").tags("home")
 
 
 def test_a_note_an_account_may_no_longer_read_is_gone_from_the_thread_it_keeps(vault, tab, clock):

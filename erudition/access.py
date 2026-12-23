@@ -973,9 +973,9 @@ class LockCache:
         self._settled: tuple[tuple[int, int, int, int] | None, AccessTable | LockProblem] | None = None
 
     def get(self) -> AccessTable | LockProblem:
-        stamp = self._stat()
-        if self._settled and self._settled[0] == stamp:
-            return self._settled[1]
+        stamp, kept = self._stat(), self._settled
+        if kept and kept[0] == stamp:
+            return kept[1]
         value = load_lock(self.vault)
         settled = not (isinstance(value, LockProblem) and value.transient) and self._stat() == stamp
         self._settled = (stamp, value) if settled else None
