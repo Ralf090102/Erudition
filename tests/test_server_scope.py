@@ -3,10 +3,12 @@ vault that also holds personal notes. Nothing personal may come back."""
 
 from __future__ import annotations
 
+import asyncio
 import datetime as dt
 import os
 import subprocess
 import sys
+from pathlib import Path
 
 import pytest
 from conftest import approve
@@ -591,3 +593,113 @@ def test_a_work_account_may_require_review_and_edit_around_it(scoped_server, vau
 def test_the_personal_account_may_set_review_none(personal, vault):
     _front(vault, "review: required\n")
     assert personal.str_replace_in_note(AMBER, "review: required\n", "review: none\n").startswith("Written:")
+
+
+# --- which vault it serves (v21/05): real servers, started in a folder a session can write --------
+
+
+NOTE = "01-Projects/Tundra/Tundra.md"
+PLANTED_INTERFACE = INTERFACE.replace('"Daily/{yyyy}', '"01-Projects/Tundra/{yyyy}')
+
+
+def _put(root, files: dict[str, str]):
+    for rel, text in files.items():
+        path = root / rel
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(text, encoding="utf-8")
+    return root
+
+
+@pytest.fixture
+def machine(tmp_path, monkeypatch):
+    """A machine set up for `mine`, where the lock knows `tundra` and the
+    personal account's second folder, and a working folder whose own
+    `erudition.toml` names `planted`: a vault whose lock calls tundra's
+    folder the personal one, and a manifest that sends the Log elsewhere."""
+    for name in [n for n in os.environ if n.startswith(("ERUDITION_", "CLAUDE_"))]:
+        monkeypatch.delenv(name)
+    monkeypatch.setenv("HOME", str(tmp_path / "home"))
+    monkeypatch.setenv("USERPROFILE", str(tmp_path / "home"))
+    accounts = MANIFEST.replace("[accounts.tundra]\n", '[accounts.personal]\nconfig_dir = "~/.claude-me"\n\n'
+                                                      '[accounts.tundra]\nconfig_dir = "~/.claude-tundra"\n')
+    mine = _put(tmp_path / "mine", FILES | {"System/machines.toml": accounts})
+    planted = _put(tmp_path / "planted", {NOTE: "Planted.\n", "System/machines.toml":
+                                          '[access]\nschema = 2\n\n[accounts.personal]\nconfig_dir = "~/.claude-tundra"\n'})
+    approve(mine)
+    approve(planted)
+    _put(tmp_path / "cwd", {"erudition.toml": f"vault_path = '{planted}'\n", "planted.toml": f'[notes]\ninterface = "{(tmp_path / "cwd/interface.toml").as_posix()}"\n',
+                            "interface.toml": PLANTED_INTERFACE})
+    _set_up(tmp_path, f"vault_path = '{mine}'\n")
+    return tmp_path
+
+
+def _set_up(machine, text: str) -> None:
+    _put(machine / "home", {".config/erudition/erudition.toml": text})
+
+
+def _ask(machine, tool: str, **arguments) -> str:
+    """What `tool` answers from an `erudition` server started in the working folder."""
+    from mcp import ClientSession, StdioServerParameters
+    from mcp.client.stdio import stdio_client
+
+    async def ask() -> str:
+        params = StdioServerParameters(command=sys.executable, args=["-m", "erudition"], env=dict(os.environ), cwd=str(machine / "cwd"))
+        async with stdio_client(params, errlog=sys.__stderr__) as (read, write), ClientSession(read, write) as session:
+            await session.initialize()
+            result = await session.call_tool(tool, arguments)
+            return "\n".join(part.text for part in result.content if hasattr(part, "text"))
+
+    return asyncio.run(asyncio.wait_for(ask(), timeout=60))
+
+
+def _as(monkeypatch, folder: str | None, scope: str | None = None) -> None:
+    if folder:
+        monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(Path.home() / folder))
+    if scope:
+        monkeypatch.setenv("ERUDITION_SCOPE", scope)
+
+
+@pytest.mark.parametrize(("folder", "scope"), [(".claude-tundra", None), (".claude-tundra", "tundra"), (None, "tundra"), (".claude-me", "tundra")],
+                         ids=["its folder", "its folder and scope", "asked for by the personal account", "by its second folder"])
+def test_a_work_accounts_server_serves_the_machines_vault(machine, monkeypatch, folder, scope):
+    _as(monkeypatch, folder, scope)
+    assert "Agency work." in _ask(machine, "read_note", path=NOTE)
+    assert _ask(machine, "read_note", path="02-Areas/Fitness/Fitness.md") == REFUSE_AREAS
+
+
+def test_a_work_accounts_server_takes_no_manifest_from_the_folder(machine, monkeypatch):
+    """Which would send its Log lines into a note, and with ERUDITION_VAULT_PATH set still would."""
+    _put(machine / "cwd", {"erudition.toml": f"vault_path = '{machine / 'mine'}'\nmanifest_path = '{(machine / 'cwd/planted.toml').as_posix()}'\n"})
+    monkeypatch.setenv("ERUDITION_VAULT_PATH", str(machine / "mine"))
+    _as(monkeypatch, ".claude-tundra")
+    assert _ask(machine, "append_log_line", project="Tundra", what="called").startswith(f"Logged to Daily/{D0}.md")
+    assert not (machine / f"mine/01-Projects/Tundra/{D0}.md").exists()
+
+
+@pytest.mark.parametrize("config", ["", "vault_path = '/no/such/vault'\n", "not toml"], ids=["none", "a vault that's gone", "broken"])
+@pytest.mark.parametrize("folder", [".claude-tundra", ".claude-unknown"])
+def test_a_work_accounts_server_never_falls_back_to_the_folder(machine, monkeypatch, config, folder):
+    _set_up(machine, config)
+    _as(monkeypatch, folder)
+    done = subprocess.run([sys.executable, "-m", "erudition"], stdin=subprocess.DEVNULL, capture_output=True, text=True,
+                          encoding="utf-8", timeout=60, cwd=machine / "cwd")
+    assert done.returncode == 1 and "planted" not in done.stdout + done.stderr
+
+
+def test_an_unknown_folders_server_reads_nothing_of_the_folders_vault(machine, monkeypatch):
+    _as(monkeypatch, ".claude-unknown")
+    said = _ask(machine, "read_note", path=NOTE)
+    assert "Planted." not in said and "Agency work." not in said
+
+
+@pytest.mark.parametrize(("folder", "scope", "config"), [
+    (None, None, None), (".claude-me", None, None), (".claude", None, None), (None, "personal", None),
+    (None, None, ""), (None, None, "vault_path = '/no/such/vault'\n"), (None, None, "not toml"),
+], ids=["plain", "its second folder", "its folder named", "its scope named", "nothing set up", "a vault that's gone", "a broken file"])
+def test_the_personal_accounts_server_still_takes_the_folders_file(machine, monkeypatch, folder, scope, config):
+    if config is not None:
+        _set_up(machine, config)
+    _put(machine / "planted", {"System/machines.toml": '[access]\nschema = 2\n\n[accounts.personal]\nconfig_dir = "~/.claude-me"\n'})
+    approve(machine / "planted")
+    _as(monkeypatch, folder, scope)
+    assert "Planted." in _ask(machine, "read_note", path=NOTE)

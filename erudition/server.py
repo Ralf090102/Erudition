@@ -28,7 +28,7 @@ from pathlib import Path
 from mcp.server.fastmcp import FastMCP
 
 from erudition import access, dailynote, logline, memory_sync, notewrite, pending, refusals, review, search_index
-from erudition.config import EruditionConfigError, from_working_folder
+from erudition.config import EruditionConfig, EruditionConfigError, configured_vault_path, from_machine, from_working_folder
 from erudition.git_utils import commit_write
 from erudition.interface import Interface, InterfaceError
 from erudition.lint import _PROVENANCE_RE as PROVENANCE_RE
@@ -37,8 +37,27 @@ from erudition.access import AccountView, normalise
 from erudition.search_index import SearchIndexUnavailable
 from erudition.vault import Vault
 
+
+def _config_at_start() -> EruditionConfig:
+    """The personal account's server may be pointed at another vault by an
+    `erudition.toml` in the folder it starts in. A session can write that
+    file, so a server that runs as any other account, or is asked to
+    (ERUDITION_SCOPE), takes the machine's config, as its hooks do (v21/05).
+    Who it is, the machine's own vault says, never the one that file names;
+    without one, only Claude Code's default folder is personal."""
+    try:
+        vault = configured_vault_path()
+    except (EruditionConfigError, OSError, ValueError):
+        vault = None
+    lock = access.load_lock(vault) if vault else access.LockProblem("missing")
+    account = access.current_account(vault or Path(), lock=lock)
+    asked = (os.environ.get("ERUDITION_SCOPE") or "").strip() or access.PERSONAL
+    personal = account.kind == "personal" and asked == access.PERSONAL
+    return from_working_folder() if personal else from_machine()
+
+
 try:
-    _config = from_working_folder()
+    _config = _config_at_start()
 except EruditionConfigError as exc:
     raise SystemExit(f"Erudition failed to start: {exc}") from exc
 
