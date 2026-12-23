@@ -123,8 +123,9 @@ def check_search_as_you_type(site: Callable[..., Site]) -> None:
     page = s.beside(SHOP)
     page.keyboard.press("/")
     page.keyboard.type("oven")
-    page.locator(".hit").first.wait_for()
-    assert page.url.endswith("#/search/oven") and page.evaluate("document.activeElement.id") == "q"
+    page.wait_for_url("**/#/search/oven")
+    page.locator(".hit mark", has_text=re.compile("^oven$", re.IGNORECASE)).first.wait_for()
+    assert page.evaluate("document.activeElement.id") == "q"
     names = inner_texts(page.locator(".hit a"))
     assert names[0] == "Oven" and "Deploying the shop" in names and page.locator(".hit mark").first.inner_text().lower() == "oven", names
     assert "Old oven" not in names
