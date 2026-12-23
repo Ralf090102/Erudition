@@ -13,8 +13,10 @@ import itertools
 import json
 import os
 import random
+import shutil
 import threading
 import time
+import unicodedata
 import uuid
 from collections.abc import Iterator
 from dataclasses import replace
@@ -25,7 +27,7 @@ import pytest
 import page_world
 import test_changes
 import ui_world
-from erudition import access, memories, memoryuse, sessions, threadpage
+from erudition import access, changes, hook_start, memories, memoryuse, sessions, threadpage
 from erudition.access import AccountView
 from erudition.memoryuse import Tidying
 from pace import passes
@@ -161,6 +163,60 @@ def test_a_text_that_is_60_percent_of_another_is_the_same(world, tidying, words,
     remember(folder(world), "part", text_of(0, words))
     remember(folder(world), "whole", text_of(0, 102))
     assert same(world, tidying) == groups
+
+
+def test_runs_are_of_three_words(world, tidying):
+    """Every tenth word is another: 80% of the runs of two stay, and 70% of
+    those of three, so the texts are 54% alike."""
+    changed = [WORDS[at + 200] if at % 10 == 5 else WORDS[at] for at in range(100)]
+    remember(folder(world), "one", text_of(0, 100))
+    remember(folder(world), "two", " ".join(changed))
+    assert same(world, tidying) == []
+
+
+SEVEN = {
+    "Hindi": "हिन्दी में लिखा एक छोटा सा नोट",
+    "Tamil": "நான் தமிழில் ஒரு சிறிய குறிப்பு எழுதினேன் இன்று",
+    "Hebrew with points": "שָׁלוֹם עוֹלָם זֶה פֶּתֶק קָצָר מְאֹד הַיּוֹם",
+    "Thai": "สวัสดี ครับ นี่ คือ บันทึก สั้น วันนี้",
+    "Persian with joiners": "می\u200cخواهم یادداشت\u200cهای کوتاه\u200cتر را نگه\u200cدارم و می\u200cخوانم",
+    "English with soft hyphens": "photo\u00adsyn\u00adthe\u00adsis hap\u00adpens in the green leaves on\u00adly",
+    "Vietnamese": "Đây là mười một chữ thôi nhé",
+}
+
+
+@pytest.mark.parametrize("language", SEVEN)
+def test_a_word_is_one_with_the_marks_in_it(world, tidying, language):
+    """Seven words are too few to compare, however many marks they hold;
+    fourteen are enough."""
+    text = unicodedata.normalize("NFD", SEVEN[language])
+    assert len(text.split()) == 7
+    for project in (GARDEN, SHOP):
+        remember(folder(world, project=project), "few", text, title=f"{project} few")
+        remember(folder(world, project=project), "enough", f"{text} {SEVEN['Hindi']}", title=f"{project} enough")
+    assert same(world, tidying) == [{f"{project} enough" for project in (GARDEN, SHOP)}]
+
+
+def test_words_that_differ_in_a_mark_differ(world, tidying):
+    """Points tell Hebrew words apart, and signs those of Hindi."""
+    remember(folder(world), "one", "कि " * 5 + "का " * 5 + "के " * 5 + "को " * 5)
+    remember(folder(world), "two", "कू " * 5 + "कै " * 5 + "कौ " * 5 + "कं " * 5)
+    assert same(world, tidying) == []
+
+
+@pytest.mark.parametrize("form", ["NFC", "NFD"])
+def test_a_text_is_the_same_in_every_unicode_form(world, tidying, form):
+    text = " ".join([SEVEN["Hindi"], "Ἀρχὴ ᾄδω ΐ ǰ Å Đường क़लम", SEVEN["Vietnamese"]])
+    remember(folder(world), "one", unicodedata.normalize(form, text))
+    remember(folder(world), "two", unicodedata.normalize("NFD", text.upper()))
+    assert same(world, tidying) == [{"one", "two"}]
+
+
+def test_a_mark_that_no_word_holds_is_no_word(world, tidying):
+    """The sign that has an emoji drawn in colour is a mark, too."""
+    for name in ("one", "two"):
+        remember(folder(world), name, "⚠\ufe0f " * 9 + text_of(0, 11))
+    assert same(world, tidying) == []
 
 
 def test_case_marks_frontmatter_and_link_brackets_are_no_difference(world, tidying):
@@ -317,6 +373,46 @@ def test_the_index_naming_a_memory_doesnt_open_it(world, tidying):
     assert unopened(world, tidying) == {"style"}
 
 
+@pytest.mark.parametrize("setup", ["as it comes", "named otherwise", "no interface", "a broken interface"])
+def test_what_every_session_is_given_is_never_listed(world, monkeypatch, setup):
+    """The start note and the threads file: a hook adds their text, which no
+    transcript says where it is from."""
+    vault, start, threads = world / "my-vault", "Memory/CURRENT.md", "Memory/threads.md"
+    if setup == "named otherwise":
+        start, threads = "Memory/Begin here.md", "Memory/open.md"
+        monkeypatch.setenv("ERUDITION_SESSION_START_NOTE", f"./{start}")
+        ui_world.write(vault, "System/note-interface.toml", ui_world.INTERFACE.replace("[folders]", f'[folders]\nthreads = "{threads}"'))
+    elif setup == "no interface":
+        ui_world.drop_interface(vault)
+    elif setup == "a broken interface":
+        ui_world.write(vault, "System/note-interface.toml", "[folders\n")
+    for rel in (start, threads, "Memory/other.md"):
+        remember(vault / "Memory", Path(rel).stem, f"About {rel}.", days=70)
+    remember(folder(world), Path(start).stem, "Of the garden.", title="another CURRENT", days=70)
+    for day in range(29):
+        session = Session(world)
+        context = hook_start.session_start_payload(vault, start)["hookSpecificOutput"]["additionalContext"]
+        session.add("attachment", attachment={"type": "hook_additional_context", "hookName": "SessionStart", "hookEvent": "SessionStart",
+                                              "content": [context]})
+        session.ends(days=day)
+    Session(world).ends(days=80)
+    made = Tidying(ui_world.config())
+    left = {"other", "another CURRENT"} | ({Path(threads).stem} if setup == "no interface" else set())
+    assert unopened(world, made) == left
+    made.stop()
+
+
+def test_the_render_that_is_a_sessions_start_is_never_listed(world, tidying):
+    """With a note interface the hook adds what `[render] current` names,
+    whatever the config calls the start note."""
+    vault = world / "my-vault"
+    ui_world.write(vault, "System/note-interface.toml", ui_world.INTERFACE + '\n[render]\ncurrent = "Memory/Now.md"\n')
+    for name in ("Now", "CURRENT", "other"):
+        remember(vault / "Memory", name, f"About {name}.", days=70)
+    Session(world).ends(days=80)
+    assert unopened(world, tidying) == {"other"}
+
+
 def test_sessions_that_reach_back_34_days_say_only_that(world, tidying):
     remember(folder(world), "style", "Short words.", days=70)
     Session(world).ends(days=34.5)
@@ -325,8 +421,10 @@ def test_sessions_that_reach_back_34_days_say_only_that(world, tidying):
     assert (said["days"], said["unopened"]) == (34, [])
 
 
-@pytest.mark.parametrize("days, created_days, is_listed", [(10, None, False), (59.9, None, False), (60.1, None, True), (10, 70, True), (70, 10, False)])
+@pytest.mark.parametrize("days, created_days, is_listed", [(10, None, False), (59.9, None, False), (60.1, None, True), (10, 70, True), (70, 10, False),
+                                                           (10, 60, False), (10, 61, True)])
 def test_a_memory_is_as_old_as_it_says_or_else_as_its_file(world, tidying, days, created_days, is_listed):
+    """A day alone is over when it ends."""
     created = "" if created_days is None else (dt.datetime.now() - dt.timedelta(days=created_days)).date().isoformat()
     remember(folder(world), "style", "Short words.", days=days, created=created)
     Session(world).ends(days=80)
@@ -465,6 +563,56 @@ def test_a_transcript_that_cant_be_read_is_left_out_and_said_once(world, tidying
     assert told.count("(KeyError)") == 1 and "secret" not in told and path.name not in told
     monkeypatch.setattr(sessions.ClaudeReader, "read", real)
     assert unopened(world, tidying) == {"three"}
+
+
+@pytest.mark.parametrize("raised", [SystemExit(3), KeyboardInterrupt(), MemoryError(), GeneratorExit()])
+def test_whatever_a_reader_raises_the_answer_gets_ready(world, tidying, provider, monkeypatch, capsys, raised):
+    """The one it can't read is left out, and the rest is read."""
+    one, two = aged(world, "one", "two")
+    sick, well = Session(world).reads(one).ends(days=1), Session(world).reads(two).ends(days=2)
+    whole = provider.open
+
+    def opens(transcript: Path) -> sessions.ClaudeReader:
+        if transcript == sick:
+            raise raised
+        return whole(transcript)
+
+    monkeypatch.setattr(provider, "open", opens)
+    assert unopened(world, tidying) == {"one"}
+    assert well in provider.opened
+    assert capsys.readouterr().err.count(type(raised).__name__) == 1
+
+
+def test_a_thread_that_didnt_start_is_tried_again(world, tidying, monkeypatch):
+    one, _ = aged(world, "one", "two")
+    Session(world).reads(one).ends(days=1)
+
+    def refuses(self):
+        raise RuntimeError("can't start new thread")
+
+    with monkeypatch.context() as during:
+        during.setattr(threading.Thread, "start", refuses)
+        with pytest.raises(changes.NotBuilt):
+            tidying.document(None)
+    assert unopened(world, tidying) == {"two"}
+
+
+def test_transcripts_that_are_gone_are_forgotten(world, tidying, provider):
+    """And not those of another viewer, which this one doesn't ask about."""
+    aged(world, "one")
+    remember(folder(world, "acme", SHOP), "own", "About it.", days=70)
+    Session(world).ends("acme", days=80)
+    theirs, own = [Session(world).ends(days=day) for day in range(1, 4)], Session(world).ends("acme", days=50)
+    assert unopened(world, tidying) == {"one", "own"}
+    held = tidying.sessions
+    assert {path.name for path in held.kept} == {path.name for path in (*theirs, own)}
+    for path in theirs[1:]:
+        path.unlink()
+    assert unopened(world, tidying, acme(world)) == {"own"}
+    assert len(held.kept) == 4
+    assert unopened(world, tidying) == {"one", "own"}
+    assert {path.name for path in held.kept} == {path.name for path, _ in held.readers} == {theirs[0].name, own.name}
+    assert len(provider.opened) == 4
 
 
 def test_a_folder_a_session_named_counts_for_where_it_leads_now(world, tidying):
@@ -670,6 +818,83 @@ def test_a_keep_ends_when_a_text_changes(world, tidying, untidy):
     assert (answer(tidying)["unopened"], kept_files(world)) == ([memory], {group})
     remember(folder(world), "beds", text_of(0, 41), days=1)
     assert (answer(tidying), kept_files(world)) == (untidy, set())
+
+
+@pytest.mark.parametrize("changed", [GARDEN, SHOP])
+def test_a_groups_keep_ends_with_the_text_of_any_in_it(world, tidying, untidy, changed):
+    group = group_id(untidy["same"][0])
+    tidying.keep(None, group, True)
+    remember(folder(world, project=changed), "beds", text_of(0, 41), days=1)
+    assert (answer(tidying), kept_files(world)) == (untidy, set())
+
+
+def test_what_is_kept_is_changed_by_one_at_a_time(world, tidying, untidy, monkeypatch):
+    """Another server's "Bring back" waits until a Keep is written, and then
+    brings that back, too."""
+    other, write, waited = Tidying(ui_world.config()), memoryuse.write_atomic, []
+    bringing = threading.Thread(target=other.bring_back, args=(None,))
+
+    def writes(*args) -> None:
+        bringing.start()
+        bringing.join(0.5)
+        waited.append(bringing.is_alive())
+        write(*args)
+
+    monkeypatch.setattr(memoryuse, "write_atomic", writes)
+    tidying.keep(None, untidy["unopened"][0], True)
+    bringing.join(60)
+    other.stop()
+    assert (waited, answer(tidying), kept_files(world)) == ([True], untidy, set())
+
+
+@pytest.mark.parametrize("which", ["memory-keep", "memory-keep/personal"])
+def test_a_folder_that_leads_elsewhere_is_never_followed(world, tidying, untidy, which):
+    """What lies there keeps nothing, isn't dropped when it is over and isn't
+    brought back; a Keep puts a folder of its own in the link's place."""
+    memory, workdir, elsewhere = untidy["unopened"][0], world / "my-vault/.erudition", world / "elsewhere"
+    tidying.keep(None, memory, True)
+    written = (workdir / f"memory-keep/personal/{memory}.json").read_text(encoding="utf-8")
+    beside = elsewhere if which.endswith("personal") else elsewhere / "personal"
+    beside.mkdir(parents=True)
+    for name, days in ((memory, 0), ("a" * 32, 0), ("b" * 32, 400)):
+        (beside / f"{name}.json").write_text(written, encoding="utf-8")
+        os.utime(beside / f"{name}.json", (time.time() - days * 86400,) * 2)
+    shutil.rmtree(workdir / which)
+    ui_world.link(workdir / which, elsewhere)
+    there = {path.name: path.read_bytes() for path in beside.iterdir()}
+    assert answer(tidying) == untidy
+    assert tidying.bring_back(None) == untidy
+    assert tidying.keep(None, memory, False) == untidy
+    assert {path.name: path.read_bytes() for path in beside.iterdir()} == there
+    assert tidying.keep(None, memory, True) == {**untidy, "unopened": [], "kept": 1}
+    assert {path.name: path.read_bytes() for path in beside.iterdir()} == there
+    assert not ui_world.is_link(workdir / which) and kept_files(world) == {memory}
+
+
+def test_a_kept_file_that_leads_elsewhere_is_never_followed(world, tidying, untidy):
+    memory, elsewhere = untidy["unopened"][0], world / "elsewhere.json"
+    tidying.keep(None, memory, True)
+    path = world / f"my-vault/.erudition/memory-keep/personal/{memory}.json"
+    path.rename(elsewhere)
+    ui_world.link(path, elsewhere)
+    there = elsewhere.read_bytes()
+    assert answer(tidying) == untidy
+    assert tidying.bring_back(None) == untidy
+    assert tidying.keep(None, memory, True) == {**untidy, "unopened": [], "kept": 1}
+    assert elsewhere.read_bytes() == there and not path.is_symlink()
+
+
+def test_a_keep_dated_in_the_future_counts_from_now(world, tidying, untidy, clock):
+    """The clock was 400 days ahead when it was made, and was put right."""
+    memory = untidy["unopened"][0]
+    clock.passes(days=400)
+    assert tidying.keep(None, memory, True)["kept"] == 1
+    clock.passes(days=-400)
+    assert answer(tidying)["kept"] == 1
+    clock.passes(days=179)
+    assert answer(tidying)["kept"] == 1
+    clock.passes(days=2)
+    assert (answer(tidying)["kept"], kept_files(world)) == (0, set())
 
 
 def test_a_kept_memory_that_is_deleted_and_brought_back_is_still_kept(world, tidying, untidy):

@@ -23,8 +23,10 @@ from typing import Any
 
 from erudition import access, changes, lint, logline, memories, sessions, threadpage
 from erudition.access import AccountView
+from erudition.bootstrap import _remove_link
 from erudition.config import EruditionConfig
 from erudition.dailynote import WORKDIR, _retrying, write_atomic
+from erudition.interface import Interface
 from erudition.manifest import folded
 from erudition.vaultscan import Stamp
 
@@ -44,11 +46,25 @@ KEEP = dt.timedelta(days=180)
 _KEPT_FILE = re.compile(r"([0-9a-f]{16}|[0-9a-f]{32})\.json")
 _DAY = 86400
 _USED = dt.timedelta(days=DAYS)
-_WORD = re.compile(r"[^\W_]+(?:['’][^\W_]+)*")
+_AHEAD = dt.timedelta(minutes=1)
+_WORD = re.compile(r"[^\W_]\w*(?:'[^\W_]\w*)*")
+_UNSEEN = dict.fromkeys(map(ord, "\u00ad\u200c\u200d\u2060"))
+"""The signs that join or part letters inside a word and are never seen."""
 
 
 def _plain(text: str) -> str:
-    return unicodedata.normalize("NFC", text).casefold()
+    """`text` in one Unicode form and one case."""
+    return unicodedata.normalize("NFC", unicodedata.normalize("NFD", text).casefold()).translate(_UNSEEN)
+
+
+def _words(text: str) -> list[str]:
+    """Its words. A mark (a vowel sign, a point, an accent; category M)
+    belongs to the word it stands in, and is none by itself."""
+    plain = _plain(text).replace("’", "'").replace("_", " ")
+    marks = {ord(char): "_" for char in set(plain) if unicodedata.category(char).startswith("M")}
+    if not marks:
+        return _WORD.findall(plain)
+    return [plain[word.start():word.end()] for word in _WORD.finditer(plain.translate(marks))]
 
 
 def _same_title(title: str) -> str:
@@ -60,7 +76,7 @@ def _runs(text: str) -> frozenset[int]:
     """The runs of three words of a memory's text, each by its hash; none for
     a text of so few words that its title alone counts."""
     begins = lint.parse_frontmatter(text.removeprefix("\ufeff"))[1]
-    words = [word.replace("’", "'") for word in _WORD.findall(_plain("\n".join(text.split("\n")[begins:])))]
+    words = _words("\n".join(text.split("\n")[begins:]))
     return frozenset(map(hash, zip(words, words[1:], words[2:], strict=False))) if len(words) >= FEW_WORDS else frozenset()
 
 
@@ -134,6 +150,10 @@ def _turns_old(one: memories.Held) -> dt.datetime:
     return dt.datetime.fromisoformat(one.modified) + _USED
 
 
+def _lies(one: memories.Held, sources: changes.Sources) -> str:
+    return folded(str(Path(sources.place(one.place.folder)) / one.name))
+
+
 class _Lying:
     """Where the memories of one viewer lie, to know each by the path a
     session named. A copy that the mirror made counts for the vault's."""
@@ -202,6 +222,7 @@ class _Sessions:
         self.stopped = False
         self.turn = 0
         self.rounds: dict[str, tuple[int, float]] = {}
+        self.listed: dict[str, set[Path]] = {}
         self.readers: dict[tuple[Path, Path], tuple[int, sessions.Reader]] = {}
 
     def stop(self) -> None:
@@ -226,6 +247,15 @@ class _Sessions:
         with self.news:
             self.rounds.pop(viewer, None)
 
+    def of(self, viewer: str, written: Iterable[_Transcript]) -> None:
+        """These are the viewer's sessions now. What was read of one that is
+        nobody's any longer is forgotten."""
+        with self.news:
+            self.listed[viewer] = {transcript.path for transcript in written}
+            held = set[Path]().union(*self.listed.values())
+            self.kept = {path: kept for path, kept in self.kept.items() if path in held}
+            self.readers = {name: reader for name, reader in self.readers.items() if name[0] in held}
+
     def known(self, written: Iterable[_Transcript], since: int) -> _Known:
         found = _Known(set(), [], [])
         for transcript in written:
@@ -246,9 +276,10 @@ class _Sessions:
                 return False
             asked = {transcript.path: transcript for transcript in wanted}
             self.queue = {**asked, **{path: other for path, other in self.queue.items() if path not in asked}}
-            if self.worker is None:
-                self.worker = threading.Thread(target=self._run, name="memory-tidy", daemon=True)
-                self.worker.start()
+            if self.worker is None or not self.worker.is_alive():
+                worker = threading.Thread(target=self._run, name="memory-tidy", daemon=True)
+                worker.start()
+                self.worker = worker
             self.news.notify_all()
             return self.news.wait_for(lambda: self.stopped or not asked.keys() & self.queue.keys(),
                                       max(until - time.monotonic(), 0)) and not self.stopped
@@ -268,12 +299,14 @@ class _Sessions:
                 self.news.notify_all()
 
     def _look(self, transcript: _Transcript, turn: int) -> _Kept:
+        """Whatever a reader raises, even what ends a thread: with the thread
+        gone nobody would get an answer any more."""
         before = self.kept.get(transcript.path) or _Kept(None, turn)
         try:
             record = self._record(transcript)
             return _Kept(transcript.stamp, turn, frozenset((folded(name), path) for path in record.reads
                                                            for name in [sessions._pure(path).name] if name.lower().endswith(".md")))
-        except Exception as exc:  # noqa: BLE001
+        except BaseException as exc:  # noqa: BLE001
             failed = before.failed + 1 if before.stamp is None else 1
             if failed == TRIES:
                 with contextlib.suppress(OSError, ValueError):
@@ -285,14 +318,16 @@ class _Sessions:
         """All the session holds. A reader says of a file it can't open what
         it knew before, so the file is opened here before and after."""
         name = transcript.path, transcript.listed_as
-        kept = self.readers.pop(name, None)
+        with self.news:
+            kept = self.readers.pop(name, None)
         session = kept[1] if kept else transcript.provider.open(transcript.listed_as)
         transcript.listed_as.open("rb").close()
         record = session.read()
         transcript.listed_as.open("rb").close()
-        self.readers[name] = transcript.stamp.mtime, session
-        while len(self.readers) > READ_ON:
-            del self.readers[min(self.readers, key=lambda one: self.readers[one][0])]
+        with self.news:
+            self.readers[name] = transcript.stamp.mtime, session
+            while len(self.readers) > READ_ON:
+                del self.readers[min(self.readers, key=lambda one: self.readers[one][0])]
         return record
 
 
@@ -349,10 +384,11 @@ def _texts(held: Iterable[memories.Held], groups: Iterable[Sequence[str]]) -> di
 @dataclass(frozen=True)
 class _Keep:
     """What a file in the viewer's folder keeps out of its list: the memory
-    or group while it says `text`, "" for a broken file, and until `ends`."""
+    or group while it says `text`, "" for a broken file, for `KEEP` from `at`
+    on."""
 
     text: str
-    ends: dt.datetime
+    at: dt.datetime
 
     @classmethod
     def read(cls, path: Path, modified: float, now: dt.datetime) -> _Keep:
@@ -362,11 +398,15 @@ class _Keep:
             try:
                 record = json.loads(path.read_text(encoding="utf-8"))
             except OSError:
-                return cls("", now + KEEP)
+                return cls("", now)
             at = dt.datetime.fromisoformat(record["at"])
             if (record["schema"], record["id"]) == (1, path.stem) and isinstance(record["text"], str) and at.tzinfo:
-                return cls(record["text"], at + KEEP)
-        return cls("", dt.datetime.fromtimestamp(modified, dt.timezone.utc) + KEEP)
+                return cls(record["text"], at)
+        return cls("", dt.datetime.fromtimestamp(modified, dt.timezone.utc))
+
+
+def _is_link(path: Path) -> bool:
+    return path.is_symlink() or lint.is_junction(str(path))
 
 
 class Tidying:
@@ -387,10 +427,13 @@ class Tidying:
         most, there are sessions here; `kept`: how many memories and groups
         the viewer keeps out of the two."""
         document = self._ask(view)
-        if document.beside["over"]:
+        if document.beside["over"] or document.beside["ahead"]:
             with contextlib.suppress(OSError), self._alone(view, 0.5):
-                for path in self._ask(view).beside["over"]:
-                    _remove(path)
+                beside, mine = self._ask(view).beside, self._mine(view)
+                for id in beside["over"] & mine.keys():
+                    _remove(mine[id])
+                for id in beside["ahead"].keys() & mine.keys():
+                    self._write(mine[id], beside["ahead"][id])
         return document.content
 
     def keep(self, view: AccountView | None, id: str, keep: bool) -> dict[str, Any]:
@@ -401,20 +444,20 @@ class Tidying:
             text = self._ask(view).beside["texts"].get(id)
             if text is None:
                 raise memories.NoMemory
-            path = self._kept(view) / f"{id}.json"
             if keep:
-                at = dt.datetime.now(dt.timezone.utc).isoformat()
-                write_atomic(self.vault, path, json.dumps({"schema": 1, "id": id, "text": text, "at": at}) + "\n")
-            else:
-                _remove(path)
+                path = self._kept(view) / f"{id}.json"
+                for link in filter(_is_link, (path.parent.parent, path.parent, path)):
+                    _remove_link(link)
+                self._write(path, text)
+            elif mine := self._mine(view).get(id):
+                _remove(mine)
         return self.document(view)
 
     def bring_back(self, view: AccountView | None) -> dict[str, Any]:
         """Keep nothing out of the viewer's list any longer."""
         with self._alone(view):
-            for path in list(self._kept(view).glob("*.json")):
-                if _KEPT_FILE.fullmatch(path.name) and path.is_file():
-                    _remove(path)
+            for path in self._mine(view).values():
+                _remove(path)
         return self.document(view)
 
     def stop(self) -> None:
@@ -423,6 +466,19 @@ class Tidying:
 
     def _kept(self, view: AccountView | None) -> Path:
         return self.vault / WORKDIR / KEPT / _viewer(view)
+
+    def _mine(self, view: AccountView | None) -> dict[str, Path]:
+        """The viewer's kept files as they lie there now, by id: none that is
+        a link, or that one leads to."""
+        folder = self._kept(view)
+        if _is_link(folder.parent) or _is_link(folder):
+            return {}
+        return {path.stem: path for path in folder.glob("*.json")
+                if _KEPT_FILE.fullmatch(path.name) and not _is_link(path) and path.is_file()}
+
+    def _write(self, path: Path, text: str) -> None:
+        at = dt.datetime.now(dt.timezone.utc).isoformat()
+        write_atomic(self.vault, path, json.dumps({"schema": 1, "id": path.stem, "text": text, "at": at}) + "\n")
 
     def _alone(self, view: AccountView | None, wait: float | None = None) -> contextlib.AbstractContextManager[None]:
         """What the viewer keeps is changed by one at a time."""
@@ -438,30 +494,50 @@ class Tidying:
         held = list(found.held())
         same = sources.parts.once("same", frozenset((one.id, one.version) for one in held), partial(repeating, held))
         texts = _texts(held, same)
-        kept, over = self._keeps(view, texts, sources)
+        kept = self._keeps(view, texts, sources)
         written, days = _written(folders.values(), sources)
-        old = [one.id for one in held if self._is_old(one, sources)] if days == DAYS else []
+        given = self._given(sources)
+        old = [one.id for one in held if self._is_old(one, sources) and _lies(one, sources) not in given] if days == DAYS else []
         lying = _Lying(self.vault, held, found.copies(), sources)
         unopened = self._unopened([id for id in old if id not in kept], lying, written, _viewer(view), sources)
-        sources.beside.update(texts=texts, over=over)
+        sources.beside["texts"] = texts
         return {"state": "reading" if unopened is None else "ready", "same": [group for group in same if group_id(group) not in kept],
                 "unopened": unopened or [], "days": days, "kept": len(kept)}
 
-    def _keeps(self, view: AccountView | None, texts: dict[str, str], sources: changes.Sources) -> tuple[set[str], list[Path]]:
-        """The ids of what the viewer keeps now, and the files that are over.
-        One for what isn't there now stays: a deleted memory can come back."""
-        kept, over = set[str](), list[Path]()
-        for path, stamp in sources.folder(self._kept(view)).items():
-            if stamp is None or not S_ISREG(stamp.kind) or not _KEPT_FILE.fullmatch(path.name):
+    def _given(self, sources: changes.Sources) -> set[str]:
+        """Where the notes lie that Erudition gives every session at its
+        start (`hook_start`): no transcript says that one was opened."""
+        try:
+            interface = sources.scan.setup.declared.interface if sources.scan else None
+        except Exception as exc:  # noqa: BLE001
+            sources.part_failed(exc)
+            interface = Interface(self.vault)
+        named = [interface.render.current, interface.folders.threads] if interface else []
+        return {folded(sources.place(self.vault / note)) for note in (self.config.session_start_note, *named)}
+
+    def _keeps(self, view: AccountView | None, texts: dict[str, str], sources: changes.Sources) -> set[str]:
+        """The ids of what the viewer keeps now. Beside the answer goes what
+        its files need: those that are `over`, and those of a clock that was
+        `ahead`, which count from now, with the text of each. One for what
+        isn't there now stays: a deleted memory can come back."""
+        kept, over, ahead, folder = set[str](), set[str](), dict[str, str](), self._kept(view)
+        sources.beside.update(over=over, ahead=ahead)
+        if folded(sources.place(folder)) != folded(str(Path(sources.place(self.vault / WORKDIR)) / KEPT / folder.name)):
+            return kept
+        for path, stamp in sources.folder(folder).items():
+            if stamp is None or stamp.place or not S_ISREG(stamp.kind) or not _KEPT_FILE.fullmatch(path.name):
                 continue
             keep = sources.made(("kept", path), {path: stamp}, partial(_Keep.read, path, stamp.mtime / 1e9, sources.now))
-            if keep.ends <= sources.now or keep.text and texts.get(path.stem, keep.text) != keep.text:
-                over.append(path)
+            ends = min(keep.at, sources.now) + KEEP
+            if ends <= sources.now or keep.text and texts.get(path.stem, keep.text) != keep.text:
+                over.add(path.stem)
                 continue
-            sources.changes_at(keep.ends)
+            sources.changes_at(ends)
+            if keep.text and keep.at > sources.now + _AHEAD:
+                ahead[path.stem] = keep.text
             if keep.text and path.stem in texts:
                 kept.add(path.stem)
-        return kept, over
+        return kept
 
     def _is_old(self, one: memories.Held, sources: changes.Sources) -> bool:
         old_at = _turns_old(one)
@@ -470,6 +546,7 @@ class Tidying:
 
     def _unopened(self, old: list[str], lying: _Lying, written: list[_Transcript], viewer: str, sources: changes.Sources) -> list[str] | None:
         """Those of `old` that no session opened; None while that isn't known."""
+        self.sessions.of(viewer, written)
         since, until, tried, is_late = self.sessions.round(viewer), time.monotonic() + WAIT, set[Path](), False
         while True:
             known = self.sessions.known(written, since)

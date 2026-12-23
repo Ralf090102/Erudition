@@ -627,9 +627,10 @@ def test_memories_to_tidy_are_each_viewers_own(visit, vault):
     assert post(mine, "/api/memory-keep", {"all": True, "keep": False}) == (200, told)
 
 
-def test_a_keep_while_another_is_written_is_busy_and_answered(visit, vault, monkeypatch):
+@pytest.mark.parametrize("asked", [{"all": True, "keep": False}, {"id": "0" * 32, "keep": True}])
+def test_a_keep_while_another_is_written_is_busy_and_answered(visit, vault, monkeypatch, asked):
     monkeypatch.setattr(logline, "_LOCK_TIMEOUT_SECONDS", 0.05)
     server = visit()
     with logline.file_lock(vault / ".erudition/memory-keep-personal.lock"):
-        status, answer = post(server, "/api/memory-keep", {"all": True, "keep": False})
+        status, answer = post(server, "/api/memory-keep", asked)
     assert status == 503 and "Try again" in answer["error"]
