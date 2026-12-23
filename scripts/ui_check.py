@@ -389,10 +389,11 @@ def answers(page: Page, path: str, change: Callable[[dict], object]) -> None:
     """Make `change` to each answer the server gives to `path`, asked with
     or without a query. An answer still on its way when the check ends
     meets a closed page, and is dropped; a failure while it is open (the
-    server gone) is raised."""
+    server gone) is raised. A context that closes disposes its answers
+    before its pages say they are closed."""
     def gone(error: PlaywrightError) -> bool:
         closed = page.is_closed() if hasattr(page, "is_closed") else "net::ERR" not in str(error)
-        return closed and ("disposed" in str(error) or "closed" in str(error))
+        return "disposed" in str(error) or closed and "closed" in str(error)
 
     def handle(route: Route) -> None:
         try:
