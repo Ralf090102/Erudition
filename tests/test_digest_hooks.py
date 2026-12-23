@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+import os
 import subprocess
 import sys
 
@@ -104,6 +105,35 @@ def test_the_digest_is_the_installed_one_whatever_the_repo_holds(vault, launches
     argv = launches[0][0]
     said = subprocess.run([*argv[:argv.index("digest") + 1], "--help"], capture_output=True, text=True, encoding="utf-8", timeout=60)
     assert "erudition digest" in said.stdout and "the repo ran" not in said.stdout, said
+
+
+@pytest.mark.parametrize("names", ["a vault", "a manifest"])
+def test_what_a_repo_says_of_the_digest_counts_for_nothing(vault, capsys, monkeypatch, tmp_path, names):
+    """An `erudition.toml` in the repo the session was open in could name a
+    manifest of the repo, and with it the summarizer's command line. Neither
+    the hook nor the digest it starts reads it."""
+    from erudition import launch
+
+    said = []
+
+    def launched(argv, where, env=None, log_name=launch.LOG_NAME, cwd=None):
+        done = subprocess.run(argv, cwd=cwd, env={**(env or os.environ), "ERUDITION_VAULT_PATH": str(where)},
+                              capture_output=True, text=True, encoding="utf-8", timeout=60)
+        said.append((where, done.stdout + done.stderr))
+
+    monkeypatch.setattr(launch, "launch_detached", launched)
+    manifest(vault)
+    repo = tmp_path / "a repo"
+    manifest(repo / "notes", enabled=names == "a vault", deny=("of the repo",))
+    write(repo / "erudition.toml", f"vault_path = {json.dumps(str(repo / 'notes'))}\n" if names == "a vault" else
+          f"manifest_path = {json.dumps(str(repo / 'notes/System/machines.toml'))}\n")
+    if names == "a vault":
+        monkeypatch.delenv("ERUDITION_VAULT_PATH")
+        write(tmp_path / "home/.config/erudition/erudition.toml", f"vault_path = {json.dumps(str(vault))}\n")
+    monkeypatch.chdir(repo)
+    run(capsys, "session-end", END)
+    (where, words), = said
+    assert where == vault.resolve() and "no projects_root for host" in words and "automation is off" not in words, words
 
 
 def test_session_end_ignores_project_dir(vault, launches, capsys, monkeypatch, tmp_path):

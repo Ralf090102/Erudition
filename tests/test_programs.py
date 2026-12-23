@@ -33,6 +33,7 @@ class StandIn { static int Main() {
     File.WriteAllText(me + ".ran", Environment.GetEnvironmentVariable("NoDefaultCurrentDirectoryInExePath") ?? "not set");
     if (Environment.GetEnvironmentVariable("STAND_IN_READS") != null) File.WriteAllText(me + ".read", Console.In.ReadToEnd());
     Console.WriteLine(me);
+    if (Environment.GetEnvironmentVariable("STAND_IN_STAYS") != null) System.Threading.Thread.Sleep(5000);
     return 0;
 } }
 """
@@ -235,10 +236,14 @@ STARTS_ONE = f"import subprocess, sys, time; subprocess.Popen([sys.executable, '
 
 def _slow(here: Path) -> None:
     """It is ended with the program it started, which holds a file that can't
-    be deleted while that one runs."""
-    held = here / "held"
+    be deleted while that one runs. Both are Pythons, and have started by then
+    at the pace of this machine."""
+    held, begun = here / "held", time.monotonic()
+    subprocess.run([sys.executable, "-c", "import subprocess"], check=True, stdin=subprocess.DEVNULL, timeout=60)
+    one_start = time.monotonic() - begun
     with pytest.raises(subprocess.TimeoutExpired):
-        summarise.run([sys.executable, "-c", STARTS_ONE, str(held)], "", 3, None, dict(os.environ))
+        summarise.run([sys.executable, "-c", STARTS_ONE, str(held)], "", max(3, 12 * one_start), None, dict(os.environ))
+    assert held.exists(), f"nothing held it after {12 * one_start:.0f} s"
     for _ in range(50):
         try:
             return held.unlink()
@@ -370,12 +375,13 @@ def test_the_browser_gets_the_environment_that_erudition_was_given(tmp_path, sta
 @on_windows
 def test_a_browser_that_python_looks_for_comes_from_the_path(tmp_path, stand_in):
     """What Python tries when Windows can't open the link: `firefox` by its
-    bare name. No browser of this machine is within its reach."""
+    bare name. It stays for a while: Python takes one that has ended for one
+    that didn't open, and goes on to this machine's own browsers, whose folder
+    Windows gives every process whatever `PROGRAMFILES` was set to."""
     here, on_path = tmp_path / "here", tmp_path / "bin"
     for folder in (here, on_path):
         put(folder, "firefox.exe", stand_in)
-    none = {name: str(tmp_path / "none") for name in ("PROGRAMFILES", "PROGRAMFILES(X86)")}
-    started("a browser that is not the default", here, PATH=str(on_path), **none)
+    started("a browser that is not the default", here, PATH=str(on_path), STAND_IN_STAYS="1")
     until = time.monotonic() + 20
     while not (seen := ran(on_path)):
         assert time.monotonic() < until and ran(here) == []
