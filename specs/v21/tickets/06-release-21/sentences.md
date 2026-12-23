@@ -23,3 +23,23 @@ Each builder returns what README, DESIGN and CLAUDE.md need; the release ticket 
 - `.erudition/ui-logins.json` holds key hashes only, each good at its own `port`, and is written with `_write_private`. Nothing in the browser's storage but the entry `key` may hold the key; `dropKey()` removes it.
 - Text a person types is an open edit (`edits` in `state.js`), so the page doesn't reload over it; a new field also goes into `TEXT_OF` in `tests/test_ui_static.py`.
 - A test that starts a real server takes its port from `OWN_PORTS` or `keeps_a_port_of_its_own` (`tests/test_ui_server.py`): several suites run on one machine.
+
+## 05 small-fixes
+
+**README**
+
+- Signing out first sends the drafts still held. If one gets no answer within 5 seconds or is refused, the page stays and says so; signing out again leaves anyway. The message goes if the late answer did save the draft.
+- `[checks] shared_identity = ["acme"]` declares that an account shares the personal git email; `doctor` then reports it as ok.
+- The share prescan names every file and folder it couldn't read (over 1 MB, not text, unreadable), the projects folder included, and asks before going on.
+- A setting's change record is kept for 90 days after a newer one replaced it. Undo never claims a setting made by hand.
+- `redact` also masks keys that begin with `sk_` or `rk_`, after every other rule.
+- A work account's MCP server ignores an `erudition.toml` in the working folder; the personal account's still reads it.
+- A repo's origin is read without its own `include`, `includeIf` and `insteadOf`; your global rewrites still apply.
+- `git-guard` refuses a work account `erudition ui` with `CLAUDE_CONFIG_DIR` unset or changed, and a command that opens the vault's `ui.json` or `ui-logins.json`, or its `.erudition` folder as a whole. Its other files, named one by one, stay readable. This stops accidents; a script that hides it gets through.
+- A command split over lines is judged as the one it is, and a quoted value hides no git command. A command too big to judge in time is refused for a work account.
+
+**CLAUDE.md**
+
+- Whoever judges a repo by its origin asks `denyrules.origin_of`, never git directly.
+- A work account's MCP server takes its config from `from_machine`; only the personal account's reads the working folder.
+- A new guard rule reads the joined command (`guard.joined`), takes git's words from `walk`, places paths through `_Places`, and judges 60 KB in under a second (`LONG` and `TOO_MUCH` in `tests/test_guard_page.py`).
